@@ -33,6 +33,7 @@ use crate::store::{
 };
 use crate::t3::{BoxFut, truncate_chars};
 use crate::theme::schema::ThemeFile;
+use crate::triage::Disposition;
 use crate::wf::{ACTIVE, ENDED_BADLY, HANDLED, LEGACY_WATCHER, WATCHER, Wf, capped, count, header};
 
 #[derive(Debug)]
@@ -8098,7 +8099,7 @@ impl Wf {
                 tickets: open,
                 running,
                 settled: settled_total,
-                new_issues: new_issues.len(),
+                new_issues: new_issues.iter().filter(|i| i.triage.disposition == Disposition::Triage).count(),
                 closed_asks: self.store.asks_closed_unsettled_count()?,
             },
             causes: cause_groups(&raw_cards),
@@ -9412,6 +9413,10 @@ fn redact_board_state(state: &mut BoardState, redact: &dyn Fn(String) -> String)
         redact_opt(&mut item.issue.title, redact);
         redact_opt(&mut item.issue.note, redact);
         redact_opt(&mut item.issue.thread_title, redact);
+        item.triage.why = redact(std::mem::take(&mut item.triage.why));
+        if let Some(route) = &mut item.triage.route {
+            route.label = redact(std::mem::take(&mut route.label));
+        }
     }
     for v in &mut state.loose_prs {
         rv(v);

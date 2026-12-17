@@ -7,8 +7,10 @@ use serde_json::{Value, json};
 
 use crate::board::{BOARD, Issue, LaunchArgs, gh_name, parse_github_issue_only};
 use crate::clock::local_clock;
+use crate::codehost::State;
 use crate::flow::{BLOCKED_BY, CODE_DEP, FILE_CONFLICT, PARENT, SOURCE_BODY, canonical_dismissed_edge_key};
 use crate::flow_body;
+use crate::flow_run::FlowRun;
 use crate::github::{
     self, EnsureLabelOutcome, GraphQlError, IssueNode, IssueNodeRef, IssueStatusOutcome, LabelNode, LabelSpec,
     LinkOutcome, RepoNode, UnlinkOutcome,
@@ -17,6 +19,7 @@ use crate::harness::ReadThread;
 use crate::open_issue::{IssueAt, Settled};
 use crate::report_state::{self, ReportGithub, ReportRead};
 use crate::store::NewIssue;
+use crate::triage::{self, Ended, Evidence, Lead, RouteKind, Triage, TriageRoute};
 use crate::wf::{NO_CALLER, Wf};
 
 const MAX_TITLE: usize = 300;
@@ -735,10 +738,12 @@ pub struct NewIssueView {
     pub dismissed_at_local: Option<String>,
     pub checked_at_local: Option<String>,
     pub covered_by: Vec<IssueCover>,
+    #[serde(flatten)]
+    pub triage: Triage,
 }
 
 impl NewIssueView {
-    fn new(seq: i64, issue: NewIssue, covered_by: Vec<IssueCover>) -> Self {
+    fn new(seq: i64, issue: NewIssue, covered_by: Vec<IssueCover>, triage: Triage) -> Self {
         Self {
             id: format!("n{seq}"),
             at_local: local_clock(&issue.at),
@@ -746,7 +751,28 @@ impl NewIssueView {
             dismissed_at_local: issue.dismissed_at.as_deref().map(local_clock),
             checked_at_local: issue.github.checked_at.as_deref().map(local_clock),
             covered_by,
+            triage,
             issue,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Work {
+    covers: Vec<(String, u8, IssueCover)>,
+    leads: Vec<(String, Lead)>,
+    ended: Vec<(String, Ended)>,
+}
+
+impl Work {
+    fn covered_by(&self, keys: &[String]) -> Vec<IssueCover> {
+        self.covers.iter().filter(|(k, ..)| keys.contains(k)).map(|(.., c)| c.clone()).collect()
+    }
+
+    fn evidence(&self, keys: &[String]) -> Evidence {
+        Evidence {
+            leads: self.leads.iter().filter(|(k, _)| keys.contains(k)).map(|(_, l)| l.clone()).collect(),
+            ended: self.ended.iter().filter(|(k, _)| keys.contains(k)).map(|(_, e)| e.clone()).collect(),
         }
     }
 }
@@ -2836,58 +2862,186 @@ impl Wf {
         }))
     }
 
-    fn worker_coverage(&self) -> Result<Vec<(String, u8, IssueCover)>> {
-        let mut out = Vec::new();
-        for t in self.store.children(BOARD, false)? {
-            for w in self.store.children(&t.child, false)? {
-                let Some(issue) = w.identity.issue.clone() else { continue };
-                let v = self.node_view(&w);
-                let pr = &v["pr"];
-                let (rank, kind) = if pr["state"] == "merged" {
-                    (0, CoverKind::Merged)
-                } else if pr["url"].is_string() && pr["state"] != "closed" {
-                    (1, CoverKind::Pr)
-                } else if !w.closed {
-                    (2, CoverKind::Worker)
-                } else {
-                    continue;
-                };
-                let text = |k: &str| v[k].as_str().map(String::from);
-                out.push((
-                    issue,
-                    rank,
-                    IssueCover {
-                        kind,
-                        ticket: t.label.clone(),
-                        ticket_thread: t.child.clone(),
-                        worker: w.label.clone(),
-                        thread: w.child.clone(),
-                        link: text("link"),
-                        status: text("status"),
-                        pr: if rank < 2 { pr.clone() } else { Value::Null },
-                    },
-                ));
-            }
-        }
-        out.sort_by_key(|(_, rank, _)| *rank);
-        Ok(out)
+    fn canon_key(&self, repo: &str, number: u64) -> String {
+        format!("{}#{number}", self.canonical_github_repo(repo).to_ascii_lowercase())
     }
 
+    fn canon_ref(&self, raw: &str) -> Option<String> {
+        let issue = parse_github_issue_only(raw)?;
+        let (owner, repo, number) = issue.github_parts()?;
+        Some(self.canon_key(&format!("{owner}/{repo}"), number))
+    }
+
+    fn report_keys(&self, i: &NewIssue) -> Vec<String> {
+        let mut keys = vec![self.canon_key(&i.repo, i.number)];
+        if let (Some(repo), Some(number)) = (&i.github.repo, i.github.number) {
+            let moved = self.canon_key(repo, number);
+            if !keys.contains(&moved) {
+                keys.push(moved);
+            }
+        }
+        keys
+    }
+
+    fn worker_work(&self, work: &mut Work) -> Result<()> {
+        for t in self.store.children(BOARD, false)? {
+            for w in self.store.children(&t.child, false)? {
+                let Some(key) = w.identity.issue.as_deref().and_then(|i| self.canon_ref(i)) else { continue };
+                let v = self.node_view(&w);
+                let pr = &v["pr"];
+                let state = pr["state"].as_str();
+                let number = pr["number"].as_u64();
+                let has_pr = pr["url"].is_string();
+                let open_pr = has_pr && !matches!(state, Some("merged" | "closed"));
+                let text = |k: &str| v[k].as_str().map(String::from);
+                let cover = |kind: CoverKind| IssueCover {
+                    kind,
+                    ticket: t.label.clone(),
+                    ticket_thread: t.child.clone(),
+                    worker: w.label.clone(),
+                    thread: w.child.clone(),
+                    link: text("link"),
+                    status: text("status"),
+                    pr: if kind == CoverKind::Worker { Value::Null } else { pr.clone() },
+                };
+                let route = |kind: RouteKind, label: String| TriageRoute {
+                    kind,
+                    label,
+                    url: if kind == RouteKind::Pr { pr["url"].as_str().map(String::from) } else { None },
+                    thread: Some(w.child.clone()),
+                    link: text("link"),
+                    id: None,
+                };
+                if state == Some("merged") {
+                    work.covers.push((key.clone(), 0, cover(CoverKind::Merged)));
+                } else if open_pr {
+                    work.covers.push((key.clone(), 1, cover(CoverKind::Pr)));
+                } else if !w.closed {
+                    work.covers.push((key.clone(), 2, cover(CoverKind::Worker)));
+                }
+                let pr_label = number.map_or_else(|| "its pull request".to_string(), |n| format!("PR #{n}"));
+                if open_pr {
+                    let why = format!("{pr_label} is open in worker {} under {}.", w.label, t.label);
+                    work.leads.push((key.clone(), Lead { route: route(RouteKind::Pr, pr_label), why }));
+                } else if !w.closed {
+                    let why = format!("Worker {} under {} is on it.", w.label, t.label);
+                    work.leads.push((key.clone(), Lead { route: route(RouteKind::Worker, w.label.clone()), why }));
+                }
+                match (state, number) {
+                    (Some("merged"), Some(n)) => work.ended.push((key, Ended::Merged(n))),
+                    (Some("closed"), Some(n)) if w.closed => work.ended.push((key, Ended::Closed(n))),
+                    _ if w.closed && !has_pr => work.ended.push((key, Ended::Worker(w.label.clone()))),
+                    _ => {}
+                }
+            }
+        }
+        work.covers.sort_by_key(|(_, rank, _)| *rank);
+        Ok(())
+    }
+
+    fn loose_work(&self, work: &mut Work) -> Result<()> {
+        for (row, state) in self.loose_issue_prs()? {
+            let Some(key) = self.canon_ref(&row.issue_ref) else { continue };
+            match state {
+                State::Open => {
+                    let label = format!("PR #{}", row.number);
+                    let why = format!("{label} is open from a thread inspan did not launch.");
+                    let route = TriageRoute {
+                        kind: RouteKind::Pr,
+                        label,
+                        url: Some(row.url.clone()),
+                        thread: Some(row.thread.clone()).filter(|t| !t.is_empty()),
+                        link: self.live_of(&row.thread).and_then(|l| l["link"].as_str().map(String::from)),
+                        id: None,
+                    };
+                    work.leads.push((key, Lead { route, why }));
+                }
+                State::Merged => work.ended.push((key, Ended::Merged(row.number))),
+                State::Closed => work.ended.push((key, Ended::Closed(row.number))),
+            }
+        }
+        Ok(())
+    }
+
+    fn card_work(&self, work: &mut Work) -> Result<()> {
+        for c in self.cards()? {
+            let about = c
+                .open_issue
+                .as_ref()
+                .map(|o| o.issue.clone())
+                .or_else(|| c.flow.as_ref().map(|p| format!("{}#{}", p.repo, p.number)));
+            let Some(key) = about.as_deref().and_then(|a| self.canon_ref(a)) else { continue };
+            let route = TriageRoute {
+                kind: RouteKind::Card,
+                label: c.label.clone().unwrap_or_else(|| c.id.clone()),
+                url: None,
+                thread: c.ticket.clone(),
+                link: c.link.clone(),
+                id: Some(c.id.clone()),
+            };
+            let why = format!("Card {} in Needs you asks about it.", c.id);
+            work.leads.push((key, Lead { route, why }));
+        }
+        Ok(())
+    }
+
+    fn flow_work(&self, work: &mut Work) -> Result<()> {
+        if !self.flow_launches() {
+            return Ok(());
+        }
+        for run in self.flow_runs()?.into_iter().filter(FlowRun::holds) {
+            for held in run.held_keys() {
+                let Some(key) = self.canon_ref(&held) else { continue };
+                let route = TriageRoute {
+                    kind: RouteKind::Run,
+                    label: run.target.to_string(),
+                    url: None,
+                    thread: None,
+                    link: None,
+                    id: Some(run.id()),
+                };
+                let why = format!("Flow run {} for {} holds it.", run.id(), run.target);
+                work.leads.push((key, Lead { route, why }));
+            }
+        }
+        for held in self.flow_queued() {
+            let Some(key) = self.canon_ref(&held) else { continue };
+            let route = TriageRoute {
+                kind: RouteKind::Queue,
+                label: "Flow queue".to_string(),
+                url: None,
+                thread: None,
+                link: None,
+                id: None,
+            };
+            work.leads.push((key, Lead { route, why: "The flow has it queued to launch.".to_string() }));
+        }
+        Ok(())
+    }
+
+    fn report_work(&self) -> Result<Work> {
+        let mut work = Work::default();
+        self.worker_work(&mut work)?;
+        self.loose_work(&mut work)?;
+        self.card_work(&mut work)?;
+        self.flow_work(&mut work)?;
+        Ok(work)
+    }
+
+    /// The reports New issues lists, newest first, each with its disposition, split into those
+    /// not dismissed and those dismissed. A report whose issue has a board ticket, open, done or
+    /// still launching, stays off both lists.
     pub fn new_issues(&self) -> Result<(Vec<NewIssueView>, Vec<NewIssueView>)> {
         let tickets = self.ticket_keys()?;
-        let coverage = self.worker_coverage()?;
+        let work = self.report_work()?;
         let (mut open, mut dismissed) = (Vec::new(), Vec::new());
         for (seq, i) in self.store.new_issues()?.into_iter().rev() {
             if ticketed(&tickets, &i) {
                 continue;
             }
-            let slug = format!("{}#{}", i.repo, i.number).to_ascii_lowercase();
-            let covered_by = coverage
-                .iter()
-                .filter(|(issue, ..)| self.same_issue_slug(issue, &slug))
-                .map(|(.., c)| c.clone())
-                .collect();
-            let v = NewIssueView::new(seq, i, covered_by);
+            let keys = self.report_keys(&i);
+            let triage = triage::decide(&i, &work.evidence(&keys));
+            let v = NewIssueView::new(seq, i, work.covered_by(&keys), triage);
             if v.dismissed { dismissed.push(v) } else { open.push(v) }
         }
         Ok((open, dismissed))

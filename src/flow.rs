@@ -35,6 +35,7 @@ const HELD: &str = crate::store::FLOW_DONE;
 const REPO_READ_CONCURRENCY: usize = 4;
 const LOCAL_REPO_CONCURRENCY: usize = 4;
 
+const FLOW_QUEUED: &str = "flow_queued";
 pub const FLOW_TICKETS: &str = "query FlowTickets(";
 
 macro_rules! issue_fields {
@@ -4886,6 +4887,39 @@ impl Wf {
         }
     }
 
+    fn note_flow_queue(&self, view: Option<&FlowView>) {
+        let keys: Vec<String> = view
+            .into_iter()
+            .flat_map(|v| v.queue.iter().chain(v.blocked.iter().map(|b| &b.issue)))
+            .map(|i| node_key(&i.repo, i.number))
+            .collect();
+        let was = self.store.meta_get(FLOW_QUEUED).ok().flatten();
+        let now = (!keys.is_empty()).then(|| json!(keys).to_string());
+        if was == now {
+            return;
+        }
+        let saved = match &now {
+            Some(v) => self.store.meta_set(FLOW_QUEUED, v),
+            None => self.store.meta_del(FLOW_QUEUED).map(drop),
+        };
+        match saved {
+            Ok(()) => {
+                self.changed();
+            }
+            Err(e) => tracing::warn!("flow: saving the queue New issues reads failed: {e:#}"),
+        }
+    }
+
+    pub(crate) fn flow_launches(&self) -> bool {
+        self.config().flow.as_ref().is_some_and(|f| f.queue_enabled() && f.launch != Launch::Off)
+    }
+
+    /// The issue keys the last flow pass held in its queue, ready or blocked.
+    pub(crate) fn flow_queued(&self) -> Vec<String> {
+        let saved = self.store.meta_get(FLOW_QUEUED).ok().flatten();
+        saved.and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default()
+    }
+
     pub(crate) fn flow_soon(&self) {
         self.flow_due.store(true, std::sync::atomic::Ordering::Release);
     }
@@ -4969,6 +5003,7 @@ impl Wf {
         let Some(cfg) = self.config().flow.clone().filter(FlowConfig::queue_enabled) else {
             let _pick = self.flow_lock.lock().await;
             let _g = self.lock.lock().await;
+            self.note_flow_queue(None);
             self.retire_all_flow_cards("flow.launch is off")?;
             return Ok(json!({"launch": null, "free": 0, "picked": [], "offered": [],
                              "reason": "the flow is off: the config has no flow launch settings"}));
@@ -4976,6 +5011,7 @@ impl Wf {
         let flow_held = self.flow_lock.lock().await;
         if cfg.launch == Launch::Off {
             let _g = self.lock.lock().await;
+            self.note_flow_queue(None);
             self.retire_all_flow_cards("flow.launch is off")?;
             return Ok(json!({"launch": cfg.launch, "free": 0, "picked": [], "offered": [],
                              "reason": "flow.launch is off, so nothing launches"}));
@@ -5055,6 +5091,7 @@ impl Wf {
             }
         }
         let view = self.flow_build(&self.config(), &cfg, reads, self.open_tickets()?, &closed, &sc, Build::Write)?;
+        self.note_flow_queue(Some(&view));
         let cap_free = self.flow_room()?;
         let mut chosen: HashSet<String> = HashSet::new();
         let active =
