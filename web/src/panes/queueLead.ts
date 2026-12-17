@@ -29,6 +29,7 @@ export interface Lead {
 
 export interface LeadInput {
   read: boolean;
+  room?: number | null;
   flowOn: boolean;
   v: FlowView | null;
   error: string | null;
@@ -64,6 +65,7 @@ function waitLine(blocked: number, runs: number): string {
 
 interface Hold {
   run: RunView;
+  member: boolean;
   stalled: boolean;
 }
 
@@ -76,34 +78,38 @@ interface Pick {
 function runHolds(runs: readonly RunView[]): Map<string, Hold> {
   const out = new Map<string, Hold>();
   for (const run of runs.filter(runOpen)) {
-    for (const m of run.members) out.set(refKey(issueId(m)), { run, stalled: m.status === "stalled" });
-    for (const m of run.nested ?? []) if (!out.has(refKey(issueId(m)))) out.set(refKey(issueId(m)), { run, stalled: false });
+    for (const m of run.members) out.set(refKey(issueId(m)), { run, member: true, stalled: m.status === "stalled" });
+    for (const m of run.nested ?? []) if (!out.has(refKey(issueId(m)))) out.set(refKey(issueId(m)), { run, member: false, stalled: false });
   }
   return out;
 }
 
-const startable = (h: Hold | undefined) => !h || (h.run.state === "active" && !h.stalled);
+const startable = (h: Hold | undefined) => !h || (h.run.state === "active" && h.member && !h.stalled);
 
-function startOrder(v: FlowView, holdOf: (i: FlowIssue) => Hold | undefined): { picks: Pick[]; room: number } {
-  let room = v.free;
+function startOrder(v: FlowView, holdOf: (i: FlowIssue) => Hold | undefined, global: number): { picks: Pick[]; room: number } {
+  let left = global;
   const first: Pick[] = [];
   for (const run of (v.runs ?? []).filter((r) => r.state === "active")) {
     const busy = run.members.filter((m) => m.status === "running").length;
-    let left = Math.min(Math.max(0, run.slots - busy), room);
+    let own = Math.min(Math.max(0, run.slots - busy), left);
     for (const i of v.queue) {
-      if (left <= 0) break;
+      if (own <= 0) break;
       const hold = holdOf(i);
-      if (hold?.run !== run || hold.stalled) continue;
+      if (hold?.run !== run || !startable(hold)) continue;
       first.push({ i, hold, starts: true });
+      own--;
       left--;
-      room--;
     }
   }
-  const rest = v.queue.filter((i) => startable(holdOf(i)) && !first.some((p) => p.i === i)).map((i) => ({ i, hold: holdOf(i) ?? null, starts: false }));
-  return { picks: [...first, ...rest], room };
+  const plain = v.queue.filter((i) => !holdOf(i)).map((i) => ({ i, hold: null, starts: false }));
+  const waits = v.queue.flatMap((i) => {
+    const hold = holdOf(i);
+    return hold && startable(hold) && !first.some((p) => p.i === i) ? [{ i, hold, starts: false }] : [];
+  });
+  return { picks: [...first, ...plain, ...waits], room: Math.max(0, Math.min(v.free - first.length, left)) };
 }
 
-export function leadOf({ read, flowOn, v, error, cards, filtering, match, count }: LeadInput): Lead {
+export function leadOf({ read, room: cap = null, flowOn, v, error, cards, filtering, match, count }: LeadInput): Lead {
   if (!read) return { ...BLANK, kind: "loading", line: "Reading the flow queue." };
   if (!flowOn) return { ...BLANK, kind: "off", line: LEAD_OFF };
   if (!v) {
@@ -131,24 +137,22 @@ export function leadOf({ read, flowOn, v, error, cards, filtering, match, count 
     const holds = runHolds(runs);
     const holdOf = (i: FlowIssue) => holds.get(refKey(issueId(i)));
     const shown = (i: FlowIssue) => match(i, flowPhase(v, i, ["ready"]));
-    const { picks, room } = startOrder(v, holdOf);
+    const { picks, room } = startOrder(v, holdOf, cap ?? v.free);
     const hit = picks.find((p) => shown(p.i));
     if (!hit) {
-      const held = v.queue.filter((i) => !startable(holdOf(i)));
-      const seen = held.filter(shown);
-      if (!picks.length || seen.length) {
-        const paused = (filtering && picks.length ? seen : held).every((i) => holdOf(i)?.run.state === "paused");
-        const whose = paused ? "a paused flow run" : "its flow run";
-        const line = filtering && picks.length
-          ? `Nothing can start yet: the ready issues that match the filter are held by ${whose}.`
-          : `Nothing can start yet: ${v.queue.length === 1 ? "the ready issue is" : `all ${v.queue.length} ready issues are`} held by ${whose}.`;
-        return { ...base, kind: "paused", line };
+      if (filtering && !v.queue.some(shown)) {
+        return { ...base, kind: "nomatch", line: `No ready issues match the filter. ${plural(v.queue.length, "issue is", "issues are")} ready in all.` };
       }
-      return { ...base, kind: "nomatch", line: `No ready issues match the filter. ${plural(v.queue.length, "issue is", "issues are")} ready in all.` };
+      const held = v.queue.filter((i) => !startable(holdOf(i)) && (!filtering || shown(i)));
+      const whose = held.every((i) => holdOf(i)?.run.state === "paused") ? "a paused flow run" : "its flow run";
+      const line = filtering
+        ? `Nothing can start yet: the ready issues that match the filter are held by ${whose}.`
+        : `Nothing can start yet: ${v.queue.length === 1 ? "the ready issue is" : `all ${v.queue.length} ready issues are`} held by ${whose}.`;
+      return { ...base, kind: "paused", line };
     }
     const next = hit.i;
     const plain = picks.filter((p) => !p.hold).map((p) => p.i);
-    const slot = (hit.hold ? readySlots([next], 0, cards)[0] : readySlots(plain, room, cards)[plain.indexOf(next)]) ?? null;
+    const slot = hit.hold ? null : (readySlots(plain, room, cards)[plain.indexOf(next)] ?? null);
     const card = slot?.card ?? null;
     const manual = v.launch === "off";
     const name = hit.hold ? runName(hit.hold.run.target, v) : "";

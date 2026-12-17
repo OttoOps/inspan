@@ -685,8 +685,9 @@ fits the first screen at every window size, phone included, however many
 issues, initiatives or runs the board holds:
 
 - **What comes next.** The ready issue the flow starts next, in the order
-  the flow picks: an active flow run's ready issues take its free slots
-  first, then the other ready issues in queue order. Its `repo#n` links to
+  the flow picks: an active flow run's ready issues take the slots the run
+  and the global caps leave free, then the ready issues outside a run, in
+  queue order, and last a run's issues waiting for its slots. Its `repo#n` links to
   GitHub and its title opens it in [the inspector](#the-inspector), with its
   slot: offered in Needs you, free, or waiting for one, in the flow or in its
   run. An issue held by a paused run is passed over, and with launch off the
