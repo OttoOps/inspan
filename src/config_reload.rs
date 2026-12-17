@@ -40,6 +40,7 @@ impl Wf {
             self.store.flow_written_or_retry();
         }
         self.models_rev.fetch_add(1, Ordering::AcqRel);
+        self.refresh_skills();
         self.changed();
         tracing::info!(?restart, "config reloaded");
         Ok(Reloaded { restart })

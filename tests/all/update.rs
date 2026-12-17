@@ -577,6 +577,19 @@ esac
     }
 
     fn healthz(port: u16) -> Option<String> {
+        health(port)?["version"].as_str().map(str::to_string)
+    }
+
+    fn assert_no_skills_prompt(port: u16) {
+        let k = health(port).expect("the service answers")["skills"].clone();
+        assert_eq!(
+            (k["installed"].as_str(), k["current"].as_bool(), k["serviceStale"].as_bool(), k["fix"].is_null()),
+            (Some(env!("CARGO_PKG_VERSION")), Some(true), Some(false), true),
+            "{k}"
+        );
+    }
+
+    fn health(port: u16) -> Option<serde_json::Value> {
         use std::io::{Read, Write};
         let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).ok()?;
         s.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
@@ -584,8 +597,7 @@ esac
         let mut body = String::new();
         s.read_to_string(&mut body).ok()?;
         let json = body.split("\r\n\r\n").nth(1)?;
-        let v: serde_json::Value = serde_json::from_str(json).ok()?;
-        v["version"].as_str().map(str::to_string)
+        serde_json::from_str(json).ok()
     }
 
     async fn installed(script: &str, unit: Option<&str>) -> Service {
@@ -1084,6 +1096,149 @@ esac
         assert_eq!(healthz(svc.port).as_deref(), Some(NEW));
     }
 
+    fn bumps_skills(script: &str) -> String {
+        let manifest = inspan::platform::config_dir_under(Path::new("/h"), None).join("installed.json");
+        let manifest = manifest.strip_prefix("/h").unwrap().display().to_string();
+        let py = format!(
+            r#"import hashlib, json, os
+h = os.environ["HOME"]
+f = h + "/.agents/skills/inspan-worker/procedure.md"
+with open(f, "ab") as o: o.write(b"9.9.9 text\n")
+m = h + "/{manifest}"
+d = json.load(open(m))
+d["files"]["inspan-worker/procedure.md"] = hashlib.sha256(open(f, "rb").read()).hexdigest()
+a = h + "/.agents/skills/inspan-worker/added.md"
+if os.path.exists(a): d["files"]["inspan-worker/added.md"] = hashlib.sha256(open(a, "rb").read()).hexdigest()
+s = h + "/.agents/skills/inspan-workflow/slots.md"
+d["files"]["inspan-workflow/slots.md"] = hashlib.sha256(open(s, "rb").read()).hexdigest()
+n = h + "/.agents/skills/inspan-new"
+os.makedirs(n, exist_ok=True)
+with open(n + "/SKILL.md", "wb") as o: o.write(b"new in 9.9.9\n")
+d["files"]["inspan-new/SKILL.md"] = hashlib.sha256(b"new in 9.9.9\n").hexdigest()
+d["skills"] = sorted(d["skills"] + ["inspan-new"])
+l = h + "/.claude/skills/inspan-new"
+if os.path.isdir(h + "/.claude/skills") and not os.path.lexists(l): os.symlink(n, l)
+d["release"] = "9.9.9"
+json.dump(d, open(m, "w"))"#
+        );
+        script.replace(
+            "--version)",
+            &format!(
+                "skills) echo \"$*\" >> \"$HOME/systemd/calls\"\n    \
+                 [ ! -e \"$HOME/state/update-progress.json\" ] || /bin/cp \"$HOME/state/update-progress.json\" \"$HOME/systemd/progress-at-sync\"\n    \
+                 /usr/bin/python3 -c '{py}' ;;\n  --version)"
+            ),
+        )
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_board_update_syncs_the_skills_before_it_restarts_the_service() {
+        let keeps_what_it_finds =
+            "serve) /bin/cp -r \"$HOME/.agents/skills/inspan-worker\" \"$HOME/systemd/skills-at-start\"; exec";
+        let svc = installed(&bumps_skills(STUB).replace("serve) exec", keeps_what_it_finds), None).await;
+        let (out, svc) = tokio::task::spawn_blocking(move || {
+            install_skills(&svc.env);
+            board_started(&svc.env, "b1");
+            (svc.env.inspan(&["update", "--port", &svc.port.to_string(), "--progress", "b1"]), svc)
+        })
+        .await
+        .unwrap();
+        assert!(out.status.success(), "{}", text(&out));
+        assert_eq!(recorded(&svc.env).stage, inspan::board_update::UpdateStage::Done);
+        let calls = std::fs::read_to_string(svc.fake().join("calls")).unwrap();
+        let synced = calls.find("skills update").unwrap_or_else(|| panic!("no skills update: {calls}"));
+        let restarted = calls.rfind("--user restart inspan.service").unwrap();
+        assert!(synced < restarted, "the new skills are in place before the new service starts: {calls}");
+        let at_sync: inspan::board_update::UpdateProgress =
+            serde_json::from_slice(&std::fs::read(svc.fake().join("progress-at-sync")).unwrap()).unwrap();
+        assert_eq!(at_sync.stage, inspan::board_update::UpdateStage::Downloading, "{at_sync:?}");
+        assert_eq!(calls.matches("skills update").count(), 1, "{calls}");
+        let at_start = std::fs::read_to_string(svc.fake().join("skills-at-start/procedure.md")).unwrap();
+        assert!(at_start.ends_with("9.9.9 text\n"), "the new service starts with the new release's skills");
+        assert_eq!(healthz(svc.port).as_deref(), Some(NEW));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_rolled_back_update_puts_the_old_releases_skills_back() {
+        let svc = installed(&bumps_skills(CRASHES), None).await;
+        let skills = svc.env.dir.path().join(".agents/skills");
+        let added = skills.join("inspan-worker/added.md");
+        let edited = skills.join("inspan-workflow/slots.md");
+        let link = svc.env.dir.path().join(".claude/skills/inspan-new");
+        let (mine, local) = (added.clone(), edited.clone());
+        let (out, svc) = tokio::task::spawn_blocking(move || {
+            install_skills(&svc.env);
+            std::fs::write(&mine, "there before the new release shipped it\n").unwrap();
+            std::fs::write(&local, "a local edit the new release ships as is\n").unwrap();
+            std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+            (svc.update(), svc)
+        })
+        .await
+        .unwrap();
+        let t = text(&out);
+        assert!(!out.status.success(), "{t}");
+        let calls = std::fs::read_to_string(svc.fake().join("calls")).unwrap();
+        assert!(calls.contains("skills update"), "the new binary synced first: {calls}");
+        let release = env!("CARGO_PKG_VERSION");
+        assert!(t.contains(&format!("updated the skills from 9.9.9 to {release}")), "{t}");
+        let home = svc.env.dir.path();
+        let procedure = std::fs::read_to_string(home.join(".agents/skills/inspan-worker/procedure.md")).unwrap();
+        assert!(!procedure.contains("9.9.9 text"), "the old release's text is back");
+        let manifest = inspan::platform::config_dir_under(home, None).join("installed.json");
+        let manifest: serde_json::Value = serde_json::from_slice(&std::fs::read(manifest).unwrap()).unwrap();
+        assert_eq!(manifest["release"], release);
+        assert!(manifest["files"].get("inspan-worker/added.md").is_none(), "{manifest}");
+        assert!(added.is_file(), "a file that was there before the update stays");
+        let kept = std::fs::read_to_string(&edited).unwrap();
+        assert_eq!(kept, "a local edit the new release ships as is\n", "a local edit stays the user's");
+        assert!(!skills.join("inspan-new").exists(), "a skill the failed release added is gone");
+        assert!(manifest["files"].get("inspan-new/SKILL.md").is_none(), "{manifest}");
+        let link = home.join(".claude/skills/inspan-new");
+        assert!(std::fs::symlink_metadata(&link).is_err(), "its agent link is gone");
+        let k = health(svc.port).expect("the service answers")["skills"].clone();
+        assert_eq!((k["installed"].as_str(), k["serviceStale"].as_bool()), (Some(release), Some(false)), "{k}");
+        assert!(t.contains(&format!("Rolled back to {}", env!("CARGO_PKG_VERSION"))), "{t}");
+        assert!(svc.serves(env!("CARGO_PKG_VERSION")));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_rolled_back_update_keeps_an_agent_link_that_was_there_before() {
+        let svc = installed(&bumps_skills(CRASHES), None).await;
+        let home = svc.env.dir.path().to_path_buf();
+        let link = home.join(".claude/skills/inspan-new");
+        let (mine, target) = (link.clone(), home.join(".agents/skills/inspan-new"));
+        let (out, svc) = tokio::task::spawn_blocking(move || {
+            install_skills(&svc.env);
+            std::fs::create_dir_all(mine.parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(&target, &mine).unwrap();
+            (svc.update(), svc)
+        })
+        .await
+        .unwrap();
+        let t = text(&out);
+        assert!(t.contains("Rolled back to"), "{t}");
+        assert!(!home.join(".agents/skills/inspan-new").exists(), "{t}");
+        assert!(std::fs::symlink_metadata(&link).is_ok(), "the link was the user's: {t}");
+        assert!(svc.serves(env!("CARGO_PKG_VERSION")));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_rolled_back_board_update_records_that_the_skills_sync_failed_too() {
+        let svc = installed(&CRASHES.replace("--version)", "skills) exit 1 ;;\n  --version)"), None).await;
+        let (out, svc) = tokio::task::spawn_blocking(move || {
+            install_skills(&svc.env);
+            board_started(&svc.env, "b1");
+            (svc.env.inspan(&["update", "--port", &svc.port.to_string(), "--progress", "b1"]), svc)
+        })
+        .await
+        .unwrap();
+        assert!(!out.status.success(), "{}", text(&out));
+        let error = recorded(&svc.env).error.unwrap_or_default();
+        assert!(error.contains("Rolled back to"), "{error}");
+        assert!(error.contains("The skills sync to 9.9.9 failed too"), "{error}");
+        assert!(svc.serves(env!("CARGO_PKG_VERSION")));
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn a_failed_board_update_keeps_the_old_service_and_records_why() {
         let svc = installed(CRASHES, None).await;
@@ -1209,6 +1364,35 @@ esac
             "{t}"
         );
         assert_eq!(healthz(svc.port).as_deref(), Some(env!("CARGO_PKG_VERSION")));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_up_to_date_update_clears_stale_skills_from_the_service_it_restarts() {
+        let svc = installed(STUB, None).await;
+        install_skills(&svc.env);
+        let file = svc.env.dir.path().join(".agents/skills/inspan-worker/procedure.md");
+        std::fs::remove_file(&file).unwrap();
+        let normal = serve_old(&svc);
+        std::fs::write(svc.fake().join("service"), normal).unwrap();
+        let (out, svc) = tokio::task::spawn_blocking(move || (up_to_date(&svc, &[]), svc)).await.unwrap();
+        let t = text(&out);
+        assert!(out.status.success(), "{t}");
+        assert!(t.contains("restarting it on") && t.contains("synced the skills"), "{t}");
+        assert!(file.is_file());
+        assert_no_skills_prompt(svc.port);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_up_to_date_update_takes_back_skills_a_newer_release_left_behind() {
+        let svc = installed(STUB, None).await;
+        crate::board::install_skills(svc.env.dir.path(), "9.9.9");
+        let normal = serve_old(&svc);
+        std::fs::write(svc.fake().join("service"), normal).unwrap();
+        let (out, svc) = tokio::task::spawn_blocking(move || (up_to_date(&svc, &[]), svc)).await.unwrap();
+        let t = text(&out);
+        assert!(out.status.success(), "{t}");
+        assert!(t.contains("restarting it on") && t.contains("updated the skills from 9.9.9"), "{t}");
+        assert_no_skills_prompt(svc.port);
     }
 
     #[tokio::test(flavor = "multi_thread")]
