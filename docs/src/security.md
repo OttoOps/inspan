@@ -334,6 +334,49 @@ At most 2 installs run at once, each from its first request to its answer, ZIP
 reading included. Nothing an install returns is stored until the
 page saves a theme through `PUT /api/board/themes/{id}`, which checks it again.
 
+## TypeSafe
+
+With [`typesafe`](config.md#typesafe) on, the service sends the content of a
+question set to TypeSafe: the state, each question's instructions and
+criteria, and any image a caller attaches. That content leaves the machine.
+`https://api.typesafe.ai` may process it in any region, and
+`https://api.us.typesafe.ai` keeps processing in the United States for 1.1
+times the model rate. TypeSafe
+[does not train on inputs or outputs](https://help.typesafe.ai/articles/5974925716)
+and publishes no fixed standard retention period.
+[Zero data retention](https://help.typesafe.ai/articles/9520184411) has to be
+turned on for the organization, so check its settings before you rely on it.
+With `typesafe` off, the default, nothing is sent and no key is read.
+
+- **The key.** `typesafe.apiKey` holds only a `${file:..}` or `${env:..}`
+  reference, and the service refuses the key itself on load, on
+  `inspan config set` and on a Settings save, with an error that names the
+  field without showing its value. The service reads the reference on each
+  call and keeps no copy, so a replaced key is used on the next call and a
+  removed one fails it with `no_key`. The key goes out only in the `Authorization` header,
+  marked sensitive. It never appears in logs, errors, `inspan doctor`, the
+  board, the usage record or `Debug` output, and the service redacts it from
+  any error detail TypeSafe sends back. The board's Settings view masks a key
+  typed into `typesafe.apiKey` as `[redacted]`.
+- **Fixed hosts.** The service connects only to the `baseUrl` it validated,
+  one of the two hosts above, over https. It follows no redirect, which fails
+  the call with `status`, and it ignores proxy settings such as `HTTPS_PROXY`,
+  so the key reaches no other host.
+- **Logs.** Each call logs one line with the model, the question kinds, the
+  body size, the HTTP status, the attempts, the latency and the outcome. It
+  never logs the state, the questions, the answers or the question names.
+  Errors name a question by its number, and a 422 error drops the `input`
+  preview TypeSafe echoes.
+- **Answers.** The service reads at most 8 MiB of an answer and refuses one
+  with a missing or unasked answer name, an answer of the wrong kind or out of
+  range, or a model other than the pinned one.
+- **Images and long context.** The service sends neither danger-zone header
+  unless the caller sets its flag, and refuses a request with an image or a
+  box question when the images flag is off.
+- **Who can call it.** Only service code calls the client, in process, and the
+  board refresh, reconcile and flow polling paths never do. No `execute` code
+  can reach it.
+
 ## The T3 token
 
 The token lives only in the store and in memory. It never enters the sandbox,
