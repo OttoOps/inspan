@@ -924,7 +924,7 @@ GitHub remotes when `flow.repos` is omitted, with `flow.includeRepos` and
 | `maxTicketsTotal` | The config's [ticket cap](config.md#the-ticket-cap) on open board tickets, set even when the launch queue is off. |
 | `active` | The flow tickets that count against `maxTickets`: those in `running` that are not paused, plus unpaused open tickets the flow can't tie to a repository but can't rule out either, such as one in a T3 project it can't read. `0` when the launch queue is off. |
 | `free` | `maxTickets` minus `active`, never below zero and never more than `maxTicketsTotal` minus the open board tickets the [ticket cap](config.md#the-ticket-cap) counts, which leave out epic watchers, nor more than the free [execution slots](config.md#execution-slots) under `maxActiveWork`. |
-| `running` | The flow tickets: `label`, `repo`, `number`, `url`, and the ticket's `thread` and `link`. `thread` is `null` for a launch that hasn't joined yet. A ticket whose issue has closed isn't listed. |
+| `running` | The flow tickets: `label`, `repo`, `number`, `url`, and the ticket's `thread` and `link`, plus `node`, the issue's GitHub node ID, when the ticket recorded one. `thread` is `null` for a launch that hasn't joined yet. A ticket whose issue has closed isn't listed. |
 | `queue` | The ready issues in launch order. |
 | `blocked` | The matching issues held back by an open native or body-parsed blocker, an open `prStack` dependency, a `fileConflict` with a running ticket when `flow.serializeFileConflicts` is enabled, an unresolved blocker reference, a plain `blocked` label, or `blocked: external`, in the same order. |
 | `skipped` | Ready issues kept out of the picks, in the same order: skipped on a launch card, or still open after their own ticket finished. Each comes back once its labels or blockers change. |
@@ -1101,7 +1101,8 @@ either kind while the run is active or paused. Issues outside every run keep `fl
   finished ones and any cancelled run that still holds issues, with
   `progress` counts and each member's `status`:
   `running`, `ready` (queued for a run slot), `waiting`, `stalled`, `skipped`
-  or `done`.
+  or `done`. An epic run also carries `epicNode`, the epic's GitHub node ID,
+  when the run recorded one.
   `progress` counts a `running` member under `blocked` in place of `running`
   while its ticket holds an open blocker or gate card, so `done`, `running`,
   `blocked`, `stalled`, `ready`, `waiting` and `skipped` add up to `total`.

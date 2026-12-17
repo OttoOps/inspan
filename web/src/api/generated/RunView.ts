@@ -5,4 +5,4 @@ import type { RunProgress } from "./RunProgress";
 import type { RunState } from "./RunState";
 import type { RunTarget } from "./RunTarget";
 
-export type RunView = { id: string, target: RunTarget, slots: number, state: RunState, startedAt: string, updatedAt: string, progress: RunProgress, members: Array<RunEntry>, nested?: Array<RunIssue>, held?: Array<string>, };
+export type RunView = { id: string, target: RunTarget, slots: number, state: RunState, startedAt: string, updatedAt: string, progress: RunProgress, members: Array<RunEntry>, nested?: Array<RunIssue>, held?: Array<string>, epicNode?: string, };
