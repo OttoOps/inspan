@@ -179,6 +179,11 @@ pub(crate) fn every_kind_of_key() -> Vec<(&'static str, Value)> {
         ("trackers.hosts.\"jira.acme.example\"", json!("widgets")),
         ("forges.\"gitlab.acme.example\"", json!({"kind": "gitlab", "cli": "glab"})),
         ("forges.\"gitlab.acme.example\".cli", json!("/opt/glab/bin/glab")),
+        ("typesafe.enabled", json!(true)),
+        ("typesafe.apiKey", json!("${env:TYPESAFE_API_KEY}")),
+        ("typesafe.model", json!("jev-1.14.0")),
+        ("typesafe.baseUrl", json!("https://api.us.typesafe.ai")),
+        ("typesafe.timeoutSecs", json!(10)),
     ]
 }
 

@@ -12,6 +12,7 @@ use crate::codehost::RequestedChanges;
 use crate::config::LinkParams;
 use crate::merge_answer::Answered;
 use crate::tokens::RunTokens;
+use crate::usage::ApiCall;
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS kv (
@@ -61,6 +62,10 @@ CREATE TABLE IF NOT EXISTS run_tokens (
   thread TEXT NOT NULL, run TEXT NOT NULL, instance TEXT NOT NULL, driver TEXT, at TEXT NOT NULL,
   input INTEGER, output INTEGER, PRIMARY KEY (thread, run));
 CREATE INDEX IF NOT EXISTS run_tokens_at ON run_tokens (at);
+CREATE TABLE IF NOT EXISTS api_calls (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT, service TEXT NOT NULL, at TEXT NOT NULL, model TEXT NOT NULL,
+  input INTEGER NOT NULL, output INTEGER NOT NULL, latency_ms INTEGER NOT NULL, outcome TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS api_calls_at ON api_calls (at);
 CREATE TABLE IF NOT EXISTS new_issues (
   seq INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL UNIQUE, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS pr_seen (
@@ -4831,6 +4836,52 @@ impl Store {
                 driver,
                 at,
                 tokens: input.zip(output).map(|(i, o)| RunTokens { input: i.max(0) as u64, output: o.max(0) as u64 }),
+            })
+            .collect())
+    }
+
+    pub fn api_call_put(&self, call: &ApiCall, prune_before: &str) -> Result<()> {
+        self.with(|c| {
+            c.execute("DELETE FROM api_calls WHERE at < ?1", [prune_before])?;
+            c.execute(
+                "INSERT INTO api_calls (service, at, model, input, output, latency_ms, outcome)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    call.service,
+                    call.at,
+                    call.model,
+                    call.input_tokens as i64,
+                    call.output_tokens as i64,
+                    call.latency_ms as i64,
+                    call.outcome
+                ],
+            )
+        })?;
+        Ok(())
+    }
+
+    pub fn api_calls(&self, service: &str, since: Option<&str>) -> Result<Vec<ApiCall>> {
+        type Row = (String, String, String, i64, i64, i64, String);
+        let rows: Vec<Row> = self.with(|c| {
+            let mut st = c.prepare(
+                "SELECT service, at, model, input, output, latency_ms, outcome FROM api_calls
+                 WHERE service = ?1 AND (?2 IS NULL OR at >= ?2) ORDER BY at, seq",
+            )?;
+            st.query_map(params![service, since], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))
+            })?
+            .collect()
+        })?;
+        Ok(rows
+            .into_iter()
+            .map(|(service, at, model, input, output, latency, outcome)| ApiCall {
+                service,
+                at,
+                model,
+                input_tokens: input.max(0) as u64,
+                output_tokens: output.max(0) as u64,
+                latency_ms: latency.max(0) as u64,
+                outcome,
             })
             .collect())
     }

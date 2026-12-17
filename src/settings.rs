@@ -57,7 +57,7 @@ impl Wf {
         Ok(SettingsView {
             path: path.to_string_lossy().into_owned(),
             revision: file.revision().clone(),
-            file: file.value().ok(),
+            file: file.value().ok().map(crate::typesafe::mask_key),
             values,
             defaults: effective(&Config::default()),
             running: effective(&running),

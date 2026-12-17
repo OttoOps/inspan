@@ -6,7 +6,9 @@ use anyhow::{Context, Result};
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::clock::{iso, plus_minutes};
 use crate::t3::BoxFut;
+use crate::wf::Wf;
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -128,6 +130,50 @@ impl UsageSource for T3Usage {
             tracing::warn!("could not read T3's instance settings: {e:#}");
             Value::Null
         })
+    }
+}
+
+const API_CALL_KEEP_MINUTES: f64 = 400.0 * 24.0 * 60.0;
+
+/// One call to a paid API that inspan makes itself, such as TypeSafe. It holds no request or answer content.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApiCall {
+    pub service: String,
+    pub at: String,
+    pub model: String,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub latency_ms: u64,
+    pub outcome: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApiTotals {
+    pub calls: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub outcomes: BTreeMap<String, u64>,
+    pub models: BTreeMap<String, u64>,
+}
+
+impl Wf {
+    pub fn record_api_call(&self, call: &ApiCall) -> Result<()> {
+        let before = iso(plus_minutes(self.clock.now(), -API_CALL_KEEP_MINUTES));
+        self.store.api_call_put(call, &before)
+    }
+
+    pub fn api_usage(&self, service: &str, since: Option<&str>) -> Result<ApiTotals> {
+        let mut totals = ApiTotals::default();
+        for call in self.store.api_calls(service, since)? {
+            totals.calls += 1;
+            totals.input_tokens += call.input_tokens;
+            totals.output_tokens += call.output_tokens;
+            *totals.outcomes.entry(call.outcome).or_default() += 1;
+            *totals.models.entry(call.model).or_default() += 1;
+        }
+        Ok(totals)
     }
 }
 
