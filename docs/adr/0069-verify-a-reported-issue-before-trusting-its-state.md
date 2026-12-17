@@ -56,24 +56,28 @@ Chosen: the third option. Each report keeps a `github` record with its
 the node ids of the issue and its repository, the `owner/repo` and number
 GitHub last gave, `closedAt`, and the last 16 state changes.
 
-- **Identity.** Once a report has a node id, a read verifies it only when it
-  returns that node id. Until then, a read verifies it only when it names the
-  report's own repository and number and describes an issue GitHub created in
-  the hour before the report, with one minute allowed for a reporting
-  machine's clock running behind GitHub's. A thread reports an issue right
-  after filing it, so the hour is generous for a real report. An older
+- **Identity.** A report `wf.fileIssues` files takes its node id from GitHub's
+  answer to the create. Once a report has a node id, a read verifies it only
+  when it returns that node id. Until then, a read verifies it only when it
+  names the report's own repository and number and describes an issue GitHub
+  created in the hour before the report, with one minute allowed for a
+  reporting machine's clock running behind GitHub's. A thread reports an issue
+  right after filing it, so the hour is generous for a real report. An older
   repository renamed into the slug, or a new one that took it after the
-  report, answers with an issue created outside that hour. Any other answer is an
-  identity miss, so the report keeps its last known state, and a report no
+  report, answers with an issue created outside that hour. Any other answer is
+  an identity miss, so the report keeps its last known state, and a report no
   read has verified stays `unknown`.
 - **State.** Only a verified read changes `state` and `checkedAt`. A failed
   read, an issue GitHub cannot find and an identity miss each keep the last
   known state and set `stale: {since, last, reason}`, where `since` is when
   the first of those reads was sent, `last` when the newest was, and `reason`
-  is the kind of the newest. A verified read clears `stale` only when no
-  failed read was sent after it. A read sent no later than the last verified
-  one changes nothing, because two reads sent in the same second can't be
-  ordered, so reads that finish out of order can't move the state back.
+  is the kind of the newest. Failed reads sent in the same second keep the
+  greater reason, in the order `failed`, `notFound`, `identity`, so a replay
+  changes nothing. A verified read clears `stale` only when no failed read was
+  sent after it, and otherwise keeps the first failure sent after it. A read
+  sent no later than the last verified one changes nothing, because two reads
+  sent in the same second can't be ordered, so reads that finish out of order
+  can't move the state back.
 - **Legacy reports.** Stored reports have no `github` record, so they read as
   `unknown`, and the migration infers nothing from coverage, pull requests or
   age.
@@ -87,9 +91,15 @@ GitHub last gave, `closedAt`, and the last 16 state changes.
   filing time, thread, dismissal and `github` record, where before it started
   a new entry. An older release could leave a launched report and a newer
   report of the same issue side by side. Launching the newer one keeps both,
-  with the first under the issue's key. Launching a verified report
-  hands its node id to the launch, which then stops if the slug no longer
-  names that issue.
+  with the first under the issue's key, and a read of the issue reaches both.
+  Launching a verified report hands its node id to the launch, which then
+  stops if the slug no longer names that issue.
+- **Matching a new report.** A new report matches a stored one by its slug, or
+  by the `owner/repo` and number GitHub moved it to. When the new report comes
+  with a node id, from `wf.fileIssues`, a stored report verified as another
+  node is another issue: it isn't brought back from the launched reports, and
+  one on the new issues is set aside under its id so the new report gets its
+  own entry.
 
 ### Consequences
 
@@ -106,9 +116,11 @@ GitHub last gave, `closedAt`, and the last 16 state changes.
 - Bad: a repository renamed into the slug, whose issue of that number GitHub
   created in the hour before the report, still verifies. That window is the
   risk left.
-- Neutral: a new report still matches a stored one by its slug, as before, so
-  a report of the new issue at a reused slug reads as already reported until
-  the reads can match reports by node id.
+- Neutral: a `wf.issue` report comes with no node id, so at a reused slug it
+  still matches the stored report, as before: the call reads as already
+  reported, or brings the launched report back. That report keeps its own node
+  id, so a read of the slug marks it `stale` with reason `identity` and never
+  gives it the new issue's state.
 - Neutral: no read runs yet, so every report reads `unknown` until the second
   change merges.
 

@@ -2724,7 +2724,11 @@ label, ignoring case. The label leaves out the owner, so an issue in another
 owner's repo of the same name counts as having that ticket. If a ticket's
 launch is dropped before the ticket joins, the issue is left with no ticket,
 so reporting it again brings back the first entry with its id, time, thread,
-dismissal and `github` record.
+dismissal and `github` record. Reporting an issue under the `owner/repo` and
+number GitHub moved it to also matches its entry. A `wf.fileIssues` report
+knows the new issue's node id, so an entry verified as another issue at the
+same slug doesn't match: a launched one stays launched, and one on the list
+stays under its id beside the new entry.
 
 - **Launch** runs `wf.launchTicket` for the entry's issue, with its title as
   the ticket's title. When the launch succeeds, the entry leaves the list and
@@ -2759,8 +2763,8 @@ describes:
 |---|---|
 | `state` | `open`, `closed` or `unknown`. An entry that no read has checked is `unknown`, and so is every entry filed before inspan kept this record |
 | `checkedAt` | the ISO time of the read that last checked the issue, or `null`. The entry's `checkedAtLocal` gives the same time on the local clock |
-| `stale` | `{since, last, reason}` while reads after `checkedAt` have not checked the issue, else `null`. `since` is when the first of those reads was sent, and `last` when the newest was. `reason` is the kind of the newest: `failed` when the read failed or came back incomplete, `notFound` when GitHub could not find the issue, as when it was deleted or access to it was lost, or `identity` when GitHub answered about another issue |
-| `nodeId`, `repoId` | GitHub's node ids for the issue and its repository, from the first read that checked it |
+| `stale` | `{since, last, reason}` while reads after `checkedAt` have not checked the issue, else `null`. `since` is when the first of those reads was sent, and `last` when the newest was. `reason` is the kind of the newest: `failed` when the read failed or came back incomplete, `notFound` when GitHub could not find the issue, as when it was deleted or access to it was lost, or `identity` when GitHub answered about another issue. Of failed reads sent in the same second, the reason later in that list wins |
+| `nodeId`, `repoId` | GitHub's node ids for the issue and its repository, from GitHub's answer when `wf.fileIssues` filed the issue, else from the first read that checked it |
 | `repo`, `number` | the `owner/repo` and number GitHub gave at the last check. After a rename or transfer they differ from the entry's own |
 | `closedAt` | GitHub's close time at the last close inspan saw. It stays when the issue reopens |
 | `history` | each state change inspan saw, oldest first, as `{state, seenAt}`, up to the last 16 |

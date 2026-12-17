@@ -5091,8 +5091,9 @@ impl Store {
     }
 
     /// Put a launched report back on the new issues under its first id, when the issue has no
-    /// ticket any more; `None` when there is no launched report to put back.
-    pub fn new_issue_restore_launched(&self, key: &str) -> Result<Option<(i64, NewIssue)>> {
+    /// ticket any more; `None` when there is no launched report to put back, or when `node`, the
+    /// new report's GitHub node id, shows the launched one was another issue.
+    pub fn new_issue_restore_launched(&self, key: &str, node: Option<&str>) -> Result<Option<(i64, NewIssue)>> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let n = tx.execute(
@@ -5100,8 +5101,9 @@ impl Store {
              SELECT CASE WHEN l.seq IS NULL OR EXISTS (SELECT 1 FROM new_issues n WHERE n.seq = l.seq) THEN NULL
                          ELSE l.seq END, l.key, l.data
              FROM launched_reports l
-             WHERE l.key = ?1 AND NOT EXISTS (SELECT 1 FROM new_issues n WHERE n.key = l.key)",
-            [key],
+             WHERE l.key = ?1 AND NOT EXISTS (SELECT 1 FROM new_issues n WHERE n.key = l.key)
+               AND coalesce(json_extract(l.data, '$.github.nodeId') = ?2, 1)",
+            params![key, node],
         )?;
         if n == 0 {
             return Ok(None);
@@ -5113,24 +5115,42 @@ impl Store {
         Ok(Some((seq, serde_json::from_str(&data)?)))
     }
 
-    /// Apply one GitHub read to the report stored under its key, on the new issues or among the
-    /// launched reports, touching nothing but the report's `github` record. True when it changed.
+    /// Set aside the report on the new issues under `key` when its verified node id is not `node`,
+    /// so a new report of the issue now at that slug can take the key. True when one moved.
+    pub fn new_issue_set_aside_other(&self, key: &str, node: &str) -> Result<bool> {
+        let n = self.with(|c| {
+            c.execute(
+                "UPDATE new_issues SET key = key || ' n' || seq
+                 WHERE key = ?1 AND json_extract(data, '$.github.nodeId') != ?2",
+                params![key, node],
+            )
+        })?;
+        Ok(n > 0)
+    }
+
+    /// Apply one GitHub read to every report stored under its key, or set aside beside it, on the
+    /// new issues or among the launched reports, touching nothing but each report's `github`
+    /// record. True when one changed.
     pub fn new_issue_apply_read(&self, read: &ReportRead) -> Result<bool> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let mut changed = false;
         for table in ["new_issues", "launched_reports"] {
-            let raw: Option<String> = tx
-                .query_row(&format!("SELECT data FROM {table} WHERE key = ?1"), [&read.key], |r| r.get(0))
-                .optional()?;
-            let Some(raw) = raw else { continue };
-            let report: NewIssue = serde_json::from_str(&raw)?;
-            let Some(github) = crate::report_state::apply(&report, read) else { continue };
-            tx.execute(
-                &format!("UPDATE {table} SET data = json_set(data, '$.github', json(?2)) WHERE key = ?1"),
-                params![read.key, serde_json::to_string(&github)?],
-            )?;
-            changed = true;
+            let rows: Vec<(String, String)> = {
+                let mut st = tx.prepare(&format!(
+                    "SELECT key, data FROM {table} WHERE key = ?1 OR substr(key, 1, length(?1) + 2) = ?1 || ' n'"
+                ))?;
+                st.query_map([&read.key], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
+            };
+            for (key, raw) in rows {
+                let report: NewIssue = serde_json::from_str(&raw)?;
+                let Some(github) = crate::report_state::apply(&report, read) else { continue };
+                tx.execute(
+                    &format!("UPDATE {table} SET data = json_set(data, '$.github', json(?2)) WHERE key = ?1"),
+                    params![key, serde_json::to_string(&github)?],
+                )?;
+                changed = true;
+            }
         }
         self.commit(tx)?;
         Ok(changed)
@@ -5144,9 +5164,10 @@ impl Store {
     /// moving between the two is in exactly one.
     pub fn reports(&self) -> Result<Reports> {
         let (fresh, launched): (Vec<(i64, String)>, Vec<String>) = self.with(|c| {
-            let mut st = c.prepare("SELECT seq, data FROM new_issues ORDER BY seq")?;
+            let tx = c.unchecked_transaction()?;
+            let mut st = tx.prepare("SELECT seq, data FROM new_issues ORDER BY seq")?;
             let fresh = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
-            let mut st = c.prepare("SELECT data FROM launched_reports ORDER BY rowid")?;
+            let mut st = tx.prepare("SELECT data FROM launched_reports ORDER BY rowid")?;
             let launched = st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
             Ok((fresh, launched))
         })?;
@@ -5421,12 +5442,12 @@ mod tests {
         assert_eq!(store.launched_reports().unwrap()[0].github.state, ReportState::Unknown);
 
         assert!(store.new_issue_launch("acme/widgets#4").unwrap());
-        assert_eq!(store.new_issue_restore_launched("acme/widgets#4").unwrap(), Some((3, report)));
-        assert_eq!(store.new_issue_restore_launched("acme/widgets#4").unwrap(), None, "already back");
-        let (fresh, _) = store.new_issue_restore_launched("acme/widgets#5").unwrap().unwrap();
+        assert_eq!(store.new_issue_restore_launched("acme/widgets#4", None).unwrap(), Some((3, report)));
+        assert_eq!(store.new_issue_restore_launched("acme/widgets#4", None).unwrap(), None, "already back");
+        let (fresh, _) = store.new_issue_restore_launched("acme/widgets#5", None).unwrap().unwrap();
         assert!(fresh > 3, "a report launched before ids were kept comes back under a new one: {fresh}");
         assert!(store.launched_reports().unwrap().is_empty());
-        assert_eq!(store.new_issue_restore_launched("acme/widgets#6").unwrap(), None);
+        assert_eq!(store.new_issue_restore_launched("acme/widgets#6", None).unwrap(), None);
     }
 
     #[test]
@@ -5443,9 +5464,44 @@ mod tests {
         assert!(store.new_issue_launch("acme/widgets#4").unwrap());
         let threads: Vec<String> = store.launched_reports().unwrap().into_iter().map(|i| i.thread).collect();
         assert_eq!(threads, ["th-first", "th-later"]);
-        let (seq, back) = store.new_issue_restore_launched("acme/widgets#4").unwrap().unwrap();
+        let failed = ReportRead {
+            key: "acme/widgets#4".into(),
+            asked: "acme/widgets".into(),
+            at: "2026-11-17T13:00:00Z".into(),
+            outcome: crate::report_state::ReadOutcome::Failed,
+        };
+        assert!(store.new_issue_apply_read(&failed).unwrap());
+        assert!(store.launched_reports().unwrap().iter().all(|i| i.github.stale.is_some()), "a read reaches both");
+        let (seq, back) = store.new_issue_restore_launched("acme/widgets#4", None).unwrap().unwrap();
         assert_eq!((seq, back.thread.as_str()), (2, "th-first"));
         assert_eq!(store.launched_reports().unwrap().len(), 1, "the later report stays launched");
+    }
+
+    #[test]
+    fn a_report_of_another_node_at_the_slug_neither_restores_nor_takes_the_stored_one() {
+        let store = Store::open_memory().unwrap();
+        let verified =
+            legacy_report(4).replace(r#""dismissedAt":null"#, r#""dismissedAt":null,"github":{"nodeId":"I_old"}"#);
+        store
+            .with(|c| {
+                c.execute(
+                    "INSERT INTO launched_reports (key, data, seq) VALUES ('acme/widgets#4', ?1, 2)",
+                    [&verified],
+                )?;
+                c.execute("INSERT INTO new_issues (seq, key, data) VALUES (3, 'acme/widgets#5', ?1)", [&verified])?;
+                c.execute(
+                    "INSERT INTO new_issues (seq, key, data) VALUES (4, 'acme/widgets#6', ?1)",
+                    [legacy_report(6)],
+                )
+            })
+            .unwrap();
+        assert_eq!(store.new_issue_restore_launched("acme/widgets#4", Some("I_new")).unwrap(), None);
+        assert!(store.new_issue_restore_launched("acme/widgets#4", Some("I_old")).unwrap().is_some());
+        assert!(!store.new_issue_set_aside_other("acme/widgets#5", "I_old").unwrap());
+        assert!(!store.new_issue_set_aside_other("acme/widgets#6", "I_new").unwrap(), "an unverified report stays");
+        assert!(store.new_issue_set_aside_other("acme/widgets#5", "I_new").unwrap());
+        assert_eq!(store.new_issue_by_key("acme/widgets#5").unwrap(), None);
+        assert!(store.new_issue_get(3).unwrap().is_some(), "the set-aside report keeps its id");
     }
 
     #[test]
