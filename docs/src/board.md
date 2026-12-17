@@ -1355,9 +1355,9 @@ the editor has moved on. A launch with no failed line clears the choices it
 was sent with, unless you changed them since, and so does closing the
 drawer, so the next launch uses your saved settings. A launch you asked for
 while dictation was still transcribing keeps the choices you had when you
-asked. If the issues or their projects change before the transcript comes
-in, whether you type, pick another project, or a Flow queue or graph row's
-Launch action adds an issue, nothing launches until you press Launch again.
+asked. If you change the issues or pick another project before the
+transcript comes in, or a Flow queue or graph row's Launch action adds an
+issue, nothing launches until you press Launch again.
 None of this writes to `workflow.json`, `config.json`, `.inspan.json` or
 `AGENTS.md`.
 
