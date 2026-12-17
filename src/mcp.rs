@@ -111,16 +111,28 @@ fn with_namespaces(text: &str, servers: &[Described]) -> String {
     }
 }
 
+pub const SEARCH_TYPESAFE: &str = r#"kind "typesafe": typesafe.ask, which asks TypeSafe's Jev model; called in execute as typesafe.ask(input) and billed per call."#;
+
+pub const EXECUTE_TYPESAFE: &str = r#"One more global: typesafe: typesafe.ask({ state, questions }) asks TypeSafe's Jev model and is billed per call; search kind "typesafe" for its signature. tools.call doesn't reach it."#;
+
 pub fn tools() -> Value {
     tools_with(&[])
 }
 
 pub fn tools_with(servers: &[Described]) -> Value {
+    tools_for(servers, false)
+}
+
+pub fn tools_for(servers: &[Described], typesafe: bool) -> Value {
+    let with = |text: &str, extra: &str| {
+        let text = with_namespaces(text, servers);
+        if typesafe { format!("{text}\n\n{extra}") } else { text }
+    };
     json!([
         {
             "name": "search",
             "title": "Search the Code Mode API",
-            "description": with_namespaces(SEARCH_DESCRIPTION, servers),
+            "description": with(SEARCH_DESCRIPTION, SEARCH_TYPESAFE),
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -134,7 +146,7 @@ pub fn tools_with(servers: &[Described]) -> Value {
         {
             "name": "execute",
             "title": "Run code against T3 Code and MCP servers",
-            "description": with_namespaces(EXECUTE_DESCRIPTION, servers),
+            "description": with(EXECUTE_DESCRIPTION, EXECUTE_TYPESAFE),
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -214,9 +226,10 @@ pub(crate) async fn handle_connection(
             )
         }
         "ping" => ok(id, json!({})),
-        "tools/list" => {
-            ok(id, json!({"tools": app.map_or_else(|| json!([]), |app| tools_with(&app.upstreams.descriptions()))}))
-        }
+        "tools/list" => ok(
+            id,
+            json!({"tools": app.map_or_else(|| json!([]), |app| tools_for(&app.upstreams.descriptions(), app.typesafe_in_sandbox(&app.upstreams.namespaces())))}),
+        ),
         "tools/call" => {
             let Some(app) = app else { return Some(err(id, -32601, FALLBACK)) };
             let name = params["name"].as_str().unwrap_or("");

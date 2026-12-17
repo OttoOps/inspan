@@ -1726,7 +1726,8 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                     serde_json::from_str(&cached)?
                 }
             };
-            let cat = Catalog::build(&tools);
+            let mut cat = Catalog::build(&tools);
+            cat.entries.push(inspan::catalog::typesafe_ask());
             let decls = cat.declarations();
             println!("{decls}");
             let raw = serde_json::to_string(&tools)?.len();

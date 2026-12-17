@@ -143,6 +143,7 @@ pub enum PrCounts {
 pub struct FakeT3 {
     state: Mutex<State>,
     tools: Vec<Value>,
+    listed: std::sync::atomic::AtomicUsize,
 }
 
 pub struct LimitedHarness {
@@ -677,6 +678,10 @@ impl FakeT3 {
         self.st().calls.clone()
     }
 
+    pub fn tool_lists(&self) -> usize {
+        self.listed.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     fn handle(&self, tool: &str, args: &Value) -> Result<(Value, String), T3Error> {
         let mut st = self.st();
         let session = st.session_id();
@@ -1035,7 +1040,11 @@ impl T3Client for FakeT3 {
     }
 
     fn list_tools(&self) -> BoxFut<'_, Result<Vec<Value>, T3Error>> {
-        Box::pin(async move { Ok(self.tools.clone()) })
+        self.listed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Box::pin(async move {
+            tokio::task::yield_now().await;
+            Ok(self.tools.clone())
+        })
     }
 
     fn redact(&self, text: String) -> String {

@@ -1187,6 +1187,14 @@ impl Config {
             app.validate()?;
         }
         self.typesafe.validate()?;
+        if self.typesafe.in_sandbox()
+            && self.upstreams.iter().any(|u| u.enabled && u.name == crate::typesafe_sandbox::NAMESPACE)
+        {
+            return Err(invalid(
+                "typesafe.sandbox",
+                "typesafe.sandbox can't be on while an upstream is named typesafe: rename or disable that upstream first",
+            ));
+        }
         Ok(())
     }
 

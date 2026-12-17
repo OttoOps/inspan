@@ -709,6 +709,31 @@ pub fn builtins() -> Vec<Entry> {
     ]
 }
 
+const TYPESAFE_QUESTION: &str = r#"{ type: "noul"; instructions?: unknown; criteria?: { true?: unknown; false?: unknown } } | { type: "choice"; instructions?: unknown; criteria: Record<string, unknown> } | { type: "score"; instructions?: unknown; criteria: unknown[] } | { type: "box"; instructions?: unknown }"#;
+const TYPESAFE_ANSWER: &str = r#"{ type: "noul"; noul: number } | { type: "choice"; choice: string; confidence: number; probabilities: Record<string, number> } | { type: "score"; score: number; confidence: number; legend: Record<string, unknown>; probabilities: Record<string, number> } | { type: "box"; box: { top: number; bottom: number; left: number; right: number }; confidence: number | null }"#;
+
+pub fn typesafe_ask() -> Entry {
+    let signature = format!(
+        "typesafe.ask(input: {{ state: string | object | unknown[]; questions: Record<string, {TYPESAFE_QUESTION}>; model?: string; assets?: Record<string, {{ format: \"png\" | \"jpg\" | \"jpeg\"; data_base64: string }}>; images?: boolean; longContext?: boolean; timeoutMs?: number }}): Promise<{{ model: string; answers: Record<string, {TYPESAFE_ANSWER}>; usage: {{ input_tokens: number; output_tokens: number }} }}>;"
+    );
+    builtin(
+        "typesafe.ask",
+        "typesafe",
+        "Ask TypeSafe's Jev model a bounded question set through the System One API and get one typed answer per question name, with no T3 thread. Listed only while the user has turned on both typesafe.enabled and typesafe.sandbox. The service sends the request with its own key to the configured TypeSafe host; the input carries content only, never a URL, header or key, and any other field is refused. The state and every question leave the machine, and each call is billed and counted in the usage record. A call ends within the shortest of timeoutMs, the run's timeout_ms and typesafe.timeoutSecs, retries included. images allows assets and box questions, longContext allows long-context requests; both are off unless set. A failure throws an Error named TypesafeError whose code is disabled, no_key, unauthorized, insufficient_credits, rate_limited (with retryAfterMs when TypeSafe sent one), overloaded, invalid, too_large, timeout, transport, status or bad_response.",
+        &signature,
+        obj(
+            json!({"state": {"description": "the content to judge: a string, an object or an array"},
+                   "questions": {"type": "object", "description": "question name to a noul, choice, score or box question", "additionalProperties": {"type": "object"}},
+                   "model": {"type": "string", "description": "a TypeSafe model ID; default typesafe.model"},
+                   "assets": {"type": "object", "description": "image name to { format, data_base64 }; needs images", "additionalProperties": {"type": "object"}},
+                   "images": {"type": "boolean", "description": "allow assets and box questions"},
+                   "longContext": {"type": "boolean", "description": "allow a long-context request"},
+                   "timeoutMs": {"type": "integer", "minimum": 1, "description": "a shorter deadline for this call"}}),
+            &["state", "questions"],
+        ),
+    )
+}
+
 const SKILLS: &str = "{ release: string; installed: string | null; present: boolean; current: boolean; fix: string | null; foreign: { tool: string; lock: string | null; commit: string | null; skills: string[]; matchesRelease: boolean; differingFiles: number } | null; missingSteps: { id: string; kind: \"auto\" | \"interview\"; since: string; slot?: string; fix: string }[]; configState: \"absent\" | \"legacy\" | \"recorded\" | \"problem\" | null; problem?: string; fixes: string[]; error?: string }";
 
 const SLOT_SKILL: &str = "{ ref: string; status: \"ok\" | \"ambiguous\" | \"missing\"; name?: string; path?: string | null; where?: string; invoke?: \"skill\" | \"inline\"; others?: string[]; how?: string } | null";
@@ -847,6 +872,11 @@ impl Catalog {
         }
         self.json = serde_json::to_string(&self.entries).expect("catalog serializes");
         self
+    }
+
+    pub fn json_with(&self, extra: &[Entry]) -> String {
+        let all: Vec<&Entry> = self.entries.iter().chain(extra).collect();
+        serde_json::to_string(&all).expect("catalog serializes")
     }
 
     pub fn tools_of(&self, ns: &str) -> Vec<&str> {
