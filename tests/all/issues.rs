@@ -127,11 +127,16 @@ async fn new_issues_survive_a_restart() {
     assert_eq!(again["reason"], "reported");
 }
 
+fn key_number(key: &str) -> u64 {
+    key.rsplit('#').next().unwrap().parse().unwrap()
+}
+
 fn read_of(key: &str, asked: &str, at: &str, closed: bool) -> ReportRead {
-    let number = key.rsplit('#').next().unwrap().parse().unwrap();
+    let number = key_number(key);
     ReportRead {
         key: key.into(),
         asked: asked.into(),
+        number,
         at: at.into(),
         outcome: ReadOutcome::Found(IssueFacts {
             node_id: format!("I_{asked}#{number}"),
@@ -146,7 +151,13 @@ fn read_of(key: &str, asked: &str, at: &str, closed: bool) -> ReportRead {
 }
 
 fn failed_read(key: &str, at: &str) -> ReportRead {
-    ReportRead { key: key.into(), asked: "Acme/widgets".into(), at: at.into(), outcome: ReadOutcome::Failed }
+    ReportRead {
+        key: key.into(),
+        asked: "Acme/widgets".into(),
+        number: key_number(key),
+        at: at.into(),
+        outcome: ReadOutcome::Failed,
+    }
 }
 
 #[tokio::test]
@@ -165,7 +176,7 @@ async fn reports_read_unknown_until_github_verifies_them_by_their_full_repositor
         read_of("acme/widgets#41", "Acme/widgets", &at(30), true),
         read_of("other/widgets#41", "Acme/widgets", &at(30), true),
     ];
-    assert_eq!(h.app.wf.apply_report_reads(&reads).await.unwrap(), 2);
+    assert_eq!(h.app.wf.apply_report_reads(&reads).await.unwrap(), 1);
     let s = snapshot(&h);
     let by_repo = |repo: &str| s["newIssues"].as_array().unwrap().iter().find(|i| i["repo"] == repo).unwrap().clone();
     let acme = by_repo("Acme/widgets");
@@ -176,9 +187,9 @@ async fn reports_read_unknown_until_github_verifies_them_by_their_full_repositor
     assert_eq!(acme["github"]["repo"], "Acme/widgets");
     assert_eq!(acme["github"]["history"], json!([{"state": "closed", "seenAt": at(30)}]));
     let other = by_repo("Other/widgets");
-    assert_eq!(other["github"]["state"], "unknown", "another owner's widgets#41 is another issue: {other}");
+    assert_eq!(other["github"]["state"], "unknown", "a read of Acme/widgets#41 says nothing about Other's: {other}");
     assert_eq!(other["github"]["nodeId"], Value::Null);
-    assert_eq!(other["github"]["stale"], json!({"since": at(30), "last": at(30), "reason": "identity"}));
+    assert_eq!(other["github"]["stale"], Value::Null);
     assert_eq!(h.app.wf.apply_report_reads(&reads).await.unwrap(), 0, "the same reads again change nothing");
 }
 
@@ -230,6 +241,7 @@ fn found_as(key: &str, asked: &str, at: &str, node: &str, repo: &str, number: u6
     ReportRead {
         key: key.into(),
         asked: asked.into(),
+        number: key_number(key),
         at: at.into(),
         outcome: ReadOutcome::Found(IssueFacts {
             node_id: node.into(),
@@ -259,26 +271,29 @@ async fn an_issue_wf_file_issues_files_is_reported_with_its_node() {
 }
 
 #[tokio::test]
-async fn a_filed_issue_at_a_slug_whose_report_names_another_node_gets_its_own_entry() {
+async fn a_filed_issue_is_not_given_a_dropped_launch_report_of_another_node() {
     let h = H::new();
+    map_widgets(&h);
     h.github.add_repo("Acme/widgets");
     result(&h.exec_as(WORKER, "async () => wf.issue({ url: 'Acme/widgets#1', title: 'Before the rename' })").await);
-    h.app
-        .wf
-        .apply_report_reads(&[found_as("acme/widgets#1", "Acme/widgets", &at(30), "I_old", "Acme/widgets", 1)])
-        .await
-        .unwrap();
+    let verified = found_as("acme/widgets#1", "Acme/widgets", &at(30), "I_old", "Acme/widgets", 1);
+    h.app.wf.apply_report_reads(&[verified]).await.unwrap();
+    result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#1' })").await);
+    let p = h.app.store.pending_all().unwrap().remove(0);
+    h.app.wf.drop_launch(&p.label, p.launch_id.as_deref().unwrap()).await.unwrap();
+
     let r = result(
         &h.exec_as(TICKET, r#"async () => wf.fileIssues({ repo: "Acme/widgets", issues: [{ title: "Filed" }] })"#)
             .await,
     );
     let reported = &r["issues"][0]["reported"];
     assert_eq!(reported["added"], true, "{r}");
+    assert_eq!(reported["restored"], Value::Null);
     assert_eq!(reported["issue"]["id"], "n2");
-    assert_eq!(new_ids(&snapshot(&h)["newIssues"]), [json!("n2"), json!("n1")], "the first report is kept");
-    let first = h.app.store.new_issue_get(1).unwrap().unwrap();
-    assert_eq!(first.title.as_deref(), Some("Before the rename"));
-    assert_eq!(first.github.node_id.as_deref(), Some("I_old"));
+    assert_eq!(reported["issue"]["thread"], TICKET);
+    let launched = h.app.store.launched_reports().unwrap();
+    assert_eq!(launched.len(), 1, "the first report stays launched");
+    assert_eq!(launched[0].github.node_id.as_deref(), Some("I_old"));
 }
 
 #[tokio::test]

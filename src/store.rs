@@ -5115,22 +5115,9 @@ impl Store {
         Ok(Some((seq, serde_json::from_str(&data)?)))
     }
 
-    /// Set aside the report on the new issues under `key` when its verified node id is not `node`,
-    /// so a new report of the issue now at that slug can take the key. True when one moved.
-    pub fn new_issue_set_aside_other(&self, key: &str, node: &str) -> Result<bool> {
-        let n = self.with(|c| {
-            c.execute(
-                "UPDATE new_issues SET key = key || ' n' || seq
-                 WHERE key = ?1 AND json_extract(data, '$.github.nodeId') != ?2",
-                params![key, node],
-            )
-        })?;
-        Ok(n > 0)
-    }
-
-    /// Apply one GitHub read to every report stored under its key, or set aside beside it, on the
-    /// new issues or among the launched reports, touching nothing but each report's `github`
-    /// record. True when one changed.
+    /// Apply one GitHub read to every report stored under its key, or kept beside it among the
+    /// launched reports, touching nothing but each report's `github` record. A report the read did
+    /// not ask about stays as it is. True when one changed.
     pub fn new_issue_apply_read(&self, read: &ReportRead) -> Result<bool> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -5467,6 +5454,7 @@ mod tests {
         let failed = ReportRead {
             key: "acme/widgets#4".into(),
             asked: "acme/widgets".into(),
+            number: 4,
             at: "2026-11-17T13:00:00Z".into(),
             outcome: crate::report_state::ReadOutcome::Failed,
         };
@@ -5478,30 +5466,59 @@ mod tests {
     }
 
     #[test]
-    fn a_report_of_another_node_at_the_slug_neither_restores_nor_takes_the_stored_one() {
+    fn a_launched_report_of_another_node_is_not_brought_back() {
         let store = Store::open_memory().unwrap();
         let verified =
             legacy_report(4).replace(r#""dismissedAt":null"#, r#""dismissedAt":null,"github":{"nodeId":"I_old"}"#);
         store
             .with(|c| {
-                c.execute(
-                    "INSERT INTO launched_reports (key, data, seq) VALUES ('acme/widgets#4', ?1, 2)",
-                    [&verified],
-                )?;
-                c.execute("INSERT INTO new_issues (seq, key, data) VALUES (3, 'acme/widgets#5', ?1)", [&verified])?;
-                c.execute(
-                    "INSERT INTO new_issues (seq, key, data) VALUES (4, 'acme/widgets#6', ?1)",
-                    [legacy_report(6)],
-                )
+                c.execute("INSERT INTO launched_reports (key, data, seq) VALUES ('acme/widgets#4', ?1, 2)", [&verified])
             })
             .unwrap();
         assert_eq!(store.new_issue_restore_launched("acme/widgets#4", Some("I_new")).unwrap(), None);
         assert!(store.new_issue_restore_launched("acme/widgets#4", Some("I_old")).unwrap().is_some());
-        assert!(!store.new_issue_set_aside_other("acme/widgets#5", "I_old").unwrap());
-        assert!(!store.new_issue_set_aside_other("acme/widgets#6", "I_new").unwrap(), "an unverified report stays");
-        assert!(store.new_issue_set_aside_other("acme/widgets#5", "I_new").unwrap());
-        assert_eq!(store.new_issue_by_key("acme/widgets#5").unwrap(), None);
-        assert!(store.new_issue_get(3).unwrap().is_some(), "the set-aside report keeps its id");
+    }
+
+    #[test]
+    fn a_read_reaches_only_the_reports_it_asked_about() {
+        use crate::report_state::{IssueFacts, ReadOutcome, ReportState};
+        let store = Store::open_memory().unwrap();
+        let moved = legacy_report(4).replace(
+            r#""dismissedAt":null"#,
+            r#""dismissedAt":null,"github":{"nodeId":"I_A","repo":"acme/gadgets","number":9}"#,
+        );
+        store
+            .with(|c| {
+                c.execute("INSERT INTO launched_reports (key, data, seq) VALUES ('acme/widgets#4', ?1, 2)", [&moved])?;
+                c.execute(
+                    "INSERT INTO new_issues (seq, key, data) VALUES (3, 'acme/widgets#4', ?1)",
+                    [legacy_report(4)],
+                )
+            })
+            .unwrap();
+        let read = |repo: &str, number: u64, node: &str| ReportRead {
+            key: "acme/widgets#4".into(),
+            asked: repo.into(),
+            number,
+            at: "2026-11-17T13:00:00Z".into(),
+            outcome: ReadOutcome::Found(IssueFacts {
+                node_id: node.into(),
+                repo_id: "R_1".into(),
+                repo: repo.into(),
+                number,
+                closed: true,
+                closed_at: None,
+                created_at: "2026-11-17T11:30:00Z".into(),
+            }),
+        };
+        assert!(store.new_issue_apply_read(&read("acme/gadgets", 9, "I_A")).unwrap());
+        assert_eq!(store.launched_reports().unwrap()[0].github.state, ReportState::Closed);
+        let fresh = store.new_issue_by_key("acme/widgets#4").unwrap().unwrap().1;
+        assert_eq!(fresh.github, ReportGithub::default(), "a read of where A moved says nothing about B");
+        assert!(store.new_issue_apply_read(&read("acme/widgets", 4, "I_B")).unwrap());
+        let fresh = store.new_issue_by_key("acme/widgets#4").unwrap().unwrap().1;
+        assert_eq!(fresh.github.node_id.as_deref(), Some("I_B"));
+        assert_eq!(store.launched_reports().unwrap()[0].github.stale, None, "a read of B's slug says nothing about A");
     }
 
     #[test]
@@ -5525,6 +5542,7 @@ mod tests {
         let read = |n: u64| ReportRead {
             key: format!("acme/widgets#{n}"),
             asked: "acme/widgets".into(),
+            number: n,
             at: "2026-11-17T13:00:00Z".into(),
             outcome: ReadOutcome::Found(IssueFacts {
                 node_id: format!("I_{n}"),

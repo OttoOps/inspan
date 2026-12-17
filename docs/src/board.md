@@ -2726,9 +2726,8 @@ launch is dropped before the ticket joins, the issue is left with no ticket,
 so reporting it again brings back the first entry with its id, time, thread,
 dismissal and `github` record. Reporting an issue under the `owner/repo` and
 number GitHub moved it to also matches its entry. A `wf.fileIssues` report
-knows the new issue's node id, so an entry verified as another issue at the
-same slug doesn't match: a launched one stays launched, and one on the list
-stays under its id beside the new entry.
+knows the new issue's node id, so a launched entry verified as another issue at
+the same slug stays launched, and the new issue gets its own entry.
 
 - **Launch** runs `wf.launchTicket` for the entry's issue, with its title as
   the ticket's title. When the launch succeeds, the entry leaves the list and
@@ -2763,7 +2762,7 @@ describes:
 |---|---|
 | `state` | `open`, `closed` or `unknown`. An entry that no read has checked is `unknown`, and so is every entry filed before inspan kept this record |
 | `checkedAt` | the ISO time of the read that last checked the issue, or `null`. The entry's `checkedAtLocal` gives the same time on the local clock |
-| `stale` | `{since, last, reason}` while reads after `checkedAt` have not checked the issue, else `null`. `since` is when the first of those reads was sent, and `last` when the newest was. `reason` is the kind of the newest: `failed` when the read failed or came back incomplete, `notFound` when GitHub could not find the issue, as when it was deleted or access to it was lost, or `identity` when GitHub answered about another issue. Of failed reads sent in the same second, the reason later in that list wins |
+| `stale` | `{since, last, reason}` while reads after `checkedAt` have not checked the issue, else `null`. `since` is when the earliest of those reads inspan still knows of was sent, and `last` when the newest was. inspan keeps only those two, so a checked read that arrives after newer failures moves `since` to `last`. `reason` is the kind of the newest: `failed` when the read failed or came back incomplete, `notFound` when GitHub could not find the issue, as when it was deleted or access to it was lost, or `identity` when GitHub answered about another issue. Of failed reads sent in the same second, the reason later in that list wins |
 | `nodeId`, `repoId` | GitHub's node ids for the issue and its repository, from GitHub's answer when `wf.fileIssues` filed the issue, else from the first read that checked it |
 | `repo`, `number` | the `owner/repo` and number GitHub gave at the last check. After a rename or transfer they differ from the entry's own |
 | `closedAt` | GitHub's close time at the last close inspan saw. It stays when the issue reopens |
@@ -2782,7 +2781,9 @@ entry stays `unknown`. A read that fails, can't find the issue, or answers
 about another issue keeps the last known state and sets `stale`, and a checked
 read clears `stale` only when no failed read was sent after it. A read sent no
 later than the last one that checked the issue changes nothing, so reads that
-finish out of order never move the state back. Launching, dismissing and
+finish out of order never move the state back. A read applies only to an entry
+whose issue it asked about, at the place GitHub last gave or, before any read,
+at the entry's own `repo` and number. Launching, dismissing and
 restoring an entry keep its `github`, and so does a restart. Launching an entry
 inspan has checked also hands the launch the node id, so the launch stops when
 GitHub can't confirm that the entry's `repo#n` still names that issue. inspan doesn't read issue state from GitHub yet, so every entry reads

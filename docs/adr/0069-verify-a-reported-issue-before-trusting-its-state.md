@@ -70,11 +70,13 @@ GitHub last gave, `closedAt`, and the last 16 state changes.
 - **State.** Only a verified read changes `state` and `checkedAt`. A failed
   read, an issue GitHub cannot find and an identity miss each keep the last
   known state and set `stale: {since, last, reason}`, where `since` is when
-  the first of those reads was sent, `last` when the newest was, and `reason`
-  is the kind of the newest. Failed reads sent in the same second keep the
-  greater reason, in the order `failed`, `notFound`, `identity`, so a replay
-  changes nothing. A verified read clears `stale` only when no failed read was
-  sent after it, and otherwise keeps the first failure sent after it. A read
+  the earliest of those reads inspan still knows of was sent, `last` when the
+  newest was, and `reason` is the kind of the newest. Failed reads sent in the
+  same second keep the greater reason, in the order `failed`, `notFound`,
+  `identity`, so a replay changes nothing. A verified read clears `stale` only
+  when no failed read was sent after it. inspan keeps only the first and the
+  newest failure, so a verified read that arrives after newer failures moves
+  `since` to `last`. A read
   sent no later than the last verified one changes nothing, because two reads
   sent in the same second can't be ordered, so reads that finish out of order
   can't move the state back.
@@ -84,7 +86,10 @@ GitHub last gave, `closedAt`, and the last 16 state changes.
 - **Where it is written.** `Wf::apply_report_reads` takes the board lock that
   dismissing and restoring take, and the store changes only the report's
   `github` field, in the new issues and the launched reports alike, so a read
-  can't undo a dismissal.
+  can't undo a dismissal. A read names the `owner/repo` and number it asked,
+  and applies only to a report that GitHub last placed there, or that was
+  reported there before any read placed it, so a read that reaches several
+  reports under one key changes only the one it asked about.
 - **Launch and re-report.** A launched report now keeps its id. When a
   ticket's launch is dropped before the ticket joins, the issue is left with
   no ticket, and a new report of it puts back the first report with its id,
@@ -96,10 +101,8 @@ GitHub last gave, `closedAt`, and the last 16 state changes.
   stops if the slug no longer names that issue.
 - **Matching a new report.** A new report matches a stored one by its slug, or
   by the `owner/repo` and number GitHub moved it to. When the new report comes
-  with a node id, from `wf.fileIssues`, a stored report verified as another
-  node is another issue: it isn't brought back from the launched reports, and
-  one on the new issues is set aside under its id so the new report gets its
-  own entry.
+  with a node id, from `wf.fileIssues`, a launched report verified as another
+  node isn't brought back for it, and the new report gets its own entry.
 
 ### Consequences
 
