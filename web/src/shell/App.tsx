@@ -2,7 +2,7 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type RefOb
 import { cardKey } from "../api/board";
 import { FilterBar } from "../filter/FilterBar";
 import { FilterProvider } from "../filter/FilterProvider";
-import { RunProvider } from "../graph/RunDialog";
+import { RunProvider, useRunAsk } from "../graph/RunDialog";
 import { PlanProvider, usePlan } from "../panes/PlanWork";
 import { ComposerProvider, useComposer } from "../launch/ComposerProvider";
 import { PaneNavContext, PaneNavHost, PaneNavHostContext } from "../layout/nav";
@@ -322,6 +322,7 @@ function Shell({ initialPrefs, storage, themes, openVsx, themeSessions, reveal, 
   const plan = usePlan();
   const planOpen = !!plan?.open;
   const closePlan = plan?.close;
+  const runAsk = useRunAsk();
   const dict = useDictation();
   const boards = useBoardStore();
 
@@ -363,6 +364,10 @@ function Shell({ initialPrefs, storage, themes, openVsx, themeSessions, reveal, 
         const stays = !!focusEntry.current?.open && inspector.current !== null;
         leaveRef.current(true);
         return stays ? true : undefined;
+      }
+      if (planOpen && runAsk.asking) {
+        runAsk.dismiss();
+        return true;
       }
       if (planOpen) {
         closePlan?.(true);

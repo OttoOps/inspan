@@ -1,31 +1,54 @@
 import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import type { RunAsk, RunPreview } from "../api/board";
+import { ApiError } from "../api/errors";
 import type { RunEntry } from "../api/generated/RunEntry";
 import type { RunIssue } from "../api/generated/RunIssue";
+import type { FlowView } from "../api/generated/FlowView";
 import type { RunTarget } from "../api/generated/RunTarget";
 import { focusFirst } from "../panes/focusBack";
 import { useInspector } from "../panes/inspect";
 import { Mark, type MarkState } from "../panes/Mark";
+import { usePaneMemory } from "../panes/memory";
 import { safeUrl } from "../panes/needs";
-import { nodeById, runName } from "../panes/queue";
+import { nodeById, runName, RUNS_OPEN_KEY } from "../panes/queue";
 import { useBoard, useBoardStore } from "../store/react";
+import { outcomeOf, partial, type Outcome } from "./runOutcome";
 import "../panes/newIssues.css";
 import "../panes/queue.css";
 import "./graph.css";
 
 export const RUN_PREVIEW_MS = 300;
+export const RUN_LAND_MS = 10_000;
 
-type Open = (target: RunTarget, from: HTMLElement | null) => void;
+export interface RunOpts {
+  land: () => HTMLElement | null;
+}
+
+type Open = (target: RunTarget, from: HTMLElement | null, opts?: RunOpts) => void;
+
+type Show = (id: string, back: HTMLElement | null) => void;
 
 interface RunApi {
   open: Open;
+  show: Show;
   said: string;
+  asking: boolean;
+  dismiss: () => void;
 }
 
-const RunContext = createContext<RunApi>({ open: () => {}, said: "" });
+const RunContext = createContext<RunApi>({ open: () => {}, show: () => {}, said: "", asking: false, dismiss: () => {} });
 
 export function useOpenRun(): Open {
   return useContext(RunContext).open;
+}
+
+export function useShowRun(): Show {
+  return useContext(RunContext).show;
+}
+
+export function useRunAsk(): { asking: boolean; dismiss: () => void } {
+  const { asking, dismiss } = useContext(RunContext);
+  return useMemo(() => ({ asking, dismiss }), [asking, dismiss]);
 }
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -61,7 +84,8 @@ function runSum(p: RunPreview): string {
 
 function Ref({ i }: { i: RunIssue }) {
   const u = safeUrl(i.url);
-  return <span className="rd-tl">{u ? <a href={u} target="_blank" rel="noopener noreferrer">{i.label}</a> : i.label}</span>;
+  const name = `${i.repo}#${i.number}`;
+  return <span className="rd-tl">{u ? <a href={u} target="_blank" rel="noopener noreferrer">{name}</a> : name}</span>;
 }
 
 function Sec({ name, title, mark, note, list, why }: { name: string; title: string; mark: MarkState; note?: string; list: readonly (RunIssue | RunEntry)[]; why: boolean }) {
@@ -94,9 +118,17 @@ interface Ask {
   target: RunTarget;
   from: HTMLElement | null;
   gen: number;
+  land: RunOpts["land"] | null;
 }
 
-function RunDialog({ ask, onClose, onSaid }: { ask: Ask; onClose: () => void; onSaid: (s: string) => void }) {
+const NO_OPEN: readonly string[] = [];
+
+function laneRepos(v: FlowView | null, lane: string): string[] {
+  const want = lane.trim();
+  return [...new Set((v?.graph?.nodes ?? []).filter((n) => (n.track.trim() || n.label) === want && n.state !== "closed").map((n) => n.repo))].sort();
+}
+
+function RunDialog({ ask, stuck, onClose, onSaid, onLand }: { ask: Ask; stuck: string | null; onClose: () => void; onSaid: (s: string) => void; onLand: (id: string, said: string, reread?: boolean) => void }) {
   const store = useBoardStore();
   const board = useBoard((s) => s.board);
   const v = useBoard((s) => s.flow.data);
@@ -113,6 +145,7 @@ function RunDialog({ ask, onClose, onSaid }: { ask: Ask; onClose: () => void; on
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [startErr, setStartErr] = useState("");
+  const [done, setDone] = useState<{ o: Outcome; said: string } | null>(null);
   const seq = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const live = useRef(true);
@@ -133,7 +166,6 @@ function RunDialog({ ask, onClose, onSaid }: { ask: Ask; onClose: () => void; on
       }
       setLoading(true);
       setErr("");
-      setStartErr("");
       store.runPreview(askOf(t, n)).then(
         (p) => {
           if (mine !== seq.current || !live.current) return;
@@ -180,9 +212,16 @@ function RunDialog({ ask, onClose, onSaid }: { ask: Ask; onClose: () => void; on
   const off = v?.launch === "off";
   const p = preview && !err ? preview.p : null;
   const empty = !!p && !p.start.length && !p.wait.length;
-  const ready = !!p && !loading && !busy && preview?.slots === slots && !off && !empty;
-  const msg = err || startErr || (busy ? "Starting the run..." : loading ? "Previewing..." : !p ? "" : off ? "flow.launch is off, so a run would launch nothing." : empty ? "Nothing here can run: every issue is skipped." : runSum(p));
-  const bad = !!err || !!startErr || off || empty;
+  const ready = !!p && !loading && !busy && !done && preview?.slots === slots && !off && !empty;
+  const msg = done
+    ? stuck === done.o.id
+      ? `${done.said} Flow runs does not show it yet. This preview moves to it as soon as a read of the flow shows it, and Show run ${done.o.id} asks for a new read once any read under way finishes.`
+      : partial(done.o)
+        ? done.said
+        : `${done.said} Opening it in Flow runs...`
+    : [startErr, err || (busy ? "Starting the run..." : loading ? "Previewing..." : !p ? "" : off ? "flow.launch is off, so a run would launch nothing." : empty ? "Nothing here can run: every issue is skipped." : runSum(p))].filter(Boolean).join(" ");
+  const bad = !done && (!!err || !!startErr || off || empty);
+  const repos = lane ? laneRepos(v, t.lane) : [];
 
   const start = () => {
     if (!ready || !preview) return;
@@ -190,16 +229,25 @@ function RunDialog({ ask, onClose, onSaid }: { ask: Ask; onClose: () => void; on
     setStartErr("");
     store.runStart(askOf(t, preview.slots)).then(
       (r) => {
-        const missed = (r?.optIn ?? []).filter((o) => o.status !== "added").length;
-        onSaid(
-          `Started flow run ${r?.run?.id ?? ""} for ${name} with ${(r?.run?.members ?? []).length} issues.${missed ? ` ${missed} could not be opted in and stay out of the run.` : ""}`,
-        );
-        if (live.current) onClose();
+        const o = outcomeOf(preview.p, r);
+        const missed = (r?.optIn ?? []).filter((x) => x.status !== "added").length;
+        const said = `Started flow run ${o.id} for ${name} with ${o.members} ${o.members === 1 ? "issue" : "issues"}.${missed ? ` ${missed} could not be opted in and stay out of the run.` : ""}`;
+        if (!live.current) return onSaid(said);
+        if (!ask.land || !o.id) {
+          onSaid(said);
+          onClose();
+          return;
+        }
+        setBusy(false);
+        setDone({ o, said });
+        if (!partial(o)) onLand(o.id, said);
       },
       (e: unknown) => {
         if (!live.current) return onSaid(`Could not start the flow run for ${name}: ${errText(e)}`);
         setBusy(false);
-        setStartErr(`Could not start the run: ${errText(e)}`);
+        const told = e instanceof ApiError && e.kind === "http";
+        setStartErr(`Could not start the run: ${errText(e).replace(/\.+$/, "")}${told ? "" : ". It may have started anyway, so check Flow runs before you start it again"}. The preview runs again first.`);
+        run(raw);
       },
     );
   };
@@ -226,7 +274,7 @@ function RunDialog({ ask, onClose, onSaid }: { ask: Ask; onClose: () => void; on
       <div className="rd-head">
         <h2 id={head}>{lane ? `Launch lane ${t.lane}` : `Launch epic ${node ? node.label : t.epic}`}</h2>
         <p className="rd-meta" id={sub}>
-          {`${node?.title ? `${node.title}. ` : ""}A flow run launches ${lane ? "this lane's issues" : "this epic's open sub-issues"} in dependency order: the ready ones now, and each of the rest once its blockers close and a run slot frees.`}
+          {`${node ? `${node.repo}#${node.number}${node.title ? `: ${node.title}` : ""}. ` : ""}${repos.length ? `Its issues are in ${repos.join(", ")}. ` : ""}A flow run launches ${lane ? "this lane's issues" : "this epic's open sub-issues"} in dependency order: the ready ones now, and each of the rest once its blockers close and a run slot frees.`}
         </p>
       </div>
       <div className="rd-body">
@@ -242,10 +290,13 @@ function RunDialog({ ask, onClose, onSaid }: { ask: Ask; onClose: () => void; on
             inputMode="numeric"
             aria-describedby={note}
             aria-invalid={err && slots === null ? true : undefined}
+            readOnly={!!done || busy}
             value={raw}
             onChange={(e) => {
               const text = e.target.value;
               setRaw(text);
+              seq.current++;
+              setLoading(true);
               if (timer.current) clearTimeout(timer.current);
               timer.current = setTimeout(() => run(text), RUN_PREVIEW_MS);
             }}
@@ -260,6 +311,15 @@ function RunDialog({ ask, onClose, onSaid }: { ask: Ask; onClose: () => void; on
             {`How many of this run's tickets run at once. Defaults to flow.maxTickets, ${v?.maxTickets || 1}${lim ? `; at most ${lim.n}, ${lim.what}` : ""}.${p ? ` ${p.free} slot${p.free === 1 ? " is" : "s are"} free now.` : ""}`}
           </span>
         </div>
+        {done && done.o.lines.length ? (
+          <section className="rd-sec" data-part="outcome" aria-label="What started">
+            <ul className="rd-list">
+              {done.o.lines.map((l) => (
+                <li key={l}>{l}</li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
         {p ? (
           <>
             {p.optIn.length ? (
@@ -278,17 +338,38 @@ function RunDialog({ ask, onClose, onSaid }: { ask: Ask; onClose: () => void; on
         <button type="button" className="ni-btn" data-quiet="" onClick={onClose}>
           Close
         </button>
-        <button type="button" className="ni-btn" data-go="" aria-disabled={!ready || undefined} onClick={start}>
-          Start run
-        </button>
+        {done ? (
+          <button type="button" className="ni-btn" data-go="" data-act="show-run" onClick={() => onLand(done.o.id, done.said, true)}>
+            {`Show run ${done.o.id}`}
+          </button>
+        ) : (
+          <button type="button" className="ni-btn" data-go="" aria-disabled={!ready || undefined} onClick={start}>
+            Start run
+          </button>
+        )}
       </div>
     </dialog>
   );
 }
 
+interface Landing {
+  id: string;
+  said: string;
+  back: HTMLElement | null;
+  found: boolean;
+}
+
+const rowOf = (id: string) => document.querySelector<HTMLElement>(`[data-pane="runs"] [data-run="${CSS.escape(id)}"]`);
+
 export function RunProvider({ children }: { children: ReactNode }) {
   const [ask, setAsk] = useState<Ask | null>(null);
   const [said, setSaid] = useState("");
+  const [landing, setLanding] = useState<Landing | null>(null);
+  const [stuck, setStuck] = useState<string | null>(null);
+  const [, setShown] = usePaneMemory<readonly string[]>(RUNS_OPEN_KEY, NO_OPEN);
+  const runs = useBoard((s) => s.flow.data?.runs);
+  const askNow = useRef<Ask | null>(null);
+  askNow.current = ask;
   const gen = useRef(0);
   const { close } = useInspector();
   const v = useBoard((s) => s.flow.data);
@@ -300,7 +381,7 @@ export function RunProvider({ children }: { children: ReactNode }) {
   }, [auth]);
 
   const open = useCallback<Open>(
-    (target, from) => {
+    (target, from, opts) => {
       if (!enabled) {
         setSaid("A flow run needs the flow on: set flow.maxTickets in the config.");
         return;
@@ -308,12 +389,60 @@ export function RunProvider({ children }: { children: ReactNode }) {
       close(false);
       const active = document.activeElement;
       setSaid("");
-      setAsk({ target, from: from ?? (active instanceof HTMLElement && active !== document.body ? active : null), gen: ++gen.current });
+      setLanding(null);
+      setStuck(null);
+      setAsk({ target, from: from ?? (active instanceof HTMLElement && active !== document.body ? active : null), gen: ++gen.current, land: opts?.land ?? null });
     },
     [enabled, close],
   );
 
+  const store = useBoardStore();
+  const land = useCallback((id: string, text: string, reread = false) => {
+    setStuck(null);
+    setSaid(text);
+    if (reread && !rowOf(id)) store.refreshFlow({ force: true }).catch(() => {});
+    setLanding({ id, said: text, back: null, found: false });
+  }, [store]);
+
+  useEffect(() => {
+    if (!landing || landing.found) return;
+    const frame = requestAnimationFrame(() => {
+      if (!rowOf(landing.id)) return;
+      const back = askNow.current?.land?.() ?? landing.back;
+      setAsk(null);
+      setStuck(null);
+      setLanding({ ...landing, back, found: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [landing, runs]);
+
+  useEffect(() => {
+    if (!landing?.found) return;
+    const frame = requestAnimationFrame(() => {
+      setLanding(null);
+      const row = rowOf(landing.id);
+      if (!row) return void focusFirst(landing.back, document.querySelector<HTMLElement>("main [data-lead]"));
+      setShown((s) => (s.includes(landing.id) ? s : [...s, landing.id]));
+      row.scrollIntoView?.({ block: "nearest" });
+      focusFirst(row.querySelector<HTMLElement>('[data-act="members"]'), row.querySelector<HTMLElement>("[data-act]"));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [landing, setShown]);
+
+  useEffect(() => {
+    if (!landing || landing.found) return;
+    const t = setTimeout(() => {
+      setSaid(`${landing.said} It shows in Flow runs once the flow is read again.`);
+      if (askNow.current) return setStuck(landing.id);
+      setLanding(null);
+      focusFirst(landing.back, document.querySelector<HTMLElement>("main [data-lead]"));
+    }, RUN_LAND_MS);
+    return () => clearTimeout(t);
+  }, [landing]);
+
   const shut = useCallback(() => {
+    setLanding(null);
+    setStuck(null);
     setAsk((a) => {
       const back = a?.from;
       const epic = a?.target.kind === "epic" ? a.target.epic : null;
@@ -325,14 +454,21 @@ export function RunProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const value = useMemo(() => ({ open, said }), [open, said]);
+  const show = useCallback<Show>((id, back) => {
+    const text = `Flow run ${id}.`;
+    setSaid(text);
+    setLanding({ id, said: text, back, found: false });
+  }, []);
+
+  const asking = !!ask && !auth;
+  const value = useMemo(() => ({ open, show, said, asking, dismiss: shut }), [open, show, said, asking, shut]);
   return (
     <RunContext.Provider value={value}>
       {children}
       <p className="sr" role="status" aria-live="polite">
         {said}
       </p>
-      {ask && !auth ? <RunDialog key={ask.gen} ask={ask} onClose={shut} onSaid={setSaid} /> : null}
+      {ask && !auth ? <RunDialog key={ask.gen} ask={ask} stuck={stuck} onClose={shut} onSaid={setSaid} onLand={land} /> : null}
     </RunContext.Provider>
   );
 }

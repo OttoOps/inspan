@@ -2,6 +2,8 @@ import type { BulkFlowResponse } from "../api/generated/BulkFlowResponse";
 import type { FlowIssue } from "../api/generated/FlowIssue";
 import type { FlowView } from "../api/generated/FlowView";
 import type { GraphNode } from "../api/generated/GraphNode";
+import type { RunTarget } from "../api/generated/RunTarget";
+import type { RunView } from "../api/generated/RunView";
 import { FLOW_FORGE } from "../forge";
 import { parseIssueRef, refIdentity } from "../launch/refs";
 import { refKey } from "./needs";
@@ -109,6 +111,11 @@ export function policyLines({ flowOn, v }: PlanCtx): string[] {
   else if (rule === "fixed") out.push("The flow's opt-in is a milestone the board cannot set, so issues join the queue on GitHub. Launch now still works.");
   else if (rule === "none") out.push("The flow sets no opt-in, so every open issue in a covered repository is already in the queue.");
   out.push("The flow takes ready issues by priority, then milestone due date, then age. The order you pick issues in here changes nothing.");
+  out.push(
+    launch === "off"
+      ? "A flow run takes one epic's open sub-issues or one lane's issues, but launch is off, so a run would launch nothing."
+      : "A flow run takes one epic's open sub-issues or one lane's issues and launches them in dependency order in its own run slots, with no launch card. A run starts only once you preview it and confirm.",
+  );
   return out;
 }
 
@@ -338,4 +345,87 @@ export function itemResults(action: PlanAction, res: BulkFlowResponse): Map<stri
     out.set(refKey(r.issue), { ok: r.ok, text, action, retry: !r.ok });
   }
   return out;
+}
+
+export interface RunPick {
+  key: string;
+  target: RunTarget;
+  name: string;
+  say: string;
+  title: string;
+  where: string;
+  open: RunView | null;
+}
+
+const listed = (xs: readonly string[]) => (xs.length < 2 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+
+function epicKey(ref: string): string {
+  const p = parseIssueRef(normal(ref));
+  return p?.tracker === "github" ? refKey(`${p.scope}#${p.key}`) : refKey(ref.trim());
+}
+
+export function sameTarget(a: RunTarget, b: RunTarget): boolean {
+  if (a.kind === "lane") return b.kind === "lane" && a.lane.trim() === b.lane.trim();
+  return b.kind === "epic" && epicKey(a.epic) === epicKey(b.epic);
+}
+
+export function openRunFor(v: FlowView | null, t: RunTarget): RunView | null {
+  return (v?.runs ?? []).find((r) => runOpen(r) && sameTarget(r.target, t)) ?? null;
+}
+
+export function runPicks(v: FlowView | null): RunPick[] {
+  if (!v?.enabled) return [];
+  const nodes = v.graph?.nodes ?? [];
+  const openNode = (n: GraphNode | null | undefined) => !!n && n.state !== "closed" && typeof n.number === "number" && !!n.repo;
+  const out: RunPick[] = [];
+  const lanes = new Map<string, GraphNode[]>();
+  for (const n of nodes) {
+    const name = n.track.trim();
+    if (!name || !openNode(n)) continue;
+    const at = lanes.get(name);
+    if (at) at.push(n);
+    else lanes.set(name, [n]);
+  }
+  for (const [lane, ns] of [...lanes].sort(([a], [b]) => a.localeCompare(b))) {
+    const target: RunTarget = { kind: "lane", lane };
+    const repos = [...new Set(ns.map((n) => n.repo))].sort();
+    out.push({ key: `lane:${lane}`, target, name: `Lane ${lane}`, say: `lane ${lane}`, title: "", where: `${plural(ns.length, "open issue")} in ${listed(repos)}`, open: openRunFor(v, target) });
+  }
+  for (const n of nodes) {
+    if (!openNode(n)) continue;
+    const subs = n.subIssues.filter((id) => openNode(nodeById(v, id)));
+    if (!subs.length) continue;
+    const epic = `${n.repo}#${n.number}`;
+    const target: RunTarget = { kind: "epic", epic };
+    out.push({ key: `epic:${refKey(epic)}`, target, name: `Epic ${epic}`, say: `epic ${epic}`, title: n.title ?? "", where: plural(subs.length, "open sub-issue"), open: openRunFor(v, target) });
+  }
+  return out;
+}
+
+export function epicPick(picks: readonly RunPick[], ref: string): RunPick | null {
+  return picks.find((p) => p.target.kind === "epic" && refKey(p.target.epic) === refKey(ref)) ?? null;
+}
+
+export function laneNamed(picks: readonly RunPick[], text: string): RunPick | null {
+  const want = text.trim();
+  if (!want) return null;
+  const lanes = picks.filter((p) => p.target.kind === "lane");
+  const exact = lanes.find((p) => p.target.kind === "lane" && p.target.lane === want);
+  if (exact) return exact;
+  const loose = lanes.filter((p) => p.target.kind === "lane" && p.target.lane.toLowerCase() === want.toLowerCase());
+  return loose.length === 1 ? loose[0]! : null;
+}
+
+export function searchRuns(picks: readonly RunPick[], text: string, refs: readonly string[]): RunPick[] {
+  const keys = new Set(refs.flatMap((r) => {
+    const p = parseIssueRef(normal(r));
+    return p?.tracker === "github" ? [refKey(`${p.scope}#${p.key}`)] : [];
+  }));
+  const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return [...picks];
+  return picks.filter((p) => {
+    if (p.target.kind === "epic" && keys.has(refKey(p.target.epic))) return true;
+    const hay = `${p.name} ${p.title} ${p.where}`.toLowerCase();
+    return words.every((w) => hay.includes(w));
+  });
 }

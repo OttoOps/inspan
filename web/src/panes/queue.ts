@@ -331,6 +331,8 @@ export const RUN_MEMBER: Readonly<Record<string, readonly [MarkState, string]>> 
   done: ["done", "done"],
 };
 
+export const RUNS_OPEN_KEY = "runs:open";
+
 export const runOpen = (r: Pick<RunView, "state">) => r.state === "active" || r.state === "paused";
 
 export function runName(t: RunTarget, v: FlowView | null, full = false): string {
