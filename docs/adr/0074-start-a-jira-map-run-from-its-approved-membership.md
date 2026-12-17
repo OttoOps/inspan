@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: "superseded by ADR 0077 for keeping map runs out of `wf.flow.runs()` and the board's run list; the rest stands"
 date: 2026-12-17
 ---
 
