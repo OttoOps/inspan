@@ -3262,7 +3262,39 @@ issue has a running ticket that holds an open blocker or gate card, so it waits
 on you. A stalled issue's ticket closed while the issue stayed open, so the run
 holds until you close the issue or launch it again; the
 [open-issue card](#open-issue-cards) for it offers both. The counts change as the run launches issues and their tickets finish. **Show issues** lists each
-issue with its status and the reason for it.
+issue with its status and the reason for it. In an open run, an issue that
+waits says what it waits on and links to it, and none of these links opens a
+new decision. A ticket's link opens its T3 thread the way the board's other
+thread links do. The line starts with one of these words:
+
+- **Needs you** means its running ticket holds an open blocker or gate card.
+  **View decision** or **View blocker** goes to that card in Needs you, and
+  Back returns to the link.
+- **Held** means it waits on other issues, each linked, or on the ticket for
+  its parent issue. Two blockers with the same short name show their full
+  `owner/repo#N`, and when GitHub lists more blockers than the flow read, the
+  line says so and links the waiting issue. When a nested epic of an epic run
+  holds it, the line names the epic's watcher ticket, which closes the nested
+  epic once its sub-issues are done. While the epic's ticket is still
+  launching, the line says it closes the nested epic once it joins, and when
+  no ticket watches the epic, the line says to close the nested epic yourself.
+- **Slot** means the issue is ready but the next pick does not launch it.
+  The line gives the flow's reason, the one the Flow queue shows for the
+  issue, and links what holds it: the issues that launch next or wait ahead
+  of it, the launch card or issue that changes the same files, or the setting
+  that caps tickets. When the run's own slots are full, it also names the
+  running tickets.
+- **Paused** means the run is paused. Its **resume** link moves focus to the
+  run's **Resume** button.
+- **Stalled** means its ticket closed while the issue is still open. **View
+  report** goes to the issue's open-issue card. With no card up, the issue's
+  link opens it on GitHub.
+
+A ready issue the next pick launches says so in place of a wait line, and
+while launch is off, each ready issue says it waits for launch to come back
+on.
+
+The row's buttons act on the run:
 
 - **Pause** stops the run's launches until you press **Resume**, which runs a
   pick at once.
