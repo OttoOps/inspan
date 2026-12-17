@@ -475,6 +475,16 @@ impl Wf {
         exact_instance: bool,
         driver_only: bool,
     ) -> Caps {
+        self.read_spec_caps(spec, exact_instance, driver_only, false).await
+    }
+
+    async fn read_spec_caps(
+        &self,
+        spec: Option<&serde_json::Map<String, Value>>,
+        exact_instance: bool,
+        driver_only: bool,
+        require_search: bool,
+    ) -> Caps {
         let mut base = match self.capabilities(None).await {
             Ok(c) => c,
             Err(e) => return Caps::Failed(e.to_string()),
@@ -510,10 +520,12 @@ impl Wf {
                 })
                 .map(String::from),
         };
-        if let Some(model) = search
-            && let Ok(extra) = self.capabilities(Some(&model)).await
-        {
-            slots::merge_caps(&mut base, &extra);
+        if let Some(model) = search {
+            match self.capabilities(Some(&model)).await {
+                Ok(extra) => slots::merge_caps(&mut base, &extra),
+                Err(e) if require_search => return Caps::Failed(e.to_string()),
+                Err(_) => {}
+            }
         }
         Caps::Got(scoped(&base))
     }
@@ -962,47 +974,69 @@ impl Wf {
             .is_ok_and(|sides| sides.iter().any(|s| s.drivers.iter().any(|d| !d.is_empty() && d != driver)))
     }
 
-    pub(crate) async fn check_worker_launch(&self, parent: &str, label: &str, selection: &Value) -> Result<()> {
-        let worker = self.ticket_models(parent).await?.worker;
-        if worker.inherits()
-            || !self.store.pending_all()?.iter().any(|p| p.parent == parent && p.label == label && p.role == "worker")
+    pub(crate) async fn check_worker_launch(&self, target: &crate::wf::JoinTarget, selection: &Value) -> Result<()> {
+        let pending =
+            self.store.pending_all()?.into_iter().find(|p| p.parent == target.parent && p.label == target.label);
+        let Some(p) = pending.filter(|p| p.role == "worker") else {
+            if target.worker
+                && target.launch_id.is_some()
+                && self.store.link_get(&target.parent)?.is_some_and(|l| l.parent == crate::board::BOARD)
+            {
+                bail!("worker reservation missing; request a fresh brief");
+            }
+            return Ok(());
+        };
+        if let Some(binding) = p.launch.worker_parent_binding
+            && (p.launch_id != target.launch_id
+                || self.store.link_get(&target.parent)?.is_none_or(|l| l.closed || l.binding != binding))
         {
+            bail!("the ticket or worker reservation changed; request a fresh brief");
+        }
+        let worker = self.ticket_models(&target.parent).await?.worker;
+        if worker.inherits() {
             return Ok(());
         }
         let selection = normalize_selection(selection);
-        self.check_launch_selection("worker", &worker, &selection).await
-    }
-
-    pub(crate) async fn check_launch_selection(
-        &self,
-        role: &str,
-        choice: &LaunchModel,
-        selection: &Value,
-    ) -> Result<()> {
-        let matches = match choice {
-            LaunchModel::Inherit => true,
-            LaunchModel::Pool { pool } => self.pool_accepts_selection(pool, selection).await?,
-            LaunchModel::Model { .. } => {
-                let entry = self.launch_model_entry(role, choice).await;
-                if let Some(why) = entry["problem"].as_str() {
-                    bail!("{role} model unavailable: {why}");
-                }
-                entry["modelSelection"] == *selection
-            }
-        };
-        if !matches {
-            bail!("{role} modelSelection must match this ticket's launch override");
+        if let Some(why) = self.launch_selection_problem("worker", &worker, &selection).await? {
+            bail!("{why}");
         }
         Ok(())
     }
 
+    pub(crate) async fn launch_selection_problem(
+        &self,
+        role: &str,
+        choice: &LaunchModel,
+        selection: &Value,
+    ) -> Result<Option<String>> {
+        let matches = match choice {
+            LaunchModel::Inherit => true,
+            LaunchModel::Pool { pool } => self.pool_accepts_selection(pool, selection).await?,
+            LaunchModel::Model { .. } => {
+                let (entry, caps) = self.launch_entry_with_caps(role, choice).await;
+                if let Caps::Failed(why) = caps {
+                    bail!("{role} model unavailable: {}", self.t3.redact(why));
+                }
+                if let Some(why) = entry["problem"].as_str() {
+                    return Ok(Some(format!("{role} model unavailable: {why}")));
+                }
+                entry["modelSelection"] == *selection
+            }
+        };
+        Ok((!matches).then(|| format!("{role} modelSelection must match this ticket's launch override")))
+    }
+
     pub(crate) async fn launch_model_entry(&self, role: &str, choice: &LaunchModel) -> Value {
+        self.launch_entry_with_caps(role, choice).await.0
+    }
+
+    async fn launch_entry_with_caps(&self, role: &str, choice: &LaunchModel) -> (Value, Caps) {
         let mut spec = json!(choice);
         spec.as_object_mut().unwrap().remove("mode");
         let slot = ModelSlot::from_value(role.into(), &spec, "launch".into());
         let caps = match choice {
             LaunchModel::Pool { .. } => Caps::Unchecked,
-            _ => self.caps_for_spec(slot.spec.as_ref(), true).await,
+            _ => self.read_spec_caps(slot.spec.as_ref(), true, false, true).await,
         };
         let mut entry = slots::model_entry(&slot, &caps);
         if let LaunchModel::Pool { pool } = choice
@@ -1024,7 +1058,7 @@ impl Wf {
             }
         }
         entry["modelSelection"] = if entry["problem"].is_string() { Value::Null } else { selection };
-        entry
+        (entry, caps)
     }
 
     async fn linked_profile(&self, caller: Option<&str>) -> Option<(String, &'static str)> {

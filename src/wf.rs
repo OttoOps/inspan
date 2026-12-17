@@ -367,7 +367,18 @@ pub fn header(kind: &str, from: &str, handle: &str, gate: Option<&str>) -> Strin
 pub const LINK_HEADING: &str = "## inspan link";
 const LINK_HEADINGS: [&str; 3] = [LINK_HEADING, "## t3-codemode link", "## t3-workflow link"];
 
+pub(crate) struct JoinTarget {
+    pub parent: String,
+    pub label: String,
+    pub launch_id: Option<String>,
+    pub worker: bool,
+}
+
 pub fn join_target(message: &str) -> Option<(String, String)> {
+    child_target(message).map(|target| (target.parent, target.label))
+}
+
+pub(crate) fn child_target(message: &str) -> Option<JoinTarget> {
     let json_string = |s: &str| {
         let mut it = serde_json::Deserializer::from_str(s).into_iter::<String>();
         let v = it.next()?.ok()?;
@@ -379,8 +390,11 @@ pub fn join_target(message: &str) -> Option<(String, String)> {
         .min_by_key(|block| block.len())?;
     let (_, rest) = block.split_once("async () => wf.join({ parent: ")?;
     let (parent, rest) = json_string(rest)?;
-    let (label, _) = json_string(rest.strip_prefix(", label: ")?)?;
-    Some((parent, label))
+    let (label, rest) = json_string(rest.strip_prefix(", label: ")?)?;
+    let launch_id =
+        rest.lines().next()?.rsplit_once(", launchId: ").and_then(|(_, id)| json_string(id).map(|(id, _)| id));
+    let worker = rest.starts_with(", role: \"worker\",");
+    Some(JoinTarget { parent, label, launch_id, worker })
 }
 
 pub fn capped(body: &str, handle: &str, cap: usize) -> String {
@@ -1275,7 +1289,9 @@ impl Wf {
             .node_role(me)?
             .ok_or_else(|| anyhow!("call wf.init({{role}}) (no parent) or your brief's wf.join(...) first"))?;
         let params = self.config().link_params(&my_role, role)?;
-        let unlinked = self.store.link_get(me)?.is_none_or(|l| l.closed);
+        let parent = self.store.link_get(me)?.filter(|l| !l.closed);
+        let unlinked = parent.is_none();
+        let worker_parent_binding = parent.filter(|l| role == "worker" && l.parent == BOARD).map(|l| l.binding);
         let launch_id = crate::board::random_id();
         self.store.pending_put(&Pending {
             parent: me.into(),
@@ -1291,7 +1307,7 @@ impl Wf {
             brief,
             nudged: None,
             unlinked,
-            launch: Default::default(),
+            launch: crate::store::PendingLaunch { worker_parent_binding, ..Default::default() },
             launch_id: Some(launch_id.clone()),
             profile: profile.clone(),
         })?;
@@ -1307,11 +1323,23 @@ impl Wf {
     }
 
     pub async fn note_launch(&self, parent: &str, label: &str, launched: &Value) -> Result<()> {
+        self.note_child_launch(parent, label, None, launched).await
+    }
+
+    pub(crate) async fn note_child_launch(
+        &self,
+        parent: &str,
+        label: &str,
+        launch_id: Option<&str>,
+        launched: &Value,
+    ) -> Result<()> {
         let Some(thread) = launched["threadId"].as_str() else {
             return Ok(());
         };
         let _g = self.lock.lock().await;
-        let row = self.store.pending_all()?.into_iter().find(|p| p.parent == parent && p.label == label);
+        let row = self.store.pending_all()?.into_iter().find(|p| {
+            p.parent == parent && p.label == label && (launch_id.is_none() || launch_id == p.launch_id.as_deref())
+        });
         if let Some(mut p) = row.filter(|p| p.thread.is_none()) {
             p.thread = Some(thread.into());
             p.link = launched["link"].as_str().map(String::from);
