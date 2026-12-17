@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { boardState, gateCards, holdStream, liveStream, pane, searchBox, serveBoard, watchCsp } from "./board";
+import { boardState, fromMenu, gateCards, holdStream, liveStream, pane, searchBox, serveBoard, watchCsp } from "./board";
 import { VOICE_HEARD, VOICE_PREVIEW, VOICE_TICKET } from "./voiceSocket";
 
 const MODELS = {
@@ -115,6 +115,49 @@ test("launches a dictated ref with the This launch only choice it was asked with
   await expect.poll(() => launched).toEqual([{ issues: ["acme/widgets#12"], modelOverrides: { ticket: { mode: "pool", pool: "claude" } } }]);
 });
 
+test("refuses a dictated launch whose choice went away after the drawer closed, and opens the next time clean", async ({ page }) => {
+  await serveBoard(page, boardState());
+  const pools = [{ name: "claude", driver: "claudeAgent", model: "opus", strategy: "weighted", members: [{ instanceId: "claude-1" }] }];
+  let now: unknown[] = pools;
+  await page.route(/\/api\/models$/, (route) => route.fulfill({ status: 200, json: { ...MODELS, pools: now } }));
+  await fakeVoice(page, "acme widgets 12", "acme/widgets#12");
+  let release = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  await page.route(/\/api\/voice\/post-process$/, async (route) => {
+    await held;
+    return route.fulfill({ status: 200, json: { text: "acme/widgets#12" } });
+  });
+  const launched: unknown[] = [];
+  await page.route(/\/api\/launch$/, (route) => {
+    launched.push(route.request().postDataJSON());
+    return route.fulfill({ status: 200, json: { results: [] } });
+  });
+  await page.goto("");
+  await page.keyboard.press("l");
+  const d = drawer(page);
+  await d.getByRole("button", { name: "This launch only", exact: true }).click();
+  await d.getByRole("group", { name: "This launch only", exact: true }).getByRole("button", { name: "Pool" }).click();
+  const box = d.getByRole("textbox", { name: "Issues to launch, one per line" });
+  await d.getByRole("button", { name: "Dictate issues to launch", exact: true }).click();
+  await expect(d.getByRole("group", { name: "Dictation" })).toContainText("acme widgets 12");
+  await box.press("Control+Enter");
+  await d.getByRole("button", { name: "Close Launch and Ask" }).click();
+  await expect(d).toBeHidden();
+  now = [];
+  const refreshed = page.waitForResponse(/\/api\/models$/);
+  await fromMenu(page, "Settings");
+  await refreshed;
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(settings).toBeHidden();
+  release();
+  await page.getByRole("button", { name: "Launch", exact: true }).click();
+  await expect(box).toHaveValue(/acme\/widgets#12/);
+  await expect(d.getByText(/for this launch is unavailable/)).toHaveCount(0);
+  await expect(d.getByRole("group", { name: "This launch only", exact: true })).toHaveCount(0);
+  expect(launched).toEqual([]);
+});
+
 test("holds back a dictated launch when the issues are edited before the transcript comes in", async ({ page }) => {
   await serve(page);
   await fakeVoice(page, "acme widgets 12", "acme/widgets#12");
@@ -139,7 +182,8 @@ test("holds back a dictated launch when the issues are edited before the transcr
   await box.fill("acme/widgets#13\n");
   release();
   await expect(box).toHaveValue(/acme\/widgets#13[\s\S]*acme\/widgets#12/);
-  await expect(page.getByText("The issues changed while the transcript came in, so nothing launched. Press Launch to send them.")).toBeAttached();
+  await expect(d.locator("#launch-held")).toBeVisible();
+  await expect(d.locator("#launch-held")).toHaveText("The issues changed while the transcript came in, so nothing launched. Press Launch to send them.");
   expect(launched).toEqual([]);
 });
 
@@ -176,7 +220,7 @@ test("holds back a dictated launch when a project choice changes before the tran
   await project.selectOption("p-widgets");
   release();
   await expect(box).toHaveValue(/acme\/widgets#12/);
-  await expect(page.getByText("The issues changed while the transcript came in, so nothing launched. Press Launch to send them.")).toBeAttached();
+  await expect(d.locator("#launch-held")).toHaveText("The issues changed while the transcript came in, so nothing launched. Press Launch to send them.");
   expect(launched).toEqual([]);
 });
 
@@ -219,7 +263,7 @@ test("holds back a dictated launch when the Flow queue adds an issue before the 
   await expect(box).toHaveValue(/acme\/widgets#3/);
   release();
   await expect(box).toHaveValue(/acme\/widgets#12/);
-  await expect(page.getByText("The issues changed while the transcript came in, so nothing launched. Press Launch to send them.")).toBeAttached();
+  await expect(d.locator("#launch-held")).toHaveText("The issues changed while the transcript came in, so nothing launched. Press Launch to send them.");
   expect(launched).toEqual([]);
 });
 

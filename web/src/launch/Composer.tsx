@@ -510,6 +510,7 @@ function LaunchForm({ hidden }: { hidden: boolean }) {
   const [editing, setEditing] = useState(false);
   const [onceRole, setOnceRole] = useState<LaunchRole>("ticket");
   const [onceErr, setOnceErr] = useState("");
+  const [held, setHeld] = useState("");
   const toggler = useRef<HTMLButtonElement>(null);
   const onceNow = useRef(c.once);
   onceNow.current = c.once;
@@ -528,7 +529,9 @@ function LaunchForm({ hidden }: { hidden: boolean }) {
   }, [draft, c.picks]);
   useEffect(() => setOnceErr(""), [c.once, models.data]);
   useEffect(() => {
-    if (!c.open) setEditing(false);
+    if (c.open) return;
+    setEditing(false);
+    setHeld("");
   }, [c.open]);
 
   const { picks: stored, replacePicks } = c;
@@ -539,6 +542,7 @@ function LaunchForm({ hidden }: { hidden: boolean }) {
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     owed.current = null;
+    setHeld("");
     if (dict.submitLater(SLOTS.launch)) {
       owed.current = { once: c.once, edited: false };
       return;
@@ -550,7 +554,9 @@ function LaunchForm({ hidden }: { hidden: boolean }) {
     const issues = launchEntries(now);
     if (!issues.length) return;
     if (edited) {
-      c.announce("The issues changed while the transcript came in, so nothing launched. Press Launch to send them.");
+      const text = "The issues changed while the transcript came in, so nothing launched. Press Launch to send them.";
+      setHeld(text);
+      c.announce(text);
       return;
     }
     const blocked = onceRoles(once)
@@ -558,10 +564,12 @@ function LaunchForm({ hidden }: { hidden: boolean }) {
       .find(([, why]) => why);
     if (blocked) {
       const text = `${ROLE_NAME[blocked[0]]} for this launch is unavailable: ${blocked[1]}. Pick another or reset it before launching.`;
-      setOnceErr(text);
       c.announce(text, true);
-      setOnceRole(blocked[0]);
-      setEditing(true);
+      if (onceNow.current === once) {
+        setOnceErr(text);
+        setOnceRole(blocked[0]);
+        setEditing(true);
+      }
       return;
     }
     const pair: ModelOverrides | null = onceWire(once);
@@ -649,6 +657,7 @@ function LaunchForm({ hidden }: { hidden: boolean }) {
           value={draft}
           onChange={(e) => {
             c.setDraft("launch", e.target.value);
+            setHeld("");
             dict.typed(SLOTS.launch);
           }}
           onKeyDown={keys}
@@ -666,6 +675,11 @@ function LaunchForm({ hidden }: { hidden: boolean }) {
       <div ref={box}>
         <DictBox slot={SLOTS.launch} onFocusField={() => field.el.current?.focus()} />
       </div>
+      {held ? (
+        <p className="lp-msg" id="launch-held">
+          {held}
+        </p>
+      ) : null}
       <div ref={picker}>
         <ProjectPicker refs={refs} models={models} err={err} />
       </div>
