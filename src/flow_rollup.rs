@@ -593,6 +593,7 @@ impl Membership {
                 RunTarget::Lane { lane } => {
                     track_alias.entry(lane.clone()).or_insert(id);
                 }
+                RunTarget::Map { .. } => {}
             }
         }
         let mut epic_tracks: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
@@ -849,6 +850,7 @@ impl Ctx<'_> {
                             r.kind = "lane_run";
                             r.name = humanize(lane);
                         }
+                        RunTarget::Map { .. } => {}
                     }
                     for n in &run.nested {
                         nested.push(nested_of(&g.renames.key(&n.repo, n.number)));

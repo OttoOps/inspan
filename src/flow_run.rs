@@ -10,7 +10,9 @@ use crate::flow::{
     FlowIssue, FlowView, Fresh, Graph, GraphNode, OPT_IN_EXTERNAL, OPT_IN_RUNNING, OPT_IN_UNCOVERED, OPT_IN_UNREAD,
     ReadScope, WARN_CYCLE, canonicalize_repo, conflicts_with_any, node_key,
 };
+use crate::jira::JiraRef;
 use crate::map_preview::{MapPreview, is_jira_map};
+use crate::map_run::MapMember;
 use crate::store::{Link, Tell};
 use crate::wf::Wf;
 
@@ -22,7 +24,7 @@ pub const RUN_SKIPPED: &str = "skipped";
 pub const RUN_DONE: &str = "done";
 pub const RUN_STALLED: &str = "stalled";
 pub(crate) const RUN_CONFLICT_WHY: &str = "Waits for a launch that changes the same files";
-const STALLED_WHY: &str = "Its ticket closed while the issue is still open";
+pub(crate) const STALLED_WHY: &str = "Its ticket closed while the issue is still open";
 const FLOW_OFF: &str = "the flow is off: the config sets no flow.maxTickets";
 const KEEP_FINISHED: usize = 10;
 const NOTICE_TRIES: usize = 3;
@@ -47,8 +49,17 @@ pub enum RunState {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum RunTarget {
-    Lane { lane: String },
-    Epic { epic: String },
+    Lane {
+        lane: String,
+    },
+    Epic {
+        epic: String,
+    },
+    #[cfg_attr(test, ts(skip))]
+    Map {
+        site: String,
+        key: String,
+    },
 }
 
 impl std::fmt::Display for RunTarget {
@@ -56,6 +67,7 @@ impl std::fmt::Display for RunTarget {
         match self {
             RunTarget::Lane { lane } => write!(f, "lane {lane}"),
             RunTarget::Epic { epic } => write!(f, "epic {epic}"),
+            RunTarget::Map { site, key } => write!(f, "Jira map {key} on {site}"),
         }
     }
 }
@@ -97,6 +109,10 @@ impl RunIssue {
     }
 }
 
+fn never_approved(n: &u32) -> bool {
+    *n == 0
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FlowRun {
@@ -132,6 +148,12 @@ pub struct FlowRun {
     pub unheard: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skipped: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub jira: Vec<MapMember>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub membership: Option<String>,
+    #[serde(default, skip_serializing_if = "never_approved")]
+    pub approvals: u32,
     pub slots: usize,
     pub state: RunState,
     pub started_at: String,
@@ -169,7 +191,7 @@ impl FlowRun {
     pub fn epic(&self) -> Option<&str> {
         match &self.target {
             RunTarget::Epic { epic } => Some(epic),
-            RunTarget::Lane { .. } => None,
+            RunTarget::Lane { .. } | RunTarget::Map { .. } => None,
         }
     }
 
@@ -215,7 +237,7 @@ impl FlowRun {
         issues.chain(tracked).chain(epic).collect()
     }
 
-    fn summary(&self) -> Value {
+    pub(crate) fn summary(&self) -> Value {
         let mut v = serde_json::to_value(self).unwrap_or(Value::Null);
         if let Some(o) = v.as_object_mut() {
             o.remove("within");
@@ -352,6 +374,7 @@ pub(crate) struct RunWatch {
     carded: HashSet<String>,
     threads: HashMap<String, Vec<Option<HashSet<String>>>>,
     renames: HashMap<String, String>,
+    pub(crate) maps: HashSet<JiraRef>,
 }
 
 impl RunWatch {
@@ -642,7 +665,7 @@ pub(crate) fn plan_active_runs<'a>(
 ) -> ActiveRuns<'a> {
     let none = HashSet::new();
     let mut plans = Vec::new();
-    for run in runs.iter().filter(|r| r.state == RunState::Active) {
+    for run in runs.iter().filter(|r| r.state == RunState::Active && r.map().is_none()) {
         let plan = plan_run(
             &run.members,
             RunPlanInputs { view, graph: None, slots: run.slots, cap_free, most, conflicts, elsewhere: &none },
@@ -761,6 +784,7 @@ pub(crate) fn target_members(g: &Graph, target: &RunTarget) -> Result<(Vec<RunIs
                 }
             }
         }
+        RunTarget::Map { key, .. } => bail!("Jira map {key} has no members in the GitHub flow graph"),
     }
     Ok((members, pre))
 }
@@ -1005,6 +1029,8 @@ pub struct RunArgs {
     pub epic: Option<String>,
     #[serde(default)]
     pub slots: Option<usize>,
+    #[serde(default)]
+    pub membership: Option<String>,
 }
 
 impl RunArgs {
@@ -1130,19 +1156,19 @@ impl Wf {
         Ok(None)
     }
 
-    fn save_run(&self, run: &FlowRun) -> Result<()> {
+    pub(crate) fn save_run(&self, run: &FlowRun) -> Result<()> {
         self.store.flow_run_update(run.seq, &serde_json::to_string(run)?)?;
         self.changed();
         Ok(())
     }
 
-    fn find_run(&self, id: &str) -> Result<FlowRun> {
+    pub(crate) fn find_run(&self, id: &str) -> Result<FlowRun> {
         let want = id.trim();
         self.flow_runs()?.into_iter().find(|r| r.id() == want).ok_or_else(|| anyhow!("no flow run {want:?}"))
     }
 
     pub(crate) fn run_views(&self, view: &FlowView) -> Result<Vec<RunView>> {
-        let runs = self.flow_runs()?;
+        let runs: Vec<FlowRun> = self.flow_runs()?.into_iter().filter(|r| r.map().is_none()).collect();
         let finished = runs.iter().filter(|r| !r.holds()).count();
         let none = HashSet::new();
         let held = held_run_keys(view, &self.held_tickets()?);
@@ -1923,6 +1949,7 @@ impl Wf {
         let mut watch = RunWatch::default();
         let runs: Vec<FlowRun> = self.flow_runs()?.into_iter().rev().filter(|r| r.holds()).collect();
         watch.renames = self.run_renames(&runs);
+        watch.maps = runs.iter().filter_map(FlowRun::map).collect();
         for run in runs.iter().filter(|r| r.epic().is_some()) {
             let nested_nodes = || run.nested.iter().map(|i| i.node.clone());
             let ids: Option<HashSet<String>> = run
@@ -1976,7 +2003,13 @@ impl Wf {
         };
         let known = watch.threads.get(&ln.child).is_some_and(|runs| runs.iter().any(held_by));
         let any = !watch.epics.is_empty() || !watch.nodes.is_empty();
-        !ln.closed && ln.parent == BOARD && (carded || known || (any && on_run()))
+        let on_map = || {
+            !watch.maps.is_empty()
+                && self
+                    .jira_ticket(ln.identity.issue.as_deref().unwrap_or(&ln.label))
+                    .is_some_and(|m| watch.maps.contains(&m))
+        };
+        !ln.closed && ln.parent == BOARD && (carded || known || (any && on_run()) || on_map())
     }
 
     pub(crate) fn epic_offer_on_join(&self, ln: &Link) -> Result<()> {
@@ -2415,6 +2448,9 @@ impl Wf {
     pub async fn run_preview(&self, args: RunArgs) -> Result<Preview> {
         let cfg = self.run_config()?;
         let target = args.target()?;
+        if args.membership.is_some() {
+            bail!("membership is for wf.flow.start; a preview returns it");
+        }
         if let RunTarget::Epic { epic } = &target
             && is_jira_map(epic)
         {
@@ -2440,6 +2476,17 @@ impl Wf {
             bail!("flow.launch is off, so a run would launch nothing");
         }
         let target = args.target()?;
+        if let RunTarget::Epic { epic } = &target
+            && is_jira_map(epic)
+        {
+            if card.is_some() {
+                bail!("a Jira map run starts from wf.flow.start, not from a run card");
+            }
+            return self.map_start(epic, args.slots, args.membership.as_deref()).await;
+        }
+        if args.membership.is_some() {
+            bail!("membership applies only to a Jira map run");
+        }
         let held = self.flow_lock.lock().await;
         let (preview, view) = self.run_preview_locked(&cfg, target.clone(), args.slots, None, Fresh::New).await?;
         let mut members: Vec<RunIssue> = preview.start.iter().chain(&preview.wait).map(|e| e.issue.clone()).collect();
@@ -2461,7 +2508,7 @@ impl Wf {
             RunTarget::Epic { .. } => {
                 preview.skipped.iter().filter(|e| e.reason == Some("epic")).map(|e| e.issue.clone()).collect()
             }
-            RunTarget::Lane { .. } => Vec::new(),
+            RunTarget::Lane { .. } | RunTarget::Map { .. } => Vec::new(),
         };
         let open_skips = |e: &&RunEntry| !matches!(e.reason, Some("epic" | "closed"));
         let tracked: Vec<RunIssue> =
@@ -2474,7 +2521,7 @@ impl Wf {
         };
         let running: Vec<String> = match &target {
             RunTarget::Epic { .. } => preview.skipped.iter().filter(had_ticket).map(|e| e.issue.key()).collect(),
-            RunTarget::Lane { .. } => Vec::new(),
+            RunTarget::Lane { .. } | RunTarget::Map { .. } => Vec::new(),
         };
         let within = view.graph.as_ref().map(|g| nested_within(g, &nested, &tracked)).unwrap_or_default();
         let tracked_nodes: BTreeMap<String, String> = preview
@@ -2513,6 +2560,9 @@ impl Wf {
             unsure: HashSet::new(),
             unheard: false,
             skipped: Vec::new(),
+            jira: Vec::new(),
+            membership: None,
+            approvals: 0,
             slots: preview.slots,
             state: RunState::Paused,
             started_at: now.clone(),

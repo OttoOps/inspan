@@ -37,6 +37,7 @@ mod live_gitlab;
 mod loose_cards;
 mod loose_prs;
 mod map_preview;
+mod map_run;
 mod mcp_http;
 mod memory;
 mod merge;

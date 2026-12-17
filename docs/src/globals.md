@@ -1158,13 +1158,16 @@ It returns:
 
 Each entry has `site`, `key`, `url`, `title` (the summary, left out for a
 candidate the map excludes and for a child with no summary), `status`
-(`start`, `ready`, `waiting` or `skipped`) and `why`, which says what to do
-next. A skipped child's `reason` is one of:
+(`start`, `ready`, `waiting`, `stalled` or `skipped`) and `why`, which says
+what to do next. A skipped child's `reason` is one of:
 
 | `reason` | The child |
 |---|---|
 | `closed` | Is done in Jira. |
 | `running` | Has a board ticket or a pending launch, matched by site and key. |
+| `inRun` | Is a child of another open map run. |
+| `unapproved` | Not among the children the map's run approved: it joined the map later, or another run held it when the run started. A later start from a fresh preview takes it in. |
+| `launchFailed` | Failed to launch from the map's run, so the run leaves it out until Jira says it is done. |
 | `unread` | Has a read that is not `complete`, such as a cut description or an older answer Jira could not refresh, so its status and blockers can't be trusted; or is a candidate the preview could not read, so it can't tell whether it belongs to the map. |
 | `parents` | Names another parent as well as the map, or is claimed by the map but names another parent. |
 | `unresolved` | Holds a reference that names no single Jira issue. |
@@ -1177,9 +1180,76 @@ The plan counts slots, `maxTicketsTotal`, `maxActiveWork` and older active
 runs as an epic preview does. With `flow.serializeFileConflicts`, a child
 whose Flow `Touches` overlap a child with a ticket, or a child it starts, waits
 as `ready`. A blocking child counts as done only when its read is `complete`.
-`wf.flow.start` and the board API's run preview take GitHub runs only for now. A child depends
-only on children and blockers its own read names, so a held child holds the
-children that wait on it.
+A child depends only on children and blockers its own read names, so a held
+child holds the children that wait on it. While the map has an open run, the
+preview plans as that run: with its slots, its approved children and the
+children it launched. A child the run launched whose ticket closed while Jira
+still has it open is `stalled`, and the run never launches it again.
+
+#### Starting a Jira map run
+
+`wf.flow.start` takes a Jira map with the `membership` its preview returned
+([ADR 0074](https://github.com/OttoOps/inspan/blob/main/docs/adr/0074-start-a-jira-map-run-from-its-approved-membership.md)):
+
+```js
+async () => {
+  const p = await wf.flow.preview({ epic: "PROJ-1" });
+  return wf.flow.start({ epic: "PROJ-1", membership: p.membership });
+}
+```
+
+It reads the map again and throws, starting nothing, when `membership` is
+missing, when a child has joined or left the map since the preview, or when
+the map's own read or its backlink search was not complete, its candidates
+were cut or one it left out was not read in full, since its membership can't
+be confirmed then. A start that read the map before another start approved
+the run again throws too, unless it brings the membership the run now holds. A status change is
+not a membership change. The run's `target` is
+`{ kind: "map", site, key }`, and `jira` lists the approved children, each
+with `launched: true` once the run launched it and `failed` once its launch
+failed, and `approvals` counts the starts that changed its approval. A map
+has at most one open run: a start through any spelling of the
+map, a bare key, a browse URL or one with a context path, returns that run
+with `reused: true`. With a newer preview's `membership`, it also approves
+the children that joined the map since. A start leaves out a child another
+open run holds, and keeps a child it launched, or failed to launch, after
+that child leaves the map, so no later start launches it twice. It returns
+`{ run, preview, optIn, pick }`, where `preview` is the map preview the start
+planned with, `optIn` is empty and `pick.picked` lists each launch it tried.
+
+The start plans under the flow's lock from one read of the board's open
+tickets and pending launches, which older active GitHub runs plan from too,
+and launches each child in `start` through
+`wf.launchTicket` with the child's browse URL, the map's browse URL as
+`parentIssue` and the T3 project `trackers.jira` maps the key to. Before each
+launch it reads the child from Jira again, and it skips the child when the
+read is not `complete` or Jira says it is done, when the child no longer
+names the map as its only parent, when it names a blocker it can't resolve, a
+blocker outside the map, or
+one that is not done in Jira or no longer names the map as its only parent, when the run launched it already, when another ticket or launch holds
+it, when a plan from the current board would hold it (a file conflict
+included), when the run's children with tickets fill its slots, when
+`maxTicketsTotal` or `maxActiveWork` has no room, or when `flow.launch` has
+turned `off`. The launch's reservation checks the run's slots again. A launch
+T3 did not confirm counts as launched. Each flow pick reads
+every active map run's map again, up to four at once and within 20 seconds
+for all of them (a map not read by then waits a pass), and launches the children it frees, after
+the GitHub runs, with the room they leave. A child waits until every child
+that blocks it is done in Jira, so one branch of the map moves while another
+waits. A map run turns `done` once a read in full shows the map's membership
+matching the run's approval and every approved child still in the map is done
+in Jira and has no open ticket.
+
+A map run writes nothing to GitHub: it opts nothing in and moves no Status.
+Its children each launch once: a child whose ticket closed while Jira still
+has it open stays `stalled`, and one whose launch failed stays
+`launchFailed`. The map's own board ticket is the run's watcher and holds no
+slot. The start asks no agent to read through a Jira connector, so on a site
+the service reaches only that way, a run advances only from answers an agent
+stored in the last five minutes. Map runs stay out of `wf.flow.runs()` and
+the board for now; `wf.flow.preview` on the map shows the run's plan, and
+`wf.flow.pause`, `wf.flow.resume` and `wf.flow.cancel` take its `id`. The
+board API's run preview and start answer a map with a 400.
 
 #### An epic's own ticket
 

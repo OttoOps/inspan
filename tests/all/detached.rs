@@ -160,7 +160,7 @@ fn picking() -> H {
 }
 
 fn run_args() -> RunArgs {
-    RunArgs { lane: Some("alpha".into()), epic: None, slots: None }
+    RunArgs { lane: Some("alpha".into()), epic: None, slots: None, membership: None }
 }
 
 fn run_settled(h: &H) -> bool {

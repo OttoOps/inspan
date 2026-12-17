@@ -1612,6 +1612,12 @@ async fn post_flow_run_start(State(web): State<Web>, raw: Bytes) -> Response {
         Ok(b) => b,
         Err(e) => return error(StatusCode::BAD_REQUEST, e),
     };
+    if b.epic.as_deref().is_some_and(crate::map_preview::is_jira_map) {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "the board API starts GitHub runs only; start a Jira map with wf.flow.start",
+        );
+    }
     match web.app.wf.run_start(b).await {
         Ok(v) => json_ok(StatusCode::OK, web.app.redact_value(v)),
         Err(e) => failed(&web.app, e),
