@@ -225,3 +225,11 @@ export function latestModels(store: ModelsData | null, at: number | null, overla
 export function savedSaid(slot: ModelSlot, reply: ModelsData | null, verb: "saved" | "cleared"): string {
   return `${PICKERS[slot].said} model ${verb}: ${formatModelChoice(reply?.[slot], reply)}.`;
 }
+
+export function overrideProblem(d: ModelsData, form: PickerForm): string | null {
+  if (form.mode === "pool") return d.pools?.some((p) => p.name === form.pool) ? null : "Choose a configured pool.";
+  const model = providerOf(d, form.provider)?.models?.find((m) => m.id === form.model);
+  if (!model) return "Choose an available model.";
+  if (form.effort ? !model.efforts?.includes(form.effort) : model.efforts?.length && !model.defaultEffort) return "Choose an effort.";
+  return null;
+}

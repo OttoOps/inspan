@@ -181,3 +181,14 @@ describe("ask model line", () => {
     expect(text(askModelLine({ data: null, error: "Could not refresh models: down" }))).toBe("Could not refresh models: down");
   });
 });
+
+it("prefers a matching remote in T3 order to a GitHub identity, even with two worktrees", () => {
+  const identity = { id: "loose", githubRepo: "acme/tools" };
+  const remote = { host: "github.com", path: "acme/tools" };
+  const d = models({ projects: [identity, { id: "second", remote }, { id: "first", remote }] });
+  expect(resolveIssueProject(parseIssueRef("acme/tools#1")!, d)?.id).toBe("second");
+  expect(shorthandProject("tools issue 1", d)).toBeNull();
+  const loose = models({ projects: [identity] });
+  expect(shorthandProject("tools issue 1", loose)?.id).toBe("loose");
+  expect(resolveIssueProject(parseIssueRef("http://github.com/acme/tools/issues/1")!, loose)).toBeNull();
+});

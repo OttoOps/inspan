@@ -1,6 +1,6 @@
 import type { ModelChoice, RepoOverride } from "../api/board";
-import { asModelsData, overrideLines, poolInfo, type ModelsData } from "../settings/models";
-import { formatModelChoice, instanceName, matchOverrides, reserveNote, sourceLabel, type ModelState } from "./refs";
+import { asModelsData, poolInfo, type ModelsData } from "../settings/models";
+import { formatModelChoice, instanceName, matchOverrides, projectOverrides, reserveNote, sourceLabel, type ModelState } from "./refs";
 
 export type LaunchRole = "ticket" | "worker";
 
@@ -15,9 +15,9 @@ export interface Badge {
   status: BadgeStatus;
 }
 
-const ROLES: Record<LaunchRole, { name: string; title: string; overrides: "repoOverrides" | "workerRepoOverrides" }> = {
-  ticket: { name: "Ticket", title: "Ticket launches", overrides: "repoOverrides" },
-  worker: { name: "Worker", title: "Worker launches", overrides: "workerRepoOverrides" },
+const ROLES: Record<LaunchRole, { name: string; title: string }> = {
+  ticket: { name: "Ticket", title: "Ticket launches" },
+  worker: { name: "Worker", title: "Worker launches" },
 };
 
 const LISTED_OVERRIDES = 5;
@@ -74,6 +74,7 @@ function choiceKey(m: ModelChoice): string {
   return JSON.stringify(["model", m.instanceId || m.provider || null, m.model ?? null, m.effort ?? null]);
 }
 
+const scope = (o: RepoOverride) => o.source === "user project override" ? "Project" : "Repo";
 const label = (o: RepoOverride) => (o.repo ? `${o.title} (${o.repo})` : o.title);
 
 function statusOf(choices: readonly ModelChoice[]): BadgeStatus {
@@ -96,9 +97,9 @@ export function launchBadge(role: LaunchRole, refs: readonly string[], picks: Re
       ? { ...head, summary: "unavailable", tip: [r.title, st.error], override: false, status: "error" }
       : { ...head, summary: "loading...", tip: [r.title, "Loading models..."], override: false, status: null };
   }
-  if (!d[role] && !st.error) return { ...head, summary: "unset", tip: [r.title, "Not set"], override: false, status: null };
+  const ovrs = projectOverrides(d, role);
+  if (!d[role] && !ovrs.length && !st.error) return { ...head, summary: "unset", tip: [r.title, "Not set"], override: false, status: null };
   const base = d[role] ?? {};
-  const ovrs = d[r.overrides] ?? [];
   const { matched, uses, rest, pending } = matchOverrides(refs, picks, d, ovrs);
   const groups: Group[] = [...matched.map((o, i) => ({ who: label(o), m: o as ModelChoice, repos: uses[i] ?? 1 })), ...(rest.length && matched.length ? [{ who: rest.join(", "), m: base, repos: rest.length }] : [])].sort(
     (a, b) => Number(!!b.m.error) - Number(!!a.m.error),
@@ -109,7 +110,7 @@ export function launchBadge(role: LaunchRole, refs: readonly string[], picks: Re
     badge = {
       ...head,
       summary: badgeSummary(o, d),
-      tip: [r.title, `Repo override: ${label(o)} overrides ${sourceLabel(base.source) || "the default"}`, ...choiceLines(o, d)],
+      tip: [r.title, `${scope(o)} override: ${label(o)} overrides ${sourceLabel(base.source) || "the default"}`, ...choiceLines(o, d)],
       override: true,
       status: statusOf([o]),
     };
@@ -139,8 +140,8 @@ export function launchBadge(role: LaunchRole, refs: readonly string[], picks: Re
       status: statusOf([base]),
     };
   } else {
-    const rows = overrideLines(d, r.overrides).map((x) => `Repo override for ${x.text}`);
-    const more = rows.length > LISTED_OVERRIDES ? [`${rows.length - LISTED_OVERRIDES} more repo overrides in Settings`] : [];
+    const rows = ovrs.map((o) => `${scope(o)} override for ${label(o)}: ${sourceLabel(o.source)} ${o.error ? `- ${o.error}` : `sets ${formatModelChoice(o, d)}`}`);
+    const more = rows.length > LISTED_OVERRIDES ? [`${rows.length - LISTED_OVERRIDES} more ${d.launchOverrides ? "" : "repo "}overrides in Settings`] : [];
     badge = { ...head, summary: badgeSummary(base, d), tip: [r.title, ...choiceLines(base, d), ...rows.slice(0, LISTED_OVERRIDES), ...more], override: false, status: statusOf([base]) };
   }
   if (pending.length) badge.tip.push(`${pending.join(", ")}: needs a project before its model is known`);

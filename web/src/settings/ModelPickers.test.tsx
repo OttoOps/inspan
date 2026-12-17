@@ -6,6 +6,8 @@ import { ApiError } from "../api/errors";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { renderWithStore } from "../shell/harness";
 import { BoardStoreProvider } from "../store/react";
+import { choice, role, target } from "../test/launchOverrides";
+import { stashPut } from "./stash";
 import { ModelPickers, type ModelPickersProps } from "./ModelPickers";
 import type { ModelsData } from "./models";
 
@@ -281,5 +283,110 @@ describe("ModelPickers", () => {
     await setup();
     await act(async () => {});
     expect(document.body).toHaveFocus();
+  });
+});
+
+describe("launch overrides", () => {
+  const checked = choice({ mode: "model", instanceId: "claude-1", model: "sonnet", source: ".inspan.json" });
+  const entry = target("project", "p2", {
+    label: "widgets · p2",
+    ticket: { ...role(checked), checkedIn: checked, profiles: [{ name: "docs", source: "user", choice: choice() }] },
+  });
+  const view = models({ launchOverrides: { targets: [entry, target("repo", "acme/widgets")], problems: [] } });
+  const expand = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(screen.getByText("Repository and project overrides (2)"));
+    await user.click(screen.getByRole("button", { name: /widgets · p2/ }));
+  };
+  const ticket = () => within(screen.getByRole("group", { name: "Ticket" }));
+
+  it("keeps checked-in and profile choices read-only and validates required effort", async () => {
+    const user = userEvent.setup();
+    const putProjectModel = vi.fn(async () => view);
+    await setup({}, { putProjectModel }, view);
+    await expand(user);
+    expect(ticket().getByText(/Checked in .*sonnet · .inspan.json/)).toBeVisible();
+    expect(ticket().getByText(/Profile docs .*provider default/)).toBeVisible();
+    expect(ticket().queryByText("Clear ticket")).toBeNull();
+    await user.selectOptions(ticket().getByLabelText("Instance"), "codex-1");
+    expect(ticket().getByText("Save ticket")).toBeDisabled();
+    await user.selectOptions(ticket().getByLabelText("Effort"), "medium");
+    await user.click(ticket().getByText("Save ticket"));
+    expect(putProjectModel).toHaveBeenCalledWith("ticket", "p2", { mode: "model", provider: "codex-1", model: "gpt", effort: "medium" }, 1, "s1");
+  });
+
+  it("keeps a draft on its original revision through refresh and requires a retry after 409", async () => {
+    const user = userEvent.setup();
+    const fresh = { ...view, modelsRev: 4, modelsSession: "s2" };
+    const putProjectModel = vi.fn(async () => fresh).mockRejectedValueOnce(new ApiError("http", "stale", 409));
+    const { store, serve } = await setup({}, { putProjectModel }, view);
+    await expand(user);
+    await user.click(ticket().getByRole("button", { name: "Pool" }));
+    await user.selectOptions(ticket().getByLabelText("Pool"), "mix");
+    serve(fresh);
+    await act(() => store.refreshModels());
+    await user.click(ticket().getByText("Save ticket"));
+    expect(await screen.findByText(/changed since Settings loaded it/)).toBeVisible();
+    expect(putProjectModel).toHaveBeenCalledExactlyOnceWith("ticket", "p2", { mode: "pool", pool: "mix" }, 1, "s1");
+    await user.click(ticket().getByText("Save ticket"));
+    expect(putProjectModel).toHaveBeenLastCalledWith("ticket", "p2", { mode: "pool", pool: "mix" }, 4, "s2");
+  });
+
+  it("restores the exact target and role after signing in and blocks an unavailable draft", async () => {
+    stashPut("models:overrides", { open: entry.id, drafts: { "project:p2:ticket": { rev: 1, session: "s1", form: { mode: "pool", pool: "removed" } } } });
+    await setup({ keep: true }, {}, view);
+    expect(ticket().getByLabelText("Pool")).toHaveValue("removed");
+    expect(ticket().getByText("Save ticket")).toBeDisabled();
+    expect(screen.getByText(/Kept from before you signed in/)).toBeVisible();
+  });
+
+  it("stashes the unsaved role when authentication expires on write", async () => {
+    const user = userEvent.setup();
+    const putProjectModel = vi.fn(async () => { throw new ApiError("auth", "Sign in again", 401); });
+    const first = await setup({ keep: true }, { putProjectModel }, view);
+    await expand(user);
+    await user.click(ticket().getByRole("button", { name: "Pool" }));
+    await user.selectOptions(ticket().getByLabelText("Pool"), "mix");
+    await user.click(ticket().getByText("Save ticket"));
+    await waitFor(() => expect(first.store.getState().auth?.status).toBe(401));
+    first.view.unmount();
+    const retry = vi.fn(async () => view);
+    await setup({ keep: true }, { putProjectModel: retry }, view);
+    expect(ticket().getByLabelText("Pool")).toHaveValue("mix");
+    expect(retry).not.toHaveBeenCalled();
+    await user.click(ticket().getByText("Save ticket"));
+    expect(retry).toHaveBeenCalledExactlyOnceWith("ticket", "p2", { mode: "pool", pool: "mix" }, 1, "s1");
+  });
+
+  it.each([false, true])("carries another draft forward only if its saved value was unchanged (changed=%s)", async (changed) => {
+    const user = userEvent.setup();
+    const other = choice({ mode: "pool", pool: "mix", source: "user project override" });
+    const updated = { ...entry, worker: role(choice(), changed ? other : undefined) };
+    const reply = models({ modelsRev: 2, launchOverrides: { targets: [updated], problems: [] } });
+    const putProjectModel = vi.fn(async () => reply);
+    const { serve } = await setup({}, { putProjectModel }, view);
+    await expand(user);
+    const worker = within(screen.getByRole("group", { name: "Worker" }));
+    await user.click(worker.getByRole("button", { name: "Pool" }));
+    serve(reply);
+    await user.click(ticket().getByText("Save ticket"));
+    await user.click(worker.getByText("Save worker"));
+    expect(putProjectModel).toHaveBeenLastCalledWith("worker", "p2", { mode: "pool", pool: "fast" }, changed ? 1 : 2, "s1");
+  });
+
+  it("requires a deliberate replacement for a saved model list and never clears inherited choices", async () => {
+    const list = { ...entry.ticket, saved: true, personal: [{ pool: "fast" }, { pool: "mix" }] };
+    const user = userEvent.setup();
+    await setup({}, {}, models({ launchOverrides: { targets: [{ ...entry, ticket: list }, target("repo", "acme/widgets")], problems: [] } }));
+    await expand(user);
+    expect(ticket().getByText("Replace ticket list")).toBeDisabled();
+    await user.click(ticket().getByRole("button", { name: "Pool" }));
+    expect(ticket().getByText("Replace ticket list")).toBeEnabled();
+    expect(ticket().getByText("Clear ticket list")).toBeEnabled();
+    expect(screen.queryByText("Clear worker")).toBeNull();
+  });
+
+  it("omits owner-only controls in the models-only dialog", async () => {
+    await setup({ full: false }, {}, view);
+    expect(screen.queryByText(/Repository and project overrides/)).toBeNull();
   });
 });

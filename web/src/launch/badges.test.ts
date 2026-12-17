@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { choice, role, target } from "../test/launchOverrides";
 import type { RepoOverride } from "../api/board";
 import type { ModelsData } from "../settings/models";
 import { badgeSummary, launchBadge, launchBadges, shortModel } from "./badges";
@@ -255,3 +256,23 @@ describe("launchBadge", () => {
   });
 });
 
+
+it("uses each project's effective role, including a shared origin, a clear, and a model error", () => {
+  const remote = { host: "github.com", path: "acme/widgets" };
+  const repo = choice({ mode: "pool", pool: "fast", source: "user repo override" });
+  const own = choice({ mode: "model", model: "gpt", source: "user project override" });
+  const second = target("project", "second", { label: "widgets · second", ticket: role(repo, own), worker: role(choice(), own) });
+  const loose = target("project", "loose", { worker: role(choice(), choice({ ...own, error: "gpt unavailable" })) });
+  const d = models({
+    projects: [{ id: "first", remote }, { id: "second", remote }, { id: "loose", githubRepo: "acme/tools" }],
+    launchOverrides: { targets: [second, target("project", "first", { ticket: role(repo) }), loose], problems: [] },
+  });
+  const badges = (...refs: string[]) => launchBadges(refs, none, ready(d));
+  expect(badges("acme/widgets#3").map((b) => b.summary)).toEqual(["pool fast", "opus-5-5 · high"]);
+  expect(badges("second issue 4")[0]?.tip).toContain("Project override: widgets · second overrides user config");
+  expect(badges("second issue 4", "acme/widgets#3")[0]?.summary).toBe("mixed");
+  expect(badges("acme/tools#1")[1]).toMatchObject({ summary: "error", status: "error" });
+  second.ticket = role(repo);
+  expect(badges("second issue 4").map((b) => b.summary)).toEqual(["pool fast", "gpt"]);
+  expect(launchBadge("worker", ["OPS-3"], new Map([["OPS-3", "second"]]), ready(d)).summary).toBe("gpt");
+});

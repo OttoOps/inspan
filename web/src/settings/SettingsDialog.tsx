@@ -95,6 +95,7 @@ export function SettingsDialog() {
     stashPut("workflow", null);
     stashPut("workflow-tiers", null);
     stashPut("workflow-roles", null);
+    stashPut("models:overrides", null);
   }, [settings.access]);
   m.models = models.data as SettingsModels | null;
   m.modelsError = models.error ? "Could not refresh models: " + models.error.message : "";
@@ -531,6 +532,7 @@ export function SettingsDialog() {
       {opens
         ? createPortal(
             <ModelPickers
+              full={full}
               focus={full || settings.section === "themes" ? picker : (picker ?? "ticket")}
               opened={opens}
               askHeld={askHeld}

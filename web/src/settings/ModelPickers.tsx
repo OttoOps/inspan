@@ -6,23 +6,15 @@ import {
   BLANK_FORM,
   canClear,
   currentLine,
-  effortChoice,
   formValid,
   latestModels,
-  modelChoice,
-  modelOf,
   modelsErrors,
   overrideLines,
   PICKERS,
-  poolChoice,
-  poolInfo,
-  providerChoice,
   savedSaid,
   savePayload,
-  settle,
   SLOTS,
   syncForm,
-  type Choice,
   type Line,
   type ModelsData,
   type Overlay,
@@ -30,6 +22,8 @@ import {
   type PickerMode,
 } from "./models";
 import { stashTake, useAuthStash } from "./stash";
+import { LaunchOverrides } from "./LaunchOverrides";
+import { PickerFields } from "./PickerFields";
 import "./models.css";
 
 export interface ModelPickersProps {
@@ -39,9 +33,10 @@ export interface ModelPickersProps {
   onAskSaving?: () => void;
   onAskSaved?: () => void | Promise<void>;
   keep?: boolean;
+  full?: boolean;
 }
 
-export function ModelPickers({ focus, opened = 0, askHeld, onAskSaving, onAskSaved, keep = false }: ModelPickersProps) {
+export function ModelPickers({ focus, opened = 0, askHeld, onAskSaving, onAskSaved, keep = false, full = true }: ModelPickersProps) {
   const store = useBoardStore();
   const snap = useBoard((s) => s.models);
   const [overlay, setOverlay] = useState<Overlay | null>(null);
@@ -74,6 +69,7 @@ export function ModelPickers({ focus, opened = 0, askHeld, onAskSaving, onAskSav
         {said}
       </p>
       {errs ? <p className="md-msg bad">{errs}</p> : null}
+      {full && <LaunchOverrides key={opened} data={data} keep={keep} applied={applied} />}
       {SLOTS.map((slot) => (
         <PickerSection
           key={slot}
@@ -164,14 +160,10 @@ function PickerSection({ slot, data, focus, opened, held, keep, applied, announc
 
   const edit = (next: (f: PickerForm) => PickerForm) => setSt((s) => ({ ...s, form: next(s.form), dirty: true }));
   const settled = (sent: string) => setSt((s) => (JSON.stringify(savePayload(s.form)) === sent ? { ...s, dirty: false } : s));
-  const providers = providerChoice(data);
-  const models = modelChoice(data, form.provider);
-  const efforts = effortChoice(modelOf(data, form.provider, form.model));
-  const pools = poolChoice(data);
   const saveOff = !data || busy || held || !formValid(data, form);
   const clearOff = !data || busy || !canClear(data, slot);
   const line = data ? currentLine(data, slot) : null;
-  const ovrs = p.overrides ? overrideLines(data, p.overrides) : [];
+  const ovrs = !data?.launchOverrides && p.overrides ? overrideLines(data, p.overrides) : [];
 
   async function save() {
     if (saveOff) return;
@@ -211,20 +203,6 @@ function PickerSection({ slot, data, focus, opened, held, keep, applied, announc
     }
   }
 
-  const modeBtn = (mode: PickerMode, label: string) => (
-    <button
-      ref={(el) => {
-        modeBtns.current[mode] = el;
-      }}
-      className="pbtn"
-      type="button"
-      aria-pressed={form.mode === mode}
-      onClick={() => edit((f) => ({ ...f, mode }))}
-    >
-      {label}
-    </button>
-  );
-
   return (
     <section className="md-sec" data-picker={slot} aria-labelledby={id("h")}>
       <div className="md-sec-h">
@@ -232,21 +210,7 @@ function PickerSection({ slot, data, focus, opened, held, keep, applied, announc
         <span className={line?.bad ? "md-cur bad" : "md-cur"}>{line ? <LineText line={line} /> : null}</span>
       </div>
       <Blurb slot={slot} />
-      <div className="md-modes" role="group" aria-label={p.group}>
-        {modeBtn("model", "Specific model")}
-        {modeBtn("pool", "Pool")}
-      </div>
-      <div className="md-fields" hidden={form.mode !== "model"}>
-        <Field id={id("provider")} label="Instance" choice={providers} value={form.provider} onChange={(v) => edit((f) => settle(data, { ...f, provider: v }))} />
-        <div className="md-grid">
-          <Field id={id("model")} label="Model" choice={models} value={form.model} onChange={(v) => edit((f) => settle(data, { ...f, model: v }))} />
-          <Field id={id("effort")} label="Effort" choice={efforts} value={form.effort} onChange={(v) => edit((f) => ({ ...f, effort: v }))} />
-        </div>
-      </div>
-      <div className="md-fields" hidden={form.mode !== "pool"}>
-        <Field id={id("pool")} label="Pool" choice={pools} value={form.pool} onChange={(v) => edit((f) => ({ ...f, pool: v }))} />
-        <p className="meta">{data ? poolInfo(data, form.pool) : ""}</p>
-      </div>
+      <PickerFields data={data} group={p.group} form={form} edit={edit} modeBtns={modeBtns} />
       {ovrs.length ? (
         <div className="md-ovr">
           <p className="meta">Repo overrides take precedence over the user setting above for those projects:</p>
@@ -290,21 +254,6 @@ function LineText({ line }: { line: Line }) {
   );
 }
 
-function Field({ id, label, choice, value, onChange }: { id: string; label: string; choice: Choice; value: string; onChange: (v: string) => void }) {
-  return (
-    <div className="md-field">
-      <label htmlFor={id}>{label}</label>
-      <select id={id} value={value} disabled={choice.disabled} onChange={(e) => onChange(e.target.value)}>
-        {choice.options.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
-        ))}
-      </select>
-    </div>
-  );
-}
-
 function Blurb({ slot }: { slot: ModelSlot }) {
   if (slot === "ticket")
     return (
@@ -315,8 +264,7 @@ function Blurb({ slot }: { slot: ModelSlot }) {
   if (slot === "worker")
     return (
       <p className="meta">
-        Writes the user-config layer of <code className="mono">models.worker</code>, the model a ticket launches its PR workers with. Clear removes it, so workers get the workflow default again; a repo
-        override below still wins for its project. Takes effect on the next worker launch with no restart.
+        Writes the user-config layer of <code className="mono">models.worker</code>, the model a ticket launches its PR workers with. Clear removes it, so workers get the workflow default again. Repository and project choices still apply. Takes effect on the next worker launch with no restart.
       </p>
     );
   return (

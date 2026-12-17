@@ -1,4 +1,4 @@
-import type { ModelChoice, ModelsView, RepoOverride, T3Project } from "../api/board";
+import type { LaunchOverrideRole, ModelChoice, ModelsView, RepoOverride, T3Project } from "../api/board";
 
 export type Tracker = "github" | "gitlab" | "jira";
 
@@ -190,7 +190,7 @@ export function shorthandProject(raw: string, d: ModelsView | null, aliases: rea
   const same = (s: unknown) => typeof s === "string" && s.trim().toLowerCase() === nl;
   const sameRepo = (r: unknown) => typeof r === "string" && (same(r) || same(r.split("/").pop()));
   const hits = new Map<string, T3Project>();
-  for (const p of projects) if (same(p.id) || same(p.title) || (p.remote && sameRepo(p.remote.path))) hits.set(p.id, p);
+  for (const p of projects) if (same(p.id) || same(p.title) || sameRepo(p.remote?.path ?? p.githubRepo)) hits.set(p.id, p);
   for (const o of aliases ?? []) {
     if (o.projectId && sameRepo(o.repo) && !hits.has(o.projectId)) hits.set(o.projectId, projects.find((p) => p.id === o.projectId) ?? { id: o.projectId });
   }
@@ -211,6 +211,9 @@ export function resolveIssueProject(issue: IssueRef, d: ModelsView | null): T3Pr
       const portOk = issue.port != null && r.port != null ? issue.port === r.port : true;
       if (portOk && r.host.toLowerCase() === hl && r.path.toLowerCase() === sl) return p;
     }
+  }
+  if (issue.tracker === "github" && issue.host === "github.com" && (issue.port == null || issue.port === 443)) {
+    return projects.find((p) => p.githubRepo?.toLowerCase() === issue.scope.toLowerCase()) ?? null;
   }
   const trackers = d.trackers ?? {};
   let mapped: string | null = null;
@@ -314,18 +317,26 @@ export interface ModelState {
   error: string | null;
 }
 
+export function projectOverrides(d: ModelsView, role: LaunchOverrideRole): RepoOverride[] {
+  const entries = (role === "ticket" ? d.repoOverrides : d.workerRepoOverrides) ?? [];
+  if (!d.launchOverrides) return entries;
+  const byProject = new Map(entries.map((o) => [o.projectId, o]));
+  const out: RepoOverride[] = [];
+  for (const target of d.launchOverrides.targets) {
+    if (target.kind !== "project" || target.missing) continue;
+    const { effective, saved, checkedIn } = target[role];
+    const entry = byProject.get(target.key);
+    if (!saved && !checkedIn && effective.source !== "user repo override" && !entry) continue;
+    out.push({ ...entry, ...effective, projectId: target.key, title: target.label, repo: null });
+  }
+  return out;
+}
+
 export interface OverrideMatch {
   matched: RepoOverride[];
   uses: number[];
   rest: string[];
   pending: string[];
-}
-
-function githubFallback(d: ModelsView, ovrs: readonly RepoOverride[], issue: IssueRef): RepoOverride | null {
-  if (issue.host && issue.host.toLowerCase() !== "github.com") return null;
-  const sl = issue.scope.toLowerCase();
-  const first = (d.projects ?? []).find((p) => p.githubRepo?.toLowerCase() === sl);
-  return first ? (ovrs.find((x) => x.projectId === first.id) ?? null) : null;
 }
 
 export function matchOverrides(refs: readonly string[], picks: ReadonlyMap<string, string>, d: ModelsView, ovrs: readonly RepoOverride[]): OverrideMatch {
@@ -362,7 +373,7 @@ export function matchOverrides(refs: readonly string[], picks: ReadonlyMap<strin
     }
     const resolved = resolveIssueProject(parsed, d);
     if (resolved) take(raw, ovrs.find((x) => x.projectId === resolved.id) ?? null);
-    else if (parsed.tracker === "github") take(raw, githubFallback(d, ovrs, parsed));
+    else if (parsed.tracker === "github") take(raw, null);
     else wait(raw);
   }
   return { matched, uses: seen.map((x) => x.size), rest, pending };

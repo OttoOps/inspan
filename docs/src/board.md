@@ -896,12 +896,17 @@ sentence.
   `user config`, `board setting` or `default`. When the typed issues'
   project sets `models.ticket` or `models.worker` in its `.inspan.json`,
   its `AGENTS.md`, or a `repos` or `projects` entry in the user config,
-  that badge shows the override and a dot. Issues that resolve to different choices show `mixed`, and the
-  tooltip lists each repository's choice. A badge whose slot has an error
+  that badge shows the override and a dot. Save or clear a choice in
+  [Settings](#settings) and the badges update for the issues you already
+  typed. Each badge follows the project for that issue. When two projects
+  share an origin, the first matching project in T3 supplies the default
+  for an issue URL. A project name or ID in a shorthand launch can select
+  the other project. If the choices differ, the badge shows `mixed` and
+  its tooltip lists the choices by project. A badge whose slot has an error
   shows `error` with a red dot. Once issues are typed, both badges also get
   a red dot when the T3 projects behind repo overrides could not load. The
-  Worker badge shows the worker setting for the repository; a
-  [work profile](config.md#work-profiles) the ticket gives one PR can still
+  Worker badge shows the project's worker setting. A
+  [work profile](config.md#work-profiles) the ticket gives a PR can still
   pick another worker model for it.
   When a model that is not a pool runs on an instance inside its
   [reserve](config.md#instance-reserves), its Launch badge gets an amber
@@ -1484,7 +1489,7 @@ the sign-in, so Save stays blocked until you resolve it.
 
 | Section | Holds |
 |---|---|
-| Launches | The ticket, worker and ask model pickers, and `board.runtimeMode` |
+| Launches | The Ticket, Worker and Ask model pickers, repository and project overrides for Ticket and Worker, and `board.runtimeMode` |
 | Workflow | The `review`, `passes`, `credentials` and `delivery` slots of the Inspan workflow config, the reviewer model `models.reviewer` and review arguments `review.args`, each with its own Save and Clear and per-repository overrides under `repos`, plus the user `tiers` editor and per-repository `roles` bindings |
 | Pools | Each [pool](config.md#pools) and its members, with each member's live state, and the [instance reserves](config.md#instance-reserves) |
 | Board | The other `board` keys, such as `feed`, the GitHub check intervals, `openLinks`, `layout` and `remote` |
@@ -1519,12 +1524,33 @@ gives workers: `claude-opus-5-5` at high effort when T3 offers it on Claude,
 and otherwise the provider's default model, which the heading shows as
 "provider default". **Clear** takes `models.worker` out of the user config, as
 `printf '{}\n' | inspan setup write --unset models.worker` does, so the default
-applies again. Under
-the picker, the board lists each project whose `.inspan.json` or
-`AGENTS.md` overrides `models.worker`, which wins over the user setting for
-that project. A save keeps every other key in the workflow config as it was.
+applies again. A save keeps every other key in the workflow config as it was.
 When the workflow config fails its checks, or names a version other than 1,
 the save writes nothing and shows the checker's message.
+
+In **Launches**, expand **Repository and project overrides** to see the
+Ticket and Worker choices in effect for each target. The count includes
+targets that inherit both choices. Choose a repository to set a default
+across worktrees with that origin. Choose a T3 project to change just that
+project, even if it shares an origin with another project or has no origin.
+The board saves the project ID, so renaming the project leaves its choices
+in place.
+
+Expand a row and choose an instance, model and effort or a configured pool.
+**Save ticket** and **Save worker** each write one role to your `repos` or
+`projects` entry in [`workflow.json`](config.md#the-workflow-config). Choosing
+a pool leaves its members alone. If that role already has a list, saving
+a single choice replaces that list. **Clear ticket** or **Clear worker**
+removes just that personal choice. The row shows what you'll inherit and
+where it comes from before you clear it. You can still clear a saved choice
+if T3 drops the model or the project.
+
+A project choice wins over a repository choice, which wins over the
+read-only settings in `.inspan.json` or `AGENTS.md`. The row also shows
+which profiles replace a role and what each profile uses. A one-time
+launch choice wins for that launch. If the workflow config changes while
+you edit, Settings keeps your draft and loads the current choices so you
+can review them before you try again.
 
 **Workflow** edits the user-config layer of four
 [slots](getting-started.md#slots) in the Inspan workflow config,
