@@ -20,6 +20,8 @@ inputSchema}`, in this order:
    `ns["raw-name"](...)` when the tool name is not an identifier.
 3. The `wf`, `mem` and `vars` API, with `kind` and `server` set to `"wf"` or
    `"mem"`.
+4. `typesafe.ask`, with `kind` and `server` set to `"typesafe"`, only while
+   [`typesafe.enabled`](config.md#typesafe) and `typesafe.sandbox` are both on.
 
 Return only what you need. The point of the tool is to keep the catalog out of
 the model's context:

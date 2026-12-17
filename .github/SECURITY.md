@@ -40,13 +40,15 @@ Reports about these components belong here:
 - The `inspan` service: the MCP endpoints (`/mcp`, stdio), the board page and its
   `/api` routes, and `/healthz`.
 - The QuickJS sandbox that runs `search` and `execute` code, and the host
-  functions it exposes (`t3`, `wf`, `mem`, `vars`, upstream namespaces).
+  functions it exposes (`t3`, `wf`, `mem`, `vars`, `typesafe`, upstream
+  namespaces).
 - How the service gets, stores, refreshes and revokes its T3 session.
 - The upstream MCP clients (stdio and Streamable HTTP), and the handling of
   `${env:}` and `${file:}` secret references.
 - The Open VSX theme proxy: its outbound requests and the VSIX reader.
-- The TypeSafe client: its outbound requests and the handling of the
-  `typesafe.apiKey` reference.
+- The TypeSafe client: its outbound requests, the handling of the
+  `typesafe.apiKey` reference, and the `typesafe` host namespace in the
+  sandbox.
 - `deploy/install.sh` and the service units it installs.
 
 In scope, for example:
@@ -65,6 +67,9 @@ In scope, for example:
   board or a settings response, a key written into the config being accepted,
   or a TypeSafe request reaching a host other than `api.typesafe.ai` or
   `api.us.typesafe.ai`.
+- `execute` code calling TypeSafe while `typesafe.enabled` or
+  `typesafe.sandbox` is off, or choosing the URL, a header or the key
+  reference of a `typesafe.ask` request.
 - Resource exhaustion that gets past the configured CPU, memory, timeout and
   output limits.
 

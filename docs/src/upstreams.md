@@ -40,7 +40,7 @@ connections the service started with.
 
 | Key | Default | Rule |
 |---|---|---|
-| `name` | required | the JS namespace: `^[a-z][a-z0-9_]{0,31}$`, unique, and none of `t3`, `mem`, `vars`, `wf`, `console`, `tools`, `catalog` or a JS reserved word |
+| `name` | required | the JS namespace: `^[a-z][a-z0-9_]{0,31}$`, unique, and none of `t3`, `mem`, `vars`, `wf`, `console`, `tools`, `catalog` or a JS reserved word, and not `typesafe` while [`typesafe.sandbox`](config.md#typesafe) is on |
 | `transport` | required | `"stdio"` or `"http"`; exactly the matching section is present |
 | `stdio.command` | required | a bare name (searched on `PATH`, then `$HOME/.local/bin`) or a path; a relative path (`./bin/srv`) is resolved against `stdio.cwd`; on Windows a name with no extension also tries each `PATHEXT` extension (`npx` finds `npx.cmd`) |
 | `stdio.args`, `stdio.cwd` | `[]`, service cwd | no references |
@@ -114,7 +114,9 @@ servers. The list is capped at 2,000 characters. Past the cap, descriptions
 drop from the end of the list first, and every name stays. The `search` and
 `execute` tool descriptions end with the same list, as
 `MCP server namespaces: quotes (Example brokerage API: ...), kb (...), browser.`,
-so a client's tool search for a word in an `about` finds both tools.
+so a client's tool search for a word in an `about` finds both tools. While
+[agent access to TypeSafe](config.md#typesafe) is on, a line about `typesafe`
+follows the list.
 
 Clients read `instructions` only at `initialize` and tool descriptions at
 `tools/list`. A change to `about` needs a service restart, like the rest of

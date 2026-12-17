@@ -1417,13 +1417,16 @@ changing them needs no reload.
 bounded question about some content with the Jev model and starts no T3
 thread. It is off by default. While it is off, or the section is absent,
 inspan sends no request, and only Settings reads the key, to show whether it
-can be read. The section reloads in place, so a
-change to it or to the key file takes effect on the next call with no restart.
+can be read. Turning it on lets inspan's own code call TypeSafe. Agents get
+the `typesafe` global in `execute` only when `sandbox` is on as well. The
+section reloads in place, so a change to it or to the key file takes effect on
+the next call with no restart.
 
 ```json
 {
   "typesafe": {
     "enabled": true,
+    "sandbox": false,
     "apiKey": "${file:~/.config/inspan/secrets/typesafe-api-key}",
     "model": "jev-1.16.0",
     "baseUrl": "https://api.typesafe.ai",
@@ -1435,6 +1438,7 @@ change to it or to the key file takes effect on the next call with no restart.
 | Key | Default | Does |
 |---|---|---|
 | `enabled` | `false` | Lets inspan call TypeSafe. While it is `false`, a call fails at once with `disabled`. |
+| `sandbox` | `false` | Lets `execute` code call [`typesafe.ask`](globals.md#typesafe), billed to this key. It works only while `enabled` is `true` too. While either is `false`, `execute` has no `typesafe` global and `search` doesn't list it. While both are `true`, the `search` and `execute` tool descriptions name it too, from a client's next session. It can't be on while an enabled upstream is named `typesafe`. |
 | `apiKey` | `null` | Where the API key lives: exactly one `${file:path}` or `${env:NAME}` reference, with no text around it. Inspan refuses a key written into the config, and a value that mixes text and references, when it loads the file, on `inspan config set` and on a Settings save, and the error names the key without showing its value. A file reference must be absolute or start with `~/`, and the file must be a regular file of at most 64 KiB, which inspan reads on every call. |
 | `model` | `jev-1.16.0` | The Jev model to ask: a versioned ID such as `jev-1.16.0` or an alias such as `jev-latest`. A versioned ID pins the model, so a move of the `jev-latest` alias can't change an answer, and inspan refuses an answer from any other model. With an alias, the answer must name a versioned model of the same family. |
 | `baseUrl` | `https://api.typesafe.ai` | `https://api.typesafe.ai`, which TypeSafe may serve from any region, or `https://api.us.typesafe.ai`, which keeps processing in the United States and costs 1.1 times the model rate. Inspan refuses any other value. |
@@ -1448,8 +1452,8 @@ its fallback inside its own budget. Every other failure is a typed error with
 a fixed code: `no_key`, `unauthorized` (401), `insufficient_credits` (402),
 `invalid` (400, 415 or 422), `too_large` (413), `timeout`, `transport`,
 `status` for any other HTTP status, a redirect included, and `bad_response`
-for an answer that doesn't match the questions asked or contradicts its own
-probabilities. The detail of an `invalid` error holds only fixed text and, for
+for an answer that doesn't match the questions asked, contradicts its own
+probabilities or repeats the API key. The detail of an `invalid` error holds only fixed text and, for
 a 422, the schema path of each problem and its error code when inspan knows
 the code, with a question shown by its number, so it never repeats the
 request's content.
@@ -1465,6 +1469,12 @@ call that reaches TypeSafe is recorded with its model, token counts, latency
 and outcome, and never its content. An answer inspan rejects still records the
 tokens TypeSafe reported, because TypeSafe bills them.
 [Security model](security.md#typesafe) covers what leaves the machine.
+
+With `enabled` and `sandbox` both on, `execute` code can call TypeSafe through
+[`typesafe.ask`](globals.md#typesafe). The service makes the request with the
+key and host above, and the code passes only the question set. The run's
+`timeout_ms` bounds the call, as do `timeoutSecs` and any shorter `timeoutMs`
+the code passes. Each call is counted like any other TypeSafe call.
 
 [Settings, TypeSafe (Jev)](board.md#the-typesafe-key) edits the section and
 manages the key for you. It writes the key to `secrets/typesafe-api-key` in
