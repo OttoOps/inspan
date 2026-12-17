@@ -83,7 +83,11 @@ describe("queue landing summary", () => {
     expect(offered).toMatchObject({ kind: "next", card: "c2", line: "Offered a free slot. Answer its launch card in Needs you." });
     expect(offered.next?.number).toBe(2);
     expect(lead({ ...v, free: 2 }, { cards: [offer] }).next?.number).toBe(2);
-    expect(lead({ ...v, launch: "auto" }, { cards: [offer] }).next?.number).toBe(1);
+    const auto = lead({ ...v, launch: "auto" }, { cards: [offer] });
+    expect(auto).toMatchObject({ kind: "next", card: null, line: "Ready, with a flow slot free." });
+    expect(auto.next?.number).toBe(1);
+    const own = card({ id: "c1", flow: { repo: "acme/widgets", number: 1, label: "widgets#1", url: "", title: "", priority: null } as never });
+    expect(lead({ ...v, launch: "auto" }, { cards: [own] })).toMatchObject({ card: null, line: "Ready, with a flow slot free." });
   });
 
   it("marks work held by a cancelled run or a stalled member as held, apart from paused", () => {
