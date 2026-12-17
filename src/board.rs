@@ -1982,7 +1982,7 @@ pub(crate) fn tracker_of(issue: Option<&str>) -> Option<Value> {
     issue.and_then(parse_issue).map(|i| json!(i.tracker))
 }
 
-fn newer(m: &crate::store::Message, cur: &crate::store::Message, cur_is_ticket: bool) -> bool {
+pub(crate) fn newer(m: &crate::store::Message, cur: &crate::store::Message, cur_is_ticket: bool) -> bool {
     let (a, b) = (parse_ts(&m.at), parse_ts(&cur.at));
     a > b || (a == b && !cur_is_ticket && crate::store::handle_seq(&m.handle) > crate::store::handle_seq(&cur.handle))
 }
@@ -3789,6 +3789,12 @@ impl Wf {
     }
 
     pub fn feed(&self, limit: usize) -> Result<Vec<Value>> {
+        let mut feed = self.feed_raw(limit)?;
+        self.decorate_activity(&mut [], &mut feed);
+        Ok(feed)
+    }
+
+    fn feed_raw(&self, limit: usize) -> Result<Vec<Value>> {
         let mut labels: Vec<(String, String, String)> = Vec::new();
         let mut done: Vec<String> = Vec::new();
         for t in self.store.children(BOARD, false)? {
@@ -3810,9 +3816,8 @@ impl Wf {
         };
         let ticket_of = |id: &str| labels.iter().find(|(c, _, _)| c == id).map(|(_, _, t)| t.clone());
         let redact = self.redactor();
-        Ok(self
-            .store
-            .msgs_recent(FEED_KINDS, &to, limit.clamp(1, FEED_MAX))?
+        let msgs = self.store.msgs_recent(FEED_KINDS, &to, limit.clamp(1, FEED_MAX))?;
+        Ok(msgs
             .into_iter()
             .map(|m| {
                 let ticket = ticket_of(&m.from).or_else(|| ticket_of(&m.to));
@@ -7938,6 +7943,74 @@ impl Wf {
             .collect())
     }
 
+    pub(crate) fn latest_ticket_handle(&self, ticket: &str) -> Result<Option<String>> {
+        let Some(t) = self.store.link_get(ticket)? else { return Ok(None) };
+        if t.parent != BOARD || t.closed {
+            return Ok(None);
+        }
+        let own = self.store.msg_last_from(&t.child)?;
+        let mut top = own.map(|m| (m, true));
+        for w in self.store.children(&t.child, false)? {
+            if let Some(m) = self.store.msg_last_from_where(&w.child, w.opened_seq, |m| sent_under(m, &w))?
+                && top.as_ref().is_none_or(|(cur, is_ticket)| newer(&m, cur, *is_ticket))
+            {
+                top = Some((m, false));
+            }
+        }
+        Ok(top.map(|(m, _)| m.handle))
+    }
+
+    fn decorate_activity(&self, tree: &mut [Value], feed: &mut [Value]) {
+        let Some(cache_key) = self.active_activity_cache_key() else {
+            return;
+        };
+        let mut handles = Vec::new();
+        let mut collect = |entry: &Value| {
+            if entry["kind"].as_str() == Some("note")
+                && let Some(h) = entry["handle"].as_str()
+            {
+                handles.push(h.to_string());
+            }
+        };
+        for row in feed.iter() {
+            collect(row);
+        }
+        for t in tree.iter() {
+            collect(&t["last"]);
+            collect(&t["latest"]);
+        }
+        if handles.is_empty() {
+            return;
+        }
+        handles.sort();
+        handles.dedup();
+        let labels = match self.store.activity_labels_for(&handles, &cache_key) {
+            Ok(labels) => labels,
+            Err(e) => {
+                tracing::warn!("could not read cached activity labels: {e:#}");
+                return;
+            }
+        };
+        if labels.is_empty() {
+            return;
+        }
+        let stamp = |entry: &mut Value| {
+            if entry["kind"].as_str() == Some("note")
+                && let Some(h) = entry["handle"].as_str()
+                && let Some(label) = labels.get(h)
+            {
+                entry["activity"] = json!(label);
+            }
+        };
+        for row in feed.iter_mut() {
+            stamp(row);
+        }
+        for t in tree.iter_mut() {
+            stamp(&mut t["last"]);
+            stamp(&mut t["latest"]);
+        }
+    }
+
     fn last_view(&self, m: &crate::store::Message, gates: &mut Option<HashMap<String, String>>) -> Result<Value> {
         let redact = self.redactor();
         let mut last = json!({"handle": m.handle, "kind": m.kind, "head": flat_head(&redact(m.body.clone()), 140), "at": local_clock(&m.at), "iso": m.at});
@@ -7961,6 +8034,12 @@ impl Wf {
     }
 
     pub fn tree(&self) -> Result<Vec<Value>> {
+        let mut tree = self.tree_raw()?;
+        self.decorate_activity(&mut tree, &mut []);
+        Ok(tree)
+    }
+
+    fn tree_raw(&self) -> Result<Vec<Value>> {
         let all = self.store.children(BOARD, false)?;
         let (open, mut closed): (Vec<Link>, Vec<Link>) =
             all.into_iter().filter(|l| l.settled_at.is_none()).partition(|l| !l.closed);
@@ -8111,12 +8190,13 @@ impl Wf {
                 PlacedCard { card, repo, project }
             })
             .collect();
-        let tree = self.tree()?;
+        let mut tree = self.tree_raw()?;
         let slots = self.slot_counts()?;
         let open_tickets = slots.open;
         let capacity =
             capacity_of(slots, self.config().max_tickets_total, self.config().active_work_cap(), &tree, &raw_cards);
-        let feed = self.feed(self.config().board.feed)?;
+        let mut feed = self.feed_raw(self.config().board.feed)?;
+        self.decorate_activity(&mut tree, &mut feed);
         let asks = self.asks()?;
         let (settled, settled_total) = self.settled()?;
         let contexts = self.contexts()?;

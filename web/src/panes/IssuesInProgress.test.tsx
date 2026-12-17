@@ -840,6 +840,97 @@ describe("Issues in progress pane", () => {
     });
   });
 
+  it("shows the current activity label beside the existing state while keeping the note visible", async () => {
+    const tree = [
+      ticket(12, {
+        status: "running",
+        latest: {
+          handle: "m20",
+          kind: "note",
+          head: "Tests passed, now reading review comments",
+          activity: "review",
+          iso: minsAgo(1),
+          at: "14:00",
+          thread: "th-12",
+          label: "widgets#12",
+          role: "ticket",
+        },
+      }),
+      ticket(13, {
+        status: "running",
+        latest: {
+          handle: "m21",
+          kind: "event",
+          head: "PR opened #82",
+          activity: "review",
+          iso: minsAgo(2),
+          at: "13:59",
+          thread: "th-13",
+          label: "widgets#13",
+          role: "ticket",
+        },
+      }),
+    ];
+    await mount({ tree });
+    const r12 = row("th-12");
+    expect(within(r12).getByText("Running")).toBeInTheDocument();
+    expect(r12.querySelector(".ix-activity")).toHaveTextContent("Review");
+    expect(r12.querySelector(".ix-note")).toHaveTextContent("Tests passed, now reading review comments");
+    expect(row("th-13").querySelector(".ix-activity")).toBeNull();
+  });
+
+  it("keeps the activity chip visible on an epic watcher row alongside its run summary", async () => {
+    const flow = flowWith([rollup("run-1", { name: "Pane port" })], [node(100, "run-1"), node(12, "run-1")]);
+    const tree = [
+      ticket(100, {
+        isEpicWatcher: true,
+        status: "running",
+        latest: {
+          handle: "m30",
+          kind: "note",
+          head: "Tests passed, now reading review comments",
+          activity: "review",
+          iso: minsAgo(1),
+          at: "14:00",
+          thread: "th-100",
+          label: "widgets#100",
+          role: "ticket",
+        },
+      }),
+      ticket(12, { parentIssue: "acme/widgets#100", status: "running" }),
+    ];
+    const { user } = await mount({ flow: true, tree }, flow);
+    if (head("run-1").getAttribute("aria-expanded") === "false") await user.click(head("run-1"));
+    const watcher = row("th-100");
+    expect(watcher.querySelector("[data-run]")).not.toBeNull();
+    expect(watcher.querySelector(".ix-activity")).toHaveTextContent("Review");
+    expect(watcher).toHaveTextContent("Tests passed, now reading review comments");
+  });
+
+  it("keeps the classified note visible beside card links when a ticket has an open card", async () => {
+    const tree = [
+      ticket(12, {
+        status: "running",
+        latest: {
+          handle: "m31",
+          kind: "note",
+          head: "Tests passed, now reading review comments",
+          activity: "review",
+          iso: minsAgo(1),
+          at: "14:00",
+          thread: "th-12",
+          label: "widgets#12",
+          role: "ticket",
+        },
+      }),
+    ];
+    await mount({ tree, cards: [card({ id: "c12", kind: "gate", ticket: "th-12", label: "widgets#12" })] });
+    const r12 = row("th-12");
+    expect(r12.querySelector(".ix-activity")).toHaveTextContent("Review");
+    expect(r12.querySelector(".ix-needs")).toHaveTextContent("View decision");
+    expect(r12.querySelector(".ix-note")).toHaveTextContent("Tests passed, now reading review comments");
+  });
+
   it("reflows rows by container width", () => {
     const css = readFileSync(resolve(__dirname, "issues.css"), "utf8");
     const blocks = new Map([...css.matchAll(/@container pane \(([^)]+)\) \{([\s\S]*?)\n\}/g)].map((m) => [m[1], m[2] ?? ""]));

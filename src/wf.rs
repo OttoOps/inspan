@@ -529,6 +529,7 @@ pub struct Wf {
     pub(crate) tokens: Mutex<Arc<dyn TokenSource>>,
     pub(crate) typesafe: Mutex<Option<Arc<crate::typesafe::Client>>>,
     pub(crate) typesafe_asks: Arc<tokio::sync::Semaphore>,
+    pub(crate) activity: crate::activity::ActivityRunner,
     pub(crate) ids: Mutex<Arc<dyn crate::board::IdSource>>,
     pub(crate) token_retry: Mutex<std::collections::HashSet<String>>,
     pub(crate) release: Mutex<Option<crate::release::Version>>,
@@ -601,6 +602,7 @@ const BOARD_STRUCTURAL_KEYS: &[&str] = &[
     "ticketStatus",
     "t3Status",
     "closedHow",
+    "activity",
 ];
 
 pub(crate) fn redact_board_json(value: Value, redact: &dyn Fn(String) -> String) -> Value {
@@ -739,6 +741,7 @@ impl Wf {
             tokens: Mutex::new(Arc::new(T3Tokens)),
             typesafe: Mutex::new(None),
             typesafe_asks: Arc::new(tokio::sync::Semaphore::new(crate::typesafe_sandbox::IN_FLIGHT)),
+            activity: crate::activity::ActivityRunner::default(),
             ids: Mutex::new(Arc::new(crate::board::RandomIds)),
             token_retry: Mutex::new(std::collections::HashSet::new()),
             release: Mutex::new(None),
@@ -1556,6 +1559,18 @@ impl Wf {
     }
 
     pub(crate) async fn send(&self, me: &str, a: SendArgs) -> Result<(Value, Option<TicketClose>)> {
+        let (out, close, activity) = self.send_locked(me, a).await?;
+        if let Some(candidate) = activity {
+            self.maybe_classify_activity(candidate);
+        }
+        Ok((out, close))
+    }
+
+    async fn send_locked(
+        &self,
+        me: &str,
+        a: SendArgs,
+    ) -> Result<(Value, Option<TicketClose>, Option<crate::activity::ActivityCandidate>)> {
         if !UP_KINDS.contains(&a.kind.as_str()) {
             bail!("wf.send: kind must be one of {}", UP_KINDS.join(", "));
         }
@@ -1648,12 +1663,17 @@ impl Wf {
                 return Ok((
                     json!({"status": "superseded", "detail": "the link closed while inspan checked the PR"}),
                     None,
+                    None,
                 ));
             }
             bail!("the link to your parent is closed; nothing to send on it");
         }
         if a.expect_pr.as_ref().is_some_and(|seen| ln.pr != *seen) {
-            return Ok((json!({"status": "superseded", "detail": "a newer head of this PR was recorded first"}), None));
+            return Ok((
+                json!({"status": "superseded", "detail": "a newer head of this PR was recorded first"}),
+                None,
+                None,
+            ));
         }
         if let Some(r) = &ready {
             r.still_ahead("wf.send: ", "readyAt", self.clock.now())?;
@@ -1726,11 +1746,39 @@ impl Wf {
                     drop(dispatch);
                     let mut out = self.deliver_queued(&parent, &handle).await?;
                     out["closed"] = json!(true);
-                    return Ok((out, TicketClose::new(&ln, worker_issue)));
+                    return Ok((out, TicketClose::new(&ln, worker_issue), None));
                 }
             }
         }
         let handle = self.store.msg_new(me, &ln.parent, &a.kind, &stored, &now)?;
+        let mut activity = if a.kind == "note"
+            && !closing
+            && !ln.closed
+            && me != BOARD
+            && me != WATCHER
+            && me != LEGACY_WATCHER
+            && self.activity_enabled()
+        {
+            let ticket = if ln.parent == BOARD {
+                Some((ln.child.clone(), true))
+            } else {
+                self.store
+                    .link_get(&ln.parent)
+                    .ok()
+                    .flatten()
+                    .filter(|p| p.parent == BOARD && !p.closed)
+                    .map(|p| (p.child, false))
+            };
+            ticket.map(|(ticket, is_ticket)| crate::activity::ActivityCandidate {
+                handle: handle.clone(),
+                ticket,
+                is_ticket,
+                body: stored.clone(),
+                at: now.clone(),
+            })
+        } else {
+            None
+        };
         let wake = a.wake.unwrap_or_else(|| policy.wake.contains(&a.kind));
         if a.kind == "gate" && ln.parent != BOARD && !relays(&a.kind, ln.gate.as_deref()) {
             let worker = ln.child.as_str();
@@ -1752,7 +1800,7 @@ impl Wf {
             && relays(&a.kind, ln.gate.as_deref())
             && let Some(ticket) = self.store.link_get(&ln.parent)?.filter(|t| !t.closed && t.parent == BOARD)
         {
-            return self.relay_up(ln, ticket, &a.kind, &handle, &body, options, blocker).map(|v| (v, None));
+            return self.relay_up(ln, ticket, &a.kind, &handle, &body, options, blocker).map(|v| (v, None, None));
         }
         if ln.parent == BOARD {
             let close = if let Some(resolved) = resolved_close {
@@ -1764,7 +1812,7 @@ impl Wf {
                 self.store.link_save(&ln)?;
                 None
             };
-            return Ok((self.board_receive(&ln, &a.kind, &handle, &body, options, blocker)?, close));
+            return Ok((self.board_receive(&ln, &a.kind, &handle, &body, options, blocker)?, close, activity));
         }
         if !wake {
             ln.unread.push(handle.clone());
@@ -1773,6 +1821,7 @@ impl Wf {
                 json!({"handle": handle, "delivery": "noted",
                 "detail": "no wake; your parent sees it in the digest of its next wake"}),
                 None,
+                activity,
             ));
         }
         let mut text = format!(
@@ -1785,7 +1834,12 @@ impl Wf {
             text.push_str(&format!("\nCause: {c}"));
         }
         self.store.link_save(&ln)?;
-        self.send_wake(&ln.parent, &text, &handle).await.map(|v| (v, None))
+        // Hand off the committed note before wake delivery so a wake stall, error, or cancellation
+        // cannot suppress classification. `maybe_classify_activity` only enqueues and spawns work.
+        if let Some(candidate) = activity.take() {
+            self.maybe_classify_activity(candidate);
+        }
+        self.send_wake(&ln.parent, &text, &handle).await.map(|v| (v, None, None))
     }
 
     pub(crate) fn save_board_close(&self, ln: &mut Link, resolved: ClosedIdentity) -> Result<Option<TicketClose>> {

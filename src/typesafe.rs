@@ -494,6 +494,8 @@ pub struct SystemOneResponse {
     pub model: String,
     pub answers: BTreeMap<String, Answer>,
     pub usage: Usage,
+    #[serde(skip)]
+    pub(crate) attempt_seq: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -644,6 +646,7 @@ impl Call {
 
 pub struct Client {
     http: reqwest::Client,
+    attempt_seq: std::sync::atomic::AtomicU64,
     #[cfg(any(test, feature = "test-faults"))]
     endpoint: Option<String>,
     #[cfg(any(test, feature = "test-faults"))]
@@ -661,6 +664,7 @@ impl Client {
         let http = builder().https_only(true).build().expect("the TypeSafe HTTP client builds");
         Client {
             http,
+            attempt_seq: std::sync::atomic::AtomicU64::new(0),
             #[cfg(any(test, feature = "test-faults"))]
             endpoint: None,
             #[cfg(any(test, feature = "test-faults"))]
@@ -672,7 +676,12 @@ impl Client {
     #[cfg(any(test, feature = "test-faults"))]
     pub fn with_endpoint(base: &str) -> Client {
         let http = builder().build().expect("the TypeSafe HTTP client builds");
-        Client { http, endpoint: Some(base.trim_end_matches('/').to_string()), asked: Default::default() }
+        Client {
+            http,
+            attempt_seq: std::sync::atomic::AtomicU64::new(0),
+            endpoint: Some(base.trim_end_matches('/').to_string()),
+            asked: Default::default(),
+        }
     }
 
     /// How many calls reached this client, sent or not. Only this client reads the key for a call.
@@ -765,6 +774,7 @@ impl Client {
                 return Err(TypesafeError::Timeout);
             }
             progress.attempts += 1;
+            let attempt_seq = self.attempt_seq.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
             let response = match tokio::time::timeout(remaining, self.attempt(&url, &key, &body, ask)).await {
                 Err(_) => return Err(TypesafeError::Timeout),
                 Ok(reply) => reply?,
@@ -780,10 +790,11 @@ impl Client {
                         let bytes = read(response).await?;
                         let check = move || {
                             let mut usage = None;
-                            let result = validate(&bytes, &request, &mut usage).and_then(|answer| {
+                            let result = validate(&bytes, &request, &mut usage).and_then(|mut answer| {
                                 if repeats(&answer, key.expose()) {
                                     Err(bad("the answer repeats the API key"))
                                 } else {
+                                    answer.attempt_seq = attempt_seq;
                                     Ok(answer)
                                 }
                             });
@@ -1093,7 +1104,7 @@ struct Billed {
     usage: Usage,
 }
 
-fn is_versioned(model: &str) -> bool {
+pub(crate) fn is_versioned(model: &str) -> bool {
     model.split_once('-').is_some_and(|(_, version)| is_version(version))
 }
 
@@ -1131,7 +1142,7 @@ fn validate(
         check_answer(question, &answer).map_err(|why| bad(format!("{at}: {why}")))?;
         answers.insert(name.clone(), answer);
     }
-    Ok(SystemOneResponse { model: wire.model, answers, usage: wire.usage })
+    Ok(SystemOneResponse { model: wire.model, answers, usage: wire.usage, attempt_seq: 0 })
 }
 
 fn unit(what: &str, value: f64) -> Result<(), String> {

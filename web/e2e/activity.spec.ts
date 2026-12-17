@@ -33,12 +33,23 @@ function ticket(n: number, extra: Record<string, unknown> = {}) {
   };
 }
 
-function ev(handle: string, label: string, n: number, head: string, mins: number) {
-  return { handle, label, ticket: `th-${n}`, ticketLabel: `widgets#${n}`, head, kind: "note", iso: ago(mins), at: "10:00", repo: "acme/widgets" };
+function ev(handle: string, label: string, n: number, head: string, mins: number, activity?: string) {
+  return {
+    handle,
+    label,
+    ticket: `th-${n}`,
+    ticketLabel: `widgets#${n}`,
+    head,
+    kind: "note",
+    ...(activity ? { activity } : {}),
+    iso: ago(mins),
+    at: "10:00",
+    repo: "acme/widgets",
+  };
 }
 
 const FEED = [
-  ev("m3", "widgets#12 PR 1/2", 12, "PR 1/2 checks green on [[pr:widgets#81]]", 2),
+  ev("m3", "widgets#12 PR 1/2", 12, "PR 1/2 checks green on [[pr:widgets#81]]", 2, "review"),
   ev("m2", "widgets#12 PR 1/2", 12, "review started", 5),
   ev("m1", "widgets#9", 9, "built the parser", 9),
 ];
@@ -84,13 +95,14 @@ for (const theme of ["dark", "light"] as const) {
     const feed = pane(page, "activity");
     await expect(feed.locator(".af-row")).toHaveCount(2);
     await expect(feed.locator(".af-row").first()).toContainText("Checks green on #81");
+    await expect(feed.locator(".af-row").first().locator(".af-act")).toHaveText("Review");
     await expect(feed.locator(".af-row").first().locator('.af-msg [data-ref="pr"]')).toHaveCount(1);
     await feed.getByRole("button", { name: "Show 1 earlier from PR 1/2" }).click();
     await expect(feed.locator(".af-earlier")).toContainText("Review started");
     const fin = pane(page, "finished");
     await expect(fin.getByRole("tab", { name: "Done, 2" })).toHaveAttribute("aria-selected", "true");
     await expect(fin.getByRole("list", { name: "Done tickets" }).getByRole("listitem")).toHaveCount(2);
-    for (const sel of [".af-msg", ".af-sub", ".fin-t", ".fin-age", ".pane-summary"]) {
+    for (const sel of [".af-msg", ".af-sub", ".af-act", ".fin-t", ".fin-age", ".pane-summary"]) {
       expect(await contrast(page.locator(sel).first())).toBeGreaterThanOrEqual(4.5);
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);

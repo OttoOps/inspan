@@ -944,7 +944,9 @@ pub fn builtin_defaults() -> Value {
             "baseUrl": crate::typesafe::DEFAULT_BASE_URL,
             "timeoutSecs": crate::typesafe::DEFAULT_TIMEOUT_SECS
         },
-        "decisions": {}
+        "decisions": {
+            "activity": false
+        }
     })
 }
 

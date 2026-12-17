@@ -165,4 +165,34 @@ describe("Activity pane", () => {
     expect(screen.getByText("No activity yet.")).toBeInTheDocument();
     expect(screen.getByTestId("summary")).toHaveTextContent("- Quiet");
   });
+
+  it("shows the current activity label on notes while keeping the original note visible", async () => {
+    const entries: FeedEntry[] = [
+      { ...ev("m10", "widgets#12 PR 1/2", "th-12", "Tests passed, now reading review comments", 1), activity: "review" },
+      { ...ev("m9", "widgets#12 PR 1/2", "th-12", "Running unit tests", 4), activity: "testing" },
+      { ...ev("m8", "widgets#9", "th-9", "PR opened #81", 6), kind: "event", activity: "review" },
+    ];
+    const { user } = await mount(feed(...entries));
+    expect(rows()).toHaveLength(2);
+    const first = rows()[0]!;
+    expect(first.querySelector(".af-act")).toHaveTextContent("Review");
+    expect(first.querySelector(".af-msg")).toHaveTextContent("Tests passed, now reading review comments");
+    await user.click(screen.getByRole("button", { name: "Show 1 earlier from PR 1/2" }));
+    expect(first.querySelector(".af-earlier .af-act")).toHaveTextContent("Testing");
+    expect(rows()[1]!.querySelector(".af-act")).toBeNull();
+  });
+
+  it("drops stale activity chips on held rows when labeling turns off or the row ages out", async () => {
+    const labeled = { ...ev("m10", "widgets#12", "th-12", "Tests passed, now reading review comments", 2), activity: "review" };
+    const { emit } = await mount(feed(labeled));
+    expect(rows()[0]!.querySelector(".af-act")).toHaveTextContent("Review");
+    const el = list();
+    el.scrollTop = 80;
+    fireEvent.scroll(el);
+    // While held, the note ages out of the server feed after labeling is disabled; note text stays, chip drops.
+    await emit(feed(ev("m11", "widgets#9", "th-9", "New note", 0)));
+    expect(rows().map((r) => r.dataset.key)).toEqual(["m10"]);
+    expect(rows()[0]!.querySelector(".af-msg")).toHaveTextContent("Tests passed, now reading review comments");
+    expect(rows()[0]!.querySelector(".af-act")).toBeNull();
+  });
 });

@@ -10223,3 +10223,824 @@ async fn the_worker_preview_shows_the_entry_a_worker_launches_on() {
     let body = s.get("/api/models").await;
     assert_eq!(body["worker"]["model"], "gpt-6.2-sol", "{body}");
 }
+
+fn choice_reply(model: &str, choice: &str, confidence: f64, probs: &[(&str, f64)]) -> crate::typesafe::Reply {
+    let probabilities: serde_json::Map<String, Value> =
+        probs.iter().map(|(k, v)| ((*k).to_string(), json!(v))).collect();
+    crate::typesafe::Reply::Json(
+        200,
+        json!({
+            "model": model,
+            "answers": {
+                "activity": {
+                    "type": "choice",
+                    "choice": choice,
+                    "confidence": confidence,
+                    "probabilities": probabilities,
+                }
+            },
+            "usage": { "input_tokens": 90, "output_tokens": 8 }
+        }),
+        Vec::new(),
+    )
+}
+
+fn clear_activity_reply(choice: &str) -> crate::typesafe::Reply {
+    clear_activity_reply_model("jev-1.16.0", choice)
+}
+
+fn clear_activity_reply_model(model: &str, choice: &str) -> crate::typesafe::Reply {
+    let all = ["implementation", "testing", "review", "waiting for CI", "addressing feedback", "unclear"];
+    let probs: Vec<(&str, f64)> = all.iter().map(|&k| (k, if k == choice { 0.90 } else { 0.02 })).collect();
+    choice_reply(model, choice, 0.90, &probs)
+}
+
+fn activity_config(dir: &std::path::Path, activity: bool) -> Config {
+    Config {
+        typesafe: crate::typesafe::enabled(dir),
+        decisions: inspan::decide::DecisionsConfig { provider: None, activity },
+        ..Config::default()
+    }
+}
+
+#[tokio::test]
+async fn activity_labeling_is_disabled_by_default_and_preserves_behavior() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = activity_config(dir.path(), false);
+    assert!(!cfg.decisions.activity);
+    let s = start(H::build(Vec::new(), cfg)).await;
+    let (mock, base) = crate::typesafe::start(vec![clear_activity_reply("review")]).await;
+    let client = s.h.app.wf.set_typesafe_client(inspan::typesafe::Client::with_endpoint(&base));
+
+    s.h.exec_as(
+        "t1",
+        r#"async () => {
+            await wf.join({ parent: "board", label: "widgets#12", role: "ticket" });
+            return wf.send({ kind: "note", body: "Tests passed, now reading review comments" });
+        }"#,
+    )
+    .await;
+    s.h.app.wf.wait_activity_idle().await;
+
+    assert_eq!(client.asked(), 0);
+    assert_eq!(mock.requests(), 0);
+    let state = s.get("/api/state").await;
+    assert_eq!(state["feed"][0]["head"], "Tests passed, now reading review comments");
+    assert!(state["feed"][0].get("activity").is_none());
+    assert_eq!(state["tree"][0]["latest"]["head"], "Tests passed, now reading review comments");
+    assert!(state["tree"][0]["latest"].get("activity").is_none());
+    assert!(state["tree"][0]["last"].get("activity").is_none());
+    let metrics = s.h.app.wf.activity_metrics();
+    assert_eq!((metrics.calls, metrics.labeled, metrics.abstained), (0, 0, 0));
+}
+
+#[tokio::test]
+async fn activity_labels_same_message_in_activity_and_issue_row_transitions_and_ignores_polls() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = start(H::build(Vec::new(), activity_config(dir.path(), true))).await;
+    let (mock, base) =
+        crate::typesafe::start(vec![clear_activity_reply("implementation"), clear_activity_reply("review")]).await;
+    s.h.app.wf.set_typesafe_client(inspan::typesafe::Client::with_endpoint(&base));
+
+    s.h.exec_as(
+        "t1",
+        r#"async () => {
+            await wf.join({ parent: "board", label: "widgets#12", role: "ticket" });
+            return wf.send({ kind: "note", body: "Implementing the new parser module" });
+        }"#,
+    )
+    .await;
+    s.h.app.wf.wait_activity_idle().await;
+
+    let first = s.get("/api/state").await;
+    assert_eq!(first["feed"][0]["activity"], "implementation");
+    assert_eq!(first["tree"][0]["latest"]["activity"], "implementation");
+    assert_eq!(first["feed"][0]["handle"], first["tree"][0]["latest"]["handle"]);
+    assert_eq!(first["feed"][0]["head"], "Implementing the new parser module");
+
+    s.h.clock.advance_minutes(1);
+    s.h.exec_as(
+        "w1",
+        r#"async () => {
+            await wf.join({ parent: "t1", label: "widgets#12 PR 1/1", role: "worker" });
+            return wf.send({ kind: "note", body: "Tests passed, now reading review comments" });
+        }"#,
+    )
+    .await;
+    s.h.app.wf.wait_activity_idle().await;
+
+    let after = s.get("/api/state").await;
+    assert_eq!(after["feed"][0]["head"], "Tests passed, now reading review comments");
+    assert_eq!(after["feed"][0]["activity"], "review");
+    assert_eq!(after["tree"][0]["latest"]["head"], "Tests passed, now reading review comments");
+    assert_eq!(after["tree"][0]["latest"]["activity"], "review");
+    assert_eq!(after["feed"][0]["handle"], after["tree"][0]["latest"]["handle"]);
+
+    // Polls, refreshes, and a second browser create no new calls.
+    let second_browser = reqwest::Client::new();
+    for _ in 0..3 {
+        let _ = s.get("/api/state").await;
+        let _ = s.h.app.wf.feed(50).unwrap();
+        let _ = s.h.app.wf.tree().unwrap();
+        let resp = second_browser.get(format!("{}/api/state", s.base)).send().await.unwrap();
+        assert_eq!(resp.status(), 200);
+    }
+    s.h.app.wf.wait_activity_idle().await;
+
+    assert_eq!(mock.requests(), 2, "exactly one call per eligible note");
+    let (_, req) = mock.first();
+    let choices = req["questions"]["activity"]["criteria"].as_object().unwrap();
+    for key in ["implementation", "testing", "review", "waiting for CI", "addressing feedback", "unclear"] {
+        assert!(choices.contains_key(key), "missing choice {key}");
+    }
+    let metrics = s.h.app.wf.activity_metrics();
+    assert_eq!(metrics.eligible_notes, 2);
+    assert_eq!(metrics.calls, 2);
+    assert_eq!(metrics.labeled, 2);
+    assert_eq!(metrics.abstained, 0);
+}
+
+#[tokio::test]
+async fn activity_abstains_on_unclear_ambiguity_timeout_and_provider_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = start(H::build(Vec::new(), activity_config(dir.path(), true))).await;
+    s.h.app.wf.set_activity_deadline(Some(std::time::Duration::from_millis(80)));
+    let (mock, base) = crate::typesafe::start(vec![
+        clear_activity_reply("unclear"),
+        choice_reply(
+            "jev-1.16.0",
+            "review",
+            0.70,
+            &[
+                ("implementation", 0.02),
+                ("testing", 0.44),
+                ("review", 0.50),
+                ("waiting for CI", 0.01),
+                ("addressing feedback", 0.02),
+                ("unclear", 0.01),
+            ],
+        ),
+        crate::typesafe::Reply::Stall,
+        crate::typesafe::status(500, json!({ "error": "boom" })),
+    ])
+    .await;
+    s.h.app.wf.set_typesafe_client(inspan::typesafe::Client::with_endpoint(&base));
+
+    s.h.exec_as("t1", r#"async () => { await wf.join({ parent: "board", label: "widgets#20", role: "ticket" }); }"#)
+        .await;
+
+    for (i, body) in [
+        "Still thinking through next steps",
+        "Checking test output and review thread",
+        "Running integration suite slowly",
+        "Waiting on checks after rebase",
+    ]
+    .iter()
+    .enumerate()
+    {
+        s.h.clock.advance_minutes(1);
+        s.h.exec_as("t1", &format!(r#"async () => wf.send({{ kind: "note", body: {body:?} }})"#)).await;
+        s.h.app.wf.wait_activity_idle().await;
+        let state = s.get("/api/state").await;
+        assert_eq!(state["feed"][0]["head"], *body, "case {i} keeps note visible");
+        assert!(state["feed"][0].get("activity").is_none(), "case {i} omits label in feed");
+        assert!(state["tree"][0]["latest"].get("activity").is_none(), "case {i} omits label in issue row");
+    }
+
+    assert_eq!(mock.requests(), 4);
+    let metrics = s.h.app.wf.activity_metrics();
+    assert_eq!(metrics.eligible_notes, 4);
+    assert_eq!(metrics.calls, 4);
+    assert_eq!(metrics.labeled, 0);
+    assert_eq!(metrics.abstained, 2);
+    assert_eq!(metrics.timeouts, 1);
+    assert_eq!(metrics.errors, 1);
+}
+
+#[tokio::test]
+async fn activity_discards_stale_completion_without_blocking_workflow_lock() {
+    use axum::Router;
+    use axum::body::Bytes;
+    use axum::extract::State;
+    use axum::http::StatusCode;
+    use axum::response::{IntoResponse, Response};
+    use axum::routing::post;
+    use std::sync::Arc;
+    use tokio::sync::Notify;
+
+    struct Gate {
+        first_started: Notify,
+        release_first: Notify,
+        count: std::sync::atomic::AtomicUsize,
+    }
+
+    async fn gated_answer(State(gate): State<Arc<Gate>>, _body: Bytes) -> Response {
+        let n = gate.count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let choice = if n == 0 {
+            gate.first_started.notify_one();
+            gate.release_first.notified().await;
+            "implementation"
+        } else {
+            "testing"
+        };
+        let all = ["implementation", "testing", "review", "waiting for CI", "addressing feedback", "unclear"];
+        let probs: serde_json::Map<String, Value> =
+            all.iter().map(|&k| (k.to_string(), json!(if k == choice { 0.90 } else { 0.02 }))).collect();
+        let body = json!({
+            "model": "jev-1.16.0",
+            "answers": { "activity": { "type": "choice", "choice": choice, "confidence": 0.90, "probabilities": probs } },
+            "usage": { "input_tokens": 50, "output_tokens": 5 }
+        });
+        (StatusCode::OK, [("content-type", "application/json")], body.to_string()).into_response()
+    }
+
+    let gate = Arc::new(Gate { first_started: Notify::new(), release_first: Notify::new(), count: Default::default() });
+    let app = Router::new().route("/v1/systemone", post(gated_answer)).with_state(gate.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let s = start(H::build(Vec::new(), activity_config(dir.path(), true))).await;
+    s.h.app.wf.set_typesafe_client(inspan::typesafe::Client::with_endpoint(&base));
+
+    s.h.exec_as(
+        "t1",
+        r#"async () => {
+            await wf.join({ parent: "board", label: "widgets#30", role: "ticket" });
+            return wf.send({ kind: "note", body: "Implementing the first step" });
+        }"#,
+    )
+    .await;
+    // Wait until the first request is in flight inside the mock server.
+    gate.first_started.notified().await;
+
+    // While the first request is blocked on the network, wf.send and /api/state do not wait on any workflow lock.
+    s.h.clock.advance_minutes(1);
+    let sent2 = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        s.h.exec_as("t1", r#"async () => wf.send({ kind: "note", body: "Running cargo test now" })"#),
+    )
+    .await
+    .expect("wf.send must not block on in-flight Jev call");
+    let h2 = result(&sent2)["handle"].as_str().unwrap().to_string();
+
+    // Release the first (now stale) request and wait for all background work to finish.
+    gate.release_first.notify_one();
+    s.h.app.wf.wait_activity_idle().await;
+
+    let state = s.get("/api/state").await;
+    assert_eq!(state["tree"][0]["latest"]["handle"], h2);
+    assert_eq!(state["tree"][0]["latest"]["activity"], "testing");
+    assert_eq!(state["feed"][0]["handle"], h2);
+    assert_eq!(state["feed"][0]["activity"], "testing");
+    assert!(
+        state["feed"][1].get("activity").is_none(),
+        "late stale result for m1 must be discarded: {}",
+        state["feed"][1]
+    );
+    let metrics = s.h.app.wf.activity_metrics();
+    assert_eq!(metrics.labeled, 1);
+    assert_eq!(metrics.stale_discarded, 1);
+}
+
+#[tokio::test]
+async fn activity_skips_ineligible_text_redacts_secrets_and_deduplicates_by_handle_model_and_rubric() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = start(H::build(Vec::new(), activity_config(dir.path(), true))).await;
+    let (mock, base) = crate::typesafe::start(vec![
+        clear_activity_reply("addressing feedback"),
+        clear_activity_reply("addressing feedback"),
+        clear_activity_reply_model("jev-1.17.0", "addressing feedback"),
+    ])
+    .await;
+    s.h.app.wf.set_typesafe_client(inspan::typesafe::Client::with_endpoint(&base));
+
+    // Out-of-scope: non-board overseer link.
+    s.h.exec_as("boss", r#"async () => wf.init({ role: "overseer" })"#).await;
+    s.h.exec_as(
+        "side",
+        r#"async () => {
+            await wf.join({ parent: "boss", label: "side-worker", role: "worker" });
+            return wf.send({ kind: "note", body: "Implementing something outside the board" });
+        }"#,
+    )
+    .await;
+
+    // On-board ticket: structured events, generated notices, and JSON payloads are skipped.
+    s.h.exec_as(
+        "t1",
+        r#"async () => {
+            await wf.join({ parent: "board", label: "widgets#40", role: "ticket" });
+            await wf.send({ kind: "event", body: "PR opened #99" });
+            await wf.send({ kind: "note", body: "[inspan note from=watcher] generated notice" });
+            await wf.send({ kind: "note", body: "{\"event\":\"ci_running\"}" });
+            return wf.send({ kind: "note", body: "Addressing PR feedback with ghp_1234567890abcdef, Bearer secretToken99999, https://hooks.example.com/cb?%74oken=SYNTH_ENC_TOK_99&api_key=SYNTH_Q_TOK_99#frag=SYNTH_FRAG_88, https://[::1]:8080/cb?token=SYNTH_IPV6_TOK#frag=SYNTH_IPV6_FRAG, 'https://example.com/cb?a=x';token=SYNTH_APOS_TOK', {\"apiKey\":\"SYNTH_JSON_KEY\"}\nAuthorization:Bearer SYNTH_NOSPACE_BEARER\nCookie: a=1; session=SYNTH_COOKIE_1; csrf=SYNTH_COOKIE_2" });
+        }"#,
+    )
+    .await;
+    s.h.app.wf.wait_activity_idle().await;
+
+    assert_eq!(mock.requests(), 1, "only the eligible note calls Jev");
+    let (_, first_req) = mock.first();
+    let submitted = first_req["state"].as_str().unwrap();
+    let wire_body = first_req.to_string();
+    assert!(submitted.contains("Addressing PR feedback"), "{submitted}");
+    for leaked in [
+        "ghp_1234567890abcdef",
+        "secretToken99999",
+        "SYNTH_ENC_TOK_99",
+        "SYNTH_Q_TOK_99",
+        "SYNTH_FRAG_88",
+        "SYNTH_IPV6_TOK",
+        "SYNTH_IPV6_FRAG",
+        "SYNTH_APOS_TOK",
+        "SYNTH_NOSPACE_BEARER",
+        "SYNTH_COOKIE_1",
+        "SYNTH_COOKIE_2",
+        "SYNTH_JSON_KEY",
+    ] {
+        assert!(!wire_body.contains(leaked), "credential {leaked} must be redacted from wire body: {wire_body}");
+    }
+
+    let state = s.get("/api/state").await;
+    let handle = state["tree"][0]["latest"]["handle"].as_str().unwrap().to_string();
+    assert_eq!(state["tree"][0]["latest"]["activity"], "addressing_feedback");
+    assert_eq!(state["feed"][0]["activity"], "addressing_feedback");
+
+    // Re-submitting the same (handle, model, rubric) hits the dedup cache and makes no new call.
+    s.h.app.wf.classify_activity_for_test(&handle, "t1", "Addressing PR feedback", inspan::activity::RUBRIC);
+    s.h.app.wf.wait_activity_idle().await;
+    assert_eq!(mock.requests(), 1);
+    assert_eq!(s.h.app.wf.activity_metrics().dedup_hits, 1);
+
+    // Different rubric version triggers a new call.
+    s.h.app.wf.classify_activity_for_test(&handle, "t1", "Addressing PR feedback", "activity-v2");
+    s.h.app.wf.wait_activity_idle().await;
+    assert_eq!(mock.requests(), 2);
+
+    // Different model version triggers a new call for the original rubric.
+    let cfg_path = s.h.dir.path().join("inspan-config.json");
+    std::fs::write(
+        &cfg_path,
+        json!({
+            "typesafe": { "enabled": true, "apiKey": crate::typesafe::key_file(dir.path()), "model": "jev-1.17.0" },
+            "decisions": { "activity": true }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    s.h.app.wf.reload_config().await.unwrap();
+    s.h.app.wf.classify_activity_for_test(&handle, "t1", "Addressing PR feedback", inspan::activity::RUBRIC);
+    s.h.app.wf.wait_activity_idle().await;
+    assert_eq!(mock.requests(), 3);
+}
+
+#[tokio::test]
+async fn activity_cancels_retry_backoff_when_opt_in_is_revoked() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = start(H::build(Vec::new(), activity_config(dir.path(), true))).await;
+    let (mock, base) = crate::typesafe::start(vec![
+        crate::typesafe::Reply::Json(429, json!({}), vec![("retry-after", "5".into())]),
+        clear_activity_reply("review"),
+    ])
+    .await;
+    s.h.app.wf.set_typesafe_client(inspan::typesafe::Client::with_endpoint(&base));
+
+    s.h.exec_as(
+        "t1",
+        r#"async () => {
+            await wf.join({ parent: "board", label: "widgets#41", role: "ticket" });
+            return wf.send({ kind: "note", body: "Reading review comments after tests passed" });
+        }"#,
+    )
+    .await;
+
+    // Wait for the first attempt to hit the mock and enter the 5s Retry-After backoff.
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+    while mock.requests() == 0 && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(mock.requests(), 1, "first attempt should have reached mock");
+
+    // Revoke decisions.activity during retry backoff; the worker must cancel promptly with no retry.
+    let cfg_path = s.h.dir.path().join("inspan-config.json");
+    std::fs::write(
+        &cfg_path,
+        json!({
+            "typesafe": { "enabled": true, "apiKey": crate::typesafe::key_file(dir.path()), "model": "jev-1.16.0" },
+            "decisions": { "activity": false }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    s.h.app.wf.reload_config().await.unwrap();
+
+    tokio::time::timeout(std::time::Duration::from_secs(1), s.h.app.wf.wait_activity_idle())
+        .await
+        .expect("activity worker must cancel retry backoff immediately after opt-in revocation");
+    assert_eq!(mock.requests(), 1, "no retry may be sent after decisions.activity is turned off");
+    let state = s.get("/api/state").await;
+    assert!(state["feed"][0].get("activity").is_none());
+    assert!(state["tree"][0]["latest"].get("activity").is_none());
+    assert!(s.h.app.wf.activity_metrics().stale_discarded >= 1);
+}
+
+#[tokio::test]
+async fn activity_moving_alias_invalidates_prior_model_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg = activity_config(dir.path(), true);
+    cfg.typesafe.model = "jev-latest".into();
+    let s = start(H::build(Vec::new(), cfg)).await;
+    let (mock, base) = crate::typesafe::start(vec![
+        clear_activity_reply_model("jev-1.16.0", "implementation"),
+        clear_activity_reply_model("jev-1.17.0", "review"),
+    ])
+    .await;
+    s.h.app.wf.set_typesafe_client(inspan::typesafe::Client::with_endpoint(&base));
+
+    s.h.exec_as(
+        "t1",
+        r#"async () => {
+            await wf.join({ parent: "board", label: "widgets#42", role: "ticket" });
+            return wf.send({ kind: "note", body: "Implementing the first step" });
+        }"#,
+    )
+    .await;
+    s.h.app.wf.wait_activity_idle().await;
+    let first = s.get("/api/state").await;
+    assert_eq!(first["feed"][0]["activity"], "implementation");
+    assert_eq!(first["tree"][0]["latest"]["activity"], "implementation");
+
+    // When jev-latest resolves to jev-1.17.0, the older jev-1.16.0 cache entry is no longer served.
+    s.h.clock.advance_minutes(1);
+    s.h.exec_as("t1", r#"async () => wf.send({ kind: "note", body: "Tests passed, now reading review comments" })"#)
+        .await;
+    s.h.app.wf.wait_activity_idle().await;
+    let after = s.get("/api/state").await;
+    assert_eq!(after["feed"][0]["activity"], "review");
+    assert_eq!(after["tree"][0]["latest"]["activity"], "review");
+    assert!(
+        after["feed"][1].get("activity").is_none(),
+        "prior model version entry must not be served after alias moved: {}",
+        after["feed"][1]
+    );
+    assert_eq!(mock.requests(), 2);
+}
+
+#[tokio::test]
+async fn activity_cancels_retry_backoff_when_region_changes_with_same_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = start(H::build(Vec::new(), activity_config(dir.path(), true))).await;
+    let (mock, base) = crate::typesafe::start(vec![
+        crate::typesafe::Reply::Json(429, json!({}), vec![("retry-after", "5".into())]),
+        clear_activity_reply("review"),
+    ])
+    .await;
+    s.h.app.wf.set_typesafe_client(inspan::typesafe::Client::with_endpoint(&base));
+
+    s.h.exec_as(
+        "t1",
+        r#"async () => {
+            await wf.join({ parent: "board", label: "widgets#43", role: "ticket" });
+            return wf.send({ kind: "note", body: "Reading review comments after tests passed" });
+        }"#,
+    )
+    .await;
+
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+    while mock.requests() == 0 && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(mock.requests(), 1);
+
+    // Change only the region (same model, activity still true); backoff must cancel with no retry.
+    let cfg_path = s.h.dir.path().join("inspan-config.json");
+    std::fs::write(
+        &cfg_path,
+        json!({
+            "typesafe": {
+                "enabled": true,
+                "apiKey": crate::typesafe::key_file(dir.path()),
+                "model": "jev-1.16.0",
+                "baseUrl": inspan::typesafe::US_BASE_URL
+            },
+            "decisions": { "activity": true }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    s.h.app.wf.reload_config().await.unwrap();
+
+    tokio::time::timeout(std::time::Duration::from_secs(1), s.h.app.wf.wait_activity_idle())
+        .await
+        .expect("activity worker must cancel retry backoff when TypeSafe region changes");
+    assert_eq!(mock.requests(), 1, "no retry may run under the old region snapshot");
+    assert!(s.h.app.wf.activity_metrics().stale_discarded >= 1);
+}
+
+#[tokio::test]
+async fn activity_out_of_order_alias_responses_do_not_regress_model_version() {
+    use axum::Router;
+    use axum::body::Bytes;
+    use axum::extract::State;
+    use axum::http::StatusCode;
+    use axum::response::{IntoResponse, Response};
+    use axum::routing::post;
+    use std::sync::Arc;
+    use tokio::sync::Notify;
+
+    struct AliasGate {
+        first_started: Notify,
+        second_finished: Notify,
+        count: std::sync::atomic::AtomicUsize,
+    }
+
+    async fn alias_answer(State(gate): State<Arc<AliasGate>>, _body: Bytes) -> Response {
+        let n = gate.count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let (model, choice) = if n == 0 {
+            gate.first_started.notify_one();
+            gate.second_finished.notified().await;
+            ("jev-1.16.0", "implementation")
+        } else {
+            ("jev-1.17.0", "review")
+        };
+        let all = ["implementation", "testing", "review", "waiting for CI", "addressing feedback", "unclear"];
+        let probs: serde_json::Map<String, Value> =
+            all.iter().map(|&k| (k.to_string(), json!(if k == choice { 0.90 } else { 0.02 }))).collect();
+        let body = json!({
+            "model": model,
+            "answers": { "activity": { "type": "choice", "choice": choice, "confidence": 0.90, "probabilities": probs } },
+            "usage": { "input_tokens": 50, "output_tokens": 5 }
+        });
+        (StatusCode::OK, [("content-type", "application/json")], body.to_string()).into_response()
+    }
+
+    let gate =
+        Arc::new(AliasGate { first_started: Notify::new(), second_finished: Notify::new(), count: Default::default() });
+    let app = Router::new().route("/v1/systemone", post(alias_answer)).with_state(gate.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg = activity_config(dir.path(), true);
+    cfg.typesafe.model = "jev-latest".into();
+    let s = start(H::build(Vec::new(), cfg)).await;
+    s.h.app.wf.set_typesafe_client(inspan::typesafe::Client::with_endpoint(&base));
+
+    s.h.exec_as(
+        "t1",
+        r#"async () => {
+            await wf.join({ parent: "board", label: "widgets#44", role: "ticket" });
+            return wf.send({ kind: "note", body: "Implementing feature on ticket one" });
+        }"#,
+    )
+    .await;
+    gate.first_started.notified().await;
+
+    s.h.clock.advance_minutes(1);
+    s.h.exec_as(
+        "t2",
+        r#"async () => {
+            await wf.join({ parent: "board", label: "widgets#45", role: "ticket" });
+            return wf.send({ kind: "note", body: "Tests passed, now reading review comments" });
+        }"#,
+    )
+    .await;
+
+    // Wait until ticket 2's jev-1.17.0 label is visible before releasing ticket 1's older jev-1.16.0 reply.
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        let state = s.get("/api/state").await;
+        let t2 = state["tree"].as_array().unwrap().iter().find(|t| t["label"] == "widgets#45").cloned();
+        if t2.and_then(|t| t["latest"]["activity"].as_str().map(str::to_string)).as_deref() == Some("review") {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "timed out waiting for ticket 2 jev-1.17.0 label");
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+
+    gate.second_finished.notify_one();
+    s.h.app.wf.wait_activity_idle().await;
+
+    let state = s.get("/api/state").await;
+    let t2 = state["tree"].as_array().unwrap().iter().find(|t| t["label"] == "widgets#45").unwrap();
+    let t1 = state["tree"].as_array().unwrap().iter().find(|t| t["label"] == "widgets#44").unwrap();
+    assert_eq!(t2["latest"]["activity"], "review", "newer jev-1.17.0 label must stay active");
+    assert!(t1["latest"].get("activity").is_none(), "delayed jev-1.16.0 reply must not regress alias: {t1}");
+    assert!(s.h.app.wf.activity_metrics().stale_discarded >= 1);
+}
+
+#[tokio::test]
+async fn activity_classifies_committed_waking_note_even_if_wake_delivery_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = start(H::build(Vec::new(), activity_config(dir.path(), true))).await;
+    let (mock, base) = crate::typesafe::start(vec![clear_activity_reply("review")]).await;
+    s.h.app.wf.set_typesafe_client(inspan::typesafe::Client::with_endpoint(&base));
+
+    s.h.exec_as("t1", r#"async () => wf.join({ parent: "board", label: "widgets#46", role: "ticket" })"#).await;
+    s.h.exec_as("w1", r#"async () => wf.join({ parent: "t1", label: "widgets#46 PR 1/1", role: "worker" })"#).await;
+
+    // Stall parent wake delivery and cancel wf.send mid-wake after the note has committed.
+    s.h.fake.set_delay(std::time::Duration::from_secs(5));
+    let cancelled = tokio::time::timeout(
+        std::time::Duration::from_millis(200),
+        s.h.exec_as(
+            "w1",
+            r#"async () => wf.send({ kind: "note", wake: true, body: "Tests passed, now reading review comments" })"#,
+        ),
+    )
+    .await;
+    assert!(cancelled.is_err(), "expected wf.send to stall in wake delivery and be cancelled");
+
+    s.h.app.wf.wait_activity_idle().await;
+    assert_eq!(mock.requests(), 1, "committed note must still be classified despite cancelled wake");
+    let state = s.get("/api/state").await;
+    assert_eq!(state["feed"][0]["activity"], "review");
+    assert_eq!(state["tree"][0]["latest"]["activity"], "review");
+}
+
+#[tokio::test]
+async fn activity_cancels_retry_backoff_on_aba_opt_in_toggle() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = start(H::build(Vec::new(), activity_config(dir.path(), true))).await;
+    let (mock, base) = crate::typesafe::start(vec![
+        crate::typesafe::Reply::Json(429, json!({}), vec![("retry-after", "5".into())]),
+        clear_activity_reply("review"),
+    ])
+    .await;
+    s.h.app.wf.set_typesafe_client(inspan::typesafe::Client::with_endpoint(&base));
+
+    s.h.exec_as(
+        "t1",
+        r#"async () => {
+            await wf.join({ parent: "board", label: "widgets#47", role: "ticket" });
+            return wf.send({ kind: "note", body: "Reading review comments after tests passed" });
+        }"#,
+    )
+    .await;
+
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+    while mock.requests() == 0 && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(mock.requests(), 1);
+
+    // Toggle activity off then immediately back on (A -> B -> A) while the first job is in backoff.
+    let cfg_path = s.h.dir.path().join("inspan-config.json");
+    for activity in [false, true] {
+        std::fs::write(
+            &cfg_path,
+            json!({
+                "typesafe": { "enabled": true, "apiKey": crate::typesafe::key_file(dir.path()), "model": "jev-1.16.0" },
+                "decisions": { "activity": activity }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        s.h.app.wf.reload_config().await.unwrap();
+    }
+
+    tokio::time::timeout(std::time::Duration::from_secs(1), s.h.app.wf.wait_activity_idle())
+        .await
+        .expect("ABA toggle must cancel the earlier-generation retry immediately");
+    assert_eq!(mock.requests(), 1, "earlier-generation job must not retry after A -> B -> A");
+    assert!(s.h.app.wf.activity_metrics().stale_discarded >= 1);
+}
+
+#[tokio::test]
+async fn activity_retry_attempt_updates_alias_and_stale_ticket_completion_does_not_move_alias() {
+    use axum::Router;
+    use axum::body::Bytes;
+    use axum::extract::State;
+    use axum::http::StatusCode;
+    use axum::response::{IntoResponse, Response};
+    use axum::routing::post;
+    use std::sync::Arc;
+    use tokio::sync::Notify;
+
+    struct Gate {
+        first_429_sent: Notify,
+        stale_started: Notify,
+        release_stale: Notify,
+        count: std::sync::atomic::AtomicUsize,
+    }
+
+    async fn answer(State(gate): State<Arc<Gate>>, _body: Bytes) -> Response {
+        let n = gate.count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let mk = |model: &str, choice: &str| {
+            let all = ["implementation", "testing", "review", "waiting for CI", "addressing feedback", "unclear"];
+            let probs: serde_json::Map<String, Value> =
+                all.iter().map(|&k| (k.to_string(), json!(if k == choice { 0.90 } else { 0.02 }))).collect();
+            let body = json!({
+                "model": model,
+                "answers": { "activity": { "type": "choice", "choice": choice, "confidence": 0.90, "probabilities": probs } },
+                "usage": { "input_tokens": 50, "output_tokens": 5 }
+            });
+            (StatusCode::OK, [("content-type", "application/json")], body.to_string()).into_response()
+        };
+        match n {
+            // Attempt 1 (ticket 1): 429 with 1s Retry-After so ticket 2 completes attempt 2 before ticket 1 retries.
+            0 => {
+                gate.first_429_sent.notify_one();
+                (StatusCode::TOO_MANY_REQUESTS, [("retry-after", "1")], "{}").into_response()
+            }
+            // Attempt 2 (ticket 2): old model jev-1.16.0.
+            1 => mk("jev-1.16.0", "testing"),
+            // Attempt 3 (ticket 1 retry): newer model jev-1.17.0 must win over attempt 2.
+            2 => mk("jev-1.17.0", "review"),
+            // Attempt 4 (ticket 3 stale note): held while ticket 3 sends a newer note, then replies jev-1.18.0.
+            3 => {
+                gate.stale_started.notify_one();
+                gate.release_stale.notified().await;
+                mk("jev-1.18.0", "implementation")
+            }
+            // Attempt 5 (ticket 3 newer note): replies jev-1.17.0.
+            _ => mk("jev-1.17.0", "addressing feedback"),
+        }
+    }
+
+    let gate = Arc::new(Gate {
+        first_429_sent: Notify::new(),
+        stale_started: Notify::new(),
+        release_stale: Notify::new(),
+        count: Default::default(),
+    });
+    let app = Router::new().route("/v1/systemone", post(answer)).with_state(gate.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg = activity_config(dir.path(), true);
+    cfg.typesafe.model = "jev-latest".into();
+    let s = start(H::build(Vec::new(), cfg)).await;
+    s.h.app.wf.set_typesafe_client(inspan::typesafe::Client::with_endpoint(&base));
+
+    // Part A (S5): Job 1 hits 429 (attempt 1), Job 2 gets jev-1.16.0 (attempt 2), Job 1 retries and gets jev-1.17.0 (attempt 3).
+    s.h.exec_as(
+        "t1",
+        r#"async () => {
+            await wf.join({ parent: "board", label: "widgets#48", role: "ticket" });
+            return wf.send({ kind: "note", body: "Tests passed, now reading review comments" });
+        }"#,
+    )
+    .await;
+    gate.first_429_sent.notified().await;
+    s.h.exec_as(
+        "t2",
+        r#"async () => {
+            await wf.join({ parent: "board", label: "widgets#49", role: "ticket" });
+            return wf.send({ kind: "note", body: "Running unit tests" });
+        }"#,
+    )
+    .await;
+    s.h.app.wf.wait_activity_idle().await;
+    let state = s.get("/api/state").await;
+    let t1 = state["tree"].as_array().unwrap().iter().find(|t| t["label"] == "widgets#48").unwrap();
+    assert_eq!(t1["latest"]["activity"], "review", "retry attempt 3 with jev-1.17.0 must not be discarded: {t1}");
+
+    // Part B (S14): Ticket 3's stale completion reporting jev-1.18.0 must NOT move the alias and hide ticket 1's jev-1.17.0 label.
+    s.h.clock.advance_minutes(1);
+    s.h.exec_as(
+        "t3",
+        r#"async () => {
+            await wf.join({ parent: "board", label: "widgets#50", role: "ticket" });
+            return wf.send({ kind: "note", body: "Implementing first draft" });
+        }"#,
+    )
+    .await;
+    gate.stale_started.notified().await;
+    s.h.clock.advance_minutes(1);
+    s.h.exec_as("t3", r#"async () => wf.send({ kind: "note", body: "Addressing PR review comments" })"#).await;
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        let cur = s.get("/api/state").await;
+        let t3 = cur["tree"].as_array().unwrap().iter().find(|t| t["label"] == "widgets#50").cloned();
+        if t3.and_then(|t| t["latest"]["activity"].as_str().map(str::to_string)).as_deref()
+            == Some("addressing_feedback")
+        {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "timed out waiting for ticket 3 newer note label");
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    gate.release_stale.notify_one();
+    s.h.app.wf.wait_activity_idle().await;
+
+    let after = s.get("/api/state").await;
+    let t1_after = after["tree"].as_array().unwrap().iter().find(|t| t["label"] == "widgets#48").unwrap();
+    let t3_after = after["tree"].as_array().unwrap().iter().find(|t| t["label"] == "widgets#50").unwrap();
+    assert_eq!(
+        t1_after["latest"]["activity"], "review",
+        "stale completion must not hide valid labels on other tickets"
+    );
+    assert_eq!(t3_after["latest"]["activity"], "addressing_feedback");
+}

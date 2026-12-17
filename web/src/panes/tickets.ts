@@ -27,8 +27,10 @@ export interface Step {
 }
 
 export interface LastMessage {
+  handle?: string | null;
   kind?: string | null;
   head?: string | null;
+  activity?: string | null;
   dismissed?: boolean;
   answered?: boolean;
   at?: string | null;

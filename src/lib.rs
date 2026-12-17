@@ -1,3 +1,4 @@
+pub mod activity;
 pub mod agent_github;
 pub mod agent_link;
 pub mod app;

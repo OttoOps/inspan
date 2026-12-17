@@ -526,8 +526,10 @@ async fn removing_deletes_only_what_inspan_installed() {
 #[cfg(unix)]
 #[tokio::test]
 async fn the_local_provider_tells_installed_from_not_installed_and_stays_unavailable() {
-    let config =
-        Config { decisions: DecisionsConfig { provider: Some(DecisionProvider::Unridden) }, ..Config::default() };
+    let config = Config {
+        decisions: DecisionsConfig { provider: Some(DecisionProvider::Unridden), activity: false },
+        ..Config::default()
+    };
     let f = Fixture::with(config).await;
     let ask = || Decide {
         state: json!("state"),

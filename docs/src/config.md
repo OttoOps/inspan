@@ -1538,16 +1538,33 @@ is set to.
 ```json
 {
   "decisions": {
-    "provider": "unridden"
+    "provider": "typesafe",
+    "activity": true
   }
 }
 ```
 
-| Value | Does |
+| Key | Default | Does |
+|---|---|---|
+| `provider` | unset | Picks the board decision model: `off`, `typesafe` or `unridden`. When unset or `null`, follows `typesafe.enabled` (`typesafe` while `true`, `off` while `false`). |
+| `activity` | `false` | Separate opt-in that classifies each new eligible board progress note into a current activity label (`implementation`, `testing`, `review`, `waiting for CI`, `addressing feedback`, or `unclear` to omit). Off by default, even when `typesafe.enabled` is `true`. |
+
+| Provider | Does |
 |---|---|
 | `off` | The board asks no model. A board feature uses its own rules. |
 | `typesafe` | The board asks TypeSafe's Jev model with the `typesafe` section's key, host and timeout. It needs `typesafe.enabled`, and without it each question fails with `disabled`. It doesn't need `typesafe.sandbox`. |
 | `unridden` | The board asks a local Unridden model on the machine that runs inspan. It never reads or sends the TypeSafe key. A question it can't answer is never sent to TypeSafe in its place. Inspan can [install Unridden](#installing-unridden) but can't run it yet, so for now each question fails with `unavailable`, saying whether Unridden is installed. |
+
+When `decisions.activity` is `true` and a provider is active, inspan stores
+each new note first, then classifies a bounded, redacted excerpt (up to 400
+characters, never logged) in bounded background work outside workflow locks.
+Generated notices, explicit structured events and links outside the board are
+skipped. Results are deduplicated by message handle, model version, weights and
+rubric version, so browser refreshes, polls and additional browsers make no new
+calls. If a newer message arrives on the ticket before classification finishes,
+the late result is discarded. When disabled, unclear, weakly evidenced, timed
+out or unavailable, inspan omits the label and leaves note storage, rendering,
+wakes, workflow state, ordering and capacity unchanged.
 
 With `provider` unset or `null`, the board follows `typesafe.enabled`:
 `typesafe` while it is `true`, `off` while it is `false`, and

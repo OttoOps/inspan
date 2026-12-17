@@ -82,6 +82,11 @@ CREATE TABLE IF NOT EXISTS api_calls (
   input INTEGER NOT NULL, output INTEGER NOT NULL, latency_ms INTEGER NOT NULL, outcome TEXT NOT NULL,
   weights TEXT, rubric TEXT);
 CREATE INDEX IF NOT EXISTS api_calls_at ON api_calls (at);
+CREATE TABLE IF NOT EXISTS activity_labels (
+  handle TEXT NOT NULL, cache_key TEXT NOT NULL, label TEXT, outcome TEXT NOT NULL,
+  resolved_model TEXT, at TEXT NOT NULL,
+  PRIMARY KEY (handle, cache_key));
+CREATE INDEX IF NOT EXISTS activity_labels_at ON activity_labels (at);
 CREATE TABLE IF NOT EXISTS new_issues (
   seq INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL UNIQUE, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS pr_seen (
@@ -2882,6 +2887,11 @@ impl Store {
         let seq = c.last_insert_rowid();
         if seq % 100 == 0 {
             c.execute("DELETE FROM messages WHERE seq <= ?1", [seq - KEEP_MESSAGES])?;
+            if let Err(e) =
+                c.execute("DELETE FROM activity_labels WHERE handle NOT IN (SELECT 'm' || seq FROM messages)", [])
+            {
+                tracing::warn!("could not prune orphan activity labels: {e:#}");
+            }
         }
         Ok(format!("m{seq}"))
     }
@@ -5183,6 +5193,115 @@ impl Store {
             .collect())
     }
 
+    pub fn activity_label_has(&self, handle: &str, cache_key: &str) -> Result<bool> {
+        self.with(|c| {
+            c.query_row(
+                "SELECT 1 FROM activity_labels WHERE handle = ?1 AND cache_key = ?2 LIMIT 1",
+                params![handle, cache_key],
+                |_| Ok(()),
+            )
+            .optional()
+            .map(|r| r.is_some())
+        })
+    }
+
+    /// Atomically verifies that `handle` still exists and is the latest message for open board
+    /// `ticket`, and only then writes its activity label row.
+    #[allow(clippy::too_many_arguments)]
+    pub fn activity_label_put_if_latest(
+        &self,
+        ticket: &str,
+        handle: &str,
+        cache_key: &str,
+        label: Option<&str>,
+        outcome: &str,
+        resolved_model: Option<&str>,
+        at: &str,
+    ) -> Result<bool> {
+        let Some(seq) = handle_seq(handle) else { return Ok(false) };
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let exists: Option<i64> =
+            tx.query_row("SELECT 1 FROM messages WHERE seq = ?1", [seq], |r| r.get(0)).optional()?;
+        if exists.is_none() {
+            self.commit(tx)?;
+            return Ok(false);
+        }
+        let raw_ticket: Option<String> = tx
+            .query_row(
+                "SELECT data FROM links WHERE child = ?1 AND parent = ?2 AND closed = 0",
+                params![ticket, crate::board::BOARD],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(raw_ticket) = raw_ticket else {
+            self.commit(tx)?;
+            return Ok(false);
+        };
+        let t: Link = serde_json::from_str(&raw_ticket)?;
+        let own: Option<Message> = tx
+            .query_row(
+                "SELECT seq, from_id, to_id, kind, body, at FROM messages WHERE from_id = ?1 ORDER BY seq DESC LIMIT 1",
+                [&t.child],
+                Self::msg_row,
+            )
+            .optional()?;
+        let mut top = own.map(|m| (m, true));
+        let kids = Self::decode_links(Self::link_rows(&tx, "WHERE parent = ?1", [&t.child])?)?;
+        for w in &kids {
+            let latest_w: Option<Message> = {
+                let mut st = tx.prepare(
+                    "SELECT seq, from_id, to_id, kind, body, at FROM messages WHERE from_id = ?1 AND seq > ?2
+                     ORDER BY seq DESC",
+                )?;
+                let mut rows = st.query_map(params![&w.child, w.opened_seq.unwrap_or(0)], Self::msg_row)?;
+                rows.find(|r| r.as_ref().map_or(true, |m| crate::board::sent_under(m, w))).transpose()?
+            };
+            if let Some(m) = latest_w
+                && top.as_ref().is_none_or(|(cur, is_ticket)| crate::board::newer(&m, cur, *is_ticket))
+            {
+                top = Some((m, false));
+            }
+        }
+        if top.as_ref().map(|(m, _)| m.handle.as_str()) != Some(handle) {
+            self.commit(tx)?;
+            return Ok(false);
+        }
+        tx.execute(
+            "INSERT INTO activity_labels (handle, cache_key, label, outcome, resolved_model, at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT (handle, cache_key) DO UPDATE SET
+               label = excluded.label, outcome = excluded.outcome,
+               resolved_model = excluded.resolved_model, at = excluded.at",
+            params![handle, cache_key, label, outcome, resolved_model, at],
+        )?;
+        self.commit(tx)?;
+        Ok(true)
+    }
+
+    pub fn activity_labels_for(
+        &self,
+        handles: &[String],
+        cache_key: &str,
+    ) -> Result<std::collections::HashMap<String, String>> {
+        if handles.is_empty() {
+            return Ok(std::collections::HashMap::new());
+        }
+        let mut out = std::collections::HashMap::new();
+        self.with(|c| {
+            let mut st = c.prepare(
+                "SELECT label FROM activity_labels WHERE handle = ?1 AND cache_key = ?2 AND label IS NOT NULL",
+            )?;
+            for handle in handles {
+                if let Some(label) = st.query_row(params![handle, cache_key], |r| r.get::<_, String>(0)).optional()? {
+                    out.insert(handle.clone(), label);
+                }
+            }
+            Ok(())
+        })?;
+        Ok(out)
+    }
+
     pub fn pool_credits(&self, pool: &str) -> Result<BTreeMap<String, i64>> {
         let rows: Vec<(String, i64)> = self.with(|c| {
             let mut st = c.prepare("SELECT instance, credit FROM pool_members WHERE pool = ?1")?;
@@ -6919,5 +7038,111 @@ mod tests {
         store.link_save(&ln).unwrap();
         let reloaded = store.link_get("mcp:t1").unwrap().unwrap();
         assert_eq!(reloaded.closed_repo.as_deref(), Some("fork/widgets"));
+    }
+
+    #[test]
+    fn activity_labels_prune_with_messages_and_reject_pruned_or_stale_handles() {
+        let store = Store::open_memory().unwrap();
+        let mut link = worker_link();
+        link.child = "t1".into();
+        link.parent = crate::board::BOARD.into();
+        link.role = "ticket".into();
+        link.label = "widgets#1".into();
+        link.opened_seq = Some(0);
+        store.link_save(&link).unwrap();
+
+        let h1 =
+            store.msg_new("t1", crate::board::BOARD, "note", "Implementing parser", "2026-12-17T00:01:00Z").unwrap();
+        assert!(
+            store
+                .activity_label_put_if_latest(
+                    "t1",
+                    &h1,
+                    "typesafe|jev-1.16.0||activity-v1",
+                    Some("implementation"),
+                    "labeled",
+                    Some("jev-1.16.0"),
+                    "2026-12-17T00:01:01Z",
+                )
+                .unwrap()
+        );
+        assert!(store.activity_label_has(&h1, "typesafe|jev-1.16.0||activity-v1").unwrap());
+
+        // A newer message makes h1 stale atomically inside activity_label_put_if_latest.
+        let h2 = store.msg_new("t1", crate::board::BOARD, "note", "Running tests", "2026-12-17T00:02:00Z").unwrap();
+        assert!(
+            !store
+                .activity_label_put_if_latest(
+                    "t1",
+                    &h1,
+                    "typesafe|jev-1.17.0||activity-v1",
+                    Some("implementation"),
+                    "labeled",
+                    Some("jev-1.17.0"),
+                    "2026-12-17T00:02:01Z",
+                )
+                .unwrap()
+        );
+        assert!(
+            store
+                .activity_label_put_if_latest(
+                    "t1",
+                    &h2,
+                    "typesafe|jev-1.16.0||activity-v1",
+                    Some("testing"),
+                    "labeled",
+                    Some("jev-1.16.0"),
+                    "2026-12-17T00:02:02Z",
+                )
+                .unwrap()
+        );
+
+        // Insert unclassified events past KEEP_MESSAGES so seq % 100 prunes h1 and h2 along with their labels.
+        store
+            .with(|c| {
+                for i in 0..(KEEP_MESSAGES + 100) {
+                    Store::msg_insert(
+                        c,
+                        "other",
+                        crate::board::BOARD,
+                        "event",
+                        "tick",
+                        &format!("2026-12-17T01:00:{:02}Z", i % 60),
+                    )?;
+                }
+                Ok(())
+            })
+            .unwrap();
+
+        assert!(!store.activity_label_has(&h1, "typesafe|jev-1.16.0||activity-v1").unwrap());
+        assert!(!store.activity_label_has(&h2, "typesafe|jev-1.16.0||activity-v1").unwrap());
+        // Late insert for a pruned handle must be rejected.
+        assert!(
+            !store
+                .activity_label_put_if_latest(
+                    "t1",
+                    &h2,
+                    "typesafe|jev-1.16.0||activity-v1",
+                    Some("testing"),
+                    "labeled",
+                    Some("jev-1.16.0"),
+                    "2026-12-17T02:00:00Z",
+                )
+                .unwrap()
+        );
+
+        // If activity_labels cleanup fails on a seq % 100 boundary, msg_new must still succeed.
+        store.with(|c| c.execute("DROP TABLE activity_labels", [])).unwrap();
+        for i in 0..100 {
+            store
+                .msg_new(
+                    "t1",
+                    crate::board::BOARD,
+                    "note",
+                    "ordinary send",
+                    &format!("2026-12-17T03:00:{:02}Z", i % 60),
+                )
+                .unwrap();
+        }
     }
 }

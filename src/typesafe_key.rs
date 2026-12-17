@@ -271,12 +271,16 @@ impl Wf {
     }
 
     fn use_typesafe(&self, section: typesafe::TypesafeConfig) {
-        if self.config().typesafe == section {
+        let prev = self.config();
+        if prev.typesafe == section {
             return;
         }
-        let mut next = (*self.config()).clone();
+        let mut next = (*prev).clone();
         next.typesafe = section;
-        self.config.send_replace(Arc::new(next));
+        let next = Arc::new(next);
+        self.activity.apply_config_change(&prev, &next, || {
+            self.config.send_replace(next.clone());
+        });
         self.changed();
     }
 }

@@ -157,6 +157,13 @@ button.ix-t:hover { text-decoration: underline; text-underline-offset: 2px; }
   border: 1px solid var(--red-bd); border-radius: var(--r-sm); background: var(--red-bg);
   color: var(--red-text); font: 700 11px/18px var(--mono); white-space: nowrap;
 }
+.ix-activity {
+  flex: none;
+  display: inline-flex; align-items: center; height: 18px; padding: 0 7px;
+  border: 1px solid var(--border-strong); border-radius: 9px;
+  background: var(--surface-2); color: var(--fg);
+  font: 600 11px/16px var(--sans); white-space: nowrap;
+}
 .ix-act, .ix-needs, .ix-more {
   flex: none; padding: 0; border: 0; background: none;
   color: var(--fg); font: 600 12px/18px var(--sans); white-space: nowrap; cursor: pointer;

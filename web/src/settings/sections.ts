@@ -472,6 +472,11 @@ function decisions(m: ConfModel): Item[] {
         options: [[null, `Follow TypeSafe's Enabled switch (now ${hosted ? "Hosted" : "Off"})`], ...DECISION_PROVIDERS],
         help: "Hosted sends each question to TypeSafe and needs TypeSafe enabled. Local runs on the machine running inspan, never sends the TypeSafe key, and never falls back to TypeSafe; until Unridden is installed, a decision reports it unavailable. Pick Off to keep the board off even when TypeSafe is on for agents.",
       }),
+      toggle(sec, ["decisions", "activity"], {
+        label: "Label current activity",
+        preset: false,
+        help: "Classify new progress notes into a current activity label shown in Activity and Issues in progress. Needs an enabled decision provider; leaves the label blank when off, unclear or unavailable.",
+      }),
     ),
   ];
 }
