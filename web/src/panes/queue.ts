@@ -591,10 +591,12 @@ const asksOn = (thread: string | undefined, cards: readonly PlacedCard[]) => (th
 
 export function childWait(r: RunView, c: RunChild, cards: readonly PlacedCard[]): MemberWait | null {
   if (!runOpen(r)) return null;
-  if (c.status === "running") {
-    const held = asksOn(c.ticket?.thread, cards);
-    return held.length ? { kind: "person", parts: ["Its ticket waits on you: ", ...joinParts(held.map((card) => ({ card })))] } : null;
+  const held = asksOn(c.ticket?.thread, cards);
+  if (held.length) {
+    const why = c.status === "running" || !c.why ? [] : [`${c.why.replace(/\.$/, "")}. `];
+    return { kind: "person", parts: [...why, "Its ticket waits on you: ", ...joinParts(held.map((card) => ({ card })))] };
   }
+  if (c.status === "running") return null;
   if (c.status === "stalled") return { kind: "stalled", parts: ["Its ticket closed while it is still open in Jira, so the run launches it no more. Close it in Jira, or launch a ticket for it yourself."] };
   if (queued(c) && r.state === "paused") return { kind: "paused", parts: ["The run is paused, so it launches nothing until you ", { resume: true }, " it."] };
   return null;
