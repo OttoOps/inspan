@@ -39,6 +39,7 @@ interface Origin {
 }
 
 let origins: Origin[] = [];
+let here = -1;
 let listening = false;
 let seq = 0;
 
@@ -71,7 +72,9 @@ function onPop(): void {
   const at = stateOf()[ASK_MARK];
   const i = typeof at === "string" ? origins.findIndex((o) => o.token === at) : -1;
   if (typeof at === "string" && i < 0) return;
-  const o = origins.splice(i + 1)[0];
+  const was = here;
+  here = i;
+  const o = i < was ? origins[i + 1] : undefined;
   if (o) returnTo(o);
 }
 
@@ -82,20 +85,22 @@ function remember(o: Omit<Origin, "token">): void {
   }
   const token = `ask-${++seq}`;
   const s = stateOf();
-  const top = origins.at(-1);
-  const chained = typeof s[ASK_MARK] === "string" && top !== undefined;
+  const top = origins[here];
+  const chained = top !== undefined && s[ASK_MARK] === top.token;
   const next = { ...o, token };
   delete s[BACK_MARK];
   try {
     if (chained && !top.home) {
       window.history.replaceState({ ...s, [ASK_MARK]: token }, "");
-      origins = [...origins.slice(0, -1), next];
+      origins = [...origins.slice(0, here), next];
     } else {
       window.history.pushState({ ...s, [ASK_MARK]: token }, "");
-      origins = chained ? [...origins, next] : [next];
+      origins = chained ? [...origins.slice(0, here + 1), next] : [next];
+      here = origins.length - 1;
     }
   } catch {
     origins = [];
+    here = -1;
   }
 }
 
