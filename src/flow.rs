@@ -265,8 +265,8 @@ pub struct FlowTicket {
     pub url: String,
     pub thread: Option<String>,
     pub link: Option<String>,
-    #[serde(skip)]
-    #[cfg_attr(test, ts(skip))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub node: Option<String>,
 }
 
