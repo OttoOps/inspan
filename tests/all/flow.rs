@@ -13543,6 +13543,7 @@ h2. Children
         h.jira.put(SITE, map);
         let mut sub = ticket("PROJ-2", Value::Null);
         sub["fields"]["parent"] = related("PROJ-1");
+        sub["fields"]["subtasks"] = json!([related("PROJ-2")]);
         h.jira.put(SITE, sub);
         let mut linked = ticket("PROJ-3", Value::Null);
         linked["fields"]["issuelinks"] =
@@ -13582,6 +13583,7 @@ h2. Children
             problems(&g),
             [
                 (Problem::SelfLink, Some("PROJ-1")),
+                (Problem::SelfLink, Some("PROJ-2")),
                 (Problem::ContradictoryParents, Some("PROJ-6")),
                 (Problem::SelfLink, Some("PROJ-7")),
                 (Problem::SelfLink, Some("PROJ-8"))
@@ -13591,15 +13593,16 @@ h2. Children
         );
         let details: Vec<&str> = g.diagnostics.iter().map(|d| d.detail.as_str()).collect();
         assert_eq!(
-            [details[0], details[2], details[3]],
+            [details[0], details[1], details[3], details[4]],
             [
                 "PROJ-1 names itself as its own blocker",
+                "PROJ-2 names itself as its own child",
                 "PROJ-7 names itself as its own parent",
                 "PROJ-8 names itself as its own parent"
             ],
             "the map's own links count, and a search candidate's self parent shows though it never joins"
         );
-        assert_eq!(g.diagnostics[1].refs, [at("PROJ-1"), at("PROJ-60")]);
+        assert_eq!(g.diagnostics[2].refs, [at("PROJ-1"), at("PROJ-60")]);
         assert!(!h.jira.calls().iter().any(|c| c.contains(" PROJ-4 ")), "a related link is never a candidate");
     }
 

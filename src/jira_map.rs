@@ -362,6 +362,9 @@ impl<'a> Builder<'a> {
         if ticket.parent.as_ref().is_some_and(|p| p.key == issue.key) {
             self.self_link(issue, "parent");
         }
+        if !parent_only && ticket.subtasks.iter().any(|s| s.key == issue.key) {
+            self.self_link(issue, "child");
+        }
         for link in ticket.links.iter().filter(|l| l.issue.key == issue.key) {
             let role = match link_role(link) {
                 Some(LinkRole::ChildOf) => "parent",
