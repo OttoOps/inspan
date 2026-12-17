@@ -22,6 +22,7 @@ pub mod config_edit;
 pub mod config_reload;
 pub mod connect;
 pub mod contexts;
+pub mod decide;
 pub mod desktop;
 mod detach;
 pub mod doctor;

@@ -79,7 +79,8 @@ CREATE TABLE IF NOT EXISTS run_tokens (
 CREATE INDEX IF NOT EXISTS run_tokens_at ON run_tokens (at);
 CREATE TABLE IF NOT EXISTS api_calls (
   seq INTEGER PRIMARY KEY AUTOINCREMENT, service TEXT NOT NULL, at TEXT NOT NULL, model TEXT NOT NULL,
-  input INTEGER NOT NULL, output INTEGER NOT NULL, latency_ms INTEGER NOT NULL, outcome TEXT NOT NULL);
+  input INTEGER NOT NULL, output INTEGER NOT NULL, latency_ms INTEGER NOT NULL, outcome TEXT NOT NULL,
+  weights TEXT, rubric TEXT);
 CREATE INDEX IF NOT EXISTS api_calls_at ON api_calls (at);
 CREATE TABLE IF NOT EXISTS new_issues (
   seq INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL UNIQUE, data TEXT NOT NULL);
@@ -1374,6 +1375,15 @@ impl Store {
                 tx.execute_batch("ALTER TABLE launched_reports ADD COLUMN seq INTEGER")?;
             }
             tx.commit()?;
+        }
+        for column in ["weights", "rubric"] {
+            if !conn.column_exists(None, "api_calls", column)? {
+                let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+                if !tx.column_exists(None, "api_calls", column)? {
+                    tx.execute_batch(&format!("ALTER TABLE api_calls ADD COLUMN {column} TEXT"))?;
+                }
+                tx.commit()?;
+            }
         }
         for column in ["brief", "brief_request"] {
             let has: i64 =
@@ -5077,8 +5087,8 @@ impl Store {
         self.with(|c| {
             c.execute("DELETE FROM api_calls WHERE at < ?1", [prune_before])?;
             c.execute(
-                "INSERT INTO api_calls (service, at, model, input, output, latency_ms, outcome)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                "INSERT INTO api_calls (service, at, model, input, output, latency_ms, outcome, weights, rubric)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 params![
                     call.service,
                     call.at,
@@ -5086,7 +5096,9 @@ impl Store {
                     call.input_tokens as i64,
                     call.output_tokens as i64,
                     call.latency_ms as i64,
-                    call.outcome
+                    call.outcome,
+                    call.weights,
+                    call.rubric
                 ],
             )
         })?;
@@ -5094,20 +5106,20 @@ impl Store {
     }
 
     pub fn api_calls(&self, service: &str, since: Option<&str>) -> Result<Vec<ApiCall>> {
-        type Row = (String, String, String, i64, i64, i64, String);
+        type Row = (String, String, String, i64, i64, i64, String, Option<String>, Option<String>);
         let rows: Vec<Row> = self.with(|c| {
             let mut st = c.prepare(
-                "SELECT service, at, model, input, output, latency_ms, outcome FROM api_calls
+                "SELECT service, at, model, input, output, latency_ms, outcome, weights, rubric FROM api_calls
                  WHERE service = ?1 AND (?2 IS NULL OR at >= ?2) ORDER BY at, seq",
             )?;
             st.query_map(params![service, since], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?))
             })?
             .collect()
         })?;
         Ok(rows
             .into_iter()
-            .map(|(service, at, model, input, output, latency, outcome)| ApiCall {
+            .map(|(service, at, model, input, output, latency, outcome, weights, rubric)| ApiCall {
                 service,
                 at,
                 model,
@@ -5115,6 +5127,8 @@ impl Store {
                 output_tokens: output.max(0) as u64,
                 latency_ms: latency.max(0) as u64,
                 outcome,
+                weights,
+                rubric,
             })
             .collect())
     }
@@ -5632,6 +5646,42 @@ mod tests {
                 "label":"widgets#{n}","title":null,"note":null,"thread":"th-a","threadLink":null,
                 "threadTitle":null,"at":"2026-11-17T12:00:00Z","dismissedAt":null}}"#
         )
+    }
+
+    #[test]
+    fn an_older_usage_table_gains_weights_and_rubric_and_keeps_its_calls() {
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let c = Connection::open(dir.path().join(crate::platform::STORE_FILE)).unwrap();
+            c.execute_batch(
+                "CREATE TABLE api_calls (
+                   seq INTEGER PRIMARY KEY AUTOINCREMENT, service TEXT NOT NULL, at TEXT NOT NULL, model TEXT NOT NULL,
+                   input INTEGER NOT NULL, output INTEGER NOT NULL, latency_ms INTEGER NOT NULL, outcome TEXT NOT NULL);
+                 INSERT INTO api_calls (service, at, model, input, output, latency_ms, outcome)
+                   VALUES ('typesafe', '2026-12-01T00:00:00Z', 'jev-1.16.0', 10, 2, 50, 'ok');",
+            )
+            .unwrap();
+        }
+        let store = Store::open(dir.path()).unwrap();
+        let columns = table_columns(&store, "api_calls");
+        assert!(columns.contains(&"weights".to_string()) && columns.contains(&"rubric".to_string()), "{columns:?}");
+        let call = ApiCall {
+            service: "typesafe".into(),
+            at: "2026-12-02T00:00:00Z".into(),
+            model: "jev-1.16.0".into(),
+            input_tokens: 1,
+            output_tokens: 1,
+            latency_ms: 1,
+            outcome: "ok".into(),
+            weights: Some("sha256:abc".into()),
+            rubric: Some("activity-1".into()),
+        };
+        store.api_call_put(&call, "2026-11-01T00:00:00Z").unwrap();
+        let calls = store.api_calls("typesafe", None).unwrap();
+        assert_eq!((calls[0].weights.as_deref(), calls[0].rubric.as_deref()), (None, None));
+        assert_eq!(calls[1], call);
+        drop(store);
+        Store::open(dir.path()).expect("a second open finds the columns in place");
     }
 
     #[test]

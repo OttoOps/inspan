@@ -46,6 +46,25 @@ fn the_legacy_t3cm_variables_still_configure_inspan_until_the_new_ones_are_set()
 }
 
 #[test]
+fn config_get_shows_the_board_decision_provider_in_effect() {
+    let home = tempfile::tempdir().unwrap();
+    let get = |file: serde_json::Value| {
+        let path = home.path().join("decisions.json");
+        std::fs::write(&path, file.to_string()).unwrap();
+        let out = inspan(home.path())
+            .env("INSPAN_CONFIG", &path)
+            .args(["config", "get", "decisions.provider"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    assert_eq!(get(serde_json::json!({})), "\"off\"");
+    assert_eq!(get(serde_json::json!({ "typesafe": { "enabled": true } })), "\"typesafe\"");
+    assert_eq!(get(serde_json::json!({ "decisions": { "provider": "unridden" } })), "\"unridden\"");
+}
+
+#[test]
 fn the_t3cm_name_prints_a_notice_and_runs_inspan() {
     let home = tempfile::tempdir().unwrap();
     let shim = home.path().join(format!("t3cm{}", std::env::consts::EXE_SUFFIX));

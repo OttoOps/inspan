@@ -646,6 +646,8 @@ pub struct Client {
     http: reqwest::Client,
     #[cfg(any(test, feature = "test-faults"))]
     endpoint: Option<String>,
+    #[cfg(any(test, feature = "test-faults"))]
+    asked: std::sync::atomic::AtomicUsize,
 }
 
 impl Default for Client {
@@ -661,6 +663,8 @@ impl Client {
             http,
             #[cfg(any(test, feature = "test-faults"))]
             endpoint: None,
+            #[cfg(any(test, feature = "test-faults"))]
+            asked: Default::default(),
         }
     }
 
@@ -668,7 +672,13 @@ impl Client {
     #[cfg(any(test, feature = "test-faults"))]
     pub fn with_endpoint(base: &str) -> Client {
         let http = builder().build().expect("the TypeSafe HTTP client builds");
-        Client { http, endpoint: Some(base.trim_end_matches('/').to_string()) }
+        Client { http, endpoint: Some(base.trim_end_matches('/').to_string()), asked: Default::default() }
+    }
+
+    /// How many calls reached this client, sent or not. Only this client reads the key for a call.
+    #[cfg(any(test, feature = "test-faults"))]
+    pub fn asked(&self) -> usize {
+        self.asked.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     fn url(&self, config: &TypesafeConfig) -> Result<String, TypesafeError> {
@@ -684,6 +694,8 @@ impl Client {
     }
 
     pub async fn ask(&self, config: &TypesafeConfig, ask: &Ask) -> Call {
+        #[cfg(any(test, feature = "test-faults"))]
+        self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let started = Instant::now();
         let model = ask.model.clone().unwrap_or_else(|| config.model.clone());
         let mut progress = Progress::default();
@@ -1237,8 +1249,10 @@ impl Wf {
     }
 
     #[cfg(any(test, feature = "test-faults"))]
-    pub fn set_typesafe_client(&self, client: Client) {
-        *self.typesafe.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(client));
+    pub fn set_typesafe_client(&self, client: Client) -> Arc<Client> {
+        let client = Arc::new(client);
+        *self.typesafe.lock().unwrap_or_else(|e| e.into_inner()) = Some(client.clone());
+        client
     }
 
     /// Asks TypeSafe in-process. It makes no T3 call, and the deadline bounds every attempt, wait and usage write.
@@ -1250,6 +1264,15 @@ impl Wf {
         &self,
         config: TypesafeConfig,
         ask: Ask,
+    ) -> Result<SystemOneResponse, TypesafeError> {
+        self.typesafe_call(config, ask, None).await
+    }
+
+    pub(crate) async fn typesafe_call(
+        &self,
+        config: TypesafeConfig,
+        ask: Ask,
+        rubric: Option<&str>,
     ) -> Result<SystemOneResponse, TypesafeError> {
         let deadline = Instant::now() + budget(&config, &ask);
         let call = self.typesafe_client().ask(&config, &ask).await;
@@ -1263,6 +1286,8 @@ impl Wf {
                 output_tokens: usage.output_tokens,
                 latency_ms: call.latency.as_millis() as u64,
                 outcome: call.outcome().into(),
+                weights: None,
+                rubric: rubric.map(str::to_string),
             };
             let write = self.record_api_call(record);
             let _ = tokio::time::timeout(deadline.saturating_duration_since(Instant::now()), write).await;

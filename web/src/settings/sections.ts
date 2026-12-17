@@ -442,6 +442,40 @@ export const TYPESAFE_REGIONS = [
   ["https://api.us.typesafe.ai", "United States only, at 1.1 times the rate"],
 ] as const;
 
+export const DECISION_PROVIDERS = [
+  ["off", "Off"],
+  ["typesafe", "Hosted (TypeSafe Jev)"],
+  ["unridden", "Local (Unridden)"],
+] as const;
+
+function followedProvider(conf: Json | undefined): string {
+  return getAt(conf, ["typesafe", "enabled"]) === true ? "typesafe" : "off";
+}
+
+function withProvider(conf: Json | undefined): Json | undefined {
+  if (!isObj(conf)) return conf;
+  const set = isObj(conf.decisions) ? conf.decisions : {};
+  if (typeof set.provider === "string") return conf;
+  return { ...conf, decisions: { ...set, provider: followedProvider(conf) } };
+}
+
+function decisions(m: ConfModel): Item[] {
+  const sec = "decisions";
+  const hosted = followedProvider(m.draft ?? undefined) === "typesafe";
+  return [
+    slot(sec, [["decisions"]]),
+    meta("Which model answers the board's bounded questions, with no thread. A change applies on save, with no restart."),
+    grid(
+      select(sec, ["decisions", "provider"], {
+        label: "Provider",
+        preset: null,
+        options: [[null, `Follow TypeSafe's Enabled switch (now ${hosted ? "Hosted" : "Off"})`], ...DECISION_PROVIDERS],
+        help: "Hosted sends each question to TypeSafe and needs TypeSafe enabled. Local runs on the machine running inspan, never sends the TypeSafe key, and never falls back to TypeSafe; until Unridden is installed, a decision reports it unavailable. Pick Off to keep the board off even when TypeSafe is on for agents.",
+      }),
+    ),
+  ];
+}
+
 function typesafe(): Item[] {
   const sec = "typesafe";
   const at = (key: string) => ["typesafe", key];
@@ -469,7 +503,7 @@ function allKeys(m: ConfModel): Item[] {
       readOnly: m.otherBad() !== undefined,
       help: "Only what the file sets. Remove a key to return it to its default. maxConcurrentRuns, upstreams, board.remote and harness need a restart. Everything else applies on save.",
     },
-    { label: "Every key, with defaults", value: () => overDefaults(m.data?.defaults, m.draft ?? undefined) },
+    { label: "Every key, with defaults", value: () => withProvider(overDefaults(m.data?.defaults, m.draft ?? undefined)) },
   );
 }
 
@@ -730,6 +764,8 @@ export function buildSection(m: ConfModel, sec: Section): Item[] {
       return runtime();
     case "upstreams":
       return upstreams();
+    case "decisions":
+      return decisions(m);
     case "typesafe":
       return typesafe();
     case "json":

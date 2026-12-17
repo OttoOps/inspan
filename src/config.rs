@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use crate::board::{gh_name, is_jira_project_key, is_tracker_host, jira_origin, jira_site};
 use crate::capabilities::CapabilityConfig;
+use crate::decide::DecisionsConfig;
 use crate::field::{self, invalid, within};
 use crate::pools::PoolConfig;
 use crate::typesafe::TypesafeConfig;
@@ -382,6 +383,8 @@ pub struct Config {
     pub github_app: Option<GithubAppConfig>,
     #[serde(default)]
     pub typesafe: TypesafeConfig,
+    #[serde(default)]
+    pub decisions: DecisionsConfig,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -940,7 +943,8 @@ pub fn builtin_defaults() -> Value {
             "model": crate::typesafe::DEFAULT_MODEL,
             "baseUrl": crate::typesafe::DEFAULT_BASE_URL,
             "timeoutSecs": crate::typesafe::DEFAULT_TIMEOUT_SECS
-        }
+        },
+        "decisions": {}
     })
 }
 
@@ -988,6 +992,10 @@ impl Default for Config {
 }
 
 impl Config {
+    pub fn decision_provider(&self) -> crate::decide::DecisionProvider {
+        self.decisions.resolved(&self.typesafe)
+    }
+
     pub fn load(path: &Path) -> Result<Config> {
         let over = match std::fs::read_to_string(path) {
             Ok(s) => {
@@ -1033,6 +1041,9 @@ impl Config {
             Some(Value::Object(section)) => crate::typesafe::check_section(section)?,
             Some(_) => return Err(invalid("typesafe", "typesafe must be an object")),
             None => {}
+        }
+        if v.get("decisions").is_some_and(|d| !d.is_object()) {
+            return Err(invalid("decisions", "decisions must be an object"));
         }
         if let Some(pools) = v.get("pools") {
             let pools = pools.as_object().ok_or_else(|| invalid("pools", "pools must be an object of named pools"))?;

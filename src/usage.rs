@@ -135,7 +135,8 @@ impl UsageSource for T3Usage {
 
 const API_CALL_KEEP_MINUTES: f64 = 400.0 * 24.0 * 60.0;
 
-/// One call to a paid API that inspan makes itself, such as TypeSafe. It holds no request or answer content.
+/// One call to a model service that inspan makes itself, such as TypeSafe. It holds no request or answer content.
+/// A board decision also records the weights and rubric version it was answered with.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApiCall {
@@ -146,6 +147,25 @@ pub struct ApiCall {
     pub output_tokens: u64,
     pub latency_ms: u64,
     pub outcome: String,
+    pub weights: Option<String>,
+    pub rubric: Option<String>,
+}
+
+/// What a board decision was answered by. Both Unridden GGUFs advertise the same model ID, so `weights` tells them
+/// apart; `rubric` is the version of the feature's questions. Hosted weights are not published, so they are `None`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DecisionKey {
+    pub provider: String,
+    pub model: String,
+    pub weights: Option<String>,
+    pub rubric: String,
+}
+
+impl DecisionKey {
+    pub fn cache_key(&self) -> String {
+        serde_json::to_string(&(&self.provider, &self.model, &self.weights, &self.rubric)).expect("strings serialize")
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -156,6 +176,7 @@ pub struct ApiTotals {
     pub output_tokens: u64,
     pub outcomes: BTreeMap<String, u64>,
     pub models: BTreeMap<String, u64>,
+    pub rubrics: BTreeMap<String, u64>,
 }
 
 impl Wf {
@@ -177,6 +198,9 @@ impl Wf {
             totals.output_tokens += call.output_tokens;
             *totals.outcomes.entry(call.outcome).or_default() += 1;
             *totals.models.entry(call.model).or_default() += 1;
+            if let Some(rubric) = call.rubric {
+                *totals.rubrics.entry(rubric).or_default() += 1;
+            }
         }
         Ok(totals)
     }
@@ -213,6 +237,29 @@ mod tests {
                 Ok(Usage { left: 50.0, resets_at: None })
             })
         }
+    }
+
+    #[test]
+    fn a_decision_key_differs_by_provider_weights_and_rubric() {
+        let base = DecisionKey {
+            provider: "unridden".into(),
+            model: "unridden-1".into(),
+            weights: Some("sha256:e4b".into()),
+            rubric: "activity-1".into(),
+        };
+        let others = [
+            DecisionKey { provider: "typesafe".into(), ..base.clone() },
+            DecisionKey { weights: Some("sha256:26b".into()), ..base.clone() },
+            DecisionKey { weights: None, ..base.clone() },
+            DecisionKey { rubric: "activity-2".into(), ..base.clone() },
+            DecisionKey { model: "unridden-2".into(), ..base.clone() },
+        ];
+        for other in &others {
+            assert_ne!(other.cache_key(), base.cache_key(), "{other:?}");
+        }
+        let joined = DecisionKey { provider: "a\",\"b".into(), model: "c".into(), weights: None, rubric: "d".into() };
+        let split = DecisionKey { provider: "a".into(), model: "b\",\"c".into(), weights: None, rubric: "d".into() };
+        assert_ne!(joined.cache_key(), split.cache_key());
     }
 
     #[tokio::test]
