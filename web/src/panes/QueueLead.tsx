@@ -99,6 +99,7 @@ export function QueueLead() {
     () =>
       leadOf({
         read: !!board,
+        room: board ? Math.min(board.capacity.slotsFree, board.capacity.activeWorkFree) : null,
         flowOn,
         v,
         error: snap.error ? snap.error.message : null,
