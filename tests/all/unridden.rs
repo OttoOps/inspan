@@ -106,8 +106,9 @@ async fn release_host() -> (Arc<Release>, String) {
     (release, format!("http://{addr}"))
 }
 
-struct FakeHost {
+pub(crate) struct FakeHost {
     probe: Mutex<Probe>,
+    pub(crate) gpus: Mutex<Option<Vec<inspan::unridden_run::Gpu>>>,
 }
 
 impl Host for FakeHost {
@@ -115,10 +116,15 @@ impl Host for FakeHost {
         let probe = self.probe.lock().unwrap().clone();
         Box::pin(async move { probe })
     }
+
+    fn gpus(&self) -> BoxFut<'_, Option<Vec<inspan::unridden_run::Gpu>>> {
+        let gpus = self.gpus.lock().unwrap().clone();
+        Box::pin(async move { gpus })
+    }
 }
 
 impl FakeHost {
-    fn set(&self, f: impl FnOnce(&mut Probe)) {
+    pub(crate) fn set(&self, f: impl FnOnce(&mut Probe)) {
         f(&mut self.probe.lock().unwrap());
     }
 }
@@ -154,22 +160,22 @@ env > \"$UV_PROJECT_ENVIRONMENT/env\"
 
 const MACOS: &str = "no macOS arm64 worker bundle yet (potto007/unridden#49)";
 
-struct Fixture {
-    h: H,
+pub(crate) struct Fixture {
+    pub(crate) h: H,
     release: Arc<Release>,
-    host: Arc<FakeHost>,
-    manager: Arc<Manager>,
+    pub(crate) host: Arc<FakeHost>,
+    pub(crate) manager: Arc<Manager>,
     manifest: Manifest,
     small: Vec<u8>,
     large: Vec<u8>,
 }
 
 impl Fixture {
-    async fn new() -> Fixture {
+    pub(crate) async fn new() -> Fixture {
         Fixture::with(Config::default()).await
     }
 
-    async fn with(config: Config) -> Fixture {
+    pub(crate) async fn with(config: Config) -> Fixture {
         let h = H::build(Vec::new(), config);
         let (release, base) = release_host().await;
         let source = tarball(&[("unridden-c/uv.lock", b"lock", false)], &["unridden-c"]);
@@ -245,22 +251,23 @@ impl Fixture {
                 compute: None,
                 free: Some(u64::MAX),
             }),
+            gpus: Mutex::new(None),
         });
         h.app.wf.set_unridden(Manager::with(h.dir.path().join("unridden"), manifest.clone(), host.clone()));
         let manager = h.app.wf.unridden().unwrap();
         Fixture { h, release, host, manager, manifest, small, large }
     }
 
-    fn root(&self) -> PathBuf {
+    pub(crate) fn root(&self) -> PathBuf {
         self.h.dir.path().join("unridden")
     }
 
-    async fn install(&self, model: &str) -> inspan::unridden::UnriddenJob {
+    pub(crate) async fn install(&self, model: &str) -> inspan::unridden::UnriddenJob {
         self.manager.install(model).await.unwrap();
         self.manager.wait().await.unwrap()
     }
 
-    fn runtimes(&self) -> Vec<String> {
+    pub(crate) fn runtimes(&self) -> Vec<String> {
         let Ok(dir) = std::fs::read_dir(self.root().join("runtime")) else { return Vec::new() };
         let mut names: Vec<String> = dir.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         names.sort();
@@ -283,7 +290,7 @@ impl Fixture {
         Arc::new(Manager::with(self.root(), manifest, self.host.clone()))
     }
 
-    fn downloads(&self) -> usize {
+    pub(crate) fn downloads(&self) -> usize {
         self.release.seen().len()
     }
 }
@@ -525,9 +532,9 @@ async fn removing_deletes_only_what_inspan_installed() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn the_local_provider_tells_installed_from_not_installed_and_stays_unavailable() {
+async fn the_local_provider_tells_installed_from_not_installed() {
     let config = Config {
-        decisions: DecisionsConfig { provider: Some(DecisionProvider::Unridden), activity: false },
+        decisions: DecisionsConfig { provider: Some(DecisionProvider::Unridden), ..DecisionsConfig::default() },
         ..Config::default()
     };
     let f = Fixture::with(config).await;
@@ -543,21 +550,36 @@ async fn the_local_provider_tells_installed_from_not_installed_and_stays_unavail
     let before = f.h.app.wf.decide(ask()).await.unwrap_err();
     assert_eq!(before.code(), "unavailable");
     assert!(before.to_string().contains("not installed"), "{before}");
+    assert_eq!(f.manager.worker().state, inspan::unridden_run::WorkerState::Unavailable);
     assert_eq!(f.install("small").await.stage, JobStage::Done);
+    assert_eq!(f.manager.worker().state, inspan::unridden_run::WorkerState::Installed);
     let after = f.h.app.wf.decide(ask()).await.unwrap_err();
     assert_eq!(after.code(), "unavailable");
-    assert!(after.to_string().contains("is installed") && after.to_string().contains("small"), "{after}");
+    assert!(after.to_string().contains("starting"), "{after}");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let view = loop {
+        let view = f.manager.worker();
+        if view.state == inspan::unridden_run::WorkerState::Unavailable {
+            break view;
+        }
+        assert!(std::time::Instant::now() < deadline, "{view:?}");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    };
+    assert!(view.reason.unwrap().contains("no Python environment"));
 }
 
-struct Board {
-    f: Fixture,
+pub(crate) struct Board {
+    pub(crate) f: Fixture,
     base: String,
     http: reqwest::Client,
 }
 
 impl Board {
     async fn start() -> Board {
-        let f = Fixture::new().await;
+        Board::on(Fixture::new().await).await
+    }
+
+    pub(crate) async fn on(f: Fixture) -> Board {
         let (listener, addr) = server::bind(0).await.unwrap();
         let app = f.h.app.clone();
         tokio::spawn(async move {
@@ -566,11 +588,11 @@ impl Board {
         Board { f, base: format!("http://{addr}"), http: reqwest::Client::builder().no_proxy().build().unwrap() }
     }
 
-    fn req(&self, method: &str, path: &str) -> reqwest::RequestBuilder {
+    pub(crate) fn req(&self, method: &str, path: &str) -> reqwest::RequestBuilder {
         self.http.request(Method::from_bytes(method.as_bytes()).unwrap(), format!("{}{path}", self.base))
     }
 
-    async fn send(&self, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
+    pub(crate) async fn send(&self, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
         let mut req = self.req(method, path).header("X-Inspan-CSRF", &self.f.h.app.csrf);
         if let Some(body) = body {
             req = req.json(&body);

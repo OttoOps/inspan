@@ -6,7 +6,7 @@ use serde_json::{Map, Value};
 
 use crate::t3::BoxFut;
 use crate::typesafe::{Answer, Ask, NoulCriteria, Question, TypesafeConfig, TypesafeError};
-use crate::unridden::Installed;
+use crate::unridden_run::UnriddenRunConfig;
 use crate::usage::DecisionKey;
 use crate::wf::Wf;
 
@@ -40,6 +40,8 @@ pub struct DecisionsConfig {
     pub provider: Option<DecisionProvider>,
     #[serde(default)]
     pub activity: bool,
+    #[serde(default, skip_serializing_if = "UnriddenRunConfig::is_default")]
+    pub unridden: UnriddenRunConfig,
 }
 
 impl DecisionsConfig {
@@ -133,6 +135,10 @@ pub enum DecideError {
     Off,
     Unavailable { reason: String },
     Invalid { detail: String },
+    Busy,
+    Timeout,
+    Stale,
+    Unsupported { detail: String },
     Typesafe(TypesafeError),
 }
 
@@ -142,8 +148,16 @@ impl DecideError {
             DecideError::Off => "off",
             DecideError::Unavailable { .. } => "unavailable",
             DecideError::Invalid { .. } => "invalid",
+            DecideError::Busy => "busy",
+            DecideError::Timeout => "timeout",
+            DecideError::Stale => "stale",
+            DecideError::Unsupported { .. } => "unsupported",
             DecideError::Typesafe(e) => e.code(),
         }
+    }
+
+    pub fn unavailable(reason: impl Into<String>) -> DecideError {
+        DecideError::Unavailable { reason: reason.into() }
     }
 }
 
@@ -153,6 +167,14 @@ impl std::fmt::Display for DecideError {
             DecideError::Off => write!(f, "board decisions are off (decisions.provider is off)"),
             DecideError::Unavailable { reason } => write!(f, "the local decision model is unavailable: {reason}"),
             DecideError::Invalid { detail } => write!(f, "the decision request is invalid: {detail}"),
+            DecideError::Busy => write!(f, "the local decision model is answering another request"),
+            DecideError::Timeout => write!(f, "the local decision model did not answer in time"),
+            DecideError::Stale => {
+                write!(f, "the local decision model changed while it answered, so inspan dropped the answer")
+            }
+            DecideError::Unsupported { detail } => {
+                write!(f, "the local decision model can't take this request: {detail}")
+            }
             DecideError::Typesafe(e) => e.fmt(f),
         }
     }
@@ -210,31 +232,19 @@ impl Decider for Typesafe<'_> {
     }
 }
 
-/// The local provider until inspan runs the managed Unridden runtime. It holds no TypeSafe config, so it can't
-/// read or send the hosted key.
-struct Unridden {
-    installed: Option<Installed>,
+/// The local provider. It holds no TypeSafe config, so it can't read or send the hosted key, and a question it
+/// can't answer returns to the caller's own rules.
+struct Unridden<'w> {
+    wf: &'w Wf,
 }
 
-impl Unridden {
-    fn reason(&self) -> String {
-        match &self.installed {
-            None => "Unridden is not installed".into(),
-            Some(i) => {
-                format!("Unridden {} with {} is installed, but this inspan cannot run it yet", i.version, i.model)
-            }
-        }
-    }
-}
-
-impl Decider for Unridden {
+impl Decider for Unridden<'_> {
     fn provider(&self) -> DecisionProvider {
         DecisionProvider::Unridden
     }
 
-    fn decide(&self, _: Decide) -> BoxFut<'_, Result<Decision, DecideError>> {
-        let reason = self.reason();
-        Box::pin(async { Err(DecideError::Unavailable { reason }) })
+    fn decide(&self, ask: Decide) -> BoxFut<'_, Result<Decision, DecideError>> {
+        Box::pin(self.wf.unridden_decide(ask))
     }
 }
 
@@ -256,7 +266,7 @@ impl Wf {
         match config.decision_provider() {
             DecisionProvider::Off => Box::new(Off),
             DecisionProvider::Typesafe => Box::new(Typesafe { wf: self, config: config.typesafe.clone() }),
-            DecisionProvider::Unridden => Box::new(Unridden { installed: self.unridden_installed() }),
+            DecisionProvider::Unridden => Box::new(Unridden { wf: self }),
         }
     }
 
@@ -291,7 +301,7 @@ mod tests {
         assert_eq!(unset.resolved(&TypesafeConfig::default()), DecisionProvider::Off);
         assert_eq!(unset.resolved(&on), DecisionProvider::Typesafe);
         for provider in [DecisionProvider::Off, DecisionProvider::Typesafe, DecisionProvider::Unridden] {
-            let set = DecisionsConfig { provider: Some(provider), activity: false };
+            let set = DecisionsConfig { provider: Some(provider), ..DecisionsConfig::default() };
             assert_eq!(set.resolved(&on), provider);
             assert_eq!(set.resolved(&TypesafeConfig::default()), provider);
         }

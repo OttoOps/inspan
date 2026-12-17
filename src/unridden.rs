@@ -13,6 +13,7 @@ use tokio::sync::watch;
 
 use crate::t3::BoxFut;
 use crate::unridden_pins::{Artifact, Flavor, Manifest, Model, host_platform};
+use crate::unridden_run::{Gpu, LaunchSpec, Runtime};
 
 pub const LOCK_TRIES: u32 = 20;
 const LOCK_PAUSE: std::time::Duration = std::time::Duration::from_millis(10);
@@ -22,6 +23,8 @@ const RUNTIME: &str = "runtime";
 const MODELS: &str = "models";
 const DOWNLOADS: &str = "downloads";
 const STAGING: &str = "staging";
+const RUN: &str = "run";
+const WORKER_LOG: &str = "worker.log";
 const MIB: u64 = 1024 * 1024;
 const ARCHIVE_ROOM: u64 = 3;
 const PYTHON_ROOM: u64 = 512 * MIB;
@@ -59,6 +62,11 @@ pub struct Probe {
 
 pub trait Host: Send + Sync {
     fn probe<'a>(&'a self, root: &'a Path) -> BoxFut<'a, Probe>;
+
+    /// The NVIDIA GPUs in the order nvidia-smi lists them, or `None` when nvidia-smi can't be run.
+    fn gpus(&self) -> BoxFut<'_, Option<Vec<Gpu>>> {
+        Box::pin(async { None })
+    }
 }
 
 pub struct RealHost;
@@ -81,6 +89,13 @@ impl Host for RealHost {
                 compute,
                 free: free_space(root),
             }
+        })
+    }
+
+    fn gpus(&self) -> BoxFut<'_, Option<Vec<Gpu>>> {
+        Box::pin(async {
+            let out = output(&["nvidia-smi", "--query-gpu=index,uuid,compute_cap,name", "--format=csv,noheader"]).await;
+            out.map(|o| crate::unridden_run::parse_gpus(&o))
         })
     }
 }
@@ -417,6 +432,7 @@ pub struct Manager {
     client: reqwest::Client,
     job: Mutex<Option<Arc<Job>>>,
     record_lock: tokio::sync::Mutex<()>,
+    runtime: Runtime,
 }
 
 impl Manager {
@@ -426,11 +442,31 @@ impl Manager {
 
     pub fn with(root: PathBuf, manifest: Manifest, host: Arc<dyn Host>) -> Manager {
         let root = std::path::absolute(&root).unwrap_or(root);
-        Manager { root, manifest, host, client: client(), job: Mutex::new(None), record_lock: Default::default() }
+        Manager {
+            root,
+            manifest,
+            host,
+            client: client(),
+            job: Mutex::new(None),
+            record_lock: Default::default(),
+            runtime: Runtime::default(),
+        }
     }
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    pub(crate) fn runtime(&self) -> &Runtime {
+        &self.runtime
+    }
+
+    pub(crate) async fn gpus(&self) -> Option<Vec<Gpu>> {
+        self.host.gpus().await
+    }
+
+    pub(crate) fn cuda_archs(&self) -> &[(u32, u32)] {
+        &self.manifest.runtime.cuda_archs
     }
 
     fn current(&self) -> Option<Arc<Job>> {
@@ -536,15 +572,27 @@ impl Manager {
     }
 
     pub fn installed(&self) -> Option<Installed> {
+        self.launch_spec().map(|s| s.installed)
+    }
+
+    pub(crate) fn launch_spec(&self) -> Option<LaunchSpec> {
         let rec = self.read_record();
         let rt = self.runtime_ready(&rec)?;
         let active = rec.active.as_deref()?;
         let model = self.manifest.model(active)?;
-        self.model_ready(&rec, model).then(|| Installed {
-            model: model.id.clone(),
-            weights: model.artifact.sha256.clone(),
-            version: rt.version,
-            flavor: rt.flavor,
+        if !self.model_ready(&rec, model) {
+            return None;
+        }
+        let file = &rec.models.get(active)?.file;
+        Some(LaunchSpec {
+            installed: Installed {
+                model: model.id.clone(),
+                weights: model.artifact.sha256.clone(),
+                version: rt.version,
+                flavor: rt.flavor,
+            },
+            runtime: self.runtime_dir(&rt.dir),
+            model_path: self.model_path(file),
         })
     }
 
@@ -1227,6 +1275,10 @@ impl Manager {
 
     pub async fn remove_model(&self, model: &str) -> Result<UnriddenStatus, Refused> {
         self.manifest.model(model).ok_or_else(|| Refused::UnknownModel(model.into()))?;
+        if self.busy() {
+            return Err(Refused::Busy);
+        }
+        self.runtime.stop_model(Some(model)).await;
         {
             let _g = self.record_lock.lock().await;
             if self.busy() {
@@ -1249,6 +1301,10 @@ impl Manager {
     }
 
     pub async fn remove_all(&self) -> Result<UnriddenStatus, Refused> {
+        if self.busy() {
+            return Err(Refused::Busy);
+        }
+        self.runtime.stop_model(None).await;
         {
             let _g = self.record_lock.lock().await;
             if self.busy() {
@@ -1277,8 +1333,9 @@ impl Manager {
             for name in managed(&self.root.join(DOWNLOADS), download_name)? {
                 remove_file(&self.root.join(DOWNLOADS).join(name))?;
             }
+            remove_file(&self.root.join(WORKER_LOG))?;
             remove_file(&self.record_path())?;
-            for dir in [MODELS, RUNTIME, STAGING, DOWNLOADS] {
+            for dir in [MODELS, RUNTIME, STAGING, DOWNLOADS, RUN] {
                 let _ = std::fs::remove_dir(self.root.join(dir));
             }
         }
@@ -1302,6 +1359,10 @@ impl crate::wf::Wf {
             *slot = Some(Arc::new(Manager::new(dir.join(FOLDER))));
         }
         slot.clone()
+    }
+
+    pub(crate) fn unridden_started(&self) -> Option<Arc<Manager>> {
+        self.unridden.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub fn unridden_installed(&self) -> Option<Installed> {

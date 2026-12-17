@@ -18,6 +18,12 @@ path = "tests/support/fake_mcp_server.rs"
 test = false
 doc = false
 
+[[bin]]
+name = "inspan-fake-unridden"
+path = "tests/support/fake_unridden.rs"
+test = false
+doc = false
+
 [features]
 default = []
 test-sentinels = []

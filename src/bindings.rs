@@ -21,6 +21,7 @@ use crate::settings::{Saved, SettingsBody, SettingsView};
 use crate::theme::openvsx::{OpenVsxInstall, OpenVsxInstallBody, OpenVsxSearch};
 use crate::typesafe_key::{TypesafeKeyBody, TypesafeKeyStatus, TypesafeKeyTest};
 use crate::unridden::{UnriddenModelBody, UnriddenStatus};
+use crate::unridden_run::{UnriddenTest, UnriddenWorker};
 use crate::web::VoiceStatus;
 
 const WRITE: &str = "INSPAN_WRITE_BINDINGS";
@@ -69,6 +70,8 @@ fn export(dir: &Path) -> Result<(), ExportError> {
     TypesafeKeyBody::export_all(&cfg)?;
     TypesafeKeyTest::export_all(&cfg)?;
     UnriddenStatus::export_all(&cfg)?;
+    UnriddenWorker::export_all(&cfg)?;
+    UnriddenTest::export_all(&cfg)?;
     UnriddenModelBody::export_all(&cfg)?;
     LaunchOverrides::export_all(&cfg)?;
     RepoModelBody::export_all(&cfg)?;

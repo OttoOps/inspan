@@ -2462,8 +2462,63 @@ async fn post_unridden_cancel(State(web): State<Web>, remote: Option<Extension<S
 async fn put_unridden_active(State(web): State<Web>, remote: Option<Extension<SettingsLogin>>, raw: Bytes) -> Response {
     let Some(m) = web.app.wf.unridden() else { return no_unridden() };
     let Some(model) = unridden_model(&raw) else { return bad_unridden_body() };
-    let done = m.activate(&model).await;
+    let done = m.switch_worker(&model, &web.app.wf.unridden_run_config()).await;
     unridden_done(&web, remote, "activate", done, StatusCode::OK)
+}
+
+fn worker_done(
+    web: &Web,
+    remote: Option<Extension<SettingsLogin>>,
+    what: &str,
+    view: crate::unridden_run::UnriddenWorker,
+    ok: StatusCode,
+) -> Response {
+    if let Some(Extension(SettingsLogin(login))) = remote {
+        tracing::info!(login = %login, action = what, "remote Unridden worker change");
+    }
+    json_ok(ok, web.app.redact_value(json!(view)))
+}
+
+async fn get_unridden_worker(State(web): State<Web>) -> Response {
+    let Some(m) = web.app.wf.unridden() else { return no_unridden() };
+    json_ok(StatusCode::OK, web.app.redact_value(json!(m.worker())))
+}
+
+async fn post_unridden_worker_start(State(web): State<Web>, remote: Option<Extension<SettingsLogin>>) -> Response {
+    let Some(m) = web.app.wf.unridden() else { return no_unridden() };
+    let view = m.start_worker(&web.app.wf.unridden_run_config()).await;
+    worker_done(&web, remote, "start", view, StatusCode::ACCEPTED)
+}
+
+async fn post_unridden_worker_stop(State(web): State<Web>, remote: Option<Extension<SettingsLogin>>) -> Response {
+    let Some(m) = web.app.wf.unridden() else { return no_unridden() };
+    let view = m.stop_worker().await;
+    worker_done(&web, remote, "stop", view, StatusCode::OK)
+}
+
+async fn post_unridden_worker_unload(State(web): State<Web>, remote: Option<Extension<SettingsLogin>>) -> Response {
+    let Some(m) = web.app.wf.unridden() else { return no_unridden() };
+    let view = m.unload_worker().await;
+    worker_done(&web, remote, "unload", view, StatusCode::OK)
+}
+
+async fn put_unridden_worker_model(
+    State(web): State<Web>,
+    remote: Option<Extension<SettingsLogin>>,
+    raw: Bytes,
+) -> Response {
+    let Some(m) = web.app.wf.unridden() else { return no_unridden() };
+    let Some(model) = unridden_model(&raw) else { return bad_unridden_body() };
+    match m.switch_worker(&model, &web.app.wf.unridden_run_config()).await {
+        Ok(_) => worker_done(&web, remote, "switch", m.worker(), StatusCode::OK),
+        Err(e) => unridden_refused(&web.app, e),
+    }
+}
+
+async fn post_unridden_test(State(web): State<Web>) -> Response {
+    let Some(m) = web.app.wf.unridden() else { return no_unridden() };
+    let tested = m.test_worker(&web.app.wf.unridden_run_config()).await;
+    json_ok(StatusCode::OK, web.app.redact_value(json!(tested)))
 }
 
 async fn delete_unridden_model(
@@ -2512,6 +2567,12 @@ pub fn routes(app: Arc<App>, port: u16) -> Router {
         .route("/api/settings/unridden/cancel", post(post_unridden_cancel))
         .route("/api/settings/unridden/active", put(put_unridden_active))
         .route("/api/settings/unridden/models/{model}", delete(delete_unridden_model))
+        .route("/api/settings/unridden/worker", get(get_unridden_worker))
+        .route("/api/settings/unridden/worker/start", post(post_unridden_worker_start))
+        .route("/api/settings/unridden/worker/stop", post(post_unridden_worker_stop))
+        .route("/api/settings/unridden/worker/unload", post(post_unridden_worker_unload))
+        .route("/api/settings/unridden/worker/model", put(put_unridden_worker_model))
+        .route("/api/settings/unridden/test", post(post_unridden_test))
         .route("/api/settings/workflow", get(get_workflow))
         .route("/api/settings/workflow/tiers", put(put_workflow_tier).delete(delete_workflow_tier))
         .route("/api/settings/workflow/{slot}", put(put_workflow_slot).delete(delete_workflow_slot))

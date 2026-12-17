@@ -1,0 +1,365 @@
+#![cfg(unix)]
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use inspan::config::Config;
+use inspan::decide::{Decide, DecideError, DecisionProvider, DecisionsConfig, Query, Verdict};
+use inspan::typesafe::Client;
+use inspan::unridden::JobStage;
+use inspan::unridden_run::{API_MODEL, UnriddenRunConfig, UnriddenWorker, WorkerState};
+use serde_json::{Value, json};
+
+use crate::typesafe::{MARKER, Mock, enabled, noul_answer, ok, start};
+use crate::unridden::{Board, Fixture};
+
+const SECRET: &str = "private state text";
+
+fn local(keys: &std::path::Path, run: UnriddenRunConfig) -> Config {
+    Config {
+        typesafe: enabled(keys),
+        decisions: DecisionsConfig { provider: Some(DecisionProvider::Unridden), activity: false, unridden: run },
+        ..Config::default()
+    }
+}
+
+fn ask() -> Decide {
+    let route = Query::Choice {
+        instructions: Some(json!("Which team? private question text")),
+        criteria: serde_json::from_value(json!({ "billing": "money", "technical": "bugs" })).unwrap(),
+    };
+    Decide {
+        state: json!(SECRET),
+        questions: BTreeMap::from([("route".to_string(), route)]),
+        rubric: "activity-1".into(),
+        deadline: None,
+    }
+}
+
+struct Local {
+    f: Fixture,
+    mock: Arc<Mock>,
+    client: Arc<Client>,
+    _keys: tempfile::TempDir,
+}
+
+impl Local {
+    async fn new(run: UnriddenRunConfig) -> Local {
+        let keys = tempfile::tempdir().unwrap();
+        let f = Fixture::with(local(keys.path(), run)).await;
+        let (mock, base) = start(vec![ok(noul_answer())]).await;
+        let client = f.h.app.wf.set_typesafe_client(Client::with_endpoint(&base));
+        assert_eq!(f.install("small").await.stage, JobStage::Done);
+        link_fake(&f);
+        Local { f, mock, client, _keys: keys }
+    }
+
+    fn no_hosted_request(&self) {
+        assert_eq!(self.client.asked(), 0, "the hosted client was never asked");
+        assert_eq!(self.mock.requests(), 0, "zero hosted requests");
+        assert_eq!(self.f.h.app.wf.api_usage("typesafe", None).unwrap().calls, 0);
+    }
+}
+
+fn bin(f: &Fixture) -> PathBuf {
+    f.root().join("runtime").join(&f.runtimes()[0]).join("venv").join("bin")
+}
+
+fn link_fake(f: &Fixture) {
+    let python = bin(f).join("python");
+    let _ = std::fs::remove_file(&python);
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_inspan-fake-unridden"), python).unwrap();
+}
+
+fn control(f: &Fixture, v: Value) {
+    std::fs::write(bin(f).join("fake.json"), v.to_string()).unwrap();
+}
+
+fn lines(f: &Fixture, file: &str) -> Vec<Value> {
+    std::fs::read_to_string(bin(f).join(file))
+        .unwrap_or_default()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
+fn alive(pid: u32) -> bool {
+    unsafe { libc::kill(pid as i32, 0) == 0 }
+}
+
+async fn until(f: &Fixture, state: WorkerState) -> UnriddenWorker {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let view = f.manager.worker();
+        if view.state == state {
+            return view;
+        }
+        assert!(Instant::now() < deadline, "never {state:?}: {view:?}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+async fn until_requests(f: &Fixture, n: usize) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while lines(f, "requests.jsonl").len() < n {
+        assert!(Instant::now() < deadline, "the worker never saw request {n}");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+async fn ready(l: &Local) -> UnriddenWorker {
+    l.f.manager.start_worker(&l.f.h.app.wf.unridden_run_config()).await;
+    until(&l.f, WorkerState::Ready).await
+}
+
+#[tokio::test]
+async fn a_local_decision_runs_on_the_worker_with_no_hosted_request_and_no_t3_turn() {
+    let l = Local::new(UnriddenRunConfig::default()).await;
+    let f = &l.f;
+    let weights = f.h.app.wf.unridden_installed().unwrap().weights;
+    let (t3, downloads) = (f.h.fake.calls(), f.downloads());
+
+    let first = f.h.app.wf.decide(ask()).await.unwrap_err();
+    assert_eq!(first.code(), "unavailable");
+    assert!(first.to_string().contains("starting"), "{first}");
+    let view = until(f, WorkerState::Ready).await;
+    assert_eq!((view.model.as_deref(), view.weights.as_deref()), (Some("small"), Some(weights.as_str())));
+    assert_eq!(view.device.as_deref(), Some("cpu"));
+    assert_eq!(view.limits.unwrap().options, 200);
+    assert!(view.pid.is_some_and(alive));
+
+    let decided = f.h.app.wf.decide(ask()).await.unwrap();
+    let Verdict::Choice { choice, .. } = &decided.answers["route"] else { panic!("{decided:?}") };
+    assert_eq!(choice, "billing");
+    assert_eq!(decided.key.provider, "unridden");
+    assert_eq!(decided.key.model, API_MODEL);
+    assert_eq!(decided.key.weights.as_deref(), Some(weights.as_str()), "the digest tells the two GGUFs apart");
+    assert_eq!(decided.key.rubric, "activity-1");
+
+    let usage = f.h.app.wf.api_usage("unridden", None).unwrap();
+    assert_eq!((usage.calls, usage.input_tokens), (1, 42));
+    assert_eq!(usage.rubrics, [("activity-1".to_string(), 1)].into());
+    let calls = f.h.app.store.api_calls("unridden", None).unwrap();
+    assert_eq!(calls[0].weights.as_deref(), Some(weights.as_str()));
+    l.no_hosted_request();
+    assert_eq!(f.h.fake.calls(), t3, "no T3 call");
+    assert_eq!(f.downloads(), downloads, "a local decision needs no network");
+
+    let launched = &lines(f, "launches.jsonl")[0];
+    let argv: Vec<&str> = launched["argv"].as_array().unwrap().iter().map(|a| a.as_str().unwrap()).collect();
+    let at = |flag: &str| argv.iter().position(|a| *a == flag).map(|i| argv[i + 1]);
+    assert_eq!(&argv[1..5], ["-m", "unridden.api.cli", "serve", "--uds"]);
+    assert_eq!(at("--model-sha256"), Some(weights.as_str()));
+    assert!(!argv.contains(&"--gpu"), "the CPU worker runs without --gpu");
+    let socket = PathBuf::from(at("--uds").unwrap());
+    assert!(socket.starts_with(f.root().join("run")), "{socket:?}");
+    let env = launched["env"].as_object().unwrap();
+    assert_eq!(env["CUDA_VISIBLE_DEVICES"], "");
+    assert!(env.keys().all(|k| !k.contains("TYPESAFE") && !k.contains("INSPAN")), "{env:?}");
+    assert!(!launched["env"].to_string().contains(MARKER));
+    assert!(launched["cwd"].as_str().unwrap().ends_with("source"));
+    assert_eq!(lines(f, "requests.jsonl").len(), 2, "the warm-up check and the one decision");
+    use std::os::unix::fs::PermissionsExt;
+    let mode = std::fs::metadata(socket.parent().unwrap()).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o700, "only this user can reach the socket");
+}
+
+#[tokio::test]
+async fn busy_timeout_and_unsupported_answers_return_to_the_caller_with_no_hosted_request() {
+    let l = Local::new(UnriddenRunConfig::default()).await;
+    let f = &l.f;
+    ready(&l).await;
+
+    control(f, json!({ "status": 429, "code": "busy" }));
+    assert_eq!(f.h.app.wf.decide(ask()).await.unwrap_err(), DecideError::Busy);
+    control(f, json!({ "status": 422, "code": "unsupported_content" }));
+    let e = f.h.app.wf.decide(ask()).await.unwrap_err();
+    assert_eq!(e.code(), "unsupported");
+    control(f, json!({}));
+    let sent = lines(f, "requests.jsonl").len();
+    let wide = Query::Choice {
+        instructions: None,
+        criteria: (0..201).map(|i| (format!("o{i}"), json!("private option"))).collect(),
+    };
+    let e = f.h.app.wf.decide(Decide { questions: BTreeMap::from([("q".into(), wide)]), ..ask() }).await.unwrap_err();
+    assert!(e.to_string().contains("2 to 200 options"), "{e}");
+    assert_eq!(lines(f, "requests.jsonl").len(), sent, "a request the model can't take is never sent");
+
+    control(f, json!({ "delayMs": 3000 }));
+    let began = Instant::now();
+    let short = Decide { deadline: Some(Duration::from_millis(300)), ..ask() };
+    assert_eq!(f.h.app.wf.decide(short).await.unwrap_err(), DecideError::Timeout);
+    assert!(began.elapsed() < Duration::from_secs(2), "the call kept its budget: {:?}", began.elapsed());
+
+    control(f, json!({ "delayMs": 600 }));
+    let app = f.h.app.clone();
+    let slow = tokio::spawn(async move { app.wf.decide(ask()).await });
+    until_requests(f, lines(f, "requests.jsonl").len() + 1).await;
+    let began = Instant::now();
+    assert_eq!(f.h.app.wf.decide(ask()).await.unwrap_err(), DecideError::Busy, "one decision at a time");
+    assert!(began.elapsed() < Duration::from_millis(300), "a busy worker answers at once");
+    slow.await.unwrap().unwrap();
+
+    let usage = f.h.app.wf.api_usage("unridden", None).unwrap();
+    for (outcome, n) in [("busy", 1), ("unsupported", 1), ("timeout", 1), ("ok", 1)] {
+        assert_eq!(usage.outcomes.get(outcome), Some(&n), "{outcome}: {:?}", usage.outcomes);
+    }
+    for e in [DecideError::Busy, DecideError::Timeout, DecideError::Stale] {
+        assert!(!e.to_string().contains("private"));
+    }
+    l.no_hosted_request();
+}
+
+#[tokio::test]
+async fn an_answer_that_arrives_after_a_model_switch_is_dropped_as_stale() {
+    let l = Local::new(UnriddenRunConfig::default()).await;
+    let f = &l.f;
+    assert_eq!(f.install("large").await.stage, JobStage::Done);
+    let first = ready(&l).await;
+    assert_eq!(first.model.as_deref(), Some("small"));
+
+    control(f, json!({ "delayMs": 800 }));
+    let app = f.h.app.clone();
+    let asked = tokio::spawn(async move { app.wf.decide(ask()).await });
+    until_requests(f, 2).await;
+    let cfg = f.h.app.wf.unridden_run_config();
+    f.manager.switch_worker("large", &cfg).await.unwrap();
+    assert_eq!(asked.await.unwrap().unwrap_err(), DecideError::Stale);
+
+    control(f, json!({}));
+    let second = until(f, WorkerState::Ready).await;
+    assert_eq!(second.model.as_deref(), Some("large"));
+    assert_ne!(second.weights, first.weights);
+    let launches = lines(f, "launches.jsonl");
+    assert_eq!(launches.len(), 2);
+    assert!(launches[1]["argv"].to_string().contains(second.weights.as_deref().unwrap()));
+    assert!(lines(f, "exits.jsonl").iter().any(|e| e["pid"] == first.pid.unwrap()), "the old worker exited");
+    assert!(!alive(first.pid.unwrap()));
+    let decided = f.h.app.wf.decide(ask()).await.unwrap();
+    assert_eq!(decided.key.weights, second.weights);
+    let usage = f.h.app.wf.api_usage("unridden", None).unwrap();
+    assert_eq!(usage.outcomes.get("stale"), Some(&1));
+    l.no_hosted_request();
+}
+
+#[tokio::test]
+async fn weights_other_than_the_pin_stop_the_worker() {
+    let l = Local::new(UnriddenRunConfig::default()).await;
+    let f = &l.f;
+    control(f, json!({ "sha256": "0".repeat(64) }));
+    f.manager.start_worker(&f.h.app.wf.unridden_run_config()).await;
+    let view = until(f, WorkerState::Unavailable).await;
+    assert!(view.reason.as_deref().unwrap().contains("pinned digest"), "{view:?}");
+    assert_eq!(view.pid, None);
+    let pid = lines(f, "launches.jsonl")[0]["pid"].as_u64().unwrap() as u32;
+    assert!(!alive(pid), "inspan stopped the worker it started");
+    let e = f.h.app.wf.decide(ask()).await.unwrap_err();
+    assert!(e.to_string().contains("pinned digest"), "{e}");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(lines(f, "launches.jsonl").len(), 1, "a failed worker waits for Settings to start it again");
+    l.no_hosted_request();
+}
+
+#[tokio::test]
+async fn a_worker_that_exits_is_reported_and_a_lifecycle_runs_through_the_routes() {
+    let l = Local::new(UnriddenRunConfig::default()).await;
+    let b = Board::on(l.f).await;
+    let f = &b.f;
+    let routes = [
+        ("GET", "/api/settings/unridden/worker"),
+        ("POST", "/api/settings/unridden/worker/start"),
+        ("POST", "/api/settings/unridden/worker/stop"),
+        ("POST", "/api/settings/unridden/worker/unload"),
+        ("PUT", "/api/settings/unridden/worker/model"),
+        ("POST", "/api/settings/unridden/test"),
+    ];
+    for (method, path) in routes {
+        let body = json!({ "model": "small" });
+        let foreign = b.req(method, path).json(&body).header("X-Inspan-CSRF", &f.h.app.csrf);
+        let foreign = foreign.header("origin", "https://evil.example");
+        assert_eq!(foreign.send().await.unwrap().status(), 403, "{method} {path} from another origin");
+        if method != "GET" {
+            assert_eq!(b.req(method, path).json(&body).send().await.unwrap().status(), 403, "{method} {path}");
+        }
+    }
+    assert!(lines(f, "launches.jsonl").is_empty(), "a refused request starts nothing");
+
+    control(f, json!({ "exitAtStart": 3 }));
+    let (status, view) = b.send("POST", "/api/settings/unridden/worker/start", None).await;
+    assert_eq!((status, view["state"].as_str()), (202, Some("starting")), "{view}");
+    let crashed = until(f, WorkerState::Unavailable).await;
+    assert!(crashed.reason.unwrap().contains("exited"));
+    assert!(f.h.app.wf.decide(ask()).await.unwrap_err().to_string().contains("exited"));
+
+    control(f, json!({}));
+    let (_, view) = b.send("POST", "/api/settings/unridden/worker/unload", None).await;
+    assert_eq!(view["state"], "installed");
+    let (_, view) = b.send("POST", "/api/settings/unridden/worker/start", None).await;
+    assert_eq!(view["state"], "starting");
+    let ready = until(f, WorkerState::Ready).await;
+    let (status, tested) = b.send("POST", "/api/settings/unridden/test", None).await;
+    assert_eq!(status, 200);
+    assert_eq!(tested["ok"], true, "{tested}");
+    assert_eq!(tested["answers"]["route"]["choice"], "billing");
+    assert!(tested["latencyMs"].is_u64());
+    assert_eq!(tested["worker"]["state"], "ready");
+
+    let (_, view) = b.send("POST", "/api/settings/unridden/worker/unload", None).await;
+    assert_eq!((view["state"].as_str(), &view["pid"]), (Some("installed"), &Value::Null));
+    assert!(!alive(ready.pid.unwrap()));
+    assert_eq!(f.h.app.wf.decide(ask()).await.unwrap_err().code(), "unavailable");
+    until(f, WorkerState::Ready).await;
+
+    let (_, view) = b.send("POST", "/api/settings/unridden/worker/stop", None).await;
+    assert_eq!(view["state"], "stopped");
+    let launched = lines(f, "launches.jsonl").len();
+    let e = f.h.app.wf.decide(ask()).await.unwrap_err();
+    assert!(e.to_string().contains("stopped"), "{e}");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(lines(f, "launches.jsonl").len(), launched, "a stopped worker stays stopped");
+    let (_, tested) = b.send("POST", "/api/settings/unridden/test", None).await;
+    assert_eq!((tested["ok"].as_bool(), tested["code"].as_str()), (Some(false), Some("unavailable")));
+    let (status, _) = b.send("PUT", "/api/settings/unridden/worker/model", Some(json!({ "model": "nope" }))).await;
+    assert_eq!(status, 404);
+    let (status, view) = b.send("PUT", "/api/settings/unridden/worker/model", Some(json!({ "model": "small" }))).await;
+    assert_eq!((status, view["state"].as_str()), (200, Some("stopped")), "switching never starts a stopped worker");
+}
+
+#[tokio::test]
+async fn the_launcher_prefix_runs_the_worker_and_a_gpu_the_cpu_build_cannot_use_is_refused() {
+    let lane = UnriddenRunConfig { launcher: vec!["env".into(), "LANE=granted".into()], ..Default::default() };
+    let l = Local::new(lane).await;
+    ready(&l).await;
+    assert_eq!(lines(&l.f, "launches.jsonl")[0]["env"]["LANE"], "granted");
+
+    let gpu = UnriddenRunConfig { device: "1".into(), ..Default::default() };
+    let l = Local::new(gpu).await;
+    l.f.manager.start_worker(&l.f.h.app.wf.unridden_run_config()).await;
+    let view = until(&l.f, WorkerState::Unavailable).await;
+    assert!(view.reason.unwrap().contains("CPU build"));
+    assert!(lines(&l.f, "launches.jsonl").is_empty());
+}
+
+#[tokio::test]
+async fn removal_stops_the_worker_and_a_process_inspan_did_not_start_is_left_alone() {
+    let l = Local::new(UnriddenRunConfig::default()).await;
+    let f = &l.f;
+    let mut outsider = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+    let view = ready(&l).await;
+    f.manager.stop_worker().await;
+    f.manager.unload_worker().await;
+    assert!(!alive(view.pid.unwrap()));
+    let again = ready(&l).await;
+    f.manager.remove_model("small").await.unwrap();
+    assert!(!alive(again.pid.unwrap()), "the worker stopped before its weights went");
+    let gone = f.manager.worker();
+    assert_eq!(gone.state, WorkerState::Unavailable);
+    assert!(gone.reason.unwrap().contains("not installed"));
+    f.manager.remove_all().await.unwrap();
+    assert!(!f.root().join("run").exists(), "the socket folders went with the worker");
+    assert!(alive(outsider.id()), "inspan never signals a process it did not start");
+    outsider.kill().unwrap();
+    outsider.wait().unwrap();
+}
