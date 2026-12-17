@@ -220,7 +220,8 @@ Each run gets a fresh QuickJS runtime:
 - no fs, network, timers, modules, `SharedArrayBuffer` or `Atomics`.
 
 The only way out of the sandbox is the host functions behind `t3`, the upstream
-namespaces, `tools`, `mem`, `vars` and `wf`. The host functions enforce the
+namespaces, `tools`, `mem`, `vars`, `wf` and, when the user turns it on,
+`typesafe`. The host functions enforce the
 `deny` list themselves, so a denied T3 tool throws however the script reaches
 it, whatever the prompt says. At most `maxConcurrentRuns` (16) runs execute at once.
 
@@ -419,13 +420,21 @@ key, to show whether it can be read.
   preview TypeSafe echoes.
 - **Answers.** The service reads at most 8 MiB of an answer and refuses one
   with a missing or unasked answer name, an answer of the wrong kind or out of
-  range, or a model other than the pinned one.
+  range, a model other than the pinned one, or the API key anywhere in it.
 - **Images and long context.** The service sends neither danger-zone header
   unless the caller sets its flag, and refuses a request with an image or a
   box question when the images flag is off.
-- **Who can call it.** Only service code calls the client, in process, and the
-  board refresh, reconcile and flow polling paths never do. No `execute` code
-  can reach it.
+- **Who can call it.** Service code calls the client in process, and the
+  board refresh, reconcile and flow polling paths never do. `execute` code
+  reaches it only through [`typesafe.ask`](globals.md#typesafe), and only
+  while `typesafe.sandbox` is on as well as `typesafe.enabled`. Turning on the
+  client alone gives agents no paid API access. The host function reads the
+  key and builds the request itself. The code passes only the state, the
+  questions, a model ID, images, the two flags and a shorter timeout, and any
+  other field is refused before anything is sent, so it cannot choose a URL, a header or a
+  key reference. The code never sees the key or gets a general network call.
+  A call ends inside the run's `timeout_ms`, and its result goes through the
+  same output cap as any other result.
 
 ## The T3 token
 

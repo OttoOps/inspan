@@ -7,10 +7,11 @@ fetch, import or timers.
 |---|---|
 | `t3` | Every T3 tool by exact name (`t3.t3_thread_list(input)`), an alias without the `t3_` prefix, and `t3.call(name, input)`. A failed call throws an `Error` with T3's message. |
 | `<ns>` | One per enabled upstream, named by its `name`, present even before its tool list is known: each allowed tool by exact name (`cbm.search_graph(input)`, `cbm["get-thing"](input)`), a sanitized alias when it is free (`cbm.get_thing`), and `cbm.call(name, input)`. A tool named `call` is reached with `cbm.call("call", input)`. |
-| `tools` | `tools.call("ns.tool", input)` for any namespace, `t3` included (which keeps the `t3_` alias and the deny list). The name splits at the first dot, so `tools.call("cbm.a.b")` calls tool `a.b`. |
+| `tools` | `tools.call("ns.tool", input)` for `t3` (which keeps the `t3_` alias and the deny list) and any upstream namespace. It doesn't reach the built-in `typesafe` namespace. The name splits at the first dot, so `tools.call("cbm.a.b")` calls tool `a.b`. |
 | `mem` | `get(key)`, `set(key, value)`, `del(key)`, `list(prefix?)` on the session namespace; `mem.ns(name)` opens a shared one (for example `work:widgets#41`). JSON values, 1 MB each. |
 | `vars` | A plain object restored before the run and saved after it (also after a thrown error; a CPU or wall kill loses that run's changes). REPL state across calls and restarts. |
 | `wf` | The workflow layer, acting as the calling thread. |
+| `typesafe` | `typesafe.ask(input)`, which asks TypeSafe's Jev model a question set. Present only while [`typesafe.enabled`](config.md#typesafe) and `typesafe.sandbox` are both on. |
 | `console` | `log`/`info`/`debug`/`warn`/`error`, captured to `logs` (50 lines / 4,000 chars). |
 
 The full signatures are on the [API reference](api.md) page.
@@ -25,7 +26,12 @@ async () => {
 ```
 
 `t3.thread_list` and `t3.t3_thread_list` are the same tool. A tool on the
-config's `deny` list throws without reaching T3.
+config's `deny` list throws without reaching T3. Before Inspan has T3's tool
+list, as on a first start with T3 unreachable, `t3.<name>` is resolved on the
+first call, which fetches the list then. A run that makes no T3 call sends
+nothing to T3. If the run ends while that fetch is under way, a call doesn't
+fetch the list again until 30 seconds after that fetch started, and until then
+it needs the tool's full `t3_` name.
 
 ## Upstream namespaces
 
@@ -1569,6 +1575,62 @@ is refused for, read for a search as follows:
 
 The service keeps no part of the answer but the search it returns, in its
 database, for up to 256 maps.
+
+## typesafe
+
+`typesafe` exists only while the user has turned on both
+[`typesafe.enabled`](config.md#typesafe) and `typesafe.sandbox`. While either
+is off, the global is missing and `search` doesn't list it. A config change
+applies to the next run.
+
+```js
+async () => {
+  try {
+    const { answers } = await typesafe.ask({
+      state: "Customer: my card was charged twice this month.",
+      questions: { billing: { type: "noul", instructions: "Is this about billing?" } },
+      timeoutMs: 1000,
+    });
+    return answers.billing.noul > 0.9;
+  } catch (e) {
+    return `fallback (${e.code})`;
+  }
+}
+```
+
+`typesafe.ask({ state, questions, model?, assets?, images?, longContext?, timeoutMs? })`
+sends one request to TypeSafe's
+[System One API](https://docs.typesafe.ai/api/system-one) and returns
+`{ model, answers, usage }`, with one answer per question name. The questions
+and answers have the shapes TypeSafe documents. The service makes the request
+with the key and host from the config, so the input carries content only. It
+refuses any field not listed above, such as a URL, a header or a key
+reference, and sends nothing. `images` allows `assets` and box questions, and
+`longContext` allows a long-context request. Both are off unless you set them.
+
+The call ends within the shortest of `timeoutMs`, `typesafe.timeoutSecs` and
+the time left in the run's `timeout_ms`, less a margin of a quarter of that
+time, at most 250 ms. That deadline counts from the `typesafe.ask` call, so it
+covers every wait for a slot, the retries and the usage record. The margin
+leaves the code time to catch the error and take its fallback. A run hands
+Inspan at most 8 calls, and at most 32 Mi characters of input JSON, at once;
+the rest wait in the run until a call ahead of them ends. A call whose
+deadline passes while it waits there throws `timeout` once a call ahead of it
+ends, which can be after the run's own timeout. At most 8 calls are in flight
+at once across all runs. A call that can't get a slot before its deadline
+throws `timeout` and sends nothing, and one still waiting when the run ends is
+dropped unsent. A call checks both switches again when it gets its slot: if
+agent access was turned off by then, it throws `disabled` and sends nothing. A
+call that has its slot runs in its own task, so one the code doesn't wait for
+still runs to its deadline after the run ends, and it is counted. A failure
+throws an `Error` named `TypesafeError` with a `code`. The codes are the
+client's [error codes](config.md#typesafe): `disabled`, `no_key`,
+`unauthorized`, `insufficient_credits`, `rate_limited`, `overloaded`,
+`invalid`, `too_large`, `timeout`, `transport`, `status` and `bad_response`. A
+`rate_limited` error also carries `retryAfterMs` when TypeSafe sent a wait.
+The state and the questions leave the machine, and each call that reaches
+TypeSafe is billed and counted in the usage record. See [Security
+model](security.md#typesafe).
 
 ## console
 
