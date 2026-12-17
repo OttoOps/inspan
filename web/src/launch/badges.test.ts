@@ -3,7 +3,7 @@ import { choice, role, target } from "../test/launchOverrides";
 import type { RepoOverride } from "../api/board";
 import type { ModelsData } from "../settings/models";
 import { sourceLabel } from "./refs";
-import { badgeSummary, launchBadge, launchBadges, NO_ONCE, onceLine, onceProblem, onceRoles, onceSummary, onceWire, sameOnce, shortModel, type OncePair } from "./badges";
+import { badgeSummary, launchBadge, launchBadges, NO_ONCE, onceLine, onceProblem, onceRoles, onceSummary, onceWire, shortModel, type OncePair } from "./badges";
 
 const models = (over: Partial<ModelsData> = {}): ModelsData => ({
   instanceLabels: { "claude-1": "Claude", "codex-1": "Codex" },
@@ -298,9 +298,6 @@ describe("this launch only", () => {
     expect(onceWire(codex)).toEqual({ worker: { mode: "model", provider: "codex-1", model: "gpt-5", effort: "medium" } });
     expect(onceRoles(both)).toEqual(["ticket", "worker"]);
     expect(onceWire(both)).toEqual({ ticket: { mode: "pool", pool: "claude" }, worker: codex.worker });
-    expect(sameOnce(both, { worker: codex.worker, ticket: { mode: "pool", pool: "claude" } })).toBe(true);
-    expect(sameOnce(both, codex)).toBe(false);
-    expect(sameOnce(NO_ONCE, { ticket: { mode: "inherit" }, worker: { mode: "inherit" } })).toBe(true);
   });
 
   it("summarises a choice the way the badges do", () => {

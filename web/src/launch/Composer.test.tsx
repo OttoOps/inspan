@@ -844,6 +844,32 @@ describe("This launch only", () => {
     expect(within(editor()).getByText("fix the flaky login test: needs a project before its model is known.")).toBeInTheDocument();
   });
 
+  it("keeps a choice made after reopening the drawer when an earlier launch answers late", async () => {
+    const user = userEvent.setup();
+    let done: (v: Awaited<ReturnType<BoardApi["launch"]>>) => void = () => {};
+    const launch = vi
+      .fn<BoardApi["launch"]>()
+      .mockImplementationOnce(() => new Promise((r) => (done = r)))
+      .mockResolvedValueOnce({ results: [{ issue: "acme/widgets#5", ok: true, label: "widgets#5", resolution: "ref" }] });
+    await setup({ launch });
+    await user.click(top("launch"));
+    await user.type(issues(), "acme/widgets#4");
+    await user.click(onceBtn());
+    await user.click(within(editor()).getByRole("button", { name: "Pool" }));
+    await user.click(go());
+    await user.click(screen.getByRole("button", { name: "Close Launch and Ask" }));
+    await user.click(top("launch"));
+    await user.clear(issues());
+    await user.type(issues(), "acme/widgets#5");
+    await user.click(onceBtn());
+    await user.click(within(editor()).getByRole("button", { name: "Pool" }));
+    await act(async () => done({ results: [ok4] }));
+    expect(await within(drawer()).findByText(/^Launched widgets#4/)).toBeInTheDocument();
+    expect(badge("Ticket")).toHaveAttribute("data-temp", "true");
+    await user.click(go());
+    expect(launch).toHaveBeenLastCalledWith(["acme/widgets#5"], { ticket: { mode: "pool", pool: "claude" } });
+  });
+
   it("shows a refused explicit Ticket as a failure and keeps the choice to change", async () => {
     const user = userEvent.setup();
     const models = vi.fn(async () => MODELS);

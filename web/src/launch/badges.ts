@@ -177,10 +177,6 @@ export function onceWire(pair: OncePair): ModelOverrides | null {
   return roles.length ? Object.fromEntries(roles.map((r) => [r, pair[r]])) : null;
 }
 
-export function sameOnce(a: OncePair, b: OncePair): boolean {
-  return JSON.stringify(onceWire(a)) === JSON.stringify(onceWire(b));
-}
-
 export function onceProblem(m: LaunchModel, d: ModelsData | null): string | null {
   if (m.mode === "inherit" || !d) return null;
   if (m.mode === "pool") return (d.pools ?? []).some((p) => p.name === m.pool) ? null : `pool ${m.pool} is not configured`;
