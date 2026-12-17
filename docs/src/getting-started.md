@@ -271,12 +271,26 @@ If the service stops or does not report it within 45 seconds, `inspan update`
 puts the old binary back, restarts the service on it, and exits non-zero. Once
 the new version serves, it deletes `inspan.old`.
 
-When Inspan installed the workflow skills, `inspan update` then runs the new
-binary's `inspan skills update`, so the skills and their setup steps move to the
-new release with the binary. An update that finds Inspan already current still
-runs it when the skills or a setup step have drifted. When that sync fails, the
-new binary stays, `inspan update` exits non-zero, and it names the command to run
-once you fix the cause. It leaves skills that `npx skills` installed alone and
+When Inspan installed the workflow skills, `inspan update` runs the new
+binary's `inspan skills update` after it installs the binary and before it
+restarts the service, so the skills and their setup steps move to the new
+release with the binary and the restarted service finds them current. The
+restart always waits until the new skill files are in place. If the rest of
+the sync, such as a stuck `claude mcp` call, runs past a minute, the restart
+goes ahead and that part finishes afterwards. The update then has the service
+check its skills again. When the restart fails and the update rolls back, it
+brings the old service back first, then runs the old binary's
+`inspan skills update`, so the skills go back with it. Files that were there
+before the update stay as they were: a file you had at a path the new release
+added (in any letter case), and a file you had edited, even when the new
+release shipped your edit word for word. A skill the new release added is
+removed, unless you edited it, along with the agent links the update made for
+it. An update that finds Inspan already current still runs the sync when
+the skills or a setup step have drifted, after it restarts a service that
+still ran an older Inspan, and has the service check its skills again. When a
+sync fails, the new binary stays and the restart still goes ahead, `inspan
+update` exits non-zero, and it names the command to run once you fix the
+cause. It leaves skills that `npx skills` installed alone and
 prints the `inspan skills install --take-over` command that replaces them.
 
 `inspan update` never edits the systemd unit. When a release ships a changed
@@ -447,7 +461,9 @@ to the binary's release. It writes the files that changed, removes files the
 release dropped, and keeps any file you edited since Inspan wrote it, with a
 warning; `--force` overwrites those too. `status` lists each skill as current,
 out of date, edited locally or missing, names the command that fixes it, and
-exits 1 unless every skill is current. `--json` prints either result as JSON.
+exits 1 unless every skill is current. Both compare a `SKILL.md` without its
+release stamp, so a release that leaves a skill's text unchanged leaves it
+current; `update` then only rewrites the stamp. `--json` prints either result as JSON.
 
 Codex reads `~/.agents/skills`. Claude Code reads `~/.claude/skills`, or
 `$CLAUDE_CONFIG_DIR/skills` when that is set, so when that config folder

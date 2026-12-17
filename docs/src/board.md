@@ -2257,7 +2257,10 @@ such as **Skills out of date** or **Setup step missing**. Its panel says what
 drifted and lists each command that fixes it, such as `inspan skills update` or
 `run inspan-setup: new slot models`, each with a copy button. The button
 goes away on the next check after the fix. A machine with no skills installed
-shows nothing.
+shows nothing. Skills are behind only when their files differ from this
+release's, not when they carry an older release's stamp, so a release that
+leaves the skills unchanged shows no button. `inspan update` brings the skills
+to the new release before it restarts the service.
 
 When the skills are newer than the release the service runs, the service is
 the stale part, so the button reads **Service needs a restart** and its fix is
