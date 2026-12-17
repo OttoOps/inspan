@@ -89,6 +89,14 @@ fn alive(pid: u32) -> bool {
     unsafe { libc::kill(pid as i32, 0) == 0 }
 }
 
+#[cfg(target_os = "linux")]
+fn running(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .ok()
+        .and_then(|stat| stat.rsplit_once(')').map(|(_, rest)| rest.split_whitespace().next() != Some("Z")))
+        .unwrap_or(false)
+}
+
 async fn until(f: &Fixture, state: WorkerState) -> UnriddenWorker {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
@@ -347,7 +355,12 @@ async fn removal_stops_the_worker_and_a_process_inspan_did_not_start_is_left_alo
     let l = Local::new(UnriddenRunConfig::default()).await;
     let f = &l.f;
     let mut outsider = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+    std::fs::write(f.root().join("worker.log"), "not inspan's").unwrap();
     let view = ready(&l).await;
+    let dirs: Vec<PathBuf> = std::fs::read_dir(f.root().join("run")).unwrap().map(|e| e.unwrap().path()).collect();
+    assert_eq!(dirs.len(), 1);
+    let log = std::fs::metadata(dirs[0].join("worker.log")).unwrap();
+    assert_eq!(std::os::unix::fs::PermissionsExt::mode(&log.permissions()) & 0o777, 0o600);
     f.manager.stop_worker().await;
     f.manager.unload_worker().await;
     assert!(!alive(view.pid.unwrap()));
@@ -359,7 +372,57 @@ async fn removal_stops_the_worker_and_a_process_inspan_did_not_start_is_left_alo
     assert!(gone.reason.unwrap().contains("not installed"));
     f.manager.remove_all().await.unwrap();
     assert!(!f.root().join("run").exists(), "the socket folders went with the worker");
+    assert_eq!(std::fs::read_to_string(f.root().join("worker.log")).unwrap(), "not inspan's");
     assert!(alive(outsider.id()), "inspan never signals a process it did not start");
     outsider.kill().unwrap();
     outsider.wait().unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_stop_waits_for_every_process_in_the_workers_group() {
+    let l = Local::new(UnriddenRunConfig::default()).await;
+    let f = &l.f;
+    control(f, json!({ "helper": true }));
+    ready(&l).await;
+    let pid: u32 = std::fs::read_to_string(bin(f).join("helper.pid")).unwrap().trim().parse().unwrap();
+    assert!(running(pid));
+    f.manager.unload_worker().await;
+    assert!(!running(pid), "the stop returned only after the worker's whole group exited");
+}
+
+#[tokio::test]
+async fn a_backend_that_stops_retires_the_launch_so_settings_can_start_it_again() {
+    let l = Local::new(UnriddenRunConfig::default()).await;
+    let f = &l.f;
+    ready(&l).await;
+    control(f, json!({ "delayMs": 3000, "healthStatus": 529 }));
+    let short = Decide { deadline: Some(Duration::from_millis(300)), ..ask() };
+    assert_eq!(f.h.app.wf.decide(short).await.unwrap_err(), DecideError::Timeout);
+    let view = until(f, WorkerState::Unavailable).await;
+    assert!(view.reason.unwrap().contains("backend stopped"));
+
+    control(f, json!({}));
+    f.manager.start_worker(&f.h.app.wf.unridden_run_config()).await;
+    until(f, WorkerState::Ready).await;
+    control(f, json!({ "status": 529, "code": "unavailable" }));
+    assert_eq!(f.h.app.wf.decide(ask()).await.unwrap_err().code(), "unavailable");
+    let view = until(f, WorkerState::Unavailable).await;
+    assert!(view.reason.unwrap().contains("backend stopped"));
+    assert_eq!(lines(f, "launches.jsonl").len(), 2);
+    l.no_hosted_request();
+}
+
+#[tokio::test]
+async fn an_answer_that_skips_a_question_is_refused() {
+    let l = Local::new(UnriddenRunConfig::default()).await;
+    let f = &l.f;
+    ready(&l).await;
+    control(f, json!({ "partial": true }));
+    let two = Query::Noul { instructions: Some(json!("Is it urgent?")), yes: None, no: None };
+    let mut questions = ask().questions;
+    questions.insert("urgent".into(), two);
+    let e = f.h.app.wf.decide(Decide { questions, ..ask() }).await.unwrap_err();
+    assert!(e.to_string().contains("does not match"), "{e}");
+    l.no_hosted_request();
 }
