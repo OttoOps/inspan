@@ -316,7 +316,7 @@ Geometry stays crisp, rectilinear, and engineered for dense information grids.
 - An epic watcher leads its group on a faint `active-surface` tint with an `epic watcher · run-1` chip. Sub-issue rows indent beside a `1px` `border-strong` tree rail with low-contrast `of widgets#100` chips on `code`; a nested epic gets a one-line `.tsub` header. A blocked row that holds other work adds a vermilion `Holds 5/6` badge, the only red on a healthy group.
 - A ticket split into pull requests reads `Step 3/4` in a blue text pill in both layouts, with the merged count in its tooltip, instead of a station track.
 - `PRs in progress` uses the same shape, `.pr-group` items with `.pr-hd` header buttons, in the same initiative order, with a pull request tally (`4 PRs · 1 failing · 1 ready`) on the right. A folded group lists its members as `PR #31 (gizmo#21)`. Each row's parent line is repo-qualified (`ledger#40 · Step 2/3`), never a bare `#40`.
-- `New issues` takes a `Repository | Filing thread | Newest` segmented control. Its `.ngroup` headers are plain labels with a count, not toggles, since triage wants every row in view.
+- `New issues` takes a `To triage | Routed | Closed | All` filter, each button carrying its count, beside a `Repository | Filing thread | Newest` segmented control. Its `.ngroup` headers are plain labels with a count, not toggles, since triage wants every row in view. A routed row's route button takes Launch's place, and a closed row has no launch.
 - A merge gate reads `Merge gate` everywhere it shows: the card's tag, the ticket row's jump button and the pull request's pill.
 
 ### Inputs & Filters

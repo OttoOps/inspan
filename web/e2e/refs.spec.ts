@@ -238,6 +238,10 @@ test("a chip in the inspector closes it before it shows the ticket's row", async
     dismissedAtLocal: null,
     restoredAt: null,
     coveredBy: [],
+    disposition: "triage",
+    reason: "open",
+    why: "Open on GitHub, and nothing on the board covers it.",
+    route: null,
   };
   const state = {
     ...boardState([]),

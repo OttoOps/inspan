@@ -23,7 +23,7 @@ Launch, the update and skills alerts while they apply, and **Menu**. Menu
 holds Edit layout on Dispatch, Show text labels, the mode, Themes,
 notifications, Settings and Keyboard shortcuts. Each tab
 carries one count: Dispatch the cards waiting on you, New Issues the issues
-with no ticket, Queue & Graph the issues in the flow queue's Ready list,
+waiting for triage (`counts.newIssues`), Queue & Graph the issues in the flow queue's Ready list,
 across every covered repository, and Activity &
 Settled the finished tickets waiting to be settled. A filter never changes the
 tab counts. The tabs follow the WAI-ARIA
@@ -699,18 +699,23 @@ records these layouts at each reference size.
   first.
 
 **New Issues** is a full-width triage list of the issues threads have filed
-and reported with `wf.issue` that have no ticket yet. Repository, the
-default, groups the rows under each repository, the one with the most
-first; Filing thread groups them under the thread that filed them; Newest
-lists them in one run. Every grouping keeps every row, newest first inside a
-group, and the board remembers the pick. Each row
+and reported with `wf.issue` that have no ticket yet. To triage, the
+default, shows the entries that wait for a decision, and Routed, Closed and
+All show the others, by each entry's
+[disposition](#where-each-entry-belongs). Each button counts its entries,
+and the heading counts the entries to triage, as the tab does.
+Repository, the default grouping, groups the rows under each repository, the
+one with the most first; Filing thread groups them under the thread that
+filed them; Newest lists them in one run. Every grouping keeps every row,
+newest first inside a group, and the board remembers the pick. Each row
 shows the issue's `repo#n` as a code badge linked to GitHub, its title, how
 long ago it was filed and the thread that filed it. When a worker already
 covers the issue, the row says so before you launch a duplicate: Fixed by PR
 #284, PR #283 open, or Running in its worker, from `coveredBy`, and its Launch
 button reads Launch anyway. A badge opens the covering ticket in
 [the inspector](#the-inspector), or the pull request when the ticket is not on
-the board. Show dismissed, beside the heading when any are
+the board. A routed row shows where its work is in place of Launch, and a
+closed row offers no launch. Show dismissed, beside the heading when any are
 dismissed, swaps the list for the dismissed issues, each with Restore.
 [New issues](#new-issues) covers what each button does.
 
@@ -2776,9 +2781,12 @@ open, closes it and focuses the top card in one click.
   they close when the inspector moves to another item.
 - **Actions.** Open issue on GitHub, Open PR on GitHub, Open T3 thread, and
   whichever of Pause or Resume, Settle and Restore apply to the ticket. A new
-  issue offers Launch and Dismiss, or Restore once dismissed. A new issue a
-  worker already covers lists what covers it under **Already covered**, and
-  its Launch reads Launch anyway. A plain click on
+  issue offers Launch and Dismiss, or Restore once dismissed. A routed one
+  offers its route in place of Launch, and a routed or closed one offers
+  Launch anyway after Dismiss. Its disposition shows as a pill, and its `why`
+  shows under **Why it waits**, **Where its work is** or **Closed**. A new
+  issue a worker already covers lists what covers it under
+  **Already covered**, and its Launch reads Launch anyway. A plain click on
   a row's pull request pill opens the inspector, and a Ctrl-click or
   middle-click goes straight to GitHub.
 - **Needs you.** The ticket's open cards, each with Full message, which opens
@@ -2849,7 +2857,8 @@ item does:
 - **Pull request row:** Inspect and Open PR.
 - **Done row:** Inspect, Open thread, Open PR and Settle.
 - **New issues row:** Inspect, Open on GitHub, Open filing thread, Launch,
-  Dismiss or Restore, and Copy reference.
+  Dismiss or Restore, and Copy reference. A routed entry has its route where
+  Launch goes, and a routed or closed entry has Launch anyway after Dismiss.
 - **Flow queue row:** Inspect, Open on GitHub, Launch for an open issue with no
   ticket, its linked issues, and Copy reference.
 - **Dependency graph issue:** Inspect, Open on GitHub, Open T3 thread, Launch,
@@ -3061,17 +3070,24 @@ the list, since its open-issue card asks about it. Showing the page reads only w
 
 A covered entry's row carries a badge for each worker in `coveredBy`, with a
 mark, a word and a color: Fixed by PR #N in green for `merged`, PR #N open in
-blue for `pr`, and Running in its worker in blue for `worker`. Its Launch
-button reads Launch anyway, and says what covers the issue to a screen reader.
+blue for `pr`, and Running in its worker in blue for `worker`. While the entry
+waits in triage, its Launch button reads Launch anyway, and says what covers
+the issue to a screen reader. A routed entry shows its route in place of
+Launch, as [Where each entry belongs](#where-each-entry-belongs) says.
 
 The page gets a reported issue within seconds, on the same event stream as
 everything else. While the pointer or focus is in New Issues, a new
 entry waits behind an "N new" button in the section's heading, and an entry
-that leaves stays as a placeholder ("widgets#43 launched") until you move
-away, so nothing under your pointer shifts.
+that leaves, or moves out of the picked disposition, stays as a placeholder
+("widgets#43 launched", "widgets#44 routed") until you move away, so nothing
+under your pointer shifts. A held row whose disposition or route changes
+keeps its place, with its Launch or route turned off and drawn as it was
+until you move away, and the filter buttons and Show dismissed stay as they
+were until then too.
 
-While no entry waits, the view says "No new issues." When dismissed entries
-exist then, the Finished search bar in Activity & Settled carries a Dismissed
+While the list holds no entry, the view says "No new issues." When entries
+remain but none waits for triage, To triage says "Nothing to triage." When
+dismissed entries exist and the list holds none, the Finished search bar in Activity & Settled carries a Dismissed
 issues button that opens New Issues on the dismissed list, and Show new closes
 it again.
 
@@ -3151,6 +3167,34 @@ that waits in triage comes back there as itself: after GitHub reopens the
 issue, after its pull request closes or its worker or ticket finishes, or
 after you restore it. A Needs you card about the issue routes the entry to
 that card, so the same question doesn't wait in two places.
+
+On the page, the New Issues tab counts `counts.newIssues`, the `triage`
+entries, so a routed or closed entry never adds to it. The view opens on To
+triage, and Routed, Closed and All show the other entries, each button with
+its count. The heading counts `counts.newIssues` too, whichever button is
+picked, and while a search filters the list it counts the matching entries to
+triage out of that total. Dismissed entries keep their own list behind Show dismissed,
+with Restore. A row that is not dismissed and whose `reason` is anything but
+`open` or `unchecked` shows its `why` under the title, cut to one line with
+the whole sentence in its tooltip, and the inspector shows the `why` of every entry. A routed row's
+first button follows its `route` in place of Launch:
+
+| `route.kind` | Button | Goes to |
+|---|---|---|
+| `pr` | Open PR #N | the pull request on GitHub, or the T3 thread when the route has no `url` |
+| `worker` | Open worker | the worker's T3 thread, or Inspect widgets#20 for its ticket while the worker is still starting |
+| `ticket` | Inspect widgets#20 | the ticket in the inspector while it is on the board, else Open widgets#20 for its T3 thread |
+| `card` | Go to card b7 | the card in Needs you |
+| `run` | Go to run-3 | the run in Flow runs |
+| `queue` | Go to flow queue | the flow queue in Queue & Graph |
+
+A route with no link to follow shows its `label` as text. When the search
+filter hides the card, the button says so. Go to run waits for Flow runs to
+load, says so when the run has left it or Flow runs did not load, and gives
+up once you click, type or change the address first. A closed row has no
+Launch, and Dismiss is its only button. The row's menu and the inspector keep
+Launch anyway after Dismiss on a routed or closed entry, for when the
+disposition is wrong. `coveredBy` badges stay on every row as the evidence.
 
 ## The flow
 

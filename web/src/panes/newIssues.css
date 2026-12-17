@@ -14,6 +14,9 @@
 .ni-seg-btn:last-child { border-radius: 0 var(--r-md) var(--r-md) 0; }
 .ni-seg-btn:hover { background: var(--surface-hover); color: var(--fg); }
 .ni-seg-btn[aria-pressed="true"] { background: var(--blue-bg); color: var(--fg); }
+.ni-show .ni-seg-btn { gap: 5px; }
+.ni-more { margin-right: auto; }
+.ni-seg-n { color: var(--fg-2); font-weight: 500; }
 .ni-flip {
   display: inline-flex; align-items: center; gap: 6px;
   height: 26px; padding: 0 8px;
@@ -75,7 +78,8 @@
   font: 600 14px/20px var(--sans); text-align: left; overflow-wrap: anywhere; cursor: pointer;
 }
 .ni-t:hover { text-decoration: underline; text-underline-offset: 2px; }
-.ni-row[data-covered] .ni-t { color: var(--fg-2); }
+.ni-row[data-covered] .ni-t,
+.ni-row:is([data-disposition="routed"], [data-disposition="closed"]) .ni-t { color: var(--fg-2); }
 .ni-cov { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; flex: none; max-width: 100%; }
 .ni-cov-b { display: inline-flex; padding: 0; border: 0; border-radius: var(--r-sm); background: none; color: inherit; text-decoration: none; cursor: pointer; }
 span.ni-cov-b { cursor: default; }
@@ -89,8 +93,16 @@ span.ni-cov-b { cursor: default; }
 .ni-when { flex: none; white-space: nowrap; }
 .ni-th { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ni-th a { color: var(--fg-2); }
+.ni-why { flex: 1 1 24ch; display: inline-flex; align-items: baseline; gap: 5px; min-width: 0; max-width: 100%; }
+.ni-why .mark { align-self: center; }
+.ni-why .mark-w { display: none; }
+.ni-why-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ni-route-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--fg-2); font-size: 12.5px; white-space: nowrap; }
+.route-w { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.ni-acts { grid-column: 2; grid-row: 1 / span 2; display: flex; align-items: center; gap: 6px; }
+.ni-acts { grid-column: 2; grid-row: 1 / span 2; display: flex; align-items: center; gap: 6px; min-width: 0; }
+.ni-acts > .ni-btn { min-width: 0; max-width: 100%; }
+:is(.ni-btn, .insp-btn):has(> .route-w) { min-width: 0; max-width: min(100%, 32ch); }
 .ni-btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   height: 28px; padding: 0 10px;
@@ -99,15 +111,18 @@ span.ni-cov-b { cursor: default; }
   font: 600 12.5px/1 var(--sans); white-space: nowrap; cursor: pointer;
 }
 .ni-btn:hover { border-color: var(--blue); }
+a.ni-btn, a.ni-btn:hover { color: var(--fg); text-decoration: none; }
 .ni-btn[data-quiet] { border-color: var(--border-strong); background: var(--surface); color: var(--fg); }
 .ni-btn[data-quiet]:hover { background: var(--surface-hover); }
 .ni-btn[aria-disabled="true"],
 .ni-btn[aria-busy="true"] { color: var(--fg-2); cursor: progress; }
+.ni-row[data-stale] .ni-acts [aria-disabled="true"] { cursor: not-allowed; }
 .ni-err .ni-btn { height: 24px; }
 
 .ni-empty { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 
 @container pane (max-width: 560px) {
+  .ni-seg-btn { padding: 0 7px; }
   .ni-row { grid-template-columns: minmax(0, 1fr); row-gap: 8px; }
   .ni-1 { row-gap: 6px; }
   .ni-t { flex-basis: 100%; font-size: 15px; }
@@ -117,6 +132,8 @@ span.ni-cov-b { cursor: default; }
 @container pane (max-width: 360px) {
   .ni-ctl { justify-content: stretch; }
   .ni-seg { flex: 1 1 100%; }
+  .ni-more { order: 1; }
+  .ni-flip { order: 2; }
   .ni-seg-btn { flex: 1 1 0; justify-content: center; padding: 0 6px; }
   .ni-flip { margin-left: auto; }
   .ni-row { padding: var(--row-pad) 10px; }

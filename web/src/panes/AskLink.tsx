@@ -177,7 +177,7 @@ export function useAskJump(say?: (text: string) => void): (card: PlacedCard, fro
 
 export const RUN_ASK = "run:";
 
-export function useRunJump(say?: (text: string) => void): (run: string, from: HTMLElement | null) => void {
+export function useRunOrigin(): (run: string, from: HTMLElement | null) => void {
   const reveal = useRevealPane();
   const host = useContext(PaneNavHostContext);
   const wb = useContext(WorkbenchContext);
@@ -185,6 +185,17 @@ export function useRunJump(say?: (text: string) => void): (run: string, from: HT
     (run: string, from: HTMLElement | null) => {
       const o = originOf(from, `${RUN_ASK}${run}`, reveal, host?.reveal, wb);
       if (o && o.pane !== "runs") remember(o);
+    },
+    [reveal, wb, host],
+  );
+}
+
+export function useRunJump(say?: (text: string) => void): (run: string, from: HTMLElement | null) => void {
+  const reveal = useRevealPane();
+  const mark = useRunOrigin();
+  return useCallback(
+    (run: string, from: HTMLElement | null) => {
+      mark(run, from);
       reveal("runs");
       let left = JUMP_FRAMES;
       const seek = () => {
@@ -199,7 +210,7 @@ export function useRunJump(say?: (text: string) => void): (run: string, from: HT
       };
       requestAnimationFrame(seek);
     },
-    [reveal, say, wb, host],
+    [reveal, say, mark],
   );
 }
 

@@ -3,12 +3,18 @@ import { flushSync } from "react-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { IssueReply } from "../api/board";
 import type { BoardState } from "../api/generated/BoardState";
+import type { FlowView } from "../api/generated/FlowView";
 import type { IssueCover } from "../api/generated/IssueCover";
-import { boardState, newIssue } from "../test/fixtures";
+import type { TriageRoute } from "../api/generated/TriageRoute";
+import { ApiError } from "../api/errors";
+import { FilterProvider, useFilterState } from "../filter/FilterProvider";
+import { PaneNavContext } from "../layout/nav";
+import { boardState, flowView, newIssue } from "../test/fixtures";
 import { mountPane, NOW, ticket } from "../test/tickets";
 import { PRESS_MS } from "../shell/RowMenu";
 import { stamp } from "../shell/time";
 import { flashMs, NewIssues, useNewIssuesSummary } from "./NewIssues";
+import { CardGo } from "./RefChip";
 
 function Summary() {
   const s = useNewIssuesSummary();
@@ -27,7 +33,7 @@ const cover: IssueCover = {
 };
 
 function issues(over: Partial<BoardState> = {}): BoardState {
-  return boardState({
+  const s = boardState({
     newIssues: [
       newIssue("n1", "acme/widgets", 21, { title: "Add retry", at: "2026-12-01T10:20:00Z" }),
       newIssue("n2", "acme/widgets", 22, { title: "Wire export", at: "2026-12-01T10:10:00Z", thread: "th-b", threadTitle: "Export work", threadLink: null, coveredBy: [cover] }),
@@ -36,6 +42,7 @@ function issues(over: Partial<BoardState> = {}): BoardState {
     dismissedIssues: [newIssue("n4", "acme/ledger", 3, { title: "Ledger cleanup", dismissed: true, dismissedAt: "2026-12-01T10:25:00Z" })],
     ...over,
   });
+  return { ...s, counts: { ...s.counts, newIssues: s.newIssues.filter((i) => i.disposition === "triage").length, ...over.counts } };
 }
 
 const mount = (state: BoardState, newIssueReply?: (id: string, step: string) => Promise<IssueReply>) =>
@@ -92,7 +99,7 @@ describe("New issues pane", () => {
     expect(row("n2")).toHaveTextContent("Export work");
     expect(within(row("n2")).queryByRole("link", { name: /filed/ })).toBeNull();
     expect(within(row("n2")).getByRole("link", { name: "PR #90 is open from widgets#22 PR 1/1" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/90");
-    expect(screen.getByTestId("summary")).toHaveTextContent("3 3 new");
+    expect(screen.getByTestId("summary")).toHaveTextContent("3 3 to triage");
   });
 
   it("launches, dismisses and reports a failed launch", async () => {
@@ -437,6 +444,315 @@ describe("New issues pane", () => {
       expect(item).toHaveAttribute("aria-disabled", "true");
       await user.click(item);
       expect(screen.getByRole("menu")).toBeInTheDocument();
+    });
+  });
+
+  describe("by disposition", () => {
+    const route = (over: Partial<TriageRoute>): TriageRoute => ({ kind: "pr", label: "PR #90", url: null, thread: null, link: null, id: null, ...over });
+    const routedTo = (id: string, n: number, r: Partial<TriageRoute>, why: string) =>
+      newIssue(id, "acme/widgets", n, { title: `Routed ${n}`, at: `2026-12-01T07:${String(n).padStart(2, "0")}:00Z`, disposition: "routed", reason: r.kind === "queue" ? "queued" : (r.kind ?? "pr"), why, route: route(r) });
+    const handled = (over: Partial<BoardState> = {}) =>
+      issues({
+        newIssues: [
+          newIssue("n1", "acme/widgets", 21, { title: "Add retry", at: "2026-12-01T10:20:00Z", reason: "open", why: "Open on GitHub, and nothing on the board covers it." }),
+          routedTo("n2", 22, { label: "PR #90", url: "https://github.com/acme/widgets/pull/90", thread: "w-22" }, "PR #90 is open in worker widgets#22 PR 1/1 under widgets#22."),
+          newIssue("n3", "acme/gizmo", 7, { title: "Document gizmo", at: "2026-12-01T09:00:00Z", disposition: "closed", reason: "closed", why: "Closed on GitHub." }),
+          newIssue("n5", "acme/gizmo", 8, { title: "Reopened bug", at: "2026-12-01T08:00:00Z", reason: "reopened", why: "Reopened on GitHub after a close, and nothing on the board covers it." }),
+        ],
+        ...over,
+      });
+    const shown = () => [...document.querySelectorAll<HTMLElement>(".ni-row")].map((r) => r.dataset.key);
+    const seg = (name: RegExp) => within(screen.getByRole("group", { name: "Which new issues" })).getByRole("button", { name });
+
+    it("counts only the issues to triage and filters the rest by disposition", async () => {
+      const { user } = await mount(handled());
+      expect(screen.getByTestId("summary")).toHaveTextContent("2 2 to triage");
+      expect(shown()).toEqual(["n5", "n1"]);
+      expect(seg(/^To triage/)).toHaveAttribute("aria-pressed", "true");
+      expect(seg(/^To triage/)).toHaveAccessibleName("To triage, 2 issues");
+      expect(seg(/^To triage/)).toHaveTextContent("To triage2");
+      expect(seg(/^Routed/)).toHaveAccessibleName("Routed, 1 issue");
+      expect(seg(/^Routed/)).toHaveTextContent("Routed1");
+      expect(seg(/^Closed/)).toHaveAccessibleName("Closed, 1 issue");
+      expect(seg(/^All/)).toHaveAccessibleName("All, 4 issues");
+      expect(row("n1").querySelector(".ni-why")).toBeNull();
+      expect(row("n5").querySelector(".ni-why")).toHaveTextContent("Reopened on GitHub after a close, and nothing on the board covers it.");
+      expect(within(row("n5")).getByRole("button", { name: "Launch a ticket for gizmo#8" })).toHaveTextContent("Launch");
+
+      await user.click(seg(/^Routed/));
+      expect(status()).toBe("Showing routed new issues.");
+      expect(shown()).toEqual(["n2"]);
+      expect(screen.getByTestId("summary")).toHaveTextContent("2 2 to triage");
+      expect(row("n2")).toHaveAttribute("data-disposition", "routed");
+      expect(row("n2").querySelector(".ni-why")).toHaveTextContent("PR #90 is open in worker widgets#22 PR 1/1 under widgets#22.");
+      const pr = within(row("n2")).getByRole("link", { name: "Follow widgets#22 in PR #90 on GitHub" });
+      expect(pr).toHaveAttribute("href", "https://github.com/acme/widgets/pull/90");
+      expect(pr).toHaveTextContent("Open PR #90");
+      expect(within(row("n2")).queryByRole("button", { name: /^Launch/ })).toBeNull();
+      expect(within(row("n2")).getByRole("button", { name: "Dismiss widgets#22" })).toBeInTheDocument();
+
+      await user.click(seg(/^Closed/));
+      expect(shown()).toEqual(["n3"]);
+      expect(row("n3").querySelector(".ni-why")).toHaveTextContent("Closed on GitHub.");
+      expect(within(row("n3")).queryByRole("button", { name: /^Launch/ })).toBeNull();
+      expect(within(row("n3")).getAllByRole("button").map((b) => b.textContent)).toEqual(["Document gizmo", "Dismiss"]);
+
+      await user.click(seg(/^All/));
+      expect(shown()).toEqual(["n3", "n5", "n1", "n2"]);
+      expect(screen.getByTestId("summary")).toHaveTextContent("2 2 to triage");
+    });
+
+    it("says when nothing waits for triage while routed issues remain", async () => {
+      await mount(handled({ newIssues: handled().newIssues.filter((i) => i.disposition !== "triage") }));
+      expect(screen.getByText("Nothing to triage.")).toBeInTheDocument();
+      expect(screen.getByTestId("summary")).toHaveTextContent("0 None to triage");
+      expect(seg(/^Routed/)).toHaveAccessibleName("Routed, 1 issue");
+    });
+
+    it("puts the route before Dismiss in a routed row's menu and Launch anyway after it", async () => {
+      const { user, api } = await mount(handled());
+      await user.click(seg(/^All/));
+      fireEvent.contextMenu(row("n2").querySelector(".ni-when")!, { clientX: 40, clientY: 50 });
+      const menu = screen.getByRole("menu", { name: "Actions for widgets#22" });
+      expect(within(menu).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Inspect", "Open on GitHub", "Open filing thread", "Open PR #90", "Dismiss", "Launch anyway", "Copy reference"]);
+      expect(within(menu).getByRole("menuitem", { name: "Follow widgets#22 in PR #90 on GitHub" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/90");
+      await user.click(within(menu).getByRole("menuitem", { name: /^Launch another ticket for widgets#22, already routed/ }));
+      await settle();
+      expect(api.newIssue).toHaveBeenCalledWith("n2", "launch");
+
+      fireEvent.contextMenu(row("n3").querySelector(".ni-when")!, { clientX: 40, clientY: 50 });
+      expect(within(screen.getByRole("menu", { name: "Actions for gizmo#7" })).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Inspect", "Open on GitHub", "Open filing thread", "Dismiss", "Launch anyway", "Copy reference"]);
+    });
+
+    it("retires a held row's Launch or route when its issue changes while the pointer is over the list", async () => {
+      const { user, emit, api } = await mount(handled());
+      fireEvent.pointerEnter(paneRoot());
+      const moved = handled().newIssues.map((i) =>
+        i.id === "n5" ? { ...i, disposition: "routed" as const, reason: "card" as const, why: "Card b7 in Needs you asks about it.", route: route({ kind: "card", label: "gizmo#8", id: "b7" }) } : i,
+      );
+      await emit(handled({ newIssues: moved }));
+      expect(shown()).toEqual(["n5", "n1"]);
+      expect(row("n5")).toHaveAttribute("data-gone");
+      expect(row("n5")).toHaveTextContent("gizmo#8 routed");
+      expect(within(row("n5")).queryByRole("button", { name: /^Launch/ })).toBeNull();
+      expect(seg(/^To triage/)).toHaveTextContent("To triage2");
+
+      await user.click(seg(/^All/));
+      const closed = moved.map((i) =>
+        i.id === "n1"
+          ? { ...i, disposition: "closed" as const, reason: "closed" as const, why: "Closed on GitHub." }
+          : i.id === "n2"
+            ? { ...i, route: route({ label: "PR #91", url: "https://github.com/acme/widgets/pull/91" }), why: "PR #91 is open." }
+            : i,
+      );
+      await emit(handled({ newIssues: closed }));
+      expect(shown()).toEqual(["n3", "n5", "n1", "n2"]);
+      expect(row("n1")).toHaveAttribute("data-stale");
+      const launch = within(row("n1")).getByRole("button", { name: /^Launch a ticket for widgets#21\. It changed/ });
+      expect(launch).toHaveAttribute("aria-disabled", "true");
+      await user.click(launch);
+      expect(api.newIssue).not.toHaveBeenCalled();
+      expect(row("n2")).toHaveAttribute("data-stale");
+      const old = within(row("n2")).getByRole("link", { name: /^Follow widgets#22 in PR #90 on GitHub\. It changed/ });
+      expect(old).toHaveAttribute("aria-disabled", "true");
+      expect(old).not.toHaveAttribute("href");
+
+      fireEvent.pointerLeave(paneRoot());
+      await act(async () => (document.activeElement as HTMLElement | null)?.blur());
+      await settle();
+      expect(row("n1")).not.toHaveAttribute("data-stale");
+      expect(within(row("n1")).queryByRole("button", { name: /^Launch/ })).toBeNull();
+      expect(within(row("n2")).getByRole("link", { name: "Follow widgets#22 in PR #91 on GitHub" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/91");
+      expect(seg(/^To triage/)).toHaveTextContent("To triage0");
+    });
+
+    it("keeps a held row's plain route label as text when its route changes", async () => {
+      const plain = (label: string) => routedTo("n6", 31, { kind: "ticket", label }, `The flow holds it for ticket ${label}.`);
+      const { user, emit } = await mount(handled({ newIssues: [plain("widgets#20")] }));
+      await user.click(seg(/^Routed/));
+      fireEvent.pointerEnter(paneRoot());
+      await emit(handled({ newIssues: [plain("widgets#21")] }));
+      expect(row("n6")).toHaveAttribute("data-stale");
+      expect(row("n6").querySelector(".ni-acts .ni-route-t")).toHaveTextContent("widgets#20");
+      expect(within(row("n6")).getAllByRole("button").map((b) => b.textContent)).toEqual(["Routed 31", "Dismiss"]);
+    });
+
+    it("keeps a held row's route button as it was when its ticket leaves the board", async () => {
+      const state = handled({ tree: [ticket(20)], newIssues: [routedTo("n7", 32, { kind: "ticket", label: "widgets#20", thread: "th-20", link: "https://app.t3.codes/threads/p/th-20" }, "The flow holds it for ticket widgets#20.")] });
+      const { user, emit } = await mount(state);
+      await user.click(seg(/^Routed/));
+      fireEvent.pointerEnter(paneRoot());
+      await emit({ ...state, tree: [] });
+      expect(row("n7")).toHaveAttribute("data-stale");
+      const old = within(row("n7")).getByRole("button", { name: /^Follow widgets#32 under ticket widgets#20\. It changed/ });
+      expect(old).toHaveTextContent("Inspect widgets#20");
+      expect(old).toHaveAttribute("aria-disabled", "true");
+      fireEvent.pointerLeave(paneRoot());
+      await act(async () => (document.activeElement as HTMLElement | null)?.blur());
+      await settle();
+      expect(within(row("n7")).getByRole("link", { name: "Follow widgets#32 under ticket widgets#20" })).toHaveTextContent("Open widgets#20");
+    });
+
+    it("holds the Show dismissed button back while the list is held", async () => {
+      const { emit } = await mount(handled({ dismissedIssues: [] }));
+      fireEvent.pointerEnter(paneRoot());
+      const gone = newIssue("n4", "acme/ledger", 3, { title: "Ledger cleanup", dismissed: true, dismissedAt: "2026-12-01T10:25:00Z", disposition: "dismissed", reason: "dismissed" });
+      await emit(handled({ dismissedIssues: [gone] }));
+      expect(screen.queryByRole("button", { name: /^Show \d+ dismissed issues?$/ })).toBeNull();
+      fireEvent.pointerLeave(paneRoot());
+      await settle();
+      expect(screen.getByRole("button", { name: "Show 1 dismissed issues" })).toBeInTheDocument();
+    });
+
+    it("inspects the ticket for a worker that is still starting", async () => {
+      const state = handled({
+        tree: [ticket(20)],
+        newIssues: [routedTo("n6", 31, { kind: "worker", label: "widgets#31 PR 1/1", thread: "th-20", link: "https://app.t3.codes/threads/p/th-20" }, "Worker widgets#31 PR 1/1 is starting under widgets#20.")],
+      });
+      const { user, inspected } = await mount(state);
+      await user.click(seg(/^Routed/));
+      const go = within(row("n6")).getByRole("button", { name: "Follow widgets#31 under ticket widgets#20, where worker widgets#31 PR 1/1 is starting" });
+      expect(go).toHaveTextContent("Inspect widgets#20");
+      await user.click(go);
+      expect(inspected).toEqual([{ kind: "ticket", key: "th-20", worker: null }]);
+    });
+
+    function Note() {
+      return <p data-testid="note">{useFilterState().note?.text ?? ""}</p>;
+    }
+
+    const runWait = async (cached?: FlowView) => {
+      const reveal = vi.fn();
+      let land: (v: FlowView) => void = () => {};
+      let fail: (e: unknown) => void = () => {};
+      let first = !!cached;
+      const flow = vi.fn((): Promise<FlowView> => {
+        if (first && cached) {
+          first = false;
+          return Promise.resolve(cached);
+        }
+        return new Promise<FlowView>((ok, no) => {
+          land = ok;
+          fail = no;
+        });
+      });
+      const state = handled({ newIssues: [routedTo("n9", 34, { kind: "run", label: "epic widgets#100", id: "run-3" }, "Flow run run-3 for epic widgets#100 holds it.")] });
+      const { user, store } = await mountPane(
+        <FilterProvider storage={null}>
+          <Note />
+          <PaneNavContext.Provider value={reveal}>
+            <div className="pane-body" data-pane="issues">
+              <NewIssues />
+            </div>
+          </PaneNavContext.Provider>
+        </FilterProvider>,
+        state,
+        { api: { flow } },
+      );
+      if (cached) await act(async () => void store.refreshFlow());
+      await user.click(seg(/^Routed/));
+      const go = within(row("n9")).getByRole("button", { name: "Follow widgets#34 in flow run run-3 for epic widgets#100" });
+      const before = (window.history.state as { inspanAsk?: string } | null)?.inspanAsk;
+      await user.click(go);
+      expect(reveal.mock.calls).toEqual([["runs"]]);
+      const settled = (go: () => void) =>
+        act(async () => {
+          go();
+          await vi.advanceTimersByTimeAsync(0);
+        });
+      return { reveal, go, before, loaded: () => settled(() => land(flowView({ enabled: false }))), failed: () => settled(() => fail(new ApiError("network", "down"))) };
+    };
+
+    it("waits for Flow runs to load before it looks for a run", async () => {
+      const { reveal, loaded } = await runWait();
+      await loaded();
+      expect(reveal.mock.calls).toEqual([["runs"], ["runs"]]);
+    });
+
+    it("says Flow runs did not load rather than that the run left", async () => {
+      const { failed } = await runWait();
+      await failed();
+      expect(screen.getByTestId("note")).toHaveTextContent("Flow runs did not load, so run-3 is not shown.");
+    });
+
+    it("says Flow runs did not load when a refresh fails and the runs it still has lack the run", async () => {
+      const { reveal, failed } = await runWait(flowView({ enabled: true, runs: [] }));
+      await failed();
+      expect(reveal.mock.calls).toEqual([["runs"], ["runs"]]);
+      expect(screen.getByTestId("note")).toHaveTextContent("Flow runs did not load, so run-3 is not shown.");
+    });
+
+    it("keeps one Back step to New issues for a run jump that waits on Flow runs", async () => {
+      const { go, before, loaded } = await runWait();
+      const mark = () => (window.history.state as { inspanAsk?: string } | null)?.inspanAsk;
+      expect(go).toHaveAttribute("data-ask", "run:run-3");
+      const step = mark();
+      expect(step).toBeTruthy();
+      expect(step).not.toBe(before);
+      const entries = window.history.length;
+      await loaded();
+      expect(mark()).toBe(step);
+      expect(window.history.length).toBe(entries);
+    });
+
+    it("drops a run jump still waiting on Flow runs once you click or type elsewhere", async () => {
+      const { reveal, loaded } = await runWait();
+      fireEvent.pointerDown(document.body);
+      await loaded();
+      expect(reveal.mock.calls).toEqual([["runs"]]);
+    });
+
+    it("drops a run jump still waiting on Flow runs once the address moves to another view", async () => {
+      const { reveal, loaded } = await runWait();
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+      await loaded();
+      expect(reveal.mock.calls).toEqual([["runs"]]);
+    });
+
+    it("closes a routed row's menu when its route changes under it", async () => {
+      const { user, emit } = await mount(handled());
+      await user.click(seg(/^All/));
+      fireEvent.contextMenu(row("n2").querySelector(".ni-when")!, { clientX: 40, clientY: 50 });
+      expect(screen.getByRole("menuitem", { name: "Follow widgets#22 in PR #90 on GitHub" })).toBeInTheDocument();
+      const moved = handled().newIssues.map((i) => (i.id === "n2" ? { ...i, route: route({ label: "PR #91", url: "https://github.com/acme/widgets/pull/91" }) } : i));
+      await emit(handled({ newIssues: moved }));
+      expect(screen.queryByRole("menu")).toBeNull();
+    });
+
+    it("follows a worker, ticket, card, run or queue route to where its work is", async () => {
+      const reveal = vi.fn();
+      const goCard = vi.fn();
+      const state = handled({
+        tree: [ticket(20)],
+        newIssues: [
+          routedTo("n6", 31, { kind: "worker", label: "widgets#31 PR 1/1", thread: "w-31", link: "https://app.t3.codes/threads/p/w-31" }, "Worker widgets#31 PR 1/1 under widgets#31 is on it."),
+          routedTo("n7", 32, { kind: "ticket", label: "widgets#20", thread: "th-20" }, "The flow holds it for ticket widgets#20, which is open for its parent acme/widgets#20."),
+          routedTo("n8", 33, { kind: "card", label: "widgets#33", id: "b7" }, "Card b7 in Needs you asks about it."),
+          routedTo("n9", 34, { kind: "run", label: "epic widgets#100", id: "run-3" }, "Flow run run-3 for epic widgets#100 holds it."),
+          routedTo("n10", 35, { kind: "queue", label: "Flow queue" }, "The flow has it queued to launch."),
+        ],
+      });
+      const { user, inspected } = await mountPane(
+        <PaneNavContext.Provider value={reveal}>
+          <CardGo.Provider value={goCard}>
+            <div className="pane-body">
+              <NewIssues />
+            </div>
+          </CardGo.Provider>
+        </PaneNavContext.Provider>,
+        state,
+      );
+      await user.click(seg(/^Routed/));
+      expect(within(row("n6")).getByRole("link", { name: "Follow widgets#31 in worker widgets#31 PR 1/1" })).toHaveAttribute("href", "https://app.t3.codes/threads/p/w-31");
+      await user.click(within(row("n7")).getByRole("button", { name: "Follow widgets#32 under ticket widgets#20" }));
+      expect(inspected).toEqual([{ kind: "ticket", key: "th-20", worker: null }]);
+      expect(within(row("n7")).getByRole("button", { name: /under ticket/ })).toHaveTextContent("Inspect widgets#20");
+      await user.click(within(row("n8")).getByRole("button", { name: "Answer the card about widgets#33 in Needs you, card b7" }));
+      expect(goCard).toHaveBeenCalledWith("b7");
+      await user.click(within(row("n9")).getByRole("button", { name: "Follow widgets#34 in flow run run-3 for epic widgets#100" }));
+      expect(reveal).toHaveBeenCalledWith("runs");
+      await user.click(within(row("n10")).getByRole("button", { name: "Follow widgets#35 in the flow queue" }));
+      expect(reveal).toHaveBeenCalledWith("flow");
     });
   });
 });

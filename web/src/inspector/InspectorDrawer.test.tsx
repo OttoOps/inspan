@@ -855,7 +855,7 @@ describe("Inspector drawer on a new issue", () => {
     const d = drawer();
     expect(within(d).getByRole("heading", { level: 2 })).toHaveTextContent("Wire export");
     expect(within(d).getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent("New issueswidgets#22");
-    expect(within(d).getByText("new issue")).toBeInTheDocument();
+    expect(within(d).getByText("to triage")).toBeInTheDocument();
     expect(within(d).getByText("acme/widgets")).toBeInTheDocument();
     expect(within(d).getByRole("link", { name: "Open issue widgets#22 on GitHub" })).toHaveAttribute("href", "https://github.com/acme/widgets/issues/22");
     expect(within(d).getByRole("link", { name: "Open the thread that filed widgets#22" })).toHaveTextContent("Open filing thread");
@@ -876,6 +876,38 @@ describe("Inspector drawer on a new issue", () => {
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByRole("button", { name: "open n2" })).toHaveFocus();
+  });
+
+  it("shows where a routed or closed issue's work went and offers Launch anyway only after Dismiss", async () => {
+    const routed = newIssue("n5", "acme/widgets", 23, {
+      title: "Port sync",
+      disposition: "routed",
+      reason: "card",
+      why: "Card b7 in Needs you asks about it.",
+      route: { kind: "card", label: "widgets#23", url: null, thread: "th-12", link: null, id: "b7" },
+    });
+    const closed = newIssue("n6", "acme/widgets", 24, { title: "Old export bug", disposition: "closed", reason: "closed", why: "Closed on GitHub." });
+    const { user, api } = await mount(state({ newIssues: [covered, routed, closed] }), {
+      openers: [
+        [{ kind: "new", key: "n5" }, "open n5"],
+        [{ kind: "new", key: "n6" }, "open n6"],
+      ],
+    });
+    const acts = () => [...within(drawer()).getByRole("group", { name: "Actions" }).children].map((el) => el.textContent);
+    await user.click(screen.getByRole("button", { name: "open n5" }));
+    expect(within(drawer()).getByText("routed")).toBeInTheDocument();
+    expect(within(drawer()).getByRole("region", { name: "Where its work is" })).toHaveTextContent("Card b7 in Needs you asks about it.");
+    expect(acts()).toEqual(["Open issue on GitHub", "Open filing thread", "Go to card b7", "Dismiss", "Launch anyway"]);
+    await user.click(within(drawer()).getByRole("button", { name: "Answer the card about widgets#23 in Needs you, card b7" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "open n6" }));
+    expect(within(drawer()).getByText("closed")).toBeInTheDocument();
+    expect(within(drawer()).getByRole("region", { name: "Closed" })).toHaveTextContent("Closed on GitHub.");
+    expect(acts()).toEqual(["Open issue on GitHub", "Open filing thread", "Dismiss", "Launch anyway"]);
+    await user.click(within(drawer()).getByRole("button", { name: "Launch another ticket for widgets#24, already closed: Closed on GitHub." }));
+    await settle();
+    expect(api.newIssue).toHaveBeenCalledWith("n6", "launch");
   });
 
   it("restores a dismissed issue and offers no launch", async () => {

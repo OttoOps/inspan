@@ -44,8 +44,8 @@ export const VIEWS: readonly ViewSpec[] = [
     panes: [NEW_ISSUES_PANE],
     solo: NEW_ISSUES_PANE,
     stack: false,
-    count: (b) => b.newIssues.length,
-    countWord: "new",
+    count: (b) => b.counts.newIssues,
+    countWord: "to triage",
     hot: false,
   },
   {

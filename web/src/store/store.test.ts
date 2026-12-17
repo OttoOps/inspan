@@ -688,6 +688,29 @@ describe("board store", () => {
     ]);
   });
 
+  it("stays loading after a write until the read it queued lands", async () => {
+    let late: (v: ReturnType<typeof flowView>) => void = () => {};
+    let next: (v: ReturnType<typeof flowView>) => void = () => {};
+    const flow = vi.fn(async () => flowView({ enabled: true }));
+    const editEdge = vi.fn(async () => ({ ok: true, flow: flowView({ enabled: true }) }));
+    const { store, sources } = setup({ api: { flow, editEdge } });
+    store.start();
+    sources.last().emit("state", boardState({ rev: 1, flow: true }));
+    await vi.advanceTimersByTimeAsync(0);
+    flow.mockImplementationOnce(() => new Promise((res) => (late = res)));
+    flow.mockImplementationOnce(() => new Promise((res) => (next = res)));
+    void store.refreshFlow();
+    await store.editEdge({ action: "add", from: "acme/widgets#2", to: "acme/widgets#3", kind: "blockedBy" });
+    expect(store.getState().flow.loading).toBe(true);
+    late(flowView({ enabled: true }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.getState().flow.loading).toBe(true);
+    next(flowView({ enabled: true, runs: [{ id: "r9", state: "active" }] as never }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.getState().flow.loading).toBe(false);
+    expect(store.getState().flow.data?.runs?.map((r) => r.id)).toEqual(["r9"]);
+  });
+
   it("re-reads the flow after a run action", async () => {
     const runAction = vi.fn(async () => ({ run: { id: "r1", state: "paused" } }));
     const { store, sources, api } = setup({ api: { runAction } });
