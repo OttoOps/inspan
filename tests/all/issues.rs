@@ -297,6 +297,30 @@ async fn a_filed_issue_is_not_given_a_dropped_launch_report_of_another_node() {
 }
 
 #[tokio::test]
+async fn a_filed_issue_is_not_given_a_dropped_launch_report_never_verified() {
+    let h = H::new();
+    map_widgets(&h);
+    h.github.add_repo("Acme/widgets");
+    result(&h.exec_as(WORKER, "async () => wf.issue({ url: 'Acme/widgets#1', title: 'Before the rename' })").await);
+    result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#1' })").await);
+    let p = h.app.store.pending_all().unwrap().remove(0);
+    h.app.wf.drop_launch(&p.label, p.launch_id.as_deref().unwrap()).await.unwrap();
+
+    let r = result(
+        &h.exec_as(TICKET, r#"async () => wf.fileIssues({ repo: "Acme/widgets", issues: [{ title: "Filed" }] })"#)
+            .await,
+    );
+    let reported = &r["issues"][0]["reported"];
+    assert_eq!(reported["added"], true, "{r}");
+    assert_eq!(reported["restored"], Value::Null);
+    assert_eq!(reported["issue"]["id"], "n2");
+    assert_eq!(reported["issue"]["thread"], TICKET);
+    let launched = h.app.store.launched_reports().unwrap();
+    assert_eq!(launched.len(), 1, "the first report stays launched");
+    assert_eq!(launched[0].title.as_deref(), Some("Before the rename"));
+}
+
+#[tokio::test]
 async fn a_re_report_under_the_name_github_moved_the_issue_to_adds_nothing() {
     let h = H::new();
     result(&h.exec_as(WORKER, "async () => wf.issue({ url: 'Acme/old#4' })").await);

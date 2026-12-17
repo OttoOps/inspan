@@ -5102,7 +5102,7 @@ impl Store {
                          ELSE l.seq END, l.key, l.data
              FROM launched_reports l
              WHERE l.key = ?1 AND NOT EXISTS (SELECT 1 FROM new_issues n WHERE n.key = l.key)
-               AND coalesce(json_extract(l.data, '$.github.nodeId') = ?2, 1)",
+               AND (?2 IS NULL OR json_extract(l.data, '$.github.nodeId') = ?2)",
             params![key, node],
         )?;
         if n == 0 {
@@ -5477,6 +5477,16 @@ mod tests {
             .unwrap();
         assert_eq!(store.new_issue_restore_launched("acme/widgets#4", Some("I_new")).unwrap(), None);
         assert!(store.new_issue_restore_launched("acme/widgets#4", Some("I_old")).unwrap().is_some());
+        store
+            .with(|c| {
+                c.execute(
+                    "INSERT INTO launched_reports (key, data, seq) VALUES ('acme/widgets#5', ?1, 3)",
+                    [&legacy_report(5)],
+                )
+            })
+            .unwrap();
+        assert_eq!(store.new_issue_restore_launched("acme/widgets#5", Some("I_new")).unwrap(), None);
+        assert!(store.new_issue_restore_launched("acme/widgets#5", None).unwrap().is_some());
     }
 
     #[test]

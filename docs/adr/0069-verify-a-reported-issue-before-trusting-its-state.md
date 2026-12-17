@@ -102,8 +102,9 @@ GitHub last gave, `closedAt`, and the last 16 state changes.
   stops if the slug no longer names that issue.
 - **Matching a new report.** A new report matches a stored one by its slug, or
   by the `owner/repo` and number GitHub moved it to. When the new report comes
-  with a node id, from `wf.fileIssues`, a launched report verified as another
-  node isn't brought back for it, and the new report gets its own entry.
+  with a node id, from `wf.fileIssues`, a launched report comes back for it
+  only when a read verified that report as the same node. Otherwise the new
+  report gets its own entry.
 
 ### Consequences
 
