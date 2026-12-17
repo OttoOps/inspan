@@ -5,6 +5,7 @@ import { node } from "../test/tickets";
 import {
   applySaid,
   blockerSegs,
+  cancelSays,
   dueOf,
   fileConflictDetail,
   hotBlocked,
@@ -15,7 +16,10 @@ import {
   readyWhy,
   refText,
   runCounts,
+  runLeft,
   runName,
+  runNames,
+  runNext,
   runStuck,
   slotsHeldBy,
   slotsLine,
@@ -127,6 +131,52 @@ describe("flow run helpers", () => {
     expect(runName({ kind: "lane", lane: "b" }, v)).toBe("lane b");
     expect(runName({ kind: "epic", epic: "acme/widgets#7" }, v)).toBe("epic widgets#7");
     expect(runName({ kind: "epic", epic: "acme/widgets#8" }, v)).toBe("epic acme/widgets#8");
+  });
+
+  it("names a run by its full epic id only when another run shares its short name", () => {
+    const v = flowView({ graph: { nodes: [node(7, null), { ...node(7, null), id: "beta/widgets#7", repo: "beta/widgets" }], edges: [], warnings: [] } });
+    const runs = [run("a", "active", { target: { kind: "epic", epic: "acme/widgets#7" } }), run("b", "done", { target: { kind: "epic", epic: "beta/widgets#7" } }), run("c", "active")];
+    expect([...runNames(runs, v)]).toEqual([
+      ["a", "epic acme/widgets#7"],
+      ["b", "epic beta/widgets#7"],
+      ["c", "lane a"],
+    ]);
+    expect(runNames([runs[0]!, run("d", "done", { target: { kind: "epic", epic: "ACME/widgets#7" } })], v).get("a")).toBe("epic widgets#7");
+  });
+
+  it("names the next event a run waits for", () => {
+    const m = (n: number, status: string, over: Record<string, unknown> = {}) => ({ ...ref(n), id: `acme/widgets#${n}`, title: "", status, why: "", ...over });
+    const at = (members: ReturnType<typeof m>[], slots = 1, starts: ReturnType<typeof ref>[] = []) => runNext(run("r", "active", { slots, members }), "ask", starts);
+    expect(runNext(run("r", "paused", { members: [m(1, "ready")] }), "ask", [])).toBe("Launches nothing until you resume it.");
+    expect(at([m(1, "ready"), m(2, "ready"), m(3, "ready")], 2, [ref(3), ref(1)])).toBe("The next pick launches widgets#3 and widgets#1.");
+    expect(at([m(1, "running"), m(2, "ready")])).toBe("A running ticket finishes, and a ready issue takes its slot.");
+    expect(runNext(run("r", "active", { slots: 2, members: [m(1, "ready"), m(2, "ready")] }), "ask", [ref(1), ref(2)], true)).toBe("The next pick launches ready issues in queue order as room allows, and one that changes the same files as another launch may wait.");
+    expect(runNext(run("r", "active", { slots: 1, members: [m(1, "ready")] }), "ask", [], true)).toBe("The next pick launches ready issues in queue order as room allows, and one that changes the same files as another launch may wait.");
+    expect(runNext(run("r", "active", { slots: 1, members: [m(1, "running"), m(2, "ready")] }), "ask", [], true)).toBe("A running ticket finishes, and a ready issue takes its slot.");
+    expect(at([m(2, "ready")], 2)).toBe("The ticket caps have room again, and a ready issue launches.");
+    expect(runNext(run("r", "active", { members: [m(2, "ready")] }), "off", [ref(2)])).toBe("Launch is off, so nothing starts until it is turned back on.");
+    expect(at([m(1, "running"), m(2, "running")], 3)).toBe("One of 2 running tickets finishes.");
+    const held = (n: number) => runNext(run("r", "active", { slots: 3, progress: { total: n, running: 0, blocked: n, ready: 0, waiting: 0, skipped: 0, stalled: 0, done: 0 }, members: [m(1, "running"), m(2, "running")].slice(0, n) }), "ask", []);
+    expect(held(1)).toBe("An answer in Needs you lets the ticket for widgets#1 carry on.");
+    expect(held(2)).toBe("An answer in Needs you lets its tickets carry on.");
+    expect(at([m(2, "waiting", { on: ["widgets#5", "Phase 9"] })])).toBe("widgets#2 can start once widgets#5 and Phase 9 no longer hold it.");
+    expect(at([m(2, "waiting", { why: "Labelled blocked" })])).toBe("The hold on widgets#2 clears (Labelled blocked).");
+    expect(at([m(2, "stalled"), m(3, "done")])).toBe("Nothing more starts until the stalled issues are launched again or closed.");
+    expect(at([m(2, "skipped")])).toBe("Nothing more starts: 1 issue is left skipped.");
+    expect(at([m(2, "done")])).toBe("Every issue is done. A later pick closes the run once nothing it tracks is still open.");
+    expect(runNext(run("r", "active", { members: [m(2, "done")] }), "off", [])).toBe("Every issue is done. Launch is off, so the run stays open until it is turned back on.");
+  });
+
+  it("says what a cancel does to running tickets and labels", () => {
+    const m = (n: number, status: string) => ({ ...ref(n), id: `acme/widgets#${n}`, title: "", status, why: "" });
+    expect(cancelSays(run("r", "active", { members: [m(1, "running"), m(2, "running")] }))).toContain("2 running tickets carry on to the end, and cancelling leaves their issues as they are.");
+    expect(cancelSays(run("r", "active", { members: [m(1, "waiting")] }))).toContain("No ticket of this run is running.");
+  });
+
+  it("lists the labels a cancelled run could not remove", () => {
+    const members = [{ ...ref(2), id: "acme/widgets#2", title: "", status: "waiting", why: "" }];
+    expect(runLeft(run("c", "cancelled", { members, held: ["ACME/widgets#2", "acme/widgets#9"] }))).toEqual(["widgets#2", "acme/widgets#9"]);
+    expect(runLeft(run("a", "active", { members, held: ["acme/widgets#2"] }))).toEqual([]);
   });
 
   it("reads progress counts", () => {

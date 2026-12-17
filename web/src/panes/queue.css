@@ -133,7 +133,11 @@ span.fq-chip { cursor: default; border-style: dashed; color: var(--fg-2); }
 .ni-btn[data-go]:hover { background: var(--go-hover); }
 .ni-btn[data-tone="stop"] { background: var(--red-bg); border-color: var(--red-bd); color: var(--red-text); }
 
-.runs-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--r-md); }
+.runs-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.runs-hh { margin: 0; }
+.run-next, .run-need { font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
+.run-k { font-weight: 700; }
+.run-need { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
 .run-row { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--border); }
 .run-row:last-child { border-bottom: 0; }
 .run-row p { margin: 0; }

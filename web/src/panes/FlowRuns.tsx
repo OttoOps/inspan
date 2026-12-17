@@ -1,5 +1,6 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type FocusEvent } from "react";
 import type { RunAct } from "../api/board";
+import type { FlowIssue } from "../api/generated/FlowIssue";
 import type { FlowView } from "../api/generated/FlowView";
 import type { RunView } from "../api/generated/RunView";
 import type { PaneSummary } from "../layout/registry";
@@ -8,11 +9,40 @@ import { ErrStrip, Segs } from "./FlowQueue";
 import { activeEl, type Back } from "./focusBack";
 import { Mark } from "./Mark";
 import { usePaneMemory } from "./memory";
-import { nodeById, RUN_BAR, RUN_MEMBER, RUN_STATE, runCounts, runName, runOpen, runStuck, sortRuns } from "./queue";
+import { runStarts } from "./queueLead";
+import { refKey } from "./needs";
+import { cancelSays, issueId, nodeById, RUN_BAR, RUN_MEMBER, RUN_STATE, runCounts, runLeft, runName, runNames, runNeed, runNext, runOpen, runStuck, sortRuns } from "./queue";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const NO_RUNS: readonly RunView[] = [];
 const NO_FOLDS: readonly string[] = [];
+const NO_STARTS: readonly FlowIssue[] = [];
+
+interface Retry {
+  id: string;
+  n: number;
+}
+const NO_RETRY: readonly Retry[] = [];
+
+interface RunErr {
+  run: string;
+  act: string;
+  kind: "cleanup" | "fail";
+  text: string;
+  stuck?: readonly Stuck[];
+}
+
+interface Stuck {
+  issue: string;
+  why: string | null;
+}
+
+const whyOf = (stuck: readonly Stuck[]) => {
+  const first = stuck.find((x) => x.why);
+  if (!first) return "";
+  return stuck.every((x) => !x.why || x.why === first.why) ? `: ${first.why}` : `. ${first.issue}: ${first.why}`;
+};
+const listOf = (issues: readonly string[]) => (issues.length > 3 ? `${issues.slice(0, 3).join(", ")} and ${issues.length - 3} more` : issues.join(", "));
 
 const DONE_SAID: Record<RunAct, string> = {
   pause: "It launches nothing until you resume it.",
@@ -31,16 +61,17 @@ function useRuns(): { v: FlowView | null; runs: readonly RunView[] } {
 interface Focus {
   run: string;
   act: string;
+  issue?: string | undefined;
 }
 
-function RunTitle({ r, v }: { r: RunView; v: FlowView | null }) {
+function RunTitle({ r, v, full }: { r: RunView; v: FlowView | null; full: boolean }) {
   const t = r.target;
   if (t.kind === "lane") return <span className="run-t">{`Lane ${t.lane}`}</span>;
   const n = nodeById(v, t.epic);
   return (
     <span className="run-t">
       {"Epic "}
-      <span className="fq-l">{n ? <Segs segs={[{ ref: n, home: null }]} /> : t.epic}</span>
+      <span className="fq-l">{n ? <Segs segs={[{ ref: full ? { ...n, label: t.epic } : n, home: null }]} /> : t.epic}</span>
       {n?.title ? ` ${n.title}` : null}
     </span>
   );
@@ -49,6 +80,10 @@ function RunTitle({ r, v }: { r: RunView; v: FlowView | null }) {
 function RunRow({
   r,
   v,
+  name,
+  launch,
+  starts,
+  shared,
   busy,
   confirming,
   shown,
@@ -59,6 +94,10 @@ function RunRow({
 }: {
   r: RunView;
   v: FlowView | null;
+  name: string;
+  launch: string | null;
+  starts: readonly FlowIssue[];
+  shared: boolean;
   busy: boolean;
   confirming: boolean;
   shown: boolean;
@@ -70,8 +109,10 @@ function RunRow({
   const [mk, word] = RUN_STATE[r.state] ?? (["idle", String(r.state)] as const);
   const p = r.progress;
   const open = runOpen(r);
-  const said = `flow run ${r.id} for ${runName(r.target, v)}`;
+  const said = `flow run ${r.id} for ${name}`;
   const memId = `run-mem-${r.id}`;
+  const need = open ? runNeed(r) : null;
+  const left = runLeft(r);
   const btn = (act: string, text: string, label: string, run: () => void, quiet = false, tone?: string) => (
     <button
       type="button"
@@ -92,7 +133,7 @@ function RunRow({
     <li className="run-row" data-run={r.id} data-state={r.state}>
       <div className="run-h">
         <Mark state={mk} word={word} pill />
-        <RunTitle r={r} v={v} />
+        <RunTitle r={r} v={v} full={name !== runName(r.target, v)} />
         <span className="meta num">{`${r.id} · ${r.slots} slot${r.slots === 1 ? "" : "s"}`}</span>
       </div>
       <div className="run-bar" role="img" aria-label={runCounts(p)}>
@@ -101,18 +142,33 @@ function RunRow({
           : null}
       </div>
       <p className="meta num">{runCounts(p)}</p>
+      {open ? (
+        <p className="run-next" data-part="next">
+          <span className="run-k">Next</span> {runNext(r, launch, starts, shared)}
+        </p>
+      ) : null}
+      {need ? (
+        <p className="run-need" data-part="need">
+          <Mark state="need" word="needs you" pill /> {need}
+        </p>
+      ) : null}
+      {left.length ? (
+        <p className="run-need" data-part="cleanup">
+          <Mark state="need" word="cleanup" pill /> {`The opt-in label is still on ${listOf(left)}, so ${left.length === 1 ? "it stays" : "they stay"} out of the picks.`}
+        </p>
+      ) : null}
       <div className="run-acts" role="group" aria-label={`Actions for ${said}`}>
         {r.state === "active" ? btn("pause", "Pause", `Pause ${said}`, () => onAct("pause")) : null}
         {r.state === "paused" ? btn("resume", "Resume", `Resume ${said}`, () => onAct("resume")) : null}
         {open && !confirming ? btn("cancel", "Cancel…", `Cancel ${said}`, () => onConfirm(true), true) : null}
-        {!open && retry ? btn("cancel", "Retry label removal", `Retry removing the opt-in label for ${said}`, () => onAct("cancel")) : null}
+        {!open && (retry || left.length) ? btn("cancel", "Retry label removal", `Retry removing the opt-in label for ${said}`, () => onAct("cancel")) : null}
         <button type="button" className="ni-btn" data-quiet="" data-act="members" aria-expanded={shown} aria-controls={memId} aria-label={`${shown ? "Hide" : "Show"} the issues of ${said}`} onClick={onFold}>
           {shown ? "Hide issues" : "Show issues"}
         </button>
       </div>
       {confirming ? (
         <div className="run-confirm" role="group" aria-label={`Cancel ${said}?`}>
-          <p>Cancelling stops further launches from this run. Tickets already running are left alone. The run takes its opt-in label back off the issues it added it to.</p>
+          <p>{cancelSays(r)}</p>
           {btn("cancel-yes", "Cancel run", `Cancel ${said}`, () => onAct("cancel"), false, "stop")}
           {btn("cancel-no", "Keep run", `Keep ${said}`, () => onConfirm(false), true)}
         </div>
@@ -143,87 +199,241 @@ function RunRow({
 export function FlowRuns() {
   const { v, runs } = useRuns();
   const store = useBoardStore();
+  const board = useBoard((s) => s.board);
+  const seen = useBoard((s) => s.flowSeen);
   const [folds, setFolds] = usePaneMemory<readonly string[]>("runs:open", NO_FOLDS);
+  const [history, setHistory] = usePaneMemory("runs:history", false);
+  const [sel, setSel] = usePaneMemory<Focus | null>("runs:sel", null);
+  const [was, setWas] = usePaneMemory<readonly string[] | null>("runs:was", null);
   const [confirm, setConfirm] = useState<string | null>(null);
   const [busy, setBusy] = useState<readonly string[]>([]);
-  const [retry, setRetry] = usePaneMemory<readonly string[]>("runs:retry", NO_FOLDS);
-  const [err, setErr] = usePaneMemory<string | null>("runs:error", null);
+  const [retry, setRetry] = usePaneMemory<readonly Retry[]>("runs:retry", NO_RETRY);
+  const [err, setErr] = usePaneMemory<RunErr | null>("runs:error", null);
   const [said, setSaid] = useState("");
-  const list = useRef<HTMLUListElement>(null);
+  const box = useRef<HTMLDivElement>(null);
   const want = useRef<Focus | null>(null);
-  const from = useRef<HTMLElement | null>(null);
-  const errRun = useRef("");
+  const held = useRef<HTMLElement | null>(null);
+  const mounted = useRef(false);
+  const landing = useRef(0);
+  const from = useRef(new Map<string, HTMLElement | null>());
+  const rowOf = (id: string) => box.current?.querySelector<HTMLElement>(`[data-run="${CSS.escape(id)}"]`);
+  const ctl = (f: Focus) => {
+    const row = rowOf(f.run);
+    const issue = f.issue ? row?.querySelector<HTMLElement>(`[data-issue="${CSS.escape(f.issue)}"] :is(a, button)`) : null;
+    const title = f.act === "title" ? row?.querySelector<HTMLElement>(".run-t a") : null;
+    return issue ?? title ?? row?.querySelector<HTMLElement>(`[data-act="${f.act}"]`) ?? row?.querySelector<HTMLElement>('[data-act="members"]');
+  };
   const errBack: Back = () => {
-    const row = list.current?.querySelector<HTMLElement>(`[data-run="${CSS.escape(errRun.current)}"]`);
-    return [from.current, row?.querySelector<HTMLElement>('[data-act="members"]'), row?.querySelector<HTMLElement>("[data-act]"), list.current?.querySelector<HTMLElement>("[data-act]")];
+    const at = err ? { run: err.run, act: err.act } : null;
+    return [at ? from.current.get(at.run) : null, at ? ctl(at) : null, box.current?.querySelector<HTMLElement>("[data-act]")];
   };
   const sorted = useMemo(() => sortRuns(runs), [runs]);
-  const live = confirm && sorted.some((r) => r.id === confirm && runOpen(r)) ? confirm : null;
+  const names = useMemo(() => runNames(runs, v), [runs, v]);
+  const room = board ? Math.min(board.capacity.slotsFree, board.capacity.activeWorkFree) : null;
+  const starts = useMemo(() => (v ? runStarts(v, room) : new Map<string, FlowIssue[]>()), [v, room]);
+  const open = sorted.filter(runOpen);
+  const done = sorted.filter((r) => !runOpen(r));
+  const retrying = (id: string) => retry.some((x) => x.id === id);
+  const pending = done.filter((r) => runLeft(r).length || retrying(r.id)).length;
+  const live = confirm && open.some((r) => r.id === confirm) ? confirm : null;
+  const nameOf = (r: RunView) => names.get(r.id) ?? r.id;
+  const shared = useMemo(() => {
+    const ids = new Set([...starts.values()].flat().map((i) => refKey(issueId(i))));
+    return (v?.graph?.edges ?? []).some((e) => e.kind === "fileConflict" && ids.has(refKey(e.from)) && ids.has(refKey(e.to)));
+  }, [starts, v]);
+  const errRun = err ? sorted.find((r) => r.id === err.run) : undefined;
+  const errLeft = err?.kind === "cleanup" && errRun && !retrying(errRun.id) && errRun.state === "cancelled" ? new Set((errRun.held ?? []).map(refKey)) : null;
+  const errStuck = err?.stuck ? (errLeft ? err.stuck.filter((x) => errLeft.has(refKey(x.issue))) : err.stuck) : [];
+  const errLine = err?.kind === "cleanup" ? `${err.text} ${listOf(errStuck.map((x) => x.issue))}${whyOf(errStuck)}. Those issues stay out of the picks until Retry label removal takes it off.` : (err?.text ?? "");
+  const openHistoryFor = (id: string) => {
+    const now = store.getState().flow.data?.runs?.find((x) => x.id === id);
+    if (now && !runOpen(now)) setHistory(true);
+  };
 
   useLayoutEffect(() => {
-    const w = want.current;
-    if (!w) return;
-    want.current = null;
-    const row = list.current?.querySelector<HTMLElement>(`[data-run="${CSS.escape(w.run)}"]`);
-    const b = row?.querySelector<HTMLElement>(`[data-act="${w.act}"]`) ?? row?.querySelector<HTMLElement>("[data-act]");
-    b?.focus({ preventScroll: true });
+    const now = open.map((r) => r.id);
+    if (was && was.length === now.length && was.every((id, k) => id === now[k])) return;
+    setWas(now);
+    if (!was) return;
+    const moved = done.filter((r) => was.includes(r.id));
+    const kept = moved.filter((r) => folds.includes(r.id) || sel?.run === r.id || err?.run === r.id || busy.includes(r.id));
+    if (kept.length && !history) setHistory(true);
+    const shown = kept[0];
+    if (shown) setSaid(`Flow run ${shown.id} for ${nameOf(shown)} is ${shown.state} and moved to History.`);
   });
+
+  useLayoutEffect(() => {
+    if (retry.some((x) => x.n <= seen)) setRetry((xs) => xs.filter((x) => x.n > seen));
+    if (err?.kind !== "cleanup" || retrying(err.run)) return;
+    const run = sorted.find((r) => r.id === err.run);
+    if (run?.state === "cancelled" && !runLeft(run).length) setErr(null);
+  });
+
+  useLayoutEffect(() => {
+    const first = !mounted.current;
+    mounted.current = true;
+    const w = want.current;
+    if (w) {
+      want.current = null;
+      ctl(w)?.focus({ preventScroll: true });
+      return;
+    }
+    if (!sel || activeEl() || (held.current?.isConnected && !first)) return;
+    if (!sorted.some((r) => r.id === sel.run)) {
+      setSel(null);
+      return;
+    }
+    if (landing.current) return;
+    if (!first) {
+      const b = ctl(sel);
+      b?.focus({ preventScroll: true });
+      b?.scrollIntoView?.({ block: "nearest" });
+      return;
+    }
+    const at = sel;
+    landing.current = requestAnimationFrame(() => {
+      landing.current = requestAnimationFrame(() => {
+        landing.current = 0;
+        if (!activeEl()) ctl(at)?.focus({ preventScroll: true });
+      });
+    });
+  });
+
+  useLayoutEffect(
+    () => () => {
+      cancelAnimationFrame(landing.current);
+      landing.current = 0;
+      mounted.current = false;
+    },
+    [],
+  );
+
+  const onFocus = (e: FocusEvent<HTMLElement>) => {
+    const el = e.target;
+    const run = el.closest<HTMLElement>("[data-run]")?.dataset.run;
+    held.current = run ? el : null;
+    const issue = run ? el.closest<HTMLElement>("[data-issue]")?.dataset.issue : undefined;
+    const at = run ? { run, act: el.dataset.act ?? (el.closest(".run-t") ? "title" : "members"), issue } : null;
+    if (at?.run !== sel?.run || at?.act !== sel?.act || at?.issue !== sel?.issue) setSel(at);
+  };
+  const onBlur = (e: FocusEvent<HTMLElement>) => {
+    const to = e.relatedTarget instanceof Element ? e.relatedTarget : null;
+    if (e.target.isConnected && to && !box.current?.contains(to) && to.closest("main")) {
+      held.current = null;
+      setSel(null);
+    }
+  };
 
   const act = (r: RunView, a: RunAct) => {
     if (busy.includes(r.id)) return;
-    const name = `flow run ${r.id} for ${runName(r.target, v)}`;
+    const name = `flow run ${r.id} for ${nameOf(r)}`;
+    const owns = () => {
+      const now = activeEl();
+      return !now || !!now.closest(`[data-run="${CSS.escape(r.id)}"]`);
+    };
     setBusy((b) => [...b, r.id]);
-    setErr(null);
-    from.current = activeEl();
-    errRun.current = r.id;
+    setErr((e) => (e?.run === r.id ? null : e));
+    from.current.set(r.id, activeEl());
     store
       .runAction(r.id, a)
       .then((res) => {
         if (a === "cancel") {
-          setConfirm(null);
-          want.current = { run: r.id, act: "members" };
+          setConfirm((c) => (c === r.id ? null : c));
+          if (owns()) want.current = { run: r.id, act: "members" };
           const stuck = (res?.optOut ?? []).filter(runStuck);
           if (stuck.length) {
-            setRetry((x) => (x.includes(r.id) ? x : [...x, r.id]));
-            setErr(
-              `Cancelled ${name}, but the opt-in label is still on ${stuck.map((o) => o.issue).join(", ")}${stuck[0]?.error ? `: ${stuck[0].error}` : ""}. Those issues stay out of the picks until Retry label removal takes it off.`,
-            );
-          } else setRetry((x) => x.filter((id) => id !== r.id));
+            const n = store.getState().flowAck;
+            setRetry((x) => [...x.filter((y) => y.id !== r.id), { id: r.id, n }]);
+            setErr({
+              run: r.id,
+              act: "members",
+              kind: "cleanup",
+              text: `Cancelled ${name}, but the opt-in label is still on`,
+              stuck: stuck.map((o) => ({ issue: o.issue, why: o.error ?? null })),
+            });
+            openHistoryFor(r.id);
+          } else setRetry((x) => x.filter((y) => y.id !== r.id));
         }
         setSaid(`${DONE_WORD[a]} ${name}.${DONE_SAID[a] ? ` ${DONE_SAID[a]}` : ""}`);
       })
-      .catch((e: unknown) => setErr(`Could not ${a} ${name}: ${errText(e)}`))
+      .catch((e: unknown) => {
+        setErr({ run: r.id, act: a, kind: "fail", text: `Could not ${a} ${name}: ${errText(e)}` });
+        openHistoryFor(r.id);
+      })
       .finally(() => setBusy((b) => b.filter((id) => id !== r.id)));
   };
 
+  const row = (r: RunView) => (
+    <RunRow
+      key={r.id}
+      r={r}
+      v={v}
+      name={nameOf(r)}
+      launch={v?.launch ?? null}
+      starts={starts.get(r.id) ?? NO_STARTS}
+      shared={shared}
+      busy={busy.includes(r.id)}
+      confirming={live === r.id}
+      shown={folds.includes(r.id)}
+      retry={retrying(r.id)}
+      onAct={(a) => act(r, a)}
+      onConfirm={(on) => {
+        setConfirm(on ? r.id : null);
+        want.current = { run: r.id, act: on ? "cancel-no" : "cancel" };
+      }}
+      onFold={() => {
+        setFolds((f) => (f.includes(r.id) ? f.filter((id) => id !== r.id) : [...f, r.id]));
+        want.current = { run: r.id, act: "members" };
+      }}
+    />
+  );
+
+  const histWord = `${done.length} finished${pending ? `, ${pending} with label cleanup pending` : ""}`;
+
   return (
-    <div className="runs-pane">
+    <div className="runs-pane" ref={box} onFocus={onFocus} onBlur={onBlur}>
       <p className="sr" role="status" aria-live="polite">
         {said}
       </p>
-      {err ? <ErrStrip text={err} back={errBack} onClose={() => setErr(null)} /> : null}
-      <ul className="runs-list" ref={list} aria-label="Flow runs">
-        {sorted.map((r) => (
-          <RunRow
-            key={r.id}
-            r={r}
-            v={v}
-            busy={busy.includes(r.id)}
-            confirming={live === r.id}
-            shown={folds.includes(r.id)}
-            retry={retry.includes(r.id)}
-            onAct={(a) => act(r, a)}
-            onConfirm={(on) => {
-              setConfirm(on ? r.id : null);
-              want.current = { run: r.id, act: on ? "cancel-no" : "cancel" };
-            }}
-            onFold={() => {
-              setFolds((f) => (f.includes(r.id) ? f.filter((id) => id !== r.id) : [...f, r.id]));
-              want.current = { run: r.id, act: "members" };
-            }}
-          />
-        ))}
-      </ul>
+      {err ? <ErrStrip text={errLine} back={errBack} onClose={() => setErr(null)} /> : null}
+      <section className="fq-col runs-sec" data-part="open" aria-labelledby="runs-open-h">
+        <h3 className="fq-h" id="runs-open-h">
+          <Mark state="run" word="Open runs" />
+          <span className="fq-hn num">{open.length}</span>
+        </h3>
+        {open.length ? (
+          <ul className="runs-list" aria-label="Open flow runs">
+            {open.map(row)}
+          </ul>
+        ) : (
+          <p className="meta fq-empty">No run is open.</p>
+        )}
+      </section>
+      {done.length ? (
+        <section className="fq-col runs-sec" data-part="history" aria-labelledby="runs-hist-h">
+          <h3 className="runs-hh" id="runs-hist-h">
+            <button
+              type="button"
+              className="fq-h fq-fold"
+              data-act="history"
+              aria-expanded={history}
+              aria-controls="runs-history"
+              onClick={() => setHistory((h) => !h)}
+            >
+              <svg className="fq-chev" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+                <path d="M4 6l4 4 4-4" />
+              </svg>
+              <Mark state="idle" word="History" />
+              <span className="fq-why meta">{histWord}</span>
+            </button>
+          </h3>
+          {history ? (
+            <ul className="runs-list" id="runs-history" aria-label="Finished flow runs">
+              {done.map(row)}
+            </ul>
+          ) : null}
+        </section>
+      ) : null}
     </div>
   );
 }

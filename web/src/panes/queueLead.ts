@@ -114,6 +114,14 @@ function startOrder(v: FlowView, holdOf: (i: FlowIssue) => Hold | undefined, glo
   return { picks: [...first, ...plain, ...waits], room: Math.max(0, Math.min(v.free - first.length, left)) };
 }
 
+export function runStarts(v: FlowView, room: number | null): Map<string, FlowIssue[]> {
+  const holds = runHolds(v.runs ?? []);
+  const { picks } = startOrder(v, (i) => holds.get(refKey(issueId(i))), room ?? v.free, () => false);
+  const out = new Map<string, FlowIssue[]>();
+  for (const p of picks) if (p.starts && p.hold) out.set(p.hold.run.id, [...(out.get(p.hold.run.id) ?? []), p.i]);
+  return out;
+}
+
 export function leadOf({ read, room: cap = null, flowOn, v, error, cards, filtering, match, count }: LeadInput): Lead {
   if (!read) return { ...BLANK, kind: "loading", line: "Reading the flow queue." };
   if (!flowOn) return { ...BLANK, kind: "off", line: LEAD_OFF };
