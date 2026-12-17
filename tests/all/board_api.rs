@@ -898,6 +898,48 @@ async fn launch_overrides_reject_a_constrained_provider_still_listing_the_model(
 }
 
 #[tokio::test]
+async fn models_mark_the_instances_a_launch_would_refuse_with_the_same_reason() {
+    const TOKEN: &str = "vtok-constraint-13579";
+    let s = override_board().await;
+    s.h.fake.set_voice(&s.base, &[TOKEN]);
+    let with = |id: &str, constraints: Value| {
+        let mut p = inspan::fake::provider(id, "claudeAgent", &["repo", "special"]);
+        p["constraints"] = constraints;
+        p
+    };
+    s.h.fake.set_providers(vec![
+        with("first", json!([])),
+        with("second", json!(["Provider is not authenticated."])),
+        with("third", json!(["Maintenance window", format!("Key {TOKEN} expired")])),
+        with("blank", json!([""])),
+        with("off", json!(["Provider instance is disabled."])),
+    ]);
+
+    let body = s.get("/api/models").await;
+
+    let providers = body["providers"].as_array().unwrap();
+    let marks: Vec<_> = providers.iter().map(|p| (p["id"].as_str().unwrap(), p["launchProblem"].clone())).collect();
+    assert_eq!(
+        marks,
+        [
+            ("first", Value::Null),
+            ("second", json!("Provider is not authenticated.")),
+            ("third", json!("Maintenance window; Key [redacted] expired")),
+            ("blank", json!("")),
+        ]
+    );
+    assert!(providers.iter().all(|p| p["models"].as_array().unwrap().len() == 2), "{body}");
+    for (n, (id, problem)) in marks.iter().enumerate() {
+        let issue = format!("acme/widgets#{}", n + 20);
+        let results = submit_launch(&s, json!([issue]), json!({"ticket": specific(id)})).await;
+        assert_eq!(results[0]["ok"], problem.is_null(), "{id}: {results}");
+        if let Some(why) = problem.as_str() {
+            assert!(results[0]["error"].as_str().unwrap().contains(why), "{id}: {results}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn launch_overrides_stop_linked_workers_that_try_the_default_or_a_different_selection() {
     let s = override_board().await;
     for (i, choice) in

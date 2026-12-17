@@ -8624,7 +8624,7 @@ impl Wf {
         }
     }
 
-    fn providers_from_caps(caps: Option<&Value>) -> Vec<Value> {
+    fn providers_from_caps(&self, caps: Option<&Value>) -> Vec<Value> {
         let Some(caps) = caps else { return Vec::new() };
         caps["providers"]
             .as_array()
@@ -8645,7 +8645,8 @@ impl Wf {
                         Some(json!({"id": mid, "efforts": efforts, "defaultEffort": default_effort}))
                     })
                     .collect();
-                Some(json!({"id": id, "driver": driver, "name": name, "models": models}))
+                let problem = self.launch_problem(p);
+                Some(json!({"id": id, "driver": driver, "name": name, "models": models, "launchProblem": problem}))
             })
             .collect()
     }
@@ -8861,7 +8862,7 @@ impl Wf {
                 continue;
             }
 
-            let providers = Self::providers_from_caps(caps_base.as_ref());
+            let providers = self.providers_from_caps(caps_base.as_ref());
             let (instance_labels, shared_names) = Self::instance_labels(caps_base.as_ref(), &self.instance_settings());
             return Ok(json!({
                 "ticket": ticket,
