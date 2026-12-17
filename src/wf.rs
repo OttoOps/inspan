@@ -1399,9 +1399,9 @@ impl Wf {
             Some(id) => p.launch_id.as_ref() == Some(id),
             None => match p.thread.as_deref() {
                 Some(t) => t == me,
-                None if p.launch.worker_parent_binding.is_some() => {
-                    prior.as_ref().is_none_or(|l| l.closed || l.parent != a.parent || l.launch_id == p.launch_id)
-                }
+                None if p.launch.worker_parent_binding.is_some() => prior.as_ref().is_none_or(|l| {
+                    l.closed || l.parent != a.parent || crate::board::identities_compatible(&l.identity, &p.identity)
+                }),
                 None => p.parent != BOARD || p.launch_id.as_deref().is_none_or(|i| i.starts_with(LEGACY_LAUNCH_ID)),
             },
         };
