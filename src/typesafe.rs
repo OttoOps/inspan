@@ -121,21 +121,50 @@ fn check_model(model: &str) -> Result<(), String> {
     }
 }
 
-/// A settings view shows the config file as written, so a key typed in where a reference belongs is masked.
+/// Serde's type errors quote the value, so the section's field types are checked first with messages that do not.
+pub fn check_section(section: &Map<String, Value>) -> Result<()> {
+    for (name, value) in section {
+        let (fits, expected) = match name.as_str() {
+            "enabled" => (value.is_boolean(), "true or false"),
+            "apiKey" => (value.is_null() || value.is_string(), KEY_RULE),
+            "model" => (value.is_string(), "a TypeSafe model ID"),
+            "baseUrl" => (value.is_string(), "a TypeSafe API URL"),
+            "timeoutSecs" => (value.is_u64(), "a whole number of seconds"),
+            _ => return Err(invalid(format!("typesafe.{name}"), format!("typesafe.{name} is not a TypeSafe setting"))),
+        };
+        if !fits {
+            let rule = if name == "apiKey" { expected.to_string() } else { format!("must be {expected}") };
+            return Err(invalid(format!("typesafe.{name}"), format!("typesafe.{name} {rule}")));
+        }
+    }
+    Ok(())
+}
+
+/// A settings view shows the config file as written, so it masks every TypeSafe value that would fail validation.
 pub fn mask_key(mut file: Value) -> Value {
     match file.get_mut("typesafe") {
         Some(Value::Object(section)) => {
-            if let Some(key) = section.get_mut("apiKey")
-                && !key.is_null()
-                && !key.as_str().is_some_and(|k| sole_reference(k).is_some())
-            {
-                *key = Value::String(REDACTED.into());
+            for (name, value) in section.iter_mut() {
+                if !value.is_null() && !shown(name, value) {
+                    *value = Value::String(REDACTED.into());
+                }
             }
         }
         Some(Value::Null) | None => {}
         Some(other) => *other = Value::String(REDACTED.into()),
     }
     file
+}
+
+fn shown(name: &str, value: &Value) -> bool {
+    match name {
+        "enabled" => value.is_boolean(),
+        "apiKey" => value.as_str().is_some_and(|k| sole_reference(k).is_some()),
+        "model" => value.as_str().is_some_and(|m| check_model(m).is_ok()),
+        "baseUrl" => value.as_str().is_some_and(|u| BASE_URLS.contains(&u)),
+        "timeoutSecs" => value.as_u64().is_some_and(|t| (1..=MAX_TIMEOUT_SECS).contains(&t)),
+        _ => false,
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -370,6 +399,7 @@ pub struct Call {
     pub status: Option<u16>,
     pub attempts: u32,
     pub latency: Duration,
+    pub usage: Option<Usage>,
 }
 
 impl Call {
@@ -442,6 +472,7 @@ impl Client {
             status: progress.status,
             attempts: progress.attempts,
             latency: started.elapsed(),
+            usage: progress.usage,
             result,
         };
         if config.enabled {
@@ -493,7 +524,7 @@ impl Client {
             progress.status = Some(status);
             let waited = retry_after(&headers);
             let retry = match status {
-                200 => return validate(&bytes, &request),
+                200 => return validate(&bytes, &request, &mut progress.usage),
                 401 => return Err(TypesafeError::Unauthorized),
                 402 => return Err(TypesafeError::InsufficientCredits),
                 413 => return Err(TypesafeError::TooLarge),
@@ -536,6 +567,9 @@ impl Client {
         let status = response.status().as_u16();
         let headers = response.headers().clone();
         let mut bytes = Vec::new();
+        if !matches!(status, 200 | 400 | 422) {
+            return Ok((status, headers, bytes));
+        }
         while let Some(chunk) = response.chunk().await.map_err(|e| transport(&e))? {
             if bytes.len() + chunk.len() > MAX_ANSWER_BYTES {
                 return Err(bad(format!("the answer is larger than {} MiB", MAX_ANSWER_BYTES / (1024 * 1024))));
@@ -551,6 +585,7 @@ struct Progress {
     bytes: usize,
     status: Option<u16>,
     attempts: u32,
+    usage: Option<Usage>,
 }
 
 fn builder() -> reqwest::ClientBuilder {
@@ -622,6 +657,9 @@ fn build(ask: &Ask, model: &str) -> Result<SystemOneRequest, TypesafeError> {
     }
     if !ask.assets.is_empty() && !ask.images {
         return Err(invalid_request("assets are images, which need the images flag"));
+    }
+    if ask.assets.is_empty() && ask.questions.values().any(|q| matches!(q, Question::Box { .. })) {
+        return Err(invalid_request("a box question reads an image, so the request needs one in assets"));
     }
     Ok(SystemOneRequest {
         model: model.to_string(),
@@ -709,13 +747,20 @@ fn is_versioned(model: &str) -> bool {
     })
 }
 
-fn validate(bytes: &[u8], request: &SystemOneRequest) -> Result<SystemOneResponse, TypesafeError> {
-    let wire: Wire = serde_json::from_slice(bytes).map_err(|_| bad("the answer is not a System One response"))?;
-    if wire.model.trim().is_empty() {
-        return Err(bad("the answer names no model"));
+fn validate(
+    bytes: &[u8],
+    request: &SystemOneRequest,
+    usage: &mut Option<Usage>,
+) -> Result<SystemOneResponse, TypesafeError> {
+    let not_system_one = || bad("the answer is not a System One response");
+    let body: Value = serde_json::from_slice(bytes).map_err(|_| not_system_one())?;
+    *usage = Usage::deserialize(&body["usage"]).ok();
+    let wire = Wire::deserialize(&body).map_err(|_| not_system_one())?;
+    if check_model(&wire.model).is_err() || !is_versioned(&wire.model) {
+        return Err(bad("the answer names no versioned model"));
     }
     if is_versioned(&request.model) && wire.model != request.model {
-        return Err(bad(format!("{} was pinned, but {} answered", request.model, wire.model)));
+        return Err(bad(format!("{} was pinned, but another model answered", request.model)));
     }
     let asked = request.questions.len();
     let extra = wire.answers.keys().filter(|name| !request.questions.contains_key(*name)).count();
@@ -834,12 +879,12 @@ impl Wf {
         *self.typesafe.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(client));
     }
 
-    /// Asks TypeSafe in-process. It makes no T3 call, and returns a typed error within the deadline.
+    /// Asks TypeSafe in-process. It makes no T3 call, and the deadline bounds every attempt and wait.
     pub async fn typesafe_ask(&self, ask: Ask) -> Result<SystemOneResponse, TypesafeError> {
         let config = self.config().typesafe.clone();
         let call = self.typesafe_client().ask(&config, &ask).await;
         if call.sent() {
-            let usage = call.result.as_ref().map(|r| r.usage).unwrap_or_default();
+            let usage = call.usage.unwrap_or_default();
             let record = ApiCall {
                 service: SERVICE.into(),
                 at: iso(self.clock.now()),
@@ -906,7 +951,7 @@ mod tests {
         ] {
             let (field, message) = rejected(json!({ "apiKey": bad }));
             assert_eq!(field, "typesafe.apiKey", "{message}");
-            assert!(!message.contains(MARKER) && !message.contains("12345"), "{message}");
+            assert!(!message.contains(MARKER) && !message.contains("12345"), "the output shows the key");
             assert!(message.contains("reference"), "{message}");
         }
     }
@@ -915,10 +960,10 @@ mod tests {
     fn a_section_that_is_not_an_object_is_rejected_without_its_value() {
         let (field, message) = rejected(json!(MARKER));
         assert_eq!(field, "typesafe");
-        assert!(!message.contains(MARKER), "{message}");
+        assert!(!message.contains(MARKER), "the output shows the key");
         let (field, message) = rejected(json!({ "apikey": MARKER }));
         assert_eq!(field, "typesafe.apikey");
-        assert!(!message.contains(MARKER), "{message}");
+        assert!(!message.contains(MARKER), "the output shows the key");
     }
 
     #[test]
@@ -958,6 +1003,29 @@ mod tests {
         assert_eq!(mask_key(kept.clone()), kept);
         let none = json!({ "typesafe": { "apiKey": null } });
         assert_eq!(mask_key(none.clone()), none);
+        let misplaced = json!({ "typesafe": { "apikey": MARKER, "enabled": MARKER, "timeoutSecs": MARKER,
+                                              "baseUrl": MARKER, "model": "jev-1.16.0" } });
+        let masked = mask_key(misplaced);
+        for field in ["apikey", "enabled", "timeoutSecs", "baseUrl"] {
+            assert_eq!(masked["typesafe"][field], json!(REDACTED), "{field}");
+        }
+        assert_eq!(masked["typesafe"]["model"], json!("jev-1.16.0"));
+    }
+
+    #[test]
+    fn a_misplaced_key_is_refused_without_showing_it() {
+        for (section, field) in [
+            (json!({ "apikey": MARKER }), "typesafe.apikey"),
+            (json!({ "enabled": MARKER }), "typesafe.enabled"),
+            (json!({ "timeoutSecs": MARKER }), "typesafe.timeoutSecs"),
+            (json!({ "model": [MARKER] }), "typesafe.model"),
+            (json!({ "baseUrl": { "k": MARKER } }), "typesafe.baseUrl"),
+            (json!({ "apiKey": [MARKER] }), "typesafe.apiKey"),
+        ] {
+            let (at, shown) = rejected(section);
+            assert_eq!(at, field);
+            assert!(!shown.contains(MARKER), "the output shows the key");
+        }
     }
 
     fn nested(levels: usize) -> Value {
@@ -1024,6 +1092,8 @@ mod tests {
         assert!(refusal(&with_asset).contains("images flag"));
         let mut flagged = boxed.clone();
         flagged.images = true;
+        assert!(refusal(&flagged).contains("needs one in assets"));
+        flagged.assets.insert("img-1".into(), Asset { format: ImageFormat::Png, data_base64: "AAAA".into() });
         assert!(build(&flagged, DEFAULT_MODEL).is_ok());
     }
 
@@ -1040,7 +1110,8 @@ mod tests {
     }
 
     fn request(questions: Value) -> SystemOneRequest {
-        build(&Ask { images: true, ..ask(questions) }, DEFAULT_MODEL).unwrap()
+        let assets = [("img-1".to_string(), Asset { format: ImageFormat::Png, data_base64: "AAAA".into() })].into();
+        build(&Ask { images: true, assets, ..ask(questions) }, DEFAULT_MODEL).unwrap()
     }
 
     fn reply(answers: Value) -> Vec<u8> {
@@ -1050,7 +1121,7 @@ mod tests {
     }
 
     fn bad_detail(bytes: &[u8], request: &SystemOneRequest) -> String {
-        match validate(bytes, request) {
+        match validate(bytes, request, &mut None) {
             Err(TypesafeError::BadResponse { detail }) => detail,
             other => panic!("expected a bad response, got {other:?}"),
         }
@@ -1074,7 +1145,7 @@ mod tests {
             "spot": { "type": "box", "box": { "top": 0.2, "bottom": 0.66, "left": 0.19, "right": 0.68 },
                       "confidence": null }
         });
-        let answered = validate(&reply(good.clone()), &req).unwrap();
+        let answered = validate(&reply(good.clone()), &req, &mut None).unwrap();
         assert_eq!(answered.usage, Usage { input_tokens: 7, output_tokens: 1 });
         assert_eq!(answered.answers["spam"], Answer::Noul { noul: 0.1 });
         assert!(matches!(answered.answers["spot"], Answer::Box { confidence: None, .. }));
@@ -1107,6 +1178,9 @@ mod tests {
             json!({ "model": "jev-1.14.0", "answers": good, "usage": { "input_tokens": 1, "output_tokens": 1 } });
         assert!(bad_detail(other_model.to_string().as_bytes(), &req).contains("was pinned"));
         assert!(bad_detail(b"not json", &req).contains("not a System One response"));
+        let mut usage = None;
+        validate(&reply(json!({})), &req, &mut usage).unwrap_err();
+        assert_eq!(usage, Some(Usage { input_tokens: 7, output_tokens: 1 }), "a rejected answer still bills");
         let negative =
             json!({ "model": DEFAULT_MODEL, "answers": {}, "usage": { "input_tokens": -1, "output_tokens": 0 } });
         assert!(bad_detail(negative.to_string().as_bytes(), &req).contains("not a System One response"));
@@ -1116,8 +1190,15 @@ mod tests {
     fn an_alias_may_answer_with_its_version() {
         let mut req = request(json!({ "spam": { "type": "noul" } }));
         req.model = "jev-latest".into();
-        let answered = validate(&reply(json!({ "spam": { "type": "noul", "noul": 0.4 } })), &req).unwrap();
+        let answers = json!({ "spam": { "type": "noul", "noul": 0.4 } });
+        let answered = validate(&reply(answers.clone()), &req, &mut None).unwrap();
         assert_eq!(answered.model, DEFAULT_MODEL);
+        for model in ["jev-latest", MARKER, "x y-1.2.3"] {
+            let echoed =
+                json!({ "model": model, "answers": answers, "usage": { "input_tokens": 1, "output_tokens": 1 } });
+            let detail = bad_detail(echoed.to_string().as_bytes(), &req);
+            assert!(detail.contains("no versioned model") && !detail.contains(model), "{detail}");
+        }
         assert!(is_versioned("jev-1.16.0") && !is_versioned("jev-latest") && !is_versioned("jev-1.16"));
     }
 
@@ -1161,7 +1242,7 @@ mod tests {
         assert_eq!(detail, "body.questions.#1.criteria: Field required; bad (HTTP 422)");
         let echoed = json!({ "detail": format!("bad key {MARKER}") });
         let detail = error_detail(400, echoed.to_string().as_bytes(), &[], &key);
-        assert!(!detail.contains(MARKER) && detail.contains(REDACTED), "{detail}");
+        assert!(!detail.contains(MARKER) && detail.contains(REDACTED), "the output shows the key");
         assert_eq!(error_detail(415, b"", &[], &key), "TypeSafe refused the request's encoding (HTTP 415)");
         assert_eq!(error_detail(400, b"<html>", &[], &key), "HTTP 400");
         let long = json!({ "detail": "x".repeat(2 * DETAIL_CHARS) });
@@ -1212,6 +1293,6 @@ mod tests {
     fn an_asset_debug_shows_its_size_not_its_bytes() {
         let asset = Asset { format: ImageFormat::Jpeg, data_base64: MARKER.into() };
         let shown = format!("{asset:?}");
-        assert!(!shown.contains(MARKER) && shown.contains("bytes: 25"), "{shown}");
+        assert!(!shown.contains(MARKER) && shown.contains("bytes: 25"), "the output shows the key");
     }
 }

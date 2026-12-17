@@ -1323,9 +1323,11 @@ Inspan checks a request before it sends it: at least one question, 1 to 255
 choices for a choice question and 1 to 10 levels for a score question, no more
 than 64 levels of nesting in the state, instructions or criteria, and a body of
 at most 32 MiB. A request with images or a box question needs the caller's
-explicit images flag, and long context needs its own flag. Inspan never sets
-either header on its own. Each call that reaches TypeSafe is recorded with its
-model, token counts, latency and outcome, and never its content.
+explicit images flag, a box question needs an image in `assets`, and long
+context needs its own flag. Inspan never sets either header on its own. Each
+call that reaches TypeSafe is recorded with its model, token counts, latency
+and outcome, and never its content. An answer inspan rejects still records the
+tokens TypeSafe reported, because TypeSafe bills them.
 [Security model](security.md#typesafe) covers what leaves the machine.
 
 ### Harness
