@@ -1022,8 +1022,10 @@ impl Config {
         let flow_launch_explicit =
             over.get("flow").and_then(Value::as_object).is_some_and(|f| f.contains_key("launch"));
         let v = with_defaults(over);
-        if v.get("typesafe").is_some_and(|t| !t.is_object()) {
-            return Err(invalid("typesafe", "typesafe must be an object"));
+        match v.get("typesafe") {
+            Some(Value::Object(section)) => crate::typesafe::check_section(section)?,
+            Some(_) => return Err(invalid("typesafe", "typesafe must be an object")),
+            None => {}
         }
         if let Some(pools) = v.get("pools") {
             let pools = pools.as_object().ok_or_else(|| invalid("pools", "pools must be an object of named pools"))?;

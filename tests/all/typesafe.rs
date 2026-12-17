@@ -21,11 +21,13 @@ use serde_json::{Value, json};
 use crate::common::H;
 
 const MARKER: &str = "tsk-SYNTHETIC-MARKER-1216";
+const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
 
 #[derive(Clone)]
 enum Reply {
     Json(u16, Value, Vec<(&'static str, String)>),
     Stall,
+    StalledBody(u16, Vec<(&'static str, String)>),
     Redirect,
 }
 
@@ -62,6 +64,14 @@ async fn answer(State(mock): State<Arc<Mock>>, headers: HeaderMap, body: Bytes) 
             response
         }
         Reply::Stall => std::future::pending().await,
+        Reply::StalledBody(status, headers) => {
+            let body = axum::body::Body::from_stream(futures_util::stream::pending::<Result<Bytes, std::io::Error>>());
+            let mut response = (StatusCode::from_u16(status).unwrap(), body).into_response();
+            for (name, value) in headers {
+                response.headers_mut().insert(name, value.parse().unwrap());
+            }
+            response
+        }
         Reply::Redirect => (StatusCode::FOUND, [("location", "/elsewhere/v1/systemone")], "moved").into_response(),
     }
 }
@@ -143,7 +153,7 @@ fn every_kind() -> Ask {
     .into_iter()
     .map(|(name, q)| (name.to_string(), q))
     .collect();
-    let assets = [("img-1".to_string(), Asset { format: ImageFormat::Png, data_base64: "iVBORw0KGgo=".into() })].into();
+    let assets = [("img-1".to_string(), Asset { format: ImageFormat::Png, data_base64: PNG.into() })].into();
     Ask {
         state: json!({ "message": "Charged twice", "screenshot": "img-1" }),
         questions,
@@ -174,7 +184,7 @@ async fn ask_mock(
 }
 
 fn no_marker(what: &str, text: &str) {
-    assert!(!text.contains(MARKER), "{what} shows the key: {text}");
+    assert!(!text.contains(MARKER), "{what} shows the key");
 }
 
 #[tokio::test]
@@ -190,13 +200,13 @@ async fn every_question_kind_round_trips_with_the_pinned_model_and_bearer_key() 
     assert!(matches!(&answered.answers["spot"], Answer::Box { confidence: Some(c), .. } if *c == 0.9));
 
     let (headers, body) = mock.first();
-    assert_eq!(headers["authorization"], format!("Bearer {MARKER}").as_str());
+    assert!(headers["authorization"] == format!("Bearer {MARKER}").as_str(), "the key is not sent as a Bearer token");
     assert_eq!(headers["content-type"], "application/json");
     assert_eq!(headers["typesafe-danger-zone-images"], "true");
     assert!(headers.get("typesafe-danger-zone-long-context").is_none());
     assert_eq!(body["model"], "jev-1.16.0");
     assert_eq!(body["state"]["screenshot"], "img-1");
-    assert_eq!(body["assets"]["img-1"], json!({ "format": "png", "data_base64": "iVBORw0KGgo=" }));
+    assert_eq!(body["assets"]["img-1"], json!({ "format": "png", "data_base64": PNG }));
     assert_eq!(
         body["questions"]["billing"],
         json!({ "type": "noul", "instructions": "Is this about billing?", "criteria": { "true": "money" } })
@@ -421,6 +431,20 @@ async fn the_production_client_sends_only_to_the_typesafe_hosts() {
 }
 
 #[tokio::test]
+async fn a_known_status_is_acted_on_before_its_body_arrives() {
+    let dir = tempfile::tempdir().unwrap();
+    let ask = Ask { deadline: Some(Duration::from_secs(2)), ..noul() };
+    let started = Instant::now();
+    let limited = Reply::StalledBody(429, vec![("retry-after", "60".into())]);
+    let (mock, answered) = ask_mock(vec![limited], &enabled(dir.path()), &ask).await;
+    assert_eq!(answered, Err(TypesafeError::RateLimited { retry_after: Some(Duration::from_secs(60)) }));
+    assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());
+    assert_eq!(mock.requests(), 1);
+    let (_, answered) = ask_mock(vec![Reply::StalledBody(401, Vec::new())], &enabled(dir.path()), &ask).await;
+    assert_eq!(answered, Err(TypesafeError::Unauthorized));
+}
+
+#[tokio::test]
 async fn malformed_answers_are_rejected() {
     let dir = tempfile::tempdir().unwrap();
     let config = enabled(dir.path());
@@ -508,23 +532,30 @@ async fn the_in_process_call_makes_no_t3_call_and_counts_usage() {
     let dir = tempfile::tempdir().unwrap();
     let config = Config { typesafe: enabled(dir.path()), ..Config::default() };
     let h = H::build(Vec::new(), config);
-    let (mock, base) = start(vec![ok(noul_answer()), status(401, json!({}))]).await;
+    let unanswered = Reply::Json(
+        200,
+        json!({ "model": "jev-1.16.0", "answers": {}, "usage": { "input_tokens": 120, "output_tokens": 12 } }),
+        Vec::new(),
+    );
+    let (mock, base) = start(vec![ok(noul_answer()), status(401, json!({})), unanswered]).await;
     h.app.wf.set_typesafe_client(Client::with_endpoint(&base));
     let before = h.fake.calls();
 
     let answered = h.app.wf.typesafe_ask(noul()).await.unwrap();
     assert_eq!(answered.answers["private_question"], Answer::Noul { noul: 0.98 });
     assert_eq!(h.app.wf.typesafe_ask(noul()).await, Err(TypesafeError::Unauthorized));
+    assert!(matches!(h.app.wf.typesafe_ask(noul()).await, Err(TypesafeError::BadResponse { .. })));
     let invalid = Ask { questions: BTreeMap::new(), ..noul() };
     assert!(matches!(h.app.wf.typesafe_ask(invalid).await, Err(TypesafeError::Invalid { .. })));
     assert_eq!(h.fake.calls(), before, "no T3 call");
-    assert_eq!(mock.requests(), 2);
+    assert_eq!(mock.requests(), 3);
 
     let usage = h.app.wf.api_usage("typesafe", None).unwrap();
-    assert_eq!(usage.calls, 2, "a request refused before sending costs nothing and is not counted");
-    assert_eq!((usage.input_tokens, usage.output_tokens), (120, 12));
-    assert_eq!(usage.outcomes, [("ok".to_string(), 1), ("unauthorized".to_string(), 1)].into());
-    assert_eq!(usage.models, [("jev-1.16.0".to_string(), 2)].into());
+    assert_eq!(usage.calls, 3, "a request refused before sending costs nothing and is not counted");
+    assert_eq!((usage.input_tokens, usage.output_tokens), (240, 24), "a rejected answer still bills");
+    let outcomes = [("ok", 1), ("unauthorized", 1), ("bad_response", 1)].map(|(o, n)| (o.to_string(), n));
+    assert_eq!(usage.outcomes, outcomes.into());
+    assert_eq!(usage.models, [("jev-1.16.0".to_string(), 3)].into());
     let calls = h.app.store.api_calls("typesafe", None).unwrap();
     assert!(calls.iter().all(|c| c.at == crate::common::T0), "{calls:?}");
     no_marker("the usage record", &format!("{calls:?}"));
