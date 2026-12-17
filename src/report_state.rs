@@ -111,12 +111,14 @@ pub enum ReadOutcome {
     Failed,
 }
 
-/// One read of a reported issue, for the report stored under `key`. `asked` is the `owner/repo`
-/// the read named, and `at` when it was sent.
+/// One read of a reported issue, for the reports stored under `key`. `asked` and `number` are
+/// the `owner/repo` and number the read named, and `at` when it was sent. The read applies only to
+/// a report whose [`ReportGithub::ask`] gives that `owner/repo` and number.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReportRead {
     pub key: String,
     pub asked: String,
+    pub number: u64,
     pub at: String,
     pub outcome: ReadOutcome,
 }
@@ -193,6 +195,10 @@ fn after_verified(stale: ReportStale, at: &str) -> Option<ReportStale> {
 /// the last known state and mark it stale; only a verified read moves the state, so nothing but
 /// GitHub's own answer about this issue proves it closed.
 pub fn apply(report: &NewIssue, read: &ReportRead) -> Option<ReportGithub> {
+    let (repo, number) = report.github.ask(report);
+    if !(read.asked.eq_ignore_ascii_case(repo) && read.number == number) {
+        return None;
+    }
     let mut g = report.github.clone();
     if !newer(&read.at, g.checked_at.as_deref()) {
         return None;
@@ -260,7 +266,11 @@ mod tests {
     }
 
     fn read(asked: &str, at: &str, outcome: ReadOutcome) -> ReportRead {
-        ReportRead { key: String::new(), asked: asked.into(), at: at.into(), outcome }
+        read_at(asked, 4, at, outcome)
+    }
+
+    fn read_at(asked: &str, number: u64, at: &str, outcome: ReadOutcome) -> ReportRead {
+        ReportRead { key: String::new(), asked: asked.into(), number, at: at.into(), outcome }
     }
 
     fn found(asked: &str, at: &str, f: IssueFacts) -> ReportRead {
@@ -398,10 +408,8 @@ mod tests {
     fn the_same_short_name_under_another_owner_is_another_issue() {
         let mut r = report("acme/widgets", 4);
         let other = found("other/widgets", "2026-11-17T13:00:00Z", facts("I_other4", "other/widgets", 4, true));
-        assert!(applied(&mut r, &other));
-        assert_eq!(r.github.state, ReportState::Unknown);
-        assert_eq!(r.github.node_id, None);
-        assert_eq!(r.github.stale.as_ref().map(|s| s.reason), Some(StaleReason::Identity));
+        assert!(!applied(&mut r, &other), "a read of other/widgets#4 says nothing about acme/widgets#4");
+        assert_eq!(r.github, ReportGithub::default());
     }
 
     #[test]
@@ -420,9 +428,8 @@ mod tests {
     fn a_name_the_report_never_had_cannot_verify_a_legacy_report() {
         let mut r = report("acme/old", 4);
         let unaliased = found("acme/new", "2026-11-17T13:00:00Z", facts("I_4", "acme/new", 4, true));
-        assert!(applied(&mut r, &unaliased));
-        assert_eq!(r.github.state, ReportState::Unknown);
-        assert_eq!(r.github.stale.as_ref().map(|s| s.reason), Some(StaleReason::Identity));
+        assert!(!applied(&mut r, &unaliased));
+        assert_eq!(r.github, ReportGithub::default());
     }
 
     #[test]
@@ -461,13 +468,16 @@ mod tests {
     fn a_verified_node_id_decides_alone() {
         let mut r = report("acme/widgets", 4);
         applied(&mut r, &found("acme/widgets", "2026-11-17T13:00:00Z", facts("I_4", "acme/widgets", 4, false)));
-        let moved = found("acme/gadgets", "2026-11-17T14:00:00Z", facts("I_4", "acme/gadgets", 17, true));
-        assert!(applied(&mut r, &moved));
+        let moved = found("acme/widgets", "2026-11-17T14:00:00Z", facts("I_4", "acme/gadgets", 17, true));
+        assert!(applied(&mut r, &moved), "GitHub follows a transfer from the old slug");
         assert_eq!(r.github.state, ReportState::Closed);
         assert_eq!(r.github.ask(&r), ("acme/gadgets", 17));
-        let other_number = found("acme/widgets", "2026-11-17T15:00:00Z", facts("I_5", "acme/widgets", 4, false));
-        assert!(applied(&mut r, &other_number));
+        let old_slug = found("acme/widgets", "2026-11-17T15:00:00Z", facts("I_5", "acme/widgets", 4, false));
+        assert!(!applied(&mut r, &old_slug), "a read of the old slug is not about this report any more");
+        let other = ReadOutcome::Found(facts("I_5", "acme/gadgets", 17, false));
+        assert!(applied(&mut r, &read_at("acme/gadgets", 17, "2026-11-17T15:10:00Z", other)));
         assert_eq!(r.github.state, ReportState::Closed);
+        assert_eq!(r.github.stale.as_ref().map(|s| s.reason), Some(StaleReason::Identity));
     }
 
     #[test]

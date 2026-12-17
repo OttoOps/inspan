@@ -1030,8 +1030,8 @@ impl Wf {
             })
         };
         let stored = match self.store.new_issue_by_key(&issue_key(issue))? {
-            Some((seq, i)) if !other(&i) => Some((seq, i)),
-            _ => self.store.new_issues()?.into_iter().find(|(_, i)| moved_here(i) && !other(i)),
+            Some(found) => Some(found),
+            None => self.store.new_issues()?.into_iter().find(|(_, i)| moved_here(i) && !other(i)),
         };
         if let Some((seq, i)) = stored {
             let message = match i.dismissed_at {
@@ -1053,13 +1053,15 @@ impl Wf {
     }
 
     async fn backfill_thread(&self, key: &str) -> Result<()> {
-        let Some((_, i)) = self.store.new_issue_by_key(key)? else { return Ok(()) };
+        let Some((asked, i)) = self.store.new_issue_by_key(key)? else { return Ok(()) };
         if i.thread_link.is_some() && i.thread_title.is_some() {
             return Ok(());
         }
         let (link, title) = self.thread_meta(&i.thread).await;
         let _g = self.lock.lock().await;
-        let Some((seq, mut i)) = self.store.new_issue_by_key(key)? else { return Ok(()) };
+        let Some((seq, mut i)) = self.store.new_issue_by_key(key)?.filter(|(seq, _)| *seq == asked) else {
+            return Ok(());
+        };
         let before = (i.thread_link.clone(), i.thread_title.clone());
         i.thread_link = i.thread_link.or(link);
         i.thread_title = i.thread_title.or(title);
@@ -1113,9 +1115,6 @@ impl Wf {
         let _g = self.lock.lock().await;
         if let Some(v) = self.already_known(issue, node)? {
             return Ok(v);
-        }
-        if let Some(node) = node {
-            self.store.new_issue_set_aside_other(&issue_key(issue), node)?;
         }
         if let Some((seq, back)) = self.store.new_issue_restore_launched(&issue_key(issue), node)? {
             if back.dismissed_at.is_some() {
