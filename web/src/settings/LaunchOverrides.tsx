@@ -26,7 +26,7 @@ interface Edits {
 }
 
 function editorId(target: OverrideTarget) {
-  return target.kind === "repo" ? target.id.toLowerCase() : target.id;
+  return target.kind === "repo" ? target.id.replace(/[A-Z]/g, (c) => c.toLowerCase()) : target.id;
 }
 
 function afterWrite(drafts: Edits["drafts"], id: string, before: ModelsData, reply: ModelsData): Edits["drafts"] {
@@ -213,7 +213,7 @@ export function LaunchOverrides({ data, keep, applied }: Props) {
   return (
     <details className="md-targets" open={!!back}>
       <summary ref={summary}>Repository and project overrides ({targets.length})</summary>
-      <p className="meta">A project choice wins over its repository. A profile can replace either choice. A one-time launch choice wins for that launch.</p>
+      <p className="meta">Repository previews exclude project choices. A project choice wins over its repository. A profile can replace either choice. A one-time launch choice wins for that launch.</p>
       {!inline && <Feedback message={message} />}
       {problems.map((p) => (
         <p className="md-msg bad" key={p}>
@@ -224,13 +224,16 @@ export function LaunchOverrides({ data, keep, applied }: Props) {
       {targets.map((target) => {
         const row = editorId(target);
         const expanded = open === row;
-        const sample = target.projects.find((p) => labels.has(p.id));
+        const sample = target.projects.length > 1 && target.projects.find((p) => labels.has(p.id));
         return (
           <div className="md-target" key={row}>
             <button type="button" className="md-pair" aria-expanded={expanded} disabled={busy} onClick={() => setOpen(expanded ? null : row)}>
               <span>
                 <strong>{target.label}</strong>
-                <small>{target.kind === "repo" ? "Repository" : target.missing ? "Missing project" : "Project"}</small>
+                <small>
+                  {target.kind === "repo" ? "Repository" : target.missing ? "Missing project" : "Project"}
+                  {sample && ` · Preview for ${labels.get(sample.id)}`}
+                </small>
               </span>
               {roles.map((role) => {
                 const { effective, saved } = target[role];
@@ -254,9 +257,7 @@ export function LaunchOverrides({ data, keep, applied }: Props) {
                       ? "T3 no longer lists this project. You can clear its saved choices."
                       : `Only this project · ${target.key} · ${target.repo ?? "no origin"}`}
                 </p>
-                {target.projects.length > 1 && sample && (
-                  <p className="meta">Preview for {labels.get(sample.id)}. Other worktrees can inherit different choices after clearing.</p>
-                )}
+                {sample && <p className="meta">Other worktrees can inherit different choices after clearing.</p>}
                 {!target.editable && <p className="meta">This target is read-only.</p>}
                 {target.problems.map((p) => (
                   <p className="md-msg bad" key={p}>
