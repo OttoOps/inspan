@@ -3,5 +3,6 @@ import type { FileConflictBlock } from "./FileConflictBlock";
 import type { IssueRef } from "./IssueRef";
 import type { Milestone } from "./Milestone";
 import type { PrStackBlock } from "./PrStackBlock";
+import type { WaitReason } from "./WaitReason";
 
-export type BlockedIssue = { blockers: Array<IssueRef>, moreBlockers: boolean, external: boolean, blockedLabel?: boolean, unresolved?: Array<string>, prStack?: Array<PrStackBlock>, fileConflicts?: Array<FileConflictBlock>, repo: string, number: number, label: string, url: string, title: string, priority: string | null, profile?: string | null, milestone: Milestone | null, createdAt: string, parent: IssueRef | null, unblockedBy: Array<IssueRef>, };
+export type BlockedIssue = { blockers: Array<IssueRef>, moreBlockers: boolean, external: boolean, blockedLabel?: boolean, unresolved?: Array<string>, prStack?: Array<PrStackBlock>, fileConflicts?: Array<FileConflictBlock>, repo: string, number: number, label: string, url: string, title: string, priority: string | null, profile?: string | null, milestone: Milestone | null, createdAt: string, parent: IssueRef | null, unblockedBy: Array<IssueRef>, wait?: WaitReason | null, };

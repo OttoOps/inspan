@@ -1170,7 +1170,8 @@ impl Wf {
 
     async fn read_flow_view(&self, fresh: Fresh) -> Result<(FlowView, String)> {
         let before = self.store.flow_writes().ok();
-        let (view, at, writes, scan) = self.flow_view_at(fresh).await?;
+        let (mut view, at, writes, scan) = self.flow_view_at(fresh).await?;
+        self.explain_flow(&mut view)?;
         let writes = writes.or(before);
         let mut last = self.flow_last.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(writes) = writes
@@ -1283,6 +1284,9 @@ mod tests {
             parent_held: HashSet::new(),
             held_blockers: Vec::new(),
             stalled: HashMap::new(),
+            conflicts: None,
+            planning: None,
+            capacity: None,
             graph: nodes.map(|nodes| crate::flow::Graph {
                 nodes,
                 edges: Vec::new(),
@@ -1647,6 +1651,7 @@ mod tests {
                     created_at: NOW.into(),
                     parent: None,
                     unblocked_by: Vec::new(),
+                    wait: None,
                     key: String::new(),
                     node: None,
                 },
@@ -1657,6 +1662,7 @@ mod tests {
                 unresolved: Vec::new(),
                 pr_stack: Vec::new(),
                 file_conflicts: Vec::new(),
+                stacked: Vec::new(),
             }
         };
         let mut v = view(true, None);

@@ -182,6 +182,8 @@ pub struct FlowIssue {
     pub created_at: String,
     pub parent: Option<IssueRef>,
     pub unblocked_by: Vec<IssueRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait: Option<crate::flow_wait::WaitReason>,
     #[serde(skip)]
     pub(crate) key: String,
     #[serde(skip)]
@@ -248,6 +250,9 @@ pub struct BlockedIssue {
     pub pr_stack: Vec<PrStackBlock>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub file_conflicts: Vec<FileConflictBlock>,
+    #[serde(skip)]
+    #[cfg_attr(test, ts(skip))]
+    pub(crate) stacked: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -287,6 +292,12 @@ pub struct FlowView {
     pub(crate) held_blockers: Vec<(String, String)>,
     #[serde(skip)]
     pub(crate) stalled: HashMap<String, Option<String>>,
+    #[serde(skip)]
+    pub(crate) conflicts: Option<BTreeMap<String, HashSet<String>>>,
+    #[serde(skip)]
+    pub(crate) planning: Option<Box<FlowView>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capacity: Option<crate::flow_wait::FlowCapacity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub graph: Option<Graph>,
     #[serde(flatten)]
@@ -872,6 +883,7 @@ fn parse_node(repo: &str, n: &Value) -> Result<Read> {
         created_at: n["createdAt"].as_str().unwrap_or_default().to_string(),
         parent: issue_ref(&n["parent"]),
         unblocked_by: closed.into_iter().filter_map(issue_ref).collect(),
+        wait: None,
         key,
         node: node_id(n),
     };
@@ -2091,9 +2103,11 @@ fn plan_flow(
                 meta_ops.push(FlowMetaOp::DelSkip(key));
             }
             let mut blockers = r.open_blockers;
+            let mut stacked = Vec::new();
             for st in &r.pr_stack {
                 let stk = node_key(&st.repo, st.number);
                 if !blockers.iter().any(|b| node_key(&b.repo, b.number) == stk) {
+                    stacked.push(stk.clone());
                     let title = sc.known_refs.get(&stk).and_then(|(ir, _)| ir.title.clone());
                     blockers.push(IssueRef {
                         repo: st.repo.clone(),
@@ -2113,6 +2127,7 @@ fn plan_flow(
                 unresolved: r.unresolved_blockers,
                 pr_stack: r.pr_stack,
                 file_conflicts,
+                stacked,
             });
             continue;
         }
@@ -2147,16 +2162,19 @@ fn plan_flow(
         parent_held,
         held_blockers,
         stalled,
+        conflicts: None,
+        planning: None,
+        capacity: None,
         graph: None,
         rollups: Default::default(),
     };
     Ok(FlowPlan { view, meta_ops })
 }
 
-struct PickPlan {
-    offered: Vec<(FlowPick, String)>,
-    retire: Vec<(usize, &'static str)>,
-    picks: Vec<FlowIssue>,
+pub(crate) struct PickPlan {
+    pub(crate) offered: Vec<(FlowPick, String)>,
+    pub(crate) retire: Vec<(usize, &'static str)>,
+    pub(crate) picks: Vec<FlowIssue>,
 }
 
 pub(crate) fn conflicts_with_any(
@@ -2168,7 +2186,7 @@ pub(crate) fn conflicts_with_any(
     adj.get(key).is_some_and(|peers| peers.iter().any(|p| chosen.contains(p)))
 }
 
-fn plan_picks(
+pub(crate) fn plan_picks(
     launch: Launch,
     queue: &[FlowIssue],
     cards: &[(String, FlowPick)],
@@ -4263,8 +4281,9 @@ impl Wf {
     }
 
     pub async fn flow(&self, with_graph: bool) -> Result<Value> {
-        let built = self.flow_view_inner(with_graph, false, None, None, Fresh::Join).await?;
-        Ok(serde_json::to_value(built.view)?)
+        let mut view = self.flow_view_inner(with_graph, false, None, None, Fresh::Join).await?.view;
+        self.explain_flow(&mut view)?;
+        Ok(serde_json::to_value(view)?)
     }
 
     pub(crate) async fn flow_view(&self, with_graph: bool) -> Result<FlowView> {
@@ -4350,10 +4369,18 @@ impl Wf {
         };
         let reads = scan.reads.clone();
         let again = target.is_some().then(|| reads.clone());
+        let planning = match cfg.as_ref().filter(|c| c.queue_enabled()) {
+            Some(c) if !self.claimed_launches(&[]).is_empty() => {
+                let live = placed_by_node(self.open_tickets()?, scan.all.iter().map(|r| &r.issue));
+                Some(Box::new(self.flow_build(&config, c, reads.clone(), live, closed, sc, Build::Read)?))
+            }
+            _ => None,
+        };
         let mut view = match cfg.as_ref().filter(|c| c.queue_enabled()) {
             Some(c) => self.flow_build(&config, c, reads, tickets.clone(), closed, sc, Build::Read)?,
             None => self.flow_off_view(),
         };
+        view.planning = planning;
         let at = scan.at.clone();
         if !with_graph {
             return Ok(Built { view, triage: None, run: None, at, scan: scan.id, writes: scan.writes });
@@ -4422,6 +4449,9 @@ impl Wf {
             parent_held: HashSet::new(),
             held_blockers: Vec::new(),
             stalled: HashMap::new(),
+            conflicts: None,
+            planning: None,
+            capacity: None,
             graph: None,
             rollups: Default::default(),
         }
@@ -4740,6 +4770,7 @@ impl Wf {
             }
         }
         let mut view = plan.view;
+        view.conflicts = cfg.serialize_file_conflicts.then(|| sc.conflict_adj());
         view.runs = self.run_views(&view)?;
         Ok(view)
     }
@@ -4768,7 +4799,7 @@ impl Wf {
         closed
     }
 
-    fn flow_cards(&self) -> Result<Vec<(Card, FlowPick)>> {
+    pub(crate) fn flow_cards(&self) -> Result<Vec<(Card, FlowPick)>> {
         Ok(self.cards()?.into_iter().filter_map(|c| c.flow.clone().map(|p| (c, p))).collect())
     }
 
@@ -5489,6 +5520,7 @@ mod prop_tests {
             created_at,
             parent,
             unblocked_by: Vec::new(),
+            wait: None,
             key: format!("k-{repo}-{number}-{}", u.int_in_range(0..=9u8)?),
             node: None,
         })
@@ -5795,6 +5827,7 @@ mod prop_tests {
                 created_at: (*u.choose(CREATED_AT)?).to_string(),
                 parent: parent_ref.clone(),
                 unblocked_by,
+                wait: None,
                 key: key.clone(),
                 node: None,
             };
@@ -6219,6 +6252,7 @@ mod prop_tests {
                 created_at: "2026-10-01T00:00:00Z".into(),
                 parent: parent.map(|p| issue_ref_for("acme/widgets", p)),
                 unblocked_by: Vec::new(),
+                wait: None,
                 key: format!("k-{n}"),
                 node: None,
             },
@@ -6277,6 +6311,7 @@ mod prop_tests {
                 created_at: "2026-10-01T00:00:00Z".into(),
                 parent: parent.map(|p| issue_ref_for("acme/widgets", p)),
                 unblocked_by: Vec::new(),
+                wait: None,
                 key: format!("k-{n}"),
                 node: None,
             },
