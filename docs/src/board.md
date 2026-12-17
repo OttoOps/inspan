@@ -823,7 +823,8 @@ the window at 640 px and below. Like [the inspector](#the-inspector), it is moda
 dims, Tab and Shift+Tab stay inside it, and the close button, a click on the
 dimmed board, or `Esc` puts it away and returns focus to what opened it.
 Only one drawer is open at a time. Launch and Ask keep what you typed while
-closed. An answer that arrives while Ask is closed puts a green dot on the Ask
+closed, but closing drops any [This launch only](#this-launch-only) model
+choice. An answer that arrives while Ask is closed puts a green dot on the Ask
 button until you open Ask. Ctrl+Enter (Cmd+Enter on a Mac) in the Launch box
 launches.
 Launch takes GitHub, GitLab, and
@@ -915,6 +916,9 @@ sentence.
   text. Launching stays allowed. While any
   such model has a reserve above 0, the board rereads the models every
   minute, so the warning comes and goes with usage without a reload.
+  **This launch only**, after **Change**, picks the Ticket and Worker models
+  for the next launch alone and saves nothing; see
+  [This launch only](#this-launch-only).
   The model pickers in [Settings](#settings), which the **Change** links
   beside Launch and Ask open, offer two modes for both ticket launches and the
   ask box: a **specific model** (provider
@@ -1311,6 +1315,57 @@ title. On a touch screen, a long press opens a row's
 depends on who opened the board.
 
 A `handoff` or `closed` message marks a ticket done.
+
+### This launch only
+
+**This launch only**, after **Change** on the badge line, opens an editor
+inside the Launch drawer that picks the Ticket and Worker models for the
+launch you are about to send, without changing a setting. It shows one role
+at a time: pick **Ticket** or **Worker**, then one of three modes for it:
+
+- **Inherit**, the default, keeps that role's usual resolution for each
+  issue: the saved setting, a repository override, or a
+  [work profile](config.md#work-profiles).
+- **Pool** uses one of the pools configured in Inspan, picked when that
+  role launches, as a saved pool would be.
+- **Specific model** uses a provider instance, a model and an effort from
+  T3's `orchestrator_capabilities`, the same lists Settings offers.
+
+The two roles are independent, so you can change only the ticket, only its
+workers, or both. A Worker choice reaches the ticket's own PR workers,
+including workers it launches after a resume, and wins over the worker
+setting, repository overrides and profiles. Ask, the reviewer and other
+tickets are not affected.
+
+A role you changed shows its choice on its badge with a dashed outline and a
+hollow dot, distinct from the solid dot of a repository override, and its
+tooltip says what it replaces. A line under the badges states the scope
+before you launch, such as `This launch only, for all 3 issues: Worker.
+Saved settings stay as they are.`, and the editor lists the pair each issue
+will launch with. A role left on Inherit keeps its usual badge, including
+`mixed` when the typed issues resolve to different models. **Reset Ticket**
+or **Reset Worker** puts one role back to Inherit and leaves the other.
+**Done**, or `Esc` inside the editor, closes the editor and keeps the
+choices. Everything works by tap and keyboard, with no hover.
+
+The choices apply to every line of that launch and are kept with each line:
+a line the board's model resolves later, and the answer you give to a line's
+clarifying question, launch with the pair the line was sent with, even after
+the editor has moved on. A launch with no failed line clears the choices
+along with the box, and so does closing the drawer, so the next launch uses
+your saved settings.
+Neither ever writes to `workflow.json`, `config.json`, `.inspan.json` or
+`AGENTS.md`.
+
+An explicit choice is never swapped for another model. When the models
+refresh and an instance, model, effort or pool you chose is gone, its badge
+reads `unavailable` with a red dot, the editor shows the missing value
+marked `(unavailable)`, and Launch refuses to send until you pick another or
+reset the role. When the service refuses an explicit Ticket choice, that
+line's result says why and launches nothing, and the choice stays in the
+editor so you can change it. A Worker choice is checked when the ticket
+looks up its worker model: an unavailable one comes back as a problem with
+no model to use, so the ticket cannot fall back to the default.
 
 ### Focus
 
@@ -4883,7 +4938,7 @@ return the updated workflow view.
 | `POST /api/cards/{id}/dismiss` | Resolve without messaging |
 | `POST /api/cards/{id}/snooze` `{token, until, readyWhen?}` | Snooze the open card with that `token` until `until`, an ISO 8601 time still ahead, with an optional `readyWhen` of up to 500 characters; a second snooze replaces the first. Answers `{card, snoozedUntil, readyWhen}`; 400 for a missing `token`, a time that is not ahead or a field it does not know, and 404 when no open card has that id and `token` ([Snoozing a card](#snoozing-a-card)) |
 | `POST /api/cards/{id}/wake` `{token}` | Wake the snoozed card with that `token` now. Answers `{card, woke}`, with `woke: false` when the card was not snoozed |
-| `POST /api/launch` `{issues: [...]}` | `wf.launchTicket` for each (at most 20); each entry is an issue reference string or `{issue, project?, answer?}` with an explicit T3 project id or title, or `answer`, your reply to a question about that line. A Jira key in any case, bare or after a host, is an issue reference here and launches under its upper-case key. A string that is not an issue reference is read as [project shorthand](#what-the-page-shows) (`widgets issue 380`), and the rest go to the board's model. Each result echoes the entry as `issue` and adds `resolution`: `ref` for a reference, `shorthand` with the reference it became under `resolved`, `clarify` with `ok: false`, a `question` and `options` (`{project, title, issue}`, each launchable as `{issue, project}`), `model` with `pending: true`, `resolve` and `slot` while the model works, or `unresolved` with `ok: false` and a short `error` when nothing was launched. A `model` line is also pending while T3 has not confirmed the model's thread, which inspan resends. Lines sent again while the same lines are still with the model get that model's `resolve` back, and no second model starts. When T3 has not confirmed that model's thread yet, sending them again also resends it. An entry refused at the [ticket cap](config.md#the-ticket-cap) comes back with `ok: false`, `atCap: true` and the error card |
+| `POST /api/launch` `{issues: [...], modelOverrides?}` | `wf.launchTicket` for each (at most 20 nonblank entries); each entry is an issue reference string or `{issue, project?, answer?, modelOverrides?}` with an explicit T3 project id or title, or `answer`, your reply to a question about that line. `modelOverrides` is `{ticket?, worker?}`, the [This launch only](#this-launch-only) choices, and each role is `{mode: "inherit"}` (the same as leaving it out), `{mode: "pool", pool}` or `{mode: "model", provider, model, effort?}`, with `provider` the exact provider instance id. The body's `modelOverrides` applies to every entry, and an entry's own replaces it whole, so `{}` on an entry inherits both roles. A blank value or an unknown field is 400. Nothing is written to any config. A line launched with an explicit Ticket choice reports `modelSource: "launch"`, plus `pool` for a pool pick, and fails with `ok: false` and an `error` when that choice is unavailable, never falling back. A Jira key in any case, bare or after a host, is an issue reference here and launches under its upper-case key. A string that is not an issue reference is read as [project shorthand](#what-the-page-shows) (`widgets issue 380`), and the rest go to the board's model. Each result echoes the entry as `issue` and adds `resolution`: `ref` for a reference, `shorthand` with the reference it became under `resolved`, `clarify` with `ok: false`, a `question` and `options` (`{project, title, issue}`, each launchable as `{issue, project}`), `model` with `pending: true`, `resolve` and `slot` while the model works, or `unresolved` with `ok: false` and a short `error` when nothing was launched. A `model` line is also pending while T3 has not confirmed the model's thread, which inspan resends. Lines sent again while the same lines are still with the model get that model's `resolve` back, and no second model starts. When T3 has not confirmed that model's thread yet, sending them again also resends it. An entry refused at the [ticket cap](config.md#the-ticket-cap) comes back with `ok: false`, `atCap: true` and the error card |
 | `GET /api/launch/{id}` | The lines that `POST /api/launch` gave the board's model under `resolve` `id` (404 for no such id): `{id, done, results}`, one result per line in `slot` order. The id is `l<n>`, or the launch's request id when T3 had not confirmed the model's thread, and that request id keeps answering after T3 confirms it. A line still waiting keeps `pending: true`, and its `resolve` becomes `l<n>` once T3 confirms the thread. If T3 has not confirmed the model's brief, because inspan stopped before sending it or T3 did not answer, inspan sends it again on its next pass under the same request id, which lets T3 recognize a repeat, and the lines stay pending until T3 confirms it. When T3 refuses to launch the model's thread, each line carries an `error`. A launched line has `resolution: "model"` and `launches`, one launch result per issue the model named, each with `resolved`. A line the model could not place is `clarify` or carries an `error` |
 | `POST /api/ask` `{question}` | Ask a scratch thread about the board, or for work it launches with `wf.dispatch`, using `board.askPool` or `board.askInstanceId`/`askModel`/`askEffort`; returns the ask view with `instanceId`, `model`, `effort`, `modelSource` (and `pool`, `reason` for pools) |
 | `GET /api/usage-stats?window=` | The `wf.usageStats({ window })` view of [launch routing](#launch-routing), computed fresh, which the [routing panel](#the-routing-panel) reads. `window` is optional: `all`, or a count of `m`, `h` or `d` such as `24h` (the default), and may be percent-encoded. Any other query parameter, a repeated `window`, or a bad duration is a 400 |
