@@ -8516,7 +8516,8 @@ async fn a_mixed_launch_batch_resolves_its_free_text_lines_with_the_board_model(
     assert_eq!(
         status["results"][1],
         json!({"ok": false, "issue": lines[2], "resolution": "clarify", "question": "Which project holds issue 380?",
-               "options": [{"project": "p-twin", "title": "p-twin", "issue": "other/widgets#380"}]})
+               "options": [{"project": "p-twin", "title": "p-twin", "issue": "other/widgets#380"}],
+               "resolve": "l1", "slot": 1})
     );
     assert!(s.h.fake.organized().contains(&json!({"threadId": "launch:2", "action": "archive"})));
     assert_eq!(s.get("/api/state").await["asks"], json!([]));
@@ -8783,7 +8784,13 @@ async fn an_unconfirmed_launch_resolver_is_followed_through_its_handle_to_the_an
         status["results"][1],
         json!({"ok": false, "issue": lines[1], "resolution": "clarify", "question": "Is it #380 or #381?",
                "options": [{"project": "p-widgets", "title": "p-widgets", "issue": "acme/widgets#380"},
-                           {"project": "p-widgets", "title": "p-widgets", "issue": "acme/widgets#381"}]})
+                           {"project": "p-widgets", "title": "p-widgets", "issue": "acme/widgets#381"}],
+               "resolve": "l1", "slot": 1})
+    );
+    assert_eq!(
+        (&status["results"][0]["resolve"], &status["results"][0]["slot"]),
+        (&json!("l1"), &json!(0)),
+        "{status}"
     );
     let by_seq: Value = s.get("/api/launch/l1").await;
     assert_eq!(by_seq["results"], status["results"]);

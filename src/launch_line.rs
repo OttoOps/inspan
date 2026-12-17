@@ -492,6 +492,8 @@ fn line_view(
             });
         }
         r["issue"] = line["line"].clone();
+        r["resolve"] = json!(handle);
+        r["slot"] = json!(slot);
         return r;
     }
     json!({"ok": false, "pending": true, "issue": line["line"], "resolution": "model",
