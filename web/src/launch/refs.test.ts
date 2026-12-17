@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ModelsView } from "../api/board";
-import { askModelLine, launchEntries, launchRef, launchShorthand, matchOverrides, parseIssueRef, projectOptions, resolveIssueProject, shorthandProject, unresolvedRefs, type ModelPart } from "./refs";
+import { askModelLine, launchEntries, launchRef, launchShorthand, matchOverrides, parseIssueRef, projectOptions, refIdentity, resolveIssueProject, shorthandProject, unresolvedRefs, type ModelPart } from "./refs";
 
 const text = (parts: ModelPart[]) => parts.map((p) => p.s).join("");
 
@@ -58,6 +58,17 @@ describe("parseIssueRef", () => {
 describe("launchEntries", () => {
   it("splits lines, and splits a line only when every token is a ref", () => {
     expect(launchEntries("acme/widgets#1, acme/widgets#2\n\n  widgets   issue 41,\nPROJ-1")).toEqual(["acme/widgets#1", "acme/widgets#2", "widgets issue 41", "PROJ-1"]);
+  });
+});
+
+describe("refIdentity", () => {
+  it("keeps a Jira context path's case and folds the host and key", () => {
+    expect(refIdentity("https://jira.example.com/Jira/browse/OPS-9")).not.toBe(refIdentity("https://jira.example.com/jira/browse/OPS-9"));
+    expect(refIdentity("https://JIRA.example.com/jira/browse/ops-9")).toBe(refIdentity("https://jira.example.com/jira/browse/OPS-9"));
+  });
+
+  it("treats a GitHub issue the same however it is written", () => {
+    expect(refIdentity("https://github.com/Acme/Widgets/issues/5")).toBe(refIdentity("acme/widgets#5"));
   });
 });
 

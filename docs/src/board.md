@@ -713,12 +713,13 @@ issues, initiatives or runs the board holds:
   the open flow runs, a button that moves focus to Flow runs. While the filter
   is on, the waiting count reads visible/total, as the column does. A count
   with nothing to go to is plain text.
-- **Plan work,** which opens Launch, and **Dependencies** and **Routing**,
-  which move focus to the Dependency graph and open Launch routing.
+- **Plan work,** which opens [the planner](#planning-work), and
+  **Dependencies** and **Routing**, which move focus to the Dependency graph
+  and open Launch routing.
 
 Switching to Queue & Graph with `3`, `g` then `q`, or the telemetry line's
 Queue link puts focus on the summary at the top of the page; its tab keeps
-focus on the tab. Plan work and the title open drawers, so Back or `Esc` closes them and puts focus back
+focus on the tab. Plan work opens a dialog and the title a drawer, so Back or `Esc` closes them and puts focus back
 on the button that opened them.
 
 Under the summary, its panels, each the full width of the page, run top to
@@ -2951,6 +2952,100 @@ is open. These reads reuse a flow read under 20 seconds old when no flow write
 came after it. Refresh reads it again from GitHub now. A GitHub error shows under the panel. The
 panel is gone while the config has no `flow` block, and the page then reads
 nothing for it.
+
+### Planning work
+
+**Plan work** in the Queue summary opens the planner, a dialog that fills the
+screen on a phone. It queues issues or launches them now without the
+dependency graph, and it changes nothing until you press an action.
+
+The top of the planner says how work starts under the current config:
+
+- what `flow.launch` does when a flow slot frees: `ask` raises a launch card
+  in Needs you for the first ready issue in the queue, while an active flow
+  run's members launch with no card, `auto` launches the first ready issue
+  with no card, so adding an issue to the queue can start work on its own,
+  and `off` starts nothing;
+- how an issue joins the queue: through the `flow.optIn.label` label, plus
+  any other opt-in filter such as a milestone, through a milestone the board
+  cannot set, or, with no `flow.optIn`, by being open in a covered
+  repository;
+- that the flow takes ready issues by priority, milestone due date and age,
+  and that the order you pick issues in changes nothing.
+
+With the flow queue off or not enabled, it says there is no queue to add to
+and only Launch now starts work. When the last flow read failed or came back
+stale, it says the policy may be out of date, holds Add to the queue, and
+offers **Read the flow again**.
+
+**Issue, URL or search** takes `owner/repo#41`, a GitHub, GitLab or Jira
+issue URL, or a Jira key such as `PROJ-123`, several at once separated by
+spaces, commas or new lines (a comma inside one issue URL stays part of
+it), or words to search the flow's open issues. The list under
+it shows up to 40 matches from the flow's last read, which includes the
+dependency graph of a `flow` block without `maxTickets`, each with its
+reference, title and place (Ready,
+Waiting, Skipped, Running, Not queued or Open); tap or click one to pick it,
+and again to drop it. `Enter` picks the typed references, or picks or drops
+the only match.
+
+Each picked issue shows:
+
+- its full `owner/repo#n` reference, so two repositories with the same
+  short name stay apart;
+- its place: its position in Ready among the issues no flow run holds, or
+  the flow run that holds it (a paused run holds it until the run resumes
+  or is cancelled), what holds it in Blocked by dependency
+  (blockers, stacked pull requests, file conflicts or unresolved
+  references), skipped, held, not in the queue, running, closed, outside
+  the covered repositories, or missing from the last flow read;
+- its open blockers, and its ordering inputs: priority, milestone and due
+  date, and, for an issue already in the queue, when it was opened;
+- whether it can be added to the queue and whether it can launch now, with
+  the reason when it cannot;
+- the alternatives when it cannot: an issue outside the covered repositories
+  can still launch now, and joins the queue once its repository is in
+  `flow.repos` or `flow.includeRepos`; an issue missing from the last read
+  offers **Read the flow again**, which says so when GitHub could not be read
+  and the planner still shows the last read; an issue that has the opt-in
+  label but misses the `flow.optIn.milestone` says to set the milestone; a
+  Jira or GitLab issue offers **Open in Launch**, which closes the planner
+  and fills it into Launch.
+
+An issue with sub-issues is still one issue here: adding or launching it acts
+on it alone. Its details, linked from the planner, hold **Launch epic…** for
+a [flow run](#launching-a-lane-or-an-epic) over its sub-issues. With several
+issues picked, the planner says each action acts on every issue on its own,
+and that they are not an epic or a run.
+
+Under the picked issues, the planner describes what each action would do with
+the current picks:
+
+- **Add to the queue** adds the opt-in label to each issue that can take it,
+  through `POST /api/flow/bulk` with `addToFlow`. The issues join the queue in
+  the flow's own order, and the description says what happens when one is
+  first in line with a slot free under the current `flow.launch`. While the
+  board is reading the flow again, Add to the queue waits for that read, so
+  it never acts on a launch policy the new read could change. Add to the
+  queue adds only the label, so an issue that also misses another opt-in
+  filter, such as the milestone, stays out of the queue until it meets it.
+- **Launch now** starts a ticket for each issue that can launch, through
+  `POST /api/flow/bulk` with `launch`, outside the queue's order and whatever
+  `flow.launch` says. The description gives the free ticket slots: the
+  planner sends the issues in the order you picked them, and the board
+  refuses the rest once it reaches its [ticket cap](config.md#the-ticket-cap).
+  An issue held by blockers or conflicts launches anyway, and the description
+  names it.
+
+Each issue then shows its own result, and the footer sums them up. When some
+failed, **Retry N failed** sends the same action again for those issues only.
+When no reply comes back, each issue says it may or may not have applied.
+A launch that T3 has not confirmed says so, since the board sends it again
+itself. Neither offers a retry, and the planner will not send that action for
+the issue again, whatever the other action does meanwhile, until you remove it
+from the plan and pick it again. Closing the planner during a write or a
+**Read the flow again** keeps the picks, and the results show when you open
+it again.
 
 ### Launching a lane or an epic
 

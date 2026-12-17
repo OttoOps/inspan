@@ -447,12 +447,12 @@ test("lands keyboard entry on the summary at the top of Queue", async ({ page })
   expect(await page.locator(".stack").evaluate((el) => el.scrollTop)).toBe(0);
 });
 
-test("opens Launch from Plan work, and Back returns to it", async ({ page }) => {
+test("opens the planner from Plan work, and Back returns to it", async ({ page }) => {
   await serveQueue(page, busy());
   await page.goto("#queue");
   const plan = lead(page).getByRole("button", { name: /^Plan work/ });
   await plan.click();
-  const drawer = page.getByRole("dialog", { name: /Launch tickets/ });
+  const drawer = page.getByRole("dialog", { name: "Plan work" });
   await expect(drawer).toBeVisible();
   await page.goBack();
   await expect(drawer).toHaveCount(0);
@@ -584,5 +584,6 @@ test("explains a flow queue that is off and still offers Plan work", async ({ pa
   await expect(l.getByRole("button", { name: /waiting|open runs?/ })).toHaveCount(0);
   await expect(l.getByRole("button", { name: "Routing: go to Launch routing" })).toHaveCount(0);
   await l.getByRole("button", { name: /^Plan work/ }).click();
-  await expect(page.getByRole("dialog", { name: /Launch tickets/ })).toBeVisible();
+  const dlg = page.getByRole("dialog", { name: "Plan work" });
+  await expect(dlg.getByRole("region", { name: "How work starts" })).toHaveText(/The flow queue is off, so there is no queue to add to/);
 });

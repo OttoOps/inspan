@@ -3,6 +3,7 @@ import { cardKey } from "../api/board";
 import { FilterBar } from "../filter/FilterBar";
 import { FilterProvider } from "../filter/FilterProvider";
 import { RunProvider } from "../graph/RunDialog";
+import { PlanProvider, usePlan } from "../panes/PlanWork";
 import { ComposerProvider, useComposer } from "../launch/ComposerProvider";
 import { PaneNavContext, PaneNavHost, PaneNavHostContext } from "../layout/nav";
 import { firstRow, focusStop, openerOf as rowOpener, stopsIn } from "../layout/rowNav";
@@ -106,7 +107,9 @@ export function App({ initialPrefs, storage, loopback = isLoopbackHost(window.lo
                 <SettingsProvider loopback={loopback}>
                   <ComposerProvider>
                     <RunProvider>
-                      <Shell initialPrefs={initialPrefs} storage={storage} themes={themes} openVsx={openVsx} themeSessions={themeSessions} reveal={reveal} canReveal={canReveal} view={view} setView={setView} leave={leave} />
+                      <PlanProvider>
+                        <Shell initialPrefs={initialPrefs} storage={storage} themes={themes} openVsx={openVsx} themeSessions={themeSessions} reveal={reveal} canReveal={canReveal} view={view} setView={setView} leave={leave} />
+                      </PlanProvider>
                     </RunProvider>
                   </ComposerProvider>
                 </SettingsProvider>
@@ -316,6 +319,9 @@ function Shell({ initialPrefs, storage, themes, openVsx, themeSessions, reveal, 
   }, [boardStore]);
   const closeComposer = composer.close;
   const composerOpen = composer.open;
+  const plan = usePlan();
+  const planOpen = !!plan?.open;
+  const closePlan = plan?.close;
   const dict = useDictation();
   const boards = useBoardStore();
 
@@ -334,7 +340,7 @@ function Shell({ initialPrefs, storage, themes, openVsx, themeSessions, reveal, 
   const composerSeen = useOnceTrue(composer.open);
   const [stashed] = useState(settingsWaiting);
   const settingsSeen = useOnceTrue(settings.open || stashed);
-  const drawerOpen = inspector.current !== null || composer.open;
+  const drawerOpen = inspector.current !== null || composer.open || planOpen;
   const openedOn = useRef(view);
   const wasOpen = useRef(false);
   if (drawerOpen && !wasOpen.current) openedOn.current = view;
@@ -357,6 +363,10 @@ function Shell({ initialPrefs, storage, themes, openVsx, themeSessions, reveal, 
         const stays = !!focusEntry.current?.open && inspector.current !== null;
         leaveRef.current(true);
         return stays ? true : undefined;
+      }
+      if (planOpen) {
+        closePlan?.(true);
+        return;
       }
       closeInspector(true);
       closeComposer(true);
