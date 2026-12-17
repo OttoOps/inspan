@@ -130,7 +130,10 @@
 .cmp-out li.good { color: var(--fg); }
 .cmp-out li.bad, .cmp-out .err { color: var(--red-text); }
 .cmp-out li.wait, .cmp-out li.note { color: var(--fg-2); }
+.cmp-out li.wait { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
 .cmp-out li.clarify { display: grid; gap: 6px; padding: 8px; border: 1px solid var(--border); border-radius: var(--r-md); }
+.cmp-out .lpair { font-size: 12px; line-height: 16px; color: var(--fg-2); }
+.cmp-out li.wait .lpair { order: 3; flex-basis: 100%; }
 .lopts { display: flex; flex-wrap: wrap; gap: 6px; }
 .lans { display: flex; flex-wrap: wrap; gap: 6px; }
 .lans input { flex: 1 1 180px; min-width: 0; height: 32px; padding: 0 8px; border: 1px solid var(--border-strong); border-radius: var(--r-md); background: var(--surface); color: var(--fg); font: inherit; }

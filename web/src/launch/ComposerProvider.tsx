@@ -32,8 +32,8 @@ export const SLOTS: Record<ComposerMode, string> = { launch: "launch", ask: "ask
 
 export type OutRow =
   | { k: "head"; id: string; text: string }
-  | { k: "wait"; id: string; issue: string; resolve: string; slot: number; models: ModelOverrides | null }
-  | { k: "clarify"; id: string; r: LaunchResult; models: ModelOverrides | null }
+  | { k: "wait"; id: string; issue: string; resolve: string; slot: number; models: ModelOverrides | null; at: string }
+  | { k: "clarify"; id: string; r: LaunchResult; models: ModelOverrides | null; at: string }
   | { k: "good"; id: string; r: LaunchResult }
   | { k: "bad"; id: string; text: string }
   | { k: "note"; id: string; text: string };
@@ -70,10 +70,10 @@ export interface ComposerApi {
   replacePicks(picks: ReadonlyMap<string, string>): void;
   setOnce(role: LaunchRole, m: LaunchModel): void;
   resetOnce(role?: LaunchRole): void;
-  setRows(rows: OutRow[]): void;
+  failed(text: string): void;
   swapRow(id: string, r: LaunchResult): void;
   dropRow(id: string): void;
-  launched(r: LaunchResults, models?: ModelOverrides | null): void;
+  launched(r: LaunchResults, models?: ModelOverrides | null, sent?: Date): void;
   announce(text: string, urgent?: boolean): void;
   takeFrom(): HTMLElement | null;
 }
@@ -109,10 +109,35 @@ export function launchFailure(x: { issue: string; error?: string | null }): stri
   return `${x.issue}: ${String(x.error || "failed").replace(/\.$/, "")}`;
 }
 
-export function rowsOf(x: LaunchResult, models: ModelOverrides | null = null): OutRow[] {
+const sidFor = (x: { resolve?: string | null; slot?: number | null }) => (x.resolve && x.slot != null ? `${x.resolve}\u0000${x.slot}` : null);
+
+const sidOf = (row: OutRow) => (row.k === "wait" ? sidFor(row) : row.k === "clarify" ? sidFor(row.r) : null);
+
+const SENT_AT = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" });
+
+function oneEach(rows: readonly OutRow[]): OutRow[] {
+  const seen = new Set<string>();
+  return rows.filter((row) => {
+    const s = sidOf(row);
+    if (s === null) return true;
+    if (seen.has(s)) return false;
+    seen.add(s);
+    return true;
+  });
+}
+
+function tidyRows(rows: readonly OutRow[]): OutRow[] {
+  return rows.filter((row, i) => row.k !== "head" || (i + 1 < rows.length && rows[i + 1]!.k !== "head"));
+}
+
+function nextLaunchRows(prev: readonly OutRow[], fresh: readonly OutRow[]): OutRow[] {
+  return [{ k: "head", id: rid(), text: "Launch results" }, ...fresh, { k: "head", id: rid(), text: "Earlier launches" }, ...prev.filter((row) => row.k === "wait" || row.k === "clarify")];
+}
+
+export function rowsOf(x: LaunchResult, models: ModelOverrides | null = null, at = ""): OutRow[] {
   if (unconfirmed(x)) return [{ k: "note", id: rid(), text: unconfirmedText(x) }];
-  if (x.pending) return [{ k: "wait", id: rid(), issue: x.issue, resolve: String(x.resolve), slot: Number(x.slot ?? 0), models }];
-  if (x.resolution === "clarify") return [{ k: "clarify", id: rid(), r: x, models }];
+  if (x.pending) return [{ k: "wait", id: rid(), issue: x.issue, resolve: String(x.resolve), slot: Number(x.slot ?? 0), models, at }];
+  if (x.resolution === "clarify") return [{ k: "clarify", id: rid(), r: x, models, at }];
   return launchDone(x).map((y): OutRow => {
     if (y.ok) return { k: "good", id: rid(), r: y };
     if (y.pending) return { k: "note", id: rid(), text: unconfirmedText({ ...y, issue: y.label || x.issue }) };
@@ -155,8 +180,9 @@ export function ComposerProvider({ children }: { children: ReactNode }) {
   const [unread, setUnread] = useState(false);
   const from = useRef<HTMLElement | null>(null);
   const gen = useRef(0);
-  const polls = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const polls = useRef(new Map<string, { t: ReturnType<typeof setTimeout> | null }>());
   const answered = useRef<Set<string> | null>(null);
+  const closed = useRef(new Set<string>());
 
   const announce = useCallback((text: string, urgent = false) => setSaid((s) => ({ text, urgent, n: s.n + 1 })), []);
 
@@ -228,23 +254,21 @@ export function ComposerProvider({ children }: { children: ReactNode }) {
 
   const rowsNow = useRef<readonly OutRow[]>([]);
   const put = useCallback((next: readonly OutRow[]) => {
-    rowsNow.current = next;
-    setRowsState(next);
+    const rows = tidyRows(oneEach(next));
+    rowsNow.current = rows;
+    setRowsState(rows);
+    for (const [id, p] of polls.current) {
+      if (p.t === null || rows.some((row) => row.k === "wait" && row.resolve === id)) continue;
+      clearTimeout(p.t);
+      polls.current.delete(id);
+    }
   }, []);
 
   const stopPolls = useCallback(() => {
-    for (const t of polls.current.values()) clearTimeout(t);
+    gen.current += 1;
+    for (const p of polls.current.values()) clearTimeout(p.t ?? undefined);
     polls.current.clear();
   }, []);
-
-  const setRows = useCallback(
-    (next: OutRow[]) => {
-      gen.current += 1;
-      stopPolls();
-      put(next);
-    },
-    [stopPolls, put],
-  );
 
   const sayLaunch = useCallback(
     (y: LaunchResult) => {
@@ -260,19 +284,25 @@ export function ComposerProvider({ children }: { children: ReactNode }) {
   const poll = useCallback(
     (id: string, mine: number) => {
       if (polls.current.has(id)) return;
+      const me: { t: ReturnType<typeof setTimeout> | null } = { t: null };
+      polls.current.set(id, me);
+      const live = () => mine === gen.current && polls.current.get(id) === me;
       const tick = async () => {
-        polls.current.delete(id);
-        if (mine !== gen.current) return;
+        me.t = null;
+        if (!live()) return;
         let r: LaunchResults | null = null;
         try {
           r = await store.launchStatus(id);
         } catch {
           r = null;
         }
-        if (mine !== gen.current) return;
+        if (!live()) return;
         let waiting = false;
+        let gone = false;
         const done: LaunchResult[] = [];
+        const moved = new Set<string>();
         const out: OutRow[] = [];
+        const asked = new Set(rowsNow.current.flatMap((row) => (row.k === "clarify" && sidOf(row) ? [sidOf(row)] : [])));
         for (const row of rowsNow.current) {
           if (row.k !== "wait" || row.resolve !== id) {
             out.push(row);
@@ -281,45 +311,81 @@ export function ComposerProvider({ children }: { children: ReactNode }) {
           const y = r?.results?.[row.slot];
           if (y && (!y.pending || unconfirmed(y))) {
             const full = { ...y, issue: y.issue || row.issue };
+            const s = sidFor(full);
+            if (s && (closed.current.has(s) || (full.resolution === "clarify" && asked.has(s)))) {
+              gone = true;
+              continue;
+            }
+            if (s && full.resolution !== "clarify") closed.current.add(s);
             done.push(full);
-            out.push(...rowsOf(full, row.models));
+            out.push(...rowsOf(full, row.models, row.at));
+          } else if (y?.resolve && String(y.resolve) !== id) {
+            const to = { ...row, resolve: String(y.resolve) };
+            gone = true;
+            if (closed.current.has(sidOf(to)!) || asked.has(sidOf(to))) continue;
+            moved.add(to.resolve);
+            out.push(to);
           } else {
             waiting = true;
             out.push(row);
           }
         }
-        if (done.length) put(out);
+        if (done.length || moved.size || gone) put(out);
         for (const y of done) sayLaunch(y);
-        if (waiting) polls.current.set(id, setTimeout(tick, LAUNCH_POLL_MS));
+        for (const next of moved) poll(next, gen.current);
+        if (waiting) me.t = setTimeout(tick, LAUNCH_POLL_MS);
+        else polls.current.delete(id);
       };
-      polls.current.set(id, setTimeout(tick, LAUNCH_POLL_MS));
+      me.t = setTimeout(tick, LAUNCH_POLL_MS);
     },
     [store, put, sayLaunch],
   );
 
   const launched = useCallback(
-    (r: LaunchResults, models: ModelOverrides | null = null) => {
+    (r: LaunchResults, models: ModelOverrides | null = null, sent = new Date()) => {
       const unresolved = r.results.some((x) => !x.ok && x.resolution === "unresolved");
-      setRows([{ k: "head", id: rid(), text: "Launch results" }, ...r.results.flatMap((x) => rowsOf(x, models)), ...(unresolved ? [{ k: "note" as const, id: rid(), text: LAUNCH_FORMS }] : [])]);
-      const mine = gen.current;
-      for (const id of new Set(r.results.filter((x) => x.pending && x.resolve).map((x) => String(x.resolve)))) poll(id, mine);
+      const at = SENT_AT.format(sent);
+      const prev = rowsNow.current;
+      const open = new Map(prev.flatMap((p) => ((p.k === "clarify" || p.k === "wait") && sidOf(p) ? [[sidOf(p), p] as const] : [])));
+      const fresh = r.results.flatMap((x) => {
+        const s = sidFor(x);
+        if (s && !x.pending && x.resolution !== "clarify") closed.current.add(s);
+        else if (s) closed.current.delete(s);
+        const old = s ? open.get(s) : undefined;
+        if (old?.k === "clarify" || (old?.k === "wait" && x.pending)) return [old];
+        return rowsOf(x, old?.models ?? models, old?.at ?? at);
+      });
+      const taken = new Set(r.results.map(sidFor));
+      const kept = prev.filter((p) => !fresh.includes(p) && !(p.k === "wait" && taken.has(sidOf(p))));
+      put(nextLaunchRows(kept, [...fresh, ...(unresolved ? [{ k: "note" as const, id: rid(), text: LAUNCH_FORMS }] : [])]));
+      for (const id of new Set(rowsNow.current.flatMap((row) => (row.k === "wait" ? [row.resolve] : [])))) poll(id, gen.current);
     },
-    [setRows, poll],
+    [put, poll],
   );
+
+  const failed = useCallback((text: string) => put(nextLaunchRows(rowsNow.current, [{ k: "bad", id: rid(), text }])), [put]);
 
   const swapRow = useCallback(
     (id: string, r: LaunchResult) => {
       const was = rowsNow.current.find((row) => row.id === id);
       if (!was) return;
-      const models = was.k === "wait" || was.k === "clarify" ? was.models : null;
-      put(rowsNow.current.flatMap((row) => (row.id === id ? rowsOf(r, models) : [row])));
+      const open = was.k === "wait" || was.k === "clarify" ? was : null;
+      if (sidOf(was)) closed.current.add(sidOf(was)!);
+      put(rowsNow.current.flatMap((row) => (row.id === id ? rowsOf(r, open?.models ?? null, open?.at) : [row])));
       if (r.pending && r.resolve) poll(String(r.resolve), gen.current);
       sayLaunch(r);
     },
     [put, poll, sayLaunch],
   );
 
-  const dropRow = useCallback((id: string) => put(rowsNow.current.filter((row) => row.id !== id)), [put]);
+  const dropRow = useCallback(
+    (id: string) => {
+      const was = rowsNow.current.find((row) => row.id === id);
+      if (was && sidOf(was)) closed.current.add(sidOf(was)!);
+      put(rowsNow.current.filter((row) => row.id !== id));
+    },
+    [put],
+  );
 
   useEffect(() => () => stopPolls(), [stopPolls]);
 
@@ -388,14 +454,14 @@ export function ComposerProvider({ children }: { children: ReactNode }) {
       replacePicks: (next) => setPicks(new Map(next)),
       setOnce: (role, m) => setOnceState((p) => ({ ...p, [role]: m })),
       resetOnce: (role) => setOnceState((p) => (role ? { ...p, [role]: NO_ONCE[role] } : NO_ONCE)),
-      setRows,
+      failed,
       swapRow,
       dropRow,
       launched,
       announce,
       takeFrom: () => from.current,
     }),
-    [open, mode, unread, focus, drafts, picks, once, rows, said, show, toggle, close, setMode, launchRef, setRows, swapRow, dropRow, launched, announce],
+    [open, mode, unread, focus, drafts, picks, once, rows, said, show, toggle, close, setMode, launchRef, failed, swapRow, dropRow, launched, announce],
   );
 
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>;
