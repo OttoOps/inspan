@@ -709,6 +709,7 @@ async fn closing_reads_take_a_hundred_issues_a_pass_in_turn() {
                     at: at(0),
                     dismissed_at: None,
                     restored_at: None,
+                    github: Default::default(),
                 },
             )
             .unwrap();

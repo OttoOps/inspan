@@ -250,6 +250,7 @@ impl Wf {
             at: at.to_string(),
             dismissed_at: None,
             restored_at: None,
+            github: Default::default(),
         })
     }
 

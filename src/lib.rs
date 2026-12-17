@@ -67,6 +67,7 @@ pub mod pools;
 pub mod reach;
 pub mod reconcile;
 pub mod release;
+pub mod report_state;
 pub mod review_text;
 pub mod routing;
 pub mod sandbox;

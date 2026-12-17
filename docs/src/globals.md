@@ -206,7 +206,11 @@ parent and a child, and the service keeps every link and message in its store.
   returns `{ added, message, issue }`. When the issue is already on the list,
   dismissed or not, or already has a board ticket, the call adds nothing. Its
   result then has `added: false`, a `reason` of `reported` or `ticket`, the
-  existing `issue` or `ticket`, and a `message` that says which. Passing any of
+  existing `issue` or `ticket`, and a `message` that says which. When a
+  ticket's launch for the issue was dropped before the ticket joined, the call
+  brings back the first entry with its id, thread and time, and returns
+  `added: true` with `restored: true`, or `added: false` with
+  `reason: "reported"` when that entry was dismissed. Passing any of
   `blockedBy`, `parent`, `track`, or `priority` enables GitHub wiring by default
   unless `sync` is `false`. Each entry in `blockedBy` or `parent` accepts `#N`,
   `owner/repo#N`, or a GitHub issue URL, `track` takes a flow track slug, and
