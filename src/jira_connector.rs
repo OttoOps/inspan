@@ -90,10 +90,13 @@ fn self_other_issue(issue: &Value) -> Option<String> {
     let named = link.path_segments()?.rfind(|p| !p.is_empty())?;
     let key = issue["key"].as_str()?;
     let id = issue["id"].as_str();
-    let same = named.eq_ignore_ascii_case(key)
-        || id == Some(named)
-        || (id.is_none() && named.bytes().all(|b| b.is_ascii_digit()));
-    (!same).then(|| format!("the issue's self link names issue {named:?}, not {key} or its id"))
+    let same = named.eq_ignore_ascii_case(key) || id == Some(named);
+    (!same).then(|| match id {
+        Some(_) => format!("the issue's self link names issue {named:?}, not {key} or its id"),
+        None => {
+            format!("the issue's self link names issue {named:?}, not {key}; pass the issue's id with its self link")
+        }
+    })
 }
 
 fn truncated_gaps(names: &[String]) -> Result<Vec<Gap>, String> {
@@ -156,7 +159,7 @@ fn ask_text(req: &JiraRequest, again: bool) -> String {
         "{lead}Jira read request {id}: the service can't read {key} on {site}. Read {url} through your approved \
          Jira connector, then answer in execute:\n\
          async () => wf.jira.answer({{ request: \"{id}\", ref: \"{url}\", site: \"{site}\", issue: <Jira's REST answer for {key}> }})\n\
-         Pass key, self and the fields summary, description, status, parent, subtasks and issuelinks, at most 1 MiB \
+         Pass id, key, self and the fields summary, description, status, parent, subtasks and issuelinks, at most 1 MiB \
          as JSON, and list in truncated any of those fields the connector cut short or paged. In place of issue, \
          answer httpStatus 401, 403 or 404 when Jira refuses it, error \"noConnector\" when you have no approved Jira \
          connector for {site}, or error \"failed\" when the connector fails. Keep tokens and credentials out of the \
@@ -320,7 +323,7 @@ impl Wf {
             let size = serde_json::to_vec(issue)?.len();
             if size > MAX_ANSWER {
                 let detail = format!(
-                    "the issue is {size} bytes as JSON, over the {MAX_ANSWER}-byte bound; pass only key, self and the fields summary, description, status, parent, subtasks and issuelinks"
+                    "the issue is {size} bytes as JSON, over the {MAX_ANSWER}-byte bound; pass only id, key, self and the fields summary, description, status, parent, subtasks and issuelinks"
                 );
                 return Ok(refused(id, "tooLarge", detail));
             }
