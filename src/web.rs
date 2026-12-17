@@ -1123,6 +1123,16 @@ async fn launch(State(web): State<Web>, raw: Bytes) -> Response {
         Ok(b) => b,
         Err(e) => return error(StatusCode::BAD_REQUEST, e),
     };
+    let count = b
+        .issues
+        .iter()
+        .filter(|item| match item {
+            LaunchItem::Ref(issue) | LaunchItem::WithProject(LaunchItemObj { issue, .. }) => !issue.trim().is_empty(),
+        })
+        .count();
+    if count > MAX_LAUNCH {
+        return error(StatusCode::BAD_REQUEST, format!("at most {MAX_LAUNCH} issues at a time"));
+    }
     let entries: Vec<LaunchEntry> = b
         .issues
         .into_iter()
@@ -1144,9 +1154,6 @@ async fn launch(State(web): State<Web>, raw: Bytes) -> Response {
         .collect();
     if entries.is_empty() {
         return error(StatusCode::BAD_REQUEST, "no issues given");
-    }
-    if entries.len() > MAX_LAUNCH {
-        return error(StatusCode::BAD_REQUEST, format!("at most {MAX_LAUNCH} issues at a time"));
     }
     for e in &entries {
         for choice in [&e.models.ticket, &e.models.worker] {

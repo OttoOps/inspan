@@ -1096,3 +1096,91 @@ async fn launch_overrides_never_replay_an_archived_ticket_in_a_new_namespace() {
         assert_eq!(row.thread.as_deref(), known.then_some("launch:1"));
     }
 }
+
+#[tokio::test]
+async fn launch_overrides_count_only_nonblank_items_against_the_batch_limit() {
+    let s = override_board().await;
+    let mut issues = vec![json!("acme/widgets#1"); 20];
+    issues.push(json!({"issue":"acme/widgets#2"}));
+    let models = json!({"ticket":specific("missing")});
+    let body = json!({"issues":issues,"modelOverrides":models});
+    assert_eq!(s.post("/api/launch", body, Some(&s.csrf()), None).await.status(), 400);
+    issues[20] = json!({"issue":" "});
+    issues.push(json!(" "));
+    let results = submit_launch(&s, json!(issues), models).await;
+    assert_eq!(results.as_array().unwrap().len(), 20);
+    assert!(s.h.fake.launched().is_empty());
+}
+
+#[tokio::test]
+async fn launch_overrides_keep_the_reservation_when_capabilities_are_temporarily_unavailable() {
+    use inspan::fake::{Failure, Rule};
+    for choice in [specific("second"), json!({"mode":"pool","pool":"team"})] {
+        let s = override_board().await;
+        s.h.fake.fault(Rule::on("t3_thread_launch").call(1).fail(Failure::down("lost reply")));
+        let results = submit_launch(&s, json!(["acme/widgets#1"]), json!({"ticket":choice})).await;
+        assert_eq!(results[0]["pending"], true);
+        let pending = s.h.app.store.pending_all().unwrap();
+        let picks = s.h.app.store.picks("team", 10).unwrap();
+        assert!(!pending[0].launch.awaiting_post);
+        s.h.fake.fault(Rule::on("orchestrator_capabilities").fail(Failure::down("try later")));
+        s.h.app.wf.resume_launches().await.unwrap();
+        assert_eq!(s.h.app.store.pending_all().unwrap(), pending);
+        assert_eq!(s.h.app.store.picks("team", 10).unwrap(), picks);
+        assert!(s.h.fake.launched().is_empty());
+        s.h.fake.clear_faults_on("orchestrator_capabilities");
+        s.h.app.wf.resume_launches().await.unwrap();
+        assert_eq!(s.h.fake.launched()[0]["modelSelection"]["instanceId"], "second");
+        assert_eq!(s.h.app.store.picks("team", 10).unwrap().len(), picks.len());
+    }
+}
+
+#[tokio::test]
+async fn launch_overrides_allow_a_new_session_only_until_the_first_post() {
+    use inspan::fake::{Failure, Rule};
+    for models in [json!({"ticket":specific("second")}), json!({"worker":specific("second")})] {
+        let s = override_board().await;
+        s.h.fake.fault(Rule::on("t3_thread_launch").fail(Failure::down("lost reply")));
+        let results = submit_launch(&s, json!(["acme/widgets#1"]), models.clone()).await;
+        assert_eq!(results[0]["pending"], true);
+        let mut row = s.h.app.store.pending_all().unwrap().pop().unwrap();
+        row.launch.awaiting_post = true;
+        s.h.app.store.pending_put(&row).unwrap();
+        s.h.fake.renew_session();
+        s.h.app.wf.resume_launches().await.unwrap();
+        let sent = s.h.app.store.pending_all().unwrap().pop().unwrap();
+        assert!(!sent.launch.awaiting_post);
+        assert_ne!(row.launch.launch_namespace, sent.launch.launch_namespace);
+        assert_eq!(row.launch.request, sent.launch.request);
+        assert_eq!(row.launch.model_overrides, sent.launch.model_overrides);
+        s.h.fake.clear_faults();
+        s.h.fake.renew_session();
+        s.h.app.wf.resume_launches().await.unwrap();
+        assert_eq!(s.h.fake.calls().iter().filter(|c| *c == "t3_thread_launch").count(), 2);
+        assert!(s.h.fake.launched().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn launch_overrides_refuse_a_worker_reserved_under_a_previous_ticket() {
+    let s = override_board().await;
+    let results = submit_launch(&s, json!(["acme/widgets#1"]), json!({"worker":specific("second")})).await;
+    let parent = results[0]["thread"].as_str().unwrap();
+    join_board(&s.h, parent, "widgets#1").await;
+    let child = s.h.wf(parent, "openChild", json!({"role":"worker","label":"work"})).await;
+    let id = s.h.app.store.pending_all().unwrap().pop().unwrap().launch_id.unwrap();
+    s.h.wf(parent, "join", json!({"parent":BOARD,"label":"widgets#2","role":"ticket","issue":"acme/widgets#2"})).await;
+    let code = format!(
+        r#"async () => t3.call("t3_thread_launch", {{projectId:"p", title:"worker", message:{}}})"#,
+        child["brief"]
+    );
+    let attempt = s.h.exec_as(parent, &code).await;
+    assert!(err_text(&attempt).contains("fresh brief"), "{}", attempt.text);
+    let err = s.h.wf_err("late", "join", json!({"parent":parent,"label":"work","role":"worker","launchId":id})).await;
+    assert!(err.contains("fresh brief"), "{err}");
+    assert!(s.h.app.store.link_get("late").unwrap().is_none());
+    s.h.wf(parent, "openChild", json!({"role":"worker","label":"work"})).await;
+    let attempt = s.h.exec_as(parent, &code).await;
+    assert!(err_text(&attempt).contains("fresh brief"), "{}", attempt.text);
+    assert_eq!(s.h.fake.launched().len(), 1);
+}

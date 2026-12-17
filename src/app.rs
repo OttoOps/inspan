@@ -20,7 +20,7 @@ use crate::t3::{BoxFut, T3Client};
 use crate::tailscale::{TailscaleCli, TailscaleRunner};
 use crate::theme::schema::ThemeFile;
 use crate::upstream::{T3_NAMESPACE, UpstreamManager, qualified, split_qualified};
-use crate::wf::{LAST_PASS, Wf, join_target};
+use crate::wf::{LAST_PASS, Wf, child_target};
 use crate::{js, truncate};
 
 pub const VARS_KEY: &str = "__vars__";
@@ -1091,13 +1091,19 @@ impl App {
                 self.wf.cancel_self_settle(me).await.map_err(|e| e.to_string())?;
             }
         }
-        let child = (resolved == "t3_thread_launch").then(|| input["message"].as_str().and_then(join_target)).flatten();
-        if let Some((parent, label)) = &child {
-            self.wf.check_worker_launch(parent, label, &input["modelSelection"]).await.map_err(|e| e.to_string())?;
-        }
+        let child =
+            (resolved == "t3_thread_launch").then(|| input["message"].as_str().and_then(child_target)).flatten();
+        let _binding = if let Some(target) = &child {
+            let guard = self.wf.binding_guard(&target.parent).await;
+            self.wf.check_worker_launch(target, &input["modelSelection"]).await.map_err(|e| e.to_string())?;
+            Some(guard)
+        } else {
+            None
+        };
         let value = self.t3.call(&resolved, input).await.map_err(|e| e.to_string())?;
-        if let Some((parent, label)) = child
-            && let Err(e) = self.wf.note_launch(&parent, &label, &value).await
+        if let Some(target) = child
+            && let Err(e) =
+                self.wf.note_child_launch(&target.parent, &target.label, target.launch_id.as_deref(), &value).await
         {
             tracing::warn!("t3_thread_launch succeeded, but recording its thread on a pending link failed: {e:#}");
         }

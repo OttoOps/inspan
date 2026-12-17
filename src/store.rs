@@ -29,6 +29,20 @@ CREATE TABLE IF NOT EXISTS nodes (thread TEXT PRIMARY KEY, role TEXT NOT NULL, a
 CREATE TABLE IF NOT EXISTS links (
   child TEXT PRIMARY KEY, parent TEXT NOT NULL, closed INTEGER NOT NULL, data TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS links_parent ON links (parent);
+CREATE TRIGGER IF NOT EXISTS preserve_ticket_models AFTER UPDATE OF data ON links
+WHEN OLD.parent = 'board' AND NEW.parent = OLD.parent AND OLD.closed = 0
+ AND json_type(OLD.data, '$.modelOverrides') = 'object' AND json_type(NEW.data, '$.modelOverrides') IS NULL
+ AND json_extract(OLD.data, '$.launchId') = json_extract(NEW.data, '$.launchId')
+ AND json_extract(OLD.data, '$.role') = json_extract(NEW.data, '$.role')
+ AND json_extract(OLD.data, '$.part') IS json_extract(NEW.data, '$.part')
+ AND json_extract(OLD.data, '$.parentIssue') IS json_extract(NEW.data, '$.parentIssue') COLLATE NOCASE
+ AND CASE WHEN json_extract(OLD.data, '$.issueNode') IS NOT NULL AND json_extract(NEW.data, '$.issueNode') IS NOT NULL
+          THEN json_extract(OLD.data, '$.issueNode') = json_extract(NEW.data, '$.issueNode')
+          ELSE json_extract(OLD.data, '$.issue') IS json_extract(NEW.data, '$.issue') COLLATE NOCASE END
+BEGIN
+  UPDATE links SET data = json_set(NEW.data, '$.modelOverrides', json_extract(OLD.data, '$.modelOverrides'))
+   WHERE child = NEW.child;
+END;
 CREATE TABLE IF NOT EXISTS pending (
   parent TEXT NOT NULL, label TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (parent, label));
 CREATE TABLE IF NOT EXISTS messages (
@@ -201,6 +215,11 @@ fn retire_pending(
             || !crate::board::identities_compatible(&p.identity, &link.identity))
     {
         bail!("wf.join: the label, role, thread or issue does not match the pending launch of {label}");
+    }
+    if let Some(p) = row.as_ref().filter(|p| p.launch.worker_parent_binding.is_some())
+        && (link.parent_binding != p.launch.worker_parent_binding || p.thread.as_deref().is_some_and(|id| id != child))
+    {
+        bail!("wf.join: the ticket changed after reserving worker {label}; request a fresh brief");
     }
     let unconfirmed =
         row.as_ref().is_some_and(|p| p.thread.is_none() && p.launch.stage == Some(LaunchStage::Dispatching));
@@ -610,6 +629,10 @@ pub struct Pending {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PendingLaunch {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub awaiting_post: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker_parent_binding: Option<i64>,
     #[serde(default, skip_serializing_if = "ModelOverrides::is_empty")]
     pub model_overrides: ModelOverrides,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1906,7 +1929,8 @@ impl Store {
         let mut st = tx.prepare(
             "SELECT data FROM pending WHERE
                 (parent = ?1 AND json_extract(data, '$.thread') = ?2)
-                OR (json_extract(data, '$.modelOverrides') IS NOT NULL
+                OR ((json_extract(data, '$.modelOverrides') IS NOT NULL
+                     OR (?1 IS NULL AND json_extract(data, '$.workerParentBinding') IS NOT NULL))
                     AND (json_extract(data, '$.thread') = ?2 OR json_extract(data, '$.launchId') = ?3))
              ORDER BY rowid LIMIT 2",
         )?;
@@ -1981,7 +2005,7 @@ impl Store {
     ) -> Result<bool> {
         Ok(self.with(|c| {
             c.execute(
-                "UPDATE pending SET data = json_set(data, '$.launchNamespace', ?4, '$.expectedThread', ?5)
+                "UPDATE pending SET data = json_remove(json_set(data, '$.launchNamespace', ?4, '$.expectedThread', ?5), '$.awaitingPost')
              WHERE parent = ?1 AND label = ?2 AND json_extract(data, '$.clientRequestId') = ?3
              AND json_extract(data, '$.stage') = 'dispatching'",
                 params![crate::board::BOARD, label, request, namespace, expected],
@@ -5536,6 +5560,36 @@ mod tests {
             model_overrides: Default::default(),
             auto_init: None,
         }
+    }
+
+    #[test]
+    fn older_link_writers_preserve_models_only_for_the_same_ticket() {
+        let store = Store::open_memory().unwrap();
+        let mut ticket = worker_link();
+        ticket.parent = "board".into();
+        ticket.role = "ticket".into();
+        ticket.launch_id = Some("one".into());
+        ticket.identity.issue = Some("acme/widgets#1".into());
+        ticket.model_overrides.worker = LaunchModel::Pool { pool: "team".into() };
+        store.link_save(&ticket).unwrap();
+        let mut legacy = serde_json::to_value(&ticket).unwrap();
+        legacy.as_object_mut().unwrap().remove("modelOverrides");
+        legacy["issueNode"] = "node-one".into();
+        legacy["binding"] = 2.into();
+        let rewrite = |legacy: &Value| {
+            store
+                .with(|c| {
+                    c.execute("UPDATE links SET data = ?1 WHERE child = ?2", params![legacy.to_string(), ticket.child])
+                })
+                .unwrap();
+            store.link_get(&ticket.child).unwrap().unwrap()
+        };
+        let retained = rewrite(&legacy);
+        assert_eq!(retained.model_overrides, ticket.model_overrides);
+        assert_eq!(retained.binding, 2);
+        legacy["issue"] = "acme/widgets#2".into();
+        legacy["issueNode"] = "node-two".into();
+        assert!(rewrite(&legacy).model_overrides.is_empty());
     }
 
     #[test]

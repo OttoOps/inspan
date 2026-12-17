@@ -5225,17 +5225,7 @@ impl Wf {
         let dispatched = std::time::Instant::now();
         let dispatch = match &launch {
             _ if !held => Dispatch::Refused(CONFIG_MOVED.into()),
-            Some(launch) if overridden => {
-                let mut before = |ns: Option<String>, expected: Option<String>| {
-                    self.store
-                        .pending_launch_target(label, &request_id, ns.as_deref(), expected.as_deref())
-                        .unwrap_or_else(|e| {
-                            tracing::warn!(label, "recording the launch target failed: {e:#}");
-                            false
-                        })
-                };
-                Dispatch::of(self.harness().launch_checked(launch, &mut before).await)
-            }
+            Some(launch) if overridden => self.dispatch_override(label, &request_id, launch).await,
             Some(launch) => Dispatch::of(self.harness().launch_thread(launch).await),
             None => Dispatch::Refused(model.err().map(|e| e.to_string()).unwrap_or_default()),
         };
@@ -5340,6 +5330,18 @@ impl Wf {
         )))
     }
 
+    async fn dispatch_override(&self, label: &str, request_id: &str, launch: &Launch) -> Dispatch {
+        let mut before = |ns: Option<String>, expected: Option<String>| {
+            self.store.pending_launch_target(label, request_id, ns.as_deref(), expected.as_deref()).unwrap_or_else(
+                |e| {
+                    tracing::warn!(label, "recording the launch target failed: {e:#}");
+                    false
+                },
+            )
+        };
+        Dispatch::of(self.harness().launch_checked(launch, &mut before).await)
+    }
+
     async fn mark_dispatching(
         &self,
         label: &str,
@@ -5372,11 +5374,13 @@ impl Wf {
             None => None,
         };
         p.launch = PendingLaunch {
-            model_overrides: p.launch.model_overrides,
             stage: Some(LaunchStage::Dispatching),
             client_request_id: Some(request_id.clone()),
             launch_namespace: launch_namespace.clone(),
             expected_thread: None,
+            awaiting_post: !p.launch.model_overrides.is_empty(),
+            worker_parent_binding: None,
+            model_overrides: p.launch.model_overrides,
             request,
             pick,
             after: (!after.is_empty()).then(|| after.clone()),
@@ -5432,6 +5436,9 @@ impl Wf {
     }
 
     pub(crate) async fn matches_pending_ticket(&self, thread: &str, row: &Pending) -> Result<bool> {
+        if row.launch.awaiting_post {
+            return Ok(false);
+        }
         if let Some(expected) = &row.launch.expected_thread {
             return Ok(expected == thread);
         }
@@ -5817,7 +5824,12 @@ impl Wf {
                 if moved.is_none() && p.launch.model_overrides.is_empty() {
                     Dispatch::of(self.harness().launch_thread(launch).await)
                 } else {
-                    match self.find_existing_launch_thread(&p, launch).await {
+                    let existing = if p.launch.awaiting_post {
+                        ExistingLaunch::Absent
+                    } else {
+                        self.find_existing_launch_thread(&p, launch).await
+                    };
+                    match existing {
                         ExistingLaunch::Found(found) => Dispatch::Launched(found),
                         ExistingLaunch::Unknown(why) => {
                             tracing::warn!(label, request = %request_id, "deferring resend of {label}: {why}");
@@ -5827,10 +5839,14 @@ impl Wf {
                             let refusal = if let Some(why) = moved {
                                 Some(why)
                             } else {
-                                self.check_launch_selection("ticket", ticket, &json!(launch.model))
-                                    .await
-                                    .err()
-                                    .map(|e| self.t3.redact(format!("{e:#}")))
+                                match self.launch_selection_problem("ticket", ticket, &json!(launch.model)).await {
+                                    Ok(problem) => problem.map(|why| self.t3.redact(why)),
+                                    Err(e) => {
+                                        let why = self.t3.redact(format!("{e:#}"));
+                                        tracing::warn!(label, "deferring model check for {label}: {why}");
+                                        return;
+                                    }
+                                }
                             };
                             match (refusal, miss) {
                                 (Some(why), ExistingLaunch::UnverifiedMiss(reason)) => {
@@ -5838,6 +5854,9 @@ impl Wf {
                                     return;
                                 }
                                 (Some(why), _) => Dispatch::Refused(why),
+                                (None, _) if p.launch.awaiting_post => {
+                                    self.dispatch_override(label, &request_id, launch).await
+                                }
                                 (None, _) => {
                                     let mut same_target = |ns: Option<String>, expected: Option<String>| {
                                         ns.is_some()

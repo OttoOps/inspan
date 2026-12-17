@@ -1002,6 +1002,10 @@ impl Wf {
     }
 
     async fn pool_capabilities(&self, pool: &PoolConfig) -> Result<Value> {
+        self.read_pool_capabilities(pool, false).await
+    }
+
+    async fn read_pool_capabilities(&self, pool: &PoolConfig, require_base: bool) -> Result<Value> {
         let models: BTreeSet<&str> = pool.members.iter().map(|m| pool.model_of(m)).collect();
         let mut fetched: Vec<(u64, Value)> = Vec::with_capacity(models.len());
         for model in models {
@@ -1025,8 +1029,12 @@ impl Wf {
             provider(&merged, &m.instance_id)
                 .is_none_or(|p| !crate::slots::provider_disabled(p) && !lists_model(p, model))
         });
-        if missing && let Ok(base) = self.capabilities_fresh(None).await {
-            crate::slots::merge_caps(&mut merged, &base);
+        if missing {
+            match self.capabilities_fresh(None).await {
+                Ok(base) => crate::slots::merge_caps(&mut merged, &base),
+                Err(e) if require_base => return Err(e),
+                Err(_) => {}
+            }
         }
         Ok(merged)
     }
@@ -1145,7 +1153,11 @@ impl Wf {
     }
 
     pub(crate) async fn pool_accepts_selection(&self, name: &str, selection: &Value) -> Result<bool> {
-        let (pool, caps) = self.pool_with_caps(name).await?;
+        let Some(pool) = self.config().pools.get(name).cloned() else { return Ok(false) };
+        let caps = self.read_pool_capabilities(&pool, true).await?;
+        if check_members(name, &pool, &caps).is_err() {
+            return Ok(false);
+        }
         let Some(id) = selection["instanceId"].as_str() else { return Ok(false) };
         let Some(provider) = crate::slots::provider_by_id(&caps, id) else { return Ok(false) };
         Ok(pool.members.iter().any(|m| {
