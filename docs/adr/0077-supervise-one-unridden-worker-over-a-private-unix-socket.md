@@ -40,27 +40,37 @@ Chosen option 1.
   or in the background when a board question finds it idle. The question that
   started it fails with `unavailable` at once, so loading never runs inside a
   decision's deadline. The child runs in a process group of its own. A stop
-  sends that group SIGTERM, then SIGKILL after 10 seconds, and only while the
-  child is still unreaped, so the group id can't name anyone else's process.
-  Inspan never looks for a worker by name, port or pid file, and on Linux the
-  child is also sent SIGTERM when inspan dies, through `PR_SET_PDEATHSIG`. A worker that exits
-  on its own, or fails its checks, stays down until Settings starts it, so a
-  broken install can't loop.
-- **Private transport.** The socket lives in a new folder of mode 0700 under
-  `unridden/run/`, or under the temporary folder when that path would be too
-  long for a socket, and is removed with the worker. No port is opened.
+  sends that group SIGTERM, then SIGKILL after 10 seconds. On Linux a pidfd
+  tells inspan when the child exits without reaping it, and inspan reaps it
+  only once the rest of its group has exited, so the group id can't name
+  anyone else's process and a stop returns only when a wrapper's children or
+  Unridden's native backend are gone too. Inspan never looks for a worker by
+  name, port or pid file, and on Linux the child is also sent SIGTERM when
+  inspan dies, through `PR_SET_PDEATHSIG`. Each lifecycle step runs in a task
+  of its own, so a dropped request can't leave the old worker running while
+  another starts. A worker that exits on its own, fails its checks, or
+  reports that its model backend stopped stays down until Settings starts it,
+  so a broken install can't loop.
+- **Private transport.** The socket and the worker's log live in a new
+  folder of mode 0700 under `unridden/run/`, or under the temporary folder
+  when that path would be too long for a socket. The socket is removed with
+  the worker, and the folder at the next start. No port is opened.
 - **Check before use.** Startup passes the pinned sha256 as
   `--model-sha256`. Before answering anything, inspan reads `/v1/models` and
   requires choice, score and noul primitives with generation off, keeps its
   question, option, score and request-size limits, and sends a synthetic
   question set with `?diagnostics=true` whose `model_sha256` must equal the
-  pin. Every later answer is checked the same way, and a mismatch stops the
+  pin. Every later answer is checked the same way, must answer exactly the
+  questions asked with their own kinds, and a digest mismatch stops the
   worker.
 - **Fail to the feature.** A request over the limits fails with
   `unsupported` before it is sent. A second request while one runs fails with
   `busy`, a slow one with `timeout` inside the feature's deadline, and an
   answer that arrives after a switch or restart with `stale`, by comparing
-  the launch it was sent to with the current one. Nothing retries, and the
+  the launch it was sent to, and its weights and runtime, with the current
+  ones. One deadline, set when the decision starts, bounds the whole call.
+  The worker checks the context length itself, since that needs the model's
+  tokenizer. Nothing retries, and the
   local provider holds no TypeSafe config. Each answer is recorded under the
   `unridden` service with the weights digest and rubric version.
 - **Generic launch.** `decisions.unridden.launcher` puts a wrapper in front
@@ -68,8 +78,9 @@ Chosen option 1.
   through its own tool. Inspan carries no machine's GPU policy.
   `decisions.unridden.device` picks the GPU: `auto` takes the first GPU
   `nvidia-smi` lists, the one the install chose the flavor for, and inspan
-  sets `CUDA_DEVICE_ORDER=PCI_BUS_ID` so CUDA counts GPUs the same way. A GPU
-  the installed worker wasn't built for is refused before launch.
+  names the chosen GPU to CUDA by its UUID, because `nvidia-smi`'s index and
+  CUDA's device number can differ. A GPU the installed worker wasn't built
+  for is refused before launch.
 
 Option 2 needs a different service manager per platform, writes outside
 inspan's folder and outlives inspan's own removal of Unridden. Option 3 is
@@ -83,6 +94,7 @@ first question after inspan starts, and the one after an unload, is answered
 by the feature's own rules while the model loads. The worker's GPU memory
 stays held until an unload, a stop or inspan's shutdown. A machine with more
 than one GPU runs on the first one unless `device` names another. The worker
-keeps its own warnings in `unridden/worker.log`, which each start replaces.
+keeps its own warnings in `worker.log` in its launch folder, which the next
+start removes.
 Tests run a fake worker binary that speaks the same routes, so no test loads a
 model or touches a GPU.

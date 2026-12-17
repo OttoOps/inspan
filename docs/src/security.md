@@ -507,8 +507,9 @@ reads board questions, so inspan limits who can reach it and what it can see.
   port, and the folder goes when the worker stops.
 - **Only its own process.** Inspan starts the worker in a process group of
   its own and stops only that group, and only while the process it started
-  has not been reaped, so the group can't be anyone else's. It never looks for
-  a worker by name, port or pid file, and leaves any other process alone.
+  has not been reaped, so the group can't be anyone else's. On Linux it reaps
+  that process only after the rest of the group has exited. It never looks
+  for a worker by name, port or pid file, and leaves any other process alone.
 - **No key, no fallback.** The worker gets a cleared environment with no
   inspan or TypeSafe variable, and the local provider holds no TypeSafe
   config. A question the worker can't answer, or answers late, fails back to
@@ -522,7 +523,9 @@ reads board questions, so inspan limits who can reach it and what it can see.
   answer text and no credential. Errors name counts and limits, such as how
   many options a choice had, and never repeat the worker's own error text.
   The worker runs at log level `warning`, and its output goes to
-  `unridden/worker.log`, mode 0600, which each start replaces.
+  `worker.log`, mode 0600, created new in that launch's private folder under
+  `unridden/run/`. Inspan never writes to or removes a file it did not
+  create there.
 - **Settings checks.** The worker routes have the CSRF, origin and owner
   checks of every [settings route](#board-settings), and a remote change is
   logged with the Tailscale login. The test route sends only a fixed made-up

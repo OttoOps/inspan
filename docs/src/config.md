@@ -1648,12 +1648,17 @@ until then the [worker routes](board.md#unridden-worker) drive it.
   limits, and asks it a fixed made-up question to confirm that the weights it
   loaded match the installed model's pinned sha256. Both models report the
   same model ID, `local-gemma-unridden-v1`, so the digest tells them apart,
-  and inspan checks it on every answer. A worker that exits on its own, or
-  fails a check, is stopped and stays down with its reason until you start it
-  again.
+  and inspan checks it on every answer. A worker that exits on its own, fails
+  a check, or reports that its model backend stopped (Unridden ends the
+  backend when a question outlasts its own timeout) is stopped and stays down
+  with its reason until you start it again.
 - **Answering.** The worker answers one question set at a time. A set the
-  model can't take, such as a choice with more options than the model has
-  labels, fails with `unsupported` before anything is sent. While another
+  model can't take, such as a choice or score with more options than the
+  model has labels, fails with `unsupported` before anything is sent. The
+  token count depends on the model's tokenizer, so the worker checks the
+  context itself, and a state too long for it fails with `unsupported` from
+  the worker. An answer must cover exactly the questions asked, each with its
+  own kind. While another
   answer runs, a question fails at once with `busy`, and one that takes longer
   than `timeoutSecs`, or the feature's own shorter deadline, fails with
   `timeout`. An answer that arrives after the model was switched or restarted
@@ -1666,8 +1671,13 @@ until then the [worker routes](board.md#unridden-worker) drive it.
   makes another installed model active and restarts a running worker on it.
   An unload stops the worker to free its memory, and the next question starts
   it again. A stop keeps it stopped until a start. Removing the running model,
-  or Unridden, stops the worker first, and so does shutting inspan down. On
-  Linux, the process inspan started is also sent SIGTERM if inspan dies.
+  or Unridden, stops the worker first, and no worker starts until the files
+  are gone. Shutting inspan down stops it too. A stop sends SIGTERM to the
+  worker's process group, then SIGKILL after 10 seconds, and on Linux it
+  returns only once every process in that group has exited. On Linux, the
+  process inspan started is also sent SIGTERM if inspan dies. A start, stop,
+  unload or switch runs to its end even if the request that asked for it is
+  dropped.
 
 `decisions.unridden` sets how inspan starts the worker. Each key applies at
 the worker's next start:
@@ -1688,7 +1698,7 @@ the worker's next start:
 
 | Key | Default | Does |
 |---|---|---|
-| `device` | `auto` | Where the worker runs. `auto` uses the first GPU `nvidia-smi` lists, which is the one the install picked the worker's flavor for, or the CPU for the `cpu` worker. A GPU index as `nvidia-smi` lists it, such as `"1"`, or a GPU UUID picks another GPU, and inspan refuses to start on a GPU the installed worker wasn't built for. `cpu` runs the model on the CPU, slowly. Inspan sets `CUDA_DEVICE_ORDER=PCI_BUS_ID`, so an index names the same GPU to CUDA as to `nvidia-smi`. |
+| `device` | `auto` | Where the worker runs. `auto` uses the first GPU `nvidia-smi` lists, which is the one the install picked the worker's flavor for, or the CPU for the `cpu` worker. A GPU index as `nvidia-smi` lists it, such as `"1"`, or a GPU UUID picks another GPU, and inspan refuses to start on a GPU the installed worker wasn't built for. `cpu` runs the model on the CPU, slowly. Inspan passes the chosen GPU to the worker by its UUID in `CUDA_VISIBLE_DEVICES`, because `nvidia-smi`'s index and CUDA's device number can differ. |
 | `launcher` | `[]` | Words put in front of the worker's command, such as a wrapper that queues GPU jobs on a shared machine: `["gpu-queue", "run", "--"]`. Inspan stops the wrapper and everything it starts together. |
 | `contextTokens` | Unridden's 2048 | The model's context, 256 to 131072 tokens. A longer one fits a longer state and uses more memory. |
 | `threads` | Unridden's 8 | CPU threads, 1 to 256. |
@@ -1697,8 +1707,10 @@ the worker's next start:
 
 The worker gets a cleared environment that keeps only `PATH`, `HOME`, `USER`,
 `LOGNAME`, `LANG`, `LC_ALL`, `TMPDIR` and `XDG_RUNTIME_DIR`, plus the
-variables that point Python at the runtime and CUDA at the device. Its output
-goes to `worker.log` in the `unridden` folder, which each start replaces.
+variables that point Python at the runtime and CUDA at the device. Each start
+makes a new private folder under `unridden/run/` for the worker's socket and
+its output, `worker.log` (mode 0600). The next start removes the previous
+folder, and removing Unridden removes them all.
 [ADR 0077](https://github.com/OttoOps/inspan/blob/main/docs/adr/0077-supervise-one-unridden-worker-over-a-private-unix-socket.md)
 records how inspan runs it.
 
