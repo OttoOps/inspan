@@ -376,13 +376,15 @@ impl Wf {
     }
 
     fn stored_answer<T: Kept>(&self, id: &JiraRef) -> Result<Option<(i64, Answer<T>)>> {
-        let Some((at, raw)) = self.store.jira_answer_get(T::KIND, &id.site, &id.key)? else { return Ok(None) };
-        let answer: Answer<T> = serde_json::from_str(&raw)?;
-        if answer.shape != ANSWER_SHAPE {
-            self.store.jira_answer_drop(T::KIND, &id.site, &id.key)?;
-            return Ok(None);
+        for _ in 0..2 {
+            let Some((at, raw)) = self.store.jira_answer_get(T::KIND, &id.site, &id.key)? else { return Ok(None) };
+            let answer: Answer<T> = serde_json::from_str(&raw)?;
+            if answer.shape == ANSWER_SHAPE || T::KIND == JiraKind::Search {
+                return Ok(Some((at, answer)));
+            }
+            self.store.jira_answer_drop_if(T::KIND, &id.site, &id.key, &raw)?;
         }
-        Ok(Some((at, answer)))
+        Ok(None)
     }
 
     fn open_binding(&self, thread: &str) -> Result<Option<i64>> {

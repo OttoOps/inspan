@@ -351,6 +351,13 @@ async fn an_answer_kept_in_an_older_shape_is_dropped_and_asked_again() {
     answer(&h, TICKET, "jr-1", json!({"issue": done_issue()})).await;
     let db = rusqlite::Connection::open(h.app.store.path()).unwrap();
     db.execute("UPDATE jira_answers SET data = json_remove(data, '$.shape')", []).unwrap();
+    let (_, kept) = h.app.store.jira_answer_get(JiraKind::Read, SITE, "PROJ-7").unwrap().unwrap();
+    h.app.store.jira_answer_drop_if(JiraKind::Read, SITE, "PROJ-7", "{}").unwrap();
+    assert_eq!(
+        h.app.store.jira_answer_get(JiraKind::Read, SITE, "PROJ-7").unwrap().map(|(_, data)| data),
+        Some(kept),
+        "an answer that replaced the one checked stays"
+    );
 
     let again = read_for(&h, "PROJ-7", TICKET).await;
     assert_eq!(
