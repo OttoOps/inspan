@@ -935,6 +935,7 @@ pub fn builtin_defaults() -> Value {
         "forges": {},
         "typesafe": {
             "enabled": false,
+            "sandbox": false,
             "apiKey": null,
             "model": crate::typesafe::DEFAULT_MODEL,
             "baseUrl": crate::typesafe::DEFAULT_BASE_URL,

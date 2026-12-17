@@ -110,7 +110,7 @@ afterEach(() => {
 });
 
 describe("SettingsDialog TypeSafe section", () => {
-  const TS_DEFAULTS: JsonObj = { ...DEFAULTS, typesafe: { enabled: false, apiKey: null, model: "jev-1.16.0", baseUrl: "https://api.typesafe.ai", timeoutSecs: 30 } };
+  const TS_DEFAULTS: JsonObj = { ...DEFAULTS, typesafe: { enabled: false, sandbox: false, apiKey: null, model: "jev-1.16.0", baseUrl: "https://api.typesafe.ai", timeoutSecs: 30 } };
 
   it("edits the opt-in fields through the settings save and holds the key while they are unsaved", async () => {
     const user = userEvent.setup();
@@ -132,6 +132,20 @@ describe("SettingsDialog TypeSafe section", () => {
     await waitFor(() => expect(saveSettings).toHaveBeenCalledTimes(1));
     const sent = (saveSettings.mock.calls[0] as unknown as [{ file: JsonObj }])[0].file;
     expect(sent.typesafe).toEqual({ enabled: true, baseUrl: "https://api.us.typesafe.ai" });
+  });
+
+  it("saves agent access as its own switch", async () => {
+    const user = userEvent.setup();
+    const { saveSettings } = renderDialog({ settings: vi.fn(async () => view({}, { defaults: TS_DEFAULTS })) });
+    await openDialog(user);
+    await loaded();
+    await user.click(screen.getByRole("tab", { name: /^TypeSafe/ }));
+    expect(screen.getByText(/call typesafe\.ask, billed to this key/)).toBeVisible();
+    await user.click(screen.getByLabelText("Agent access"));
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(saveSettings).toHaveBeenCalledTimes(1));
+    const sent = (saveSettings.mock.calls[0] as unknown as [{ file: JsonObj }])[0].file;
+    expect(sent.typesafe).toEqual({ sandbox: true });
   });
 
   it("locks the form while the key saves and reloads the file after", async () => {
