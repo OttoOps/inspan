@@ -692,7 +692,7 @@ async fn a_search_pages_by_key_and_stops_when_its_access_changes() {
     release.notify_one();
     let stopped = searching.await.unwrap();
     assert_eq!((stopped.verdict, stopped.candidates.len()), (Verdict::Partial, SEARCH_PAGE), "{stopped:?}");
-    assert!(stopped.detail.as_deref().unwrap().contains("config changed after page 1"), "{stopped:?}");
+    assert!(stopped.detail.as_deref().unwrap().contains("config changed during page 1"), "{stopped:?}");
     assert_eq!(search_calls(&h).len(), before, "no page runs on access the config took away");
 
     let h = acme_h();
@@ -700,8 +700,28 @@ async fn a_search_pages_by_key_and_stops_when_its_access_changes() {
     h.jira.rebind_during_next_view(SITE, Bound::To(Snapshot::new("server: elsewhere", Some("someone-else"))));
     let rebound = search(&h).await;
     assert_eq!((rebound.verdict, rebound.candidates.len()), (Verdict::Partial, SEARCH_PAGE), "{rebound:?}");
-    assert!(rebound.detail.as_deref().unwrap().contains("Jira CLI config changed after page 1"), "{rebound:?}");
+    assert!(rebound.detail.as_deref().unwrap().contains("Jira CLI config changed during page 1"), "{rebound:?}");
     assert_eq!(search_calls(&h).len(), 1, "no page runs on a CLI config that changed under the search");
+
+    let h = acme_h();
+    h.jira.put_backlinks(SITE, "PROJ-1", hits(2, SEARCH_PAGE as u32 + 2));
+    let release = h.jira.hold_bind_after_next_view(SITE);
+    let searching = search_held(&h).await;
+    h.jira.rebind_during_next_view(SITE, Bound::To(Snapshot::new("server: elsewhere", Some("someone-else"))));
+    release.notify_one();
+    let later = searching.await.unwrap();
+    assert_eq!((later.verdict, later.candidates.len()), (Verdict::Partial, SEARCH_PAGE + 1), "{later:?}");
+    assert!(later.detail.as_deref().unwrap().contains("changed during page 2"), "{later:?}");
+    assert_eq!(search_calls(&h).len(), 2, "a change during page 2 stops the search before page 3");
+
+    let h = acme_h();
+    h.jira.rebind_during_next_view(SITE, Bound::To(Snapshot::new("server: elsewhere", Some("someone-else"))));
+    let empty = search(&h).await;
+    assert_eq!(
+        (empty.verdict, empty.candidates.len()),
+        (Verdict::Partial, 0),
+        "an empty page under moved access: {empty:?}"
+    );
 }
 
 #[tokio::test]
