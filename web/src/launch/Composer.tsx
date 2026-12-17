@@ -199,9 +199,10 @@ function exactModel(d: ModelsData | null, provider: string, model: string) {
   return m?.id === model ? m : null;
 }
 
-function keep(choice: Choice, value: string, label: string): Choice {
+function keep(choice: Choice, value: string, label: string, blank?: string): Choice {
   if (!value || choice.options.some((o) => o.value === value)) return choice;
-  return { options: [...(choice.disabled ? [] : choice.options), { value, label: `${label} (unavailable)` }], disabled: false };
+  const rest = choice.disabled ? (blank ? [{ value: "", label: blank }] : []) : choice.options;
+  return { options: [...rest, { value, label: `${label} (unavailable)` }], disabled: false };
 }
 
 function OnceField({ id, label, choice, value, onChange }: { id: string; label: string; choice: Choice; value: string; onChange: (v: string) => void }) {
@@ -242,6 +243,7 @@ function OnceEditor({ badges, models, role, setRole, onDone }: { badges: Badge[]
       {label}
     </button>
   );
+  const unknown = badges.find((b) => !b.temp && b.unknown)?.unknown;
   const pair = badges.map((b) => (b.temp ? `${b.name}: ${onceLine(c.once[b.role], d)} (this launch only)` : `${b.name}: ${b.summary} (inherited)`)).join(" · ");
   return (
     <div
@@ -313,7 +315,7 @@ function OnceEditor({ badges, models, role, setRole, onDone }: { badges: Badge[]
           <OnceField
             id="launch-once-effort"
             label={`${name} effort`}
-            choice={keep(effortChoice(exactModel(d, m.provider, m.model)), m.effort ?? "", m.effort ?? "")}
+            choice={keep(effortChoice(exactModel(d, m.provider, m.model)), m.effort ?? "", m.effort ?? "", "Default")}
             value={m.effort ?? ""}
             onChange={(v) => set({ mode: "model", provider: m.provider, model: m.model, ...(v ? { effort: v } : {}) })}
           />
@@ -321,6 +323,7 @@ function OnceEditor({ badges, models, role, setRole, onDone }: { badges: Badge[]
       ) : null}
       {problem ? <p className="lo-msg bad">{`Unavailable: ${problem}. Pick another or reset ${name}.`}</p> : null}
       <p className="lo-pair" aria-live="polite">{`Launches with ${pair}`}</p>
+      {unknown ? <p className="lo-note">{`${unknown}.`}</p> : null}
       <div className="lo-acts">
         <button
           type="button"
