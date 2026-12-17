@@ -264,28 +264,20 @@ impl Wf {
         };
         let to = signed.access(site);
         let mut gather = Gather::new(&scope, Via::Cli);
-        let (mut end, mut after, mut moved) = (None, None, false);
+        let (mut end, mut after) = (None, None);
         for page in 0..MAX_SEARCH_PAGES {
-            if page > 0 && (moved || seen.has_changed().unwrap_or(true)) {
-                end = Some(End::Stopped(format!(
-                    "the tracker or Jira CLI config changed after page {page}, so it stopped there"
-                )));
-                break;
-            }
             let fetched = jira.search(to, &scope.query, after.as_deref(), &signed.snapshot).await;
-            if page == 0 {
-                if fetched == Fetched::Failed(NO_TOKEN) {
-                    let detail = format!("the Jira CLI for {site} failed: {NO_TOKEN}");
-                    return self.no_jira_search_access(&scope, detail, asker).await;
-                }
-                let rebound = jira.bind(to).await;
-                let reloads = self.config_lock.lock().await;
-                moved = rebound != Bound::To(signed.snapshot.clone());
-                if !moved && !seen.has_changed().unwrap_or(true) {
-                    self.forget_connector(JiraKind::Search, &scope.target.id)?;
-                }
-                drop(reloads);
+            if page == 0 && fetched == Fetched::Failed(NO_TOKEN) {
+                let detail = format!("the Jira CLI for {site} failed: {NO_TOKEN}");
+                return self.no_jira_search_access(&scope, detail, asker).await;
             }
+            let rebound = jira.bind(to).await;
+            let reloads = self.config_lock.lock().await;
+            let held = rebound == Bound::To(signed.snapshot.clone()) && !seen.has_changed().unwrap_or(true);
+            if page == 0 && held {
+                self.forget_connector(JiraKind::Search, &scope.target.id)?;
+            }
+            drop(reloads);
             let issues = match fetched {
                 Fetched::Page(issues) => issues,
                 Fetched::Cut => {
@@ -302,6 +294,13 @@ impl Wf {
                 Ok(fresh) => fresh,
                 Err(detail) => return Ok(scope.inaccessible(Reason::WrongSite, detail)),
             };
+            if !held {
+                end = Some(End::Stopped(format!(
+                    "the tracker or Jira CLI config changed during page {}, so it stopped there",
+                    page + 1
+                )));
+                break;
+            }
             if issues.is_empty() {
                 end = Some(End::Last);
                 break;
