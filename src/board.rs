@@ -8055,6 +8055,15 @@ impl Wf {
         Ok((Settled { tickets, asks }, total))
     }
 
+    pub fn new_issues_redacted(&self) -> Result<(Vec<NewIssueView>, Vec<NewIssueView>)> {
+        let redact = self.redactor();
+        let (mut open, mut dismissed) = self.new_issues()?;
+        for item in open.iter_mut().chain(&mut dismissed) {
+            redact_new_issue(item, &redact);
+        }
+        Ok((open, dismissed))
+    }
+
     pub fn snapshot(&self) -> Result<Value> {
         let redact = self.redactor();
         let mut state = self.board_state(&redact)?;
@@ -9277,6 +9286,20 @@ fn local_clock_date(s: &str) -> String {
     crate::clock::parse_ts(s).map(crate::clock::local_datetime).unwrap_or_else(|| s.to_string())
 }
 
+fn redact_new_issue(item: &mut NewIssueView, redact: &dyn Fn(String) -> String) {
+    redact_opt(&mut item.issue.title, redact);
+    redact_opt(&mut item.issue.note, redact);
+    redact_opt(&mut item.issue.thread_title, redact);
+    for c in &mut item.covered_by {
+        c.ticket = redact(std::mem::take(&mut c.ticket));
+        c.worker = redact(std::mem::take(&mut c.worker));
+    }
+    item.triage.why = redact(std::mem::take(&mut item.triage.why));
+    if let Some(route) = &mut item.triage.route {
+        route.label = redact(std::mem::take(&mut route.label));
+    }
+}
+
 fn redact_opt(opt: &mut Option<String>, redact: &dyn Fn(String) -> String) {
     if let Some(s) = opt.take() {
         *opt = Some(redact(s));
@@ -9410,13 +9433,7 @@ fn redact_board_state(state: &mut BoardState, redact: &dyn Fn(String) -> String)
         ctx.name = redact(std::mem::take(&mut ctx.name));
     }
     for item in state.new_issues.iter_mut().chain(&mut state.dismissed_issues) {
-        redact_opt(&mut item.issue.title, redact);
-        redact_opt(&mut item.issue.note, redact);
-        redact_opt(&mut item.issue.thread_title, redact);
-        item.triage.why = redact(std::mem::take(&mut item.triage.why));
-        if let Some(route) = &mut item.triage.route {
-            route.label = redact(std::mem::take(&mut route.label));
-        }
+        redact_new_issue(item, redact);
     }
     for v in &mut state.loose_prs {
         rv(v);

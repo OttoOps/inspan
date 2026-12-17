@@ -28,7 +28,8 @@ reports that still need a decision.
   Restore as before.
 - A report must not wait in New issues while a Needs you card already asks
   the same question.
-- Rendering the page makes no network call, and a restart changes no count.
+- Rendering the page makes no network call, and a restart keeps every saved
+  input to the count.
 
 ## Considered options
 
@@ -50,15 +51,15 @@ Every report on New issues carries `disposition`, `reason`, `why` and
    so in `why`.
 3. **Routed** when something on the board already carries the work, best
    first: an open pull request from a worker or from a thread inspan did not
-   launch, an open worker, an open Needs you card about the issue such as an
-   open-issue card or a flow launch offer, an active or paused flow run that
-   holds it, or the flow queue, ready or blocked. `route` names the one it
-   shows.
+   launch, an open worker or one still starting under its ticket, an open
+   Needs you card about the issue such as an open-issue card or a flow launch
+   offer, a flow run that holds it, or the flow queue, ready or blocked.
+   `route` names the one it shows.
 4. **Triage** otherwise, with the first reason that applies:
    - `reopened` when GitHub reopened the issue after a verified close.
    - `coverageEnded` when a worker's or a loose pull request merged or
-     closed, or a worker finished with none, and GitHub hasn't confirmed the
-     issue closed.
+     closed, a worker finished with none, or the issue's ticket finished, and
+     GitHub hasn't confirmed the issue closed.
    - `unverified` when GitHub could not find the issue, its repo#number now
      names another issue, or every read so far failed.
    - `open` when GitHub shows the issue open.
@@ -69,18 +70,27 @@ keeps every report it listed before, so a routed or closed report stays
 findable with its evidence.
 
 Workers, pull requests, cards and runs come from the store and the watcher's
-last thread reads, as `coveredBy` did. The flow queue is the one input that
-came only from a GitHub scan, so each flow pass saves the issue keys it holds
-in its queue, ready or blocked, under the `flow_queued` meta key, and the
-board reads that copy. Runs and the queue count only while the config has a
-flow queue whose `launch` is not `off`, since otherwise nothing will launch
-them.
+last thread reads, as `coveredBy` did. A closed worker whose thread no read
+has reached since the start says nothing until one does, so a restart never
+claims that a worker finished without a pull request. The flow queue is the
+one input that came only from a GitHub scan, so each flow pass saves the issue
+keys it holds in its queue, ready or blocked, under the `flow_queued` meta
+key, together with the flow settings it ran under, and the board reads that
+copy only while those settings still apply. A launch the flow gives up on
+leaves that copy when it records the skip. Runs, the queue and flow launch
+offers count only while the config has a flow queue whose `launch` is not
+`off`, since otherwise nothing will launch them. A cancelled run still holds
+the issues whose opt-in label it could not remove.
 
-Reports whose issue has a board ticket, open, done or still launching, stay
-off the list as before: the ticket is their route. A launch dropped after T3
-made its thread leaves its report launched and puts a never-joined card in
-Needs you, which is where that decision is made, and reporting the issue
-again still brings the report back, as ADR 0069 decided.
+Reports whose issue has an open board ticket or a launch still under way stay
+off the list as before: the ticket is their route. A finished ticket no longer
+hides its report. When it closed with the issue still open, the open-issue
+card it raised in Needs you is the route, and once that card is gone the
+report waits in triage as `coverageEnded` until GitHub confirms the issue
+closed. A launched report leaves the list as ADR 0069 decided: a launch whose
+thread never joins raises a never-joined card in Needs you, a launch dropped
+by hand or whose thread is archived leaves no card, and reporting the issue
+again brings the report back.
 
 ### Consequences
 
@@ -88,9 +98,13 @@ again still brings the report back, as ADR 0069 decided.
   open issue whose coverage ended comes back as `coverageEnded`.
 - Good: a reopened issue returns to triage as the same report, unless it was
   dismissed or something now carries it.
-- Good: a restart keeps every disposition, the flow queue included.
+- Good: a restart keeps every disposition, the flow queue included, once the
+  watcher has read the board's threads again.
 - Bad: the flow queue a report sees is the one from the last flow pass, so a
   label added on GitHub shows only after the next pass.
+- Bad: right after a restart, a report whose only evidence is a closed
+  worker's pull request waits in triage until the watcher reads that
+  worker's thread, which the first pass does for workers under open tickets.
 - Bad: the disposition is worked out on each read of the list, which reads
   the open cards, flow runs and loose pull requests each time.
 - Neutral: `counts.newIssues` no longer equals the length of `newIssues`.

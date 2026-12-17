@@ -4894,7 +4894,7 @@ impl Wf {
             .map(|i| node_key(&i.repo, i.number))
             .collect();
         let was = self.store.meta_get(FLOW_QUEUED).ok().flatten();
-        let now = (!keys.is_empty()).then(|| json!(keys).to_string());
+        let now = (!keys.is_empty()).then(|| json!({"flow": self.config().flow, "keys": keys}).to_string());
         if was == now {
             return;
         }
@@ -4910,6 +4910,26 @@ impl Wf {
         }
     }
 
+    fn unqueue_flow(&self, key: &str) {
+        let mut keys = self.flow_queued();
+        let before = keys.len();
+        keys.retain(|k| k != key);
+        if keys.len() == before {
+            return;
+        }
+        let saved = if keys.is_empty() {
+            self.store.meta_del(FLOW_QUEUED).map(drop)
+        } else {
+            self.store.meta_set(FLOW_QUEUED, &json!({"flow": self.config().flow, "keys": keys}).to_string())
+        };
+        match saved {
+            Ok(()) => {
+                self.changed();
+            }
+            Err(e) => tracing::warn!("flow: taking a skipped issue off the queue New issues reads failed: {e:#}"),
+        }
+    }
+
     pub(crate) fn flow_launches(&self) -> bool {
         self.config().flow.as_ref().is_some_and(|f| f.queue_enabled() && f.launch != Launch::Off)
     }
@@ -4917,7 +4937,11 @@ impl Wf {
     /// The issue keys the last flow pass held in its queue, ready or blocked.
     pub(crate) fn flow_queued(&self) -> Vec<String> {
         let saved = self.store.meta_get(FLOW_QUEUED).ok().flatten();
-        saved.and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default()
+        let saved: Value = saved.and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default();
+        if saved["flow"] != json!(self.config().flow) {
+            return Vec::new();
+        }
+        serde_json::from_value(saved["keys"].clone()).unwrap_or_default()
     }
 
     pub(crate) fn flow_soon(&self) {
@@ -5243,6 +5267,7 @@ impl Wf {
                     }
                     Ok((r, _)) => {
                         self.store.meta_set(&skip_key(&i.repo, i.number), &i.key)?;
+                        self.unqueue_flow(&node_key(&i.repo, i.number));
                         let e = r["error"].as_str().unwrap_or("launch failed");
                         self.flow_event(&format!(
                             "{by} could not launch {}, so it skips it until its labels or blockers change: {e}",
@@ -5252,6 +5277,7 @@ impl Wf {
                     }
                     Err(e) => {
                         self.store.meta_set(&skip_key(&i.repo, i.number), &i.key)?;
+                        self.unqueue_flow(&node_key(&i.repo, i.number));
                         self.flow_event(&format!(
                             "{by} could not launch {}, so it skips it until its labels or blockers change: {e:#}",
                             i.label

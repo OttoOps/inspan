@@ -75,7 +75,9 @@ pub struct Lead {
 pub enum Ended {
     Merged(u64),
     Closed(u64),
+    Gone(u64),
     Worker(String),
+    Ticket(String),
 }
 
 impl Ended {
@@ -83,7 +85,9 @@ impl Ended {
         match self {
             Ended::Merged(n) => format!("PR #{n} merged"),
             Ended::Closed(n) => format!("PR #{n} closed unmerged"),
+            Ended::Gone(n) => format!("PR #{n} is no longer open"),
             Ended::Worker(label) => format!("worker {label} finished with no pull request"),
+            Ended::Ticket(label) => format!("ticket {label} finished"),
         }
     }
 }
@@ -126,16 +130,23 @@ pub fn decide(report: &NewIssue, ev: &Evidence) -> Triage {
             route: Some(lead.route.clone()),
         };
     }
+    let since = match doubt {
+        Some(r) => format!(" at the last check; {} since", stale_words(r)),
+        None => String::new(),
+    };
     let (reason, why) = if gh.reopened() {
-        (TriageReason::Reopened, format!("Reopened on GitHub after a close, and {NOBODY}."))
+        (TriageReason::Reopened, format!("Reopened on GitHub after a close{since}, and {NOBODY}."))
     } else if let Some(first) = ev.ended.iter().find(|e| matches!(e, Ended::Merged(_))).or(ev.ended.first()) {
         let more = match ev.ended.len() {
             1 => String::new(),
             n => format!(" (and {} more)", n - 1),
         };
-        let state = match gh.state {
-            ReportState::Open => "GitHub still shows the issue open",
-            _ => "GitHub has not confirmed the issue closed",
+        let state = match (gh.state, doubt) {
+            (ReportState::Open, None) => "GitHub still shows the issue open".to_string(),
+            (ReportState::Open, Some(r)) => {
+                format!("GitHub showed the issue open at the last check; {} since", stale_words(r))
+            }
+            _ => "GitHub has not confirmed the issue closed".to_string(),
         };
         (
             TriageReason::CoverageEnded,
@@ -155,10 +166,6 @@ pub fn decide(report: &NewIssue, ev: &Evidence) -> Triage {
         };
         (TriageReason::Unverified, why.to_string())
     } else if gh.state == ReportState::Open {
-        let since = match doubt {
-            Some(r) => format!(" at the last check; {} since", stale_words(r)),
-            None => String::new(),
-        };
         (TriageReason::Open, format!("Open on GitHub{since}, and {NOBODY}."))
     } else {
         (TriageReason::Unchecked, format!("Not checked on GitHub yet, and {NOBODY}."))
@@ -275,6 +282,13 @@ mod tests {
             t.why,
             "Worker #5 PR 1/2 finished with no pull request, but GitHub still shows the issue open, and nothing else covers it."
         );
+        let mut r = report(ReportState::Open);
+        stale(&mut r, StaleReason::Identity);
+        let t = decide(&r, &Evidence { leads: vec![], ended: vec![Ended::Merged(5)] });
+        assert_eq!(
+            t.why,
+            "PR #5 merged, but GitHub showed the issue open at the last check; its repo#number names another issue since, and nothing else covers it."
+        );
     }
 
     #[test]
@@ -287,6 +301,11 @@ mod tests {
         ];
         assert_eq!(of(&r, vec![], vec![Ended::Merged(5)]), (Disposition::Triage, TriageReason::Reopened));
         assert_eq!(of(&r, vec![lead(RouteKind::Worker, "w")], vec![]), (Disposition::Routed, TriageReason::Worker));
+        stale(&mut r, StaleReason::Failed);
+        assert_eq!(
+            decide(&r, &Evidence::default()).why,
+            "Reopened on GitHub after a close at the last check; reads of it have failed since, and nothing on the board covers it."
+        );
     }
 
     #[test]

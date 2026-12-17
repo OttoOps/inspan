@@ -1480,7 +1480,7 @@ async fn settle_done(State(web): State<Web>) -> Response {
 }
 
 async fn list_new_issues(State(web): State<Web>) -> Response {
-    match web.app.wf.new_issues() {
+    match web.app.wf.new_issues_redacted() {
         Ok((issues, dismissed)) => json_ok(StatusCode::OK, json!({"issues": issues, "dismissed": dismissed})),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
     }
