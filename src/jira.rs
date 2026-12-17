@@ -661,9 +661,12 @@ impl Wf {
             let detail = format!("the Jira CLI for {site} failed: {NO_TOKEN}");
             return self.no_jira_access(&target, detail, asker).await;
         }
-        self.forget_jira_unless(&target.id, &via)?;
+        self.forget_jira_unless(&target.id, &via);
         let rebound = jira.bind(to).await;
         let settled = rebound == bound && !seen.has_changed().unwrap_or(true);
+        if settled {
+            self.forget_connector(&target.id)?;
+        }
         let read = self.judge_jira(&target, Via::Cli, settled.then_some((via.as_str(), seq)), fetched);
         if !settled {
             self.forget_jira_before(&target.id, seq);
@@ -758,16 +761,11 @@ impl Wf {
         self.store.jira_answer_drop(&id.site, &id.key)
     }
 
-    pub(crate) fn forget_jira_unless(&self, id: &JiraRef, via: &str) -> Result<()> {
+    pub(crate) fn forget_jira_unless(&self, id: &JiraRef, via: &str) {
         let mut reads = self.jira_reads.lock().unwrap();
         if reads.get(id).is_some_and(|c| c.via != via) {
             reads.remove(id);
         }
-        drop(reads);
-        if via == crate::jira_connector::CONNECTOR {
-            return Ok(());
-        }
-        self.forget_connector(id)
     }
 
     fn forget_jira_before(&self, id: &JiraRef, seq: u64) {

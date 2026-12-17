@@ -62,7 +62,8 @@ Chosen option 1.
   request's ticket on its site and `site` is the request's site (the binding
   is checked again in the transaction that takes the answer), only when
   `issue` is at most 1 MiB as JSON, the bound `mem.set` already uses, and only
-  when the issue's `self` URL, if it has one, is on the request's site. It
+  when the issue's `self` URL, if it has one, is on the request's site and
+  names the issue by its key or id. It
   refuses anything else with a reason (`malformed`, `tooLarge`,
   `unknownRequest`, `notAsked`, `wrongSite`, `wrongRef`) and applies nothing.
   A refusal leaves the request open, except an answer from a thread that has
@@ -96,14 +97,18 @@ Chosen option 1.
   and a read that finds an answer fresh in the same transaction asks no one.
   A read through the CLI drops a kept connector answer and any open request
   for the ticket, as ADR 0067 drops a kept CLI answer when access changes, so
-  a late answer can't overwrite what the CLI read. Only the shaped read is stored, never
+  a late answer can't overwrite what the CLI read; a CLI read that a config
+  reload overtakes leaves both alone. Only the shaped read is stored, never
   the raw answer, nothing of it is logged, and a failure's text is fixed,
   never the connector's.
 - **Restarts.** On each watcher pass the service sends again every open
   request it last sent before it started, with a line saying it restarted,
-  unless that wake still waits in its outbox, in which case the outbox
-  delivers it once. It drops a request whose thread's link has closed or
-  whose thread has rejoined.
+  unless that wake still waits in its outbox, which it then leaves to the
+  outbox. The outbox delivers at least once, so a crash between T3 taking a
+  wake and the outbox recording it can deliver that wake twice; the second
+  answer is refused as `unknownRequest`. It drops a request whose thread's
+  link has closed or whose thread has rejoined, with its queued wake, and an
+  accepted answer takes its queued wake with it.
 
 Option 2 needs the service to hold and renew the connector's sign-in, which
 is what [ADR 0067](0067-read-jira-through-the-users-jira-cli.md) rejected for

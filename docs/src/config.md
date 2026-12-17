@@ -1267,8 +1267,8 @@ no one, so a mistake in it stays visible.
    answer, at most 1 MiB as JSON, naming in `truncated` any field the
    connector cut short or paged, which makes the read `partial`. The service
    refuses an answer that names another request, ticket or site, whose `self`
-   URL is on another site or names no Jira issue, that comes from another
-   thread or runs over the bound, and applies nothing from it. Atlassian's API
+   URL is on another site or names no Jira issue or another one, that comes
+   from another thread or runs over the bound, and applies nothing from it. Atlassian's API
    gateway (`api.atlassian.com/ex/jira/<cloud id>`) counts as the site only
    for a Jira Cloud site, `<name>.atlassian.net`.
 4. An accepted answer closes the request. The service keeps it in its

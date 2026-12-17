@@ -1455,7 +1455,7 @@ the thread has rejoined since it was asked:
 | `unknownRequest` | No open request has that id: it was answered or dropped, or never made. |
 | `notAsked` | The request asked another thread, and only that thread can answer it; or the thread's link closed or it rejoined since it was asked, which drops the request. |
 | `wrongSite` | `site` isn't the request's site, or the issue's `self` URL is on another site or names no Jira REST issue. Atlassian's API gateway (`https://api.atlassian.com/ex/jira/<cloud id>/...`) counts as the site only for a Jira Cloud site, `<name>.atlassian.net`. |
-| `wrongRef` | `ref` doesn't name the request's ticket on its site. |
+| `wrongRef` | `ref` doesn't name the request's ticket on its site, or the issue's `self` URL names another issue than its `key` or `id`. |
 
 An argument the call doesn't know throws, so an answer can't carry anything
 past these fields. The service stores no part of the answer except the read it
