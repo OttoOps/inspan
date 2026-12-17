@@ -1305,7 +1305,7 @@ change to it or to the key file takes effect on the next call with no restart.
 |---|---|---|
 | `enabled` | `false` | Lets inspan call TypeSafe. While it is `false`, a call fails at once with `disabled`. |
 | `apiKey` | `null` | Where the API key lives: exactly one `${file:path}` or `${env:NAME}` reference, with no text around it. Inspan refuses a key written into the config, and a value that mixes text and references, when it loads the file, on `inspan config set` and on a Settings save, and the error names the key without showing its value. A file reference must be absolute or start with `~/`, and the file must be a regular file of at most 64 KiB, which inspan reads on every call. |
-| `model` | `jev-1.16.0` | The Jev model to ask. A versioned ID pins the model, so a move of the `jev-latest` alias can't change an answer, and inspan refuses an answer from any other model. |
+| `model` | `jev-1.16.0` | The Jev model to ask: a versioned ID such as `jev-1.16.0` or an alias such as `jev-latest`. A versioned ID pins the model, so a move of the `jev-latest` alias can't change an answer, and inspan refuses an answer from any other model. With an alias, the answer must name a versioned model of the same family. |
 | `baseUrl` | `https://api.typesafe.ai` | `https://api.typesafe.ai`, which TypeSafe may serve from any region, or `https://api.us.typesafe.ai`, which keeps processing in the United States and costs 1.1 times the model rate. Inspan refuses any other value. |
 | `timeoutSecs` | `30` | The longest a whole call may take, from 1 to 300, retries and waits included. A caller can set a shorter deadline. |
 
@@ -1317,14 +1317,18 @@ its fallback inside its own budget. Every other failure is a typed error with
 a fixed code: `no_key`, `unauthorized` (401), `insufficient_credits` (402),
 `invalid` (400, 415 or 422), `too_large` (413), `timeout`, `transport`,
 `status` for any other HTTP status, a redirect included, and `bad_response`
-for an answer that doesn't match the questions asked.
+for an answer that doesn't match the questions asked or contradicts its own
+probabilities. The detail of an `invalid` error holds only fixed text and, for
+a 422, the schema path and error code of each problem, with a question shown
+by its number, so it never repeats the request's content.
 
 Inspan checks a request before it sends it: at least one question, 1 to 255
 choices for a choice question and 1 to 10 levels for a score question, no more
 than 64 levels of nesting in the state, instructions or criteria, and a body of
 at most 32 MiB. A request with images or a box question needs the caller's
-explicit images flag, a box question needs an image in `assets`, and long
-context needs its own flag. Inspan never sets either header on its own. Each
+explicit images flag, a box question needs an image in `assets`, every asset
+must be named in the state, instructions or criteria, and long context needs
+its own flag. Inspan never sets either header on its own. Each
 call that reaches TypeSafe is recorded with its model, token counts, latency
 and outcome, and never its content. An answer inspan rejects still records the
 tokens TypeSafe reported, because TypeSafe bills them.

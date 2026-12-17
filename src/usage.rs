@@ -159,9 +159,14 @@ pub struct ApiTotals {
 }
 
 impl Wf {
-    pub fn record_api_call(&self, call: &ApiCall) -> Result<()> {
+    pub fn record_api_call(&self, call: ApiCall) -> tokio::task::JoinHandle<()> {
         let before = iso(plus_minutes(self.clock.now(), -API_CALL_KEEP_MINUTES));
-        self.store.api_call_put(call, &before)
+        let store = self.store.clone();
+        tokio::task::spawn_blocking(move || {
+            if let Err(e) = store.api_call_put(&call, &before) {
+                tracing::warn!("could not record the usage of a {} call: {e:#}", call.service);
+            }
+        })
     }
 
     pub fn api_usage(&self, service: &str, since: Option<&str>) -> Result<ApiTotals> {

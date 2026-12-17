@@ -989,7 +989,13 @@ impl Default for Config {
 impl Config {
     pub fn load(path: &Path) -> Result<Config> {
         let over = match std::fs::read_to_string(path) {
-            Ok(s) => serde_json::from_str(&s).with_context(|| format!("{} is not valid JSON", path.display()))?,
+            Ok(s) => {
+                if let Some(field) = crate::typesafe::repeated_field(&s) {
+                    let e = invalid(field.clone(), format!("{field} appears more than once"));
+                    return Err(e).with_context(|| format!("config {}", path.display()));
+                }
+                serde_json::from_str(&s).with_context(|| format!("{} is not valid JSON", path.display()))?
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Value::Null,
             Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
         };

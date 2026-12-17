@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use crate::common::H;
 
 const MARKER: &str = "tsk-SYNTHETIC-MARKER-1216";
-const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAARgAAAEYCAAAAACi5bZQAAABXElEQVR42u3QAQ0AAAwCIKMb3QJP8EEEUk5RIEaMGDFixIgRI0aMGMSIESNGjBgxYsSIEYMYMWLEiBEjRowYMWIQI0aMGDFixIgRI0YMYsSIESNGjBgxYsSIEYMYMWLEiBEjRowYMWIQI0aMGDFixIgRI0YMYsSIESNGjBgxYsSIQYwYMWLEiBEjRowYMYgRI0aMGDFixIgRI0YMYsSIESNGjBgxYsSIQYwYMWLEiBEjRowYMYgRI0aMGDFixIgRIwYxYsSIESNGjBgxYsSIQYwYMWLEiBEjRowYMYgRI0aMGDFixIgRIwYxYsSIESNGjBgxYsQgRowYMWLEiBEjRowYxIgRI0aMGDFixIgRIwYxYsSIESNGjBgxYsQgRowYMWLEiBEjRowYxIgRI0aMGDFixIgRgxgxYsSIESNGjBgxYsQoECNGjBgxYsSIESNGDGLEiBEjRowYMWK+G8lDKPi79DqxAAAAAElFTkSuQmCC";
 
 #[derive(Clone)]
 enum Reply {
@@ -304,12 +304,12 @@ async fn every_listed_status_maps_to_its_typed_error() {
         let started = Instant::now();
         let (mock, answered) = ask_mock(vec![reply], &config, &short).await;
         let error = answered.expect_err(code);
+        let shown = format!("{error} {error:?}");
+        no_marker(code, &shown);
+        assert!(!shown.contains("private_question") && !shown.contains("private state text"), "{code} shows content");
         assert_eq!(error.code(), code, "{error:?}");
         assert_eq!(mock.requests(), 1, "{code} made one request");
         assert!(started.elapsed() < Duration::from_millis(250), "{code} waited {:?}", started.elapsed());
-        let shown = format!("{error} {error:?}");
-        no_marker(code, &shown);
-        assert!(!shown.contains("private_question") && !shown.contains("private state text"), "{shown}");
     }
     let (_, answered) =
         ask_mock(vec![Reply::Json(429, json!({}), vec![("retry-after", "30".into())])], &config, &short).await;
@@ -323,7 +323,7 @@ async fn every_listed_status_maps_to_its_typed_error() {
         &short,
     )
     .await;
-    assert_eq!(answered, Err(TypesafeError::Invalid { detail: "body.questions.#1: bad (HTTP 422)".into() }));
+    assert_eq!(answered, Err(TypesafeError::Invalid { detail: "body.questions.#1: x (HTTP 422)".into() }));
 }
 
 #[tokio::test]
@@ -442,6 +442,16 @@ async fn a_known_status_is_acted_on_before_its_body_arrives() {
     assert_eq!(mock.requests(), 1);
     let (_, answered) = ask_mock(vec![Reply::StalledBody(401, Vec::new())], &enabled(dir.path()), &ask).await;
     assert_eq!(answered, Err(TypesafeError::Unauthorized));
+    let started = Instant::now();
+    let (_, answered) = ask_mock(vec![Reply::StalledBody(400, Vec::new())], &enabled(dir.path()), &ask).await;
+    assert_eq!(answered, Err(TypesafeError::Invalid { detail: "TypeSafe refused the request (HTTP 400)".into() }));
+    assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());
+
+    let started = Instant::now();
+    let short = Ask { deadline: Some(Duration::from_millis(400)), ..noul() };
+    let (_, answered) = ask_mock(vec![Reply::StalledBody(422, Vec::new())], &enabled(dir.path()), &short).await;
+    assert_eq!(answered, Err(TypesafeError::Invalid { detail: "HTTP 422".into() }), "a stalled detail stays invalid");
+    assert!(started.elapsed() < Duration::from_millis(700), "{:?}", started.elapsed());
 }
 
 #[tokio::test]
@@ -518,10 +528,10 @@ async fn logs_hold_only_model_kinds_size_status_and_latency() {
     let (_, answered) = ask_mock(vec![echo], &config, &noul()).await;
     answered.unwrap_err();
     let text = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+    no_marker("the log", &text);
     assert!(text.contains("typesafe call"), "{text}");
     assert!(text.contains("model=jev-1.16.0") && text.contains("kinds=noul") && text.contains("status=200"), "{text}");
     assert!(text.contains("outcome=\"invalid\"") || text.contains("outcome=invalid"), "{text}");
-    no_marker("the log", &text);
     for private in ["private_question", "private state text", "Is it billing?", "0.98"] {
         assert!(!text.contains(private), "the log shows {private}: {text}");
     }
@@ -618,6 +628,18 @@ async fn the_settings_save_refuses_a_literal_key_and_the_view_masks_one() {
     no_marker("the settings view", &shown);
     assert_eq!(view.errors[0].field, "typesafe.apiKey");
     assert_eq!(view.file.unwrap()["typesafe"]["apiKey"], "[redacted]");
+
+    let hidden = format!(r#"{{"typesafe": {{"apiKey": "{MARKER}", "apiKey": "${{env:TYPESAFE_API_KEY}}"}}}}"#);
+    std::fs::write(&path, &hidden).unwrap();
+    let view = h.app.wf.settings().await.unwrap();
+    no_marker("the settings view", &serde_json::to_string(&view).unwrap());
+    assert_eq!(view.errors[0].field, "typesafe.apiKey");
+    let error = Config::load(&path).unwrap_err();
+    no_marker("the config load", &format!("{error:#} {error:?}"));
+    assert_eq!(field::of(&error), "typesafe.apiKey");
+    let rejected = Document::read(&path).unwrap().replace(hidden).unwrap_err();
+    no_marker("the config editor", &format!("{rejected} {rejected:?}"));
+    assert_eq!(rejected.errors[0].field, "typesafe.apiKey");
 }
 
 #[test]

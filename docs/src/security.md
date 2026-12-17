@@ -355,11 +355,14 @@ With `typesafe` off, the default, nothing is sent and no key is read.
   call and keeps no copy, so a replaced key is used on the next call and a
   removed one fails it with `no_key`. The key goes out only in the `Authorization` header,
   marked sensitive. It never appears in logs, errors, `inspan doctor`, the
-  board, the usage record or `Debug` output, and the service redacts it from
-  any error detail TypeSafe sends back. The board's Settings view shows
-  `[redacted]` for any `typesafe` value that would fail validation, such as a
-  key typed into `typesafe.apiKey` or a misspelled field, and a type error in
-  the section names the field without quoting its value.
+  board, the usage record or `Debug` output, and an error keeps none of the
+  text TypeSafe sends back, only fixed messages, schema paths and error codes.
+  The board's Settings view shows `[redacted]` for any `typesafe` value that
+  would fail validation, such as a key typed into `typesafe.apiKey`, and hides
+  the name and value of a misspelled field. A type error in the section names
+  the field without quoting its value, and a file that repeats `typesafe` or
+  one of its fields is refused, so a typed-in key can't hide behind a later
+  reference.
 - **Fixed hosts.** The service connects only to the `baseUrl` it validated,
   one of the two hosts above, over https. It follows no redirect, which fails
   the call with `status`, and it ignores proxy settings such as `HTTPS_PROXY`,
