@@ -1357,7 +1357,7 @@ drawer, so the next launch uses your saved settings. A launch you asked for
 while dictation was still transcribing keeps the choices you had when you
 asked. If you change the issues or pick another project before the
 transcript comes in, or a Flow queue or graph row's Launch action adds an
-issue, nothing launches until you press Launch again.
+issue, nothing launches until you press Launch again, and the drawer says why.
 None of this writes to `workflow.json`, `config.json`, `.inspan.json` or
 `AGENTS.md`.
 
