@@ -284,6 +284,9 @@ fn description<'t>(read: &JiraRead, ticket: &'t Ticket) -> &'t str {
 }
 
 fn whole_lines(text: &str) -> &str {
+    if text.ends_with('\n') {
+        return text;
+    }
     let mut rest = text;
     while !rest.is_empty() {
         let (head, last) = rest.rsplit_once('\n').unwrap_or(("", rest));
@@ -662,11 +665,16 @@ mod tests {
     #[test]
     fn a_cut_description_keeps_only_lines_before_the_cut() {
         assert_eq!(whole_lines("Part of PROJ-1\nBlocked by: PROJ-12"), "Part of PROJ-1");
-        assert_eq!(whole_lines("a\n{noformat}\n## Flow\n- Parent: PROJ-1\n{noformat}\n"), "a\n{noformat}\n## Flow");
-        assert_eq!(whole_lines("a\n- ```\n  Blocked by: PROJ-1\n  ```\n\n"), "a\n- ```");
+        assert_eq!(whole_lines("a\n{noformat}\n## Flow\n- Parent: PROJ-1\n{noformat}"), "a\n{noformat}\n## Flow");
+        assert_eq!(whole_lines("a\n- ```\n  Blocked by: PROJ-1\n  ```"), "a\n- ```");
+        assert_eq!(whole_lines("a\nPart of PROJ-1\n"), "a\nPart of PROJ-1\n");
+        assert_eq!(
+            whole_lines("a\n{noformat}\n- Parent: PROJ-1\n{noformat}\n"),
+            "a\n{noformat}\n- Parent: PROJ-1\n{noformat}\n"
+        );
         assert_eq!(whole_lines("a\nsee `PROJ-1`"), "a");
         assert_eq!(whole_lines("PROJ-1"), "");
-        assert_eq!(whole_lines("```\n"), "");
+        assert_eq!(whole_lines("PROJ-1\n```"), "");
     }
 
     #[test]
