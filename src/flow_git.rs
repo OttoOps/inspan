@@ -1413,7 +1413,7 @@ fn reachable(adj: &BTreeMap<String, Vec<String>>, start: &str, target: &str) -> 
     false
 }
 
-fn overlap_paths(a: &BTreeSet<TargetPath>, b: &BTreeSet<TargetPath>) -> Vec<String> {
+pub(crate) fn overlap_paths(a: &BTreeSet<TargetPath>, b: &BTreeSet<TargetPath>) -> Vec<String> {
     let mut out = BTreeSet::new();
     for pa in a {
         for pb in b {

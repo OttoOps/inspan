@@ -10,6 +10,7 @@ use crate::flow::{
     FlowIssue, FlowView, Fresh, Graph, GraphNode, OPT_IN_EXTERNAL, OPT_IN_RUNNING, OPT_IN_UNCOVERED, OPT_IN_UNREAD,
     ReadScope, WARN_CYCLE, canonicalize_repo, conflicts_with_any, node_key,
 };
+use crate::map_preview::{MapPreview, is_jira_map};
 use crate::store::{Link, Tell};
 use crate::wf::Wf;
 
@@ -295,6 +296,13 @@ pub struct RunPreview {
     pub start: Vec<RunEntry>,
     pub wait: Vec<RunEntry>,
     pub skipped: Vec<RunEntry>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(untagged)]
+pub enum Preview {
+    Run(RunPreview),
+    Map(Box<MapPreview>),
 }
 
 pub(crate) struct RunViews {
@@ -2396,15 +2404,20 @@ impl Wf {
         Ok((preview, view))
     }
 
-    fn run_config(&self) -> Result<FlowConfig> {
+    pub(crate) fn run_config(&self) -> Result<FlowConfig> {
         self.config().flow.clone().filter(FlowConfig::queue_enabled).ok_or_else(|| anyhow!(FLOW_OFF))
     }
 
-    pub async fn run_preview(&self, args: RunArgs) -> Result<RunPreview> {
+    pub async fn run_preview(&self, args: RunArgs) -> Result<Preview> {
         let cfg = self.run_config()?;
         let target = args.target()?;
+        if let RunTarget::Epic { epic } = &target
+            && is_jira_map(epic)
+        {
+            return Ok(Preview::Map(Box::new(self.map_preview(epic, args.slots).await?)));
+        }
         let _pick = self.flow_lock.lock().await;
-        Ok(self.run_preview_locked(&cfg, target, args.slots, None, Fresh::Cached).await?.0)
+        Ok(Preview::Run(self.run_preview_locked(&cfg, target, args.slots, None, Fresh::Cached).await?.0))
     }
 
     pub async fn run_start(&self, args: RunArgs) -> Result<Value> {
