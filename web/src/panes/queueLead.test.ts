@@ -76,6 +76,26 @@ describe("queue landing summary", () => {
     expect(lead({ ...v, runs: [run("a", "active", { members: [member(1)] })] }, { cards: [stale] })).toMatchObject({ card: null, line: "Ready, with a slot free in the lane a run." });
   });
 
+  it("leads with an open launch card, which holds its slot ahead of the queue order", () => {
+    const v = flowView({ free: 1, launch: "ask", queue: [issue(1), issue(2)] });
+    const offer = card({ id: "c2", flow: { repo: "acme/widgets", number: 2, label: "widgets#2", url: "", title: "", priority: null } as never });
+    const offered = lead(v, { cards: [offer] });
+    expect(offered).toMatchObject({ kind: "next", card: "c2", line: "Offered a free slot. Answer its launch card in Needs you." });
+    expect(offered.next?.number).toBe(2);
+    expect(lead({ ...v, free: 2 }, { cards: [offer] }).next?.number).toBe(2);
+    expect(lead({ ...v, launch: "auto" }, { cards: [offer] }).next?.number).toBe(1);
+  });
+
+  it("marks work held by a cancelled run or a stalled member as held, apart from paused", () => {
+    const v = flowView({ free: 1, queue: [issue(1), issue(2)] });
+    const cancelled = lead({ ...v, runs: [run("c", "cancelled", { members: [member(1), member(2)], held: ["acme/widgets#1", "acme/widgets#2"] })] });
+    expect(cancelled).toMatchObject({ kind: "held", line: "Nothing can start yet: all 2 ready issues are held by a cancelled flow run.", openRuns: 0 });
+    const stalled = lead({ ...v, queue: [issue(1)], runs: [run("a", "active", { members: [{ ...member(1), status: "stalled" }] })] });
+    expect(stalled).toMatchObject({ kind: "held", line: "Nothing can start yet: the ready issue is held by a flow run." });
+    const mixed = lead({ ...v, runs: [run("p", "paused", { members: [member(1)] }), run("c", "cancelled", { members: [member(2)], held: ["acme/widgets#2"] })] });
+    expect(mixed).toMatchObject({ kind: "held", line: "Nothing can start yet: all 2 ready issues are held by flow runs." });
+  });
+
   it("tells a filter that matches only paused work from no match", () => {
     const v = flowView({ free: 1, queue: [issue(1), issue(2)], runs: [run("p", "paused", { members: [member(1)] })] });
     const only1: Partial<LeadInput> = { filtering: true, match: (i) => i.number === 1, count: (n, total) => `${n}/${total}` };

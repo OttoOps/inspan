@@ -25,6 +25,7 @@ const MARK: Readonly<Record<LeadKind, readonly [MarkState, string]>> = {
   next: ["launch", "Ready"],
   manual: ["idle", "Launch off"],
   paused: ["wait", "Paused"],
+  held: ["wait", "Held"],
   nomatch: ["idle", "No match"],
   blocked: ["wait", "Waiting"],
   skipped: ["idle", "Skipped"],
