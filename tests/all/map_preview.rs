@@ -105,6 +105,21 @@ async fn a_jira_map_previews_its_ready_children_to_start_and_the_rest_waiting_on
 }
 
 #[tokio::test]
+async fn a_child_that_changes_a_starting_childs_files_names_the_conflict_even_when_no_slot_is_left() {
+    let h = mapping(json!({ "maxTickets": 1, "launch": "ask", "serializeFileConflicts": true }));
+    map(&h, &["PROJ-7", "PROJ-8", "PROJ-9"]);
+    put(&h, "PROJ-7", "Part of PROJ-1\n## Flow\n- Touches: `docs/notes.md`\n- Priority: high");
+    put(&h, "PROJ-8", "Part of PROJ-1\n## Flow\n- Touches: `docs/notes.md`");
+    put(&h, "PROJ-9", "Part of PROJ-1");
+
+    let p = preview(&h, json!({ "epic": "PROJ-1" })).await;
+
+    assert_eq!(keys(&p["start"]), ["PROJ-7"], "{p:#}");
+    assert_eq!(find(&p, "wait", "PROJ-8")["why"], "Waits for a launch that changes the same files", "{p:#}");
+    assert_eq!(find(&p, "wait", "PROJ-9")["why"], "Waits for a free run slot", "{p:#}");
+}
+
+#[tokio::test]
 async fn a_jira_map_preview_holds_children_on_blockers_it_cannot_settle() {
     let h = mapping(json!({ "maxTickets": 3, "launch": "ask", "serializeFileConflicts": true }));
     map(&h, &["PROJ-2", "PROJ-3", "PROJ-4", "PROJ-5", "PROJ-6", "PROJ-7", "PROJ-8", "PROJ-10", "PROJ-11"]);

@@ -7,10 +7,12 @@ import type { GraphNode } from "../api/generated/GraphNode";
 import type { Launch } from "../api/generated/Launch";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { PrStackBlock } from "../api/generated/PrStackBlock";
+import type { RunChild } from "../api/generated/RunChild";
 import type { RunEntry } from "../api/generated/RunEntry";
 import type { RunProgress } from "../api/generated/RunProgress";
 import type { RunTarget } from "../api/generated/RunTarget";
 import type { RunState } from "../api/generated/RunState";
+import type { RunTicket } from "../api/generated/RunTicket";
 import type { RunView } from "../api/generated/RunView";
 import type { SlotBudget } from "../api/generated/SlotBudget";
 import type { WaitActor } from "../api/generated/WaitActor";
@@ -340,16 +342,19 @@ export const runOpen = (r: Pick<RunView, "state">) => r.state === "active" || r.
 
 export function runName(t: RunTarget, v: FlowView | null, full = false): string {
   if (t.kind === "lane") return `lane ${t.lane}`;
+  if (t.kind === "map") return full ? `Jira map ${t.key} on ${t.site}` : `Jira map ${t.key}`;
   const n = full ? null : nodeById(v, t.epic);
   return `epic ${n ? n.label : t.epic}`;
 }
+
+const targetKey = (t: RunTarget) => (t.kind === "epic" ? refKey(t.epic) : t.kind === "map" ? `${t.site}/${t.key}`.toLowerCase() : t.lane);
 
 export function runNames(runs: readonly RunView[], v: FlowView | null): Map<string, string> {
   const short = runs.map((r) => [r, runName(r.target, v)] as const);
   const seen = new Map<string, Set<string>>();
   for (const [r, name] of short) {
     const k = name.toLowerCase();
-    seen.set(k, (seen.get(k) ?? new Set()).add(r.target.kind === "epic" ? refKey(r.target.epic) : r.target.lane));
+    seen.set(k, (seen.get(k) ?? new Set()).add(targetKey(r.target)));
   }
   return new Map(short.map(([r, name]) => [r.id, (seen.get(name.toLowerCase())?.size ?? 0) > 1 ? runName(r.target, v, true) : name]));
 }
@@ -358,16 +363,26 @@ const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? on
 
 const listed = (labels: readonly string[]) => (labels.length > 2 ? `${labels.slice(0, 2).join(", ")} and ${labels.length - 2} more` : labels.join(" and "));
 
+interface Entry {
+  status: string;
+  label: string;
+  on?: string[] | undefined;
+  why: string;
+}
+
+const entriesOf = (r: RunView): readonly Entry[] => (r.map ? r.map.children.map((c) => ({ status: c.status, label: c.key, on: c.on, why: c.why })) : r.members);
+
 export function runNext(r: RunView, launch: string | null, starts: readonly Pick<RefLike, "label">[], shared = false, conflict = false): string {
   if (r.state === "paused") return "Launches nothing until you resume it.";
-  const of = (status: string) => r.members.filter((m) => m.status === status);
+  const of = (status: string) => entriesOf(r).filter((m) => m.status === status);
+  const next = r.map ? of("start") : starts;
   const ready = [...of("start"), ...of("ready")];
   const running = of("running");
   const waiting = of("waiting");
   if (ready.length) {
     if (launch === "off") return "Launch is off, so nothing starts until it is turned back on.";
-    if (shared && (starts.length || running.length < r.slots)) return "The next pick launches ready issues in queue order as room allows, and one that changes the same files as another launch may wait.";
-    if (starts.length) return `The next pick launches ${listed(starts.map((m) => m.label))}.`;
+    if (shared && (next.length || running.length < r.slots)) return "The next pick launches ready issues in queue order as room allows, and one that changes the same files as another launch may wait.";
+    if (next.length) return `The next pick launches ${listed(next.map((m) => m.label))}.`;
     if (running.length >= r.slots) return `A running ticket finishes, and a ready issue takes its slot.`;
     if (conflict) return "A launch that changes the same files goes first, then a ready issue launches.";
     return "The ticket caps have room again, and a ready issue launches.";
@@ -481,7 +496,7 @@ const NEXT_PICK: ReadonlySet<WaitKind> = new Set(["runStarts", "starts", "offerN
 
 const SLOT: ReadonlySet<WaitKind> = new Set(["runSlot", "queued", "conflict", "capFull", "flowFull"]);
 
-export const runConflicted = (r: RunView, v: FlowView | null, live = true): boolean => r.members.some((m) => queued(m) && waitOf(r, m, v, live)?.kind === "conflict");
+export const runConflicted = (r: RunView, v: FlowView | null, live = true): boolean => (r.map ? r.map.children.some((c) => c.status === "ready" && c.reason === "fileConflict") : r.members.some((m) => queued(m) && waitOf(r, m, v, live)?.kind === "conflict"));
 
 export function memberNote(r: RunView, m: RunEntry, v: FlowView | null, live = true): string | null {
   if (r.state !== "active" || !queued(m)) return null;
@@ -572,6 +587,21 @@ export function memberWait(r: RunView, m: RunEntry, { v, cards, live = true }: W
   return { kind: "dependency", parts: [`${m.why || "Waits on a blocker"}.`] };
 }
 
+const asksOn = (thread: string | undefined, cards: readonly PlacedCard[]) => (thread ? cards.filter((k) => !k.resolved && HOLDS.has(k.kind) && k.ticket === thread) : []);
+
+export function childWait(r: RunView, c: RunChild, cards: readonly PlacedCard[]): MemberWait | null {
+  if (!runOpen(r)) return null;
+  if (c.status === "running") {
+    const held = asksOn(c.ticket?.thread, cards);
+    return held.length ? { kind: "person", parts: ["Its ticket waits on you: ", ...joinParts(held.map((card) => ({ card })))] } : null;
+  }
+  if (c.status === "stalled") return { kind: "stalled", parts: ["Its ticket closed while it is still open in Jira, so the run launches it no more. Close it in Jira, or launch a ticket for it yourself."] };
+  if (queued(c) && r.state === "paused") return { kind: "paused", parts: ["The run is paused, so it launches nothing until you ", { resume: true }, " it."] };
+  return null;
+}
+
+export const watcherAsks = (t: RunTicket, cards: readonly PlacedCard[]): PlacedCard[] => asksOn(t.thread, cards);
+
 export function runLeft(r: RunView): string[] {
   if (r.state !== "cancelled") return [];
   const label = new Map(r.members.map((m) => [refKey(m.id), m.label]));
@@ -579,10 +609,11 @@ export function runLeft(r: RunView): string[] {
 }
 
 export function cancelSays(r: RunView): string {
-  const n = r.members.filter((m) => m.status === "running").length;
+  const n = entriesOf(r).filter((m) => m.status === "running").length;
   const running = n
     ? `${count(n, "running ticket")} ${n === 1 ? "carries" : "carry"} on to the end, and cancelling leaves ${n === 1 ? "its issue" : "their issues"} as ${n === 1 ? "it is" : "they are"}.`
     : "No ticket of this run is running.";
+  if (r.map) return ["Cancelling launches nothing more from this run.", running, "The run adds no label and changes nothing in Jira, so the map's children stay as they are."].join(" ");
   return [
     "Cancelling launches nothing more from this run.",
     running,

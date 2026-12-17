@@ -4,6 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BoardApi } from "../api/board";
 import { ApiError } from "../api/errors";
 import type { FlowView } from "../api/generated/FlowView";
+import type { RunChild } from "../api/generated/RunChild";
+import type { RunTicket } from "../api/generated/RunTicket";
+import type { RunView } from "../api/generated/RunView";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { boardState, card, flowView, usageStats } from "../test/fixtures";
 import { at, blocked, capacity, issue, ref, run, wait } from "../test/flow";
@@ -534,6 +537,80 @@ describe("Flow runs pane", () => {
     for (const li of document.querySelectorAll<HTMLElement>(".run-mem li")) {
       for (const b of li.querySelectorAll<HTMLElement>("button")) expect(b.dataset.ask ?? b.dataset.act).toMatch(/^(b7|o3|go-resume)$/);
     }
+  });
+
+  const jira = (key: string) => `https://jira.acme.example/browse/${key}`;
+  const child = (key: string, status: string, over: Partial<RunChild> = {}): RunChild => ({ site: "jira.acme.example", key, url: jira(key), title: `Ticket ${key}`, status, why: "", ...over });
+  const tix = (key: string, over: Partial<RunTicket> = {}): RunTicket => ({ label: key, thread: `th-${key}`, link: `https://t3.example/thread/th-${key}`, status: "running", ...over });
+  const mapRun = (state: RunView["state"], children: RunChild[], watchers: RunTicket[] = [tix("PROJ-1", { status: "waiting", blocked: true })]) =>
+    run("run-7", state, {
+      target: { kind: "map", site: "jira.acme.example", key: "PROJ-1" },
+      slots: 2,
+      progress: { total: 5, running: 1, blocked: 1, ready: 1, waiting: 1, skipped: 1, stalled: 0, done: 0 },
+      map: { url: jira("PROJ-1"), title: "Checkout revamp", watchers, children },
+    });
+  const mapChildren = () => [
+    child("PROJ-2", "running", { why: "A ticket is running", ticket: tix("PROJ-2", { blocked: true }) }),
+    child("PROJ-3", "running", { why: "A ticket is running", ticket: tix("PROJ-3") }),
+    child("PROJ-4", "start", { why: "Launches at the next pick" }),
+    child("PROJ-5", "waiting", { on: ["PROJ-2"], why: "Waits on PROJ-2" }),
+    child("PROJ-6", "skipped", { reason: "unapproved", why: "Not among the children PROJ-1's run approved" }),
+  ];
+
+  it("shows a Jira map run's watcher with its decision and each child with its reason, ticket and Jira link", async () => {
+    const cards = [card({ id: "g1", ticket: "th-PROJ-1", label: "PROJ-1" }), card({ id: "b2", kind: "blocker", ticket: "th-PROJ-2", label: "PROJ-2" })];
+    const runAction = vi.fn(async () => ({}));
+    const { user } = await mountPane(<FlowRuns />, flowState({ cards }), { flow: flowView({ runs: [mapRun("active", mapChildren())] }), api: { runAction } });
+    await settle();
+    const row = document.querySelector<HTMLElement>('[data-run="run-7"]')!;
+    expect(row.querySelector(".run-t")).toHaveTextContent("Jira map PROJ-1 Checkout revamp");
+    expect(within(row).getByRole("link", { name: "Open PROJ-1 in Jira" })).toHaveAttribute("href", jira("PROJ-1"));
+    expect(within(row).getByRole("img")).toHaveAccessibleName("0 of 5 done · 1 running · 1 blocked · 1 ready · 1 waiting · 1 skipped");
+    const watcher = row.querySelector<HTMLElement>('[data-part="watcher"]')!;
+    expect(watcher).toHaveTextContent("Watcher PROJ-1 waiting waits on you: View decision g1");
+    expect(within(watcher).getByRole("link", { name: "Open the ticket for PROJ-1" })).toHaveAttribute("href", "https://t3.example/thread/th-PROJ-1");
+    expect(within(watcher).getByRole("button", { name: "View the decision for PROJ-1 in Needs you" })).toHaveAttribute("data-ask", "g1");
+    expect(row.querySelector('[data-part="next"]')).toHaveTextContent("Next The next pick launches PROJ-4.");
+    expect(row.querySelector('[data-part="need"]')).toHaveTextContent("1 running ticket waits on an answer in Needs you.");
+
+    await user.click(within(row).getByRole("button", { name: "Show the children of flow run run-7 for Jira map PROJ-1" }));
+    const list = screen.getByRole("list", { name: "Children of flow run run-7 for Jira map PROJ-1" });
+    const kid = (k: string) => list.querySelector<HTMLElement>(`[data-issue="jira.acme.example/${k}"]`)!;
+    expect([...list.querySelectorAll("li")].map((li) => li.getAttribute("data-status"))).toEqual(["running", "running", "start", "waiting", "skipped"]);
+    expect(within(kid("PROJ-2")).getByRole("link", { name: "Open PROJ-2 in Jira" })).toHaveAttribute("href", jira("PROJ-2"));
+    expect(kid("PROJ-2")).toHaveAttribute("data-wait", "person");
+    expect(kid("PROJ-2").querySelector(".run-wait")).toHaveTextContent("Needs you Its ticket waits on you: View blocker b2");
+    expect(within(kid("PROJ-3")).getByRole("link", { name: "Open the ticket for PROJ-3" })).toHaveAttribute("href", "https://t3.example/thread/th-PROJ-3");
+    expect(kid("PROJ-3").querySelector(".why")).toHaveTextContent("A ticket is running");
+    expect(kid("PROJ-4").querySelector(".why")).toHaveTextContent("Launches at the next pick");
+    expect(kid("PROJ-5").querySelector(".why")).toHaveTextContent("Waits on PROJ-2");
+    expect(kid("PROJ-6")).toHaveAttribute("data-reason", "unapproved");
+    expect(kid("PROJ-6").querySelector(".why")).toHaveTextContent("Not among the children PROJ-1's run approved");
+
+    await user.click(within(row).getByRole("button", { name: "Pause flow run run-7 for Jira map PROJ-1" }));
+    await settle();
+    expect(runAction).toHaveBeenCalledWith("run-7", "pause");
+  });
+
+  it("points a paused Jira map run's ready children at Resume and cancels it after a confirm that names Jira", async () => {
+    const runAction = vi.fn(async () => ({}));
+    const { user } = await mountPane(<FlowRuns />, flowState(), { flow: flowView({ runs: [mapRun("paused", mapChildren(), [])] }), api: { runAction } });
+    await settle();
+    const row = document.querySelector<HTMLElement>('[data-run="run-7"]')!;
+    expect(row.querySelector('[data-part="watcher"]')).toBeNull();
+    expect(row.querySelector('[data-part="next"]')).toHaveTextContent("Launches nothing until you resume it.");
+    await user.click(within(row).getByRole("button", { name: "Show the children of flow run run-7 for Jira map PROJ-1" }));
+    const ready = row.querySelector<HTMLElement>('[data-issue="jira.acme.example/PROJ-4"]')!;
+    expect(ready).toHaveAttribute("data-wait", "paused");
+    await user.click(within(ready).getByRole("button", { name: "Go to Resume for flow run run-7 for Jira map PROJ-1" }));
+    expect(document.activeElement).toBe(within(row).getByRole("button", { name: "Resume flow run run-7 for Jira map PROJ-1" }));
+    await user.click(row.querySelector<HTMLElement>('[data-act="cancel"]')!);
+    expect(row.querySelector(".run-confirm")).toHaveTextContent("Cancelling launches nothing more from this run. 2 running tickets carry on to the end");
+    expect(row.querySelector(".run-confirm")).toHaveTextContent("changes nothing in Jira");
+    expect(row.querySelector(".run-confirm")).not.toHaveTextContent("opt-in label");
+    await user.click(row.querySelector<HTMLElement>('[data-act="cancel-yes"]')!);
+    await settle();
+    expect(runAction).toHaveBeenCalledWith("run-7", "cancel");
   });
 
   it("pauses, shows its issues, and cancels after a confirm", async () => {

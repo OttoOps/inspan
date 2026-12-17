@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import type { GraphRunTarget } from "../api/board";
 import type { GraphNode } from "../api/generated/GraphNode";
-import type { RunTarget } from "../api/generated/RunTarget";
 import { useOpenRun, useShowRun } from "../graph/RunDialog";
 import { bulkSummary } from "../graph/select";
 import { useOptionalComposer } from "../launch/ComposerProvider";
@@ -124,11 +124,11 @@ interface DialogProps {
   onClose: () => void;
   onLaunchElsewhere: (ref: string) => void;
   onInspect: (n: GraphNode) => void;
-  onRun: (t: RunTarget, from: HTMLElement) => void;
+  onRun: (t: GraphRunTarget, from: HTMLElement) => void;
   onShowRun: (id: string) => void;
 }
 
-function RunLine({ pick, onRun, onShowRun }: { pick: RunPick; onRun: (t: RunTarget, from: HTMLElement) => void; onShowRun: (id: string) => void }) {
+function RunLine({ pick, onRun, onShowRun }: { pick: RunPick; onRun: (t: GraphRunTarget, from: HTMLElement) => void; onShowRun: (id: string) => void }) {
   const run = pick.open;
   return (
     <>
@@ -165,7 +165,7 @@ function Item({
   onOpen: () => void;
   onInspect: (() => void) | null;
   onRead: () => void;
-  onRun: (t: RunTarget, from: HTMLElement) => void;
+  onRun: (t: GraphRunTarget, from: HTMLElement) => void;
   onShowRun: (id: string) => void;
 }) {
   const u = item.url ? safeUrl(item.url) : null;
@@ -237,7 +237,7 @@ function Item({
   );
 }
 
-function RunList({ picks, onRun, onShowRun }: { picks: readonly RunPick[]; onRun: (t: RunTarget, from: HTMLElement) => void; onShowRun: (id: string) => void }) {
+function RunList({ picks, onRun, onShowRun }: { picks: readonly RunPick[]; onRun: (t: GraphRunTarget, from: HTMLElement) => void; onShowRun: (id: string) => void }) {
   return (
     <ul className="pl-cands pl-runs" aria-label="Epics and lanes">
       {picks.map((r) => (
@@ -670,7 +670,7 @@ function PlanHost({ draft, onClose, onLaunchElsewhere, from, close, inspect }: O
   const openRun = useOpenRun();
   const showRun = useShowRun();
   const onRun = useCallback(
-    (t: RunTarget, el: HTMLElement) =>
+    (t: GraphRunTarget, el: HTMLElement) =>
       openRun(t, el, {
         land: () => {
           const back = from.current;

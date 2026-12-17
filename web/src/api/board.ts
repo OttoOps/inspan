@@ -173,6 +173,8 @@ export interface OptInReply extends FlowReply {
 
 export type RunAsk = ({ lane: string } | { epic: string }) & { slots: number };
 
+export type GraphRunTarget = Exclude<RunTarget, { kind: "map" }>;
+
 export interface RunPreview {
   target?: RunTarget;
   slots: number;

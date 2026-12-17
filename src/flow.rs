@@ -4410,6 +4410,9 @@ impl Wf {
             Some(c) => self.flow_build(&config, c, reads, tickets.clone(), closed, sc, Build::Read)?,
             None => self.flow_off_view(),
         };
+        if let Some(plan) = planning.as_deref() {
+            crate::map_run::map_rows_from(&mut view, plan);
+        }
         view.planning = planning;
         let at = scan.at.clone();
         if !with_graph {

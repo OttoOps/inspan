@@ -1,4 +1,5 @@
 import type { BulkFlowResponse } from "../api/generated/BulkFlowResponse";
+import type { GraphRunTarget } from "../api/board";
 import type { FlowIssue } from "../api/generated/FlowIssue";
 import type { FlowView } from "../api/generated/FlowView";
 import type { GraphNode } from "../api/generated/GraphNode";
@@ -349,7 +350,7 @@ export function itemResults(action: PlanAction, res: BulkFlowResponse): Map<stri
 
 export interface RunPick {
   key: string;
-  target: RunTarget;
+  target: GraphRunTarget;
   name: string;
   say: string;
   title: string;
@@ -366,6 +367,7 @@ function epicKey(ref: string): string {
 
 export function sameTarget(a: RunTarget, b: RunTarget): boolean {
   if (a.kind === "lane") return b.kind === "lane" && a.lane.trim() === b.lane.trim();
+  if (a.kind === "map") return b.kind === "map" && a.site === b.site && a.key.toUpperCase() === b.key.toUpperCase();
   return b.kind === "epic" && epicKey(a.epic) === epicKey(b.epic);
 }
 
@@ -387,7 +389,7 @@ export function runPicks(v: FlowView | null): RunPick[] {
     else lanes.set(name, [n]);
   }
   for (const [lane, ns] of [...lanes].sort(([a], [b]) => a.localeCompare(b))) {
-    const target: RunTarget = { kind: "lane", lane };
+    const target: GraphRunTarget = { kind: "lane", lane };
     const repos = [...new Set(ns.map((n) => n.repo))].sort();
     out.push({ key: `lane:${lane}`, target, name: `Lane ${lane}`, say: `lane ${lane}`, title: "", where: `${plural(ns.length, "open issue")} in ${listed(repos)}`, open: openRunFor(v, target) });
   }
@@ -396,7 +398,7 @@ export function runPicks(v: FlowView | null): RunPick[] {
     const subs = n.subIssues.filter((id) => openNode(nodeById(v, id)));
     if (!subs.length) continue;
     const epic = `${n.repo}#${n.number}`;
-    const target: RunTarget = { kind: "epic", epic };
+    const target: GraphRunTarget = { kind: "epic", epic };
     out.push({ key: `epic:${refKey(epic)}`, target, name: `Epic ${epic}`, say: `epic ${epic}`, title: n.title ?? "", where: plural(subs.length, "open sub-issue"), open: openRunFor(v, target) });
   }
   return out;

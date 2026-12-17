@@ -353,10 +353,10 @@ pub(crate) fn plan_map(graph: &JiraMapGraph, inputs: MapInputs<'_>) -> MapPlan {
     let mut queued = Vec::new();
     for c in ready {
         let paths = if serialize { touched(c) } else { BTreeSet::new() };
-        if start.len() >= room {
-            queued.push(entry(c, RUN_READY, None, Vec::new(), "Waits for a free run slot".to_string()));
-        } else if chosen.iter().any(|p| !overlap_paths(p, &paths).is_empty()) {
+        if chosen.iter().any(|p| !overlap_paths(p, &paths).is_empty()) {
             queued.push(entry(c, RUN_READY, None, Vec::new(), RUN_CONFLICT_WHY.to_string()));
+        } else if start.len() >= room {
+            queued.push(entry(c, RUN_READY, None, Vec::new(), "Waits for a free run slot".to_string()));
         } else {
             chosen.push(paths);
             start.push(entry(c, RUN_START, None, Vec::new(), "Starts now".to_string()));
