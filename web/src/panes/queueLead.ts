@@ -105,7 +105,7 @@ function startOrder(v: FlowView, holdOf: (i: FlowIssue) => Hold | undefined, glo
     }
   }
   const free = v.queue.filter((i) => !holdOf(i));
-  const ranked = v.launch === "auto" ? free : [...free.filter(offered), ...free.filter((i) => !offered(i))];
+  const ranked = [...free.filter(offered), ...free.filter((i) => !offered(i))];
   const plain = ranked.map((i) => ({ i, hold: null, starts: false }));
   const waits = v.queue.flatMap((i) => {
     const hold = holdOf(i);
@@ -142,7 +142,8 @@ export function leadOf({ read, room: cap = null, flowOn, v, error, cards, filter
     const holds = runHolds(runs);
     const holdOf = (i: FlowIssue) => holds.get(refKey(issueId(i)));
     const shown = (i: FlowIssue) => match(i, flowPhase(v, i, ["ready"]));
-    const offers = offersOf(cards);
+    const live = v.launch === "auto" ? [] : cards;
+    const offers = offersOf(live);
     const { picks, room } = startOrder(v, holdOf, cap ?? v.free, (i) => offers.has(refKey(issueId(i))));
     const hit = picks.find((p) => shown(p.i));
     if (!hit) {
@@ -161,7 +162,7 @@ export function leadOf({ read, room: cap = null, flowOn, v, error, cards, filter
     }
     const next = hit.i;
     const plain = picks.filter((p) => !p.hold).map((p) => p.i);
-    const slot = hit.hold ? null : (readySlots(plain, room, cards)[plain.indexOf(next)] ?? null);
+    const slot = hit.hold ? null : (readySlots(plain, room, live)[plain.indexOf(next)] ?? null);
     const card = slot?.card ?? null;
     const manual = v.launch === "off";
     const name = hit.hold ? runName(hit.hold.run.target, v) : "";
