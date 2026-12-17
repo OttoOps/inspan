@@ -1341,18 +1341,20 @@ fn is_same_launch_link(ln: &Link, label: &str, reserved: &Pending) -> bool {
         && identities_compatible(&ln.identity, &reserved.identity)
 }
 
-fn is_early_auto_init_link(
-    ln: &Link,
-    thread: &str,
-    label: &str,
-    expected_title: Option<&str>,
-    expected_identity: &Identity,
-) -> bool {
+fn is_early_auto_init_link(ln: &Link, pending: &Pending, title: Option<&str>) -> bool {
     ln.parent == BOARD
+        && pending.parent == BOARD
+        && ln.role == pending.role
         && ln.auto_init == Some(true)
         && ln.launch_id.is_none()
-        && identities_compatible(&ln.identity, expected_identity)
-        && (ln.label == label || ln.label == thread || expected_title.is_some_and(|t| ln.label == t))
+        && identities_compatible(&ln.identity, &pending.identity)
+        && (ln.label == pending.label || ln.label == ln.child || title.is_some_and(|t| ln.label == t))
+}
+
+pub(crate) fn provisional_models(ln: &Link, pending: &Pending) -> bool {
+    !pending.launch.model_overrides.is_empty()
+        && pending.thread.is_none()
+        && pending.launch.request.as_ref().is_some_and(|r| is_early_auto_init_link(ln, pending, r["title"].as_str()))
 }
 
 fn is_legacy_auto_init_link(ln: &Link, label: &str, expected_identity: &Identity) -> bool {
@@ -1378,6 +1380,7 @@ enum ThemeLookup {
 enum ExistingLaunch {
     Found(Launched),
     Absent,
+    UnverifiedMiss(String),
     Unknown(String),
 }
 
@@ -5427,18 +5430,8 @@ impl Wf {
         let rows = self.store.pending_all()?;
         drop(guard);
         for row in rows {
-            if row.parent != BOARD
-                || row.role != ln.role
-                || row.launch.model_overrides.is_empty()
-                || row.thread.is_some()
-            {
-                continue;
-            }
-            let Some(request) = row.launch.request else { continue };
-            if !is_early_auto_init_link(&ln, thread, &row.label, request["title"].as_str(), &row.identity) {
-                continue;
-            }
-            if let Some(message) = request["message"].as_str()
+            if provisional_models(&ln, &row)
+                && let Some(message) = row.launch.request.as_ref().and_then(|r| r["message"].as_str())
                 && self.thread_matches_launch(thread, message.trim()).await?.is_some()
             {
                 return Ok(row.launch.model_overrides);
@@ -5476,7 +5469,7 @@ impl Wf {
         let early = match self.store.link_get(thread)? {
             Some(ln) => {
                 let ours = is_same_launch_link(&ln, label, &reserved)
-                    || is_early_auto_init_link(&ln, thread, label, expected_title, &reserved.identity)
+                    || is_early_auto_init_link(&ln, &reserved, expected_title)
                     || (proven_legacy_init && is_legacy_auto_init_link(&ln, label, &reserved.identity));
                 if !ours || (!reserved.launch.model_overrides.is_empty() && ln.role != reserved.role) {
                     bail!("thread {thread} is already linked to {} ({})", ln.parent, ln.label);
@@ -5804,15 +5797,22 @@ impl Wf {
                             tracing::warn!(label, request = %request_id, "deferring resend of {label}: {why}");
                             return;
                         }
-                        ExistingLaunch::Absent => {
-                            if let Some(why) = moved {
-                                Dispatch::Refused(why)
-                            } else if let Err(e) =
-                                self.check_launch_selection("ticket", ticket, &json!(launch.model)).await
-                            {
-                                Dispatch::Refused(self.t3.redact(format!("{e:#}")))
+                        miss @ (ExistingLaunch::Absent | ExistingLaunch::UnverifiedMiss(_)) => {
+                            let refusal = if let Some(why) = moved {
+                                Some(why)
                             } else {
-                                Dispatch::of(self.harness().launch_thread(launch).await)
+                                self.check_launch_selection("ticket", ticket, &json!(launch.model))
+                                    .await
+                                    .err()
+                                    .map(|e| self.t3.redact(format!("{e:#}")))
+                            };
+                            match (refusal, miss) {
+                                (Some(why), ExistingLaunch::UnverifiedMiss(reason)) => {
+                                    tracing::warn!(label, request = %request_id, "deferring refund of {label}: {why}, {reason}");
+                                    return;
+                                }
+                                (Some(why), _) => Dispatch::Refused(why),
+                                (None, _) => Dispatch::of(self.harness().launch_thread(launch).await),
                             }
                         }
                     }
@@ -5918,7 +5918,7 @@ impl Wf {
                 for ln in links {
                     if is_same_launch_link(&ln, &p.label, p) {
                         exact.push(ln.child);
-                    } else if is_early_auto_init_link(&ln, &ln.child, &p.label, Some(&launch.title), &p.identity) {
+                    } else if is_early_auto_init_link(&ln, p, Some(&launch.title)) {
                         if !ln.closed {
                             auto_init.push(ln.child);
                         }
@@ -6202,7 +6202,11 @@ impl Wf {
                     if let Some(err) = scan.inconclusive {
                         return ExistingLaunch::Unknown(err);
                     }
-                    return ExistingLaunch::Unknown(fallback_defer_reason);
+                    return if p.launch.client_request_id.as_deref().is_some_and(|id| !id.is_empty()) {
+                        ExistingLaunch::UnverifiedMiss(fallback_defer_reason)
+                    } else {
+                        ExistingLaunch::Unknown(fallback_defer_reason)
+                    };
                 }
             }
         }
