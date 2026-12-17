@@ -1118,6 +1118,10 @@ impl Wf {
         self.launch_entry_with_caps(role, choice).await.0
     }
 
+    pub(crate) fn launch_problem(&self, provider: &Value) -> Option<String> {
+        pools::provider_constraint(provider).map(|why| self.t3.redact(why))
+    }
+
     async fn launch_entry_with_caps(&self, role: &str, choice: &LaunchModel) -> (Value, Caps) {
         let mut spec = json!(choice);
         spec.as_object_mut().unwrap().remove("mode");
@@ -1138,9 +1142,9 @@ impl Wf {
         let selection = model_selection(&entry, None, &caps);
         if let LaunchModel::Model { provider, .. } = choice {
             if let Some(p) = caps.get().and_then(|c| slots::provider_by_id(c, provider))
-                && let Some(why) = pools::provider_constraint(p)
+                && let Some(why) = self.launch_problem(p)
             {
-                entry["problem"] = json!(self.t3.redact(why));
+                entry["problem"] = json!(why);
             } else if !entry["problem"].is_string() && selection["instanceId"] != *provider {
                 entry["problem"] = json!(format!("T3 does not offer this model on {provider}"));
             }
