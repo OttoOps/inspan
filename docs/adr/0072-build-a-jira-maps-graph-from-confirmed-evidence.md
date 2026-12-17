@@ -36,8 +36,8 @@ read as a bare `Flow` line, and keys inside a code block read as prose.
 
 Chosen option 1, through `Wf::jira_map_graph(ref, asker)`.
 
-- **Candidates.** The map's read (a bare key or a browse URL, which keeps its
-  site and context path) gives the issues its Children section lists, its
+- **Candidates.** The map's read, from a bare key or a browse URL that keeps
+  its site and context path, gives the issues its Children section lists, its
   native subtasks and the issues its links call its children ("is parent
   of", "has child"). The backlink search adds every issue in the map's project
   whose description names the map. A candidate found more than once is one
@@ -80,21 +80,21 @@ Chosen option 1, through `Wf::jira_map_graph(ref, asker)`.
   first line is a Flow heading. That is what Jira makes of a wiki Flow block
   kept in `{noformat}`, so it becomes a `{noformat}` block again, which the
   parser reads as it reads one in wiki markup. An answer a Jira connector gave
-  an earlier build holds the old flattening, so it is dropped and asked again,
-  never served as fresh or stale.
+  an earlier build holds the old flattening, so the next read drops it and
+  asks the connector again, and serves it neither fresh nor stale.
 
 Option 2 lets a stale list or a mistyped key into the run, and option 3 also
 lets in every issue that merely mentions the map.
 
 ## Consequences
 
-- Good: a child is planned only on its own word, and every doubt reaches
-  preview as a diagnostic instead of a guess.
+- Good: a child joins the plan only when its own read names the map, and
+  preview shows each doubt as a diagnostic.
 - Good: an ADF description reads like a wiki one, so keys in code stay out of
   the graph on Jira Cloud too.
 - Bad: every candidate costs a read, up to 200 per graph, eight at a time.
-- Bad: a map that lists children which don't name it back gets
-  `unconfirmed` diagnostics, not children, until each child says `Part of`.
+- Bad: a map that lists children which don't name it back gets an
+  `unconfirmed` diagnostic for each of them until each child says `Part of`.
 - Bad: a Flow block in a language-less code block counts only when its own
   heading is the block's first line. One under a heading outside the block is
   skipped as code, as an example would be. An example that opens with its own

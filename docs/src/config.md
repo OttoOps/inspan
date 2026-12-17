@@ -1380,19 +1380,19 @@ A child depends on each issue its description lists under `Blocked by`, in a
 Flow block or a plain line, and on each issue an "is blocked by" or "depends
 on" link names; the same dependency named twice is one edge. A blocker that is
 not a child is an external blocker, kept apart from the children with each
-child it blocks. The graph
-also names what preview shows as warnings: a child that names another parent
-or two, a listed child that names none, a candidate it could not read in full,
-a reference it can't resolve to one issue, an issue that names itself, and
-each dependency cycle. It is `complete` only when the map's read, the search
-and every candidate's read are; a search that broke off leaves it `partial`,
-never "no more children".
+child it blocks. The graph also names what preview shows as warnings: a child
+that names another parent or two, a listed child that names none, a candidate
+it could not read in full, a reference it can't resolve to one issue, an issue
+that names itself, and each dependency cycle. It is `complete` only when the
+map's read, the search and every candidate's read are. A search that broke off
+leaves it `partial`, so no caller takes it as "no more children".
 
 A Jira Cloud description comes as Atlassian Document Format, which the read
 flattens to text with `#` headings, list markers, inline code in backticks
 and each block card on its own line. A code block adds nothing to the graph,
-except one with no language whose first line is a Flow heading: that is what
-Jira makes of a wiki Flow block kept in `{noformat}`, and it is read as one.
+except one with no language whose first line is a Flow heading. That is what
+Jira makes of a wiki Flow block kept in `{noformat}`, so the parser reads it as
+one.
 An answer a Jira connector gave an earlier inspan was flattened the old way,
 so the first read after an upgrade drops it and asks the connector again.
 
