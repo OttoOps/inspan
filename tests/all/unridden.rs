@@ -488,7 +488,7 @@ async fn removing_deletes_only_what_inspan_installed() {
     std::fs::write(&outside, b"user weights").unwrap();
     let record = f.root().join("install.json");
     let mut rec: Value = serde_json::from_slice(&std::fs::read(&record).unwrap()).unwrap();
-    rec["models"]["evil"] = json!({ "file": "../elsewhere.gguf", "sha256": "x", "size": 12 });
+    rec["models"]["evil"] = json!({ "file": "../elsewhere.gguf", "sha256": "x", "size": 12, "stamp": null });
     std::fs::write(&record, rec.to_string()).unwrap();
     std::fs::write(f.root().join("runtime/backup.gguf"), b"user").unwrap();
     std::fs::create_dir_all(f.root().join("downloads")).unwrap();
@@ -636,7 +636,7 @@ async fn a_damaged_record_stops_installs_and_keeps_the_runtime() {
     assert_eq!(f.install("small").await.stage, JobStage::Done);
     let runtime = f.runtimes();
     let twice = br#"{"runtime":null,"models":{"small":{"file":"a","sha256":"b","size":1,"stamp":null},"small":{"file":"c","sha256":"d","size":1,"stamp":null}},"active":null}"#;
-    for damaged in [&b"{}"[..], br#"{"models":{},"active":null}"#, &twice[..], br#"{"runtime":null,"models":{},"active":null,"runtime":null}"#, br#"{"runtime":{"version":"0.4.0","commit":"c","flavor":"cpu","dir":"../x","source":"s","uv":"u","worker":"w"},"models":{},"active":null}"#] {
+    for damaged in [&b"{}"[..], br#"{"models":{},"active":null}"#, &twice[..], br#"{"runtime":null,"models":{},"active":null,"runtime":null}"#, br#"{"runtime":{"version":"0.4.0","commit":"c","flavor":"cpu","dir":"../x","source":"s","uv":"u","worker":"w"},"models":{},"active":null}"#, br#"{"runtime":{"version":"0.4.0","commit":"c","flavor":"cpu","dir":"backup","source":"s","uv":"u","worker":"w"},"models":{},"active":null}"#, br#"{"runtime":null,"models":{"small":{"file":"a","sha256":"b","size":1}},"active":null}"#] {
         std::fs::write(f.root().join("install.json"), damaged).unwrap();
         let refused = f.manager.install("large").await.unwrap_err();
         assert!(refused.to_string().contains("is damaged"), "{refused}");
@@ -948,4 +948,35 @@ async fn a_link_that_reuses_the_recorded_inode_is_still_not_inspans() {
     assert_eq!(job.stage, JobStage::Failed, "{job:?}");
     assert!(job.error.unwrap().contains("is in the way"));
     assert_eq!(std::fs::read_link(f.small_file()).unwrap(), theirs);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_runtime_missing_a_part_is_rebuilt_and_the_old_one_retired() {
+    let f = Fixture::new().await;
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    let old = f.runtimes();
+    std::fs::remove_file(f.root().join("runtime").join(&old[0]).join("worker/build/unridden-worker")).unwrap();
+    assert!(f.h.app.wf.unridden_installed().is_none(), "a runtime without its worker is not installed");
+    let fetched = f.downloads();
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    assert!(f.release.seen()[fetched..].iter().all(|(p, _)| p != "/small.gguf"), "the weights are reused");
+    assert!(f.h.app.wf.unridden_installed().is_some());
+    assert_eq!(f.runtimes().len(), 1);
+    assert_ne!(f.runtimes(), old);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn only_the_models_folder_may_be_a_link() {
+    let f = Fixture::new().await;
+    std::fs::create_dir_all(f.root()).unwrap();
+    for name in ["downloads", "runtime", "staging"] {
+        let elsewhere = f.root().join(format!("elsewhere-{name}"));
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, f.root().join(name)).unwrap();
+        assert!(matches!(f.manager.install("small").await, Err(Refused::Unsupported(_))), "{name}");
+        std::fs::remove_file(f.root().join(name)).unwrap();
+    }
+    assert_eq!(f.downloads(), 0);
 }
