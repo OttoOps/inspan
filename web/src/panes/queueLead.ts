@@ -87,7 +87,6 @@ export function leadOf({ read, flowOn, v, error, cards, filtering, match, count 
 
   const runs = v.runs ?? [];
   const openRuns = runs.filter(runOpen).length;
-  const slots = readySlots(v.queue, v.free, cards);
   const shownBlocked = v.blocked.filter((b) => match(b, flowPhase(v, b, ["blocked"]))).length;
   const base = {
     ...BLANK,
@@ -98,24 +97,25 @@ export function leadOf({ read, flowOn, v, error, cards, filtering, match, count 
     openRuns,
     runs: runs.length,
     slots: slotsLine(v),
-    stale: v.stale ? `Could not read the flow queue from ${FLOW_FORGE.name}, so this is the last read.` : null,
+    stale: v.stale || error ? `Could not read the flow queue from ${FLOW_FORGE.name}, so this is the last read.` : null,
   };
 
   if (v.queue.length) {
     const holds = runHolds(runs);
     const holdOf = (i: FlowIssue) => holds.get(refKey(issueId(i)));
-    const open = v.queue.map((i, at) => ({ i, at })).filter(({ i }) => holdOf(i)?.run.state !== "paused");
+    const open = v.queue.filter((i) => holdOf(i)?.run.state !== "paused");
     if (!open.length) {
       return { ...base, kind: "paused", line: `Nothing can start yet: ${v.queue.length === 1 ? "the ready issue belongs" : `all ${v.queue.length} ready issues belong`} to a paused run.` };
     }
-    const hit = open.find(({ i }) => match(i, flowPhase(v, i, ["ready"])));
-    if (!hit) {
+    const next = open.find((i) => match(i, flowPhase(v, i, ["ready"])));
+    if (!next) {
       return { ...base, kind: "nomatch", line: `No ready issues match the filter. ${plural(v.queue.length, "issue is", "issues are")} ready in all.` };
     }
-    const next = hit.i;
-    const slot = slots[hit.at] ?? null;
-    const card = slot?.card ?? null;
     const hold = holdOf(next);
+    const plain = v.queue.filter((i) => !holdOf(i));
+    const first = runs.filter((r) => r.state === "active").flatMap((r) => r.members.filter((m) => m.status === "start")).length;
+    const slot = (hold ? readySlots([next], 0, cards)[0] : readySlots(plain, v.free - first, cards)[plain.indexOf(next)]) ?? null;
+    const card = slot?.card ?? null;
     const manual = v.launch === "off";
     const line = manual
       ? "Ready, but launch is off, so nothing starts on its own. Plan work launches it now."
@@ -126,8 +126,8 @@ export function leadOf({ read, flowOn, v, error, cards, filtering, match, count 
           : slot?.wait
             ? "Ready, and waits for a flow slot to open."
             : "Ready, with a flow slot free.";
-    const first = filtering && hit !== open[0] ? `${line} First ready issue that matches the filter.` : line;
-    return { ...base, kind: manual ? "manual" : "next", line: first, next, slot, card: manual ? null : card };
+    const said = filtering && next !== open[0] ? `${line} First ready issue that matches the filter.` : line;
+    return { ...base, kind: manual ? "manual" : "next", line: said, next, slot, card: manual ? null : card };
   }
 
   if (v.blocked.length) {

@@ -34,6 +34,12 @@ describe("queue landing summary", () => {
     const held = { ...v, runs: [run("p", "paused", { members: [member(1, "Waits for a free run slot")] }), run("a", "active", { members: [member(2, "Starts now")] })] };
     expect(lead(held)).toMatchObject({ kind: "next", line: "Starts now, as part of the lane a run." });
     expect(lead(held).next?.number).toBe(2);
+    const first = lead({ ...v, runs: [run("p", "paused", { members: [member(1, "")] })] });
+    expect(first).toMatchObject({ kind: "next", line: "Ready, with a flow slot free." });
+    expect(first.next?.number).toBe(2);
+    const busy = lead({ ...v, runs: [run("a", "active", { members: [{ ...member(3, "Starts now"), status: "start" }] })] });
+    expect(busy).toMatchObject({ line: "Ready, and waits for a flow slot to open." });
+    expect(busy.next?.number).toBe(1);
     expect(lead({ ...v, runs: [run("p", "paused", { members: [member(1, ""), member(2, ""), member(3, "")] })] })).toMatchObject({
       kind: "paused",
       line: "Nothing can start yet: all 3 ready issues belong to a paused run.",
@@ -48,6 +54,7 @@ describe("queue landing summary", () => {
   it("marks a stale read", () => {
     expect(lead(flowView({ queue: [issue(1)], stale: true })).stale).toBe("Could not read the flow queue from GitHub, so this is the last read.");
     expect(lead(flowView({ queue: [issue(1)] })).stale).toBeNull();
+    expect(lead(flowView({ queue: [issue(1)] }), { error: "HTTP 502" })).toMatchObject({ kind: "next", stale: "Could not read the flow queue from GitHub, so this is the last read." });
   });
 
   it("says why nothing can start while every issue waits", () => {
