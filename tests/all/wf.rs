@@ -1105,6 +1105,9 @@ async fn a_rejoin_keeps_its_issue_over_another_launch_under_the_same_label() {
     let id = link(&h, WORKER).identity;
     assert_eq!(id.issue.as_deref(), Some("acme/widgets#115"));
     assert_eq!((id.parent_issue, id.part), (None, None));
+    let pending = h.app.store.pending_all().unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].identity.issue.as_deref(), Some("acme/widgets#999"));
 }
 
 #[tokio::test]
