@@ -4887,14 +4887,14 @@ impl Wf {
         }
     }
 
-    fn note_flow_queue(&self, view: Option<&FlowView>) {
-        let keys: Vec<String> = view
+    fn note_flow_queue(&self, pass: Option<(&FlowView, &FlowConfig)>) {
+        let keys: Vec<String> = pass
             .into_iter()
-            .flat_map(|v| v.queue.iter().chain(v.blocked.iter().map(|b| &b.issue)))
+            .flat_map(|(v, _)| v.queue.iter().chain(v.blocked.iter().map(|b| &b.issue)))
             .map(|i| node_key(&i.repo, i.number))
             .collect();
         let was = self.store.meta_get(FLOW_QUEUED).ok().flatten();
-        let now = (!keys.is_empty()).then(|| json!({"flow": self.config().flow, "keys": keys}).to_string());
+        let now = pass.filter(|_| !keys.is_empty()).map(|(_, cfg)| json!({"flow": cfg, "keys": keys}).to_string());
         if was == now {
             return;
         }
@@ -4911,16 +4911,19 @@ impl Wf {
     }
 
     fn unqueue_flow(&self, key: &str) {
-        let mut keys = self.flow_queued();
+        let saved = self.store.meta_get(FLOW_QUEUED).ok().flatten();
+        let mut saved: Value = saved.and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default();
+        let mut keys: Vec<String> = serde_json::from_value(saved["keys"].clone()).unwrap_or_default();
         let before = keys.len();
         keys.retain(|k| k != key);
         if keys.len() == before {
             return;
         }
+        saved["keys"] = json!(keys);
         let saved = if keys.is_empty() {
             self.store.meta_del(FLOW_QUEUED).map(drop)
         } else {
-            self.store.meta_set(FLOW_QUEUED, &json!({"flow": self.config().flow, "keys": keys}).to_string())
+            self.store.meta_set(FLOW_QUEUED, &saved.to_string())
         };
         match saved {
             Ok(()) => {
@@ -5115,7 +5118,7 @@ impl Wf {
             }
         }
         let view = self.flow_build(&self.config(), &cfg, reads, self.open_tickets()?, &closed, &sc, Build::Write)?;
-        self.note_flow_queue(Some(&view));
+        self.note_flow_queue(Some((&view, &cfg)));
         let cap_free = self.flow_room()?;
         let mut chosen: HashSet<String> = HashSet::new();
         let active =
@@ -5505,6 +5508,7 @@ impl Wf {
         }
         let key = seen.as_deref().unwrap_or(&pick.key);
         self.store.meta_set(&skip_key(&pick.repo, pick.number), key)?;
+        self.unqueue_flow(&node_key(&pick.repo, pick.number));
         drop(g);
         drop(held);
         let next = match Box::pin(self.flow_pick(None)).await {

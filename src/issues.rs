@@ -758,20 +758,36 @@ impl NewIssueView {
 
 #[derive(Default)]
 struct Work {
-    covers: Vec<(String, u8, IssueCover)>,
-    leads: Vec<(String, Lead)>,
-    ended: Vec<(String, Ended)>,
+    covers: Vec<(At, u8, IssueCover)>,
+    leads: Vec<(At, Lead)>,
+    ended: Vec<(At, Ended)>,
+}
+
+#[derive(Clone, Debug)]
+struct At {
+    key: String,
+    node: Option<String>,
+}
+
+impl At {
+    fn new(key: String, node: Option<String>) -> At {
+        At { key, node }
+    }
+
+    fn about(&self, keys: &[String], node: Option<&str>) -> bool {
+        keys.contains(&self.key) && !self.node.as_deref().zip(node).is_some_and(|(a, b)| a != b)
+    }
 }
 
 impl Work {
-    fn covered_by(&self, keys: &[String]) -> Vec<IssueCover> {
-        self.covers.iter().filter(|(k, ..)| keys.contains(k)).map(|(.., c)| c.clone()).collect()
+    fn covered_by(&self, keys: &[String], node: Option<&str>) -> Vec<IssueCover> {
+        self.covers.iter().filter(|(at, ..)| at.about(keys, node)).map(|(.., c)| c.clone()).collect()
     }
 
-    fn evidence(&self, keys: &[String]) -> Evidence {
+    fn evidence(&self, keys: &[String], node: Option<&str>) -> Evidence {
         Evidence {
-            leads: self.leads.iter().filter(|(k, _)| keys.contains(k)).map(|(_, l)| l.clone()).collect(),
-            ended: self.ended.iter().filter(|(k, _)| keys.contains(k)).map(|(_, e)| e.clone()).collect(),
+            leads: self.leads.iter().filter(|(at, _)| at.about(keys, node)).map(|(_, l)| l.clone()).collect(),
+            ended: self.ended.iter().filter(|(at, _)| at.about(keys, node)).map(|(_, e)| e.clone()).collect(),
         }
     }
 }
@@ -1026,13 +1042,9 @@ impl Wf {
     }
 
     pub(crate) fn ticket_keys(&self) -> Result<HashSet<String>> {
-        self.ticket_keys_of(false)
-    }
-
-    fn ticket_keys_of(&self, open_only: bool) -> Result<HashSet<String>> {
         let mut out: HashSet<String> = self
             .store
-            .children(BOARD, open_only)?
+            .children(BOARD, true)?
             .into_iter()
             .filter_map(|l| github_ticket_key(l.identity.issue.as_deref(), &l.label))
             .collect();
@@ -2875,6 +2887,21 @@ impl Wf {
         Some(self.canon_key(&format!("{owner}/{repo}"), number))
     }
 
+    fn ticket_marks(&self) -> Result<Vec<At>> {
+        let open = self.store.children(BOARD, true)?.into_iter().map(|l| (l.identity, l.label));
+        let pending =
+            self.store.pending_all()?.into_iter().filter(|p| p.parent == BOARD).map(|p| (p.identity, p.label));
+        let mut out = Vec::new();
+        for (identity, label) in open.chain(pending) {
+            let Some(raw) = github_ticket_key(identity.issue.as_deref(), &label) else { continue };
+            if let Some(canon) = self.canon_ref(&raw) {
+                out.push(At::new(canon, identity.issue_node.clone()));
+            }
+            out.push(At::new(raw, identity.issue_node));
+        }
+        Ok(out)
+    }
+
     fn report_keys(&self, i: &NewIssue) -> Vec<String> {
         let mut keys = vec![self.canon_key(&i.repo, i.number)];
         if let (Some(repo), Some(number)) = (&i.github.repo, i.github.number) {
@@ -2892,10 +2919,11 @@ impl Wf {
             if t.closed
                 && let Some(key) = t.identity.issue.as_deref().and_then(|i| self.canon_ref(i))
             {
-                work.ended.push((key, Ended::Ticket(t.label.clone())));
+                work.ended.push((At::new(key, t.identity.issue_node.clone()), Ended::Ticket(t.label.clone())));
             }
             for w in self.store.children(&t.child, false)? {
                 let Some(key) = w.identity.issue.as_deref().and_then(|i| self.canon_ref(i)) else { continue };
+                let key = At::new(key, w.identity.issue_node.clone());
                 let v = self.node_view(&w);
                 let pr = &v["pr"];
                 let state = pr["state"].as_str();
@@ -2948,17 +2976,17 @@ impl Wf {
         }
         for p in self.store.pending_all()?.into_iter().filter(|p| p.parent != BOARD) {
             let Some(key) = p.identity.issue.as_deref().and_then(|i| self.canon_ref(i)) else { continue };
-            let Some(t) = tickets.iter().find(|t| t.child == p.parent) else { continue };
+            let Some(t) = tickets.iter().find(|t| t.child == p.parent && !t.closed) else { continue };
             let route = TriageRoute {
                 kind: RouteKind::Worker,
                 label: p.label.clone(),
                 url: None,
-                thread: p.thread.clone(),
-                link: p.link.clone(),
+                thread: p.thread.clone().or_else(|| Some(t.child.clone())),
+                link: p.link.clone().or_else(|| t.link.clone()),
                 id: None,
             };
             let why = format!("Worker {} is starting under {}.", p.label, t.label);
-            work.leads.push((key, Lead { route, why }));
+            work.leads.push((At::new(key, p.identity.issue_node.clone()), Lead { route, why }));
         }
         work.covers.sort_by_key(|(_, rank, _)| *rank);
         Ok(())
@@ -2972,6 +3000,7 @@ impl Wf {
         };
         for (row, state) in self.loose_issue_prs()? {
             let Some(key) = self.canon_ref(&row.issue_ref) else { continue };
+            let key = At::new(key, None);
             match state {
                 None => work.ended.push((key, Ended::Gone(row.number))),
                 Some(State::Open) => {
@@ -3009,6 +3038,7 @@ impl Wf {
                 .map(|o| o.issue.clone())
                 .or_else(|| c.flow.as_ref().map(|p| format!("{}#{}", p.repo, p.number)));
             let Some(key) = about.as_deref().and_then(|a| self.canon_ref(a)) else { continue };
+            let key = At::new(key, c.open_issue.as_ref().and_then(|o| o.node.clone()));
             let route = TriageRoute {
                 kind: RouteKind::Card,
                 label: c.label.clone().unwrap_or_else(|| c.id.clone()),
@@ -3039,6 +3069,7 @@ impl Wf {
             };
             for held in run.held_keys() {
                 let Some(key) = self.canon_ref(&held) else { continue };
+                let key = At::new(key, None);
                 let route = TriageRoute {
                     kind: RouteKind::Run,
                     label: run.target.to_string(),
@@ -3052,6 +3083,7 @@ impl Wf {
         }
         for held in self.flow_queued() {
             let Some(key) = self.canon_ref(&held) else { continue };
+            let key = At::new(key, None);
             let route = TriageRoute {
                 kind: RouteKind::Queue,
                 label: "Flow queue".to_string(),
@@ -3078,17 +3110,19 @@ impl Wf {
     /// not dismissed and those dismissed. A report whose issue has an open or launching board
     /// ticket stays off both lists.
     pub fn new_issues(&self) -> Result<(Vec<NewIssueView>, Vec<NewIssueView>)> {
-        let mut tickets = self.ticket_keys_of(true)?;
-        tickets.extend(tickets.iter().filter_map(|t| self.canon_ref(t)).collect::<Vec<_>>());
+        let tickets = self.ticket_marks()?;
         let work = self.report_work()?;
         let (mut open, mut dismissed) = (Vec::new(), Vec::new());
         for (seq, i) in self.store.new_issues()?.into_iter().rev() {
             let keys = self.report_keys(&i);
-            if ticketed(&tickets, &i) || keys.iter().any(|k| tickets.contains(k)) {
+            let node = i.github.node_id.clone();
+            let mut names = keys.clone();
+            names.extend([format!("{}#{}", i.repo, i.number).to_ascii_lowercase(), i.label.to_ascii_lowercase()]);
+            if tickets.iter().any(|t| t.about(&names, node.as_deref())) {
                 continue;
             }
-            let triage = triage::decide(&i, &work.evidence(&keys));
-            let v = NewIssueView::new(seq, i, work.covered_by(&keys), triage);
+            let triage = triage::decide(&i, &work.evidence(&keys, node.as_deref()));
+            let v = NewIssueView::new(seq, i, work.covered_by(&keys, node.as_deref()), triage);
             if v.dismissed { dismissed.push(v) } else { open.push(v) }
         }
         Ok((open, dismissed))
@@ -3157,7 +3191,7 @@ impl Wf {
     /// a pass, and apply what came back. A read that fails still marks each report it asked about
     /// stale, which also moves it to the back of the line. Returns how many reads changed a report.
     pub(crate) async fn read_report_states(&self) -> Result<usize> {
-        let tickets = self.ticket_keys_of(true)?;
+        let tickets = self.ticket_keys()?;
         let mut reports = self.store.new_issues_by_key()?;
         reports.retain(|(_, i)| i.dismissed_at.is_none() && !ticketed(&tickets, i));
         let due = report_state::due_by_owner(&reports, self.clock.now());
@@ -3260,6 +3294,36 @@ fn status_view(
 mod tests {
     use super::*;
     use crate::flow_body::{BodyRef, parse_body};
+
+    #[test]
+    fn evidence_about_another_node_at_the_same_address_is_left_out() {
+        let lead = |label: &str| Lead {
+            route: TriageRoute {
+                kind: RouteKind::Worker,
+                label: label.into(),
+                url: None,
+                thread: None,
+                link: None,
+                id: None,
+            },
+            why: format!("{label} has it."),
+        };
+        let old = "acme/old#4".to_string();
+        let work = Work {
+            covers: Vec::new(),
+            leads: vec![
+                (At::new(old.clone(), Some("I_other".into())), lead("other")),
+                (At::new(old.clone(), None), lead("unnamed")),
+                (At::new(old.clone(), Some("I_4".into())), lead("same")),
+            ],
+            ended: vec![(At::new(old.clone(), Some("I_other".into())), Ended::Merged(9))],
+        };
+        let keys = [old, "acme/new#4".to_string()];
+        let labels = |e: Evidence| e.leads.into_iter().map(|l| l.route.label).collect::<Vec<_>>();
+        assert_eq!(labels(work.evidence(&keys, Some("I_4"))), ["unnamed", "same"]);
+        assert!(work.evidence(&keys, Some("I_4")).ended.is_empty());
+        assert_eq!(labels(work.evidence(&keys, None)), ["other", "unnamed", "same"]);
+    }
 
     #[test]
     fn flow_block_round_trips_through_flow_body_parser() {

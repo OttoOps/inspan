@@ -9290,13 +9290,18 @@ fn redact_new_issue(item: &mut NewIssueView, redact: &dyn Fn(String) -> String) 
     redact_opt(&mut item.issue.title, redact);
     redact_opt(&mut item.issue.note, redact);
     redact_opt(&mut item.issue.thread_title, redact);
+    redact_opt(&mut item.issue.thread_link, redact);
     for c in &mut item.covered_by {
         c.ticket = redact(std::mem::take(&mut c.ticket));
         c.worker = redact(std::mem::take(&mut c.worker));
+        redact_opt(&mut c.link, redact);
+        c.pr = crate::wf::redact_board_json(std::mem::take(&mut c.pr), redact);
     }
     item.triage.why = redact(std::mem::take(&mut item.triage.why));
     if let Some(route) = &mut item.triage.route {
         route.label = redact(std::mem::take(&mut route.label));
+        redact_opt(&mut route.url, redact);
+        redact_opt(&mut route.link, redact);
     }
 }
 

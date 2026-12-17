@@ -72,7 +72,12 @@ findable with its evidence.
 Workers, pull requests, cards and runs come from the store and the watcher's
 last thread reads, as `coveredBy` did. A closed worker whose thread no read
 has reached since the start says nothing until one does, so a restart never
-claims that a worker finished without a pull request. The flow queue is the
+claims that a worker finished without a pull request. Evidence matches a
+report by its lowercased repository and number, under both the slug the
+report was filed with and the one GitHub last gave. Evidence that recorded a
+different GitHub node id at that address is left out, so when a new
+repository takes a renamed one's old name, its issues don't borrow the old
+issues' work. The flow queue is the
 one input that came only from a GitHub scan, so each flow pass saves the issue
 keys it holds in its queue, ready or blocked, under the `flow_queued` meta
 key, together with the flow settings it ran under, and the board reads that
@@ -83,14 +88,18 @@ offers count only while the config has a flow queue whose `launch` is not
 the issues whose opt-in label it could not remove.
 
 Reports whose issue has an open board ticket or a launch still under way stay
-off the list as before: the ticket is their route. A finished ticket no longer
-hides its report. When it closed with the issue still open, the open-issue
-card it raised in Needs you is the route, and once that card is gone the
-report waits in triage as `coverageEnded` until GitHub confirms the issue
-closed. A launched report leaves the list as ADR 0069 decided: a launch whose
-thread never joins raises a never-joined card in Needs you, a launch dropped
-by hand or whose thread is archived leaves no card, and reporting the issue
-again brings the report back.
+off the list as before: the ticket is their route. A finished ticket stops
+hiding a report that is still on the list, such as one whose issue a thread
+took on by joining the board as its ticket without a launch. When the ticket
+closed with the issue still open, the open-issue card it raised in Needs you
+is the route, and once that card is gone the report waits in triage as
+`coverageEnded` until GitHub confirms the issue closed. A report launched
+from the list left it at launch, as ADR 0069 decided, and stays off after
+its ticket finishes, so the open-issue card is the one place that asks what
+happens to the issue next. A launch whose thread never joins raises a
+never-joined card in Needs you, a launch dropped by hand or whose thread is
+archived leaves no card, and reporting the issue again brings the report
+back.
 
 ### Consequences
 

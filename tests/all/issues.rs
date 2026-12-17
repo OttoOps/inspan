@@ -631,7 +631,7 @@ async fn a_loose_pr_t3_lists_as_ended_leaves_its_report_waiting_with_coverage_en
     h.app.wf.board_tick().await.unwrap();
     let ended = entry(&h, "Acme/widgets", 44);
     assert_eq!(disposition(&h, 44), "triage/coverageEnded", "{ended}");
-    assert!(ended["why"].as_str().unwrap().starts_with("PR #9 is no longer open, but"), "{ended}");
+    assert!(ended["why"].as_str().unwrap().starts_with("PR #9 is no longer tracked as open, but"), "{ended}");
 }
 
 #[tokio::test]
@@ -645,7 +645,11 @@ async fn a_worker_still_starting_under_its_ticket_routes_the_report() {
     let starting = entry(&h, "Acme/widgets", 42);
     assert_eq!(disposition(&h, 42), "routed/worker", "{starting}");
     assert_eq!(starting["why"], "Worker #50 PR 1/1 is starting under widgets#50.");
+    assert_eq!(starting["route"]["thread"], TICKET, "the ticket stands in until the worker has a thread");
     assert_eq!(snapshot(&h)["counts"]["newIssues"], 0);
+
+    h.wf(TICKET, "send", json!({"kind": "handoff", "body": "done"})).await;
+    assert_eq!(disposition(&h, 42), "triage/unchecked", "a closed ticket launches no reserved worker");
 }
 
 #[tokio::test]
@@ -977,11 +981,36 @@ async fn the_list_hides_a_secret_the_board_state_hides() {
         )
         .await,
     );
-    let listed = &s.list().await["issues"][0];
-    let shown = &snapshot(&s.h)["newIssues"][0];
-    for entry in [listed, shown] {
-        assert_eq!(entry["title"], "Fix [redacted]", "{entry}");
-        assert_eq!(entry["note"], "saw [redacted]", "{entry}");
+    const SOLO: &str = "mcp:solo";
+    const BUSY: &str = "mcp:busy";
+    let mut solo = thread(SOLO, "idle", T0);
+    solo["link"] = json!("https://t3/mcp:solo?key=tok-SECRET-1");
+    s.h.fake.put(solo);
+    let mut busy = thread(BUSY, "running", T0);
+    busy["link"] = json!("https://t3/mcp:busy?key=tok-SECRET-1");
+    s.h.fake.put(busy);
+    result(&s.h.exec_as(SOLO, "async () => wf.issue({ url: 'Acme/widgets#42' })").await);
+    s.h.wf(
+        TICKET,
+        "join",
+        json!({"parent": BOARD, "label": "widgets#50", "role": "ticket", "issue": "Acme/widgets#50"}),
+    )
+    .await;
+    s.h.wf(
+        BUSY,
+        "join",
+        json!({"parent": TICKET, "label": "#50 PR 1/1", "role": "worker", "issue": "Acme/widgets#42"}),
+    )
+    .await;
+    s.h.tick(1).await;
+    let listed = s.list().await["issues"].clone();
+    let shown = snapshot(&s.h)["newIssues"].clone();
+    for entries in [&listed, &shown] {
+        let at = |n: u64| entries.as_array().unwrap().iter().find(|e| e["number"] == n).unwrap().clone();
+        assert_eq!(at(41)["title"], "Fix [redacted]", "{entries}");
+        assert_eq!(at(41)["note"], "saw [redacted]", "{entries}");
+        assert_eq!(at(42)["threadLink"], "https://t3/mcp:solo?key=[redacted]", "{entries}");
+        assert_eq!(at(42)["route"]["link"], "https://t3/mcp:busy?key=[redacted]", "{entries}");
     }
 }
 
