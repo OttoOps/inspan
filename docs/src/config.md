@@ -1339,7 +1339,8 @@ changing them needs no reload.
 [System One API](https://docs.typesafe.ai/api/system-one), which answers a
 bounded question about some content with the Jev model and starts no T3
 thread. It is off by default. While it is off, or the section is absent,
-inspan reads no key and sends no request. The section reloads in place, so a
+inspan sends no request, and only Settings reads the key, to show whether it
+can be read. The section reloads in place, so a
 change to it or to the key file takes effect on the next call with no restart.
 
 ```json
@@ -1387,6 +1388,14 @@ call that reaches TypeSafe is recorded with its model, token counts, latency
 and outcome, and never its content. An answer inspan rejects still records the
 tokens TypeSafe reported, because TypeSafe bills them.
 [Security model](security.md#typesafe) covers what leaves the machine.
+
+[Settings, TypeSafe (Jev)](board.md#the-typesafe-key) edits the section and
+manages the key for you. It writes the key to `secrets/typesafe-api-key` in
+the folder that holds `config.json`, makes that folder readable only by you
+(mode 0700) and the file too (mode 0600), and points `apiKey` at the file when
+no reference is set yet. On Windows it sets no ACL, so the file gets the
+config folder's access. It refuses a `secrets` folder that is a link, and it
+leaves a key in an environment variable or in any other file alone.
 
 ### Harness
 

@@ -364,7 +364,8 @@ times the model rate. TypeSafe
 and publishes no fixed standard retention period.
 [Zero data retention](https://help.typesafe.ai/articles/9520184411) has to be
 turned on for the organization, so check its settings before you rely on it.
-With `typesafe` off, the default, nothing is sent and no key is read.
+With `typesafe` off, the default, nothing is sent, and only Settings reads the
+key, to show whether it can be read.
 
 - **The key.** `typesafe.apiKey` holds only a `${file:..}` or `${env:..}`
   reference, and the service refuses the key itself on load, on
@@ -381,6 +382,19 @@ With `typesafe` off, the default, nothing is sent and no key is read.
   the field without quoting its value, and a file that repeats `typesafe` or
   one of its fields is refused, so a typed-in key can't hide behind a later
   reference.
+- **The key in Settings.** [Settings](board.md#the-typesafe-key) sends a key
+  only in the body of `PUT /api/settings/typesafe-key`, which has the CSRF,
+  origin and owner checks of every settings write, and no route sends it
+  back. The service writes it to its own file, `secrets/typesafe-api-key`
+  beside `config.json`, in a folder of mode 0700, as a new file of mode 0600
+  that it syncs and renames over the old one, so a reader never sees half a
+  key. On Windows it sets no ACL, so protect a custom config folder yourself.
+  A link at that path is replaced, never followed, and a `secrets` folder that
+  is a link is refused. Settings changes or
+  deletes only that file: a reference to an environment variable or to
+  another file is shown by its kind and left alone. A save of the whole
+  config that repeats a `typesafe` key is refused, and Settings' saved-edits
+  store keeps no key.
 - **Fixed hosts.** The service connects only to the `baseUrl` it validated,
   one of the two hosts above, over https. It follows no redirect, which fails
   the call with `status`, and it ignores proxy settings such as `HTTPS_PROXY`,

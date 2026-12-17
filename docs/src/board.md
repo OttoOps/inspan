@@ -1431,6 +1431,7 @@ the sign-in, so Save stays blocked until you resolve it.
 | Workflow links | `link`, `wake`, the body and reply caps, `digestLines`, and a JSON editor for `roles` |
 | Runtime | Timeouts, run limits, the watcher interval, the hold limits and `updateCheck` |
 | Upstreams and deny list | `deny`, one tool per line, and a JSON editor for `upstreams` |
+| TypeSafe (Jev) | The [`typesafe`](config.md#typesafe) switch, model, region and timeout, and the API key, described [below](#the-typesafe-key) |
 | All keys (JSON) | An editor for the whole file, and a read-only view of every key with its default |
 
 Edit a key that has no control of its own, such as the older
@@ -1695,6 +1696,29 @@ a key, the last one wins and Settings drops the others. When `link`, `board`,
 edits nothing until `inspan config edit` makes it an object. The JSON editors
 show any literal credential in the file, so use an `${env:NAME}` or
 `${file:path}` reference in `upstreams`.
+
+### The TypeSafe key
+
+The **API key** part of TypeSafe (Jev) saves on its own, like the ask picker,
+so it is off while you have other unsaved changes, and the other fields wait
+while it saves. Its line shows **Not set**, **Set** or **Unreadable**, with
+why a key can't be read and where it comes from. The board never gets the key
+back, so the field is always empty after a save.
+
+- **Save key** and **Replace key** write the key to inspan's own key file,
+  `secrets/typesafe-api-key` beside `config.json`. When `typesafe.apiKey` is
+  not set, the save also points it at that file. A replaced key is used on
+  the next call.
+- **Remove key**, after you confirm it, takes `typesafe.apiKey` out of
+  `config.json` and then deletes that file. When the config can't be saved,
+  the key stays as it was. A file that can't be deleted shows as still on
+  disk, and **Remove key** deletes it.
+- **Test key** sends TypeSafe one made-up yes-or-no question with the running
+  config and shows the answer or the error's code. It is off until TypeSafe
+  is on and saved, and the test counts as a TypeSafe call.
+- A key that `typesafe.apiKey` reads from an environment variable or from
+  any other file shows where it comes from, and Settings neither replaces nor
+  removes it. Change the reference in the config file instead.
 
 ### This browser
 
@@ -4303,6 +4327,34 @@ gives for the running config, with each member's live state. It is a separate
 route so that a refresh leaves a form's revision alone and the settings still
 load while T3 is down.
 
+`/api/settings/typesafe-key` manages the [TypeSafe key](#the-typesafe-key)
+with the same access rules and CSRF token as `/api/settings`. The key travels
+only in the `PUT` body, never in a save of `file`, and no route sends it back.
+Each route answers with the key's status, as these fields:
+
+| Field | Holds |
+|---|---|
+| `state` | `notSet`, `set`, or `unreadable` when the reference fails to resolve or isn't a single reference |
+| `source` | `managed` for inspan's own key file, also when it is still on disk with no reference and `DELETE` can delete it, `file` for any other file, `env` for an environment variable, or `null` |
+| `editable` | Whether `PUT` and `DELETE` may change the key: `true` when no reference is set or it names inspan's own file, and `false` when that path is a folder or sits in a linked `secrets` folder |
+| `enabled` | `typesafe.enabled` in the running config |
+| `problem` | Why the key can't be read, naming the file or variable and never the key, or `null` |
+
+`PUT` takes `{"key": "<the API key>"}`, trims it, and refuses with 422 an
+empty key, a key over 4096 bytes, or one with a space, a control character or
+any other character an HTTP header can't carry. `PUT` and `DELETE` answer 409
+when `typesafe.apiKey` names a key inspan doesn't manage or isn't a single
+reference, 422 when the config file isn't valid JSON or repeats a `typesafe`
+field, when a change to the reference would leave it failing its checks, or when a `PUT` that replaces the
+key finds it failing them, and 500 when a file can't be written or the key's path holds a folder. A
+`PUT` that adds the reference puts the old key file back when the config save
+fails. A failed test that got an answer it can't use says so in fixed text. `POST /api/settings/typesafe-key/test` sends one synthetic
+question and answers `{ok, code, message, model, latencyMs}`, where `code` is
+the [TypeSafe error code](config.md#typesafe) of a failed test.
+
+A save of `file` that repeats `typesafe` or one of its keys is a 422 naming
+that key, since JSON would keep only the last value.
+
 `GET /api/models` supplies the instance, model and effort choices. A client
 changes the ticket launch model with `PUT /api/models/ticket`, which writes
 `models.ticket` and leaves the legacy `board` ticket keys alone, and the worker
@@ -4432,6 +4484,10 @@ return the updated workflow view.
 | `DELETE /api/settings/workflow/repos/<slot>` `{repo, rev, session}` | Loopback or the Tailscale owner: take that slot out of the repository's entry, removing an emptied entry; 409 when `rev` is stale; returns the updated view |
 | `PUT /api/settings` `{revision, file}` | Loopback or the Tailscale owner: check and save the whole config, then reload it; returns `{revision, restart, warnings}` (409 for a stale revision, 422 with per-field `errors` for an invalid result) |
 | `GET /api/settings/pools` | Loopback or the Tailscale owner: `{pools}`, each pool's live member state as `wf.pools()` reports it |
+| `GET /api/settings/typesafe-key` | Loopback or the Tailscale owner: the TypeSafe key's status, never the key. See [Settings API](#settings-api) |
+| `PUT /api/settings/typesafe-key` `{key}` | Loopback or the Tailscale owner: write the key to inspan's own key file, and point `typesafe.apiKey` at it when no reference is set; 409 for a key inspan doesn't manage |
+| `DELETE /api/settings/typesafe-key` | Loopback or the Tailscale owner: clear `typesafe.apiKey` and delete inspan's own key file; 409 for a key inspan doesn't manage |
+| `POST /api/settings/typesafe-key/test` | Loopback or the Tailscale owner: send TypeSafe one synthetic question and return `{ok, code, message, model, latencyMs}` |
 | `POST /api/update` | Loopback or the Tailscale owner: start the same update `inspan update` runs, in a process outside the service. Returns 202 `{progress}` with the `started` record, 409 `{error: "already updating", progress}` while another update holds the update lock or a board update is still starting, 503 when the service was not started by `inspan serve` or was started with `--port 0`, and 500 `{error, progress}` when the update could not be started. See [Updates](#updates) |
 | `POST /api/pending/{label}/drop` `{launchId}` | Drop a board launch that has not joined yet, keyed by its URL-encoded label, such as `widgets%239`. The drop frees the launch's [ticket cap](config.md#the-ticket-cap) slot, so the issue can launch again. It resolves the launch's never-joined card and gives back the pool pick the launch holds until T3 confirms it. Answers `{ok, label, issue, thread, link, picks, cards}`, or 404 when no launch with that label and `launchId` is waiting. `launchId` is the launch row's `launchId` from `/api/state`. Each launch gets its own, so a repeated or stale request never drops a launch that replaced it, even one opened in the same second. A launch with no thread yet answers 400 while its launch request to T3 is still in flight. Once that call ends, the drop also stops Inspan from resending the request |
 | `POST /api/pending/{label}/retry` `{launchId}` | Launch that launch's issue again through the same path as `POST /api/launch`, with its parent issue, part and project, and swap the stuck launch for the new one when the new one takes its label. Answers `{ok, dropped, launch}`; `dropped` is `null` when the new launch stopped before then, so the retry dropped nothing. Returns 404 when no such launch is waiting and 400 for a launch with no issue, such as a dispatch, which can only be dropped |
