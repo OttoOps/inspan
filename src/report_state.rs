@@ -113,8 +113,8 @@ pub enum ReadOutcome {
 
 /// One read of a reported issue, for the reports stored under `key`. `asked` and `number` are
 /// the `owner/repo` and number the read named, and `at` when it was sent. The read applies only to
-/// a report filed before it was sent, whose [`ReportGithub::ask`] gives that `owner/repo` and
-/// number or whose verified node id the read returned.
+/// a report filed in an earlier second than it was sent, whose [`ReportGithub::ask`] gives that
+/// `owner/repo` and number or whose verified node id the read returned.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReportRead {
     pub key: String,
@@ -199,7 +199,7 @@ pub fn apply(report: &NewIssue, read: &ReportRead) -> Option<ReportGithub> {
     let (repo, number) = report.github.ask(report);
     let asked_here = read.asked.eq_ignore_ascii_case(repo) && read.number == number;
     let its_node = matches!(&read.outcome, ReadOutcome::Found(f) if report.github.node_id.as_ref() == Some(&f.node_id));
-    if !(asked_here || its_node) || older(&read.at, Some(&report.at)) {
+    if !(asked_here || its_node) || !newer(&read.at, Some(&report.at)) {
         return None;
     }
     let mut g = report.github.clone();
@@ -378,6 +378,7 @@ mod tests {
     fn a_read_sent_before_the_report_was_filed_is_ignored() {
         let mut r = report("acme/widgets", 4);
         assert!(!applied(&mut r, &read("acme/widgets", "2026-11-17T11:00:00Z", ReadOutcome::Failed)));
+        assert!(!applied(&mut r, &read("acme/widgets", FILED, ReadOutcome::Failed)));
         assert_eq!(r.github, ReportGithub::default());
     }
 
