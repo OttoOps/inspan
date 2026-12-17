@@ -303,6 +303,7 @@ export interface BoardStore {
   draftMode(key: string): DraftMode;
   askedHere(key: string): ReadonlySet<string>;
   keptDrafts(): KeptDraft[];
+  hasDrafts(): boolean;
   openThread(href: string): boolean;
   readMessage(handle: string): Promise<CardMessage>;
   readCardContext(id: string): Promise<CardContext | null>;
@@ -1081,6 +1082,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     },
     draftMode: (key) => draftModes.get(key) ?? "reply",
     askedHere: (key) => asksHere.get(key) ?? new Set(),
+    hasDrafts: () => drafts.size > 0,
     keptDrafts() {
       const live = new Set(state.board?.cards.map(cardKey) ?? []);
       return [...drafts]

@@ -31,6 +31,7 @@ class FakeService {
   refused = 0;
   reply: Reply = { status: 202, json: { progress: progress("started") } };
   posts = 0;
+  loads = 0;
 
   state() {
     return { ...boardState(), service: { version: this.version, undoSecs: 5, update: this.update, modelsRev: 0, modelsSession: "s" } };
@@ -61,6 +62,7 @@ class FakeService {
   async serve(page: Page, remote: boolean) {
     if (!remote) {
       await page.route(/:\d+\/$/, async (route) => {
+        this.loads += 1;
         const res = await route.fetch();
         await route.fulfill({ response: res, body: (await res.text()).replace("{{VERSION}}", this.page) });
       });
@@ -104,7 +106,7 @@ test.afterEach(async () => {
   expect(seen).toEqual([]);
 });
 
-test("Update now asks first, follows the update through the restart, and hands over to Reload", async ({ page }) => {
+test("Update now asks first, follows the update through the restart, and reloads the board by itself", async ({ page }) => {
   const svc = await open(page);
   const pop = await confirm(page);
   await pop.getByRole("button", { name: "Cancel" }).click();
@@ -125,12 +127,52 @@ test("Update now asks first, follows the update through the restart, and hands o
   svc.restarted();
   svc.page = "0.36.0";
   svc.down = false;
-  const reload = page.getByRole("button", { name: "Reload for 0.36.0" });
-  await expect(reload).toBeVisible({ timeout: 4_000 });
-  await expect(pop).toBeHidden();
-  await reload.click();
+  await expect(page.locator('meta[name="inspan-version"]')).toHaveAttribute("content", "0.36.0", { timeout: 6_000 });
+  expect(svc.loads).toBe(2);
   await expect(page.getByRole("button", { name: /Reload for|Update to|Updating to/ })).toHaveCount(0);
+});
+
+async function restartOnNewVersion(page: Page, svc: FakeService) {
+  const pop = await confirm(page);
+  await pop.getByRole("button", { name: "Update and restart" }).click();
+  svc.progress("restarting");
+  await expect(pop).toContainText("Restarting the service on 0.36.0.");
+  svc.restarted();
+}
+
+test("a reload that still gets the old page reloads only once, then leaves Reload to the user", async ({ page }) => {
+  const svc = await open(page);
+  await restartOnNewVersion(page, svc);
+  const reload = page.getByRole("button", { name: "Reload for 0.36.0" });
+  await expect.poll(() => svc.loads, { timeout: 6_000 }).toBe(2);
+  await expect(reload).toBeVisible();
+  await expect(reload).toHaveAttribute("title", /reloaded itself once and still got the page from 0\.35\.0/);
+  await page.waitForTimeout(3_000);
+  expect(svc.loads).toBe(2);
+  svc.page = "0.36.0";
+  await reload.click();
   await expect(page.locator('meta[name="inspan-version"]')).toHaveAttribute("content", "0.36.0");
+  await expect(page.getByRole("button", { name: /Reload for|Update to|Updating to/ })).toHaveCount(0);
+});
+
+test("the board holds its reload while the launch box keeps a draft", async ({ page }) => {
+  const svc = await open(page);
+  await page.keyboard.press("l");
+  const drawer = page.getByRole("dialog", { name: "Launch tickets" });
+  const box = drawer.getByRole("textbox", { name: "Issues to launch, one per line" });
+  await box.fill("acme/widgets#4");
+  await page.keyboard.press("Escape");
+  await expect(drawer).toBeHidden();
+  await restartOnNewVersion(page, svc);
+  svc.page = "0.36.0";
+  await expect(page.getByRole("button", { name: "Reload for 0.36.0" })).toBeVisible({ timeout: 6_000 });
+  await page.waitForTimeout(3_000);
+  expect(svc.loads).toBe(1);
+  await page.keyboard.press("l");
+  await box.fill("");
+  await page.keyboard.press("Escape");
+  await expect(page.locator('meta[name="inspan-version"]')).toHaveAttribute("content", "0.36.0", { timeout: 6_000 });
+  expect(svc.loads).toBe(2);
 });
 
 test("a second click while an update runs follows that update (409)", async ({ page }) => {

@@ -4,10 +4,26 @@ import type { UpdateProgress } from "../api/generated/UpdateProgress";
 import type { UpdateStage } from "../api/generated/UpdateStage";
 import { readPageVersion } from "../api/version";
 import { Icon } from "../layout/icons";
+import { useOptionalComposer, type ComposerApi } from "../launch/ComposerProvider";
 import { useBoard, useBoardStore } from "../store/react";
+import type { BoardStore } from "../store/store";
 import type { PrefStorage } from "../theme/prefs";
 import { CopyButton, escapeCloses, useOutside } from "./popover";
-import { driftOf, UPDATE_HIDDEN_KEY, updateFinished, updateProgress, updateRefusal, updateView, type UpdateOffer, type UpdateView } from "./service";
+import {
+  driftOf,
+  forgetReloaded,
+  markReloaded,
+  reloadedFor,
+  sessionStore,
+  UPDATE_HIDDEN_KEY,
+  updateFinished,
+  updateProgress,
+  updateRefusal,
+  updateView,
+  type SessionStore,
+  type UpdateOffer,
+  type UpdateView,
+} from "./service";
 
 function readHidden(storage: PrefStorage | null): string {
   try {
@@ -40,6 +56,41 @@ type Phase =
   | { kind: "error"; message: string; reload?: boolean };
 
 export const UPDATE_POLL_MS = 2000;
+export const AUTO_RELOAD_RETRY_MS = 2000;
+
+const EDITING = "input, textarea, select, [contenteditable]";
+const OPEN_DIALOG = 'dialog[open], [role="dialog"]:not([hidden])';
+
+function unsavedWork(store: BoardStore, composer: ComposerApi | null): boolean {
+  const leave = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(leave);
+  if (leave.defaultPrevented) return true;
+  const at = document.activeElement;
+  if (at instanceof Element && at.closest(EDITING)) return true;
+  if (document.querySelector(OPEN_DIALOG)) return true;
+  if (store.hasDrafts()) return true;
+  return composer !== null && (composer.drafts.launch.trim() !== "" || composer.drafts.ask.trim() !== "");
+}
+
+function useAutoReload(target: string | null, session: SessionStore | null, reload: () => void, store: BoardStore, composer: ComposerApi | null): void {
+  const latest = useRef({ reload, composer });
+  latest.current = { reload, composer };
+  useEffect(() => {
+    if (!target || reloadedFor(session) === target) return;
+    const attempt = () => {
+      if (unsavedWork(store, latest.current.composer)) return false;
+      if (markReloaded(session, target)) latest.current.reload();
+      return true;
+    };
+    if (attempt()) return;
+    const timer = setInterval(() => {
+      if (attempt()) clearInterval(timer);
+    }, AUTO_RELOAD_RETRY_MS);
+    return () => clearInterval(timer);
+  }, [target, session, store]);
+}
+
+const reloadPage = () => window.location.reload();
 
 const STEPS: readonly [UpdateStage, string][] = [
   ["started", "Start"],
@@ -90,8 +141,16 @@ function refusedPhase(e: unknown, before: string[]): Phase {
   return { kind: "follow", id: running?.id ?? null, first: running, before: r.progress ? [...before, r.progress.id] : before, mine: true };
 }
 
-export function UpdateButton({ storage }: { storage: PrefStorage | null }) {
+export interface UpdateButtonProps {
+  storage: PrefStorage | null;
+  session?: SessionStore | null;
+  reload?: () => void;
+}
+
+export function UpdateButton({ storage, session: sessionProp, reload = reloadPage }: UpdateButtonProps) {
   const store = useBoardStore();
+  const composer = useOptionalComposer();
+  const [session] = useState(() => (sessionProp === undefined ? sessionStore() : sessionProp));
   const service = useBoard((s) => s.board?.service);
   const auth = useBoard((s) => s.auth);
   const offline = useBoard((s) => s.connection !== "live");
@@ -185,6 +244,14 @@ export function UpdateButton({ storage }: { storage: PrefStorage | null }) {
         : failed
           ? `Update to ${to} failed`
           : `Update to ${view.latest || to}`;
+
+  const current = running !== null && running === page;
+  useEffect(() => {
+    if (current) forgetReloaded(session);
+  }, [current, session]);
+  const reloadTarget = view?.kind === "reload" && !inFlight && !offline ? view.version : null;
+  useAutoReload(reloadTarget, session, reload, store, composer);
+  const reloadedOnce = view?.kind === "reload" && reloadedFor(session) === view.version;
 
   const fresh = found?.kind === "offer" ? found.latest : "";
   useEffect(() => {
@@ -398,14 +465,16 @@ export function UpdateButton({ storage }: { storage: PrefStorage | null }) {
           aria-label={label}
           title={
             view.kind === "reload"
-              ? `Inspan now runs ${view.version}; this page came from ${page ?? "an older version"}. Reload to get the new board.`
+              ? reloadedOnce
+                ? `Inspan now runs ${view.version}, but the board reloaded itself once and still got the page from ${page ?? "an older version"}. Reload to try again.`
+                : `Inspan now runs ${view.version}; this page came from ${page ?? "an older version"}. Reload to get the new board.`
               : inFlight
                 ? line || `Inspan is updating to ${to}.`
                 : failed
                   ? line
                   : `Inspan ${view.latest} is out; you run ${view.current}.`
           }
-          onClick={() => (view.kind === "reload" ? window.location.reload() : shown ? close(true) : setOpen(true))}
+          onClick={() => (view.kind === "reload" ? reload() : shown ? close(true) : setOpen(true))}
         >
           <Icon name="update" />
           <span className="hl">{label}</span>
