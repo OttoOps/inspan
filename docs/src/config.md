@@ -1373,12 +1373,14 @@ what the search above finds. Each candidate is read again, and it is a child
 only when that read names the map, on the same site: a `Part of` line or a
 Flow `Parent:` in its description, a native parent field that is the map, or
 an "is child of" link to it. The map's related work, its other links and keys
-in code or `{code}` blocks are never candidates.
+in code or `{code}` blocks are never candidates. A description the read cut
+short loses its last line, so half a key names no issue.
 
 A child depends on each issue its description lists under `Blocked by`, in a
 Flow block or a plain line, and on each issue an "is blocked by" or "depends
 on" link names; the same dependency named twice is one edge. A blocker that is
-not a child is an external blocker, kept apart from the children. The graph
+not a child is an external blocker, kept apart from the children with each
+child it blocks. The graph
 also names what preview shows as warnings: a child that names another parent
 or two, a listed child that names none, a candidate it could not read in full,
 a reference it can't resolve to one issue, an issue that names itself, and
@@ -1387,10 +1389,10 @@ and every candidate's read are; a search that broke off leaves it `partial`,
 never "no more children".
 
 A Jira Cloud description comes as Atlassian Document Format, which the read
-flattens to text with `#` headings, list markers and inline code in
-backticks. A code block with a language becomes a fenced block, which adds
-nothing to the graph; one with no language, which is what Jira makes of a
-`{noformat}` block, is read like a `{noformat}` block, for a Flow block only.
+flattens to text with `#` headings, list markers, inline code in backticks
+and each block card on its own line. A code block adds nothing to the graph,
+except one with no language whose first line is a Flow heading: that is what
+Jira makes of a wiki Flow block kept in `{noformat}`, and it is read as one.
 
 ### Forges
 
