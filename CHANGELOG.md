@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.103.0](https://github.com/OttoOps/inspan/compare/v0.102.0...v0.103.0) - 2026-12-17
+
+### Added
+
+- start a Jira map run
+
+### Fixed
+
+- *(web)* keep earlier launch rows on a new launch
+- *(launch)* keep resolve and slot on settled lines
+
+### Other
+
+- say a new launch keeps earlier open lines
+
 ## [0.102.0](https://github.com/OttoOps/inspan/compare/v0.101.0...v0.102.0) - 2026-12-17
 
 ### Added
