@@ -333,6 +333,18 @@ async fn a_re_report_under_the_name_github_moved_the_issue_to_adds_nothing() {
 }
 
 #[tokio::test]
+async fn a_ticket_at_the_place_github_moved_the_issue_to_takes_the_report_off_the_list() {
+    let h = H::new();
+    result(&h.exec_as(WORKER, "async () => wf.issue({ url: 'Acme/old#4' })").await);
+    h.app.wf.apply_report_reads(&[found_as("acme/old#4", "Acme/old", &at(30), "I_4", "Acme/new", 4)]).await.unwrap();
+    assert_eq!(snapshot(&h)["counts"]["newIssues"], 1);
+    h.wf(TICKET, "join", json!({"parent": BOARD, "label": "new#4", "role": "ticket", "issue": "Acme/new#4"})).await;
+    let s = snapshot(&h);
+    assert_eq!(s["newIssues"], json!([]), "{s}");
+    assert_eq!(s["counts"]["newIssues"], 0);
+}
+
+#[tokio::test]
 async fn a_report_whose_launch_was_dropped_comes_back_as_first_reported() {
     let h = H::new();
     map_widgets(&h);
@@ -534,12 +546,13 @@ fn flow_config() -> Config {
     Config::from_value(json!({"maxTicketsTotal": 8, "flow": flow})).unwrap()
 }
 
-fn lane_run(number: u64) -> String {
-    let member = json!({"id": format!("{FLOWING}#{number}"), "repo": FLOWING, "number": number,
+fn lane_run(number: u64, state: &str) -> String {
+    let id = format!("{FLOWING}#{number}");
+    let member = json!({"id": id, "repo": FLOWING, "number": number,
                         "label": format!("widgets#{number}"), "title": format!("Issue {number}"),
                         "url": format!("https://github.com/{FLOWING}/issues/{number}")});
-    json!({"target": {"kind": "lane", "lane": "grader"}, "members": [member], "slots": 1, "state": "active",
-           "startedAt": at(1), "updatedAt": at(1)})
+    json!({"target": {"kind": "lane", "lane": "grader"}, "members": [member], "slots": 1, "state": state,
+           "optedIn": [id], "startedAt": at(1), "updatedAt": at(1)})
     .to_string()
 }
 
@@ -549,18 +562,24 @@ async fn queued_and_run_held_reports_stay_out_of_the_count_through_a_restart_unt
     h.github.add_repo(FLOWING);
     h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
     h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
-    for (n, labels) in [(1, vec!["flow"]), (2, vec!["flow"]), (3, vec![]), (4, vec![])] {
+    for (n, labels) in [(1, vec!["flow"]), (2, vec!["flow"]), (3, vec![]), (4, vec![]), (5, vec![])] {
         h.github.set_issue(FLOWING, github_issue(n, &format!("Issue {n}"), &labels, CREATED));
         report_issue(&h, FLOWING, n).await;
     }
     h.github.set_blockers(FLOWING, 2, &[(FLOWING, 3)]);
     h.clock.set(&at(1));
     h.app.wf.reconcile().await.unwrap();
-    h.app.store.flow_run_add(&lane_run(4)).unwrap();
+    h.app.store.flow_run_add(&lane_run(4, "active")).unwrap();
+    h.app.store.flow_run_add(&lane_run(5, "cancelled")).unwrap();
 
-    let placed = |h: &H| (1..=4).map(|n| disposition_in(h, FLOWING, n)).collect::<Vec<_>>();
-    let with_flow = ["routed/card", "routed/queued", "triage/open", "routed/run"];
-    assert_eq!(placed(&h), with_flow, "#1 has a launch card, #2 waits on #3, #4 is in a lane run");
+    let placed = |h: &H| (1..=5).map(|n| disposition_in(h, FLOWING, n)).collect::<Vec<_>>();
+    let with_flow = ["routed/card", "routed/queued", "triage/open", "routed/run", "routed/run"];
+    assert_eq!(
+        placed(&h),
+        with_flow,
+        "#1 has a launch card, #2 waits on #3, #4 is in a lane run, #5 keeps its label after a cancelled run"
+    );
+    assert!(entry(&h, FLOWING, 5)["why"].as_str().unwrap().contains("was cancelled"));
     let offer = entry(&h, FLOWING, 1);
     assert_eq!(offer["route"]["id"], h.app.wf.cards().unwrap()[0].id, "{offer}");
     assert_eq!(entry(&h, FLOWING, 4)["route"]["label"], "lane grader");
@@ -570,10 +589,96 @@ async fn queued_and_run_held_reports_stay_out_of_the_count_through_a_restart_unt
     assert_eq!(placed(&h), with_flow, "the queue the last flow pass saw survives a restart");
     assert_eq!(snapshot(&h)["counts"]["newIssues"], 1);
 
+    let relabeled = json!({"repos": [FLOWING], "optIn": {"label": "later"}, "maxTickets": 1, "launch": "ask"});
+    h.config = Config::from_value(json!({"maxTicketsTotal": 8, "flow": relabeled})).unwrap();
+    h.reopen();
+    assert_eq!(disposition_in(&h, FLOWING, 2), "triage/open", "the saved queue came from other flow settings");
+
     h.config = Config::default();
     h.reopen();
-    assert_eq!(placed(&h), ["routed/card", "triage/open", "triage/open", "triage/open"], "nothing launches them now");
-    assert_eq!(snapshot(&h)["counts"]["newIssues"], 3);
+    assert_eq!(placed(&h), ["triage/open"; 5], "nothing launches them now, the launch card included");
+    assert_eq!(snapshot(&h)["counts"]["newIssues"], 5);
+}
+
+#[tokio::test]
+async fn an_issue_the_flow_could_not_launch_leaves_the_queue_and_waits_in_triage() {
+    let flow = json!({"repos": [FLOWING], "optIn": {"label": "flow"}, "maxTickets": 1, "launch": "auto"});
+    let mut h = H::build(Vec::new(), Config::from_value(json!({"maxTicketsTotal": 8, "flow": flow})).unwrap());
+    h.github.add_repo(FLOWING);
+    h.github.set_issue(FLOWING, github_issue(1, "Issue 1", &["flow"], CREATED));
+    report_issue(&h, FLOWING, 1).await;
+    h.clock.set(&at(1));
+    h.app.wf.reconcile().await.unwrap();
+
+    assert_eq!(disposition_in(&h, FLOWING, 1), "triage/open", "no T3 project has the repo, so the flow skips it");
+    h.reopen();
+    assert_eq!(disposition_in(&h, FLOWING, 1), "triage/open");
+    assert_eq!(snapshot(&h)["counts"]["newIssues"], 1);
+}
+
+#[tokio::test]
+async fn a_loose_pr_t3_lists_as_ended_leaves_its_report_waiting_with_coverage_ended() {
+    const SOLO: &str = "mcp:solo";
+    let h = H::build(Vec::new(), Config::from_value(json!({"board": {"reconcileIdleMinutes": 0}})).unwrap());
+    h.fake.put(thread(SOLO, "idle", T0));
+    result(&h.exec_as(SOLO, "async () => wf.issue({ url: 'Acme/widgets#44' })").await);
+    h.fake.set_prs(SOLO, vec![pull_request("Acme/widgets", 9, "open")]);
+    h.app.wf.board_tick().await.unwrap();
+    assert_eq!(disposition(&h, 44), "routed/pr");
+
+    h.fake.set_prs(SOLO, vec![pull_request("Acme/widgets", 9, "merged")]);
+    h.clock.set(&at(5));
+    h.app.wf.board_tick().await.unwrap();
+    let ended = entry(&h, "Acme/widgets", 44);
+    assert_eq!(disposition(&h, 44), "triage/coverageEnded", "{ended}");
+    assert!(ended["why"].as_str().unwrap().starts_with("PR #9 is no longer open, but"), "{ended}");
+}
+
+#[tokio::test]
+async fn a_worker_still_starting_under_its_ticket_routes_the_report() {
+    let h = H::new();
+    on_github(&h, "Acme/widgets", 42);
+    report_issue(&h, "Acme/widgets", 42).await;
+    h.wf(TICKET, "join", json!({"parent": BOARD, "label": "widgets#50", "role": "ticket", "issue": "Acme/widgets#50"}))
+        .await;
+    h.wf(TICKET, "openChild", json!({"role": "worker", "label": "#50 PR 1/1", "issue": "Acme/widgets#42"})).await;
+    let starting = entry(&h, "Acme/widgets", 42);
+    assert_eq!(disposition(&h, 42), "routed/worker", "{starting}");
+    assert_eq!(starting["why"], "Worker #50 PR 1/1 is starting under widgets#50.");
+    assert_eq!(snapshot(&h)["counts"]["newIssues"], 0);
+}
+
+#[tokio::test]
+async fn a_report_comes_back_when_its_direct_ticket_finishes_with_the_issue_still_open() {
+    let mut h = H::new();
+    const DIRECT: &str = "mcp:direct";
+    h.fake.put(thread(DIRECT, "idle", T0));
+    on_github(&h, "Acme/widgets", 41);
+    report_issue(&h, "Acme/widgets", 41).await;
+    h.wf(DIRECT, "join", json!({"parent": BOARD, "label": "widgets#41", "role": "ticket", "issue": "Acme/widgets#41"}))
+        .await;
+    h.tick(1).await;
+    h.app.wf.reconcile().await.unwrap();
+    assert_eq!(snapshot(&h)["newIssues"], json!([]), "the open ticket keeps the report off the list");
+
+    h.wf(DIRECT, "send", json!({"kind": "handoff", "body": "stopped short"})).await;
+    h.tick(2).await;
+    h.app.wf.reconcile().await.unwrap();
+    let card = h.app.wf.cards().unwrap().remove(0);
+    let back = entry(&h, "Acme/widgets", 41);
+    assert_eq!(disposition(&h, 41), "routed/card", "the open-issue card asks about it: {back}");
+    assert_eq!((&back["route"]["id"], &back["route"]["thread"]), (&json!(card.id), &json!(DIRECT)));
+    assert_eq!(snapshot(&h)["counts"]["newIssues"], 0);
+
+    h.app.wf.dismiss(&card.id).await.unwrap();
+    h.reopen();
+    let left = entry(&h, "Acme/widgets", 41);
+    assert_eq!(disposition(&h, 41), "triage/coverageEnded", "{left}");
+    assert_eq!(
+        left["why"],
+        "Ticket widgets#41 finished, but GitHub still shows the issue open, and nothing else covers it."
+    );
+    assert_eq!(snapshot(&h)["counts"]["newIssues"], 1);
 }
 
 #[tokio::test]
@@ -636,8 +741,16 @@ async fn mixed_pull_requests_a_loose_pr_and_a_direct_ticket_each_put_a_report_wh
     assert_eq!(snapshot(&h)["counts"]["newIssues"], 2);
 
     h.reopen();
+    let cold = entry(&h, "Acme/widgets", 42);
+    assert_eq!(disposition(&h, 42), "triage/open", "no thread is read yet, so no worker is said to have ended: {cold}");
+    assert_eq!(snapshot(&h)["counts"]["newIssues"], 2);
     h.tick(3).await;
+    h.app.wf.board_tick().await.unwrap();
     assert_eq!(dispositions(&h, 42..=44), ["triage/coverageEnded", "triage/open", "routed/pr"]);
+    assert_eq!(
+        entry(&h, "Acme/widgets", 42)["why"],
+        "PR #6 merged (and 1 more), but GitHub still shows the issue open, and nothing else covers it."
+    );
     assert_eq!(snapshot(&h)["counts"]["newIssues"], 2);
 }
 
@@ -851,6 +964,25 @@ async fn launching_from_the_launch_box_also_takes_the_entry_off_the_list() {
     result(&s.h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#41' })").await);
     assert_eq!(s.list().await["issues"], json!([]));
     assert!(s.h.app.store.new_issues().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_list_hides_a_secret_the_board_state_hides() {
+    let s = start(H::new()).await;
+    s.h.fake.set_voice("https://voice.example", &["tok-SECRET-1"]);
+    result(
+        &s.h.exec_as(
+            WORKER,
+            "async () => wf.issue({ url: 'Acme/widgets#41', title: 'Fix tok-SECRET-1', note: 'saw tok-SECRET-1' })",
+        )
+        .await,
+    );
+    let listed = &s.list().await["issues"][0];
+    let shown = &snapshot(&s.h)["newIssues"][0];
+    for entry in [listed, shown] {
+        assert_eq!(entry["title"], "Fix [redacted]", "{entry}");
+        assert_eq!(entry["note"], "saw [redacted]", "{entry}");
+    }
 }
 
 #[tokio::test]

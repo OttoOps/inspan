@@ -2916,7 +2916,7 @@ inspan has checked also hands the launch the node id, so the launch stops when
 GitHub can't confirm that the entry's `repo#n` still names that issue.
 
 Each [GitHub reconcile](#github-reconcile) reads the entries the list shows,
-the ones not dismissed and with no ticket, when each is due. An entry no read
+the ones not dismissed and with no open ticket, when each is due. An entry no read
 has reached is due at once. After that, an entry is due 30 minutes after its
 last read, or 6 hours after it while it reads `closed`, so an issue reopened
 on GitHub reads `open` again. The last read is the newer of `checkedAt` and
@@ -2964,7 +2964,7 @@ order, so the first that applies wins:
 |---|---|---|
 | `dismissed` | you dismissed the entry. Restore works as before | `dismissed` |
 | `closed` | the last read that checked the issue found it closed, even while work on it is still open | `closed` |
-| `routed` | something on the board already carries the work, best first: an open pull request from a worker or from a thread inspan did not launch, an open worker, a Needs you card about the issue such as an open-issue card or a flow launch offer, a flow run that holds it, or the flow queue | `pr`, `worker`, `card`, `run` or `queued` |
+| `routed` | something on the board already carries the work, best first: an open pull request from a worker or from a thread inspan did not launch, an open worker or one still starting under its ticket, a Needs you card about the issue such as an open-issue card or a flow launch offer, a flow run that holds it, or the flow queue | `pr`, `worker`, `card`, `run` or `queued` |
 | `triage` | nothing does, so the entry needs a decision | `reopened`, `coverageEnded`, `unverified`, `open` or `unchecked` |
 
 A `triage` entry's `reason` says why it waits:
@@ -2972,7 +2972,7 @@ A `triage` entry's `reason` says why it waits:
 | `reason` | Means |
 |---|---|
 | `reopened` | GitHub reopened the issue after a close inspan saw |
-| `coverageEnded` | a pull request for it merged or closed, or its worker finished with none, and GitHub hasn't confirmed the issue closed. A merged pull request alone never closes an entry |
+| `coverageEnded` | a pull request for it merged or closed, its worker finished with none, or its ticket finished, and GitHub hasn't confirmed the issue closed. A merged pull request alone never closes an entry |
 | `unverified` | GitHub could not find the issue, its `repo#n` now names another issue, or every read so far failed, so its state is unknown |
 | `open` | GitHub shows the issue open |
 | `unchecked` | no read has checked it yet |
@@ -2987,12 +2987,21 @@ entry's `coveredBy` and `github` stay as they are, so a routed or closed entry
 still shows its evidence.
 
 `counts.newIssues` in `/api/state` counts only the `triage` entries. The list
-keeps every entry it had, so a routed or closed one stays findable. Runs and
-the queue count only while the config has a flow queue whose `launch` isn't
-`off`, since otherwise nothing launches them. The flow queue is the one the
-last flow pass saw, ready or blocked, which inspan saves so a restart keeps
-it. An entry that waits in triage comes back there as itself: after GitHub
-reopens the issue, after its pull request closes or its worker finishes, or
+keeps every entry it had, so a routed or closed one stays findable. A board
+ticket that is open or still launching keeps its issue's entry off the list,
+as before. Once the ticket finishes, the entry comes back: to the open-issue
+card the ticket raised when its issue was still open, and to triage once that
+card is gone. Runs, the queue and flow launch offers count only while the
+config has a flow queue whose `launch` isn't `off`, since otherwise nothing
+launches them. A cancelled run still holds the issues whose opt-in label it
+could not remove. The flow queue is the one the last flow pass saw, ready or
+blocked, which inspan saves with the flow settings of that pass, so a restart
+keeps it and a change to those settings sets it aside until the next pass. A
+closed worker counts only once the watcher has read its thread since inspan
+started, so right after a restart an entry whose only evidence is that
+worker's pull request waits in triage for the watcher's first pass. An entry
+that waits in triage comes back there as itself: after GitHub reopens the
+issue, after its pull request closes or its worker or ticket finishes, or
 after you restore it. A Needs you card about the issue routes the entry to
 that card, so the same question doesn't wait in two places.
 
@@ -4961,7 +4970,7 @@ return the updated workflow view.
 | `POST /api/tickets/{thread}/settle`, `/restore` | Settle a done ticket, or bring a settled one back (400 if open, or not settled; settle answers 502 when T3 refuses it) |
 | `POST /api/links/{thread}/pause`, `/resume` | [Pause](#pausing) an open ticket or worker link, or resume it; returns `{thread, paused}` (404 for a thread that is neither, 400 for a done one) |
 | `POST /api/asks/{id}/settle`, `/restore` | The same for a closed ask; `id` is `q<n>` |
-| `GET /api/new-issues` | `{issues, dismissed}`, newest first, each entry with its `disposition`, `reason`, `why` and `route`; an issue that has a board ticket is in neither |
+| `GET /api/new-issues` | `{issues, dismissed}`, newest first, each entry with its `disposition`, `reason`, `why` and `route`, with the same redaction as `/api/state`; an issue that has an open or launching board ticket is in neither |
 | `GET /api/flow` `?refresh=1` | What `wf.flow({ graph: true })` returns, `{enabled, launch, maxTickets, maxTicketsTotal, active, free, running, queue, blocked, skipped, runs?, capacity, graph}`, each issue with its `wait`, plus `initiatives`, `topBottleneck`, `waitingByCause`, `syncedAt` and `stale`, read-only ([The up-next panel](#the-up-next-panel), [the dependency graph](#the-dependency-graph), [initiatives](#initiatives-bottlenecks-and-waiting-causes)). When GitHub fails after a good read, it serves that read with `stale: true`. With no earlier read, or when Inspan has made a flow write since that read, it answers 502 with `error`. A flow write is any GitHub write Inspan sends, even one GitHub refuses, a dismissed or restored edge, a skip, a run change, or a config reload that changes the flow settings or the ticket caps. Concurrent requests share one GitHub read. A read under 20 seconds old, with no flow write, ticket or worker opened or closed since, answers again with fresh ticket and card details; `?refresh=1` skips it and reads GitHub now. 400 on any other query |
 | `POST /api/flow/sync-links` | Write every current `source: "body"` `blockedBy` and `parent` edge in the dependency graph to GitHub through `addBlockedBy` and `addSubIssue` idempotently with `replaceParent: false`, refresh the graph, and return `{ok, total, synced, alreadyLinked, failed, results, errors, flow, refreshError?}` with per-link `permission`, `conflict` and `existingParent` fields; 400 on malformed JSON or unknown keys, 502 with `error` when GitHub cannot be read |
 | `POST /api/flow/edge` `{action, from, to, kind, replaceParent?}` | Edit one graph edge and refresh the graph: `action` is `add`, `remove`, `confirm`, `dismiss` or `restore`; `kind` is `blockedBy`, `parent`, `fileConflict` or `codeDep` (`add`/`remove` apply to `blockedBy` and `parent` only). `confirm` writes native GitHub links (promoting `fileConflict`/`codeDep` to `blockedBy` and hiding the advisory hint on success); `dismiss`/`restore` update `flow_dismissed_edges` in `store.db`. Returns `{ok, action, from, to, kind, status, error?, permission?, conflict?, existingParent?, flow, refreshError?}` (400 on invalid input or unknown keys) |

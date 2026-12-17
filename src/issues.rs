@@ -10,7 +10,6 @@ use crate::clock::local_clock;
 use crate::codehost::State;
 use crate::flow::{BLOCKED_BY, CODE_DEP, FILE_CONFLICT, PARENT, SOURCE_BODY, canonical_dismissed_edge_key};
 use crate::flow_body;
-use crate::flow_run::FlowRun;
 use crate::github::{
     self, EnsureLabelOutcome, GraphQlError, IssueNode, IssueNodeRef, IssueStatusOutcome, LabelNode, LabelSpec,
     LinkOutcome, RepoNode, UnlinkOutcome,
@@ -1027,9 +1026,13 @@ impl Wf {
     }
 
     pub(crate) fn ticket_keys(&self) -> Result<HashSet<String>> {
+        self.ticket_keys_of(false)
+    }
+
+    fn ticket_keys_of(&self, open_only: bool) -> Result<HashSet<String>> {
         let mut out: HashSet<String> = self
             .store
-            .children(BOARD, false)?
+            .children(BOARD, open_only)?
             .into_iter()
             .filter_map(|l| github_ticket_key(l.identity.issue.as_deref(), &l.label))
             .collect();
@@ -2884,7 +2887,13 @@ impl Wf {
     }
 
     fn worker_work(&self, work: &mut Work) -> Result<()> {
-        for t in self.store.children(BOARD, false)? {
+        let tickets = self.store.children(BOARD, false)?;
+        for t in &tickets {
+            if t.closed
+                && let Some(key) = t.identity.issue.as_deref().and_then(|i| self.canon_ref(i))
+            {
+                work.ended.push((key, Ended::Ticket(t.label.clone())));
+            }
             for w in self.store.children(&t.child, false)? {
                 let Some(key) = w.identity.issue.as_deref().and_then(|i| self.canon_ref(i)) else { continue };
                 let v = self.node_view(&w);
@@ -2930,20 +2939,42 @@ impl Wf {
                 match (state, number) {
                     (Some("merged"), Some(n)) => work.ended.push((key, Ended::Merged(n))),
                     (Some("closed"), Some(n)) if w.closed => work.ended.push((key, Ended::Closed(n))),
-                    _ if w.closed && !has_pr => work.ended.push((key, Ended::Worker(w.label.clone()))),
+                    _ if w.closed && !has_pr && self.live_of(&w.child).is_some() => {
+                        work.ended.push((key, Ended::Worker(w.label.clone())))
+                    }
                     _ => {}
                 }
             }
+        }
+        for p in self.store.pending_all()?.into_iter().filter(|p| p.parent != BOARD) {
+            let Some(key) = p.identity.issue.as_deref().and_then(|i| self.canon_ref(i)) else { continue };
+            let Some(t) = tickets.iter().find(|t| t.child == p.parent) else { continue };
+            let route = TriageRoute {
+                kind: RouteKind::Worker,
+                label: p.label.clone(),
+                url: None,
+                thread: p.thread.clone(),
+                link: p.link.clone(),
+                id: None,
+            };
+            let why = format!("Worker {} is starting under {}.", p.label, t.label);
+            work.leads.push((key, Lead { route, why }));
         }
         work.covers.sort_by_key(|(_, rank, _)| *rank);
         Ok(())
     }
 
     fn loose_work(&self, work: &mut Work) -> Result<()> {
+        let (fresh, launched) = self.store.reports()?;
+        let reported_link = |thread: &str| {
+            let mut reports = fresh.iter().map(|(_, i)| i).chain(&launched);
+            reports.find(|i| i.thread == thread).and_then(|i| i.thread_link.clone())
+        };
         for (row, state) in self.loose_issue_prs()? {
             let Some(key) = self.canon_ref(&row.issue_ref) else { continue };
             match state {
-                State::Open => {
+                None => work.ended.push((key, Ended::Gone(row.number))),
+                Some(State::Open) => {
                     let label = format!("PR #{}", row.number);
                     let why = format!("{label} is open from a thread inspan did not launch.");
                     let route = TriageRoute {
@@ -2951,20 +2982,27 @@ impl Wf {
                         label,
                         url: Some(row.url.clone()),
                         thread: Some(row.thread.clone()).filter(|t| !t.is_empty()),
-                        link: self.live_of(&row.thread).and_then(|l| l["link"].as_str().map(String::from)),
+                        link: self
+                            .live_of(&row.thread)
+                            .and_then(|l| l["link"].as_str().map(String::from))
+                            .or_else(|| reported_link(&row.thread)),
                         id: None,
                     };
                     work.leads.push((key, Lead { route, why }));
                 }
-                State::Merged => work.ended.push((key, Ended::Merged(row.number))),
-                State::Closed => work.ended.push((key, Ended::Closed(row.number))),
+                Some(State::Merged) => work.ended.push((key, Ended::Merged(row.number))),
+                Some(State::Closed) => work.ended.push((key, Ended::Closed(row.number))),
             }
         }
         Ok(())
     }
 
     fn card_work(&self, work: &mut Work) -> Result<()> {
+        let launches = self.flow_launches();
         for c in self.cards()? {
+            if c.open_issue.is_none() && c.flow.is_some() && !launches {
+                continue;
+            }
             let about = c
                 .open_issue
                 .as_ref()
@@ -2975,7 +3013,7 @@ impl Wf {
                 kind: RouteKind::Card,
                 label: c.label.clone().unwrap_or_else(|| c.id.clone()),
                 url: None,
-                thread: c.ticket.clone(),
+                thread: c.ticket.clone().or_else(|| c.open_issue.as_ref().map(|o| o.ticket.clone())),
                 link: c.link.clone(),
                 id: Some(c.id.clone()),
             };
@@ -2989,7 +3027,16 @@ impl Wf {
         if !self.flow_launches() {
             return Ok(());
         }
-        for run in self.flow_runs()?.into_iter().filter(FlowRun::holds) {
+        for run in self.flow_runs()? {
+            let why = if run.holds() {
+                format!("Flow run {} for {} holds it.", run.id(), run.target)
+            } else {
+                format!(
+                    "Flow run {} for {} was cancelled and holds it until its opt-in label comes off.",
+                    run.id(),
+                    run.target
+                )
+            };
             for held in run.held_keys() {
                 let Some(key) = self.canon_ref(&held) else { continue };
                 let route = TriageRoute {
@@ -3000,8 +3047,7 @@ impl Wf {
                     link: None,
                     id: Some(run.id()),
                 };
-                let why = format!("Flow run {} for {} holds it.", run.id(), run.target);
-                work.leads.push((key, Lead { route, why }));
+                work.leads.push((key, Lead { route, why: why.clone() }));
             }
         }
         for held in self.flow_queued() {
@@ -3029,17 +3075,18 @@ impl Wf {
     }
 
     /// The reports New issues lists, newest first, each with its disposition, split into those
-    /// not dismissed and those dismissed. A report whose issue has a board ticket, open, done or
-    /// still launching, stays off both lists.
+    /// not dismissed and those dismissed. A report whose issue has an open or launching board
+    /// ticket stays off both lists.
     pub fn new_issues(&self) -> Result<(Vec<NewIssueView>, Vec<NewIssueView>)> {
-        let tickets = self.ticket_keys()?;
+        let mut tickets = self.ticket_keys_of(true)?;
+        tickets.extend(tickets.iter().filter_map(|t| self.canon_ref(t)).collect::<Vec<_>>());
         let work = self.report_work()?;
         let (mut open, mut dismissed) = (Vec::new(), Vec::new());
         for (seq, i) in self.store.new_issues()?.into_iter().rev() {
-            if ticketed(&tickets, &i) {
+            let keys = self.report_keys(&i);
+            if ticketed(&tickets, &i) || keys.iter().any(|k| tickets.contains(k)) {
                 continue;
             }
-            let keys = self.report_keys(&i);
             let triage = triage::decide(&i, &work.evidence(&keys));
             let v = NewIssueView::new(seq, i, work.covered_by(&keys), triage);
             if v.dismissed { dismissed.push(v) } else { open.push(v) }
@@ -3110,7 +3157,7 @@ impl Wf {
     /// a pass, and apply what came back. A read that fails still marks each report it asked about
     /// stale, which also moves it to the back of the line. Returns how many reads changed a report.
     pub(crate) async fn read_report_states(&self) -> Result<usize> {
-        let tickets = self.ticket_keys()?;
+        let tickets = self.ticket_keys_of(true)?;
         let mut reports = self.store.new_issues_by_key()?;
         reports.retain(|(_, i)| i.dismissed_at.is_none() && !ticketed(&tickets, i));
         let due = report_state::due_by_owner(&reports, self.clock.now());

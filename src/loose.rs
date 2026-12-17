@@ -744,7 +744,7 @@ impl Wf {
         Ok(OpenRead { changes, names: read.names })
     }
 
-    pub(crate) fn loose_issue_prs(&self) -> Result<Vec<(LoosePr, State)>> {
+    pub(crate) fn loose_issue_prs(&self) -> Result<Vec<(LoosePr, Option<State>)>> {
         let checking = self.checking();
         let mut out = Vec::new();
         for row in self.store.loose_prs()?.into_iter().filter(|r| !r.issue_ref.is_empty()) {
@@ -753,10 +753,11 @@ impl Wf {
                 false => None,
             };
             let state = match (row.ended_at.is_some(), seen.as_deref()) {
-                (false, _) if !checking => State::Open,
-                (false, Some("OPEN")) => State::Open,
-                (true, Some("MERGED")) => State::Merged,
-                (true, Some("CLOSED")) => State::Closed,
+                (false, _) if !checking => Some(State::Open),
+                (false, Some("OPEN")) => Some(State::Open),
+                (true, Some("MERGED")) => Some(State::Merged),
+                (true, Some("CLOSED")) => Some(State::Closed),
+                (true, _) => None,
                 _ => continue,
             };
             out.push((row, state));
