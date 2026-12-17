@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { flowView } from "../test/fixtures";
+import type { RunEntry } from "../api/generated/RunEntry";
+import { card, flowView } from "../test/fixtures";
 import { at, blocked, capacity, issue, ref, run, wait } from "../test/flow";
 import { node } from "../test/tickets";
 import {
@@ -13,6 +14,8 @@ import {
   fileConflictDetail,
   heldSays,
   hotBlocked,
+  memberNote,
+  memberWait,
   prStackDetail,
   readyCount,
   readyFacts,
@@ -32,6 +35,7 @@ import {
   waitLinks,
   waitSentence,
   waitTone,
+  type MemberWait,
   type Seg,
 } from "./queue";
 
@@ -230,6 +234,164 @@ describe("flow run helpers", () => {
     expect(runStuck({ status: "refused", error: "no access" })).toBe(true);
     expect(runStuck({ status: "refused", error: "A ticket is running" })).toBe(false);
     expect(runStuck({ status: "removed" })).toBe(false);
+  });
+});
+
+describe("run member waits", () => {
+  const member = (n: number, status: string, over: Partial<RunEntry> = {}): RunEntry => ({ ...ref(n), id: `acme/widgets#${n}`, title: `Issue ${n}`, status, why: "", ...over });
+  const tk = (n: number, thread: string, repo = "acme/widgets") => ({ ...ref(n, repo), thread, link: `https://t3.example/thread/${thread}` });
+  const said = (w: MemberWait | null) =>
+    w
+      ? `${w.kind}: ${w.parts
+          .map((p) => (typeof p === "string" ? p : "card" in p ? `[card ${p.card.id}]` : "issue" in p ? `[issue ${p.issue.label}]` : "ticket" in p ? `[ticket ${p.ticket} ${p.link ?? "-"}]` : "[resume]"))
+          .join("")}`
+      : null;
+  const none = { cards: [] };
+
+  it("names the card a running ticket waits on, and only a blocker or gate on its own ticket", () => {
+    const r = run("r", "active", { slots: 2, members: [member(4, "running"), member(5, "running")] });
+    const v = flowView({ running: [tk(4, "th-4"), tk(5, "th-5")] });
+    const cards = [card({ id: "b7", ticket: "th-4" }), card({ id: "b8", kind: "blocker", ticket: "th-4" }), card({ id: "r1", kind: "report", ticket: "th-5" }), card({ id: "g9", ticket: "th-5", resolved: "2026-12-01 03:00" })];
+    expect(said(memberWait(r, r.members[0]!, { v, cards }))).toBe("person: Its ticket waits on you: [card b7] and [card b8]");
+    expect(memberWait(r, r.members[1]!, { v, cards })).toBeNull();
+  });
+
+  it("links a dependency hold to each issue it waits on, and says when one is outside the run", () => {
+    const r = run("r", "active", { members: [member(4, "running"), member(6, "waiting", { on: ["widgets#4", "gizmo#2"], why: "Waits on widgets#4, gizmo#2 (some outside this run)" })] });
+    const v = flowView({ blocked: [blocked(6, { blockers: [ref(4), ref(2, "acme/gizmo")] })] });
+    const w = memberWait(r, r.members[1]!, { v, ...none });
+    expect(said(w)).toBe("dependency: Waits on [issue widgets#4] and [issue gizmo#2], some outside this run.");
+    expect(w!.parts.flatMap((p) => (typeof p === "object" && "issue" in p ? [p.issue.url] : []))).toEqual(["https://github.com/acme/widgets/issues/4", "https://github.com/acme/gizmo/issues/2"]);
+  });
+
+  it("links a parent hold to the parent and its ticket", () => {
+    const r = run("r", "active", { members: [member(6, "waiting", { why: "Waits for its parent's ticket to finish" })] });
+    const v = flowView({ running: [tk(3, "th-3")], graph: { nodes: [node(6, null, { parent: "acme/widgets#3", ticket: null }), node(3, null)], edges: [], warnings: [] } });
+    expect(said(memberWait(r, r.members[0]!, { v, ...none }))).toBe("dependency: Waits for the ticket on its parent [issue widgets#3] to finish: [ticket widgets#3 https://t3.example/thread/th-3].");
+  });
+
+  it("reads a queued member's slot wait from the server and links what holds it", () => {
+    const r = run("r", "active", { slots: 2, members: [member(4, "running"), member(1, "ready"), member(2, "ready"), member(3, "ready"), member(7, "ready")] });
+    const v = flowView({
+      running: [tk(4, "th-4")],
+      queue: [
+        issue(1, { wait: wait("runStarts", [at.run("r")]) }),
+        issue(2, { wait: wait("runSlot", [at.run("r"), at.issue(1)], { next: "one of the run's tickets finishes: run r uses 1 of its 2 slots and the next pass launches 1 more into it" }) }),
+        issue(3, { wait: wait("conflict", [at.card("a5"), at.run("r")], { next: "a person answers launch card a5, whose issue changes the same files" }) }),
+        issue(7, { wait: wait("capFull", [at.setting("maxTicketsTotal"), at.run("r")], { next: "a ticket anywhere on the board closes" }) }),
+      ],
+    });
+    const offer = card({ id: "a5", kind: "flow", ticket: null });
+    expect(memberWait(r, r.members[1]!, { v, ...none })).toBeNull();
+    expect(memberNote(r, r.members[1]!, v)).toBe("Launches at the next pick.");
+    expect(said(memberWait(r, r.members[2]!, { v, ...none }))).toBe(
+      "slot: Waits until one of the run's tickets finishes: run r uses 1 of its 2 slots and the next pass launches 1 more into it. Launching next: [issue widgets#1]. Running now: [ticket widgets#4 https://t3.example/thread/th-4].",
+    );
+    expect(said(memberWait(r, r.members[3]!, { v, cards: [offer] }))).toBe("slot: Waits until a person answers launch card a5, whose issue changes the same files. Changes the same files: [card a5].");
+    expect(said(memberWait(r, r.members[3]!, { v, ...none }))).toContain("Changes the same files: launch card a5.");
+    expect(said(memberWait(r, r.members[4]!, { v, ...none }))).toBe("slot: Waits until a ticket anywhere on the board closes. See the Ticket cap setting (maxTicketsTotal).");
+    expect(memberWait(r, r.members[2]!, { v: { ...v, launch: "off" }, ...none })).toBeNull();
+    expect(memberNote(r, r.members[2]!, { ...v, launch: "off" })).toBe("Launch is off, so it waits until launch is turned back on.");
+    expect(memberWait(r, r.members[2]!, { v: flowView({ running: [tk(4, "th-4")] }), cards: [offer] })).toBeNull();
+    expect(memberNote(r, r.members[2]!, null)).toBeNull();
+  });
+
+  it("points a paused run's ready members at Resume, and keeps their holds", () => {
+    const r = run("p", "paused", { members: [member(1, "ready"), member(2, "start"), member(6, "waiting", { on: ["widgets#1"] })] });
+    expect(said(memberWait(r, r.members[0]!, { v: null, ...none }))).toBe("paused: The run is paused, so it launches nothing until you [resume] it.");
+    expect(memberWait(r, r.members[1]!, { v: null, ...none })?.kind).toBe("paused");
+    expect(memberWait(r, r.members[2]!, { v: null, ...none })?.kind).toBe("dependency");
+  });
+
+  it("links a stalled member to its open-issue card, or to the issue when no card is up", () => {
+    const r = run("r", "active", { members: [member(4, "stalled")] });
+    const open = card({ id: "o3", kind: "report", ticket: null, openIssue: { issue: "Acme/Widgets#4", ticket: "th-4" } });
+    expect(said(memberWait(r, r.members[0]!, { v: null, cards: [card({ id: "o2", kind: "report", ticket: null, openIssue: { issue: "acme/widgets#9", ticket: "th-9" } }), open] }))).toBe(
+      "stalled: Its ticket closed while the issue is still open. Close the issue or launch it again: [card o3]",
+    );
+    expect(said(memberWait(r, r.members[0]!, { v: null, ...none }))).toBe("stalled: Its ticket closed while the issue is still open. Close [issue widgets#4] on GitHub or launch a ticket for it again.");
+  });
+
+  it("keeps the epic watcher's own card off its members and names it as the closer of a nested epic", () => {
+    const r = run("e", "active", {
+      target: { kind: "epic", epic: "acme/widgets#5" },
+      slots: 2,
+      nested: [{ ...ref(8), id: "acme/widgets#8", title: "Nested epic" }],
+      members: [member(9, "running"), member(10, "waiting", { on: ["widgets#8"], why: "Waits on widgets#8 (some outside this run)" })],
+    });
+    const v = flowView({ running: [tk(5, "th-epic"), tk(9, "th-9")], blocked: [blocked(10, { blockers: [ref(8)] })] });
+    const cards = [card({ id: "w1", ticket: "th-epic" })];
+    expect(memberWait(r, r.members[0]!, { v, cards })).toBeNull();
+    expect(said(memberWait(r, r.members[1]!, { v, cards }))).toBe(
+      "dependency: Waits on [issue widgets#8]. widgets#8 is a nested epic of this run, and the epic's watcher [ticket widgets#5 https://t3.example/thread/th-epic] closes it once its sub-issues are done.",
+    );
+  });
+
+  it("links each of two blockers that share a short label to its own issue, and finds nested epics by identity", () => {
+    const r = run("e", "active", {
+      target: { kind: "epic", epic: "acme/widgets#5" },
+      nested: [{ ...ref(8), id: "acme/widgets#8", title: "Nested" }],
+      members: [member(10, "waiting", { on: ["widgets#8", "widgets#8"] })],
+    });
+    const v = flowView({ blocked: [blocked(10, { blockers: [ref(8, "other/widgets")] })] });
+    const w = memberWait(r, r.members[0]!, { v, ...none });
+    expect(said(w)).toBe("dependency: Waits on [issue widgets#8], some outside this run.");
+    expect(w!.parts.flatMap((p) => (typeof p === "object" && "issue" in p ? [p.issue.url] : []))).toEqual(["https://github.com/other/widgets/issues/8"]);
+    const both = flowView({ blocked: [blocked(10, { blockers: [ref(8), ref(8, "other/widgets")] })] });
+    const w2 = memberWait(r, r.members[0]!, { v: both, ...none });
+    expect(w2!.parts.flatMap((p) => (typeof p === "object" && "issue" in p ? [p.issue.url] : []))).toEqual(["https://github.com/acme/widgets/issues/8", "https://github.com/other/widgets/issues/8"]);
+    expect(said(w2)).toContain("widgets#8 is a nested epic of this run, and no ticket watches the epic to close it, so close it on GitHub once its sub-issues are done.");
+  });
+
+  it("matches tickets and open-issue cards by node before slug", () => {
+    const r = run("r", "active", { slots: 2, members: [member(4, "running", { node: "N-new" }), member(7, "stalled", { node: "S-new" })] });
+    const v = flowView({ running: [{ ...tk(4, "th-old"), node: "N-old" }, { ...tk(4, "th-new"), node: "N-new" }] });
+    const cards = [
+      card({ id: "g-old", ticket: "th-old" }),
+      card({ id: "g-new", ticket: "th-new" }),
+      card({ id: "o-other", kind: "report", ticket: null, openIssue: { issue: "acme/widgets#7", ticket: "t1", node: "S-other" } }),
+      card({ id: "o-stale", kind: "report", ticket: null, openIssue: { issue: "old/widgets#7", ticket: "t2", node: "S-new" } }),
+      card({ id: "o-new", kind: "report", ticket: null, openIssue: { issue: "acme/widgets#7", ticket: "t3", node: "S-new" } }),
+    ];
+    expect(said(memberWait(r, r.members[0]!, { v, cards }))).toBe("person: Its ticket waits on you: [card g-new]");
+    expect(said(memberWait(r, r.members[1]!, { v, cards }))).toContain("[card o-new]");
+    expect(said(memberWait(r, r.members[1]!, { v, cards: cards.slice(0, 4) }))).toContain("Close [issue widgets#7] on GitHub");
+  });
+
+  it("spells out colliding labels, keeps a truncated blocker list open-ended, and names a watcher still launching", () => {
+    const r = run("e", "active", {
+      target: { kind: "epic", epic: "acme/widgets#5" },
+      nested: [{ ...ref(8), id: "acme/widgets#8", title: "Nested" }],
+      members: [member(10, "waiting", { on: ["widgets#8"] })],
+    });
+    const v = flowView({ running: [{ ...ref(5), thread: null, link: null }], blocked: [blocked(10, { blockers: [ref(8), ref(8, "other/widgets")], moreBlockers: true })] });
+    expect(said(memberWait(r, r.members[0]!, { v, ...none }))).toBe(
+      "dependency: Waits on [issue acme/widgets#8] and [issue other/widgets#8], and more blockers that [issue widgets#10] lists on GitHub. widgets#8 is a nested epic of this run, and the epic's ticket widgets#5, still launching, closes it once it joins and its sub-issues are done.",
+    );
+  });
+
+  it("picks the epic's watcher by node and names blockers it cannot list", () => {
+    const r = run("e", "active", {
+      target: { kind: "epic", epic: "acme/widgets#5" },
+      epicNode: "E-1",
+      nested: [{ ...ref(8), id: "acme/widgets#8", title: "Nested" }],
+      members: [member(10, "waiting", { on: ["widgets#8"] }), member(11, "waiting"), member(4, "running"), member(1, "ready")],
+    });
+    const v = flowView({
+      running: [{ ...tk(5, "th-other"), node: "E-0" }, { ...tk(5, "th-epic"), node: "E-1" }, tk(4, "th-4")],
+      blocked: [blocked(10, { blockers: [ref(8)] }), blocked(11, { moreBlockers: true })],
+    });
+    expect(said(memberWait(r, r.members[0]!, { v, ...none }))).toContain("[ticket widgets#5 https://t3.example/thread/th-epic]");
+    expect(said(memberWait(r, r.members[1]!, { v, ...none }))).toBe("dependency: Waits on blockers that [issue widgets#11] lists on GitHub.");
+  });
+
+  it("says nothing for a finished run or a member that is not waiting", () => {
+    const r = run("r", "cancelled", { members: [member(1, "ready"), member(2, "stalled")] });
+    expect(memberWait(r, r.members[0]!, { v: null, ...none })).toBeNull();
+    expect(memberWait(r, r.members[1]!, { v: null, ...none })).toBeNull();
+    const a = run("a", "active", { members: [member(3, "done"), member(4, "skipped", { reason: "epic" })] });
+    expect(memberWait(a, a.members[0]!, { v: null, ...none })).toBeNull();
+    expect(memberWait(a, a.members[1]!, { v: null, ...none })).toBeNull();
   });
 });
 

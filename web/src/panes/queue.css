@@ -192,6 +192,10 @@ span.fq-chip { cursor: default; border-style: dashed; color: var(--fg-2); }
 .run-mem li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; font-size: 13px; line-height: 18px; }
 .run-mem .ttl { min-width: 0; overflow-wrap: anywhere; }
 .run-mem .why { flex-basis: 100%; color: var(--fg-2); font-size: 12.5px; }
+.run-mem .run-wait { flex-basis: 100%; min-width: 0; color: var(--fg-2); font-size: 12.5px; overflow-wrap: anywhere; }
+.run-wait .run-k { color: var(--fg); }
+.run-wait:is([data-wait="person"], [data-wait="stalled"]) .run-k { color: var(--need); }
+.run-wait .ask-link { font-size: 12.5px; }
 
 .rp-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .rp-members { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: var(--r-md); }

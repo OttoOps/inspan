@@ -483,6 +483,59 @@ describe("Flow runs pane", () => {
     expect(stalled).toHaveTextContent(why);
   });
 
+  it("says why each member waits and links the existing decision, issue, ticket or Resume", async () => {
+    const tk = (n: number, thread: string) => ({ ...ref(n), thread, link: `https://t3.example/thread/${thread}` });
+    const flow = flowView({
+      running: [tk(4, "th-4"), tk(5, "th-5")],
+      blocked: [blocked(6, { blockers: [ref(4)] })],
+      queue: [issue(1, { wait: wait("runSlot", [at.run("a")], { next: "one of the run's tickets finishes: run a uses 2 of its 2 slots" }) })],
+      runs: [
+        run("a", "active", {
+          slots: 2,
+          progress: { total: 5, running: 1, blocked: 1, ready: 1, waiting: 1, skipped: 0, stalled: 1, done: 0 },
+          members: [member(4, "running"), member(5, "running"), member(1, "ready"), member(6, "waiting", { on: ["widgets#4"] }), member(7, "stalled")],
+        }),
+        run("p", "paused", { members: [member(2, "ready")] }),
+      ],
+    });
+    const cards = [card({ id: "b7", ticket: "th-4", label: "widgets#4" }), card({ id: "o3", kind: "report", ticket: null, label: "widgets#7", openIssue: { issue: "acme/widgets#7", ticket: "th-7" } })];
+    const runAction = vi.fn(async () => ({}));
+    const { user } = await mountPane(<FlowRuns />, flowState({ cards }), { flow, api: { runAction } });
+    await settle();
+    await user.click(screen.getByRole("button", { name: "Show the issues of flow run a for lane a" }));
+    const list = screen.getByRole("list", { name: "Issues of flow run a for lane a" });
+    const row = (n: number) => list.querySelector<HTMLElement>(`[data-issue="acme/widgets#${n}"]`)!;
+    const line = (el: HTMLElement) => el.querySelector<HTMLElement>(".run-wait");
+
+    expect(row(4)).toHaveAttribute("data-wait", "person");
+    expect(row(4).querySelector('[data-mark="need"]')).toHaveTextContent("needs you");
+    expect(line(row(4))).toHaveTextContent("Needs you Its ticket waits on you: View decision b7");
+    expect(within(row(4)).getByRole("button", { name: "View the decision for widgets#4 in Needs you" })).toHaveAttribute("data-ask", "b7");
+    expect(row(5)).not.toHaveAttribute("data-wait");
+
+    expect(row(1)).toHaveAttribute("data-wait", "slot");
+    expect(line(row(1))).toHaveTextContent("Slot Waits until one of the run's tickets finishes: run a uses 2 of its 2 slots. Running now: widgets#4 and widgets#5.");
+    expect(within(line(row(1))!).getByRole("link", { name: "Open the ticket for widgets#4" })).toHaveAttribute("href", "https://t3.example/thread/th-4");
+
+    expect(row(6)).toHaveAttribute("data-wait", "dependency");
+    expect(line(row(6))).toHaveTextContent("Held Waits on widgets#4.");
+    expect(within(line(row(6))!).getByRole("link")).toHaveAttribute("href", "https://github.com/acme/widgets/issues/4");
+
+    expect(row(7)).toHaveAttribute("data-wait", "stalled");
+    expect(within(row(7)).getByRole("button", { name: "View the report for widgets#7 in Needs you" })).toHaveAttribute("data-ask", "o3");
+
+    await user.click(screen.getByRole("button", { name: "Show the issues of flow run p for lane a" }));
+    const paused = screen.getByRole("list", { name: "Issues of flow run p for lane a" }).querySelector<HTMLElement>('[data-issue="acme/widgets#2"]')!;
+    expect(paused).toHaveAttribute("data-wait", "paused");
+    expect(paused.querySelector('[data-mark="pause"]')).toHaveTextContent("paused");
+    await user.click(within(paused).getByRole("button", { name: "Go to Resume for flow run p for lane a" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Resume flow run p for lane a" }));
+    expect(runAction).not.toHaveBeenCalled();
+    for (const li of document.querySelectorAll<HTMLElement>(".run-mem li")) {
+      for (const b of li.querySelectorAll<HTMLElement>("button")) expect(b.dataset.ask ?? b.dataset.act).toMatch(/^(b7|o3|go-resume)$/);
+    }
+  });
+
   it("pauses, shows its issues, and cancels after a confirm", async () => {
     const runAction = vi.fn(async () => ({ optOut: [{ issue: "acme/widgets#4", status: "error", error: "no access" }] }));
     const { user } = await mountPane(<FlowRuns />, flowState(), { flow: runsView(), api: { runAction } });
