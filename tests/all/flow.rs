@@ -13651,4 +13651,25 @@ h2. Children
         assert!(missing.children.is_empty() && missing.diagnostics.is_empty());
         assert_eq!(h.jira.calls().len(), before + 1, "a map it can't read is not searched");
     }
+
+    #[tokio::test]
+    async fn a_stale_read_keeps_the_gaps_it_was_cut_with() {
+        let h = jira_h();
+        let cut = format!("Part of PROJ-1\n{}", "a".repeat(MAX_DESCRIPTION));
+        put(&h, "PROJ-1", "h2. Children\n* PROJ-2");
+        put(&h, "PROJ-2", &cut);
+        backlinks(&h, &[]);
+        let unreadable = |g: &JiraMapGraph| {
+            g.diagnostics.iter().filter(|d| d.kind == Problem::Unreadable).map(|d| d.detail.clone()).collect::<Vec<_>>()
+        };
+        let fresh = graph(&h, "PROJ-1").await;
+        assert_eq!((fresh.verdict, children(&fresh)), (Verdict::Partial, vec!["PROJ-2"]), "{fresh:#?}");
+        assert_eq!(unreadable(&fresh).len(), 1, "{fresh:#?}");
+
+        h.jira.set_down(SITE, true);
+        let down = graph(&h, "PROJ-1").await;
+        assert_eq!((down.read.verdict, down.children[0].read.verdict), (Verdict::Stale, Verdict::Stale), "{down:#?}");
+        assert_eq!((down.verdict, children(&down)), (Verdict::Partial, vec!["PROJ-2"]));
+        assert_eq!(unreadable(&down), ["PROJ-2 could not be read in full: Jira's answer left description cut short"]);
+    }
 }
