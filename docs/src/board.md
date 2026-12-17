@@ -2851,7 +2851,7 @@ launch ends before the ticket joins, dropped by hand, by `inspan doctor
 badly, the first entry comes back on the list with its id, time, thread,
 dismissal and `github` record, unless another open ticket or launch names the
 issue, and the board note about the drop says so, as
-[ADR 0074](https://github.com/OttoOps/inspan/blob/main/docs/adr/0074-return-a-launched-report-when-its-launch-ends-or-its-issue-reopens.md)
+[ADR 0075](https://github.com/OttoOps/inspan/blob/main/docs/adr/0075-return-a-launched-report-when-its-launch-ends-or-its-issue-reopens.md)
 describes. A retry keeps it launched. An entry an older release left launched
 after such a drop comes back when the issue is reported again. Reporting an
 issue under the `owner/repo` and
@@ -2968,7 +2968,7 @@ tint holds still for a moment and then goes, with no fade.
 Each entry also carries one `disposition`, the `reason` for it, a `why`
 sentence that says it in words, and a `route` to the work when there is one,
 as
-[ADR 0073](https://github.com/OttoOps/inspan/blob/main/docs/adr/0073-give-each-reported-issue-one-disposition.md)
+[ADR 0074](https://github.com/OttoOps/inspan/blob/main/docs/adr/0074-give-each-reported-issue-one-disposition.md)
 describes. The service works them out each time it reads the list, in this
 order, so the first that applies wins:
 

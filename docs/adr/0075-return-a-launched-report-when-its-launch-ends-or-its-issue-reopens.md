@@ -27,7 +27,7 @@ reopened later, never came back.
 - A report keeps its id, filing time, thread, dismissal and `github` record,
   as ADR 0069 decided.
 - An open ticket or launch still owns its issue, and the open-issue card that
-  ADR 0073 routes to stays the place to decide an issue its ticket left open.
+  ADR 0074 routes to stays the place to decide an issue its ticket left open.
 - The reads stay inside the budget ADR 0070 sized.
 
 ## Considered options
@@ -50,7 +50,7 @@ reports whose ticket finished.
   --repair`, and a drop because the thread was archived, deleted, settled or
   ended badly. A retry puts its new launch in place first, so its report
   stays launched. The board
-  note that records the drop says the report is back, and ADR 0073 places it
+  note that records the drop says the report is back, and ADR 0074 places it
   from there. A report an older release left launched after such a drop
   still comes back when the issue is reported again.
 - **A reopen after the ticket finished.** Each reconcile check also takes the
@@ -110,5 +110,5 @@ reports whose ticket finished.
 
 Issue #1231, PR 1 of 2. This supersedes ADR 0069's rule that only a new report
 brings back a report whose launch was dropped before its ticket joined, and
-ADR 0070's choice to read only the reports the list shows. ADR 0073 gives
+ADR 0070's choice to read only the reports the list shows. ADR 0074 gives
 each report its disposition.
