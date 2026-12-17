@@ -713,7 +713,7 @@ describe("This launch only", () => {
     await act(async () => vi.advanceTimersByTimeAsync(2000));
     expect(within(drawer()).getByText("fix the docs: Which docs?")).toBeInTheDocument();
     fireEvent.change(screen.getByRole("textbox", { name: "Answer for fix the docs" }), { target: { value: "the widgets ones" } });
-    await act(async () => fireEvent.click(within(drawer()).getByRole("button", { name: "Send" })));
+    await act(async () => fireEvent.click(within(drawer()).getByRole("button", { name: "Send the answer for fix the docs" })));
     expect(launch).toHaveBeenLastCalledWith([{ issue: "fix the docs", answer: "the widgets ones", modelOverrides: pair }]);
   });
 
@@ -918,5 +918,451 @@ describe("This launch only", () => {
     expect(drawer().querySelector('[data-model="ask"]')).toHaveTextContent("Ask: Claude · sonnet (board setting)");
     await user.type(screen.getByRole("textbox", { name: "Question about the board, or work to launch in a project" }), "Why?{Enter}");
     expect(ask).toHaveBeenCalledWith("Why?");
+  });
+});
+
+describe("Overlapping launches", () => {
+  const pair = { ticket: { mode: "pool", pool: "claude" } };
+  const heads = () => [...document.querySelectorAll("#launch-out li.oh")].map((el) => el.textContent);
+  const lines = () => [...document.querySelectorAll("#launch-out li")].map((el) => (el.classList.contains("oh") ? `# ${el.textContent}` : (el.getAttribute("data-line") ?? el.textContent)));
+  const submit = (text: string) => {
+    fireEvent.change(issues(), { target: { value: text } });
+    return act(async () => fireEvent.submit(document.getElementById("launch")!));
+  };
+  const withPool = () => {
+    fireEvent.click(onceBtn());
+    fireEvent.click(within(editor()).getByRole("button", { name: "Pool" }));
+  };
+
+  it("keeps an earlier launch's resolving and unanswered lines, their pairs and their polls when a second launch starts", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const launch = vi
+      .fn<BoardApi["launch"]>()
+      .mockResolvedValueOnce({
+        results: [
+          { issue: "fix the docs", ok: false, pending: true, resolution: "model", resolve: "l3", slot: 0 },
+          { issue: "widgets issue 9", ok: false, resolution: "clarify", question: "Which repo?", options: [{ issue: "acme/widgets#9", project: "p-widgets", title: "widgets" }] },
+          ok4,
+        ],
+      })
+      .mockResolvedValueOnce({ results: [{ issue: "acme/widgets#5", ok: true, label: "widgets#5", resolution: "ref" }] })
+      .mockResolvedValueOnce({ results: [{ issue: "acme/widgets#9", ok: true, label: "widgets#9", resolution: "ref" }] })
+      .mockResolvedValueOnce({ results: [{ issue: "acme/docs#2", ok: true, label: "docs#2", resolution: "shorthand", resolved: "acme/docs#2" }] });
+    let resolved = false;
+    const launchStatus = vi.fn<BoardApi["launchStatus"]>(async () =>
+      resolved
+        ? { results: [{ issue: "fix the docs", ok: false, resolution: "clarify", question: "Which docs?" }] }
+        : { results: [{ issue: "fix the docs", ok: false, pending: true, resolve: "l3", slot: 0 }] },
+    );
+    await setup({ launch, launchStatus });
+    fireEvent.click(top("launch"));
+    fireEvent.change(issues(), { target: { value: "fix the docs\nwidgets issue 9\nacme/widgets#4" } });
+    withPool();
+    await act(async () => fireEvent.submit(document.getElementById("launch")!));
+    expect(launch).toHaveBeenLastCalledWith(["fix the docs", "widgets issue 9", "acme/widgets#4"], pair);
+    expect(lines()).toEqual(["# Launch results", "fix the docs", "widgets issue 9", "Launched widgets#4"]);
+
+    await submit("acme/widgets#5");
+    expect(launch).toHaveBeenLastCalledWith(["acme/widgets#5"]);
+    expect(lines()).toEqual(["# Launch results", "Launched widgets#5", "# Earlier launches", "fix the docs", "widgets issue 9"]);
+    expect(screen.getByText("Resolving fix the docs with the board model...")).toBeInTheDocument();
+
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(launchStatus).toHaveBeenCalledWith("l3");
+    resolved = true;
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(within(drawer()).getByText("fix the docs: Which docs?")).toBeInTheDocument();
+    expect(heads()).toEqual(["Launch results", "Earlier launches"]);
+
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Launch acme/widgets#9 in widgets" })));
+    expect(launch).toHaveBeenLastCalledWith([{ issue: "acme/widgets#9", project: "p-widgets", modelOverrides: pair }]);
+    fireEvent.change(screen.getByRole("textbox", { name: "Answer for fix the docs" }), { target: { value: "the acme docs" } });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Send the answer for fix the docs" })));
+    expect(launch).toHaveBeenLastCalledWith([{ issue: "fix the docs", answer: "the acme docs", modelOverrides: pair }]);
+    expect(lines()).toEqual(["# Launch results", "Launched widgets#5", "# Earlier launches", "Launched docs#2 from fix the docs", "Launched widgets#9 from widgets issue 9"]);
+
+    const calls = launchStatus.mock.calls.length;
+    await act(async () => vi.advanceTimersByTimeAsync(6000));
+    expect(launchStatus).toHaveBeenCalledTimes(calls);
+  });
+
+  it("drops an earlier launch's settled lines, and shows one heading each", async () => {
+    const launch = vi
+      .fn<BoardApi["launch"]>()
+      .mockResolvedValueOnce({ results: [ok4, { issue: "acme/widgets#5", ok: false, error: "already running", resolution: "ref" }, { issue: "widgets issue 9", ok: false, resolution: "clarify", question: "Which repo?" }] })
+      .mockResolvedValueOnce({ results: [{ issue: "acme/widgets#6", ok: true, label: "widgets#6", resolution: "ref" }] })
+      .mockResolvedValueOnce({ results: [{ issue: "acme/widgets#7", ok: true, label: "widgets#7", resolution: "ref" }] });
+    await setup({ launch });
+    fireEvent.click(top("launch"));
+    await submit("acme/widgets#4\nacme/widgets#5\nwidgets issue 9");
+    await submit("acme/widgets#6");
+    expect(lines()).toEqual(["# Launch results", "Launched widgets#6", "# Earlier launches", "widgets issue 9"]);
+    await submit("acme/widgets#7");
+    expect(lines()).toEqual(["# Launch results", "Launched widgets#7", "# Earlier launches", "widgets issue 9"]);
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss widgets issue 9" }));
+    expect(lines()).toEqual(["# Launch results", "Launched widgets#7"]);
+  });
+
+  it("stops polling a resolving line once it is dismissed, and leaves the other launch's poll running", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const launch = vi
+      .fn<BoardApi["launch"]>()
+      .mockResolvedValueOnce({ results: [{ issue: "fix the docs", ok: false, pending: true, resolution: "model", resolve: "l3", slot: 0 }] })
+      .mockResolvedValueOnce({ results: [{ issue: "the login bug", ok: false, pending: true, resolution: "model", resolve: "l4", slot: 0 }] });
+    const launchStatus = vi.fn<BoardApi["launchStatus"]>(async (id) => ({ results: [{ issue: id === "l3" ? "fix the docs" : "the login bug", ok: false, pending: true, resolve: id, slot: 0 }] }));
+    await setup({ launch, launchStatus });
+    fireEvent.click(top("launch"));
+    await submit("fix the docs");
+    await submit("the login bug");
+    expect(lines()).toEqual(["# Launch results", "the login bug", "# Earlier launches", "fix the docs"]);
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(launchStatus.mock.calls.map(([id]) => id).sort()).toEqual(["l3", "l4"]);
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss fix the docs" }));
+    expect(lines()).toEqual(["# Launch results", "the login bug"]);
+    launchStatus.mockClear();
+    await act(async () => vi.advanceTimersByTimeAsync(4000));
+    expect(launchStatus.mock.calls.map(([id]) => id)).toEqual(["l4", "l4"]);
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss the login bug" }));
+    expect(document.getElementById("launch-out")).toBeNull();
+    launchStatus.mockClear();
+    await act(async () => vi.advanceTimersByTimeAsync(4000));
+    expect(launchStatus).not.toHaveBeenCalled();
+  });
+
+  it("follows a resubmitted batch's reused resolver with one row and one poll", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const wait = { issue: "fix the docs", ok: false, pending: true, resolution: "model", resolve: "l3", slot: 0 };
+    let answer: (v: LaunchResults) => void = () => {};
+    const launchStatus = vi
+      .fn<BoardApi["launchStatus"]>()
+      .mockImplementationOnce(() => new Promise((r) => (answer = r)))
+      .mockResolvedValue({ results: [wait] });
+    await setup({ launch: launched([wait]), launchStatus });
+    fireEvent.click(top("launch"));
+    await submit("fix the docs");
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(launchStatus).toHaveBeenCalledTimes(1);
+    await submit("fix the docs");
+    expect(lines()).toEqual(["# Launch results", "fix the docs"]);
+    await act(async () => answer({ results: [wait] }));
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(launchStatus).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss fix the docs" }));
+    await act(async () => vi.advanceTimersByTimeAsync(6000));
+    expect(launchStatus).toHaveBeenCalledTimes(2);
+  });
+
+  it("merges a row whose resolver handle T3 renamed with the resent line, and stops the old handle's poll", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const wait = (resolve: string) => ({ issue: "fix the docs", ok: false, pending: true, resolution: "model", resolve, slot: 0 });
+    const launch = vi
+      .fn<BoardApi["launch"]>()
+      .mockResolvedValueOnce({ results: [wait("inspan-launch-resolve-a1")] })
+      .mockResolvedValueOnce({ results: [wait("l7")] });
+    const launchStatus = vi.fn<BoardApi["launchStatus"]>(async () => ({ results: [wait("l7")] }));
+    await setup({ launch, launchStatus });
+    fireEvent.click(top("launch"));
+    await submit("fix the docs");
+    await submit("fix the docs");
+    expect(lines()).toEqual(["# Launch results", "fix the docs", "# Earlier launches", "fix the docs"]);
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(lines()).toEqual(["# Launch results", "fix the docs"]);
+    launchStatus.mockClear();
+    await act(async () => vi.advanceTimersByTimeAsync(4000));
+    expect(launchStatus.mock.calls.map(([id]) => id)).toEqual(["l7", "l7"]);
+  });
+
+  it("starts no second status request when a line is dismissed and resent while its request is in flight", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const wait = { issue: "fix the docs", ok: false, pending: true, resolution: "model", resolve: "l3", slot: 0 };
+    let answer: (v: LaunchResults) => void = () => {};
+    const launchStatus = vi
+      .fn<BoardApi["launchStatus"]>()
+      .mockImplementationOnce(() => new Promise((r) => (answer = r)))
+      .mockResolvedValue({ results: [wait] });
+    await setup({ launch: launched([wait]), launchStatus });
+    fireEvent.click(top("launch"));
+    await submit("fix the docs");
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss fix the docs" }));
+    await submit("fix the docs");
+    await act(async () => vi.advanceTimersByTimeAsync(4000));
+    expect(launchStatus).toHaveBeenCalledTimes(1);
+    await act(async () => answer({ results: [wait] }));
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(launchStatus).toHaveBeenCalledTimes(2);
+    expect(lines()).toEqual(["# Launch results", "fix the docs"]);
+  });
+
+  it("keeps an earlier batch's line when a different batch sends the same line with the same pair", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const wait = (issue: string, resolve: string, slot: number) => ({ issue, ok: false, pending: true, resolution: "model", resolve, slot });
+    const launch = vi
+      .fn<BoardApi["launch"]>()
+      .mockResolvedValueOnce({ results: [wait("fix the docs", "l3", 0), wait("the login bug", "l3", 1)] })
+      .mockResolvedValueOnce({ results: [wait("fix the docs", "l4", 0)] });
+    const launchStatus = vi.fn<BoardApi["launchStatus"]>(async (id) =>
+      id === "l3" ? { results: [{ issue: "fix the docs", ok: false, resolution: "clarify", question: "Which docs?", resolve: "l3", slot: 0 }, wait("the login bug", "l3", 1)] } : { results: [wait("fix the docs", "l4", 0)] },
+    );
+    await setup({ launch, launchStatus });
+    fireEvent.click(top("launch"));
+    await submit("fix the docs\nthe login bug");
+    await submit("fix the docs");
+    expect(lines()).toEqual(["# Launch results", "fix the docs", "# Earlier launches", "fix the docs", "the login bug"]);
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(within(drawer()).getByText("fix the docs: Which docs?")).toBeInTheDocument();
+    expect(screen.getByText("Resolving fix the docs with the board model...")).toBeInTheDocument();
+    expect(lines()).toEqual(["# Launch results", "fix the docs", "# Earlier launches", "fix the docs", "the login bug"]);
+  });
+
+  it("keeps a question's typed answer, and the answer already sent, when the same batch is resent", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const login = { issue: "the login bug", ok: false, pending: true, resolution: "model", resolve: "l3", slot: 1 };
+    const asked = { issue: "fix the docs", ok: false, resolution: "clarify", question: "Which docs?", resolve: "l3", slot: 0 };
+    let sent: (v: LaunchResults) => void = () => {};
+    const launch = vi
+      .fn<BoardApi["launch"]>()
+      .mockResolvedValueOnce({ results: [{ issue: "fix the docs", ok: false, pending: true, resolution: "model", resolve: "l3", slot: 0 }, login] })
+      .mockResolvedValueOnce({ results: [asked, login] })
+      .mockImplementationOnce(() => new Promise((r) => (sent = r)))
+      .mockResolvedValueOnce({ results: [asked, login] });
+    const launchStatus = vi.fn<BoardApi["launchStatus"]>(async () => ({ results: [asked, login] }));
+    await setup({ launch, launchStatus });
+    fireEvent.click(top("launch"));
+    await submit("fix the docs\nthe login bug");
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    const answer = () => screen.getByRole("textbox", { name: "Answer for fix the docs" });
+    fireEvent.change(answer(), { target: { value: "the acme docs" } });
+    await submit("fix the docs\nthe login bug");
+    expect(within(drawer()).getAllByText("fix the docs: Which docs?")).toHaveLength(1);
+    expect(answer()).toHaveValue("the acme docs");
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Send the answer for fix the docs" })));
+    expect(launch).toHaveBeenCalledTimes(3);
+    await submit("fix the docs\nthe login bug");
+    await act(async () => sent({ results: [{ issue: "acme/docs#2", ok: true, label: "docs#2", resolution: "shorthand", resolved: "acme/docs#2" }] }));
+    expect(within(drawer()).getByText("Launched docs#2 from fix the docs")).toBeInTheDocument();
+    expect(within(drawer()).queryByText("fix the docs: Which docs?")).toBeNull();
+  });
+
+  it("shows one question when a resent batch answers a line the first launch is still polling", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const wait = (issue: string, slot: number) => ({ issue, ok: false, pending: true, resolution: "model", resolve: "l3", slot });
+    const asked = { issue: "fix the docs", ok: false, resolution: "clarify", question: "Which docs?", resolve: "l3", slot: 0 };
+    const launch = vi
+      .fn<BoardApi["launch"]>()
+      .mockResolvedValueOnce({ results: [wait("fix the docs", 0), wait("the login bug", 1)] })
+      .mockResolvedValueOnce({ results: [asked, wait("the login bug", 1)] });
+    const launchStatus = vi.fn<BoardApi["launchStatus"]>(async () => ({ results: [asked, wait("the login bug", 1)] }));
+    await setup({ launch, launchStatus });
+    fireEvent.click(top("launch"));
+    await submit("fix the docs\nthe login bug");
+    await submit("fix the docs\nthe login bug");
+    await act(async () => vi.advanceTimersByTimeAsync(4000));
+    expect(launchStatus).toHaveBeenCalled();
+    expect(lines()).toEqual(["# Launch results", "fix the docs", "the login bug"]);
+    expect(within(drawer()).getAllByText("fix the docs: Which docs?")).toHaveLength(1);
+  });
+
+  it("keeps a question and its typed answer when a resend's response comes back after the poll asked it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const wait = { issue: "fix the docs", ok: false, pending: true, resolution: "model", resolve: "l3", slot: 0 };
+    const asked = { issue: "fix the docs", ok: false, resolution: "clarify", question: "Which docs?", resolve: "l3", slot: 0 };
+    let resent: (v: LaunchResults) => void = () => {};
+    const launch = vi
+      .fn<BoardApi["launch"]>()
+      .mockResolvedValueOnce({ results: [wait] })
+      .mockImplementationOnce(() => new Promise((r) => (resent = r)));
+    const launchStatus = vi.fn<BoardApi["launchStatus"]>(async () => ({ results: [asked] }));
+    await setup({ launch, launchStatus });
+    fireEvent.click(top("launch"));
+    await submit("fix the docs");
+    await submit("fix the docs");
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    const answer = () => screen.getByRole("textbox", { name: "Answer for fix the docs" });
+    fireEvent.change(answer(), { target: { value: "the acme docs" } });
+    await act(async () => resent({ results: [wait] }));
+    await act(async () => vi.advanceTimersByTimeAsync(4000));
+    expect(lines()).toEqual(["# Launch results", "fix the docs"]);
+    expect(answer()).toHaveValue("the acme docs");
+  });
+
+  it("keeps a row for each copy of a line one launch sends twice", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const wait = (slot: number) => ({ issue: "fix the docs", ok: false, pending: true, resolution: "model", resolve: "l3", slot });
+    const ask = (slot: number, question: string) => ({ issue: "fix the docs", ok: false, resolution: "clarify", question, resolve: "l3", slot });
+    const launchStatus = vi.fn<BoardApi["launchStatus"]>(async () => ({ results: [ask(0, "Which docs?"), ask(1, "Which repo?")] }));
+    await setup({ launch: launched([wait(0), wait(1)]), launchStatus });
+    fireEvent.click(top("launch"));
+    await submit("fix the docs\nfix the docs");
+    expect(lines()).toEqual(["# Launch results", "fix the docs", "fix the docs"]);
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(within(drawer()).getByText("fix the docs: Which docs?")).toBeInTheDocument();
+    expect(within(drawer()).getByText("fix the docs: Which repo?")).toBeInTheDocument();
+  });
+
+  it("shows a resent line's own question when the service asked it without the board model", async () => {
+    const wait = { issue: "fix the docs", ok: false, pending: true, resolution: "model", resolve: "l3", slot: 0 };
+    const ask = (n: number) => ({ issue: "widgets issue 9", ok: false, resolution: "clarify", question: "Which repo?", options: [{ issue: `acme/widgets#${n}`, project: "p-widgets", title: "widgets" }] });
+    const launch = vi
+      .fn<BoardApi["launch"]>()
+      .mockResolvedValueOnce({ results: [ask(9), wait] })
+      .mockResolvedValueOnce({ results: [ask(10), wait] });
+    await setup({ launch, launchStatus: vi.fn<BoardApi["launchStatus"]>(async () => ({ results: [wait] })) });
+    fireEvent.click(top("launch"));
+    await submit("widgets issue 9\nfix the docs");
+    await submit("widgets issue 9\nfix the docs");
+    expect(screen.getByRole("button", { name: "Launch acme/widgets#10 in widgets" })).toBeInTheDocument();
+    expect(lines()).toEqual(["# Launch results", "widgets issue 9", "fix the docs", "# Earlier launches", "widgets issue 9"]);
+  });
+
+  it("keeps one question when T3 renames the handle as the poll asks it, and the batch is resent", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const wait = (issue: string, resolve: string, slot: number) => ({ issue, ok: false, pending: true, resolution: "model", resolve, slot });
+    const asked = { issue: "fix the docs", ok: false, resolution: "clarify", question: "Which docs?", resolve: "l7", slot: 0 };
+    const launch = vi
+      .fn<BoardApi["launch"]>()
+      .mockResolvedValueOnce({ results: [wait("fix the docs", "inspan-launch-resolve-a1", 0), wait("the login bug", "inspan-launch-resolve-a1", 1)] })
+      .mockResolvedValueOnce({ results: [asked, wait("the login bug", "l7", 1)] });
+    const launchStatus = vi.fn<BoardApi["launchStatus"]>(async () => ({ results: [asked, wait("the login bug", "l7", 1)] }));
+    await setup({ launch, launchStatus });
+    fireEvent.click(top("launch"));
+    await submit("fix the docs\nthe login bug");
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    const answer = () => screen.getByRole("textbox", { name: "Answer for fix the docs" });
+    fireEvent.change(answer(), { target: { value: "the acme docs" } });
+    await submit("fix the docs\nthe login bug");
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(lines()).toEqual(["# Launch results", "fix the docs", "the login bug"]);
+    expect(answer()).toHaveValue("the acme docs");
+  });
+
+  it("dates each open line by when its launch was sent, not when the response came", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let answer: (v: LaunchResults) => void = () => {};
+    const launch = vi.fn<BoardApi["launch"]>().mockImplementationOnce(() => new Promise((r) => (answer = r)));
+    await setup({ launch });
+    fireEvent.click(top("launch"));
+    vi.setSystemTime(new Date(2026, 11, 17, 12, 0, 0));
+    const sent = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" }).format(new Date());
+    await submit("widgets issue 9");
+    await act(async () => vi.advanceTimersByTimeAsync(10000));
+    await act(async () => answer({ results: [{ issue: "widgets issue 9", ok: false, resolution: "clarify", question: "Which repo?" }] }));
+    expect(screen.getByRole("button", { name: "Send the answer for widgets issue 9" })).toHaveAccessibleDescription(`Sent ${sent}`);
+  });
+
+  it("keeps a question and its typed answer when a late poll under the request id moves its line onto it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const wait = (resolve: string) => ({ issue: "fix the docs", ok: false, pending: true, resolution: "model", resolve, slot: 0 });
+    const asked = { issue: "fix the docs", ok: false, resolution: "clarify", question: "Which docs?", resolve: "l7", slot: 0 };
+    let resent: (v: LaunchResults) => void = () => {};
+    let late: (v: LaunchResults) => void = () => {};
+    const launch = vi
+      .fn<BoardApi["launch"]>()
+      .mockResolvedValueOnce({ results: [wait("inspan-launch-resolve-a1")] })
+      .mockImplementationOnce(() => new Promise((r) => (resent = r)));
+    const launchStatus = vi
+      .fn<BoardApi["launchStatus"]>()
+      .mockResolvedValueOnce({ results: [wait("l7")] })
+      .mockImplementation((id) => (id === "l7" ? Promise.resolve({ results: [asked] }) : new Promise((r) => (late = r))));
+    await setup({ launch, launchStatus });
+    fireEvent.click(top("launch"));
+    await submit("fix the docs");
+    await submit("fix the docs");
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    await act(async () => resent({ results: [wait("inspan-launch-resolve-a1")] }));
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    const answer = () => screen.getByRole("textbox", { name: "Answer for fix the docs" });
+    fireEvent.change(answer(), { target: { value: "the acme docs" } });
+    await act(async () => late({ results: [wait("l7")] }));
+    await act(async () => vi.advanceTimersByTimeAsync(4000));
+    expect(within(drawer()).getAllByText("fix the docs: Which docs?")).toHaveLength(1);
+    expect(answer()).toHaveValue("the acme docs");
+    expect(screen.queryByText("Resolving fix the docs with the board model...")).toBeNull();
+  });
+
+  it("does not ask an answered question again when a late poll under the request id returns it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const asked = { issue: "fix the docs", ok: false, resolution: "clarify", question: "Which docs?", resolve: "l7", slot: 0 };
+    let late: (v: LaunchResults) => void = () => {};
+    const launch = vi
+      .fn<BoardApi["launch"]>()
+      .mockResolvedValueOnce({ results: [{ issue: "fix the docs", ok: false, pending: true, resolution: "model", resolve: "inspan-launch-resolve-a1", slot: 0 }] })
+      .mockResolvedValueOnce({ results: [asked] })
+      .mockResolvedValueOnce({ results: [{ issue: "acme/docs#2", ok: true, label: "docs#2", resolution: "shorthand", resolved: "acme/docs#2" }] });
+    const launchStatus = vi.fn<BoardApi["launchStatus"]>(() => new Promise((r) => (late = r)));
+    await setup({ launch, launchStatus });
+    fireEvent.click(top("launch"));
+    await submit("fix the docs");
+    await submit("fix the docs");
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    fireEvent.change(screen.getByRole("textbox", { name: "Answer for fix the docs" }), { target: { value: "the acme docs" } });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Send the answer for fix the docs" })));
+    await act(async () => late({ results: [asked] }));
+    expect(within(drawer()).getByText("Launched docs#2 from fix the docs")).toBeInTheDocument();
+    expect(within(drawer()).queryByText("fix the docs: Which docs?")).toBeNull();
+    expect(screen.queryByText("Resolving fix the docs with the board model...")).toBeNull();
+  });
+
+  it("shows a launched line once when a late poll under the request id returns the same launch", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const done = { issue: "fix the docs", ok: true, resolution: "model", resolve: "l7", slot: 0, launches: [{ issue: "fix the docs", ok: true, label: "docs#2", resolved: "acme/docs#2" }] };
+    const launch = vi
+      .fn<BoardApi["launch"]>()
+      .mockResolvedValueOnce({ results: [{ issue: "fix the docs", ok: false, pending: true, resolution: "model", resolve: "inspan-launch-resolve-a1", slot: 0 }] })
+      .mockResolvedValueOnce({ results: [done] });
+    const launchStatus = vi.fn<BoardApi["launchStatus"]>(async () => ({ results: [done] }));
+    await setup({ launch, launchStatus });
+    fireEvent.click(top("launch"));
+    await submit("fix the docs");
+    await submit("fix the docs");
+    await act(async () => vi.advanceTimersByTimeAsync(4000));
+    expect(launchStatus).toHaveBeenCalledWith("inspan-launch-resolve-a1");
+    expect(within(drawer()).getAllByText("Launched docs#2 from fix the docs")).toHaveLength(1);
+    expect(screen.queryByText("Resolving fix the docs with the board model...")).toBeNull();
+  });
+
+  it("keeps a resolving line's first sent time when the same batch is sent again", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const wait = { issue: "fix the docs", ok: false, pending: true, resolution: "model", resolve: "l3", slot: 0 };
+    await setup({ launch: launched([wait]), launchStatus: vi.fn<BoardApi["launchStatus"]>(async () => ({ results: [wait] })) });
+    fireEvent.click(top("launch"));
+    vi.setSystemTime(new Date(2026, 11, 17, 12, 0, 0));
+    const first = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" }).format(new Date());
+    await submit("fix the docs");
+    vi.setSystemTime(new Date(2026, 11, 17, 12, 0, 10));
+    await submit("fix the docs");
+    expect(lines()).toEqual(["# Launch results", "fix the docs"]);
+    expect(screen.getByRole("button", { name: "Dismiss fix the docs" })).toHaveAccessibleDescription(`Sent ${first}`);
+  });
+
+  it("names the pair each open line keeps, so the same question from two launches can be told apart", async () => {
+    const ask = { issue: "widgets issue 9", ok: false, resolution: "clarify", question: "Which repo?", options: [{ issue: "acme/widgets#9", project: "p-widgets", title: "widgets" }] };
+    const launch = launched([ask]);
+    await setup({ launch });
+    fireEvent.click(top("launch"));
+    fireEvent.change(issues(), { target: { value: "widgets issue 9" } });
+    withPool();
+    await act(async () => fireEvent.submit(document.getElementById("launch")!));
+    expect(launch).toHaveBeenLastCalledWith(["widgets issue 9"], pair);
+    await submit("widgets issue 9");
+    expect(launch).toHaveBeenLastCalledWith(["widgets issue 9"]);
+    const [now, earlier] = within(drawer()).getAllByRole("button", { name: "Send the answer for widgets issue 9" });
+    expect(now).toHaveAccessibleDescription(/^Sent \d{1,2}:\d{2}:\d{2}( [AP]M)?$/);
+    expect(earlier).toHaveAccessibleDescription(/^Sent \d{1,2}:\d{2}:\d{2}( [AP]M)? · This launch only: Ticket: pool claude$/);
+    const picks = within(drawer()).getAllByRole("button", { name: "Launch acme/widgets#9 in widgets" });
+    expect(picks.map((b) => (document.getElementById(b.getAttribute("aria-describedby") ?? "")?.textContent ?? "").includes("pool claude"))).toEqual([false, true]);
+    expect(lines()).toEqual(["# Launch results", "widgets issue 9", "# Earlier launches", "widgets issue 9"]);
+  });
+
+  it("keeps an earlier unanswered line when a launch fails outright", async () => {
+    const launch = vi
+      .fn<BoardApi["launch"]>()
+      .mockResolvedValueOnce({ results: [{ issue: "widgets issue 9", ok: false, resolution: "clarify", question: "Which repo?" }] })
+      .mockRejectedValueOnce(new Error("inspan is restarting"));
+    await setup({ launch });
+    fireEvent.click(top("launch"));
+    await submit("widgets issue 9");
+    await submit("acme/widgets#6");
+    expect(lines()).toEqual(["# Launch results", "inspan is restarting", "# Earlier launches", "widgets issue 9"]);
   });
 });

@@ -602,10 +602,11 @@ function LaunchForm({ hidden }: { hidden: boolean }) {
     setBusy("launching");
     let refresh = false;
     try {
+      const at = new Date();
       const sent = pair ? await store.launch(payload, pair) : await store.launch(payload);
       const kept = issues.filter((raw) => raw.trim());
       const r = { ...sent, results: sent.results.map((x, i) => (kept[i] !== undefined && launchRef(kept[i]) === x.issue ? { ...x, issue: kept[i] } : x)) };
-      c.launched(r, pair);
+      c.launched(r, pair, at);
       const said = launchSaid(r.results);
       if (said.ok) c.announce(said.ok);
       if (said.bad) c.announce(said.bad, true);
@@ -619,10 +620,7 @@ function LaunchForm({ hidden }: { hidden: boolean }) {
       }
       refresh = r.results.some((x) => !x.ok && !x.pending && x.resolution !== "clarify" && (!!pair || hasNonGithub([x.issue])));
     } catch (error) {
-      c.setRows([
-        { k: "head", id: "launch-head", text: "Launch results" },
-        { k: "bad", id: "launch-err", text: errText(error) },
-      ]);
+      c.failed(errText(error));
       c.announce(`Launch failed: ${errText(error)}`, true);
     } finally {
       setBusy("");
@@ -838,9 +836,29 @@ function LaunchedRow({ r }: { r: LaunchResult }) {
   );
 }
 
+function usePair(row: { models: ModelOverrides | null; at: string }): { text: string; id: string | undefined } {
+  const d = asModelsData(useModels().data);
+  const id = useId();
+  const roles = LAUNCH_ROLES.flatMap((r) => {
+    const m = row.models?.[r];
+    return m ? [`${ROLE_NAME[r]}: ${onceLine(m, d)}`] : [];
+  });
+  const text = [row.at ? `Sent ${row.at}` : "", roles.length ? `This launch only: ${roles.join(" · ")}` : ""].filter(Boolean).join(" · ");
+  return text ? { text, id } : { text: "", id: undefined };
+}
+
+function PairLine({ pair }: { pair: { text: string; id: string | undefined } }) {
+  return pair.id ? (
+    <span className="lpair" id={pair.id}>
+      {pair.text}
+    </span>
+  ) : null;
+}
+
 function ClarifyRow({ row }: { row: Extract<OutRow, { k: "clarify" }> }) {
   const c = useComposer();
   const store = useBoardStore();
+  const pair = usePair(row);
   const x = row.r;
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -870,6 +888,7 @@ function ClarifyRow({ row }: { row: Extract<OutRow, { k: "clarify" }> }) {
   return (
     <li className="clarify" data-line={x.issue}>
       <span className="lq">{`${x.issue}: ${x.question ?? ""}`}</span>
+      <PairLine pair={pair} />
       {x.options?.length ? (
         <div className="lopts">
           {x.options.map((o) => (
@@ -878,6 +897,7 @@ function ClarifyRow({ row }: { row: Extract<OutRow, { k: "clarify" }> }) {
               type="button"
               className="cmp-btn"
               data-part="pick"
+              aria-describedby={pair.id}
               disabled={busy}
               aria-label={`Launch ${o.issue} in ${o.title || o.project}`}
               onClick={() => void answer({ issue: o.issue, project: o.project })}
@@ -895,14 +915,16 @@ function ClarifyRow({ row }: { row: Extract<OutRow, { k: "clarify" }> }) {
           if (v) void answer({ issue: x.issue, answer: v });
         }}
       >
-        <input type="text" autoComplete="off" data-part="answer" placeholder="Or answer in your own words" aria-label={`Answer for ${x.issue}`} disabled={busy} value={text} onChange={(e) => setText(e.target.value)} />
-        <button type="submit" className="cmp-btn" data-part="send" disabled={busy}>
+        <input type="text" autoComplete="off" data-part="answer" placeholder="Or answer in your own words" aria-label={`Answer for ${x.issue}`} aria-describedby={pair.id} disabled={busy} value={text} onChange={(e) => setText(e.target.value)} />
+        <button type="submit" className="cmp-btn" data-part="send" aria-label={`Send the answer for ${x.issue}`} aria-describedby={pair.id} disabled={busy}>
           Send
         </button>
         <button
           type="button"
           className="cmp-btn cmp-quiet"
           data-part="dismiss"
+          aria-label={`Dismiss ${x.issue}`}
+          aria-describedby={pair.id}
           disabled={busy}
           onClick={() => {
             c.dropRow(row.id);
@@ -917,16 +939,36 @@ function ClarifyRow({ row }: { row: Extract<OutRow, { k: "clarify" }> }) {
   );
 }
 
+function WaitRow({ row }: { row: Extract<OutRow, { k: "wait" }> }) {
+  const c = useComposer();
+  const pair = usePair(row);
+  return (
+    <li className="wait" data-line={row.issue}>
+      <span>{`Resolving ${row.issue} with the board model...`}</span>
+      <PairLine pair={pair} />
+      <button
+        type="button"
+        className="cmp-btn cmp-quiet"
+        data-part="dismiss"
+        aria-label={`Dismiss ${row.issue}`}
+        aria-describedby={pair.id}
+        onClick={() => {
+          c.dropRow(row.id);
+          c.announce(`Dismissed ${row.issue}. The board model may still launch it.`);
+        }}
+      >
+        Dismiss
+      </button>
+    </li>
+  );
+}
+
 function Row({ row }: { row: OutRow }) {
   switch (row.k) {
     case "head":
       return <li className="oh">{row.text}</li>;
     case "wait":
-      return (
-        <li className="wait" data-line={row.issue}>
-          <span>{`Resolving ${row.issue} with the board model...`}</span>
-        </li>
-      );
+      return <WaitRow row={row} />;
     case "clarify":
       return <ClarifyRow row={row} />;
     case "good":

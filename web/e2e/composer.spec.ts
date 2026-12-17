@@ -309,3 +309,70 @@ test("cancelling the drawer drops temporary choices, so the next launch uses sav
   expect(posts[0]).toEqual({ issues: ["acme/widgets#4"] });
   expect(writes).toEqual([]);
 });
+
+test("keeps an earlier launch's open lines and their pair when a second launch starts", async ({ page }) => {
+  await serve(page);
+  const posts: unknown[] = [];
+  const replies = [
+    {
+      results: [
+        { issue: "the login bug", ok: false, pending: true, resolution: "model", resolve: "l3", slot: 0 },
+        { issue: "widgets issue 9", ok: false, resolution: "clarify", question: "Which repo?", options: [{ issue: "acme/widgets#9", project: "p-widgets", title: "widgets" }] },
+      ],
+    },
+    { results: [{ issue: "acme/widgets#5", ok: true, label: "widgets#5", resolution: "ref" }] },
+    { results: [{ issue: "acme/widgets#9", ok: true, label: "widgets#9", resolution: "ref" }] },
+    { results: [{ issue: "acme/widgets#7", ok: true, label: "widgets#7", resolution: "shorthand", resolved: "acme/widgets#7" }] },
+    { results: [{ issue: "acme/widgets#8", ok: true, label: "widgets#8", resolution: "ref" }] },
+  ];
+  await page.route(/\/api\/launch$/, (route) => {
+    posts.push(route.request().postDataJSON());
+    return route.fulfill({ status: 200, json: replies[posts.length - 1] });
+  });
+  let resolved = false;
+  await page.route(/\/api\/launch\/l3$/, (route) =>
+    route.fulfill({
+      status: 200,
+      json: resolved
+        ? { id: "l3", done: true, results: [{ issue: "the login bug", ok: false, resolution: "clarify", question: "Web or mobile login?", resolve: "l3", slot: 0 }] }
+        : { id: "l3", done: false, results: [{ issue: "the login bug", ok: false, pending: true, resolve: "l3", slot: 0 }] },
+    }),
+  );
+  await page.goto("");
+  await page.keyboard.press("l");
+  const d = drawer(page);
+  const box = d.getByRole("textbox", { name: "Issues to launch, one per line" });
+  await box.fill("the login bug\nwidgets issue 9");
+  await d.getByRole("button", { name: "This launch only", exact: true }).click();
+  await d.getByRole("group", { name: "This launch only", exact: true }).getByRole("button", { name: "Pool" }).click();
+  await d.locator("#launch-btn").click();
+  const pair = { ticket: { mode: "pool", pool: "claude" } };
+  await expect.poll(() => posts.length).toBe(1);
+  expect(posts[0]).toEqual({ issues: ["the login bug", "widgets issue 9"], modelOverrides: pair });
+  const out = d.getByRole("list", { name: "Launch results" });
+  await expect(out).toContainText("Resolving the login bug with the board model...");
+
+  await box.fill("acme/widgets#5");
+  await d.locator("#launch-btn").click();
+  await expect(out).toContainText("Launched widgets#5");
+  expect(posts[1]).toEqual({ issues: ["acme/widgets#5"] });
+  await expect(out.locator("li.oh")).toHaveText(["Launch results", "Earlier launches"]);
+  await expect(out).toContainText("Resolving the login bug with the board model...");
+  await expect(out).toContainText("widgets issue 9: Which repo?");
+  await expect(out.getByRole("button", { name: "Send the answer for widgets issue 9" })).toHaveAccessibleDescription(/^Sent .+ · This launch only: Ticket: pool claude$/);
+
+  resolved = true;
+  await expect(out).toContainText("the login bug: Web or mobile login?");
+  await out.getByRole("button", { name: "Launch acme/widgets#9 in widgets" }).click();
+  await expect(out).toContainText("Launched widgets#9 from widgets issue 9");
+  expect(posts[2]).toEqual({ issues: [{ issue: "acme/widgets#9", project: "p-widgets", modelOverrides: pair }] });
+  await out.getByRole("textbox", { name: "Answer for the login bug" }).fill("web");
+  await out.getByRole("button", { name: "Send the answer for the login bug" }).click();
+  await expect(out).toContainText("Launched widgets#7 from the login bug");
+  expect(posts[3]).toEqual({ issues: [{ issue: "the login bug", answer: "web", modelOverrides: pair }] });
+
+  await box.fill("acme/widgets#8");
+  await d.locator("#launch-btn").click();
+  await expect(out).toContainText("Launched widgets#8");
+  await expect(out.locator("li")).toHaveText(["Launch results", "Launched widgets#8"]);
+});
