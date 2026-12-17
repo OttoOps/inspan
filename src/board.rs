@@ -5002,9 +5002,19 @@ impl Wf {
     }
 
     pub(crate) fn slot_counts_with(&self, own: Own<'_>, watch: &RunWatch) -> Result<SlotCounts> {
-        let links = self.store.children(BOARD, true)?;
+        let (open_links, all_pending) = self.store.open_links_and_pending()?;
+        self.slot_counts_in(own, watch, &open_links, &all_pending)
+    }
+
+    pub(crate) fn slot_counts_in(
+        &self,
+        own: Own<'_>,
+        watch: &RunWatch,
+        open_links: &[Link],
+        all_pending: &[Pending],
+    ) -> Result<SlotCounts> {
+        let links: Vec<&Link> = open_links.iter().filter(|l| l.parent == BOARD).collect();
         let open: std::collections::HashSet<String> = links.iter().map(|l| l.child.clone()).collect();
-        let all_pending = self.store.pending_all()?;
         let pending: Vec<&Pending> = all_pending
             .iter()
             .filter(|p| p.parent == BOARD && !own.swaps(p) && !p.thread.as_ref().is_some_and(|t| open.contains(t)))
@@ -5023,17 +5033,23 @@ impl Wf {
                 continue;
             }
             tickets += 1;
-            active += self.ticket_slots(l, watch, &all_pending)?;
+            active += self.ticket_slots(l, watch, open_links, all_pending)?;
         }
         let launching = pending.len() + claimed;
         Ok(SlotCounts { open: tickets + launching, active: active + launching, launching, watchers })
     }
 
-    fn ticket_slots(&self, ticket: &Link, watch: &RunWatch, all_pending: &[Pending]) -> Result<usize> {
+    fn ticket_slots(
+        &self,
+        ticket: &Link,
+        watch: &RunWatch,
+        open_links: &[Link],
+        all_pending: &[Pending],
+    ) -> Result<usize> {
         if ticket.closed || ticket.paused_at.is_some() || self.watches_run(ticket, watch) {
             return Ok(0);
         }
-        let workers = self.store.children(&ticket.child, true)?;
+        let workers: Vec<&Link> = open_links.iter().filter(|w| w.parent == ticket.child).collect();
         let joined: std::collections::HashSet<&str> = workers.iter().map(|w| w.child.as_str()).collect();
         let running = workers.iter().filter(|w| w.paused_at.is_none()).count();
         let launching = all_pending
@@ -5056,8 +5072,11 @@ impl Wf {
     }
 
     fn flow_room_under(&self, cfg: &Config, watch: &RunWatch) -> Result<usize> {
-        let c = self.slot_counts_with(Own::default(), watch)?;
-        Ok(cfg.max_tickets_total.saturating_sub(c.open).min(cfg.active_work_cap().saturating_sub(c.active)))
+        Ok(Self::room_left(cfg, &self.slot_counts_with(Own::default(), watch)?))
+    }
+
+    pub(crate) fn room_left(cfg: &Config, c: &SlotCounts) -> usize {
+        cfg.max_tickets_total.saturating_sub(c.open).min(cfg.active_work_cap().saturating_sub(c.active))
     }
 
     pub(crate) fn flow_room(&self) -> Result<usize> {
@@ -7926,11 +7945,11 @@ impl Wf {
         let mut gates: Option<HashMap<String, String>> = None;
         let cards = self.cards()?;
         let watch = self.run_watch()?;
-        let all_pending = self.store.pending_all()?;
+        let (open_links, all_pending) = self.store.open_links_and_pending()?;
         for t in open.iter().chain(closed.iter()) {
             let mut v = self.node_view_in(t, &watch);
             if !t.closed {
-                v["activeSlots"] = json!(self.ticket_slots(t, &watch, &all_pending)?);
+                v["activeSlots"] = json!(self.ticket_slots(t, &watch, &open_links, &all_pending)?);
             }
             let kids = self.store.children(&t.child, false)?;
             let workers: Vec<Value> = kids.iter().map(|w| self.node_view_in(w, &watch)).collect();
