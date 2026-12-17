@@ -140,6 +140,7 @@ export class ConfModel {
   stale: { changed: string[] } | null = null;
   busy = false;
   asking = false;
+  askNote = "Saving the ask model.";
   said = "";
   seq = 0;
   tab: Section = "launches";
@@ -584,7 +585,7 @@ export class ConfModel {
 
   status(): string {
     if (this.busy) return "Saving...";
-    if (this.asking) return "Saving the ask model. You can edit the other settings when it finishes.";
+    if (this.asking) return this.askNote + " You can edit the other settings when it finishes.";
     if (this.bad.has("")) return "Fix All keys (JSON) before you edit another section or save.";
     if (this.bad.size) return `Fix ${this.bad.size}${this.bad.size === 1 ? " field" : " fields"} before you save.`;
     if (!this.said && this.dirty()) {
@@ -847,8 +848,9 @@ export class ConfModel {
     return true;
   }
 
-  askSaving(): void {
+  askSaving(note = "Saving the ask model."): void {
     this.asking = true;
+    this.askNote = note;
     if (this.isOpen) this.emit();
   }
 

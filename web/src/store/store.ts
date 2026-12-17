@@ -47,6 +47,8 @@ import type { RunView } from "../api/generated/RunView";
 import type { Saved } from "../api/generated/Saved";
 import type { SettingsBody } from "../api/generated/SettingsBody";
 import type { SettingsView } from "../api/generated/SettingsView";
+import type { TypesafeKeyStatus } from "../api/generated/TypesafeKeyStatus";
+import type { TypesafeKeyTest } from "../api/generated/TypesafeKeyTest";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { UpdateStarted } from "../api/generated/UpdateStarted";
 import type { UsageStats } from "../api/generated/UsageStats";
@@ -290,6 +292,10 @@ export interface SettingsApi {
   clearWorkflowTier(tier: string, rev: number, session: string | null): Promise<JsonValue>;
   putRepoRole(repo: string, role: string, value: JsonValue, rev: number, session: string | null): Promise<JsonValue>;
   clearRepoRole(repo: string, role: string, rev: number, session: string | null): Promise<JsonValue>;
+  typesafeKey(signal?: AbortSignal): Promise<TypesafeKeyStatus>;
+  putTypesafeKey(key: string): Promise<TypesafeKeyStatus>;
+  clearTypesafeKey(): Promise<TypesafeKeyStatus>;
+  testTypesafeKey(): Promise<TypesafeKeyTest>;
 }
 
 export interface VoiceApi {
@@ -1104,6 +1110,10 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       clearWorkflowTier: (tier, rev, session) => owner(() => options.api.clearWorkflowTier(tier, rev, session)),
       putRepoRole: (repo, role, value, rev, session) => owner(() => options.api.putRepoRole(repo, role, value, rev, session)),
       clearRepoRole: (repo, role, rev, session) => owner(() => options.api.clearRepoRole(repo, role, rev, session)),
+      typesafeKey: (signal) => owner(() => options.api.typesafeKey(signalOf(signal))),
+      putTypesafeKey: (key) => owner(() => options.api.putTypesafeKey(key)),
+      clearTypesafeKey: () => owner(() => options.api.clearTypesafeKey()),
+      testTypesafeKey: () => owner(() => options.api.testTypesafeKey()),
     },
     layoutClient: options.layouts,
   };

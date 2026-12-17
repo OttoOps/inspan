@@ -14,6 +14,7 @@ import { ConfModel, type SettingsModels } from "./model";
 import { ModelPickers } from "./ModelPickers";
 import { useSettings } from "./SettingsProvider";
 import { stashPut, stashTake, useAuthStash, type ConfStash } from "./stash";
+import { TypesafeKey } from "./TypesafeKey";
 import { WorkflowSlots } from "./WorkflowSlots";
 import "./settings.css";
 
@@ -451,6 +452,9 @@ export function SettingsDialog() {
                     <p className="meta">{m.data ? "This file can't be edited here." : "Loading settings..."}</p>
                   )}
                 </div>
+                {sec === "typesafe" && sec === tab ? (
+                  <TypesafeKey active={open} held={askHeld} revision={m.revision} onSaving={() => m.askSaving("Saving the TypeSafe key.")} onSaved={() => m.askSaved()} />
+                ) : null}
               </section>
             ))}
           </div>
