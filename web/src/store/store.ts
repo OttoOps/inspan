@@ -767,7 +767,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       reconcile();
       throw error;
     } finally {
-      set({ flowBusy: false, ...(state.flow.loading ? { flow: { ...state.flow, loading: false } } : {}) });
+      set({ flowBusy: false, ...(state.flow.loading && !flowLoad.busy ? { flow: { ...state.flow, loading: false } } : {}) });
       if (flowLoad.again && !flowLoad.busy) {
         flowLoad.again = false;
         void refreshFlow();
@@ -783,7 +783,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
   function applyWrite(f: FlowView): void {
     const old = state.flow.data;
     const kept = old ? { initiatives: old.initiatives, topBottleneck: old.topBottleneck, waitingByCause: old.waitingByCause } : {};
-    set({ flow: { data: withAcks({ ...f, ...kept }, -1), at: now(), error: null, loading: false }, flowEdits: state.flowEdits + 1 });
+    set({ flow: { data: withAcks({ ...f, ...kept }, -1), at: now(), error: null, loading: flowLoad.busy }, flowEdits: state.flowEdits + 1 });
   }
 
   function refreshUsage(window: UsageWindow = state.usageWindow): Promise<void> {

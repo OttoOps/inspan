@@ -1,8 +1,10 @@
 import type { IssueStep } from "../api/board";
+import type { Disposition } from "../api/generated/Disposition";
 import type { IssueCover } from "../api/generated/IssueCover";
 import type { NewIssueView } from "../api/generated/NewIssueView";
+import type { RouteKind } from "../api/generated/RouteKind";
 import type { Desc } from "../filter/match";
-import { changeRef } from "../forge";
+import { changeRef, onForge } from "../forge";
 import type { MarkState } from "./Mark";
 import { safeUrl } from "./needs";
 import type { TreePr } from "./tickets";
@@ -12,6 +14,68 @@ export type NewBy = (typeof NEW_BY)[number];
 export const NEW_BY_LABEL: Readonly<Record<NewBy, string>> = { repo: "Repository", thread: "Filing thread", newest: "Newest" };
 export const NEW_BY_WORD: Readonly<Record<NewBy, string>> = { repo: "repository", thread: "filing thread", newest: "newest first" };
 export const NEW_BY_KEY = "t3board.newBy";
+
+export const NEW_SHOWS = ["triage", "routed", "closed", "all"] as const;
+export type NewShow = (typeof NEW_SHOWS)[number];
+export const NEW_SHOW_LABEL: Readonly<Record<NewShow, string>> = { triage: "To triage", routed: "Routed", closed: "Closed", all: "All" };
+export const NEW_SHOW_WORD: Readonly<Record<NewShow, string>> = { triage: "to triage", routed: "routed", closed: "closed", all: "new" };
+
+export function inShow(i: NewIssueView, show: NewShow): boolean {
+  return show === "all" || i.disposition === show;
+}
+
+export function showCounts(list: readonly NewIssueView[]): Record<NewShow, number> {
+  const n: Record<NewShow, number> = { triage: 0, routed: 0, closed: 0, all: list.length };
+  for (const i of list) if (i.disposition !== "dismissed") n[i.disposition]++;
+  return n;
+}
+
+export const DISPOSITION_MARK: Readonly<Record<Disposition, readonly [MarkState, string]>> = {
+  triage: ["wait", "to triage"],
+  routed: ["run", "routed"],
+  closed: ["done", "closed"],
+  dismissed: ["idle", "dismissed"],
+};
+
+export function rowWhy(i: NewIssueView): string | null {
+  if (i.dismissed || i.disposition === "dismissed") return null;
+  if (i.disposition === "triage" && (i.reason === "open" || i.reason === "unchecked")) return null;
+  return i.why || null;
+}
+
+export interface RouteView {
+  issue: string;
+  kind: RouteKind;
+  label: string;
+  word: string;
+  said: string;
+  href: string | null;
+  t3: string | null;
+  thread: string | null;
+  id: string | null;
+}
+
+export function routeOf(i: NewIssueView): RouteView | null {
+  const r = i.disposition === "routed" ? i.route : null;
+  if (!r) return null;
+  const href = safeUrl(r.url);
+  const t3 = safeUrl(r.link);
+  const base = { issue: i.label, kind: r.kind, label: r.label, href: null, t3, thread: r.thread, id: r.id };
+  switch (r.kind) {
+    case "pr":
+      return { ...base, href, word: `Open ${r.label}`, said: href ? `Follow ${i.label} in ${r.label} ${onForge(href)}` : `Follow ${i.label} in ${r.label}` };
+    case "worker":
+      return { ...base, word: "Open worker", said: `Follow ${i.label} in worker ${r.label}` };
+    case "ticket":
+      return { ...base, word: `Open ${r.label}`, said: `Follow ${i.label} under ticket ${r.label}` };
+    case "card":
+      return { ...base, word: r.id ? `Go to card ${r.id}` : "Go to Needs you", said: `Answer the card about ${i.label} in Needs you${r.id ? `, card ${r.id}` : ""}` };
+    case "run":
+      return { ...base, word: r.id ? `Go to ${r.id}` : "Go to Flow runs", said: `Follow ${i.label} in ${r.id ? `flow run ${r.id}` : "the flow run"} for ${r.label}` };
+    case "queue":
+      return { ...base, word: "Go to flow queue", said: `Follow ${i.label} in the flow queue` };
+  }
+}
 
 export interface NewGroup {
   id: string;
@@ -83,6 +147,7 @@ export function newDesc(i: NewIssueView): Desc {
 }
 
 export interface NewLabels {
+  primary: boolean;
   launch: string;
   launchSaid: string;
   flip: string;
@@ -93,9 +158,16 @@ export interface NewLabels {
 export function newLabels(i: NewIssueView): NewLabels {
   const covers = coversOf(i);
   const first = covers[0] ? coverOf(covers[0]) : null;
+  const handled = i.disposition === "routed" || i.disposition === "closed";
+  const launchSaid = handled
+    ? `Launch another ticket for ${i.label}, already ${i.disposition}: ${i.why}`
+    : first
+      ? `Launch another ticket for ${i.label}, already covered: ${first.said}`
+      : `Launch a ticket for ${i.label}`;
   return {
-    launch: first ? "Launch anyway" : "Launch",
-    launchSaid: first ? `Launch another ticket for ${i.label}, already covered: ${first.said}` : `Launch a ticket for ${i.label}`,
+    primary: !handled,
+    launch: handled || first ? "Launch anyway" : "Launch",
+    launchSaid,
     flip: i.dismissed ? "Restore" : "Dismiss",
     flipSaid: `${i.dismissed ? "Restore" : "Dismiss"} ${i.label}`,
     flipStep: i.dismissed ? "restore" : "dismiss",

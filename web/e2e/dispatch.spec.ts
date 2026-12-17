@@ -147,8 +147,12 @@ function countedBoard() {
     dismissedAtLocal: null,
     restoredAt: null,
     coveredBy: [],
+    disposition: "triage",
+    reason: "open",
+    why: "Open on GitHub, and nothing on the board covers it.",
+    route: null,
   }));
-  return { ...base, cards: [...base.cards, ...extra], tree: [...base.tree, ...done], newIssues: fresh };
+  return { ...base, cards: [...base.cards, ...extra], tree: [...base.tree, ...done], newIssues: fresh, counts: { ...base.counts, newIssues: fresh.length } };
 }
 
 async function viewsWhole(page: Page) {

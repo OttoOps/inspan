@@ -14,8 +14,8 @@ import { Markdown } from "../panes/Markdown";
 import { RefTime } from "../panes/RefChip";
 import { useSnoozeSplit } from "../panes/snooze";
 import { mdBlocks } from "../panes/markdown";
-import { actKey, coverOf, coversOf, DONE_WORD, newLabels } from "../panes/newIssues";
-import { CoverBadge } from "../panes/NewIssues";
+import { actKey, coverOf, coversOf, DISPOSITION_MARK, DONE_WORD, newLabels } from "../panes/newIssues";
+import { CoverBadge, RouteAct } from "../panes/NewIssues";
 import { age, FlowIndex, safeUrl, shortRef } from "../panes/needs";
 import { livePr, prKey, prTitle, shortLabel } from "../panes/prs";
 import { ticketState, titleOf, workerState, type Ticket } from "../panes/tickets";
@@ -726,15 +726,25 @@ function TraceBtn({ id }: { id: string }) {
   );
 }
 
+const WHY_TITLE: Readonly<Record<NewIssueView["disposition"], string>> = { triage: "Why it waits", routed: "Where its work is", closed: "Closed", dismissed: "Dismissed" };
+
 function NewBody({ i, env }: { i: NewIssueView; env: Env }) {
   const L = newLabels(i);
   const covers = coversOf(i);
   const gh = safeUrl(i.url);
   const th = safeUrl(i.threadLink);
   const who = i.threadTitle || "an unknown thread";
+  const disposition = i.dismissed ? "dismissed" : i.disposition;
+  const [mark, word] = DISPOSITION_MARK[disposition];
+  const launching = env.issueBusy.includes(actKey(i.id, "launch"));
+  const launch = (
+    <Btn label={L.launchSaid} busy={launching} onClick={() => env.issue(i, "launch", L.launchSaid)}>
+      {launching ? "Launching..." : L.launch}
+    </Btn>
+  );
   return (
     <>
-      <Pills mark="idle" word={i.dismissed ? "dismissed" : "new issue"} pr={null} owner={i.label} paused={false} ext={false} place={{ repo: i.repo, project: "" }} node={null} env={env} />
+      <Pills mark={mark} word={word} pr={null} owner={i.label} paused={false} ext={false} place={{ repo: i.repo, project: "" }} node={null} env={env} />
       <div className="insp-acts" role="group" aria-label="Actions">
         {gh ? (
           <ExtLink className="insp-btn" href={gh} label={`Open issue ${i.label} ${onForge(gh)}`}>
@@ -746,15 +756,17 @@ function NewBody({ i, env }: { i: NewIssueView; env: Env }) {
             Open filing thread
           </T3Link>
         ) : null}
-        {i.dismissed ? null : (
-          <Btn label={L.launchSaid} busy={env.issueBusy.includes(actKey(i.id, "launch"))} onClick={() => env.issue(i, "launch", L.launchSaid)}>
-            {env.issueBusy.includes(actKey(i.id, "launch")) ? "Launching..." : L.launch}
-          </Btn>
-        )}
+        {i.dismissed ? null : L.primary ? launch : <RouteAct i={i} className="insp-btn" />}
         <Btn label={L.flipSaid} busy={env.issueBusy.includes(actKey(i.id, L.flipStep))} onClick={() => env.issue(i, L.flipStep, L.flipSaid)}>
           {L.flip}
         </Btn>
+        {i.dismissed || L.primary ? null : launch}
       </div>
+      {i.why ? (
+        <Sec uid={env.uid} name="why" title={WHY_TITLE[disposition]}>
+          <p className="insp-meta">{i.why}</p>
+        </Sec>
+      ) : null}
       {covers.length ? (
         <Sec uid={env.uid} name="cover" title="Already covered" n={covers.length}>
           <ul className="insp-list insp-cover">

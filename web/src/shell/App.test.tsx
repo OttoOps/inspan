@@ -416,7 +416,10 @@ describe("App shell", () => {
 describe("Board views", () => {
   afterEach(() => window.history.replaceState(null, "", "/"));
 
-  const withIssues = () => boardState({ cards: [card()], newIssues: [newIssue("n1"), newIssue("n2", "acme/gizmo", 7)] });
+  const withIssues = () => {
+    const base = boardState({ cards: [card()], newIssues: [newIssue("n1"), newIssue("n2", "acme/gizmo", 7)] });
+    return { ...base, counts: { ...base.counts, newIssues: 2 } };
+  };
 
   it("switches between Dispatch and New issues from the tabs and remembers it", async () => {
     const user = userEvent.setup();
@@ -426,7 +429,7 @@ describe("Board views", () => {
     const tabs = screen.getByRole("tablist", { name: "Board views" });
     const dispatch = within(tabs).getByRole("tab", { name: "Dispatch, 1 waiting on you" });
     expect(dispatch).toHaveAttribute("aria-selected", "true");
-    const issues = within(tabs).getByRole("tab", { name: "New issues, 2 new" });
+    const issues = within(tabs).getByRole("tab", { name: "New issues, 2 to triage" });
     await user.click(issues);
     expect(issues).toHaveAttribute("aria-selected", "true");
     expect(dispatch).toHaveAttribute("tabindex", "-1");
@@ -571,15 +574,24 @@ describe("Board views", () => {
     expect(within(tabs).getByRole("tab", { name: /^Queue/ })).toHaveAttribute("aria-selected", "true");
   });
 
+  it("counts the New issues tab from the service's count to triage, not the list", async () => {
+    const { sources } = renderApp();
+    const routed = newIssue("n3", "acme/widgets", 23, { disposition: "routed", reason: "pr", why: "PR #90 is open.", route: { kind: "pr", label: "PR #90", url: null, thread: null, link: null, id: null } });
+    const closed = newIssue("n4", "acme/widgets", 24, { disposition: "closed", reason: "closed", why: "Closed on GitHub." });
+    const base = withIssues();
+    await act(async () => sources.last().emit("state", { ...base, newIssues: [...base.newIssues, routed, closed] }));
+    expect(within(screen.getByRole("tablist", { name: "Board views" })).getByRole("tab", { name: "New issues, 2 to triage" })).toBeInTheDocument();
+  });
+
   it("labels the view panel by its tab", async () => {
     const user = userEvent.setup();
     const { sources } = renderApp();
     await act(async () => sources.last().emit("state", withIssues()));
     expect(screen.getByRole("tabpanel", { name: /^Dispatch/ })).toHaveAttribute("id", "view-dispatch");
     await user.keyboard("2");
-    const panel = screen.getByRole("tabpanel", { name: "New issues, 2 new" });
+    const panel = screen.getByRole("tabpanel", { name: "New issues, 2 to triage" });
     expect(panel).toHaveAttribute("id", "view-issues");
-    expect(screen.getByRole("tab", { name: "New issues, 2 new" })).toHaveAttribute("aria-controls", "view-issues");
+    expect(screen.getByRole("tab", { name: "New issues, 2 to triage" })).toHaveAttribute("aria-controls", "view-issues");
   });
 
   it("counts the dismissed list against a search while it shows", async () => {
@@ -605,7 +617,7 @@ describe("Board views", () => {
     await user.type(screen.getByRole("searchbox", { name: "Search the board" }), "gizmo");
     await act(async () => new Promise((r) => setTimeout(r, 250)));
     const tabs = screen.getByRole("tablist", { name: "Board views" });
-    expect(within(tabs).getByRole("tab", { name: "New issues, 2 new" })).toBeInTheDocument();
+    expect(within(tabs).getByRole("tab", { name: "New issues, 2 to triage" })).toBeInTheDocument();
     expect(within(tabs).getByRole("tab", { name: "Dispatch, 1 waiting on you" })).toBeInTheDocument();
   });
 

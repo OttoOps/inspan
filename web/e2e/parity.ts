@@ -60,6 +60,10 @@ function newIssue(id: string, number: number, title: string, extra: Record<strin
     dismissedAtLocal: null,
     restoredAt: null,
     coveredBy: [],
+    disposition: "triage",
+    reason: "open",
+    why: "Open on GitHub, and nothing on the board covers it.",
+    route: null,
     ...extra,
   };
 }
