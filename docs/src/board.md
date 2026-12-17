@@ -2788,8 +2788,21 @@ the entry's issue, at the place GitHub last gave or, before any read, at the
 entry's own `repo` and number, or when it returned the entry's node id. Launching, dismissing and
 restoring an entry keep its `github`, and so does a restart. Launching an entry
 inspan has checked also hands the launch the node id, so the launch stops when
-GitHub can't confirm that the entry's `repo#n` still names that issue. inspan doesn't read issue state from GitHub yet, so every entry reads
-`unknown` until a later release adds that read.
+GitHub can't confirm that the entry's `repo#n` still names that issue.
+
+Each [GitHub reconcile](#github-reconcile) reads the entries the list shows,
+the ones not dismissed and with no ticket, when each is due. An entry no read
+has reached is due at once. After that, an entry is due 30 minutes after its
+last read, or 6 hours after it while it reads `closed`, so an issue reopened
+on GitHub reads `open` again. The last read is the newer of `checkedAt` and
+`stale.last`, so an entry whose reads fail waits its turn too. Once a read
+has given an entry its node id, later reads ask GitHub by that id, and
+entries with the same node id share one read. A closed entry stays on the
+list, and a merged pull request in `coveredBy` doesn't change `state`. A
+dismissed entry, or one launched as a ticket, is not read, so it keeps the
+`github` it had. Showing the page reads only what inspan stored, and with
+`reconcileIdleMinutes` at `0` no entry is read, so every entry stays
+`unknown`.
 
 A covered entry's row carries a badge for each worker in `coveredBy`, with a
 mark, a word and a color: Fixed by PR #N in green for `merged`, PR #N open in
@@ -3589,7 +3602,19 @@ repository makes no such call.
 `docs/adr/0039-show-the-boards-own-open-pull-requests-as-standalone.md` has
 the reasoning.
 
-The same query reads each pull request's readiness: whether it is a draft, its
+Each check with a [new issue](#new-issues) due for a read then runs one more
+query. It asks GitHub about the due entries of one repository owner, the
+longest unread first, up to 100 of them, taking the other owners and the rest
+in turn on later checks. It asks by the issue's node id once a read has
+verified one, and otherwise by the `owner/repo` and number. Each entry's
+answer is read alone: an issue GitHub answered whole checks the entry, an
+answer that GitHub could not find the repository, issue or node is
+`notFound`, and anything else, a query that returns no data included, is
+`failed`. A check with no entry due makes no such call.
+`docs/adr/0070-read-reported-issue-state-on-the-reconcile.md` has the
+reasoning.
+
+The pull request query reads each pull request's readiness: whether it is a draft, its
 merge state, its review decision and its checks at the head, with whether
 the pull request's base branch requires each one. A check counts when the
 base requires it, and every check counts when the base requires none, as
