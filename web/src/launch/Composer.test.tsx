@@ -550,7 +550,7 @@ describe("Launch and Ask drawer", () => {
 });
 
 
-const SETTINGS_WRITES = ["putModel", "clearModel", "saveSettings", "putWorkflowSlot", "clearWorkflowSlot", "putRepoOverride", "clearRepoOverride", "putWorkflowTier", "clearWorkflowTier", "putRepoRole", "clearRepoRole"] as const;
+const SETTINGS_WRITES = ["putModel", "clearModel", "saveSettings", "putWorkflowSlot", "clearWorkflowSlot", "putRepoOverride", "clearRepoOverride", "putWorkflowTier", "clearWorkflowTier", "putRepoRole", "clearRepoRole", "putRepoModel", "clearRepoModel", "putProjectModel", "clearProjectModel"] as const;
 const noSettingsWrites = (api: BoardApi) => {
   for (const k of SETTINGS_WRITES) expect(api[k], k).not.toHaveBeenCalled();
 };
