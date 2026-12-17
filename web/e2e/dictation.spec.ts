@@ -115,6 +115,34 @@ test("launches a dictated ref with the This launch only choice it was asked with
   await expect.poll(() => launched).toEqual([{ issues: ["acme/widgets#12"], modelOverrides: { ticket: { mode: "pool", pool: "claude" } } }]);
 });
 
+test("holds back a dictated launch when the issues are edited before the transcript comes in", async ({ page }) => {
+  await serve(page);
+  await fakeVoice(page, "acme widgets 12", "acme/widgets#12");
+  let release = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  await page.route(/\/api\/voice\/post-process$/, async (route) => {
+    await held;
+    return route.fulfill({ status: 200, json: { text: "acme/widgets#12" } });
+  });
+  const launched: unknown[] = [];
+  await page.route(/\/api\/launch$/, (route) => {
+    launched.push(route.request().postDataJSON());
+    return route.fulfill({ status: 200, json: { results: [] } });
+  });
+  await page.goto("");
+  await page.keyboard.press("l");
+  const d = drawer(page);
+  const box = d.getByRole("textbox", { name: "Issues to launch, one per line" });
+  await d.getByRole("button", { name: "Dictate issues to launch", exact: true }).click();
+  await expect(d.getByRole("group", { name: "Dictation" })).toContainText("acme widgets 12");
+  await box.press("Control+Enter");
+  await box.fill("acme/widgets#13\n");
+  release();
+  await expect(box).toHaveValue(/acme\/widgets#13[\s\S]*acme\/widgets#12/);
+  await expect(page.getByText("The issues changed while the transcript came in, so nothing launched. Press Launch to send them.")).toBeAttached();
+  expect(launched).toEqual([]);
+});
+
 test("streams the fake microphone through the PCM worklet and a real same-origin socket", async ({ page }) => {
   await serve(page);
   await page.route(/\/api\/voice\/status$/, (route) => route.fulfill({ status: 200, json: { available: true, supportsStreaming: true } }));

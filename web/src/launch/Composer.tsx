@@ -12,7 +12,7 @@ import { useOptionalSettings } from "../settings/SettingsProvider";
 import { useBoard, useBoardStore } from "../store/react";
 import { DictBox, MicButton, useDictation, useDictSlot } from "../voice/Voice";
 import { hasNonGithub, launchPayload, launchSaid, SLOTS, useComposer, type ComposerMode, type OutRow } from "./ComposerProvider";
-import { INHERIT, LAUNCH_ROLES, launchBadges, onceLine, onceProblem, onceRoles, onceWire, sameOnce, type Badge, type LaunchRole, type OncePair } from "./badges";
+import { INHERIT, LAUNCH_ROLES, launchBadges, onceLine, onceProblem, onceRoles, onceWire, type Badge, type LaunchRole, type OncePair } from "./badges";
 import { askModelLine, instanceName, launchEntries, launchRef, projectOptions, sourceLabel, unresolvedRefs, type ModelPart, type ModelState } from "./refs";
 import "./composer.css";
 
@@ -484,6 +484,7 @@ interface Sent {
   text: string;
   picks: ReadonlyMap<string, string>;
   once: OncePair;
+  edited?: boolean;
 }
 
 function LaunchForm({ hidden }: { hidden: boolean }) {
@@ -512,11 +513,11 @@ function LaunchForm({ hidden }: { hidden: boolean }) {
   const toggler = useRef<HTMLButtonElement>(null);
   const onceNow = useRef(c.once);
   onceNow.current = c.once;
-  const owed = useRef<OncePair | null>(null);
+  const owed = useRef<{ once: OncePair; edited: boolean } | null>(null);
   const capture = (): Sent => {
-    const once = owed.current ?? c.once;
+    const o = owed.current;
     owed.current = null;
-    return { text: field.el.current?.value ?? draft, picks, once };
+    return { text: field.el.current?.value ?? draft, picks, once: o?.once ?? c.once, edited: o?.edited };
   };
   const lock = useLock(capture, (v: Sent) => launch(v));
   useSlot(SLOTS.launch, "Dictate issues to launch", field, box, lock.submit, "Launches once the text is in.");
@@ -536,15 +537,19 @@ function LaunchForm({ hidden }: { hidden: boolean }) {
     e.preventDefault();
     owed.current = null;
     if (dict.submitLater(SLOTS.launch)) {
-      owed.current = c.once;
+      owed.current = { once: c.once, edited: false };
       return;
     }
     await lock.go(capture());
   };
 
-  const launch = async ({ text: now, picks, once }: Sent) => {
+  const launch = async ({ text: now, picks, once, edited }: Sent) => {
     const issues = launchEntries(now);
     if (!issues.length) return;
+    if (edited) {
+      c.announce("The issues changed while the transcript came in, so nothing launched. Press Launch to send them.");
+      return;
+    }
     const blocked = onceRoles(once)
       .map((r) => [r, onceProblem(once[r], asModelsData(store.getState().models.data))] as const)
       .find(([, why]) => why);
@@ -597,7 +602,7 @@ function LaunchForm({ hidden }: { hidden: boolean }) {
         c.setDraft("launch", "");
         c.clearPicks();
       }
-      if (!said.bad && sameOnce(onceNow.current, once)) {
+      if (!said.bad && pair && onceNow.current === once) {
         c.resetOnce();
         setEditing(false);
       }
@@ -642,6 +647,7 @@ function LaunchForm({ hidden }: { hidden: boolean }) {
           onChange={(e) => {
             c.setDraft("launch", e.target.value);
             dict.typed(SLOTS.launch);
+            if (owed.current) owed.current.edited = true;
           }}
           onKeyDown={keys}
         />
