@@ -1429,7 +1429,9 @@ site. The answer carries exactly one of these:
 - `issue`: Jira's REST answer for the ticket, with its `key`, its `self` URL
   when the connector gives one, and the fields `summary`, `description`,
   `status`, `parent`, `subtasks` and `issuelinks`. It must be at most 1 MiB as
-  JSON.
+  JSON. With it, `truncated` may list those fields (by these names) that the
+  connector cut short or paged; each becomes a `truncated` gap and the read is
+  `partial`.
 - `httpStatus`: the HTTP status Jira refused the read with. 401 and 403 read
   as `denied`, 404 as `missing`, and any other status as `unreachable`.
 - `error`: `"noConnector"` when the thread has no approved Jira connector for
@@ -1438,28 +1440,26 @@ site. The answer carries exactly one of these:
 
 An accepted answer returns `{ status: "accepted", request, read }`, where
 `read` is the service's read of the ticket, judged as it judges a jira-cli
-read: an answer for another key is `moved`, and a `self` URL on another site
-is `wrongSite`, unless it is Atlassian's API gateway
-(`https://api.atlassian.com/ex/jira/<cloud id>/...`), which answers for every
-Jira Cloud site. An answer with no `self` URL is taken as from the request's
-site. The request closes, and reads of that ticket serve the answer for 5
-minutes from any caller.
+read: an answer for another key is `moved`. An answer with no `self` URL is
+taken as from the request's site. The request closes, and reads of that ticket
+serve the answer for 5 minutes to any caller, in any inspan process.
 
 A refused answer returns `{ status: "refused", request, reason, detail }`. It
-applies nothing, and the request stays open for a corrected answer:
+applies nothing, and the request stays open for a corrected answer, unless
+the thread has rejoined since it was asked:
 
 | `reason` | Why |
 |---|---|
-| `malformed` | Not exactly one of `issue`, `httpStatus` and `error`, an `issue` with no `key`, or a `httpStatus` outside 100 to 599. |
+| `malformed` | Not exactly one of `issue`, `httpStatus` and `error`, an `issue` with no `key`, a `httpStatus` outside 100 to 599, or a `truncated` without `issue` or naming another field. |
 | `tooLarge` | `issue` is over 1 MiB as JSON. |
 | `unknownRequest` | No open request has that id: it was answered or dropped, or never made. |
-| `notAsked` | The request asked another thread. Only that thread can answer it. |
-| `wrongSite` | `site` isn't the request's site. |
+| `notAsked` | The request asked another thread, and only that thread can answer it; or the thread's link closed or it rejoined since it was asked, which drops the request. |
+| `wrongSite` | `site` isn't the request's site, or the issue's `self` URL is on another site or names no Jira REST issue. Atlassian's API gateway (`https://api.atlassian.com/ex/jira/<cloud id>/...`) counts as the site only for a Jira Cloud site, `<name>.atlassian.net`. |
 | `wrongRef` | `ref` doesn't name the request's ticket on its site. |
 
 An argument the call doesn't know throws, so an answer can't carry anything
 past these fields. The service stores no part of the answer except the read it
-returns, and it keeps that read in memory only.
+returns, which it keeps in its database for up to 256 tickets.
 
 ## console
 

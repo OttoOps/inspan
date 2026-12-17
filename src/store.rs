@@ -103,6 +103,8 @@ CREATE TABLE IF NOT EXISTS board_themes (
 CREATE TABLE IF NOT EXISTS jira_requests (
   seq INTEGER PRIMARY KEY AUTOINCREMENT, site TEXT NOT NULL, key TEXT NOT NULL, data TEXT NOT NULL,
   UNIQUE (site, key));
+CREATE TABLE IF NOT EXISTS jira_answers (
+  site TEXT NOT NULL, key TEXT NOT NULL, at INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (site, key));
 "#;
 
 fn ensure_not_joined(c: &Connection, parent: &str, label: &str) -> Result<()> {
@@ -594,7 +596,8 @@ impl AfterLaunch {
 pub const JIRA_REQUEST_PREFIX: &str = "jr-";
 
 fn jira_request_seq(id: &str) -> Option<i64> {
-    id.strip_prefix(JIRA_REQUEST_PREFIX)?.parse().ok().filter(|n| *n > 0)
+    let seq: i64 = id.strip_prefix(JIRA_REQUEST_PREFIX)?.parse().ok()?;
+    (seq > 0 && id == format!("{JIRA_REQUEST_PREFIX}{seq}")).then_some(seq)
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -605,7 +608,11 @@ pub struct JiraRequest {
     pub key: String,
     pub url: String,
     pub thread: String,
+    pub binding: i64,
     pub asked_at: String,
+    pub sent_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handle: Option<String>,
 }
 
 pub struct JiraAsk<'a> {
@@ -613,11 +620,15 @@ pub struct JiraAsk<'a> {
     pub key: &'a str,
     pub url: &'a str,
     pub thread: &'a str,
+    pub binding: i64,
     pub at: &'a str,
+    pub sent_at: i64,
+    pub answered_after: i64,
 }
 
 #[derive(Debug)]
 pub enum JiraOpened {
+    Answered(String),
     New(JiraRequest),
     Open(JiraRequest),
     Full,
@@ -2783,6 +2794,14 @@ impl Store {
         Ok(())
     }
 
+    pub fn outbox_holds(&self, to: &str, handle: &str) -> Result<bool> {
+        self.with(|c| {
+            c.query_row("SELECT EXISTS (SELECT 1 FROM outbox WHERE to_id = ?1 AND handle = ?2)", [to, handle], |r| {
+                r.get(0)
+            })
+        })
+    }
+
     pub fn outbox_all(&self) -> Result<Vec<OutboxItem>> {
         self.with(|c| {
             let mut st = c.prepare("SELECT id, to_id, text, handle, queued, allow_closed FROM outbox ORDER BY id")?;
@@ -3769,6 +3788,16 @@ impl Store {
     pub fn jira_request_open(&self, ask: &JiraAsk<'_>, cap: usize) -> Result<JiraOpened> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let answered: Option<String> = tx
+            .query_row(
+                "SELECT data FROM jira_answers WHERE site = ?1 AND key = ?2 AND at > ?3",
+                params![ask.site, ask.key, ask.answered_after],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(raw) = answered {
+            return Ok(JiraOpened::Answered(raw));
+        }
         let open: Option<String> = tx
             .query_row("SELECT data FROM jira_requests WHERE site = ?1 AND key = ?2", params![ask.site, ask.key], |r| {
                 r.get(0)
@@ -3789,11 +3818,25 @@ impl Store {
             key: ask.key.into(),
             url: ask.url.into(),
             thread: ask.thread.into(),
+            binding: ask.binding,
             asked_at: ask.at.into(),
+            sent_at: ask.sent_at,
+            handle: None,
         };
         tx.execute("UPDATE jira_requests SET data = ?2 WHERE seq = ?1", params![seq, serde_json::to_string(&req)?])?;
         self.commit(tx)?;
         Ok(JiraOpened::New(req))
+    }
+
+    pub fn jira_request_sent(&self, id: &str, handle: &str, at: i64) -> Result<()> {
+        let Some(seq) = jira_request_seq(id) else { return Ok(()) };
+        self.with(|c| {
+            c.execute(
+                "UPDATE jira_requests SET data = json_set(data, '$.sentAt', ?2, '$.handle', ?3) WHERE seq = ?1",
+                params![seq, at, handle],
+            )
+        })?;
+        Ok(())
     }
 
     pub fn jira_request_get(&self, id: &str) -> Result<Option<JiraRequest>> {
@@ -3817,6 +3860,43 @@ impl Store {
             st.query_map([], |r| r.get(0))?.collect()
         })?;
         rows.iter().map(|s| Ok(serde_json::from_str(s)?)).collect()
+    }
+
+    pub fn jira_answer_get(&self, site: &str, key: &str) -> Result<Option<(i64, String)>> {
+        self.with(|c| {
+            c.query_row("SELECT at, data FROM jira_answers WHERE site = ?1 AND key = ?2", [site, key], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .optional()
+        })
+    }
+
+    pub fn jira_answer_drop(&self, site: &str, key: &str) -> Result<()> {
+        self.with(|c| c.execute("DELETE FROM jira_answers WHERE site = ?1 AND key = ?2", [site, key]))?;
+        Ok(())
+    }
+
+    pub fn jira_answer_apply(&self, id: &str, at: i64, data: &str, cap: usize) -> Result<bool> {
+        let Some(seq) = jira_request_seq(id) else { return Ok(false) };
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let taken: Option<(String, String)> = tx
+            .query_row("DELETE FROM jira_requests WHERE seq = ?1 RETURNING site, key", [seq], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .optional()?;
+        let Some((site, key)) = taken else { return Ok(false) };
+        tx.execute(
+            "INSERT INTO jira_answers (site, key, at, data) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (site, key) DO UPDATE SET at = excluded.at, data = excluded.data",
+            params![site, key, at, data],
+        )?;
+        tx.execute(
+            "DELETE FROM jira_answers WHERE rowid NOT IN (SELECT rowid FROM jira_answers ORDER BY at DESC LIMIT ?1)",
+            [cap as i64],
+        )?;
+        self.commit(tx)?;
+        Ok(true)
     }
 
     pub fn launch_after_remove(&self, thread: &str) -> Result<bool> {

@@ -461,8 +461,7 @@ pub struct Wf {
     pub(crate) host: Arc<dyn CodeHost>,
     pub(crate) jira: Mutex<Arc<dyn crate::jira::Jira>>,
     pub(crate) jira_reads: Mutex<HashMap<crate::jira::JiraRef, crate::jira::Cached>>,
-    pub(crate) jira_answers: Mutex<HashMap<crate::jira::JiraRef, crate::jira_connector::Answered>>,
-    pub(crate) jira_asked: Mutex<HashSet<String>>,
+    pub(crate) started: jiff::Timestamp,
     harness: std::sync::RwLock<Arc<dyn crate::harness::Harness>>,
     pub(crate) live: Mutex<HashMap<String, (u64, Value)>>,
     pub(crate) live_seq: AtomicU64,
@@ -653,6 +652,7 @@ impl Wf {
             crate::github_host::github_host(github.clone()),
             Arc::new(crate::gitlab_host::GitlabHost::new(gitlab, cli)),
         );
+        let started = clock.now();
         Arc::new_cyclic(|me| Wf {
             me: me.clone(),
             store,
@@ -665,8 +665,7 @@ impl Wf {
             host: Arc::new(host),
             jira: Mutex::new(Arc::new(crate::jira::JiraCli)),
             jira_reads: Mutex::new(HashMap::new()),
-            jira_answers: Mutex::new(HashMap::new()),
-            jira_asked: Mutex::new(HashSet::new()),
+            started,
             harness: std::sync::RwLock::new(harness),
             github,
             live: Mutex::new(HashMap::new()),
