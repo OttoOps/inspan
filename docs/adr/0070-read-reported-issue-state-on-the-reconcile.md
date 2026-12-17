@@ -20,13 +20,14 @@ partial read close a report.
   for each row.
 - The read shares the GraphQL budget ADR 0002 sized for the reconcile, and
   each query runs as one owner, so `github::request_scope` can route it
-  through the GitHub App (ADR 0037).
+  through the GitHub App as ADR 0037 set up.
 - Owners with many reports must not hold back the others, and within an owner
   the reports that have waited longest go first, so new reports can't starve
   an old one.
 - The read must not hold back the reconcile's pull request reads for long.
 - A read that fails, comes back partial, or can't find the issue keeps the
-  last known state. Only GitHub's answer about the issue moves it (ADR 0069).
+  last known state. Only GitHub's answer about the issue moves it, as ADR 0069
+  decided.
 
 ## Considered options
 
@@ -54,7 +55,8 @@ has no answer after 60 seconds, choosing its credentials included, fails
 every ask in it. With a selected-repository installation, the App checks
 each repository it hasn't checked in the last 15 minutes, one at a time, and
 a renamed repository takes two requests. At 700 ms a request, 20
-repositories take 28 seconds, which leaves the query room in the 60.
+repositories take 28 seconds, so the GraphQL query still has room inside the
+60.
 
 `CodeHost::issue_states` reads an issue by its node id once a read has
 verified one, and otherwise by the `owner/repo` and number from
@@ -62,8 +64,8 @@ verified one, and otherwise by the `owner/repo` and number from
 are asked at, share one ask, and its answer goes to each of them. Each ask is
 its own alias, and the alias's answer decides its outcome: the issue when
 GitHub answered it whole, not found when GitHub said only that it could not
-find the repository, the issue or the node, and failed otherwise. An ask
-GraphQL's `Int` can't hold is left out. A query that returns no data fails
+find the repository, the issue or the node, and failed otherwise. The read
+leaves out an ask whose number GraphQL's `Int` can't hold. A query that returns no data fails
 every ask in it. Every outcome goes through `apply_report_reads`, which keeps
 the last known state for all but a verified read, and the reconcile logs a
 query that failed.
@@ -87,6 +89,10 @@ while open and four a day while closed, in queries of up to 100.
 - Bad: one more query on a check that has reports due.
 - Bad: with reports under many owners, a due report can wait one check per
   other owner with reports due.
+- Bad: with a selected-repository installation, a read of 20 repositories the
+  App hasn't checked in 15 minutes spends much of its 60 seconds on those
+  checks, so a GitHub slower than 700 ms a request can time it out and leave
+  its reports `stale` until a later read finishes.
 - Neutral: dismissed reports and reports launched as tickets are not read, so
   their `github` record keeps the state of the last read before that.
 
