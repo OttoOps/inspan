@@ -1985,9 +1985,24 @@ opens a panel with an **Update now** button, the `inspan update` command, a
 button that copies it, and a link to the release notes. **Hide until the next
 release** hides the button until a later release comes out; the board
 remembers that per browser. After the service restarts on a new version, the
-page reconnects by itself. Once the service runs a newer version than the
-loaded page, the button reads **Reload for vX.Y.Z**, and a click loads the new
-board.
+page reconnects by itself. Once the service runs another version than the
+loaded page, and no update is still in flight, the board reloads itself to
+load the new board, whether the update ran from the board or in a terminal.
+
+The board holds that reload while the page has work a reload would lose: a
+dialog or panel such as Settings or the launch box is open, a text field has
+focus, a card reply or the launch box keeps a draft, a send is still in
+flight, or dictation is live. Meanwhile the header button reads **Reload for
+vX.Y.Z**, and a click reloads at once. The board checks again every two
+seconds and reloads once nothing is held.
+
+The board reloads itself only once per version in a browser tab. When the
+reloaded page still comes from the old version, for example because a cache
+served it, **Reload for vX.Y.Z** stays in the header, its tooltip says the
+board already reloaded once, and only a click reloads again. The tab
+remembers that reload in `sessionStorage` under `t3board.update.reloaded`, and
+forgets it once the page matches the service. When the tab cannot store it,
+the board does not reload itself and leaves the button to you.
 
 **Update now** asks first, because the update restarts the service: under
 systemd, runs in flight get until systemd's stop timeout to finish and new
@@ -2000,7 +2015,8 @@ and the panel follows the update through each stage the service reports:
 start, download and check, restart, done. The header button reads **Updating
 to vX.Y.Z** meanwhile. While the service restarts, the board retries its
 connection every two seconds instead of backing off, so it sees the new
-version soon after it serves. Once it does, **Reload for vX.Y.Z** takes over.
+version soon after it serves. Once the update is done, the board reloads
+itself as above.
 
 When another update is already running, the panel follows that update instead
 of starting one; when no board update record names it (a terminal `inspan
@@ -2020,7 +2036,7 @@ panel says it cannot tell whether the update started, shows the command, and
 follows the update if the board hears of one. Another browser's update in
 flight shows in this board too, and this board keeps its result, unless this
 browser hid that release. The panel does not show a `done` record's error (a
-failed sync of the workflow skills) once **Reload** takes over; the skills
+failed sync of the workflow skills) once the service runs the new version; the skills
 button shows any drift the failed sync leaves. The panel and its button
 stay hidden while the board needs a sign-in, as the rest of the update button
 does.
