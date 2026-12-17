@@ -2,12 +2,14 @@ use std::time::Duration;
 
 use anyhow::Result;
 use jiff::Timestamp;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::board::{Tracker, jira_site, parse_launch_issue};
-use crate::jira::{Fetched, Gap, JiraRead, JiraRef, MAX_CACHED, Reason, Target, Verdict, Via, answered_site};
-use crate::store::{JiraApplied, JiraAsk, JiraOpened, JiraRequest, OutboxItem};
+use crate::jira::{Fetched, Gap, JiraRead, JiraRef, MAX_CACHED, Reason, Target, Verdict, Via, answered_site, jira_key};
+use crate::jira_search::{Backlinks, End, Gather, JiraSearch, MAX_CANDIDATES, Scope};
+use crate::store::{JiraApplied, JiraAsk, JiraKind, JiraOpened, JiraRequest, OutboxItem};
 use crate::wf::{WATCHER, Wf, header};
 
 pub const CONNECTOR: &str = "connector";
@@ -25,10 +27,91 @@ const TRUNCATABLE: [(&str, &str); 6] = [
 ];
 
 #[derive(Serialize, Deserialize)]
-struct Answer {
-    read: JiraRead,
+#[serde(bound(serialize = "T: Serialize", deserialize = "T: DeserializeOwned"))]
+struct Answer<T> {
+    read: T,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    good: Option<JiraRead>,
+    good: Option<T>,
+}
+
+pub(crate) trait Kept: Clone + Serialize + DeserializeOwned {
+    const KIND: JiraKind;
+    const FIELD: &'static str;
+    fn verdict(&self) -> Verdict;
+    fn reason(&self) -> Option<Reason>;
+    fn detail(&self) -> Option<&str>;
+    fn fetched_at(&self) -> Option<&str>;
+    fn stale(self, reason: Reason, detail: String, age: Option<u64>) -> Self;
+    fn aged(self, age: Option<u64>) -> Self;
+    fn asked(self, request: String) -> Self;
+}
+
+impl Kept for JiraRead {
+    const KIND: JiraKind = JiraKind::Read;
+    const FIELD: &'static str = "read";
+
+    fn verdict(&self) -> Verdict {
+        self.verdict
+    }
+
+    fn reason(&self) -> Option<Reason> {
+        self.reason
+    }
+
+    fn detail(&self) -> Option<&str> {
+        self.detail.as_deref()
+    }
+
+    fn fetched_at(&self) -> Option<&str> {
+        self.fetched_at.as_deref()
+    }
+
+    fn stale(self, reason: Reason, detail: String, age: Option<u64>) -> Self {
+        let verdict = Verdict::Stale;
+        JiraRead { verdict, reason: Some(reason), detail: Some(detail), age_secs: age, request: None, ..self }
+    }
+
+    fn aged(self, age: Option<u64>) -> Self {
+        JiraRead { age_secs: age, ..self }
+    }
+
+    fn asked(self, request: String) -> Self {
+        JiraRead { request: Some(request), ..self }
+    }
+}
+
+impl Kept for JiraSearch {
+    const KIND: JiraKind = JiraKind::Search;
+    const FIELD: &'static str = "search";
+
+    fn verdict(&self) -> Verdict {
+        self.verdict
+    }
+
+    fn reason(&self) -> Option<Reason> {
+        self.reason
+    }
+
+    fn detail(&self) -> Option<&str> {
+        self.detail.as_deref()
+    }
+
+    fn fetched_at(&self) -> Option<&str> {
+        self.fetched_at.as_deref()
+    }
+
+    fn stale(self, reason: Reason, detail: String, age: Option<u64>) -> Self {
+        let verdict = Verdict::Stale;
+        JiraSearch { verdict, reason: Some(reason), detail: Some(detail), age_secs: age, request: None, ..self }
+    }
+
+    fn aged(self, age: Option<u64>) -> Self {
+        JiraSearch { age_secs: age, ..self }
+    }
+
+    fn asked(self, request: String) -> Self {
+        JiraSearch { request: Some(request), ..self }
+    }
 }
 
 #[derive(Deserialize)]
@@ -40,6 +123,8 @@ pub(crate) struct AnswerArgs {
     site: String,
     issue: Option<Value>,
     truncated: Option<Vec<String>>,
+    issues: Option<Vec<Value>>,
+    is_last: Option<bool>,
     http_status: Option<u16>,
     error: Option<ConnectorError>,
 }
@@ -127,34 +212,59 @@ fn mark_truncated(mut read: JiraRead, gaps: Vec<Gap>) -> JiraRead {
     read
 }
 
-fn stale_from(good: JiraRead, reason: Reason, detail: String, now: Timestamp) -> JiraRead {
-    let age = good.fetched_at.as_deref().and_then(|t| t.parse::<Timestamp>().ok()).map(|at| age_secs(at, now));
-    JiraRead {
-        verdict: Verdict::Stale,
-        reason: Some(reason),
-        detail: Some(detail),
-        age_secs: age,
-        request: None,
-        ..good
-    }
+fn age_of<T: Kept>(read: &T, now: Timestamp) -> Option<u64> {
+    let at = read.fetched_at()?.parse::<Timestamp>().ok()?;
+    Some(now.duration_since(at).as_secs().max(0) as u64)
 }
 
-fn age_secs(at: Timestamp, now: Timestamp) -> u64 {
-    now.duration_since(at).as_secs().max(0) as u64
+fn stale_from<T: Kept>(good: T, reason: Reason, detail: String, now: Timestamp) -> T {
+    let age = age_of(&good, now);
+    good.stale(reason, detail, age)
 }
 
-fn served(read: JiraRead, now: Timestamp) -> JiraRead {
-    match read.verdict {
+fn served<T: Kept>(read: T, now: Timestamp) -> T {
+    match read.verdict() {
         Verdict::Stale => {
-            let age = read.fetched_at.as_deref().and_then(|t| t.parse::<Timestamp>().ok()).map(|at| age_secs(at, now));
-            JiraRead { age_secs: age, ..read }
+            let age = age_of(&read, now);
+            read.aged(age)
         }
         _ => read,
     }
 }
 
 fn ask_text(req: &JiraRequest, again: bool) -> String {
-    let lead = if again { "inspan restarted, and this Jira read request still waits on you. " } else { "" };
+    let kind = req.kind();
+    let lead = match again {
+        true => format!("inspan restarted, and this Jira {} request still waits on you. ", kind.noun()),
+        false => String::new(),
+    };
+    match kind {
+        JiraKind::Read => read_text(req, &lead),
+        JiraKind::Search => search_text(req, &lead),
+    }
+}
+
+fn search_text(req: &JiraRequest, lead: &str) -> String {
+    let jql = Backlinks::of(&req.key).map(|b| b.jql()).unwrap_or_default();
+    format!(
+        "{lead}Jira search request {id}: the service can't search {site} for the issues that name {key}. Through \
+         your approved Jira connector, search {site} with this JQL, following its pages, for at most {max} issues:\n\
+         {jql}\n\
+         then answer in execute:\n\
+         async () => wf.jira.answer({{ request: \"{id}\", ref: \"{url}\", site: \"{site}\", issues: <the issues Jira found>, isLast: <true when you passed Jira's last page> }})\n\
+         Pass each issue's id, key, self and the fields summary and status, at most 1 MiB as JSON. Set isLast to \
+         false when you stopped paging before Jira's last page. In place of issues and isLast, answer httpStatus 400, \
+         401, 403 or 404 when Jira refuses the search, error \"noConnector\" when you have no approved Jira connector \
+         for {site}, or error \"failed\" when the connector fails. Keep tokens and credentials out of the answer.",
+        id = req.id,
+        key = req.key,
+        site = req.site,
+        url = req.url,
+        max = MAX_CANDIDATES,
+    )
+}
+
+fn read_text(req: &JiraRequest, lead: &str) -> String {
     format!(
         "{lead}Jira read request {id}: the service can't read {key} on {site}. Read {url} through your approved \
          Jira connector, then answer in execute:\n\
@@ -174,24 +284,48 @@ fn ask_text(req: &JiraRequest, again: bool) -> String {
 impl Wf {
     pub(crate) async fn no_jira_access(&self, target: &Target, why: String, asker: Option<&str>) -> Result<JiraRead> {
         self.forget_jira_unless(&target.id, CONNECTOR);
+        self.ask_connector(&target.id, &target.url, why, asker, |reason, detail| target.inaccessible(reason, detail))
+            .await
+    }
+
+    pub(crate) async fn no_jira_search_access(
+        &self,
+        scope: &Scope,
+        why: String,
+        asker: Option<&str>,
+    ) -> Result<JiraSearch> {
+        let (id, url) = (&scope.target.id, &scope.target.url);
+        self.ask_connector(id, url, why, asker, |reason, detail| scope.inaccessible(reason, detail)).await
+    }
+
+    async fn ask_connector<T: Kept>(
+        &self,
+        id: &JiraRef,
+        url: &str,
+        why: String,
+        asker: Option<&str>,
+        inaccessible: impl Fn(Reason, String) -> T,
+    ) -> Result<T> {
         let now = self.clock.now();
         let fresh_after = now.as_millisecond() - ANSWER_FRESH.as_millis() as i64;
-        let stored = self.stored_answer(&target.id)?;
+        let stored = self.stored_answer::<T>(id)?;
         if let Some((at, answer)) = &stored
             && *at > fresh_after
         {
             return Ok(served(answer.read.clone(), now));
         }
-        let Some(thread) = asker else { return Ok(target.inaccessible(Reason::NoAccess, why)) };
+        let noun = T::KIND.noun();
+        let Some(thread) = asker else { return Ok(inaccessible(Reason::NoAccess, why)) };
         let Some(binding) = self.open_binding(thread)? else {
-            let detail = format!("{why}; {thread} has no open link, so no agent was asked to read it");
-            return Ok(target.inaccessible(Reason::NoAccess, detail));
+            let detail = format!("{why}; {thread} has no open link, so no agent was asked to {noun} it");
+            return Ok(inaccessible(Reason::NoAccess, detail));
         };
         let at = self.now();
         let ask = JiraAsk {
-            site: &target.id.site,
-            key: &target.id.key,
-            url: &target.url,
+            kind: T::KIND,
+            site: &id.site,
+            key: &id.key,
+            url,
             thread,
             binding,
             at: at.as_str(),
@@ -206,34 +340,34 @@ impl Wf {
             opened = self.store.jira_request_open(&ask, MAX_PENDING)?;
         }
         let req = match opened {
-            JiraOpened::Answered(raw) => return Ok(served(serde_json::from_str::<Answer>(&raw)?.read, now)),
+            JiraOpened::Answered(raw) => return Ok(served(serde_json::from_str::<Answer<T>>(&raw)?.read, now)),
             JiraOpened::Open(req) => req,
             JiraOpened::New(req) => {
                 if !self.ask_jira(&req).await? {
                     let detail =
                         format!("{why}; {thread}'s link closed, or its request was dropped, before it was asked");
-                    return Ok(target.inaccessible(Reason::NoAccess, detail));
+                    return Ok(inaccessible(Reason::NoAccess, detail));
                 }
                 req
             }
             JiraOpened::Full => {
                 let detail =
-                    format!("{why}; {MAX_PENDING} Jira read requests already wait on agents, so none was asked");
-                return Ok(target.inaccessible(Reason::NoAccess, detail));
+                    format!("{why}; {MAX_PENDING} Jira {noun} requests already wait on agents, so none was asked");
+                return Ok(inaccessible(Reason::NoAccess, detail));
             }
         };
         let label = self.store.link_get(&req.thread)?.map_or_else(|| req.thread.clone(), |l| l.label);
         let detail =
-            format!("{why}; asked {label} to read it through its approved Jira connector (request {})", req.id);
+            format!("{why}; asked {label} to {noun} it through its approved Jira connector (request {})", req.id);
         let read = match stored.and_then(|(_, answer)| answer.good) {
             Some(good) => stale_from(good, Reason::Requested, detail, now),
-            None => target.inaccessible(Reason::Requested, detail),
+            None => inaccessible(Reason::Requested, detail),
         };
-        Ok(JiraRead { request: Some(req.id), ..read })
+        Ok(read.asked(req.id))
     }
 
-    fn stored_answer(&self, id: &JiraRef) -> Result<Option<(i64, Answer)>> {
-        let Some((at, raw)) = self.store.jira_answer_get(&id.site, &id.key)? else { return Ok(None) };
+    fn stored_answer<T: Kept>(&self, id: &JiraRef) -> Result<Option<(i64, Answer<T>)>> {
+        let Some((at, raw)) = self.store.jira_answer_get(T::KIND, &id.site, &id.key)? else { return Ok(None) };
         Ok(Some((at, serde_json::from_str(&raw)?)))
     }
 
@@ -285,9 +419,11 @@ impl Wf {
     pub(crate) fn resend_jira_requests(&self, actions: &mut Vec<String>) -> Result<()> {
         let started = self.started.as_millisecond();
         for req in self.store.jira_requests()? {
+            let noun = req.kind().noun();
             if !self.still_asked(&req)? {
                 self.store.jira_request_drop(&req.id)?;
-                actions.push(format!("dropped Jira read request {}: {}'s link closed or rejoined", req.id, req.thread));
+                actions
+                    .push(format!("dropped Jira {noun} request {}: {}'s link closed or rejoined", req.id, req.thread));
                 continue;
             }
             if req.sent_at >= started {
@@ -300,14 +436,25 @@ impl Wf {
                 continue;
             }
             if self.queue_jira_wake(&req, true)?.is_some() {
-                actions.push(format!("re-sent Jira read request {} to {}", req.id, req.thread));
+                actions.push(format!("re-sent Jira {noun} request {} to {}", req.id, req.thread));
             }
         }
         Ok(())
     }
 
     pub(crate) async fn jira_answer(&self, me: &str, a: AnswerArgs) -> Result<Value> {
+        match JiraKind::of(&a.request) {
+            Some(JiraKind::Search) => self.answer_jira_search(me, a).await,
+            _ => self.answer_jira_read(me, a).await,
+        }
+    }
+
+    async fn answer_jira_read(&self, me: &str, a: AnswerArgs) -> Result<Value> {
         let id = a.request.as_str();
+        if a.issues.is_some() || a.is_last.is_some() {
+            let detail = "issues and isLast answer a Jira search request (js-<n>); a read request takes issue".into();
+            return Ok(refused(id, "malformed", detail));
+        }
         let given = [a.issue.is_some(), a.http_status.is_some(), a.error.is_some()];
         if given.iter().filter(|g| **g).count() != 1 {
             return Ok(refused(id, "malformed", "give exactly one of issue, httpStatus or error".into()));
@@ -336,31 +483,10 @@ impl Wf {
         {
             return Ok(refused(id, "malformed", format!("httpStatus {code} is not an HTTP status")));
         }
-        let Some(req) = self.store.jira_request_get(id)? else {
-            let detail =
-                format!("no Jira read request {id} waits on an answer; it was answered or dropped, or never made");
-            return Ok(refused(id, "unknownRequest", detail));
+        let req = match self.asked_request(me, id, JiraKind::Read, &a.site, &a.reference)? {
+            Ok(req) => req,
+            Err(refusal) => return Ok(refusal),
         };
-        if req.thread != me {
-            let detail =
-                format!("request {id} asked {}, not this thread, so only {} can answer it", req.thread, req.thread);
-            return Ok(refused(id, "notAsked", detail));
-        }
-        if !self.still_asked(&req)? {
-            self.store.jira_request_drop(id)?;
-            let detail = format!(
-                "request {id} was asked before this thread's link closed or rejoined, so it was dropped; the next read asks again"
-            );
-            return Ok(refused(id, "notAsked", detail));
-        }
-        if jira_site(&a.site).as_deref() != Some(req.site.as_str()) {
-            let detail = format!("request {id} is for site {}, not {:?}", req.site, a.site);
-            return Ok(refused(id, "wrongSite", detail));
-        }
-        if !names_ticket(&a.reference, &req) {
-            let detail = format!("request {id} is for {} ({}), not {:?}", req.key, req.url, a.reference);
-            return Ok(refused(id, "wrongRef", detail));
-        }
         if let Some(why) = a.issue.as_ref().and_then(|issue| self_elsewhere(issue, &req.site)) {
             return Ok(refused(id, "wrongSite", format!("request {id} is for site {}, and {why}", req.site)));
         }
@@ -368,42 +494,176 @@ impl Wf {
             return Ok(refused(id, "wrongRef", format!("request {id} is for {}, and {why}", req.key)));
         }
         let target = Target { id: JiraRef { site: req.site.clone(), key: req.key.clone() }, url: req.url.clone() };
-        let prior = self.stored_answer(&target.id)?.and_then(|(_, answer)| answer.good);
+        let prior = self.stored_answer::<JiraRead>(&target.id)?.and_then(|(_, answer)| answer.good);
         let fetched = match (a.issue, a.http_status, a.error) {
             (Some(issue), ..) => Some(Fetched::Issue(issue)),
             (_, Some(code), _) => Some(Fetched::Status(code)),
             (.., Some(ConnectorError::Failed)) => Some(Fetched::NotRun("the agent's Jira connector failed".into())),
             _ => None,
         };
-        let now = self.clock.now();
         let read = match fetched {
             Some(fetched) => mark_truncated(self.judge_jira(&target, Via::Connector, None, fetched), cut),
-            None => {
-                let label = self.store.link_get(me)?.map_or_else(|| me.to_string(), |l| l.label);
-                let detail = format!("{label} has no approved Jira connector for {}", req.site);
-                target.inaccessible(Reason::NoAccess, detail)
-            }
+            None => target.inaccessible(Reason::NoAccess, self.no_connector(me, &req.site)?),
         };
-        let unreachable = read.reason == Some(Reason::Unreachable);
+        self.keep_answer(id, read, prior)
+    }
+
+    async fn answer_jira_search(&self, me: &str, a: AnswerArgs) -> Result<Value> {
+        let id = a.request.as_str();
+        if a.issue.is_some() || a.truncated.is_some() {
+            let detail =
+                "issue and truncated answer a Jira read request (jr-<n>); a search request takes issues and isLast"
+                    .into();
+            return Ok(refused(id, "malformed", detail));
+        }
+        let given = [a.issues.is_some(), a.http_status.is_some(), a.error.is_some()];
+        if given.iter().filter(|g| **g).count() != 1 {
+            return Ok(refused(id, "malformed", "give exactly one of issues, httpStatus or error".into()));
+        }
+        if a.issues.is_some() != a.is_last.is_some() {
+            return Ok(refused(id, "malformed", "isLast goes with issues, and only with issues".into()));
+        }
+        if let Some(issues) = &a.issues {
+            let size = serde_json::to_vec(issues)?.len();
+            if size > MAX_ANSWER {
+                let detail = format!(
+                    "the issues are {size} bytes as JSON, over the {MAX_ANSWER}-byte bound; pass only each issue's id, key, self and the fields summary and status, and at most {MAX_CANDIDATES} issues"
+                );
+                return Ok(refused(id, "tooLarge", detail));
+            }
+            if let Some(n) = issues.iter().position(|issue| issue["key"].as_str().is_none()) {
+                let detail = format!("issues[{n}] must be an issue from Jira's REST answer, an object with its key");
+                return Ok(refused(id, "malformed", detail));
+            }
+        }
+        if let Some(code) = a.http_status
+            && !(100..600).contains(&code)
+        {
+            return Ok(refused(id, "malformed", format!("httpStatus {code} is not an HTTP status")));
+        }
+        let req = match self.asked_request(me, id, JiraKind::Search, &a.site, &a.reference)? {
+            Ok(req) => req,
+            Err(refusal) => return Ok(refusal),
+        };
+        let map = JiraRef { site: req.site.clone(), key: req.key.clone() };
+        let scope = Scope::of(&map)?;
+        for issue in a.issues.iter().flatten() {
+            let key = issue["key"].as_str().unwrap_or_default();
+            if let Some(why) = self_elsewhere(issue, &req.site) {
+                let detail = format!("request {id} is for site {}, and for {key} {why}", req.site);
+                return Ok(refused(id, "wrongSite", detail));
+            }
+            if let Some(why) = self_other_issue(issue) {
+                return Ok(refused(id, "wrongRef", format!("request {id} searched for {}, and {why}", req.key)));
+            }
+            if jira_key(key).and_then(|key| Backlinks::of(&key)).is_none_or(|b| b.project != scope.query.project) {
+                let detail = format!(
+                    "request {id} searches only project {}, and {key:?} is not an issue key in it; run the JQL the request gave",
+                    scope.query.project
+                );
+                return Ok(refused(id, "wrongProject", detail));
+            }
+        }
+        let prior = self.stored_answer::<JiraSearch>(&map)?.and_then(|(_, answer)| answer.good);
+        let now = self.clock.now();
+        let search = match (a.issues, a.is_last, a.http_status, a.error) {
+            (Some(issues), Some(last), ..) => {
+                let mut gather = Gather::new(&scope, Via::Connector);
+                if let Err(detail) = gather.take(&issues) {
+                    return Ok(refused(id, "wrongSite", detail));
+                }
+                let end = match last {
+                    true => End::Last,
+                    false => End::Stopped("the agent's Jira connector stopped before Jira's last page".into()),
+                };
+                gather.finish(end, now)
+            }
+            (_, _, Some(code), _) => {
+                let (reason, detail) = scope.refused(Via::Connector, Fetched::Status(code));
+                scope.inaccessible(reason, detail)
+            }
+            (.., Some(ConnectorError::Failed)) => {
+                scope.inaccessible(Reason::Unreachable, "the agent's Jira connector failed".into())
+            }
+            _ => scope.inaccessible(Reason::NoAccess, self.no_connector(me, &req.site)?),
+        };
+        self.keep_answer(id, search, prior)
+    }
+
+    fn asked_request(
+        &self,
+        me: &str,
+        id: &str,
+        kind: JiraKind,
+        site: &str,
+        reference: &str,
+    ) -> Result<Result<JiraRequest, Value>> {
+        let Some(req) = self.store.jira_request_get(id)?.filter(|req| req.kind() == kind) else {
+            let detail = format!(
+                "no Jira {} request {id} waits on an answer; it was answered or dropped, or never made",
+                kind.noun()
+            );
+            return Ok(Err(refused(id, "unknownRequest", detail)));
+        };
+        if req.thread != me {
+            let detail =
+                format!("request {id} asked {}, not this thread, so only {} can answer it", req.thread, req.thread);
+            return Ok(Err(refused(id, "notAsked", detail)));
+        }
+        if !self.still_asked(&req)? {
+            self.store.jira_request_drop(id)?;
+            let detail = format!(
+                "request {id} was asked before this thread's link closed or rejoined, so it was dropped; the next {} asks again",
+                kind.noun()
+            );
+            return Ok(Err(refused(id, "notAsked", detail)));
+        }
+        if jira_site(site).as_deref() != Some(req.site.as_str()) {
+            let detail = format!("request {id} is for site {}, not {site:?}", req.site);
+            return Ok(Err(refused(id, "wrongSite", detail)));
+        }
+        if !names_ticket(reference, &req) {
+            let detail = format!("request {id} is for {} ({}), not {reference:?}", req.key, req.url);
+            return Ok(Err(refused(id, "wrongRef", detail)));
+        }
+        Ok(Ok(req))
+    }
+
+    fn no_connector(&self, me: &str, site: &str) -> Result<String> {
+        let label = self.store.link_get(me)?.map_or_else(|| me.to_string(), |l| l.label);
+        Ok(format!("{label} has no approved Jira connector for {site}"))
+    }
+
+    fn keep_answer<T: Kept>(&self, id: &str, read: T, prior: Option<T>) -> Result<Value> {
+        let now = self.clock.now();
+        let unreachable = read.reason() == Some(Reason::Unreachable);
         let read = match (&prior, unreachable) {
-            (Some(good), true) => stale_from(good.clone(), Reason::Unreachable, read.detail.unwrap_or_default(), now),
+            (Some(good), true) => {
+                let detail = read.detail().unwrap_or_default().to_string();
+                stale_from(good.clone(), Reason::Unreachable, detail, now)
+            }
             _ => read,
         };
-        let good = match read.verdict {
+        let good = match read.verdict() {
             Verdict::Complete | Verdict::Partial => Some(read.clone()),
             _ if unreachable => prior,
             _ => None,
         };
         let stored = serde_json::to_string(&Answer { read: read.clone(), good })?;
         match self.store.jira_answer_apply(id, now.as_millisecond(), &stored, MAX_CACHED)? {
-            JiraApplied::Taken => Ok(json!({"status": "accepted", "request": id, "read": read})),
+            JiraApplied::Taken => {
+                let mut out = json!({"status": "accepted", "request": id});
+                out[T::FIELD] = serde_json::to_value(&read)?;
+                Ok(out)
+            }
             JiraApplied::Gone => {
                 let detail = format!("request {id} was answered or dropped while this answer was checked");
                 Ok(refused(id, "unknownRequest", detail))
             }
             JiraApplied::Unbound => {
                 let detail = format!(
-                    "this thread's link closed or rejoined while the answer to {id} was checked, so it was dropped; the next read asks again"
+                    "this thread's link closed or rejoined while the answer to {id} was checked, so it was dropped; the next {} asks again",
+                    T::KIND.noun()
                 );
                 Ok(refused(id, "notAsked", detail))
             }
