@@ -1358,7 +1358,8 @@ The search is `complete` only when Jira's last page came back and nothing was
 cut, capped or left out; anything less is `partial` with a `candidates` gap,
 and a denied search is `inaccessible`. Through the CLI, only an empty page is
 the last, since Jira may send a short page while more remain, and a config
-reload between pages stops the search as `partial`. A search through the CLI
+reload, or a change to the CLI's own config file, after the first page stops
+the search as `partial`. A search through the CLI
 keeps nothing, so a Jira it can't reach makes it `inaccessible`, never
 `stale`.
 

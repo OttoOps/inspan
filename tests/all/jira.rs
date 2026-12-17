@@ -692,8 +692,16 @@ async fn a_search_pages_by_key_and_stops_when_its_access_changes() {
     release.notify_one();
     let stopped = searching.await.unwrap();
     assert_eq!((stopped.verdict, stopped.candidates.len()), (Verdict::Partial, SEARCH_PAGE), "{stopped:?}");
-    assert!(stopped.detail.as_deref().unwrap().contains("tracker config changed after page 1"), "{stopped:?}");
+    assert!(stopped.detail.as_deref().unwrap().contains("config changed after page 1"), "{stopped:?}");
     assert_eq!(search_calls(&h).len(), before, "no page runs on access the config took away");
+
+    let h = acme_h();
+    h.jira.put_backlinks(SITE, "PROJ-1", hits(2, SEARCH_PAGE as u32 + 2));
+    h.jira.rebind_during_next_view(SITE, Bound::To(Snapshot::new("server: elsewhere", Some("someone-else"))));
+    let rebound = search(&h).await;
+    assert_eq!((rebound.verdict, rebound.candidates.len()), (Verdict::Partial, SEARCH_PAGE), "{rebound:?}");
+    assert!(rebound.detail.as_deref().unwrap().contains("Jira CLI config changed after page 1"), "{rebound:?}");
+    assert_eq!(search_calls(&h).len(), 1, "no page runs on a CLI config that changed under the search");
 }
 
 #[tokio::test]

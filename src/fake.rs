@@ -3809,6 +3809,9 @@ impl crate::jira::Jira for FakeJira {
                 to.cli,
                 to.config.display()
             ));
+            if let Some(bound) = st.rebound.remove(to.site) {
+                st.bound.insert(to.site.to_string(), bound);
+            }
             if st.hold_after_view.remove(to.site) {
                 st.armed.insert(to.site.to_string());
             }
