@@ -31,6 +31,11 @@ const ROUTES: &[(&str, &str)] = &[
     ("DELETE", "/api/settings/workflow/tiers"),
     ("PUT", "/api/settings/workflow/repos/roles"),
     ("DELETE", "/api/settings/workflow/repos/roles"),
+    ("GET", "/api/settings/typesafe-key"),
+    ("HEAD", "/api/settings/typesafe-key"),
+    ("PUT", "/api/settings/typesafe-key"),
+    ("DELETE", "/api/settings/typesafe-key"),
+    ("POST", "/api/settings/typesafe-key/test"),
 ];
 
 struct Board {
@@ -174,7 +179,7 @@ impl Remote {
     async fn allowed(&self) {
         for route in Remote::routes() {
             self.signed_in(&route, 200).await;
-            for (method, path) in ROUTES.iter().filter(|(m, _)| !matches!(*m, "PUT" | "DELETE")) {
+            for (method, path) in ROUTES.iter().filter(|(m, _)| !matches!(*m, "PUT" | "DELETE" | "POST")) {
                 let r = self.send(&route, method, path).send().await.unwrap();
                 assert_eq!(r.status(), 200, "{method} {path}");
             }

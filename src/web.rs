@@ -26,7 +26,7 @@ use crate::board_workflow::{
 };
 use crate::clock::iso;
 use crate::config::{BoardRemoteConfig, RemoteMode, RemoteOrigin};
-use crate::config_edit::{Rejected, Stale};
+use crate::config_edit::{FieldError, Rejected, Stale};
 use crate::contexts::{ContextBody, ContextDeleted, ContextError, ContextList, ContextSaved};
 use crate::flow_bulk::BulkFlowArgs;
 use crate::flow_run::{RunAction, RunArgs};
@@ -38,6 +38,7 @@ use crate::server::{RequestKind, SingleHeader, classify_request, is_own_loopback
 use crate::settings::SettingsBody;
 use crate::store::{LaunchModel, ModelOverrides};
 use crate::theme::openvsx::{INSTALL_BODY_MAX as OPENVSX_BODY_LIMIT, OpenVsxError, OpenVsxInstallBody};
+use crate::typesafe_key::{KeyRefused, TypesafeKeyBody};
 
 mod app;
 mod voice;
@@ -2056,6 +2057,10 @@ async fn get_settings(State(web): State<Web>) -> Response {
 }
 
 async fn put_settings(State(web): State<Web>, remote: Option<Extension<SettingsLogin>>, raw: Bytes) -> Response {
+    if let Some(field) = std::str::from_utf8(&raw).ok().and_then(crate::typesafe::repeated_in_settings) {
+        let message = format!("{field} appears more than once");
+        return settings_failed(&web.app, Rejected { errors: vec![FieldError { field, message }] }.into());
+    }
     let b: SettingsBody = match body(&raw) {
         Ok(b) => b,
         Err(e) => return error(StatusCode::BAD_REQUEST, e),
@@ -2069,6 +2074,59 @@ async fn put_settings(State(web): State<Web>, remote: Option<Extension<SettingsL
         }
         Err(e) => settings_failed(&web.app, e),
     }
+}
+
+fn key_failed(app: &App, e: anyhow::Error) -> Response {
+    match e.downcast_ref::<KeyRefused>() {
+        Some(refused) if refused.is_conflict() => error(StatusCode::CONFLICT, refused.to_string()),
+        Some(refused) => error(StatusCode::UNPROCESSABLE_ENTITY, refused.to_string()),
+        None => settings_failed(app, e),
+    }
+}
+
+fn log_remote_key(remote: Option<Extension<SettingsLogin>>, what: &str) {
+    if let Some(Extension(SettingsLogin(login))) = remote {
+        tracing::info!(login = %login, "remote board TypeSafe key {what}");
+    }
+}
+
+async fn get_typesafe_key(State(web): State<Web>) -> Response {
+    match web.app.wf.typesafe_key_status().await {
+        Ok(status) => json_ok(StatusCode::OK, json!(status)),
+        Err(e) => key_failed(&web.app, e),
+    }
+}
+
+async fn put_typesafe_key(State(web): State<Web>, remote: Option<Extension<SettingsLogin>>, raw: Bytes) -> Response {
+    let parsed = serde_json::from_slice::<Value>(&raw).ok().filter(Value::is_object);
+    let Some(b) = parsed.and_then(|v| serde_json::from_value::<TypesafeKeyBody>(v).ok()) else {
+        return error(StatusCode::BAD_REQUEST, r#"bad request body: send {"key": "<the API key>"}"#);
+    };
+    match web.app.wf.set_typesafe_key(b).await {
+        Ok(status) => {
+            log_remote_key(remote, "saved");
+            json_ok(StatusCode::OK, json!(status))
+        }
+        Err(e) => key_failed(&web.app, e),
+    }
+}
+
+async fn delete_typesafe_key(State(web): State<Web>, remote: Option<Extension<SettingsLogin>>) -> Response {
+    match web.app.wf.remove_typesafe_key().await {
+        Ok(status) => {
+            log_remote_key(remote, "removed");
+            json_ok(StatusCode::OK, json!(status))
+        }
+        Err(e) => {
+            log_remote_key(remote, "removal failed");
+            key_failed(&web.app, e)
+        }
+    }
+}
+
+async fn test_typesafe_key(State(web): State<Web>) -> Response {
+    let tested = web.app.wf.test_typesafe_key().await;
+    json_ok(StatusCode::OK, web.app.redact_value(json!(tested)))
 }
 
 async fn get_workflow(State(web): State<Web>) -> Response {
@@ -2255,6 +2313,8 @@ pub fn routes(app: Arc<App>, port: u16) -> Router {
     let settings = Router::new()
         .route("/api/settings", get(get_settings).put(put_settings))
         .route("/api/settings/pools", get(get_settings_pools))
+        .route("/api/settings/typesafe-key", get(get_typesafe_key).put(put_typesafe_key).delete(delete_typesafe_key))
+        .route("/api/settings/typesafe-key/test", post(test_typesafe_key))
         .route("/api/settings/workflow", get(get_workflow))
         .route("/api/settings/workflow/tiers", put(put_workflow_tier).delete(delete_workflow_tier))
         .route("/api/settings/workflow/{slot}", put(put_workflow_slot).delete(delete_workflow_slot))

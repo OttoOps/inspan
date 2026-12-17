@@ -16,6 +16,7 @@ use crate::flow_bulk::{BulkFlowArgs, BulkFlowResponse};
 use crate::routing::UsageStats;
 use crate::settings::{Saved, SettingsBody, SettingsView};
 use crate::theme::openvsx::{OpenVsxInstall, OpenVsxInstallBody, OpenVsxSearch};
+use crate::typesafe_key::{TypesafeKeyBody, TypesafeKeyStatus, TypesafeKeyTest};
 use crate::web::VoiceStatus;
 
 const WRITE: &str = "INSPAN_WRITE_BINDINGS";
@@ -60,6 +61,9 @@ fn export(dir: &Path) -> Result<(), ExportError> {
     OpenVsxInstallBody::export_all(&cfg)?;
     UpdateStarted::export_all(&cfg)?;
     UpdateRefused::export_all(&cfg)?;
+    TypesafeKeyStatus::export_all(&cfg)?;
+    TypesafeKeyBody::export_all(&cfg)?;
+    TypesafeKeyTest::export_all(&cfg)?;
     Ok(())
 }
 

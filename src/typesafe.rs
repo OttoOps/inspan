@@ -85,7 +85,7 @@ const FIRST_BACKOFF: Duration = Duration::from_millis(250);
 const MAX_BACKOFF: Duration = Duration::from_secs(2);
 const MIN_ATTEMPT: Duration = Duration::from_millis(100);
 const DETAIL_CHARS: usize = 500;
-const KEY_RULE: &str =
+pub(crate) const KEY_RULE: &str =
     "must be exactly one ${file:...} or ${env:...} reference, never the key itself or text around a reference";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -245,6 +245,47 @@ pub fn repeated_field(text: &str) -> Option<String> {
     let mut found = None;
     let _ = serde_json::Deserializer::from_str(text).deserialize_any(TopLevel(&mut found));
     found
+}
+
+/// A Settings save carries the config under `file`, where a repeated field would be dropped the same way.
+pub fn repeated_in_settings(text: &str) -> Option<String> {
+    let mut found = None;
+    let _ = serde_json::Deserializer::from_str(text).deserialize_any(SettingsSave(&mut found));
+    found
+}
+
+struct SettingsSave<'a>(&'a mut Option<String>);
+
+impl<'de> Visitor<'de> for SettingsSave<'_> {
+    type Value = ();
+
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("a settings save")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+        while let Some(name) = map.next_key::<String>()? {
+            if name == "file" {
+                map.next_value_seed(SavedFile(&mut *self.0))?;
+                if self.0.is_some() {
+                    return Ok(());
+                }
+            } else {
+                map.next_value::<IgnoredAny>()?;
+            }
+        }
+        Ok(())
+    }
+}
+
+struct SavedFile<'a>(&'a mut Option<String>);
+
+impl<'de> DeserializeSeed<'de> for SavedFile<'_> {
+    type Value = ();
+
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<(), D::Error> {
+        d.deserialize_any(TopLevel(self.0))
+    }
 }
 
 struct TopLevel<'a>(&'a mut Option<String>);
@@ -846,8 +887,13 @@ fn transport(e: &reqwest::Error) -> TypesafeError {
 }
 
 fn api_key(config: &TypesafeConfig) -> Result<Secret, TypesafeError> {
+    read_key(config.api_key.as_deref())
+}
+
+/// Resolves a key reference fresh, the way every call does.
+pub(crate) fn read_key(raw: Option<&str>) -> Result<Secret, TypesafeError> {
     let no_key = |reason: String| TypesafeError::NoKey { reason };
-    let raw = config.api_key.as_deref().ok_or_else(|| no_key("typesafe.apiKey is not set".into()))?;
+    let raw = raw.ok_or_else(|| no_key("typesafe.apiKey is not set".into()))?;
     let reference = sole_reference(raw).ok_or_else(|| no_key(format!("typesafe.apiKey {KEY_RULE}")))?;
     let secret = resolve_reference(&reference).map_err(|why| no_key(format!("typesafe.apiKey: {why}")))?;
     let key = secret.expose().trim();
