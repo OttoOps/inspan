@@ -16,7 +16,7 @@ pub const REREAD_CLOSED: SignedDuration = SignedDuration::from_hours(6);
 
 /// The most issues one pass asks GitHub about, all under one owner, in one query.
 pub const ASKS_PER_PASS: usize = 100;
-pub const REPOS_PER_PASS: usize = 50;
+pub const REPOS_PER_PASS: usize = 20;
 
 /// A thread reports an issue right after filing it, so the first read of a report with no node id
 /// accepts only an issue GitHub created up to this long before the report.
@@ -726,7 +726,7 @@ mod tests {
     }
 
     #[test]
-    fn a_query_names_at_most_fifty_repositories_and_fills_up_within_them() {
+    fn a_query_names_few_enough_repositories_and_fills_up_within_them() {
         let mut reports: Vec<(String, NewIssue)> =
             (0..REPOS_PER_PASS + 10).map(|n| keyed(&format!("acme/r{n:02}"), 1)).collect();
         let mut later = keyed("acme/r00", 2);

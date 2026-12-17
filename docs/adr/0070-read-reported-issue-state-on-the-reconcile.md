@@ -48,11 +48,13 @@ failing waits its turn like the others. A check groups the due reports by the
 owner each is asked under and reads one owner, the next one in name order on
 each check, so every owner gets a turn. It sends that owner's due reports,
 the one that has waited longest first, from its last read or, before any
-read, from its filing time, as at most 100 asks in at most 50 repositories in
+read, from its filing time, as at most 100 asks in at most 20 repositories in
 one GraphQL query, run in the scope of the repositories it names. A read that
 has no answer after 60 seconds, choosing its credentials included, fails
-every ask in it. The 50 match the closing read's batch, so the App's checks
-of which repositories it can reach fit in those 60 seconds.
+every ask in it. With a selected-repository installation, the App checks
+each repository it hasn't checked in the last 15 minutes, one at a time, and
+a renamed repository takes two requests. At 700 ms a request, 20
+repositories take 28 seconds, which leaves the query room in the 60.
 
 `CodeHost::issue_states` reads an issue by its node id once a read has
 verified one, and otherwise by the `owner/repo` and number from
