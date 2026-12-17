@@ -546,6 +546,7 @@ pub struct Wf {
     pub(crate) sentinels: Sentinels,
     pub(crate) updater: Mutex<Option<Arc<crate::board_update::Updater>>>,
     pub(crate) update_watch: std::sync::atomic::AtomicBool,
+    pub(crate) unridden: Mutex<Option<Arc<crate::unridden::Manager>>>,
     pub(crate) me: std::sync::Weak<Wf>,
 }
 
@@ -754,6 +755,7 @@ impl Wf {
             sentinels: Sentinels::new(),
             updater: Mutex::new(None),
             update_watch: std::sync::atomic::AtomicBool::new(false),
+            unridden: Mutex::new(None),
         })
     }
 

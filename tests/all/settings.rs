@@ -40,6 +40,13 @@ const ROUTES: &[(&str, &str)] = &[
     ("PUT", "/api/settings/typesafe-key"),
     ("DELETE", "/api/settings/typesafe-key"),
     ("POST", "/api/settings/typesafe-key/test"),
+    ("GET", "/api/settings/unridden"),
+    ("HEAD", "/api/settings/unridden"),
+    ("POST", "/api/settings/unridden/install"),
+    ("POST", "/api/settings/unridden/cancel"),
+    ("PUT", "/api/settings/unridden/active"),
+    ("DELETE", "/api/settings/unridden/models/e4b"),
+    ("DELETE", "/api/settings/unridden"),
 ];
 
 struct Board {

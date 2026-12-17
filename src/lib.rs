@@ -98,6 +98,8 @@ pub mod types;
 pub mod typesafe;
 pub mod typesafe_key;
 pub mod typesafe_sandbox;
+pub mod unridden;
+pub mod unridden_pins;
 pub mod upgrade;
 pub mod upstream;
 pub mod usage;

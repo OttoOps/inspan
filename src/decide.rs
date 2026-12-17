@@ -6,6 +6,7 @@ use serde_json::{Map, Value};
 
 use crate::t3::BoxFut;
 use crate::typesafe::{Answer, Ask, NoulCriteria, Question, TypesafeConfig, TypesafeError};
+use crate::unridden::Installed;
 use crate::usage::DecisionKey;
 use crate::wf::Wf;
 
@@ -205,9 +206,22 @@ impl Decider for Typesafe<'_> {
     }
 }
 
-/// The local provider until the managed Unridden runtime is installed. It holds no TypeSafe config, so it can't
+/// The local provider until inspan runs the managed Unridden runtime. It holds no TypeSafe config, so it can't
 /// read or send the hosted key.
-struct Unridden;
+struct Unridden {
+    installed: Option<Installed>,
+}
+
+impl Unridden {
+    fn reason(&self) -> String {
+        match &self.installed {
+            None => "Unridden is not installed".into(),
+            Some(i) => {
+                format!("Unridden {} with {} is installed, but this inspan cannot run it yet", i.version, i.model)
+            }
+        }
+    }
+}
 
 impl Decider for Unridden {
     fn provider(&self) -> DecisionProvider {
@@ -215,7 +229,8 @@ impl Decider for Unridden {
     }
 
     fn decide(&self, _: Decide) -> BoxFut<'_, Result<Decision, DecideError>> {
-        Box::pin(async { Err(DecideError::Unavailable { reason: "Unridden is not installed".into() }) })
+        let reason = self.reason();
+        Box::pin(async { Err(DecideError::Unavailable { reason }) })
     }
 }
 
@@ -238,7 +253,7 @@ impl Wf {
         match config.decision_provider() {
             DecisionProvider::Off => Box::new(Off),
             DecisionProvider::Typesafe => Box::new(Typesafe { wf: self, config: config.typesafe.clone() }),
-            DecisionProvider::Unridden => Box::new(Unridden),
+            DecisionProvider::Unridden => Box::new(Unridden { installed: self.unridden_installed() }),
         }
     }
 
