@@ -431,13 +431,12 @@ describe("launch overrides", () => {
 
   it("shows direct reserve warnings on the row and in the editor without blocking saves", async () => {
     const user = userEvent.setup();
-    const low = choice({ ...checked, source: "user project override", status: "reserve", reason: "inside its 10% reserve with 6% left" });
+    const low = choice({ ...checked, source: "user project override", status: "reserve", reserve: 10, usageLeft: 6, reason: "inside its 10% reserve with 6% left" });
     const pool = choice({ ...low, mode: "pool", pool: "fast" });
     const project = target("project", "p2", { label: entry.label, ticket: role(choice(), low), worker: role(choice(), pool) });
     const repo = target("repo", "acme/widgets", { ticket: role(choice({ ...low, error: "Model unavailable" })) });
     await setup({}, {}, models({
       launchOverrides: { targets: [project, repo], problems: [] },
-      repoOverrides: [{ ...low, title: "widgets", projectId: "p2", usageLeft: 6, reserve: 10 }],
     }));
     await user.click(screen.getByText("Repository and project overrides (2)"));
     const row = screen.getByRole("button", { name: /widgets · p2/ });

@@ -448,7 +448,7 @@ async function serveOverrides(page: Page) {
     ["project:gone:ticket", choice({ source: "user project override", error: "Retired model unavailable" })],
   ]);
   const defaults = { ticket: choice(MODELS.ticket), worker: choice() };
-  const checked = choice({ ...MODELS.ticket, effort: "low", source: ".inspan.json", status: "reserve", reason: "inside its 10% reserve with 6% left" });
+  const checked = choice({ ...MODELS.ticket, effort: "low", source: ".inspan.json", status: "reserve", usageLeft: 6, reserve: 10, reason: "inside its 10% reserve with 6% left" });
   function view() {
     const repo = target("repo", remote.path, { projects: projects.slice(0, 2) });
     const targets = projects.map(({ id, title, remote }) => target("project", id, {
@@ -469,7 +469,7 @@ async function serveOverrides(page: Page) {
     targets.push(repo, target("repo", "other/widgets"), target("repo", "gitlab.example/acme/widgets"));
     return {
       ...MODELS, ...defaults, projects, modelsRev: rev, modelsSession: session,
-      repoOverrides: targets.slice(0, 2).map((t) => ({ ...t.ticket.effective, projectId: t.key, title: t.title, repo: t.repo, usageLeft: 6, reserve: 10 })),
+      repoOverrides: targets.slice(0, 2).map((t) => ({ ...t.ticket.effective, projectId: t.key, title: t.title, repo: t.repo })),
       pools: [{ name: "fast", strategy: "first", members: [{ instanceId: "codex-a" }] }],
       launchOverrides: { targets, problems: [] },
     };
@@ -489,6 +489,41 @@ async function serveOverrides(page: Page) {
   });
   return { sent, restart() { session = "after"; rev = 1; } };
 }
+
+test("refreshes a profile-only reserve warning while editing a project", async ({ page }) => {
+  await page.clock.install();
+  await serve(page);
+  let left = 40;
+  await page.route(/\/api\/models$/, (route) => {
+    const profile = choice({
+      ...MODELS.ticket, instanceId: "codex-b", provider: "codex-b", source: "profile docs",
+      reserve: 10, usageLeft: left, status: left <= 10 ? "reserve" : null,
+    });
+    const worker = role(choice({ mode: "pool", pool: "fast" }));
+    worker.profiles = [{ name: "docs", source: "user", choice: profile }];
+    const project = target("project", "widgets", { ticket: role(choice(MODELS.ticket)), worker });
+    return route.fulfill({ json: {
+      ...MODELS, modelsRev: 1, pools: [{ name: "fast" }],
+      launchOverrides: { targets: [project], problems: [] },
+    } });
+  });
+  await page.goto("./");
+  await fromMenu(page, "Settings");
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await dialog.getByText("Repository and project overrides (1)").click();
+  await dialog.getByRole("button", { name: /^widgets Project/ }).click();
+  const profile = dialog.getByText(/Profile docs/);
+  const effort = dialog.getByRole("group", { name: "Ticket", exact: true }).getByLabel("Effort");
+  await effort.selectOption("low");
+  await expect(profile).not.toContainText("At reserve");
+  left = 6;
+  await page.clock.fastForward(60_000);
+  await expect(profile).toContainText("At reserve: 6% left, 10% reserve");
+  left = 40;
+  await page.clock.fastForward(60_000);
+  await expect(profile).not.toContainText("At reserve");
+  await expect(effort).toHaveValue("low");
+});
 
 test("edits launch defaults by origin and project and updates both badges live", async ({ page }) => {
   const api = await serveOverrides(page);

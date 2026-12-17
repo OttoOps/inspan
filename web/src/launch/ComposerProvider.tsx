@@ -12,13 +12,21 @@ export type ComposerMode = "launch" | "ask";
 export const LAUNCH_POLL_MS = 2000;
 export const RESERVE_POLL_MS = 60000;
 
+function needsReserveRefresh(choice: ModelChoice | null | undefined): boolean {
+  return !!choice && choice.mode !== "pool" && ((choice.reserve ?? 0) > 0 || !!choice.error);
+}
+
 export function watchReserves(d: ModelsView | null): boolean {
   if (!d) return false;
-  const targets = [d.ticket, d.worker, d.ask, ...(d.repoOverrides ?? []), ...(d.workerRepoOverrides ?? [])].filter((t): t is ModelChoice => !!t);
-  const seen = targets.some((t) => t.mode !== "pool" && typeof t.reserve === "number" && t.reserve > 0);
-  const partial = !!(d.projectsError || d.capabilitiesError) || targets.some((t) => t.mode !== "pool" && !!t.error);
-  return seen || partial;
+  if (d.projectsError || d.capabilitiesError || [d.ticket, d.worker, d.ask].some(needsReserveRefresh)) return true;
+  if (d.repoOverrides?.some(needsReserveRefresh) || d.workerRepoOverrides?.some(needsReserveRefresh)) return true;
+  return d.launchOverrides?.targets.some(({ ticket, worker }) =>
+    [ticket, worker].some(({ effective, inherited, checkedIn, profiles }) =>
+      [effective, inherited, checkedIn].some(needsReserveRefresh) || profiles.some((p) => needsReserveRefresh(p.choice)),
+    ),
+  ) ?? false;
 }
+
 export const SLOTS: Record<ComposerMode, string> = { launch: "launch", ask: "ask" };
 
 export type OutRow =
@@ -295,7 +303,8 @@ export function ComposerProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => () => stopPolls(), [stopPolls]);
 
-  const watching = useBoard((s) => watchReserves(s.models.data));
+  const models = useBoard((s) => s.models.data);
+  const watching = useMemo(() => watchReserves(models), [models]);
   useEffect(() => {
     if (!watching || auth) return;
     const t = setInterval(() => {

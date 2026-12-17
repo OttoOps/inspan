@@ -1,5 +1,5 @@
 use inspan::config::Config;
-use inspan::fake::{project, provider};
+use inspan::fake::{FakeUsage, project, provider};
 use serde_json::{Value, json};
 
 use crate::board::{Srv, git_origin, read_workflow_config, start, write_workflow_config};
@@ -112,6 +112,37 @@ fn saved(provider: &str, model: &str) -> Value {
 
 fn pick(provider: &str, model: &str) -> Value {
     json!({"mode": "model", "provider": provider, "model": model})
+}
+
+#[tokio::test]
+async fn a_profile_only_instance_reports_its_reserve_on_both_sides_of_the_threshold() {
+    let cfg = Config::from_value(json!({"instances": {"claude-2": {"reserve": 10}}})).unwrap();
+    let s = start(H::build(Vec::new(), cfg)).await;
+    s.h.fake.set_projects(vec![project("p", &s.h.dir.path().to_string_lossy())]);
+    s.h.fake.set_providers(vec![
+        provider("claudeAgent", "claudeAgent", &[OPUS]),
+        provider("claude-2", "claudeAgent", &[HAIKU]),
+    ]);
+    let usage = std::sync::Arc::new(FakeUsage::default());
+    s.h.app.wf.set_usage_source(Some(usage.clone()));
+    write_workflow_config(
+        &s.h,
+        json!({
+            "version": 1,
+            "profiles": {"docs": {"models": {"worker": spec("claude-2", HAIKU)}}}
+        }),
+    );
+    for (left, status) in [(40.0, Value::Null), (6.0, json!("reserve"))] {
+        usage.set("claude-2", left, None);
+        let view = s.get("/api/models").await;
+        let worker = &target(&view, "project:p")["worker"];
+        assert_ne!(worker["effective"]["instanceId"], "claude-2");
+        let choice = &worker["profiles"][0]["choice"];
+        assert_eq!(choice["instanceId"], "claude-2");
+        assert_eq!(choice["reserve"], 10.0);
+        assert_eq!(choice["usageLeft"], left);
+        assert_eq!(choice["status"], status);
+    }
 }
 
 #[tokio::test]

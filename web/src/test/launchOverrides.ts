@@ -15,6 +15,8 @@ export function choice(over: Partial<LaunchChoice> = {}): LaunchChoice {
     error: null,
     status: null,
     reason: null,
+    reserve: null,
+    usageLeft: null,
     ...over,
   };
 }
