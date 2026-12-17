@@ -552,6 +552,9 @@ parent and a child, and the service keeps every link and message in its store.
 - `wf.theme.read()` and `wf.theme.propose({ theme, basedOn? })` let a thread
   read the board's color theme and propose a new one, which the user applies
   on the board. See [wf.theme](#wftheme).
+- `wf.jira.answer({ request, ref, site, issue? | httpStatus? | error? })`
+  answers a Jira read request the service sent this thread, because it had no
+  access of its own to the ticket's site. See [wf.jira.answer](#wfjiraanswer).
 
 ```js
 async () => wf.send({ kind: "note", body: "tests green at d4db97c" })
@@ -1399,6 +1402,64 @@ async () => {
   return r.status === "proposed" ? r.theme.id : r.refusals.map(f => f.message);
 }
 ```
+
+### wf.jira.answer
+
+When the service has no access to a Jira site, it can ask an agent to read a
+ticket through the agent's approved Jira connector
+([config](config.md#trackers),
+[ADR 0068](https://github.com/OttoOps/inspan/blob/main/docs/adr/0068-read-jira-through-an-approved-agent-connector.md)).
+A read made for a ticket or watcher thread stores a request, such as `jr-3`,
+and wakes that thread with an `[inspan reply from=inspan]` message that
+opens with `Jira read request jr-3`, names the ticket's browse URL and its
+site, and gives the call to answer with:
+
+```js
+async () => wf.jira.answer({
+  request: "jr-3",
+  ref: "https://jira.acme.example/jira/browse/PROJ-7",
+  site: "jira.acme.example/jira",
+  issue: { key: "PROJ-7", self: "https://jira.acme.example/jira/rest/api/2/issue/10001", fields: { /* ... */ } },
+})
+```
+
+`ref` is the request's browse URL or its key, and `site` is the request's
+site. The answer carries exactly one of these:
+
+- `issue`: Jira's REST answer for the ticket, with its `key`, its `self` URL
+  when the connector gives one, and the fields `summary`, `description`,
+  `status`, `parent`, `subtasks` and `issuelinks`. It must be at most 1 MiB as
+  JSON.
+- `httpStatus`: the HTTP status Jira refused the read with. 401 and 403 read
+  as `denied`, 404 as `missing`, and any other status as `unreachable`.
+- `error`: `"noConnector"` when the thread has no approved Jira connector for
+  that site, which reads as `noAccess`, or `"failed"` when the connector
+  failed, which reads as `unreachable`.
+
+An accepted answer returns `{ status: "accepted", request, read }`, where
+`read` is the service's read of the ticket, judged as it judges a jira-cli
+read: an answer for another key is `moved`, and a `self` URL on another site
+is `wrongSite`, unless it is Atlassian's API gateway
+(`https://api.atlassian.com/ex/jira/<cloud id>/...`), which answers for every
+Jira Cloud site. An answer with no `self` URL is taken as from the request's
+site. The request closes, and reads of that ticket serve the answer for 5
+minutes from any caller.
+
+A refused answer returns `{ status: "refused", request, reason, detail }`. It
+applies nothing, and the request stays open for a corrected answer:
+
+| `reason` | Why |
+|---|---|
+| `malformed` | Not exactly one of `issue`, `httpStatus` and `error`, an `issue` with no `key`, or a `httpStatus` outside 100 to 599. |
+| `tooLarge` | `issue` is over 1 MiB as JSON. |
+| `unknownRequest` | No open request has that id: it was answered or dropped, or never made. |
+| `notAsked` | The request asked another thread. Only that thread can answer it. |
+| `wrongSite` | `site` isn't the request's site. |
+| `wrongRef` | `ref` doesn't name the request's ticket on its site. |
+
+An argument the call doesn't know throws, so an answer can't carry anything
+past these fields. The service stores no part of the answer except the read it
+returns, and it keeps that read in memory only.
 
 ## console
 

@@ -132,6 +132,23 @@ it took to the board, or the board's answer it sent back to the worker.
   `execute` ([codemode.md, Peek a thread](codemode.md#peek-a-thread)), then
   reply, relaunch, or close the link. At the root, show it to the user as an
   action line.
+- **Jira read request** (a `reply from=inspan` whose body opens with
+  `Jira read request jr-<n>`, or `inspan restarted` when it is sent again):
+  the service can't read that Jira ticket itself. Answer it once, even
+  mid-task:
+  1. Read the browse URL it names through your approved Jira connector,
+     such as an Atlassian MCP server. With no connector for that site, skip
+     to step 2 with `error: "noConnector"`.
+  2. Call the `wf.jira.answer` line from the message with its `request`,
+     `ref` and `site` unchanged, plus one of: `issue`, Jira's REST answer
+     (`key`, `self`, and the fields `summary`, `description`, `status`,
+     `parent`, `subtasks`, `issuelinks`; drop the rest, the bound is 1 MiB);
+     `httpStatus` (401, 403 or 404) when Jira refused you; or
+     `error: "noConnector"` or `"failed"`.
+  3. On `status: "refused"`, fix what `reason` and `detail` name and call
+     again. `unknownRequest` means it is already answered or dropped: stop.
+  Never put a token or credential in the answer, and never answer a request
+  for a ticket or site other than the one you read.
 
 ## Slots
 

@@ -100,6 +100,9 @@ CREATE TABLE IF NOT EXISTS board_layouts (
   kind TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (kind, id));
 CREATE TABLE IF NOT EXISTS board_themes (
   kind TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (kind, id));
+CREATE TABLE IF NOT EXISTS jira_requests (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT, site TEXT NOT NULL, key TEXT NOT NULL, data TEXT NOT NULL,
+  UNIQUE (site, key));
 "#;
 
 fn ensure_not_joined(c: &Connection, parent: &str, label: &str) -> Result<()> {
@@ -586,6 +589,38 @@ impl AfterLaunch {
     pub fn is_empty(&self) -> bool {
         *self == AfterLaunch::default()
     }
+}
+
+pub const JIRA_REQUEST_PREFIX: &str = "jr-";
+
+fn jira_request_seq(id: &str) -> Option<i64> {
+    id.strip_prefix(JIRA_REQUEST_PREFIX)?.parse().ok().filter(|n| *n > 0)
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct JiraRequest {
+    pub id: String,
+    pub site: String,
+    pub key: String,
+    pub url: String,
+    pub thread: String,
+    pub asked_at: String,
+}
+
+pub struct JiraAsk<'a> {
+    pub site: &'a str,
+    pub key: &'a str,
+    pub url: &'a str,
+    pub thread: &'a str,
+    pub at: &'a str,
+}
+
+#[derive(Debug)]
+pub enum JiraOpened {
+    New(JiraRequest),
+    Open(JiraRequest),
+    Full,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -3729,6 +3764,59 @@ impl Store {
             st.query_map([], |r| r.get(0))?.collect()
         })?;
         raws.iter().map(|s| Ok(serde_json::from_str(s)?)).collect()
+    }
+
+    pub fn jira_request_open(&self, ask: &JiraAsk<'_>, cap: usize) -> Result<JiraOpened> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let open: Option<String> = tx
+            .query_row("SELECT data FROM jira_requests WHERE site = ?1 AND key = ?2", params![ask.site, ask.key], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        if let Some(raw) = open {
+            return Ok(JiraOpened::Open(serde_json::from_str(&raw)?));
+        }
+        let held: i64 = tx.query_row("SELECT COUNT(*) FROM jira_requests", [], |r| r.get(0))?;
+        if held as usize >= cap {
+            return Ok(JiraOpened::Full);
+        }
+        tx.execute("INSERT INTO jira_requests (site, key, data) VALUES (?1, ?2, '')", params![ask.site, ask.key])?;
+        let seq = tx.last_insert_rowid();
+        let req = JiraRequest {
+            id: format!("{JIRA_REQUEST_PREFIX}{seq}"),
+            site: ask.site.into(),
+            key: ask.key.into(),
+            url: ask.url.into(),
+            thread: ask.thread.into(),
+            asked_at: ask.at.into(),
+        };
+        tx.execute("UPDATE jira_requests SET data = ?2 WHERE seq = ?1", params![seq, serde_json::to_string(&req)?])?;
+        self.commit(tx)?;
+        Ok(JiraOpened::New(req))
+    }
+
+    pub fn jira_request_get(&self, id: &str) -> Result<Option<JiraRequest>> {
+        let Some(seq) = jira_request_seq(id) else { return Ok(None) };
+        let raw: Option<String> = self
+            .with(|c| c.query_row("SELECT data FROM jira_requests WHERE seq = ?1", [seq], |r| r.get(0)).optional())?;
+        Ok(raw.map(|s| serde_json::from_str(&s)).transpose()?)
+    }
+
+    pub fn jira_request_take(&self, id: &str) -> Result<Option<JiraRequest>> {
+        let Some(seq) = jira_request_seq(id) else { return Ok(None) };
+        let raw: Option<String> = self.with(|c| {
+            c.query_row("DELETE FROM jira_requests WHERE seq = ?1 RETURNING data", [seq], |r| r.get(0)).optional()
+        })?;
+        Ok(raw.map(|s| serde_json::from_str(&s)).transpose()?)
+    }
+
+    pub fn jira_requests(&self) -> Result<Vec<JiraRequest>> {
+        let rows: Vec<String> = self.with(|c| {
+            let mut st = c.prepare("SELECT data FROM jira_requests ORDER BY seq")?;
+            st.query_map([], |r| r.get(0))?.collect()
+        })?;
+        rows.iter().map(|s| Ok(serde_json::from_str(s)?)).collect()
     }
 
     pub fn launch_after_remove(&self, thread: &str) -> Result<bool> {
