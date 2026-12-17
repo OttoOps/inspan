@@ -196,6 +196,14 @@ async fn stale_skills_and_a_missing_rule_show_in_healthz_and_state() {
     let s = start(H::new()).await;
     let home = skills_home(&s.h);
     install_skills(&home, "0.0.1");
+    let procedure = home.join(".agents/skills/inspan-worker/procedure.md");
+    let mut old = std::fs::read(&procedure).unwrap();
+    old.extend_from_slice(b"\nA line an older release had.\n");
+    std::fs::write(&procedure, &old).unwrap();
+    let manifest = inspan::skills::Paths::under(&home, None).manifest;
+    let mut m: Value = serde_json::from_str(&std::fs::read_to_string(&manifest).unwrap()).unwrap();
+    m["files"]["inspan-worker/procedure.md"] = json!(inspan::skills::hash(&old));
+    std::fs::write(&manifest, m.to_string()).unwrap();
     setup_done(&home);
     s.h.app.wf.refresh_skills();
     let (st, health) = state_and_health(&s).await;
@@ -215,6 +223,25 @@ async fn stale_skills_and_a_missing_rule_show_in_healthz_and_state() {
         .map(|m| (m["id"].as_str().unwrap(), m["fix"].as_str().unwrap()))
         .collect();
     assert_eq!(missing, [("rule:filed-issues", "inspan skills update")], "{k}");
+}
+
+#[tokio::test]
+async fn skills_from_an_older_release_with_the_same_content_raise_no_prompt() {
+    let s = start(H::new()).await;
+    let home = skills_home(&s.h);
+    install_skills(&home, "0.0.1");
+    setup_done(&home);
+    inspan::steps::apply(&inspan::steps::Env::under(&home, None), &inspan::skills::Bundle::embedded()).unwrap();
+    s.h.app.wf.refresh_skills();
+    let (st, health) = state_and_health(&s).await;
+    let k = &health["skills"];
+    assert_eq!(k, &st["service"]["skills"]);
+    assert_eq!(k["installed"], "0.0.1", "{k}");
+    assert_eq!(
+        (k["current"].as_bool(), k["serviceStale"].as_bool(), &k["fix"], &k["fixes"]),
+        (Some(true), Some(false), &Value::Null, &json!([])),
+        "{k}"
+    );
 }
 
 #[tokio::test]

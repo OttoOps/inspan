@@ -216,7 +216,6 @@ fn an_update_to_a_new_release_writes_changed_files_and_drops_removed_ones() {
     assert_eq!(
         states,
         [
-            ("a/SKILL.md", FileState::Stale),
             ("a/one.md", FileState::Stale),
             ("a/two.md", FileState::Missing),
             ("a/gone.md", FileState::Obsolete),
@@ -242,6 +241,94 @@ fn an_update_to_a_new_release_writes_changed_files_and_drops_removed_ones() {
 }
 
 #[test]
+fn a_new_release_with_the_same_skill_content_is_current_until_its_text_changes() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = Paths::under(home.path(), None);
+    let opts = |mode| Options { mode, force: false, take_over: false };
+    skills::sync(&paths, &bundle("0.1.0", &[("a/SKILL.md", MD), ("a/one.md", "one\n")]), opts(Mode::Install)).unwrap();
+
+    let same = bundle("0.2.0", &[("a/SKILL.md", MD), ("a/one.md", "one\n")]);
+    let st = skills::status(&paths, &same).unwrap();
+    assert!(st.current, "{st:?}");
+    assert_eq!((st.installed.as_deref(), st.fix.as_deref()), (Some("0.1.0"), None));
+    assert_eq!(st.skills[0].state, SkillState::Current);
+
+    let changed = bundle("0.2.0", &[("a/SKILL.md", "---\nname: a\ndescription: d\n---\nnew body\n")]);
+    let st = skills::status(&paths, &changed).unwrap();
+    let md: Vec<_> = st.skills[0].files.iter().filter(|f| f.path == "a/SKILL.md").map(|f| f.state).collect();
+    assert_eq!(md, [FileState::Stale]);
+    assert_eq!(st.fix.as_deref(), Some("inspan skills update"));
+
+    let r = skills::sync(&paths, &same, opts(Mode::Update)).unwrap();
+    assert_eq!(r.written, ["a/SKILL.md"], "the update refreshes the stamp");
+    let md = std::fs::read_to_string(paths.dir.join("a").join("SKILL.md")).unwrap();
+    assert!(md.contains("inspan-release: \"0.2.0\""), "{md}");
+    assert!(skills::status(&paths, &same).unwrap().current);
+    let st = skills::status(&paths, &changed).unwrap();
+    let md: Vec<_> = st.skills[0].files.iter().filter(|f| f.path == "a/SKILL.md").map(|f| f.state).collect();
+    assert_eq!(md, [FileState::Stale], "the refreshed stamp is recorded, so a later change is not an edit");
+}
+
+#[test]
+fn an_edited_skill_md_from_an_older_release_still_counts_as_edited() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = Paths::under(home.path(), None);
+    let opts = |mode| Options { mode, force: false, take_over: false };
+    skills::sync(&paths, &bundle("0.1.0", &[("a/SKILL.md", MD)]), opts(Mode::Install)).unwrap();
+    let file = paths.dir.join("a").join("SKILL.md");
+    let edited = std::fs::read_to_string(&file).unwrap().replace("body", "my body");
+    std::fs::write(&file, &edited).unwrap();
+    let new = bundle("0.2.0", &[("a/SKILL.md", MD)]);
+    let st = skills::status(&paths, &new).unwrap();
+    assert_eq!(st.skills[0].state, SkillState::Edited, "{st:?}");
+    assert_eq!(skills::sync(&paths, &new, opts(Mode::Update)).unwrap().kept, ["a/SKILL.md"]);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), edited);
+}
+
+#[test]
+fn a_local_edit_a_release_adopts_stays_the_users_when_the_next_release_moves_on() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = Paths::under(home.path(), None);
+    let opts = |mode| Options { mode, force: false, take_over: false };
+    skills::sync(&paths, &bundle("0.1.0", &[("a/SKILL.md", MD)]), opts(Mode::Install)).unwrap();
+    let file = paths.dir.join("a").join("SKILL.md");
+    let edited = std::fs::read_to_string(&file).unwrap().replace("body", "my body");
+    std::fs::write(&file, &edited).unwrap();
+    let adopts = bundle("0.2.0", &[("a/SKILL.md", &MD.replace("body", "my body"))]);
+    assert!(skills::status(&paths, &adopts).unwrap().current);
+    assert!(skills::sync(&paths, &adopts, opts(Mode::Update)).unwrap().written.is_empty());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), edited);
+    let moves_on = bundle("0.3.0", &[("a/SKILL.md", &MD.replace("body", "new body"))]);
+    let st = skills::status(&paths, &moves_on).unwrap();
+    assert_eq!(st.skills[0].state, SkillState::Edited, "{st:?}");
+    assert_eq!(skills::sync(&paths, &moves_on, opts(Mode::Update)).unwrap().kept, ["a/SKILL.md"]);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), edited);
+}
+
+#[test]
+fn status_after_a_release_with_unchanged_skills_reports_them_current() {
+    let home = tempfile::tempdir().unwrap();
+    crate::board::install_skills(home.path(), "0.0.1");
+    inspan::steps::apply(&inspan::steps::Env::under(home.path(), None), &Bundle::embedded()).unwrap();
+    let release = env!("CARGO_PKG_VERSION");
+    let out = inspan(home.path(), &["skills", "status"]);
+    let shown = text(&out);
+    assert!(out.status.success(), "{shown}");
+    assert!(shown.contains("installed by inspan at release 0.0.1"), "{shown}");
+    assert_eq!(shown.matches(&format!("current ({release})")).count(), 7, "{shown}");
+    assert!(!shown.contains("fix:"), "{shown}");
+    let (ok, st) = status_json(home.path());
+    assert!(ok && st["current"] == true && st["fix"].is_null(), "{st}");
+
+    let out = inspan(home.path(), &["skills", "update"]);
+    assert!(out.status.success(), "{}", text(&out));
+    let md = std::fs::read_to_string(skills_dir(home.path()).join("inspan-worker").join("SKILL.md")).unwrap();
+    assert!(md.contains(&format!("  inspan-release: \"{release}\"\n")), "{md}");
+    let (ok, st) = status_json(home.path());
+    assert!(ok && st["installed"] == release, "{st}");
+}
+
+#[test]
 fn a_skill_dropped_from_the_release_is_removed_on_update() {
     let home = tempfile::tempdir().unwrap();
     let paths = Paths::under(home.path(), None);
@@ -256,7 +343,7 @@ fn a_skill_dropped_from_the_release_is_removed_on_update() {
     let st = skills::status(&paths, &new).unwrap();
     assert_eq!(
         st.skills.iter().map(|s| (s.name.as_str(), s.state)).collect::<Vec<_>>(),
-        [("a", SkillState::Stale), ("b", SkillState::Stale)]
+        [("a", SkillState::Current), ("b", SkillState::Stale)]
     );
     skills::sync(&paths, &new, opts).unwrap();
     assert!(!paths.dir.join("b").exists());
@@ -344,6 +431,9 @@ fn npx_skew_counts_only_the_skills_it_installed() {
     std::fs::write(&paths.lock, r#"{"version":3,"skills":{"a":{"source":"acme/widgets","commit":"abc"}}}"#).unwrap();
     let f = skills::status(&paths, &b).unwrap().foreign.unwrap();
     assert_eq!((f.skills.as_slice(), f.differing_files, f.matches_release), (&["a".to_string()][..], 0, true));
+    std::fs::write(paths.dir.join("a").join("SKILL.md"), skills::stamp(MD.as_bytes(), "0.0.9")).unwrap();
+    let f = skills::status(&paths, &b).unwrap().foreign.unwrap();
+    assert_eq!((f.differing_files, f.matches_release), (0, true), "an older release's stamp is not a difference");
 }
 
 const RENAMES: [(&str, &str); 5] = [

@@ -78,13 +78,18 @@ fn is_skill_md(path: &str) -> bool {
 pub fn stamp(text: &[u8], release: &str) -> Vec<u8> {
     let Ok(s) = std::str::from_utf8(text) else { return text.to_vec() };
     let nl = if s.contains("\r\n") { "\r\n" } else { "\n" };
-    let lines: Vec<&str> = s.split_inclusive('\n').filter(|l| !is_stamp_line(l)).collect();
+    let mut lines: Vec<&str> = s.split_inclusive('\n').collect();
     if lines.first().map(|l| l.trim_end()) != Some("---") {
         return text.to_vec();
     }
-    let Some(end) = lines.iter().skip(1).position(|l| l.trim_end() == "---").map(|i| i + 1) else {
+    let Some(mut end) = lines.iter().skip(1).position(|l| l.trim_end() == "---").map(|i| i + 1) else {
         return text.to_vec();
     };
+    let first = lines[1..end].iter().position(|l| l.trim_end() == "metadata:").map(|i| i + 2);
+    if let Some(first) = first.filter(|i| is_generated_stamp(lines[*i])) {
+        lines.remove(first);
+        end -= 1;
+    }
     let entry = format!("  {STAMP_KEY}: \"{release}\"{nl}");
     let mut out = String::with_capacity(s.len() + entry.len() + 12);
     match lines[1..end].iter().position(|l| l.trim_end() == "metadata:").map(|i| i + 1) {
@@ -102,6 +107,19 @@ pub fn stamp(text: &[u8], release: &str) -> Vec<u8> {
         }
     }
     out.into_bytes()
+}
+
+pub fn same_content(path: &str, disk: &[u8], want: &[u8]) -> bool {
+    disk == want || (is_skill_md(path) && stamp(disk, "") == stamp(want, ""))
+}
+
+fn is_generated_stamp(line: &str) -> bool {
+    let line = line.strip_suffix("\r\n").or_else(|| line.strip_suffix('\n')).unwrap_or(line);
+    let value = |k: &&str| line.strip_prefix("  ")?.strip_prefix(*k)?.strip_prefix(": \"")?.strip_suffix('"');
+    [STAMP_KEY, LEGACY_STAMP_KEY]
+        .iter()
+        .filter_map(value)
+        .any(|v| v.chars().all(|c| c.is_ascii_alphanumeric() || ".+-".contains(c)))
 }
 
 fn is_stamp_line(line: &str) -> bool {
@@ -193,6 +211,12 @@ pub struct Manifest {
 }
 
 impl Manifest {
+    fn save(&self, path: &Path) -> Result<()> {
+        let mut text = serde_json::to_string_pretty(self)?;
+        text.push('\n');
+        write_atomic(path, text.as_bytes())
+    }
+
     pub fn load(path: &Path) -> Result<Option<Manifest>> {
         match std::fs::read_to_string(path) {
             Ok(s) => {
@@ -283,11 +307,15 @@ fn on_disk(dir: &Path, rel: &str) -> PathBuf {
     rel.split('/').fold(dir.to_path_buf(), |p, part| p.join(part))
 }
 
-fn classify(disk: Option<&[u8]>, want: Option<&[u8]>, recorded: Option<&str>) -> FileState {
+fn classify(path: &str, disk: Option<&[u8]>, want: Option<&[u8]>, recorded: Option<&str>) -> FileState {
+    if let (Some(d), Some(w)) = (disk, want)
+        && same_content(path, d, w)
+    {
+        return FileState::Current;
+    }
     let disk_hash = disk.map(hash);
     match (want, disk_hash) {
         (Some(_), None) => FileState::Missing,
-        (Some(w), Some(d)) if d == hash(w) => FileState::Current,
         (Some(_), Some(d)) if recorded == Some(d.as_str()) => FileState::Stale,
         (Some(_), Some(_)) => FileState::Edited,
         (None, None) => FileState::Current,
@@ -346,14 +374,13 @@ pub fn status(paths: &Paths, bundle: &Bundle) -> Result<Status> {
             exists |= disk.is_some();
             match &manifest {
                 Some(m) => {
-                    let state = classify(disk.as_deref(), Some(want), m.files.get(rel).map(String::as_str));
+                    let state = classify(rel, disk.as_deref(), Some(want), m.files.get(rel).map(String::as_str));
                     if state != FileState::Current {
                         files.push(FileStatus { path: rel.clone(), state });
                     }
                 }
                 None if exists => {
-                    let raw = bundle.raw(rel).unwrap_or_default();
-                    if disk.as_deref() != Some(raw) && disk.as_deref() != Some(want.as_slice()) {
+                    if !disk.as_deref().is_some_and(|d| same_content(rel, d, want)) {
                         *differing.entry(name.as_str()).or_default() += 1;
                     }
                     ours &= stamped || disk.is_none() || disk.as_deref() == Some(want.as_slice());
@@ -367,7 +394,7 @@ pub fn status(paths: &Paths, bundle: &Bundle) -> Result<Status> {
                     continue;
                 }
                 let disk = read_file(&on_disk(&paths.dir, rel))?;
-                let state = classify(disk.as_deref(), None, Some(recorded));
+                let state = classify(rel, disk.as_deref(), None, Some(recorded));
                 if state != FileState::Current {
                     files.push(FileStatus { path: rel.clone(), state });
                 }
@@ -394,7 +421,7 @@ pub fn status(paths: &Paths, bundle: &Bundle) -> Result<Status> {
             let mut files = Vec::new();
             for (rel, recorded) in m.files.iter().filter(|(p, _)| p.split('/').next() == Some(name)) {
                 let disk = read_file(&on_disk(&paths.dir, rel))?;
-                let state = classify(disk.as_deref(), None, Some(recorded));
+                let state = classify(rel, disk.as_deref(), None, Some(recorded));
                 if state != FileState::Current {
                     files.push(FileStatus { path: rel.clone(), state });
                 }
@@ -636,9 +663,16 @@ pub fn sync(paths: &Paths, bundle: &Bundle, opts: Options) -> Result<Report> {
             for (rel, want) in &expected {
                 let path = on_disk(&paths.dir, rel);
                 let disk = read_file(&path)?;
-                let state = classify(disk.as_deref(), Some(want), m.files.get(rel).map(String::as_str));
+                let state = classify(rel, disk.as_deref(), Some(want), m.files.get(rel).map(String::as_str));
                 match state {
-                    FileState::Current => {}
+                    FileState::Current if disk.as_deref() == Some(want.as_slice()) => {}
+                    FileState::Current
+                        if !opts.force
+                            && m.files.get(rel).is_some_and(|r| disk.as_deref().map(hash).as_ref() != Some(r)) =>
+                    {
+                        files.insert(rel.clone(), m.files[rel].clone());
+                        continue;
+                    }
                     FileState::Edited if !opts.force => {
                         report.kept.push(rel.clone());
                         files.insert(rel.clone(), m.files.get(rel).cloned().unwrap_or_else(|| hash(want)));
@@ -653,7 +687,7 @@ pub fn sync(paths: &Paths, bundle: &Bundle, opts: Options) -> Result<Report> {
             }
             for (rel, recorded) in m.files.iter().filter(|(p, _)| !expected.contains_key(*p)) {
                 let disk = read_file(&on_disk(&paths.dir, rel))?;
-                match classify(disk.as_deref(), None, Some(recorded)) {
+                match classify(rel, disk.as_deref(), None, Some(recorded)) {
                     FileState::Current => {}
                     FileState::ObsoleteEdited if !opts.force => {
                         report.kept.push(rel.clone());
@@ -692,10 +726,15 @@ pub fn sync(paths: &Paths, bundle: &Bundle, opts: Options) -> Result<Report> {
         skills: kept_skills.into_iter().collect(),
         files,
     };
-    let mut text = serde_json::to_string_pretty(&manifest)?;
-    text.push('\n');
-    write_atomic(&paths.manifest, text.as_bytes())?;
+    manifest.save(&paths.manifest)?;
     Ok(report)
+}
+
+pub fn disown_added(paths: &Paths, before: &Manifest) -> Result<()> {
+    let Some(mut m) = paths.load_manifest()? else { return Ok(()) };
+    m.files.retain(|p, _| before.files.contains_key(p));
+    m.skills.retain(|s| before.skills.contains(s));
+    m.save(&paths.manifest)
 }
 
 pub fn describe_status(s: &Status) -> String {
@@ -810,6 +849,32 @@ mod tests {
         assert!(!stamped(b"---\nname: x\n---\n  inspan-release: \"1.0.0\"\n"));
         assert!(!stamped(b"---\nname: x\nmetadata:\n  inspan-releases: \"1.0.0\"\n---\n"));
         assert!(!stamped(b"no frontmatter\ninspan-release: \"1.0.0\"\n"));
+    }
+
+    #[test]
+    fn stamp_leaves_a_stamp_like_line_in_the_body_alone() {
+        let src = b"---\nname: x\n---\nbody\n  inspan-release: \"mine\"\n";
+        let out = String::from_utf8(stamp(src, "1.0.0")).unwrap();
+        assert!(out.ends_with("---\nbody\n  inspan-release: \"mine\"\n"), "{out}");
+        assert!(!same_content("a/SKILL.md", src, b"---\nname: x\n---\nbody\n"));
+    }
+
+    #[test]
+    fn only_the_generated_stamp_line_is_set_aside() {
+        let shipped = "---\nname: x\nmetadata:\n  inspan-release: \"1.0.0\"\n  other: v\n---\nbody\n";
+        let same = shipped.replace("1.0.0", "0.9.0-rc.1");
+        assert!(same_content("a/SKILL.md", same.as_bytes(), shipped.as_bytes()));
+        let crlf = |t: &str| t.replace('\n', "\r\n");
+        assert!(same_content("a/SKILL.md", crlf(&same).as_bytes(), crlf(shipped).as_bytes()));
+        for (from, to) in [
+            ("name: x\n", "name: x\ninspan-release: \"0.9.0\"\n"),
+            ("\"1.0.0\"\n", "\"1.0.0\" # mine\n"),
+            ("\"1.0.0\"\n", "\"1.0.0\" \n"),
+            ("  other: v\n", "  other: v\n  inspan-release: \"0.9.0\"\n"),
+        ] {
+            let edited = shipped.replace(from, to);
+            assert!(!same_content("a/SKILL.md", edited.as_bytes(), shipped.as_bytes()), "{edited}");
+        }
     }
 
     #[test]
