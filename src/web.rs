@@ -18,6 +18,7 @@ use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 use crate::app::App;
 use crate::board::{CardRef, LaunchArgs, ModelSettingBody, T3Unreachable, parse_issue, parse_launch_issue};
 use crate::board_layouts::{LayoutDeleted, LayoutError, MAX_BODY_BYTES as LAYOUT_BODY_LIMIT};
+use crate::board_overrides::{ProjectModelBody, ProjectModelClearBody, RepoModelBody, RepoModelClearBody};
 use crate::board_theme_sessions::{SessionError, ThemeTurnBody};
 use crate::board_themes::{MAX_BODY_BYTES as THEME_BODY_LIMIT, ThemeDescribeBody, ThemeError, ThemeExpect};
 use crate::board_workflow::{
@@ -2283,6 +2284,92 @@ async fn delete_repo_override(
     }
 }
 
+fn log_remote_launch_override(remote: Option<Extension<SettingsLogin>>, target: &str, role: &str, what: &str) {
+    if let Some(Extension(SettingsLogin(login))) = remote {
+        tracing::info!(login = %login, target = %target, role = %role, "remote board launch override {what}");
+    }
+}
+
+async fn put_repo_model(
+    State(web): State<Web>,
+    remote: Option<Extension<SettingsLogin>>,
+    Path(role): Path<String>,
+    raw: Bytes,
+) -> Response {
+    let b: RepoModelBody = match body(&raw) {
+        Ok(b) => b,
+        Err(e) => return error(StatusCode::BAD_REQUEST, e),
+    };
+    let repo = b.repo.clone();
+    match web.app.wf.set_repo_model(&role, b).await {
+        Ok(v) => {
+            log_remote_launch_override(remote, &repo, &role, "saved");
+            json_ok(StatusCode::OK, v)
+        }
+        Err(e) => override_failed(&web.app, e),
+    }
+}
+
+async fn delete_repo_model(
+    State(web): State<Web>,
+    remote: Option<Extension<SettingsLogin>>,
+    Path(role): Path<String>,
+    raw: Bytes,
+) -> Response {
+    let b: RepoModelClearBody = match body(&raw) {
+        Ok(b) => b,
+        Err(e) => return error(StatusCode::BAD_REQUEST, e),
+    };
+    let repo = b.repo.clone();
+    match web.app.wf.clear_repo_model(&role, b).await {
+        Ok(v) => {
+            log_remote_launch_override(remote, &repo, &role, "removed");
+            json_ok(StatusCode::OK, v)
+        }
+        Err(e) => override_failed(&web.app, e),
+    }
+}
+
+async fn put_project_model(
+    State(web): State<Web>,
+    remote: Option<Extension<SettingsLogin>>,
+    Path(role): Path<String>,
+    raw: Bytes,
+) -> Response {
+    let b: ProjectModelBody = match body(&raw) {
+        Ok(b) => b,
+        Err(e) => return error(StatusCode::BAD_REQUEST, e),
+    };
+    let project = b.project.clone();
+    match web.app.wf.set_project_model(&role, b).await {
+        Ok(v) => {
+            log_remote_launch_override(remote, &project, &role, "saved");
+            json_ok(StatusCode::OK, v)
+        }
+        Err(e) => override_failed(&web.app, e),
+    }
+}
+
+async fn delete_project_model(
+    State(web): State<Web>,
+    remote: Option<Extension<SettingsLogin>>,
+    Path(role): Path<String>,
+    raw: Bytes,
+) -> Response {
+    let b: ProjectModelClearBody = match body(&raw) {
+        Ok(b) => b,
+        Err(e) => return error(StatusCode::BAD_REQUEST, e),
+    };
+    let project = b.project.clone();
+    match web.app.wf.clear_project_model(&role, b).await {
+        Ok(v) => {
+            log_remote_launch_override(remote, &project, &role, "removed");
+            json_ok(StatusCode::OK, v)
+        }
+        Err(e) => override_failed(&web.app, e),
+    }
+}
+
 async fn get_settings_pools(State(web): State<Web>) -> Response {
     match web.app.wf.pools().await {
         Ok(v) => json_ok(StatusCode::OK, web.app.redact_value(json!({"pools": v}))),
@@ -2320,6 +2407,8 @@ pub fn routes(app: Arc<App>, port: u16) -> Router {
         .route("/api/settings/workflow/{slot}", put(put_workflow_slot).delete(delete_workflow_slot))
         .route("/api/settings/workflow/repos/roles", put(put_repo_role).delete(delete_repo_role))
         .route("/api/settings/workflow/repos/{slot}", put(put_repo_override).delete(delete_repo_override))
+        .route("/api/models/repos/{role}", put(put_repo_model).delete(delete_repo_model))
+        .route("/api/models/projects/{role}", put(put_project_model).delete(delete_project_model))
         .route("/api/update", post(post_update))
         .route_layer(axum::middleware::from_fn_with_state(web.clone(), settings_guard));
     let board = Router::new()

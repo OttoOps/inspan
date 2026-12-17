@@ -1126,8 +1126,9 @@ impl Wf {
             let Some(root) = p["workspaceRoot"].as_str().filter(|s| !s.is_empty()) else { continue };
             let pid = p["id"].as_str().unwrap_or_default().to_string();
             let title = p["title"].as_str().filter(|s| !s.trim().is_empty()).unwrap_or(&pid).to_string();
-            let Ok((r, origin_key)) =
-                self.resolve_project_slots_with_user_config(root, config_path.clone(), config_raw.clone()).await
+            let Ok((r, origin_key)) = self
+                .resolve_project_slots_with_user_config(root, Some(&pid), config_path.clone(), config_raw.clone())
+                .await
             else {
                 continue;
             };
@@ -1729,7 +1730,7 @@ impl Wf {
     }
 }
 
-fn off_worker<T>(f: impl FnOnce() -> T) -> T {
+pub(crate) fn off_worker<T>(f: impl FnOnce() -> T) -> T {
     match tokio::runtime::Handle::try_current().map(|h| h.runtime_flavor()) {
         Ok(tokio::runtime::RuntimeFlavor::MultiThread) => tokio::task::block_in_place(f),
         _ => f(),

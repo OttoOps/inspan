@@ -1175,6 +1175,12 @@ fn model_value_problems(w: &str, spec: &Value, nullable: bool, problems: &mut Ve
     }
 }
 
+pub fn launch_value_ok(v: &Value) -> bool {
+    let mut problems = Vec::new();
+    model_value_problems("", v, false, &mut problems);
+    problems.iter().all(Option::is_none)
+}
+
 fn standalone_problems(w: &str, v: &Value, problems: &mut Vec<Option<String>>) {
     if v.as_object().is_some_and(|o| !o.contains_key("model") && !o.contains_key("pool")) {
         problems.push(Some(format!("{w}: needs model or pool")));
@@ -3444,6 +3450,17 @@ impl Resolved {
         skills: Vec<Skill>,
     ) -> Resolved {
         Resolved::build_from_snapshot(&Snapshot::user_only(config_path, config_raw, skills))
+    }
+
+    pub fn build_user_scoped(
+        config_path: PathBuf,
+        config_raw: std::result::Result<Option<Vec<u8>>, String>,
+        repo: Option<&str>,
+        project: Option<&str>,
+    ) -> Resolved {
+        let mut snap = Snapshot::user_only(config_path, config_raw, Vec::new());
+        snap.repo_key = repo.filter(|r| !r.is_empty()).map(String::from);
+        Resolved::build_from_snapshot(&snap.for_project(project))
     }
 
     fn build_from_snapshot(s: &Snapshot) -> Resolved {

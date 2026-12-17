@@ -17,6 +17,10 @@ export function settingsFakes(): Pick<
   BoardApi,
   | "putModel"
   | "clearModel"
+  | "putRepoModel"
+  | "clearRepoModel"
+  | "putProjectModel"
+  | "clearProjectModel"
   | "settings"
   | "saveSettings"
   | "settingsPools"
@@ -38,6 +42,10 @@ export function settingsFakes(): Pick<
   return {
     putModel: vi.fn(async () => ({})),
     clearModel: vi.fn(async () => ({})),
+    putRepoModel: vi.fn(async () => ({})),
+    clearRepoModel: vi.fn(async () => ({})),
+    putProjectModel: vi.fn(async () => ({})),
+    clearProjectModel: vi.fn(async () => ({})),
     settings: vi.fn(() => new Promise<never>(() => {})),
     saveSettings: vi.fn(async () => ({ revision: "r2", restart: null, warnings: [] })),
     settingsPools: vi.fn(async () => ({ pools: [] })),
