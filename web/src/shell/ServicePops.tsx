@@ -5,6 +5,7 @@ import type { UpdateStage } from "../api/generated/UpdateStage";
 import { readPageVersion } from "../api/version";
 import { Icon } from "../layout/icons";
 import { useOptionalComposer, type ComposerApi } from "../launch/ComposerProvider";
+import { usePlan, type PlanApi } from "../panes/PlanWork";
 import { useBoard, useBoardStore } from "../store/react";
 import type { BoardStore } from "../store/store";
 import type { PrefStorage } from "../theme/prefs";
@@ -73,6 +74,7 @@ interface Keepers {
   reload: () => void;
   composer: ComposerApi | null;
   dictation: Dictation | null;
+  plan: PlanApi | null;
   edits: Edits;
 }
 
@@ -94,14 +96,14 @@ function useEdits(): Edits {
   return edits;
 }
 
-function unsavedWork(store: BoardStore, { composer, dictation, edits }: Keepers): boolean {
+function unsavedWork(store: BoardStore, { composer, dictation, plan, edits }: Keepers): boolean {
   const leave = new Event("beforeunload", { cancelable: true });
   window.dispatchEvent(leave);
   if (leave.defaultPrevented) return true;
   const at = document.activeElement;
   if (at instanceof Element && at.closest(EDITING) && !at.closest(RELOAD_SAFE)) return true;
   if (document.querySelector(OPEN_DIALOG) || prune(edits).size > 0) return true;
-  if (store.hasDrafts()) return true;
+  if (store.hasDrafts() || plan?.drafted) return true;
   if (dictation && Object.values(dictation.getSnapshot().notes).some((n) => n.retry !== null)) return true;
   return composer !== null && (composer.drafts.launch.trim() !== "" || composer.drafts.ask.trim() !== "");
 }
@@ -185,6 +187,7 @@ export function UpdateButton({ storage, session: sessionProp, reload = reloadPag
   const store = useBoardStore();
   const composer = useOptionalComposer();
   const dictation = useOptionalDictation();
+  const plan = usePlan();
   const edits = useEdits();
   const [session] = useState(() => (sessionProp === undefined ? sessionStore() : sessionProp));
   const service = useBoard((s) => s.board?.service);
@@ -287,7 +290,7 @@ export function UpdateButton({ storage, session: sessionProp, reload = reloadPag
   }, [current, session]);
   const updating = live !== null && !updateFinished(live);
   const reloadTarget = view?.kind === "reload" && !updating && !offline ? view.version : null;
-  useAutoReload(reloadTarget, session, store, { reload, composer, dictation, edits });
+  useAutoReload(reloadTarget, session, store, { reload, composer, dictation, plan, edits });
   const reloadedOnce = view?.kind === "reload" && reloadedFor(session).includes(view.version);
 
   const fresh = found?.kind === "offer" ? found.latest : "";

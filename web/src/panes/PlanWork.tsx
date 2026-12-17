@@ -39,11 +39,12 @@ export const PLAN_SHOWN = 40;
 
 export interface PlanApi {
   open: boolean;
+  drafted: boolean;
   show(from?: HTMLElement | null): void;
   close(focus?: boolean): void;
 }
 
-const PlanContext = createContext<PlanApi | null>(null);
+export const PlanContext = createContext<PlanApi | null>(null);
 
 export function usePlan(): PlanApi | null {
   return useContext(PlanContext);
@@ -649,7 +650,9 @@ export function PlanProvider({ children }: { children: ReactNode }) {
     [close, launchRef],
   );
 
-  const api = useMemo<PlanApi>(() => ({ open, show, close }), [open, show, close]);
+  const applied = [...draft.results.values()].filter((r) => r.ok).length;
+  const drafted = draft.busy || draft.picked.length > applied;
+  const api = useMemo<PlanApi>(() => ({ open, drafted, show, close }), [open, drafted, show, close]);
   return (
     <PlanContext.Provider value={api}>
       {children}
