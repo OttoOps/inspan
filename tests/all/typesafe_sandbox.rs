@@ -400,8 +400,8 @@ async fn a_run_hands_the_host_at_most_its_byte_budget_of_asks_at_once() {
     let dir = tempfile::tempdir().unwrap();
     let (h, mock) = with_mock(access(dir.path(), true, true), vec![Reply::Stall]).await;
     let code = r#"async () => {
-        const big = "x".repeat(12000000);
-        const one = () => typesafe.ask({ state: big, questions: { q: { type: "noul" } }, timeoutMs: 1500 }).then(() => "ok", (e) => e.code);
+        const state = Array(120).fill("x".repeat(100_000));
+        const one = () => typesafe.ask({ state, questions: { q: { type: "noul" } }, timeoutMs: 1500 }).then(() => "ok", (e) => e.code);
         return await Promise.all([one(), one(), one()]);
     }"#;
     assert_eq!(result(&h.exec(code).await), json!(["timeout", "timeout", "timeout"]));
