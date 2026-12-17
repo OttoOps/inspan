@@ -637,7 +637,7 @@ describe("This launch only", () => {
     await user.click(within(editor()).getByRole("button", { name: "Specific model" }));
     await user.selectOptions(within(editor()).getByLabelText("Worker instance"), "codex-1");
     expect(scope()).toHaveTextContent("This launch only: Ticket and Worker.");
-    expect(within(editor()).getByText("Launches with Ticket: opus · high (this launch only) · Worker: gpt-5 (this launch only)")).toBeInTheDocument();
+    expect(within(editor()).getByText("Launches with Ticket: Claude · opus · high (this launch only) · Worker: Codex · gpt-5 · default effort (this launch only)")).toBeInTheDocument();
     await user.click(role("Ticket"));
     await user.click(within(editor()).getByRole("button", { name: "Reset Ticket" }));
     expect(within(editor()).getByRole("button", { name: "Inherit" })).toHaveFocus();
@@ -770,6 +770,47 @@ describe("This launch only", () => {
     expect(within(drawer()).queryByText(/Worker for this launch is unavailable/)).toBeNull();
     await user.click(go());
     expect(launch).toHaveBeenCalledWith(["acme/widgets#4"]);
+  });
+
+  it("refuses a clarifying answer whose pair is no longer available", async () => {
+    const user = userEvent.setup();
+    let current: ModelsData = MODELS;
+    const launch = launched([{ issue: "widgets issue 4", ok: false, resolution: "clarify", question: "Which project?", options: [{ issue: "acme/widgets#4", project: "p-widgets", title: "widgets" }] }]);
+    const { store } = await setup({ launch, models: vi.fn(async () => current) });
+    await user.click(top("launch"));
+    await user.type(issues(), "widgets issue 4");
+    await user.click(onceBtn());
+    await user.click(role("Worker"));
+    await user.click(within(editor()).getByRole("button", { name: "Pool" }));
+    await user.click(go());
+    expect(await within(drawer()).findByText("widgets issue 4: Which project?")).toBeInTheDocument();
+    current = { ...MODELS, modelsRev: 2, pools: [] };
+    await act(async () => store.refreshModels());
+    await user.click(screen.getByRole("button", { name: "Launch acme/widgets#4 in widgets" }));
+    expect(launch).toHaveBeenCalledTimes(1);
+    expect(within(drawer()).getByText("Worker for this launch is unavailable: pool claude is not configured. Send the line again from the box with another choice.")).toBeInTheDocument();
+  });
+
+  it("forgets a launch's choices when its box was edited while it was in flight", async () => {
+    const user = userEvent.setup();
+    let done: (v: Awaited<ReturnType<BoardApi["launch"]>>) => void = () => {};
+    const launch = vi
+      .fn<BoardApi["launch"]>()
+      .mockImplementationOnce(() => new Promise((r) => (done = r)))
+      .mockResolvedValueOnce({ results: [{ issue: "acme/widgets#5", ok: true, label: "widgets#5", resolution: "ref" }] });
+    await setup({ launch });
+    await user.click(top("launch"));
+    await user.type(issues(), "acme/widgets#4");
+    await user.click(onceBtn());
+    await user.click(within(editor()).getByRole("button", { name: "Pool" }));
+    await user.click(go());
+    await user.clear(issues());
+    await user.type(issues(), "acme/widgets#5");
+    await act(async () => done({ results: [ok4] }));
+    expect(issues()).toHaveValue("acme/widgets#5");
+    expect(badge("Ticket")).not.toHaveAttribute("data-temp");
+    await user.click(go());
+    expect(launch).toHaveBeenLastCalledWith(["acme/widgets#5"]);
   });
 
   it("shows a refused explicit Ticket as a failure and keeps the choice to change", async () => {
