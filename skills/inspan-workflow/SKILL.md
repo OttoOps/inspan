@@ -133,7 +133,8 @@ it took to the board, or the board's answer it sent back to the worker.
   reply, relaunch, or close the link. At the root, show it to the user as an
   action line.
 - **Jira read request** (a `reply from=inspan` whose body opens with
-  `Jira read request jr-<n>`, or `inspan restarted` when it is sent again):
+  `Jira read request jr-<n>`, or `inspan restarted, and this Jira read
+  request` when it is sent again):
   the service can't read that Jira ticket itself. Answer it once, even
   mid-task:
   1. Read the browse URL it names through your approved Jira connector,
@@ -151,7 +152,8 @@ it took to the board, or the board's answer it sent back to the worker.
   Never put a token or credential in the answer, and never answer a request
   for a ticket or site other than the one you read.
 - **Jira search request** (a `reply from=inspan` whose body opens with
-  `Jira search request js-<n>`): answer it the same way, with the
+  `Jira search request js-<n>`, or `inspan restarted, and this Jira search
+  request` when it is sent again): answer it the same way, with the
   `wf.jira.answer` line it gives. Run the JQL it names on its site through
   your connector, following its pages up to the limits it names, and pass
   `issues` (each issue's `id`, `key`, `self`, `summary` and `status`) with

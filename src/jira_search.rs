@@ -246,10 +246,7 @@ impl Wf {
         let signed = match sign_in(&*jira, &config.trackers, site).await {
             Signing::Signed(signed) => signed,
             Signing::NoAccess(detail) => return self.no_jira_search_access(&scope, detail, asker).await,
-            Signing::Elsewhere(detail) => {
-                self.forget_connector(JiraKind::Search, &scope.target.id)?;
-                return Ok(scope.inaccessible(Reason::WrongSite, detail));
-            }
+            Signing::Elsewhere(detail) => return Ok(scope.inaccessible(Reason::WrongSite, detail)),
         };
         let to = signed.access(site);
         let mut gather = Gather::new(&scope, Via::Cli);
