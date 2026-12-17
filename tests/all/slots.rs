@@ -1841,6 +1841,184 @@ async fn a_user_repo_overrides_profiles_and_routes_come_first() {
     );
 }
 
+#[tokio::test]
+async fn a_project_override_sets_ticket_and_worker_per_role_above_the_repo_override() {
+    let mut s = S::new("claude-2");
+    let second = s.h.dir.path().join("second");
+    std::fs::create_dir_all(&second).unwrap();
+    if !set_origin(&s.repo, "git@github.com:acme/widgets.git")
+        || !set_origin(&second, "https://github.com/acme/widgets")
+    {
+        return;
+    }
+    s.h.fake.set_projects(vec![
+        project("proj:widgets", &s.repo.to_string_lossy()),
+        project("proj:second", &second.to_string_lossy()),
+    ]);
+    let other = "mcp:slot-other";
+    s.thread(other, "claude-2");
+    let mut th = s.h.fake.thread(other).unwrap();
+    th["projectId"] = json!("proj:second");
+    s.h.fake.put(th);
+    let mine = s.home.join(".claude-2");
+    let opus = |provider: &str| json!({"provider": provider, "model": "claude-opus-5-5"});
+    repo_config(&s.repo, json!({"models": {"worker": {"provider": "codex", "model": "gpt-6.2-sol"}}}));
+    repo_config(&second, json!({"models": {"worker": {"provider": "codex", "model": "gpt-6.2-sol"}}}));
+    let mut user = json!({
+        "models": {"ticket": opus("claudeAgent")},
+        "repos": {"acme/widgets": {"models": {"ticket": opus("claude-2"), "worker": opus("claude-2")}}},
+        "projects": {
+            "proj:widgets": {"models": {"worker": {"provider": "claudeAgent", "model": "claude-opus-5-5", "effort": "high"}}},
+            "proj:second": {"models": {"ticket": {"provider": "codex", "model": "gpt-6.2-sol"}}}
+        },
+        "profiles": {"fast": {"models": {"worker": {"provider": "codex", "model": "gpt-6.2-sol"}}}}
+    });
+    s.config(user.clone());
+
+    let all = s.call("async () => wf.slots()", own(&mine)).await;
+    assert_eq!(all["problems"], json!([]), "{all}");
+    assert_eq!((all["userRepo"].as_str(), all["userProject"].as_str()), (Some("acme/widgets"), Some("proj:widgets")));
+    assert_eq!(source_of(&all, "worker"), "user project override", "{all}");
+    assert_eq!(source_of(&all, "ticket"), "user repo override", "the role the project leaves out inherits");
+    let models = s.call("async () => wf.slot(\"models\")", own(&mine)).await;
+    assert_eq!(models["worker"]["modelSelection"]["instanceId"], "claudeAgent", "{models}");
+    assert_eq!(models["worker"]["spec"]["effort"], "high", "{models}");
+    assert_eq!(models["ticket"]["modelSelection"]["instanceId"], "claude-2", "{models}");
+
+    let theirs = ok_json(&s.run(Some(other), "async () => wf.slots()", own(&mine)).await)["result"].clone();
+    assert_eq!(theirs["userProject"], "proj:second", "{theirs}");
+    assert_eq!(source_of(&theirs, "ticket"), "user project override");
+    assert_eq!(source_of(&theirs, "worker"), "user repo override", "another project's entry never reaches this one");
+    assert_eq!(theirs["models"]["worker"]["spec"]["provider"], "claude-2");
+    let by_repo = format!("async () => wf.slots({{ repo: {} }})", json!(s.repo.to_string_lossy()));
+    let own_checkout = s.call(&by_repo, own(&mine)).await;
+    assert_eq!(own_checkout["userProject"], "proj:widgets", "repo naming the caller's own checkout: {own_checkout}");
+    assert_eq!(source_of(&own_checkout, "worker"), "user project override");
+    let elsewhere = ok_json(&s.run(Some(other), &by_repo, own(&mine)).await)["result"].clone();
+    assert!(
+        elsewhere.get("userProject").is_none(),
+        "another project's repo never takes the caller's entry: {elsewhere}"
+    );
+    assert_eq!(source_of(&elsewhere, "worker"), "user repo override");
+    assert_eq!(source_of(&elsewhere, "ticket"), "user repo override", "nor does the caller's own project entry");
+
+    let profiled = s.call("async () => wf.slot(\"models\", { profile: \"fast\" })", own(&mine)).await;
+    assert_eq!(profiled["worker"]["source"], "profile fast", "a profile still overlays the project override");
+    assert_eq!(profiled["ticket"]["source"], "user repo override");
+
+    user["projects"] = json!({"proj:widgets": {"models": {"ticket": opus("claudeAgent")}}});
+    s.config(user.clone());
+    let all = s.call("async () => wf.slots()", own(&mine)).await;
+    assert_eq!(source_of(&all, "ticket"), "user project override");
+    assert_eq!(source_of(&all, "worker"), "user repo override", "clearing the worker role reveals the repo override");
+
+    user["projects"] =
+        json!({"proj:widgets": {"models": {"worker": {"provider": "claudeAgent", "model": "claude-missing"}}}});
+    s.config(user.clone());
+    let models = s.call("async () => wf.slot(\"models\")", own(&mine)).await;
+    assert!(models["worker"]["modelSelection"].is_null(), "{models}");
+    assert!(models["worker"]["problem"].as_str().is_some_and(|p| p.contains("claude-missing")), "{models}");
+    assert_eq!(models["worker"]["source"], "user project override");
+    assert_eq!(models["ticket"]["modelSelection"]["instanceId"], "claude-2", "the other role is unaffected");
+
+    user["projects"] = json!({"proj:widgets": {"models": {"worker": opus("claudeAgent")}}});
+    s.config(user.clone());
+    s.h.reopen();
+    let all = s.call("async () => wf.slots()", own(&mine)).await;
+    assert_eq!(source_of(&all, "worker"), "user project override", "the override survives a restart: {all}");
+    assert_eq!(all["models"]["worker"]["spec"]["provider"], "claudeAgent");
+}
+
+#[tokio::test]
+async fn a_project_with_no_origin_still_takes_its_override() {
+    let s = S::new("claude-2");
+    let mine = s.home.join(".claude-2");
+    s.config(json!({
+        "repos": {"acme/widgets": {"models": {"worker": {"provider": "codex", "model": "gpt-6.2-sol"}}}},
+        "projects": {"proj:widgets": {"models": {"ticket": {"provider": "claudeAgent", "model": "claude-opus-5-5"}}}}
+    }));
+    let all = s.call("async () => wf.slots()", own(&mine)).await;
+    assert_eq!(all["problems"], json!([]), "{all}");
+    assert!(all.get("userRepo").is_none(), "{all}");
+    assert_eq!(all["userProject"], "proj:widgets");
+    assert_eq!(source_of(&all, "ticket"), "user project override");
+    assert_eq!(source_of(&all, "worker"), "default");
+
+    #[cfg(unix)]
+    {
+        let link = s.h.dir.path().join("repo-link");
+        std::os::unix::fs::symlink(&s.repo, &link).unwrap();
+        let code = format!("async () => wf.slots({{ repo: {} }})", json!(link.to_string_lossy()));
+        let all = s.call(&code, own(&mine)).await;
+        assert_eq!(
+            all["userProject"], "proj:widgets",
+            "a symlink to the caller's own checkout is the same checkout: {all}"
+        );
+
+        let twin = s.h.dir.path().join("repo\r");
+        std::fs::create_dir_all(&twin).unwrap();
+        let init = |dir: &Path| {
+            inspan::platform::git().arg("-C").arg(dir).args(["init", "-q"]).output().is_ok_and(|o| o.status.success())
+        };
+        if init(&s.repo) && init(&twin) {
+            let code = format!("async () => wf.slots({{ repo: {} }})", json!(twin.to_string_lossy()));
+            let all = s.call(&code, own(&mine)).await;
+            assert!(all.get("userProject").is_none(), "a checkout whose name ends in CR is another checkout: {all}");
+        }
+    }
+}
+
+#[test]
+fn doctor_checks_project_overrides_and_refuses_them_in_the_repo_config() {
+    let home = tempfile::tempdir().unwrap();
+    let repo = home.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let cfg = home.path().join(".config/t3-workflow/config.json");
+    std::fs::create_dir_all(cfg.parent().unwrap()).unwrap();
+    std::fs::write(
+        &cfg,
+        json!({"projects": {
+            "proj:widgets": {"models": {"worker": {"pool": "opus"}, "reviewer": {"model": "x"}}, "review": "pr"},
+            "has space": {"models": {"ticket": {"model": "claude-opus-5-5"}}},
+            "proj:list": {"models": {"ticket": []}},
+            "proj:bad": "pr"
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    let out = inspan(home.path()).args(["doctor", "--no-t3", "--json", "--repo"]).arg(&repo).output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let problems: Vec<&str> = v["problems"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+    for want in [
+        "config.json.projects[\"proj:widgets\"]: unknown keys ['review']; keys are models",
+        "config.json.projects[\"proj:widgets\"].models.reviewer: a project override sets only ticket and worker",
+        "config.json.projects[\"has space\"]: 'has space' is not a T3 project id",
+        "config.json.projects[\"proj:list\"].models.ticket: list at least one model or pool",
+        "config.json.projects[\"proj:bad\"]: must be an object of slot settings (models)",
+    ] {
+        assert!(problems.iter().any(|p| p.starts_with(want)), "{want}: {problems:?}");
+    }
+
+    std::fs::write(&cfg, json!({"projects": []}).to_string()).unwrap();
+    let out = inspan(home.path()).args(["doctor", "--no-t3", "--json", "--repo"]).arg(&repo).output().unwrap();
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let problems: Vec<&str> = v["problems"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+    assert!(problems.iter().any(|p| p.starts_with("config.json.projects: must be an object keyed by T3 project id")));
+
+    std::fs::write(&cfg, json!({}).to_string()).unwrap();
+    repo_config(&repo, json!({"projects": {"proj:widgets": {"models": {"worker": {"pool": "opus"}}}}}));
+    let out = inspan(home.path()).args(["doctor", "--no-t3", "--json", "--repo"]).arg(&repo).output().unwrap();
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let problems: Vec<&str> = v["problems"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.starts_with(".inspan.json.projects: per-project overrides belong in the user config")),
+        "{problems:?}"
+    );
+}
+
 #[test]
 fn the_cli_names_the_user_repo_override_and_doctor_checks_it_by_path() {
     let home = tempfile::tempdir().unwrap();

@@ -567,6 +567,18 @@ fn merge_config(old: &Map<String, Value>, new: &Map<String, Value>, unset: &[Str
                 }
             }
             cfg.insert(key.clone(), Value::Object(base));
+        } else if key == slots::USER_PROJECTS_KEY
+            && let Some(new_projects) = value.as_object()
+        {
+            let mut base = cfg.get(key).and_then(Value::as_object).cloned().unwrap_or_default();
+            for (id, entry) in new_projects {
+                if entry.is_null() {
+                    base.shift_remove(id);
+                } else {
+                    base.insert(id.clone(), entry.clone());
+                }
+            }
+            cfg.insert(key.clone(), Value::Object(base));
         } else {
             cfg.insert(key.clone(), value.clone());
         }
@@ -577,20 +589,28 @@ fn merge_config(old: &Map<String, Value>, new: &Map<String, Value>, unset: &[Str
             None => (key.as_str(), None),
         };
         let known = match sub {
-            None => SLOTS.contains(&slot) || ["profiles", "routes", slots::USER_REPOS_KEY].contains(&slot),
+            None => {
+                SLOTS.contains(&slot)
+                    || ["profiles", "routes", slots::USER_REPOS_KEY, slots::USER_PROJECTS_KEY].contains(&slot)
+            }
             Some(r) => {
                 (slot == "models" && MODEL_ROLES.contains(&r))
-                    || (["profiles", slots::USER_REPOS_KEY].contains(&slot) && !r.is_empty())
+                    || (["profiles", slots::USER_REPOS_KEY, slots::USER_PROJECTS_KEY].contains(&slot) && !r.is_empty())
             }
         };
         if !known {
             bail!(
-                "--unset {key}: name a slot ({}), models.<{}>, profiles, profiles.<name>, routes, repos or repos.<repository>",
+                "--unset {key}: name a slot ({}), models.<{}>, profiles, profiles.<name>, routes, repos, repos.<repository>, projects or projects.<project id>",
                 SLOTS.join(", "),
                 MODEL_ROLES.join("|")
             );
         }
         match sub {
+            Some(id) if slot == slots::USER_PROJECTS_KEY => {
+                if let Some(map) = cfg.get_mut(slot).and_then(Value::as_object_mut) {
+                    map.shift_remove(id);
+                }
+            }
             Some(name) if slot == "profiles" || slot == slots::USER_REPOS_KEY => {
                 if let Some(map) = cfg.get_mut(slot).and_then(Value::as_object_mut) {
                     map.retain(|k, _| !k.eq_ignore_ascii_case(name));

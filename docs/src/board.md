@@ -2692,11 +2692,14 @@ number already holds `repo#n`. Launching an issue that already has a ticket,
 or a launch that has not joined yet, fails. Precedence for the launch model is:
 
 1. `model` or `effort` passed to `wf.launchTicket`, reported as `modelSource: "argument"`.
-2. The repository's `.inspan.json` or `AGENTS.md`, reported as `".inspan.json"` or `"AGENTS.md"` (or `".t3-workflow.json"` while the repository still has only that older file).
-3. The user config's `models.ticket`, reported as `"user"`.
-4. Legacy `board.instanceId`, `ticketModel`, `ticketEffort` and `pool` in
+2. A work profile named by `profile` that sets `models.ticket`, reported as `"profile <name>"`.
+3. The project's entry under `projects` in the user config, reported as `"user project override"` ([per-project model overrides](config.md#per-project-model-overrides)).
+4. The repository's entry under `repos` in the user config, reported as `"user repo override"`.
+5. The repository's `.inspan.json` or `AGENTS.md`, reported as `".inspan.json"` or `"AGENTS.md"` (or `".t3-workflow.json"` while the repository still has only that older file).
+6. The user config's `models.ticket`, reported as `"user"`.
+7. Legacy `board.instanceId`, `ticketModel`, `ticketEffort` and `pool` in
    Inspan's config, reported as `"board"`.
-5. The built-in default, reported as `"default"`.
+8. The built-in default, reported as `"default"`.
 
 The result always carries `instanceId`, `model`, `effort`, which is `null` when
 none applies, and `modelSource`. When the resolved choice is a

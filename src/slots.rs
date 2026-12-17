@@ -38,11 +38,17 @@ const TOP_KEYS: &[&str] = &[
     "writtenBy",
     "steps",
     USER_REPOS_KEY,
+    USER_PROJECTS_KEY,
     ROLES_KEY,
     TIERS_KEY,
 ];
 pub const USER_REPOS_KEY: &str = "repos";
 pub const USER_REPO_SOURCE: &str = "user repo override";
+pub const USER_PROJECTS_KEY: &str = "projects";
+pub const USER_PROJECT_SOURCE: &str = "user project override";
+pub const USER_PROJECT_KEYS: &[&str] = &["models"];
+pub const USER_PROJECT_ROLES: &[&str] = &["ticket", "worker"];
+const PROJECT_KEY_MAX: usize = 256;
 pub const USER_REPO_KEYS: &[&str] =
     &["review", "passes", "credentials", "delivery", "models", "profiles", "routes", ROLES_KEY];
 pub const DELIVERY_MODES: &[&str] = &["merge", "tag-deploy"];
@@ -1932,6 +1938,9 @@ pub fn validate_config(cfg: &Map<String, Value>, at: &str) -> Vec<String> {
     if let Some(r) = cfg.get(USER_REPOS_KEY) {
         problems.extend(repos_problems(at, r, &tier_names(cfg)));
     }
+    if let Some(p) = cfg.get(USER_PROJECTS_KEY) {
+        problems.extend(projects_problems(at, p));
+    }
     if cfg.contains_key(ROLES_KEY) {
         problems.push(format!(
             "{at}.{ROLES_KEY}: a role catalog belongs in a repository's {REPO_CONFIG_FILE}; bind roles under {USER_REPOS_KEY}[\"owner/name\"].{ROLES_KEY}"
@@ -1947,6 +1956,11 @@ pub fn validate_repo_config(cfg: &Map<String, Value>, at: &str) -> Vec<String> {
             "{at}.{USER_REPOS_KEY}: per-repository overrides belong in the user config ({USER_CONFIG_FILE}), not in a repository's own config"
         ));
     }
+    if cfg.contains_key(USER_PROJECTS_KEY) {
+        problems.push(format!(
+            "{at}.{USER_PROJECTS_KEY}: per-project overrides belong in the user config ({USER_CONFIG_FILE}), not in a repository's own config"
+        ));
+    }
     if cfg.contains_key(TIERS_KEY) {
         problems.push(format!(
             "{at}.{TIERS_KEY}: tiers name models, so they belong in the user config ({USER_CONFIG_FILE}); a repository names a role's tier in its catalog"
@@ -1954,6 +1968,7 @@ pub fn validate_repo_config(cfg: &Map<String, Value>, at: &str) -> Vec<String> {
     }
     let mut rest = cfg.clone();
     rest.shift_remove(USER_REPOS_KEY);
+    rest.shift_remove(USER_PROJECTS_KEY);
     rest.shift_remove(TIERS_KEY);
     let roles = rest.shift_remove(ROLES_KEY);
     problems.extend(validate_config(&rest, at));
@@ -2030,6 +2045,72 @@ fn repos_problems(at: &str, v: &Value, tiers: &[String]) -> Vec<String> {
         }
     }
     problems
+}
+
+pub fn project_key_ok(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= PROJECT_KEY_MAX
+        && key.trim() == key
+        && key.chars().all(|c| !c.is_control() && !c.is_whitespace())
+}
+
+pub fn project_entry_label(at: &str, key: &str) -> String {
+    format!("{at}.{USER_PROJECTS_KEY}[{}]", Value::String(key.to_string()))
+}
+
+fn projects_problems(at: &str, v: &Value) -> Vec<String> {
+    let Some(projects) = v.as_object() else {
+        return vec![format!("{at}.{USER_PROJECTS_KEY}: must be an object keyed by T3 project id")];
+    };
+    let mut problems = Vec::new();
+    for (key, entry) in projects {
+        let w = project_entry_label(at, key);
+        if !project_key_ok(key) {
+            problems.push(format!(
+                "{w}: {} is not a T3 project id; use the project's id, with no spaces, up to {PROJECT_KEY_MAX} characters",
+                py_str(key)
+            ));
+        }
+        let Some(o) = entry.as_object() else {
+            problems.push(format!("{w}: must be an object of slot settings ({})", USER_PROJECT_KEYS.join(", ")));
+            continue;
+        };
+        let mut extra: Vec<String> = o.keys().filter(|k| !USER_PROJECT_KEYS.contains(&k.as_str())).cloned().collect();
+        if !extra.is_empty() {
+            extra.sort();
+            problems.push(format!("{w}: unknown keys {}; keys are {}", py_list(&extra), USER_PROJECT_KEYS.join(", ")));
+        }
+        let Some(models) = o.get("models") else { continue };
+        let Some(models) = models.as_object() else {
+            problems.push(format!("{w}.models: must be an object keyed by {}", USER_PROJECT_ROLES.join(", ")));
+            continue;
+        };
+        let mut found = Vec::new();
+        for (role, spec) in models {
+            let at = format!("{w}.models.{role}");
+            if !USER_PROJECT_ROLES.contains(&role.as_str()) {
+                problems.push(format!("{at}: a project override sets only {}", USER_PROJECT_ROLES.join(" and ")));
+                continue;
+            }
+            model_value_problems(&at, spec, false, &mut found);
+        }
+        problems.extend(found.into_iter().flatten());
+    }
+    problems
+}
+
+pub fn user_project_entry<'a>(
+    user: &'a Map<String, Value>,
+    project: &str,
+) -> Option<(&'a str, &'a Map<String, Value>)> {
+    user.get(USER_PROJECTS_KEY)?
+        .as_object()?
+        .get_key_value(project)
+        .and_then(|(k, v)| v.as_object().map(|o| (k.as_str(), o)))
+}
+
+fn has_user_projects(user: &Map<String, Value>) -> bool {
+    user.get(USER_PROJECTS_KEY).and_then(Value::as_object).is_some_and(|p| !p.is_empty())
 }
 
 pub fn user_repo_entry<'a>(user: &'a Map<String, Value>, repo: &str) -> Option<(&'a str, &'a Map<String, Value>)> {
@@ -2801,6 +2882,10 @@ pub struct Resolved {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_repo_entry: Option<Map<String, Value>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_project: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_project_entry: Option<Map<String, Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub beneath: Option<Box<Resolved>>,
     pub review: Value,
     pub passes: Value,
@@ -3059,6 +3144,7 @@ struct Layers<'a> {
     repo_label: &'a str,
     user_repo: &'a Map<String, Value>,
     user_repo_label: &'a str,
+    user_project: &'a Map<String, Value>,
 }
 
 fn merged(l: &Layers) -> Eff {
@@ -3076,9 +3162,13 @@ fn merged(l: &Layers) -> Eff {
             .chain(layer_routes(l.user, "user", l.user_label))
             .collect(),
     };
-    for (src, cfg) in
-        [("user", l.user), ("AGENTS.md", l.block), (l.repo_label, l.repo_json), (USER_REPO_SOURCE, l.user_repo)]
-    {
+    for (src, cfg) in [
+        ("user", l.user),
+        ("AGENTS.md", l.block),
+        (l.repo_label, l.repo_json),
+        (USER_REPO_SOURCE, l.user_repo),
+        (USER_PROJECT_SOURCE, l.user_project),
+    ] {
         if let Some(r) = cfg.get("review") {
             eff.review = (ReviewCfg::from_value(r), src.into());
             eff.review_set = true;
@@ -3336,6 +3426,12 @@ impl Resolved {
         Resolved::build_user_with(folders, Vec::new())
     }
 
+    pub fn build_user_for_project(folders: &Folders, project: Option<&str>) -> Resolved {
+        let config_path = folders.user_config();
+        let config_raw = read_optional(&config_path);
+        Resolved::build_from_snapshot(&Snapshot::user_only(config_path, config_raw, Vec::new()).for_project(project))
+    }
+
     pub fn build_user_with(folders: &Folders, skills: Vec<Skill>) -> Resolved {
         let config_path = folders.user_config();
         let config_raw = read_optional(&config_path);
@@ -3347,33 +3443,18 @@ impl Resolved {
         config_raw: std::result::Result<Option<Vec<u8>>, String>,
         skills: Vec<Skill>,
     ) -> Resolved {
-        let config_exists = !matches!(config_raw, Ok(None));
-        let snap = Snapshot {
-            fingerprint: String::new(),
-            root: PathBuf::new(),
-            listed: Vec::new(),
-            config_path,
-            config_exists,
-            config_raw,
-            agents_md_raw: Ok(None),
-            repo_config_path: PathBuf::from(REPO_CONFIG_FILE),
-            repo_config_exists: false,
-            repo_config_raw: Ok(None),
-            repo_key: None,
-            skills,
-        };
-        Resolved::build_from_snapshot(&snap)
+        Resolved::build_from_snapshot(&Snapshot::user_only(config_path, config_raw, skills))
     }
 
     fn build_from_snapshot(s: &Snapshot) -> Resolved {
-        let mut r = Self::build_layers(s, s.repo_key.as_deref());
-        if r.user_repo.is_some() {
-            r.beneath = Some(Box::new(Self::build_layers(s, None)));
+        let mut r = Self::build_layers(s, s.repo_key.as_deref(), s.project_key.as_deref());
+        if r.user_repo.is_some() || r.user_project.is_some() {
+            r.beneath = Some(Box::new(Self::build_layers(s, None, None)));
         }
         r
     }
 
-    fn build_layers(s: &Snapshot, repo_key: Option<&str>) -> Resolved {
+    fn build_layers(s: &Snapshot, repo_key: Option<&str>, project_key: Option<&str>) -> Resolved {
         let config_file = &s.config_path;
         let mut config_problems = Vec::new();
         let mut user = match &s.config_raw {
@@ -3432,6 +3513,8 @@ impl Resolved {
         let user_repo = own.map(|(_, entry)| entry.clone()).unwrap_or_default();
         let user_repo_key = own.map(|(key, _)| key.to_string());
         let user_repo_label = repo_entry_label(&user_label, user_repo_key.as_deref().unwrap_or_default());
+        let own_project = project_key.and_then(|key| user_project_entry(&user, key));
+        let user_project = own_project.map(|(_, entry)| entry.clone()).unwrap_or_default();
         let tiers = user.get(TIERS_KEY).and_then(Value::as_object).cloned().unwrap_or_default();
         let role_bindings = user_repo.get(ROLES_KEY).and_then(Value::as_object).cloned().unwrap_or_default();
         let role_warnings = if catalog_read {
@@ -3453,6 +3536,7 @@ impl Resolved {
             repo_label: &repo_label,
             user_repo: &user_repo,
             user_repo_label: &user_repo_label,
+            user_project: &user_project,
         });
         let resolver = Resolver::from_disk(s.skills.clone(), &s.listed);
         let review = if !eff.review_set {
@@ -3504,6 +3588,8 @@ impl Resolved {
             repo_config: s.repo_config_exists.then(|| text(repo_config_path)),
             user_repo: user_repo_key,
             user_repo_entry: own.is_some().then(|| user_repo.clone()),
+            user_project: own_project.map(|(key, _)| key.to_string()),
+            user_project_entry: own_project.is_some().then(|| user_project.clone()),
             beneath: None,
             review,
             passes,
@@ -3818,6 +3904,9 @@ impl Resolved {
         }
         if let Some(key) = &self.user_repo {
             out["userRepo"] = json!(key);
+        }
+        if let Some(key) = &self.user_project {
+            out["userProject"] = json!(key);
         }
         out
     }
@@ -4865,6 +4954,9 @@ pub fn report_lines(eff: &Value) -> Vec<String> {
     if let Some(key) = eff["userRepo"].as_str() {
         header.push_str(&format!("; {USER_REPO_SOURCE}: {USER_REPOS_KEY}[{}]", Value::String(key.to_string())));
     }
+    if let Some(key) = eff["userProject"].as_str() {
+        header.push_str(&format!("; {USER_PROJECT_SOURCE}: {USER_PROJECTS_KEY}[{}]", Value::String(key.to_string())));
+    }
     let mut lines = vec![header];
     lines.extend(active_line(eff));
     for slot in SLOTS {
@@ -5191,6 +5283,7 @@ pub struct Snapshot {
     repo_config_exists: bool,
     repo_config_raw: std::result::Result<Option<Vec<u8>>, String>,
     repo_key: Option<String>,
+    project_key: Option<String>,
     skills: Vec<Skill>,
 }
 
@@ -5321,7 +5414,7 @@ impl Snapshot {
         check_deadline(deadline, &mut now)?;
         let mut h = Sha256::new();
         h.update(env!("CARGO_PKG_VERSION").as_bytes());
-        h.update(b"|slots-schema:8\n");
+        h.update(b"|slots-schema:9\n");
         for s in listed {
             h.update(s.as_bytes());
             h.update(b",");
@@ -5454,8 +5547,49 @@ impl Snapshot {
             repo_config_exists,
             repo_config_raw,
             repo_key,
+            project_key: None,
             skills,
         })
+    }
+
+    fn user_only(
+        config_path: PathBuf,
+        config_raw: std::result::Result<Option<Vec<u8>>, String>,
+        skills: Vec<Skill>,
+    ) -> Snapshot {
+        let config_exists = !matches!(config_raw, Ok(None));
+        Snapshot {
+            fingerprint: String::new(),
+            root: PathBuf::new(),
+            listed: Vec::new(),
+            config_path,
+            config_exists,
+            config_raw,
+            agents_md_raw: Ok(None),
+            repo_config_path: PathBuf::from(REPO_CONFIG_FILE),
+            repo_config_exists: false,
+            repo_config_raw: Ok(None),
+            repo_key: None,
+            project_key: None,
+            skills,
+        }
+    }
+
+    pub fn for_project(mut self, project: Option<&str>) -> Snapshot {
+        let Some(project) = project.filter(|p| !p.is_empty()) else { return self };
+        let named = match &self.config_raw {
+            Ok(Some(raw)) => parse_user_config(&self.config_path, raw).is_ok_and(|u| has_user_projects(&u)),
+            _ => false,
+        };
+        if !named {
+            return self;
+        }
+        let mut h = Sha256::new();
+        h.update(self.fingerprint.as_bytes());
+        h.update(format!("|user-project:{project}\n").as_bytes());
+        self.fingerprint = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        self.project_key = Some(project.to_string());
+        self
     }
 
     pub fn build(&self) -> Resolved {
@@ -5478,7 +5612,9 @@ pub fn git_root(start: &Path) -> PathBuf {
         .output();
     match out {
         Ok(o) if o.status.success() => {
-            let s = String::from_utf8_lossy(&o.stdout).trim_end_matches(['\r', '\n']).to_string();
+            let out = String::from_utf8_lossy(&o.stdout);
+            let line = out.strip_suffix('\n').unwrap_or(&out);
+            let s = if cfg!(windows) { line.strip_suffix('\r').unwrap_or(line) } else { line }.to_string();
             if s.is_empty() { start } else { PathBuf::from(s) }
         }
         _ => start,
@@ -5574,6 +5710,35 @@ mod tests {
             h.finalize()
         };
         assert_ne!(digest(&root(true)), digest(&root(false)));
+    }
+
+    #[test]
+    fn a_project_key_joins_the_fingerprint_only_when_the_config_has_projects() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let folders = Folders::under(&dir.path().join("home"), None);
+        let config = folders.user_config();
+        std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+        let worker = json!({"worker": {"model": "claude-haiku-5-5"}});
+        std::fs::write(&config, json!({"models": worker}).to_string()).unwrap();
+        let plain = Snapshot::capture(&folders, &repo, &[]);
+        let fp = plain.fingerprint.clone();
+        let scoped = plain.for_project(Some("proj:a"));
+        assert_eq!(scoped.fingerprint, fp, "no projects map, nothing to key on");
+        assert!(scoped.build().user_project.is_none());
+
+        std::fs::write(&config, json!({"projects": {"proj:a": {"models": worker}}}).to_string()).unwrap();
+        let fp = Snapshot::capture(&folders, &repo, &[]).fingerprint;
+        let a = Snapshot::capture(&folders, &repo, &[]).for_project(Some("proj:a"));
+        let b = Snapshot::capture(&folders, &repo, &[]).for_project(Some("proj:b"));
+        assert!(a.fingerprint != fp && b.fingerprint != fp && a.fingerprint != b.fingerprint);
+        let (ra, rb) = (a.build(), b.build());
+        assert_eq!(ra.user_project.as_deref(), Some("proj:a"));
+        assert_eq!(ra.models[1].source, USER_PROJECT_SOURCE);
+        assert_eq!(ra.beneath.as_ref().map(|r| r.models[1].source.as_str()), Some("default"));
+        assert!(rb.user_project.is_none() && rb.beneath.is_none());
+        assert_eq!(rb.models[1].source, "default");
     }
 
     #[test]
