@@ -28,8 +28,8 @@ use crate::pools::{HeldPick, Picked};
 use crate::reconcile::{CardPr, card_pr};
 use crate::slots::{self, Caps, REPO_CONFIG_FILE};
 use crate::store::{
-    AfterLaunch, AskLaunch, BoardContext, DroppedLaunch, Identity, LaunchAfter, LaunchStage, Link, LinkPr, Pending,
-    PendingLaunch, PickHold, ScratchLaunch, UnsentBrief,
+    AfterLaunch, AskLaunch, BoardContext, DroppedLaunch, Identity, LaunchAfter, LaunchModel, LaunchStage, Link, LinkPr,
+    ModelOverrides, Pending, PendingLaunch, PickHold, ScratchLaunch, UnsentBrief,
 };
 use crate::t3::{BoxFut, truncate_chars};
 use crate::theme::schema::ThemeFile;
@@ -1577,6 +1577,7 @@ impl Drop for LaunchClaim<'_> {
 }
 
 pub(crate) struct Prelaunch<'a> {
+    models: ModelOverrides,
     claim: Option<LaunchClaim<'a>>,
     epic: Option<EpicLaunch>,
     flow: bool,
@@ -1585,11 +1586,15 @@ pub(crate) struct Prelaunch<'a> {
 
 impl<'a> Prelaunch<'a> {
     pub(crate) fn new(claim: Option<LaunchClaim<'a>>, epic: Option<EpicLaunch>) -> Prelaunch<'a> {
-        Prelaunch { claim, epic, flow: false, swap: None }
+        Prelaunch { claim, epic, flow: false, swap: None, models: ModelOverrides::default() }
     }
 
     pub(crate) fn flow(claim: Option<LaunchClaim<'a>>, epic: Option<EpicLaunch>) -> Prelaunch<'a> {
-        Prelaunch { claim, epic, flow: true, swap: None }
+        Prelaunch { flow: true, ..Self::new(claim, epic) }
+    }
+
+    pub(crate) fn with_models(self, models: ModelOverrides) -> Self {
+        Self { models, ..self }
     }
 
     pub(crate) fn swapping(self, swap: &'a Swap) -> Prelaunch<'a> {
@@ -4149,6 +4154,7 @@ impl Wf {
         model_arg: Option<&str>,
         effort_arg: Option<&str>,
         profile: Option<&str>,
+        choice: &LaunchModel,
     ) -> Result<ResolvedLaunch> {
         let resolved = self.resolve_project_slots(workspace_root).await?;
         let profile = profile.map(|p| resolved.profile_named(p)).transpose().map_err(|e| anyhow!("{e}"))?;
@@ -4156,9 +4162,37 @@ impl Wf {
             Some(p) => resolved.with_profile(p).unwrap_or(resolved),
             None => resolved,
         };
-        let mut launch = self.resolve_ticket_spec(&resolved, model_arg, effort_arg).await?;
+        let mut launch = match choice {
+            LaunchModel::Inherit => self.resolve_ticket_spec(&resolved, model_arg, effort_arg).await?,
+            LaunchModel::Pool { pool } => self.resolve_launch_pool(pool, "launch".into()).await?,
+            LaunchModel::Model { provider, model, effort } => {
+                self.resolve_specific_model(
+                    Some(provider.clone()),
+                    model.clone(),
+                    effort.clone(),
+                    true,
+                    false,
+                    None,
+                    "launch".into(),
+                )
+                .await?
+            }
+        };
         launch.profile = profile;
         Ok(launch)
+    }
+
+    async fn resolve_launch_pool(&self, pool: &str, source: String) -> Result<ResolvedLaunch> {
+        let p = self.hold(self.pick(pool).await?);
+        Ok(ResolvedLaunch {
+            selection: p.model_selection.clone(),
+            instance_id: p.instance_id.clone(),
+            model: p.model.clone(),
+            effort: p.effort.clone(),
+            source,
+            picked: Some(p),
+            profile: None,
+        })
     }
 
     async fn resolve_ticket_spec(
@@ -4266,18 +4300,7 @@ impl Wf {
 
         match (model_arg, effort_arg) {
             (None, None) => match base {
-                BaseSpec::Pool { pool, source } => {
-                    let p = self.hold(self.pick(&pool).await?);
-                    Ok(ResolvedLaunch {
-                        selection: p.model_selection.clone(),
-                        instance_id: p.instance_id.clone(),
-                        model: p.model.clone(),
-                        effort: p.effort.clone(),
-                        source,
-                        picked: Some(p),
-                        profile: None,
-                    })
-                }
+                BaseSpec::Pool { pool, source } => self.resolve_launch_pool(&pool, source).await,
                 BaseSpec::Model { provider, model, effort, source, exact_instance } => {
                     let driver_only = !exact_instance && provider.is_some() && source == "board";
                     let hint = if !exact_instance && source == "board" {
@@ -4449,14 +4472,17 @@ impl Wf {
     }
 
     pub async fn launch_ticket(&self, a: LaunchArgs) -> Result<Value> {
-        self.detached("launchTicket", move |me| async move { me.launch_ticket_inline(a).await }).await
+        self.launch_ticket_with_models(a, ModelOverrides::default()).await
     }
 
-    async fn launch_ticket_inline(&self, a: LaunchArgs) -> Result<Value> {
-        let claim = self.claim_launch(&a.issue, a.node.as_deref()).await?;
-        let (mut out, moved) = self.launch_previewed(a, claim).await?;
-        self.move_launched_status(&mut out, moved).await;
-        Ok(out)
+    pub(crate) async fn launch_ticket_with_models(&self, a: LaunchArgs, models: ModelOverrides) -> Result<Value> {
+        self.detached("launchTicket", move |me| async move {
+            let claim = me.claim_launch(&a.issue, a.node.as_deref()).await?;
+            let (mut out, moved) = me.launch_previewed(a, claim, models).await?;
+            me.move_launched_status(&mut out, moved).await;
+            Ok(out)
+        })
+        .await
     }
 
     pub fn set_epic_preview_budget(&self, budget: Duration) {
@@ -4556,13 +4582,14 @@ impl Wf {
         &self,
         a: LaunchArgs,
         claim: Option<LaunchClaim<'_>>,
+        models: ModelOverrides,
     ) -> Result<(Value, Option<LaunchSteps<'_>>)> {
         let epic = match &claim {
             Some(c) => Box::pin(c.preview()).await,
             None => None,
         };
         let _flow = self.flow_lock.lock().await;
-        Box::pin(self.launch_unlocked(a, Prelaunch::new(claim, epic))).await
+        Box::pin(self.launch_unlocked(a, Prelaunch::new(claim, epic).with_models(models))).await
     }
 
     pub(crate) async fn move_launched_status(&self, out: &mut Value, steps: Option<LaunchSteps<'_>>) {
@@ -4670,7 +4697,13 @@ impl Wf {
             self.remember_project(&project_id, &project["title"], Some(repo));
         }
         let resolved = match self
-            .resolve_ticket_model(workspace_root, model_arg.as_deref(), effort_arg.as_deref(), profile_arg.as_deref())
+            .resolve_ticket_model(
+                workspace_root,
+                model_arg.as_deref(),
+                effort_arg.as_deref(),
+                profile_arg.as_deref(),
+                &pre.models.ticket,
+            )
             .await
         {
             Ok(r) => r,
@@ -4701,6 +4734,7 @@ impl Wf {
                 Some(&issue),
                 &identity,
                 resolved.profile.as_deref(),
+                pre.models,
                 own,
                 pre.flow,
             )
@@ -4830,7 +4864,10 @@ impl Wf {
             self.remember_project(&project_id, &project["title"], Some(repo));
         }
         let profile = a.profile.map(|p| p.trim().to_string());
-        let resolved = match self.resolve_ticket_model(workspace_root, None, None, profile.as_deref()).await {
+        let resolved = match self
+            .resolve_ticket_model(workspace_root, None, None, profile.as_deref(), &LaunchModel::Inherit)
+            .await
+        {
             Ok(r) => r,
             Err(e) => return self.launch_failed(&base, &format!("Cannot dispatch {base}: {e:#}")),
         };
@@ -4842,6 +4879,7 @@ impl Wf {
                 None,
                 &Identity::default(),
                 resolved.profile.as_deref(),
+                ModelOverrides::default(),
                 Own::default(),
                 false,
             )
@@ -5052,6 +5090,7 @@ impl Wf {
         issue: Option<&Issue>,
         identity: &Identity,
         profile: Option<&str>,
+        model_overrides: ModelOverrides,
         own: Own<'_>,
         flow: bool,
     ) -> Result<std::result::Result<(String, String, Launching<'_>), Unreserved>> {
@@ -5119,6 +5158,7 @@ impl Wf {
             nudged: None,
             unlinked: false,
             launch: PendingLaunch {
+                model_overrides,
                 stage: Some(LaunchStage::Preparing),
                 client_request_id: Some(format!("inspan-board-{}", random_id())),
                 ..Default::default()
@@ -5315,6 +5355,7 @@ impl Wf {
             None => None,
         };
         p.launch = PendingLaunch {
+            model_overrides: p.launch.model_overrides,
             stage: Some(LaunchStage::Dispatching),
             client_request_id: Some(request_id.clone()),
             launch_namespace: launch_namespace.clone(),
@@ -5448,6 +5489,7 @@ impl Wf {
             p.thread = Some(thread.to_string());
             p.link = link.map(String::from);
             p.launch = PendingLaunch {
+                model_overrides: p.launch.model_overrides,
                 stage: Some(LaunchStage::AwaitingJoin),
                 client_request_id: p.launch.client_request_id,
                 ..Default::default()
@@ -9329,7 +9371,7 @@ mod tests {
             let _held = wf.hold_stuck(&swap).await.unwrap();
             let own = Own { claim: None, swap: Some(&swap) };
             let _reservation = wf
-                .reserve_label(label, false, None, None, &swap.stuck.identity, None, own, false)
+                .reserve_label(label, false, None, None, &swap.stuck.identity, None, Default::default(), own, false)
                 .await
                 .unwrap()
                 .ok()

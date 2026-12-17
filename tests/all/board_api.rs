@@ -610,3 +610,219 @@ async fn settings_open_an_unsafe_integer_and_lists_where_objects_belong() {
     assert_eq!(save_settings(&s, edit).await.0, 422, "the check sees an edit under the empty list");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
 }
+
+async fn override_board() -> Srv {
+    let cfg = Config::from_value(json!({"pools": {"team": {
+        "driver": "claudeAgent", "model": "special", "effort": "high",
+        "members": [{"instanceId": "second"}]
+    }}}))
+    .unwrap();
+    let s = start(H::build(Vec::new(), cfg)).await;
+    let repo = s.h.dir.path().join("widgets");
+    std::fs::create_dir_all(&repo).unwrap();
+    s.h.fake.set_projects(vec![project("p", &repo.to_string_lossy())]);
+    s.h.remotes.set(&repo.to_string_lossy(), "git@github.com:acme/widgets.git");
+    s.h.fake.set_providers(vec![
+        inspan::fake::provider("first", "claudeAgent", &["claude-haiku-5-5", "saved", "repo", "profile", "special"]),
+        inspan::fake::provider("second", "claudeAgent", &["special"]),
+    ]);
+    let workflow = inspan::platform::config_dir_under(&skills_home(&s.h), None).join("workflow.json");
+    std::fs::create_dir_all(workflow.parent().unwrap()).unwrap();
+    let spec = |model: &str| json!({"provider": "first", "model": model});
+    std::fs::write(
+        workflow,
+        json!({
+            "models": {"ticket": spec("saved"), "worker": spec("saved"), "reviewer": spec("saved")},
+            "profiles": {"docs": {"models": {"ticket": spec("profile"), "worker": spec("profile")}}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        repo.join(".inspan.json"),
+        json!({"models": {"ticket": spec("repo"), "worker": spec("repo")}}).to_string(),
+    )
+    .unwrap();
+    s
+}
+
+fn specific(id: &str) -> Value {
+    json!({"mode": "model", "provider": id, "model": "special", "effort": "high"})
+}
+
+async fn submit_launch(s: &Srv, issues: Value, models: Value) -> Value {
+    let r = s.post("/api/launch", json!({"issues": issues, "modelOverrides": models}), Some(&s.csrf()), None).await;
+    assert_eq!(r.status(), 200);
+    r.json::<Value>().await.unwrap()["results"].take()
+}
+
+async fn launch_worker(s: &Srv, thread: &str) -> Value {
+    let code = r#"async () => {
+        const {worker} = await wf.slot("models", {profile:"docs"});
+        if (worker.problem) throw Error(worker.problem);
+        const selection = worker.modelSelection;
+        const modelSelection = selection.pool ? (await wf.pick({pool:selection.pool})).modelSelection : selection;
+        return t3.call("t3_thread_launch", {projectId:"p", title:"worker", message:"go", modelSelection});
+    }"#;
+    result(&s.h.exec_as(thread, code).await)["modelSelection"].clone()
+}
+
+#[tokio::test]
+async fn launch_overrides_isolate_concurrent_tickets_and_survive_resume() {
+    let s = override_board().await;
+    let saved = inspan::platform::config_dir_under(&skills_home(&s.h), None).join("workflow.json");
+    let repo = s.h.dir.path().join("widgets/.inspan.json");
+    let before = [std::fs::read(&saved).unwrap(), std::fs::read(&repo).unwrap()];
+    let (a, b) = tokio::join!(
+        submit_launch(&s, json!(["acme/widgets#1"]), json!({"ticket": specific("second")})),
+        submit_launch(&s, json!(["acme/widgets#2"]), json!({"worker": specific("second")}))
+    );
+    for (r, expected) in [(&a[0], "special"), (&b[0], "repo")] {
+        assert_eq!(r["ok"], true, "{r}");
+        let thread = r["thread"].as_str().unwrap();
+        join_board(&s.h, thread, r["label"].as_str().unwrap()).await;
+        let actual =
+            s.h.fake
+                .launched()
+                .into_iter()
+                .find(|x| x["title"].as_str().unwrap().starts_with(r["label"].as_str().unwrap()))
+                .unwrap();
+        assert_eq!(actual["modelSelection"]["model"], expected);
+        let slot = s.h.wf(thread, "slot", json!({"name": "models", "profile": "docs"})).await;
+        assert_eq!(slot["reviewer"]["spec"]["model"], "saved", "{slot}");
+        assert_eq!(
+            slot["ticket"]["modelSelection"]["model"],
+            if expected == "special" { "special" } else { "profile" }
+        );
+    }
+    assert_eq!(a[0]["instanceId"], "second");
+    assert_eq!(a[0]["modelSource"], "launch");
+    assert_eq!(launch_worker(&s, a[0]["thread"].as_str().unwrap()).await["model"], "profile");
+    let thread = b[0]["thread"].as_str().unwrap();
+    let selected = json!({"instanceId": "second", "model": "special", "options": [{"id": "effort", "value": "high"}]});
+    assert_eq!(launch_worker(&s, thread).await, selected);
+    s.h.app.wf.pause_link(thread, true).await.unwrap();
+    s.h.app.wf.pause_link(thread, false).await.unwrap();
+    join_board(&s.h, thread, "widgets#2").await;
+    assert_eq!(launch_worker(&s, thread).await, selected);
+    let fresh = submit_launch(&s, json!(["acme/widgets#3"]), json!({"ticket": {"mode": "inherit"}})).await;
+    assert_eq!(fresh[0]["model"], "repo");
+    let other = fresh[0]["thread"].as_str().unwrap();
+    join_board(&s.h, other, "widgets#3").await;
+    assert_eq!(s.h.wf(other, "slot", json!({"name": "models"})).await["worker"]["spec"]["model"], "repo");
+    assert_eq!(before, [std::fs::read(saved).unwrap(), std::fs::read(repo).unwrap()]);
+}
+
+#[tokio::test]
+async fn launch_overrides_refuse_missing_instances_efforts_and_pools() {
+    let s = override_board().await;
+    let mut effort = specific("second");
+    effort["effort"] = json!("impossible");
+    for (n, choice) in
+        [specific("claudeAgent"), effort, json!({"mode": "pool", "pool": "absent"})].into_iter().enumerate()
+    {
+        let results = submit_launch(
+            &s,
+            json!(["acme/widgets#88", {
+                "issue": format!("acme/widgets#{}", n + 1), "modelOverrides": {"worker": choice}
+            }]),
+            json!({"ticket": choice}),
+        )
+        .await;
+        assert_eq!(results[0]["ok"], false, "{results}");
+        assert!(results[0]["error"].is_string());
+        assert_eq!(results[1]["model"], "repo", "{results}");
+        let thread = results[1]["thread"].as_str().unwrap();
+        join_board(&s.h, thread, results[1]["label"].as_str().unwrap()).await;
+        let slot = s.h.wf(thread, "slot", json!({"name": "models", "profile": "docs"})).await;
+        assert!(slot["worker"]["problem"].is_string(), "{slot}");
+        assert_eq!(slot["worker"]["modelSelection"], Value::Null);
+        assert_eq!(slot["worker"]["source"], "launch");
+    }
+    assert_eq!(s.h.fake.launched().len(), 3);
+    assert!(s.h.app.store.pending_all().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn launch_overrides_keep_both_pools_through_retry_and_defer_worker_pick() {
+    let s = override_board().await;
+    let pool = json!({"mode": "pool", "pool": "team"});
+    let first = submit_launch(&s, json!(["acme/widgets#9"]), json!({"ticket": pool, "worker": pool})).await;
+    assert_eq!(first[0]["instanceId"], "second", "{first}");
+    s.h.tick(76).await;
+    let pending = s.h.app.store.pending_all().unwrap().pop().unwrap();
+    let retried = s.h.app.wf.retry_launch(&pending.label, pending.launch_id.as_deref().unwrap()).await.unwrap();
+    assert_eq!(retried["launch"]["instanceId"], "second", "{retried}");
+    let thread = retried["launch"]["thread"].as_str().unwrap();
+    s.h.wf(thread, "init", json!({"role": "ticket"})).await;
+    let picks = || s.h.app.store.picks("team", 10).unwrap().len();
+    let tickets = picks();
+    let slot = s.h.wf(thread, "slot", json!({"name": "models", "profile": "docs"})).await;
+    assert_eq!(slot["worker"]["modelSelection"]["pool"], "team", "{slot}");
+    assert_eq!(picks(), tickets);
+    assert_eq!(launch_worker(&s, thread).await["instanceId"], "second");
+    assert_eq!(picks(), tickets + 1);
+}
+
+#[tokio::test]
+async fn launch_overrides_separate_delayed_batches_and_follow_clarification_replies() {
+    let s = override_board().await;
+    let lines = json!(["the login bug"]);
+    let a = json!({"ticket": specific("first"), "worker": specific("second")});
+    let b = json!({"ticket": specific("second"), "worker": specific("first")});
+    let (one, two) =
+        tokio::join!(submit_launch(&s, lines.clone(), a.clone()), submit_launch(&s, lines.clone(), b.clone()));
+    assert_eq!(one[0]["pending"], true, "{one}");
+    assert_eq!(two[0]["pending"], true, "{two}");
+    assert_ne!(one[0]["resolve"], two[0]["resolve"]);
+    assert_eq!(submit_launch(&s, lines, a.clone()).await, one);
+    let scratch = s.h.fake.launched();
+    assert_eq!(scratch.len(), 2);
+    for (i, launch) in scratch.iter().enumerate() {
+        assert_eq!(launch["modelSelection"]["model"], "claude-haiku-5-5");
+        let thread = format!("launch:{}", i + 1);
+        let (seq, _, _) = s.h.app.store.ask_of_thread(&thread).unwrap().unwrap();
+        let answer = if one[0]["resolve"] == format!("l{seq}") {
+            json!({"line": 1, "issues": [{"issue": "acme/widgets#4", "project": "p"}]})
+        } else {
+            json!({"line": 1, "question": "Which issue?", "options": [{"issue": "acme/widgets#5", "project": "p"}]})
+        };
+        s.h.fake.update(&thread, json!({"status": "completed"}));
+        s.h.fake.set_items(
+            &thread,
+            vec![json!({"type": "assistant_message", "position": 1, "text": json!({"lines": [answer]}).to_string()})],
+        );
+    }
+    s.h.app.wf.check_asks(None).await.unwrap();
+    let status = |v: &Value| format!("/api/launch/{}", v[0]["resolve"].as_str().unwrap());
+    let done = s.get(&status(&one)).await;
+    let clarified = s.get(&status(&two)).await;
+    let option = &clarified["results"][0]["options"][0];
+    let picked =
+        submit_launch(&s, json!([{"issue": option["issue"], "project": option["project"], "modelOverrides": b}]), a)
+            .await;
+    for (r, ticket, worker) in
+        [(&done["results"][0]["launches"][0], "first", "second"), (&picked[0], "second", "first")]
+    {
+        assert_eq!(r["instanceId"], ticket, "{r}");
+        let thread = r["thread"].as_str().unwrap();
+        join_board(&s.h, thread, r["label"].as_str().unwrap()).await;
+        assert_eq!(launch_worker(&s, thread).await["instanceId"], worker);
+    }
+}
+
+#[tokio::test]
+async fn launch_overrides_reject_malformed_choices_before_the_batch_starts() {
+    let s = override_board().await;
+    for choice in [
+        json!({"mode": "model", "model": "special"}),
+        json!({"mode": "pool", "pool": "team", "effort": "high"}),
+        json!({"mode": "model", "model": "special", "provider": " "}),
+        json!({"mode": "unknown"}),
+    ] {
+        let body =
+            json!({"issues": ["acme/widgets#1", {"issue": "acme/widgets#2", "modelOverrides": {"worker": choice}}]});
+        assert_eq!(s.post("/api/launch", body, Some(&s.csrf()), None).await.status(), 400);
+    }
+    assert!(s.h.fake.launched().is_empty());
+}

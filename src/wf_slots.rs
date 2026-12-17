@@ -34,7 +34,7 @@ use crate::capabilities::{self, Tagger};
 use crate::family::model_family;
 use crate::pools::{self, PoolConfig, PoolMember};
 use crate::slots::{self, Caller, Caps, Folders, ModelSlot, PoolLook, Resolved, Side};
-use crate::store::InstanceFolder;
+use crate::store::{InstanceFolder, LaunchModel};
 use crate::wf::Wf;
 
 pub const CONFIG_DIR_HEADER: &str = "x-t3-config-dir";
@@ -962,6 +962,28 @@ impl Wf {
             .is_ok_and(|sides| sides.iter().any(|s| s.drivers.iter().any(|d| !d.is_empty() && d != driver)))
     }
 
+    async fn launch_model_entry(&self, role: &str, choice: &LaunchModel) -> Value {
+        let mut spec = json!(choice);
+        spec.as_object_mut().unwrap().remove("mode");
+        let slot = ModelSlot::from_value(role.into(), &spec, "launch".into());
+        let caps = match choice {
+            LaunchModel::Pool { .. } => Caps::Unchecked,
+            _ => self.caps_for_spec(slot.spec.as_ref(), true).await,
+        };
+        let mut entry = slots::model_entry(&slot, &caps);
+        if let LaunchModel::Pool { pool } = choice
+            && let Err(e) = self.could_pick_with(pool, &[], &[], &[]).await
+        {
+            entry["problem"] = json!(self.t3.redact(format!("{e:#}")));
+        }
+        if let Caps::Failed(why) = &caps {
+            entry["problem"] = json!(self.t3.redact(format!("T3 capabilities unreachable: {why}")));
+        }
+        entry["modelSelection"] =
+            if entry["problem"].is_string() { Value::Null } else { model_selection(&entry, None, &caps) };
+        entry
+    }
+
     async fn linked_profile(&self, caller: Option<&str>) -> Option<(String, &'static str)> {
         let own = self.store.link_get(caller?).ok().flatten().filter(|l| !l.closed)?;
         if let Some(p) = own.profile {
@@ -1085,6 +1107,7 @@ impl Wf {
                     capabilities::mark_needs(&mut eff["models"][&side], &side, &needs, &tagger);
                     self.mark_ready_needs(&mut eff["models"][&side], &needs, &mut BTreeMap::new()).await;
                 }
+                let thread_id = caller;
                 let caller = ctx.caller().avoiding(a.avoid_families, a.avoid_drivers);
                 let reviewer_chained = view.models.iter().any(|m| m.role == slots::REVIEWER_ROLE && m.chain.is_some());
                 let launch = match (a.name.as_str(), reviewer_chained) {
@@ -1141,6 +1164,19 @@ impl Wf {
                 }
                 let files = if a.name == "delivery" { a.files.as_deref() } else { None };
                 let mut out = slot_view(&a.name, &eff, ctx.instance.as_deref(), &caps, files, &view.models);
+                if a.name == "models"
+                    && let Some(thread) = thread_id
+                    && let Some(link) = self.store.link_get(thread)?.filter(|l| !l.closed)
+                {
+                    let models = link.model_overrides;
+                    for (role, choice) in [("ticket", models.ticket), ("worker", models.worker)] {
+                        if !choice.inherits() {
+                            let entry = self.launch_model_entry(role, &choice).await;
+                            eff["models"][role] = entry.clone();
+                            out[role] = entry;
+                        }
+                    }
+                }
                 if let Some(role) = &role {
                     let needs = capabilities::needs_of(role);
                     let tagger = Tagger::new(&self.config());

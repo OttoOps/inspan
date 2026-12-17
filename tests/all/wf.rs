@@ -854,6 +854,7 @@ pub(crate) fn bare_link(child: &str, parent: &str, label: &str) -> Link {
         pr: None,
         profile: None,
         launch_id: None,
+        model_overrides: Default::default(),
         auto_init: None,
     }
 }
