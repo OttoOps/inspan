@@ -10258,7 +10258,7 @@ fn clear_activity_reply_model(model: &str, choice: &str) -> crate::typesafe::Rep
 fn activity_config(dir: &std::path::Path, activity: bool) -> Config {
     Config {
         typesafe: crate::typesafe::enabled(dir),
-        decisions: inspan::decide::DecisionsConfig { provider: None, activity },
+        decisions: inspan::decide::DecisionsConfig { provider: None, activity, ..Default::default() },
         ..Config::default()
     }
 }

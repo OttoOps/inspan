@@ -71,6 +71,7 @@ mod typesafe;
 mod typesafe_key;
 mod typesafe_sandbox;
 mod unridden;
+mod unridden_worker;
 mod update;
 mod upstream_catalog;
 mod upstream_client;

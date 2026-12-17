@@ -1,0 +1,1391 @@
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{Value, json};
+use tokio::sync::watch;
+
+use crate::decide::{Decide, DecideError, Decision, DecisionProvider, Query, Verdict};
+use crate::typesafe::Question;
+use crate::unridden::{Installed, Manager};
+use crate::unridden_pins::Flavor;
+use crate::usage::{ApiCall, DecisionKey};
+use crate::wf::Wf;
+
+pub const API_MODEL: &str = "local-gemma-unridden-v1";
+pub const SERVICE: &str = "unridden";
+const RUN: &str = "run";
+const SOCKET: &str = "api.sock";
+const LOG: &str = "worker.log";
+const MAX_SOCKET_PATH: usize = 100;
+const MAX_ANSWER_BYTES: usize = 4 * 1024 * 1024 + 64 * 1024;
+const STOP_GRACE: Duration = Duration::from_secs(10);
+const HEALTH_EVERY: Duration = Duration::from_millis(200);
+const PROBE_DEADLINE: Duration = Duration::from_secs(10);
+const DEFAULT_TIMEOUT_SECS: u64 = 30;
+const DEFAULT_STARTUP_SECS: u64 = 600;
+const WORKER_ENV: &[&str] = &["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "XDG_RUNTIME_DIR"];
+const PRIMITIVES: [&str; 3] = ["choice", "score", "noul"];
+
+/// How inspan starts the Unridden worker. Every field applies at the worker's next start.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UnriddenRunConfig {
+    #[serde(default = "auto", deserialize_with = "device")]
+    pub device: String,
+    #[serde(default, deserialize_with = "launcher")]
+    pub launcher: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "context_tokens")]
+    pub context_tokens: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "threads")]
+    pub threads: Option<u32>,
+    #[serde(default = "default_timeout", deserialize_with = "timeout_secs")]
+    pub timeout_secs: u64,
+    #[serde(default = "default_startup", deserialize_with = "startup_timeout_secs")]
+    pub startup_timeout_secs: u64,
+}
+
+impl Default for UnriddenRunConfig {
+    fn default() -> Self {
+        UnriddenRunConfig {
+            device: auto(),
+            launcher: Vec::new(),
+            context_tokens: None,
+            threads: None,
+            timeout_secs: DEFAULT_TIMEOUT_SECS,
+            startup_timeout_secs: DEFAULT_STARTUP_SECS,
+        }
+    }
+}
+
+impl UnriddenRunConfig {
+    pub fn is_default(&self) -> bool {
+        *self == UnriddenRunConfig::default()
+    }
+}
+
+fn auto() -> String {
+    "auto".into()
+}
+
+fn default_timeout() -> u64 {
+    DEFAULT_TIMEOUT_SECS
+}
+
+fn default_startup() -> u64 {
+    DEFAULT_STARTUP_SECS
+}
+
+fn device<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let s = String::deserialize(d)?;
+    let gpu_id = |p: &str| {
+        s.strip_prefix(p)
+            .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+    };
+    let index = !s.is_empty() && s.len() <= 3 && s.bytes().all(|b| b.is_ascii_digit());
+    if s == "auto" || s == "cpu" || index || gpu_id("GPU-") || gpu_id("MIG-") {
+        Ok(s)
+    } else {
+        Err(serde::de::Error::custom(
+            "must be \"auto\", \"cpu\", a GPU index as nvidia-smi lists it (such as \"1\"), or a GPU UUID",
+        ))
+    }
+}
+
+fn launcher<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    let argv = Vec::<String>::deserialize(d)?;
+    if argv.iter().any(|a| a.is_empty() || a.contains('\0')) {
+        return Err(serde::de::Error::custom("each launcher argument must be a non-empty string"));
+    }
+    Ok(argv)
+}
+
+fn bounded<'de, D: Deserializer<'de>>(d: D, lo: u64, hi: u64) -> Result<u64, D::Error> {
+    let n = u64::deserialize(d)?;
+    if (lo..=hi).contains(&n) { Ok(n) } else { Err(serde::de::Error::custom(format!("must be {lo} to {hi}"))) }
+}
+
+fn context_tokens<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u32>, D::Error> {
+    bounded(d, 256, 131_072).map(|n| Some(n as u32))
+}
+
+fn threads<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u32>, D::Error> {
+    bounded(d, 1, 256).map(|n| Some(n as u32))
+}
+
+fn timeout_secs<'de, D: Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+    bounded(d, 1, 600)
+}
+
+fn startup_timeout_secs<'de, D: Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+    bounded(d, 10, 3600)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum WorkerState {
+    Installed,
+    Starting,
+    Ready,
+    Unavailable,
+    Stopped,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct WorkerLimits {
+    pub questions: u32,
+    pub options: u32,
+    pub score_levels: u32,
+    pub context_tokens: u32,
+    pub request_bytes: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct UnriddenWorker {
+    pub state: WorkerState,
+    pub reason: Option<String>,
+    pub model: Option<String>,
+    pub weights: Option<String>,
+    pub device: Option<String>,
+    pub pid: Option<u32>,
+    pub limits: Option<WorkerLimits>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct UnriddenTest {
+    pub ok: bool,
+    pub code: Option<String>,
+    pub message: Option<String>,
+    pub latency_ms: Option<u64>,
+    #[cfg_attr(test, ts(type = "Record<string, unknown> | null"))]
+    pub answers: Option<Value>,
+    pub worker: UnriddenWorker,
+}
+
+/// What a launch needs from the install record: the active model's file and the runtime that runs it.
+pub(crate) struct LaunchSpec {
+    pub installed: Installed,
+    pub runtime: PathBuf,
+    pub model_path: PathBuf,
+}
+
+impl LaunchSpec {
+    fn python(&self) -> PathBuf {
+        self.runtime.join("venv").join("bin").join("python")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Gpu {
+    pub index: u32,
+    pub uuid: String,
+    pub compute: Option<(u32, u32)>,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Device {
+    Cpu,
+    Gpu { visible: String, label: String },
+}
+
+impl Device {
+    fn label(&self) -> String {
+        match self {
+            Device::Cpu => "cpu".into(),
+            Device::Gpu { label, .. } => label.clone(),
+        }
+    }
+}
+
+/// Picks where the worker runs. `auto` takes the first GPU nvidia-smi lists, the one the install chose the
+/// worker's flavor from, and the launch sets CUDA_DEVICE_ORDER=PCI_BUS_ID so CUDA counts GPUs the same way.
+pub(crate) fn pick_device(
+    flavor: Flavor,
+    setting: &str,
+    gpus: Option<&[Gpu]>,
+    archs: &[(u32, u32)],
+) -> Result<Device, String> {
+    if setting == "cpu" {
+        return Ok(Device::Cpu);
+    }
+    if flavor == Flavor::Cpu {
+        return if setting == "auto" {
+            Ok(Device::Cpu)
+        } else {
+            Err(format!(
+                "decisions.unridden.device is {setting:?}, but the installed Unridden worker is the CPU build, which \
+                 can't use a GPU; set it to \"auto\" or \"cpu\""
+            ))
+        };
+    }
+    let gpus = gpus.unwrap_or_default();
+    let gpu = if setting == "auto" {
+        gpus.first().ok_or_else(|| {
+            "the installed Unridden worker is a CUDA build, and nvidia-smi listed no GPU; set \
+             decisions.unridden.device to \"cpu\" to run it on the CPU"
+                .to_string()
+        })?
+    } else {
+        gpus.iter().find(|g| g.index.to_string() == setting || g.uuid == setting).ok_or_else(|| {
+            let listed: Vec<String> = gpus.iter().map(|g| format!("{} ({})", g.index, g.uuid)).collect();
+            format!(
+                "decisions.unridden.device is {setting:?}, and nvidia-smi lists no such GPU (it lists {})",
+                if listed.is_empty() { "none".to_string() } else { listed.join(", ") }
+            )
+        })?
+    };
+    match gpu.compute {
+        Some(cc) if archs.contains(&cc) => Ok(Device::Gpu {
+            visible: if setting == "auto" || setting.bytes().all(|b| b.is_ascii_digit()) {
+                gpu.index.to_string()
+            } else {
+                gpu.uuid.clone()
+            },
+            label: format!("GPU {} ({})", gpu.index, gpu.name),
+        }),
+        _ => Err(format!(
+            "GPU {} ({}) has compute capability {}, which the installed Unridden worker was not built for; pick \
+             another GPU or \"cpu\" in decisions.unridden.device",
+            gpu.index,
+            gpu.name,
+            gpu.compute.map_or("unknown".to_string(), |(a, b)| format!("{a}.{b}"))
+        )),
+    }
+}
+
+pub(crate) fn parse_gpus(out: &str) -> Vec<Gpu> {
+    out.lines()
+        .filter_map(|line| {
+            let mut f = line.splitn(4, ',').map(str::trim);
+            let index = f.next()?.parse().ok()?;
+            let uuid = f.next()?.to_string();
+            let compute = f.next().and_then(|c| {
+                let (a, b) = c.split_once('.')?;
+                Some((a.parse().ok()?, b.parse().ok()?))
+            });
+            Some(Gpu { index, uuid, compute, name: f.next().unwrap_or("").to_string() })
+        })
+        .collect()
+}
+
+/// The worker's command line and environment. The environment is cleared, so the worker never sees the TypeSafe
+/// key or any other secret inspan holds.
+pub(crate) fn command_line(
+    spec: &LaunchSpec,
+    device: &Device,
+    cfg: &UnriddenRunConfig,
+    socket: &Path,
+) -> (Vec<String>, Vec<(String, String)>) {
+    let path = |p: &Path| p.to_string_lossy().into_owned();
+    let worker = spec.runtime.join("worker");
+    let mut argv = cfg.launcher.clone();
+    argv.extend([path(&spec.python()), "-m".into(), "unridden.api.cli".into(), "serve".into()]);
+    argv.extend(["--uds".into(), path(socket)]);
+    argv.extend(["--worker".into(), path(&worker.join("build").join("unridden-worker"))]);
+    argv.extend(["--manifest".into(), path(&worker.join("build.json"))]);
+    argv.extend(["--model-path".into(), path(&spec.model_path)]);
+    argv.extend(["--model-sha256".into(), spec.installed.weights.clone()]);
+    if matches!(device, Device::Gpu { .. }) {
+        argv.push("--gpu".into());
+    }
+    if let Some(n) = cfg.context_tokens {
+        argv.extend(["--context".into(), n.to_string()]);
+    }
+    if let Some(n) = cfg.threads {
+        argv.extend(["--threads".into(), n.to_string()]);
+    }
+    argv.extend(["--request-timeout".into(), cfg.timeout_secs.to_string()]);
+    argv.extend(["--startup-timeout".into(), cfg.startup_timeout_secs.to_string()]);
+    argv.extend(["--log-level".into(), "warning".into()]);
+    let mut env: Vec<(String, String)> =
+        WORKER_ENV.iter().filter_map(|k| std::env::var(k).ok().map(|v| (k.to_string(), v))).collect();
+    let visible = match device {
+        Device::Cpu => String::new(),
+        Device::Gpu { visible, .. } => visible.clone(),
+    };
+    env.extend([
+        ("PYTHONPATH".into(), path(&spec.runtime.join("source"))),
+        ("PYTHONNOUSERSITE".into(), "1".into()),
+        ("PYTHONDONTWRITEBYTECODE".into(), "1".into()),
+        ("CUDA_DEVICE_ORDER".into(), "PCI_BUS_ID".into()),
+        ("CUDA_VISIBLE_DEVICES".into(), visible),
+    ]);
+    (argv, env)
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+enum Phase {
+    #[default]
+    Idle,
+    Starting,
+    Ready,
+    Failed(String),
+    Stopped,
+}
+
+struct Process {
+    launch_id: u64,
+    pid: Option<u32>,
+    socket: PathBuf,
+    model: String,
+    weights: String,
+    runtime: PathBuf,
+    device: String,
+    limits: Mutex<Option<WorkerLimits>>,
+    stop: watch::Sender<bool>,
+    exit: watch::Sender<Option<String>>,
+}
+
+impl Process {
+    fn exited(&self) -> Option<String> {
+        self.exit.borrow().clone()
+    }
+
+    async fn until_exit(&self) -> String {
+        let mut rx = self.exit.subscribe();
+        match rx.wait_for(Option::is_some).await {
+            Ok(v) => v.clone().unwrap_or_default(),
+            Err(_) => String::new(),
+        }
+    }
+
+    fn limits(&self) -> Option<WorkerLimits> {
+        self.limits.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}
+
+#[derive(Default)]
+struct State {
+    phase: Phase,
+    current: Option<Arc<Process>>,
+}
+
+/// The one Unridden worker inspan started. Inspan stops only this process and the process group it was started
+/// in, and never looks for any other process by name or port.
+#[derive(Default)]
+pub struct Runtime {
+    state: Mutex<State>,
+    ops: tokio::sync::Mutex<()>,
+    serving: tokio::sync::Mutex<()>,
+    launches: AtomicU64,
+}
+
+impl Runtime {
+    fn snapshot(&self) -> (Phase, Option<Arc<Process>>) {
+        let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        (s.phase.clone(), s.current.clone())
+    }
+
+    fn current_launch(&self) -> Option<u64> {
+        self.snapshot().1.map(|p| p.launch_id)
+    }
+
+    fn set(&self, f: impl FnOnce(&mut State)) {
+        f(&mut self.state.lock().unwrap_or_else(|e| e.into_inner()));
+    }
+
+    /// Moves to `after` and stops the current process, waiting until it has exited.
+    async fn stop_current(&self, after: Phase) {
+        let process = {
+            let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            s.phase = after;
+            s.current.take()
+        };
+        if let Some(p) = process {
+            p.stop.send_replace(true);
+            p.until_exit().await;
+        }
+    }
+
+    pub(crate) async fn stop_model(&self, model: Option<&str>) {
+        let _ops = self.ops.lock().await;
+        let (_, current) = self.snapshot();
+        if current.is_some_and(|p| model.is_none_or(|m| p.model == m)) {
+            self.stop_current(Phase::Idle).await;
+        }
+    }
+
+    pub fn pid(&self) -> Option<u32> {
+        self.snapshot().1.and_then(|p| p.pid)
+    }
+}
+
+enum Spawned {
+    Started(Arc<Process>),
+    Refused(String),
+}
+
+impl Manager {
+    pub fn worker(&self) -> UnriddenWorker {
+        let (phase, current) = self.runtime().snapshot();
+        let spec = self.launch_spec();
+        let view = |state, reason: Option<String>| UnriddenWorker {
+            state,
+            reason,
+            model: current
+                .as_ref()
+                .map(|p| p.model.clone())
+                .or_else(|| spec.as_ref().map(|s| s.installed.model.clone())),
+            weights: current
+                .as_ref()
+                .map(|p| p.weights.clone())
+                .or_else(|| spec.as_ref().map(|s| s.installed.weights.clone())),
+            device: current.as_ref().map(|p| p.device.clone()),
+            pid: current.as_ref().and_then(|p| p.pid),
+            limits: current.as_ref().and_then(|p| p.limits()),
+        };
+        match phase {
+            Phase::Starting => view(WorkerState::Starting, None),
+            Phase::Ready => view(WorkerState::Ready, None),
+            Phase::Failed(why) => view(WorkerState::Unavailable, Some(why)),
+            _ if spec.is_none() => view(WorkerState::Unavailable, Some(not_installed())),
+            Phase::Stopped => view(WorkerState::Stopped, None),
+            Phase::Idle => view(WorkerState::Installed, None),
+        }
+    }
+
+    /// Starts the worker in the background. Loading and checking it happen outside any decision's deadline.
+    pub async fn start_worker(self: &Arc<Self>, cfg: &UnriddenRunConfig) -> UnriddenWorker {
+        {
+            let _ops = self.runtime().ops.lock().await;
+            if self.runtime().snapshot().1.is_none() {
+                self.launch(cfg).await;
+            }
+        }
+        self.worker()
+    }
+
+    async fn start_if_idle(self: Arc<Self>, cfg: UnriddenRunConfig) {
+        let _ops = self.runtime().ops.lock().await;
+        let (phase, current) = self.runtime().snapshot();
+        if phase == Phase::Idle && current.is_none() {
+            self.launch(&cfg).await;
+        }
+    }
+
+    async fn restart_if(self: Arc<Self>, launch_id: u64, cfg: UnriddenRunConfig) {
+        let _ops = self.runtime().ops.lock().await;
+        if self.runtime().current_launch() == Some(launch_id) {
+            self.runtime().stop_current(Phase::Idle).await;
+            self.launch(&cfg).await;
+        }
+    }
+
+    pub async fn stop_worker(&self) -> UnriddenWorker {
+        {
+            let _ops = self.runtime().ops.lock().await;
+            self.runtime().stop_current(Phase::Stopped).await;
+        }
+        self.worker()
+    }
+
+    pub async fn unload_worker(&self) -> UnriddenWorker {
+        {
+            let _ops = self.runtime().ops.lock().await;
+            self.runtime().stop_current(Phase::Idle).await;
+        }
+        self.worker()
+    }
+
+    /// Makes `model` the active model and, when a worker was running or starting, restarts it on that model.
+    pub async fn switch_worker(
+        self: &Arc<Self>,
+        model: &str,
+        cfg: &UnriddenRunConfig,
+    ) -> Result<crate::unridden::UnriddenStatus, crate::unridden::Refused> {
+        let _ops = self.runtime().ops.lock().await;
+        let running = self.runtime().snapshot().1;
+        let status = self.activate(model).await?;
+        if let Some(p) = running
+            && self.launch_spec().is_none_or(|s| s.installed.weights != p.weights || s.runtime != p.runtime)
+        {
+            self.runtime().stop_current(Phase::Idle).await;
+            self.launch(cfg).await;
+        }
+        Ok(status)
+    }
+
+    pub async fn shutdown_worker(&self) {
+        let _ops = self.runtime().ops.lock().await;
+        self.runtime().stop_current(Phase::Idle).await;
+    }
+
+    async fn launch(self: &Arc<Self>, cfg: &UnriddenRunConfig) {
+        match self.spawn_worker(cfg).await {
+            Spawned::Started(p) => {
+                self.runtime().set(|s| {
+                    s.phase = Phase::Starting;
+                    s.current = Some(p.clone());
+                });
+                let m = self.clone();
+                let startup = Duration::from_secs(cfg.startup_timeout_secs);
+                tokio::spawn(async move { m.boot(p, startup).await });
+            }
+            Spawned::Refused(why) => {
+                tracing::warn!("the Unridden worker did not start: {why}");
+                self.runtime().set(|s| s.phase = Phase::Failed(why));
+            }
+        }
+    }
+
+    async fn spawn_worker(self: &Arc<Self>, cfg: &UnriddenRunConfig) -> Spawned {
+        let Some(spec) = self.launch_spec() else { return Spawned::Refused(not_installed()) };
+        if !spec.python().is_file() {
+            return Spawned::Refused(
+                "the Unridden runtime has no Python environment; reinstall Unridden from Settings".into(),
+            );
+        }
+        let gpus = if spec.installed.flavor == Flavor::Cpu || cfg.device == "cpu" { None } else { self.gpus().await };
+        let device = match pick_device(spec.installed.flavor, &cfg.device, gpus.as_deref(), self.cuda_archs()) {
+            Ok(d) => d,
+            Err(why) => return Spawned::Refused(why),
+        };
+        let launch_id = self.runtime().launches.fetch_add(1, Ordering::Relaxed) + 1;
+        let dir = match socket_dir(self.root(), launch_id) {
+            Ok(d) => d,
+            Err(e) => return Spawned::Refused(format!("could not make the worker's socket folder: {e:#}")),
+        };
+        let socket = dir.join(SOCKET);
+        let (argv, env) = command_line(&spec, &device, cfg, &socket);
+        let log = self.root().join(LOG);
+        let child = match spawn(&argv, &env, &spec.runtime.join("source"), &log) {
+            Ok(c) => c,
+            Err(e) => {
+                let _ = std::fs::remove_dir(&dir);
+                return Spawned::Refused(format!("could not run {}: {e}", argv[0]));
+            }
+        };
+        let process = Arc::new(Process {
+            launch_id,
+            pid: child.id(),
+            socket,
+            model: spec.installed.model.clone(),
+            weights: spec.installed.weights.clone(),
+            runtime: spec.runtime.clone(),
+            device: device.label(),
+            limits: Mutex::new(None),
+            stop: watch::channel(false).0,
+            exit: watch::channel(None).0,
+        });
+        tokio::spawn(supervise(self.clone(), process.clone(), child, dir, log));
+        Spawned::Started(process)
+    }
+
+    async fn boot(self: Arc<Self>, p: Arc<Process>, startup: Duration) {
+        let checked = tokio::select! {
+            c = ready(&p, startup) => c,
+            why = p.until_exit() => Err(why),
+        };
+        let _ops = self.runtime().ops.lock().await;
+        if self.runtime().current_launch() != Some(p.launch_id) {
+            return;
+        }
+        match checked {
+            Ok(limits) => {
+                *p.limits.lock().unwrap_or_else(|e| e.into_inner()) = Some(limits);
+                self.runtime().set(|s| s.phase = Phase::Ready);
+            }
+            Err(why) => {
+                tracing::warn!("the Unridden worker failed its startup checks: {why}");
+                self.runtime().stop_current(Phase::Failed(why)).await;
+            }
+        }
+    }
+
+    /// Answers one bounded question set on the running worker. It never starts the worker inside the call:
+    /// `autostart` only begins a background start from the idle state, and the call answers `unavailable`.
+    pub(crate) async fn ask_worker(
+        self: &Arc<Self>,
+        state: Value,
+        questions: BTreeMap<String, Query>,
+        deadline: Duration,
+        cfg: &UnriddenRunConfig,
+        autostart: bool,
+    ) -> Asked {
+        let Some(spec) = self.launch_spec() else { return Asked::refused(DecideError::unavailable(not_installed())) };
+        let (phase, current) = self.runtime().snapshot();
+        let p = match (phase, current) {
+            (Phase::Ready, Some(p)) => p,
+            (Phase::Starting, _) => {
+                return Asked::refused(DecideError::unavailable("the local model is still starting"));
+            }
+            (Phase::Stopped, _) => {
+                return Asked::refused(DecideError::unavailable("the local model is stopped; start it in Settings"));
+            }
+            (Phase::Failed(why), _) => return Asked::refused(DecideError::unavailable(why)),
+            _ => {
+                if autostart {
+                    tokio::spawn(self.clone().start_if_idle(cfg.clone()));
+                }
+                return Asked::refused(DecideError::unavailable("the local model is not running yet; it is starting"));
+            }
+        };
+        if spec.installed.weights != p.weights || spec.runtime != p.runtime {
+            tokio::spawn(self.clone().restart_if(p.launch_id, cfg.clone()));
+            return Asked::refused(DecideError::unavailable(format!(
+                "the local model is restarting on {}",
+                spec.installed.model
+            )));
+        }
+        let Some(limits) = p.limits() else {
+            return Asked::refused(DecideError::unavailable("the local model is still starting"));
+        };
+        let body = match request_body(state, questions, &limits) {
+            Ok(b) => b,
+            Err(e) => return Asked::refused(e),
+        };
+        let Ok(_serving) = self.runtime().serving.try_lock() else { return Asked::refused(DecideError::Busy) };
+        let began = Instant::now();
+        let call =
+            tokio::time::timeout(deadline, http(&p.socket, "POST", "/v1/decisions?diagnostics=true", Some(&body)));
+        let answered = match call.await {
+            Err(_) => Err(DecideError::Timeout),
+            Ok(Err(e)) => Err(match p.exited() {
+                Some(why) => DecideError::unavailable(why),
+                None => DecideError::unavailable(format!("could not reach the worker: {e}")),
+            }),
+            Ok(Ok((status, raw))) => answer(status, &raw, &p.weights),
+        };
+        let latency = began.elapsed();
+        let answered = match answered {
+            _ if self.runtime().current_launch() != Some(p.launch_id) => Err(DecideError::Stale),
+            Err(DecideError::Unavailable { reason }) if reason == WRONG_WEIGHTS => {
+                tokio::spawn(self.clone().fail_if(p.launch_id, reason.clone()));
+                Err(DecideError::Unavailable { reason })
+            }
+            other => other,
+        };
+        let sent = Sent {
+            latency,
+            input_tokens: answered.as_ref().map_or(0, |a| a.input_tokens),
+            weights: p.weights.clone(),
+            outcome: answered.as_ref().map_or_else(|e| e.code(), |_| "ok"),
+        };
+        Asked { result: answered.map(|a| (a.model, a.answers)), sent: Some(sent) }
+    }
+
+    async fn fail_if(self: Arc<Self>, launch_id: u64, why: String) {
+        let _ops = self.runtime().ops.lock().await;
+        if self.runtime().current_launch() == Some(launch_id) {
+            self.runtime().stop_current(Phase::Failed(why)).await;
+        }
+    }
+
+    pub async fn test_worker(self: &Arc<Self>, cfg: &UnriddenRunConfig) -> UnriddenTest {
+        let (state, questions) = synthetic();
+        let asked = self.ask_worker(state, questions, Duration::from_secs(cfg.timeout_secs), cfg, false).await;
+        let latency_ms = asked.sent.as_ref().map(|s| s.latency.as_millis() as u64);
+        let worker = self.worker();
+        match asked.result {
+            Ok((_, answers)) => {
+                UnriddenTest { ok: true, code: None, message: None, latency_ms, answers: Some(json!(answers)), worker }
+            }
+            Err(e) => UnriddenTest {
+                ok: false,
+                code: Some(e.code().into()),
+                message: Some(e.to_string()),
+                latency_ms,
+                answers: None,
+                worker,
+            },
+        }
+    }
+}
+
+const WRONG_WEIGHTS: &str = "the worker answered with weights other than the pinned digest, so inspan stopped it";
+
+pub(crate) struct Sent {
+    latency: Duration,
+    input_tokens: u64,
+    weights: String,
+    outcome: &'static str,
+}
+
+pub(crate) struct Asked {
+    result: Result<(String, BTreeMap<String, Verdict>), DecideError>,
+    sent: Option<Sent>,
+}
+
+impl Asked {
+    fn refused(e: DecideError) -> Asked {
+        Asked { result: Err(e), sent: None }
+    }
+}
+
+fn not_installed() -> String {
+    "Unridden is not installed".into()
+}
+
+fn synthetic() -> (Value, BTreeMap<String, Query>) {
+    let state = json!("A customer wrote: the card was charged twice for one order.");
+    let questions = BTreeMap::from([
+        (
+            "route".to_string(),
+            Query::Choice {
+                instructions: Some(json!("Choose the team that should handle the message")),
+                criteria: serde_json::from_value(json!({
+                    "billing": "A payment or charge problem",
+                    "technical": "A software defect",
+                }))
+                .expect("a literal map"),
+            },
+        ),
+        (
+            "severity".to_string(),
+            Query::Score { instructions: None, criteria: vec![json!("low"), json!("medium"), json!("high")] },
+        ),
+        (
+            "duplicate".to_string(),
+            Query::Noul { instructions: Some(json!("The message describes a duplicate charge")), yes: None, no: None },
+        ),
+    ]);
+    (state, questions)
+}
+
+fn unsupported(detail: impl Into<String>) -> DecideError {
+    DecideError::Unsupported { detail: detail.into() }
+}
+
+/// Builds the v1 request and refuses, before anything is sent, a request the loaded model can't take. The
+/// details name counts and limits, never the request's text.
+fn request_body(
+    state: Value,
+    questions: BTreeMap<String, Query>,
+    limits: &WorkerLimits,
+) -> Result<Vec<u8>, DecideError> {
+    if !matches!(state, Value::String(_) | Value::Object(_) | Value::Array(_)) {
+        return Err(unsupported("the state must be text, an object or a list"));
+    }
+    if questions.is_empty() || questions.len() > limits.questions as usize {
+        return Err(unsupported(format!(
+            "a request takes 1 to {} questions, and this one has {}",
+            limits.questions,
+            questions.len()
+        )));
+    }
+    if questions.keys().any(String::is_empty) {
+        return Err(unsupported("a question has an empty name"));
+    }
+    for query in questions.values() {
+        match query {
+            Query::Noul { instructions, yes, no } => {
+                if [instructions, yes, no].iter().all(|v| v.as_ref().is_none_or(Value::is_null)) {
+                    return Err(unsupported("a yes-or-no question needs instructions or criteria"));
+                }
+            }
+            Query::Choice { criteria, .. } => {
+                if criteria.len() < 2 || criteria.len() > limits.options as usize {
+                    return Err(unsupported(format!(
+                        "a choice question takes 2 to {} options, and one has {}",
+                        limits.options,
+                        criteria.len()
+                    )));
+                }
+                if criteria.keys().any(String::is_empty) {
+                    return Err(unsupported("a choice question has an empty option name"));
+                }
+            }
+            Query::Score { criteria, .. } => {
+                if criteria.len() < 2 || criteria.len() > limits.score_levels as usize {
+                    return Err(unsupported(format!(
+                        "a score question takes 2 to {} levels, and one has {}",
+                        limits.score_levels,
+                        criteria.len()
+                    )));
+                }
+                if criteria.iter().any(Value::is_null) {
+                    return Err(unsupported("a score question has an empty level"));
+                }
+            }
+        }
+    }
+    let questions: BTreeMap<String, Question> = questions.into_iter().map(|(n, q)| (n, Question::from(q))).collect();
+    let body = serde_json::to_vec(&json!({ "model": API_MODEL, "state": state, "questions": questions }))
+        .map_err(|_| unsupported("the request could not be written as JSON"))?;
+    if body.len() as u64 > limits.request_bytes {
+        return Err(unsupported(format!(
+            "the request is {} bytes, over the worker's limit of {}",
+            body.len(),
+            limits.request_bytes
+        )));
+    }
+    Ok(body)
+}
+
+#[derive(Debug)]
+struct Answered {
+    model: String,
+    answers: BTreeMap<String, Verdict>,
+    input_tokens: u64,
+}
+
+#[derive(Deserialize)]
+struct Wire {
+    model: String,
+    answers: BTreeMap<String, Verdict>,
+    #[serde(default)]
+    usage: Option<WireUsage>,
+    #[serde(default)]
+    diagnostics: Option<BTreeMap<String, WireDiagnostics>>,
+}
+
+#[derive(Deserialize)]
+struct WireUsage {
+    #[serde(default)]
+    input_tokens: u64,
+}
+
+#[derive(Deserialize)]
+struct WireDiagnostics {
+    model_sha256: Option<String>,
+}
+
+fn error_code(raw: &[u8]) -> String {
+    serde_json::from_slice::<Value>(raw)
+        .ok()
+        .and_then(|v| v["error"]["code"].as_str().map(str::to_string))
+        .unwrap_or_default()
+}
+
+fn answer(status: u16, raw: &[u8], weights: &str) -> Result<Answered, DecideError> {
+    match status {
+        200 => {}
+        408 => return Err(DecideError::Timeout),
+        429 => return Err(DecideError::Busy),
+        413 => return Err(unsupported("the request is larger than the worker accepts")),
+        422 => {
+            return Err(unsupported(match error_code(raw).as_str() {
+                "unsupported_content" => "the state or a question spells one of the model's control tokens",
+                "budget_error" => "the request does not fit the model's context or limits",
+                _ => "the worker refused the request's shape",
+            }));
+        }
+        404 => return Err(DecideError::unavailable(format!("the worker does not serve {API_MODEL}"))),
+        529 => return Err(DecideError::unavailable("the worker's model backend is unavailable")),
+        other => return Err(DecideError::unavailable(format!("the worker answered HTTP {other}"))),
+    }
+    let wire: Wire = serde_json::from_slice(raw)
+        .map_err(|_| DecideError::unavailable("the worker sent an answer inspan could not read"))?;
+    if wire.model != API_MODEL {
+        return Err(DecideError::unavailable(format!("the worker answered as {:?}, not {API_MODEL}", wire.model)));
+    }
+    let diagnostics = wire.diagnostics.unwrap_or_default();
+    let pinned =
+        wire.answers.keys().all(|q| diagnostics.get(q).and_then(|d| d.model_sha256.as_deref()) == Some(weights));
+    if !pinned || wire.answers.is_empty() {
+        return Err(DecideError::unavailable(WRONG_WEIGHTS));
+    }
+    Ok(Answered { model: wire.model, answers: wire.answers, input_tokens: wire.usage.map_or(0, |u| u.input_tokens) })
+}
+
+async fn ready(p: &Process, startup: Duration) -> Result<WorkerLimits, String> {
+    let deadline = Instant::now() + startup;
+    loop {
+        if Instant::now() >= deadline {
+            return Err(format!("the worker did not become ready within {}s", startup.as_secs()));
+        }
+        if let Ok(Ok((200, _))) = tokio::time::timeout(PROBE_DEADLINE, http(&p.socket, "GET", "/health", None)).await {
+            break;
+        }
+        tokio::time::sleep(HEALTH_EVERY).await;
+    }
+    let models = tokio::time::timeout(PROBE_DEADLINE, http(&p.socket, "GET", "/v1/models", None)).await;
+    let limits = match models {
+        Ok(Ok((200, raw))) => capabilities(&raw)?,
+        _ => return Err("the worker did not describe its model".into()),
+    };
+    let (state, questions) = synthetic();
+    let body = request_body(state, questions, &limits).map_err(|e| e.to_string())?;
+    let left = deadline.saturating_duration_since(Instant::now()).max(PROBE_DEADLINE);
+    let warm = tokio::time::timeout(left, http(&p.socket, "POST", "/v1/decisions?diagnostics=true", Some(&body))).await;
+    match warm {
+        Ok(Ok((status, raw))) => answer(status, &raw, &p.weights).map(|_| limits).map_err(|e| match e {
+            DecideError::Unavailable { reason } => reason,
+            other => format!("the worker failed its first decision: {other}"),
+        }),
+        Ok(Err(e)) => Err(format!("could not reach the worker: {e}")),
+        Err(_) => Err("the worker's first decision did not finish before the startup timeout".into()),
+    }
+}
+
+fn capabilities(raw: &[u8]) -> Result<WorkerLimits, String> {
+    let v: Value = serde_json::from_slice(raw).map_err(|_| "the worker's model list is not JSON".to_string())?;
+    let model = v["models"]
+        .as_array()
+        .and_then(|all| all.iter().find(|m| m["id"] == API_MODEL))
+        .ok_or_else(|| format!("the worker does not serve {API_MODEL}"))?;
+    let caps = &model["capabilities"];
+    let primitives: Vec<&str> = caps["primitives"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    if let Some(missing) = PRIMITIVES.iter().find(|p| !primitives.contains(p)) {
+        return Err(format!("the worker does not answer {missing} questions"));
+    }
+    if caps["generation"] != false {
+        return Err("the worker generates text, and inspan runs only the non-generative decision worker".into());
+    }
+    let limits = &model["limits"];
+    let n =
+        |key: &str| limits[key].as_u64().filter(|n| *n > 0).ok_or_else(|| format!("the worker's limits lack {key}"));
+    let small = |key: &str| n(key).map(|v| v.min(u32::MAX as u64) as u32);
+    Ok(WorkerLimits {
+        questions: small("questions")?,
+        options: small("backend_options")?.min(small("protocol_choice_options")?),
+        score_levels: small("score_levels")?,
+        context_tokens: small("context_tokens")?,
+        request_bytes: n("request_bytes")?,
+    })
+}
+
+fn socket_dir(root: &Path, launch_id: u64) -> std::io::Result<PathBuf> {
+    let mut salt = [0u8; 4];
+    getrandom::fill(&mut salt).map_err(|e| std::io::Error::other(e.to_string()))?;
+    let name = format!("{}-{launch_id}-{:08x}", std::process::id(), u32::from_le_bytes(salt));
+    let run = root.join(RUN);
+    let near = run.join(&name);
+    let dir = if near.join(SOCKET).as_os_str().len() <= MAX_SOCKET_PATH {
+        std::fs::create_dir_all(&run)?;
+        if std::fs::symlink_metadata(&run)?.file_type().is_symlink() {
+            return Err(std::io::Error::other(format!("{} is a link", run.display())));
+        }
+        near
+    } else {
+        std::env::temp_dir().join(format!("inspan-unridden-{name}"))
+    };
+    private_dir(&dir)?;
+    Ok(dir)
+}
+
+#[cfg(unix)]
+fn private_dir(dir: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new().mode(0o700).create(dir)
+}
+
+#[cfg(not(unix))]
+fn private_dir(dir: &Path) -> std::io::Result<()> {
+    std::fs::create_dir(dir)
+}
+
+#[cfg(unix)]
+fn open_log(path: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+}
+
+#[cfg(not(unix))]
+fn open_log(path: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::File::create(path)
+}
+
+fn spawn(argv: &[String], env: &[(String, String)], cwd: &Path, log: &Path) -> std::io::Result<tokio::process::Child> {
+    let out = open_log(log)?;
+    let mut cmd = tokio::process::Command::new(&argv[0]);
+    cmd.args(&argv[1..])
+        .current_dir(cwd)
+        .env_clear()
+        .envs(env.iter().map(|(k, v)| (k, v)))
+        .stdin(Stdio::null())
+        .stdout(out.try_clone()?)
+        .stderr(out)
+        .kill_on_drop(true);
+    #[cfg(unix)]
+    cmd.process_group(0);
+    #[cfg(target_os = "linux")]
+    // SAFETY: prctl is async-signal-safe and touches no memory the parent shares; it only asks the kernel to end
+    // the worker when inspan exits.
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+            Ok(())
+        });
+    }
+    cmd.spawn()
+}
+
+/// Waits on the child inspan started. A stop signals that child's own process group while the child is still
+/// unreaped, so the group id can't belong to any other process, and nothing is signalled once it has exited.
+async fn supervise(m: Arc<Manager>, p: Arc<Process>, mut child: tokio::process::Child, dir: PathBuf, log: PathBuf) {
+    let mut stop = p.stop.subscribe();
+    let stopped = async move {
+        let _ = stop.wait_for(|s| *s).await.map(|_| ());
+    };
+    let status = tokio::select! {
+        s = child.wait() => s,
+        () = stopped => {
+            signal_group(&child, Signal::Term);
+            match tokio::time::timeout(STOP_GRACE, child.wait()).await {
+                Ok(s) => s,
+                Err(_) => {
+                    signal_group(&child, Signal::Kill);
+                    child.wait().await
+                }
+            }
+        }
+    };
+    let _ = std::fs::remove_file(&p.socket);
+    let _ = std::fs::remove_dir(&dir);
+    let why = match status {
+        Ok(s) => format!("the worker exited ({s}); its log is {}", log.display()),
+        Err(e) => format!("could not wait for the worker: {e}"),
+    };
+    if !*p.stop.borrow() {
+        tracing::warn!("{why}");
+        let rt = m.runtime();
+        let mut s = rt.state.lock().unwrap_or_else(|e| e.into_inner());
+        if s.current.as_ref().is_some_and(|c| c.launch_id == p.launch_id) {
+            s.current = None;
+            s.phase = Phase::Failed(why.clone());
+        }
+    }
+    p.exit.send_replace(Some(why));
+}
+
+enum Signal {
+    Term,
+    Kill,
+}
+
+#[cfg(unix)]
+fn signal_group(child: &tokio::process::Child, signal: Signal) {
+    let Some(pid) = child.id().and_then(|p| i32::try_from(p).ok()) else { return };
+    let sig = match signal {
+        Signal::Term => libc::SIGTERM,
+        Signal::Kill => libc::SIGKILL,
+    };
+    // SAFETY: the group was created for this child by process_group(0) at spawn, and the child is not yet reaped,
+    // so the id still names that group.
+    unsafe {
+        libc::kill(-pid, sig);
+    }
+}
+
+#[cfg(not(unix))]
+fn signal_group(child: &tokio::process::Child, _: Signal) {
+    let _ = child;
+}
+
+#[cfg(unix)]
+async fn http(socket: &Path, method: &str, path: &str, body: Option<&[u8]>) -> std::io::Result<(u16, Vec<u8>)> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut stream = tokio::net::UnixStream::connect(socket).await?;
+    let mut head =
+        format!("{method} {path} HTTP/1.1\r\nHost: unridden\r\nConnection: close\r\nAccept: application/json\r\n");
+    if let Some(b) = body {
+        head.push_str(&format!("Content-Type: application/json\r\nContent-Length: {}\r\n", b.len()));
+    }
+    head.push_str("\r\n");
+    stream.write_all(head.as_bytes()).await?;
+    if let Some(b) = body {
+        stream.write_all(b).await?;
+    }
+    let mut raw = Vec::new();
+    (&mut stream).take(MAX_ANSWER_BYTES as u64 + 1).read_to_end(&mut raw).await?;
+    if raw.len() > MAX_ANSWER_BYTES {
+        return Err(std::io::Error::other("the worker's answer is too large"));
+    }
+    parse_response(&raw)
+}
+
+#[cfg(not(unix))]
+async fn http(_: &Path, _: &str, _: &str, _: Option<&[u8]>) -> std::io::Result<(u16, Vec<u8>)> {
+    Err(std::io::Error::other("the Unridden worker needs a Unix socket"))
+}
+
+fn bad(what: &str) -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidData, what.to_string())
+}
+
+pub(crate) fn parse_response(raw: &[u8]) -> std::io::Result<(u16, Vec<u8>)> {
+    let end = raw.windows(4).position(|w| w == b"\r\n\r\n").ok_or_else(|| bad("no HTTP header"))?;
+    let head = std::str::from_utf8(&raw[..end]).map_err(|_| bad("a header that is not text"))?;
+    let mut lines = head.split("\r\n");
+    let status = lines
+        .next()
+        .and_then(|l| l.split(' ').nth(1))
+        .and_then(|c| c.parse::<u16>().ok())
+        .ok_or_else(|| bad("no HTTP status"))?;
+    let (mut chunked, mut length) = (false, None);
+    for line in lines {
+        if let Some((k, v)) = line.split_once(':') {
+            match k.trim().to_ascii_lowercase().as_str() {
+                "transfer-encoding" => chunked = v.to_ascii_lowercase().contains("chunked"),
+                "content-length" => length = v.trim().parse::<usize>().ok(),
+                _ => {}
+            }
+        }
+    }
+    let rest = &raw[end + 4..];
+    let body = if chunked {
+        dechunk(rest)?
+    } else if let Some(n) = length {
+        rest.get(..n).ok_or_else(|| bad("an answer cut short"))?.to_vec()
+    } else {
+        rest.to_vec()
+    };
+    Ok((status, body))
+}
+
+fn dechunk(mut rest: &[u8]) -> std::io::Result<Vec<u8>> {
+    let mut out = Vec::new();
+    loop {
+        let eol = rest.windows(2).position(|w| w == b"\r\n").ok_or_else(|| bad("a chunk cut short"))?;
+        let size = std::str::from_utf8(&rest[..eol]).ok().and_then(|s| s.split(';').next());
+        let size = size.and_then(|s| usize::from_str_radix(s.trim(), 16).ok()).ok_or_else(|| bad("a bad chunk"))?;
+        rest = &rest[eol + 2..];
+        if size == 0 {
+            return Ok(out);
+        }
+        out.extend_from_slice(rest.get(..size).ok_or_else(|| bad("a chunk cut short"))?);
+        rest = rest.get(size + 2..).ok_or_else(|| bad("a chunk cut short"))?;
+    }
+}
+
+impl Wf {
+    /// Answers a board decision on the managed Unridden worker. It holds no TypeSafe config, so nothing it does
+    /// can reach the hosted service, and it records usage with the weights digest and rubric it answered with.
+    pub(crate) async fn unridden_decide(&self, ask: Decide) -> Result<Decision, DecideError> {
+        let Some(m) = self.unridden() else { return Err(DecideError::unavailable(not_installed())) };
+        let cfg = self.config().decisions.unridden.clone();
+        let deadline = Duration::from_secs(cfg.timeout_secs).min(ask.deadline.unwrap_or(Duration::MAX));
+        let began = Instant::now();
+        let asked = m.ask_worker(ask.state, ask.questions, deadline, &cfg, true).await;
+        if let Some(sent) = &asked.sent {
+            let model = asked.result.as_ref().map_or(API_MODEL, |(model, _)| model.as_str());
+            let record = ApiCall {
+                service: SERVICE.into(),
+                at: crate::clock::iso(self.clock.now()),
+                model: model.into(),
+                input_tokens: sent.input_tokens,
+                output_tokens: 0,
+                latency_ms: sent.latency.as_millis() as u64,
+                outcome: sent.outcome.into(),
+                weights: Some(sent.weights.clone()),
+                rubric: Some(ask.rubric.clone()),
+            };
+            let write = self.record_api_call(record);
+            let left = deadline.saturating_sub(began.elapsed());
+            let _ = tokio::time::timeout(left, write).await;
+        }
+        let weights = asked.sent.map(|s| s.weights);
+        let (model, answers) = asked.result?;
+        let key =
+            DecisionKey { provider: DecisionProvider::Unridden.as_str().into(), model, weights, rubric: ask.rubric };
+        Ok(Decision { key, answers, attempt_seq: 0 })
+    }
+
+    pub fn unridden_run_config(&self) -> UnriddenRunConfig {
+        self.config().decisions.unridden.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn gpus() -> Vec<Gpu> {
+        parse_gpus(
+            "0, GPU-aaaa-1111, 7.5, NVIDIA Quadro RTX 4000\n1, GPU-bbbb-2222, 8.9, NVIDIA GeForce RTX 4090\nbad line\n",
+        )
+    }
+
+    #[test]
+    fn nvidia_smi_lines_become_gpus() {
+        let all = gpus();
+        assert_eq!(all.len(), 2);
+        assert_eq!(
+            all[1],
+            Gpu {
+                index: 1,
+                uuid: "GPU-bbbb-2222".into(),
+                compute: Some((8, 9)),
+                name: "NVIDIA GeForce RTX 4090".into()
+            }
+        );
+    }
+
+    #[test]
+    fn auto_takes_the_first_gpu_the_flavor_was_picked_for() {
+        let archs = [(8, 9)];
+        let first = vec![gpus()[1].clone()];
+        let picked = pick_device(Flavor::Cuda13, "auto", Some(&first), &archs).unwrap();
+        assert_eq!(picked, Device::Gpu { visible: "1".into(), label: "GPU 1 (NVIDIA GeForce RTX 4090)".into() });
+        let e = pick_device(Flavor::Cuda13, "auto", Some(&gpus()), &archs).unwrap_err();
+        assert!(e.contains("compute capability 7.5"), "{e}");
+        assert!(pick_device(Flavor::Cuda13, "auto", None, &archs).unwrap_err().contains("listed no GPU"));
+    }
+
+    #[test]
+    fn a_named_gpu_is_checked_and_cpu_always_works() {
+        let archs = [(8, 9)];
+        let by_uuid = pick_device(Flavor::Cuda12, "GPU-bbbb-2222", Some(&gpus()), &archs).unwrap();
+        assert!(matches!(by_uuid, Device::Gpu { ref visible, .. } if visible == "GPU-bbbb-2222"));
+        let by_index = pick_device(Flavor::Cuda12, "1", Some(&gpus()), &archs).unwrap();
+        assert!(matches!(by_index, Device::Gpu { ref visible, .. } if visible == "1"));
+        assert!(pick_device(Flavor::Cuda12, "0", Some(&gpus()), &archs).unwrap_err().contains("7.5"));
+        assert!(pick_device(Flavor::Cuda12, "7", Some(&gpus()), &archs).unwrap_err().contains("no such GPU"));
+        assert_eq!(pick_device(Flavor::Cuda12, "cpu", None, &archs).unwrap(), Device::Cpu);
+        assert_eq!(pick_device(Flavor::Cpu, "auto", Some(&gpus()), &archs).unwrap(), Device::Cpu);
+        assert!(pick_device(Flavor::Cpu, "1", Some(&gpus()), &archs).unwrap_err().contains("CPU build"));
+    }
+
+    #[test]
+    fn the_command_line_pins_the_weights_and_clears_the_environment() {
+        let spec = LaunchSpec {
+            installed: Installed {
+                model: "small".into(),
+                weights: "ab".repeat(32),
+                version: "0.4.0".into(),
+                flavor: Flavor::Cuda13,
+            },
+            runtime: PathBuf::from("/srv/u/runtime/r1"),
+            model_path: PathBuf::from("/srv/u/models/ab-small.gguf"),
+        };
+        let cfg = UnriddenRunConfig {
+            launcher: vec!["lane".into(), "--".into()],
+            context_tokens: Some(4096),
+            ..UnriddenRunConfig::default()
+        };
+        let gpu = Device::Gpu { visible: "1".into(), label: "GPU 1".into() };
+        let (argv, env) = command_line(&spec, &gpu, &cfg, Path::new("/srv/u/run/x/api.sock"));
+        assert_eq!(&argv[..4], ["lane", "--", "/srv/u/runtime/r1/venv/bin/python", "-m"]);
+        let at = |flag: &str| argv.iter().position(|a| a == flag).map(|i| argv[i + 1].as_str());
+        assert_eq!(at("--model-sha256"), Some("ab".repeat(32).as_str()));
+        assert_eq!(at("--uds"), Some("/srv/u/run/x/api.sock"));
+        assert_eq!(at("--context"), Some("4096"));
+        assert_eq!(at("--worker"), Some("/srv/u/runtime/r1/worker/build/unridden-worker"));
+        assert!(argv.contains(&"--gpu".to_string()));
+        assert!(!argv.iter().any(|a| a.contains("snapshot")), "never the experimental snapshot gateway");
+        let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+        assert_eq!(get("CUDA_VISIBLE_DEVICES"), Some("1"));
+        assert_eq!(get("CUDA_DEVICE_ORDER"), Some("PCI_BUS_ID"));
+        assert!(env.iter().all(|(k, _)| !k.contains("TYPESAFE") && !k.contains("INSPAN")));
+        let (cpu_argv, cpu_env) = command_line(&spec, &Device::Cpu, &UnriddenRunConfig::default(), Path::new("/s"));
+        assert!(!cpu_argv.contains(&"--gpu".to_string()));
+        assert_eq!(cpu_env.iter().find(|(k, _)| k == "CUDA_VISIBLE_DEVICES").unwrap().1, "");
+    }
+
+    #[test]
+    fn a_response_parses_with_a_length_or_chunks() {
+        let plain = b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n{}extra";
+        assert_eq!(parse_response(plain).unwrap(), (200, b"{}".to_vec()));
+        let chunked = b"HTTP/1.1 429 Too Many\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n";
+        assert_eq!(parse_response(chunked).unwrap(), (429, b"abcde".to_vec()));
+        assert!(parse_response(b"HTTP/1.1 200 OK\r\ncontent-length: 9\r\n\r\n{}").is_err());
+        assert!(parse_response(b"garbage").is_err());
+    }
+
+    fn limits() -> WorkerLimits {
+        WorkerLimits { questions: 2, options: 3, score_levels: 3, context_tokens: 2048, request_bytes: 400 }
+    }
+
+    #[test]
+    fn a_request_the_model_cannot_take_is_refused_without_its_text() {
+        let secret = "private question text";
+        let choice = |n: usize| Query::Choice {
+            instructions: Some(json!(secret)),
+            criteria: (0..n).map(|i| (format!("o{i}"), json!(secret))).collect(),
+        };
+        let one = |q: Query| BTreeMap::from([("q".to_string(), q)]);
+        for (state, questions, says) in [
+            (json!(1), one(choice(2)), "state"),
+            (json!(secret), BTreeMap::new(), "1 to 2 questions"),
+            (json!(secret), (0..3).map(|i| (format!("q{i}"), choice(2))).collect(), "has 3"),
+            (json!(secret), one(choice(4)), "2 to 3 options"),
+            (json!(secret), one(Query::Score { instructions: None, criteria: vec![json!("a")] }), "2 to 3 levels"),
+            (json!(secret), one(Query::Noul { instructions: None, yes: None, no: None }), "instructions or criteria"),
+            (json!(secret.repeat(40)), one(choice(2)), "over the worker's limit"),
+        ] {
+            let e = request_body(state, questions, &limits()).unwrap_err();
+            assert_eq!(e.code(), "unsupported");
+            assert!(e.to_string().contains(says), "{e}");
+            assert!(!e.to_string().contains(secret), "{e}");
+        }
+        let ok = request_body(json!("s"), one(choice(2)), &limits()).unwrap();
+        let sent: Value = serde_json::from_slice(&ok).unwrap();
+        assert_eq!(sent["model"], API_MODEL);
+        assert_eq!(sent["questions"]["q"]["type"], "choice");
+    }
+
+    #[test]
+    fn worker_errors_map_to_the_callers_fallbacks() {
+        let w = "ab".repeat(32);
+        let err = |status, code: &str| answer(status, json!({ "error": { "code": code } }).to_string().as_bytes(), &w);
+        assert_eq!(err(429, "busy").unwrap_err(), DecideError::Busy);
+        assert_eq!(err(408, "timeout").unwrap_err(), DecideError::Timeout);
+        assert_eq!(err(422, "unsupported_content").unwrap_err().code(), "unsupported");
+        assert_eq!(err(413, "request_too_large").unwrap_err().code(), "unsupported");
+        assert_eq!(err(529, "unavailable").unwrap_err().code(), "unavailable");
+        let ok = |sha: &str| {
+            json!({
+                "model": API_MODEL,
+                "answers": { "q": { "type": "noul", "noul": 0.75 } },
+                "usage": { "input_tokens": 12, "output_tokens": 0 },
+                "diagnostics": { "q": { "model_sha256": sha } }
+            })
+            .to_string()
+        };
+        let a = answer(200, ok(&w).as_bytes(), &w).unwrap();
+        assert_eq!((a.input_tokens, &a.answers["q"]), (12, &Verdict::Noul { noul: 0.75 }));
+        let wrong = answer(200, ok(&"cd".repeat(32)).as_bytes(), &w).unwrap_err();
+        assert_eq!(wrong, DecideError::unavailable(WRONG_WEIGHTS));
+    }
+
+    #[test]
+    fn the_model_list_must_offer_the_decision_primitives() {
+        let list = |caps: Value| {
+            json!({ "models": [{
+                "id": API_MODEL,
+                "limits": { "protocol_choice_options": 255, "backend_options": 200, "score_levels": 10,
+                            "context_tokens": 2048, "questions": 32, "request_bytes": 1048576, "concurrency": 1 },
+                "capabilities": caps
+            }]})
+            .to_string()
+        };
+        let good = json!({ "primitives": ["choice", "score", "noul"], "generation": false });
+        let limits = capabilities(list(good).as_bytes()).unwrap();
+        assert_eq!((limits.options, limits.questions, limits.context_tokens), (200, 32, 2048));
+        let no_score = json!({ "primitives": ["choice", "noul"], "generation": false });
+        assert!(capabilities(list(no_score).as_bytes()).unwrap_err().contains("score"));
+        let generative = json!({ "primitives": ["choice", "score", "noul"], "generation": true });
+        assert!(capabilities(list(generative).as_bytes()).unwrap_err().contains("generates"));
+        assert!(capabilities(br#"{"models":[]}"#).unwrap_err().contains(API_MODEL));
+    }
+
+    #[test]
+    fn the_run_config_checks_each_field() {
+        let parse = |v: Value| serde_json::from_value::<UnriddenRunConfig>(v);
+        assert!(parse(json!({})).unwrap().is_default());
+        for ok in ["auto", "cpu", "0", "12", "GPU-1a2b-3c", "MIG-9f"] {
+            assert_eq!(parse(json!({ "device": ok })).unwrap().device, ok);
+        }
+        for bad in [
+            json!({ "device": "cuda:0" }),
+            json!({ "device": "" }),
+            json!({ "launcher": [""] }),
+            json!({ "timeoutSecs": 0 }),
+            json!({ "startupTimeoutSecs": 5 }),
+            json!({ "contextTokens": 100 }),
+            json!({ "threads": 0 }),
+            json!({ "gpu": true }),
+        ] {
+            assert!(parse(bad.clone()).is_err(), "{bad}");
+        }
+    }
+}

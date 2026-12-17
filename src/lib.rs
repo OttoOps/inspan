@@ -101,6 +101,7 @@ pub mod typesafe_key;
 pub mod typesafe_sandbox;
 pub mod unridden;
 pub mod unridden_pins;
+pub mod unridden_run;
 pub mod upgrade;
 pub mod upstream;
 pub mod usage;

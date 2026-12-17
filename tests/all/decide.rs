@@ -22,7 +22,11 @@ fn ask() -> Decide {
 }
 
 fn with(dir: &std::path::Path, provider: Option<DecisionProvider>) -> Config {
-    Config { typesafe: enabled(dir), decisions: DecisionsConfig { provider, activity: false }, ..Config::default() }
+    Config {
+        typesafe: enabled(dir),
+        decisions: DecisionsConfig { provider, ..DecisionsConfig::default() },
+        ..Config::default()
+    }
 }
 
 #[test]
@@ -54,6 +58,13 @@ fn the_config_file_round_trips_every_provider() {
     let unset = serde_json::to_value(Config::default()).unwrap();
     assert_eq!(unset["decisions"], json!({ "activity": false }), "an unset provider stays unset");
     assert!(!Config::default().decisions.activity, "activity labeling defaults to off");
+    let run = json!({ "device": "GPU-1a2b", "launcher": ["lane", "--"], "timeoutSecs": 5 });
+    let config = Config::from_value(json!({ "decisions": { "provider": "unridden", "unridden": run } })).unwrap();
+    assert_eq!(config.decisions.unridden.device, "GPU-1a2b");
+    assert_eq!(config.decisions.unridden.startup_timeout_secs, 600, "an unset field keeps its default");
+    let shown = serde_json::to_value(&config).unwrap();
+    assert_eq!(shown["decisions"]["unridden"]["launcher"], json!(["lane", "--"]));
+    assert_eq!(Config::from_value(shown).unwrap().decisions, config.decisions);
 }
 
 #[test]
@@ -64,6 +75,10 @@ fn an_unknown_provider_or_key_is_refused_at_its_field() {
         (json!({ "decisions": { "providers": "off" } }), "decisions.providers"),
         (json!({ "decisions": "off" }), "decisions"),
         (json!({ "decisions": ["unridden"] }), "decisions"),
+        (json!({ "decisions": { "unridden": { "device": "cuda:0" } } }), "decisions.unridden.device"),
+        (json!({ "decisions": { "unridden": { "launcher": [""] } } }), "decisions.unridden.launcher"),
+        (json!({ "decisions": { "unridden": { "timeoutSecs": 0 } } }), "decisions.unridden.timeoutSecs"),
+        (json!({ "decisions": { "unridden": { "gpu": 1 } } }), "decisions.unridden.gpu"),
     ] {
         let e = Config::from_value(file.clone()).expect_err("refused");
         assert_eq!(field::of(&e), at, "{file} {e:#}");
