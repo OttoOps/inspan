@@ -6,7 +6,7 @@ use inspan::jira::{
     Bound, Fetched, GapKind, JiraRead, JiraRef, MAX_DESCRIPTION, MAX_RELATED, Reason, Resolved, Snapshot, Verdict,
     resolve,
 };
-use inspan::jira_search::{JiraSearch, MAX_CANDIDATES, MAX_SEARCH_PAGES, SEARCH_PAGE};
+use inspan::jira_search::{Backlinks, JiraSearch, MAX_CANDIDATES, MAX_SEARCH_PAGES, SEARCH_PAGE};
 use serde_json::{Value, json};
 
 const SITE: &str = "jira.acme.example/jira";
@@ -557,6 +557,24 @@ fn search_calls(h: &H) -> Vec<String> {
     h.jira.calls().into_iter().filter(|c| c.contains(" search ")).collect()
 }
 
+fn searched_past(calls: &[String]) -> Vec<Option<String>> {
+    calls.iter().map(|c| c.split(r#"AND key > ""#).nth(1).map(|k| k.split('"').next().unwrap().to_string())).collect()
+}
+
+async fn search_held(h: &H) -> tokio::task::JoinHandle<JiraSearch> {
+    let wf = h.app.wf.clone();
+    let searching = tokio::spawn(async move { wf.search_jira_backlinks(&map(), None).await.unwrap() });
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while !h.jira.bind_held() {
+            assert!(!searching.is_finished(), "the search finished before its first page's check");
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the search never reached its first page's check");
+    searching
+}
+
 #[tokio::test]
 async fn a_search_that_spans_several_pages_returns_each_candidate_once() {
     let h = acme_h();
@@ -584,19 +602,20 @@ async fn a_search_that_spans_several_pages_returns_each_candidate_once() {
     assert_eq!(s.jql, r#"project = "PROJ" AND description ~ "\"PROJ-1\"" ORDER BY key ASC"#);
     assert_eq!(s.fetched_at.as_deref(), Some(T0));
     let calls = search_calls(&h);
+    let query = Backlinks::of("PROJ-1").unwrap();
     assert_eq!(calls.len(), 3, "it pages until Jira answers an empty page: {calls:?}");
-    for (call, from) in calls.iter().zip([0, SEARCH_PAGE, SEARCH_PAGE + 52]) {
-        assert!(call.starts_with(&format!("{SITE} search {} from {from} via jira-acme --config ", s.jql)), "{call}");
+    for (call, after) in calls.iter().zip([None, Some("PROJ-100"), Some("PROJ-150")]) {
+        let filter = query.filter_after(after).unwrap();
+        assert!(call.starts_with(&format!("{SITE} search {filter} via jira-acme --config ")), "{call}");
     }
 
     h.jira.serve_pages_of(SITE, 60);
     let before = search_calls(&h).len();
     let short = search(&h).await;
     assert_eq!((short.verdict, keys(&short)), (Verdict::Complete, keys(&s)), "pages Jira keeps short: {short:?}");
-    let froms: Vec<String> =
-        search_calls(&h)[before..].iter().map(|c| c.split(" from ").nth(1).unwrap().into()).collect();
-    assert!(froms.iter().zip(["0 ", "60 ", "120 ", "152 "]).all(|(f, want)| f.starts_with(want)), "{froms:?}");
-    assert_eq!(froms.len(), 4);
+    let past = searched_past(&search_calls(&h)[before..]);
+    let want = [None, Some("PROJ-60"), Some("PROJ-119"), Some("PROJ-150")].map(|k| k.map(String::from));
+    assert_eq!(past, want, "each page starts after the last key it read");
 
     h.jira.put_backlinks(SITE, "PROJ-1", Vec::new());
     let none = search(&h).await;
@@ -614,34 +633,67 @@ async fn a_capped_or_unpageable_search_is_partial_never_complete() {
     assert_eq!(capped.candidates.last().unwrap().key, format!("PROJ-{}", MAX_CANDIDATES + 1));
     assert!(capped.detail.as_deref().unwrap().contains(&format!("kept the first {MAX_CANDIDATES}")), "{capped:?}");
 
-    let mut pages = Vec::new();
-    for page in 0..=MAX_SEARCH_PAGES as u32 {
-        pages.push(hit(&format!("PROJ-{}", 1000 + page)));
-        pages.extend((1..SEARCH_PAGE).map(|_| hit("PROJ-1000")));
-    }
-    h.jira.put_backlinks(SITE, "PROJ-1", pages);
+    h.jira.serve_pages_of(SITE, 2);
+    h.jira.put_backlinks(SITE, "PROJ-1", hits(2, 30));
     let before = search_calls(&h).len();
     let paged = search(&h).await;
     assert_eq!(search_calls(&h).len() - before, MAX_SEARCH_PAGES, "the page cap bounds the calls");
-    assert_eq!((paged.verdict, paged.candidates.len()), (Verdict::Partial, MAX_SEARCH_PAGES), "{paged:?}");
+    assert_eq!((paged.verdict, paged.candidates.len()), (Verdict::Partial, 2 * MAX_SEARCH_PAGES), "{paged:?}");
     assert_eq!(serde_json::to_value(&paged.gaps).unwrap(), json!([{ "field": "candidates", "why": "truncated" }]));
     assert!(paged.detail.as_deref().unwrap().contains(&format!("stopped after {MAX_SEARCH_PAGES} pages")));
 
-    h.jira.serve_only_the_first_page(SITE);
-    h.jira.put_backlinks(SITE, "PROJ-1", hits(2, SEARCH_PAGE as u32 + 1));
-    let repeated = search(&h).await;
-    assert_eq!((repeated.verdict, repeated.candidates.len()), (Verdict::Partial, SEARCH_PAGE), "{repeated:?}");
-    assert!(repeated.detail.as_deref().unwrap().contains("only issues it had already sent"), "{repeated:?}");
-    assert!(!repeated.complete());
+    h.jira.serve_pages_of(SITE, SEARCH_PAGE);
+    h.jira.ignore_key_bounds(SITE);
+    for n in [SEARCH_PAGE as u32 + 1, 31] {
+        h.jira.put_backlinks(SITE, "PROJ-1", hits(2, n));
+        let repeated = search(&h).await;
+        assert_eq!((repeated.verdict, repeated.candidates.len()), (Verdict::Partial, n as usize - 1), "{repeated:?}");
+        assert!(repeated.detail.as_deref().unwrap().contains("only issues it had already sent"), "{repeated:?}");
+        assert_eq!(
+            serde_json::to_value(&repeated.gaps).unwrap(),
+            json!([{ "field": "candidates", "why": "truncated" }])
+        );
+    }
 
-    h.jira.put_backlinks(SITE, "PROJ-1", hits(2, 31));
-    let short = search(&h).await;
-    assert_eq!(
-        (short.verdict, short.candidates.len()),
-        (Verdict::Partial, 30),
-        "a short page proves no end: {short:?}"
-    );
-    assert_eq!(serde_json::to_value(&short.gaps).unwrap(), json!([{ "field": "candidates", "why": "truncated" }]));
+    let h = acme_h();
+    let other = jira_issue(BASE, "OTHER-3", "Elsewhere", "To Do", "new");
+    h.jira.put_backlinks(SITE, "PROJ-1", vec![hit("PROJ-2"), other.clone()]);
+    let mixed = search(&h).await;
+    assert_eq!(searched_past(&search_calls(&h)), [None, Some("PROJ-2".into())], "it pages past its project's last key");
+    assert_eq!(mixed.verdict, Verdict::Partial, "{mixed:?}");
+    h.jira.put_backlinks(SITE, "PROJ-1", vec![other]);
+    let foreign = search(&h).await;
+    assert!(foreign.detail.as_deref().unwrap().contains("named no issue in project PROJ"), "{foreign:?}");
+}
+
+#[tokio::test]
+async fn a_search_pages_by_key_and_stops_when_its_access_changes() {
+    let h = acme_h();
+    h.jira.put_backlinks(SITE, "PROJ-1", hits(2, SEARCH_PAGE as u32 + 2));
+    let release = h.jira.hold_bind_after_next_view(SITE);
+    let searching = search_held(&h).await;
+    let mut shifted = hits(2, SEARCH_PAGE as u32 + 2);
+    shifted.retain(|i| i["key"] != "PROJ-50");
+    h.jira.put_backlinks(SITE, "PROJ-1", shifted);
+    release.notify_one();
+    let s = searching.await.unwrap();
+    assert_eq!((s.verdict, s.candidates.len()), (Verdict::Complete, SEARCH_PAGE + 1), "{s:?}");
+    assert_eq!(keys(&s).last(), Some(&"PROJ-102"), "an issue leaving page one moves no other past page two");
+
+    let release = h.jira.hold_bind_after_next_view(SITE);
+    let searching = search_held(&h).await;
+    let before = search_calls(&h).len();
+    let file = h.dir.path().join("inspan-config.json");
+    let mut removed = acme();
+    removed["sites"] = json!({});
+    h.app.wf.set_config_path(file.clone());
+    std::fs::write(&file, json!({ "trackers": removed }).to_string()).unwrap();
+    h.app.wf.reload_config().await.unwrap();
+    release.notify_one();
+    let stopped = searching.await.unwrap();
+    assert_eq!((stopped.verdict, stopped.candidates.len()), (Verdict::Partial, SEARCH_PAGE), "{stopped:?}");
+    assert!(stopped.detail.as_deref().unwrap().contains("tracker config changed after page 1"), "{stopped:?}");
+    assert_eq!(search_calls(&h).len(), before, "no page runs on access the config took away");
 }
 
 #[tokio::test]
@@ -654,18 +706,18 @@ async fn a_denied_cut_or_broken_search_never_reads_as_complete() {
         (Fetched::Status(400), Reason::Missing),
         (Fetched::Status(500), Reason::Unreachable),
     ] {
-        h.jira.answer_page(SITE, 0, fetched.clone());
+        h.jira.answer_page(SITE, None, fetched.clone());
         let s = search(&h).await;
         assert_eq!((s.verdict, s.reason), (Verdict::Inaccessible, Some(reason)), "{fetched:?}: {s:?}");
         assert!(s.candidates.is_empty() && s.fetched_at.is_none() && !s.complete(), "{s:?}");
     }
     let denied = {
-        h.jira.answer_page(SITE, 0, Fetched::Status(403));
+        h.jira.answer_page(SITE, None, Fetched::Status(403));
         search(&h).await
     };
     assert!(denied.detail.as_deref().unwrap().contains("may not search PROJ on jira.acme.example/jira (HTTP 403)"));
 
-    h.jira.answer_page(SITE, 0, Fetched::Cut);
+    h.jira.answer_page(SITE, None, Fetched::Cut);
     let cut = search(&h).await;
     assert_eq!(cut.verdict, Verdict::Partial, "{cut:?}");
     assert_eq!(
@@ -674,19 +726,19 @@ async fn a_denied_cut_or_broken_search_never_reads_as_complete() {
     );
     assert!(cut.candidates.is_empty());
 
-    h.jira.answer_page(SITE, 0, Fetched::Page(hits(2, SEARCH_PAGE as u32 + 1)));
-    h.jira.answer_page(SITE, 1, Fetched::Status(403));
+    h.jira.answer_page(SITE, None, Fetched::Page(hits(2, SEARCH_PAGE as u32 + 1)));
+    h.jira.answer_page(SITE, Some("PROJ-101"), Fetched::Status(403));
     let denied = search(&h).await;
     assert_eq!((denied.verdict, denied.reason), (Verdict::Inaccessible, Some(Reason::Denied)), "{denied:?}");
     assert!(denied.candidates.is_empty(), "a search denied on any page is inaccessible");
 
-    h.jira.answer_page(SITE, 1, Fetched::Status(500));
+    h.jira.answer_page(SITE, Some("PROJ-101"), Fetched::Status(500));
     let midway = search(&h).await;
     assert_eq!((midway.verdict, midway.reason), (Verdict::Partial, Some(Reason::Unreachable)), "{midway:?}");
     assert_eq!(midway.candidates.len(), SEARCH_PAGE, "what the first page found stays, marked partial");
     assert!(midway.detail.as_deref().unwrap().ends_with("on page 2"), "{midway:?}");
 
-    h.jira.answer_page(SITE, 1, Fetched::Cut);
+    h.jira.answer_page(SITE, Some("PROJ-101"), Fetched::Cut);
     let truncated = search(&h).await;
     assert_eq!((truncated.verdict, truncated.candidates.len()), (Verdict::Partial, SEARCH_PAGE));
 

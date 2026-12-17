@@ -22,8 +22,10 @@ only the issues, with no total, no `isLast` and no `self`, and Jira may send
 fewer issues than a page asks for while more remain. And on Jira Cloud it calls
 `/rest/api/3/search/jql` without the page token, so it answers every
 `--paginate <from>:<limit>` with the first page; only Server and Data Center
-page by `from`. A search that ends with no results makes jira-cli exit 1 with
-`No result found for given query`.
+page by `from`, and an offset drifts when an issue stops matching between
+pages. A search that ends with no results makes jira-cli exit 1 with
+`No result found for given query`. JQL compares issue keys of one project by
+number (`issuekey > P-100`), and every page of the search is in one project.
 
 ## Considered options
 
@@ -45,19 +47,21 @@ Chosen option 1.
   are checked as a Jira key before they reach the JQL, and the site as
   `resolve` gives it, so a search can't name another site or project.
 - **Through the CLI.** The service runs `<cli> issue list --project
-  <PROJECT> --jql <query> --order-by key --reverse --paginate <from>:100
-  --raw`, under the same site binding, login check, private config copy and
-  cleared `JIRA_*` variables as a read. It reads at most 5 pages, at most
-  16 MiB each, and keeps at most 200 candidates. Each page starts where the
-  issues so far end, and only an empty page is Jira's last, since a short
-  one proves nothing. A page that adds no new issue means the CLI can't page
-  further, as on Jira Cloud, and stops the search. Exit 1 with
+  <PROJECT> --jql <query> --order-by key --reverse --paginate 0:100 --raw`,
+  under the same site binding, login check, private config copy and cleared
+  `JIRA_*` variables as a read. It pages by key, not offset: each page after
+  the first adds `AND key > "<the last key in the project so far>"` to the
+  query, so it pages on Jira Cloud too, and an issue that stops matching
+  moves no other past a page. It reads at most 5 pages, at most 16 MiB each,
+  and keeps at most 200 candidates. Only an empty page is Jira's last, since
+  a short one proves nothing. A page that adds no new issue means the CLI
+  ignored the key bound, and stops the search. A config reload between pages
+  stops it too, so no page runs on access the reload took away. Exit 1 with
   `No result found for given query` and no HTTP status reads as an empty
-  page. Pages are read by offset, a few seconds apart, so an issue that stops
-  matching between two pages can shift another past the boundary; the next
-  search finds it. When the CLI answers, the service drops the map's
-  connector search request and answer, as a read does. A search through the CLI keeps nothing in memory, so it has no
-  `stale` result: a Jira it can't reach makes it `inaccessible`.
+  page. When the CLI answers, the service drops the map's connector search
+  request and answer, as a read does. A search through the CLI keeps nothing
+  in memory, so it has no `stale` result: a Jira it can't reach makes it
+  `inaccessible`.
 - **Through a connector.** With no access, a search made on behalf of a
   thread stores a search request (`js-<n>`) in its own table, beside read
   requests, under the same rules: one open request per map, at most 256, the
@@ -90,10 +94,8 @@ reverse lookup is for.
 - Good: a child that names its map only in its own description is found.
 - Good: a capped, cut, refused or unpageable search is never `complete`, so
   it is never read as "no children".
-- Bad: through jira-cli on Jira Cloud a search that finds any issue is
-  `partial`, since the CLI can't show that Jira has no more; the connector
-  route pages. Every other CLI search costs one more call, for the empty
-  page that ends it.
+- Bad: every CLI search costs one more call, for the empty page that ends
+  it.
 - Bad: CLI search results carry no `self`, so only the read that confirms a
   candidate checks which site answered it.
 - Bad: a child in another project than its map isn't found by the search.

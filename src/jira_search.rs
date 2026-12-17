@@ -37,6 +37,20 @@ impl Backlinks {
     pub fn jql(&self) -> String {
         format!("{} ORDER BY key ASC", self.filter())
     }
+
+    pub fn filter_after(&self, after: Option<&str>) -> Option<String> {
+        let Some(after) = after else { return Some(self.filter()) };
+        let bound = Backlinks::of(after).filter(|b| b.project == self.project)?;
+        Some(format!(r#"{} AND key > "{}""#, self.filter(), bound.key))
+    }
+
+    fn last_of(&self, issues: &[Value]) -> Option<String> {
+        issues
+            .iter()
+            .rev()
+            .filter_map(|i| i.get("key").and_then(Value::as_str).and_then(jira_key))
+            .find(|k| Backlinks::of(k).is_some_and(|b| b.project == self.project))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -250,9 +264,13 @@ impl Wf {
         };
         let to = signed.access(site);
         let mut gather = Gather::new(&scope, Via::Cli);
-        let (mut end, mut from) = (None, 0);
+        let (mut end, mut after) = (None, None);
         for page in 0..MAX_SEARCH_PAGES {
-            let fetched = jira.search(to, &scope.query, from, &signed.snapshot).await;
+            if page > 0 && seen.has_changed().unwrap_or(true) {
+                end = Some(End::Stopped(format!("the tracker config changed after page {page}, so it stopped there")));
+                break;
+            }
+            let fetched = jira.search(to, &scope.query, after.as_deref(), &signed.snapshot).await;
             if page == 0 {
                 if fetched == Fetched::Failed(NO_TOKEN) {
                     let detail = format!("the Jira CLI for {site} failed: {NO_TOKEN}");
@@ -291,13 +309,20 @@ impl Wf {
             }
             if fresh == 0 {
                 end = Some(End::Stopped(format!(
-                    "the CLI answered page {} with only issues it had already sent, as jira-cli does on Jira Cloud, \
-                     so it can't show that Jira has no more",
+                    "the CLI answered page {} with only issues it had already sent, so it can't page past them",
                     page + 1
                 )));
                 break;
             }
-            from += issues.len();
+            after = scope.query.last_of(&issues);
+            if after.is_none() {
+                end = Some(End::Stopped(format!(
+                    "page {} named no issue in project {}, so it can't page past it",
+                    page + 1,
+                    scope.query.project
+                )));
+                break;
+            }
         }
         let end = end.unwrap_or_else(|| {
             End::Stopped(format!("it stopped after {MAX_SEARCH_PAGES} pages of up to {SEARCH_PAGE} issues"))
