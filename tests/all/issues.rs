@@ -4,6 +4,7 @@ use inspan::config::{Config, FlowConfig, OptIn};
 use inspan::fake::{Failure, FakeGitHub, Gate, Nth, Rule, github_issue, project};
 use inspan::github::{self, EnsureLabelOutcome, LabelSpec, LinkOutcome, UnlinkOutcome};
 use inspan::reach::ReachPoint;
+use inspan::report_state::{IssueFacts, ReadOutcome, ReportRead};
 use inspan::server;
 use inspan::store::{AfterLaunch, LaunchAfter};
 use serde_json::{Value, json};
@@ -124,6 +125,137 @@ async fn new_issues_survive_a_restart() {
     assert_eq!(new_ids(&snapshot(&h)["newIssues"]), [json!("n1")]);
     let again = result(&h.exec_as(WORKER, REPORT).await);
     assert_eq!(again["reason"], "reported");
+}
+
+fn read_of(key: &str, asked: &str, at: &str, closed: bool) -> ReportRead {
+    let number = key.rsplit('#').next().unwrap().parse().unwrap();
+    ReportRead {
+        key: key.into(),
+        asked: asked.into(),
+        at: at.into(),
+        outcome: ReadOutcome::Found(IssueFacts {
+            node_id: format!("I_{asked}#{number}"),
+            repo_id: format!("R_{asked}"),
+            repo: asked.into(),
+            number,
+            closed,
+            closed_at: closed.then(|| at.to_string()),
+            created_at: "2026-11-17T11:00:00Z".into(),
+        }),
+    }
+}
+
+fn failed_read(key: &str, at: &str) -> ReportRead {
+    ReportRead { key: key.into(), asked: "Acme/widgets".into(), at: at.into(), outcome: ReadOutcome::Failed }
+}
+
+#[tokio::test]
+async fn reports_read_unknown_until_github_verifies_them_by_their_full_repository() {
+    let h = H::new();
+    result(&h.exec_as(WORKER, REPORT).await);
+    result(&h.exec_as(WORKER, "async () => wf.issue({ url: 'Other/widgets#41' })").await);
+    let s = snapshot(&h);
+    for i in s["newIssues"].as_array().unwrap() {
+        assert_eq!(i["github"]["state"], "unknown", "{i}");
+        assert_eq!(i["github"]["checkedAt"], Value::Null, "{i}");
+        assert_eq!(i["checkedAtLocal"], Value::Null, "{i}");
+    }
+
+    let reads = [
+        read_of("acme/widgets#41", "Acme/widgets", &at(30), true),
+        read_of("other/widgets#41", "Acme/widgets", &at(30), true),
+    ];
+    assert_eq!(h.app.wf.apply_report_reads(&reads).await.unwrap(), 2);
+    let s = snapshot(&h);
+    let by_repo = |repo: &str| s["newIssues"].as_array().unwrap().iter().find(|i| i["repo"] == repo).unwrap().clone();
+    let acme = by_repo("Acme/widgets");
+    assert_eq!(acme["github"]["state"], "closed");
+    assert_eq!(acme["github"]["checkedAt"], at(30));
+    assert_eq!(acme["checkedAtLocal"], "05:30 MST");
+    assert_eq!(acme["github"]["nodeId"], "I_Acme/widgets#41");
+    assert_eq!(acme["github"]["repo"], "Acme/widgets");
+    assert_eq!(acme["github"]["history"], json!([{"state": "closed", "seenAt": at(30)}]));
+    let other = by_repo("Other/widgets");
+    assert_eq!(other["github"]["state"], "unknown", "another owner's widgets#41 is another issue: {other}");
+    assert_eq!(other["github"]["nodeId"], Value::Null);
+    assert_eq!(other["github"]["stale"], json!({"since": at(30), "reason": "identity"}));
+    assert_eq!(h.app.wf.apply_report_reads(&reads).await.unwrap(), 0, "the same reads again change nothing");
+}
+
+#[tokio::test]
+async fn a_report_keeps_its_id_filing_dismissal_and_state_through_a_restart_and_a_re_report() {
+    let mut h = H::new();
+    result(&h.exec_as(WORKER, REPORT).await);
+    h.app.wf.apply_report_reads(&[read_of("acme/widgets#41", "Acme/widgets", &at(30), true)]).await.unwrap();
+    h.app.wf.dismiss_new_issue("n1").await.unwrap();
+    h.clock.set(&at(90));
+    h.reopen();
+
+    h.app.wf.apply_report_reads(&[failed_read("acme/widgets#41", &at(95))]).await.unwrap();
+    let again = result(&h.exec_as(TICKET, "async () => wf.issue({ url: 'acme/WIDGETS#41', title: 'Other' })").await);
+    assert_eq!(again["reason"], "reported", "{again}");
+    let i = &again["issue"];
+    assert_eq!(i["id"], "n1");
+    assert_eq!(i["thread"], WORKER);
+    assert_eq!(i["at"], T0);
+    assert_eq!(i["title"], "Fix the grader");
+    assert_eq!(i["dismissed"], true);
+    assert_eq!(i["github"]["state"], "closed", "a failed read keeps the last known state: {i}");
+    assert_eq!(i["github"]["checkedAt"], at(30));
+    assert_eq!(i["github"]["stale"], json!({"since": at(95), "reason": "failed"}));
+    assert_eq!(i["checkedAtLocal"], "05:30 MST");
+    let s = snapshot(&h);
+    assert_eq!(s["newIssues"], json!([]));
+    assert_eq!(new_ids(&s["dismissedIssues"]), [json!("n1")]);
+    assert_eq!(s["dismissedIssues"][0]["github"]["state"], "closed");
+}
+
+#[tokio::test]
+async fn a_read_never_undoes_a_dismissal_and_a_restore_keeps_the_read() {
+    let h = H::new();
+    result(&h.exec_as(WORKER, REPORT).await);
+    h.app.wf.dismiss_new_issue("n1").await.unwrap();
+    h.app.wf.apply_report_reads(&[read_of("acme/widgets#41", "Acme/widgets", &at(30), false)]).await.unwrap();
+    let s = snapshot(&h);
+    assert_eq!(new_ids(&s["dismissedIssues"]), [json!("n1")]);
+    assert_eq!(s["dismissedIssues"][0]["github"]["state"], "open");
+    h.app.wf.restore_new_issue("n1").await.unwrap();
+    let s = snapshot(&h);
+    assert_eq!(new_ids(&s["newIssues"]), [json!("n1")]);
+    assert_eq!(s["newIssues"][0]["github"]["state"], "open");
+    assert_eq!(s["newIssues"][0]["github"]["checkedAt"], at(30));
+}
+
+#[tokio::test]
+async fn a_report_whose_launch_was_dropped_comes_back_as_first_reported() {
+    let h = H::new();
+    map_widgets(&h);
+    result(&h.exec_as(WORKER, REPORT).await);
+    h.app.wf.apply_report_reads(&[read_of("acme/widgets#41", "Acme/widgets", &at(30), false)]).await.unwrap();
+    result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#41' })").await);
+    assert!(h.app.store.new_issues().unwrap().is_empty());
+    h.app.wf.apply_report_reads(&[read_of("acme/widgets#41", "Acme/widgets", &at(40), true)]).await.unwrap();
+    let p = h.app.store.pending_all().unwrap().remove(0);
+    h.app.wf.drop_launch(&p.label, p.launch_id.as_deref().unwrap()).await.unwrap();
+    h.clock.set(&at(60));
+
+    let back = result(&h.exec_as(TICKET, "async () => wf.issue({ url: 'acme/widgets#41', title: 'Other' })").await);
+    assert_eq!(back["added"], true, "{back}");
+    assert_eq!(back["restored"], true);
+    assert_eq!(back["message"], "https://github.com/Acme/widgets/issues/41 is back on the board's new issues as n1");
+    let i = &back["issue"];
+    assert_eq!(i["id"], "n1");
+    assert_eq!(i["thread"], WORKER);
+    assert_eq!(i["at"], T0);
+    assert_eq!(i["title"], "Fix the grader");
+    assert_eq!(i["github"]["state"], "closed", "a read of a launched report is kept: {i}");
+    let states: Vec<Value> = i["github"]["history"].as_array().unwrap().iter().map(|c| c["state"].clone()).collect();
+    assert_eq!(states, [json!("open"), json!("closed")]);
+    assert_eq!(new_ids(&snapshot(&h)["newIssues"]), [json!("n1")]);
+    assert!(h.app.store.launched_reports().unwrap().is_empty());
+    let again = result(&h.exec_as(TICKET, REPORT).await);
+    assert_eq!(again["reason"], "reported");
+    assert_eq!(again["issue"]["id"], "n1");
 }
 
 struct Srv {

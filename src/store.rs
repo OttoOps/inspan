@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 use crate::codehost::RequestedChanges;
 use crate::config::LinkParams;
 use crate::merge_answer::Answered;
+use crate::report_state::{ReportGithub, ReportRead};
 use crate::tokens::RunTokens;
 use crate::usage::ApiCall;
 
@@ -75,7 +76,7 @@ CREATE TABLE IF NOT EXISTS loose_prs (
 CREATE TABLE IF NOT EXISTS closing_claims (
   seq INTEGER PRIMARY KEY AUTOINCREMENT, repo_id TEXT NOT NULL, pr INTEGER NOT NULL,
   data TEXT NOT NULL, aliases TEXT NOT NULL, UNIQUE(repo_id, pr));
-CREATE TABLE IF NOT EXISTS launched_reports (key TEXT PRIMARY KEY, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS launched_reports (key TEXT PRIMARY KEY, data TEXT NOT NULL, seq INTEGER);
 CREATE TABLE IF NOT EXISTS instance_folders (
   instance TEXT PRIMARY KEY, driver TEXT NOT NULL, folder TEXT NOT NULL, at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS slot_resolutions (
@@ -915,6 +916,8 @@ pub struct NewIssue {
     pub dismissed_at: Option<String>,
     #[serde(default)]
     pub restored_at: Option<String>,
+    #[serde(default)]
+    pub github: ReportGithub,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -1230,6 +1233,13 @@ impl Store {
             let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
             if !tx.column_exists(None, "outbox", "adopted_from")? {
                 tx.execute_batch("ALTER TABLE outbox ADD COLUMN adopted_from TEXT")?;
+            }
+            tx.commit()?;
+        }
+        if !conn.column_exists(None, "launched_reports", "seq")? {
+            let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+            if !tx.column_exists(None, "launched_reports", "seq")? {
+                tx.execute_batch("ALTER TABLE launched_reports ADD COLUMN seq INTEGER")?;
             }
             tx.commit()?;
         }
@@ -5065,12 +5075,58 @@ impl Store {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         tx.execute(
-            "INSERT OR REPLACE INTO launched_reports (key, data) SELECT key, data FROM new_issues WHERE key = ?1",
+            "INSERT OR REPLACE INTO launched_reports (key, data, seq) SELECT key, data, seq FROM new_issues WHERE key = ?1",
             [key],
         )?;
         let n = tx.execute("DELETE FROM new_issues WHERE key = ?1", [key])?;
         self.commit(tx)?;
         Ok(n > 0)
+    }
+
+    /// Put a launched report back on the new issues under its first id, when the issue has no
+    /// ticket any more; `None` when there is no launched report to put back.
+    pub fn new_issue_restore_launched(&self, key: &str) -> Result<Option<(i64, NewIssue)>> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let n = tx.execute(
+            "INSERT INTO new_issues (seq, key, data)
+             SELECT CASE WHEN l.seq IS NULL OR EXISTS (SELECT 1 FROM new_issues n WHERE n.seq = l.seq) THEN NULL
+                         ELSE l.seq END, l.key, l.data
+             FROM launched_reports l
+             WHERE l.key = ?1 AND NOT EXISTS (SELECT 1 FROM new_issues n WHERE n.key = l.key)",
+            [key],
+        )?;
+        if n == 0 {
+            return Ok(None);
+        }
+        let seq = tx.last_insert_rowid();
+        tx.execute("DELETE FROM launched_reports WHERE key = ?1", [key])?;
+        let data: String = tx.query_row("SELECT data FROM new_issues WHERE seq = ?1", [seq], |r| r.get(0))?;
+        self.commit(tx)?;
+        Ok(Some((seq, serde_json::from_str(&data)?)))
+    }
+
+    /// Apply one GitHub read to the report stored under its key, on the new issues or among the
+    /// launched reports, touching nothing but the report's `github` record. True when it changed.
+    pub fn new_issue_apply_read(&self, read: &ReportRead) -> Result<bool> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let mut changed = false;
+        for table in ["new_issues", "launched_reports"] {
+            let raw: Option<String> = tx
+                .query_row(&format!("SELECT data FROM {table} WHERE key = ?1"), [&read.key], |r| r.get(0))
+                .optional()?;
+            let Some(raw) = raw else { continue };
+            let report: NewIssue = serde_json::from_str(&raw)?;
+            let Some(github) = crate::report_state::apply(&report, read) else { continue };
+            tx.execute(
+                &format!("UPDATE {table} SET data = json_set(data, '$.github', json(?2)) WHERE key = ?1"),
+                params![read.key, serde_json::to_string(&github)?],
+            )?;
+            changed = true;
+        }
+        self.commit(tx)?;
+        Ok(changed)
     }
 
     pub fn launched_reports(&self) -> Result<Vec<NewIssue>> {
@@ -5313,6 +5369,89 @@ mod tests {
                 st.query_map([], |r| r.get(0))?.collect()
             })
             .unwrap()
+    }
+
+    fn legacy_report(n: u64) -> String {
+        format!(
+            r#"{{"url":"https://github.com/acme/widgets/issues/{n}","repo":"acme/widgets","number":{n},
+                "label":"widgets#{n}","title":null,"note":null,"thread":"th-a","threadLink":null,
+                "threadTitle":null,"at":"2026-11-17T12:00:00Z","dismissedAt":null}}"#
+        )
+    }
+
+    #[test]
+    fn legacy_reports_migrate_as_unknown_and_keep_their_id_through_a_launch() {
+        use crate::report_state::ReportState;
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let c = Connection::open(dir.path().join(crate::platform::STORE_FILE)).unwrap();
+            c.execute_batch(
+                "CREATE TABLE new_issues (seq INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL UNIQUE, data TEXT NOT NULL);
+                 CREATE TABLE launched_reports (key TEXT PRIMARY KEY, data TEXT NOT NULL);",
+            )
+            .unwrap();
+            c.execute("INSERT INTO new_issues (seq, key, data) VALUES (3, 'acme/widgets#4', ?1)", [legacy_report(4)])
+                .unwrap();
+            c.execute("INSERT INTO launched_reports (key, data) VALUES ('acme/widgets#5', ?1)", [legacy_report(5)])
+                .unwrap();
+        }
+        let store = Store::open(dir.path()).unwrap();
+        assert!(table_columns(&store, "launched_reports").contains(&"seq".to_string()));
+        let (seq, report) = store.new_issue_by_key("acme/widgets#4").unwrap().unwrap();
+        assert_eq!(seq, 3);
+        assert_eq!(report.github.state, ReportState::Unknown);
+        assert_eq!(store.launched_reports().unwrap()[0].github.state, ReportState::Unknown);
+
+        assert!(store.new_issue_launch("acme/widgets#4").unwrap());
+        assert_eq!(store.new_issue_restore_launched("acme/widgets#4").unwrap(), Some((3, report)));
+        assert_eq!(store.new_issue_restore_launched("acme/widgets#4").unwrap(), None, "already back");
+        let (fresh, _) = store.new_issue_restore_launched("acme/widgets#5").unwrap().unwrap();
+        assert!(fresh > 3, "a report launched before ids were kept comes back under a new one: {fresh}");
+        assert!(store.launched_reports().unwrap().is_empty());
+        assert_eq!(store.new_issue_restore_launched("acme/widgets#6").unwrap(), None);
+    }
+
+    #[test]
+    fn a_read_touches_only_the_reports_github_record_in_either_table() {
+        use crate::report_state::{IssueFacts, ReadOutcome, ReportState};
+        let store = Store::open_memory().unwrap();
+        for (seq, n) in [(1, 4), (2, 5)] {
+            store
+                .with(|c| {
+                    c.execute(
+                        "INSERT INTO new_issues (seq, key, data) VALUES (?1, ?2, ?3)",
+                        params![seq, format!("acme/widgets#{n}"), legacy_report(n)],
+                    )
+                })
+                .unwrap();
+        }
+        let (seq, mut dismissed) = store.new_issue_by_key("acme/widgets#4").unwrap().unwrap();
+        dismissed.dismissed_at = Some("2026-11-17T12:30:00Z".into());
+        store.new_issue_update(seq, &dismissed).unwrap();
+        store.new_issue_launch("acme/widgets#5").unwrap();
+        let read = |n: u64| ReportRead {
+            key: format!("acme/widgets#{n}"),
+            asked: "acme/widgets".into(),
+            at: "2026-11-17T13:00:00Z".into(),
+            outcome: ReadOutcome::Found(IssueFacts {
+                node_id: format!("I_{n}"),
+                repo_id: "R_1".into(),
+                repo: "acme/widgets".into(),
+                number: n,
+                closed: true,
+                closed_at: Some("2026-11-17T12:45:00Z".into()),
+                created_at: "2026-11-17T11:00:00Z".into(),
+            }),
+        };
+        assert!(store.new_issue_apply_read(&read(4)).unwrap());
+        assert!(!store.new_issue_apply_read(&read(4)).unwrap(), "applying it again changes nothing");
+        let (_, after) = store.new_issue_by_key("acme/widgets#4").unwrap().unwrap();
+        assert_eq!(after.github.state, ReportState::Closed);
+        assert_eq!(after.dismissed_at, dismissed.dismissed_at);
+        assert_eq!(NewIssue { github: Default::default(), ..after }, dismissed);
+        assert!(store.new_issue_apply_read(&read(5)).unwrap());
+        assert_eq!(store.launched_reports().unwrap()[0].github.state, ReportState::Closed);
+        assert!(!store.new_issue_apply_read(&read(6)).unwrap(), "no report, nothing to change");
     }
 
     #[test]

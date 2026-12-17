@@ -15,6 +15,7 @@ use crate::github::{
 };
 use crate::harness::ReadThread;
 use crate::open_issue::{IssueAt, Settled};
+use crate::report_state::ReportRead;
 use crate::store::NewIssue;
 use crate::wf::{NO_CALLER, Wf};
 
@@ -731,6 +732,7 @@ pub struct NewIssueView {
     pub at_local: String,
     pub dismissed: bool,
     pub dismissed_at_local: Option<String>,
+    pub checked_at_local: Option<String>,
     pub covered_by: Vec<IssueCover>,
 }
 
@@ -741,6 +743,7 @@ impl NewIssueView {
             at_local: local_clock(&issue.at),
             dismissed: issue.dismissed_at.is_some(),
             dismissed_at_local: issue.dismissed_at.as_deref().map(local_clock),
+            checked_at_local: issue.github.checked_at.as_deref().map(local_clock),
             covered_by,
             issue,
         }
@@ -753,6 +756,7 @@ pub fn issue_view(seq: i64, i: &NewIssue) -> Value {
     v["atLocal"] = json!(local_clock(&i.at));
     v["dismissed"] = json!(i.dismissed_at.is_some());
     v["dismissedAtLocal"] = json!(i.dismissed_at.as_deref().map(local_clock));
+    v["checkedAtLocal"] = json!(i.github.checked_at.as_deref().map(local_clock));
     v
 }
 
@@ -1085,10 +1089,22 @@ impl Wf {
             at: self.now(),
             dismissed_at: None,
             restored_at: None,
+            github: Default::default(),
         };
         let _g = self.lock.lock().await;
         if let Some(v) = self.already_known(issue)? {
             return Ok(v);
+        }
+        if let Some((seq, back)) = self.store.new_issue_restore_launched(&issue_key(issue))? {
+            if back.dismissed_at.is_some() {
+                let message =
+                    format!("{url} was already reported as n{seq} and is dismissed; nothing added", url = back.url);
+                return Ok(
+                    json!({"added": false, "reason": "reported", "issue": issue_view(seq, &back), "message": message}),
+                );
+            }
+            let message = format!("{} is back on the board's new issues as n{seq}", back.url);
+            return Ok(json!({"added": true, "restored": true, "issue": issue_view(seq, &back), "message": message}));
         }
         let seq = self
             .store
@@ -2889,6 +2905,28 @@ impl Wf {
         self.store.new_issue_update(seq, &i)?;
         self.changed();
         Ok(json!({"id": id, "dismissed": true}))
+    }
+
+    /// Apply GitHub reads of reported issues, each to the report under its key. Takes the board
+    /// lock that dismissing and restoring take, so neither is lost to a read. Returns how many
+    /// reports changed.
+    pub async fn apply_report_reads(&self, reads: &[ReportRead]) -> Result<usize> {
+        let _g = self.lock.lock().await;
+        let mut changed = 0;
+        let mut failed = None;
+        for read in reads {
+            match self.store.new_issue_apply_read(read) {
+                Ok(c) => changed += usize::from(c),
+                Err(e) => {
+                    failed = Some(e);
+                    break;
+                }
+            }
+        }
+        if changed > 0 {
+            self.changed();
+        }
+        failed.map_or(Ok(changed), Err)
     }
 
     pub async fn restore_new_issue(&self, id: &str) -> Result<Value> {
