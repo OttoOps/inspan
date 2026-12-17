@@ -730,11 +730,70 @@ pub fn sync(paths: &Paths, bundle: &Bundle, opts: Options) -> Result<Report> {
     Ok(report)
 }
 
-pub fn disown_added(paths: &Paths, before: &Manifest) -> Result<()> {
-    let Some(mut m) = paths.load_manifest()? else { return Ok(()) };
-    m.files.retain(|p, _| before.files.contains_key(p));
-    m.skills.retain(|s| before.skills.contains(s));
-    m.save(&paths.manifest)
+pub struct Ownership {
+    manifest: Manifest,
+    present: BTreeSet<String>,
+    edited: BTreeSet<String>,
+}
+
+impl Ownership {
+    pub fn take(paths: &Paths) -> Result<Option<Ownership>> {
+        let Some(manifest) = paths.load_manifest()? else { return Ok(None) };
+        let mut present = BTreeSet::new();
+        entries(&paths.dir, "", &mut present)?;
+        let mut edited = BTreeSet::new();
+        for (rel, recorded) in &manifest.files {
+            if read_file(&on_disk(&paths.dir, rel))?.is_some_and(|d| hash(&d) != *recorded) {
+                edited.insert(rel.clone());
+            }
+        }
+        Ok(Some(Ownership { manifest, present, edited }))
+    }
+
+    fn had(&self, rel: &str) -> bool {
+        let rel = rel.to_lowercase();
+        let under = format!("{rel}/");
+        self.present.contains(&rel)
+            || rel.match_indices('/').any(|(i, _)| self.present.contains(&rel[..i]))
+            || self.present.range(under.clone()..).next().is_some_and(|p| p.starts_with(&under))
+    }
+
+    pub fn hand_back(&self, paths: &Paths) -> Result<Vec<String>> {
+        let Some(mut m) = paths.load_manifest()? else { return Ok(Vec::new()) };
+        m.files.retain(|p, _| self.manifest.files.contains_key(p) || !self.had(p));
+        for p in &self.edited {
+            if let Some(h) = self.manifest.files.get(p) {
+                m.files.insert(p.clone(), h.clone());
+            }
+        }
+        let created: Vec<String> =
+            m.skills.iter().filter(|s| !self.manifest.skills.contains(*s) && !self.had(s)).cloned().collect();
+        m.skills.retain(|s| self.manifest.skills.contains(s) || created.contains(s));
+        m.save(&paths.manifest)?;
+        Ok(created)
+    }
+}
+
+fn entries(dir: &Path, prefix: &str, out: &mut BTreeSet<String>) -> Result<()> {
+    let list = match std::fs::read_dir(dir) {
+        Ok(l) => l,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(_) if !prefix.is_empty() => {
+            out.insert(prefix.trim_end_matches('/').to_string());
+            return Ok(());
+        }
+        Err(e) => return Err(e).with_context(|| format!("could not list {}", dir.display())),
+    };
+    for e in list {
+        let e = e?;
+        let rel = format!("{prefix}{}", e.file_name().to_string_lossy().to_lowercase());
+        if e.file_type()?.is_dir() {
+            entries(&e.path(), &format!("{rel}/"), out)?;
+        } else {
+            out.insert(rel);
+        }
+    }
+    Ok(())
 }
 
 pub fn describe_status(s: &Status) -> String {
@@ -875,6 +934,43 @@ mod tests {
             let edited = shipped.replace(from, to);
             assert!(!same_content("a/SKILL.md", edited.as_bytes(), shipped.as_bytes()), "{edited}");
         }
+    }
+
+    #[test]
+    fn hand_back_keeps_files_that_were_there_in_any_case_or_unreadable_folder() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = Paths::under(home.path(), None);
+        std::fs::create_dir_all(paths.dir.join("a")).unwrap();
+        std::fs::write(paths.dir.join("a/added.md"), "mine\n").unwrap();
+        std::fs::create_dir_all(paths.dir.join("c")).unwrap();
+        std::fs::write(paths.dir.join("c/x.md"), "mine\n").unwrap();
+        std::fs::create_dir_all(paths.manifest.parent().unwrap()).unwrap();
+        let manifest = |release: &str, files: &[&str], skills: &[&str]| Manifest {
+            schema: MANIFEST_SCHEMA,
+            release: release.to_string(),
+            dir: paths.dir.clone(),
+            installed_at: release.to_string(),
+            skills: skills.iter().map(|s| s.to_string()).collect(),
+            files: files.iter().map(|p| (p.to_string(), hash(b"new\n"))).collect(),
+        };
+        manifest("1.0.0", &[], &["a"]).save(&paths.manifest).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(paths.dir.join("c"), std::fs::Permissions::from_mode(0o000)).unwrap();
+        }
+        let owned = Ownership::take(&paths).unwrap().unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(paths.dir.join("c"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let added = ["a/Added.md", "b/SKILL.md", "c/x.md"];
+        manifest("2.0.0", &added, &["a", "b", "c"]).save(&paths.manifest).unwrap();
+        assert_eq!(owned.hand_back(&paths).unwrap(), ["b"]);
+        let back = paths.load_manifest().unwrap().unwrap();
+        assert_eq!(back.files.keys().collect::<Vec<_>>(), ["b/SKILL.md"]);
+        assert_eq!(back.skills, ["a", "b"]);
     }
 
     #[test]

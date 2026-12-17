@@ -6,6 +6,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use sha2::{Digest, Sha256};
 
 use crate::board_update::{Reporter, UpdateJob, UpdateStage};
+use crate::config_edit::Document;
 use crate::github_app::Secret;
 use crate::release::{self, Checked, REPO, Version};
 use crate::{drift, platform, skills, steps};
@@ -13,6 +14,7 @@ use crate::{drift, platform, skills, steps};
 const HEALTH_WAIT: Duration = Duration::from_secs(45);
 const DOWNLOAD_DEADLINE: Duration = Duration::from_secs(300);
 const LOCK_PATIENCE: Duration = Duration::from_secs(3);
+const SKILLS_WAIT: Duration = Duration::from_secs(60);
 
 pub struct Opts {
     pub check: bool,
@@ -277,7 +279,12 @@ async fn reported_version(bin: &Path) -> Result<String> {
 }
 
 pub async fn served_version(port: u16) -> Option<String> {
-    let client = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(2)).build().ok()?;
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(2))
+        .build()
+        .ok()?;
     let v: serde_json::Value =
         client.get(format!("http://127.0.0.1:{port}/healthz")).send().await.ok()?.json().await.ok()?;
     v["version"].as_str().map(str::to_string)
@@ -853,7 +860,8 @@ fn skills_behind() -> Result<bool> {
     let Some(paths) = skills_managed()? else { return Ok(false) };
     let bundle = skills::Bundle::embedded();
     let st = skills::status(&paths, &bundle)?;
-    Ok(!drift::current(&st, &steps::check(&steps::Env::from_env()?, &bundle)?))
+    let ahead = st.installed.as_deref().is_some_and(|i| drift::newer(i, &bundle.release));
+    Ok(ahead || !drift::current(&st, &steps::check(&steps::Env::from_env()?, &bundle)?))
 }
 
 fn offer_take_over() -> Result<()> {
@@ -898,6 +906,69 @@ async fn sync_skills(exe: &Path, release: &Version) -> Result<()> {
         );
     }
     Ok(())
+}
+
+async fn refresh_drift(port: u16, serving: &Version) {
+    if served_version(port).await != Some(serving.to_string()) {
+        return;
+    }
+    if !recheck_skills(port).await {
+        eprintln!(
+            "warn: the service on 127.0.0.1:{port} did not recheck its skills, so the board may show them out of date until it restarts"
+        );
+    }
+}
+
+async fn recheck_skills(port: u16) -> bool {
+    let Ok(env) = steps::Env::from_env() else { return false };
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(15))
+        .build();
+    let Ok(client) = client else { return false };
+    let url = format!("http://127.0.0.1:{port}/reload");
+    let mut path = Document::location(&env.user_config()).to_string_lossy().into_owned();
+    for _ in 0..2 {
+        let Ok(r) = client.post(&url).json(&serde_json::json!({"path": path})).send().await else { return false };
+        if r.status().is_success() {
+            return true;
+        }
+        if r.status() != reqwest::StatusCode::CONFLICT {
+            return false;
+        }
+        let Ok(v) = r.json::<serde_json::Value>().await else { return false };
+        let Some(own) = v["workflowPath"].as_str() else { return false };
+        path = own.to_string();
+    }
+    false
+}
+
+type AgentEntries = std::collections::BTreeMap<PathBuf, Option<std::collections::BTreeSet<String>>>;
+
+fn agent_entries() -> AgentEntries {
+    let Ok(env) = steps::Env::from_env() else { return Default::default() };
+    let names = |folder: &Path| match std::fs::read_dir(folder) {
+        Ok(list) => list.map(|e| e.ok().map(|e| e.file_name().to_string_lossy().to_lowercase())).collect(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(Default::default()),
+        Err(_) => None,
+    };
+    crate::agent_link::Agent::all(&env)
+        .into_iter()
+        .map(|a| {
+            let had = names(&a.folder);
+            (a.folder, had)
+        })
+        .collect()
+}
+
+fn unlink_created(dir: &Path, created: &[String], before: &AgentEntries) {
+    let Ok(env) = steps::Env::from_env() else { return };
+    for agent in crate::agent_link::Agent::all(&env) {
+        let Some(Some(had)) = before.get(&agent.folder) else { continue };
+        let fresh = created.iter().filter(|n| !had.contains(&n.to_lowercase()));
+        crate::agent_link::unlink_gone(&agent, dir, fresh.map(String::as_str));
+    }
 }
 
 fn up_to_date(current: &Version, published: &Version) -> String {
@@ -1864,7 +1935,9 @@ async fn update(o: &Opts, progress: Option<&Reporter>) -> Result<()> {
                 eprintln!("warn: workflow skills not checked ({e:#})");
             }
         } else if skills_behind()? {
-            return sync_skills(&exe, &current).await;
+            let synced = sync_skills(&exe, &current).await;
+            refresh_drift(o.port, &current).await;
+            return synced;
         }
         return Ok(());
     }
@@ -2025,6 +2098,31 @@ async fn update(o: &Opts, progress: Option<&Reporter>) -> Result<()> {
         return sync_skills(&exe, &want).await;
     };
 
+    let managed = skills_managed().ok().flatten();
+    let synced_at = |p: &skills::Paths| p.load_manifest().ok().flatten().map(|m| (m.release, m.installed_at));
+    let at_start = managed.as_ref().and_then(synced_at).map(|(_, at)| at);
+    let before = managed.as_ref().map(skills::Ownership::take);
+    if let Some(Err(e)) = &before {
+        eprintln!("warn: could not record the skills before the update ({e:#}), so a rollback leaves them as they are");
+    }
+    let links_before = agent_entries();
+    let mut sync = Box::pin(sync_skills(&exe, &want));
+    let started = Instant::now();
+    let installed = |p: &skills::Paths| {
+        synced_at(p).is_some_and(|(release, at)| release == want.to_string() && Some(at) != at_start)
+    };
+    let early = loop {
+        if let Ok(synced) = tokio::time::timeout(Duration::from_secs(1), &mut sync).await {
+            break Some(synced);
+        }
+        if started.elapsed() >= SKILLS_WAIT && managed.as_ref().is_none_or(installed) {
+            println!(
+                "The skill files are in place, but the rest of the skills sync is still running after {}s; restarting without waiting for it.",
+                SKILLS_WAIT.as_secs()
+            );
+            break None;
+        }
+    };
     if let Some(p) = progress {
         p.stage(UpdateStage::Restarting, &want);
     }
@@ -2048,11 +2146,20 @@ async fn update(o: &Opts, progress: Option<&Reporter>) -> Result<()> {
                 "inspan updated: {current} -> {want}. The service answered on the new version in {:.1}s.",
                 took.as_secs_f64()
             );
-            sync_skills(&exe, &want).await
+            match early {
+                Some(synced) => synced,
+                None => {
+                    let synced = sync.await;
+                    refresh_drift(o.port, &want).await;
+                    synced
+                }
+            }
         }
         Err(e) => {
+            let undone = swap.roll_back();
+            let old_binary = undone.is_ok();
             let back = async {
-                swap.roll_back()?;
+                undone?;
                 restart(m).await?;
                 await_version(m, o.port, &current.to_string()).await.map(|_| ())
             };
@@ -2064,14 +2171,48 @@ async fn update(o: &Opts, progress: Option<&Reporter>) -> Result<()> {
                 None => String::new(),
             };
             let svc = &platform::SERVICE;
-            match back.await {
-                Ok(()) => bail!("{e:#}. Rolled back to {current}, which is serving again.{hint} Logs: {}", svc.logs),
-                Err(r) => bail!(
+            let failed = match back.await {
+                Ok(()) => format!("{e:#}. Rolled back to {current}, which is serving again.{hint} Logs: {}", svc.logs),
+                Err(r) => format!(
                     "{e:#}. Rolling back to {current} failed too: {r:#}. Check: {}; logs: {}",
-                    svc.status,
-                    svc.logs
+                    svc.status, svc.logs
                 ),
+            };
+            if let Some(p) = progress {
+                p.finish(&Err(anyhow!("{failed}")));
             }
+            let mut skills_left = String::new();
+            let synced = match early {
+                Some(synced) => synced,
+                None => sync.await,
+            };
+            if let Err(s) = synced {
+                eprintln!("warn: {s:#}");
+                skills_left = format!(
+                    ". The skills sync to {want} failed too, so some skill files may be {want}'s; check them with: inspan skills status"
+                );
+            }
+            if let (Some(paths), Some(owned), true) = (&managed, &before, old_binary) {
+                let restored = match owned {
+                    Ok(Some(owned)) => match owned.hand_back(paths) {
+                        Ok(created) => sync_skills(&exe, &current).await.map(|()| created),
+                        Err(s) => Err(s),
+                    },
+                    Ok(None) => Ok(Vec::new()),
+                    Err(s) => Err(anyhow!("the skills were not recorded before the update: {s:#}")),
+                };
+                match restored {
+                    Ok(created) => unlink_created(&paths.dir, &created, &links_before),
+                    Err(s) => {
+                        eprintln!("warn: {s:#}");
+                        skills_left.push_str(&format!(
+                            ". The skills were not put back to {current}; run: inspan skills update"
+                        ));
+                    }
+                }
+                refresh_drift(o.port, &current).await;
+            }
+            bail!("{failed}{skills_left}")
         }
     }
 }

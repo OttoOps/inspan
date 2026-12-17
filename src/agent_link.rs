@@ -100,8 +100,12 @@ fn manual(l: &Link) -> String {
 }
 
 fn unlink_retired(agent: &Agent, skills_dir: &Path) -> Vec<String> {
+    unlink_gone(agent, skills_dir, crate::skills::LEGACY_SKILLS.iter().copied())
+}
+
+pub fn unlink_gone<'a>(agent: &Agent, skills_dir: &Path, names: impl IntoIterator<Item = &'a str>) -> Vec<String> {
     let mut out = Vec::new();
-    for name in crate::skills::LEGACY_SKILLS {
+    for name in names {
         let (path, target) = (agent.folder.join(name), skills_dir.join(name));
         let ours = std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink())
             && std::fs::read_link(&path).is_ok_and(|t| t == target)
