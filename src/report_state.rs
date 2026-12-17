@@ -113,7 +113,8 @@ pub enum ReadOutcome {
 
 /// One read of a reported issue, for the reports stored under `key`. `asked` and `number` are
 /// the `owner/repo` and number the read named, and `at` when it was sent. The read applies only to
-/// a report whose [`ReportGithub::ask`] gives that `owner/repo` and number.
+/// a report filed before it was sent, whose [`ReportGithub::ask`] gives that `owner/repo` and
+/// number or whose verified node id the read returned.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReportRead {
     pub key: String,
@@ -196,7 +197,9 @@ fn after_verified(stale: ReportStale, at: &str) -> Option<ReportStale> {
 /// GitHub's own answer about this issue proves it closed.
 pub fn apply(report: &NewIssue, read: &ReportRead) -> Option<ReportGithub> {
     let (repo, number) = report.github.ask(report);
-    if !(read.asked.eq_ignore_ascii_case(repo) && read.number == number) {
+    let asked_here = read.asked.eq_ignore_ascii_case(repo) && read.number == number;
+    let its_node = matches!(&read.outcome, ReadOutcome::Found(f) if report.github.node_id.as_ref() == Some(&f.node_id));
+    if !(asked_here || its_node) || older(&read.at, Some(&report.at)) {
         return None;
     }
     let mut g = report.github.clone();
@@ -360,6 +363,22 @@ mod tests {
         assert_eq!(r.github.stale, Some(stale("2026-11-17T13:20:00Z")));
         applied(&mut r, &found("acme/widgets", "2026-11-17T13:30:00Z", facts("I_4", "acme/widgets", 4, false)));
         assert_eq!(r.github.stale, None);
+    }
+
+    #[test]
+    fn a_later_read_under_the_old_name_still_reaches_a_renamed_issue() {
+        let mut r = report("acme/old", 4);
+        applied(&mut r, &found("acme/old", "2026-11-17T13:00:00Z", facts("I_4", "acme/new", 4, true)));
+        assert_eq!(r.github.ask(&r), ("acme/new", 4));
+        assert!(applied(&mut r, &found("acme/old", "2026-11-17T13:05:00Z", facts("I_4", "acme/new", 4, false))));
+        assert!(r.github.reopened());
+    }
+
+    #[test]
+    fn a_read_sent_before_the_report_was_filed_is_ignored() {
+        let mut r = report("acme/widgets", 4);
+        assert!(!applied(&mut r, &read("acme/widgets", "2026-11-17T11:00:00Z", ReadOutcome::Failed)));
+        assert_eq!(r.github, ReportGithub::default());
     }
 
     #[test]
