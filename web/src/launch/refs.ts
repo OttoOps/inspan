@@ -275,6 +275,7 @@ export function sourceLabel(src: string | null | undefined): string {
   if (src === "user") return "user config";
   if (src === "board") return "board setting";
   if (src === "default") return "default";
+  if (src === "launch") return "this launch only";
   return String(src || "");
 }
 

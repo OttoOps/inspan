@@ -82,6 +82,28 @@
 .mb-dot[data-mark="reserve"] { background: var(--ochre); }
 .mb-dot[data-mark="error"] { background: var(--red); }
 .mbadge[data-status="error"] .mb-sum { color: var(--red-text); }
+.mbadge[data-temp] { border-style: dashed; border-color: var(--accent); }
+.mb-dot[data-mark="temp"] { background: transparent; box-shadow: inset 0 0 0 1.5px var(--accent); }
+.lo-toggle {
+  display: inline-flex; align-items: center; height: 22px; padding: 0 8px;
+  border: 1px dashed var(--border-strong); border-radius: var(--r-pill); background: transparent;
+  color: var(--accent); font: inherit; cursor: pointer;
+}
+.lo-toggle:hover, .lo-toggle[aria-expanded="true"] { background: var(--surface-hover); }
+.lo-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.lo-scope { display: flex; align-items: center; gap: 6px; font-size: 12px; line-height: 16px; color: var(--fg-2); }
+.launch-once { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-2); font-size: 13px; }
+.lo-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.lo-head h4 { font: 700 13px/18px var(--sans); }
+.lo-note { font-size: 12px; line-height: 16px; color: var(--fg-2); }
+.lo-roles, .lo-modes, .lo-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.lo-fields { display: grid; gap: 6px; }
+.lo-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.lo-field { display: grid; gap: 2px; min-width: 0; }
+.lo-field label { font-size: 12px; line-height: 16px; color: var(--fg-2); }
+.lo-field select { min-width: 0; height: 30px; border: 1px solid var(--border-strong); border-radius: var(--r-md); background: var(--surface); color: var(--fg); font: inherit; }
+.lo-msg.bad { color: var(--red-text); }
+.lo-pair { font-size: 12px; line-height: 16px; color: var(--fg); }
 .mb-tip { position: absolute; top: 100%; left: 0; z-index: 20; min-width: 100%; width: max-content; max-width: min(360px, calc(100vw - 32px)); padding-top: 6px; }
 .mb-tip[data-place="above"] { top: auto; bottom: 100%; padding-top: 0; padding-bottom: 6px; }
 .mb-tip-box {
@@ -129,6 +151,9 @@
   .cmp-row { flex-wrap: wrap; }
   .cmp-row textarea { flex-basis: 100%; }
   .cmp-btn, .cmp-go { min-height: 44px; }
+  .lo-toggle { height: 32px; }
+  .lo-grid { grid-template-columns: minmax(0, 1fr); }
+  .lo-field select { height: 44px; }
 }
 
 .hbtn.ask-btn { position: relative; }

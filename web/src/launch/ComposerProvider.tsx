@@ -1,10 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { LaunchItem, LaunchResult, LaunchResults, ModelChoice, ModelsView } from "../api/board";
+import type { LaunchItem, LaunchModel, LaunchResult, LaunchResults, ModelChoice, ModelOverrides, ModelsView } from "../api/board";
 import { asksOf, type Ask } from "../panes/activity";
 import { useInspector } from "../panes/inspect";
 import { plain, untok } from "../panes/needs";
 import { useBoard, useBoardStore } from "../store/react";
 import { useDictation } from "../voice/Voice";
+import { NO_ONCE, type LaunchRole, type OncePair } from "./badges";
 import { launchEntries, LAUNCH_FORMS, launchRef, parseIssueRef, refIdentity } from "./refs";
 
 export type ComposerMode = "launch" | "ask";
@@ -31,8 +32,8 @@ export const SLOTS: Record<ComposerMode, string> = { launch: "launch", ask: "ask
 
 export type OutRow =
   | { k: "head"; id: string; text: string }
-  | { k: "wait"; id: string; issue: string; resolve: string; slot: number }
-  | { k: "clarify"; id: string; r: LaunchResult }
+  | { k: "wait"; id: string; issue: string; resolve: string; slot: number; models: ModelOverrides | null }
+  | { k: "clarify"; id: string; r: LaunchResult; models: ModelOverrides | null }
   | { k: "good"; id: string; r: LaunchResult }
   | { k: "bad"; id: string; text: string }
   | { k: "note"; id: string; text: string };
@@ -55,6 +56,7 @@ export interface ComposerApi {
   focus: { n: number; go: boolean };
   drafts: Drafts;
   picks: ReadonlyMap<string, string>;
+  once: OncePair;
   rows: readonly OutRow[];
   said: Said;
   show(mode: ComposerMode, from?: HTMLElement | null): void;
@@ -66,10 +68,12 @@ export interface ComposerApi {
   setPick(ref: string, project: string): void;
   clearPicks(): void;
   replacePicks(picks: ReadonlyMap<string, string>): void;
+  setOnce(role: LaunchRole, m: LaunchModel): void;
+  resetOnce(role?: LaunchRole): void;
   setRows(rows: OutRow[]): void;
   swapRow(id: string, r: LaunchResult): void;
   dropRow(id: string): void;
-  launched(r: LaunchResults): void;
+  launched(r: LaunchResults, models?: ModelOverrides | null): void;
   announce(text: string, urgent?: boolean): void;
   takeFrom(): HTMLElement | null;
 }
@@ -89,6 +93,12 @@ export function useOptionalComposer(): ComposerApi | null {
 let rowSeq = 0;
 const rid = () => `r${++rowSeq}`;
 
+export const unconfirmed = (x: { pending?: boolean | null; resolve?: string | null }) => !!x.pending && !x.resolve;
+
+export function unconfirmedText(x: { issue: string; label?: string | null; error?: string | null }): string {
+  return `${x.label || x.issue}: ${String(x.error || "T3 has not confirmed the launch yet").replace(/\.$/, "")}`;
+}
+
 export function launchDone(x: LaunchResult): LaunchResult[] {
   return Array.isArray(x.launches) && x.launches.length
     ? x.launches.map((y) => ({ ...y, issue: x.issue, error: y.error || x.error }))
@@ -99,20 +109,27 @@ export function launchFailure(x: { issue: string; error?: string | null }): stri
   return `${x.issue}: ${String(x.error || "failed").replace(/\.$/, "")}`;
 }
 
-export function rowsOf(x: LaunchResult): OutRow[] {
-  if (x.pending) return [{ k: "wait", id: rid(), issue: x.issue, resolve: String(x.resolve ?? ""), slot: Number(x.slot ?? 0) }];
-  if (x.resolution === "clarify") return [{ k: "clarify", id: rid(), r: x }];
-  return launchDone(x).map((y) => (y.ok ? { k: "good", id: rid(), r: y } : { k: "bad", id: rid(), text: `${launchFailure(y)}${y.card ? ` (card ${y.card})` : ""}` }));
+export function rowsOf(x: LaunchResult, models: ModelOverrides | null = null): OutRow[] {
+  if (unconfirmed(x)) return [{ k: "note", id: rid(), text: unconfirmedText(x) }];
+  if (x.pending) return [{ k: "wait", id: rid(), issue: x.issue, resolve: String(x.resolve), slot: Number(x.slot ?? 0), models }];
+  if (x.resolution === "clarify") return [{ k: "clarify", id: rid(), r: x, models }];
+  return launchDone(x).map((y): OutRow => {
+    if (y.ok) return { k: "good", id: rid(), r: y };
+    if (y.pending) return { k: "note", id: rid(), text: unconfirmedText({ ...y, issue: y.label || x.issue }) };
+    return { k: "bad", id: rid(), text: `${launchFailure(y)}${y.card ? ` (card ${y.card})` : ""}` };
+  });
 }
 
 export function launchSaid(results: readonly LaunchResult[]): { ok: string; bad: string } {
   const settled = results.filter((x) => !x.pending && x.resolution !== "clarify").flatMap(launchDone);
   const good = settled.filter((x) => x.ok);
-  const bad = settled.filter((x) => !x.ok);
-  const resolving = results.filter((x) => x.pending);
+  const sent = [...results.filter(unconfirmed), ...settled.filter((x) => !x.ok && x.pending)];
+  const bad = settled.filter((x) => !x.ok && !x.pending);
+  const resolving = results.filter((x) => x.pending && x.resolve);
   const asked = results.filter((x) => x.resolution === "clarify");
   const ok = [
     good.length ? `Launched ${good.map((x) => x.label).join(", ")}.` : "",
+    ...sent.map((x) => `${unconfirmedText(x)}.`),
     resolving.length ? `Resolving ${resolving.map((x) => x.issue).join(", ")} with the board model.` : "",
     ...asked.map((x) => `${x.issue}: ${x.question}`),
   ]
@@ -132,6 +149,7 @@ export function ComposerProvider({ children }: { children: ReactNode }) {
   const [focus, setFocus] = useState({ n: 0, go: false });
   const [drafts, setDrafts] = useState<Drafts>({ launch: "", ask: "" });
   const [picks, setPicks] = useState<ReadonlyMap<string, string>>(new Map());
+  const [once, setOnceState] = useState<OncePair>(NO_ONCE);
   const [rows, setRowsState] = useState<readonly OutRow[]>([]);
   const [said, setSaid] = useState<Said>({ text: "", urgent: false, n: 0 });
   const [unread, setUnread] = useState(false);
@@ -230,7 +248,7 @@ export function ComposerProvider({ children }: { children: ReactNode }) {
 
   const sayLaunch = useCallback(
     (y: LaunchResult) => {
-      if (y.pending) return;
+      if (y.pending && !unconfirmed(y)) return;
       if (y.resolution === "clarify") return announce(`${y.issue}: ${y.question}`);
       const s = launchSaid([y]);
       if (s.ok) announce(s.ok);
@@ -261,10 +279,10 @@ export function ComposerProvider({ children }: { children: ReactNode }) {
             continue;
           }
           const y = r?.results?.[row.slot];
-          if (y && !y.pending) {
+          if (y && (!y.pending || unconfirmed(y))) {
             const full = { ...y, issue: y.issue || row.issue };
             done.push(full);
-            out.push(...rowsOf(full));
+            out.push(...rowsOf(full, row.models));
           } else {
             waiting = true;
             out.push(row);
@@ -280,9 +298,9 @@ export function ComposerProvider({ children }: { children: ReactNode }) {
   );
 
   const launched = useCallback(
-    (r: LaunchResults) => {
+    (r: LaunchResults, models: ModelOverrides | null = null) => {
       const unresolved = r.results.some((x) => !x.ok && x.resolution === "unresolved");
-      setRows([{ k: "head", id: rid(), text: "Launch results" }, ...r.results.flatMap(rowsOf), ...(unresolved ? [{ k: "note" as const, id: rid(), text: LAUNCH_FORMS }] : [])]);
+      setRows([{ k: "head", id: rid(), text: "Launch results" }, ...r.results.flatMap((x) => rowsOf(x, models)), ...(unresolved ? [{ k: "note" as const, id: rid(), text: LAUNCH_FORMS }] : [])]);
       const mine = gen.current;
       for (const id of new Set(r.results.filter((x) => x.pending && x.resolve).map((x) => String(x.resolve)))) poll(id, mine);
     },
@@ -291,8 +309,10 @@ export function ComposerProvider({ children }: { children: ReactNode }) {
 
   const swapRow = useCallback(
     (id: string, r: LaunchResult) => {
-      if (!rowsNow.current.some((row) => row.id === id)) return;
-      put(rowsNow.current.flatMap((row) => (row.id === id ? rowsOf(r) : [row])));
+      const was = rowsNow.current.find((row) => row.id === id);
+      if (!was) return;
+      const models = was.k === "wait" || was.k === "clarify" ? was.models : null;
+      put(rowsNow.current.flatMap((row) => (row.id === id ? rowsOf(r, models) : [row])));
       if (r.pending && r.resolve) poll(String(r.resolve), gen.current);
       sayLaunch(r);
     },
@@ -321,6 +341,10 @@ export function ComposerProvider({ children }: { children: ReactNode }) {
     }
   }, [auth, stopPolls]);
 
+  useEffect(() => {
+    if (!open) setOnceState(NO_ONCE);
+  }, [open]);
+
   const asks: Ask[] = useMemo(() => asksOf(board?.asks), [board?.asks]);
   useEffect(() => {
     if (!board) return;
@@ -344,6 +368,7 @@ export function ComposerProvider({ children }: { children: ReactNode }) {
       focus,
       drafts,
       picks,
+      once,
       rows,
       said,
       show,
@@ -361,6 +386,8 @@ export function ComposerProvider({ children }: { children: ReactNode }) {
         }),
       clearPicks: () => setPicks(new Map()),
       replacePicks: (next) => setPicks(new Map(next)),
+      setOnce: (role, m) => setOnceState((p) => ({ ...p, [role]: m })),
+      resetOnce: (role) => setOnceState((p) => (role ? { ...p, [role]: NO_ONCE[role] } : NO_ONCE)),
       setRows,
       swapRow,
       dropRow,
@@ -368,7 +395,7 @@ export function ComposerProvider({ children }: { children: ReactNode }) {
       announce,
       takeFrom: () => from.current,
     }),
-    [open, mode, unread, focus, drafts, picks, rows, said, show, toggle, close, setMode, launchRef, setRows, swapRow, dropRow, launched, announce],
+    [open, mode, unread, focus, drafts, picks, once, rows, said, show, toggle, close, setMode, launchRef, setRows, swapRow, dropRow, launched, announce],
   );
 
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>;

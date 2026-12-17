@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { choice, role, target } from "../test/launchOverrides";
 import type { RepoOverride } from "../api/board";
 import type { ModelsData } from "../settings/models";
-import { badgeSummary, launchBadge, launchBadges, shortModel } from "./badges";
+import { sourceLabel } from "./refs";
+import { badgeSummary, launchBadge, launchBadges, NO_ONCE, onceLine, onceProblem, onceRoles, onceSummary, onceWire, sameOnce, shortModel, type OncePair } from "./badges";
 
 const models = (over: Partial<ModelsData> = {}): ModelsData => ({
   instanceLabels: { "claude-1": "Claude", "codex-1": "Codex" },
@@ -276,4 +277,89 @@ it("uses each project's effective role, including a shared origin, a clear, and 
   second.ticket = role(repo);
   expect(badges("second issue 4").map((b) => b.summary)).toEqual(["pool fast", "gpt"]);
   expect(launchBadge("worker", ["OPS-3"], new Map([["OPS-3", "second"]]), ready(d)).summary).toBe("gpt");
+});
+
+describe("this launch only", () => {
+  const withProviders = (over: Partial<ModelsData> = {}) =>
+    models({
+      providers: [
+        { id: "claude-1", models: [{ id: "claude-opus-5-5", efforts: ["high", "low"] }] },
+        { id: "codex-1", models: [{ id: "gpt-5", efforts: ["medium"] }] },
+      ],
+      ...over,
+    });
+  const codex: OncePair = { ...NO_ONCE, worker: { mode: "model", provider: "codex-1", model: "gpt-5", effort: "medium" } };
+  const both: OncePair = { ticket: { mode: "pool", pool: "claude" }, worker: codex.worker };
+
+  it("sends only the roles that do not inherit, and nothing when both inherit", () => {
+    expect(onceWire(NO_ONCE)).toBeNull();
+    expect(onceRoles(NO_ONCE)).toEqual([]);
+    expect(onceWire(codex)).toEqual({ worker: { mode: "model", provider: "codex-1", model: "gpt-5", effort: "medium" } });
+    expect(onceRoles(both)).toEqual(["ticket", "worker"]);
+    expect(onceWire(both)).toEqual({ ticket: { mode: "pool", pool: "claude" }, worker: codex.worker });
+    expect(sameOnce(both, { worker: codex.worker, ticket: { mode: "pool", pool: "claude" } })).toBe(true);
+    expect(sameOnce(both, codex)).toBe(false);
+    expect(sameOnce(NO_ONCE, { ticket: { mode: "inherit" }, worker: { mode: "inherit" } })).toBe(true);
+  });
+
+  it("summarises a choice the way the badges do", () => {
+    const d = withProviders();
+    expect(onceSummary(codex.worker)).toBe("gpt-5 · medium");
+    expect(onceSummary({ mode: "model", provider: "claude-1", model: "claude-opus-5-5" })).toBe("opus-5-5");
+    expect(onceSummary(both.ticket)).toBe("pool claude");
+    expect(onceLine(codex.worker, d)).toBe("Codex · gpt-5 · medium");
+    expect(onceLine({ mode: "model", provider: "claude-1", model: "claude-opus-5-5" }, d)).toBe("Claude · claude-opus-5-5 · default effort");
+    expect(sourceLabel("launch")).toBe("this launch only");
+  });
+
+  it("names an explicit choice T3 or the config no longer offers, and never guesses without the lists", () => {
+    const d = withProviders();
+    expect(onceProblem(codex.worker, d)).toBeNull();
+    expect(onceProblem({ mode: "inherit" }, d)).toBeNull();
+    expect(onceProblem({ mode: "pool", pool: "gone" }, d)).toBe("pool gone is not configured");
+    expect(onceProblem({ mode: "model", provider: "lost-1", model: "gpt-5" }, d)).toBe("instance lost-1 is not available");
+    expect(onceProblem({ mode: "model", provider: "codex-1", model: "gpt-9" }, d)).toBe("Codex does not offer gpt-9");
+    expect(onceProblem({ mode: "model", provider: "codex-1", model: "gpt-5", effort: "max" }, d)).toBe("gpt-5 on Codex does not offer effort max");
+    expect(onceProblem({ mode: "model", provider: "lost-1", model: "gpt-5" }, withProviders({ capabilitiesError: "T3 down" }))).toBeNull();
+    expect(onceProblem({ mode: "model", provider: "lost-1", model: "gpt-5" }, models())).toBeNull();
+    expect(onceProblem(codex.worker, null)).toBeNull();
+  });
+
+  it("marks only the temporary role, with what it replaces and that settings stay", () => {
+    const [ticket, worker] = launchBadges(["acme/widgets#4"], none, ready(withProviders()), codex);
+    expect(ticket).toEqual(launchBadge("ticket", ["acme/widgets#4"], none, ready(withProviders())));
+    expect(ticket!.temp).toBeUndefined();
+    expect(worker).toEqual({
+      role: "worker",
+      name: "Worker",
+      summary: "gpt-5 · medium",
+      tip: ["Worker launches", "This launch only", "Mode: specific model", "Codex · gpt-5 · medium", "Instead of: opus-5-5 · high", "Saved settings stay as they are"],
+      override: false,
+      status: null,
+      temp: true,
+    });
+  });
+
+  it("states a batch's scope and keeps the inherited role's mixed summary", () => {
+    const d = withProviders({ workerRepoOverrides: [widgetsWorker] });
+    const refs = ["acme/widgets#4", "acme/other#2"];
+    const [ticket, worker] = launchBadges(refs, none, ready(d), { ...NO_ONCE, ticket: { mode: "pool", pool: "claude" } });
+    expect(ticket).toMatchObject({ summary: "pool claude", temp: true, override: false });
+    expect(ticket!.tip.slice(0, 4)).toEqual(["Ticket launches", "This launch only, for all 2 issues", "Mode: pool claude", "claudeAgent · claude-opus-5-5 · high · weighted (2 members)"]);
+    expect(worker).toEqual(launchBadge("worker", refs, none, ready(d)));
+    expect(worker).toMatchObject({ summary: "mixed", override: true });
+    const [, overridden] = launchBadges(refs, none, ready(d), codex);
+    expect(overridden!.tip).toContain("Instead of: mixed");
+    expect(overridden).toMatchObject({ summary: "gpt-5 · medium", override: false, temp: true });
+  });
+
+  it("marks an unavailable explicit choice as an error without a substitute", () => {
+    const d = withProviders({ providers: [{ id: "claude-1", models: [{ id: "claude-opus-5-5", efforts: ["high"] }] }] });
+    const [, worker] = launchBadges([], none, ready(d), codex);
+    expect(worker).toMatchObject({ summary: "unavailable", status: "error", temp: true });
+    expect(worker!.tip).toContain("Unavailable: instance Codex is not available");
+    const [, stale] = launchBadges([], none, ready(withProviders(), "Could not refresh models: down"), codex);
+    expect(stale).toMatchObject({ summary: "gpt-5 · medium", status: "error" });
+    expect(stale!.tip.at(-1)).toBe("Could not refresh models: down");
+  });
 });

@@ -266,7 +266,14 @@ export interface PoolsReply {
   pools: JsonValue;
 }
 
-export type LaunchItem = string | { issue: string; project?: string; answer?: string };
+export type LaunchModel = { mode: "inherit" } | { mode: "pool"; pool: string } | { mode: "model"; provider: string; model: string; effort?: string };
+
+export interface ModelOverrides {
+  ticket?: LaunchModel;
+  worker?: LaunchModel;
+}
+
+export type LaunchItem = string | { issue: string; project?: string; answer?: string; modelOverrides?: ModelOverrides };
 
 export interface LaunchOption {
   issue: string;
@@ -285,8 +292,10 @@ export interface Launched {
   effort?: string | null;
   instanceId?: string | null;
   modelSource?: string | null;
+  pool?: string | null;
   resolved?: string | null;
   resolution?: string | null;
+  clientRequestId?: string | null;
 }
 
 export interface LaunchResult extends Launched {
@@ -349,7 +358,7 @@ export interface BoardApi {
   newIssue(id: string, step: IssueStep): Promise<IssueReply>;
   putContext(id: string, body: ContextBody): Promise<ContextSaved>;
   deleteContext(id: string): Promise<ContextDeleted>;
-  launch(issues: LaunchItem[]): Promise<LaunchResults>;
+  launch(issues: LaunchItem[], modelOverrides?: ModelOverrides): Promise<LaunchResults>;
   launchStatus(id: string, options?: RequestOptions): Promise<LaunchResults>;
   ask(question: string): Promise<AskReply>;
   voiceStatus(options?: RequestOptions): Promise<VoiceStatus>;
@@ -422,7 +431,7 @@ export function createBoardApi(http: HttpClient): BoardApi {
     newIssue: (id, step) => http.request<IssueReply>("POST", `/api/new-issues/${encodeURIComponent(id)}/${step}`, { body: {} }),
     putContext: (id, body) => http.request<ContextSaved>("PUT", contextPath(id), { body }),
     deleteContext: (id) => http.request<ContextDeleted>("DELETE", contextPath(id)),
-    launch: (issues) => http.request<LaunchResults>("POST", "/api/launch", { body: { issues } }),
+    launch: (issues, modelOverrides) => http.request<LaunchResults>("POST", "/api/launch", { body: modelOverrides ? { issues, modelOverrides } : { issues } }),
     launchStatus: (id, options) => http.get<LaunchResults>(`/api/launch/${encodeURIComponent(id)}`, options),
     ask: (question) => http.request<AskReply>("POST", "/api/ask", { body: { question } }),
     voiceStatus: (options) => http.get<VoiceStatus>("/api/voice/status", options),
