@@ -592,6 +592,20 @@ describe("Flow runs pane", () => {
     expect(runAction).toHaveBeenCalledWith("run-7", "pause");
   });
 
+  it("shows the open decision on a skipped Jira child's ticket beside the reason the run leaves it out", async () => {
+    const cards = [card({ id: "g4", ticket: "th-PROJ-6", label: "PROJ-6" })];
+    const skipped = child("PROJ-6", "skipped", { reason: "unapproved", why: "A ticket is running for it, but the run has not approved it", ticket: tix("PROJ-6", { blocked: true }) });
+    const { user } = await mountPane(<FlowRuns />, flowState({ cards }), { flow: flowView({ runs: [mapRun("active", [skipped], [])] }) });
+    await settle();
+    const row = document.querySelector<HTMLElement>('[data-run="run-7"]')!;
+    await user.click(within(row).getByRole("button", { name: "Show the children of flow run run-7 for Jira map PROJ-1" }));
+    const kid = row.querySelector<HTMLElement>('[data-issue="jira.acme.example/PROJ-6"]')!;
+    expect(kid).toHaveAttribute("data-status", "skipped");
+    expect(kid).toHaveAttribute("data-reason", "unapproved");
+    expect(kid).toHaveAttribute("data-wait", "person");
+    expect(kid.querySelector(".run-wait")).toHaveTextContent("Needs you A ticket is running for it, but the run has not approved it. Its ticket waits on you: View decision g4");
+  });
+
   it("points a paused Jira map run's ready children at Resume and cancels it after a confirm that names Jira", async () => {
     const runAction = vi.fn(async () => ({}));
     const { user } = await mountPane(<FlowRuns />, flowState(), { flow: flowView({ runs: [mapRun("paused", mapChildren(), [])] }), api: { runAction } });
