@@ -116,10 +116,14 @@ fn gpu(out: &str) -> (Option<Version>, Option<Version>) {
 async fn libgomp() -> Option<bool> {
     for ldconfig in ["ldconfig", "/sbin/ldconfig", "/usr/sbin/ldconfig"] {
         if let Some(out) = output(&[ldconfig, "-p"]).await {
-            return Some(out.contains("libgomp.so.1"));
+            return Some(x86_libgomp(&out));
         }
     }
     None
+}
+
+fn x86_libgomp(ldconfig: &str) -> bool {
+    ldconfig.lines().any(|l| l.trim_start().starts_with("libgomp.so.1 ") && l.contains("x86-64"))
 }
 
 #[cfg(unix)]
@@ -299,6 +303,7 @@ struct ModelRecord {
     file: String,
     sha256: String,
     size: u64,
+    #[serde(deserialize_with = "Option::deserialize")]
     stamp: Option<String>,
 }
 
@@ -454,7 +459,7 @@ impl Manager {
         if !["runtime", "models", "active"].iter().all(|k| value.get(k).is_some()) {
             return Err(anyhow!(damaged()));
         }
-        if rec.runtime.as_ref().is_some_and(|r| !plain(&r.dir)) {
+        if rec.runtime.as_ref().is_some_and(|r| !plain(&r.dir) || !runtime_name(&r.dir)) {
             return Err(anyhow!(damaged()));
         }
         Ok(sanitized(rec))
@@ -511,7 +516,9 @@ impl Manager {
         let rt = rec.runtime.clone()?;
         let pins = &self.manifest.runtime;
         let current = rt.version == pins.version && rt.commit == pins.commit && rt.source == pins.source.sha256;
-        (current && self.runtime_dir(&rt.dir).is_dir()).then_some(rt)
+        let dir = self.runtime_dir(&rt.dir);
+        let whole = RUNTIME_FILES.iter().all(|f| dir.join(f).is_file()) && dir.join("venv").is_dir();
+        (current && whole).then_some(rt)
     }
 
     fn model_ready(&self, rec: &Record, model: &Model) -> bool {
@@ -699,6 +706,15 @@ impl Manager {
             )));
         };
         let rec = self.load_record()?;
+        for dir in [DOWNLOADS, RUNTIME, STAGING].map(|d| self.root.join(d)) {
+            if linked(&dir) {
+                return Err(Refused::Unsupported(format!(
+                    "{} is a link. Only the models folder may be a link, so that removing Unridden can find every \
+                     file inspan wrote. Nothing was downloaded.",
+                    dir.display()
+                )));
+            }
+        }
         for dir in [MODELS, DOWNLOADS, RUNTIME, STAGING].map(|d| self.root.join(d)) {
             if !same_disk(&dir, &self.root) {
                 return Err(Refused::Unsupported(format!(
@@ -1037,12 +1053,12 @@ impl Manager {
             let file = files.get(&a.id).ok_or_else(|| anyhow!("{} was not downloaded", a.id))?;
             untar(job, file, &dir.join(into), strip).await?;
         }
-        for (want, what) in [
-            ("source/uv.lock", "the Unridden source has no uv.lock"),
-            ("uv/uv", "the uv archive has no uv executable"),
-            ("worker/build.json", "the worker bundle has no build.json"),
-            ("worker/build/unridden-worker", "the worker bundle has no unridden-worker executable"),
-        ] {
+        for (want, what) in RUNTIME_FILES.into_iter().zip([
+            "the Unridden source has no uv.lock",
+            "the uv archive has no uv executable",
+            "the worker bundle has no build.json",
+            "the worker bundle has no unridden-worker executable",
+        ]) {
             if !dir.join(want).is_file() {
                 return Err(anyhow!("{what}, so nothing was installed").into());
             }
@@ -1301,6 +1317,8 @@ fn hexish(s: &str) -> bool {
     s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+const RUNTIME_FILES: [&str; 4] = ["source/uv.lock", "uv/uv", "worker/build.json", "worker/build/unridden-worker"];
+
 fn job_id(name: &str) -> bool {
     name.len() == 24 && hexish(name)
 }
@@ -1533,6 +1551,14 @@ fn gigabytes(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_x86_64_libgomp_counts() {
+        let both = "\tlibgomp.so.1 (libc6,x86-64) => /lib/x86_64-linux-gnu/libgomp.so.1\n";
+        assert!(x86_libgomp(both));
+        assert!(!x86_libgomp("\tlibgomp.so.1 (libc6) => /lib/i386-linux-gnu/libgomp.so.1\n"));
+        assert!(!x86_libgomp("\tlibgomp.so.10 (libc6,x86-64) => /opt/libgomp.so.10\n"));
+    }
 
     #[test]
     fn host_versions_parse_from_their_tools() {
