@@ -50,13 +50,14 @@ Chosen option 1, through `Wf::jira_map_graph(ref, asker)`.
   `Part of` line or Flow `Parent:` in its description, a native parent field
   that is the map, or a link that calls it the map's child. A native parent
   that is another issue, such as an epic, is Jira's hierarchy and contradicts
-  nothing.
+  nothing, unless the map holds the candidate as a subtask. A description the
+  read cut short is read without its last line, which may end inside a key.
 - **Edges.** A child depends on each issue its description lists as a
   blocker, in a Flow block or a plain `Blocked by:` line, and on each issue a
   link says blocks it ("is blocked by", "depends on", or the `Blocks` type).
   The same dependency from several places is one edge that names each source.
-  A blocker that is not a child is an external blocker, listed with the
-  children it blocks, and never joins the map.
+  A blocker that is not a child is an external blocker, listed with each
+  child it blocks and the sources that say so, and never joins the map.
 - **Diagnostics.** The graph names what preview must show: a child that names
   two parents, or a claimed child that names another parent
   (`contradictoryParents`); a claimed child that names no parent
@@ -64,7 +65,8 @@ Chosen option 1, through `Wf::jira_map_graph(ref, asker)`.
   (`unreadable`); a reference the parser can't resolve to one issue
   (`ambiguous`); an issue that names itself as child, parent or blocker
   (`selfLink`); and each dependency cycle among the children (`cycle`). A
-  search candidate that only mentions the map is dropped without one.
+  search candidate that only mentions the map is dropped without one, unless
+  its parent reference is ambiguous.
 - **Verdict.** The graph carries the map read's and the search's own
   verdicts, and each child its read's. It is `complete` only when all of them
   are and nothing was capped. A map it can't read is `inaccessible` and is not
@@ -72,10 +74,11 @@ Chosen option 1, through `Wf::jira_map_graph(ref, asker)`.
   included, makes it `partial`, so it is never read as "no more children".
 - **ADF.** The flattening now writes headings as `#` lines, list items with
   their markers and nesting, task items as checkboxes, and inline code in
-  backticks. A code block with a language becomes a fenced block, which the
-  parser skips. One with none, which is what Jira makes of a `{noformat}`
-  block, becomes a `{noformat}` block, which the parser reads only for a Flow
-  block, as it reads one in wiki markup.
+  backticks, and puts a block card on its own line. A code block becomes a
+  fenced block, which the parser skips, except one with no language whose
+  first line is a Flow heading. That is what Jira makes of a wiki Flow block
+  kept in `{noformat}`, so it becomes a `{noformat}` block again, which the
+  parser reads as it reads one in wiki markup.
 
 Option 2 lets a stale list or a mistyped key into the run, and option 3 also
 lets in every issue that merely mentions the map.
@@ -89,8 +92,9 @@ lets in every issue that merely mentions the map.
 - Bad: every candidate costs a read, up to 200 per graph, eight at a time.
 - Bad: a map that lists children which don't name it back gets
   `unconfirmed` diagnostics, not children, until each child says `Part of`.
-- Bad: a language-less code block under a Flow heading is read as part of the
-  Flow block, as a `{noformat}` block is.
+- Bad: a Flow block in a language-less code block counts only when its own
+  heading is the block's first line. One under a heading outside the block is
+  skipped as code, as an example would be.
 - Neutral: the read's flattened ADF description now shows these markers to
   every caller of the read.
 - Neutral: a Data Center Epic Link is no evidence, since it names an Epic and

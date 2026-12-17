@@ -13212,8 +13212,8 @@ async fn a_stalled_member_of_a_paused_run_still_waits_on_a_person_to_close_or_re
 mod jira_map {
     use super::*;
     use inspan::fake::jira_issue;
-    use inspan::jira::{Fetched, JiraRef, Reason, Verdict};
-    use inspan::jira_map::{Claim, EdgeVia, Evidence, JiraMapGraph, Problem};
+    use inspan::jira::{Fetched, JiraRef, MAX_DESCRIPTION, Reason, Verdict};
+    use inspan::jira_map::{Blocked, Claim, EdgeVia, Evidence, JiraMapGraph, Problem};
 
     const SITE: &str = "jira.acme.example/jira";
     const BASE: &str = "https://jira.acme.example/jira";
@@ -13345,7 +13345,7 @@ Blocked by: PROJ-32
 "
             ),
         );
-        cart["fields"]["issuelinks"] = json!([blocks("inward", "PROJ-3")]);
+        cart["fields"]["issuelinks"] = json!([blocks("inward", "PROJ-3"), blocks("inward", "OPS-9")]);
         h.jira.put(SITE, cart);
         let mut page = ticket("PROJ-3", json!("Part of PROJ-1\n{code:java}\nBlocked by: PROJ-33\n{code}"));
         page["fields"]["issuelinks"] =
@@ -13361,11 +13361,23 @@ Blocked by: PROJ-32
                 item(json!([text("Track: checkout")])),
                 item(json!([text("Touches: "), code("src/pay.rs")]))
             ])),
-            { "type": "codeBlock", "attrs": { "language": "java" }, "content": [text("Blocked by: PROJ-34\n## Flow\n- Parent: PROJ-35")] }
+            { "type": "codeBlock", "attrs": { "language": "java" }, "content": [text("Blocked by: PROJ-34\n## Flow\n- Parent: PROJ-35")] },
+            { "type": "codeBlock", "content": [text("- Parent: PROJ-1\nBlocked by: PROJ-40")] }
         ]));
         h.jira.put(SITE, ticket("PROJ-4", pay));
+        let canonical = adf(json!([
+            para(json!([text("Ships the receipts.")])),
+            { "type": "codeBlock", "content": [text("## Flow\n- Parent: PROJ-1\n- Blocked by: PROJ-3\n- Priority: low")] }
+        ]));
+        h.jira.put(SITE, ticket("PROJ-5", canonical));
+        let example = adf(json!([
+            para(json!([text("See PROJ-1 for the plan.")])),
+            { "type": "heading", "attrs": { "level": 2 }, "content": [text("Flow")] },
+            { "type": "codeBlock", "content": [text("- Parent: PROJ-1\n- Blocked by: PROJ-2")] }
+        ]));
+        h.jira.put(SITE, ticket("PROJ-6", example));
         put(&h, "PROJ-11", "Spun off from PROJ-1.\nPart of PROJ-200");
-        backlinks(&h, &["PROJ-2", "PROJ-3", "PROJ-4", "PROJ-11"]);
+        backlinks(&h, &["PROJ-2", "PROJ-3", "PROJ-4", "PROJ-5", "PROJ-6", "PROJ-11"]);
 
         let g = graph(&h, "PROJ-1").await;
         assert_eq!(
@@ -13374,13 +13386,14 @@ Blocked by: PROJ-32
             "{g:#?}"
         );
         assert!(g.complete());
-        assert_eq!(children(&g), ["PROJ-2", "PROJ-3", "PROJ-4"], "{g:#?}");
+        assert_eq!(children(&g), ["PROJ-2", "PROJ-3", "PROJ-4", "PROJ-5"], "{g:#?}");
         assert!(g.diagnostics.is_empty(), "{:#?}", g.diagnostics);
         assert_eq!(
             edges(&g),
             [
                 ("PROJ-2", "PROJ-3", vec![EdgeVia::Description, EdgeVia::Link]),
-                ("PROJ-4", "PROJ-2", vec![EdgeVia::Description])
+                ("PROJ-4", "PROJ-2", vec![EdgeVia::Description]),
+                ("PROJ-5", "PROJ-3", vec![EdgeVia::Description])
             ]
         );
         assert_eq!(g.external.len(), 1, "{:#?}", g.external);
@@ -13388,9 +13401,17 @@ Blocked by: PROJ-32
             (g.external[0].key.as_str(), g.external[0].url.as_str()),
             ("OPS-9", "https://jira.acme.example/jira/browse/OPS-9")
         );
-        assert_eq!(g.external[0].blocks, [at("PROJ-2"), at("PROJ-4")]);
+        let blocked = |key: &str, via: Vec<EdgeVia>| Blocked { child: at(key), via };
+        assert_eq!(
+            g.external[0].blocks,
+            [
+                blocked("PROJ-2", vec![EdgeVia::Description, EdgeVia::Link]),
+                blocked("PROJ-4", vec![EdgeVia::Description])
+            ]
+        );
 
-        let [cart, page, pay] = &g.children[..] else { unreachable!() };
+        let [cart, page, pay, receipts] = &g.children[..] else { unreachable!() };
+        assert_eq!((&receipts.confirmed, receipts.priority.as_deref()), (&vec![Claim::Named], Some("low")));
         assert_eq!((&cart.found, &cart.confirmed), (&vec![Evidence::Listed, Evidence::Backlink], &vec![Claim::Named]));
         assert_eq!((&page.found, &pay.found), (&vec![Evidence::Listed, Evidence::Backlink], &vec![Evidence::Backlink]));
         assert_eq!(pay.confirmed, [Claim::Named]);
@@ -13416,7 +13437,7 @@ Blocked by: PROJ-32
         }
 
         let by_url = graph(&h, &format!("{BASE}/browse/PROJ-1")).await;
-        assert_eq!((children(&by_url), by_url.edges.len()), (children(&g), 2), "a browse URL keeps its context path");
+        assert_eq!((children(&by_url), &by_url.edges), (children(&g), &g.edges), "a browse URL keeps its context path");
         assert_eq!(by_url.url.as_deref(), Some("https://jira.acme.example/jira/browse/PROJ-1"));
     }
 
@@ -13426,7 +13447,9 @@ Blocked by: PROJ-32
         put(
             &h,
             "PROJ-1",
-            "h2. Children
+            "Blocked by: PROJ-1
+
+h2. Children
 * PROJ-1
 * PROJ-5
 * PROJ-6
@@ -13441,12 +13464,15 @@ Blocked by: PROJ-32
         partial["fields"].as_object_mut().unwrap().remove("status");
         h.jira.put(SITE, partial);
         put(&h, "PROJ-12", "Part of PROJ-1\nPart of PROJ-300");
-        put(&h, "PROJ-13", "Part of PROJ-1\nBlocked by: PROJ-13");
+        put(&h, "PROJ-13", "Part of PROJ-1\nBlocked by: PROJ-13\n\nh2. Children\n* PROJ-13");
         put(&h, "PROJ-14", "Part of PROJ-1\nBlocked by: PROJ-15");
         put(&h, "PROJ-15", "Part of PROJ-1\nBlocked by: PROJ-14");
         put(&h, "PROJ-16", "Part of PROJ-1\nBlocked by: [PROJ-17|https://jira.acme.example/jira/browse/PROJ-18]");
         h.jira.answer(SITE, "PROJ-19", Fetched::Cut);
-        backlinks(&h, &["PROJ-12", "PROJ-13", "PROJ-14", "PROJ-15", "PROJ-16", "PROJ-19"]);
+        let cut = format!("{}\nPart of PROJ-123", "a".repeat(MAX_DESCRIPTION - 15));
+        put(&h, "PROJ-20", &cut);
+        put(&h, "PROJ-21", "Part of [PROJ-1|https://jira.acme.example/jira/browse/PROJ-9]");
+        backlinks(&h, &["PROJ-12", "PROJ-13", "PROJ-14", "PROJ-15", "PROJ-16", "PROJ-19", "PROJ-20", "PROJ-21"]);
 
         let g = graph(&h, "PROJ-1").await;
         assert_eq!(g.verdict, Verdict::Partial, "unreadable children leave the graph partial: {g:#?}");
@@ -13459,30 +13485,44 @@ Blocked by: PROJ-32
         assert_eq!(
             problems(&g),
             [
-                (Problem::Ambiguous, Some("PROJ-1")),
                 (Problem::SelfLink, Some("PROJ-1")),
+                (Problem::SelfLink, Some("PROJ-1")),
+                (Problem::Ambiguous, Some("PROJ-1")),
                 (Problem::ContradictoryParents, Some("PROJ-5")),
                 (Problem::Unconfirmed, Some("PROJ-6")),
                 (Problem::Unreadable, Some("PROJ-7")),
                 (Problem::Unreadable, Some("PROJ-8")),
                 (Problem::ContradictoryParents, Some("PROJ-12")),
+                (Problem::SelfLink, Some("PROJ-13")),
+                (Problem::SelfLink, Some("PROJ-13")),
                 (Problem::Ambiguous, Some("PROJ-16")),
                 (Problem::Unreadable, Some("PROJ-19")),
-                (Problem::SelfLink, Some("PROJ-13")),
+                (Problem::Unreadable, Some("PROJ-20")),
+                (Problem::Ambiguous, Some("PROJ-21")),
                 (Problem::Cycle, None),
             ],
             "{:#?}",
             g.diagnostics
         );
         let d = |n: usize| &g.diagnostics[n];
-        assert_eq!(d(0).text.as_deref(), Some("[PROJ-9|https://jira.acme.example/jira/browse/PROJ-10]"));
-        assert_eq!(d(2).refs, [at("PROJ-200")]);
-        assert!(d(4).detail.contains("HTTP 404"), "{:?}", d(4));
-        assert!(d(5).detail.contains("status out"), "{:?}", d(5));
-        assert_eq!(d(6).refs, [at("PROJ-1"), at("PROJ-300")]);
-        assert!(d(8).detail.contains("cut short"), "{:?}", d(8));
-        assert_eq!(d(10).refs, [at("PROJ-14"), at("PROJ-15")]);
-        assert_eq!(d(10).detail, "dependency cycle: PROJ-14 -> PROJ-15 -> PROJ-14");
+        assert_eq!(
+            (d(0).detail.as_str(), d(1).detail.as_str()),
+            ("PROJ-1 names itself as its own blocker", "PROJ-1 names itself as its own child")
+        );
+        assert_eq!(d(2).text.as_deref(), Some("[PROJ-9|https://jira.acme.example/jira/browse/PROJ-10]"));
+        assert_eq!(d(3).refs, [at("PROJ-200")]);
+        assert!(d(5).detail.contains("HTTP 404"), "{:?}", d(5));
+        assert!(d(6).detail.contains("status out"), "{:?}", d(6));
+        assert_eq!(d(7).refs, [at("PROJ-1"), at("PROJ-300")]);
+        assert_eq!(
+            (d(8).detail.as_str(), d(9).detail.as_str()),
+            ("PROJ-13 names itself as its own blocker", "PROJ-13 names itself as its own child")
+        );
+        assert!(d(11).detail.contains("cut short"), "{:?}", d(11));
+        assert!(d(12).detail.contains("description cut short"), "a cut key confirms nothing: {:?}", d(12));
+        assert_eq!(d(13).text.as_deref(), Some("[PROJ-1|https://jira.acme.example/jira/browse/PROJ-9]"));
+        assert_eq!(d(14).refs, [at("PROJ-14"), at("PROJ-15")]);
+        assert_eq!(d(14).detail, "dependency cycle: PROJ-14 -> PROJ-15 -> PROJ-14");
         let json = serde_json::to_value(d(1)).unwrap();
         assert_eq!(
             json,
@@ -13494,7 +13534,7 @@ Blocked by: PROJ-32
     async fn native_subtasks_and_parent_links_join_a_jira_map() {
         let h = jira_h();
         let mut map = ticket("PROJ-1", Value::Null);
-        map["fields"]["subtasks"] = json!([related("PROJ-2")]);
+        map["fields"]["subtasks"] = json!([related("PROJ-2"), related("PROJ-6")]);
         map["fields"]["issuelinks"] = json!([
             link("Hierarchy", "is child of", "is parent of", "outward", "PROJ-3"),
             link("Relates", "relates to", "relates to", "outward", "PROJ-4")
@@ -13510,21 +13550,35 @@ Blocked by: PROJ-32
         let mut in_epic = ticket("PROJ-5", json!("Part of PROJ-1"));
         in_epic["fields"]["parent"] = related("PROJ-50");
         h.jira.put(SITE, in_epic);
+        let mut moved = ticket("PROJ-6", json!("Part of PROJ-1"));
+        moved["fields"]["parent"] = related("PROJ-60");
+        h.jira.put(SITE, moved);
         backlinks(&h, &["PROJ-5"]);
 
         let g = graph(&h, "PROJ-1").await;
-        assert_eq!((g.verdict, children(&g)), (Verdict::Complete, vec!["PROJ-2", "PROJ-3", "PROJ-5"]), "{g:#?}");
+        assert_eq!(
+            (g.verdict, children(&g)),
+            (Verdict::Complete, vec!["PROJ-2", "PROJ-6", "PROJ-3", "PROJ-5"]),
+            "{g:#?}"
+        );
         let found: Vec<_> = g.children.iter().map(|c| (c.found.clone(), c.confirmed.clone())).collect();
         assert_eq!(
             found,
             [
                 (vec![Evidence::Subtask], vec![Claim::Parent]),
+                (vec![Evidence::Subtask], vec![Claim::Named]),
                 (vec![Evidence::Link], vec![Claim::Link]),
                 (vec![Evidence::Backlink], vec![Claim::Named])
             ]
         );
         assert_eq!(edges(&g), [("PROJ-3", "PROJ-2", vec![EdgeVia::Link])]);
-        assert!(g.diagnostics.is_empty(), "an epic as native parent contradicts nothing: {:#?}", g.diagnostics);
+        assert_eq!(
+            problems(&g),
+            [(Problem::ContradictoryParents, Some("PROJ-6"))],
+            "a subtask whose own parent is another issue contradicts the map, an epic over a backlink child does not: {:#?}",
+            g.diagnostics
+        );
+        assert_eq!(g.diagnostics[0].refs, [at("PROJ-1"), at("PROJ-60")]);
         assert!(!h.jira.calls().iter().any(|c| c.contains(" PROJ-4 ")), "a related link is never a candidate");
     }
 

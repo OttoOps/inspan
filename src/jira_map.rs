@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::Result;
 use futures_util::stream::{self, StreamExt, TryStreamExt};
@@ -125,7 +125,14 @@ pub struct ExternalBlocker {
     pub site: String,
     pub key: String,
     pub url: String,
-    pub blocks: Vec<JiraRef>,
+    pub blocks: Vec<Blocked>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Blocked {
+    pub child: JiraRef,
+    pub via: Vec<EdgeVia>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -268,6 +275,14 @@ fn role_word(role: RefRole) -> &'static str {
     }
 }
 
+fn description<'t>(read: &JiraRead, ticket: &'t Ticket) -> &'t str {
+    let text = ticket.description.as_deref().unwrap_or_default();
+    if read.gaps.contains(&Gap::truncated("description")) {
+        return text.rsplit_once('\n').map_or("", |(whole, _)| whole);
+    }
+    text
+}
+
 fn keys(refs: &[JiraRef]) -> String {
     refs.iter().map(|r| r.key.as_str()).collect::<Vec<_>>().join(", ")
 }
@@ -288,6 +303,14 @@ struct Member {
     id: JiraRef,
     body: JiraFlowBody,
     links: Vec<IssueLink>,
+}
+
+#[derive(Default)]
+struct Wiring {
+    edges: Vec<MapEdge>,
+    at_edge: BTreeMap<(JiraRef, JiraRef), usize>,
+    external: Vec<ExternalBlocker>,
+    at_external: BTreeMap<JiraRef, usize>,
 }
 
 struct Builder<'a> {
@@ -313,8 +336,16 @@ impl<'a> Builder<'a> {
         self.note(Problem::SelfLink, issue, Vec::new(), None, detail);
     }
 
-    fn ambiguous(&mut self, issue: &JiraRef, body: &JiraFlowBody) {
-        for u in &body.unresolved {
+    fn self_refs(&mut self, issue: &JiraRef, body: &JiraFlowBody) {
+        for (refs, role) in [(&body.parents, "parent"), (&body.blockers, "blocker"), (&body.children, "child")] {
+            if refs.contains(issue) {
+                self.self_link(issue, role);
+            }
+        }
+    }
+
+    fn ambiguous(&mut self, issue: &JiraRef, body: &JiraFlowBody, only: Option<RefRole>) {
+        for u in body.unresolved.iter().filter(|u| only.is_none_or(|role| u.role == role)) {
             let detail =
                 format!("{} names a {} it can't resolve to one Jira issue: {}", issue.key, role_word(u.role), u.text);
             self.note(Problem::Ambiguous, issue, Vec::new(), Some(u.text.clone()), detail);
@@ -350,16 +381,19 @@ impl<'a> Builder<'a> {
         if read.verdict == Verdict::Partial {
             self.note(Problem::Unreadable, &cand.id, Vec::new(), None, unreadable());
         }
-        let body = parse_jira_body(site, ticket.description.as_deref().unwrap_or_default());
-        let (confirmed, mut parents) = self.claims(site, ticket, &body);
-        if parents.contains(&cand.id) {
-            self.self_link(&cand.id, "parent");
-            parents.retain(|p| *p != cand.id);
-        }
+        let body = parse_jira_body(site, description(read, ticket));
+        let (confirmed, mut parents) = self.claims(cand, site, ticket, &body);
         let member = !confirmed.is_empty();
         if member || cand.claimed_by_map() {
-            self.ambiguous(&cand.id, &body);
+            self.self_refs(&cand.id, &body);
+            if parents.contains(&cand.id) {
+                self.self_link(&cand.id, "parent");
+            }
+            self.ambiguous(&cand.id, &body, None);
+        } else {
+            self.ambiguous(&cand.id, &body, Some(RefRole::Parent));
         }
+        parents.retain(|p| *p != cand.id);
         let others: Vec<JiraRef> = parents.iter().filter(|p| *p != self.map).cloned().collect();
         match (member, others.is_empty()) {
             (true, false) => {
@@ -398,7 +432,7 @@ impl<'a> Builder<'a> {
         Some((child, Member { id: cand.id.clone(), body, links: ticket.links.clone() }))
     }
 
-    fn claims(&self, site: &str, ticket: &Ticket, body: &JiraFlowBody) -> (Vec<Claim>, Vec<JiraRef>) {
+    fn claims(&self, cand: &Candidate, site: &str, ticket: &Ticket, body: &JiraFlowBody) -> (Vec<Claim>, Vec<JiraRef>) {
         let on_site = |key: &str| JiraRef { site: site.to_string(), key: key.to_string() };
         let mut parents = Vec::new();
         let mut confirmed = Vec::new();
@@ -408,11 +442,13 @@ impl<'a> Builder<'a> {
             }
             push(&mut parents, p.clone());
         }
-        if let Some(native) = ticket.parent.as_ref().map(|p| on_site(&p.key))
-            && native == *self.map
-        {
-            push(&mut confirmed, Claim::Parent);
-            push(&mut parents, native);
+        if let Some(native) = ticket.parent.as_ref().map(|p| on_site(&p.key)) {
+            if native == *self.map {
+                push(&mut confirmed, Claim::Parent);
+            }
+            if native == *self.map || cand.found.contains(&Evidence::Subtask) {
+                push(&mut parents, native);
+            }
         }
         for link in ticket.links.iter().filter(|l| link_role(l) == Some(LinkRole::ChildOf)) {
             let to = on_site(&link.issue.key);
@@ -424,45 +460,56 @@ impl<'a> Builder<'a> {
         (confirmed, parents)
     }
 
-    fn wire(&mut self, members: &[Member]) -> (Vec<MapEdge>, Vec<ExternalBlocker>) {
-        let is_member = |r: &JiraRef| members.iter().any(|m| m.id == *r);
-        let mut deps: Vec<(JiraRef, JiraRef, EdgeVia)> = Vec::new();
+    fn wire(&mut self, members: &[Member]) -> Wiring {
+        let ids: BTreeSet<JiraRef> = members.iter().map(|m| m.id.clone()).collect();
+        let mut w = Wiring::default();
         for m in members {
             for b in &m.body.blockers {
-                deps.push((m.id.clone(), b.clone(), EdgeVia::Description));
+                self.depend(&ids, &mut w, &m.id, b, EdgeVia::Description);
             }
             for link in &m.links {
                 let other = JiraRef { site: m.id.site.clone(), key: link.issue.key.clone() };
                 match link_role(link) {
-                    Some(LinkRole::BlockedBy) => deps.push((m.id.clone(), other, EdgeVia::Link)),
-                    Some(LinkRole::Blocks) if is_member(&other) => deps.push((other, m.id.clone(), EdgeVia::Link)),
+                    Some(LinkRole::BlockedBy) => self.depend(&ids, &mut w, &m.id, &other, EdgeVia::Link),
+                    Some(LinkRole::Blocks) if ids.contains(&other) => {
+                        self.depend(&ids, &mut w, &other, &m.id, EdgeVia::Link)
+                    }
                     _ => {}
                 }
             }
         }
-        let mut edges: Vec<MapEdge> = Vec::new();
-        let mut external: Vec<ExternalBlocker> = Vec::new();
-        for (child, blocker, via) in deps {
-            if child == blocker {
-                self.self_link(&child, "blocker");
-                continue;
-            }
-            if is_member(&blocker) {
-                match edges.iter_mut().find(|e| e.child == child && e.blocker == blocker) {
-                    Some(e) => push(&mut e.via, via),
-                    None => edges.push(MapEdge { child, blocker, via: vec![via] }),
-                }
-                continue;
-            }
-            match external.iter_mut().find(|x| x.site == blocker.site && x.key == blocker.key) {
-                Some(x) => push(&mut x.blocks, child),
-                None => {
-                    let Some(url) = browse(&blocker) else { continue };
-                    external.push(ExternalBlocker { site: blocker.site, key: blocker.key, url, blocks: vec![child] });
-                }
-            }
+        w
+    }
+
+    fn depend(&mut self, ids: &BTreeSet<JiraRef>, w: &mut Wiring, child: &JiraRef, blocker: &JiraRef, via: EdgeVia) {
+        if child == blocker {
+            self.self_link(child, "blocker");
+            return;
         }
-        (edges, external)
+        if ids.contains(blocker) {
+            let pair = (child.clone(), blocker.clone());
+            let at = *w.at_edge.entry(pair).or_insert_with(|| {
+                w.edges.push(MapEdge { child: child.clone(), blocker: blocker.clone(), via: Vec::new() });
+                w.edges.len() - 1
+            });
+            push(&mut w.edges[at].via, via);
+            return;
+        }
+        let at = match w.at_external.get(blocker) {
+            Some(&at) => at,
+            None => {
+                let Some(url) = browse(blocker) else { return };
+                let (site, key) = (blocker.site.clone(), blocker.key.clone());
+                w.external.push(ExternalBlocker { site, key, url, blocks: Vec::new() });
+                w.at_external.insert(blocker.clone(), w.external.len() - 1);
+                w.external.len() - 1
+            }
+        };
+        let blocks = &mut w.external[at].blocks;
+        match blocks.iter_mut().find(|b| b.child == *child) {
+            Some(b) => push(&mut b.via, via),
+            None => blocks.push(Blocked { child: child.clone(), via: vec![via] }),
+        }
     }
 
     fn cycles(&mut self, members: &[Member], edges: &[MapEdge]) {
@@ -499,8 +546,9 @@ impl Wf {
         };
         let map = JiraRef { site, key: read.key.clone() };
         let mut b = Builder::new(&map, read.verdict);
-        let body = parse_jira_body(&map.site, ticket.description.as_deref().unwrap_or_default());
-        b.ambiguous(&map, &body);
+        let body = parse_jira_body(&map.site, description(&read, ticket));
+        b.self_refs(&map, &body);
+        b.ambiguous(&map, &body, None);
         for child in &body.children {
             b.found(child.clone(), Evidence::Listed);
         }
@@ -542,7 +590,7 @@ impl Wf {
                 members.push(member);
             }
         }
-        let (edges, external) = b.wire(&members);
+        let Wiring { edges, external, .. } = b.wire(&members);
         b.cycles(&members, &edges);
         Ok(JiraMapGraph {
             site: Some(map.site.clone()),

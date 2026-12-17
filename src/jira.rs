@@ -995,7 +995,7 @@ fn link(v: &Value, base: &str) -> Option<IssueLink> {
     })
 }
 
-fn adf_text(doc: &Value) -> String {
+pub(crate) fn adf_text(doc: &Value) -> String {
     let mut out = String::new();
     adf_into(doc, &mut out);
     out.trim_end().to_string()
@@ -1015,14 +1015,24 @@ fn adf_code_span(text: &str, out: &mut String) {
     out.push_str(&format!("{ticks}{pad}{text}{pad}{ticks}"));
 }
 
+fn new_line(out: &mut String) {
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+}
+
+fn opens_flow(code: &str) -> bool {
+    let Some(first) = code.lines().map(str::trim).find(|l| !l.is_empty()) else { return false };
+    let first = first.trim_end_matches(':').split_whitespace().collect::<Vec<_>>().join(" ").to_ascii_lowercase();
+    matches!(first.as_str(), "## flow" | "### flow" | "h2. flow" | "h3. flow")
+}
+
 fn adf_code_block(node: &Value, out: &mut String) {
     let code: String = adf_children(node).filter_map(|t| t["text"].as_str()).collect();
     let code = code.trim_end_matches('\n');
     let language = node["attrs"]["language"].as_str().map(str::trim).filter(|l| !l.is_empty() && *l != "none");
-    if !out.is_empty() && !out.ends_with('\n') {
-        out.push('\n');
-    }
-    if language.is_none() && !code.to_ascii_lowercase().contains("{noformat") {
+    new_line(out);
+    if language.is_none() && opens_flow(code) && !code.to_ascii_lowercase().contains("{noformat") {
         out.push_str(&format!("{{noformat}}\n{code}\n{{noformat}}\n"));
         return;
     }
@@ -1061,8 +1071,15 @@ fn adf_list(node: &Value, kind: &str, out: &mut String) {
     }
 }
 
+const ADF_BLOCKS: [&str; 9] =
+    ["paragraph", "heading", "blockquote", "rule", "tableRow", "panel", "blockCard", "embedCard", "decisionItem"];
+
 fn adf_into(node: &Value, out: &mut String) {
     let kind = node["type"].as_str().unwrap_or_default();
+    let block = ADF_BLOCKS.contains(&kind);
+    if block {
+        new_line(out);
+    }
     match kind {
         "text" => {
             let text = node["text"].as_str().unwrap_or_default();
@@ -1097,7 +1114,7 @@ fn adf_into(node: &Value, out: &mut String) {
     for child in adf_children(node) {
         adf_into(child, out);
     }
-    if matches!(kind, "paragraph" | "heading" | "blockquote" | "rule" | "tableRow" | "panel") && !out.ends_with('\n') {
+    if block && !out.ends_with('\n') {
         out.push('\n');
     }
 }
@@ -1203,7 +1220,7 @@ mod tests {
         ]});
         assert_eq!(
             adf_text(&doc),
-            "## Flow\nParent: https://acme.atlassian.net/browse/DEMO-100\nBlocked by: DEMO-101\n[spec|https://docs.acme.example/spec] due 2026-12-17 https://docs.acme.example\n{noformat}\n- Track: demo\n{noformat}"
+            "## Flow\nParent: https://acme.atlassian.net/browse/DEMO-100\nBlocked by: DEMO-101\n[spec|https://docs.acme.example/spec] due 2026-12-17 https://docs.acme.example\n```\n- Track: demo\n```"
         );
     }
 
@@ -1229,11 +1246,35 @@ mod tests {
             ]},
             {"type": "codeBlock", "attrs": {"language": "java"}, "content": [{"type": "text", "text": "Blocked by: DEMO-8\n```\nmore\n"}]},
             {"type": "codeBlock", "attrs": {"language": null}, "content": [{"type": "text", "text": "a {NOFORMAT} b"}]},
-            {"type": "codeBlock", "attrs": {"language": "none"}, "content": [{"type": "text", "text": "Blocked by: DEMO-9"}]}
+            {"type": "codeBlock", "attrs": {"language": "none"}, "content": [{"type": "text", "text": "Blocked by: DEMO-9"}]},
+            {"type": "codeBlock", "content": [{"type": "text", "text": "\n  ##  Flow:\n- Parent: DEMO-10"}]}
         ]});
         assert_eq!(
             adf_text(&doc),
-            "# Children\n- DEMO-1\n- Blocked by:\n  3. DEMO-2\n  4. DEMO-3\n- [ ] DEMO-4\n- [x] DEMO-5\nsee `DEMO-6` and ``` `DEMO-7`` ```\n````\nBlocked by: DEMO-8\n```\nmore\n````\n```\na {NOFORMAT} b\n```\n{noformat}\nBlocked by: DEMO-9\n{noformat}"
+            "# Children\n- DEMO-1\n- Blocked by:\n  3. DEMO-2\n  4. DEMO-3\n- [ ] DEMO-4\n- [x] DEMO-5\nsee `DEMO-6` and ``` `DEMO-7`` ```\n````\nBlocked by: DEMO-8\n```\nmore\n````\n```\na {NOFORMAT} b\n```\n```\nBlocked by: DEMO-9\n```\n{noformat}\n\n  ##  Flow:\n- Parent: DEMO-10\n{noformat}"
+        );
+    }
+
+    #[test]
+    fn a_block_card_keeps_the_next_heading_on_its_own_line() {
+        let item = |text: &str| json!({"type": "listItem", "content": [{"type": "paragraph", "content": [{"type": "text", "text": text}]}]});
+        let doc = json!({"type": "doc", "content": [
+            {"type": "heading", "attrs": {"level": 2}, "content": [{"type": "text", "text": "Children"}]},
+            {"type": "bulletList", "content": [item("DEMO-1")]},
+            {"type": "blockCard", "attrs": {"url": "https://jira.example.com/jira/browse/DEMO-2"}},
+            {"type": "heading", "attrs": {"level": 2}, "content": [{"type": "text", "text": "Related work"}]},
+            {"type": "bulletList", "content": [item("DEMO-3")]}
+        ]});
+        let text = adf_text(&doc);
+        assert_eq!(
+            text,
+            "## Children\n- DEMO-1\nhttps://jira.example.com/jira/browse/DEMO-2\n## Related work\n- DEMO-3"
+        );
+        let body = crate::jira_flow_body::parse_jira_body("jira.example.com/jira", &text);
+        let keys = |refs: &[JiraRef]| refs.iter().map(|r| r.key.clone()).collect::<Vec<_>>();
+        assert_eq!(
+            (keys(&body.children), keys(&body.related)),
+            (vec!["DEMO-1".into(), "DEMO-2".into()], vec!["DEMO-3".into()])
         );
     }
 
