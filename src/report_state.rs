@@ -14,6 +14,10 @@ pub const REREAD: SignedDuration = SignedDuration::from_mins(30);
 /// How long after its last read a closed report is read again, so a reopen still shows.
 pub const REREAD_CLOSED: SignedDuration = SignedDuration::from_hours(6);
 
+/// How long after GitHub closed its issue a launched report whose ticket finished is still read,
+/// so a reopen can bring it back to New issues.
+pub const LAUNCHED_WATCH: SignedDuration = SignedDuration::from_hours(30 * 24);
+
 /// The most issues one pass asks GitHub about, all under one owner, in one query.
 pub const ASKS_PER_PASS: usize = 100;
 pub const REPOS_PER_PASS: usize = 20;
@@ -115,6 +119,20 @@ impl ReportGithub {
     pub fn due(&self, now: Timestamp) -> bool {
         let every = if self.state == ReportState::Closed { REREAD_CLOSED } else { REREAD };
         self.last_read().is_none_or(|last| last.checked_add(every).is_ok_and(|next| next <= now))
+    }
+
+    /// Whether a launched report whose ticket finished is due a read at `now`: every
+    /// [`REREAD_CLOSED`], until GitHub has shown its issue closed for [`LAUNCHED_WATCH`].
+    pub fn launched_due(&self, now: Timestamp) -> bool {
+        let closed_since = match self.state {
+            ReportState::Closed => {
+                let seen = self.history.iter().rev().find(|c| c.state == ReportState::Closed).map(|c| &c.seen_at);
+                self.closed_at.as_ref().or(seen).and_then(|at| parse_ts(at))
+            }
+            _ => None,
+        };
+        let watched = closed_since.is_none_or(|at| at.checked_add(LAUNCHED_WATCH).is_ok_and(|end| end > now));
+        watched && self.last_read().is_none_or(|last| last.checked_add(REREAD_CLOSED).is_ok_and(|next| next <= now))
     }
 }
 
@@ -430,6 +448,24 @@ mod tests {
             }
             None => false,
         }
+    }
+
+    #[test]
+    fn a_launched_report_is_read_every_six_hours_until_its_issue_has_been_closed_a_month() {
+        let mut r = report("acme/widgets", 4);
+        assert!(r.github.launched_due(ts(FILED)), "never read");
+        assert!(applied(
+            &mut r,
+            &found("acme/widgets", "2026-11-17T13:00:00Z", facts("I_4", "acme/widgets", 4, false))
+        ));
+        assert!(!r.github.launched_due(ts("2026-11-17T18:59:00Z")), "an open one waits six hours too");
+        assert!(r.github.launched_due(ts("2026-11-17T19:00:00Z")));
+        assert!(applied(&mut r, &found("acme/widgets", "2026-11-17T19:00:00Z", facts("I_4", "acme/widgets", 4, true))));
+        assert!(r.github.launched_due(ts("2026-12-17T12:29:00Z")), "closed at 12:30 a month before");
+        assert!(!r.github.launched_due(ts("2026-12-17T12:30:00Z")));
+        r.github.closed_at = None;
+        assert!(r.github.launched_due(ts("2026-12-17T18:59:00Z")), "with no closedAt, from when the close was seen");
+        assert!(!r.github.launched_due(ts("2026-12-17T19:00:00Z")));
     }
 
     #[test]

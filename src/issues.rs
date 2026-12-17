@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::board::{BOARD, Issue, LaunchArgs, gh_name, parse_github_issue_only};
 use crate::clock::local_clock;
-use crate::codehost::State;
+use crate::codehost::{ChangeRef, State};
 use crate::flow::{BLOCKED_BY, CODE_DEP, FILE_CONFLICT, PARENT, SOURCE_BODY, canonical_dismissed_edge_key};
 use crate::flow_body;
 use crate::github::{
@@ -17,9 +17,9 @@ use crate::github::{
 use crate::harness::ReadThread;
 use crate::open_issue::{IssueAt, Settled};
 use crate::report_state::{self, ReportGithub, ReportRead};
-use crate::store::NewIssue;
+use crate::store::{LinkPr, LoosePr, NewIssue};
 use crate::triage::{self, Ended, Evidence, Lead, RouteKind, Triage, TriageRoute};
-use crate::wf::{NO_CALLER, Wf};
+use crate::wf::{NO_CALLER, WATCHER, Wf};
 
 const MAX_TITLE: usize = 300;
 const MAX_NOTE: usize = 2000;
@@ -2931,7 +2931,12 @@ impl Wf {
                 let Some(key) = w.identity.issue.as_deref().and_then(|i| self.canon_ref(i)) else { continue };
                 let key = At::new(key, w.identity.issue_node.clone());
                 let v = self.node_view(&w);
-                let pr = &v["pr"];
+                let read = self.live_of(&w.child).is_some();
+                let saved = match (&w.pr, read) {
+                    (Some(p), false) => self.last_seen_pr(p)?,
+                    _ => None,
+                };
+                let pr = saved.as_ref().unwrap_or(&v["pr"]);
                 let state = pr["state"].as_str();
                 let number = pr["number"].as_u64();
                 let has_pr = pr["url"].is_string();
@@ -2964,7 +2969,14 @@ impl Wf {
                 }
                 let pr_label = number.map_or_else(|| "its pull request".to_string(), |n| format!("PR #{n}"));
                 if open_pr {
-                    let why = format!("{pr_label} is open in worker {} under {}.", w.label, t.label);
+                    let why = if saved.is_some() {
+                        format!(
+                            "{pr_label} from worker {} under {} was open when inspan last read it.",
+                            w.label, t.label
+                        )
+                    } else {
+                        format!("{pr_label} is open in worker {} under {}.", w.label, t.label)
+                    };
                     work.leads.push((key.clone(), Lead { route: route(RouteKind::Pr, pr_label), why }));
                 } else if !w.closed {
                     let why = format!("Worker {} under {} is on it.", w.label, t.label);
@@ -2973,9 +2985,7 @@ impl Wf {
                 match (state, number) {
                     (Some("merged"), Some(n)) => work.ended.push((key, Ended::Merged(n))),
                     (Some("closed"), Some(n)) if w.closed => work.ended.push((key, Ended::Closed(n))),
-                    _ if w.closed && !has_pr && self.live_of(&w.child).is_some() => {
-                        work.ended.push((key, Ended::Worker(w.label.clone())))
-                    }
+                    _ if w.closed && !has_pr && read => work.ended.push((key, Ended::Worker(w.label.clone()))),
                     _ => {}
                 }
             }
@@ -3002,15 +3012,71 @@ impl Wf {
         Ok(())
     }
 
+    /// Closed workers under settled tickets whose issue New issues still lists, which the watcher
+    /// reads again while their pull request can still change, as it does under unsettled tickets.
+    pub(crate) fn settled_workers_on_the_list(&self) -> Result<Vec<String>> {
+        let reports: Vec<(Vec<String>, Option<String>)> = self
+            .store
+            .new_issues()?
+            .into_iter()
+            .filter(|(_, i)| i.dismissed_at.is_none())
+            .map(|(_, i)| (self.report_keys(&i), i.github.node_id))
+            .collect();
+        let mut out = Vec::new();
+        if reports.is_empty() {
+            return Ok(out);
+        }
+        for t in self.store.children(BOARD, false)?.into_iter().filter(|t| t.settled_at.is_some()) {
+            for w in self.store.children(&t.child, false)? {
+                if !w.closed {
+                    continue;
+                }
+                let Some(key) = w.identity.issue.as_deref().and_then(|i| self.canon_ref(i)) else { continue };
+                let at = At::new(key, w.identity.issue_node.clone());
+                if reports.iter().any(|(keys, node)| at.about(keys, node.as_deref())) {
+                    out.push(w.child);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// The pull request a worker reported, as the reconcile last saw it, for a worker whose thread
+    /// no read has reached since the start.
+    fn last_seen_pr(&self, p: &LinkPr) -> Result<Option<Value>> {
+        let r = ChangeRef::of_key(&p.repo, p.number);
+        let seen = match self.store.pr_seen_get(&r.key(), p.number)? {
+            Some(seen) => seen,
+            None => match self.store.pr_seen_get(&p.repo, p.number)? {
+                Some(seen) => seen,
+                None => return Ok(None),
+            },
+        };
+        let state = match seen.state.as_str() {
+            "OPEN" => "open",
+            "MERGED" => "merged",
+            "CLOSED" => "closed",
+            _ => return Ok(None),
+        };
+        let pr = json!({"number": p.number, "url": self.host.url(&r), "state": state, "repository": r.key()});
+        Ok(Some(self.pr_view(&pr)))
+    }
+
     fn loose_work(&self, work: &mut Work) -> Result<()> {
         let (fresh, launched) = self.store.reports()?;
-        let reported_link = |thread: &str| {
-            let mut reports = fresh.iter().map(|(_, i)| i).chain(&launched);
-            reports.find(|i| i.thread == thread).and_then(|i| i.thread_link.clone())
+        let reports: Vec<&NewIssue> = fresh.iter().map(|(_, i)| i).chain(&launched).collect();
+        let reported_link =
+            |thread: &str| reports.iter().find(|i| i.thread == thread).and_then(|i| i.thread_link.clone());
+        let reported_node = |row: &LoosePr| {
+            let made_for = |i: &&&NewIssue| {
+                i.thread == row.thread
+                    && (i.url == row.issue || format!("{}#{}", i.repo, i.number).eq_ignore_ascii_case(&row.issue_ref))
+            };
+            reports.iter().find(made_for).and_then(|i| i.github.node_id.clone())
         };
         for (row, state) in self.loose_issue_prs()? {
             let Some(key) = self.canon_ref(&row.issue_ref) else { continue };
-            let key = At::new(key, None);
+            let key = At::new(key, reported_node(&row));
             match state {
                 None => work.ended.push((key, Ended::Gone(row.number))),
                 Some(State::Open) => {
@@ -3104,6 +3170,33 @@ impl Wf {
             };
             work.leads.push((key, Lead { route, why: "The flow has it queued to launch.".to_string() }));
         }
+        let held_back = self.flow_parent_held();
+        if held_back.is_empty() {
+            return Ok(());
+        }
+        let open = self.store.children(BOARD, true)?.into_iter().map(|t| (t.identity, t.label, Some(t.child), t.link));
+        let pending = self.store.pending_all()?.into_iter().filter(|p| p.parent == BOARD);
+        let tickets: Vec<_> = open.chain(pending.map(|p| (p.identity, p.label, p.thread, p.link))).collect();
+        let ticket_of = |parent: &str| {
+            tickets.iter().find(|(identity, label, ..)| {
+                github_ticket_key(identity.issue.as_deref(), label)
+                    .is_some_and(|k| self.canon_ref(&k).unwrap_or(k) == parent)
+            })
+        };
+        for (held, hold) in held_back {
+            let (Some(key), Some(parent)) = (self.canon_ref(&held), self.canon_ref(&hold.parent)) else { continue };
+            let Some((_, label, thread, link)) = ticket_of(&parent) else { continue };
+            let route = TriageRoute {
+                kind: RouteKind::Ticket,
+                label: label.clone(),
+                url: None,
+                thread: thread.clone(),
+                link: link.clone(),
+                id: None,
+            };
+            let why = format!("The flow holds it for ticket {label}, which is open for its parent {}.", hold.parent);
+            work.leads.push((At::new(key, hold.node), Lead { route, why }));
+        }
         Ok(())
     }
 
@@ -3177,12 +3270,29 @@ impl Wf {
     /// lock that dismissing and restoring take, so neither is lost to a read. Returns how many
     /// reads changed at least one report.
     pub async fn apply_report_reads(&self, reads: &[ReportRead]) -> Result<usize> {
+        self.apply_reads(reads, &HashSet::new()).await
+    }
+
+    /// [`Wf::apply_report_reads`], putting a launched report under one of the `returning` keys
+    /// back on New issues when its read finds the issue reopened after a verified close.
+    async fn apply_reads(&self, reads: &[ReportRead], returning: &HashSet<String>) -> Result<usize> {
         let _g = self.lock.lock().await;
         let mut changed = 0;
         let mut failed = None;
         for read in reads {
-            match self.store.new_issue_apply_read(read) {
-                Ok(c) => changed += usize::from(c),
+            match self.store.new_issue_apply_read_returning(read, returning.contains(&read.key)) {
+                Ok((c, back)) => {
+                    changed += usize::from(c);
+                    if let Some(seq) = back {
+                        let body = format!(
+                            "{} reopened on GitHub after its ticket finished, so its report is back on New issues as n{seq}.",
+                            read.key
+                        );
+                        if let Err(e) = self.store.msg_new(WATCHER, BOARD, "note", &body, &self.now()) {
+                            tracing::warn!("{body} Noting it on the board failed: {e:#}");
+                        }
+                    }
+                }
                 Err(e) => {
                     failed = Some(e);
                     break;
@@ -3195,14 +3305,26 @@ impl Wf {
         failed.map_or(Ok(changed), Err)
     }
 
-    /// Read on GitHub the state of the reports New issues lists as open, one owner's due reports
-    /// a pass, and apply what came back. A read that fails still marks each report it asked about
-    /// stale, which also moves it to the back of the line. Returns how many reads changed a report.
+    /// Read on GitHub the state of the reports New issues lists as open, and of the launched reports
+    /// whose ticket finished, one owner's due reports a pass, and apply what came back. A launched
+    /// report the read finds reopened comes back to New issues. A read that fails still marks each
+    /// report it asked about stale, which also moves it to the back of the line. Returns how many
+    /// reads changed a report.
     pub(crate) async fn read_report_states(&self) -> Result<usize> {
         let tickets = self.ticket_marks()?;
+        let now = self.clock.now();
         let mut reports = self.store.new_issues_by_key()?;
         reports.retain(|(_, i)| i.dismissed_at.is_none() && !self.ticketed(&tickets, i));
-        let due = report_state::due_by_owner(&reports, self.clock.now());
+        let mut launched = self.store.launched_reports_by_key()?;
+        launched.retain(|(key, i)| {
+            i.dismissed_at.is_none()
+                && !self.ticketed(&tickets, i)
+                && i.github.launched_due(now)
+                && !reports.iter().any(|(k, _)| k == key)
+        });
+        let returning: HashSet<String> = launched.iter().map(|(key, _)| key.clone()).collect();
+        reports.extend(launched);
+        let due = report_state::due_by_owner(&reports, now);
         let last = self.report_owner.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let Some((owner, due)) = report_state::next_owner(&due, last.as_deref()) else { return Ok(0) };
         *self.report_owner.lock().unwrap_or_else(|e| e.into_inner()) = Some(owner.clone());
@@ -3223,7 +3345,7 @@ impl Wf {
                 (Vec::new(), Some(why))
             }
         };
-        let changed = self.apply_report_reads(&plan.reads(&outcomes, &at)).await?;
+        let changed = self.apply_reads(&plan.reads(&outcomes, &at), &returning).await?;
         failed.map_or(Ok(changed), Err)
     }
 

@@ -1,10 +1,11 @@
 use crate::common::*;
 use inspan::board::{BOARD, LaunchArgs};
 use inspan::config::{Config, FlowConfig, OptIn};
+use inspan::doctor;
 use inspan::fake::{Failure, FakeGitHub, Gate, Nth, Rule, github_issue, github_pr, project, pull_request, thread};
 use inspan::github::{self, EnsureLabelOutcome, LabelSpec, LinkOutcome, UnlinkOutcome};
 use inspan::reach::ReachPoint;
-use inspan::report_state::{IssueFacts, ReadOutcome, ReportRead};
+use inspan::report_state::{IssueFacts, ReadOutcome, ReportRead, ReportState};
 use inspan::server;
 use inspan::store::{AfterLaunch, LaunchAfter};
 use serde_json::{Value, json};
@@ -271,7 +272,7 @@ async fn an_issue_wf_file_issues_files_is_reported_with_its_node() {
 }
 
 #[tokio::test]
-async fn a_filed_issue_is_not_given_a_dropped_launch_report_of_another_node() {
+async fn a_filed_issue_is_not_given_a_report_an_older_release_left_launched_of_another_node() {
     let h = H::new();
     map_widgets(&h);
     h.github.add_repo("Acme/widgets");
@@ -280,7 +281,7 @@ async fn a_filed_issue_is_not_given_a_dropped_launch_report_of_another_node() {
     h.app.wf.apply_report_reads(&[verified]).await.unwrap();
     result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#1' })").await);
     let p = h.app.store.pending_all().unwrap().remove(0);
-    h.app.wf.drop_launch(&p.label, p.launch_id.as_deref().unwrap()).await.unwrap();
+    h.app.store.pending_remove(BOARD, &p.label).unwrap();
 
     let r = result(
         &h.exec_as(TICKET, r#"async () => wf.fileIssues({ repo: "Acme/widgets", issues: [{ title: "Filed" }] })"#)
@@ -297,14 +298,14 @@ async fn a_filed_issue_is_not_given_a_dropped_launch_report_of_another_node() {
 }
 
 #[tokio::test]
-async fn a_filed_issue_is_not_given_a_dropped_launch_report_never_verified() {
+async fn a_filed_issue_is_not_given_a_report_an_older_release_left_launched_never_verified() {
     let h = H::new();
     map_widgets(&h);
     h.github.add_repo("Acme/widgets");
     result(&h.exec_as(WORKER, "async () => wf.issue({ url: 'Acme/widgets#1', title: 'Before the rename' })").await);
     result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#1' })").await);
     let p = h.app.store.pending_all().unwrap().remove(0);
-    h.app.wf.drop_launch(&p.label, p.launch_id.as_deref().unwrap()).await.unwrap();
+    h.app.store.pending_remove(BOARD, &p.label).unwrap();
 
     let r = result(
         &h.exec_as(TICKET, r#"async () => wf.fileIssues({ repo: "Acme/widgets", issues: [{ title: "Filed" }] })"#)
@@ -364,7 +365,7 @@ async fn a_ticket_for_another_issue_at_a_moved_reports_old_address_leaves_it_lis
 }
 
 #[tokio::test]
-async fn a_report_whose_launch_was_dropped_comes_back_as_first_reported() {
+async fn a_report_an_older_release_left_launched_comes_back_as_first_reported() {
     let h = H::new();
     map_widgets(&h);
     result(&h.exec_as(WORKER, REPORT).await);
@@ -373,7 +374,7 @@ async fn a_report_whose_launch_was_dropped_comes_back_as_first_reported() {
     assert!(h.app.store.new_issues().unwrap().is_empty());
     h.app.wf.apply_report_reads(&[read_of("acme/widgets#41", "Acme/widgets", &at(40), true)]).await.unwrap();
     let p = h.app.store.pending_all().unwrap().remove(0);
-    h.app.wf.drop_launch(&p.label, p.launch_id.as_deref().unwrap()).await.unwrap();
+    h.app.store.pending_remove(BOARD, &p.label).unwrap();
     h.clock.set(&at(60));
 
     let back = result(&h.exec_as(TICKET, "async () => wf.issue({ url: 'acme/widgets#41', title: 'Other' })").await);
@@ -393,6 +394,213 @@ async fn a_report_whose_launch_was_dropped_comes_back_as_first_reported() {
     let again = result(&h.exec_as(TICKET, REPORT).await);
     assert_eq!(again["reason"], "reported");
     assert_eq!(again["issue"]["id"], "n1");
+}
+
+#[tokio::test]
+async fn a_launch_that_ends_before_its_thread_joins_puts_its_report_back_on_the_list() {
+    let mut h = H::new();
+    map_widgets(&h);
+    result(&h.exec_as(WORKER, REPORT).await);
+    result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#41' })").await);
+    assert_eq!(snapshot(&h)["newIssues"], json!([]), "the launch is the report's route");
+    h.tick(76).await;
+    let stuck = h.app.store.pending_all().unwrap().remove(0);
+    h.app.wf.retry_launch(&stuck.label, stuck.launch_id.as_deref().unwrap()).await.unwrap();
+    assert_eq!(snapshot(&h)["newIssues"], json!([]), "a retry launches it again, so the report stays off");
+    assert_eq!(h.app.store.launched_reports().unwrap().len(), 1);
+
+    let retried = h.app.store.pending_all().unwrap().remove(0);
+    h.fake.archive(retried.thread.as_deref().unwrap());
+    assert_eq!(h.tick(77).await, vec!["dropped pending widgets#41: thread was archived"]);
+    let back = entry(&h, "Acme/widgets", 41);
+    assert_eq!((&back["id"], &back["at"]), (&json!("n1"), &json!(T0)), "the first report, as filed: {back}");
+    assert_eq!(disposition(&h, 41), "triage/unchecked");
+    assert!(h.app.store.launched_reports().unwrap().is_empty());
+    let notes = h.app.store.msgs_recent(&["note"], &[BOARD.to_string()], 20).unwrap();
+    assert!(notes.iter().any(|m| m.body.ends_with("Its report is back on New issues as n1.")), "{notes:?}");
+    h.reopen();
+    assert_eq!(new_ids(&snapshot(&h)["newIssues"]), [json!("n1")]);
+    assert_eq!(snapshot(&h)["counts"]["newIssues"], 1);
+
+    result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#41' })").await);
+    let p = h.app.store.pending_all().unwrap().remove(0);
+    let dropped = h.app.wf.drop_launch(&p.label, p.launch_id.as_deref().unwrap()).await.unwrap();
+    assert_eq!(dropped["report"], "n1", "{dropped}");
+    assert_eq!(new_ids(&snapshot(&h)["newIssues"]), [json!("n1")]);
+    assert_eq!(snapshot(&h)["counts"]["newIssues"], 1);
+}
+
+#[tokio::test]
+async fn a_stuck_launch_the_doctor_drops_puts_its_report_back_on_the_list() {
+    let h = H::new();
+    map_widgets(&h);
+    result(&h.exec_as(WORKER, REPORT).await);
+    result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#41' })").await);
+    h.clock.set(&at(90));
+    let fixed = doctor::pending(&h.app.store, &*h.clock, true);
+    assert!(fixed.warnings[0].ends_with("put report n1 back on New issues"), "{:?}", fixed.warnings);
+    assert_eq!(new_ids(&snapshot(&h)["newIssues"]), [json!("n1")]);
+    assert_eq!(snapshot(&h)["counts"]["newIssues"], 1);
+}
+
+#[tokio::test]
+async fn a_launched_issue_closed_after_its_ticket_finished_comes_back_when_it_reopens() {
+    let mut h = H::new();
+    on_github(&h, "Acme/widgets", 41);
+    result(&h.exec_as(WORKER, REPORT).await);
+    h.clock.set(&at(1));
+    h.app.wf.reconcile().await.unwrap();
+    assert!(h.app.store.new_issue_launch("acme/widgets#41").unwrap());
+    let ticket = json!({"parent": BOARD, "label": "widgets#41", "role": "ticket", "issue": "acme/widgets#41"});
+    h.wf(TICKET, "join", ticket).await;
+    h.clock.set(&at(370));
+    h.app.wf.reconcile().await.unwrap();
+    assert_eq!(state_reads(&h).len(), 1, "its open ticket owns the issue, so the report is not read");
+
+    h.wf(TICKET, "send", json!({"kind": "handoff", "body": "stopped short"})).await;
+    h.clock.set(&at(400));
+    h.app.wf.reconcile().await.unwrap();
+    assert_eq!(state_reads(&h).len(), 2, "a finished ticket's report is read");
+    assert_eq!(h.app.store.launched_reports().unwrap().len(), 1, "open at handoff, it stays launched");
+    assert_eq!(snapshot(&h)["newIssues"], json!([]));
+    let card = h.app.wf.cards().unwrap().remove(0);
+    assert_eq!(card.open_issue.as_ref().map(|o| o.issue.as_str()), Some("acme/widgets#41"), "{card:?}");
+    h.app.wf.dismiss(&card.id).await.unwrap();
+
+    h.github.update_issue("Acme/widgets", 41, json!({"state": "CLOSED", "closedAt": at(410)}));
+    h.clock.advance_minutes(360);
+    h.app.wf.reconcile().await.unwrap();
+    let launched = h.app.store.launched_reports().unwrap();
+    assert_eq!(launched[0].github.state, ReportState::Closed, "{launched:?}");
+    assert_eq!(snapshot(&h)["newIssues"], json!([]));
+
+    h.github.update_issue("Acme/widgets", 41, json!({"state": "OPEN", "closedAt": null}));
+    h.reopen();
+    h.clock.advance_minutes(300);
+    h.app.wf.reconcile().await.unwrap();
+    assert_eq!(h.app.store.launched_reports().unwrap().len(), 1, "a launched report is read every six hours");
+    h.clock.advance_minutes(60);
+    h.app.wf.reconcile().await.unwrap();
+    let back = entry(&h, "Acme/widgets", 41);
+    assert_eq!(back["id"], "n1", "{back}");
+    assert_eq!(disposition(&h, 41), "triage/reopened");
+    assert!(h.app.store.launched_reports().unwrap().is_empty());
+    let notes = h.app.store.msgs_recent(&["note"], &[BOARD.to_string()], 20).unwrap();
+    let said =
+        "acme/widgets#41 reopened on GitHub after its ticket finished, so its report is back on New issues as n1.";
+    assert!(notes.iter().any(|m| m.body == said), "{notes:?}");
+    h.reopen();
+    assert_eq!(disposition(&h, 41), "triage/reopened");
+    assert_eq!(snapshot(&h)["counts"]["newIssues"], 1);
+}
+
+#[tokio::test]
+async fn a_loose_pr_for_another_issue_at_a_moved_reports_old_address_leaves_it_in_triage() {
+    const SOLO: &str = "mcp:solo";
+    let h = H::build(Vec::new(), Config::from_value(json!({"board": {"reconcileIdleMinutes": 0}})).unwrap());
+    h.fake.put(thread(SOLO, "idle", T0));
+    result(&h.exec_as(SOLO, "async () => wf.issue({ url: 'Acme/old#4' })").await);
+    h.app
+        .wf
+        .apply_report_reads(&[found_as("acme/old#4", "Acme/old", &at(30), "I_other", "Acme/old", 4)])
+        .await
+        .unwrap();
+    assert!(h.app.store.new_issue_launch("acme/old#4").unwrap());
+    let mut moved = h.app.store.launched_reports().unwrap().remove(0);
+    moved.thread = WORKER.into();
+    moved.github.node_id = Some("I_4".into());
+    moved.github.repo = Some("Acme/new".into());
+    h.app.store.new_issue_add("acme/old#4", &moved).unwrap();
+    h.fake.set_prs(SOLO, vec![pull_request("Acme/old", 9, "open")]);
+    h.app.wf.board_tick().await.unwrap();
+    assert_eq!(h.app.store.loose_prs().unwrap().len(), 1, "the PR is on the board for SOLO's report");
+
+    assert_eq!(disposition_in(&h, "Acme/old", 4), "triage/open", "{}", entry(&h, "Acme/old", 4));
+    assert_eq!(snapshot(&h)["counts"]["newIssues"], 1);
+}
+
+#[tokio::test]
+async fn a_finished_workers_open_pr_under_a_settled_ticket_routes_the_report_through_a_restart() {
+    const W: &str = "mcp:worker-a";
+    const HEAD: &str = "1111111111111111111111111111111111111111";
+    let mut h = H::new();
+    h.fake.put(thread(W, "idle", T0));
+    on_github(&h, "Acme/widgets", 42);
+    report_issue(&h, "Acme/widgets", 42).await;
+    h.wf(TICKET, "join", json!({"parent": BOARD, "label": "widgets#50", "role": "ticket", "issue": "Acme/widgets#50"}))
+        .await;
+    let w = json!({"parent": TICKET, "label": "#50 PR 1/1", "role": "worker", "issue": "Acme/widgets#42",
+                   "parentIssue": "Acme/widgets#50"});
+    h.wf(W, "join", w).await;
+    h.fake.set_prs(W, vec![pull_request("Acme/widgets", 7, "open")]);
+    h.github.set_pr("acme/widgets", 7, github_pr(HEAD, "CLEAN", false));
+    let publishing = "Publishing: pr skill; passes: none configured";
+    h.wf(W, "pr", json!({"event": "opened", "repo": "acme/widgets", "pr": 7, "head": HEAD, "publishing": publishing}))
+        .await;
+    h.tick(1).await;
+    h.app.wf.reconcile().await.unwrap();
+    h.wf(W, "send", json!({"kind": "handoff", "body": "done, PR 7 open"})).await;
+    h.wf(TICKET, "send", json!({"kind": "handoff", "body": "done"})).await;
+    let mut settled = h.app.store.link_get(TICKET).unwrap().unwrap();
+    settled.settled_at = Some(at(2));
+    h.app.store.link_save(&settled).unwrap();
+    assert_eq!(disposition(&h, 42), "routed/pr");
+    assert_eq!(snapshot(&h)["counts"]["newIssues"], 0);
+
+    h.reopen();
+    let cold = entry(&h, "Acme/widgets", 42);
+    assert_eq!(disposition(&h, 42), "routed/pr", "the PR the worker reported, as last read: {cold}");
+    assert_eq!(cold["why"], "PR #7 from worker #50 PR 1/1 under widgets#50 was open when inspan last read it.");
+    assert_eq!(cold["route"]["url"], "https://github.com/acme/widgets/pull/7");
+    assert_eq!(snapshot(&h)["counts"]["newIssues"], 0);
+
+    h.clock.set(&at(3));
+    h.app.wf.board_tick().await.unwrap();
+    assert_eq!(disposition(&h, 42), "routed/pr", "the first read after the restart finds it still open");
+
+    h.fake.set_prs(W, vec![pull_request("Acme/widgets", 7, "merged")]);
+    h.clock.set(&at(4));
+    h.app.wf.board_tick().await.unwrap();
+    assert_eq!(
+        disposition(&h, 42),
+        "triage/coverageEnded",
+        "the watcher reads the worker under the settled ticket again"
+    );
+    assert_eq!(snapshot(&h)["counts"]["newIssues"], 1);
+}
+
+#[tokio::test]
+async fn a_sub_issue_the_flow_holds_for_its_parents_open_ticket_is_routed_to_that_ticket() {
+    let mut h = H::build(Vec::new(), flow_config());
+    h.github.add_repo(FLOWING);
+    h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
+    h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
+    h.github.set_issue(FLOWING, github_issue(1, "Parent", &[], CREATED));
+    h.github.set_issue(FLOWING, github_issue(2, "Child", &["flow"], CREATED));
+    h.github.set_parent(FLOWING, 2, (FLOWING, 1));
+    report_issue(&h, FLOWING, 2).await;
+    let mut parent = thread(TICKET, "running", T0);
+    parent["projectId"] = json!("p-widgets");
+    h.fake.put(parent);
+    h.wf(TICKET, "join", json!({"parent": BOARD, "label": "widgets#1", "role": "ticket", "issue": "acme/widgets#1"}))
+        .await;
+    h.app.wf.board_tick().await.unwrap();
+    h.clock.set(&at(1));
+    h.app.wf.reconcile().await.unwrap();
+
+    let held = entry(&h, FLOWING, 2);
+    assert_eq!(disposition_in(&h, FLOWING, 2), "routed/ticket", "{held}");
+    assert_eq!((&held["route"]["label"], &held["route"]["thread"]), (&json!("widgets#1"), &json!(TICKET)));
+    assert_eq!(held["why"], "The flow holds it for ticket widgets#1, which is open for its parent acme/widgets#1.");
+    assert_eq!(snapshot(&h)["counts"]["newIssues"], 0);
+    h.reopen();
+    assert_eq!(disposition_in(&h, FLOWING, 2), "routed/ticket", "the hold survives a restart");
+
+    h.wf(TICKET, "send", json!({"kind": "closed", "body": "stopped"})).await;
+    assert_ne!(disposition_in(&h, FLOWING, 2), "routed/ticket", "a finished ticket holds nothing");
+    h.config = Config::default();
+    h.reopen();
+    assert_eq!(disposition_in(&h, FLOWING, 2), "triage/open");
 }
 
 struct Srv {

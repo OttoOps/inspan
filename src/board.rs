@@ -7509,6 +7509,10 @@ impl Wf {
                 }
             }
         }
+        match self.settled_workers_on_the_list() {
+            Ok(more) => due.extend(more.into_iter().filter(|w| self.live_of(w).is_none_or(|l| can_change(&l)))),
+            Err(e) => tracing::debug!("board closed workers under settled tickets not listed: {e:#}"),
+        }
         let mut order: Vec<String> = {
             let queue = self.closed_queue.lock().unwrap_or_else(|e| e.into_inner());
             queue.iter().filter(|q| due.contains(q)).cloned().collect()

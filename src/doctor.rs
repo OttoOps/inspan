@@ -8,11 +8,12 @@ use std::collections::HashSet;
 use anyhow::Result;
 
 use crate::agent_link::{self, Agent, LinkState};
-use crate::board::BOARD;
+use crate::board::{BOARD, parse_github_issue_only};
 use crate::clock::{Clock, iso, minutes_since};
 use crate::config::{Config, RemoteMode};
 use crate::drift::{self, Home};
 use crate::family::model_family;
+use crate::issues::issue_key;
 use crate::platform;
 use crate::skills::Bundle;
 use crate::slots::{self, Caller, Caps, Enabled, Folders, Inputs, PoolLook, Resolved, Side};
@@ -817,7 +818,16 @@ fn pending_checked(store: &Store, clock: &dyn Clock, repair: bool, f: &mut Findi
             f.problems.push(format!("{what}: {why}; {REPAIR}"));
         } else {
             match store.pending_drop(BOARD, &p, "dropped by inspan doctor", &iso(clock.now())) {
-                Ok(Some(d)) => f.warnings.push(format!("repaired: dropped {what} ({why}){}", released(&d))),
+                Ok(Some(d)) => {
+                    let back = match report_back(store, &d.pending) {
+                        Ok(back) => back,
+                        Err(e) => {
+                            f.warnings.push(format!("{what}: dropped, but putting its report back failed ({e:#})"));
+                            None
+                        }
+                    };
+                    f.warnings.push(format!("repaired: dropped {what} ({why}){}", released(&d, back)))
+                }
                 Ok(None) => {}
                 Err(e) => f.warnings.push(format!("{what}: not repaired ({e:#})")),
             }
@@ -876,13 +886,32 @@ fn unconfirmed(clock: &dyn Clock, p: &Pending) -> Option<f64> {
     (resending && age >= p.params.down as f64).then_some(age)
 }
 
-fn released(d: &DroppedLaunch) -> String {
+/// Put a dropped board launch's report back on New issues, as the service does, unless another
+/// ticket or launch names the same issue.
+fn report_back(store: &Store, dropped: &Pending) -> Result<Option<i64>> {
+    let Some(issue) = dropped.identity.issue.as_deref().and_then(parse_github_issue_only) else { return Ok(None) };
+    let key = issue_key(&issue);
+    let names = |raw: Option<&str>| raw.and_then(parse_github_issue_only).is_some_and(|i| issue_key(&i) == key);
+    let pending = store.pending_all()?;
+    let links = store.children(BOARD, true)?;
+    let held = pending.iter().filter(|p| p.parent == BOARD).any(|p| names(p.identity.issue.as_deref()))
+        || links.iter().any(|l| names(l.identity.issue.as_deref()));
+    if held {
+        return Ok(None);
+    }
+    Ok(store.new_issue_restore_launched(&key, dropped.identity.issue_node.as_deref())?.map(|(seq, _)| seq))
+}
+
+fn released(d: &DroppedLaunch, report: Option<i64>) -> String {
     let mut out = Vec::new();
     if !d.picks.is_empty() {
         out.push(format!("released {} pool pick(s)", d.picks.len()));
     }
     if !d.cards.is_empty() {
         out.push(format!("resolved board card(s) {}", d.cards.join(", ")));
+    }
+    if let Some(seq) = report {
+        out.push(format!("put report n{seq} back on New issues"));
     }
     if out.is_empty() { String::new() } else { format!("; {}", out.join(", ")) }
 }
