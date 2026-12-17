@@ -15,7 +15,6 @@ import {
   savePayload,
   SLOTS,
   syncForm,
-  type Line,
   type ModelsData,
   type Overlay,
   type PickerForm,
@@ -23,7 +22,7 @@ import {
 } from "./models";
 import { stashTake, useAuthStash } from "./stash";
 import { LaunchOverrides } from "./LaunchOverrides";
-import { PickerFields } from "./PickerFields";
+import { LineText, PickerFields } from "./PickerFields";
 import "./models.css";
 
 export interface ModelPickersProps {
@@ -75,6 +74,7 @@ export function ModelPickers({ focus, opened = 0, askHeld, onAskSaving, onAskSav
           key={slot}
           slot={slot}
           data={data}
+          showOverrides={!full || !data?.launchOverrides}
           focus={focus === slot}
           opened={opened}
           held={slot === "ask" && askHeld}
@@ -91,6 +91,7 @@ export function ModelPickers({ focus, opened = 0, askHeld, onAskSaving, onAskSav
 interface SectionProps {
   slot: ModelSlot;
   data: ModelsData | null;
+  showOverrides: boolean;
   focus: boolean;
   opened: number;
   held: boolean;
@@ -120,7 +121,7 @@ function restored(slot: ModelSlot, data: ModelsData | null): SectionState | null
   return { seen: data, form: data ? syncForm(data, slot, form, true) : form, dirty: true };
 }
 
-function PickerSection({ slot, data, focus, opened, held, keep, applied, announce, onSaving, onSaved }: SectionProps) {
+function PickerSection({ slot, data, showOverrides, focus, opened, held, keep, applied, announce, onSaving, onSaved }: SectionProps) {
   const store = useBoardStore();
   const p = PICKERS[slot];
   const ids = useId();
@@ -163,7 +164,7 @@ function PickerSection({ slot, data, focus, opened, held, keep, applied, announc
   const saveOff = !data || busy || held || !formValid(data, form);
   const clearOff = !data || busy || !canClear(data, slot);
   const line = data ? currentLine(data, slot) : null;
-  const ovrs = !data?.launchOverrides && p.overrides ? overrideLines(data, p.overrides) : [];
+  const ovrs = showOverrides && p.overrides ? overrideLines(data, p.overrides) : [];
 
   async function save() {
     if (saveOff) return;
@@ -213,7 +214,7 @@ function PickerSection({ slot, data, focus, opened, held, keep, applied, announc
       <PickerFields data={data} group={p.group} form={form} edit={edit} modeBtns={modeBtns} />
       {ovrs.length ? (
         <div className="md-ovr">
-          <p className="meta">Repo overrides take precedence over the user setting above for those projects:</p>
+          <p className="meta">These projects use a repository or project choice instead of the global setting.</p>
           <ul>
             {ovrs.map((o, i) => (
               <li key={i} className={o.bad ? "bad" : undefined}>
@@ -237,20 +238,6 @@ function PickerSection({ slot, data, focus, opened, held, keep, applied, announc
         </span>
       </div>
     </section>
-  );
-}
-
-function LineText({ line }: { line: Line }) {
-  if (!line.warn) return <>{line.text}</>;
-  return (
-    <>
-      {line.text}
-      {" · "}
-      <span className="rwarn" data-part="reserve">
-        <span className="rdot" data-status="reserve" aria-hidden="true" />
-        {line.warn}
-      </span>
-    </>
   );
 }
 
