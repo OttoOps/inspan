@@ -54,12 +54,13 @@ Chosen option 1.
   the read is `inaccessible` with the new reason `requested`, or `stale` with
   that reason when an earlier connector answer is kept, and carries the
   request's id. Neither counts as done. A request ends when its thread's link
-  closes or the thread rejoins: the next read or watcher pass drops it, and
-  the next read asks again.
+  closes or the thread rejoins: the next read or watcher pass drops it, with
+  its wake if that still waits in the outbox, and the next read asks again.
 - **The answer.** `wf.jira.answer({ request, ref, site, issue | httpStatus |
   error, truncated })`. The service accepts it only from the thread the
   request asked, under the same link binding, only when `ref` names the
-  request's ticket on its site and `site` is the request's site, only when
+  request's ticket on its site and `site` is the request's site (the binding
+  is checked again in the transaction that takes the answer), only when
   `issue` is at most 1 MiB as JSON, the bound `mem.set` already uses, and only
   when the issue's `self` URL, if it has one, is on the request's site. It
   refuses anything else with a reason (`malformed`, `tooLarge`,
@@ -93,8 +94,9 @@ Chosen option 1.
   serves the last good read as `stale` meanwhile; a `failed` answer does the
   same. Taking the answer and closing its request happen in one transaction,
   and a read that finds an answer fresh in the same transaction asks no one.
-  A read through the CLI drops a kept connector answer, as ADR 0067 drops a
-  kept CLI answer when access changes. Only the shaped read is stored, never
+  A read through the CLI drops a kept connector answer and any open request
+  for the ticket, as ADR 0067 drops a kept CLI answer when access changes, so
+  a late answer can't overwrite what the CLI read. Only the shaped read is stored, never
   the raw answer, nothing of it is logged, and a failure's text is fixed,
   never the connector's.
 - **Restarts.** On each watcher pass the service sends again every open

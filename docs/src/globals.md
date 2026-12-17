@@ -1429,9 +1429,9 @@ site. The answer carries exactly one of these:
 - `issue`: Jira's REST answer for the ticket, with its `key`, its `self` URL
   when the connector gives one, and the fields `summary`, `description`,
   `status`, `parent`, `subtasks` and `issuelinks`. It must be at most 1 MiB as
-  JSON. With it, `truncated` may list those fields (by these names) that the
-  connector cut short or paged; each becomes a `truncated` gap and the read is
-  `partial`.
+  JSON. With it, `truncated` may list those fields (by these names, at most
+  six) that the connector cut short or paged; each becomes a `truncated` gap
+  and the read is `partial`.
 - `httpStatus`: the HTTP status Jira refused the read with. 401 and 403 read
   as `denied`, 404 as `missing`, and any other status as `unreachable`.
 - `error`: `"noConnector"` when the thread has no approved Jira connector for

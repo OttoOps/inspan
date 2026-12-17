@@ -1278,12 +1278,13 @@ no one, so a mistake in it stays visible.
    the meantime.
 
 A request ends when its thread's link closes or the thread rejoins its
-parent: the next read or watcher pass drops it, and an answer to it is
-refused. On each watcher pass after it starts, the service sends again every
-open request it last sent before it started, unless that wake still waits in
-its outbox, so a restart never loses one and never sends one twice. A read of
-the ticket through the Jira CLI drops a kept connector answer, as a change of
-access drops a kept CLI answer.
+parent: the next read or watcher pass drops it, with its wake if that still
+waits in the outbox, and an answer to it is refused. On each watcher pass
+after it starts, the service sends again every open request it last sent
+before it started, unless that wake still waits in its outbox, so a restart
+never loses one. A read of the ticket through the Jira CLI drops a kept
+connector answer and any open request for it, as a change of access drops a
+kept CLI answer.
 
 ### Forges
 
