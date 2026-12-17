@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.104.0](https://github.com/OttoOps/inspan/compare/v0.103.0...v0.104.0) - 2026-12-17
+
+### Added
+
+- *(web)* mark instances that cannot launch
+- mark launch eligibility in /api/models
+- install a pinned Unridden runtime and weights
+- *(web)* count and filter New issues by disposition
+
+### Fixed
+
+- tighten Unridden record, runtime and link checks
+
+### Other
+
+- say why an instance cannot launch
+- note Unridden link and runtime checks
+- document the Unridden install
+
 ## [0.103.0](https://github.com/OttoOps/inspan/compare/v0.102.0...v0.103.0) - 2026-12-17
 
 ### Added
