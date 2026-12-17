@@ -15,7 +15,7 @@ use crate::github::{
 };
 use crate::harness::ReadThread;
 use crate::open_issue::{IssueAt, Settled};
-use crate::report_state::ReportRead;
+use crate::report_state::{ReportGithub, ReportRead};
 use crate::store::NewIssue;
 use crate::wf::{NO_CALLER, Wf};
 
@@ -1016,13 +1016,24 @@ impl Wf {
         Ok(out)
     }
 
-    fn already_known(&self, issue: &Issue) -> Result<Option<Value>> {
+    fn already_known(&self, issue: &Issue, node: Option<&str>) -> Result<Option<Value>> {
         let url = issue.reference();
         if let Some(t) = self.ticket_for(issue)? {
             let message = format!("{url} already has a ticket on the board ({}); nothing added", t["label"]);
             return Ok(Some(json!({"added": false, "reason": "ticket", "ticket": t, "message": message})));
         }
-        if let Some((seq, i)) = self.store.new_issue_by_key(&issue_key(issue))? {
+        let other = |i: &NewIssue| matches!((i.github.node_id.as_deref(), node), (Some(a), Some(b)) if a != b);
+        let moved_here = |i: &NewIssue| {
+            issue.github_parts().is_some_and(|(owner, repo, number)| {
+                i.github.number == Some(number)
+                    && i.github.repo.as_deref().is_some_and(|r| r.eq_ignore_ascii_case(&format!("{owner}/{repo}")))
+            })
+        };
+        let stored = match self.store.new_issue_by_key(&issue_key(issue))? {
+            Some((seq, i)) if !other(&i) => Some((seq, i)),
+            _ => self.store.new_issues()?.into_iter().find(|(_, i)| moved_here(i) && !other(i)),
+        };
+        if let Some((seq, i)) = stored {
             let message = match i.dismissed_at {
                 Some(_) => format!("{url} was already reported as n{seq} and is dismissed; nothing added"),
                 None => format!("{url} is already on the board's new issues as n{seq}; nothing added"),
@@ -1066,10 +1077,12 @@ impl Wf {
         title: Option<String>,
         note: Option<String>,
         cached_thread_meta: Option<&(Option<String>, Option<String>)>,
+        filed: Option<&IssueNode>,
     ) -> Result<Value> {
         let (owner, repo, number) = issue.github_parts().expect("GitHub issue has owner, repo and number");
+        let node = filed.map(|n| n.id.as_str());
         self.backfill_thread(&issue_key(issue)).await?;
-        if let Some(v) = self.already_known(issue)? {
+        if let Some(v) = self.already_known(issue, node)? {
             return Ok(v);
         }
         let (thread_link, thread_title) = match cached_thread_meta {
@@ -1089,13 +1102,22 @@ impl Wf {
             at: self.now(),
             dismissed_at: None,
             restored_at: None,
-            github: Default::default(),
+            github: ReportGithub {
+                node_id: filed.map(|n| n.id.clone()),
+                repo_id: filed.map(|n| n.repo_id.clone()),
+                repo: filed.map(|n| n.repo.clone()),
+                number: filed.map(|n| n.number),
+                ..Default::default()
+            },
         };
         let _g = self.lock.lock().await;
-        if let Some(v) = self.already_known(issue)? {
+        if let Some(v) = self.already_known(issue, node)? {
             return Ok(v);
         }
-        if let Some((seq, back)) = self.store.new_issue_restore_launched(&issue_key(issue))? {
+        if let Some(node) = node {
+            self.store.new_issue_set_aside_other(&issue_key(issue), node)?;
+        }
+        if let Some((seq, back)) = self.store.new_issue_restore_launched(&issue_key(issue), node)? {
             if back.dismissed_at.is_some() {
                 let message =
                     format!("{url} was already reported as n{seq} and is dismissed; nothing added", url = back.url);
@@ -2349,7 +2371,7 @@ impl Wf {
         if let Some(t) = &title {
             self.note_issue_title(&full_repo, number, t);
         }
-        let mut out = self.record_board_issue(me, &issue, title, note, None).await?;
+        let mut out = self.record_board_issue(me, &issue, title, note, None, None).await?;
         if should_sync {
             let plan = WiringPlan { blocked_by, parent, replace_parent: false, labels };
             let report = self.wire_existing_issue(&full_repo, number, &plan).await;
@@ -2741,6 +2763,7 @@ impl Wf {
                         Some(created.title.clone()),
                         item.note.clone(),
                         cached_thread_meta.as_ref(),
+                        Some(&created_node),
                     )
                     .await
                 {

@@ -1841,9 +1841,11 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
             |i: &crate::store::NewIssue| format!("{}#{}", i.repo, i.number).eq_ignore_ascii_case(&row.issue_ref);
         let (thread, stored) = match row.source {
             crate::store::LooseSource::Standalone => return None,
-            crate::store::LooseSource::Closes => {
-                issues.iter().find(|i| issue_of(i)).map(|i| (i.thread.clone(), i.thread_link.clone()))?
-            }
+            crate::store::LooseSource::Closes => issues
+                .iter()
+                .filter(|i| issue_of(i))
+                .min_by_key(|i| i.thread != row.thread)
+                .map(|i| (i.thread.clone(), i.thread_link.clone()))?,
             crate::store::LooseSource::Report | crate::store::LooseSource::T3 => (row.thread.clone(), None),
         };
         let live = self.live_of(&thread).and_then(|l| l["link"].as_str().map(String::from));

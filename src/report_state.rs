@@ -23,7 +23,9 @@ pub enum ReportState {
     Unknown,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+/// Two failed reads sent in the same second can't be ordered, so the stale record keeps the
+/// greater of their reasons.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum StaleReason {
@@ -168,15 +170,21 @@ fn mark_stale(g: &mut ReportGithub, reason: StaleReason, at: &str) {
             let since = if older(&at, Some(&s.since)) { at.clone() } else { s.since };
             if older(&at, Some(&s.last)) {
                 ReportStale { since, last: s.last, reason: s.reason }
-            } else {
+            } else if newer(&at, Some(&s.last)) {
                 ReportStale { since, last: at, reason }
+            } else {
+                ReportStale { since, last: s.last, reason: reason.max(s.reason) }
             }
         }
     });
 }
 
 fn after_verified(stale: ReportStale, at: &str) -> Option<ReportStale> {
-    newer(&stale.last, Some(at)).then(|| ReportStale { since: stale.last.clone(), ..stale })
+    if newer(&stale.since, Some(at)) {
+        Some(stale)
+    } else {
+        newer(&stale.last, Some(at)).then(|| ReportStale { since: stale.last.clone(), ..stale })
+    }
 }
 
 /// The report's GitHub record after `read`, or `None` when the read changes nothing. A read sent
@@ -345,6 +353,29 @@ mod tests {
     }
 
     #[test]
+    fn a_late_verified_read_keeps_the_first_failure_sent_after_it() {
+        let mut r = report("acme/widgets", 4);
+        applied(&mut r, &read("acme/widgets", "2026-11-17T13:10:00Z", ReadOutcome::Failed));
+        applied(&mut r, &read("acme/widgets", "2026-11-17T13:20:00Z", ReadOutcome::Failed));
+        applied(&mut r, &found("acme/widgets", "2026-11-17T13:05:00Z", facts("I_4", "acme/widgets", 4, false)));
+        assert_eq!(r.github.stale.as_ref().map(|s| s.since.as_str()), Some("2026-11-17T13:10:00Z"));
+    }
+
+    #[test]
+    fn failed_reads_sent_in_the_same_second_settle_on_one_reason() {
+        let mut r = report("acme/widgets", 4);
+        let at = "2026-11-17T13:10:00Z";
+        applied(&mut r, &read("acme/widgets", at, ReadOutcome::NotFound));
+        applied(&mut r, &read("acme/widgets", at, ReadOutcome::Failed));
+        let settled = r.github.clone();
+        assert_eq!(settled.stale.as_ref().map(|s| s.reason), Some(StaleReason::NotFound));
+        for outcome in [ReadOutcome::NotFound, ReadOutcome::Failed] {
+            assert!(!applied(&mut r, &read("acme/widgets", at, outcome)), "a replay changes nothing");
+        }
+        assert_eq!(r.github, settled);
+    }
+
+    #[test]
     fn close_and_reopen_stay_in_the_history() {
         let mut r = report("acme/widgets", 4);
         let f = |closed| facts("I_4", "acme/widgets", 4, closed);
@@ -419,9 +450,11 @@ mod tests {
             assert_eq!(legacy.github.state, ReportState::Unknown, "{why}");
             assert_eq!(legacy.github.node_id, None, "{why}");
         }
-        other.created_at = "2026-11-17T12:00:40Z".into();
-        assert!(applied(&mut legacy, &found("acme/widgets", "2026-11-17T14:20:00Z", other)));
+        let mut reported = facts("I_4", "acme/widgets", 4, true);
+        reported.created_at = "2026-11-17T12:00:40Z".into();
+        assert!(applied(&mut legacy, &found("acme/widgets", "2026-11-17T14:20:00Z", reported)));
         assert_eq!(legacy.github.state, ReportState::Closed, "a clock seconds behind GitHub's still verifies");
+        assert_eq!(legacy.github.node_id.as_deref(), Some("I_4"));
     }
 
     #[test]
