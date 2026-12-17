@@ -16,6 +16,7 @@ import {
   hotBlocked,
   memberNote,
   memberWait,
+  runConflicted,
   prStackDetail,
   readyCount,
   readyFacts,
@@ -243,7 +244,7 @@ describe("run member waits", () => {
   const said = (w: MemberWait | null) =>
     w
       ? `${w.kind}: ${w.parts
-          .map((p) => (typeof p === "string" ? p : "card" in p ? `[card ${p.card.id}]` : "issue" in p ? `[issue ${p.issue.label}]` : "ticket" in p ? `[ticket ${p.ticket} ${p.link ?? "-"}]` : "[resume]"))
+          .map((p) => (typeof p === "string" ? p : "card" in p ? `[card ${p.card.id}]` : "issue" in p ? `[issue ${p.issue.label}]` : "ticket" in p ? `[ticket ${p.ticket} ${p.link ?? "-"}]` : "setting" in p ? `[setting ${p.setting}]` : "[resume]"))
           .join("")}`
       : null;
   const none = { cards: [] };
@@ -289,11 +290,48 @@ describe("run member waits", () => {
     );
     expect(said(memberWait(r, r.members[3]!, { v, cards: [offer] }))).toBe("slot: Waits until a person answers launch card a5, whose issue changes the same files. Changes the same files: [card a5].");
     expect(said(memberWait(r, r.members[3]!, { v, ...none }))).toContain("Changes the same files: launch card a5.");
-    expect(said(memberWait(r, r.members[4]!, { v, ...none }))).toBe("slot: Waits until a ticket anywhere on the board closes. See the Ticket cap setting (maxTicketsTotal).");
+    expect(said(memberWait(r, r.members[4]!, { v, ...none }))).toBe("slot: Waits until a ticket anywhere on the board closes. See [setting maxTicketsTotal].");
     expect(memberWait(r, r.members[2]!, { v: { ...v, launch: "off" }, ...none })).toBeNull();
     expect(memberNote(r, r.members[2]!, { ...v, launch: "off" })).toBe("Launch is off, so it waits until launch is turned back on.");
     expect(memberWait(r, r.members[2]!, { v: flowView({ running: [tk(4, "th-4")] }), cards: [offer] })).toBeNull();
     expect(memberNote(r, r.members[2]!, null)).toBeNull();
+  });
+
+  it("reads launching, dependency, stale and colliding server waits exactly", () => {
+    const r = run("r", "active", { slots: 1, members: [member(4, "running"), member(3, "ready"), member(2, "ready"), member(6, "ready"), member(7, "ready")] });
+    const twin = { kind: "issue" as const, repo: "other/widgets", number: 1, label: "widgets#1", url: "https://github.com/other/widgets/issues/1" };
+    const v = flowView({
+      running: [tk(4, "th-4")],
+      queue: [
+        issue(3, { wait: wait("launching", [at.issue(3)]) }),
+        issue(2, { wait: wait("runSlot", [at.run("r")], { next: "one of the run's tickets finishes" }) }),
+        issue(6, { wait: wait("parentHeld", [at.issue(5)], { next: "the ticket on its parent finishes" }) }),
+        issue(7, { wait: wait("queued", [at.issue(1), twin, at.run("r")], { next: "the 2 issues ahead of it take the free slots first" }) }),
+      ],
+    });
+    expect(memberNote(r, r.members[1]!, v)).toBe("Its launch is under way.");
+    expect(memberWait(r, r.members[1]!, { v, ...none })).toBeNull();
+    expect(said(memberWait(r, r.members[2]!, { v, ...none }))).toBe(
+      "slot: Waits until one of the run's tickets finishes. Running now: [ticket widgets#4 https://t3.example/thread/th-4]. Launching now: [issue widgets#3].",
+    );
+    expect(said(memberWait(r, r.members[3]!, { v, ...none }))).toBe("dependency: Waits until the ticket on its parent finishes. See [issue widgets#5].");
+    expect(said(memberWait(r, r.members[4]!, { v, ...none }))).toBe("slot: Waits until the 2 issues ahead of it take the free slots first. Ahead of it: [issue acme/widgets#1] and [issue other/widgets#1].");
+    expect(memberWait(r, r.members[2]!, { v, cards: [], live: false })).toBeNull();
+    const resumed = flowView({ queue: [issue(2, { wait: wait("runPaused", [at.run("r", "paused")]) }), issue(3, { wait: wait("runStarts", [at.run("r", "paused")]) })] });
+    expect(memberWait(r, r.members[2]!, { v: resumed, ...none })).toBeNull();
+    expect(memberNote(r, r.members[1]!, resumed)).toBeNull();
+    const starts = flowView({ queue: [issue(3, { wait: wait("runStarts", [at.run("r")]) })] });
+    expect(memberNote(r, r.members[1]!, starts)).toBe("Launches at the next pick.");
+    expect(memberNote(r, r.members[1]!, starts, false)).toBeNull();
+  });
+
+  it("says a run's Next waits on a shared-files launch, not the ticket caps", () => {
+    const r = run("r", "active", { slots: 2, members: [member(2, "ready")] });
+    const v = flowView({ queue: [issue(2, { wait: wait("conflict", [at.issue(1)]) })] });
+    expect(runConflicted(r, v)).toBe(true);
+    expect(runConflicted(r, v, false)).toBe(false);
+    expect(runNext(r, "auto", [], false, true)).toBe("A launch that changes the same files goes first, then a ready issue launches.");
+    expect(runNext(r, "auto", [])).toBe("The ticket caps have room again, and a ready issue launches.");
   });
 
   it("points a paused run's ready members at Resume, and keeps their holds", () => {

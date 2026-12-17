@@ -6,16 +6,18 @@ import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { RunEntry } from "../api/generated/RunEntry";
 import type { RunView } from "../api/generated/RunView";
 import type { PaneSummary } from "../layout/registry";
-import { useBoard, useBoardStore } from "../store/react";
+import type { WaitSetting } from "../api/generated/WaitSetting";
+import { useOptionalSettings } from "../settings/SettingsProvider";
+import { useBoard, useBoardStore, useFlowRead } from "../store/react";
 import { AskLink, askWord, useAskJump } from "./AskLink";
-import { ErrStrip, Segs } from "./FlowQueue";
+import { ErrStrip, focusSetting, Segs } from "./FlowQueue";
 import { activeEl, type Back } from "./focusBack";
 import { Mark, type MarkState } from "./Mark";
 import { usePaneMemory } from "./memory";
 import { ThreadLink } from "./NeedsYou";
 import { runStarts } from "./queueLead";
 import { refKey } from "./needs";
-import { cancelSays, issueId, memberNote, memberWait, nodeById, RUN_BAR, RUN_MEMBER, RUN_STATE, RUNS_OPEN_KEY, runCounts, runLeft, runName, runNames, runNeed, runNext, runOpen, runStuck, sortRuns, type MemberWait, type MemberWaitKind, type WaitPart } from "./queue";
+import { cancelSays, issueId, memberNote, memberWait, nodeById, RUN_BAR, RUN_MEMBER, RUN_STATE, RUNS_OPEN_KEY, SETTING_NAME, runCounts, runLeft, runName, runNames, runConflicted, runNeed, runNext, runOpen, runStuck, sortRuns, type MemberWait, type MemberWaitKind, type WaitPart } from "./queue";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const NO_RUNS: readonly RunView[] = [];
@@ -28,10 +30,28 @@ const WAIT_MARK: Partial<Record<MemberWaitKind, readonly [MarkState, string]>> =
 
 type Jump = (card: PlacedCard, from: HTMLElement | null) => void;
 
-function WaitBit({ p, m, said, jump, onResume }: { p: WaitPart; m: RunEntry; said: string; jump: Jump; onResume: () => void }) {
+type OpenSetting = ((key: WaitSetting, from: HTMLElement) => void) | null;
+
+interface WaitActs {
+  jump: Jump;
+  onResume: () => void;
+  setting: OpenSetting;
+}
+
+function WaitBit({ p, m, said, acts: { jump, onResume, setting } }: { p: WaitPart; m: RunEntry; said: string; acts: WaitActs }) {
   if (typeof p === "string") return <>{p}</>;
   if ("card" in p) return <AskLink card={p.card} target={m.label} text={`View ${askWord(p.card)} ${p.card.id}`} className="run-ask" jump={jump} />;
   if ("issue" in p) return <Segs segs={[{ ref: p.issue, home: null }]} />;
+  if ("setting" in p) {
+    const name = `the ${SETTING_NAME[p.setting]} setting`;
+    return setting ? (
+      <button type="button" className="linkish run-go" data-setting={p.setting} aria-label={`Open the ${SETTING_NAME[p.setting]} setting, ${p.setting}`} onClick={(e) => setting(p.setting, e.currentTarget)}>
+        {name}
+      </button>
+    ) : (
+      <>{`${name} (${p.setting})`}</>
+    );
+  }
   if ("ticket" in p) {
     return p.link ? (
       <ThreadLink href={p.link} label={`Open the ticket for ${p.ticket}`} className="run-tk">
@@ -48,13 +68,13 @@ function WaitBit({ p, m, said, jump, onResume }: { p: WaitPart; m: RunEntry; sai
   );
 }
 
-function WaitLine({ w, m, said, jump, onResume }: { w: MemberWait; m: RunEntry; said: string; jump: Jump; onResume: () => void }) {
+function WaitLine({ w, m, said, acts }: { w: MemberWait; m: RunEntry; said: string; acts: WaitActs }) {
   return (
     <span className="run-wait" data-wait={w.kind}>
       <span className="run-k">{WAIT_WORD[w.kind]}</span>{" "}
       {w.parts.map((p, i) => (
         <Fragment key={i}>
-          <WaitBit p={p} m={m} said={said} jump={jump} onResume={onResume} />
+          <WaitBit p={p} m={m} said={said} acts={acts} />
         </Fragment>
       ))}
     </span>
@@ -132,8 +152,10 @@ function RunRow({
   confirming,
   shown,
   retry,
+  fresh,
   cards,
   jump,
+  setting,
   onAct,
   onConfirm,
   onFold,
@@ -149,8 +171,10 @@ function RunRow({
   confirming: boolean;
   shown: boolean;
   retry: boolean;
+  fresh: boolean;
   cards: readonly PlacedCard[];
   jump: Jump;
+  setting: OpenSetting;
   onAct: (act: RunAct) => void;
   onConfirm: (on: boolean) => void;
   onFold: () => void;
@@ -194,7 +218,7 @@ function RunRow({
       <p className="meta num">{runCounts(p)}</p>
       {open ? (
         <p className="run-next" data-part="next">
-          <span className="run-k">Next</span> {runNext(r, launch, starts, shared)}
+          <span className="run-k">Next</span> {runNext(r, launch, starts, shared, runConflicted(r, v, fresh))}
         </p>
       ) : null}
       {need ? (
@@ -226,8 +250,8 @@ function RunRow({
       {shown ? (
         <ul className="run-mem" id={memId} aria-label={`Issues of ${said}`}>
           {r.members.map((m) => {
-            const w = memberWait(r, m, { v, cards });
-            const why = w ? null : (memberNote(r, m, v) ?? m.why);
+            const w = memberWait(r, m, { v, cards, live: fresh });
+            const why = w ? null : (memberNote(r, m, v, fresh) ?? m.why);
             const [mm, mw] = (w && WAIT_MARK[w.kind]) ?? RUN_MEMBER[m.status] ?? (["idle", String(m.status)] as const);
             return (
               <li key={m.id} data-issue={m.id} data-status={m.status} data-wait={w?.kind}>
@@ -238,7 +262,7 @@ function RunRow({
                   </span>{" "}
                   {m.title}
                 </span>
-                {w ? <WaitLine w={w} m={m} said={said} jump={jump} onResume={onResume} /> : why ? <span className="why">{why}</span> : null}
+                {w ? <WaitLine w={w} m={m} said={said} acts={{ jump, onResume, setting }} /> : why ? <span className="why">{why}</span> : null}
               </li>
             );
           })}
@@ -253,6 +277,19 @@ export function FlowRuns() {
   const store = useBoardStore();
   const board = useBoard((s) => s.board);
   const cards = board?.cards ?? NO_CARDS;
+  const read = useFlowRead();
+  const settings = useOptionalSettings();
+  const show = settings && settings.access !== "models" ? settings.show : null;
+  const setting = useMemo<OpenSetting>(
+    () =>
+      show
+        ? (key, from) => {
+            show(null, from, "flow");
+            focusSetting(key);
+          }
+        : null,
+    [show],
+  );
   const seen = useBoard((s) => s.flowSeen);
   const [folds, setFolds] = usePaneMemory<readonly string[]>(RUNS_OPEN_KEY, NO_FOLDS);
   const [history, setHistory] = usePaneMemory("runs:history", false);
@@ -431,8 +468,10 @@ export function FlowRuns() {
       confirming={live === r.id}
       shown={folds.includes(r.id)}
       retry={retrying(r.id)}
+      fresh={read.live}
       cards={cards}
       jump={jump}
+      setting={setting}
       onAct={(a) => act(r, a)}
       onConfirm={(on) => {
         setConfirm(on ? r.id : null);
