@@ -3282,17 +3282,23 @@ thread links do. The line starts with one of these words:
   The line gives the flow's reason, the one the Flow queue shows for the
   issue, and links what holds it: the issues that launch next or wait ahead
   of it, the launch card or issue that changes the same files, or the setting
-  that caps tickets. When the run's own slots are full, it also names the
-  running tickets.
+  that caps tickets, which opens in Settings. Two issues with the same short
+  name show their full `owner/repo#N`. When the run's own slots are full, it
+  also names the running tickets and the members whose launch is under way.
+  When the flow holds a ready issue on a dependency instead, such as its
+  parent's ticket, the line starts with **Held**.
 - **Paused** means the run is paused. Its **resume** link moves focus to the
   run's **Resume** button.
 - **Stalled** means its ticket closed while the issue is still open. **View
   report** goes to the issue's open-issue card. With no card up, the issue's
   link opens it on GitHub.
 
-A ready issue the next pick launches says so in place of a wait line, and
-while launch is off, each ready issue says it waits for launch to come back
-on.
+A ready issue the next pick launches says so in place of a wait line, an
+issue whose launch is under way says that, and while launch is off, each
+ready issue says it waits for launch to come back on. The flow's reasons
+appear only while the flow read is current. After a failed read, or once a
+run's state changes before the next read, a ready issue shows the run plan's
+reason until the flow is read again.
 
 The row's buttons act on the run:
 
