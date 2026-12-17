@@ -84,6 +84,7 @@ pub mod theme;
 pub mod tokens;
 pub mod truncate;
 pub mod types;
+pub mod typesafe;
 pub mod upgrade;
 pub mod upstream;
 pub mod usage;

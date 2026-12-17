@@ -9,6 +9,7 @@ use crate::board::{gh_name, is_jira_project_key, is_tracker_host, jira_origin, j
 use crate::capabilities::CapabilityConfig;
 use crate::field::{self, invalid, within};
 use crate::pools::PoolConfig;
+use crate::typesafe::TypesafeConfig;
 use crate::upstream::UpstreamConfig;
 
 pub const UP_KINDS: &[&str] = &["note", "event", "gate", "blocker", "report", "handoff", "closed"];
@@ -379,6 +380,8 @@ pub struct Config {
     pub harness: HarnessKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub github_app: Option<GithubAppConfig>,
+    #[serde(default)]
+    pub typesafe: TypesafeConfig,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -929,7 +932,14 @@ pub fn builtin_defaults() -> Value {
             "jira": {},
             "hosts": {}
         },
-        "forges": {}
+        "forges": {},
+        "typesafe": {
+            "enabled": false,
+            "apiKey": null,
+            "model": crate::typesafe::DEFAULT_MODEL,
+            "baseUrl": crate::typesafe::DEFAULT_BASE_URL,
+            "timeoutSecs": crate::typesafe::DEFAULT_TIMEOUT_SECS
+        }
     })
 }
 
@@ -1012,6 +1022,9 @@ impl Config {
         let flow_launch_explicit =
             over.get("flow").and_then(Value::as_object).is_some_and(|f| f.contains_key("launch"));
         let v = with_defaults(over);
+        if v.get("typesafe").is_some_and(|t| !t.is_object()) {
+            return Err(invalid("typesafe", "typesafe must be an object"));
+        }
         if let Some(pools) = v.get("pools") {
             let pools = pools.as_object().ok_or_else(|| invalid("pools", "pools must be an object of named pools"))?;
             for (name, raw) in pools {
@@ -1164,6 +1177,7 @@ impl Config {
         if let Some(app) = &self.github_app {
             app.validate()?;
         }
+        self.typesafe.validate()?;
         Ok(())
     }
 

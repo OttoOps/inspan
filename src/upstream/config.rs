@@ -257,6 +257,34 @@ pub fn has_reference(raw: &str) -> bool {
     parse_references(raw).is_ok_and(|refs| refs.iter().any(is_reference))
 }
 
+pub fn sole_reference(raw: &str) -> Option<Reference> {
+    match parse_references(raw).ok()?.as_slice() {
+        [only] if is_reference(only) => Some(only.clone()),
+        _ => None,
+    }
+}
+
+/// Reads one reference fresh on each call, so a changed or removed secret takes effect at once.
+/// A file is read only when it is a regular file of at most 64 KiB.
+pub fn resolve_reference(reference: &Reference) -> Result<Secret, String> {
+    let (value, source) = match reference {
+        Reference::Literal(_) => return Err("is not a ${env:...} or ${file:...} reference".into()),
+        Reference::Env(name) => {
+            (std::env::var(name).map_err(|_| format!("env var {name} is not set"))?, format!("env var {name}"))
+        }
+        Reference::File(path) => {
+            let shown = path.display().to_string();
+            let value = read_regular_secret_file(&expand_tilde(&shown), Some(PRELOAD_MAX_FILE_BYTES))
+                .map_err(|e| format!("cannot read file {shown}: {}", e.kind()))?;
+            (value, format!("file {shown}"))
+        }
+    };
+    if value.trim().is_empty() {
+        return Err(format!("{source} is empty"));
+    }
+    Ok(Secret::new(value))
+}
+
 struct Resolved {
     value: String,
     parts: Vec<String>,

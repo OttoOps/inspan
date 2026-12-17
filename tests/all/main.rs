@@ -62,6 +62,7 @@ mod standalone_prs;
 mod t3_http;
 mod trackers;
 mod types;
+mod typesafe;
 mod update;
 mod upstream_catalog;
 mod upstream_client;
