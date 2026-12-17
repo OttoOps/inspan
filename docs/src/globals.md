@@ -953,7 +953,7 @@ not at a time it can promise.
 
 | Field | Holds |
 |---|---|
-| `kind` | What holds it. Ready issues: `starts` (the next pass launches it, `launch: "auto"`), `offerNext` (the next pass raises its launch card), `offered` (a launch card holds a slot for it), `launching` (its launch is under way), `parentHeld` (its parent has a ticket or a launch under way, and the flow holds sub-issues until that ticket closes), `manual` (`launch: "off"`; `capFull` instead while `maxTicketsTotal` would refuse a manual launch), `flowFull` (`flow.maxTickets` is full), `capFull` (`maxTicketsTotal` or `maxActiveWork` is full), `queued` (the issues picked ahead of it, run starts included, or the launch cards that hold the free slots, take them), `conflict` (`flow.serializeFileConflicts` keeps it from launching beside an issue picked or offered this pass), `runStarts`, `runSlot` (its run's `slots` are full, counting the members the next pass launches into it), `runPaused`, `runHeld` (an active run holds a nested epic until the run ends, or a cancelled run could not take off its flow opt-in) and `runStalled`. Blocked issues: `blocker`, `prStack`, `fileConflict`, `moreBlockers`, `unresolved`, `blockedLabel`, `external` and `cycle`. Skipped issues: `skipped`. A member of an active or paused run whose ticket closed while its issue is still open shows `runStalled` in any list. |
+| `kind` | What holds it. Ready issues: `starts` (the next pass launches it, `launch: "auto"`), `offerNext` (the next pass raises its launch card), `offered` (a launch card holds a slot for it), `launching` (its launch is under way), `parentHeld` (its parent has a ticket or a launch under way, and the flow holds sub-issues until that ticket closes), `manual` (`launch: "off"`; `capFull` instead while `maxTicketsTotal` would refuse a manual launch), `flowFull` (`flow.maxTickets` is full), `capFull` (`maxTicketsTotal` or `maxActiveWork` is full), `queued` (the issues picked ahead of it, run starts included, the Jira map children the next pass starts, or the launch cards that hold the free slots, take them), `conflict` (`flow.serializeFileConflicts` keeps it from launching beside an issue picked or offered this pass), `runStarts`, `runSlot` (its run's `slots` are full, counting the members the next pass launches into it), `runPaused`, `runHeld` (an active run holds a nested epic until the run ends, or a cancelled run could not take off its flow opt-in) and `runStalled`. Blocked issues: `blocker`, `prStack`, `fileConflict`, `moreBlockers`, `unresolved`, `blockedLabel`, `external` and `cycle`. Skipped issues: `skipped`. A member of an active or paused run whose ticket closed while its issue is still open shows `runStalled` in any list. |
 | `actor` | Who acts next: `person`, `planner` (the flow acts on its own), `work` (other tickets, workers or issues have to finish) or `nobody` (the launch is already under way). Only `person` needs anyone to act. |
 | `hold` | `enforced` when the planner will not launch it until the hold lifts, `none` when nothing holds it. |
 | `next` | The event that moves it on, in a sentence. A `starts` or `offerNext` holds only while the slot stays free when the next pass runs. |
@@ -1098,7 +1098,9 @@ either kind while the run is active or paused. Issues outside every run keep `fl
   turned external, stays out of the picks, and cancelling the run again retries it. `wf.flow.runs()` lists those issues in the run's `held`. The run's other members go back to `flow.launch`. Running
   tickets carry on in every case.
 - `wf.flow.runs()` lists every active or paused run, the 10 most recent
-  finished ones and any cancelled run that still holds issues, with
+  finished GitHub runs, the 10 most recent finished
+  [map runs](#a-jira-map-run-in-wfflowruns) and any cancelled run that still
+  holds issues, with
   `progress` counts and each member's `status`:
   `running`, `ready` (queued for a run slot), `waiting`, `stalled`, `skipped`
   or `done`. An epic run also carries `epicNode`, the epic's GitHub node ID,
@@ -1231,10 +1233,11 @@ it, when a plan from the current board would hold it (a file conflict
 included), when the run's children with tickets fill its slots, when
 `maxTicketsTotal` or `maxActiveWork` has no room, or when `flow.launch` has
 turned `off`. The launch's reservation checks the run's slots again. A launch
-T3 did not confirm counts as launched. Each flow pick reads
-every active map run's map again, up to four at once and within 20 seconds
-for all of them (a map not read by then waits a pass), and launches the children it frees, after
-the GitHub runs, with the room they leave. A child waits until every child
+T3 did not confirm counts as launched. While `flow.launch` is on, each flow
+pick reads every active or paused map run's map again, up to four at once and
+within 20 seconds for all of them (a map not read by then waits a pass), and
+launches the children an active run frees, after the GitHub runs, with the
+room they leave. A child waits until every child
 that blocks it is done in Jira, so one branch of the map moves while another
 waits. A map run turns `done` once a read in full shows the map's membership
 matching the run's approval and every approved child still in the map is done
@@ -1246,10 +1249,57 @@ has it open stays `stalled`, and one whose launch failed stays
 `launchFailed`. The map's own board ticket is the run's watcher and holds no
 slot. The start asks no agent to read through a Jira connector, so on a site
 the service reaches only that way, a run advances only from answers an agent
-stored in the last five minutes. Map runs stay out of `wf.flow.runs()` and
-the board for now; `wf.flow.preview` on the map shows the run's plan, and
-`wf.flow.pause`, `wf.flow.resume` and `wf.flow.cancel` take its `id`. The
-board API's run preview and start answer a map with a 400.
+stored in the last five minutes. `wf.flow.pause`, `wf.flow.resume` and
+`wf.flow.cancel` take its `id`, and a cancel adds or removes no label and
+writes nothing to Jira. The board API's run preview and start answer a map
+with a 400.
+
+#### A Jira map run in `wf.flow.runs()`
+
+`wf.flow.runs()`, `wf.flow()` and the board list a map run beside the GitHub
+runs ([ADR 0077](https://github.com/OttoOps/inspan/blob/main/docs/adr/0077-show-a-jira-map-run-from-its-last-read.md)).
+Its `members` is empty, and `map` carries the run's Jira side:
+
+| Field | What it holds |
+| --- | --- |
+| `url`, `title` | The map's browse URL and summary. |
+| `watchers` | The open board tickets on the map itself, each `{ label, thread?, link?, status, blocked? }`. `status` is `running`, `waiting`, `idle`, `failed`, `gone` or `unknown` from its T3 thread, `paused` for a paused ticket, or `launching` before its thread exists, and `blocked` is `true` while the ticket holds an open blocker or gate card. |
+| `children` | The run's approved children in their approved order, then any other child of the map. Each has `site`, `key`, `url`, `title`, `status`, `reason`, `on`, which lists the keys it waits on, `why` and `ticket`, its board ticket in the `watchers` shape. |
+
+A child's `status` is one a GitHub member has. `reason` names why a `skipped`
+child is out of the run. A hold from the [map's plan](#previewing-a-jira-map-run)
+gives `external`, `blockerUnread`, `cycle`, `inRun`, `launchFailed`,
+`parents`, `unapproved`, `unconfirmed`, `unread` or `unresolved`, and a read
+in full that no longer finds the child in the map gives `left`. An approved
+child with an open ticket is `running`, whatever the map's last read says of
+its status, and shows the title from that read. A child with a ticket that
+the run has not approved is `skipped` as `unapproved`, or `inRun` when
+another run holds it, keeps its `ticket`, and takes none of the run's slots.
+
+A child the next pick launches shows `start`. Any other child the plan would
+start shows `ready`, with a `why` that names what stops it: the run is paused
+or cancelled, `flow.launch` is off, no ticket slot is free, or the free slots
+go to GitHub runs, older map runs or this run's earlier children first. The
+Flow queue counts the `start` children against the room it shows for issues
+outside every run, as the pick does, and an issue left `queued` behind them
+names their runs. While a launch is under way, the map rows and the Flow
+queue both come from the plan that counts that launch. A `ready` child that
+changes the same files as a running child or one the next pick launches has
+`reason: "fileConflict"`. `progress` counts the children, and it counts a
+`running` child under `blocked` while its ticket holds an open blocker or
+gate card.
+
+The run list plans each child from the map's last read, by a flow pick or a
+start, against the board as it is now. A child's ticket closing or a new gate
+card on it shows at once, while its Jira state is as old as that read. An
+approved child missing from a read that was not complete is `skipped` as
+`unread`, since the run can't tell whether it is still in the map. A pick
+reads active map runs before paused ones, and the cache drops a read that
+started before the one it already keeps. The cache keeps reads in memory for
+the open map runs and the finished ones the run list shows. After a restart,
+until a pick reads the map again, a child with an open ticket shows
+`running`, one whose launch failed `launchFailed`, a done run's children
+`done`, and every other child `skipped` with `reason: "unread"`.
 
 #### An epic's own ticket
 

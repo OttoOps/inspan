@@ -3550,7 +3550,8 @@ Either way the ticket hears "No flow run for epic ..." and asks you whether
 to split serially or stop.
 
 The **Flow runs** panel sits below the Flow queue and lists every active or
-paused run, plus the 10 most recent finished runs, from `GET /api/flow`. Each
+paused run, plus the 10 most recent finished GitHub runs and the 10 most
+recent finished Jira map runs, from `GET /api/flow`. Each
 row shows the run's state, its lane or epic and its slots, with a bar and
 counts for its done, running, blocked, stalled, ready and waiting issues. A blocked
 issue has a running ticket that holds an open blocker or gate card, so it waits
@@ -3603,6 +3604,23 @@ The row's buttons act on the run:
   from the run and leaves its running tickets alone. The run removes its
   opt-in label from the issues it labelled. When GitHub refuses to remove a
   label, the panel names the issue, and **Retry label removal** tries again.
+
+A [Jira map run](globals.md#a-jira-map-run-in-wfflowruns) shows **Jira map**,
+the map's key, which opens it in Jira, and its title, with the same bar and
+counts over the map's children. A **Watcher** line names each board ticket on
+the map itself, linked to its thread with its status. While the run is open
+and that ticket holds an open blocker or gate card, the line says it waits on
+you and links **View decision** or **View blocker** to the card.
+**Show children** lists each child: its key, which opens it in Jira, its
+title, its board ticket when it has one, and the reason the run gives for it,
+such as the blocker it waits on, another run holding it, a failed launch, no
+read from Jira since inspan started, or no longer being in the map. In an
+open run, a child whose ticket holds an open card says **Needs you** and
+links the card. A stalled child says to close it in Jira or launch a ticket
+for it yourself, and a ready child in a paused run says **Paused** with a
+**resume** link. Pause, Resume and Cancel… act on a map run as on any run.
+Cancelling one removes no label and changes nothing in Jira, and its
+confirmation says so.
 
 ### The dependency graph
 
