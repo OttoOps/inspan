@@ -2726,8 +2726,9 @@ launch is dropped before the ticket joins, the issue is left with no ticket,
 so reporting it again brings back the first entry with its id, time, thread,
 dismissal and `github` record. Reporting an issue under the `owner/repo` and
 number GitHub moved it to also matches its entry. A `wf.fileIssues` report
-knows the new issue's node id, so a launched entry verified as another issue at
-the same slug stays launched, and the new issue gets its own entry.
+knows the new issue's node id, so a launched entry at the same slug comes back
+only when a read verified it as that node. Otherwise it stays launched, and the
+new issue gets its own entry.
 
 - **Launch** runs `wf.launchTicket` for the entry's issue, with its title as
   the ticket's title. When the launch succeeds, the entry leaves the list and

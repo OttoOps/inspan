@@ -2931,7 +2931,7 @@ impl Wf {
 
     /// Apply GitHub reads of reported issues, each to the report under its key. Takes the board
     /// lock that dismissing and restoring take, so neither is lost to a read. Returns how many
-    /// reports changed.
+    /// reads changed at least one report.
     pub async fn apply_report_reads(&self, reads: &[ReportRead]) -> Result<usize> {
         let _g = self.lock.lock().await;
         let mut changed = 0;
