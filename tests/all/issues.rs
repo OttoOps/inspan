@@ -140,7 +140,7 @@ fn read_of(key: &str, asked: &str, at: &str, closed: bool) -> ReportRead {
             number,
             closed,
             closed_at: closed.then(|| at.to_string()),
-            created_at: "2026-11-17T11:00:00Z".into(),
+            created_at: "2026-11-17T11:55:00Z".into(),
         }),
     }
 }
@@ -178,7 +178,7 @@ async fn reports_read_unknown_until_github_verifies_them_by_their_full_repositor
     let other = by_repo("Other/widgets");
     assert_eq!(other["github"]["state"], "unknown", "another owner's widgets#41 is another issue: {other}");
     assert_eq!(other["github"]["nodeId"], Value::Null);
-    assert_eq!(other["github"]["stale"], json!({"since": at(30), "reason": "identity"}));
+    assert_eq!(other["github"]["stale"], json!({"since": at(30), "last": at(30), "reason": "identity"}));
     assert_eq!(h.app.wf.apply_report_reads(&reads).await.unwrap(), 0, "the same reads again change nothing");
 }
 
@@ -202,7 +202,7 @@ async fn a_report_keeps_its_id_filing_dismissal_and_state_through_a_restart_and_
     assert_eq!(i["dismissed"], true);
     assert_eq!(i["github"]["state"], "closed", "a failed read keeps the last known state: {i}");
     assert_eq!(i["github"]["checkedAt"], at(30));
-    assert_eq!(i["github"]["stale"], json!({"since": at(95), "reason": "failed"}));
+    assert_eq!(i["github"]["stale"], json!({"since": at(95), "last": at(95), "reason": "failed"}));
     assert_eq!(i["checkedAtLocal"], "05:30 MST");
     let s = snapshot(&h);
     assert_eq!(s["newIssues"], json!([]));
@@ -337,6 +337,25 @@ async fn launch_from_the_list_starts_a_ticket_and_moves_the_entry_to_tickets() {
     assert_eq!(again["reason"], "ticket");
     let (status, _) = s.post("/api/new-issues/n1/launch", true).await;
     assert_eq!(status, 404);
+}
+
+#[tokio::test]
+async fn a_verified_report_launches_only_while_its_slug_still_names_the_issue() {
+    let h = H::new();
+    map_widgets(&h);
+    result(&h.exec_as(WORKER, REPORT).await);
+    h.app.wf.apply_report_reads(&[read_of("acme/widgets#41", "Acme/widgets", &at(30), false)]).await.unwrap();
+    let mut other = github_issue(41, "Another repository's issue", &[], T0);
+    other["id"] = json!("I_other_41");
+    h.github.set_issue("Acme/widgets", other);
+    let out = h.app.wf.launch_new_issue("n1").await;
+    let text = match &out {
+        Ok(v) => v.to_string(),
+        Err(e) => e.to_string(),
+    };
+    assert!(text.contains("now points at another issue"), "{text}");
+    assert!(h.fake.launched().is_empty());
+    assert_eq!(new_ids(&snapshot(&h)["newIssues"]), [json!("n1")]);
 }
 
 #[tokio::test]

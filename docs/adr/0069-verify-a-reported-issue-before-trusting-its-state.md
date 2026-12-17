@@ -46,29 +46,34 @@ longer.
 - Match a read to a report by the slug alone
 - Match by slug, and record GitHub's node id on the first read that matches
 - Match by slug and number, record the node id on the first read, and turn
-  that first read down when GitHub says the issue was created after the
+  that first read down unless GitHub created the issue in the hour before the
   report
 
 ## Decision outcome
 
 Chosen: the third option. Each report keeps a `github` record with its
 `state`, which is `open`, `closed` or `unknown`, its `checkedAt` and `stale`,
-the node ids of the issue and its repository, the `owner/repo` GitHub last
-gave, `closedAt`, and the last 16 state changes.
+the node ids of the issue and its repository, the `owner/repo` and number
+GitHub last gave, `closedAt`, and the last 16 state changes.
 
 - **Identity.** Once a report has a node id, a read verifies it only when it
   returns that node id. Until then, a read verifies it only when it names the
-  report's repository or the one an earlier verified read gave, returns the
-  same number, and describes an issue GitHub created no more than five minutes
-  after the report, which allows for a reporting machine's clock running
-  behind GitHub's. Any other answer is an identity miss, so the report keeps
-  its last known state, and a report no read has verified stays `unknown`.
+  report's own repository and number and describes an issue GitHub created in
+  the hour before the report, with one minute allowed for a reporting
+  machine's clock running behind GitHub's. A thread reports an issue right
+  after filing it, so the hour is generous for a real report. An older
+  repository renamed into the slug, or a new one that took it after the
+  report, answers with an issue created outside that hour. Any other answer is an
+  identity miss, so the report keeps its last known state, and a report no
+  read has verified stays `unknown`.
 - **State.** Only a verified read changes `state` and `checkedAt`. A failed
   read, an issue GitHub cannot find and an identity miss each keep the last
-  known state and set `stale: {since, reason}`, where `since` is when the
-  first of those reads was sent and `reason` is the kind of the newest. A read
-  sent before the last verified one changes nothing, so reads that finish out
-  of order can't move the state back.
+  known state and set `stale: {since, last, reason}`, where `since` is when
+  the first of those reads was sent, `last` when the newest was, and `reason`
+  is the kind of the newest. A verified read clears `stale` only when no
+  failed read was sent after it. A read sent no later than the last verified
+  one changes nothing, because two reads sent in the same second can't be
+  ordered, so reads that finish out of order can't move the state back.
 - **Legacy reports.** Stored reports have no `github` record, so they read as
   `unknown`, and the migration infers nothing from coverage, pull requests or
   age.
@@ -80,7 +85,11 @@ gave, `closedAt`, and the last 16 state changes.
   ticket's launch is dropped before the ticket joins, the issue is left with
   no ticket, and a new report of it puts back the first report with its id,
   filing time, thread, dismissal and `github` record, where before it started
-  a new entry.
+  a new entry. An older release could leave a launched report and a newer
+  report of the same issue side by side. Launching the newer one keeps both,
+  with the first under the issue's key. Launching a verified report
+  hands its node id to the launch, which then stops if the slug no longer
+  names that issue.
 
 ### Consequences
 
@@ -91,9 +100,15 @@ gave, `closedAt`, and the last 16 state changes.
 - Bad: a report is verified only after a read succeeds, so an issue that was
   transferred, or whose repository was renamed and then reused, before that
   first read stays `unknown`.
-- Bad: on a machine whose clock runs more than five minutes behind GitHub's,
-  inspan can't verify a report filed right after its issue, so the report
-  stays `unknown`, which is the safe way to fail.
+- Bad: a report sent more than an hour after its issue was filed, or from a
+  machine whose clock runs more than a minute behind GitHub's, can't be
+  verified, so it stays `unknown`, which is the safe way to fail.
+- Bad: a repository renamed into the slug, whose issue of that number GitHub
+  created in the hour before the report, still verifies. That window is the
+  risk left.
+- Neutral: a new report still matches a stored one by its slug, as before, so
+  a report of the new issue at a reused slug reads as already reported until
+  the reads can match reports by node id.
 - Neutral: no read runs yet, so every report reads `unknown` until the second
   change merges.
 
@@ -115,10 +130,12 @@ gave, `closedAt`, and the last 16 state changes.
 
 ### Also check the creation time on the first read
 
-- Good: an issue created after its report can't be the reported issue, so the
-  first read catches a reused slug.
-- Bad: the read has to ask for the issue's `createdAt`, and the check needs an
-  allowance for clock skew.
+- Good: an issue created after its report, or long before it, can't be the
+  reported issue, so the first read catches a reused slug and a repository
+  renamed into it.
+- Bad: the read has to ask for the issue's `createdAt`, the check needs an
+  allowance for clock skew, and a report sent long after its filing can't be
+  verified.
 
 ## More information
 
