@@ -5214,7 +5214,7 @@ impl Wf {
             interaction_mode: None,
             client_request_id: None,
         });
-        let (request_id, dispatch_namespace, held) =
+        let (request_id, dispatch_namespace, held, overridden) =
             self.mark_dispatching(label, launch.as_mut(), resolved.pick_hold(), after, seen).await?;
         tracing::info!(
             label,
@@ -5225,6 +5225,17 @@ impl Wf {
         let dispatched = std::time::Instant::now();
         let dispatch = match &launch {
             _ if !held => Dispatch::Refused(CONFIG_MOVED.into()),
+            Some(launch) if overridden => {
+                let mut before = |ns: Option<String>, expected: Option<String>| {
+                    self.store
+                        .pending_launch_target(label, &request_id, ns.as_deref(), expected.as_deref())
+                        .unwrap_or_else(|e| {
+                            tracing::warn!(label, "recording the launch target failed: {e:#}");
+                            false
+                        })
+                };
+                Dispatch::of(self.harness().launch_checked(launch, &mut before).await)
+            }
             Some(launch) => Dispatch::of(self.harness().launch_thread(launch).await),
             None => Dispatch::Refused(model.err().map(|e| e.to_string()).unwrap_or_default()),
         };
@@ -5235,7 +5246,7 @@ impl Wf {
             }
             Dispatch::Unconfirmed(why) => {
                 resolved.keep_pick();
-                if self.harness().launch_namespace() != dispatch_namespace {
+                if !overridden && self.harness().launch_namespace() != dispatch_namespace {
                     self.clear_launch_namespace(label, Some(&request_id)).await;
                 }
                 tracing::warn!(
@@ -5336,7 +5347,7 @@ impl Wf {
         pick: Option<PickHold>,
         after: &AfterLaunch,
         seen: Option<&ConfigSeen>,
-    ) -> Result<(String, Option<String>, bool)> {
+    ) -> Result<(String, Option<String>, bool, bool)> {
         let _g = self.lock.lock().await;
         let mut p = self
             .store
@@ -5348,7 +5359,7 @@ impl Wf {
         let _config = match seen {
             Some(seen) => match self.config_lock.try_lock() {
                 Ok(held) if !config_moved(seen) => Some(held),
-                _ => return Ok((request_id, None, false)),
+                _ => return Ok((request_id, None, false, false)),
             },
             None => None,
         };
@@ -5365,12 +5376,13 @@ impl Wf {
             stage: Some(LaunchStage::Dispatching),
             client_request_id: Some(request_id.clone()),
             launch_namespace: launch_namespace.clone(),
+            expected_thread: None,
             request,
             pick,
             after: (!after.is_empty()).then(|| after.clone()),
         };
         self.store.pending_put(&p)?;
-        Ok((request_id, launch_namespace, true))
+        Ok((request_id, launch_namespace, true, !p.launch.model_overrides.is_empty()))
     }
 
     async fn clear_launch_namespace(&self, label: &str, request_id: Option<&str>) {
@@ -5419,6 +5431,23 @@ impl Wf {
         matches!(self.thread_matches_launch(thread, expected_message).await, Ok(Some(_)))
     }
 
+    pub(crate) async fn matches_pending_ticket(&self, thread: &str, row: &Pending) -> Result<bool> {
+        if let Some(expected) = &row.launch.expected_thread {
+            return Ok(expected == thread);
+        }
+        if let Some(id) = &row.launch.client_request_id
+            && row.launch.launch_namespace == self.harness().launch_namespace()
+            && let Some(expected) = self.harness().expected_launch_id(id)
+            && expected != thread
+        {
+            return Ok(false);
+        }
+        let Some(message) = row.launch.request.as_ref().and_then(|r| r["message"].as_str()) else {
+            return Ok(false);
+        };
+        Ok(self.thread_matches_launch(thread, message.trim()).await?.is_some_and(|found| found.thread_id == thread))
+    }
+
     pub(crate) async fn ticket_models(&self, thread: &str) -> Result<ModelOverrides> {
         let guard = self.lock.lock().await;
         let Some(ln) = self.store.link_get(thread)?.filter(|l| !l.closed && l.parent == BOARD) else {
@@ -5430,10 +5459,7 @@ impl Wf {
         let rows = self.store.pending_all()?;
         drop(guard);
         for row in rows {
-            if provisional_models(&ln, &row)
-                && let Some(message) = row.launch.request.as_ref().and_then(|r| r["message"].as_str())
-                && self.thread_matches_launch(thread, message.trim()).await?.is_some()
-            {
+            if provisional_models(&ln, &row) && self.matches_pending_ticket(thread, &row).await? {
                 return Ok(row.launch.model_overrides);
             }
         }
@@ -5788,7 +5814,7 @@ impl Wf {
                     _ => None,
                 };
                 let ticket = &p.launch.model_overrides.ticket;
-                if moved.is_none() && ticket.inherits() {
+                if moved.is_none() && p.launch.model_overrides.is_empty() {
                     Dispatch::of(self.harness().launch_thread(launch).await)
                 } else {
                     match self.find_existing_launch_thread(&p, launch).await {
@@ -5812,7 +5838,17 @@ impl Wf {
                                     return;
                                 }
                                 (Some(why), _) => Dispatch::Refused(why),
-                                (None, _) => Dispatch::of(self.harness().launch_thread(launch).await),
+                                (None, _) => {
+                                    let mut same_target = |ns: Option<String>, expected: Option<String>| {
+                                        ns.is_some()
+                                            && ns == p.launch.launch_namespace
+                                            && p.launch
+                                                .expected_thread
+                                                .as_ref()
+                                                .is_none_or(|id| Some(id) == expected.as_ref())
+                                    };
+                                    Dispatch::of(self.harness().launch_checked(launch, &mut same_target).await)
+                                }
                             }
                         }
                     }
@@ -5877,7 +5913,8 @@ impl Wf {
                 self.rollback_resend(label, p.launch.client_request_id.as_deref(), &why).await;
             }
             Dispatch::Unconfirmed(why) => {
-                if self.harness().launch_namespace() != p.launch.launch_namespace {
+                if p.launch.model_overrides.is_empty() && self.harness().launch_namespace() != p.launch.launch_namespace
+                {
                     self.clear_launch_namespace(label, p.launch.client_request_id.as_deref()).await;
                 }
                 tracing::warn!(label, request = %request_id, "launch of {label}: T3 still did not confirm request {request_id}: {why}");
@@ -5941,7 +5978,26 @@ impl Wf {
             (Err(e), _) | (_, Err(e)) => return ExistingLaunch::Unknown(format!("reading store failed: {e:#}")),
         };
         let mut inconclusive: Option<String> = None;
-        if let Some(expected_message) = expected_message {
+        if let Some(expected) = &p.launch.expected_thread {
+            if known_other.contains(expected) {
+                return ExistingLaunch::Unknown("the expected thread is already linked to another launch".into());
+            }
+            match self.harness().read_thread(&ReadThread::latest(expected)).await {
+                Ok(read) if read.thread.id == *expected => {
+                    let th = read.thread;
+                    self.clear_resend_scan(p);
+                    return ExistingLaunch::Found(Launched {
+                        thread_id: th.id,
+                        link: th.link,
+                        status: (!th.status.is_empty()).then_some(th.status),
+                        run_id: th.latest_run_id,
+                    });
+                }
+                Ok(_) => return ExistingLaunch::Unknown("T3 returned a different thread".into()),
+                Err(e) if e.is_thread_not_found(expected) => {}
+                Err(e) => inconclusive = Some(e.to_string()),
+            }
+        } else if let Some(expected_message) = expected_message {
             for id in exact_links {
                 match self.thread_matches_launch(&id, expected_message).await {
                     Ok(Some(found)) => {
@@ -5963,7 +6019,9 @@ impl Wf {
         let fallback_defer_reason = match p.launch.client_request_id.as_deref().filter(|s| !s.is_empty()) {
             Some(request_id) => match self.harness().launch_status_with_namespace(request_id).await {
                 Ok((LaunchStatus::Found(found), _)) => {
-                    if known_other.contains(&found.thread_id) {
+                    if known_other.contains(&found.thread_id)
+                        || p.launch.expected_thread.as_ref().is_some_and(|id| *id != found.thread_id)
+                    {
                         return ExistingLaunch::Unknown(format!(
                             "launch status returned thread {} already linked to another launch",
                             found.thread_id
@@ -6040,6 +6098,9 @@ impl Wf {
             },
             None => "launch has no clientRequestId; deferring rollback after negative thread list scan".into(),
         };
+        if p.launch.expected_thread.is_some() {
+            return ExistingLaunch::UnverifiedMiss(fallback_defer_reason);
+        }
         if launch_id.is_none() {
             return ExistingLaunch::Unknown("launch has no launchId".into());
         }

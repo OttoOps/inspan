@@ -988,8 +988,16 @@ async fn launch_overrides_reconcile_before_resending_and_recheck_the_stored_pick
             }
             s.h.app.wf.resume_launches().await.unwrap();
             let sends = s.h.fake.calls().iter().filter(|c| *c == "t3_thread_launch").count();
-            assert_eq!(sends, if available { 2 } else { 1 });
             let rows = s.h.app.store.pending_all().unwrap();
+            if !accepted && status == "new session" {
+                assert_eq!(sends, 1);
+                assert!(rows[0].thread.is_none());
+                let retried =
+                    s.h.app.wf.retry_launch(&rows[0].label, rows[0].launch_id.as_deref().unwrap()).await.unwrap();
+                assert_eq!(retried["launch"]["instanceId"], "second", "{retried}");
+                continue;
+            }
+            assert_eq!(sends, if available { 2 } else { 1 });
             if accepted || available {
                 assert_eq!(rows[0].thread.as_deref(), Some("launch:1"));
                 assert_eq!(s.h.fake.launched()[0]["modelSelection"]["instanceId"], "second");
@@ -1030,5 +1038,61 @@ async fn launch_overrides_allow_equivalent_t3_worker_selections() {
             )
             .await;
         assert!(!attempt.is_error, "{}", attempt.text);
+    }
+}
+
+#[tokio::test]
+async fn launch_overrides_do_not_follow_a_copied_join_before_confirmation() {
+    use inspan::fake::{Gate, Rule};
+    let s = override_board().await;
+    let gate = Gate::new();
+    s.h.fake.fault(Rule::on("t3_thread_launch").gate_after_effect(&gate));
+    let launch = submit_launch(&s, json!(["acme/widgets#6"]), json!({"worker":specific("second")}));
+    let (results, ()) = tokio::join!(launch, async {
+        gate.arrived().await;
+        let message = s.h.fake.launched()[0]["message"].as_str().unwrap().to_string();
+        let join = message.lines().find(|l| l.starts_with("async () =>") && l.contains("wf.join(")).unwrap();
+        s.h.fake.put(inspan::fake::thread("copy", "idle", T0));
+        s.h.fake.set_items(
+            "copy",
+            vec![json!({"type":"user_message","position":0,"sourceThreadId":"copy",
+            "visibility":"local","textTruncated":false,"text":message})],
+        );
+        let copied = s.h.exec_as("copy", join).await;
+        assert!(err_text(&copied).contains("does not match the pending launch"), "{}", copied.text);
+        assert!(s.h.app.store.link_get("copy").unwrap().is_none());
+        let real = s.h.exec_as("launch:1", join).await;
+        assert!(!real.is_error, "{}", real.text);
+        let slot = s.h.wf("launch:1", "slot", json!({"name":"models"})).await;
+        assert_eq!(slot["worker"]["modelSelection"]["instanceId"], "second");
+        gate.release();
+    });
+    assert_eq!(results[0]["thread"], "launch:1", "{results}");
+    assert!(s.h.app.store.pending_all().unwrap().is_empty());
+    assert_eq!(launch_worker(&s, "launch:1").await["instanceId"], "second");
+}
+
+#[tokio::test]
+async fn launch_overrides_never_replay_an_archived_ticket_in_a_new_namespace() {
+    use inspan::fake::{Failure, Rule};
+    for known in [true, false] {
+        let s = override_board().await;
+        s.h.fake.fault(Rule::on("t3_thread_launch").call(1).fail_after_effect(Failure::down("lost reply")));
+        let result =
+            submit_launch(&s, json!(["acme/widgets#1"]), json!({"ticket":{"mode":"pool","pool":"team"}})).await;
+        assert_eq!(result[0]["pending"], true);
+        let mut row = s.h.app.store.pending_all().unwrap().pop().unwrap();
+        if known {
+            row.launch.expected_thread = Some("launch:1".into());
+            s.h.app.store.pending_put(&row).unwrap();
+        }
+        s.h.fake.archive("launch:1");
+        s.h.fake.renew_session();
+        s.h.app.wf.resume_launches().await.unwrap();
+        assert_eq!(s.h.fake.calls().iter().filter(|c| *c == "t3_thread_launch").count(), 1);
+        assert_eq!(s.h.fake.launched().len(), 1);
+        assert_eq!(s.h.app.store.picks("team", 10).unwrap().len(), 1);
+        let row = s.h.app.store.pending_all().unwrap().pop().unwrap();
+        assert_eq!(row.thread.as_deref(), known.then_some("launch:1"));
     }
 }
