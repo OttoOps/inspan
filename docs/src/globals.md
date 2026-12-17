@@ -939,6 +939,40 @@ stays in `blocked` with `moreBlockers: true`. When `gh` can't read an
 explicitly configured repo, or cannot read any discovered repo, the call throws
 and names the repo.
 
+Every issue in `queue`, `blocked` and `skipped` also carries `wait`, the one
+reason it is not running yet, worked out from the same plan the next flow
+pass runs. It names no start time: the planner launches when a slot opens,
+not at a time it can promise.
+
+| Field | Holds |
+|---|---|
+| `kind` | What holds it. Ready issues: `starts` (the next pass launches it, `launch: "auto"`), `offerNext` (the next pass raises its launch card), `offered` (a launch card holds a slot for it), `launching` (its launch is under way), `parentHeld` (its parent has a ticket or a launch under way, and the flow holds sub-issues until that ticket closes), `manual` (`launch: "off"`; `capFull` instead while `maxTicketsTotal` would refuse a manual launch), `flowFull` (`flow.maxTickets` is full), `capFull` (`maxTicketsTotal` or `maxActiveWork` is full), `queued` (the issues picked ahead of it, run starts included, or the launch cards that hold the free slots, take them), `conflict` (`flow.serializeFileConflicts` keeps it from launching beside an issue picked or offered this pass), `runStarts`, `runSlot` (its run's `slots` are full, counting the members the next pass launches into it), `runPaused`, `runHeld` (an active run holds a nested epic until the run ends, or a cancelled run could not take off its flow opt-in) and `runStalled`. Blocked issues: `blocker`, `prStack`, `fileConflict`, `moreBlockers`, `unresolved`, `blockedLabel`, `external` and `cycle`. Skipped issues: `skipped`. A member of an active or paused run whose ticket closed while its issue is still open shows `runStalled` in any list. |
+| `actor` | Who acts next: `person`, `planner` (the flow acts on its own), `work` (other tickets, workers or issues have to finish) or `nobody` (the launch is already under way). Only `person` needs anyone to act. |
+| `hold` | `enforced` when the planner will not launch it until the hold lifts, `none` when nothing holds it. |
+| `next` | The event that moves it on, in a sentence. A `starts` or `offerNext` holds only while the slot stays free when the next pass runs. |
+| `targets` | What to open to act on it or watch it, each with `kind`: `card` (`id`), `issue` (`repo`, `number`, `label`, `url`, always with the full `repo`), `run` (`id`, `state`) or `setting` (`key`: `flow.launch`, `flow.maxTickets`, `maxTicketsTotal` or `maxActiveWork`). |
+| `advisory` | Issues it shares an advisory `codeDep` edge with, or a `fileConflict` edge while `flow.serializeFileConflicts` is off. They hold nothing. Only with `{ graph: true }`, and left out when empty. |
+
+`capacity` splits the room the flow has, with each count apart:
+
+| Field | Holds |
+|---|---|
+| `flow` | `used`, `cap` and `free` for `flow.maxTickets`: the ordinary flow room, `active` and the flow launches under way against `maxTickets`. |
+| `tickets` | The [ticket cap](config.md#the-ticket-cap): open tickets, with pending launches and leaving out epic watchers, against `maxTicketsTotal`. |
+| `execution` | The [execution slots](config.md#execution-slots) in use against `maxActiveWork`. |
+| `room` | The smaller of `tickets.free` and `execution.free`: what the global caps leave for flow runs and picks. |
+| `free` | What the ordinary flow can start now: `flow.free` limited by `room`. It can sit below the top-level `free`, which leaves out launches under way. |
+| `heldBy` | `flow`, `tickets` or `execution` when that limit is what leaves `free` below the flow's own room, else `null`. |
+| `runningWorkers` | Workers running now, as the telemetry line counts them. |
+| `pendingLaunches` | Ticket launches not yet joined, which `tickets` and `execution` already count. A worker not yet joined counts in `execution` only. |
+| `watchers` | Epic watcher tickets, which neither cap counts. |
+| `offers` | Open launch cards, with `launch: "ask"`. |
+| `eligible` | Ready issues the ordinary flow may launch: the queue less the issues a flow run holds and the launches under way, and `0` with `launch: "off"`. A full cap and `eligible: 0` can both hold. |
+| `runs` | Each active or paused [flow run](#flow-runs): `id`, `state`, its `slots`, the `busy` members with a ticket, and `free`. Empty while the flow is off. |
+
+`capacity` is there even while the flow is off, with `flow` at `0`. A
+`stale` view keeps the `wait` and `capacity` it had at `syncedAt`.
+
 `wf.flow({ graph: true })` also returns `graph`, the dependency graph the
 board reads from `GET /api/flow`, even when `config.json` has no `flow` block.
 It reads every open issue, its body and open pull requests across covered

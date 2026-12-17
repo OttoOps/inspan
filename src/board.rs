@@ -1986,6 +1986,8 @@ pub(crate) fn latest<'a>(stamps: impl IntoIterator<Item = &'a str>) -> Option<&'
 pub(crate) struct SlotCounts {
     pub open: usize,
     pub active: usize,
+    pub launching: usize,
+    pub watchers: usize,
 }
 
 pub(crate) fn capacity_of(used: SlotCounts, cap: usize, active_cap: usize, tree: &[Value], cards: &[Card]) -> Capacity {
@@ -5000,16 +5002,17 @@ impl Wf {
         let held =
             |c: &Claimed| links.iter().any(|l| holds(c, &l.identity)) || pending.iter().any(|p| holds(c, &p.identity));
         let claimed = self.claimed_launches(own.claims()).iter().filter(|c| !held(c)).count();
-        let (mut tickets, mut active) = (0, 0);
+        let (mut tickets, mut active, mut watchers) = (0, 0, 0);
         for l in &links {
             if self.watches_run(l, watch) {
+                watchers += 1;
                 continue;
             }
             tickets += 1;
             active += self.ticket_slots(l, watch, &all_pending)?;
         }
         let launching = pending.len() + claimed;
-        Ok(SlotCounts { open: tickets + launching, active: active + launching })
+        Ok(SlotCounts { open: tickets + launching, active: active + launching, launching, watchers })
     }
 
     fn ticket_slots(&self, ticket: &Link, watch: &RunWatch, all_pending: &[Pending]) -> Result<usize> {

@@ -717,7 +717,9 @@ async fn with_no_flow_block_the_flow_is_off_and_reads_nothing() {
     assert_eq!(
         f,
         json!({"enabled": false, "launch": null, "maxTickets": 0, "maxTicketsTotal": 8, "active": 0, "free": 0, "running": [], "queue": [], "blocked": [],
-               "skipped": []})
+               "skipped": [], "capacity": {"flow": {"used": 0, "cap": 0, "free": 0}, "tickets": {"used": 0, "cap": 8, "free": 8},
+               "execution": {"used": 0, "cap": 8, "free": 8}, "room": 8, "free": 0, "heldBy": null, "runningWorkers": 0,
+               "pendingLaunches": 0, "watchers": 0, "offers": 0, "eligible": 0, "runs": []}})
     );
     assert_eq!(graph(&h).await["graph"], json!({"nodes": [], "edges": [], "warnings": []}));
     assert!(h.github.calls().is_empty());
@@ -10072,10 +10074,14 @@ async fn the_board_flow_serves_the_last_good_view_as_stale_when_github_fails() {
 
     h.clock.advance_minutes(30);
     h.github.fault(Rule::on("flowIssues").fail(Failure::refused("GitHub is down")));
+    ticket(&h, "mcp:t8", "widgets#8").await;
+    ticket(&h, "mcp:t9", "widgets#9").await;
     let cached = h.app.wf.flow_board(false).await.unwrap();
     assert_eq!(cached["stale"], true, "{cached}");
     assert_eq!(cached["syncedAt"], synced);
     assert_eq!(labels(&cached["queue"]), ["widgets#1"]);
+    assert_eq!(cached["capacity"], fresh["capacity"], "capacity stays as of syncedAt: {cached}");
+    assert_eq!(cached["queue"][0]["wait"], fresh["queue"][0]["wait"], "{cached}");
 
     h.github.clear_faults();
     let again = h.app.wf.flow_board(false).await.unwrap();
@@ -12956,4 +12962,249 @@ async fn a_flow_launch_resend_refuses_when_the_issue_node_moved() {
     assert!(h.fake.launched().is_empty(), "flow resend must not launch for another issue");
     assert!(h.app.store.pending_all().unwrap().is_empty(), "pending launch must roll back");
     assert!(!h.github.operations().contains(&"setIssueStatus".to_string()), "no Status write");
+}
+
+fn wait_of<'a>(list: &'a Value, repo: &str, number: u64) -> &'a Value {
+    let item = list.as_array().unwrap().iter().find(|i| i["repo"] == repo && i["number"] == number);
+    &item.unwrap_or_else(|| panic!("{repo}#{number} is not listed: {list}"))["wait"]
+}
+
+fn setting(key: &str) -> Value {
+    json!([{"kind": "setting", "key": key}])
+}
+
+fn issue_target(repo: &str, number: u64) -> Value {
+    let short = repo.rsplit_once('/').unwrap().1;
+    json!({"kind": "issue", "repo": repo, "number": number, "label": format!("{short}#{number}"),
+           "url": format!("https://github.com/{repo}/issues/{number}")})
+}
+
+#[tokio::test]
+async fn each_waiting_flow_item_names_its_next_event_who_acts_and_its_target() {
+    let h = flowing(2);
+    issue(&h, REPO, 1, &[FLOW, "priority: high"], 1);
+    issue(&h, REPO, 2, &[FLOW], 2);
+    issue(&h, REPO, 3, &[FLOW], 3);
+    issue(&h, REPO, 4, &[FLOW, "blocked: external"], 4);
+    issue(&h, REPO, 5, &[FLOW], 5);
+    issue(&h, REPO, 6, &[], 6);
+    h.github.set_blockers(REPO, 5, &[(REPO, 6)]);
+    ticket(&h, "mcp:t9", "widgets#9").await;
+
+    let f = flow(&h).await;
+    let w = wait_of(&f["queue"], REPO, 1);
+    assert_eq!((&w["kind"], &w["actor"], &w["hold"]), (&json!("offerNext"), &json!("planner"), &json!("none")), "{w}");
+    assert_eq!(w["targets"], json!([issue_target(REPO, 1)]));
+    let w = wait_of(&f["queue"], REPO, 2);
+    assert_eq!((&w["kind"], &w["actor"], &w["hold"]), (&json!("queued"), &json!("work"), &json!("enforced")), "{w}");
+    assert_eq!(w["targets"], json!([issue_target(REPO, 1)]));
+
+    let card = next(&h).await["picked"][0]["card"].as_str().unwrap().to_string();
+    let f = flow(&h).await;
+    let w = wait_of(&f["queue"], REPO, 1);
+    assert_eq!((&w["kind"], &w["actor"]), (&json!("offered"), &json!("person")), "{w}");
+    assert_eq!(w["targets"], json!([{"kind": "card", "id": card}]));
+    let w = wait_of(&f["queue"], REPO, 3);
+    assert_eq!((&w["kind"], &w["actor"]), (&json!("queued"), &json!("person")), "{w}");
+    assert_eq!(w["targets"], json!([{"kind": "card", "id": card}]), "the offer, not ranked work, holds the slot");
+    let w = wait_of(&f["blocked"], REPO, 4);
+    assert_eq!((&w["kind"], &w["actor"]), (&json!("external"), &json!("person")), "{w}");
+    assert_eq!(w["targets"], json!([issue_target(REPO, 4)]));
+    let w = wait_of(&f["blocked"], REPO, 5);
+    assert_eq!((&w["kind"], &w["actor"], &w["hold"]), (&json!("blocker"), &json!("work"), &json!("enforced")), "{w}");
+    assert_eq!(w["targets"], json!([issue_target(REPO, 6)]));
+    assert_eq!(w["next"], "widgets#6 closes");
+    let c = &f["capacity"];
+    assert_eq!(c["flow"], json!({"used": 1, "cap": 2, "free": 1}), "{c}");
+    assert_eq!(
+        (&c["offers"], &c["eligible"], &c["free"], &c["heldBy"]),
+        (&json!(1), &json!(3), &json!(1), &Value::Null)
+    );
+
+    h.app.wf.answer(&card, "skip").await.unwrap();
+    let f = flow(&h).await;
+    let w = wait_of(&f["skipped"], REPO, 1);
+    assert_eq!((&w["kind"], &w["actor"]), (&json!("skipped"), &json!("person")), "{w}");
+    assert_eq!(w["targets"], json!([issue_target(REPO, 1)]));
+    for list in ["queue", "blocked", "skipped"] {
+        for i in f[list].as_array().unwrap() {
+            assert!(i["wait"]["kind"].is_string(), "{list} item without a wait reason: {i}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_busy_flow_holds_ready_work_on_its_own_limit_and_counts_pending_launches() {
+    let h = flowing_with(2, "auto");
+    issue(&h, REPO, 2, &[FLOW], 2);
+    issue(&h, REPO, 3, &[FLOW], 3);
+    ticket(&h, "mcp:t1", "widgets#1").await;
+    let params = h.app.wf.config().link_params("overseer", "ticket").unwrap();
+    h.app
+        .store
+        .pending_put(&Pending {
+            parent: BOARD.into(),
+            label: "tools#9".into(),
+            role: "ticket".into(),
+            params,
+            at: T0.into(),
+            reported: false,
+            thread: None,
+            link: None,
+            project: None,
+            identity: Default::default(),
+            brief: None,
+            nudged: None,
+            unlinked: false,
+            launch: Default::default(),
+            launch_id: None,
+            profile: None,
+        })
+        .unwrap();
+
+    let f = flow(&h).await;
+
+    for n in [2, 3] {
+        let w = wait_of(&f["queue"], REPO, n);
+        assert_eq!((&w["kind"], &w["actor"], &w["hold"]), (&json!("flowFull"), &json!("work"), &json!("enforced")));
+        assert_eq!(w["targets"], setting("flow.maxTickets"));
+    }
+    let c = &f["capacity"];
+    assert_eq!(c["flow"], json!({"used": 2, "cap": 2, "free": 0}), "{c}");
+    assert_eq!(c["tickets"], json!({"used": 2, "cap": 8, "free": 6}), "{c}");
+    assert_eq!(c["execution"], json!({"used": 2, "cap": 8, "free": 6}), "{c}");
+    assert_eq!(
+        (&c["pendingLaunches"], &c["heldBy"], &c["free"], &c["room"]),
+        (&json!(1), &json!("flow"), &json!(0), &json!(6))
+    );
+    assert_eq!(c["eligible"], 2);
+}
+
+#[tokio::test]
+async fn a_full_cap_and_zero_eligible_work_are_reported_together() {
+    let h = capped(2, 2, "auto");
+    ticket(&h, "mcp:t8", "gadgets#8").await;
+    ticket(&h, "mcp:t9", "other#9").await;
+
+    let s = crate::board::start(h).await;
+    let f = s.get("/api/flow").await;
+
+    assert_eq!((&f["queue"], &f["free"]), (&json!([]), &json!(0)), "{f}");
+    let c = &f["capacity"];
+    assert_eq!(c["tickets"], json!({"used": 2, "cap": 2, "free": 0}), "{c}");
+    assert_eq!(c["execution"], json!({"used": 2, "cap": 2, "free": 0}), "{c}");
+    assert_eq!(c["flow"], json!({"used": 0, "cap": 2, "free": 2}), "{c}");
+    assert_eq!(
+        (&c["heldBy"], &c["room"], &c["eligible"], &c["offers"]),
+        (&json!("tickets"), &json!(0), &json!(0), &json!(0))
+    );
+
+    issue(&s.h, REPO, 1, &[FLOW], 1);
+    let f = flow(&s.h).await;
+    let w = wait_of(&f["queue"], REPO, 1);
+    assert_eq!((&w["kind"], &w["actor"]), (&json!("capFull"), &json!("work")), "{w}");
+    assert_eq!(w["targets"], setting("maxTicketsTotal"));
+    assert_eq!(f["capacity"]["eligible"], 1);
+}
+
+#[tokio::test]
+async fn with_launch_off_ready_work_waits_on_a_person_and_nothing_is_eligible() {
+    let h = flowing_with(1, "off");
+    issue(&h, REPO, 1, &[FLOW], 1);
+
+    let f = flow(&h).await;
+
+    let w = wait_of(&f["queue"], REPO, 1);
+    assert_eq!((&w["kind"], &w["actor"], &w["hold"]), (&json!("manual"), &json!("person"), &json!("enforced")));
+    assert_eq!(w["targets"], setting("flow.launch"));
+    assert_eq!((&f["capacity"]["eligible"], &f["capacity"]["free"]), (&json!(0), &json!(1)));
+
+    let full = capped(1, 1, "off");
+    issue(&full, REPO, 1, &[FLOW], 1);
+    ticket(&full, "mcp:t8", "gadgets#8").await;
+    let w = &flow(&full).await["queue"][0]["wait"];
+    assert_eq!((&w["kind"], &w["actor"]), (&json!("capFull"), &json!("work")), "a manual launch would be refused: {w}");
+    assert_eq!(w["targets"], setting("maxTicketsTotal"));
+
+    let off = flow(&H::new()).await;
+    assert_eq!(off["enabled"], false);
+    assert_eq!(off["capacity"]["flow"], json!({"used": 0, "cap": 0, "free": 0}));
+    assert_eq!((&off["capacity"]["eligible"], &off["capacity"]["heldBy"]), (&json!(0), &Value::Null));
+}
+
+#[tokio::test]
+async fn equal_issue_numbers_in_two_repositories_keep_their_own_wait_reasons() {
+    let h = flowing(1);
+    issue(&h, REPO, 7, &[FLOW], 1);
+    issue(&h, TOOLS, 7, &[FLOW], 2);
+    issue(&h, REPO, 8, &[FLOW], 3);
+    issue(&h, TOOLS, 8, &[], 4);
+    h.github.set_blockers(REPO, 8, &[(TOOLS, 8)]);
+
+    let card = next(&h).await["picked"][0]["card"].as_str().unwrap().to_string();
+    let f = flow(&h).await;
+
+    let w = wait_of(&f["queue"], REPO, 7);
+    assert_eq!((&w["kind"], &w["targets"]), (&json!("offered"), &json!([{"kind": "card", "id": card}])), "{w}");
+    assert_eq!(wait_of(&f["queue"], TOOLS, 7)["kind"], "queued");
+    let w = wait_of(&f["blocked"], REPO, 8);
+    assert_eq!(w["targets"], json!([issue_target(TOOLS, 8)]), "{w}");
+    assert_eq!(w["next"], "tools#8 closes");
+}
+
+#[tokio::test]
+async fn a_run_member_waits_on_its_run_slot_and_then_on_the_paused_run() {
+    let h = flowing(1);
+    issue(&h, REPO, 1, &[LANE], 1);
+    issue(&h, REPO, 2, &[LANE], 2);
+    result(&h.exec("async () => wf.flow.start({ lane: 'alpha' })").await);
+    assert_eq!(titles(&h), ["widgets#1: Issue 1"]);
+
+    let f = flow(&h).await;
+    let w = wait_of(&f["queue"], REPO, 2);
+    assert_eq!((&w["kind"], &w["actor"]), (&json!("runSlot"), &json!("work")), "{w}");
+    assert_eq!(w["targets"], json!([{"kind": "run", "id": "run-1", "state": "active"}]));
+    assert_eq!(f["capacity"]["runs"], json!([{"id": "run-1", "state": "active", "slots": 1, "busy": 1, "free": 0}]));
+    assert_eq!(f["capacity"]["eligible"], 0, "the run, not the ordinary flow, launches its members");
+
+    result(&h.exec("async () => wf.flow.pause({ run: 'run-1' })").await);
+    let f = flow(&h).await;
+    let w = wait_of(&f["queue"], REPO, 2);
+    assert_eq!((&w["kind"], &w["actor"]), (&json!("runPaused"), &json!("person")), "{w}");
+    assert_eq!(w["targets"], json!([{"kind": "run", "id": "run-1", "state": "paused"}]));
+}
+
+#[tokio::test]
+async fn an_automatic_pick_names_the_issue_the_next_pass_launches() {
+    let h = flowing_with(2, "auto");
+    issue(&h, TOOLS, 3, &[FLOW], 1);
+
+    let f = flow(&h).await;
+
+    let w = wait_of(&f["queue"], TOOLS, 3);
+    assert_eq!((&w["kind"], &w["actor"], &w["hold"]), (&json!("starts"), &json!("planner"), &json!("none")), "{w}");
+    assert_eq!(w["targets"], json!([issue_target(TOOLS, 3)]));
+    assert!(!w["next"].as_str().unwrap().contains(':'), "no start time is promised: {w}");
+}
+
+#[tokio::test]
+async fn a_stalled_member_of_a_paused_run_still_waits_on_a_person_to_close_or_relaunch_it() {
+    let h = flowing(2);
+    issue(&h, REPO, 1, &[LANE], 1);
+    result(&h.exec("async () => wf.flow.start({ lane: 'alpha' })").await);
+    h.wf("launch:1", "join", json!({"parent": BOARD, "label": "widgets#1", "role": "ticket"})).await;
+    h.wf("launch:1", "send", json!({"kind": "handoff", "body": "merged, issue left open"})).await;
+    reconcile(&h).await;
+    result(&h.exec("async () => wf.flow.pause({ run: 'run-1' })").await);
+
+    let f = flow(&h).await;
+
+    let w = ["queue", "blocked", "skipped"]
+        .iter()
+        .flat_map(|l| f[*l].as_array().unwrap())
+        .find(|i| i["repo"] == REPO && i["number"] == 1)
+        .map(|i| &i["wait"])
+        .unwrap_or_else(|| panic!("widgets#1 is not listed: {f}"));
+    assert_eq!((&w["kind"], &w["actor"]), (&json!("runStalled"), &json!("person")), "{w}");
+    assert_eq!(w["targets"], json!([issue_target(REPO, 1), {"kind": "run", "id": "run-1", "state": "paused"}]));
 }

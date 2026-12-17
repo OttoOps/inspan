@@ -39,6 +39,7 @@ mod flow_git;
 mod flow_rollup;
 pub mod flow_run;
 pub mod flow_triage;
+mod flow_wait;
 pub mod github;
 pub mod github_app;
 pub mod github_host;

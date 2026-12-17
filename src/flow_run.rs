@@ -20,6 +20,7 @@ pub const RUN_WAITING: &str = "waiting";
 pub const RUN_SKIPPED: &str = "skipped";
 pub const RUN_DONE: &str = "done";
 pub const RUN_STALLED: &str = "stalled";
+pub(crate) const RUN_CONFLICT_WHY: &str = "Waits for a launch that changes the same files";
 const STALLED_WHY: &str = "Its ticket closed while the issue is still open";
 const FLOW_OFF: &str = "the flow is off: the config sets no flow.maxTickets";
 const KEEP_FINISHED: usize = 10;
@@ -817,7 +818,7 @@ fn not_listed(
     }
 }
 
-fn cycle_keys(view: &FlowView) -> HashSet<String> {
+pub(crate) fn cycle_keys(view: &FlowView) -> HashSet<String> {
     let edges: Vec<(String, String)> = view
         .blocked
         .iter()
@@ -875,7 +876,7 @@ pub(crate) fn plan_run(members: &[RunIssue], inputs: RunPlanInputs<'_>, chosen: 
         } else if start.len() >= room {
             RunEntry::new((*m).clone(), RUN_READY, "Waits for a free run slot")
         } else if conflicts_with_any(&k, chosen, conflicts) {
-            RunEntry::new((*m).clone(), RUN_READY, "Waits for a launch that changes the same files")
+            RunEntry::new((*m).clone(), RUN_READY, RUN_CONFLICT_WHY)
         } else {
             chosen.insert(k.clone());
             start.push(i.clone());
