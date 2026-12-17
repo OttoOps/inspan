@@ -45,6 +45,8 @@ Reports about these components belong here:
 - The upstream MCP clients (stdio and Streamable HTTP), and the handling of
   `${env:}` and `${file:}` secret references.
 - The Open VSX theme proxy: its outbound requests and the VSIX reader.
+- The TypeSafe client: its outbound requests and the handling of the
+  `typesafe.apiKey` reference.
 - `deploy/install.sh` and the service units it installs.
 
 In scope, for example:
@@ -59,6 +61,10 @@ In scope, for example:
 - A theme search or install that makes the service connect to a host other
   than `open-vsx.org` or `openvsx.eclipsecontent.org`, or a VSIX that gets
   past the archive limits.
+- The TypeSafe API key leaking through logs, errors, `inspan doctor`, the
+  board or a settings response, a key written into the config being accepted,
+  or a TypeSafe request reaching a host other than `api.typesafe.ai` or
+  `api.us.typesafe.ai`.
 - Resource exhaustion that gets past the configured CPU, memory, timeout and
   output limits.
 
