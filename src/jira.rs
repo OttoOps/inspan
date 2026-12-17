@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use anyhow::{Result, anyhow};
 use jiff::Timestamp;
-use serde::Serialize;
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncReadExt};
 
@@ -28,6 +28,7 @@ pub const MAX_RELATED: usize = 200;
 pub const MAX_CACHED: usize = 256;
 
 static READS: AtomicU64 = AtomicU64::new(0);
+pub const NO_TOKEN: &str = "it found no API token for this login in .netrc or the system keychain";
 
 #[derive(Clone, Copy, Debug)]
 pub struct Access<'a> {
@@ -277,7 +278,7 @@ fn failure(stderr: &str) -> &'static str {
     if has(&["Missing configuration file"]) {
         "its config file is missing; run its init, or set trackers.sites.<site>.config"
     } else if has(&["needs a Jira API token"]) {
-        "it found no API token for this login in .netrc or the system keychain"
+        NO_TOKEN
     } else if has(&["x509:", "certificate"]) {
         "the Jira server's certificate was not trusted"
     } else if has(&[
@@ -339,7 +340,7 @@ pub fn resolve(raw: &str, trackers: &TrackersConfig) -> Result<Resolved> {
     Ok(Resolved::Found(Target { url: browse_url(&origin, &issue.key), id: JiraRef { site, key: issue.key } }))
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Verdict {
     Complete,
@@ -348,7 +349,7 @@ pub enum Verdict {
     Stale,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Reason {
     Unmapped,
@@ -361,7 +362,7 @@ pub enum Reason {
     Requested,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum GapKind {
     Truncated,
@@ -374,17 +375,35 @@ pub struct Gap {
     pub why: GapKind,
 }
 
+const GAP_FIELDS: [&str; 8] =
+    ["summary", "description", "status", "status.category", "parent", "subtasks", "links", "response"];
+
+impl<'de> Deserialize<'de> for Gap {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Gap, D::Error> {
+        #[derive(Deserialize)]
+        struct Named {
+            field: String,
+            why: GapKind,
+        }
+        let Named { field, why } = Named::deserialize(d)?;
+        let Some(field) = GAP_FIELDS.iter().find(|f| **f == field) else {
+            return Err(serde::de::Error::custom(format!("unknown gap field {field:?}")));
+        };
+        Ok(Gap { field, why })
+    }
+}
+
 impl Gap {
-    fn absent(field: &'static str) -> Gap {
+    pub(crate) fn absent(field: &'static str) -> Gap {
         Gap { field, why: GapKind::Absent }
     }
 
-    fn truncated(field: &'static str) -> Gap {
+    pub(crate) fn truncated(field: &'static str) -> Gap {
         Gap { field, why: GapKind::Truncated }
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
     pub name: String,
@@ -392,7 +411,7 @@ pub struct Status {
     pub category: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Related {
     pub key: String,
@@ -403,14 +422,14 @@ pub struct Related {
     pub status: Option<Status>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Direction {
     Inward,
     Outward,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IssueLink {
     pub kind: String,
@@ -420,14 +439,14 @@ pub struct IssueLink {
     pub issue: Related,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Format {
     Wiki,
     Adf,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Ticket {
     pub summary: Option<String>,
@@ -440,7 +459,7 @@ pub struct Ticket {
     pub links: Vec<IssueLink>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JiraRead {
     pub site: Option<String>,
@@ -451,7 +470,7 @@ pub struct JiraRead {
     pub reason: Option<Reason>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gaps: Vec<Gap>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fetched_at: Option<String>,
@@ -506,19 +525,6 @@ impl Via {
             Via::Connector => "the agent's Jira connector failed",
         }
     }
-
-    fn answered_from(self, issue: &Value, from: Option<&str>, site: &str) -> bool {
-        match (self, from) {
-            (_, Some(from)) if from == site => true,
-            (Via::Connector, Some(from)) => from.starts_with(crate::jira_connector::ATLASSIAN_GATEWAY),
-            (Via::Connector, None) => issue.get("self").is_none_or(Value::is_null),
-            (Via::Cli, _) => false,
-        }
-    }
-}
-
-pub(crate) fn next_read() -> u64 {
-    READS.fetch_add(1, Ordering::Relaxed)
 }
 
 #[derive(Clone, Debug)]
@@ -564,10 +570,10 @@ impl Target {
         }
     }
 
-    pub(crate) fn stale(&self, cached: Cached, reason: Reason, detail: String, now: Timestamp) -> JiraRead {
+    fn stale(&self, cached: Cached, detail: String, now: Timestamp) -> JiraRead {
         let age = now.duration_since(cached.at).as_secs().max(0) as u64;
         JiraRead {
-            reason: Some(reason),
+            reason: Some(Reason::Unreachable),
             detail: Some(detail),
             gaps: cached.gaps,
             fetched_at: Some(iso(cached.at)),
@@ -592,7 +598,7 @@ impl Wf {
     }
 
     pub async fn read_jira_for(&self, raw: &str, asker: Option<&str>) -> Result<JiraRead> {
-        let seq = next_read();
+        let seq = READS.fetch_add(1, Ordering::Relaxed);
         let mut seen = self.config.subscribe();
         let config = seen.borrow_and_update().clone();
         let target = match resolve(raw, &config.trackers)? {
@@ -619,18 +625,18 @@ impl Wf {
                 );
                 return self.no_jira_access(&target, detail, asker).await;
             }
-            Bound::Elsewhere(other) => {
-                let other = other.as_ref().map_or_else(
-                    || {
-                        "no server it can read (it must be YAML with one `server` key and at most one `login` key)"
-                            .to_string()
-                    },
-                    |s| format!("server {s}"),
+            Bound::Elsewhere(None) => {
+                let detail = format!(
+                    "the Jira CLI config file for {site} names no server it can read (it must be YAML with one `server` key and at most one `login` key), so nothing was sent; point trackers.sites.{site}.config at a config for {site}"
                 );
+                return self.no_jira_access(&target, detail, asker).await;
+            }
+            Bound::Elsewhere(Some(other)) => {
+                let other = format!("server {other}");
                 let detail = format!(
                     "the Jira CLI config file for {site} names {other}, so nothing was sent; point trackers.sites.{site}.config at a config for {site}"
                 );
-                self.forget_jira(&target.id);
+                self.forget_jira(&target.id)?;
                 return Ok(target.inaccessible(Reason::WrongSite, detail));
             }
         };
@@ -650,8 +656,12 @@ impl Wf {
             return self.no_jira_access(&target, detail, asker).await;
         }
         let via = format!("{}\0{}\0{:x}", to.cli, config_path.display(), fingerprint(&snapshot.text));
-        self.forget_jira_unless(&target.id, &via);
+        self.forget_jira_unless(&target.id, &via)?;
         let fetched = jira.view(to, &target.id.key, snapshot).await;
+        if fetched == Fetched::Failed(NO_TOKEN) {
+            let detail = format!("the Jira CLI for {site} failed: {NO_TOKEN}");
+            return self.no_jira_access(&target, detail, asker).await;
+        }
         let rebound = jira.bind(to).await;
         let settled = rebound == bound && !seen.has_changed().unwrap_or(true);
         let read = self.judge_jira(&target, Via::Cli, settled.then_some((via.as_str(), seq)), fetched);
@@ -673,12 +683,12 @@ impl Wf {
                     now,
                 ),
                 Some(answered) if !answered.eq_ignore_ascii_case(key) => {
-                    self.forget_jira(&target.id);
+                    self.drop_cached(&target.id);
                     let detail = format!("{site} answered {key} as {answered}; read {answered} by its own key");
                     target.inaccessible(Reason::Moved, detail)
                 }
                 Some(_) => match answered_site(&issue) {
-                    from if by.answered_from(&issue, from.as_deref(), site) => {
+                    from if by == Via::Connector || from.as_deref() == Some(site.as_str()) => {
                         let (ticket, gaps) = shape(&issue, target.base());
                         if let Some((via, seq)) = via {
                             self.remember_jira(&target.id, via, seq, &ticket, &gaps, now);
@@ -686,27 +696,22 @@ impl Wf {
                         target.fresh(ticket, gaps, now)
                     }
                     from => {
-                        self.forget_jira(&target.id);
+                        self.drop_cached(&target.id);
                         let from = from.unwrap_or_else(|| "an answer that names no site".into());
-                        let detail = match by {
-                            Via::Cli => format!(
-                                "the CLI for {site} answered from {from}; point trackers.sites.{site} at a CLI config for {site}"
-                            ),
-                            Via::Connector => format!(
-                                "the agent's Jira connector answered {key} from {from}, not {site}; read it through a connector for {site}"
-                            ),
-                        };
+                        let detail = format!(
+                            "the CLI for {site} answered from {from}; point trackers.sites.{site} at a CLI config for {site}"
+                        );
                         target.inaccessible(Reason::WrongSite, detail)
                     }
                 },
             },
             Fetched::Status(code @ (401 | 403)) => {
-                self.forget_jira(&target.id);
+                self.drop_cached(&target.id);
                 let detail = format!("{} may not read {key} on {site} (HTTP {code})", by.account());
                 target.inaccessible(Reason::Denied, detail)
             }
             Fetched::Status(404) => {
-                self.forget_jira(&target.id);
+                self.drop_cached(&target.id);
                 let detail = format!("{site} has no {key}, or {} cannot see it (HTTP 404)", by.account());
                 target.inaccessible(Reason::Missing, detail)
             }
@@ -724,7 +729,7 @@ impl Wf {
     fn jira_unreachable(&self, target: &Target, via: Option<&str>, detail: String, now: Timestamp) -> JiraRead {
         let cached = self.jira_reads.lock().unwrap().get(&target.id).filter(|c| Some(c.via.as_str()) == via).cloned();
         match cached {
-            Some(cached) => target.stale(cached, Reason::Unreachable, detail, now),
+            Some(cached) => target.stale(cached, detail, now),
             None => target.inaccessible(Reason::Unreachable, detail),
         }
     }
@@ -739,23 +744,25 @@ impl Wf {
         }
     }
 
-    pub(crate) fn forget_jira(&self, id: &JiraRef) {
+    fn drop_cached(&self, id: &JiraRef) {
         self.jira_reads.lock().unwrap().remove(id);
-        self.jira_answers.lock().unwrap().remove(id);
     }
 
-    pub(crate) fn forget_jira_unless(&self, id: &JiraRef, via: &str) {
+    pub(crate) fn forget_jira(&self, id: &JiraRef) -> Result<()> {
+        self.drop_cached(id);
+        self.store.jira_answer_drop(&id.site, &id.key)
+    }
+
+    pub(crate) fn forget_jira_unless(&self, id: &JiraRef, via: &str) -> Result<()> {
         let mut reads = self.jira_reads.lock().unwrap();
         if reads.get(id).is_some_and(|c| c.via != via) {
             reads.remove(id);
         }
-        if via != crate::jira_connector::CONNECTOR {
-            self.jira_answers.lock().unwrap().remove(id);
+        drop(reads);
+        if via == crate::jira_connector::CONNECTOR {
+            return Ok(());
         }
-    }
-
-    pub(crate) fn kept_jira(&self, id: &JiraRef, via: &str) -> Option<Cached> {
-        self.jira_reads.lock().unwrap().get(id).filter(|c| c.via == via).cloned()
+        self.store.jira_answer_drop(&id.site, &id.key)
     }
 
     fn forget_jira_before(&self, id: &JiraRef, seq: u64) {
@@ -766,7 +773,7 @@ impl Wf {
     }
 }
 
-fn answered_site(issue: &Value) -> Option<String> {
+pub(crate) fn answered_site(issue: &Value) -> Option<String> {
     site_of_url(issue["self"].as_str()?, |p| {
         let base = p.len().checked_sub(5)?;
         (p[base] == "rest" && p[base + 1] == "api" && p[base + 3] == "issue").then_some(base)

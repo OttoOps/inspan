@@ -2,7 +2,7 @@ use crate::common::*;
 use inspan::board::BOARD;
 use inspan::config::Config;
 use inspan::fake::jira_issue;
-use inspan::jira::{Bound, JiraRead, Reason, Verdict};
+use inspan::jira::{Bound, Fetched, JiraRead, NO_TOKEN, Reason, Verdict};
 use inspan::jira_connector::MAX_ANSWER;
 use serde_json::{Value, json};
 
@@ -91,6 +91,8 @@ async fn a_read_with_no_service_access_round_trips_through_the_asked_threads_con
     assert!(read.done());
     assert_eq!(read.request, None);
     assert_eq!(h.app.wf.read_jira("PROJ-7").await.unwrap().verdict, Verdict::Complete, "any reader gets the answer");
+    let peer = h.peer().wf.read_jira("PROJ-7").await.unwrap();
+    assert_eq!(peer.verdict, Verdict::Complete, "another process on the store gets the answer");
     assert!(pending(&h).is_empty());
     assert_eq!(asks(&h, TICKET).len(), 1);
 }
@@ -123,7 +125,27 @@ async fn a_mismatched_or_oversized_answer_is_refused_and_applies_nothing() {
     assert_eq!(answer(&h, TICKET, "jr-2", issue.clone()).await["reason"], "wrongRef", "jr-2 is PROJ-8's request");
     assert_eq!(answer(&h, TICKET, "jr-99", issue.clone()).await["reason"], "unknownRequest");
     assert_eq!(answer(&h, TICKET, "PROJ-7", issue.clone()).await["reason"], "unknownRequest");
+    for alias in ["jr-01", "jr-+1", "JR-1"] {
+        assert_eq!(answer(&h, TICKET, alias, issue.clone()).await["reason"], "unknownRequest", "{alias}");
+    }
     assert_eq!(answer(&h, WORKER, "jr-1", issue.clone()).await["reason"], "notAsked");
+
+    let root = jira_issue("https://jira.acme.example", "PROJ-7", "Root", "To Do", "new");
+    let root = answer(&h, TICKET, "jr-1", json!({"issue": root})).await;
+    assert_eq!(root["reason"], "wrongSite", "{root}");
+    assert!(root["detail"].as_str().unwrap().contains("self link names jira.acme.example,"), "{root}");
+    let mut odd = done_issue();
+    odd["self"] = json!("https://jira.acme.example/jira/somewhere/else");
+    let odd = answer(&h, TICKET, "jr-1", json!({"issue": odd})).await;
+    assert_eq!(odd["reason"], "wrongSite", "a self link that names no issue names no site: {odd}");
+    let gateway = jira_issue("https://api.atlassian.com/ex/jira/5f1c-cloud", "PROJ-7", "Cloud", "Done", "done");
+    let gateway = answer(&h, TICKET, "jr-1", json!({"issue": gateway})).await;
+    assert_eq!(gateway["reason"], "wrongSite", "the cloud gateway answers only for a Jira Cloud site: {gateway}");
+
+    let paged = answer(&h, TICKET, "jr-1", json!({"issue": done_issue(), "truncated": ["comments"]})).await;
+    assert_eq!(paged["reason"], "malformed", "{paged}");
+    let loose = answer(&h, TICKET, "jr-1", json!({"httpStatus": 404, "truncated": ["summary"]})).await;
+    assert_eq!(loose["reason"], "malformed", "{loose}");
 
     let mut big = done_issue();
     big["fields"]["description"] = json!("x".repeat(MAX_ANSWER));
@@ -194,10 +216,77 @@ async fn a_restart_resends_every_open_request_and_the_ticket_never_counts_as_don
     assert_eq!(asks(&h, TICKET).len(), 2, "a request is re-sent once per restart");
     assert!(!h.app.wf.read_jira("PROJ-7").await.unwrap().done());
 
-    let ok = answer(&h, TICKET, "jr-1", json!({"issue": done_issue()})).await;
-    assert_eq!(ok["status"], "accepted");
+    let peer = h.peer();
+    let ok = peer.wf.dispatch("jira.answer", Some(TICKET), answer_args("jr-1", json!({"issue": done_issue()})));
+    assert_eq!(ok.await.unwrap()["status"], "accepted", "a thread's own stdio process takes the answer");
     assert!(read_for(&h, "PROJ-7", TICKET).await.done());
     assert_eq!(pending(&h), ["jr-2"]);
+}
+
+#[tokio::test]
+async fn a_wake_still_queued_at_a_restart_is_delivered_once_and_not_re_sent() {
+    let mut h = h_file();
+    on_board(&h).await;
+    h.fake.put(inspan::fake::thread(TICKET, "idle", T0));
+    h.tick(0).await;
+    h.fake.start_run(TICKET, None);
+    let asked = read_for(&h, "PROJ-7", TICKET).await;
+    assert_eq!(asked.request.as_deref(), Some("jr-1"));
+    assert!(asks(&h, TICKET).is_empty(), "the ask waits in the outbox while the thread runs");
+
+    h.tick(1).await;
+    h.reopen();
+    let actions = h.tick(2).await;
+    assert!(!actions.iter().any(|a| a.contains("re-sent")), "the queued ask still stands: {actions:?}");
+    h.fake.finish_run(TICKET, "idle");
+    h.tick(3).await;
+    h.tick(4).await;
+    let wakes = asks(&h, TICKET);
+    assert_eq!(wakes.len(), 1, "{wakes:?}");
+    assert_eq!(wakes[0].matches("Jira read request jr-1").count(), 1, "{}", wakes[0]);
+}
+
+#[tokio::test]
+async fn a_request_ends_when_the_asked_thread_rejoins() {
+    let h = h_file();
+    on_board(&h).await;
+    let rejoin = || h.wf(WORKER, "join", json!({"parent": TICKET, "label": "PROJ-1 PR 1/1", "role": "worker"}));
+
+    read_for(&h, "PROJ-7", WORKER).await;
+    rejoin().await;
+    let reasked = read_for(&h, "PROJ-7", TICKET).await;
+    assert_eq!(reasked.request.as_deref(), Some("jr-2"), "a read drops the old binding's request");
+    assert!(reasked.detail.unwrap().contains("asked PROJ-1 to read it"));
+    assert_eq!(answer(&h, WORKER, "jr-1", json!({"issue": done_issue()})).await["reason"], "unknownRequest");
+
+    read_for(&h, "PROJ-8", WORKER).await;
+    rejoin().await;
+    let late =
+        h.wf(WORKER, "jira.answer", json!({"request": "jr-3", "ref": "PROJ-8", "site": SITE, "httpStatus": 404})).await;
+    assert_eq!(late["reason"], "notAsked", "{late}");
+    assert_eq!(pending(&h), ["jr-2"], "the refused request is dropped");
+
+    read_for(&h, "PROJ-9", WORKER).await;
+    rejoin().await;
+    let actions = h.tick(5).await;
+    assert!(actions.iter().any(|a| a.starts_with("dropped Jira read request jr-4")), "{actions:?}");
+    assert_eq!(pending(&h), ["jr-2"]);
+}
+
+#[tokio::test]
+async fn the_cloud_api_gateway_answers_for_a_jira_cloud_site() {
+    let cloud = "acme.atlassian.net";
+    let config =
+        Config::from_value(json!({ "trackers": { "jira": { "ACME": { "project": "p-widgets", "site": cloud } } } }))
+            .unwrap();
+    let h = H::build(Vec::new(), config);
+    on_board(&h).await;
+    read_for(&h, "ACME-6", TICKET).await;
+    let issue = jira_issue("https://api.atlassian.com/ex/jira/5f1c-cloud", "ACME-6", "Cloud", "To Do", "new");
+    let out =
+        h.wf(TICKET, "jira.answer", json!({"request": "jr-1", "ref": "ACME-6", "site": cloud, "issue": issue})).await;
+    assert_eq!(out["read"]["verdict"], "complete", "{out}");
+    assert_eq!(out["read"]["url"], "https://acme.atlassian.net/browse/ACME-6");
 }
 
 #[tokio::test]
@@ -267,30 +356,25 @@ async fn connector_answers_get_the_same_verdicts_as_cli_reads() {
     assert_eq!(verdict(&moved), s("inaccessible", "moved"));
 
     read_for(&h, "PROJ-5", TICKET).await;
-    let root = jira_issue("https://jira.acme.example", "PROJ-5", "Root", "To Do", "new");
-    let root =
-        h.wf(TICKET, "jira.answer", json!({"request": "jr-5", "ref": "PROJ-5", "site": SITE, "issue": root})).await;
-    assert_eq!(verdict(&root), s("inaccessible", "wrongSite"));
-
-    read_for(&h, "PROJ-6", TICKET).await;
-    let cloud = jira_issue("https://api.atlassian.com/ex/jira/5f1c-cloud", "PROJ-6", "Cloud", "To Do", "new");
-    let cloud =
-        h.wf(TICKET, "jira.answer", json!({"request": "jr-6", "ref": "PROJ-6", "site": SITE, "issue": cloud})).await;
-    assert_eq!(cloud["read"]["verdict"], "complete", "Atlassian's API gateway answers for the site: {cloud}");
-    assert_eq!(cloud["read"]["url"], format!("{BASE}/browse/PROJ-6"));
-
-    read_for(&h, "PROJ-9", TICKET).await;
-    let mut odd = jira_issue(BASE, "PROJ-9", "Odd", "To Do", "new");
-    odd["self"] = json!("https://jira.acme.example/jira/somewhere/else");
-    let odd =
-        h.wf(TICKET, "jira.answer", json!({"request": "jr-7", "ref": "PROJ-9", "site": SITE, "issue": odd})).await;
-    assert_eq!(verdict(&odd), s("inaccessible", "wrongSite"), "a self URL that names no issue names no site");
+    let paged = h
+        .wf(
+            TICKET,
+            "jira.answer",
+            json!({"request": "jr-5", "ref": "PROJ-5", "site": SITE, "issue": jira_issue(BASE, "PROJ-5", "Paged", "Done", "done"), "truncated": ["issuelinks", "summary"]}),
+        )
+        .await;
+    assert_eq!(paged["read"]["verdict"], "partial", "{paged}");
+    assert_eq!(
+        paged["read"]["gaps"],
+        json!([{"field": "links", "why": "truncated"}, {"field": "summary", "why": "truncated"}])
+    );
+    assert!(!read_for(&h, "PROJ-5", TICKET).await.done(), "a paged answer never counts as done");
 
     read_for(&h, "PROJ-7", TICKET).await;
     let mut bare = done_issue();
     bare.as_object_mut().unwrap().remove("self");
     bare["fields"].as_object_mut().unwrap().remove("subtasks");
-    let bare = h.wf(TICKET, "jira.answer", json!({"request": "jr-8", "ref": URL, "site": SITE, "issue": bare})).await;
+    let bare = h.wf(TICKET, "jira.answer", json!({"request": "jr-6", "ref": URL, "site": SITE, "issue": bare})).await;
     assert_eq!(bare["read"]["verdict"], "partial", "{bare}");
     assert_eq!(bare["read"]["gaps"], json!([{"field": "subtasks", "why": "absent"}]));
 }
@@ -334,6 +418,17 @@ async fn a_site_whose_cli_config_cant_be_used_reads_through_the_connector() {
     assert_eq!((asked.reason, asked.request.as_deref()), (Some(Reason::Requested), Some("jr-1")));
     assert!(asked.detail.unwrap().starts_with("cannot read the Jira CLI config file"));
 
+    h.jira.set_bound(SITE, Bound::Elsewhere(None));
+    let unparsed = read_for(&h, "PROJ-5", TICKET).await;
+    assert_eq!((unparsed.reason, unparsed.request.as_deref()), (Some(Reason::Requested), Some("jr-2")));
+
+    h.jira
+        .set_bound(SITE, Bound::To(inspan::jira::Snapshot::new("server: https://jira.acme.example/jira", Some("bot"))));
+    h.jira.answer(SITE, "PROJ-6", Fetched::Failed(NO_TOKEN));
+    let tokenless = read_for(&h, "PROJ-6", TICKET).await;
+    assert_eq!((tokenless.reason, tokenless.request.as_deref()), (Some(Reason::Requested), Some("jr-3")));
+    assert!(tokenless.detail.unwrap().contains(NO_TOKEN));
+
     h.jira.set_bound(SITE, Bound::Elsewhere(Some("jira.acme.example".into())));
     let wrong = read_for(&h, "PROJ-8", TICKET).await;
     assert_eq!(
@@ -354,7 +449,7 @@ async fn a_site_whose_cli_config_cant_be_used_reads_through_the_connector() {
     let back = read_for(&h, "PROJ-7", TICKET).await;
     assert_eq!(
         (back.verdict, back.request.as_deref()),
-        (Verdict::Inaccessible, Some("jr-2")),
+        (Verdict::Inaccessible, Some("jr-4")),
         "the CLI read dropped the connector's"
     );
 }

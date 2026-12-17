@@ -492,11 +492,12 @@ pub fn builtins() -> Vec<Entry> {
         builtin(
             "wf.jira.answer",
             "wf",
-            "Answer a Jira read request: its request, ref and site, plus issue (at most 1 MiB), httpStatus or error.",
-            "wf.jira.answer(input: { request: string; ref: string; site: string; issue?: object; httpStatus?: number; error?: \"noConnector\" | \"failed\" }): Promise<{ status: \"accepted\" | \"refused\"; reason?: string; detail?: string; read?: object }>;",
+            "Answer a Jira read request: its request, ref, site, and issue (at most 1 MiB), httpStatus or error.",
+            "wf.jira.answer(input: { request: string; ref: string; site: string; issue?: object; truncated?: string[]; httpStatus?: number; error?: \"noConnector\" | \"failed\" }): Promise<{ status: \"accepted\" | \"refused\"; reason?: string; detail?: string; read?: object }>;",
             obj(
                 json!({"request": {"type": "string"}, "ref": {"type": "string"}, "site": {"type": "string"},
-                       "issue": {"type": "object"}, "httpStatus": {"type": "integer"},
+                       "issue": {"type": "object"}, "truncated": {"type": "array", "items": {"type": "string"}},
+                       "httpStatus": {"type": "integer"},
                        "error": {"type": "string", "enum": ["noConnector", "failed"]}}),
                 &["request", "ref", "site"],
             ),

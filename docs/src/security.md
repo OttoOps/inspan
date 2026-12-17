@@ -269,16 +269,20 @@ hand.
 For a site the service has no access to, it can instead ask an agent to read
 the ticket through the agent's approved Jira connector
 ([config](config.md#reading-through-an-agents-jira-connector)). The
-connector's sign-in stays with the agent's harness. The service stores only
-the request (its id, the site, the key, the browse URL and the thread it
-asked) and keeps the read it makes of an answer in memory only. It never logs
-or stores the answer itself, and the read's text for a failure is a fixed
-cause, never the connector's own error text. It accepts an answer only from
-the thread it asked, only for that request's ticket and site, and only up to
-1 MiB, and refuses anything else without applying it. It trusts that thread's
-agent to say which site its connector read: it checks the answer's key and,
-when the answer has one, its `self` URL, but a connector that drops `self` or
-answers through Atlassian's API gateway can't be traced to a site.
+connector's sign-in stays with the agent's harness. The service stores the
+request (its id, the site, the key, the browse URL, the thread it asked and
+that thread's link binding) and, in its database, the read it makes of an
+answer, the same shaped ticket a CLI read returns, for up to 256 tickets. It
+never logs or stores the raw answer, and the read's text for a failure is a
+fixed cause, never the connector's own error text. It accepts an answer only
+from the thread it asked, under the link binding it asked, only for that
+request's ticket and site, and only up to 1 MiB, and refuses anything else
+without applying it. It trusts that thread's agent to say which site its
+connector read: it checks the answer's key and, when the answer has one,
+refuses a `self` URL on another site. A connector that drops `self` can't be
+traced to a site, and one that answers through Atlassian's API gateway can be
+traced only to Jira Cloud, so the gateway counts only for a
+`<name>.atlassian.net` site.
 
 ## Open VSX
 

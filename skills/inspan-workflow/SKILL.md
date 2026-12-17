@@ -142,8 +142,9 @@ it took to the board, or the board's answer it sent back to the worker.
   2. Call the `wf.jira.answer` line from the message with its `request`,
      `ref` and `site` unchanged, plus one of: `issue`, Jira's REST answer
      (`key`, `self`, and the fields `summary`, `description`, `status`,
-     `parent`, `subtasks`, `issuelinks`; drop the rest, the bound is 1 MiB);
-     `httpStatus` (401, 403 or 404) when Jira refused you; or
+     `parent`, `subtasks`, `issuelinks`; drop the rest, the bound is 1 MiB),
+     with `truncated` listing any of those fields the connector cut short or
+     paged; `httpStatus` (401, 403 or 404) when Jira refused you; or
      `error: "noConnector"` or `"failed"`.
   3. On `status: "refused"`, fix what `reason` and `detail` name and call
      again. `unknownRequest` means it is already answered or dropped: stop.
