@@ -573,6 +573,7 @@ impl<'a> Parser<'a> {
 
     fn flow_line(&mut self, line: &str) {
         let (marked, item) = strip_list_marker(line);
+        let item = if marked { strip_checkbox(item) } else { item };
         let field = flow_kv(item).filter(|(key, _)| is_flow_key(key));
         if field.is_none() && marked {
             if self.touches_list {
