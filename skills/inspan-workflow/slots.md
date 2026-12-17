@@ -57,7 +57,9 @@ match; act on each skill object by its fields:
 | `skill: null` (or `skills: []`) | the slot is off |
 
 A `problem` field on a slot (a tag-deploy with no deploy skill, a model T3
-does not offer) is a skip too, and that slot falls back to its default. Any
+does not offer) normally skips the slot and uses its default. For a model
+with `source: "launch"`, stop before launching that role and report the
+problem to the user. Never substitute a default for that choice. Any
 item in `warnings` (such as an ignored config problem or a missing
 `X-T3-Config-Dir` header) goes in one note to the parent (at the root, to
 the user).

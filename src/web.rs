@@ -32,10 +32,11 @@ use crate::flow_bulk::BulkFlowArgs;
 use crate::flow_run::{RunAction, RunArgs};
 use crate::flow_triage::{TriageApplyArgs, TriageDismissArgs, TriageRunning};
 use crate::issues::{FlowEdgeArgs, FlowIssueUpdateArgs, FlowOptInArgs};
-use crate::launch_line::{self, LaunchLine};
+use crate::launch_line::{self, LaunchLine, ResolveLine};
 use crate::pairing::{self, CookieExtract};
 use crate::server::{RequestKind, SingleHeader, classify_request, is_own_loopback_host_str, single_header};
 use crate::settings::SettingsBody;
+use crate::store::{LaunchModel, ModelOverrides};
 use crate::theme::openvsx::{INSTALL_BODY_MAX as OPENVSX_BODY_LIMIT, OpenVsxError, OpenVsxInstallBody};
 
 mod app;
@@ -1091,6 +1092,8 @@ enum LaunchItem {
 #[serde(deny_unknown_fields)]
 struct LaunchItemObj {
     issue: String,
+    #[serde(rename = "modelOverrides")]
+    models: Option<ModelOverrides>,
     #[serde(default)]
     project: Option<String>,
     #[serde(default)]
@@ -1100,9 +1103,12 @@ struct LaunchItemObj {
 #[derive(Deserialize)]
 struct LaunchBody {
     issues: Vec<LaunchItem>,
+    #[serde(default, rename = "modelOverrides")]
+    models: ModelOverrides,
 }
 
 struct LaunchEntry {
+    models: ModelOverrides,
     issue: String,
     project: Option<String>,
     answer: Option<String>,
@@ -1121,12 +1127,19 @@ async fn launch(State(web): State<Web>, raw: Bytes) -> Response {
         .issues
         .into_iter()
         .filter_map(|item| {
-            let (issue, project, answer) = match item {
-                LaunchItem::Ref(issue) => (issue, None, None),
-                LaunchItem::WithProject(LaunchItemObj { issue, project, answer }) => (issue, project, answer),
+            let (issue, project, answer, models) = match item {
+                LaunchItem::Ref(issue) => (issue, None, None, None),
+                LaunchItem::WithProject(LaunchItemObj { issue, project, answer, models }) => {
+                    (issue, project, answer, models)
+                }
             };
             let issue = issue.trim().to_string();
-            (!issue.is_empty()).then(|| LaunchEntry { issue, project: nonblank(project), answer: nonblank(answer) })
+            (!issue.is_empty()).then(|| LaunchEntry {
+                models: models.unwrap_or_else(|| b.models.clone()),
+                issue,
+                project: nonblank(project),
+                answer: nonblank(answer),
+            })
         })
         .collect();
     if entries.is_empty() {
@@ -1134,6 +1147,20 @@ async fn launch(State(web): State<Web>, raw: Bytes) -> Response {
     }
     if entries.len() > MAX_LAUNCH {
         return error(StatusCode::BAD_REQUEST, format!("at most {MAX_LAUNCH} issues at a time"));
+    }
+    for e in &entries {
+        for choice in [&e.models.ticket, &e.models.worker] {
+            let blank = |s: &String| s.trim().is_empty();
+            if match choice {
+                LaunchModel::Inherit => false,
+                LaunchModel::Pool { pool } => blank(pool),
+                LaunchModel::Model { provider, model, effort } => {
+                    blank(provider) || blank(model) || effort.as_ref().is_some_and(blank)
+                }
+            } {
+                return error(StatusCode::BAD_REQUEST, "model overrides cannot contain blank values");
+            }
+        }
     }
     let mut results = Vec::new();
     let mut to_model = Vec::new();
@@ -1144,24 +1171,25 @@ async fn launch(State(web): State<Web>, raw: Bytes) -> Response {
                 r
             }
             None => {
-                to_model.push((results.len(), e.issue, e.answer));
+                to_model
+                    .push((results.len(), ResolveLine { line: e.issue, answer: e.answer, model_overrides: e.models }));
                 Value::Null
             }
         };
         results.push(r);
     }
     if !to_model.is_empty() {
-        let lines: Vec<(String, Option<String>)> = to_model.iter().map(|(_, l, a)| (l.clone(), a.clone())).collect();
-        match web.app.resolve_launch_lines(lines).await {
+        let lines = to_model.iter().map(|(_, l)| l.clone()).collect();
+        match web.app.resolve_launch_batch(lines).await {
             Ok(pending) => {
-                for ((i, _, _), r) in to_model.iter().zip(pending) {
+                for ((i, _), r) in to_model.iter().zip(pending) {
                     results[*i] = r;
                 }
             }
             Err(e) => {
                 let why = web.app.t3.redact(format!("the board model could not take this line: {e:#}"));
-                for (i, line, _) in &to_model {
-                    results[*i] = json!({"ok": false, "issue": line, "resolution": "unresolved", "error": why});
+                for (i, line) in &to_model {
+                    results[*i] = json!({"ok": false, "issue": line.line, "resolution": "unresolved", "error": why});
                 }
             }
         }
@@ -1201,7 +1229,7 @@ async fn launch_line(web: &Web, e: &LaunchEntry) -> Option<Value> {
         profile: None,
         note: None,
     };
-    let mut r = match wf.launch_ticket(args).await {
+    let mut r = match wf.launch_ticket_with_models(args, e.models.clone()).await {
         Ok(v) => v,
         Err(e) => json!({"ok": false, "error": web.app.t3.redact(format!("{e:#}"))}),
     };

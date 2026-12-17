@@ -11,7 +11,7 @@ use crate::board::{
 use crate::config::TrackersConfig;
 use crate::flow_triage::extract_json_object;
 use crate::harness::{Launch, ModelSelection, Place};
-use crate::store::ScratchLaunch;
+use crate::store::{ModelOverrides, ScratchLaunch};
 use crate::t3::truncate_chars;
 use crate::wf::Wf;
 
@@ -513,12 +513,25 @@ fn views(
         .collect()
 }
 
-fn same_lines(data: &Value, lines: &[(String, Option<String>)]) -> bool {
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ResolveLine {
+    pub line: String,
+    pub answer: Option<String>,
+    #[serde(default, skip_serializing_if = "ModelOverrides::is_empty")]
+    pub model_overrides: ModelOverrides,
+}
+
+impl From<(String, Option<String>)> for ResolveLine {
+    fn from((line, answer): (String, Option<String>)) -> Self {
+        Self { line, answer, model_overrides: ModelOverrides::default() }
+    }
+}
+
+fn same_lines(data: &Value, lines: &[ResolveLine]) -> bool {
     let stored = data["lines"].as_array().map(Vec::as_slice).unwrap_or_default();
     stored.len() == lines.len()
-        && stored.iter().zip(lines).all(|(s, (line, answer))| {
-            s["line"].as_str() == Some(line.as_str()) && s["answer"].as_str() == answer.as_deref()
-        })
+        && stored.iter().zip(lines).all(|(s, line)| ResolveLine::deserialize(s).is_ok_and(|saved| &saved == line))
 }
 
 struct BatchLock<'a> {
@@ -528,7 +541,7 @@ struct BatchLock<'a> {
 }
 
 impl<'a> BatchLock<'a> {
-    async fn take(wf: &'a Wf, lines: &[(String, Option<String>)]) -> BatchLock<'a> {
+    async fn take(wf: &'a Wf, lines: &[ResolveLine]) -> BatchLock<'a> {
         let key = json!(lines).to_string();
         let lock = {
             let mut locks = wf.launch_resolve_locks.lock().unwrap_or_else(|e| e.into_inner());
@@ -559,7 +572,7 @@ pub(crate) fn refused_launch_resolve(data: &mut Value, why: &str, now: &str) {
 }
 
 impl Wf {
-    fn launch_resolve_holding(&self, lines: &[(String, Option<String>)]) -> Result<Option<String>> {
+    fn launch_resolve_holding(&self, lines: &[ResolveLine]) -> Result<Option<String>> {
         let waiting =
             self.store.ask_launches()?.into_iter().find(|a| {
                 a.scratch.as_ref().is_some_and(|s| s.kind == LAUNCH_RESOLVE_KIND && same_lines(&s.data, lines))
@@ -587,7 +600,9 @@ impl Wf {
     ) -> Result<(Option<i64>, Vec<Value>)> {
         let result = self
             .detached("launch resolve", move |me| async move {
-                Ok(serde_json::to_value(me.start_launch_resolve_inline(lines).await?)?)
+                Ok(serde_json::to_value(
+                    me.start_launch_resolve_inline(lines.into_iter().map(Into::into).collect()).await?,
+                )?)
             })
             .await?;
         Ok(serde_json::from_value(result)?)
@@ -595,7 +610,7 @@ impl Wf {
 
     pub(crate) async fn start_launch_resolve_inline(
         &self,
-        lines: Vec<(String, Option<String>)>,
+        lines: Vec<ResolveLine>,
     ) -> Result<(Option<i64>, Vec<Value>)> {
         let mut one = BatchLock::take(self, &lines).await;
         let held = match one.held.clone() {
@@ -615,7 +630,7 @@ impl Wf {
             projects.push(json!({"id": p["id"], "title": project_name(&p), "issue41": issue41}));
         }
         let request_id = format!("inspan-launch-resolve-{}", random_id());
-        let first = lines.first().map(|(l, _)| l.split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
+        let first = lines.first().map(|l| l.line.split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
         let launch = Launch {
             place: Place::Scratch,
             title: format!("Launch: {}", truncate_chars(&first, 50)),
@@ -633,7 +648,11 @@ impl Wf {
             "settledAt": null,
             "archived": false,
             "projects": listed,
-            "lines": lines.iter().map(|(line, answer)| json!({"line": line, "answer": answer, "state": "resolving"})).collect::<Vec<_>>(),
+            "lines": lines.iter().map(|line| {
+                let mut saved = json!(line);
+                saved["state"] = json!("resolving");
+                saved
+            }).collect::<Vec<_>>(),
             "instanceId": resolved.instance_id,
             "model": resolved.model,
             "effort": resolved.effort,
@@ -642,7 +661,11 @@ impl Wf {
         let scratch = ScratchLaunch {
             kind: LAUNCH_RESOLVE_KIND.into(),
             data,
-            brief: launch_resolve_brief(&lines, &projects, &self.config().trackers),
+            brief: launch_resolve_brief(
+                &lines.into_iter().map(|l| (l.line, l.answer)).collect::<Vec<_>>(),
+                &projects,
+                &self.config().trackers,
+            ),
             send_request_id: format!("inspan-launch-resolve-send-{}", random_id()),
         };
         let started = self.launch_scratch(launch, &scratch, &resolved).await;
@@ -706,7 +729,7 @@ impl Wf {
         Ok(out)
     }
 
-    async fn claim_launch_issue(&self) -> Result<Option<(i64, usize, usize, Value)>> {
+    async fn claim_launch_issue(&self) -> Result<Option<(i64, usize, usize, Value, ModelOverrides)>> {
         let _g = self.asks_lock.lock().await;
         let now = self.now();
         let mut claimed = None;
@@ -716,6 +739,7 @@ impl Wf {
                 if l["state"] != "launch" {
                     continue;
                 }
+                let models = l.get("modelOverrides").map(ModelOverrides::deserialize).transpose()?.unwrap_or_default();
                 for (i, r) in l["refs"].as_array_mut().into_iter().flatten().enumerate() {
                     if r["state"] == "launching"
                         && self.mins(r["claimedAt"].as_str()).is_some_and(|m| m >= STALE_LAUNCH_MINS)
@@ -729,7 +753,7 @@ impl Wf {
                     } else if r["state"].is_null() && claimed.is_none() {
                         r["state"] = json!("launching");
                         r["claimedAt"] = json!(now);
-                        claimed = Some((seq, slot, i, r.clone()));
+                        claimed = Some((seq, slot, i, r.clone(), models.clone()));
                         changed = true;
                     }
                 }
@@ -751,7 +775,7 @@ impl Wf {
     }
 
     pub(crate) async fn launch_resolved(&self) -> Result<()> {
-        while let Some((seq, slot, i, r)) = self.claim_launch_issue().await? {
+        while let Some((seq, slot, i, r, models)) = self.claim_launch_issue().await? {
             let issue = r["issue"].as_str().unwrap_or_default().to_string();
             let args = LaunchArgs {
                 node: None,
@@ -765,7 +789,7 @@ impl Wf {
                 profile: None,
                 note: None,
             };
-            let mut out = match self.launch_ticket(args).await {
+            let mut out = match self.launch_ticket_with_models(args, models).await {
                 Ok(v) => v,
                 Err(e) => json!({"ok": false, "error": self.t3.redact(format!("{e:#}"))}),
             };
@@ -782,5 +806,23 @@ impl Wf {
             self.changed();
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn matching_launch_lines_include_each_model_pair_and_read_legacy_batches() {
+        let saved = json!({"lines":[{"line":"login bug", "state":"resolving", "answer":null}]});
+        let mut line = ResolveLine::from(("login bug".into(), None));
+        assert!(same_lines(&saved, std::slice::from_ref(&line)));
+        line.model_overrides.worker = crate::store::LaunchModel::Pool { pool: "workers".into() };
+        assert!(!same_lines(&saved, std::slice::from_ref(&line)));
+        let batch = json!({"lines":[line]});
+        assert!(same_lines(&batch, std::slice::from_ref(&line)));
+        line.model_overrides.ticket = crate::store::LaunchModel::Pool { pool: "tickets".into() };
+        assert!(!same_lines(&batch, &[line]));
     }
 }

@@ -76,7 +76,12 @@ impl Wf {
             profile: p.profile,
             note: None,
         };
-        let launched = Box::pin(self.launch_unlocked(args, Prelaunch::new(claim, epic).swapping(&swap))).await;
+        let launched =
+            Box::pin(self.launch_unlocked(
+                args,
+                Prelaunch::new(claim, epic).with_models(p.launch.model_overrides).swapping(&swap),
+            ))
+            .await;
         drop(flow);
         drop(held);
         let dropped = swap.into_dropped().map(|d| self.finish_drop(d));

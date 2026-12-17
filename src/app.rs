@@ -714,6 +714,13 @@ impl App {
         self: &Arc<Self>,
         lines: Vec<(String, Option<String>)>,
     ) -> anyhow::Result<Vec<Value>> {
+        self.resolve_launch_batch(lines.into_iter().map(Into::into).collect()).await
+    }
+
+    pub(crate) async fn resolve_launch_batch(
+        self: &Arc<Self>,
+        lines: Vec<crate::launch_line::ResolveLine>,
+    ) -> anyhow::Result<Vec<Value>> {
         let app = self.clone();
         let v = self
             .wf

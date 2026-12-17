@@ -1383,6 +1383,7 @@ impl Wf {
         }
         let mine = row.filter(|p| ours(p));
         let (clear, launch_id) = (mine.is_some(), mine.as_ref().and_then(|p| p.launch_id.clone()));
+        let reserved_models = mine.as_ref().map(|p| p.launch.model_overrides.clone());
         let (reserved, reserved_brief, reserved_profile) =
             mine.map(|p| (p.identity, p.brief, p.profile)).unwrap_or_default();
         let launched_by = auto.then_some(BOARD);
@@ -1459,6 +1460,11 @@ impl Wf {
                     .map(String::from)
                     .or_else(|| launch.and_then(|p| p.launch_id.clone()))
                     .or_else(|| old.as_ref().and_then(|o| o.launch_id.clone())),
+                model_overrides: launch
+                    .map(|p| p.launch.model_overrides.clone())
+                    .or(reserved_models)
+                    .or_else(|| old.as_ref().map(|o| o.model_overrides.clone()))
+                    .unwrap_or_default(),
                 auto_init: Some(auto),
             })
         })?;

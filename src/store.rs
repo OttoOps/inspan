@@ -236,6 +236,8 @@ pub type WaitingRow = (WaitingItem, Option<Value>, Option<(String, Option<String
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Link {
+    #[serde(default, skip_serializing_if = "ModelOverrides::is_empty")]
+    pub model_overrides: ModelOverrides,
     pub child: String,
     pub parent: String,
     pub label: String,
@@ -526,6 +528,43 @@ pub enum Bind {
     Saved(Link),
 }
 
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct ModelOverrides {
+    #[serde(skip_serializing_if = "LaunchModel::inherits")]
+    pub ticket: LaunchModel,
+    #[serde(skip_serializing_if = "LaunchModel::inherits")]
+    pub worker: LaunchModel,
+}
+
+impl ModelOverrides {
+    pub fn is_empty(&self) -> bool {
+        self.ticket.inherits() && self.worker.inherits()
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "mode", rename_all = "camelCase", deny_unknown_fields)]
+pub enum LaunchModel {
+    #[default]
+    Inherit,
+    Pool {
+        pool: String,
+    },
+    Model {
+        provider: String,
+        model: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        effort: Option<String>,
+    },
+}
+
+impl LaunchModel {
+    pub fn inherits(&self) -> bool {
+        matches!(self, Self::Inherit)
+    }
+}
+
 pub const LEGACY_LAUNCH_ID: &str = "legacy-";
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -562,6 +601,8 @@ pub struct Pending {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PendingLaunch {
+    #[serde(default, skip_serializing_if = "ModelOverrides::is_empty")]
+    pub model_overrides: ModelOverrides,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stage: Option<LaunchStage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -5712,6 +5753,7 @@ mod tests {
             pr: None,
             profile: None,
             launch_id: None,
+            model_overrides: Default::default(),
             auto_init: None,
         }
     }
