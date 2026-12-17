@@ -51,8 +51,9 @@ Every report on New issues carries `disposition`, `reason`, `why` and
    so in `why`.
 3. **Routed** when something on the board already carries the work, best
    first: an open pull request from a worker or from a thread inspan did not
-   launch, an open worker or one still starting under its ticket, an open
-   Needs you card about the issue such as an open-issue card or a flow launch
+   launch, an open worker or one still starting under its ticket, the open
+   ticket of a parent issue the flow holds the issue back for, an open Needs
+   you card about the issue such as an open-issue card or a flow launch
    offer, a flow run that holds it, or the flow queue, ready or blocked.
    `route` names the one it shows.
 4. **Triage** otherwise, with the first reason that applies:
@@ -70,18 +71,26 @@ keeps every report it listed before, so a routed or closed report stays
 findable with its evidence.
 
 Workers, pull requests, cards and runs come from the store and the watcher's
-last thread reads, as `coveredBy` did. A closed worker whose thread no read
-has reached since the start says nothing until one does, so a restart never
-claims that a worker finished without a pull request. Evidence matches a
-report by its lowercased repository and number, under both the slug the
-report was filed with and the one GitHub last gave. Evidence that recorded a
-different GitHub node id at that address is left out, so when a new
-repository takes a renamed one's old name, its issues don't borrow the old
-issues' work. The flow queue is the
-one input that came only from a GitHub scan, so each flow pass saves the issue
-keys it holds in its queue, ready or blocked, under the `flow_queued` meta
-key, together with the flow settings it ran under, and the board reads that
-copy only while those settings still apply. A launch the flow gives up on
+last thread reads, as `coveredBy` did. Until a read reaches a worker's thread
+after a restart, the worker's pull request is the one it reported with
+`wf.pr`, in the state the reconcile last saved for it. The watcher reads a
+closed worker's thread again on each pass while its pull request can still
+change, under a settled ticket too while New issues lists the worker's issue. A worker that reported no pull request
+says nothing until its thread is read, so a restart never claims that a
+worker finished without one. Evidence matches a report by its lowercased
+repository and number, under both the slug the report was filed with and the
+one GitHub last gave. Evidence that recorded a different GitHub node id at
+that address is left out, so when a new repository takes a renamed one's old
+name, its issues don't borrow the old issues' work. Tickets, workers, cards,
+flow runs and the flow queue record node ids, and a pull request from a
+thread inspan did not launch takes the node id of the report its thread
+filed. The flow queue and the flow's parent holds are the inputs that came
+only from a GitHub scan, so each flow pass saves the issue keys it holds in
+its queue, ready or blocked, and each sub-issue it holds back for an open
+ticket of its parent, with that parent, under the `flow_queued` meta key,
+together with the flow settings it ran under. The board reads that copy only
+while those settings still apply, and a parent hold routes only while the
+parent's ticket or launch is still open. A launch the flow gives up on
 leaves that copy when it records the skip. Runs, the queue and flow launch
 offers count only while the config has a flow queue whose `launch` is not
 `off`, since otherwise nothing will launch them. A cancelled run still holds
@@ -96,10 +105,10 @@ is the route, and once that card is gone the report waits in triage as
 `coverageEnded` until GitHub confirms the issue closed. A report launched
 from the list left it at launch, as ADR 0069 decided, and stays off after
 its ticket finishes, so the open-issue card is the one place that asks what
-happens to the issue next. A launch whose thread never joins raises a
-never-joined card in Needs you, a launch dropped by hand or whose thread is
-archived leaves no card, and reporting the issue again brings the report
-back.
+happens to the issue next. ADR 0074 brings a launched report back in two
+cases: when its launch ends before the thread joins, and when GitHub reopens
+its issue after a close that came once the ticket finished. A launch whose
+thread has not joined yet raises a never-joined card in Needs you.
 
 ### Consequences
 
@@ -111,9 +120,11 @@ back.
   watcher has read the board's threads again.
 - Bad: the flow queue a report sees is the one from the last flow pass, so a
   label added on GitHub shows only after the next pass.
-- Bad: right after a restart, a report whose only evidence is a closed
-  worker's pull request waits in triage until the watcher reads that
-  worker's thread, which the first pass does for workers under open tickets.
+- Bad: right after a restart, a closed worker's pull request shows in the
+  state the reconcile last saved, which can be older than what the watcher
+  saw before the restart, until the watcher's next pass reads the worker's
+  thread. A closed worker that reported no pull request with `wf.pr` counts
+  only once that read lands.
 - Bad: the disposition is worked out on each read of the list, which reads
   the open cards, flow runs and loose pull requests each time.
 - Neutral: `counts.newIssues` no longer equals the length of `newIssues`.
@@ -143,5 +154,5 @@ back.
 ## More information
 
 Issue #1231, PR 1 of 2, under epic #1223. ADR 0069 records each report's
-GitHub state and ADR 0070 reads it. ADR 0037 covers the closing pull requests
+GitHub state and ADR 0070 reads it. ADR 0074 brings a launched report back. ADR 0037 covers the closing pull requests
 the loose pull request rows come from.

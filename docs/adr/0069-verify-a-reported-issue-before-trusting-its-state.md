@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: "superseded by ADR 0074 for a launch dropped before its ticket joins; the rest stands"
 date: 2026-12-16
 ---
 
