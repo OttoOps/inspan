@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Request } from "@playwright/test";
-import { boardState, gateCards, pane, pinFonts, searchBox, serveBoard, watchCsp } from "./board";
+import { boardState, gateCards, liveStream, pane, pinFonts, searchBox, serveBoard, watchCsp } from "./board";
 
 let violations: (() => Promise<string[]>) | null = null;
 
@@ -215,6 +215,195 @@ test("pauses a flow run and confirms a cancel", async ({ page }) => {
   await expect(p.getByRole("button", { name: "Keep flow run r2 for epic widgets#5" })).toBeFocused();
   await p.getByRole("group", { name: "Cancel flow run r2 for epic widgets#5?" }).getByRole("button", { name: "Cancel flow run r2 for epic widgets#5" }).click();
   await expect.poll(() => posts.map((r) => new URL(r.url()).pathname)).toContain("/api/flow/runs/r2/cancel");
+});
+
+const PROGRESS = { total: 3, running: 1, blocked: 0, ready: 0, waiting: 1, skipped: 0, stalled: 0, done: 1 };
+
+function epicRun(id: string, repo: string, state = "active", extra: Record<string, unknown> = {}) {
+  const m = (n: number, status: string, why: string) => ({ ...ref(n, repo), id: `${repo}#${n}`, title: `${repo} issue ${n}`, status, why });
+  return {
+    id,
+    target: { kind: "epic", epic: `${repo}#5` },
+    slots: 1,
+    state,
+    startedAt: "",
+    updatedAt: "",
+    progress: PROGRESS,
+    members: [m(4, "running", "A ticket is running"), m(6, "waiting", `Waits on ${repo.split("/")[1]}#4`), m(7, "done", "")],
+    ...extra,
+  };
+}
+
+const finished = { ...epicRun("d1", "acme/widgets", "done"), target: { kind: "lane", lane: "docs" }, progress: { ...PROGRESS, running: 0, waiting: 0, done: 3 } };
+
+function twinRuns(runs: unknown[]) {
+  return flow({
+    graph: {
+      nodes: [node(1, { ready: true, flowList: "queue" }), node(2, { ready: true, flowList: "queue" }), node(5, { title: "Search rework" }), { ...node(5), ...ref(5, "beta/widgets"), id: "beta/widgets#5", title: "Search rework" }],
+      edges: [],
+      warnings: [],
+    },
+    runs,
+  });
+}
+
+async function serveRuns(page: Page, runs: unknown[]) {
+  const base = { ...boardState(), flow: true, routing };
+  const emit = await liveStream(page, base);
+  const served = await serveQueue(page, twinRuns(runs));
+  let now = twinRuns(runs);
+  await page.route(/\/api\/flow(\?refresh=1)?$/, (route) => route.fulfill({ status: 200, json: now }));
+  let rev = 1;
+  const update = async (next: unknown[]) => {
+    now = twinRuns(next);
+    await emit({ ...base, rev: ++rev });
+  };
+  return { ...served, update, set: (next: unknown[]) => (now = twinRuns(next)) };
+}
+
+const runsPane = (page: Page) => pane(page, "runs");
+const openRuns = (page: Page) => runsPane(page).getByRole("list", { name: "Open flow runs" });
+const pastRuns = (page: Page) => runsPane(page).getByRole("list", { name: "Finished flow runs" });
+const rowIds = (l: ReturnType<Page["locator"]>) => l.locator(":scope > .run-row").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.run));
+
+test.describe("Flow runs", () => {
+  test("reaches open runs from Queue in one action and tells twin epics apart", async ({ page }) => {
+    const { update } = await serveRuns(page, [finished, epicRun("e1", "acme/widgets"), epicRun("e2", "beta/widgets")]);
+    await page.goto("#queue");
+    await lead(page).getByRole("button", { name: "2 open runs, go to Flow runs" }).click();
+    await expect(page.locator("#pane-runs-title")).toBeFocused();
+    const first = openRuns(page).locator('[data-run="e1"]');
+    await expect(first).toBeInViewport();
+    expect(await rowIds(openRuns(page))).toEqual(["e1", "e2"]);
+    await expect(first.locator(".run-t")).toHaveText("Epic acme/widgets#5 Search rework");
+    await expect(openRuns(page).locator('[data-run="e2"] .run-t')).toHaveText("Epic beta/widgets#5 Search rework");
+    await expect(first.locator('[data-part="next"]')).toHaveText("Next The ticket for widgets#4 finishes.");
+    await expect(first.getByRole("button", { name: "Pause flow run e1 for epic acme/widgets#5" })).toBeVisible();
+    await expect(openRuns(page).getByRole("button", { name: "Pause flow run e2 for epic beta/widgets#5" })).toBeVisible();
+    const fold = runsPane(page).getByRole("button", { name: /^History/ });
+    await expect(fold).toHaveAttribute("aria-expanded", "false");
+    await expect(fold).toContainText("1 finished");
+    await expect(pastRuns(page)).toHaveCount(0);
+    const below = await runsPane(page).evaluate((el) => {
+      const open = el.querySelector('[data-part="open"]')!;
+      const past = el.querySelector('[data-part="history"]')!;
+      return !!(open.compareDocumentPosition(past) & Node.DOCUMENT_POSITION_FOLLOWING);
+    });
+    expect(below).toBe(true);
+    await fold.click();
+    expect(await rowIds(pastRuns(page))).toEqual(["d1"]);
+
+    await first.getByRole("button", { name: "Show the issues of flow run e1 for epic acme/widgets#5" }).click();
+    await page.locator("body").press("1");
+    await expect(pane(page, "needs")).toBeVisible();
+    await page.evaluate(() => {
+      const seen: string[] = [];
+      (window as unknown as { __focus: string[] }).__focus = seen;
+      document.addEventListener("focusin", (e) => seen.push((e.target as HTMLElement).closest("[data-run]") ? "run" : "other"));
+    });
+    await page.locator("body").press("3");
+    await expect(lead(page)).toBeFocused();
+    await page.waitForTimeout(100);
+    expect(await page.evaluate(() => (window as unknown as { __focus: string[] }).__focus)).not.toContain("run");
+
+    await fold.click();
+    await expect(fold).toHaveAttribute("aria-expanded", "false");
+    await first.getByRole("button", { name: "Hide the issues of flow run e1 for epic acme/widgets#5" }).focus();
+    await page.locator("body").press("1");
+    await expect(pane(page, "needs")).toBeVisible();
+    await update([finished, epicRun("e1", "acme/widgets", "done", { progress: { ...PROGRESS, running: 0, waiting: 0, done: 3 } }), epicRun("e2", "beta/widgets")]);
+    await page.evaluate(() => (window as unknown as { __focus: string[] }).__focus.splice(0));
+    await page.locator("body").press("3");
+    await expect(lead(page)).toBeFocused();
+    await expect(runsPane(page).getByRole("button", { name: /^History/ })).toHaveAttribute("aria-expanded", "true");
+    await page.waitForTimeout(100);
+    expect(await page.evaluate(() => (window as unknown as { __focus: string[] }).__focus)).not.toContain("run");
+    await expect(lead(page)).toBeFocused();
+  });
+
+  test("keeps a run selected with its issues open when it completes, and after Back", async ({ page }) => {
+    const finish = (id: string, repo: string) => epicRun(id, repo, "done", { progress: { ...PROGRESS, running: 0, waiting: 0, done: 3 } });
+    const { update } = await serveRuns(page, [finished, epicRun("e1", "acme/widgets"), epicRun("e2", "beta/widgets")]);
+    await page.goto("#queue");
+    await openRuns(page).getByRole("button", { name: "Show the issues of flow run e1 for epic acme/widgets#5" }).click();
+    const hide = runsPane(page).getByRole("button", { name: "Hide the issues of flow run e1 for epic acme/widgets#5" });
+    await expect(hide).toBeFocused();
+    await update([finished, finish("e1", "acme/widgets"), epicRun("e2", "beta/widgets")]);
+    await expect(pastRuns(page).locator('[data-run="e1"]')).toBeVisible();
+    expect(await rowIds(openRuns(page))).toEqual(["e2"]);
+    expect(await rowIds(pastRuns(page))).toEqual(["e1", "d1"]);
+    await expect(runsPane(page).getByRole("button", { name: /^History/ })).toHaveAttribute("aria-expanded", "true");
+    await expect(runsPane(page).getByRole("list", { name: "Issues of flow run e1 for epic acme/widgets#5" })).toBeVisible();
+    await expect(hide).toBeFocused();
+    await expect(hide).toBeInViewport();
+    await expect(runsPane(page).getByRole("status")).toHaveText("Flow run e1 for epic acme/widgets#5 is done and moved to History.");
+
+    await runsPane(page).getByRole("button", { name: /^History/ }).click();
+    await openRuns(page).getByRole("button", { name: "Show the issues of flow run e2 for epic beta/widgets#5" }).click();
+    const hide2 = runsPane(page).getByRole("button", { name: "Hide the issues of flow run e2 for epic beta/widgets#5" });
+    await expect(hide2).toBeFocused();
+    await page.goto("#dispatch");
+    await expect(pane(page, "needs")).toBeVisible();
+    await expect(runsPane(page)).toHaveCount(0);
+    await update([finished, finish("e1", "acme/widgets"), finish("e2", "beta/widgets")]);
+    await page.goBack();
+    await expect(page).toHaveURL(/#queue$/);
+    await expect(runsPane(page).getByRole("button", { name: /^History/ })).toHaveAttribute("aria-expanded", "true");
+    expect(await rowIds(pastRuns(page))).toEqual(["e2", "e1", "d1"]);
+    await expect(runsPane(page).getByRole("list", { name: "Issues of flow run e2 for epic beta/widgets#5" })).toBeVisible();
+    await expect(hide2).toBeFocused();
+  });
+
+  test("cancels a run whose label cleanup only partly succeeds and retries it", async ({ page }) => {
+    const live = [finished, epicRun("e1", "acme/widgets"), epicRun("e2", "beta/widgets")];
+    const served = await serveRuns(page, live);
+    const cancelled = (held: string[]) => [finished, epicRun("e1", "acme/widgets"), epicRun("e2", "beta/widgets", "cancelled", { held })];
+    const calls: string[] = [];
+    await page.route(/\/api\/flow\/runs\/e2\/cancel$/, (route) => {
+      calls.push("cancel");
+      const first = calls.length === 1;
+      served.set(cancelled(first ? ["beta/widgets#6", ...Array.from({ length: 40 }, (_, k) => `beta/widgets#${100 + k}`)] : []));
+      const optOut = first
+        ? [
+            { issue: "beta/widgets#7", status: "removed" },
+            { issue: "beta/widgets#4", status: "refused", error: "A ticket is running" },
+            { issue: "beta/widgets#6", status: "error", error: "Resource not accessible by integration" },
+            ...Array.from({ length: 40 }, (_, k) => ({ issue: `beta/widgets#${100 + k}`, status: "error", error: "Resource not accessible by integration" })),
+          ]
+        : [{ issue: "beta/widgets#6", status: "removed" }];
+      return route.fulfill({ status: 200, json: { run: { id: "e2", state: "cancelled" }, optOut } });
+    });
+    await page.goto("#queue");
+    const said = "flow run e2 for epic beta/widgets#5";
+    await openRuns(page).getByRole("button", { name: `Cancel ${said}` }).click();
+    const confirm = runsPane(page).getByRole("group", { name: `Cancel ${said}?` });
+    await expect(confirm).toContainText("1 running ticket carries on to the end, and cancelling leaves its issue as it is.");
+    await expect(confirm).toContainText("If the run added the opt-in label to issues, it takes the label off the ones without a running ticket, so they leave the flow.");
+    await expect(confirm.getByRole("button", { name: `Keep ${said}` })).toBeFocused();
+    await confirm.getByRole("button", { name: `Cancel ${said}` }).click();
+
+    const alert = runsPane(page).getByRole("alert");
+    await expect(alert).toContainText(`Cancelled ${said}, but the opt-in label is still on beta/widgets#6, beta/widgets#100, beta/widgets#101 and 38 more: Resource not accessible by integration.`);
+    expect(await rowIds(openRuns(page))).toEqual(["e1"]);
+    const row = pastRuns(page).locator('[data-run="e2"]');
+    await expect(row.locator('[data-part="cleanup"]')).toHaveText("cleanup The opt-in label is still on widgets#6, beta/widgets#100, beta/widgets#101 and 38 more, so they stay out of the picks.");
+    await expect(runsPane(page).getByRole("button", { name: /^History/ })).toContainText("2 finished, 1 with label cleanup pending");
+    await expect(row.getByRole("button", { name: `Show the issues of ${said}` })).toBeFocused();
+    await lead(page).evaluate((el) => el.scrollIntoView());
+    await lead(page).getByRole("button", { name: "1 open run, go to Flow runs" }).click();
+    await expect(openRuns(page).locator('[data-run="e1"]')).toBeInViewport();
+    await row.getByRole("button", { name: `Show the issues of ${said}` }).focus();
+    await alert.getByRole("button", { name: "Close" }).click();
+    await expect(row.getByRole("button", { name: `Show the issues of ${said}` })).toBeFocused();
+
+    await row.getByRole("button", { name: `Retry removing the opt-in label for ${said}` }).click();
+    await expect.poll(() => calls.length).toBe(2);
+    await expect(row.locator('[data-part="cleanup"]')).toHaveCount(0);
+    await expect(row.getByRole("button", { name: /^Retry removing/ })).toHaveCount(0);
+    await expect(row.getByRole("button", { name: `Show the issues of ${said}` })).toBeFocused();
+    await expect(runsPane(page).getByRole("button", { name: /^History/ })).toContainText("2 finished");
+    expect(await rowIds(pastRuns(page))).toEqual(["e2", "d1"]);
+  });
 });
 
 test("starts a DAG triage", async ({ page }) => {

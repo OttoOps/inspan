@@ -4,7 +4,7 @@ import type { RunEntry } from "../api/generated/RunEntry";
 import { card, flowView } from "../test/fixtures";
 import { blocked, issue, ref, run } from "../test/flow";
 import { node } from "../test/tickets";
-import { LEAD_OFF, leadOf, type LeadInput } from "./queueLead";
+import { LEAD_OFF, leadOf, runStarts, type LeadInput } from "./queueLead";
 
 const all: Pick<LeadInput, "filtering" | "match" | "count"> = { filtering: false, match: () => true, count: (n) => n };
 
@@ -156,5 +156,19 @@ describe("queue landing summary", () => {
     expect(lead(null)).toMatchObject({ kind: "loading", line: "Reading the flow queue." });
     expect(lead(null, { error: "boom" })).toMatchObject({ kind: "error", line: "Could not read the flow queue from GitHub." });
     expect(lead(flowView({ enabled: false })).kind).toBe("disabled");
+  });
+});
+
+describe("run starts", () => {
+  it("names what each active run starts at the next pick, in queue order and within the shared room", () => {
+    const v = flowView({
+      free: 2,
+      queue: [issue(3), issue(1), issue(2), issue(4)],
+      runs: [run("a", "active", { slots: 2, members: [member(1), member(2), member(3)] }), run("b", "active", { slots: 1, members: [member(4)] }), run("p", "paused", { members: [] })],
+    });
+    const labels = (m: Map<string, { label: string }[]>) => Object.fromEntries([...m].map(([k, xs]) => [k, xs.map((x) => x.label)]));
+    expect(labels(runStarts(v, null))).toEqual({ a: ["widgets#3", "widgets#1"] });
+    expect(labels(runStarts(v, 3))).toEqual({ a: ["widgets#3", "widgets#1"], b: ["widgets#4"] });
+    expect(labels(runStarts(v, 0))).toEqual({});
   });
 });

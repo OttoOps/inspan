@@ -227,10 +227,80 @@ export const RUN_MEMBER: Readonly<Record<string, readonly [MarkState, string]>> 
 
 export const runOpen = (r: Pick<RunView, "state">) => r.state === "active" || r.state === "paused";
 
-export function runName(t: RunTarget, v: FlowView | null): string {
+export function runName(t: RunTarget, v: FlowView | null, full = false): string {
   if (t.kind === "lane") return `lane ${t.lane}`;
-  const n = nodeById(v, t.epic);
+  const n = full ? null : nodeById(v, t.epic);
   return `epic ${n ? n.label : t.epic}`;
+}
+
+export function runNames(runs: readonly RunView[], v: FlowView | null): Map<string, string> {
+  const short = runs.map((r) => [r, runName(r.target, v)] as const);
+  const seen = new Map<string, Set<string>>();
+  for (const [r, name] of short) {
+    const k = name.toLowerCase();
+    seen.set(k, (seen.get(k) ?? new Set()).add(r.target.kind === "epic" ? refKey(r.target.epic) : r.target.lane));
+  }
+  return new Map(short.map(([r, name]) => [r.id, (seen.get(name.toLowerCase())?.size ?? 0) > 1 ? runName(r.target, v, true) : name]));
+}
+
+const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+const listed = (labels: readonly string[]) => (labels.length > 2 ? `${labels.slice(0, 2).join(", ")} and ${labels.length - 2} more` : labels.join(" and "));
+
+export function runNext(r: RunView, launch: string | null, starts: readonly Pick<RefLike, "label">[], shared = false): string {
+  if (r.state === "paused") return "Launches nothing until you resume it.";
+  const of = (status: string) => r.members.filter((m) => m.status === status);
+  const ready = [...of("start"), ...of("ready")];
+  const running = of("running");
+  const waiting = of("waiting");
+  if (ready.length) {
+    if (launch === "off") return "Launch is off, so nothing starts until it is turned back on.";
+    if (shared && (starts.length || running.length < r.slots)) return "The next pick launches ready issues in queue order as room allows, and one that changes the same files as another launch may wait.";
+    if (starts.length) return `The next pick launches ${listed(starts.map((m) => m.label))}.`;
+    if (running.length >= r.slots) return `A running ticket finishes, and a ready issue takes its slot.`;
+    return "The ticket caps have room again, and a ready issue launches.";
+  }
+  if (running.length && !r.progress.running && r.progress.blocked) {
+    return `An answer in Needs you lets ${running.length === 1 ? `the ticket for ${running[0]!.label}` : "its tickets"} carry on.`;
+  }
+  if (running.length === 1) return `The ticket for ${running[0]!.label} finishes.`;
+  if (running.length) return `One of ${running.length} running tickets finishes.`;
+  const w = waiting.find((m) => m.on?.length) ?? waiting[0];
+  if (w) return w.on?.length ? `${w.label} can start once ${listed(w.on)} no longer ${w.on.length === 1 ? "holds" : "hold"} it.` : `The hold on ${w.label} clears (${w.why}).`;
+  if (of("stalled").length) return "Nothing more starts until the stalled issues are launched again or closed.";
+  const skipped = of("skipped");
+  if (skipped.length) return `Nothing more starts: ${count(skipped.length, "issue is", "issues are")} left skipped.`;
+  if (launch === "off") return "Every issue is done. Launch is off, so the run stays open until it is turned back on.";
+  return "Every issue is done. A later pick closes the run once nothing it tracks is still open.";
+}
+
+export function runNeed(r: RunView): string | null {
+  const p = r.progress;
+  const need = [
+    r.state === "paused" ? "Paused: resume it to launch more." : "",
+    p.blocked ? `${count(p.blocked, "running ticket waits", "running tickets wait")} on an answer in Needs you.` : "",
+    p.stalled ? `${count(p.stalled, "issue")} stalled: the ticket closed while the issue is still open.` : "",
+  ].filter(Boolean);
+  return need.length ? need.join(" ") : null;
+}
+
+export function runLeft(r: RunView): string[] {
+  if (r.state !== "cancelled") return [];
+  const label = new Map(r.members.map((m) => [refKey(m.id), m.label]));
+  return (r.held ?? []).map((k) => label.get(refKey(k)) ?? k);
+}
+
+export function cancelSays(r: RunView): string {
+  const n = r.members.filter((m) => m.status === "running").length;
+  const running = n
+    ? `${count(n, "running ticket")} ${n === 1 ? "carries" : "carry"} on to the end, and cancelling leaves ${n === 1 ? "its issue" : "their issues"} as ${n === 1 ? "it is" : "they are"}.`
+    : "No ticket of this run is running.";
+  return [
+    "Cancelling launches nothing more from this run.",
+    running,
+    "If the run added the opt-in label to issues, it takes the label off the ones without a running ticket, so they leave the flow. Issues that had the label before the run keep it.",
+    "An issue whose label cannot come off stays out of the picks until Retry label removal takes it off.",
+  ].join(" ");
 }
 
 export function runCounts(p: RunProgress): string {

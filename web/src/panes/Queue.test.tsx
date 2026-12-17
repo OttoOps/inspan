@@ -1,5 +1,5 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
-import { useState } from "react";
+import { StrictMode, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BoardApi } from "../api/board";
 import { ApiError } from "../api/errors";
@@ -186,15 +186,109 @@ describe("Flow runs pane", () => {
       graph: { nodes: [node(5, null)], edges: [], warnings: [] },
     });
 
-  it("lists open runs first with their progress", async () => {
-    await mountPane(<FlowRuns />, flowState(), { flow: runsView() });
+  const member = (n: number, status: string, over: Record<string, unknown> = {}) => ({
+    id: `acme/widgets#${n}`,
+    repo: "acme/widgets",
+    number: n,
+    label: `widgets#${n}`,
+    url: `https://github.com/acme/widgets/issues/${n}`,
+    title: `Issue ${n}`,
+    status,
+    why: "",
+    ...over,
+  });
+  const ids = (list: HTMLElement) => [...list.querySelectorAll<HTMLElement>(".run-row")].map((r) => r.dataset.run);
+
+  it("lists open runs first with their progress and folds finished runs into History", async () => {
+    const { user } = await mountPane(<FlowRuns />, flowState(), { flow: runsView() });
     await settle();
-    const list = screen.getByRole("list", { name: "Flow runs" });
-    expect([...list.querySelectorAll<HTMLElement>(".run-row")].map((r) => r.dataset.run)).toEqual(["r2", "r1"]);
-    const r2 = list.querySelector<HTMLElement>('[data-run="r2"]')!;
+    const open = screen.getByRole("list", { name: "Open flow runs" });
+    expect(ids(open)).toEqual(["r2"]);
+    const r2 = open.querySelector<HTMLElement>('[data-run="r2"]')!;
     expect(r2).toHaveTextContent("Epic widgets#5 Issue 5");
     expect(within(r2).getByRole("img")).toHaveAccessibleName("1 of 4 done · 1 running · 1 ready · 1 waiting");
     expect(r2).toHaveTextContent("r2 · 2 slots");
+    expect(r2.querySelector('[data-part="next"]')).toHaveTextContent("Next The ticket for widgets#4 finishes.");
+    expect(r2.querySelector('[data-part="need"]')).toBeNull();
+    expect(screen.queryByRole("list", { name: "Finished flow runs" })).toBeNull();
+    const fold = screen.getByRole("button", { name: /History/ });
+    expect(fold).toHaveAttribute("aria-expanded", "false");
+    expect(fold).toHaveTextContent("1 finished");
+    await user.click(fold);
+    expect(ids(screen.getByRole("list", { name: "Finished flow runs" }))).toEqual(["r1"]);
+    expect(open.compareDocumentPosition(screen.getByRole("list", { name: "Finished flow runs" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("says what a paused or stuck run needs", async () => {
+    const flow = flowView({
+      runs: [
+        run("p", "paused", { members: [member(1, "ready")] }),
+        run("b", "active", {
+          slots: 2,
+          progress: { total: 3, running: 0, blocked: 1, ready: 0, waiting: 0, skipped: 0, stalled: 1, done: 1 },
+          members: [member(2, "running"), member(3, "stalled"), member(4, "done")],
+        }),
+      ],
+    });
+    await mountPane(<FlowRuns />, flowState(), { flow });
+    await settle();
+    const p = document.querySelector<HTMLElement>('[data-run="p"]')!;
+    expect(p.querySelector('[data-part="next"]')).toHaveTextContent("Launches nothing until you resume it.");
+    expect(p.querySelector('[data-part="need"]')).toHaveTextContent("Paused: resume it to launch more.");
+    expect(within(p).getByRole("button", { name: "Resume flow run p for lane a" })).toBeInTheDocument();
+    const b = document.querySelector<HTMLElement>('[data-run="b"]')!;
+    expect(b.querySelector('[data-part="need"]')).toHaveTextContent("1 running ticket waits on an answer in Needs you. 1 issue stalled: the ticket closed while the issue is still open.");
+  });
+
+  it("tells apart two epics with the same short name in different repositories", async () => {
+    const flow = flowView({
+      runs: [run("e1", "active", { target: { kind: "epic", epic: "acme/widgets#5" } }), run("e2", "active", { target: { kind: "epic", epic: "beta/widgets#5" } })],
+      graph: { nodes: [node(5, null), { ...node(5, null), id: "beta/widgets#5", repo: "beta/widgets", url: "https://github.com/beta/widgets/issues/5" }], edges: [], warnings: [] },
+    });
+    await mountPane(<FlowRuns />, flowState(), { flow });
+    await settle();
+    expect(screen.getByRole("button", { name: "Pause flow run e1 for epic acme/widgets#5" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Pause flow run e2 for epic beta/widgets#5" })).toBeInTheDocument();
+    expect(document.querySelector('[data-run="e2"] .run-t')).toHaveTextContent("Epic beta/widgets#5");
+  });
+
+  it("keeps a run selected with its issues open when it finishes", async () => {
+    const view = runsView();
+    const flow = vi.fn(async () => view);
+    const { user, store } = await mountPane(<FlowRuns />, flowState(), { api: { flow } });
+    await settle();
+    await user.click(screen.getByRole("button", { name: "Show the issues of flow run r2 for epic widgets#5" }));
+    const hide = screen.getByRole("button", { name: "Hide the issues of flow run r2 for epic widgets#5" });
+    expect(document.activeElement).toBe(hide);
+    flow.mockResolvedValue({ ...view, runs: view.runs?.map((r) => (r.id === "r2" ? { ...r, state: "done" as const } : r)) });
+    await act(() => store.refreshFlow({ force: true }));
+    await settle();
+    expect(screen.queryByRole("list", { name: "Open flow runs" })).toBeNull();
+    const done = screen.getByRole("list", { name: "Finished flow runs" });
+    expect(ids(done)).toEqual(["r2", "r1"]);
+    expect(screen.getByRole("button", { name: /History/ })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("list", { name: "Issues of flow run r2 for epic widgets#5" })).toBeInTheDocument();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Hide the issues of flow run r2 for epic widgets#5" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Flow run r2 for epic widgets#5 is done and moved to History.");
+  });
+
+  it("lists pending label cleanup in History and offers a retry", async () => {
+    const flow = flowView({
+      runs: [run("c", "cancelled", { members: [member(1, "waiting"), member(2, "waiting")], held: ["acme/widgets#2"] }), run("d", "done")],
+    });
+    const runAction = vi.fn(async () => ({ optOut: [] }));
+    const { user } = await mountPane(<FlowRuns />, flowState(), { flow, api: { runAction } });
+    await settle();
+    expect(screen.getByText("No run is open.")).toBeInTheDocument();
+    const fold = screen.getByRole("button", { name: /History/ });
+    expect(fold).toHaveTextContent("2 finished, 1 with label cleanup pending");
+    await user.click(fold);
+    const c = document.querySelector<HTMLElement>('[data-run="c"]')!;
+    expect(c.querySelector('[data-part="cleanup"]')).toHaveTextContent("The opt-in label is still on widgets#2, so it stays out of the picks.");
+    await user.click(within(c).getByRole("button", { name: "Retry removing the opt-in label for flow run c for lane a" }));
+    await settle();
+    expect(runAction).toHaveBeenCalledWith("c", "cancel");
+    expect(document.querySelector('[data-run="d"]')!.querySelector('[data-act="cancel"]')).toBeNull();
   });
 
   it("marks a member whose ticket closed on an open issue as stalled", async () => {
@@ -213,7 +307,7 @@ describe("Flow runs pane", () => {
     });
     const { user } = await mountPane(<FlowRuns />, flowState(), { flow });
     await settle();
-    const row = screen.getByRole("list", { name: "Flow runs" }).querySelector<HTMLElement>('[data-run="r3"]')!;
+    const row = screen.getByRole("list", { name: "Open flow runs" }).querySelector<HTMLElement>('[data-run="r3"]')!;
     expect(within(row).getByRole("img")).toHaveAccessibleName("0 of 2 done · 0 running · 1 stalled · 0 ready · 1 waiting");
     expect(row.querySelector(".run-bar .b-stalled")).toHaveStyle({ width: "50.0%" });
     await user.click(screen.getByRole("button", { name: "Show the issues of flow run r3 for lane a" }));
@@ -234,6 +328,8 @@ describe("Flow runs pane", () => {
     expect(screen.getByRole("list", { name: "Issues of flow run r2 for epic widgets#5" })).toHaveTextContent(/running\s*widgets#4 Four\s*ticket open/);
     await user.click(screen.getByRole("button", { name: "Cancel flow run r2 for epic widgets#5" }));
     const confirm = screen.getByRole("group", { name: "Cancel flow run r2 for epic widgets#5?" });
+    expect(confirm).toHaveTextContent("1 running ticket carries on to the end, and cancelling leaves its issue as it is.");
+    expect(confirm).toHaveTextContent("If the run added the opt-in label to issues, it takes the label off the ones without a running ticket, so they leave the flow.");
     expect(document.activeElement).toBe(within(confirm).getByRole("button", { name: "Keep flow run r2 for epic widgets#5" }));
     await user.click(within(confirm).getByRole("button", { name: "Cancel flow run r2 for epic widgets#5" }));
     await settle();
@@ -246,7 +342,7 @@ describe("Flow runs pane", () => {
   it("keeps Retry label removal after the pane remounts", async () => {
     const runAction = vi.fn(async () => ({ optOut: [{ issue: "acme/widgets#4", status: "error", error: "no access" }] }));
     const view = runsView();
-    const done = { ...view, runs: view.runs?.map((r) => (r.id === "r2" ? { ...r, state: "cancelled" as const } : r)) };
+    const done = { ...view, runs: view.runs?.map((r) => (r.id === "r2" ? { ...r, state: "cancelled" as const, held: ["acme/widgets#4"] } : r)) };
     const flow = vi.fn(async () => view);
     function Toggle() {
       const [on, setOn] = useState(true);
@@ -271,6 +367,249 @@ describe("Flow runs pane", () => {
     await settle();
     expect(screen.getByRole("button", { name: "Retry removing the opt-in label for flow run r2 for epic widgets#5" })).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent("the opt-in label is still on acme/widgets#4");
+  });
+
+  it("closes only the confirmation of the run whose cancel returned", async () => {
+    let finish: (v: unknown) => void = () => {};
+    const runAction = vi.fn(() => new Promise((res) => (finish = res)));
+    const flow = flowView({ runs: [run("a", "active"), run("b", "active", { target: { kind: "lane", lane: "b" } })] });
+    const { user } = await mountPane(<FlowRuns />, flowState(), { flow, api: { runAction: runAction as never } });
+    await settle();
+    await user.click(screen.getByRole("button", { name: "Cancel flow run a for lane a" }));
+    await user.click(within(screen.getByRole("group", { name: "Cancel flow run a for lane a?" })).getByRole("button", { name: "Cancel flow run a for lane a" }));
+    await user.click(screen.getByRole("button", { name: "Cancel flow run b for lane b" }));
+    const keep = screen.getByRole("button", { name: "Keep flow run b for lane b" });
+    expect(document.activeElement).toBe(keep);
+    await act(async () => finish({ optOut: [] }));
+    await settle();
+    expect(screen.getByRole("group", { name: "Cancel flow run b for lane b?" })).toBeInTheDocument();
+    expect(document.activeElement).toBe(keep);
+  });
+
+  it("follows pending cleanup to the next fresh read, not to another run's action", async () => {
+    const runAction = vi.fn(async (id: string) =>
+      id === "c" ? { run: { id: "c", state: "cancelled" }, optOut: [2, 3, 4, 5, 6].map((n) => ({ issue: `acme/widgets#${n}`, status: "error", error: "no access" })) } : { run: { id, state: "paused" } },
+    );
+    const members = [2, 3, 4, 5, 6].map((n) => member(n, "waiting"));
+    const other = run("o", "active", { target: { kind: "lane", lane: "o" } });
+    const flow = vi.fn(async () => flowView({ runs: [run("c", "active", { members }), other] }));
+    const { user, store } = await mountPane(<FlowRuns />, flowState(), { api: { runAction, flow } });
+    await settle();
+    let gate: (v: FlowView) => void = () => {};
+    const partial = flowView({ runs: [run("c", "cancelled", { members, held: ["acme/widgets#4"] }), { ...other, state: "paused" }] });
+    flow.mockImplementationOnce(() => new Promise((res) => (gate = res)));
+    flow.mockImplementation(async () => partial);
+    await user.click(screen.getByRole("button", { name: "Cancel flow run c for lane a" }));
+    await user.click(within(screen.getByRole("group", { name: "Cancel flow run c for lane a?" })).getByRole("button", { name: "Cancel flow run c for lane a" }));
+    await settle();
+    expect(screen.getByRole("alert")).toHaveTextContent("the opt-in label is still on acme/widgets#2, acme/widgets#3, acme/widgets#4 and 2 more: no access");
+    await user.click(screen.getByRole("button", { name: "Pause flow run o for lane o" }));
+    await settle();
+    expect(screen.getByRole("button", { name: "Retry removing the opt-in label for flow run c for lane a" })).toBeInTheDocument();
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+      gate(partial);
+    });
+    await settle();
+    expect(screen.getByRole("alert")).toHaveTextContent("the opt-in label is still on acme/widgets#4: no access");
+    expect(screen.getByRole("button", { name: /History/ })).toHaveTextContent("1 finished, 1 with label cleanup pending");
+    flow.mockImplementation(async () => flowView({ runs: [run("c", "cancelled", { members }), { ...other, state: "paused" }] }));
+    vi.advanceTimersByTime(1000);
+    await act(() => store.refreshFlow({ force: true }));
+    await settle();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("button", { name: /History/ })).toHaveTextContent(/^History\s*1 finished$/);
+    expect(screen.queryByRole("button", { name: /^Retry removing/ })).toBeNull();
+  });
+
+  it("keeps pending cleanup through a read that started before the cancel, and pairs each issue with its error", async () => {
+    const why = (n: number) => (n === 4 ? "issue closed" : "no access");
+    const runAction = vi.fn(async () => ({ run: { id: "c", state: "cancelled" }, optOut: [2, 3, 4, 5, 6].map((n) => ({ issue: `acme/widgets#${n}`, status: "error", error: why(n) })) }));
+    const members = [2, 3, 4, 5, 6].map((n) => member(n, "waiting"));
+    const before = flowView({ runs: [run("c", "active", { members })] });
+    const flow = vi.fn(async () => before);
+    const { user, store } = await mountPane(<FlowRuns />, flowState(), { api: { runAction, flow } });
+    await settle();
+    let early: (v: FlowView) => void = () => {};
+    let late: (v: FlowView) => void = () => {};
+    flow.mockImplementationOnce(() => new Promise((res) => (early = res)));
+    flow.mockImplementationOnce(() => new Promise((res) => (late = res)));
+    vi.advanceTimersByTime(1000);
+    act(() => void store.refreshFlow({ force: true }));
+    await user.click(screen.getByRole("button", { name: "Cancel flow run c for lane a" }));
+    await user.click(within(screen.getByRole("group", { name: "Cancel flow run c for lane a?" })).getByRole("button", { name: "Cancel flow run c for lane a" }));
+    await settle();
+    expect(screen.getByRole("alert")).toHaveTextContent("the opt-in label is still on acme/widgets#2, acme/widgets#3, acme/widgets#4 and 2 more. acme/widgets#2: no access.");
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+      early(before);
+    });
+    await settle();
+    expect(screen.getByRole("alert")).toHaveTextContent("acme/widgets#2, acme/widgets#3, acme/widgets#4 and 2 more");
+    expect(screen.getByRole("button", { name: "Retry removing the opt-in label for flow run c for lane a" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /History/ })).toHaveTextContent("1 finished, 1 with label cleanup pending");
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+      late(flowView({ runs: [run("c", "cancelled", { members, held: ["acme/widgets#4"] })] }));
+    });
+    await settle();
+    expect(screen.getByRole("alert")).toHaveTextContent("the opt-in label is still on acme/widgets#4: issue closed.");
+  });
+
+  it("hedges every launch forecast once two forecast starts change the same files", async () => {
+    const lane = (id: string, n: number) => run(id, "active", { target: { kind: "lane", lane: id }, members: [member(n, "ready")] });
+    const edge = { from: "acme/widgets#1", to: "acme/widgets#2", kind: "fileConflict", source: "files" };
+    const base = boardState();
+    const state = flowState({ capacity: { ...base.capacity, slotsFree: 3, activeWorkFree: 3 } });
+    const view = (edges: (typeof edge)[]) => flowView({ free: 3, queue: [issue(1), issue(2), issue(3)], runs: [lane("a", 1), lane("b", 2), lane("c", 3)], graph: { nodes: [], edges, warnings: [] } });
+    const next = (id: string) => document.querySelector(`[data-run="${id}"] [data-part="next"]`);
+    const flow = vi.fn(async () => view([]));
+    const { store } = await mountPane(<FlowRuns />, state, { api: { flow } });
+    await settle();
+    expect(next("c")).toHaveTextContent("The next pick launches widgets#3.");
+    flow.mockResolvedValue(view([edge]));
+    vi.advanceTimersByTime(1000);
+    await act(() => store.refreshFlow({ force: true }));
+    await settle();
+    for (const id of ["a", "b", "c"]) expect(next(id)).toHaveTextContent("The next pick launches ready issues in queue order as room allows, and one that changes the same files as another launch may wait.");
+  });
+
+  it("restores the selected control after a remount under StrictMode", async () => {
+    const flow = vi.fn(async () => flowView({ runs: [run("a", "active", { members: [member(4, "running")] }), run("b", "active", { target: { kind: "lane", lane: "b" } })] }));
+    function Toggle() {
+      const [on, setOn] = useState(true);
+      return (
+        <>
+          <button type="button" onClick={() => setOn((x) => !x)}>
+            Toggle
+          </button>
+          {on ? <FlowRuns /> : null}
+        </>
+      );
+    }
+    const { user } = await mountPane(
+      <StrictMode>
+        <Toggle />
+      </StrictMode>,
+      flowState(),
+      { api: { flow } },
+    );
+    await settle();
+    await user.click(screen.getByRole("button", { name: "Show the issues of flow run b for lane b" }));
+    const hide = () => screen.getByRole("button", { name: "Hide the issues of flow run b for lane b" });
+    expect(hide()).toHaveFocus();
+    fireEvent.click(screen.getByRole("button", { name: "Toggle" }));
+    act(() => (document.activeElement as HTMLElement | null)?.blur());
+    fireEvent.click(screen.getByRole("button", { name: "Toggle" }));
+    await act(() => vi.advanceTimersByTimeAsync(50));
+    expect(hide()).toHaveFocus();
+  });
+
+  it("never publishes a cancelled run as open from a read that returns in the same turn as the cancel", async () => {
+    let ack: (v: unknown) => void = () => {};
+    const runAction = vi.fn(() => new Promise((res) => (ack = res)));
+    const before = flowView({ runs: [run("c", "active", { members: [member(2, "waiting")] })] });
+    const flow = vi.fn(async () => before);
+    const { user, store } = await mountPane(<FlowRuns />, flowState(), { api: { runAction: runAction as never, flow } });
+    await settle();
+    let old: (v: FlowView) => void = () => {};
+    flow.mockImplementationOnce(() => new Promise((res) => (old = res)));
+    vi.advanceTimersByTime(1000);
+    act(() => void store.refreshFlow({ force: true }));
+    flow.mockResolvedValue(flowView({ runs: [run("c", "cancelled", { members: [member(2, "waiting")] })] }));
+    await user.click(screen.getByRole("button", { name: "Cancel flow run c for lane a" }));
+    await user.click(within(screen.getByRole("group", { name: "Cancel flow run c for lane a?" })).getByRole("button", { name: "Cancel flow run c for lane a" }));
+    const seen: string[] = [];
+    const stop = store.subscribe(() => {
+      const s = store.getState();
+      if (s.flowAck) seen.push(s.flow.data?.runs?.find((r) => r.id === "c")?.state ?? "");
+    });
+    await act(async () => {
+      ack({ run: { id: "c", state: "cancelled" }, optOut: [] });
+      old(before);
+    });
+    await settle();
+    stop();
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen).not.toContain("active");
+  });
+
+  it("keeps focus on the same issue link when its run finishes", async () => {
+    const live = flowView({ runs: [run("a", "active", { members: [member(4, "running"), member(6, "waiting")] }), run("b", "active", { target: { kind: "lane", lane: "b" } })] });
+    const flow = vi.fn(async () => live);
+    const { user, store } = await mountPane(<FlowRuns />, flowState(), { api: { flow } });
+    await settle();
+    await user.click(screen.getByRole("button", { name: "Show the issues of flow run a for lane a" }));
+    const link = () => screen.getByRole("list", { name: "Issues of flow run a for lane a" }).querySelector<HTMLElement>('[data-issue="acme/widgets#6"] a')!;
+    act(() => link().focus());
+    flow.mockResolvedValue({ ...live, runs: live.runs!.map((r) => (r.id === "a" ? { ...r, state: "done" as const } : r)) });
+    vi.advanceTimersByTime(1000);
+    await act(() => store.refreshFlow({ force: true }));
+    await settle();
+    expect(screen.getByRole("list", { name: "Finished flow runs" })).toContainElement(link());
+    expect(document.activeElement).toBe(link());
+  });
+
+  it("opens History when a late failure names a run that finished meanwhile", async () => {
+    let fail: (e: Error) => void = () => {};
+    const runAction = vi.fn(() => new Promise((_, rej) => (fail = rej)));
+    const live = flowView({ runs: [run("a", "active"), run("b", "active", { target: { kind: "lane", lane: "b" } })] });
+    const flow = vi.fn(async () => live);
+    function Toggle() {
+      const [on, setOn] = useState(true);
+      return (
+        <>
+          <button type="button" onClick={() => setOn((x) => !x)}>
+            Toggle
+          </button>
+          {on ? <FlowRuns /> : null}
+        </>
+      );
+    }
+    const { user, store } = await mountPane(<Toggle />, flowState(), { api: { flow, runAction: runAction as never } });
+    await settle();
+    await user.click(screen.getByRole("button", { name: "Pause flow run a for lane a" }));
+    await user.click(screen.getByRole("button", { name: "Show the issues of flow run b for lane b" }));
+    await user.click(screen.getByRole("button", { name: "Toggle" }));
+    flow.mockResolvedValue({ ...live, runs: live.runs!.map((r) => (r.id === "a" ? { ...r, state: "done" as const } : r)) });
+    vi.advanceTimersByTime(1000);
+    await act(() => store.refreshFlow({ force: true }));
+    await user.click(screen.getByRole("button", { name: "Toggle" }));
+    await settle();
+    expect(screen.queryByRole("list", { name: "Finished flow runs" })).toBeNull();
+    await act(async () => fail(new Error("run is done")));
+    await settle();
+    expect(screen.getByRole("button", { name: /History/ })).toHaveAttribute("aria-expanded", "true");
+    await user.click(within(screen.getByRole("alert")).getByRole("button", { name: "Close" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Show the issues of flow run a for lane a" }));
+  });
+
+  it("returns focus to the run whose action failed, after the pane remounts", async () => {
+    const runAction = vi.fn(async (id: string) => {
+      if (id === "b") throw new Error("run is gone");
+      return {};
+    });
+    const flow = flowView({ runs: [run("a", "active"), run("b", "active", { target: { kind: "lane", lane: "b" } })] });
+    function Toggle() {
+      const [on, setOn] = useState(true);
+      return (
+        <>
+          <button type="button" onClick={() => setOn((x) => !x)}>
+            Toggle
+          </button>
+          {on ? <FlowRuns /> : null}
+        </>
+      );
+    }
+    const { user } = await mountPane(<Toggle />, flowState(), { flow, api: { runAction } });
+    await settle();
+    await user.click(screen.getByRole("button", { name: "Pause flow run b for lane b" }));
+    await settle();
+    await user.click(screen.getByRole("button", { name: "Toggle" }));
+    await user.click(screen.getByRole("button", { name: "Toggle" }));
+    await settle();
+    await user.click(within(screen.getByRole("alert")).getByRole("button", { name: "Close" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Pause flow run b for lane b" }));
   });
 
   it("reports a failed action", async () => {

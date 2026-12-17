@@ -117,6 +117,8 @@ export interface BoardStoreState {
   readonly snoozeBusy: readonly string[];
   readonly flowBusy: boolean;
   readonly flowEdits: number;
+  readonly flowAck: number;
+  readonly flowSeen: number;
 }
 
 export interface KeptDraft {
@@ -159,6 +161,8 @@ export function initialState(): BoardStoreState {
     snoozeBusy: [],
     flowBusy: false,
     flowEdits: 0,
+    flowAck: 0,
+    flowSeen: 0,
   };
 }
 
@@ -652,7 +656,11 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     if (state.retryAt !== null) set({ retryAt: null });
   }
 
-  async function load<K extends SnapshotKey>(key: K, fetcher: () => Promise<NonNullable<BoardStoreState[K]["data"]>>): Promise<boolean> {
+  async function load<K extends SnapshotKey>(
+    key: K,
+    fetcher: () => Promise<NonNullable<BoardStoreState[K]["data"]>>,
+    shape: (data: NonNullable<BoardStoreState[K]["data"]>) => NonNullable<BoardStoreState[K]["data"]> = (data) => data,
+  ): Promise<boolean> {
     const mine = ++seq[key];
     const life = session;
     const current = () => mine === seq[key] && life === session;
@@ -660,7 +668,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     try {
       const data = await fetcher();
       if (!current()) return false;
-      set({ [key]: { data, at: now(), error: null, loading: false } } as Partial<BoardStoreState>);
+      set({ [key]: { data: shape(data), at: now(), error: null, loading: false } } as Partial<BoardStoreState>);
       return true;
     } catch (error) {
       if (!current()) return false;
@@ -684,9 +692,10 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       const from = ackSeq;
       const armed = flowLoad.release;
       const fetchFlow = () => (force ? options.api.flow(undefined, true) : options.api.flow());
-      const fresh = await load("flow", () => fetchFlow().then((v) => withAcks(v, v.stale ? -1 : from)));
+      const fresh = await load("flow", fetchFlow, (v) => withAcks(v, v.stale ? -1 : from));
       if (fresh && !state.flow.data?.stale) {
         for (const [id, a] of runAcks) if (a.n <= from) runAcks.delete(id);
+        if (from > state.flowSeen) set({ flowSeen: from });
       }
       if (armed && fresh && !state.flow.data?.stale) {
         flowLoad.release = false;
@@ -940,10 +949,12 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       const r = await read(() => options.api.runAction(id, act));
       const saved = r?.run?.state;
       const flow = state.flow.data;
+      const n = ++ackSeq;
       if (saved === "active" || saved === "paused" || saved === "cancelled" || saved === "done") {
-        runAcks.set(id, { state: saved, n: ++ackSeq });
+        runAcks.set(id, { state: saved, n });
         if (flow?.runs) set({ flow: { ...state.flow, data: { ...flow, runs: flow.runs.map((x) => (x.id === id ? { ...x, state: saved } : x)) } } });
       }
+      set({ flowAck: n });
       void refreshFlow();
       return r;
     },
