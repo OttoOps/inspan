@@ -744,6 +744,26 @@ impl Wf {
         Ok(OpenRead { changes, names: read.names })
     }
 
+    pub(crate) fn loose_issue_prs(&self) -> Result<Vec<(LoosePr, State)>> {
+        let checking = self.checking();
+        let mut out = Vec::new();
+        for row in self.store.loose_prs()?.into_iter().filter(|r| !r.issue_ref.is_empty()) {
+            let seen = match checking {
+                true => self.store.pr_seen_get(&row.repo, row.number)?.map(|s| s.state),
+                false => None,
+            };
+            let state = match (row.ended_at.is_some(), seen.as_deref()) {
+                (false, _) if !checking => State::Open,
+                (false, Some("OPEN")) => State::Open,
+                (true, Some("MERGED")) => State::Merged,
+                (true, Some("CLOSED")) => State::Closed,
+                _ => continue,
+            };
+            out.push((row, state));
+        }
+        Ok(out)
+    }
+
     pub(crate) fn loose_prs_view(&self) -> Result<Vec<Value>> {
         let forges = self.config().forges.clone();
         let (fresh, launched) = self.store.reports()?;

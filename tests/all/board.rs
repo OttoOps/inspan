@@ -7250,13 +7250,30 @@ async fn a_new_issue_a_worker_already_covers_names_that_worker_and_pr() {
     assert_eq!((&c["thread"], &c["ticketThread"]), (&json!(SECOND), &json!(TICKET)));
     assert_eq!((&c["pr"]["repository"], &c["pr"]["number"]), (&json!("acme/widgets"), &json!(7)), "{c}");
     assert_eq!(by(283), json!([]));
-    assert_eq!(snap["counts"]["newIssues"], 2, "covered issues stay on the list, marked");
+    let row = |snap: &Value, n: u64| snap["newIssues"].as_array().unwrap().iter().find(|i| i["number"] == n).cloned();
+    let covered = row(&snap, 282).expect("a covered issue stays on the list with its evidence");
+    assert_eq!((&covered["disposition"], &covered["reason"]), (&json!("routed"), &json!("pr")), "{covered}");
+    assert_eq!(covered["route"]["url"], c["pr"]["url"]);
+    assert_eq!(covered["route"]["thread"], SECOND);
+    assert_eq!(covered["why"], "PR #7 is open in worker #50 PR 2/3 under widgets#50.");
+    assert_eq!(row(&snap, 283).unwrap()["disposition"], "triage");
+    assert_eq!(snap["counts"]["newIssues"], 1, "only the uncovered issue waits for a decision");
 
     h.fake.set_prs(SECOND, vec![pull_request("acme/widgets", 7, "merged")]);
     h.tick(2).await;
     let snap = h.app.wf.snapshot().unwrap();
-    let issue = snap["newIssues"].as_array().unwrap().iter().find(|i| i["number"] == 282).unwrap().clone();
+    let issue = row(&snap, 282).unwrap();
     assert_eq!(issue["coveredBy"][0]["kind"], "merged", "{issue}");
+    assert_eq!((&issue["reason"], &issue["route"]["thread"]), (&json!("worker"), &json!(SECOND)), "{issue}");
+    assert_eq!(snap["counts"]["newIssues"], 1, "its worker is still open");
+
+    h.wf(SECOND, "send", json!({"kind": "handoff", "body": "done"})).await;
+    let snap = h.app.wf.snapshot().unwrap();
+    let issue = row(&snap, 282).unwrap();
+    assert_eq!(issue["coveredBy"][0]["kind"], "merged", "the evidence stays: {issue}");
+    assert_eq!((&issue["disposition"], &issue["reason"]), (&json!("triage"), &json!("coverageEnded")), "{issue}");
+    assert_eq!(issue["route"], Value::Null);
+    assert_eq!(snap["counts"]["newIssues"], 2, "a merged pull request alone does not close the issue");
 }
 
 async fn workflow_server() -> Srv {
