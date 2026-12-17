@@ -3853,6 +3853,25 @@ impl Store {
         Ok(raw.map(|s| serde_json::from_str(&s)).transpose()?)
     }
 
+    pub fn jira_request_queue(&self, id: &str, wake: &OutboxItem, at: i64) -> Result<bool> {
+        let Some(seq) = jira_request_seq(id) else { return Ok(false) };
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let marked = tx.execute(
+            "UPDATE jira_requests SET data = json_set(data, '$.sentAt', ?2, '$.handle', ?3) WHERE seq = ?1",
+            params![seq, at, wake.handle],
+        )?;
+        if marked == 0 {
+            return Ok(false);
+        }
+        tx.execute(
+            "INSERT INTO outbox (to_id, text, handle, queued, allow_closed) VALUES (?1, ?2, ?3, ?4, 0)",
+            params![wake.to, wake.text, wake.handle, wake.queued],
+        )?;
+        self.commit(tx)?;
+        Ok(true)
+    }
+
     pub fn jira_request_drop(&self, id: &str) -> Result<bool> {
         let Some(seq) = jira_request_seq(id) else { return Ok(false) };
         self.drop_jira_request(seq)
@@ -3909,6 +3928,9 @@ impl Store {
             tx.query_row("DELETE FROM jira_requests WHERE seq = ?1 RETURNING data", [seq], |r| r.get(0)).optional()?;
         let Some(taken) = taken else { return Ok(JiraApplied::Gone) };
         let req: JiraRequest = serde_json::from_str(&taken)?;
+        if let Some(handle) = &req.handle {
+            tx.execute("DELETE FROM outbox WHERE handle = ?1", [handle])?;
+        }
         let bound: bool = tx.query_row(
             "SELECT EXISTS (SELECT 1 FROM links WHERE child = ?1 AND closed = 0
              AND coalesce(json_extract(data, '$.binding'), 0) = ?2)",
@@ -3916,9 +3938,6 @@ impl Store {
             |r| r.get(0),
         )?;
         if !bound {
-            if let Some(handle) = &req.handle {
-                tx.execute("DELETE FROM outbox WHERE handle = ?1", [handle])?;
-            }
             self.commit(tx)?;
             return Ok(JiraApplied::Unbound);
         }

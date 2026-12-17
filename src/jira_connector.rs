@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::board::{Tracker, jira_site, parse_launch_issue};
 use crate::jira::{Fetched, Gap, JiraRead, JiraRef, MAX_CACHED, Reason, Target, Verdict, Via, answered_site};
-use crate::store::{JiraApplied, JiraAsk, JiraOpened, JiraRequest};
+use crate::store::{JiraApplied, JiraAsk, JiraOpened, JiraRequest, OutboxItem};
 use crate::wf::{WATCHER, Wf, header};
 
 pub const CONNECTOR: &str = "connector";
@@ -85,6 +85,17 @@ fn self_elsewhere(issue: &Value, site: &str) -> Option<String> {
     }
 }
 
+fn self_other_issue(issue: &Value) -> Option<String> {
+    let link = issue["self"].as_str()?;
+    let named = link.trim_end_matches('/').rsplit('/').next()?;
+    let key = issue["key"].as_str()?;
+    let id = issue["id"].as_str();
+    let same = named.eq_ignore_ascii_case(key)
+        || id == Some(named)
+        || (id.is_none() && named.bytes().all(|b| b.is_ascii_digit()));
+    (!same).then(|| format!("the issue's self link names issue {named:?}, not {key} or its id"))
+}
+
 fn truncated_gaps(names: &[String]) -> Result<Vec<Gap>, String> {
     if names.len() > TRUNCATABLE.len() {
         return Err(format!("truncated names {} fields; name each of at most {} once", names.len(), TRUNCATABLE.len()));
@@ -159,7 +170,7 @@ fn ask_text(req: &JiraRequest, again: bool) -> String {
 
 impl Wf {
     pub(crate) async fn no_jira_access(&self, target: &Target, why: String, asker: Option<&str>) -> Result<JiraRead> {
-        self.forget_jira_unless(&target.id, CONNECTOR)?;
+        self.forget_jira_unless(&target.id, CONNECTOR);
         let now = self.clock.now();
         let fresh_after = now.as_millisecond() - ANSWER_FRESH.as_millis() as i64;
         let stored = self.stored_answer(&target.id)?;
@@ -196,7 +207,8 @@ impl Wf {
             JiraOpened::Open(req) => req,
             JiraOpened::New(req) => {
                 if !self.ask_jira(&req).await? {
-                    let detail = format!("{why}; {thread}'s link closed before it was asked to read it");
+                    let detail =
+                        format!("{why}; {thread}'s link closed, or its request was dropped, before it was asked");
                     return Ok(target.inaccessible(Reason::NoAccess, detail));
                 }
                 req
@@ -230,18 +242,26 @@ impl Wf {
         Ok(self.open_binding(&req.thread)? == Some(req.binding))
     }
 
-    fn queue_jira_ask(&self, req: &JiraRequest, again: bool) -> Result<(String, String)> {
+    fn queue_jira_wake(&self, req: &JiraRequest, again: bool) -> Result<Option<String>> {
         let body = ask_text(req, again);
         let handle = self.store.msg_new(WATCHER, &req.thread, "reply", &body, &self.now())?;
         let text = format!("{}\n{body}", header("reply", WATCHER, &handle, None));
-        Ok((text, handle))
+        let wake = OutboxItem {
+            id: 0,
+            to: req.thread.clone(),
+            text,
+            handle: handle.clone(),
+            queued: self.now(),
+            allow_closed: false,
+        };
+        let queued = self.store.jira_request_queue(&req.id, &wake, self.clock.now().as_millisecond())?;
+        Ok(queued.then_some(handle))
     }
 
     async fn ask_jira(&self, req: &JiraRequest) -> Result<bool> {
         let delivered = async {
-            let (text, handle) = self.queue_jira_ask(req, false)?;
-            self.store.jira_request_sent(&req.id, &handle, self.clock.now().as_millisecond())?;
-            anyhow::Ok(self.send_wake(&req.thread, &text, &handle).await?["delivery"] != "noted")
+            let Some(handle) = self.queue_jira_wake(req, false)? else { return anyhow::Ok(false) };
+            anyhow::Ok(self.deliver_queued(&req.thread, &handle).await?["delivery"] != "noted")
         };
         match delivered.await {
             Ok(true) => Ok(true),
@@ -274,10 +294,9 @@ impl Wf {
                 self.store.jira_request_sent(&req.id, handle, now)?;
                 continue;
             }
-            let (text, handle) = self.queue_jira_ask(&req, true)?;
-            self.store.outbox_push(&req.thread, &text, &handle, &self.now())?;
-            self.store.jira_request_sent(&req.id, &handle, now)?;
-            actions.push(format!("re-sent Jira read request {} to {}", req.id, req.thread));
+            if self.queue_jira_wake(&req, true)?.is_some() {
+                actions.push(format!("re-sent Jira read request {} to {}", req.id, req.thread));
+            }
         }
         Ok(())
     }
@@ -339,6 +358,9 @@ impl Wf {
         }
         if let Some(why) = a.issue.as_ref().and_then(|issue| self_elsewhere(issue, &req.site)) {
             return Ok(refused(id, "wrongSite", format!("request {id} is for site {}, and {why}", req.site)));
+        }
+        if let Some(why) = a.issue.as_ref().and_then(self_other_issue) {
+            return Ok(refused(id, "wrongRef", format!("request {id} is for {}, and {why}", req.key)));
         }
         let target = Target { id: JiraRef { site: req.site.clone(), key: req.key.clone() }, url: req.url.clone() };
         let prior = self.stored_answer(&target.id)?.and_then(|(_, answer)| answer.good);

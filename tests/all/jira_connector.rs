@@ -143,6 +143,14 @@ async fn a_mismatched_or_oversized_answer_is_refused_and_applies_nothing() {
     let gateway = answer(&h, TICKET, "jr-1", json!({"issue": gateway})).await;
     assert_eq!(gateway["reason"], "wrongSite", "the cloud gateway answers only for a Jira Cloud site: {gateway}");
 
+    let mut crossed = done_issue();
+    crossed["self"] = json!(format!("{BASE}/rest/api/2/issue/PROJ-8"));
+    let crossed = answer(&h, TICKET, "jr-1", json!({"issue": crossed})).await;
+    assert_eq!(crossed["reason"], "wrongRef", "a self link for another issue: {crossed}");
+    let mut renumbered = done_issue();
+    renumbered["self"] = json!(format!("{BASE}/rest/api/2/issue/10002"));
+    assert_eq!(answer(&h, TICKET, "jr-1", json!({"issue": renumbered})).await["reason"], "wrongRef");
+
     let paged = answer(&h, TICKET, "jr-1", json!({"issue": done_issue(), "truncated": ["comments"]})).await;
     assert_eq!(paged["reason"], "malformed", "{paged}");
     let loose = answer(&h, TICKET, "jr-1", json!({"httpStatus": 404, "truncated": ["summary"]})).await;
@@ -482,7 +490,7 @@ async fn a_site_whose_cli_config_cant_be_used_reads_through_the_connector() {
 }
 
 #[tokio::test]
-async fn a_dropped_request_takes_its_queued_wake_with_it() {
+async fn an_answered_or_dropped_request_takes_its_queued_wake_with_it() {
     let h = h_file();
     on_board(&h).await;
     h.fake.put(inspan::fake::thread(WORKER, "idle", T0));
@@ -491,12 +499,58 @@ async fn a_dropped_request_takes_its_queued_wake_with_it() {
     read_for(&h, "PROJ-7", WORKER).await;
     let queued = |h: &H| h.app.store.outbox_all().unwrap().iter().filter(|o| o.text.contains("jr-1")).count();
     assert_eq!(queued(&h), 1);
+    let answered = answer(&h, WORKER, "jr-1", json!({"httpStatus": 404})).await;
+    assert_eq!(answered["status"], "accepted", "{answered}");
+    assert_eq!(queued(&h), 0, "an answered request's wake leaves the outbox");
 
+    read_for(&h, "PROJ-8", WORKER).await;
+    let queued = |h: &H| h.app.store.outbox_all().unwrap().iter().filter(|o| o.text.contains("jr-2")).count();
+    assert_eq!(queued(&h), 1);
     h.wf(WORKER, "join", json!({"parent": TICKET, "label": "PROJ-1 PR 1/1", "role": "worker"})).await;
     let actions = h.tick(1).await;
-    assert!(actions.iter().any(|a| a.starts_with("dropped Jira read request jr-1")), "{actions:?}");
+    assert!(actions.iter().any(|a| a.starts_with("dropped Jira read request jr-2")), "{actions:?}");
     assert_eq!(queued(&h), 0, "the dropped request's wake leaves the outbox");
+    let late = inspan::store::OutboxItem {
+        id: 0,
+        to: WORKER.into(),
+        text: "Jira read request jr-2".into(),
+        handle: "m-late".into(),
+        queued: T0.into(),
+        allow_closed: false,
+    };
+    assert!(!h.app.store.jira_request_queue("jr-2", &late, 0).unwrap(), "a dropped request queues no wake");
+    assert_eq!(queued(&h), 0);
     h.fake.finish_run(WORKER, "idle");
     h.tick(2).await;
     assert!(asks(&h, WORKER).is_empty());
+}
+
+#[tokio::test]
+async fn a_cli_read_that_a_reload_overtakes_leaves_the_new_request_open() {
+    let with_cli = json!({
+        "jira": { "PROJ": { "project": "p-widgets", "site": SITE } },
+        "sites": { SITE: { "cli": "jira-acme", "config": "~/.config/.jira/acme.yml" } }
+    });
+    let h = H::build(Vec::new(), Config::from_value(json!({ "trackers": with_cli })).unwrap());
+    on_board(&h).await;
+    h.jira.put(SITE, done_issue());
+    let release = h.jira.hold_bind_after_next_view(SITE);
+    let wf = h.app.wf.clone();
+    let reading = tokio::spawn(async move { wf.read_jira_for("PROJ-7", Some(TICKET)).await.unwrap() });
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while !h.jira.bind_held() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the CLI read never reached its last check");
+    let file = h.dir.path().join("inspan-config.json");
+    let without = json!({ "jira": { "PROJ": { "project": "p-widgets", "site": SITE } } });
+    std::fs::write(&file, json!({ "trackers": without }).to_string()).unwrap();
+    h.app.wf.reload_config().await.unwrap();
+    let asked = read_for(&h, "PROJ-7", TICKET).await;
+    assert_eq!(asked.request.as_deref(), Some("jr-1"));
+    release.notify_one();
+    reading.await.unwrap();
+    assert_eq!(pending(&h), ["jr-1"], "the overtaken CLI read leaves the new config's request open");
 }
