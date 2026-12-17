@@ -427,7 +427,11 @@ fn unset(slot: &mut Value, current: Option<&Value>, path: &[String]) -> bool {
 }
 
 fn parse(text: &str) -> Result<Value, Rejected> {
-    serde_json::from_str(text).map_err(|e| Rejected::at(String::new(), format!("not valid JSON: {e}")))
+    let value = serde_json::from_str(text).map_err(|e| Rejected::at(String::new(), format!("not valid JSON: {e}")))?;
+    match crate::typesafe::repeated_field(text) {
+        Some(field) => Err(Rejected::at(field.clone(), format!("{field} appears more than once"))),
+        None => Ok(value),
+    }
 }
 
 fn check(value: Value) -> Result<Config, Rejected> {
