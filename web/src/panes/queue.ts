@@ -133,6 +133,7 @@ export interface Slot {
   text: string;
   offer: boolean;
   wait: boolean;
+  card?: string;
 }
 
 export const SLOT_TIP = {
@@ -146,7 +147,7 @@ export function readySlots(queue: readonly FlowIssue[], free: number, cards: rea
   let spare = Math.max(0, (Number.isFinite(free) ? free : 0) - queue.filter((i) => offers.has(refKey(issueId(i)))).length);
   return queue.map((i) => {
     const c = offers.get(refKey(issueId(i)));
-    if (c) return { text: `Offered free slot (${c.id})`, offer: true, wait: false };
+    if (c) return { text: `Offered free slot (${c.id})`, offer: true, wait: false, card: c.id };
     if (spare > 0) {
       spare--;
       return { text: "Slot free", offer: false, wait: false };

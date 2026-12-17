@@ -33,7 +33,8 @@ import {
 import "./newIssues.css";
 import "./queue.css";
 
-const ALL_OPEN: Readonly<Record<"blocked" | "skipped", boolean>> = { blocked: true, skipped: true };
+export const FLOW_OPEN_KEY = "flow:open";
+export const FLOW_OPEN: Readonly<Record<"blocked" | "skipped", boolean>> = { blocked: true, skipped: true };
 
 export const FLOW_OFF = `Flow queue is off. Nothing is queued or launched from ${FLOW_FORGE.name}; use Launch to start work.`;
 
@@ -185,7 +186,7 @@ export function FlowQueue() {
   const targetOf = useNodeTarget();
   const composer = useOptionalComposer();
   const launchRef = composer?.launchRef;
-  const [open, setOpen] = usePaneMemory("flow:open", ALL_OPEN);
+  const [open, setOpen] = usePaneMemory(FLOW_OPEN_KEY, FLOW_OPEN);
   const [closedErr, setClosedErr] = usePaneMemory<string | null>("flow:closedErr", null);
   const [said, setSaid] = useState("");
   const pane = useRef<HTMLDivElement>(null);

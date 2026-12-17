@@ -1,0 +1,69 @@
+import { describe, expect, it } from "vitest";
+import type { FlowView } from "../api/generated/FlowView";
+import { card, flowView } from "../test/fixtures";
+import { blocked, issue, ref, run } from "../test/flow";
+import { node } from "../test/tickets";
+import { LEAD_OFF, leadOf, type LeadInput } from "./queueLead";
+
+const all: Pick<LeadInput, "filtering" | "match" | "count"> = { filtering: false, match: () => true, count: (n) => n };
+
+function lead(v: FlowView | null, over: Partial<LeadInput> = {}) {
+  return leadOf({ flowOn: true, v, error: null, cards: [], ...all, ...over });
+}
+
+describe("queue landing summary", () => {
+  it("names the next ready issue and its slot", () => {
+    const v = flowView({ free: 1, maxTickets: 2, launch: "ask", queue: [issue(1), issue(2)], blocked: [blocked(4, { blockers: [ref(5)] })], runs: [run("r1", "active"), run("r2", "done")] });
+    const l = lead(v);
+    expect(l).toMatchObject({ kind: "next", line: "Ready, with a flow slot free.", ready: 2, waiting: 1, waitingShown: 1, openRuns: 1, runs: 2, card: null, slots: "1 of 2 flow slots free · launch: ask" });
+    expect(l.next?.number).toBe(1);
+    expect(lead({ ...v, free: 0 }).line).toBe("Ready, and waits for a flow slot to open.");
+  });
+
+  it("points an offered next issue at its launch card", () => {
+    const v = flowView({ free: 1, queue: [issue(3)] });
+    const offer = card({ id: "c9", flow: { repo: "acme/widgets", number: 3, label: "widgets#3", url: "", title: "", priority: null } as never });
+    expect(lead(v, { cards: [offer] })).toMatchObject({ kind: "next", card: "c9", line: "Offered a free slot. Answer its launch card in Needs you." });
+  });
+
+  it("says why nothing can start while every issue waits", () => {
+    const v = flowView({
+      queue: [],
+      blocked: [blocked(4, { blockers: [ref(5)] }), blocked(6, { blockers: [ref(5)] })],
+      runs: [run("r1", "active"), run("r2", "paused"), run("r3", "cancelled")],
+      graph: { nodes: [node(5, null)], edges: [], warnings: [] },
+      topBottleneck: { issueId: "acme/widgets#5", initiativeId: "", directCount: 2, directIssues: [], transitiveCount: 2, transitiveIssues: [], crossScopeIssues: [] },
+    });
+    const l = lead(v);
+    expect(l).toMatchObject({ kind: "blocked", line: "Nothing can start yet: 2 issues wait on other work, and 2 runs are open.", waiting: 2, openRuns: 2, runs: 3 });
+    expect(l.bottleneck?.label).toBe("widgets#5");
+    expect(lead({ ...v, blocked: [blocked(4)], runs: [] }).line).toBe("Nothing can start yet: 1 issue waits on other work.");
+  });
+
+  it("covers skipped work, open runs and an empty queue", () => {
+    expect(lead(flowView({ skipped: [issue(7)] }))).toMatchObject({ kind: "skipped", line: "Nothing is ready. The flow skipped 1 issue." });
+    expect(lead(flowView({ runs: [run("r1", "active")] }))).toMatchObject({ kind: "runs", line: "Nothing is queued, and 1 run is open." });
+    const empty = lead(flowView({ runs: [run("r1", "done")] }));
+    expect(empty.kind).toBe("empty");
+    expect(empty.line).toMatch(/^The queue is empty\. .* Plan work launches one now\.$/);
+    expect(empty).toMatchObject({ waiting: 0, openRuns: 0, runs: 1 });
+  });
+
+  it("tells a filter with no ready match from an empty queue", () => {
+    const v = flowView({ queue: [issue(1), issue(2)], blocked: [blocked(4), blocked(5)] });
+    const none: Partial<LeadInput> = { filtering: true, match: () => false, count: (n, total) => `${n}/${total}` };
+    expect(lead(v, none)).toMatchObject({ kind: "nomatch", line: "No ready issues match the filter. 2 issues are ready in all.", next: null, waitingShown: "0/2" });
+    expect(lead(flowView(), none).kind).toBe("empty");
+    const second: Partial<LeadInput> = { filtering: true, match: (i) => i.number === 2, count: (n, total) => `${n}/${total}` };
+    const l = lead(v, second);
+    expect(l.next?.number).toBe(2);
+    expect(l.line).toBe("Ready, and waits for a flow slot to open. First ready issue that matches the filter.");
+  });
+
+  it("explains a queue it cannot read", () => {
+    expect(lead(null, { flowOn: false })).toMatchObject({ kind: "off", line: LEAD_OFF, waiting: null, openRuns: null });
+    expect(lead(null)).toMatchObject({ kind: "loading", line: "Reading the flow queue." });
+    expect(lead(null, { error: "boom" })).toMatchObject({ kind: "error", line: "Could not read the flow queue from GitHub." });
+    expect(lead(flowView({ enabled: false })).kind).toBe("disabled");
+  });
+});

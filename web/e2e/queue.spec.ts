@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Request } from "@playwright/test";
-import { boardState, pane, serveBoard, watchCsp } from "./board";
+import { boardState, gateCards, pane, pinFonts, searchBox, serveBoard, watchCsp } from "./board";
 
 let violations: (() => Promise<string[]>) | null = null;
 
@@ -120,8 +120,8 @@ function usage(window: string) {
   };
 }
 
-async function serveQueue(page: Page, f = flow()): Promise<{ posts: Request[]; usageWindows: string[]; flowReads: () => number; forcedReads: () => number }> {
-  const base = { ...boardState(), flow: true, routing };
+async function serveQueue(page: Page, f = flow(), cards: unknown[] = []): Promise<{ posts: Request[]; usageWindows: string[]; flowReads: () => number; forcedReads: () => number }> {
+  const base = { ...boardState(cards), flow: true, routing };
   await serveBoard(page, base);
   let triage: unknown = null;
   await page.route("**/api/events", (route) =>
@@ -287,4 +287,233 @@ test("wraps a long Ready reference inside a narrowed column", async ({ page, isM
     return { narrowed: c.width < strip.width * 0.6, inside: r.right <= c.right + 0.5, wrapped: r.height > line * 1.5 };
   });
   expect(fit).toEqual({ narrowed: true, inside: true, wrapped: true });
+});
+
+const LONG =
+  "Reconcile the customer identity provider integration retries with the regional failover runbook before the quarterly audit window closes for every tenant";
+
+function rollup(n: number) {
+  return {
+    id: `run-${n}`,
+    name: `Initiative ${n} ${LONG}`,
+    kind: "epic_run",
+    repo: "acme/widgets",
+    runId: `run-${n}`,
+    epicId: null,
+    progress: { done: 0, total: 3, running: 0, blocked: 1, failed: 0, needsYou: 0, idle: 0, paused: 0, waiting: 1, ready: 0, skipped: 0, graphWaiting: [], graphReady: [], graphDone: [], graphSkipped: [] },
+    slots: { used: 0, activeWork: 0, activeWorkers: 0, includesWatcher: false },
+    health: { state: "idle", reason: "" },
+  };
+}
+
+function run(id: string, state: string, n: number) {
+  return {
+    id,
+    target: { kind: "lane", lane: `lane-${n}` },
+    slots: 1,
+    state,
+    startedAt: "",
+    updatedAt: "",
+    progress: { total: 4, running: 1, blocked: 2, ready: 0, waiting: 1, skipped: 0, stalled: 0, done: 0 },
+    members: [],
+  };
+}
+
+function busy({ ready = 2, blocked = 19, groups = 22, open = 3, extra = {} }: { ready?: number; blocked?: number; groups?: number; open?: number; extra?: Record<string, unknown> } = {}) {
+  const at = (n: number) => `run-${(n % Math.max(groups, 1)) + 1}`;
+  const queue = Array.from({ length: ready }, (_, k) => issue(1 + k, { title: `${LONG} ${1 + k}` }));
+  const held = Array.from({ length: blocked }, (_, k) => ({ ...issue(100 + k, { title: `${LONG} ${100 + k}` }), blockers: [ref(5), ref(6)], moreBlockers: false, external: false }));
+  const nodes = [
+    ...queue.map((i) => node(i.number, { title: i.title, ready: true, flowList: "queue", initiativeId: at(i.number) })),
+    ...held.map((i) => node(i.number, { title: i.title, flowList: "blocked", blockedBy: ["acme/widgets#5"], initiativeId: at(i.number) })),
+    node(5, { title: `${LONG} bottleneck`, unlocks: held.map((i) => `acme/widgets#${i.number}`), initiativeId: at(5) }),
+    node(6, { initiativeId: at(6) }),
+  ];
+  return flow({
+    free: 0,
+    maxTickets: 3,
+    active: 3,
+    queue,
+    blocked: held,
+    skipped: [],
+    graph: { nodes, edges: [], warnings: [] },
+    initiatives: Array.from({ length: groups }, (_, k) => rollup(k + 1)),
+    topBottleneck: { issueId: "acme/widgets#5", initiativeId: "run-1", directCount: blocked, directIssues: [], transitiveCount: blocked, transitiveIssues: [], crossScopeIssues: [] },
+    runs: [...Array.from({ length: open }, (_, k) => run(`r${k + 1}`, k ? "active" : "paused", k + 1)), ...Array.from({ length: 10 }, (_, k) => run(`d${k + 1}`, "done", k + 10))],
+    ...extra,
+  });
+}
+
+const lead = (page: Page) => page.locator("main [data-lead]");
+
+const offer = (n: number, id = "a5") => ({ ...gateCards(1)[0], id, kind: "flow", label: `widgets#${n}`, flow: { repo: "acme/widgets", number: n }, text: `Launch widgets#${n}?`, options: ["launch", "skip"] });
+
+async function inView(page: Page, name: string, l: ReturnType<Page["locator"]>) {
+  await expect(l, name).toBeVisible();
+  const box = await l.boundingBox();
+  const vp = page.viewportSize()!;
+  expect(box, name).not.toBeNull();
+  expect(box!.y, `${name} top`).toBeGreaterThanOrEqual(0);
+  expect(box!.y + box!.height, `${name} bottom`).toBeLessThanOrEqual(vp.height);
+  expect(box!.x, `${name} left`).toBeGreaterThanOrEqual(0);
+  expect(box!.x + box!.width, `${name} right`).toBeLessThanOrEqual(vp.width + 0.5);
+  return box!;
+}
+
+async function landing(page: Page) {
+  const l = lead(page);
+  return {
+    outcome: await inView(page, "outcome", l.locator('[data-part="outcome"]')),
+    waiting: await inView(page, "waiting count", l.getByRole("button", { name: /waiting on other work/ })),
+    runs: await inView(page, "open run count", l.getByRole("button", { name: /open runs?, go to Flow runs/ })),
+    plan: await inView(page, "planning entry", l.getByRole("button", { name: /^Plan work/ })),
+  };
+}
+
+const SIZES = [
+  { width: 390, height: 844, touch: true },
+  { width: 820, height: 1180, touch: true },
+  { width: 1024, height: 768, touch: true },
+  { width: 1440, height: 900, touch: false },
+] as const;
+
+for (const size of SIZES) {
+  test.describe(`Queue landing at ${size.width} by ${size.height}`, () => {
+    test.use({ viewport: { width: size.width, height: size.height }, hasTouch: size.touch, isMobile: size.touch });
+
+    test("shows the next item, waiting and run counts and Plan work without scrolling", async ({ page }, testInfo) => {
+      test.skip(testInfo.project.name !== "desktop", "sets its own viewport and touch");
+      await pinFonts(page);
+      await serveQueue(page, busy(), [offer(1)]);
+      await page.goto("#queue");
+      const l = lead(page);
+      await expect(l.locator(".ql-item")).toContainText(`widgets#1${LONG} 1`);
+      await expect(l.locator('[data-part="outcome"]')).toHaveText("Offered a free slot. Answer its launch card in Needs you.");
+      await inView(page, "launch card jump", l.getByRole("button", { name: "Answer in Needs you: launch card a5" }));
+      await expect(l.getByRole("button", { name: /waiting on other work/ })).toHaveText("19 waiting");
+      await expect(l.getByRole("button", { name: /go to Flow runs/ })).toHaveText("3 open runs");
+      const first = await landing(page);
+      const tall = await page.locator(".stack").evaluate((el) => el.scrollHeight > el.clientHeight);
+      expect(tall).toBe(true);
+
+      await serveQueue(page, busy({ blocked: 80, groups: 60 }), [offer(1)]);
+      await page.reload();
+      await expect(l.getByRole("button", { name: /waiting on other work/ })).toHaveText("80 waiting");
+      const more = await landing(page);
+      for (const k of ["outcome", "waiting", "runs", "plan"] as const) expect(more[k].y, k).toBeCloseTo(first[k].y, 0);
+    });
+
+    test("says why nothing can start while every issue waits and runs are open", async ({ page }, testInfo) => {
+      test.skip(testInfo.project.name !== "desktop", "sets its own viewport and touch");
+      await pinFonts(page);
+      await serveQueue(page, busy({ ready: 0 }));
+      await page.goto("#queue");
+      const l = lead(page);
+      await expect(l.locator('[data-part="outcome"]')).toHaveText("Nothing can start yet: 19 issues wait on other work, and 3 runs are open.");
+      await expect(l.getByRole("button", { name: "Top bottleneck widgets#5: inspect it" })).toBeVisible();
+      await landing(page);
+      await l.getByRole("button", { name: /waiting on other work/ }).click();
+      const head = pane(page, "flow").getByRole("button", { name: /^Blocked by dependency/ });
+      await expect(head).toBeFocused();
+      await expect(head).toHaveAttribute("aria-expanded", "true");
+      await expect(head).toBeInViewport();
+      await l.evaluate((el) => el.scrollIntoView());
+      await l.getByRole("button", { name: /go to Flow runs/ }).click();
+      await expect(page.locator("#pane-runs-title")).toBeFocused();
+      await expect(page.locator("#pane-runs-title")).toBeInViewport();
+    });
+  });
+}
+
+test("lands keyboard entry on the summary at the top of Queue", async ({ page }) => {
+  await serveQueue(page, busy());
+  await page.goto("#dispatch");
+  await expect(page.locator('[data-pane="needs"]')).toBeVisible();
+  for (const keys of [["3"], ["g", "q"]]) {
+    await page.locator("body").press("1");
+    await expect(page.locator('[data-pane="needs"]')).toBeVisible();
+    for (const k of keys) await page.locator("body").press(k);
+    await expect(lead(page)).toBeFocused();
+    expect(await page.locator(".stack").evaluate((el) => el.scrollTop)).toBe(0);
+  }
+  await page.goto("#queue");
+  await page.reload();
+  await expect(lead(page)).toBeVisible();
+  expect(await page.locator(".stack").evaluate((el) => el.scrollTop)).toBe(0);
+});
+
+test("opens Launch from Plan work, and Back returns to it", async ({ page }) => {
+  await serveQueue(page, busy());
+  await page.goto("#queue");
+  const plan = lead(page).getByRole("button", { name: /^Plan work/ });
+  await plan.click();
+  const drawer = page.getByRole("dialog", { name: /Launch tickets/ });
+  await expect(drawer).toBeVisible();
+  await page.goBack();
+  await expect(drawer).toHaveCount(0);
+  await expect(page).toHaveURL(/#queue$/);
+  await expect(plan).toBeFocused();
+});
+
+test("jumps from an offered next item to its launch card in Needs you", async ({ page }) => {
+  await serveQueue(page, busy(), [offer(1)]);
+  await page.goto("#queue");
+  const l = lead(page);
+  await expect(l.locator('[data-part="outcome"]')).toHaveText("Offered a free slot. Answer its launch card in Needs you.");
+  await l.getByRole("button", { name: "Answer in Needs you: launch card a5" }).click();
+  await expect(page).toHaveURL(/#dispatch$/);
+  await expect(pane(page, "needs").locator('article.nc[data-card="a5"]')).toBeFocused();
+});
+
+test("opens dependencies and routing on demand", async ({ page }) => {
+  await serveQueue(page, busy());
+  await page.goto("#queue");
+  const l = lead(page);
+  await l.getByRole("button", { name: "Dependencies: go to the Dependency graph" }).click();
+  await expect(page.locator("#pane-graph-title")).toBeFocused();
+  await l.evaluate((el) => el.scrollIntoView());
+  await l.getByRole("button", { name: "Routing: go to Launch routing" }).click();
+  await expect(page.getByRole("heading", { name: "Launch routing" })).toBeFocused();
+  await expect(pane(page, "routing").getByRole("button", { name: "Hide launch routing" })).toBeVisible();
+});
+
+test("shows how to begin on an empty board", async ({ page }) => {
+  await serveQueue(page, flow({ queue: [], blocked: [], skipped: [], runs: [], graph: { nodes: [], edges: [], warnings: [] } }));
+  await page.goto("#queue");
+  const l = lead(page);
+  await expect(l.locator('[data-part="outcome"]')).toHaveText(
+    "The queue is empty. Open issues in the covered repositories join it when they match the flow's opt-in. Plan work launches one now.",
+  );
+  await expect(l.locator(".ql-stat")).toHaveText(["0 waiting", "0 open runs"]);
+  await expect(l.getByRole("button", { name: /waiting/ })).toHaveCount(0);
+  await expect(l.getByRole("button", { name: /^Plan work/ })).toBeVisible();
+});
+
+test("tells a filter with no ready match from an empty queue", async ({ page }) => {
+  await serveQueue(page, busy());
+  await page.goto("#queue");
+  const box = await searchBox(page);
+  await box.fill("bottleneck-that-matches-nothing");
+  const l = lead(page);
+  await expect(l.locator('[data-part="outcome"]')).toHaveText("No ready issues match the filter. 2 issues are ready in all.");
+  await expect(l.getByRole("button", { name: /waiting on other work/ })).toHaveText("0/19 waiting");
+  await l.getByRole("button", { name: "Clear filters" }).click();
+  await expect(l.locator('[data-part="outcome"]')).toHaveText("Ready, and waits for a flow slot to open.");
+  await expect(l).toBeFocused();
+
+  await serveQueue(page, busy({ ready: 0, blocked: 0, open: 0 }));
+  await page.reload();
+  await (await searchBox(page)).fill("bottleneck-that-matches-nothing");
+  await expect(l.locator('[data-part="outcome"]')).toHaveText(/^The queue is empty\./);
+});
+test("explains a flow queue that is off and still offers Plan work", async ({ page }) => {
+  await serveBoard(page, boardState());
+  await page.goto("#queue");
+  const l = lead(page);
+  await expect(l.locator('[data-part="outcome"]')).toHaveText("The flow queue is off, so nothing starts on its own. Plan work launches an issue now.");
+  await expect(l.getByRole("list", { name: "Queue counts" })).toContainText("waiting: unknown");
+  await expect(l.getByRole("button", { name: /waiting|open runs?/ })).toHaveCount(0);
+  await expect(l.getByRole("button", { name: "Routing: go to Launch routing" })).toHaveCount(0);
+  await l.getByRole("button", { name: /^Plan work/ }).click();
+  await expect(page.getByRole("dialog", { name: /Launch tickets/ })).toBeVisible();
 });

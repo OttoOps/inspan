@@ -164,6 +164,8 @@ interface FocusEntry {
 function landIn(view: ViewId) {
   const main = document.getElementById(`view-${view}`);
   if (!main) return;
+  const lead = main.querySelector<HTMLElement>("[data-lead]");
+  if (lead) return focusStop(lead);
   const stop = firstRow(main);
   if (stop) return focusStop(rowOpener(stop) ?? stop);
   const body = main.querySelector<HTMLElement>(".pane-body");
@@ -792,7 +794,7 @@ function Shell({ initialPrefs, storage, themes, openVsx, themeSessions, reveal, 
           {solo ? (
             <SoloPane spec={solo} />
           ) : spec.stack ? (
-            <PaneStack panes={spec.panes} />
+            <PaneStack panes={spec.panes} lead={spec.lead} />
           ) : spec.pair ? (
             <PanePair panes={spec.panes} />
           ) : (
