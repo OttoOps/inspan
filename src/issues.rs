@@ -3042,12 +3042,26 @@ impl Wf {
     }
 
     /// The pull request a worker reported, as the reconcile last saw it, for a worker whose thread
-    /// no read has reached since the start.
+    /// no read has reached since the start: its first one while open, else its newest open
+    /// follow-up, as the live view prefers open work.
     fn last_seen_pr(&self, p: &LinkPr) -> Result<Option<Value>> {
-        let r = ChangeRef::of_key(&p.repo, p.number);
-        let seen = match self.store.pr_seen_get(&r.key(), p.number)? {
+        let primary = self.seen_pr(&p.repo, p.number)?;
+        if primary.as_ref().is_some_and(|v| v["state"] == "open") {
+            return Ok(primary);
+        }
+        let mut followups = Vec::new();
+        for (repo, number) in &p.followups {
+            followups.extend(self.seen_pr(repo, *number)?);
+        }
+        let open = followups.iter().rev().find(|v| v["state"] == "open").cloned();
+        Ok(open.or(primary).or_else(|| followups.pop()))
+    }
+
+    fn seen_pr(&self, repo: &str, number: u64) -> Result<Option<Value>> {
+        let r = ChangeRef::of_key(repo, number);
+        let seen = match self.store.pr_seen_get(&r.key(), number)? {
             Some(seen) => seen,
-            None => match self.store.pr_seen_get(&p.repo, p.number)? {
+            None => match self.store.pr_seen_get(repo, number)? {
                 Some(seen) => seen,
                 None => return Ok(None),
             },
@@ -3058,7 +3072,7 @@ impl Wf {
             "CLOSED" => "closed",
             _ => return Ok(None),
         };
-        let pr = json!({"number": p.number, "url": self.host.url(&r), "state": state, "repository": r.key()});
+        let pr = json!({"number": number, "url": self.host.url(&r), "state": state, "repository": r.key()});
         Ok(Some(self.pr_view(&pr)))
     }
 
@@ -3114,7 +3128,9 @@ impl Wf {
                 .map(|o| o.issue.clone())
                 .or_else(|| c.flow.as_ref().map(|p| format!("{}#{}", p.repo, p.number)));
             let Some(key) = about.as_deref().and_then(|a| self.canon_ref(a)) else { continue };
-            let key = At::new(key, c.open_issue.as_ref().and_then(|o| o.node.clone()));
+            let node =
+                c.open_issue.as_ref().map_or_else(|| c.flow.as_ref().and_then(|p| p.node.clone()), |o| o.node.clone());
+            let key = At::new(key, node);
             let route = TriageRoute {
                 kind: RouteKind::Card,
                 label: c.label.clone().unwrap_or_else(|| c.id.clone()),
@@ -3280,7 +3296,7 @@ impl Wf {
         let mut changed = 0;
         let mut failed = None;
         for read in reads {
-            match self.store.new_issue_apply_read_returning(read, returning.contains(&read.key)) {
+            match self.store.new_issue_apply_read_returning(read, returning) {
                 Ok((c, back)) => {
                     changed += usize::from(c);
                     if let Some(seq) = back {
@@ -3315,15 +3331,16 @@ impl Wf {
         let now = self.clock.now();
         let mut reports = self.store.new_issues_by_key()?;
         reports.retain(|(_, i)| i.dismissed_at.is_none() && !self.ticketed(&tickets, i));
-        let mut launched = self.store.launched_reports_by_key()?;
-        launched.retain(|(key, i)| {
-            i.dismissed_at.is_none()
-                && !self.ticketed(&tickets, i)
-                && i.github.launched_due(now)
-                && !reports.iter().any(|(k, _)| k == key)
-        });
-        let returning: HashSet<String> = launched.iter().map(|(key, _)| key.clone()).collect();
-        reports.extend(launched);
+        let mut returning = HashSet::new();
+        for (key, stored, i) in self.store.launched_reports_by_key()? {
+            if i.dismissed_at.is_some() || self.ticketed(&tickets, &i) || !i.github.launched_due(now) {
+                continue;
+            }
+            returning.insert(stored);
+            if !reports.iter().any(|(k, _)| *k == key) {
+                reports.push((key, i));
+            }
+        }
         let due = report_state::due_by_owner(&reports, now);
         let last = self.report_owner.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let Some((owner, due)) = report_state::next_owner(&due, last.as_deref()) else { return Ok(0) };

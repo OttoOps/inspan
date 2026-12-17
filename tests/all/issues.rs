@@ -431,6 +431,23 @@ async fn a_launch_that_ends_before_its_thread_joins_puts_its_report_back_on_the_
 }
 
 #[tokio::test]
+async fn a_launch_that_knows_the_issues_node_puts_back_the_unchecked_report_it_took() {
+    let h = H::new();
+    map_widgets(&h);
+    let mut issue = github_issue(41, "Fix the grader", &[], T0);
+    issue["id"] = json!("I_41");
+    h.github.set_issue("Acme/widgets", issue);
+    result(&h.exec_as(WORKER, REPORT).await);
+    let out = h.app.wf.launch_ticket(launch_args_with_node("Acme/widgets#41", "I_41")).await.unwrap();
+    assert_eq!(snapshot(&h)["newIssues"], json!([]), "{out}");
+    let p = h.app.store.pending_all().unwrap().remove(0);
+    assert_eq!(p.identity.issue_node.as_deref(), Some("I_41"));
+    let dropped = h.app.wf.drop_launch(&p.label, p.launch_id.as_deref().unwrap()).await.unwrap();
+    assert_eq!(dropped["report"], "n1", "no read has given the report a node to compare: {dropped}");
+    assert_eq!(disposition(&h, 41), "triage/unchecked");
+}
+
+#[tokio::test]
 async fn a_stuck_launch_the_doctor_drops_puts_its_report_back_on_the_list() {
     let h = H::new();
     map_widgets(&h);
@@ -567,6 +584,52 @@ async fn a_finished_workers_open_pr_under_a_settled_ticket_routes_the_report_thr
         "the watcher reads the worker under the settled ticket again"
     );
     assert_eq!(snapshot(&h)["counts"]["newIssues"], 1);
+}
+
+#[tokio::test]
+async fn a_finished_workers_open_follow_up_pr_routes_the_report_through_a_restart() {
+    const W: &str = "mcp:worker-a";
+    const HEAD: &str = "1111111111111111111111111111111111111111";
+    const NEXT: &str = "2222222222222222222222222222222222222222";
+    let mut h = H::new();
+    h.fake.put(thread(W, "idle", T0));
+    on_github(&h, "Acme/widgets", 42);
+    report_issue(&h, "Acme/widgets", 42).await;
+    h.wf(TICKET, "join", json!({"parent": BOARD, "label": "widgets#50", "role": "ticket", "issue": "Acme/widgets#50"}))
+        .await;
+    let w = json!({"parent": TICKET, "label": "#50 PR 1/1", "role": "worker", "issue": "Acme/widgets#42",
+                   "parentIssue": "Acme/widgets#50"});
+    h.wf(W, "join", w).await;
+    h.fake.set_prs(W, vec![pull_request("Acme/widgets", 5, "open"), pull_request("Acme/widgets", 6, "open")]);
+    h.github.set_pr("acme/widgets", 5, github_pr(HEAD, "CLEAN", false));
+    h.github.set_pr("acme/widgets", 6, github_pr(NEXT, "CLEAN", false));
+    let publishing = "Publishing: pr skill; passes: none configured";
+    for (pr, head) in [(5, HEAD), (6, NEXT)] {
+        let opened =
+            json!({"event": "opened", "repo": "acme/widgets", "pr": pr, "head": head, "publishing": publishing});
+        h.wf(W, "pr", opened).await;
+    }
+    h.tick(1).await;
+    h.app.wf.reconcile().await.unwrap();
+    let mut merged = github_pr(HEAD, "CLEAN", false);
+    merged["state"] = json!("MERGED");
+    merged["mergedAt"] = json!(at(2));
+    h.github.set_pr("acme/widgets", 5, merged);
+    h.fake.set_prs(W, vec![pull_request("Acme/widgets", 5, "merged"), pull_request("Acme/widgets", 6, "open")]);
+    h.clock.set(&at(2));
+    h.app.wf.reconcile().await.unwrap();
+    h.wf(W, "send", json!({"kind": "handoff", "body": "done, PR 6 open"})).await;
+    h.wf(TICKET, "send", json!({"kind": "handoff", "body": "done"})).await;
+    let mut settled = h.app.store.link_get(TICKET).unwrap().unwrap();
+    settled.settled_at = Some(at(3));
+    h.app.store.link_save(&settled).unwrap();
+    assert_eq!(disposition(&h, 42), "routed/pr");
+
+    h.reopen();
+    let cold = entry(&h, "Acme/widgets", 42);
+    assert_eq!(disposition(&h, 42), "routed/pr", "the open follow-up, as last read: {cold}");
+    assert_eq!(cold["route"]["label"], "PR #6");
+    assert_eq!(snapshot(&h)["counts"]["newIssues"], 0);
 }
 
 #[tokio::test]
@@ -832,7 +895,7 @@ async fn queued_and_run_held_reports_stay_out_of_the_count_through_a_restart_unt
 #[tokio::test]
 async fn flow_work_recorded_for_another_issue_at_the_same_address_leaves_the_report_in_triage() {
     let h = H::build(Vec::new(), flow_config());
-    for n in 4..=7 {
+    for n in 4..=9 {
         report_issue(&h, FLOWING, n).await;
         let read = found_as(&format!("{FLOWING}#{n}"), FLOWING, &at(30), &format!("I_{n}"), FLOWING, n);
         h.app.wf.apply_report_reads(&[read]).await.unwrap();
@@ -845,9 +908,24 @@ async fn flow_work_recorded_for_another_issue_at_the_same_address_leaves_the_rep
     let queue = json!({"flow": flow_config().flow, "keys": [format!("{FLOWING}#6"), format!("{FLOWING}#7")],
                        "nodes": {format!("{FLOWING}#6"): "I_other", format!("{FLOWING}#7"): "I_7"}});
     h.app.store.meta_set("flow_queued", &queue.to_string()).unwrap();
+    for (id, n, node) in [("b1", 8, "I_other"), ("b2", 9, "I_9")] {
+        let url = format!("https://github.com/{FLOWING}/issues/{n}");
+        let pick = json!({"repo": FLOWING, "number": n, "label": format!("widgets#{n}"), "url": url, "title": "",
+                          "key": format!("{FLOWING}#{n}"), "node": node});
+        let data = json!({"kind": "flow", "ticket": null, "handle": null, "options": ["launch", "skip"], "pr": null,
+                          "flow": pick});
+        let item = inspan::store::WaitingItem {
+            id: id.into(),
+            text: "Launch it next?".into(),
+            from: None,
+            link: None,
+            at: at(31),
+        };
+        h.app.store.waiting_insert(BOARD, &item, Some(&data)).unwrap();
+    }
 
-    let placed: Vec<String> = (4..=7).map(|n| disposition_in(&h, FLOWING, n)).collect();
-    assert_eq!(placed, ["triage/open", "routed/run", "triage/open", "routed/queued"]);
+    let placed: Vec<String> = (4..=9).map(|n| disposition_in(&h, FLOWING, n)).collect();
+    assert_eq!(placed, ["triage/open", "routed/run", "triage/open", "routed/queued", "triage/open", "routed/card"]);
 }
 
 #[tokio::test]

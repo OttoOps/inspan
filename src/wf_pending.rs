@@ -65,7 +65,7 @@ impl Wf {
                 return None;
             }
         }
-        match self.store.new_issue_restore_launched(&issue_key(&issue), p.identity.issue_node.as_deref()) {
+        match self.store.new_issue_return_launched(&issue_key(&issue), p.identity.issue_node.as_deref()) {
             Ok(Some((seq, _))) => {
                 self.changed();
                 Some(format!("n{seq}"))

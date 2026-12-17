@@ -899,7 +899,7 @@ fn report_back(store: &Store, dropped: &Pending) -> Result<Option<i64>> {
     if held {
         return Ok(None);
     }
-    Ok(store.new_issue_restore_launched(&key, dropped.identity.issue_node.as_deref())?.map(|(seq, _)| seq))
+    Ok(store.new_issue_return_launched(&key, dropped.identity.issue_node.as_deref())?.map(|(seq, _)| seq))
 }
 
 fn released(d: &DroppedLaunch, report: Option<i64>) -> String {

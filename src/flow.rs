@@ -201,6 +201,9 @@ pub struct FlowPick {
     pub url: String,
     pub title: String,
     pub key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub node: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -4827,6 +4830,7 @@ impl Wf {
             url: i.url.clone(),
             title: i.title.clone(),
             key: i.key.clone(),
+            node: i.node.clone(),
         };
         let body = format!("Launch {} next? ({}), here: {}", i.label, why(i), i.url);
         let data = json!({"kind": "flow", "ticket": null, "handle": null, "options": [LAUNCH, SKIP], "pr": null,
@@ -6281,6 +6285,7 @@ mod prop_tests {
                         url: q.url.clone(),
                         title: q.title.clone(),
                         key: q.key.clone(),
+                        node: q.node.clone(),
                     }
                 } else {
                     let repo = (*u.choose(REPOS)?).to_string();
@@ -6290,6 +6295,7 @@ mod prop_tests {
                         url: format!("https://github.com/{repo}/issues/{number}"),
                         title: format!("Stale {number}"),
                         key: "stale".into(),
+                        node: None,
                         repo,
                         number,
                     }

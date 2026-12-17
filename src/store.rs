@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -1001,23 +1001,53 @@ pub struct UnboundPick {
     pub credited: bool,
 }
 
-/// Move the launched report under `key` back to the new issues under its first id, unless a new
-/// issue already holds the key or `node` shows the launched one was another issue.
-fn restore_launched_in(tx: &Connection, key: &str, node: Option<&str>) -> Result<Option<i64>> {
+/// Which of the reports launched under one key to put back.
+#[derive(Clone, Copy)]
+enum Launched {
+    /// The first one launched whose GitHub node id is `node`'s, for a new report of the issue.
+    FirstOf,
+    /// The last one launched, unless a read showed it was another issue than `node`, for a launch
+    /// that took it off the list and ended.
+    LastOf,
+}
+
+/// Move a report launched under `key` or beside it back to the new issues under `key` and its
+/// first id, unless a new issue already holds the key or none matches `node` as `which` says.
+fn restore_launched_in(tx: &Connection, key: &str, node: Option<&str>, which: Launched) -> Result<Option<i64>> {
+    let (unverified, order) = match which {
+        Launched::FirstOf => (false, "ASC"),
+        Launched::LastOf => (true, "DESC"),
+    };
+    let row: Option<i64> = tx
+        .query_row(
+            &format!(
+                "SELECT rowid FROM launched_reports
+                 WHERE (key = ?1 OR substr(key, 1, length(?1) + 2) = ?1 || ' n')
+                   AND (?2 IS NULL OR json_extract(data, '$.github.nodeId') = ?2
+                        OR (?3 AND json_extract(data, '$.github.nodeId') IS NULL))
+                 ORDER BY rowid {order} LIMIT 1"
+            ),
+            params![key, node, unverified],
+            |r| r.get(0),
+        )
+        .optional()?;
+    row.map_or(Ok(None), |row| restore_launched_row(tx, key, row))
+}
+
+fn restore_launched_row(tx: &Connection, key: &str, row: i64) -> Result<Option<i64>> {
     let n = tx.execute(
         "INSERT INTO new_issues (seq, key, data)
          SELECT CASE WHEN l.seq IS NULL OR EXISTS (SELECT 1 FROM new_issues n WHERE n.seq = l.seq) THEN NULL
-                     ELSE l.seq END, l.key, l.data
+                     ELSE l.seq END, ?1, l.data
          FROM launched_reports l
-         WHERE l.key = ?1 AND NOT EXISTS (SELECT 1 FROM new_issues n WHERE n.key = l.key)
-           AND (?2 IS NULL OR json_extract(l.data, '$.github.nodeId') = ?2)",
-        params![key, node],
+         WHERE l.rowid = ?2 AND NOT EXISTS (SELECT 1 FROM new_issues n WHERE n.key = ?1)",
+        params![key, row],
     )?;
     if n == 0 {
         return Ok(None);
     }
     let seq = tx.last_insert_rowid();
-    tx.execute("DELETE FROM launched_reports WHERE key = ?1", [key])?;
+    tx.execute("DELETE FROM launched_reports WHERE rowid = ?1", [row])?;
     Ok(Some(seq))
 }
 
@@ -5357,9 +5387,20 @@ impl Store {
     /// ticket any more; `None` when there is no launched report to put back, or when `node`, the
     /// new report's GitHub node id, shows the launched one was another issue.
     pub fn new_issue_restore_launched(&self, key: &str, node: Option<&str>) -> Result<Option<(i64, NewIssue)>> {
+        self.restore_launched(key, node, Launched::FirstOf)
+    }
+
+    /// Put back the report a launch of `key` took off the new issues, when the launch ended before
+    /// its ticket joined: the last one launched there, unless a read showed it was another issue
+    /// than `node`, the launch's.
+    pub fn new_issue_return_launched(&self, key: &str, node: Option<&str>) -> Result<Option<(i64, NewIssue)>> {
+        self.restore_launched(key, node, Launched::LastOf)
+    }
+
+    fn restore_launched(&self, key: &str, node: Option<&str>, which: Launched) -> Result<Option<(i64, NewIssue)>> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let Some(seq) = restore_launched_in(&tx, key, node)? else { return Ok(None) };
+        let Some(seq) = restore_launched_in(&tx, key, node, which)? else { return Ok(None) };
         let data: String = tx.query_row("SELECT data FROM new_issues WHERE seq = ?1", [seq], |r| r.get(0))?;
         self.commit(tx)?;
         Ok(Some((seq, serde_json::from_str(&data)?)))
@@ -5369,26 +5410,32 @@ impl Store {
     /// launched reports, touching nothing but each report's `github` record. A report the read did
     /// not ask about stays as it is. True when one changed.
     pub fn new_issue_apply_read(&self, read: &ReportRead) -> Result<bool> {
-        Ok(self.new_issue_apply_read_returning(read, false)?.0)
+        Ok(self.new_issue_apply_read_returning(read, &HashSet::new())?.0)
     }
 
-    /// [`Store::new_issue_apply_read`], and with `returning`, put the launched report under the
-    /// read's own key back on the new issues under its first id when the read finds its issue open
+    /// [`Store::new_issue_apply_read`], and put a launched report stored under a key in
+    /// `returning` back on the new issues under its first id when the read finds its issue open
     /// again after it last read closed, in the same transaction. Returns whether a report changed,
     /// and the id of the one put back.
-    pub fn new_issue_apply_read_returning(&self, read: &ReportRead, returning: bool) -> Result<(bool, Option<i64>)> {
+    pub fn new_issue_apply_read_returning(
+        &self,
+        read: &ReportRead,
+        returning: &HashSet<String>,
+    ) -> Result<(bool, Option<i64>)> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let mut changed = false;
-        let mut reopened = false;
+        let mut reopened = None;
         for table in ["new_issues", "launched_reports"] {
-            let rows: Vec<(String, String)> = {
+            let rows: Vec<(i64, String, String)> = {
                 let mut st = tx.prepare(&format!(
-                    "SELECT key, data FROM {table} WHERE key = ?1 OR substr(key, 1, length(?1) + 2) = ?1 || ' n'"
+                    "SELECT rowid, key, data FROM {table}
+                     WHERE key = ?1 OR substr(key, 1, length(?1) + 2) = ?1 || ' n' ORDER BY rowid"
                 ))?;
-                st.query_map([&read.key], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
+                st.query_map([&read.key], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                    .collect::<rusqlite::Result<_>>()?
             };
-            for (key, raw) in rows {
+            for (row, key, raw) in rows {
                 let report: NewIssue = serde_json::from_str(&raw)?;
                 let Some(github) = crate::report_state::apply(&report, read) else { continue };
                 tx.execute(
@@ -5396,15 +5443,18 @@ impl Store {
                     params![key, serde_json::to_string(&github)?],
                 )?;
                 changed = true;
-                reopened |= table == "launched_reports"
-                    && key == read.key
+                if table == "launched_reports"
+                    && returning.contains(&key)
                     && report.github.state == ReportState::Closed
-                    && github.state == ReportState::Open;
+                    && github.state == ReportState::Open
+                {
+                    reopened.get_or_insert(row);
+                }
             }
         }
-        let back = match returning && reopened {
-            true => restore_launched_in(&tx, &read.key, None)?,
-            false => None,
+        let back = match reopened {
+            Some(row) => restore_launched_row(&tx, &read.key, row)?,
+            None => None,
         };
         self.commit(tx)?;
         Ok((changed, back))
@@ -5414,15 +5464,19 @@ impl Store {
         Ok(self.reports()?.1)
     }
 
-    /// The launched reports by the key a [`ReportRead`] names them by, leaving out the later
-    /// copies an older release kept beside the first.
-    pub fn launched_reports_by_key(&self) -> Result<Vec<(String, NewIssue)>> {
+    /// The launched reports, each with the key a [`ReportRead`] names it by and the key it is
+    /// stored under, which differ for a report launched beside an earlier one.
+    pub fn launched_reports_by_key(&self) -> Result<Vec<(String, String, NewIssue)>> {
         let rows: Vec<(String, String)> = self.with(|c| {
-            let mut st =
-                c.prepare("SELECT key, data FROM launched_reports WHERE instr(key, ' ') = 0 ORDER BY rowid")?;
+            let mut st = c.prepare("SELECT key, data FROM launched_reports ORDER BY rowid")?;
             st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()
         })?;
-        rows.into_iter().map(|(key, d)| Ok((key, serde_json::from_str(&d)?))).collect()
+        rows.into_iter()
+            .map(|(stored, d)| {
+                let key = stored.split_once(' ').map_or(stored.as_str(), |(k, _)| k).to_string();
+                Ok((key, stored, serde_json::from_str(&d)?))
+            })
+            .collect()
     }
 
     /// The reports on the new issues, by id, and the launched ones, read together so a report
@@ -5801,6 +5855,76 @@ mod tests {
             .unwrap();
         assert_eq!(store.new_issue_restore_launched("acme/widgets#5", Some("I_new")).unwrap(), None);
         assert!(store.new_issue_restore_launched("acme/widgets#5", None).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_launch_that_ends_takes_back_its_own_report_even_unverified() {
+        let store = Store::open_memory().unwrap();
+        store
+            .with(|c| {
+                c.execute(
+                    "INSERT INTO launched_reports (key, data, seq) VALUES ('acme/widgets#4', ?1, 2)",
+                    [legacy_report(4)],
+                )
+            })
+            .unwrap();
+        assert_eq!(store.new_issue_restore_launched("acme/widgets#4", Some("I_4")).unwrap(), None);
+        let (seq, _) = store.new_issue_return_launched("acme/widgets#4", Some("I_4")).unwrap().unwrap();
+        assert_eq!(seq, 2);
+    }
+
+    #[test]
+    fn two_reports_launched_at_one_address_each_come_back_as_their_own() {
+        use crate::report_state::{IssueFacts, ReadOutcome};
+        let store = Store::open_memory().unwrap();
+        let closed = |node: &str| {
+            legacy_report(4).replace(
+                r#""dismissedAt":null"#,
+                &format!(r#""dismissedAt":null,"github":{{"state":"closed","nodeId":"{node}"}}"#),
+            )
+        };
+        store
+            .with(|c| {
+                c.execute(
+                    "INSERT INTO launched_reports (key, data, seq) VALUES ('acme/widgets#4', ?1, 2)",
+                    [closed("I_old")],
+                )?;
+                c.execute("INSERT INTO new_issues (seq, key, data) VALUES (7, 'acme/widgets#4', ?1)", [closed("I_new")])
+            })
+            .unwrap();
+        assert!(store.new_issue_launch("acme/widgets#4").unwrap());
+        let keys: Vec<(String, String)> =
+            store.launched_reports_by_key().unwrap().into_iter().map(|(k, stored, _)| (k, stored)).collect();
+        let k = "acme/widgets#4".to_string();
+        assert_eq!(keys, [(k.clone(), k.clone()), (k.clone(), format!("{k} n7"))]);
+
+        let (seq, back) = store.new_issue_return_launched(&k, Some("I_new")).unwrap().unwrap();
+        assert_eq!((seq, back.github.node_id.as_deref()), (7, Some("I_new")));
+        assert!(store.new_issue_launch(&k).unwrap());
+        let (seq, _) = store.new_issue_return_launched(&k, None).unwrap().unwrap();
+        assert_eq!(seq, 7, "the last one launched there");
+        assert!(store.new_issue_launch(&k).unwrap());
+
+        let reopened = ReportRead {
+            key: k.clone(),
+            asked: "acme/widgets".into(),
+            number: 4,
+            at: "2026-11-17T13:00:00Z".into(),
+            outcome: ReadOutcome::Found(IssueFacts {
+                node_id: "I_new".into(),
+                repo_id: "R_1".into(),
+                repo: "acme/widgets".into(),
+                number: 4,
+                closed: false,
+                closed_at: None,
+                created_at: "2026-11-17T11:30:00Z".into(),
+            }),
+        };
+        let returning = HashSet::from([format!("{k} n7")]);
+        assert_eq!(store.new_issue_apply_read_returning(&reopened, &returning).unwrap(), (true, Some(7)));
+        let left: Vec<Option<String>> =
+            store.launched_reports().unwrap().into_iter().map(|i| i.github.node_id).collect();
+        assert_eq!(left, [Some("I_old".to_string())]);
     }
 
     #[test]

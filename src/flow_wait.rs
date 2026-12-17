@@ -989,7 +989,15 @@ mod tests {
 
     fn pick(n: u64) -> FlowPick {
         let i = issue(W, n);
-        FlowPick { repo: W.into(), number: n, label: i.label, url: i.url, title: String::new(), key: String::new() }
+        FlowPick {
+            repo: W.into(),
+            number: n,
+            label: i.label,
+            url: i.url,
+            title: String::new(),
+            key: String::new(),
+            node: None,
+        }
     }
 
     #[test]
@@ -1021,6 +1029,7 @@ mod tests {
             url: one.url.clone(),
             title: String::new(),
             key: String::new(),
+            node: None,
         };
         let cards = [("c1".to_string(), card)];
 
