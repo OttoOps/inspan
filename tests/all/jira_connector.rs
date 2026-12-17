@@ -150,6 +150,11 @@ async fn a_mismatched_or_oversized_answer_is_refused_and_applies_nothing() {
     let mut renumbered = done_issue();
     renumbered["self"] = json!(format!("{BASE}/rest/api/2/issue/10002"));
     assert_eq!(answer(&h, TICKET, "jr-1", json!({"issue": renumbered})).await["reason"], "wrongRef");
+    let mut idless = done_issue();
+    idless.as_object_mut().unwrap().remove("id");
+    idless["self"] = json!(format!("{BASE}/rest/api/2/issue/10002"));
+    let idless = answer(&h, TICKET, "jr-1", json!({"issue": idless})).await;
+    assert_eq!(idless["reason"], "wrongRef", "a numbered self link needs the issue's id: {idless}");
 
     let paged = answer(&h, TICKET, "jr-1", json!({"issue": done_issue(), "truncated": ["comments"]})).await;
     assert_eq!(paged["reason"], "malformed", "{paged}");

@@ -63,7 +63,7 @@ Chosen option 1.
   is checked again in the transaction that takes the answer), only when
   `issue` is at most 1 MiB as JSON, the bound `mem.set` already uses, and only
   when the issue's `self` URL, if it has one, is on the request's site and
-  names the issue by its key or id. It
+  names the issue by its key or by the id the answer carries. It
   refuses anything else with a reason (`malformed`, `tooLarge`,
   `unknownRequest`, `notAsked`, `wrongSite`, `wrongRef`) and applies nothing.
   A refusal leaves the request open, except an answer from a thread that has
