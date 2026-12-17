@@ -29,6 +29,7 @@ export function askWord(c: Pick<PlacedCard, "kind">): string {
 interface Origin {
   token: string;
   pane: string;
+  scope: string;
   ask: string;
   el: HTMLElement;
   root: HTMLElement;
@@ -52,7 +53,7 @@ function returnTo(o: Origin): void {
   if (o.root.isConnected) o.max?.maximize(o.pane);
   let left = JUMP_FRAMES;
   const land = () => {
-    const pane = document.querySelector(`[data-pane="${o.pane}"]`);
+    const pane = document.querySelector(o.scope);
     const same = pane ? [...pane.querySelectorAll<HTMLElement>("[data-ask]")].find((x) => x.dataset.ask === o.ask) : undefined;
     const to = [o.el, same].find(shown);
     if (to && focusFirst(to)) {
@@ -102,9 +103,11 @@ export function useAskJump(say?: (text: string) => void): (card: PlacedCard, fro
         document.querySelector<HTMLElement>(".fbar .fb-clear")?.focus();
         return;
       }
-      const root = from?.closest<HTMLElement>("[data-pane]");
-      const pane = root?.dataset.pane;
-      if (from && root && pane && pane !== "needs") remember({ pane, ask: card.id, el: from, root, reveal: host?.reveal ?? reveal, max: wb?.isMaximized(pane) ? wb : null });
+      const root = from?.closest<HTMLElement>("[data-pane], [data-ask-home]");
+      const home = root?.dataset.askHome;
+      const pane = home ?? root?.dataset.pane;
+      const scope = home ? `[data-ask-home="${home}"]` : `[data-pane="${pane}"]`;
+      if (from && root && pane && pane !== "needs") remember({ pane, scope, ask: card.id, el: from, root, reveal: home ? reveal : (host?.reveal ?? reveal), max: wb?.isMaximized(pane) ? wb : null });
       const key = cardKey(card);
       reveal("needs");
       let left = JUMP_FRAMES;

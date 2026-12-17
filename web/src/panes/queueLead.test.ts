@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FlowView } from "../api/generated/FlowView";
+import type { RunEntry } from "../api/generated/RunEntry";
 import { card, flowView } from "../test/fixtures";
 import { blocked, issue, ref, run } from "../test/flow";
 import { node } from "../test/tickets";
@@ -8,8 +9,10 @@ import { LEAD_OFF, leadOf, type LeadInput } from "./queueLead";
 const all: Pick<LeadInput, "filtering" | "match" | "count"> = { filtering: false, match: () => true, count: (n) => n };
 
 function lead(v: FlowView | null, over: Partial<LeadInput> = {}) {
-  return leadOf({ flowOn: true, v, error: null, cards: [], ...all, ...over });
+  return leadOf({ read: true, flowOn: true, v, error: null, cards: [], ...all, ...over });
 }
+
+const member = (n: number, why: string): RunEntry => ({ status: "ready", why, id: `acme/widgets#${n}`, repo: "acme/widgets", number: n, label: `widgets#${n}`, url: "", title: "" });
 
 describe("queue landing summary", () => {
   it("names the next ready issue and its slot", () => {
@@ -24,6 +27,27 @@ describe("queue landing summary", () => {
     const v = flowView({ free: 1, queue: [issue(3)] });
     const offer = card({ id: "c9", flow: { repo: "acme/widgets", number: 3, label: "widgets#3", url: "", title: "", priority: null } as never });
     expect(lead(v, { cards: [offer] })).toMatchObject({ kind: "next", card: "c9", line: "Offered a free slot. Answer its launch card in Needs you." });
+  });
+
+  it("follows the scheduler past paused runs and when launch is off", () => {
+    const v = flowView({ free: 1, launch: "auto", queue: [issue(1), issue(2), issue(3)] });
+    const held = { ...v, runs: [run("p", "paused", { members: [member(1, "Waits for a free run slot")] }), run("a", "active", { members: [member(2, "Starts now")] })] };
+    expect(lead(held)).toMatchObject({ kind: "next", line: "Starts now, as part of the lane a run." });
+    expect(lead(held).next?.number).toBe(2);
+    expect(lead({ ...v, runs: [run("p", "paused", { members: [member(1, ""), member(2, ""), member(3, "")] })] })).toMatchObject({
+      kind: "paused",
+      line: "Nothing can start yet: all 3 ready issues belong to a paused run.",
+      next: null,
+    });
+    expect(lead({ ...v, runs: [run("d", "done", { members: [member(1, "Done")] })] }).next?.number).toBe(1);
+    const off = lead({ ...v, launch: "off" });
+    expect(off).toMatchObject({ kind: "manual", line: "Ready, but launch is off, so nothing starts on its own. Plan work launches it now.", card: null });
+    expect(off.next?.number).toBe(1);
+  });
+
+  it("marks a stale read", () => {
+    expect(lead(flowView({ queue: [issue(1)], stale: true })).stale).toBe("Could not read the flow queue from GitHub, so this is the last read.");
+    expect(lead(flowView({ queue: [issue(1)] })).stale).toBeNull();
   });
 
   it("says why nothing can start while every issue waits", () => {
@@ -54,6 +78,7 @@ describe("queue landing summary", () => {
     const none: Partial<LeadInput> = { filtering: true, match: () => false, count: (n, total) => `${n}/${total}` };
     expect(lead(v, none)).toMatchObject({ kind: "nomatch", line: "No ready issues match the filter. 2 issues are ready in all.", next: null, waitingShown: "0/2" });
     expect(lead(flowView(), none).kind).toBe("empty");
+    expect(lead(flowView({ skipped: [issue(7), issue(8)] }), none)).toMatchObject({ kind: "nomatch", line: "Nothing is ready, and the filter hides the 2 issues the flow skipped." });
     const second: Partial<LeadInput> = { filtering: true, match: (i) => i.number === 2, count: (n, total) => `${n}/${total}` };
     const l = lead(v, second);
     expect(l.next?.number).toBe(2);
@@ -62,6 +87,7 @@ describe("queue landing summary", () => {
 
   it("explains a queue it cannot read", () => {
     expect(lead(null, { flowOn: false })).toMatchObject({ kind: "off", line: LEAD_OFF, waiting: null, openRuns: null });
+    expect(lead(null, { read: false, flowOn: false })).toMatchObject({ kind: "loading", line: "Reading the flow queue." });
     expect(lead(null)).toMatchObject({ kind: "loading", line: "Reading the flow queue." });
     expect(lead(null, { error: "boom" })).toMatchObject({ kind: "error", line: "Could not read the flow queue from GitHub." });
     expect(lead(flowView({ enabled: false })).kind).toBe("disabled");

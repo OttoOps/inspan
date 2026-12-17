@@ -460,9 +460,35 @@ test("jumps from an offered next item to its launch card in Needs you", async ({
   await page.goto("#queue");
   const l = lead(page);
   await expect(l.locator('[data-part="outcome"]')).toHaveText("Offered a free slot. Answer its launch card in Needs you.");
-  await l.getByRole("button", { name: "Answer in Needs you: launch card a5" }).click();
+  const answer = l.getByRole("button", { name: "Answer in Needs you: launch card a5" });
+  await answer.click();
   await expect(page).toHaveURL(/#dispatch$/);
   await expect(pane(page, "needs").locator('article.nc[data-card="a5"]')).toBeFocused();
+  await page.goBack();
+  await expect(page).toHaveURL(/#queue$/);
+  await expect(answer).toBeFocused();
+});
+
+test("says so when the filter hides the offered launch card", async ({ page }) => {
+  await serveQueue(page, busy(), [offer(1)]);
+  await page.goto("#queue");
+  await (await searchBox(page)).fill("quarterly audit");
+  const l = lead(page);
+  await expect(l.getByRole("button", { name: /waiting on other work/ })).toHaveText("19/19 waiting");
+  await expect(l.locator('[data-part="outcome"]')).toHaveText("Offered a free slot. Answer its launch card in Needs you.");
+  await l.getByRole("button", { name: "Answer in Needs you: launch card a5" }).click();
+  await expect(page).toHaveURL(/#queue$/);
+  await expect(page.locator(".fbar .fb-clear")).toBeFocused();
+  await expect(page.getByText("The filter hides the decision for widgets#1 in Needs you. Clear the filter to answer it.")).toBeAttached();
+});
+
+test("offers Retry on a stale read and says launch is off", async ({ page }) => {
+  await serveQueue(page, busy({ extra: { stale: true, launch: "off" } }));
+  await page.goto("#queue");
+  const l = lead(page);
+  await expect(l.locator('[data-part="outcome"]')).toHaveText("Ready, but launch is off, so nothing starts on its own. Plan work launches it now.");
+  await expect(l.locator('[data-part="stale"]')).toHaveText("Could not read the flow queue from GitHub, so this is the last read.");
+  await expect(l.getByRole("button", { name: "Retry" })).toBeVisible();
 });
 
 test("opens dependencies and routing on demand", async ({ page }) => {

@@ -3,10 +3,12 @@ import type { FlowIssue } from "../api/generated/FlowIssue";
 import type { FlowView } from "../api/generated/FlowView";
 import type { GraphNode } from "../api/generated/GraphNode";
 import type { PlacedCard } from "../api/generated/PlacedCard";
+import type { RunView } from "../api/generated/RunView";
 import { FLOW_FORGE } from "../forge";
-import { flowPhase, nodeById, readySlots, runOpen, slotsLine, type Slot } from "./queue";
+import { refKey } from "./needs";
+import { flowPhase, issueId, nodeById, readySlots, runName, runOpen, slotsLine, type Slot } from "./queue";
 
-export type LeadKind = "loading" | "off" | "disabled" | "error" | "next" | "nomatch" | "blocked" | "skipped" | "runs" | "empty";
+export type LeadKind = "loading" | "off" | "disabled" | "error" | "next" | "manual" | "paused" | "nomatch" | "blocked" | "skipped" | "runs" | "empty";
 
 export interface Lead {
   kind: LeadKind;
@@ -22,9 +24,11 @@ export interface Lead {
   openRuns: number | null;
   runs: number;
   slots: string | null;
+  stale: string | null;
 }
 
 export interface LeadInput {
+  read: boolean;
   flowOn: boolean;
   v: FlowView | null;
   error: string | null;
@@ -48,6 +52,7 @@ const BLANK: Omit<Lead, "kind" | "line"> = {
   openRuns: null,
   runs: 0,
   slots: null,
+  stale: null,
 };
 
 export const LEAD_OFF = `The flow queue is off, so nothing starts on its own. Plan work launches an issue now.`;
@@ -57,7 +62,22 @@ function waitLine(blocked: number, runs: number): string {
   return runs ? `Nothing can start yet: ${held}, and ${plural(runs, "run is", "runs are")} open.` : `Nothing can start yet: ${held}.`;
 }
 
-export function leadOf({ flowOn, v, error, cards, filtering, match, count }: LeadInput): Lead {
+interface Hold {
+  run: RunView;
+  why: string | null;
+}
+
+function runHolds(runs: readonly RunView[]): Map<string, Hold> {
+  const out = new Map<string, Hold>();
+  for (const run of runs.filter(runOpen)) {
+    for (const m of run.members) out.set(refKey(issueId(m)), { run, why: m.why || null });
+    for (const m of run.nested ?? []) if (!out.has(refKey(issueId(m)))) out.set(refKey(issueId(m)), { run, why: null });
+  }
+  return out;
+}
+
+export function leadOf({ read, flowOn, v, error, cards, filtering, match, count }: LeadInput): Lead {
+  if (!read) return { ...BLANK, kind: "loading", line: "Reading the flow queue." };
   if (!flowOn) return { ...BLANK, kind: "off", line: LEAD_OFF };
   if (!v) {
     if (error) return { ...BLANK, kind: "error", line: `Could not read the flow queue from ${FLOW_FORGE.name}.` };
@@ -78,29 +98,48 @@ export function leadOf({ flowOn, v, error, cards, filtering, match, count }: Lea
     openRuns,
     runs: runs.length,
     slots: slotsLine(v),
+    stale: v.stale ? `Could not read the flow queue from ${FLOW_FORGE.name}, so this is the last read.` : null,
   };
 
   if (v.queue.length) {
-    const at = v.queue.findIndex((i) => match(i, flowPhase(v, i, ["ready"])));
-    const next = at < 0 ? null : (v.queue[at] ?? null);
-    if (!next) {
+    const holds = runHolds(runs);
+    const holdOf = (i: FlowIssue) => holds.get(refKey(issueId(i)));
+    const open = v.queue.map((i, at) => ({ i, at })).filter(({ i }) => holdOf(i)?.run.state !== "paused");
+    if (!open.length) {
+      return { ...base, kind: "paused", line: `Nothing can start yet: ${v.queue.length === 1 ? "the ready issue belongs" : `all ${v.queue.length} ready issues belong`} to a paused run.` };
+    }
+    const hit = open.find(({ i }) => match(i, flowPhase(v, i, ["ready"])));
+    if (!hit) {
       return { ...base, kind: "nomatch", line: `No ready issues match the filter. ${plural(v.queue.length, "issue is", "issues are")} ready in all.` };
     }
-    const slot = slots[at] ?? null;
+    const next = hit.i;
+    const slot = slots[hit.at] ?? null;
     const card = slot?.card ?? null;
-    const line = card
-      ? "Offered a free slot. Answer its launch card in Needs you."
-      : slot?.wait
-        ? "Ready, and waits for a flow slot to open."
-        : "Ready, with a flow slot free.";
-    return { ...base, kind: "next", line: filtering && at > 0 ? `${line} First ready issue that matches the filter.` : line, next, slot, card };
+    const hold = holdOf(next);
+    const manual = v.launch === "off";
+    const line = manual
+      ? "Ready, but launch is off, so nothing starts on its own. Plan work launches it now."
+      : card
+        ? "Offered a free slot. Answer its launch card in Needs you."
+        : hold
+          ? `${hold.why ?? "Ready"}, as part of the ${runName(hold.run.target, v)} run.`
+          : slot?.wait
+            ? "Ready, and waits for a flow slot to open."
+            : "Ready, with a flow slot free.";
+    const first = filtering && hit !== open[0] ? `${line} First ready issue that matches the filter.` : line;
+    return { ...base, kind: manual ? "manual" : "next", line: first, next, slot, card: manual ? null : card };
   }
 
   if (v.blocked.length) {
     const bottleneck = nodeById(v, v.topBottleneck?.issueId);
     return { ...base, kind: "blocked", line: waitLine(v.blocked.length, openRuns), bottleneck };
   }
-  if (v.skipped.length) return { ...base, kind: "skipped", line: `Nothing is ready. The flow skipped ${plural(v.skipped.length, "issue")}.` };
+  if (v.skipped.length) {
+    if (filtering && !v.skipped.some((i) => match(i, flowPhase(v, i, [])))) {
+      return { ...base, kind: "nomatch", line: `Nothing is ready, and the filter hides the ${plural(v.skipped.length, "issue")} the flow skipped.` };
+    }
+    return { ...base, kind: "skipped", line: `Nothing is ready. The flow skipped ${plural(v.skipped.length, "issue")}.` };
+  }
   if (openRuns) return { ...base, kind: "runs", line: `Nothing is queued, and ${plural(openRuns, "run is", "runs are")} open.` };
   return {
     ...base,

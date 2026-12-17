@@ -1,8 +1,9 @@
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, type FocusEvent, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, type FocusEvent, type ReactNode } from "react";
 import { useBoardFilter, useFilterController } from "../filter/FilterProvider";
 import { onForge } from "../forge";
 import { useOptionalComposer } from "../launch/ComposerProvider";
 import { useBoard, useBoardStore } from "../store/react";
+import { useAskJump } from "./AskLink";
 import { FLOW_OPEN, FLOW_OPEN_KEY } from "./FlowQueue";
 import { useInspector } from "./inspect";
 import { useRoutingShown } from "./LaunchRouting";
@@ -22,6 +23,8 @@ const MARK: Readonly<Record<LeadKind, readonly [MarkState, string]>> = {
   disabled: ["idle", "Flow off"],
   error: ["fail", "Unread"],
   next: ["launch", "Ready"],
+  manual: ["idle", "Launch off"],
+  paused: ["wait", "Paused"],
   nomatch: ["idle", "No match"],
   blocked: ["wait", "Waiting"],
   skipped: ["idle", "Skipped"],
@@ -84,6 +87,8 @@ export function QueueLead() {
   const revealRouting = useRevealRouting();
   const routing = useRoutingShown();
   const [, setOpen] = usePaneMemory(FLOW_OPEN_KEY, FLOW_OPEN);
+  const say = useCallback((text: string) => ctl?.announce(text), [ctl]);
+  const askJump = useAskJump(say);
   const box = useRef<HTMLElement>(null);
   const held = useRef<HTMLElement | null>(null);
 
@@ -93,8 +98,9 @@ export function QueueLead() {
   const lead = useMemo(
     () =>
       leadOf({
-        flowOn: !!board && flowOn,
-        v: board ? v : null,
+        read: !!board,
+        flowOn,
+        v,
         error: snap.error ? snap.error.message : null,
         cards: cards ?? [],
         filtering: filter.on,
@@ -129,7 +135,19 @@ export function QueueLead() {
   if (lead.card && goCard) {
     const id = lead.card;
     acts.push(
-      <button key="card" type="button" className="ni-btn" data-act="card" aria-label={`Answer in Needs you: launch card ${id}`} onClick={() => goCard(id)}>
+      <button
+        key="card"
+        type="button"
+        className="ni-btn"
+        data-act="card"
+        data-ask={id}
+        aria-label={`Answer in Needs you: launch card ${id}`}
+        onClick={(e) => {
+          const card = cards?.find((c) => c.id === id);
+          if (card) askJump(card, e.currentTarget);
+          else goCard(id);
+        }}
+      >
         Answer in Needs you
       </button>,
     );
@@ -176,7 +194,7 @@ export function QueueLead() {
       </button>,
     );
   }
-  if (lead.kind === "error") {
+  if (lead.kind === "error" || lead.stale) {
     acts.push(
       <button key="retry" type="button" className="ni-btn" data-quiet="" data-act="retry" onClick={() => void store.refreshFlow({ force: true })}>
         Retry
@@ -199,6 +217,7 @@ export function QueueLead() {
       ref={box}
       className="ql"
       data-lead=""
+      data-ask-home="flow"
       data-kind={lead.kind}
       aria-labelledby="ql-h"
       aria-describedby="ql-line"
@@ -237,6 +256,11 @@ export function QueueLead() {
         <p className="ql-line" id="ql-line" data-part="outcome">
           {lead.line}
         </p>
+        {lead.stale ? (
+          <p className="ql-meta meta" data-part="stale">
+            {lead.stale}
+          </p>
+        ) : null}
         {lead.slots ? <p className="ql-meta meta">{lead.slots}</p> : null}
         {acts.length ? <div className="ql-acts">{acts}</div> : null}
       </div>
