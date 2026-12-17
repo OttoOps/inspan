@@ -621,8 +621,9 @@ impl Wf {
             gaps.push(Gap::truncated("candidates"));
             b.verdict = worse(b.verdict, Verdict::Partial);
         }
-        let reads: Vec<JiraRead> = stream::iter(&candidates)
-            .map(|c| self.read_jira_for(&c.url, asker))
+        let urls: Vec<String> = candidates.iter().map(|c| c.url.clone()).collect();
+        let reads: Vec<JiraRead> = stream::iter(urls)
+            .map(|url| async move { self.read_jira_for(&url, asker).await })
             .buffered(READS_AT_ONCE)
             .try_collect()
             .await?;

@@ -1124,6 +1124,62 @@ either kind while the run is active or paused. Issues outside every run keep `fl
   A run turns `done` once every member is `done` or `skipped`. `wf.flow()` returns the same list
   in `runs`, and leaves `runs` out when there are none.
 
+#### Previewing a Jira map run
+
+`epic` also takes a Jira map: a Jira key such as `PROJ-1`, or the map's
+browse URL, with or without a context path. The preview plans the map's
+children from its [graph](config.md#a-maps-children-and-dependencies)
+([ADR 0073](https://github.com/OttoOps/inspan/blob/main/docs/adr/0073-preview-a-jira-map-run-from-its-graph.md)).
+It writes nothing to Jira or GitHub, opts nothing in and launches nothing.
+Its Jira reads keep inspan's local Jira caches as any Jira read does, and
+the GitHub flow read for an older run can record a missing issue node ID on
+a board ticket, as every flow scan does. It also asks no agent to read for
+it. On a site the service reaches only through an agent's Jira connector, it
+uses only an answer an agent stored in the last five minutes, so without one
+the map reads as inaccessible and the preview throws.
+
+```js
+async () => wf.flow.preview({ epic: "PROJ-1" })
+```
+
+It returns:
+
+| Field | Holds |
+|---|---|
+| `target` | `{ kind: "jiraMap", site, key, url }`, the map's canonical identity. A bare key, a browse URL and a URL with a context path give the same `site` and `key`. |
+| `membership` | `sha256:` and a fingerprint of the map and its confirmed children. It changes when a child joins or leaves the map. |
+| `verdict`, `read`, `search`, `detail` | How complete the graph's reads were. `partial` means a child or a link may be missing. |
+| `slots`, `free` | As for an epic. |
+| `start` | The children it would launch at once. |
+| `wait` | The rest of the run: a child `waiting` on the children that block it and are not done in Jira, named in `on`, or `ready` for a free slot or for a child that touches the same files to finish. |
+| `skipped` | The children it leaves out, each with `reason` and `why`. |
+| `problems` | The graph's diagnostics: `contradictoryParents`, `unconfirmed`, `unreadable`, `ambiguous`, `selfLink` and `cycle`. |
+
+Each entry has `site`, `key`, `url`, `title` (the summary, left out for a
+candidate the map excludes and for a child with no summary), `status`
+(`start`, `ready`, `waiting` or `skipped`) and `why`, which says what to do
+next. A skipped child's `reason` is one of:
+
+| `reason` | The child |
+|---|---|
+| `closed` | Is done in Jira. |
+| `running` | Has a board ticket or a pending launch, matched by site and key. |
+| `unread` | Has a read that is not `complete`, such as a cut description or an older answer Jira could not refresh, so its status and blockers can't be trusted; or is a candidate the preview could not read, so it can't tell whether it belongs to the map. |
+| `parents` | Names another parent as well as the map, or is claimed by the map but names another parent. |
+| `unresolved` | Holds a reference that names no single Jira issue. |
+| `cycle` | Is in a dependency cycle with other children. |
+| `external` | Is blocked by an issue outside the map. A run never settles that blocker, so it holds the child until the link is dropped or the blocker joins the map. |
+| `blockerUnread` | Is blocked by an issue the preview could not read. |
+| `unconfirmed` | Is claimed by the map (listed, a subtask, or linked as its child) but names no parent. |
+
+The plan counts slots, `maxTicketsTotal`, `maxActiveWork` and older active
+runs as an epic preview does. With `flow.serializeFileConflicts`, a child
+whose Flow `Touches` overlap a child with a ticket, or a child it starts, waits
+as `ready`. A blocking child counts as done only when its read is `complete`.
+`wf.flow.start` and the board API's run preview take GitHub runs only for now. A child depends
+only on children and blockers its own read names, so a held child holds the
+children that wait on it.
+
 #### An epic's own ticket
 
 A ticket on an epic does not take the epic's sub-issues itself. When

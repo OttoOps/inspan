@@ -1591,6 +1591,12 @@ async fn post_flow_run_preview(State(web): State<Web>, raw: Bytes) -> Response {
         Ok(b) => b,
         Err(e) => return error(StatusCode::BAD_REQUEST, e),
     };
+    if b.epic.as_deref().is_some_and(crate::map_preview::is_jira_map) {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "the board API previews GitHub runs only; preview a Jira map with wf.flow.preview",
+        );
+    }
     match web.app.wf.run_preview(b).await {
         Ok(res) => match serde_json::to_value(res) {
             Ok(v) => json_ok(StatusCode::OK, web.app.redact_value(v)),
