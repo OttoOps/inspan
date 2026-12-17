@@ -66,7 +66,7 @@ export function parseIssueRef(raw: string): IssueRef | null {
     if (!n) return null;
     const parts = s.slice(0, i).split("/");
     if (parts.length === 2 && isGhName(parts[0]!) && isGhName(parts[1]!)) {
-      return { tracker: "github", host: "github.com", scope: `${parts[0]}/${parts[1]}`, key: n, port: null, label: `${parts[1]}#${n}` };
+      return { tracker: "github", host: "github.com", scope: `${parts[0]}/${parts[1]}`, key: n, port: 443, label: `${parts[1]}#${n}` };
     }
     if (parts.length >= 3 && isTrackerHost(parts[0]!) && parts[0]!.toLowerCase() !== "github.com" && parts.slice(1).every(isPathSeg)) {
       return { tracker: "gitlab", host: parts[0]!.toLowerCase(), scope: parts.slice(1).join("/"), key: n, port: 443, label: `${parts[parts.length - 1]}#${n}` };
@@ -82,7 +82,7 @@ export function parseIssueRef(raw: string): IssueRef | null {
       .filter(Boolean);
     if (parts.length >= 4 && (parts[2] === "issues" || parts[2] === "pull") && isGhName(parts[0]!) && isGhName(parts[1]!)) {
       const n = positiveInt(parts[3]!);
-      if (n) return { tracker: "github", host: "github.com", scope: `${parts[0]}/${parts[1]}`, key: n, port: /^http:\/\//i.test(s) ? 80 : 443, label: `${parts[1]}#${n}` };
+      if (n) return { tracker: "github", host: "github.com", scope: `${parts[0]}/${parts[1]}`, key: n, port: 443, label: `${parts[1]}#${n}` };
     }
     return null;
   }

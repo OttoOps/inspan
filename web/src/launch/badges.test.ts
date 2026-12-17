@@ -272,6 +272,7 @@ it("uses each project's effective role, including a shared origin, a clear, and 
   expect(badges("second issue 4")[0]?.tip).toContain("Project override: widgets · second overrides user config");
   expect(badges("second issue 4", "acme/widgets#3")[0]?.summary).toBe("mixed");
   expect(badges("acme/tools#1")[1]).toMatchObject({ summary: "error", status: "error" });
+  expect(badges("http://github.com/acme/tools/issues/1")).toEqual(badges("https://github.com/acme/tools/issues/1"));
   second.ticket = role(repo);
   expect(badges("second issue 4").map((b) => b.summary)).toEqual(["pool fast", "gpt"]);
   expect(launchBadge("worker", ["OPS-3"], new Map([["OPS-3", "second"]]), ready(d)).summary).toBe("gpt");
