@@ -261,7 +261,9 @@ impl Wf {
 
     async fn ask_jira(&self, req: &JiraRequest) -> Result<bool> {
         let delivered = async {
-            let Some(handle) = self.queue_jira_wake(req, false)? else { return anyhow::Ok(false) };
+            let Some(handle) = self.queue_jira_wake(req, false)? else {
+                return anyhow::Ok(self.store.jira_request_get(&req.id)?.is_some());
+            };
             anyhow::Ok(self.deliver_queued(&req.thread, &handle).await?["delivery"] != "noted")
         };
         match delivered.await {
@@ -290,9 +292,8 @@ impl Wf {
             }
             let now = self.clock.now().as_millisecond();
             if let Some(handle) = &req.handle
-                && self.store.outbox_holds(&req.thread, handle)?
+                && self.store.jira_request_sent(&req.id, handle, now)?
             {
-                self.store.jira_request_sent(&req.id, handle, now)?;
                 continue;
             }
             if self.queue_jira_wake(&req, true)?.is_some() {
