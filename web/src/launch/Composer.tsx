@@ -525,7 +525,7 @@ function LaunchForm({ hidden }: { hidden: boolean }) {
   useEffect(() => setErr(""), [draft, c.picks]);
   useEffect(() => {
     if (owed.current) owed.current.edited = true;
-  }, [draft]);
+  }, [draft, c.picks]);
   useEffect(() => setOnceErr(""), [c.once, models.data]);
   useEffect(() => {
     if (!c.open) setEditing(false);
