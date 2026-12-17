@@ -12,7 +12,7 @@ use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncReadExt};
 
 use crate::agent_github::{Yaml, yaml_tree};
-use crate::board::{Tracker, jira_site, parse_launch_issue, site_of_url};
+use crate::board::{Tracker, jira_site, parse_issue, parse_launch_issue, site_of_url};
 use crate::clock::iso;
 use crate::config::TrackersConfig;
 use crate::t3::BoxFut;
@@ -315,6 +315,12 @@ pub enum Resolved {
 
 pub fn browse_url(origin: &str, key: &str) -> String {
     format!("{origin}/browse/{key}")
+}
+
+pub(crate) fn resolve_on(site: &str, raw: &str) -> Option<JiraRef> {
+    let issue = parse_issue(raw).filter(|i| i.tracker == Tracker::Jira)?;
+    let site = if issue.url.is_some() { issue.site()? } else { jira_site(site)? };
+    Some(JiraRef { site, key: issue.key })
 }
 
 pub fn resolve(raw: &str, trackers: &TrackersConfig) -> Result<Resolved> {
