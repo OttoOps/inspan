@@ -617,6 +617,28 @@ async fn an_issue_the_flow_could_not_launch_leaves_the_queue_and_waits_in_triage
 }
 
 #[tokio::test]
+async fn an_issue_skipped_from_its_launch_card_leaves_the_queue_and_waits_in_triage() {
+    let mut h = H::build(Vec::new(), flow_config());
+    h.github.add_repo(FLOWING);
+    h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
+    h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
+    h.github.set_issue(FLOWING, github_issue(1, "Issue 1", &["flow"], CREATED));
+    report_issue(&h, FLOWING, 1).await;
+    h.clock.set(&at(1));
+    h.app.wf.reconcile().await.unwrap();
+    assert_eq!(disposition_in(&h, FLOWING, 1), "routed/card");
+
+    let card = h.app.wf.cards().unwrap()[0].id.clone();
+    h.github.fault(Rule::on("flowIssues").call(2).fail(Failure::refused("timeout")));
+    h.app.wf.answer(&card, "skip").await.unwrap();
+
+    assert_eq!(disposition_in(&h, FLOWING, 1), "triage/open", "the pass after the skip failed");
+    h.reopen();
+    assert_eq!(disposition_in(&h, FLOWING, 1), "triage/open");
+    assert_eq!(snapshot(&h)["counts"]["newIssues"], 1);
+}
+
+#[tokio::test]
 async fn a_loose_pr_t3_lists_as_ended_leaves_its_report_waiting_with_coverage_ended() {
     const SOLO: &str = "mcp:solo";
     let h = H::build(Vec::new(), Config::from_value(json!({"board": {"reconcileIdleMinutes": 0}})).unwrap());
