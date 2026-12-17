@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -16,6 +16,7 @@ pub const REREAD_CLOSED: SignedDuration = SignedDuration::from_hours(6);
 
 /// The most issues one pass asks GitHub about, all under one owner, in one query.
 pub const ASKS_PER_PASS: usize = 100;
+pub const REPOS_PER_PASS: usize = 50;
 
 /// A thread reports an issue right after filing it, so the first read of a report with no node id
 /// accepts only an issue GitHub created up to this long before the report.
@@ -210,16 +211,19 @@ pub fn next_owner<'d, 'a>(due: &'d [(String, Vec<Due<'a>>)], last: Option<&str>)
 }
 
 /// One owner's reads for a pass. Reports that share a verified node id, or the place they are
-/// asked at, share one ask, and the plan holds at most [`ASKS_PER_PASS`] asks, the longest unread
-/// first.
+/// asked at, share one ask, and the plan holds at most [`ASKS_PER_PASS`] asks in at most
+/// [`REPOS_PER_PASS`] repositories, the longest waiting first.
 pub fn plan(reports: &[Due]) -> ReadPlan {
     let mut plan = ReadPlan::default();
     let mut seen: HashMap<String, usize> = HashMap::new();
+    let mut repos: HashSet<String> = HashSet::new();
     for d in reports {
         let at = match seen.get(&d.ask.identity()) {
             Some(at) => *at,
             None if plan.asks.len() == ASKS_PER_PASS => continue,
+            None if repos.len() == REPOS_PER_PASS && !repos.contains(&d.ask.repo.to_ascii_lowercase()) => continue,
             None => {
+                repos.insert(d.ask.repo.to_ascii_lowercase());
                 plan.asks.push(d.ask.clone());
                 seen.insert(d.ask.identity(), plan.asks.len() - 1);
                 plan.asks.len() - 1
@@ -719,6 +723,20 @@ mod tests {
         let p = first_plan(&due_by_owner(&reports, ts("2026-11-17T13:00:00Z")));
         assert_eq!(asked(&p)[..2], ["acme/zebra#1", "acme/zebra#2"], "filed, then read, before the others came");
         assert_eq!(p.asks.len(), ASKS_PER_PASS);
+    }
+
+    #[test]
+    fn a_query_names_at_most_fifty_repositories_and_fills_up_within_them() {
+        let mut reports: Vec<(String, NewIssue)> =
+            (0..REPOS_PER_PASS + 10).map(|n| keyed(&format!("acme/r{n:02}"), 1)).collect();
+        let mut later = keyed("acme/r00", 2);
+        later.1.at = "2026-11-17T12:30:00Z".into();
+        reports.push(later);
+        let p = first_plan(&due_by_owner(&reports, ts("2026-11-17T13:00:00Z")));
+        let repos: HashSet<_> = p.asks.iter().map(|a| a.repo.clone()).collect();
+        assert_eq!(repos.len(), REPOS_PER_PASS);
+        assert!(asked(&p).contains(&"acme/r00#2".to_string()), "a named repository still takes more asks");
+        assert!(!asked(&p).contains(&format!("acme/r{REPOS_PER_PASS}#1")), "the next repository waits its turn");
     }
 
     #[test]

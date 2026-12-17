@@ -1,7 +1,7 @@
 use crate::common::*;
 use inspan::board::{BOARD, LaunchArgs};
 use inspan::config::{Config, FlowConfig, OptIn};
-use inspan::fake::{Failure, FakeGitHub, Gate, Nth, Rule, github_issue, project, pull_request, thread};
+use inspan::fake::{Failure, FakeGitHub, Gate, Nth, Rule, github_issue, github_pr, project, pull_request, thread};
 use inspan::github::{self, EnsureLabelOutcome, LabelSpec, LinkOutcome, UnlinkOutcome};
 use inspan::reach::ReachPoint;
 use inspan::report_state::{IssueFacts, ReadOutcome, ReportRead};
@@ -574,18 +574,30 @@ async fn showing_the_board_reads_nothing_from_github() {
 #[tokio::test]
 async fn a_read_github_leaves_unanswered_fails_and_the_reconcile_goes_on() {
     let h = H::new();
+    h.wf(TICKET, "join", json!({"parent": BOARD, "label": "widgets#50", "role": "ticket"})).await;
+    h.wf(WORKER, "join", json!({"parent": TICKET, "label": "#50 PR 1/1", "role": "worker"})).await;
+    h.fake.set_prs(WORKER, vec![pull_request("acme/widgets", 7, "open")]);
+    h.github.set_pr("acme/widgets", 7, github_pr(&"1".repeat(40), "CLEAN", false));
+    h.tick(0).await;
     on_github(&h, "Acme/widgets", 41);
     report_issue(&h, "Acme/widgets", 41).await;
     h.clock.set(&at(1));
     let gate = Gate::new();
     h.github.fault(Rule::on("reportStates").gate(&gate));
     tokio::time::pause();
-    let (pass, ()) = tokio::join!(h.app.wf.reconcile(), async {
-        gate.arrived().await;
-        tokio::time::advance(std::time::Duration::from_secs(61)).await;
-    });
+    let (pass, ()) = tokio::time::timeout(std::time::Duration::from_secs(120), async {
+        tokio::join!(h.app.wf.reconcile(), async {
+            gate.arrived().await;
+            tokio::time::advance(std::time::Duration::from_secs(61)).await;
+        })
+    })
+    .await
+    .expect("the reconcile reached the report read and timed it out");
     let err = format!("{:#}", pass.unwrap_err());
     assert!(err.contains("reported issues: GitHub gave no answer in 60s"), "{err}");
+    let ops = h.github.operations();
+    let read = ops.iter().rposition(|op| op == "reportStates").unwrap();
+    assert!(ops[read..].iter().any(|op| op == "reconcile"), "the tracked pull request is read after: {ops:?}");
     let i = entry(&h, "Acme/widgets", 41);
     assert_eq!(i["github"]["state"], "unknown", "{i}");
     assert_eq!(

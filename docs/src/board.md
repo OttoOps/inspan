@@ -3604,7 +3604,7 @@ the reasoning.
 
 Each check with a [new issue](#new-issues) due for a read then runs one more
 query. It asks GitHub about the due entries of one repository owner, up to
-100 of them, the one that has waited longest first, from its last read or,
+100 of them in up to 50 repositories, the one that has waited longest first, from its last read or,
 before any read, from when it was reported, taking the other owners and the rest
 in turn on later checks. It asks by the issue's node id once a read has
 verified one, and otherwise by the `owner/repo` and number. Each entry's
