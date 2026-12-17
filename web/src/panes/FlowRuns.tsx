@@ -3,7 +3,9 @@ import type { RunAct } from "../api/board";
 import type { FlowIssue } from "../api/generated/FlowIssue";
 import type { FlowView } from "../api/generated/FlowView";
 import type { PlacedCard } from "../api/generated/PlacedCard";
+import type { RunChild } from "../api/generated/RunChild";
 import type { RunEntry } from "../api/generated/RunEntry";
+import type { RunTicket } from "../api/generated/RunTicket";
 import type { RunView } from "../api/generated/RunView";
 import type { PaneSummary } from "../layout/registry";
 import type { WaitSetting } from "../api/generated/WaitSetting";
@@ -17,7 +19,7 @@ import { usePaneMemory } from "./memory";
 import { ThreadLink } from "./NeedsYou";
 import { runStarts } from "./queueLead";
 import { refKey } from "./needs";
-import { cancelSays, issueId, memberNote, memberWait, nodeById, RUN_BAR, RUN_MEMBER, RUN_STATE, RUNS_OPEN_KEY, SETTING_NAME, runCounts, runLeft, runName, runNames, runConflicted, runNeed, runNext, runOpen, runStuck, sortRuns, type MemberWait, type MemberWaitKind, type WaitPart } from "./queue";
+import { cancelSays, childWait, issueId, memberNote, memberWait, nodeById, RUN_BAR, RUN_MEMBER, RUN_STATE, RUNS_OPEN_KEY, SETTING_NAME, runCounts, runLeft, runName, runNames, runConflicted, runNeed, runNext, runOpen, runStuck, sortRuns, watcherAsks, type MemberWait, type MemberWaitKind, type WaitPart } from "./queue";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const NO_RUNS: readonly RunView[] = [];
@@ -27,6 +29,15 @@ const NO_CARDS: readonly PlacedCard[] = [];
 
 const WAIT_WORD: Record<MemberWaitKind, string> = { person: "Needs you", dependency: "Held", slot: "Slot", paused: "Paused", stalled: "Stalled" };
 const WAIT_MARK: Partial<Record<MemberWaitKind, readonly [MarkState, string]>> = { person: ["need", "needs you"], paused: ["pause", "paused"] };
+const TICKET_MARK: Record<string, readonly [MarkState, string]> = {
+  running: ["run", "running"],
+  waiting: ["wait", "waiting"],
+  idle: ["idle", "idle"],
+  paused: ["pause", "paused"],
+  launching: ["launch", "launching"],
+  failed: ["fail", "failed"],
+  gone: ["idle", "gone"],
+};
 
 type Jump = (card: PlacedCard, from: HTMLElement | null) => void;
 
@@ -38,7 +49,7 @@ interface WaitActs {
   setting: OpenSetting;
 }
 
-function WaitBit({ p, m, said, acts: { jump, onResume, setting } }: { p: WaitPart; m: RunEntry; said: string; acts: WaitActs }) {
+function WaitBit({ p, m, said, acts: { jump, onResume, setting } }: { p: WaitPart; m: Pick<RunEntry, "label">; said: string; acts: WaitActs }) {
   if (typeof p === "string") return <>{p}</>;
   if ("card" in p) return <AskLink card={p.card} target={m.label} text={`View ${askWord(p.card)} ${p.card.id}`} className="run-ask" jump={jump} />;
   if ("issue" in p) return <Segs segs={[{ ref: p.issue, home: null }]} />;
@@ -68,7 +79,7 @@ function WaitBit({ p, m, said, acts: { jump, onResume, setting } }: { p: WaitPar
   );
 }
 
-function WaitLine({ w, m, said, acts }: { w: MemberWait; m: RunEntry; said: string; acts: WaitActs }) {
+function WaitLine({ w, m, said, acts }: { w: MemberWait; m: Pick<RunEntry, "label">; said: string; acts: WaitActs }) {
   return (
     <span className="run-wait" data-wait={w.kind}>
       <span className="run-k">{WAIT_WORD[w.kind]}</span>{" "}
@@ -128,9 +139,27 @@ interface Focus {
   ask?: string | undefined;
 }
 
+function JiraLink({ href, text, label }: { href: string; text: string; label: string }) {
+  return (
+    <a className="run-jira" href={href} target="_blank" rel="noopener noreferrer" aria-label={label}>
+      {text}
+    </a>
+  );
+}
+
 function RunTitle({ r, v, full }: { r: RunView; v: FlowView | null; full: boolean }) {
   const t = r.target;
   if (t.kind === "lane") return <span className="run-t">{`Lane ${t.lane}`}</span>;
+  if (t.kind === "map") {
+    const key = full ? `${t.key} on ${t.site}` : t.key;
+    return (
+      <span className="run-t">
+        {"Jira map "}
+        <span className="fq-l">{r.map ? <JiraLink href={r.map.url} text={key} label={`Open ${t.key} in Jira`} /> : key}</span>
+        {r.map?.title ? ` ${r.map.title}` : null}
+      </span>
+    );
+  }
   const n = nodeById(v, t.epic);
   return (
     <span className="run-t">
@@ -138,6 +167,72 @@ function RunTitle({ r, v, full }: { r: RunView; v: FlowView | null; full: boolea
       <span className="fq-l">{n ? <Segs segs={[{ ref: full ? { ...n, label: t.epic } : n, home: null }]} /> : t.epic}</span>
       {n?.title ? ` ${n.title}` : null}
     </span>
+  );
+}
+
+function TicketLink({ t, of }: { t: RunTicket; of: string }) {
+  const [mk, word] = TICKET_MARK[t.status] ?? (["idle", t.status] as const);
+  return (
+    <span className="run-ticket" data-status={t.status}>
+      {t.link ? (
+        <ThreadLink href={t.link} label={`Open the ticket for ${of}`} className="run-tk">
+          {t.label}
+        </ThreadLink>
+      ) : (
+        t.label
+      )}{" "}
+      <Mark state={mk} word={word} />
+    </span>
+  );
+}
+
+function Watchers({ r, said, cards, jump }: { r: RunView; said: string; cards: readonly PlacedCard[]; jump: Jump }) {
+  const ws = r.map?.watchers ?? [];
+  if (!ws.length) return null;
+  const key = r.target.kind === "map" ? r.target.key : "";
+  return (
+    <p className="run-watch" data-part="watcher">
+      <span className="run-k">Watcher</span>{" "}
+      {ws.map((w, i) => {
+        const asks = runOpen(r) ? watcherAsks(w, cards) : [];
+        return (
+          <Fragment key={`${w.label}-${i}`}>
+            {i ? ", " : null}
+            <TicketLink t={w} of={key} />
+            {asks.length ? (
+              <>
+                {" waits on you: "}
+                {asks.map((card, n) => (
+                  <Fragment key={card.id}>
+                    {n ? " and " : null}
+                    <AskLink card={card} target={w.label} text={`View ${askWord(card)} ${card.id}`} className="run-ask" jump={jump} />
+                  </Fragment>
+                ))}
+              </>
+            ) : null}
+          </Fragment>
+        );
+      })}
+      <span className="sr">{` for ${said}`}</span>
+    </p>
+  );
+}
+
+function ChildRow({ r, c, said, cards, acts }: { r: RunView; c: RunChild; said: string; cards: readonly PlacedCard[]; acts: WaitActs }) {
+  const w = childWait(r, c, cards);
+  const [mm, mw] = (w && WAIT_MARK[w.kind]) ?? RUN_MEMBER[c.status] ?? (["idle", String(c.status)] as const);
+  return (
+    <li data-issue={`${c.site}/${c.key}`} data-status={c.status} data-reason={c.reason} data-wait={w?.kind}>
+      <Mark state={mm} word={mw} pill />
+      <span className="ttl">
+        <span className="fq-l">
+          <JiraLink href={c.url} text={c.key} label={`Open ${c.key} in Jira`} />
+        </span>{" "}
+        {c.title}
+      </span>
+      {c.ticket ? <TicketLink t={c.ticket} of={c.key} /> : null}
+      {w ? <WaitLine w={w} m={{ label: c.key }} said={said} acts={acts} /> : <span className="why">{c.why}</span>}
+    </li>
   );
 }
 
@@ -187,6 +282,7 @@ function RunRow({
   const memId = `run-mem-${r.id}`;
   const need = open ? runNeed(r) : null;
   const left = runLeft(r);
+  const what = r.map ? "children" : "issues";
   const btn = (act: string, text: string, label: string, run: () => void, quiet = false, tone?: string) => (
     <button
       type="button"
@@ -216,6 +312,7 @@ function RunRow({
           : null}
       </div>
       <p className="meta num">{runCounts(p)}</p>
+      <Watchers r={r} said={said} cards={cards} jump={jump} />
       {open ? (
         <p className="run-next" data-part="next">
           <span className="run-k">Next</span> {runNext(r, launch, starts, shared, runConflicted(r, v, fresh))}
@@ -236,8 +333,8 @@ function RunRow({
         {r.state === "paused" ? btn("resume", "Resume", `Resume ${said}`, () => onAct("resume")) : null}
         {open && !confirming ? btn("cancel", "Cancel…", `Cancel ${said}`, () => onConfirm(true), true) : null}
         {!open && (retry || left.length) ? btn("cancel", "Retry label removal", `Retry removing the opt-in label for ${said}`, () => onAct("cancel")) : null}
-        <button type="button" className="ni-btn" data-quiet="" data-act="members" aria-expanded={shown} aria-controls={memId} aria-label={`${shown ? "Hide" : "Show"} the issues of ${said}`} onClick={onFold}>
-          {shown ? "Hide issues" : "Show issues"}
+        <button type="button" className="ni-btn" data-quiet="" data-act="members" aria-expanded={shown} aria-controls={memId} aria-label={`${shown ? "Hide" : "Show"} the ${what} of ${said}`} onClick={onFold}>
+          {shown ? `Hide ${what}` : `Show ${what}`}
         </button>
       </div>
       {confirming ? (
@@ -247,7 +344,13 @@ function RunRow({
           {btn("cancel-no", "Keep run", `Keep ${said}`, () => onConfirm(false), true)}
         </div>
       ) : null}
-      {shown ? (
+      {shown && r.map ? (
+        <ul className="run-mem" id={memId} aria-label={`Children of ${said}`}>
+          {r.map.children.map((c) => (
+            <ChildRow key={`${c.site}/${c.key}`} r={r} c={c} said={said} cards={cards} acts={{ jump, onResume, setting }} />
+          ))}
+        </ul>
+      ) : shown ? (
         <ul className="run-mem" id={memId} aria-label={`Issues of ${said}`}>
           {r.members.map((m) => {
             const w = memberWait(r, m, { v, cards, live: fresh });

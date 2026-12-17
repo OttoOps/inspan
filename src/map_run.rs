@@ -1,13 +1,19 @@
-use std::collections::HashSet;
+use std::cell::Cell;
+use std::collections::{HashMap, HashSet};
+use std::time::Instant;
 
 use anyhow::{Result, bail};
 use futures_util::stream::{self, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::board::{CONFIG_MOVED, LaunchArgs, LaunchSteps, Own, Prelaunch, RunCap};
+use crate::board::{BOARD, CONFIG_MOVED, LaunchArgs, LaunchSteps, Own, Prelaunch, RunCap, chip};
 use crate::config::{FlowConfig, Launch};
-use crate::flow_run::{FlowRun, RunState, RunTarget, plan_active_runs};
+use crate::flow::FlowView;
+use crate::flow_run::{
+    FlowRun, KEEP_FINISHED, RUN_CONFLICT_WHY, RUN_DONE, RUN_READY, RUN_RUNNING, RUN_SKIPPED, RUN_START, RunState,
+    RunTarget, RunView, plan_active_runs, tally,
+};
 use crate::jira::{JiraRef, Verdict};
 use crate::jira_map::{Evidence, JiraMapGraph, MapChild, Reading, named_blockers, names_only_parent};
 use crate::map_preview::{
@@ -86,6 +92,144 @@ impl FlowRun {
     }
 }
 
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct RunMap {
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub title: Option<String>,
+    pub watchers: Vec<RunTicket>,
+    pub children: Vec<RunChild>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct RunChild {
+    pub site: String,
+    pub key: String,
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub title: Option<String>,
+    pub status: &'static str,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub reason: Option<&'static str>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub on: Vec<String>,
+    pub why: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub ticket: Option<RunTicket>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct RunTicket {
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub thread: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub link: Option<String>,
+    pub status: &'static str,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub blocked: bool,
+}
+
+pub(crate) struct MapBoard<'a> {
+    runs: &'a [FlowRun],
+    open_links: &'a [Link],
+    pending: &'a [Pending],
+    tickets: Vec<(JiraRef, RunTicket)>,
+    serialize: bool,
+    launching: bool,
+    cap_full: Option<String>,
+    room: Cell<usize>,
+}
+
+impl MapBoard<'_> {
+    fn ticket(&self, id: &JiraRef) -> Option<RunTicket> {
+        self.tickets.iter().find(|(t, _)| t == id).map(|(_, t)| t.clone())
+    }
+
+    fn held_elsewhere(&self, run: &FlowRun, id: &JiraRef) -> bool {
+        self.runs.iter().any(|r| r.seq != run.seq && r.holds() && r.jira.iter().any(|m| m.id() == *id))
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Pick {
+    starts: bool,
+    now: bool,
+}
+
+const NOT_READ: &str = "Not read from Jira since inspan started";
+
+fn entry_id(e: &MapEntry) -> JiraRef {
+    ticket_ref(&JiraRef { site: e.site.clone(), key: e.key.clone() })
+}
+
+fn running_why(ticket: &RunTicket) -> String {
+    match ticket.status {
+        "launching" => "Its launch is under way".to_string(),
+        _ => "A ticket is running".to_string(),
+    }
+}
+
+fn queued(run: &FlowRun, pick: Pick, why: String, at: &MapBoard<'_>) -> (&'static str, String) {
+    match run.state {
+        RunState::Paused => (RUN_READY, "Ready, but the run is paused, so it launches nothing until it resumes".into()),
+        RunState::Cancelled => (RUN_READY, "Ready, but the run is cancelled, so it launches nothing".into()),
+        RunState::Active if pick.starts && !at.launching => {
+            (RUN_READY, "Ready, but flow.launch is off, so nothing launches until it is on again".into())
+        }
+        RunState::Active if pick.now => (RUN_START, "Launches at the next pick".into()),
+        RunState::Active if pick.starts => match &at.cap_full {
+            Some(full) => (RUN_READY, format!("Ready, but no ticket slot is free: {full}")),
+            None => (RUN_READY, "Ready, but the next pick has no ticket slot left for it".into()),
+        },
+        _ => (RUN_READY, why),
+    }
+}
+
+pub(crate) fn map_rows_from(view: &mut FlowView, plan: &FlowView) {
+    let planned: Vec<&RunView> = plan.runs.iter().filter(|r| r.map.is_some()).collect();
+    let mut used = HashSet::new();
+    view.runs.retain_mut(|r| {
+        if r.map.is_none() {
+            return true;
+        }
+        let Some(p) = planned.iter().find(|p| p.id == r.id) else { return false };
+        used.insert(p.id.clone());
+        r.clone_from(p);
+        true
+    });
+    view.runs.extend(planned.into_iter().filter(|p| !used.contains(&p.id)).cloned());
+}
+
+fn steady(g: &JiraMapGraph) -> JiraMapGraph {
+    let quiet = |r: &mut Reading| {
+        r.fetched_at = None;
+        r.age_secs = None;
+        r.request = None;
+    };
+    let mut g = g.clone();
+    quiet(&mut g.read);
+    if let Some(s) = g.search.as_mut() {
+        quiet(s);
+    }
+    for c in &mut g.children {
+        quiet(&mut c.read);
+    }
+    g
+}
+
 pub(crate) struct MapPass {
     seq: i64,
     map_url: String,
@@ -130,7 +274,235 @@ fn launching(cfg: Option<&FlowConfig>) -> bool {
     cfg.is_some_and(|c| c.queue_enabled() && c.launch != Launch::Off)
 }
 
+fn child_of(m: &MapMember, status: &'static str, reason: Option<&'static str>, why: String) -> RunChild {
+    RunChild {
+        site: m.site.clone(),
+        key: m.key.clone(),
+        url: m.url.clone(),
+        title: m.title.clone(),
+        status,
+        reason,
+        on: Vec::new(),
+        why,
+        ticket: None,
+    }
+}
+
+fn planned_child(run: &FlowRun, e: MapEntry, pick: Pick, ticket: Option<RunTicket>, at: &MapBoard<'_>) -> RunChild {
+    let id = entry_id(&e);
+    let approved = run.jira.iter().any(|m| m.id() == id);
+    let (status, reason, why) = match (e.status, e.reason) {
+        (_, Some("closed")) => (RUN_DONE, None, e.why),
+        (_, Some("running")) if !approved && at.held_elsewhere(run, &id) => {
+            (RUN_SKIPPED, Some("inRun"), "Already in another open run".to_string())
+        }
+        (_, Some("running")) if !approved => (
+            RUN_SKIPPED,
+            Some("unapproved"),
+            "A ticket is running for it, but the run has not approved it, so it takes none of the run's slots".into(),
+        ),
+        (_, Some("running")) => (RUN_RUNNING, None, ticket.as_ref().map_or(e.why, running_why)),
+        (RUN_START | RUN_READY, _) => {
+            let (status, why) = queued(run, pick, e.why, at);
+            let reason = (why == RUN_CONFLICT_WHY).then_some("fileConflict");
+            (status, reason, why)
+        }
+        (status, reason) => (status, reason, e.why),
+    };
+    RunChild { site: e.site, key: e.key, url: e.url, title: e.title, status, reason, on: e.on, why, ticket }
+}
+
+fn running_child(m: &MapMember, t: RunTicket) -> RunChild {
+    let why = running_why(&t);
+    RunChild { ticket: Some(t), ..child_of(m, RUN_RUNNING, None, why) }
+}
+
+fn held_child(m: &MapMember, ticket: Option<RunTicket>) -> Option<RunChild> {
+    if let Some(t) = ticket {
+        return Some(running_child(m, t));
+    }
+    let failed = m.failed.as_deref()?;
+    let why = format!("Its launch failed, so the run leaves it out: {failed}");
+    Some(child_of(m, RUN_SKIPPED, Some("launchFailed"), why))
+}
+
+fn left_child(m: &MapMember, map: &JiraRef, whole: bool, ticket: Option<RunTicket>) -> RunChild {
+    held_child(m, ticket).unwrap_or_else(|| match whole {
+        true => {
+            let why = format!("No longer a child of {} in Jira, so the run plans it no more", map.key);
+            child_of(m, RUN_SKIPPED, Some("left"), why)
+        }
+        false => {
+            let why = format!(
+                "Missing from the last read of {}, which was not complete, so the run can't tell whether it is still \
+                 a child",
+                map.key
+            );
+            child_of(m, RUN_SKIPPED, Some("unread"), why)
+        }
+    })
+}
+
+fn unread_child(run: &FlowRun, m: &MapMember, ticket: Option<RunTicket>) -> RunChild {
+    held_child(m, ticket).unwrap_or_else(|| match run.state {
+        RunState::Done => child_of(m, RUN_DONE, None, "Done in Jira".into()),
+        RunState::Cancelled => {
+            child_of(m, RUN_SKIPPED, Some("unread"), format!("{NOT_READ}, and a cancelled run is not read again"))
+        }
+        _ => child_of(
+            m,
+            RUN_SKIPPED,
+            Some("unread"),
+            format!("{NOT_READ}; a flow pick reads its map while flow.launch is on"),
+        ),
+    })
+}
+
 impl Wf {
+    pub(crate) fn remember_map(&self, seq: i64, graph: &JiraMapGraph, read_at: Instant) {
+        let mut reads = self.map_reads.lock().unwrap_or_else(|e| e.into_inner());
+        if reads.get(&seq).is_some_and(|(at, _)| *at > read_at) {
+            return;
+        }
+        let moved = reads.get(&seq).is_none_or(|(_, old)| steady(old) != steady(graph));
+        reads.insert(seq, (read_at, graph.clone()));
+        drop(reads);
+        if moved {
+            self.changed();
+        }
+    }
+
+    fn forget_map_reads(&self, runs: &[FlowRun]) {
+        let maps: Vec<&FlowRun> = runs.iter().filter(|r| r.map().is_some()).collect();
+        let finished: Vec<i64> = maps.iter().filter(|r| !r.holds()).map(|r| r.seq).collect();
+        let shown = &finished[finished.len().saturating_sub(KEEP_FINISHED)..];
+        let kept: HashSet<i64> =
+            maps.iter().filter(|r| r.holds()).map(|r| r.seq).chain(shown.iter().copied()).collect();
+        self.map_reads.lock().unwrap_or_else(|e| e.into_inner()).retain(|seq, _| kept.contains(seq));
+    }
+
+    pub(crate) fn map_board<'a>(
+        &self,
+        runs: &'a [FlowRun],
+        view: &FlowView,
+        open_links: &'a [Link],
+        pending: &'a [Pending],
+        held: &HashSet<String>,
+    ) -> Result<MapBoard<'a>> {
+        let mut tickets = Vec::new();
+        for l in open_links.iter().filter(|l| l.parent == BOARD && !l.closed) {
+            let Some(id) = self.jira_ticket(l.identity.issue.as_deref().unwrap_or(&l.label)) else { continue };
+            let live = self.live_of(&l.child);
+            let link = l.link.clone().or_else(|| live.as_ref()?["link"].as_str().map(String::from));
+            let status = if l.paused_at.is_some() { "paused" } else { chip(live.as_ref()) };
+            let blocked = held.contains(&l.child);
+            tickets
+                .push((id, RunTicket { label: l.label.clone(), thread: Some(l.child.clone()), link, status, blocked }));
+        }
+        let seen: HashSet<String> = tickets.iter().map(|(_, t)| t.label.to_ascii_lowercase()).collect();
+        for p in pending.iter().filter(|p| p.parent == BOARD && !seen.contains(&p.label.to_ascii_lowercase())) {
+            let Some(id) = self.jira_ticket(p.identity.issue.as_deref().unwrap_or(&p.label)) else { continue };
+            let status = match p.thread.as_deref() {
+                Some(thread) => chip(self.live_of(thread).as_ref()),
+                None => "launching",
+            };
+            let blocked = p.thread.as_ref().is_some_and(|t| held.contains(t));
+            let ticket =
+                RunTicket { label: p.label.clone(), thread: p.thread.clone(), link: p.link.clone(), status, blocked };
+            tickets.push((id, ticket));
+        }
+        let config = self.config();
+        let launching = launching(config.flow.as_ref());
+        let planning = launching && runs.iter().any(|r| r.state == RunState::Active && r.map().is_some());
+        let room = match planning {
+            true => {
+                let mut chosen = HashSet::new();
+                plan_active_runs(runs, view, self.flow_room()?, usize::MAX, view.conflicts.as_ref(), &mut chosen)
+                    .cap_free
+            }
+            false => 0,
+        };
+        Ok(MapBoard {
+            runs,
+            open_links,
+            pending,
+            tickets,
+            serialize: config.flow.as_ref().is_some_and(|f| f.serialize_file_conflicts),
+            launching,
+            cap_full: if launching { self.flow_cap_full()? } else { None },
+            room: Cell::new(room),
+        })
+    }
+
+    pub(crate) fn map_run_view(&self, run: &FlowRun, at: &MapBoard<'_>) -> Option<RunView> {
+        let map = run.map()?;
+        let graph = self.map_reads.lock().unwrap_or_else(|e| e.into_inner()).get(&run.seq).map(|(_, g)| g.clone());
+        let children = match &graph {
+            Some(g) => self.map_children(run, &map, g, at),
+            None => run.jira.iter().map(|m| unread_child(run, m, at.ticket(&m.id()))).collect(),
+        };
+        let watchers = at.tickets.iter().filter(|(id, _)| *id == map).map(|(_, t)| t.clone()).collect();
+        let held = |c: &RunChild| c.ticket.as_ref().is_some_and(|t| t.blocked);
+        let url = graph.as_ref().and_then(|g| g.url.clone()).unwrap_or_else(|| browse(&map));
+        Some(RunView {
+            id: run.id(),
+            target: run.target.clone(),
+            slots: run.slots,
+            state: run.state,
+            started_at: run.started_at.clone(),
+            updated_at: run.updated_at.clone(),
+            progress: tally(children.iter().map(|c| (c.status, held(c)))),
+            members: Vec::new(),
+            nested: Vec::new(),
+            held: Vec::new(),
+            epic_node: None,
+            map: Some(RunMap { url, title: graph.and_then(|g| g.summary), watchers, children }),
+        })
+    }
+
+    fn map_children(&self, run: &FlowRun, map: &JiraRef, graph: &JiraMapGraph, at: &MapBoard<'_>) -> Vec<RunChild> {
+        let snapshot = Snapshot { runs: at.runs, open_links: at.open_links, pending: at.pending };
+        let shared = run.state == RunState::Active && at.launching;
+        let room = if shared { at.room.get() } else { 0 };
+        let (plan, _) = self.plan_map_in(graph, Some(run), run.slots, room, &snapshot, at.serialize);
+        let now: HashSet<JiraRef> = plan.start.iter().map(entry_id).collect();
+        let starts: HashSet<JiraRef> = if run.state == RunState::Active {
+            let (open, _) = self.plan_map_in(graph, Some(run), run.slots, usize::MAX, &snapshot, at.serialize);
+            open.start.iter().map(entry_id).collect()
+        } else {
+            HashSet::new()
+        };
+        if shared {
+            at.room.set(room.saturating_sub(now.len()));
+        }
+        let whole = read_in_full(graph, map).is_ok();
+        let mut planned: HashMap<JiraRef, MapEntry> =
+            plan.start.into_iter().chain(plan.wait).chain(plan.skipped).map(|e| (entry_id(&e), e)).collect();
+        let order = run.jira.iter().map(MapMember::id).chain(graph.children.iter().map(|c| MapMember::of(c).id()));
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for id in order {
+            if !seen.insert(id.clone()) {
+                continue;
+            }
+            let ticket = at.ticket(&id);
+            let member = run.jira.iter().find(|m| m.id() == id);
+            let child = match (member, ticket, planned.remove(&id)) {
+                (Some(m), Some(t), e) => {
+                    RunChild { title: e.and_then(|e| e.title).or_else(|| m.title.clone()), ..running_child(m, t) }
+                }
+                (_, ticket, Some(e)) => {
+                    let pick = Pick { starts: starts.contains(&id), now: now.contains(&id) };
+                    planned_child(run, e, pick, ticket, at)
+                }
+                (Some(m), ticket, None) => left_child(m, map, whole, ticket),
+                (None, _, None) => continue,
+            };
+            out.push(child);
+        }
+        out
+    }
+
     pub(crate) fn run_slots(&self, cfg: &FlowConfig, slots: Option<usize>) -> Result<usize> {
         let slots = slots.or(cfg.max_tickets).unwrap_or(1);
         if slots == 0 {
@@ -206,6 +578,7 @@ impl Wf {
         };
         let before: Vec<(i64, u32)> =
             self.flow_runs()?.into_iter().filter(FlowRun::holds).map(|r| (r.seq, r.approvals)).collect();
+        let read_at = Instant::now();
         let (graph, map) = self.read_map(raw).await?;
         read_in_full(&graph, &map)?;
         let held = self.flow_lock.lock().await;
@@ -283,6 +656,7 @@ impl Wf {
         } else if changed {
             self.save_run(&run)?;
         }
+        self.remember_map(run.seq, &graph, read_at);
         let map_url = graph.url.clone().unwrap_or_else(|| browse(&map));
         let pass = MapPass {
             seq: run.seq,
@@ -322,24 +696,29 @@ impl Wf {
             }
         };
         let deadline = tokio::time::Instant::now() + MAP_READS_PER_PICK;
-        let maps: Vec<(FlowRun, JiraRef)> = runs
-            .into_iter()
-            .filter(|r| r.state == RunState::Active)
-            .filter_map(|r| r.map().map(|map| (r, map)))
-            .collect();
+        self.forget_map_reads(&runs);
+        let mut maps: Vec<(FlowRun, JiraRef)> =
+            runs.into_iter().filter(FlowRun::holds).filter_map(|r| r.map().map(|map| (r, map))).collect();
+        maps.sort_by_key(|(r, _)| r.state != RunState::Active);
         let mut reads: Vec<_> = stream::iter(maps.into_iter().enumerate())
             .map(|(at, (run, map))| async move {
+                let started = Instant::now();
                 let read = tokio::time::timeout_at(deadline, self.read_map(&browse(&map))).await;
-                (at, run, map, read)
+                (at, run, map, started, read)
             })
             .buffer_unordered(MAPS_AT_ONCE)
             .collect()
             .await;
         reads.sort_by_key(|(at, ..)| *at);
         let mut out = Vec::new();
-        for (_, run, map, read) in reads {
+        for (_, run, map, started, read) in reads {
             match read {
-                Ok(Ok((graph, read))) if read == map => out.push((run.seq, graph)),
+                Ok(Ok((graph, read))) if read == map => {
+                    self.remember_map(run.seq, &graph, started);
+                    if run.state == RunState::Active {
+                        out.push((run.seq, graph));
+                    }
+                }
                 Ok(Ok(_)) => {
                     tracing::warn!("flow: run {}'s Jira map {} now reads as another issue", run.id(), map.key)
                 }

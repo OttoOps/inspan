@@ -12,7 +12,7 @@ use crate::flow::{
 };
 use crate::jira::JiraRef;
 use crate::map_preview::{MapPreview, is_jira_map};
-use crate::map_run::MapMember;
+use crate::map_run::{MapMember, RunMap};
 use crate::store::{Link, Tell};
 use crate::wf::Wf;
 
@@ -26,7 +26,7 @@ pub const RUN_STALLED: &str = "stalled";
 pub(crate) const RUN_CONFLICT_WHY: &str = "Waits for a launch that changes the same files";
 pub(crate) const STALLED_WHY: &str = "Its ticket closed while the issue is still open";
 const FLOW_OFF: &str = "the flow is off: the config sets no flow.maxTickets";
-const KEEP_FINISHED: usize = 10;
+pub(crate) const KEEP_FINISHED: usize = 10;
 const NOTICE_TRIES: usize = 3;
 pub const START_RUN: &str = "start run";
 pub const SPLIT_SERIALLY: &str = "split serially";
@@ -49,17 +49,9 @@ pub enum RunState {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum RunTarget {
-    Lane {
-        lane: String,
-    },
-    Epic {
-        epic: String,
-    },
-    #[cfg_attr(test, ts(skip))]
-    Map {
-        site: String,
-        key: String,
-    },
+    Lane { lane: String },
+    Epic { epic: String },
+    Map { site: String, key: String },
 }
 
 impl std::fmt::Display for RunTarget {
@@ -310,6 +302,9 @@ pub struct RunView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub epic_node: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub map: Option<RunMap>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -1005,10 +1000,14 @@ pub(crate) fn held_run_keys(view: &FlowView, held_tickets: &HashSet<String>) -> 
 }
 
 fn progress(entries: &[RunEntry], held: &HashSet<String>) -> RunProgress {
-    let mut p = RunProgress { total: entries.len(), ..RunProgress::default() };
-    for e in entries {
-        match e.status {
-            RUN_RUNNING if held.contains(&e.issue.key()) => p.blocked += 1,
+    tally(entries.iter().map(|e| (e.status, held.contains(&e.issue.key()))))
+}
+
+pub(crate) fn tally(statuses: impl ExactSizeIterator<Item = (&'static str, bool)>) -> RunProgress {
+    let mut p = RunProgress { total: statuses.len(), ..RunProgress::default() };
+    for (status, held) in statuses {
+        match status {
+            RUN_RUNNING if held => p.blocked += 1,
             RUN_RUNNING => p.running += 1,
             RUN_START | RUN_READY => p.ready += 1,
             RUN_WAITING => p.waiting += 1,
@@ -1168,19 +1167,32 @@ impl Wf {
     }
 
     pub(crate) fn run_views(&self, view: &FlowView) -> Result<Vec<RunView>> {
-        let runs: Vec<FlowRun> = self.flow_runs()?.into_iter().filter(|r| r.map().is_none()).collect();
-        let finished = runs.iter().filter(|r| !r.holds()).count();
+        let runs = self.flow_runs()?;
+        let kind = |r: &FlowRun| usize::from(r.map().is_some());
+        let mut finished = [0usize; 2];
+        for r in runs.iter().filter(|r| !r.holds()) {
+            finished[kind(r)] += 1;
+        }
         let none = HashSet::new();
-        let held = held_run_keys(view, &self.held_tickets()?);
+        let held_threads = self.held_tickets()?;
+        let held = held_run_keys(view, &held_threads);
+        let mapped = runs.iter().any(|r| r.map().is_some());
+        let (links, pending) = if mapped { self.store.open_links_and_pending()? } else { (Vec::new(), Vec::new()) };
+        let maps = if mapped { Some(self.map_board(&runs, view, &links, &pending, &held_threads)?) } else { None };
         let mut out = Vec::new();
-        let mut seen_finished = 0usize;
+        let mut seen_finished = [0usize; 2];
         for run in &runs {
             let still_held = if run.holds() { Vec::new() } else { run.held_keys() };
             if !run.holds() {
-                seen_finished += 1;
-                if finished - seen_finished >= KEEP_FINISHED && still_held.is_empty() {
+                let k = kind(run);
+                seen_finished[k] += 1;
+                if finished[k] - seen_finished[k] >= KEEP_FINISHED && still_held.is_empty() {
                     continue;
                 }
+            }
+            if let Some(v) = maps.as_ref().and_then(|board| self.map_run_view(run, board)) {
+                out.push(v);
+                continue;
             }
             let plan = plan_run(
                 &run.members,
@@ -1211,6 +1223,7 @@ impl Wf {
                 nested: run.nested.clone(),
                 held: still_held,
                 epic_node: run.epic_node.clone(),
+                map: None,
             });
         }
         Ok(out)

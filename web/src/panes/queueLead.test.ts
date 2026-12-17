@@ -33,8 +33,8 @@ describe("queue landing summary", () => {
     const l = lead(v);
     expect(l).toMatchObject({ kind: "next", card: "c9", line: "Offered a free slot. Answer its launch card in Needs you." });
     expect(l.next?.number).toBe(3);
-    const behind = issue(1, { wait: wait("queued", [at.card("c9")], { actor: "person", next: "a person answers launch card c9, which holds the free flow slots" }) });
-    expect(lead(flowView({ queue: [behind] }))).toMatchObject({ card: null, line: "Ready. Waits until a person answers launch card c9, which holds the free flow slots." });
+    const behind = issue(1, { wait: wait("queued", [at.card("c9")], { actor: "person", next: "a person skips launch card c9, or the ticket it launches finishes: the card holds the free flow slots" }) });
+    expect(lead(flowView({ queue: [behind] }))).toMatchObject({ card: null, line: "Ready. Waits until a person skips launch card c9, or the ticket it launches finishes: the card holds the free flow slots." });
   });
 
   it("leads with what starts next, then the first waiting issue, past work runs hold", () => {

@@ -295,7 +295,11 @@ async fn a_paused_map_run_launches_nothing_until_it_resumes_and_a_cancelled_one_
     finish(&h, &ta, a).await;
     pick(&h).await;
     assert_eq!(launched(&h), [a, b], "a paused run launches nothing");
-    assert_eq!(result(&h.exec("async () => wf.flow.runs()").await), json!([]), "map runs stay off the run list");
+    let shown = listed(&h).await;
+    assert_eq!((&shown["id"], &shown["state"]), (&json!(id), &json!("paused")), "{shown:#}");
+    let ready = child_of(&shown, c);
+    assert_eq!(ready["status"], "ready", "{ready:#}");
+    assert!(ready["why"].as_str().unwrap().contains("the run is paused"), "{ready:#}");
 
     let resumed = result(&h.exec(&format!("async () => wf.flow.resume({{ run: {id:?} }})")).await);
     assert_eq!(resumed["run"]["state"], "active");
@@ -306,6 +310,150 @@ async fn a_paused_map_run_launches_nothing_until_it_resumes_and_a_cancelled_one_
     let again = preview(&h, MAP).await;
     assert!(again["skipped"].as_array().unwrap().iter().all(|e| e["reason"] != "inRun"), "{again:#}");
     assert_no_github_writes(&h);
+}
+
+fn child_of<'a>(run: &'a Value, key: &str) -> &'a Value {
+    run["map"]["children"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["key"] == key)
+        .unwrap_or_else(|| panic!("{key}: {run:#}"))
+}
+
+async fn listed(h: &H) -> Value {
+    let runs = result(&h.exec("async () => wf.flow.runs()").await);
+    assert_eq!(runs.as_array().unwrap().len(), 1, "{runs:#}");
+    runs[0].clone()
+}
+
+#[tokio::test]
+async fn a_map_run_on_the_board_shows_its_watcher_and_every_child_with_a_reason_and_its_controls_work() {
+    let h = mapping(8, 2);
+    let [a, b, c, d, e, f, g, last] = eight(&h);
+    h.fake.set_voice("https://voice.example", &["tok-SECRET-1"]);
+    let mut watcher = inspan::fake::thread("mcp:map", "running", "2026-12-01T00:00:00Z");
+    watcher["link"] = json!("https://t3/mcp:map?key=tok-SECRET-1");
+    h.fake.put(watcher);
+    h.wf("mcp:map", "join", json!({ "parent": BOARD, "label": MAP, "role": "ticket", "issue": MAP })).await;
+    let p = preview(&h, MAP).await;
+    let r = result(&start(&h, MAP, &p["membership"]).await);
+    let id = r["run"]["id"].as_str().unwrap().to_string();
+    let ta = join(&h, a).await;
+    let tb = join(&h, b).await;
+
+    let run = listed(&h).await;
+    assert_eq!(run["target"], json!({ "kind": "map", "site": SITE, "key": MAP }), "{run:#}");
+    assert_eq!(run["map"]["url"], format!("{BASE}/browse/{MAP}"));
+    assert_eq!(run["map"]["title"], format!("Ticket {MAP}"));
+    assert_eq!(run["members"], json!([]), "a map run lists its Jira children, not GitHub members");
+    let watchers = run["map"]["watchers"].as_array().unwrap();
+    assert_eq!(watchers.len(), 1, "{run:#}");
+    assert_eq!((&watchers[0]["label"], &watchers[0]["thread"]), (&json!(MAP), &json!("mcp:map")));
+    let keys: Vec<&str> =
+        run["map"]["children"].as_array().unwrap().iter().map(|c| c["key"].as_str().unwrap()).collect();
+    assert_eq!(keys, EIGHT);
+    for child in run["map"]["children"].as_array().unwrap() {
+        assert!(!child["why"].as_str().unwrap().is_empty(), "{child:#}");
+        assert_eq!(child["url"], format!("{BASE}/browse/{}", child["key"].as_str().unwrap()));
+    }
+    for (key, thread) in [(a, &ta), (b, &tb)] {
+        let running = child_of(&run, key);
+        assert_eq!(running["status"], "running", "{running:#}");
+        assert_eq!((&running["ticket"]["label"], &running["ticket"]["thread"]), (&json!(key), &json!(thread)));
+    }
+    let waits = |key: &str, on: &[&str]| {
+        let w = child_of(&run, key);
+        assert_eq!(w["status"], "waiting", "{w:#}");
+        assert_eq!(w["on"], json!(on), "{w:#}");
+        assert_eq!(w["why"], format!("Waits on {}", on.join(", ")), "{w:#}");
+    };
+    waits(c, &[a]);
+    for k in [d, e, f] {
+        waits(k, &[b]);
+    }
+    waits(g, &[d, e, f]);
+    waits(last, &[g]);
+    assert_eq!(
+        run["progress"],
+        json!({ "total": 8, "running": 2, "blocked": 0, "ready": 0, "waiting": 6, "skipped": 0, "stalled": 0, "done": 0 })
+    );
+
+    h.wf("mcp:map", "send", json!({ "kind": "gate", "gate": "scope", "body": "**ACTION NEEDED:** settle the scope" }))
+        .await;
+    h.wf(
+        &ta,
+        "send",
+        json!({ "kind": "blocker", "ask": "Which schema?", "options": ["v1", "v2"], "body": "two schemas" }),
+    )
+    .await;
+    let run = listed(&h).await;
+    assert_eq!(run["map"]["watchers"][0]["blocked"], true, "the map's decision waits on the user: {run:#}");
+    assert_eq!(child_of(&run, a)["ticket"]["blocked"], true, "{run:#}");
+    assert_eq!((&run["progress"]["running"], &run["progress"]["blocked"]), (&json!(1), &json!(1)));
+
+    let mut renamed = jira_issue(BASE, a, "Renamed in Jira", "To Do", "new");
+    renamed["fields"]["description"] = json!(child_text(&blockers_of(a)));
+    h.jira.put(SITE, renamed);
+    finish(&h, &tb, b).await;
+    pick(&h).await;
+    assert_eq!(launched(&h), [a, b, d], "B's place goes to D");
+    let run = listed(&h).await;
+    assert_eq!(child_of(&run, a)["title"], "Renamed in Jira", "a running child shows its latest title: {run:#}");
+    assert_eq!(child_of(&run, b)["status"], "done");
+    let launching = child_of(&run, d);
+    assert_eq!((&launching["status"], &launching["ticket"]["label"]), (&json!("running"), &json!(d)), "{run:#}");
+    for k in [e, f] {
+        let w = child_of(&run, k);
+        assert_eq!((&w["status"], &w["why"]), (&json!("ready"), &json!("Waits for a free run slot")), "{w:#}");
+    }
+
+    let s = crate::board::start(h).await;
+    let csrf = s.csrf();
+    let act = |action: &str| format!("/api/flow/runs/{id}/{action}");
+    let board_run = |v: Value| v["runs"].as_array().unwrap().iter().find(|r| r["id"] == id.as_str()).cloned().unwrap();
+    let paused = s.post(&act("pause"), json!({}), Some(&csrf), Some(&s.base)).await;
+    assert_eq!(paused.status(), 200);
+    assert_eq!(board_run(s.get("/api/flow/runs").await)["state"], "paused");
+    let resumed = s.post(&act("resume"), json!({}), Some(&csrf), Some(&s.base)).await;
+    assert_eq!(resumed.status(), 200);
+    assert_eq!(board_run(s.get("/api/flow/runs").await)["state"], "active");
+    let cancelled = s.post(&act("cancel"), json!({}), Some(&csrf), Some(&s.base)).await;
+    assert_eq!(cancelled.status(), 200);
+    let gone = board_run(s.get("/api/flow/runs").await);
+    assert_eq!(gone["state"], "cancelled");
+    assert_eq!(child_of(&gone, a)["status"], "running", "cancelling leaves running tickets alone: {gone:#}");
+    for shown in [gone, board_run(s.get("/api/flow").await)] {
+        let watcher = &shown["map"]["watchers"][0];
+        assert_eq!(watcher["label"], MAP);
+        assert_eq!(watcher["link"], "https://t3/mcp:map?key=[redacted]", "{shown:#}");
+    }
+    assert_no_github_writes(&s.h);
+}
+
+#[tokio::test]
+async fn a_map_run_not_read_since_a_restart_shows_its_children_unread_until_a_pick_reads_its_map() {
+    let mut h = mapping(8, 2);
+    let [a, b, c, ..] = eight(&h);
+    let p = preview(&h, MAP).await;
+    let r = result(&start(&h, MAP, &p["membership"]).await);
+    let id = r["run"]["id"].as_str().unwrap().to_string();
+    join(&h, a).await;
+    join(&h, b).await;
+    result(&h.exec(&format!("async () => wf.flow.pause({{ run: {id:?} }})")).await);
+
+    h.reopen();
+    let run = listed(&h).await;
+    assert_eq!(child_of(&run, a)["status"], "running", "{run:#}");
+    let unread = child_of(&run, c);
+    assert_eq!((&unread["status"], &unread["reason"]), (&json!("skipped"), &json!("unread")), "{run:#}");
+    assert!(unread["why"].as_str().unwrap().starts_with("Not read from Jira since inspan started"), "{unread:#}");
+
+    pick(&h).await;
+    let run = listed(&h).await;
+    assert_eq!(run["state"], "paused");
+    assert_eq!(child_of(&run, c)["status"], "waiting", "a pick reads a paused run's map for the board: {run:#}");
+    assert_eq!(launched(&h), [a, b], "a paused run launches nothing");
 }
 
 #[tokio::test]

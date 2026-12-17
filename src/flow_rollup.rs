@@ -1791,6 +1791,7 @@ mod tests {
             nested: Vec::new(),
             held: Vec::new(),
             epic_node: None,
+            map: None,
         });
         let tree = [
             ticket("t1", Some("acme/l#1"), None, "running", NOW),
@@ -1855,6 +1856,7 @@ mod tests {
             nested: Vec::new(),
             held: Vec::new(),
             epic_node: None,
+            map: None,
         });
         let mut watcher = ticket("t10", Some("acme/w#10"), None, "idle", NOW);
         watcher["isEpicWatcher"] = json!(true);
@@ -1908,6 +1910,7 @@ mod tests {
             nested: Vec::new(),
             held: Vec::new(),
             epic_node: None,
+            map: None,
         });
         let mut watcher = ticket("t540-old", Some("acme/gadgets#540"), None, "idle", "2026-11-23T23:00:00Z");
         watcher["isEpicWatcher"] = json!(true);
@@ -2252,6 +2255,7 @@ mod tests {
             nested: Vec::new(),
             held: Vec::new(),
             epic_node: None,
+            map: None,
         });
         annotate(&mut v, &[], &[], &HashMap::new(), now());
         let p = &init(&v, "run:run-4").progress;
@@ -2281,6 +2285,7 @@ mod tests {
             nested: Vec::new(),
             held: Vec::new(),
             epic_node: Some("I_epic".into()),
+            map: None,
         });
         annotate(&mut v, &[], &[], &HashMap::new(), now());
         let r = init(&v, "run:run-5");
@@ -2319,6 +2324,7 @@ mod tests {
             nested: Vec::new(),
             held: Vec::new(),
             epic_node: Some("I_epic".into()),
+            map: None,
         });
         annotate(&mut v, &[], &[], &HashMap::new(), now());
         assert_ne!(init(&v, "run:run-7").name, "Unrelated");
@@ -2342,6 +2348,7 @@ mod tests {
             nested: Vec::new(),
             held: Vec::new(),
             epic_node: Some("I_epic".into()),
+            map: None,
         });
         annotate(&mut v, &[], &[], &HashMap::new(), now());
         assert_eq!(init(&v, "run:run-6").epic_id.as_deref(), Some("acme/b#10"));
@@ -2382,6 +2389,7 @@ mod tests {
             nested: Vec::new(),
             held: Vec::new(),
             epic_node: None,
+            map: None,
         });
         annotate(
             &mut v,
@@ -2476,6 +2484,7 @@ mod tests {
             nested: Vec::new(),
             held: Vec::new(),
             epic_node: None,
+            map: None,
         }
     }
 

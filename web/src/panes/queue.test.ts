@@ -212,6 +212,17 @@ describe("flow run helpers", () => {
     expect(runNext(run("r", "active", { members: [m(2, "done")] }), "off", [])).toBe("Every issue is done. Launch is off, so the run stays open until it is turned back on.");
   });
 
+  it("names a map child's file conflict as what its run waits on", () => {
+    const kid = (key: string, status: string, reason?: string) => ({ site: "jira.acme.example", key, url: `https://jira.acme.example/browse/${key}`, status, why: "", ...(reason ? { reason } : {}) });
+    const mapped = (children: ReturnType<typeof kid>[]) => run("m", "active", { slots: 2, target: { kind: "map", site: "jira.acme.example", key: "PROJ-1" }, map: { url: "https://jira.acme.example/browse/PROJ-1", watchers: [], children } });
+    const held = mapped([kid("PROJ-2", "running"), kid("PROJ-3", "ready", "fileConflict")]);
+    expect(runConflicted(held, null)).toBe(true);
+    expect(runNext(held, "auto", [], false, runConflicted(held, null))).toBe("A launch that changes the same files goes first, then a ready issue launches.");
+    const capped = mapped([kid("PROJ-2", "running"), kid("PROJ-3", "ready")]);
+    expect(runConflicted(capped, null)).toBe(false);
+    expect(runNext(capped, "auto", [], false, runConflicted(capped, null))).toBe("The ticket caps have room again, and a ready issue launches.");
+  });
+
   it("says what a cancel does to running tickets and labels", () => {
     const m = (n: number, status: string) => ({ ...ref(n), id: `acme/widgets#${n}`, title: "", status, why: "" });
     expect(cancelSays(run("r", "active", { members: [m(1, "running"), m(2, "running")] }))).toContain("2 running tickets carry on to the end, and cancelling leaves their issues as they are.");

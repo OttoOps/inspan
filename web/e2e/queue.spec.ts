@@ -356,6 +356,44 @@ test.describe("Flow runs", () => {
     await expect(lead(page)).toBeFocused();
   });
 
+  test("shows a Jira map run's watcher and each child with its reason and Jira link, and pauses it", async ({ page }) => {
+    const jira = (key: string) => `https://jira.acme.example/browse/${key}`;
+    const kid = (key: string, status: string, why: string, extra: Record<string, unknown> = {}) => ({ site: "jira.acme.example", key, url: jira(key), title: `Ticket ${key}`, status, why, ...extra });
+    const ticket = (key: string) => ({ label: key, thread: `th-${key}`, link: `https://t3.example/thread/th-${key}`, status: "running" });
+    const map = {
+      id: "run-7",
+      target: { kind: "map", site: "jira.acme.example", key: "PROJ-1" },
+      slots: 2,
+      state: "active",
+      startedAt: "",
+      updatedAt: "",
+      progress: { total: 3, running: 1, blocked: 0, ready: 0, waiting: 1, skipped: 1, stalled: 0, done: 0 },
+      members: [],
+      map: {
+        url: jira("PROJ-1"),
+        title: "Checkout revamp",
+        watchers: [ticket("PROJ-1")],
+        children: [kid("PROJ-2", "running", "A ticket is running", { ticket: ticket("PROJ-2") }), kid("PROJ-3", "waiting", "Waits on PROJ-2", { on: ["PROJ-2"] }), kid("PROJ-4", "skipped", "Its launch failed, so the run leaves it out: no project", { reason: "launchFailed" })],
+      },
+    };
+    const { posts } = await serveRuns(page, [map]);
+    await page.goto("#queue");
+    const row = openRuns(page).locator('[data-run="run-7"]');
+    await expect(row.locator(".run-t")).toHaveText("Jira map PROJ-1 Checkout revamp");
+    await expect(row.getByRole("link", { name: "Open PROJ-1 in Jira" })).toHaveAttribute("href", jira("PROJ-1"));
+    await expect(row.locator('[data-part="watcher"]')).toContainText("Watcher PROJ-1 running");
+    await expect(row.getByRole("img", { name: "0 of 3 done · 1 running · 0 ready · 1 waiting · 1 skipped" })).toBeVisible();
+    await row.getByRole("button", { name: "Show the children of flow run run-7 for Jira map PROJ-1" }).click();
+    const list = runsPane(page).getByRole("list", { name: "Children of flow run run-7 for Jira map PROJ-1" });
+    await expect(list.locator("li")).toHaveCount(3);
+    await expect(list.locator('[data-issue="jira.acme.example/PROJ-3"] .why')).toHaveText("Waits on PROJ-2");
+    await expect(list.locator('[data-issue="jira.acme.example/PROJ-4"] .why')).toHaveText("Its launch failed, so the run leaves it out: no project");
+    await expect(list.getByRole("link", { name: "Open the ticket for PROJ-2" })).toHaveAttribute("href", "https://t3.example/thread/th-PROJ-2");
+    await expect(list.getByRole("link", { name: "Open PROJ-4 in Jira" })).toHaveAttribute("href", jira("PROJ-4"));
+    await row.getByRole("button", { name: "Pause flow run run-7 for Jira map PROJ-1" }).click();
+    await expect.poll(() => posts.map((r) => new URL(r.url()).pathname)).toEqual(["/api/flow/runs/run-7/pause"]);
+  });
+
   test("keeps a run selected with its issues open when it completes, and after Back", async ({ page }) => {
     const finish = (id: string, repo: string) => epicRun(id, repo, "done", { progress: { ...PROGRESS, running: 0, waiting: 0, done: 3 } });
     const { update } = await serveRuns(page, [finished, epicRun("e1", "acme/widgets"), epicRun("e2", "beta/widgets")]);

@@ -1,10 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import type { RunAsk, RunPreview } from "../api/board";
+import type { GraphRunTarget, RunAsk, RunPreview } from "../api/board";
 import { ApiError } from "../api/errors";
 import type { RunEntry } from "../api/generated/RunEntry";
 import type { RunIssue } from "../api/generated/RunIssue";
 import type { FlowView } from "../api/generated/FlowView";
-import type { RunTarget } from "../api/generated/RunTarget";
 import { focusFirst } from "../panes/focusBack";
 import { useInspector } from "../panes/inspect";
 import { Mark, type MarkState } from "../panes/Mark";
@@ -24,7 +23,7 @@ export interface RunOpts {
   land: () => HTMLElement | null;
 }
 
-type Open = (target: RunTarget, from: HTMLElement | null, opts?: RunOpts) => void;
+type Open = (target: GraphRunTarget, from: HTMLElement | null, opts?: RunOpts) => void;
 
 type Show = (id: string, back: HTMLElement | null) => void;
 
@@ -73,7 +72,7 @@ function slotsOf(raw: string, cap: number | null): number | null {
   return n >= 1 && (!cap || n <= cap) ? n : null;
 }
 
-const askOf = (t: RunTarget, slots: number): RunAsk => (t.kind === "lane" ? { lane: t.lane, slots } : { epic: t.epic, slots });
+const askOf = (t: GraphRunTarget, slots: number): RunAsk => (t.kind === "lane" ? { lane: t.lane, slots } : { epic: t.epic, slots });
 
 function runSum(p: RunPreview): string {
   const s = p.start.length;
@@ -115,7 +114,7 @@ function Sec({ name, title, mark, note, list, why }: { name: string; title: stri
 }
 
 interface Ask {
-  target: RunTarget;
+  target: GraphRunTarget;
   from: HTMLElement | null;
   gen: number;
   land: RunOpts["land"] | null;

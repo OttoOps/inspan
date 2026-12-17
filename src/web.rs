@@ -1500,7 +1500,7 @@ async fn get_flow(State(web): State<Web>, uri: axum::http::Uri) -> Response {
         Err(e) => return error(StatusCode::BAD_REQUEST, e),
     };
     match web.app.wf.flow_board(refresh).await {
-        Ok(v) => json_ok(StatusCode::OK, v),
+        Ok(v) => json_ok(StatusCode::OK, web.app.redact_board_value(v)),
         Err(e) => error(StatusCode::BAD_GATEWAY, web.app.t3.redact(format!("{e:#}"))),
     }
 }
@@ -1582,7 +1582,7 @@ async fn post_flow_bulk(State(web): State<Web>, raw: Bytes) -> Response {
 
 async fn get_flow_runs(State(web): State<Web>) -> Response {
     match web.app.wf.run_list().await {
-        Ok(runs) => json_ok(StatusCode::OK, json!({"runs": runs})),
+        Ok(runs) => json_ok(StatusCode::OK, web.app.redact_board_value(json!({"runs": runs}))),
         Err(e) => error(StatusCode::BAD_GATEWAY, web.app.t3.redact(format!("{e:#}"))),
     }
 }

@@ -266,19 +266,53 @@ fn conflict(view: &FlowView, peer: &str, offers: &HashMap<String, String>) -> Wa
     }
 }
 
-fn queued_behind(ahead: &[WaitTarget]) -> WaitReason {
+#[derive(Default)]
+struct MapAhead {
+    children: usize,
+    runs: Vec<WaitTarget>,
+}
+
+impl MapAhead {
+    fn of(view: &FlowView) -> Self {
+        let mut out = MapAhead { children: 0, runs: Vec::new() };
+        for r in &view.runs {
+            let n = r.map.iter().flat_map(|m| &m.children).filter(|c| c.status == RUN_START).count();
+            if n > 0 {
+                out.children += n;
+                out.runs.push(WaitTarget::Run { id: r.id.clone(), state: r.state });
+            }
+        }
+        out
+    }
+}
+
+fn queued_behind(ahead: &[WaitTarget], maps: &MapAhead) -> WaitReason {
     let n = ahead.len();
+    let m = maps.children;
+    let who = match (n, m) {
+        (_, 0) => format!(
+            "the {n} {} ahead of it take{}",
+            if n == 1 { "issue" } else { "issues" },
+            if n == 1 { "s" } else { "" }
+        ),
+        (0, _) => format!(
+            "the {m} Jira map {} the next pass starts take{}",
+            if m == 1 { "child" } else { "children" },
+            if m == 1 { "s" } else { "" }
+        ),
+        _ => format!(
+            "the {n} {} ahead of it and the {m} Jira map {} the next pass starts take",
+            if n == 1 { "issue" } else { "issues" },
+            if m == 1 { "child" } else { "children" }
+        ),
+    };
     WaitReason {
-        targets: ahead.to_vec(),
+        targets: ahead.iter().chain(&maps.runs).cloned().collect(),
         ..WaitReason::new(
             WaitKind::Queued,
             WaitActor::Work,
             WaitHold::Enforced,
-            format!(
-                "the {n} {} ahead of it take{} the free slots first, then the next slot that opens",
-                if n == 1 { "issue" } else { "issues" },
-                if n == 1 { "s" } else { "" }
-            ),
+            format!("{who} the free slots first, then the next slot that opens"),
         )
     }
 }
@@ -330,6 +364,8 @@ fn held_by_run(run: &FlowRun) -> WaitReason {
 }
 
 fn ready_waits(view: &FlowView, w: &WaitInputs<'_>) -> HashMap<String, WaitReason> {
+    let maps = MapAhead::of(view);
+    let mapped = maps.children;
     let mut out = HashMap::new();
     let adj = view.conflicts.as_ref();
     let queued: HashSet<String> = view.queue.iter().map(|i| node_key(&i.repo, i.number)).collect();
@@ -388,7 +424,8 @@ fn ready_waits(view: &FlowView, w: &WaitInputs<'_>) -> HashMap<String, WaitReaso
                         .at(WaitTarget::run(run))
                 }
                 RUN_READY if busy + plan.start.len() < run.slots => {
-                    if w.room == 0 { cap_full(w.binding) } else { queued_behind(&run_ahead) }.at(WaitTarget::run(run))
+                    if w.room == 0 { cap_full(w.binding) } else { queued_behind(&run_ahead, &MapAhead::default()) }
+                        .at(WaitTarget::run(run))
                 }
                 RUN_READY => run_slot(run, busy, &starts),
                 _ => continue,
@@ -417,7 +454,8 @@ fn ready_waits(view: &FlowView, w: &WaitInputs<'_>) -> HashMap<String, WaitReaso
         }
         queue.push(i.clone());
     }
-    let free = flow_free(view, w.room).saturating_sub(run_ahead.len()).min(active.cap_free);
+    let free =
+        flow_free(view, w.room).saturating_sub(run_ahead.len() + mapped).min(active.cap_free.saturating_sub(mapped));
     let plan = plan_picks(w.launch, &queue, w.cards, free, None, adj);
     let offers: HashMap<String, String> =
         plan.offered.iter().map(|(p, id)| (node_key(&p.repo, p.number), id.clone())).collect();
@@ -470,18 +508,32 @@ fn ready_waits(view: &FlowView, w: &WaitInputs<'_>) -> HashMap<String, WaitReaso
         }
         let reason = no_room(view, w).unwrap_or_else(|| {
             if held_cards.is_empty() {
-                queued_behind(&ahead)
+                queued_behind(&ahead, &maps)
             } else {
                 let ids = plan.offered.iter().map(|(_, id)| id.as_str()).collect::<Vec<_>>().join(", ");
-                let next = match ahead.len() {
-                    0 => format!("a person answers launch card {ids}, which holds the free flow slots"),
-                    n => format!(
-                        "a person answers launch card {ids}, or one of the {n} {} ahead of it launches and finishes: together they hold the free flow slots",
-                        if n == 1 { "issue" } else { "issues" }
-                    ),
+                let issues = |n: usize| if n == 1 { "issue" } else { "issues" };
+                let children = |m: usize| if m == 1 { "child" } else { "children" };
+                let others = match (ahead.len(), maps.children) {
+                    (0, 0) => None,
+                    (n, 0) => Some(format!("one of the {n} {} ahead of it launches and finishes", issues(n))),
+                    (0, m) => Some(format!("one of the {m} Jira map {} the next pass starts finishes", children(m))),
+                    (n, m) => Some(format!(
+                        "one of the {n} {} ahead of it or the {m} Jira map {} the next pass starts launches and finishes",
+                        issues(n),
+                        children(m)
+                    )),
+                };
+                let skip = match plan.offered.len() {
+                    1 => format!("a person skips launch card {ids}, or the ticket it launches finishes"),
+                    _ => format!("a person skips one of launch cards {ids}, or a ticket one of them launches finishes"),
+                };
+                let next = match others {
+                    None if plan.offered.len() == 1 => format!("{skip}: the card holds the free flow slots"),
+                    None => format!("{skip}: the cards hold the free flow slots"),
+                    Some(o) => format!("{skip}, or {o}: together they hold the free flow slots"),
                 };
                 WaitReason {
-                    targets: held_cards.iter().chain(&ahead).cloned().collect(),
+                    targets: held_cards.iter().chain(&ahead).chain(&maps.runs).cloned().collect(),
                     ..WaitReason::new(WaitKind::Queued, WaitActor::Person, WaitHold::Enforced, next)
                 }
             }
@@ -726,12 +778,8 @@ pub(crate) fn explain(view: &mut FlowView, waits: Waits, launching: &HashSet<Str
 }
 
 fn run_budgets(view: &FlowView, runs: &[FlowRun]) -> Vec<RunBudget> {
-    let busy_of = |id: &str| {
-        view.runs
-            .iter()
-            .find(|r| r.id == id)
-            .map_or(0, |r| r.members.iter().filter(|m| m.status == RUN_RUNNING).count())
-    };
+    let busy_of =
+        |id: &str| view.runs.iter().find(|r| r.id == id).map_or(0, |r| r.progress.running + r.progress.blocked);
     runs.iter()
         .filter(|r| r.holds())
         .map(|r| {
@@ -921,6 +969,113 @@ mod tests {
         assert_eq!((w[&3].kind, &w[&3].targets), (WaitKind::Queued, &vec![WaitTarget::of(&issue(W, 1))]));
     }
 
+    fn map_starting(id: &str) -> crate::flow_run::RunView {
+        let child = crate::map_run::RunChild {
+            site: "jira.acme.example".into(),
+            key: "PROJ-2".into(),
+            url: "https://jira.acme.example/browse/PROJ-2".into(),
+            title: None,
+            status: RUN_START,
+            reason: None,
+            on: Vec::new(),
+            why: "Launches at the next pick".into(),
+            ticket: None,
+        };
+        crate::flow_run::RunView {
+            id: id.into(),
+            target: crate::flow_run::RunTarget::Map { site: "jira.acme.example".into(), key: "PROJ-1".into() },
+            slots: 1,
+            state: RunState::Active,
+            started_at: String::new(),
+            updated_at: String::new(),
+            progress: Default::default(),
+            members: Vec::new(),
+            nested: Vec::new(),
+            held: Vec::new(),
+            epic_node: None,
+            map: Some(crate::map_run::RunMap {
+                url: "https://jira.acme.example/browse/PROJ-1".into(),
+                title: None,
+                watchers: Vec::new(),
+                children: vec![child],
+            }),
+        }
+    }
+
+    #[test]
+    fn a_map_child_the_next_pass_starts_takes_its_free_room_from_the_queue() {
+        let mut v = view(Launch::Auto, 2, &[1]);
+        v.runs.push(map_starting("run-1"));
+
+        let w = waits_of(&mut v, &inputs(Launch::Auto, &[], &[], 1), &HashSet::new());
+
+        assert_eq!(w[&1].kind, WaitKind::Queued, "{:?}", w[&1]);
+        assert_eq!(w[&1].targets, [WaitTarget::Run { id: "run-1".into(), state: RunState::Active }]);
+        assert!(
+            w[&1].next.starts_with("the 1 Jira map child the next pass starts takes the free slots first"),
+            "{}",
+            w[&1].next
+        );
+    }
+
+    #[test]
+    fn the_map_children_that_take_free_room_come_from_the_view_that_counts_launches() {
+        let mut v = view(Launch::Auto, 2, &[1]);
+        let mut plan = v.clone();
+        plan.runs.push(map_starting("run-1"));
+        v.planning = Some(Box::new(plan));
+
+        let w = waits_of(&mut v, &inputs(Launch::Auto, &[], &[], 1), &HashSet::new());
+
+        assert_eq!(w[&1].kind, WaitKind::Queued, "{:?}", w[&1]);
+    }
+
+    #[test]
+    fn a_map_run_shows_the_children_the_view_that_counts_launches_starts() {
+        let mut v = view(Launch::Auto, 2, &[1]);
+        let mut shown = map_starting("run-1");
+        let child = &mut shown.map.as_mut().unwrap().children[0];
+        child.status = RUN_READY;
+        child.why = "Ready, but the next pick has no ticket slot left for it".into();
+        v.runs.push(shown);
+        let mut plan = v.clone();
+        plan.runs = vec![map_starting("run-1")];
+
+        crate::map_run::map_rows_from(&mut v, &plan);
+
+        assert_eq!(v.runs[0].map.as_ref().unwrap().children[0].status, RUN_START);
+    }
+
+    #[test]
+    fn every_map_row_comes_from_the_view_that_counts_launches_so_one_slot_is_promised_once() {
+        let mut v = view(Launch::Auto, 2, &[1]);
+        let mut older = map_starting("run-1");
+        older.updated_at = "2026-12-01T00:00:02Z".into();
+        let mut younger = map_starting("run-2");
+        younger.map.as_mut().unwrap().children[0].status = RUN_READY;
+        v.runs = vec![older, younger];
+        let mut plan = v.clone();
+        let mut paused = map_starting("run-1");
+        paused.state = RunState::Paused;
+        paused.map.as_mut().unwrap().children[0].status = RUN_READY;
+        let mut created = map_starting("run-3");
+        created.map.as_mut().unwrap().children[0].status = RUN_READY;
+        plan.runs = vec![paused, map_starting("run-2"), created];
+
+        crate::map_run::map_rows_from(&mut v, &plan);
+
+        let rows: Vec<(&str, RunState, &str)> =
+            v.runs.iter().map(|r| (r.id.as_str(), r.state, r.map.as_ref().unwrap().children[0].status)).collect();
+        assert_eq!(
+            rows,
+            [
+                ("run-1", RunState::Paused, RUN_READY),
+                ("run-2", RunState::Active, RUN_START),
+                ("run-3", RunState::Active, RUN_READY)
+            ]
+        );
+    }
+
     #[test]
     fn a_run_whose_slots_the_next_pass_fills_names_the_members_it_launches() {
         let mut v = view(Launch::Auto, 2, &[1, 2]);
@@ -1011,7 +1166,48 @@ mod tests {
         assert_eq!((w[&1].kind, w[&2].kind), (WaitKind::RunStarts, WaitKind::Offered));
         assert_eq!((w[&3].kind, w[&3].actor), (WaitKind::Queued, WaitActor::Person), "{:?}", w[&3]);
         assert_eq!(w[&3].targets, [WaitTarget::Card { id: "c2".into() }, WaitTarget::of(&issue(W, 1))]);
-        assert!(w[&3].next.contains("or one of the 1 issue ahead of it"), "{}", w[&3].next);
+        assert!(
+            w[&3].next.starts_with(
+                "a person skips launch card c2, or the ticket it launches finishes, or one of the 1 issue ahead of it"
+            ),
+            "{}",
+            w[&3].next
+        );
+    }
+
+    #[test]
+    fn work_queued_behind_an_offer_and_a_map_child_names_both() {
+        let mut v = view(Launch::Ask, 2, &[2, 3]);
+        v.runs.push(map_starting("run-1"));
+        let cards = [("c2".to_string(), pick(2))];
+
+        let w = waits_of(&mut v, &inputs(Launch::Ask, &[], &cards, 2), &HashSet::new());
+
+        assert_eq!(w[&2].kind, WaitKind::Offered, "{:?}", w[&2]);
+        assert_eq!((w[&3].kind, w[&3].actor), (WaitKind::Queued, WaitActor::Person), "{:?}", w[&3]);
+        assert_eq!(
+            w[&3].targets,
+            [WaitTarget::Card { id: "c2".into() }, WaitTarget::Run { id: "run-1".into(), state: RunState::Active }]
+        );
+        assert_eq!(
+            w[&3].next,
+            "a person skips launch card c2, or the ticket it launches finishes, or one of the 1 Jira map child the next \
+             pass starts finishes: together they hold the free flow slots"
+        );
+    }
+
+    #[test]
+    fn work_queued_behind_two_offers_says_skipping_either_frees_a_slot() {
+        let mut v = view(Launch::Ask, 2, &[2, 3, 4]);
+        let cards = [("c2".to_string(), pick(2)), ("c3".to_string(), pick(3))];
+
+        let w = waits_of(&mut v, &inputs(Launch::Ask, &[], &cards, 2), &HashSet::new());
+
+        assert_eq!(
+            w[&4].next,
+            "a person skips one of launch cards c2, c3, or a ticket one of them launches finishes: the cards hold the \
+             free flow slots"
+        );
     }
 
     #[test]
