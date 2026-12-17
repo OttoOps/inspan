@@ -4949,6 +4949,40 @@ the [TypeSafe error code](config.md#typesafe) of a failed test.
 A save of `file` that repeats `typesafe` or one of its keys is a 422 naming
 that key, since JSON would keep only the last value.
 
+### Unridden install
+
+`/api/settings/unridden` [installs Unridden](config.md#installing-unridden)
+on the machine that runs inspan, with the same access rules and CSRF token as
+`/api/settings`. Settings shows it in a later release. Each route answers with
+the install's status:
+
+| Field | Holds |
+|---|---|
+| `machine`, `platform` | The host name and platform, such as `linux-x64`, that the install runs on |
+| `supported`, `refused` | Whether this machine can install Unridden, and why not |
+| `folder` | The folder inspan installs into |
+| `version`, `flavor` | The pinned Unridden version, and the worker flavor (`cpu`, `cuda12` or `cuda13`) an install would pick here |
+| `free` | Free disk space in that folder, in bytes, or `null` |
+| `runtime` | The installed runtime's `{version, flavor}`, or `null` |
+| `active` | The active model's id, or `null` |
+| `models` | Each model's `id`, `name`, `file`, `size`, `required` (the disk space an install needs now), `license`, `source` URL, `sha256`, `hardware`, `installed` and `active` |
+| `job` | The latest install: `{id, model, stage, artifact, done, total, error, note}`, with `stage` one of `downloading`, `verifying`, `unpacking`, `installing`, `done`, `failed` or `cancelled`, or `null` |
+
+`POST /api/settings/unridden/install` `{"model": "e4b"}` starts an install in
+the background and answers 202 with its `job`. Poll `GET` for progress. It
+answers 404 for an unknown model, 409 while another install runs, 422 for a
+platform Unridden doesn't support or a managed folder that is on another disk
+or that inspan can't read and write, and 507 when the disk is too full, each
+before anything is downloaded. `POST /api/settings/unridden/cancel` stops the
+running install and waits for it to clean up. `PUT
+/api/settings/unridden/active` `{"model": "26b-a4b"}` makes an installed model
+the active one, or answers 404. `DELETE /api/settings/unridden/models/{model}`
+deletes one model's weights, and `DELETE /api/settings/unridden` deletes
+everything inspan installed. Both answer 409 while an install runs, here or in
+another inspan process that shares the folder. An install, a switch or a model
+removal answers 500 when `install.json` can't be read, and leaves the folder
+alone. `DELETE /api/settings/unridden` still clears it.
+
 `GET /api/models` supplies the instance, model and effort choices. A client
 changes the ticket launch model with `PUT /api/models/ticket`, which writes
 `models.ticket` and leaves the legacy `board` ticket keys alone, and the worker
@@ -5154,6 +5188,12 @@ return the updated workflow view.
 | `PUT /api/settings/typesafe-key` `{key}` | Loopback or the Tailscale owner: write the key to inspan's own key file, and point `typesafe.apiKey` at it when no reference is set; 409 for a key inspan doesn't manage |
 | `DELETE /api/settings/typesafe-key` | Loopback or the Tailscale owner: clear `typesafe.apiKey` and delete inspan's own key file; 409 for a key inspan doesn't manage |
 | `POST /api/settings/typesafe-key/test` | Loopback or the Tailscale owner: send TypeSafe one synthetic question and return `{ok, code, message, model, latencyMs}` |
+| `GET /api/settings/unridden` | Loopback or the Tailscale owner: the Unridden install's status. See [Unridden install](#unridden-install) |
+| `POST /api/settings/unridden/install` `{model}` | Loopback or the Tailscale owner: start installing the runtime and that model; 202 with the job, 404, 409, 422 or 507 before anything is downloaded |
+| `POST /api/settings/unridden/cancel` | Loopback or the Tailscale owner: cancel the running install, keeping the last working one |
+| `PUT /api/settings/unridden/active` `{model}` | Loopback or the Tailscale owner: make an installed model the active one; 404 when it isn't installed |
+| `DELETE /api/settings/unridden/models/{model}` | Loopback or the Tailscale owner: delete one installed model's weights; 409 while an install runs |
+| `DELETE /api/settings/unridden` | Loopback or the Tailscale owner: delete everything inspan installed for Unridden, and nothing else; 409 while an install runs |
 | `POST /api/update` | Loopback or the Tailscale owner: start the same update `inspan update` runs, in a process outside the service. Returns 202 `{progress}` with the `started` record, 409 `{error: "already updating", progress}` while another update holds the update lock or a board update is still starting, 503 when the service was not started by `inspan serve` or was started with `--port 0`, and 500 `{error, progress}` when the update could not be started. See [Updates](#updates) |
 | `POST /api/pending/{label}/drop` `{launchId}` | Drop a board launch that has not joined yet, keyed by its URL-encoded label, such as `widgets%239`. The drop frees the launch's [ticket cap](config.md#the-ticket-cap) slot, so the issue can launch again. It resolves the launch's never-joined card and gives back the pool pick the launch holds until T3 confirms it. Answers `{ok, label, issue, thread, link, picks, cards, report}`, or 404 when no launch with that label and `launchId` is waiting. `report` is the id of the New issues report the drop put back, such as `n3`, or `null` when it put none back (see [Where each entry belongs](#where-each-entry-belongs)). `launchId` is the launch row's `launchId` from `/api/state`. Each launch gets its own, so a repeated or stale request never drops a launch that replaced it, even one opened in the same second. A launch with no thread yet answers 400 while its launch request to T3 is still in flight. Once that call ends, the drop also stops Inspan from resending the request |
 | `POST /api/pending/{label}/retry` `{launchId}` | Launch that launch's issue again through the same path as `POST /api/launch`, with its parent issue, part and project, and swap the stuck launch for the new one when the new one takes its label. Answers `{ok, dropped, launch}`; `dropped` is `null` when the new launch stopped before then, so the retry dropped nothing. Returns 404 when no such launch is waiting and 400 for a launch with no issue, such as a dispatch, which can only be dropped |

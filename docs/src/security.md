@@ -32,7 +32,8 @@ A config write can loosen `deny` immediately. It can also add a stdio upstream,
 which is a command the service runs after a restart, or change who may reach
 the remote board after a restart. The board's
 [settings routes](board.md#settings-api), `/api/settings`,
-`/api/settings/pools` and `/api/settings/workflow`, therefore answer only two
+`/api/settings/pools`, `/api/settings/workflow` and `/api/settings/unridden`,
+therefore answer only two
 kinds of request, for reads and writes alike. `POST /api/update`, which
 installs a new release and restarts the service, answers the same two:
 
@@ -443,6 +444,55 @@ board asks no model.
   key reference. The code never sees the key or gets a general network call.
   A call ends inside the run's `timeout_ms`, and its result goes through the
   same output cap as any other result.
+
+## Unridden install
+
+[Installing Unridden](config.md#installing-unridden) downloads code and
+weights that inspan later runs on this machine, so every download is pinned.
+
+- **Pinned digests.** Each file inspan fetches has a URL, size and sha256
+  compiled into the binary. A download is hashed as it arrives, discarded once
+  it passes its pinned size, and deleted when its digest doesn't match. Nothing
+  is unpacked or recorded until every file the install needs has passed. A
+  redirect from `https` to `http` is refused.
+- **Dependencies by hash.** Python and the API's packages are installed by the
+  pinned `uv` from the hashes in Unridden's `uv.lock` and `uv`'s own Python
+  pins, with `--frozen` and `--no-build`, so nothing unpinned is installed or
+  compiled. `uv` runs with a cleared environment that keeps only `PATH`,
+  the temporary folder and the proxy and certificate variables, a `HOME` of
+  its own inside the install's staging folder, and `UV_NO_CONFIG=1`, so no uv
+  config, `.netrc`, index or token on the machine changes what it installs,
+  and no inspan or TypeSafe variable reaches it. `tar` gets only `PATH`, so
+  `TAR_OPTIONS` can't change how an archive unpacks.
+- **No run, no key.** The install never runs the worker or loads a model, and
+  never reads the TypeSafe key. A platform with no published worker bundle,
+  such as a Mac today, is refused before anything is downloaded, and nothing
+  hosted is used in its place. So is a machine where inspan can't confirm the
+  glibc version, `libgomp.so.1` or the free space.
+- **Settings checks.** The routes under `/api/settings/unridden` have the
+  CSRF, origin and owner checks of every [settings route](#board-settings).
+  A remote change is logged with the Tailscale login.
+- **Only its own files.** The install writes only to the `unridden` folder of
+  the state directory, and one install runs at a time across every inspan
+  process that shares it. It overwrites a file at a model's name only when
+  that file is the one inspan recorded writing (same device and inode) or its
+  bytes match the model's pinned sha256, and moves one only when its bytes
+  match. Any other file there, a link included, fails the install, before the
+  weights download, with a message to move it. Removal deletes a recorded
+  model file only while it is unchanged since inspan wrote it (same device,
+  inode and times) or its bytes still match its recorded sha256, an unrecorded
+  file at a model's name only when its bytes match the pin, runtime and
+  staging folders named by inspan's install ids, and downloads named by a
+  sha256 digest, with or without `.part`. A recorded model file name holding a
+  path separator is ignored, so an edited record can't reach outside the
+  folder, a managed folder that is a link to somewhere else isn't walked, and
+  a file or folder inspan didn't name stays. A removal that can't read or
+  delete something of inspan's fails with the record unchanged, so repeating
+  it finishes the job. An `install.json` that is damaged, lacks a field,
+  repeats a field or a model, or names a runtime folder with a path separator
+  stops installs, switching and removing a model with an error in place of
+  being read as empty. Removing Unridden still works, and deletes only the
+  files above.
 
 ## The T3 token
 

@@ -1547,7 +1547,7 @@ is set to.
 |---|---|
 | `off` | The board asks no model. A board feature uses its own rules. |
 | `typesafe` | The board asks TypeSafe's Jev model with the `typesafe` section's key, host and timeout. It needs `typesafe.enabled`, and without it each question fails with `disabled`. It doesn't need `typesafe.sandbox`. |
-| `unridden` | The board asks a local Unridden model on the machine that runs inspan. It never reads or sends the TypeSafe key. A question it can't answer is never sent to TypeSafe in its place. Inspan can't install Unridden yet, so for now each question fails with `unavailable`. |
+| `unridden` | The board asks a local Unridden model on the machine that runs inspan. It never reads or sends the TypeSafe key. A question it can't answer is never sent to TypeSafe in its place. Inspan can [install Unridden](#installing-unridden) but can't run it yet, so for now each question fails with `unavailable`, saying whether Unridden is installed. |
 
 With `provider` unset or `null`, the board follows `typesafe.enabled`:
 `typesafe` while it is `true`, `off` while it is `false`, and
@@ -1559,6 +1559,59 @@ other value. Each answer is recorded with its provider, model, weights and
 the version of the feature's questions, and never its content.
 [ADR 0073](https://github.com/OttoOps/inspan/blob/main/docs/adr/0073-pick-one-board-decision-provider-with-no-hosted-fallback.md)
 records the choice. Settings edits it under **Decisions**.
+
+#### Installing Unridden
+
+Inspan installs Unridden itself, on the machine that runs inspan, through the
+[Settings API](board.md#unridden-install). It needs no TypeSafe account,
+checkout or terminal command. Pick one of these models:
+
+| Model | Download | License | Needs |
+|---|---|---|---|
+| Gemma 4 E4B (`e4b`) | about 5.13 GB | Apache-2.0 | The smaller, faster option. An NVIDIA GPU or, slowly, the CPU |
+| Gemma 4 26B-A4B (`26b-a4b`) | about 17 GB | Apache-2.0 | The more accurate option. About 18 GiB of free GPU memory, or, slowly, the CPU |
+
+The first install also fetches the runtime, which is Unridden 0.4.0's source,
+`uv` 0.13.13, CPython 3.12, the API's Python dependencies and the Unridden
+worker for this machine. Inspan picks the `cuda13` worker with NVIDIA driver
+580.65 or newer, `cuda12` with 525.60 or newer, and `cpu` otherwise, or when
+the GPU is one the CUDA workers weren't built for (compute capability 8.0,
+8.6, 8.9, 9.0 and 12.0 are). The
+largest worker is about 790 MB. Unridden's worker runs only on Linux x86-64
+with glibc 2.39 or newer and OpenMP's `libgomp.so.1`. On any other machine,
+a Mac included, inspan refuses the install and says why before it downloads
+anything, and it uses no hosted model in its place. It also checks the free
+space before it downloads anything, and refuses when it can't read the free
+space, the glibc version or whether `libgomp.so.1` is there.
+
+- **Pinned and verified.** Each download has a URL, size and sha256 built
+  into inspan, and inspan checks it before anything uses it. Python and its
+  packages come from the hashes that `uv` and Unridden's `uv.lock` pin, and
+  nothing is compiled. Inspan deletes a file that fails its check.
+- **Reuse and retry.** A repeated install fetches nothing. An interrupted
+  download keeps what arrived, and a retry resumes it. A cancelled or failed
+  install leaves the last working runtime and models in place.
+- **Both models.** Both can be installed at once. The first one installed is
+  the active one, and installing the other never changes that while the active
+  one is usable. `PUT /api/settings/unridden/active` switches it. If the
+  active model's file is gone, changed or behind a newer pin, no model is
+  active, and the next one you install becomes active.
+- **Where.** Everything lives in the `unridden` folder of inspan's
+  [state directory](#state), with an `install.json` that records
+  what inspan installed.
+- **Removing.** Removing a model deletes its file, unless something other than
+  inspan has replaced it. Removing Unridden deletes the runtime, the recorded
+  models, unfinished downloads and the record. Neither touches a file inspan
+  didn't write, and an install stops, without overwriting it, when such a file
+  sits where its weights go. If a removal fails, repeating it finishes the
+  job. If `install.json` is damaged, installing, switching and removing a
+  model stop with an error and leave the folder as it is, and removing
+  Unridden clears inspan's files so that a new install can start over. Keep
+  every folder inside `unridden` on the same disk: an install refuses
+  otherwise.
+
+[ADR 0076](https://github.com/OttoOps/inspan/blob/main/docs/adr/0076-install-unridden-from-pinned-digests-into-one-managed-folder.md)
+records how the install is pinned and laid out.
 
 ### Harness
 
@@ -1608,6 +1661,8 @@ check found and when. `github-app-tokens.json`, mode `0600`, holds the
 and which repositories an installation set to selected repositories can reach,
 each for 15 minutes. `github-app-tokens.json.lock` keeps two commands from writing
 it at once.
+The `unridden` folder holds what [Installing Unridden](#installing-unridden)
+puts there, and Settings' remove action deletes it.
 
 On Linux and macOS the directory is `0700` and the database `0600`. On Windows
 Inspan sets no ACL of its own: the store relies on the per-user ACL that
