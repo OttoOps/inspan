@@ -53,8 +53,10 @@ Chosen option 1.
   one proves nothing. A page that adds no new issue means the CLI can't page
   further, as on Jira Cloud, and stops the search. Exit 1 with
   `No result found for given query` and no HTTP status reads as an empty
-  page. When the CLI answers, the service drops the map's connector search
-  request and answer, as a read does. A search through the CLI keeps nothing in memory, so it has no
+  page. Pages are read by offset, a few seconds apart, so an issue that stops
+  matching between two pages can shift another past the boundary; the next
+  search finds it. When the CLI answers, the service drops the map's
+  connector search request and answer, as a read does. A search through the CLI keeps nothing in memory, so it has no
   `stale` result: a Jira it can't reach makes it `inaccessible`.
 - **Through a connector.** With no access, a search made on behalf of a
   thread stores a search request (`js-<n>`) in its own table, beside read
