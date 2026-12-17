@@ -11,6 +11,47 @@
 .stack-pane:has(> .pane-body:empty) > .pane-bar { border-bottom-color: transparent; }
 .meta { color: var(--fg-2); font-size: 12.5px; line-height: 18px; }
 
+.ql {
+  flex: none; box-sizing: border-box; width: 100%; max-width: var(--workspace-max); margin-inline: auto;
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, 300px); grid-template-areas: "main stats" "main plan"; grid-template-rows: auto 1fr;
+  gap: 10px 20px; align-items: start;
+  padding: 10px 12px 12px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface);
+}
+.ql:focus { outline: none; }
+.ql:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.ql p { margin: 0; }
+.ql-main { grid-area: main; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ql-h { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0; font: 700 13px/20px var(--sans); color: var(--fg-2); }
+.ql-item { display: flex; flex-direction: column; gap: 0; min-width: 0; }
+.ql-item .fq-l { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ql-t {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+  min-width: 0; padding: 0; border: 0; background: none; text-align: left;
+  font: 700 16px/22px var(--sans); color: var(--fg); overflow-wrap: anywhere;
+}
+button.ql-t { cursor: pointer; }
+button.ql-t:hover { text-decoration: underline; }
+.ql-line { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; font-size: 13.5px; line-height: 20px; color: var(--fg); overflow-wrap: anywhere; }
+.ql-meta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ql-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; min-width: 0; }
+.ql-acts .ni-btn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.ql-stats { grid-area: stats; list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; min-width: 0; }
+.ql-stat { display: flex; min-width: 0; }
+.ql-go {
+  flex: 1 1 auto; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 0;
+  min-width: 0; padding: 6px 10px; box-sizing: border-box;
+  border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-2); color: var(--fg); text-align: left;
+  font: inherit;
+}
+button.ql-go { cursor: pointer; border-color: var(--border-strong); background: var(--surface); }
+button.ql-go:hover { background: var(--surface-hover); }
+.ql-n { font: 700 22px/28px var(--mono); }
+.ql-w { color: var(--fg-2); font: 600 12.5px/16px var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.ql-plan { grid-area: plan; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.ql-plan .ni-btn { height: 32px; }
+.ql-plan-btn { flex: 1 1 100%; font-size: 13.5px; }
+.ql-more { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+
 .fq-pane, .runs-pane, .rp-pane { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .fq-ctl { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 8px; min-width: 0; }
 
@@ -146,8 +187,14 @@ span.fq-chip { cursor: default; border-style: dashed; color: var(--fg-2); }
 .rp-recent .tm { color: var(--fg-2); flex: none; }
 .rp-recent .clip { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+@media (max-width: 760px) {
+  .ql { grid-template-columns: minmax(0, 1fr); grid-template-areas: "main" "stats" "plan"; grid-template-rows: none; gap: 10px; }
+  .ql-plan-btn { flex: 1 1 auto; }
+}
+
 @media (max-width: 640px) {
   .stack { padding: var(--sp-sm) 0 0; }
+  .ql { border-radius: 0; border-inline: 0; }
   .stack-pane { border-radius: 0; border-inline: 0; }
   .fq-strip { grid-template-columns: minmax(0, 1fr); }
   .fq-1 { row-gap: 6px; }
@@ -157,4 +204,5 @@ span.fq-chip { cursor: default; border-style: dashed; color: var(--fg-2); }
 
 @media (pointer: coarse) {
   button.fq-h, button.fq-chip { min-height: 44px; align-items: center; }
+  .ql .ni-btn, .ql-plan .ni-btn { min-height: 44px; height: auto; }
 }

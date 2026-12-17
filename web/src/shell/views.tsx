@@ -1,4 +1,4 @@
-import type { KeyboardEvent, MouseEvent } from "react";
+import type { ComponentType, KeyboardEvent, MouseEvent } from "react";
 import type { BoardState } from "../api/generated/BoardState";
 import { Icon, type IconName } from "../layout/icons";
 import { SummaryView } from "../layout/PaneFrame";
@@ -8,6 +8,7 @@ import { ACTIVITY_PANES, DISPATCH_PANES, DOCKABLE_PANES, NEW_ISSUES_PANE, QUEUE_
 import { doneTickets } from "../panes/activity";
 import { activityHash, tabFromHash } from "../panes/Finished";
 import { readyCount } from "../panes/queue";
+import { QueueLead } from "../panes/QueueLead";
 import { useSnoozeSplit } from "../panes/snooze";
 import type { BoardStoreState } from "../store/store";
 import type { PrefStorage } from "../theme/prefs";
@@ -24,6 +25,7 @@ export interface ViewSpec {
   panes: readonly PaneSpec[];
   solo: PaneSpec | null;
   stack: boolean;
+  lead?: ComponentType;
   pair?: boolean;
   dock?: readonly PaneSpec[];
   count: (b: BoardState, s: BoardStoreState, awake: number) => number;
@@ -56,6 +58,7 @@ export const VIEWS: readonly ViewSpec[] = [
     panes: QUEUE_PANES,
     solo: null,
     stack: true,
+    lead: QueueLead,
     count: (b, s) => (b.flow ? readyCount(s.flow.data) : 0),
     countWord: "ready to launch",
     hot: false,
@@ -293,9 +296,10 @@ function StackPane({ spec }: { spec: PaneSpec }) {
   );
 }
 
-export function PaneStack({ panes }: { panes: readonly PaneSpec[] }) {
+export function PaneStack({ panes, lead: Lead }: { panes: readonly PaneSpec[]; lead?: ComponentType | undefined }) {
   return (
     <div className="stack">
+      {Lead ? <Lead /> : null}
       {panes.map((p) => (
         <StackPane key={p.id} spec={p} />
       ))}

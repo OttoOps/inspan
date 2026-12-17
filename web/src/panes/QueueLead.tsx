@@ -1,0 +1,266 @@
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, type FocusEvent, type ReactNode } from "react";
+import { useBoardFilter, useFilterController } from "../filter/FilterProvider";
+import { onForge } from "../forge";
+import { useOptionalComposer } from "../launch/ComposerProvider";
+import { useBoard, useBoardStore } from "../store/react";
+import { FLOW_OPEN, FLOW_OPEN_KEY } from "./FlowQueue";
+import { useInspector } from "./inspect";
+import { useRoutingShown } from "./LaunchRouting";
+import { Mark, type MarkState } from "./Mark";
+import { usePaneMemory } from "./memory";
+import { safeUrl } from "./needs";
+import { useNodeTarget } from "./nodeTarget";
+import { issueId, nodeOf } from "./queue";
+import { leadOf, type LeadKind } from "./queueLead";
+import { CardGo } from "./RefChip";
+import { useRevealRouting } from "./routingReveal";
+import "./queue.css";
+
+const MARK: Readonly<Record<LeadKind, readonly [MarkState, string]>> = {
+  loading: ["idle", "Reading"],
+  off: ["idle", "Flow off"],
+  disabled: ["idle", "Flow off"],
+  error: ["fail", "Unread"],
+  next: ["launch", "Ready"],
+  nomatch: ["idle", "No match"],
+  blocked: ["wait", "Waiting"],
+  skipped: ["idle", "Skipped"],
+  runs: ["run", "Runs open"],
+  empty: ["idle", "Empty"],
+};
+
+function land(selector: string): void {
+  requestAnimationFrame(() => {
+    const el = document.querySelector<HTMLElement>(selector);
+    if (!el) return;
+    if (el.tabIndex < 0 && !el.hasAttribute("tabindex")) el.tabIndex = -1;
+    el.focus({ preventScroll: true });
+    el.scrollIntoView?.({ block: "start" });
+  });
+}
+
+function Stat({ n, word, label, go }: { n: number | string | null; word: string; label: string; go: (() => void) | null }) {
+  const body =
+    n === null ? (
+      <>
+        <span className="ql-n num" aria-hidden="true">
+          –
+        </span>
+        <span className="ql-w" aria-hidden="true">
+          {word}
+        </span>
+        <span className="sr">{`${word}: unknown`}</span>
+      </>
+    ) : (
+      <>
+        <span className="ql-n num">{n}</span>
+        <span className="ql-w">{` ${word}`}</span>
+      </>
+    );
+  return (
+    <li className="ql-stat">
+      {go ? (
+        <button type="button" className="ql-go" aria-label={label} onClick={go}>
+          {body}
+        </button>
+      ) : (
+        <span className="ql-go">{body}</span>
+      )}
+    </li>
+  );
+}
+
+export function QueueLead() {
+  const board = useBoard((s) => s.board);
+  const snap = useBoard((s) => s.flow);
+  const store = useBoardStore();
+  useEffect(() => store.watchFlow(), [store]);
+  const filter = useBoardFilter();
+  const ctl = useFilterController();
+  const composer = useOptionalComposer();
+  const goCard = useContext(CardGo);
+  const { inspect } = useInspector();
+  const targetOf = useNodeTarget();
+  const revealRouting = useRevealRouting();
+  const routing = useRoutingShown();
+  const [, setOpen] = usePaneMemory(FLOW_OPEN_KEY, FLOW_OPEN);
+  const box = useRef<HTMLElement>(null);
+  const held = useRef<HTMLElement | null>(null);
+
+  const flowOn = !!board?.flow;
+  const v = flowOn ? snap.data : null;
+  const cards = board?.cards;
+  const lead = useMemo(
+    () =>
+      leadOf({
+        flowOn: !!board && flowOn,
+        v: board ? v : null,
+        error: snap.error ? snap.error.message : null,
+        cards: cards ?? [],
+        filtering: filter.on,
+        match: (i, phase) => filter.flowIssue(i, phase),
+        count: filter.count,
+      }),
+    [board, flowOn, v, snap.error, cards, filter],
+  );
+
+  useLayoutEffect(() => {
+    const was = held.current;
+    if (!was || was.isConnected) return;
+    held.current = null;
+    const now = document.activeElement;
+    if (!now || now === document.body) box.current?.focus({ preventScroll: true });
+  });
+
+  const onFocus = (e: FocusEvent<HTMLElement>) => {
+    held.current = e.target instanceof HTMLElement && e.target !== box.current ? e.target : null;
+  };
+  const onBlur = (e: FocusEvent<HTMLElement>) => {
+    if (e.target instanceof HTMLElement && e.target.isConnected) held.current = null;
+  };
+
+  const loading = !board || lead.kind === "loading";
+  const next = lead.next;
+  const node = next && v ? nodeOf(v, next) : null;
+  const gh = next ? safeUrl(next.url) : null;
+  const [mark, word] = MARK[lead.kind];
+
+  const acts: ReactNode[] = [];
+  if (lead.card && goCard) {
+    const id = lead.card;
+    acts.push(
+      <button key="card" type="button" className="ni-btn" data-act="card" aria-label={`Answer in Needs you: launch card ${id}`} onClick={() => goCard(id)}>
+        Answer in Needs you
+      </button>,
+    );
+  }
+  if (lead.kind === "nomatch" && ctl) {
+    acts.push(
+      <button
+        key="clear"
+        type="button"
+        className="ni-btn"
+        data-quiet=""
+        data-act="clear"
+        onClick={() => {
+          ctl.pick("", true);
+          ctl.announce("Every filter cleared.");
+        }}
+      >
+        Clear filters
+      </button>,
+    );
+  }
+  if (lead.kind === "blocked" && lead.bottleneck) {
+    const b = lead.bottleneck;
+    acts.push(
+      <button key="neck" type="button" className="ni-btn" data-quiet="" data-act="bottleneck" aria-label={`Top bottleneck ${b.label}: inspect it`} onClick={(e) => inspect(targetOf(b), e.currentTarget)}>
+        {`Top bottleneck ${b.label}`}
+      </button>,
+    );
+  }
+  if (lead.kind === "skipped") {
+    acts.push(
+      <button
+        key="skipped"
+        type="button"
+        className="ni-btn"
+        data-quiet=""
+        data-act="skipped"
+        onClick={() => {
+          setOpen((o) => ({ ...o, skipped: true }));
+          land('[data-pane="flow"] .fq-col[data-col="skipped"] .fq-fold');
+        }}
+      >
+        Show skipped
+      </button>,
+    );
+  }
+  if (lead.kind === "error") {
+    acts.push(
+      <button key="retry" type="button" className="ni-btn" data-quiet="" data-act="retry" onClick={() => void store.refreshFlow({ force: true })}>
+        Retry
+      </button>,
+    );
+  }
+
+  const waiting = lead.waiting;
+  const goWaiting = waiting
+    ? () => {
+        setOpen((o) => ({ ...o, blocked: true }));
+        land('[data-pane="flow"] .fq-col[data-col="blocked"] .fq-fold');
+      }
+    : null;
+  const goRuns = lead.runs ? () => land("#pane-runs-title") : null;
+  const runWord = lead.openRuns === 1 ? "open run" : "open runs";
+
+  return (
+    <section
+      ref={box}
+      className="ql"
+      data-lead=""
+      data-kind={lead.kind}
+      aria-labelledby="ql-h"
+      aria-describedby="ql-line"
+      aria-busy={loading || undefined}
+      tabIndex={-1}
+      onFocus={onFocus}
+      onBlur={onBlur}
+    >
+      <div className="ql-main">
+        <h2 className="ql-h" id="ql-h">
+          <span className="ql-k">Up next</span>
+          <Mark state={mark} word={word} pill />
+        </h2>
+        {next ? (
+          <p className="ql-item" data-key={issueId(next)}>
+            <span className="fq-l">
+              {gh ? (
+                <a href={gh} target="_blank" rel="noopener noreferrer" aria-label={`Open issue ${next.label} ${onForge(gh)}`}>
+                  {next.label}
+                </a>
+              ) : (
+                next.label
+              )}
+            </span>
+            {node ? (
+              <button type="button" className="ql-t" title={next.title} aria-label={`Inspect ${next.label}: ${next.title}`} onClick={(e) => inspect(targetOf(node), e.currentTarget)}>
+                {next.title}
+              </button>
+            ) : (
+              <span className="ql-t" title={next.title}>
+                {next.title}
+              </span>
+            )}
+          </p>
+        ) : null}
+        <p className="ql-line" id="ql-line" data-part="outcome">
+          {lead.line}
+        </p>
+        {lead.slots ? <p className="ql-meta meta">{lead.slots}</p> : null}
+        {acts.length ? <div className="ql-acts">{acts}</div> : null}
+      </div>
+      <ul className="ql-stats" aria-label="Queue counts">
+        <Stat n={waiting === null ? null : lead.waitingShown} word="waiting" label={`${lead.waitingShown} waiting on other work, go to Blocked by dependency`} go={goWaiting} />
+        <Stat n={lead.openRuns} word={runWord} label={`${lead.openRuns} ${runWord}, go to Flow runs`} go={goRuns} />
+      </ul>
+      <div className="ql-plan">
+        {composer ? (
+          <button type="button" className="ni-btn ql-plan-btn" data-go="" data-act="plan" aria-label="Plan work: open Launch" onClick={(e) => composer.show("launch", e.currentTarget)}>
+            Plan work
+          </button>
+        ) : null}
+        <span className="ql-more">
+          <button type="button" className="ni-btn" data-quiet="" data-act="graph" aria-label="Dependencies: go to the Dependency graph" onClick={() => land("#pane-graph-title")}>
+            Dependencies
+          </button>
+          {routing ? (
+            <button type="button" className="ni-btn" data-quiet="" data-act="routing" aria-label="Routing: go to Launch routing" onClick={revealRouting}>
+              Routing
+            </button>
+          ) : null}
+        </span>
+      </div>
+    </section>
+  );
+}
