@@ -1,5 +1,5 @@
-import { createContext, useContext, useSyncExternalStore, type ReactNode } from "react";
-import type { BoardStore, BoardStoreState } from "./store";
+import { createContext, useContext, useMemo, useSyncExternalStore, type ReactNode } from "react";
+import { flowRead, type BoardStore, type BoardStoreState, type FlowRead } from "./store";
 
 const StoreContext = createContext<BoardStore | null>(null);
 
@@ -20,4 +20,10 @@ export function useBoardStore(): BoardStore {
 export function useBoard<T>(select: (state: BoardStoreState) => T): T {
   const store = useBoardStore();
   return useSyncExternalStore(store.subscribe, () => select(store.getState()));
+}
+
+export function useFlowRead(): FlowRead {
+  const board = useBoard((s) => s.board);
+  const flow = useBoard((s) => s.flow);
+  return useMemo(() => flowRead({ board, flow }), [board, flow]);
 }

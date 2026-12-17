@@ -5,10 +5,11 @@ import { ctxOf, graphTicket, isPendingNode, pendingTicket, type Ctx } from "../i
 import type { PaneSummary } from "../layout/registry";
 import { AGE_TICK_MS, useNow } from "../panes/hooks";
 import { age } from "../panes/needs";
+import { useSteady } from "../panes/steady";
 import { useDispatch } from "../panes/useDispatch";
 import { stamp } from "../shell/time";
 import { useBoard, useBoardStore } from "../store/react";
-import { asNode, graphData, type GNode } from "./model";
+import { asNode, graphData, type GNode, type GraphData } from "./model";
 
 function phaseOf(n: GNode): string[] {
   const phase: string[] = [];
@@ -30,12 +31,14 @@ function nodeHit(n: GNode, ctx: Ctx, filter: BoardFilter): boolean {
   return filter.flowIssue({ repo: n.repo, label: n.label, title: n.title, extra }, phaseOf(n));
 }
 
-export function useGraphModel() {
+export function useGraphModel(steady = false) {
   const store = useBoardStore();
   useEffect(() => store.watchFlow(), [store]);
   const now = useNow(AGE_TICK_MS);
   const view = useDispatch(now);
-  const snap = useBoard((s) => s.flow);
+  const current = useBoard((s) => s.flow);
+  const held = useSteady(current, { ignore: ".gnode" });
+  const snap = steady ? held : current;
   const filter = useBoardFilter();
   const failed = !!snap.error;
   const tickets = view?.d.tickets;
@@ -44,6 +47,8 @@ export function useGraphModel() {
   const hits = useMemo(() => (ctx && filter.on ? new Set(data.nodes.filter((n) => nodeHit(n, ctx, filter)).map((n) => n.id)) : null), [ctx, data, filter]);
   return { board: view?.board ?? null, snap, data, ctx, hits, filter, now };
 }
+
+const MODE_TEXT: Readonly<Record<GraphData["mode"], string>> = { flow: "", tickets: "Open tickets", loading: "Reading", error: "Unread" };
 
 function freshText(v: { stale?: boolean | null; syncedAt?: string | null } | null, failed: boolean, now: number): string {
   if (!v || !(v.stale || failed)) return "";
@@ -58,7 +63,7 @@ export function useGraphSummary(): PaneSummary {
     const fresh = freshText(snap.data, !!snap.error, now);
     const at = fresh ? snap.data?.syncedAt : null;
     const title = at ? `Last ${FLOW_FORGE.name} sync ${stamp(at) ?? at}. Live ticket state is current.` : undefined;
-    return { count: total ? filter.count(hits ? hits.size : total, total) : null, text: fresh || (data.mode === "flow" ? "" : "Open tickets"), urgency: null, title };
+    return { count: total ? filter.count(hits ? hits.size : total, total) : null, text: fresh || MODE_TEXT[data.mode], urgency: null, title };
   }, [board, data, hits, filter, snap, now]);
 }
 

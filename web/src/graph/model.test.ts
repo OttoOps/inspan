@@ -48,7 +48,15 @@ describe("graph model", () => {
     expect(d.mode).toBe("flow");
     expect(d.nodes.map((x) => x.id)).toEqual(["acme/widgets#1", "t:th-9", "pending:pending one"]);
     expect(d.nodes[0]).toMatchObject({ ready: false, flowList: null, ticket: { thread: "th-1", status: "running" } });
-    expect(graphData(flowView({ graph: null }), tickets, true).mode).toBe("error");
+    expect(graphData(flowView({ graph: null }), tickets, true).mode).toBe("tickets");
+  });
+
+  it("draws no ticket map in place of a graph it has not read", () => {
+    const tickets: Ticket[] = [{ label: "widgets#1", thread: "th-1", status: "running", repo: "acme/widgets" }];
+    expect(graphData(null, tickets, false)).toMatchObject({ mode: "loading", nodes: [] });
+    expect(graphData(null, tickets, true)).toMatchObject({ mode: "error", nodes: [] });
+    expect(graphData(flowView({ graph: null }), tickets, true)).toMatchObject({ mode: "tickets", nodes: [{ id: "t:th-1" }] });
+    expect(graphData(flowView({ graph: { nodes: [], edges: [], warnings: [] } }), tickets, false)).toMatchObject({ mode: "tickets", nodes: [{ id: "t:th-1" }] });
   });
 
   it("traces upstream and downstream from the hot issue", () => {

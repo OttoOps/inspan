@@ -3,6 +3,7 @@
   flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; min-height: 40px; padding: 8px 12px;
   border-bottom: 1px solid var(--border); background: var(--surface-2); font-size: 12px; line-height: 16px; color: var(--fg-2);
 }
+.gsub[hidden] { display: none; }
 .gsub .gnote { flex: 1 1 100%; color: var(--fg-2); }
 .gacts { margin-left: auto; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .gacts .ni-btn { height: 24px; font-size: 12px; line-height: 16px; }

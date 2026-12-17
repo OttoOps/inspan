@@ -1,7 +1,9 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, type FocusEvent, type ReactNode } from "react";
+import type { PlacedCard } from "../api/generated/PlacedCard";
 import { useBoardFilter, useFilterController } from "../filter/FilterProvider";
 import { onForge } from "../forge";
-import { useBoard, useBoardStore } from "../store/react";
+import { hmAt } from "../shell/time";
+import { useBoard, useBoardStore, useFlowRead } from "../store/react";
 import { useAskJump } from "./AskLink";
 import { FLOW_OPEN, FLOW_OPEN_KEY } from "./FlowQueue";
 import { useInspector } from "./inspect";
@@ -12,8 +14,9 @@ import { safeUrl } from "./needs";
 import { useNodeTarget } from "./nodeTarget";
 import { usePlan } from "./PlanWork";
 import { issueId, nodeOf } from "./queue";
-import { leadOf, type LeadKind } from "./queueLead";
+import { lastRead, leadOf, type LeadKind } from "./queueLead";
 import { CardGo } from "./RefChip";
+import { useSteady } from "./steady";
 import { useRevealRouting } from "./routingReveal";
 import "./queue.css";
 
@@ -74,9 +77,13 @@ function Stat({ n, word, label, go }: { n: number | string | null; word: string;
   );
 }
 
+const PRESS_ONLY = { press: true } as const;
+const NO_CARDS: readonly PlacedCard[] = [];
+
 export function QueueLead() {
   const board = useBoard((s) => s.board);
   const snap = useBoard((s) => s.flow);
+  const read = useFlowRead();
   const store = useBoardStore();
   useEffect(() => store.watchFlow(), [store]);
   const filter = useBoardFilter();
@@ -94,21 +101,29 @@ export function QueueLead() {
   const held = useRef<HTMLElement | null>(null);
 
   const flowOn = !!board?.flow;
-  const v = flowOn ? snap.data : null;
+  const fresh = flowOn ? snap.data : null;
   const cards = board?.cards;
-  const lead = useMemo(
+  const at = read.syncedAt ? hmAt(read.syncedAt) : null;
+  const computed = useMemo(
     () =>
       leadOf({
         read: !!board,
         flowOn,
-        v,
+        v: fresh,
         error: snap.error ? snap.error.message : null,
+        at: at || null,
+        refreshing: read.refreshing,
         filtering: filter.on,
         match: (i, phase) => filter.flowIssue(i, phase),
         count: filter.count,
       }),
-    [board, flowOn, v, snap.error, filter],
+    [board, flowOn, fresh, snap.error, at, read.refreshing, filter],
   );
+  const pair = useMemo(() => ({ lead: computed, v: fresh }), [computed, fresh]);
+  const shown = useSteady(pair);
+  const now = useSteady(computed, PRESS_ONLY);
+  const lead = lastRead(shown.lead, now, cards ?? NO_CARDS);
+  const v = shown.v;
 
   useLayoutEffect(() => {
     const was = held.current;
@@ -136,7 +151,7 @@ export function QueueLead() {
     const id = lead.card;
     acts.push(
       <button
-        key="card"
+        key={`card:${id}`}
         type="button"
         className="ni-btn"
         data-act="card"
@@ -172,7 +187,7 @@ export function QueueLead() {
   if (lead.kind === "blocked" && lead.bottleneck) {
     const b = lead.bottleneck;
     acts.push(
-      <button key="neck" type="button" className="ni-btn" data-quiet="" data-act="bottleneck" aria-label={`Top bottleneck ${b.label}: inspect it`} onClick={(e) => inspect(targetOf(b), e.currentTarget)}>
+      <button key={`neck:${b.id}`} type="button" className="ni-btn" data-quiet="" data-act="bottleneck" aria-label={`Top bottleneck ${b.label}: inspect it`} onClick={(e) => inspect(targetOf(b), e.currentTarget)}>
         {`Top bottleneck ${b.label}`}
       </button>,
     );
@@ -196,7 +211,7 @@ export function QueueLead() {
   }
   if (lead.kind === "error" || lead.stale) {
     acts.push(
-      <button key="retry" type="button" className="ni-btn" data-quiet="" data-act="retry" onClick={() => void store.refreshFlow({ force: true })}>
+      <button key="retry" type="button" className="ni-btn" data-quiet="" data-act="retry" aria-busy={snap.loading || undefined} onClick={() => void store.refreshFlow({ force: true })}>
         Retry
       </button>,
     );
@@ -219,6 +234,8 @@ export function QueueLead() {
       data-lead=""
       data-ask-home="flow"
       data-kind={lead.kind}
+      data-read={read.kind}
+      data-refreshing={read.refreshing ? "" : undefined}
       aria-labelledby="ql-h"
       aria-describedby="ql-line"
       aria-busy={loading || undefined}
@@ -232,7 +249,7 @@ export function QueueLead() {
           <Mark state={mark} word={word} pill />
         </h2>
         {next ? (
-          <p className="ql-item" data-key={issueId(next)}>
+          <p key={issueId(next)} className="ql-item" data-key={issueId(next)}>
             <span className="fq-l">
               {gh ? (
                 <a href={gh} target="_blank" rel="noopener noreferrer" aria-label={`Open issue ${next.label} ${onForge(gh)}`}>
@@ -252,6 +269,11 @@ export function QueueLead() {
               </span>
             )}
           </p>
+        ) : loading ? (
+          <p className="ql-item ql-ph" aria-hidden="true">
+            <span className="ql-ph-l" />
+            <span className="ql-ph-t" />
+          </p>
         ) : null}
         <p className="ql-line" id="ql-line" data-part="outcome">
           {lead.line}
@@ -261,7 +283,22 @@ export function QueueLead() {
             {lead.stale}
           </p>
         ) : null}
-        {lead.slots ? <p className="ql-meta meta">{lead.slots}</p> : null}
+        {lead.slots ? (
+          <p className="ql-meta meta">{lead.slots}</p>
+        ) : loading && flowOn ? (
+          <p className="ql-meta meta ql-ph" aria-hidden="true">
+            <span className="ql-ph-m" />
+          </p>
+        ) : null}
+        {lead.fresh ? (
+          <p className="ql-meta meta" data-part="fresh">
+            {lead.fresh}
+          </p>
+        ) : loading && flowOn ? (
+          <p className="ql-meta meta ql-ph" aria-hidden="true">
+            <span className="ql-ph-m" />
+          </p>
+        ) : null}
         {acts.length ? <div className="ql-acts">{acts}</div> : null}
       </div>
       <ul className="ql-stats" aria-label="Queue counts">

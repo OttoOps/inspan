@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { boardState, contrast, serveBoard, watchCsp } from "./board";
+import { boardState, contrast, liveStream, pane, serveBoard, watchCsp } from "./board";
 
 const SILENCE_MS = 55000;
 const BOARD = {
@@ -138,4 +138,343 @@ test("goes offline at once when the browser loses the network", async ({ page })
   await speak(page, false);
   await page.evaluate(() => window.dispatchEvent(new Event("offline")));
   await expect(status(page)).toHaveText("Offline, reconnecting");
+});
+
+const wref = (n: number) => ({ repo: "acme/widgets", number: n, label: `widgets#${n}`, url: `https://github.com/acme/widgets/issues/${n}`, title: null });
+const wissue = (n: number) => ({ ...wref(n), title: `Widget issue ${n}`, priority: null, milestone: null, createdAt: "2026-12-01T09:00:00Z", parent: null, unblockedBy: [] });
+const wnode = (n: number, ready: boolean) => ({
+  ...wref(n),
+  id: `acme/widgets#${n}`,
+  title: `Widget issue ${n}`,
+  state: "open",
+  tracked: true,
+  labels: [],
+  priority: null,
+  milestone: null,
+  track: "core",
+  trackBy: "label",
+  parent: null,
+  subIssues: [],
+  moreSubIssues: false,
+  blockedBy: [],
+  moreBlockers: false,
+  unlocks: [],
+  flowList: ready ? "queue" : null,
+  ready,
+  external: false,
+  ticket: null,
+  warnings: [],
+});
+
+const why = (kind: string, next: string, targets: unknown[]) => ({ kind, actor: kind === "manual" ? "person" : "planner", hold: kind === "starts" ? "none" : "enforced", next, targets });
+const toIssue = (n: number) => ({ kind: "issue", ...wref(n) });
+
+function waitOf(ready: number[], k: number, free: number, launch: string) {
+  if (launch === "off") return why("manual", "a person launches it from Plan work", [{ kind: "setting", key: "flow.launch" }]);
+  if (k < free) return why("starts", "the next flow pass launches it while a slot stays free", [toIssue(ready[k]!)]);
+  if (free > 0) return why("queued", "the issues picked ahead of it take the free slots", [toIssue(ready[0]!)]);
+  return why("flowFull", "a flow ticket finishes or is paused: 2 of 2 flow slots are in use", [{ kind: "setting", key: "flow.maxTickets" }]);
+}
+
+function flowRead(ready: number[], extra: Record<string, unknown> = {}) {
+  const free = typeof extra.free === "number" ? extra.free : 1;
+  const launch = typeof extra.launch === "string" ? extra.launch : "ask";
+  return {
+    enabled: true,
+    launch: "ask",
+    maxTickets: 2,
+    maxTicketsTotal: 4,
+    active: 0,
+    free: 1,
+    running: [],
+    queue: ready.map((n, k) => ({ ...wissue(n), wait: waitOf(ready, k, free, launch) })),
+    blocked: [],
+    skipped: [],
+    graph: { nodes: [...ready.map((n) => wnode(n, true)), wnode(8, false), wnode(9, false)], edges: [], warnings: [] },
+    syncedAt: "2026-12-16T10:02:00Z",
+    stale: false,
+    ...extra,
+  };
+}
+
+const TREE = Array.from({ length: 12 }, (_, k) => ({ thread: `th-${k}`, label: `gadgets#${k + 20}`, issue: `acme/gadgets#${k + 20}`, repo: "acme/gadgets", title: `Ticket ${k}`, status: "running", done: false, workers: [] }));
+const FLOW_BOARD = { ...boardState(), flow: true, tree: TREE, counts: { ...boardState().counts, tickets: TREE.length, running: TREE.length } };
+
+type Reply = { status: number; json: unknown } | Promise<{ status: number; json: unknown }>;
+
+async function serveFlowReads(page: Page, state: unknown, replies: Array<() => Reply>): Promise<{ push: (next: unknown) => Promise<void>; reads: () => number }> {
+  await serveBoard(page, state);
+  const push = await liveStream(page, state);
+  let n = 0;
+  await page.route(/\/api\/flow(\?refresh=1)?$/, async (route) => {
+    const make = replies[Math.min(n, replies.length - 1)]!;
+    n++;
+    const r = await make();
+    await route.fulfill({ status: r.status, json: r.json });
+  });
+  return { push, reads: () => n };
+}
+
+const ok = (json: unknown) => () => ({ status: 200, json });
+const qlead = (page: Page) => page.locator("main [data-lead]");
+
+test("holds the first flow read in place, then fills it without moving the lead", async ({ page }) => {
+  let release: () => void = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  await serveFlowReads(page, FLOW_BOARD, [async () => (await held, { status: 200, json: flowRead([1, 2]) })]);
+  await page.goto("#queue");
+  const l = qlead(page);
+  await expect(l).toHaveAttribute("data-read", "first");
+  await expect(l).toHaveAttribute("aria-busy", "true");
+  await expect(l.locator('[data-part="outcome"]')).toHaveText("Reading the flow queue.");
+  await expect(page.getByRole("tablist", { name: "Board views" })).toBeVisible();
+  const plan = l.getByRole("button", { name: /^Plan work/ });
+  await expect(plan).toBeVisible();
+  await expect(l.getByRole("list", { name: "Queue counts" })).toContainText("waiting: unknown");
+
+  const graph = pane(page, "graph");
+  await expect(graph.locator('.g-wait[data-read="loading"]')).toHaveText("Reading the dependency graph.");
+  await expect(graph.locator(".gnode")).toHaveCount(0);
+  const reserved = (await graph.locator(".g-wait").boundingBox())!.height;
+  expect(reserved).toBeLessThanOrEqual(page.viewportSize()!.height - 159);
+  const flow = pane(page, "flow");
+  await expect(flow.locator(".fq-pane")).toHaveAttribute("data-read", "first");
+  await expect(flow.locator('[data-part="fresh"]')).toHaveText("Reading the flow queue.");
+  await expect(flow.locator('[data-col="ready"] .fq-ph-row')).toHaveCount(3);
+  const panes = () => page.locator("[data-pane]").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.pane));
+  const before = await panes();
+  const planAt = (await plan.boundingBox())!;
+
+  release();
+  await expect(l).toHaveAttribute("data-read", "ready");
+  await expect(l.locator('[data-part="outcome"]')).toHaveText("Ready. Moves on when the next flow pass launches it while a slot stays free.");
+  await expect(l.locator('[data-part="fresh"]')).toHaveText(/^Read at \d{2}:\d{2}\.$/);
+  await expect(flow.locator('[data-col="ready"] .fq-row')).toHaveCount(2);
+  await expect(graph.locator('.gnode[data-id^="acme/widgets#"]')).toHaveCount(4);
+  expect(await panes()).toEqual(before);
+  const planNow = (await plan.boundingBox())!;
+  expect(Math.abs(planNow.y - planAt.y)).toBeLessThanOrEqual(1);
+});
+
+test("names a failed first read, retries it, then marks a stale read that cannot launch", async ({ page }) => {
+  const { push, reads } = await serveFlowReads(page, FLOW_BOARD, [
+    () => ({ status: 502, json: { error: "GitHub is down" } }),
+    ok(flowRead([1, 2])),
+    ok(flowRead([1, 2], { stale: true })),
+  ]);
+  await page.goto("#queue");
+  const l = qlead(page);
+  await expect(l).toHaveAttribute("data-read", "failed");
+  await expect(l.locator('[data-part="outcome"]')).toHaveText("Could not read the flow queue from GitHub.");
+  await expect(l.getByRole("button", { name: /^Plan work/ })).toBeVisible();
+  const graph = pane(page, "graph");
+  await expect(graph.locator('.g-wait[data-read="error"] .pane-note')).toHaveText("Could not read the dependency graph. Your open tickets are on Dispatch.");
+  await expect(graph.locator(".gnode")).toHaveCount(0);
+  const flow = pane(page, "flow");
+  await expect(flow.locator(".fq-pane")).toHaveAttribute("data-read", "failed");
+  await expect(flow.locator('[data-part="fresh"]')).toHaveText("Not read yet.");
+  await expect(flow.locator('[data-col="ready"]')).toContainText("Unknown until the flow queue is read.");
+
+  await l.getByRole("button", { name: "Retry" }).click();
+  await expect(l).toHaveAttribute("data-read", "ready");
+  await expect(flow.locator('[data-col="ready"] [data-part="slot"]')).toHaveText(["Starts next", "Queued"]);
+  await expect(graph.getByRole("button", { name: /Launch lane/ })).toHaveCount(1);
+  expect(reads()).toBe(2);
+
+  await push({ ...FLOW_BOARD, rev: 2 });
+  await expect(l).toHaveAttribute("data-read", "stale");
+  await expect(l.locator('[data-part="outcome"]')).toHaveText("Next at the last read, which may be out of date. Retry before you launch it.");
+  await expect(l.locator('[data-part="stale"]')).toHaveText(/^Could not read the flow queue from GitHub, so this is the read from \d{2}:\d{2}\.$/);
+  await expect(l.getByRole("button", { name: "Retry" })).toBeVisible();
+  await expect(flow.locator(".fq-pane")).toHaveAttribute("data-read", "stale");
+  await expect(flow.locator('[data-part="fresh"]')).toHaveText(/^Last read \d{2}:\d{2}\.$/);
+  await expect(flow.locator('[data-col="ready"] .fq-row')).toHaveCount(2);
+  await expect(flow.locator('[data-part="slot"]')).toHaveCount(0);
+  await expect(graph.locator('.gnode[data-id^="acme/widgets#"]')).toHaveCount(4);
+  await expect(graph.getByRole("button", { name: /Launch lane/ })).toHaveCount(0);
+});
+
+test("tells a Flow with no queue from one whose automatic picks are off", async ({ page }) => {
+  await serveFlowReads(page, { ...FLOW_BOARD, flow: false }, [ok({ ...flowRead([]), enabled: false, graph: null })]);
+  await page.goto("#queue");
+  const l = qlead(page);
+  await expect(l).toHaveAttribute("data-read", "unconfigured");
+  await expect(l.locator('[data-part="outcome"]')).toHaveText("The flow queue is off, so nothing starts on its own. Plan work launches an issue now.");
+  await expect(pane(page, "flow").locator(".fq-pane")).toHaveAttribute("data-read", "unconfigured");
+  await expect(l.getByRole("button", { name: /^Plan work/ })).toBeVisible();
+
+  await serveFlowReads(page, FLOW_BOARD, [ok(flowRead([1], { launch: "off" }))]);
+  await page.reload();
+  await expect(l).toHaveAttribute("data-read", "manual");
+  await expect(l.locator('[data-part="outcome"]')).toHaveText("Ready, but launch is off, so nothing starts on its own. Plan work launches it now.");
+  await l.getByRole("button", { name: /^Plan work/ }).click();
+  await expect(page.getByRole("dialog", { name: "Plan work" })).toBeVisible();
+});
+
+test("keeps the row under a finger through a refresh", async ({ page }) => {
+  const { push } = await serveFlowReads(page, FLOW_BOARD, [ok(flowRead([1, 2])), ok(flowRead([3, 1, 2]))]);
+  await page.goto("#queue");
+  const flow = pane(page, "flow");
+  const keys = () => flow.locator('[data-col="ready"] .fq-row').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.key));
+  await expect.poll(keys).toEqual(["acme/widgets#1", "acme/widgets#2"]);
+  await expect(pane(page, "graph").locator('.gnode[data-id="acme/widgets#1"]')).toBeVisible();
+  const first = flow.getByRole("button", { name: "Inspect widgets#1: Widget issue 1" });
+  await first.scrollIntoViewIfNeeded();
+  const box = (await first.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await push({ ...FLOW_BOARD, rev: 2 });
+  await expect(flow.locator(".fq-pane")).not.toHaveAttribute("data-refreshing");
+  expect(await keys()).toEqual(["acme/widgets#1", "acme/widgets#2"]);
+  expect((await first.boundingBox())!.y).toBeCloseTo(box.y, 0);
+  await page.mouse.up();
+  await expect(page.getByRole("dialog", { name: /Widget issue 1/ })).toBeVisible();
+  await expect.poll(keys).toEqual(["acme/widgets#3", "acme/widgets#1", "acme/widgets#2"]);
+});
+
+test("keeps the row under a finger through a failed refresh", async ({ page }) => {
+  const { push } = await serveFlowReads(page, FLOW_BOARD, [ok(flowRead([1, 2])), () => ({ status: 502, json: { error: "GitHub is down" } })]);
+  await page.goto("#queue");
+  const flow = pane(page, "flow");
+  const first = flow.getByRole("button", { name: "Inspect widgets#1: Widget issue 1" });
+  await expect(pane(page, "graph").locator('.gnode[data-id="acme/widgets#1"]')).toBeVisible();
+  await first.scrollIntoViewIfNeeded();
+  const box = (await first.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await push({ ...FLOW_BOARD, rev: 2 });
+  await expect(flow.locator(".fq-pane")).toHaveAttribute("data-read", "partial");
+  await expect(flow.getByRole("alert")).toHaveCount(0);
+  expect((await first.boundingBox())!.y).toBeCloseTo(box.y, 0);
+  await page.mouse.up();
+  await expect(page.getByRole("dialog", { name: /Widget issue 1/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(flow.getByRole("alert")).toContainText("Could not read the flow queue");
+  await expect(flow.locator('[data-part="slot"]')).toHaveCount(0);
+});
+
+test("drops the slot claims of a read that turns stale under keyboard focus", async ({ page }) => {
+  const { push } = await serveFlowReads(page, FLOW_BOARD, [ok(flowRead([1, 2])), ok(flowRead([1, 2], { stale: true }))]);
+  await page.goto("#queue");
+  const flow = pane(page, "flow");
+  const l = qlead(page);
+  await expect(flow.locator('[data-part="slot"]').first()).toBeVisible();
+  const second = flow.getByRole("button", { name: "Inspect widgets#2: Widget issue 2" });
+  await second.focus();
+  await push({ ...FLOW_BOARD, rev: 2 });
+  await expect(l).toHaveAttribute("data-read", "stale");
+  await expect(l.locator('[data-part="outcome"]')).toHaveText("Next at the last read, which may be out of date. Retry before you launch it.");
+  await expect(flow.locator('[data-part="slot"]')).toHaveCount(0);
+  await expect(second).toBeFocused();
+});
+
+test("keeps the row under keyboard focus through a refresh", async ({ page }) => {
+  const { push } = await serveFlowReads(page, FLOW_BOARD, [ok(flowRead([1, 2])), ok(flowRead([3, 1, 2]))]);
+  await page.goto("#queue");
+  const flow = pane(page, "flow");
+  const keys = () => flow.locator('[data-col="ready"] .fq-row').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.key));
+  await expect.poll(keys).toEqual(["acme/widgets#1", "acme/widgets#2"]);
+  await expect(pane(page, "graph").locator('.gnode[data-id="acme/widgets#1"]')).toBeVisible();
+  const second = flow.getByRole("button", { name: "Inspect widgets#2: Widget issue 2" });
+  await second.focus();
+  await push({ ...FLOW_BOARD, rev: 2 });
+  await expect(flow.locator(".fq-pane")).not.toHaveAttribute("data-refreshing");
+  expect(await keys()).toEqual(["acme/widgets#1", "acme/widgets#2"]);
+  await expect(second).toBeFocused();
+  await expect(flow.locator('[data-col="ready"] [data-part="slot"]')).toHaveText(["Queued", "Queued"]);
+  await second.blur();
+  await expect.poll(keys).toEqual(["acme/widgets#3", "acme/widgets#1", "acme/widgets#2"]);
+});
+
+test("keeps the Up next issue under keyboard focus through a refresh", async ({ page }) => {
+  const { push } = await serveFlowReads(page, FLOW_BOARD, [ok(flowRead([1, 2])), ok(flowRead([3, 1, 2]))]);
+  await page.goto("#queue");
+  const l = qlead(page);
+  const inspect = l.getByRole("button", { name: "Inspect widgets#1: Widget issue 1" });
+  await inspect.focus();
+  await push({ ...FLOW_BOARD, rev: 2 });
+  await expect(pane(page, "flow").locator(".fq-pane")).not.toHaveAttribute("data-refreshing");
+  await expect.poll(() => page.evaluate(() => document.activeElement?.getAttribute("aria-label"))).toBe("Inspect widgets#1: Widget issue 1");
+  await inspect.blur();
+  await expect(l.getByRole("button", { name: "Inspect widgets#3: Widget issue 3" })).toBeVisible();
+});
+
+test("keeps the focused Up next issue when the read then turns stale", async ({ page }) => {
+  const { push } = await serveFlowReads(page, FLOW_BOARD, [ok(flowRead([1, 2])), ok(flowRead([3, 1, 2])), ok(flowRead([3, 1, 2], { stale: true }))]);
+  await page.goto("#queue");
+  const l = qlead(page);
+  const inspect = l.getByRole("button", { name: "Inspect widgets#1: Widget issue 1" });
+  await inspect.focus();
+  await push({ ...FLOW_BOARD, rev: 2 });
+  await expect(pane(page, "flow").locator(".fq-pane")).toHaveAttribute("data-read", "ready");
+  await push({ ...FLOW_BOARD, rev: 3 });
+  await expect(pane(page, "flow").locator(".fq-pane")).toHaveAttribute("data-read", "stale");
+  await expect(l.locator('[data-part="outcome"]')).toHaveText("Next at the last read, which may be out of date. Retry before you launch it.");
+  await expect(inspect).toBeFocused();
+});
+
+test("keeps a pressed Refresh in place while the first read answers with an empty graph", async ({ page }) => {
+  let release: () => void = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  const empty = flowRead([], { graph: { nodes: [], edges: [], warnings: [] } });
+  await serveFlowReads(page, FLOW_BOARD, [async () => (await held, { status: 200, json: empty }), ok(empty)]);
+  await page.goto("#queue");
+  const flow = pane(page, "flow");
+  await expect(flow.locator(".fq-pane")).toHaveAttribute("data-read", "first");
+  await expect(pane(page, "graph").locator('.g-wait[data-read="loading"]')).toBeVisible();
+  const refresh = flow.getByRole("button", { name: /^Refresh the flow queue/ });
+  await refresh.scrollIntoViewIfNeeded();
+  let y = NaN;
+  await expect.poll(async () => y === (y = (await refresh.boundingBox())!.y), { intervals: [100] }).toBe(true);
+  const box = (await refresh.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  release();
+  await expect(flow.locator(".fq-pane")).toHaveAttribute("data-read", "empty");
+  expect((await refresh.boundingBox())!.y).toBeCloseTo(box.y, 0);
+  await page.mouse.up();
+  await expect(pane(page, "graph").locator(".g-wait")).toHaveCount(0);
+});
+
+test("takes the slot pills of rows kept under focus from the recovered read", async ({ page }) => {
+  const { push } = await serveFlowReads(page, FLOW_BOARD, [ok(flowRead([1, 2])), ok(flowRead([1, 2], { stale: true })), ok(flowRead([1, 2], { free: 0, active: 2 }))]);
+  await page.goto("#queue");
+  const flow = pane(page, "flow");
+  const outcome = qlead(page).locator('[data-part="outcome"]');
+  await expect(flow.locator('[data-col="ready"] [data-part="slot"]')).toHaveText(["Starts next", "Queued"]);
+  await expect(outcome).toHaveText("Ready. Moves on when the next flow pass launches it while a slot stays free.");
+  const second = flow.getByRole("button", { name: "Inspect widgets#2: Widget issue 2" });
+  await second.focus();
+  await push({ ...FLOW_BOARD, rev: 2 });
+  await expect(flow.locator(".fq-pane")).toHaveAttribute("data-read", "stale");
+  await push({ ...FLOW_BOARD, rev: 3 });
+  await expect(flow.locator(".fq-pane")).toHaveAttribute("data-read", "ready");
+  await expect(flow.locator('[data-col="ready"] [data-part="slot"]')).toHaveText(["Flow limit full", "Flow limit full"]);
+  await expect(outcome).toHaveText("Ready. Waits until a flow ticket finishes or is paused: 2 of 2 flow slots are in use.");
+  await expect(second).toBeFocused();
+});
+
+test("a later response cannot overwrite a newer selection", async ({ page }) => {
+  let release: () => void = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  const { push } = await serveFlowReads(page, FLOW_BOARD, [ok(flowRead([1, 2])), async () => (await held, { status: 200, json: flowRead([3, 1, 2]) })]);
+  await page.goto("#queue");
+  const graph = pane(page, "graph");
+  const gnode = (n: number) => graph.locator(`.gnode[data-id="acme/widgets#${n}"]`);
+  const picked = () => graph.locator('.gnode[data-selected="true"]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.id).sort());
+  await expect(gnode(2)).toBeVisible();
+  await push({ ...FLOW_BOARD, rev: 2 });
+  await expect(pane(page, "flow").locator(".fq-pane")).toHaveAttribute("data-refreshing", "");
+  await graph.getByRole("button", { name: "Select" }).click();
+  await gnode(1).click();
+  await gnode(2).click();
+  const bar = graph.getByRole("group", { name: "Selected issues" });
+  await expect(bar).toContainText("2 selected");
+  release();
+  await expect(pane(page, "flow").locator(".fq-pane")).not.toHaveAttribute("data-refreshing");
+  await expect(gnode(3)).toHaveCount(0);
+  await qlead(page).focus();
+  await expect(gnode(3)).toBeVisible();
+  await expect(bar).toContainText("2 selected");
+  expect(await picked()).toEqual(["acme/widgets#1", "acme/widgets#2"]);
 });

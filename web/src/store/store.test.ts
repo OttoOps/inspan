@@ -8,7 +8,7 @@ import type { LayoutClient } from "../api/layouts";
 import { boardLayouts, boardState, card, flowView, newIssue as fixtureIssue, usageStats } from "../test/fixtures";
 import { fakeEventSources } from "../test/fakeEventSource";
 import { run } from "../test/flow";
-import { activeTriage, BACKOFF_MAX_MS, BACKOFF_START_MS, createBoardStore, EVENTS_PATH, FLOW_POLL_MS, isStale, MODELS_RETRY_MS, ISSUE_LAND_MS, LAYOUTS_RETRIES, LAYOUTS_RETRY_MS, STREAM_SILENCE_MS } from "./store";
+import { activeTriage, BACKOFF_MAX_MS, flowRead, BACKOFF_START_MS, createBoardStore, EVENTS_PATH, FLOW_POLL_MS, isStale, MODELS_RETRY_MS, ISSUE_LAND_MS, LAYOUTS_RETRIES, LAYOUTS_RETRY_MS, STREAM_SILENCE_MS } from "./store";
 import { composerFakes, settingsFakes } from "../test/apiFakes";
 import type { FakeEventSource } from "../test/fakeEventSource";
 
@@ -264,6 +264,96 @@ describe("board store", () => {
     expect(activeTriage(store.getState())).toEqual({ id: "t2", status: "ready", changes: [] });
     await store.dismissTriage("t1", { all: true });
     expect(activeTriage(store.getState())).toEqual({ id: "t2", status: "ready", changes: [] });
+  });
+
+  it("names an unread board and a flow with no queue configured", async () => {
+    const pending: Array<{ ok: (v: FlowView) => void; fail: (e: unknown) => void }> = [];
+    const flow = vi.fn(() => new Promise<FlowView>((ok, fail) => pending.push({ ok, fail })));
+    const { store, sources } = setup({ api: { flow } });
+    const read = () => flowRead(store.getState());
+    const answer = async (v: FlowView | Error) => {
+      while (pending.length) {
+        const p = pending.shift()!;
+        if (v instanceof Error) p.fail(v);
+        else p.ok(v);
+        await vi.advanceTimersByTimeAsync(0);
+      }
+      return read();
+    };
+    const down = new ApiError("http", "down", 502, null);
+    expect(read().kind).toBe("first");
+    store.start();
+    sources.last().emit("state", boardState({ rev: 1, flow: false }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(read().kind).toBe("unconfigured");
+    await answer(flowView({ enabled: false }));
+    expect(read()).toMatchObject({ kind: "unconfigured", live: true });
+    sources.last().emit("state", boardState({ rev: 2, flow: true }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(read()).toMatchObject({ kind: "disabled", refreshing: true });
+    expect(await answer(down)).toMatchObject({ kind: "partial", live: false });
+  });
+
+  it("tells a first read from a failed one and a refresh from a stale or partial result", async () => {
+    const issue = { repo: "acme/widgets", number: 1, label: "widgets#1", url: "", title: "One", priority: null, milestone: null, createdAt: "", parent: null, unblockedBy: [] };
+    const pending: Array<{ ok: (v: FlowView) => void; fail: (e: unknown) => void }> = [];
+    const flow = vi.fn(() => new Promise<FlowView>((ok, fail) => pending.push({ ok, fail })));
+    const { store, sources } = setup({ api: { flow } });
+    const read = () => flowRead(store.getState());
+    const answer = async (v: FlowView | Error) => {
+      while (pending.length) {
+        const p = pending.shift()!;
+        if (v instanceof Error) p.fail(v);
+        else p.ok(v);
+        await vi.advanceTimersByTimeAsync(0);
+      }
+      return read();
+    };
+    store.start();
+    sources.last().emit("state", boardState({ rev: 1, flow: true }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(read()).toMatchObject({ kind: "first", view: null, refreshing: false, live: false, syncedAt: null });
+    expect(await answer(new ApiError("http", "down", 502, null))).toMatchObject({ kind: "failed", view: null, live: false });
+
+    void store.refreshFlow({ force: true });
+    expect(await answer(flowView({ queue: [issue], syncedAt: "2026-12-16T10:02:00Z" }))).toMatchObject({
+      kind: "ready",
+      refreshing: false,
+      live: true,
+      syncedAt: Date.parse("2026-12-16T10:02:00Z"),
+      error: null,
+    });
+
+    void store.refreshFlow();
+    expect(read()).toMatchObject({ kind: "ready", refreshing: true, live: true });
+    const partial = await answer(new ApiError("http", "down", 502, null));
+    expect(partial).toMatchObject({ kind: "partial", refreshing: false, live: false });
+    expect(partial.view?.queue).toHaveLength(1);
+
+    const next = async (v: FlowView) => {
+      void store.refreshFlow();
+      return answer(v);
+    };
+    expect(await next(flowView({ queue: [issue], stale: true }))).toMatchObject({ kind: "stale", live: false, syncedAt: null });
+    expect((await next(flowView({ enabled: false }))).kind).toBe("disabled");
+    expect((await next(flowView({ queue: [issue], launch: "off" }))).kind).toBe("manual");
+    expect((await next(flowView({ runs: [run("r1", "done")] }))).kind).toBe("empty");
+    expect((await next(flowView({ runs: [run("r1", "paused")] }))).kind).toBe("ready");
+  });
+
+  it("reads once for a Retry pressed again while its forced read is pending", async () => {
+    let late: (v: FlowView) => void = () => {};
+    const flow = vi.fn<BoardApi["flow"]>().mockResolvedValueOnce(flowView()).mockImplementationOnce(() => new Promise<FlowView>((r) => (late = r))).mockResolvedValue(flowView());
+    const { store, sources } = setup({ api: { flow } });
+    store.start();
+    sources.last().emit("state", boardState({ rev: 1, flow: true }));
+    await vi.advanceTimersByTimeAsync(0);
+    void store.refreshFlow({ force: true });
+    void store.refreshFlow({ force: true });
+    void store.refreshFlow({ force: true });
+    late(flowView());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(flow.mock.calls).toEqual([[], [undefined, true]]);
   });
 
   it("shows the saved run state when the flow re-read fails", async () => {

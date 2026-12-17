@@ -15,7 +15,7 @@ import { titleOf } from "../panes/tickets";
 import { useShortcutsOn } from "../shell/shortcuts";
 import { useRowMenu, type MenuItem, type MenuSpec } from "../shell/RowMenu";
 import { useBoard, useBoardStore } from "../store/react";
-import { activeTriage } from "../store/store";
+import { activeTriage, flowRead } from "../store/store";
 import { CONFIRM_KEY, FIELD_KEY, useEdits, type FieldAsk, type PendingConfirm } from "./edits";
 import { GEO, graphLayout, RUN_BTN_W, type Layout } from "./layout";
 import {
@@ -48,7 +48,7 @@ import { useOpenRun } from "./RunDialog";
 import { useTraceAsk } from "./trace";
 import { readZoomPref, saveZoomPref, zoomLead, zoomModel, zoomModeOf, zoomName, zoomTop, type ZoomPref, type ZoomState } from "./zoom";
 import { useGraphModel } from "./summary";
-import { addSel, BULK_KEY, bulkArgs, bulkPending, bulkSummary, laneIds, launchable, liveSel, rangeSel, SEL_ANCHOR_KEY, SEL_KEY, SEL_MODE_KEY, selectable, toggleSel, type BulkAsk, type BulkShown } from "./select";
+import { addSel, BULK_KEY, bulkArgs, bulkPending, bulkSummary, laneIds, LAUNCH_SEEN_KEY, launchable, liveSel, rangeSel, SEL_ANCHOR_KEY, SEL_KEY, SEL_MODE_KEY, selectable, toggleSel, type BulkAsk, type BulkShown, type LaunchSeen } from "./select";
 import { BulkResult, SelBar, type SelField } from "./Selection";
 import "./graph.css";
 import { useOptionalComposer } from "../launch/ComposerProvider";
@@ -159,7 +159,7 @@ interface Frame {
 
 export function GraphPane() {
   const store = useBoardStore();
-  const { board, snap, data, ctx, hits } = useGraphModel();
+  const { board, snap, data, ctx, hits } = useGraphModel(true);
   const { current, inspect } = useInspector();
   const openRun = useOpenRun();
   const launchRef = useOptionalComposer()?.launchRef;
@@ -201,13 +201,15 @@ export function GraphPane() {
   const [anchor, setAnchor] = usePaneMemory<string | null>(SEL_ANCHOR_KEY, null);
   const [selecting, setSelecting] = usePaneMemory<boolean>(SEL_MODE_KEY, false);
   const [bulkShown, setBulkShown] = usePaneMemory<BulkShown | null>(BULK_KEY, null);
+  const [seen, setSeen] = usePaneMemory<LaunchSeen | null>(LAUNCH_SEEN_KEY, null);
   const [selField, setSelField] = useState<{ field: SelField; n: number } | null>(null);
   const backToGraph = useRef(false);
   const selBtn = useRef<HTMLButtonElement>(null);
 
   const nodes = useMemo(() => new Map(data.nodes.map((n) => [n.id, n])), [data]);
   const v = snap.data;
-  const runOn = !!v?.enabled && data.mode === "flow";
+  const live = !!v && !snap.error && v.stale !== true;
+  const runOn = live && v.enabled && data.mode === "flow";
   const label = useCallback((id: string) => nodes.get(id)?.label || edgeLabel(v, id), [nodes, v]);
 
   const lay = useMemo(() => graphLayout(data.nodes, data.edges), [data]);
@@ -222,17 +224,21 @@ export function GraphPane() {
   const order = shown.lay.seq.filter((id) => nodes.has(id));
   const rover = active && order.includes(active) ? active : (order[0] ?? null);
   const picked = useMemo(() => liveSel(sel, nodes), [sel, nodes]);
+  const pruned = useRef<readonly string[] | null>(null);
   const pickedSet = useMemo(() => new Set(picked), [picked]);
   const bulk = useMemo(() => {
     const ns = picked.flatMap((id) => nodes.get(id) ?? []);
-    return { canOptIn: ns.some((n) => !!n.optIn && !n.optIn.locked), canEdit: data.mode === "flow", launch: ns.filter(launchable).length };
-  }, [picked, nodes, data.mode]);
-  const loaded = !!snap.data;
+    const go = live ? ns.filter(launchable) : [];
+    return { canOptIn: ns.some((n) => !!n.optIn && !n.optIn.locked), canEdit: data.mode === "flow", launch: go.length, launchKey: go.map((n) => n.id).join(" "), launchNames: go.map((n) => n.label || n.id) };
+  }, [picked, nodes, data.mode, live]);
   useEffect(() => {
-    if (!loaded) return;
-    if (picked.length !== sel.length) setSel(picked);
+    if (!live) return;
+    if (picked.length !== sel.length) {
+      pruned.current = picked;
+      setSel(picked);
+    }
     if (anchor && !selectable(nodes.get(anchor))) setAnchor(null);
-  }, [loaded, picked, sel, anchor, nodes, setSel, setAnchor]);
+  }, [live, picked, sel, anchor, nodes, setSel, setAnchor]);
   const tracks = useMemo(() => [...new Set(data.nodes.flatMap((n) => (n.trackBy === "label" && n.track ? [n.track] : [])))].sort(), [data.nodes]);
 
   const zm = useMemo(() => (ctx ? zoomModel(data, ctx) : null), [data, ctx]);
@@ -369,14 +375,25 @@ export function GraphPane() {
 
   const askField = useCallback((field: SelField | null) => setSelField((c) => (field ? { field, n: (c?.n ?? 0) + 1 } : null)), []);
 
+  const notice = useCallback((text: string) => setBulkShown({ text, ok: false, failed: [], refreshError: null }), [setBulkShown]);
+  useEffect(() => {
+    if (seen?.sel === sel) return;
+    setSeen({ sel, key: seen && sel === pruned.current ? seen.key : bulk.launchKey });
+  }, [sel, bulk.launchKey, seen, setSeen]);
+
   const runBulk = useCallback(
     (ask: BulkAsk) => {
       if (store.getState().flowBusy) return;
+      if (ask.action === "launch" && !flowRead(store.getState()).live) return notice("The graph is not a fresh read, so nothing was launched. Retry, then launch again.");
+      if (ask.action === "launch" && seen?.sel === sel && seen.key !== bulk.launchKey) {
+        setSeen({ sel, key: bulk.launchKey });
+        return notice(bulk.launch ? `A refresh changed the issues to launch: ${bulk.launchNames.join(", ")}. Press Launch again to start them.` : "None of the selected issues can be launched now.");
+      }
       const sent = new Map<string, { id: string; name: string }>();
       for (const id of picked) {
         const n = nodes.get(id);
         const ref = n ? refOf(n) : null;
-        if (n && ref && (ask.action !== "launch" || launchable(n))) sent.set(ref, { id, name: n.label || id });
+        if (n && ref && (ask.action !== "launch" || (live && launchable(n)))) sent.set(ref, { id, name: n.label || id });
       }
       if (!sent.size) return;
       setBulkShown(null);
@@ -393,7 +410,7 @@ export function GraphPane() {
         },
       );
     },
-    [store, picked, nodes, setBulkShown],
+    [store, picked, nodes, live, setBulkShown, notice, seen, sel, bulk, setSeen],
   );
 
   const go = useCallback((id: string) => focusNode(id) || setSaid(`${label(id)} is not drawn in the graph.`), [focusNode, label]);
@@ -671,7 +688,7 @@ export function GraphPane() {
       <p className="sr" role="status" aria-live="polite">
         {said}
       </p>
-      <div className="gsub">
+      <div className="gsub" hidden={data.mode === "loading" || data.mode === "error"}>
         {flowGraph && !zoomed ? <Legend adv={adv} onToggle={toggleAdv} /> : null}
         {zm ? (
           <ZoomBar
@@ -909,6 +926,15 @@ export function GraphPane() {
               })}
             </g>
           </svg>
+        </div>
+      ) : data.mode === "loading" || data.mode === "error" ? (
+        <div className="g-wait" data-read={data.mode} aria-busy={data.mode === "loading" || undefined}>
+          <p className="pane-note">{graphNote(data.mode, 0, true)}</p>
+          {data.mode === "error" ? (
+            <button type="button" className="ni-btn" data-quiet="" aria-busy={snap.loading || undefined} onClick={() => void store.refreshFlow({ force: true })}>
+              Retry
+            </button>
+          ) : null}
         </div>
       ) : (
         <p className="pane-note">No open tickets or issues to draw.</p>

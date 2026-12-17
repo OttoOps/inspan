@@ -225,6 +225,22 @@ describe("Plan work", () => {
     expect(again.querySelector('.pl-item[data-issue="acme/widgets#5"] [data-part="result"]')).toHaveTextContent("Added the opt-in label.");
   });
 
+  it("reports a read asked for twice once it finishes", async () => {
+    const { user, dlg, api } = await mount();
+    let finish: (v: FlowView) => void = () => {};
+    vi.mocked(api.flow).mockImplementation(() => new Promise((r) => (finish = r)));
+    await user.type(within(dlg).getByRole("searchbox", { name: "Issue, URL or search" }), "acme/widgets#77{Enter}");
+    const again = within(dlg.querySelector('.pl-item[data-issue="acme/widgets#77"]') as HTMLElement).getByRole("button", { name: "Read the flow again" });
+    await user.click(again);
+    await user.click(again);
+    await settle();
+    expect(dlg.querySelector(".rd-msg")).toHaveTextContent("Reading the flow again...");
+    await act(async () => finish(view()));
+    await settle();
+    expect(api.flow).toHaveBeenCalledTimes(2);
+    expect(dlg.querySelector(".rd-msg")).toHaveTextContent("Read the flow again.");
+  });
+
   it("says when a fresh read only brought back the last read", async () => {
     const { user, dlg, api } = await mount();
     vi.mocked(api.flow).mockResolvedValue({ ...view(), stale: true });

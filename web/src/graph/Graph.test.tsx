@@ -1,4 +1,5 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
+import { useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FlowView } from "../api/generated/FlowView";
 import type { GraphEdge } from "../api/generated/GraphEdge";
@@ -119,6 +120,26 @@ describe("Dependency graph pane", () => {
       expect(screen.queryByRole("button", { name: /^Sync / })).toBeNull();
       await user.click(within(document.querySelector<HTMLElement>(".gsync-res")!).getByRole("button", { name: "Close" }));
       expect(document.activeElement).toBe(within(screen.getByRole("group", { name: "Graph zoom level" })).getByRole("button", { name: "Grouped3" }));
+    });
+
+    it("keeps an expanded issue under keyboard focus until focus moves on", async () => {
+      const v = zoomView();
+      const without = { ...v, graph: { ...v.graph!, nodes: v.graph!.nodes.filter((n) => n.number !== 5) } };
+      let read = v;
+      const flow = vi.fn(async () => read);
+      const { user, store } = await mountPane(<GraphPane />, flowState(), { flow: v, api: { flow } });
+      await settle();
+      await user.click(within(screen.getByRole("group", { name: "Graph zoom level" })).getByRole("button", { name: "Grouped3" }));
+      await user.click(tile("run-b"));
+      act(() => xnode(5)!.focus());
+      read = without;
+      await act(() => store.refreshFlow({ force: true }));
+      await settle();
+      expect(xnode(5)).not.toBeNull();
+      expect(document.activeElement).toBe(xnode(5));
+      act(() => screen.getByRole("button", { name: "Collapse group" }).focus());
+      await settle();
+      expect(xnode(5)).toBeNull();
     });
 
     it("switches between grouped, an expanded initiative and every issue", async () => {
@@ -895,6 +916,129 @@ describe("Dependency graph pane", () => {
       fireEvent.click(btn(1), { ctrlKey: true });
       fireEvent.click(btn(2), { ctrlKey: true });
       await user.click(within(bar()).getByRole("button", { name: "Launch 1 of the 2 selected issues now" }));
+      await settle();
+      expect(bulkFlow).toHaveBeenCalledWith({ action: "launch", issues: ["acme/widgets#2"] });
+    });
+
+    it("launches nothing in bulk from a stale graph", async () => {
+      const bulkFlow = vi.fn(async () => ({ ok: true, action: "launch", results: [res(1)], flow: null }));
+      await mountPane(<GraphPane />, flowState(), { flow: { ...ten(false), stale: true }, api: { bulkFlow } });
+      await settle();
+      fireEvent.click(btn(1), { ctrlKey: true });
+      fireEvent.click(btn(2), { ctrlKey: true });
+      const launch = within(bar()).getByRole("button", { name: "Launch 0 of the 2 selected issues now" });
+      expect(launch).toHaveAttribute("aria-disabled", "true");
+      fireEvent.click(launch);
+      await settle();
+      expect(bulkFlow).not.toHaveBeenCalled();
+    });
+
+    it("asks again when a refresh changes which selected issues Launch now starts", async () => {
+      const bulkFlow = vi.fn(async () => ({ ok: true, action: "launch", results: [res(2)], flow: null }));
+      const v = ten(false);
+      const ticketOn = (n: number) => ({ ...v, graph: { ...v.graph!, nodes: v.graph!.nodes.map((x) => (x.number === n ? { ...x, ticket: { thread: `th-${n}`, link: null, status: "running" } } : x)) } });
+      let read = ticketOn(2);
+      const flow = vi.fn(async () => read);
+      const { user, store } = await mountPane(<GraphPane />, flowState(), { flow: ticketOn(2), api: { bulkFlow, flow } });
+      await settle();
+      fireEvent.click(btn(1), { ctrlKey: true });
+      fireEvent.click(btn(2), { ctrlKey: true });
+      const launch = within(bar()).getByRole("button", { name: "Launch 1 of the 2 selected issues now" });
+      launch.focus();
+      read = ticketOn(1);
+      await act(() => store.refreshFlow({ force: true }));
+      await settle();
+      await user.keyboard("{Enter>3/}");
+      expect(bulkFlow).not.toHaveBeenCalled();
+      expect(document.querySelector(".gbulk-res")).toHaveTextContent("A refresh changed the issues to launch: widgets#2. Press Launch again to start them.");
+      await user.keyboard("{Enter}");
+      await settle();
+      expect(bulkFlow).toHaveBeenCalledWith({ action: "launch", issues: ["acme/widgets#2"] });
+    });
+
+    it("asks again when a refresh drops the issue Launch now would start and frees another", async () => {
+      const bulkFlow = vi.fn(async () => ({ ok: true, action: "launch", results: [res(2)], flow: null }));
+      const v = ten(false);
+      const ticketOn = (n: number) => ({ ...v, graph: { ...v.graph!, nodes: v.graph!.nodes.map((x) => (x.number === n ? { ...x, ticket: { thread: `th-${n}`, link: null, status: "running" } } : x)) } });
+      let read = ticketOn(2);
+      const flow = vi.fn(async () => read);
+      const { user, store } = await mountPane(<GraphPane />, flowState(), { flow: ticketOn(2), api: { bulkFlow, flow } });
+      await settle();
+      fireEvent.click(btn(1), { ctrlKey: true });
+      fireEvent.click(btn(2), { ctrlKey: true });
+      within(bar()).getByRole("button", { name: "Launch 1 of the 2 selected issues now" }).focus();
+      read = { ...v, graph: { ...v.graph!, nodes: v.graph!.nodes.filter((x) => x.number !== 1) } };
+      await act(() => store.refreshFlow({ force: true }));
+      await settle();
+      expect(selectedIds()).toEqual(["acme/widgets#2"]);
+      await user.keyboard("{Enter}");
+      expect(bulkFlow).not.toHaveBeenCalled();
+      expect(document.querySelector(".gbulk-res")).toHaveTextContent("A refresh changed the issues to launch: widgets#2.");
+      await user.click(within(bar()).getByRole("button", { name: /^Launch 1 of the 1 selected issue now$/ }));
+      await settle();
+      expect(bulkFlow).toHaveBeenCalledWith({ action: "launch", issues: ["acme/widgets#2"] });
+    });
+
+    it("asks again when a refresh changes which issues Launch now starts while the graph is closed", async () => {
+      const bulkFlow = vi.fn(async () => ({ ok: true, action: "launch", results: [res(2)], flow: null }));
+      const v = ten(false);
+      const ticketOn = (n: number) => ({ ...v, graph: { ...v.graph!, nodes: v.graph!.nodes.map((x) => (x.number === n ? { ...x, ticket: { thread: `th-${n}`, link: null, status: "running" } } : x)) } });
+      let read = ticketOn(2);
+      const flow = vi.fn(async () => read);
+      function Away({ children }: { children: ReactNode }) {
+        const [on, setOn] = useState(true);
+        return (
+          <>
+            <button type="button" onClick={() => setOn((o) => !o)}>
+              Switch view
+            </button>
+            {on ? children : null}
+          </>
+        );
+      }
+      const { user, store } = await mountPane(
+        <Away>
+          <GraphPane />
+        </Away>,
+        flowState(),
+        { flow: ticketOn(2), api: { bulkFlow, flow } },
+      );
+      await settle();
+      fireEvent.click(btn(1), { ctrlKey: true });
+      fireEvent.click(btn(2), { ctrlKey: true });
+      expect(within(bar()).getByRole("button", { name: "Launch 1 of the 2 selected issues now" })).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Switch view" }));
+      read = ticketOn(1);
+      await act(() => store.refreshFlow({ force: true }));
+      await user.click(screen.getByRole("button", { name: "Switch view" }));
+      await settle();
+      await user.click(within(bar()).getByRole("button", { name: "Launch 1 of the 2 selected issues now" }));
+      expect(bulkFlow).not.toHaveBeenCalled();
+      expect(document.querySelector(".gbulk-res")).toHaveTextContent("A refresh changed the issues to launch: widgets#2. Press Launch again to start them.");
+      await user.click(within(bar()).getByRole("button", { name: "Launch 1 of the 2 selected issues now" }));
+      await settle();
+      expect(bulkFlow).toHaveBeenCalledWith({ action: "launch", issues: ["acme/widgets#2"] });
+    });
+
+    it("asks again from the issue menu when a refresh changes which issues it launches", async () => {
+      const bulkFlow = vi.fn(async () => ({ ok: true, action: "launch", results: [res(2)], flow: null }));
+      const v = ten(false);
+      const ticketOn = (n: number) => ({ ...v, graph: { ...v.graph!, nodes: v.graph!.nodes.map((x) => (x.number === n ? { ...x, ticket: { thread: `th-${n}`, link: null, status: "running" } } : x)) } });
+      let read = ticketOn(2);
+      const flow = vi.fn(async () => read);
+      const { user, store } = await mountPane(<GraphPane />, flowState(), { flow: ticketOn(2), api: { bulkFlow, flow } });
+      await settle();
+      fireEvent.click(btn(1), { ctrlKey: true });
+      fireEvent.click(btn(2), { ctrlKey: true });
+      read = ticketOn(1);
+      await act(() => store.refreshFlow({ force: true }));
+      await settle();
+      fireEvent.contextMenu(btn(2));
+      await user.click(within(screen.getByRole("menu", { name: "Actions for 2 selected issues" })).getByRole("menuitem", { name: "Launch 1 of the 2 selected issues now" }));
+      expect(bulkFlow).not.toHaveBeenCalled();
+      expect(document.querySelector(".gbulk-res")).toHaveTextContent("A refresh changed the issues to launch: widgets#2.");
+      fireEvent.contextMenu(btn(2));
+      await user.click(within(screen.getByRole("menu", { name: "Actions for 2 selected issues" })).getByRole("menuitem", { name: "Launch 1 of the 2 selected issues now" }));
       await settle();
       expect(bulkFlow).toHaveBeenCalledWith({ action: "launch", issues: ["acme/widgets#2"] });
     });

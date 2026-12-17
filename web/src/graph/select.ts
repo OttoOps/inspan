@@ -7,6 +7,12 @@ export const SEL_KEY = "graph:sel";
 export const SEL_ANCHOR_KEY = "graph:sel-anchor";
 export const SEL_MODE_KEY = "graph:sel-mode";
 export const BULK_KEY = "graph:bulk";
+export const LAUNCH_SEEN_KEY = "graph:launch-seen";
+
+export interface LaunchSeen {
+  sel: readonly string[];
+  key: string;
+}
 
 export type BulkAsk = { action: "addToFlow" } | { action: "removeFromFlow" } | { action: "launch" } | { action: "setTrack"; track: string | null } | { action: "setPriority"; priority: string | null };
 

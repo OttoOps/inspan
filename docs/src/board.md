@@ -723,8 +723,12 @@ issues, initiatives or runs the board holds:
   (with the open runs and a button for the top bottleneck), the flow skipped
   the rest, only runs are open, the queue is empty (with how issues join
   it), the flow queue is off or not enabled, or it could not be read (with
-  Retry). A last read kept after a failed refresh says so and offers Retry
-  too. When the filter hides every ready or skipped issue, it says so and
+  Retry). A last read kept after a failed refresh, or one GitHub could not
+  refresh, says so with the time of that read and offers Retry. Such a read
+  names its next issue but promises no free slot and says to retry before you
+  launch it; an open launch card still links to Needs you, and launch off
+  still says nothing starts on its own. A fresh read gives its time, and
+  while a refresh runs over it, it says Refreshing. When the filter hides every ready or skipped issue, it says so and
   offers Clear filters, rather than calling the queue empty, and when the
   filter matches only issues a flow run holds, it says that. When the next
   issue's launch card is open, **Answer in Needs you** goes to that card on
@@ -739,6 +743,39 @@ issues, initiatives or runs the board holds:
 - **Plan work,** which opens [the planner](#planning-work), and
   **Dependencies** and **Routing**, which move focus to the Dependency graph
   and open Launch routing.
+
+Until the first `/api/flow` read answers, the summary and panels keep the
+shape they will have once it does. The summary holds placeholder lines where the
+next issue and its slot will go, with Plan work and the other buttons ready,
+the counts read unknown where a zero would be false, the Dependency graph keeps the
+height it will draw in, and the Flow queue shows its Ready column with
+placeholder rows. A first read that fails says so in each of them, with
+Retry or Refresh, and the graph points to Dispatch for your open tickets
+and draws no stand-in map of them. The summary and the Flow queue carry
+`data-read` with the state they show, which is one of `first`, `failed`,
+`partial` for a refresh that failed after a good read, `stale` when GitHub
+could not be read and inspan served its last good read, `unconfigured` with
+no flow queue, `disabled`, `manual` when launch is off, `empty` or `ready`.
+They carry `data-refreshing` while a read runs over shown results.
+
+A refresh never moves what you are about to press. While a pointer is down
+on a queue row, the next issue, its launch card button, the bottleneck button,
+the Flow queue's Refresh or a graph issue, or keyboard focus is on a queue
+row, the next issue or a graph issue, Queue & Graph keeps showing
+the read it had and takes in the new one when the pointer lifts or focus
+moves on. In All issues, an issue that leaves the new read leaves the graph
+at once, and focus moves to the graph. A refresh that fails holds its error
+until the pointer lifts.
+While keyboard focus holds the queue, the Ready rows it keeps showing take
+their wait pills from the newest read and show none while that read is stale or
+partial. A read that turns stale or partial under keyboard focus drops the
+slot promise of the next issue at once, and a pointer hold shows both
+changes when it lifts. Bulk Launch now in the graph, from the selection bar
+or an issue's menu, checks the current read when you press it. If a refresh
+changed the issues it would start since you selected them, it names them
+under the graph and waits for a second press. A graph selection survives a
+refresh, and a stale or failed read never drops issues from it. Pressing Refresh or Retry again while that read
+runs starts no second read.
 
 Switching to Queue & Graph with `3`, `g` then `q`, or the telemetry line's
 Queue link puts focus on the summary at the top of the page; its tab keeps
@@ -758,7 +795,8 @@ bottom:
   Ready, Blocked by dependency and Skipped issues side by side, Ready in the
   order the board launches it. [The flow queue](#the-up-next-panel) covers
   what each row shows. Without a `flow` block a one-line note in its place
-  reads "Flow queue is off", and Launch still starts work.
+  reads "Flow queue is off", names Max open tickets in the Flow settings as
+  the way to turn it on, and Launch still starts work.
 - **Flow runs,** while there is a [flow run](#launching-a-lane-or-an-epic)
   to show.
 - **Launch routing,** once the watcher has read the routing, collapsed until
@@ -3022,7 +3060,13 @@ heading count reads visible/total.
 The panel reads the queue when the page loads, when a ticket opens or
 finishes, when a launch card opens or closes, and once a minute while the tab
 is open. These reads reuse a flow read under 20 seconds old when no flow write
-came after it. Refresh reads it again from GitHub now. A GitHub error shows under the panel. The
+came after it. Refresh reads it again from GitHub now, and the line beside it
+says when the shown read was made: Reading the flow queue, Read at a time,
+Refreshing over that read, Last read at a time for a stale or partial read,
+or Not read yet after a failed first read. A GitHub error shows under the
+panel. A stale or partial read keeps its rows but drops the wait pills of its
+Ready rows, since it cannot say which slots are free, and the panel's title reads Last
+read at a time in place of the free slots. The
 panel is gone while the config has no `flow` block, and the page then reads
 nothing for it.
 
@@ -3527,12 +3571,15 @@ no library:
   focus is in the graph, a change that would move issues waits until it
   leaves, so nothing shifts under the pointer.
 
-While `/api/flow` is loading or failing, or when no GitHub repositories are
-discovered from T3 projects, the tab draws the open tickets with no links, one
-lane per repository and a **Tickets** lane for those the board has not placed,
-and says so above the graph. When a refresh fails after a good read, the tab
-keeps the last graph it read and says so. It says so too when `/api/flow`
-answers with `stale: true`.
+While `/api/flow` has not answered yet, the tab says it is reading the graph
+in the space the graph will take, and when that first read fails it says so
+there with Retry. When the read answers but no GitHub repositories are
+discovered from T3 projects, the tab draws the open tickets with no links,
+one lane per repository and a **Tickets** lane for those the board has not
+placed, and says so above the graph. When a refresh fails after a good read,
+the tab keeps the last graph it read and says so. It says so too when
+`/api/flow` answers with `stale: true`. A graph that is not a fresh read
+offers no Launch lane, Launch epic or bulk Launch now until a read succeeds.
 
 ### Initiatives, bottlenecks and waiting causes
 

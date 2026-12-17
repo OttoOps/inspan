@@ -77,6 +77,7 @@ function useReadAgain(setSaid: (s: Said) => void) {
     else setSaid({ text: "Read the flow again.", bad: false });
   }, [snap, setSaid]);
   return useCallback(() => {
+    if (reading.current) return;
     setSaid({ text: "Reading the flow again...", bad: false });
     reading.current = { left: snap.loading ? 2 : 1, was: snap.loading, error: snap.error };
     store.refreshFlow({ force: true }).catch((e: unknown) => {
