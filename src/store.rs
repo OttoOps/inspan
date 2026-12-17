@@ -626,6 +626,13 @@ pub struct JiraAsk<'a> {
     pub answered_after: i64,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum JiraApplied {
+    Taken,
+    Gone,
+    Unbound,
+}
+
 #[derive(Debug)]
 pub enum JiraOpened {
     Answered(String),
@@ -3846,12 +3853,30 @@ impl Store {
         Ok(raw.map(|s| serde_json::from_str(&s)).transpose()?)
     }
 
-    pub fn jira_request_take(&self, id: &str) -> Result<Option<JiraRequest>> {
-        let Some(seq) = jira_request_seq(id) else { return Ok(None) };
-        let raw: Option<String> = self.with(|c| {
-            c.query_row("DELETE FROM jira_requests WHERE seq = ?1 RETURNING data", [seq], |r| r.get(0)).optional()
+    pub fn jira_request_drop(&self, id: &str) -> Result<bool> {
+        let Some(seq) = jira_request_seq(id) else { return Ok(false) };
+        self.drop_jira_request(seq)
+    }
+
+    pub fn jira_request_drop_for(&self, site: &str, key: &str) -> Result<bool> {
+        let seq: Option<i64> = self.with(|c| {
+            c.query_row("SELECT seq FROM jira_requests WHERE site = ?1 AND key = ?2", [site, key], |r| r.get(0))
+                .optional()
         })?;
-        Ok(raw.map(|s| serde_json::from_str(&s)).transpose()?)
+        seq.map_or(Ok(false), |seq| self.drop_jira_request(seq))
+    }
+
+    fn drop_jira_request(&self, seq: i64) -> Result<bool> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let raw: Option<String> =
+            tx.query_row("DELETE FROM jira_requests WHERE seq = ?1 RETURNING data", [seq], |r| r.get(0)).optional()?;
+        let Some(raw) = raw else { return Ok(false) };
+        if let Some(handle) = serde_json::from_str::<JiraRequest>(&raw)?.handle {
+            tx.execute("DELETE FROM outbox WHERE handle = ?1", [handle])?;
+        }
+        self.commit(tx)?;
+        Ok(true)
     }
 
     pub fn jira_requests(&self) -> Result<Vec<JiraRequest>> {
@@ -3876,27 +3901,38 @@ impl Store {
         Ok(())
     }
 
-    pub fn jira_answer_apply(&self, id: &str, at: i64, data: &str, cap: usize) -> Result<bool> {
-        let Some(seq) = jira_request_seq(id) else { return Ok(false) };
+    pub fn jira_answer_apply(&self, id: &str, at: i64, data: &str, cap: usize) -> Result<JiraApplied> {
+        let Some(seq) = jira_request_seq(id) else { return Ok(JiraApplied::Gone) };
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let taken: Option<(String, String)> = tx
-            .query_row("DELETE FROM jira_requests WHERE seq = ?1 RETURNING site, key", [seq], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })
-            .optional()?;
-        let Some((site, key)) = taken else { return Ok(false) };
+        let taken: Option<String> =
+            tx.query_row("DELETE FROM jira_requests WHERE seq = ?1 RETURNING data", [seq], |r| r.get(0)).optional()?;
+        let Some(taken) = taken else { return Ok(JiraApplied::Gone) };
+        let req: JiraRequest = serde_json::from_str(&taken)?;
+        let bound: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM links WHERE child = ?1 AND closed = 0
+             AND coalesce(json_extract(data, '$.binding'), 0) = ?2)",
+            params![req.thread, req.binding],
+            |r| r.get(0),
+        )?;
+        if !bound {
+            if let Some(handle) = &req.handle {
+                tx.execute("DELETE FROM outbox WHERE handle = ?1", [handle])?;
+            }
+            self.commit(tx)?;
+            return Ok(JiraApplied::Unbound);
+        }
         tx.execute(
             "INSERT INTO jira_answers (site, key, at, data) VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT (site, key) DO UPDATE SET at = excluded.at, data = excluded.data",
-            params![site, key, at, data],
+            params![req.site, req.key, at, data],
         )?;
         tx.execute(
             "DELETE FROM jira_answers WHERE rowid NOT IN (SELECT rowid FROM jira_answers ORDER BY at DESC LIMIT ?1)",
             [cap as i64],
         )?;
         self.commit(tx)?;
-        Ok(true)
+        Ok(JiraApplied::Taken)
     }
 
     pub fn launch_after_remove(&self, thread: &str) -> Result<bool> {

@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::board::{Tracker, jira_site, parse_launch_issue};
 use crate::jira::{Fetched, Gap, JiraRead, JiraRef, MAX_CACHED, Reason, Target, Verdict, Via, answered_site};
-use crate::store::{JiraAsk, JiraOpened, JiraRequest};
+use crate::store::{JiraApplied, JiraAsk, JiraOpened, JiraRequest};
 use crate::wf::{WATCHER, Wf, header};
 
 pub const CONNECTOR: &str = "connector";
@@ -86,6 +86,9 @@ fn self_elsewhere(issue: &Value, site: &str) -> Option<String> {
 }
 
 fn truncated_gaps(names: &[String]) -> Result<Vec<Gap>, String> {
+    if names.len() > TRUNCATABLE.len() {
+        return Err(format!("truncated names {} fields; name each of at most {} once", names.len(), TRUNCATABLE.len()));
+    }
     names
         .iter()
         .map(|name| match TRUNCATABLE.iter().find(|(given, _)| given == name) {
@@ -185,7 +188,7 @@ impl Wf {
         if let JiraOpened::Open(req) = &opened
             && !self.still_asked(req)?
         {
-            self.store.jira_request_take(&req.id)?;
+            self.store.jira_request_drop(&req.id)?;
             opened = self.store.jira_request_open(&ask, MAX_PENDING)?;
         }
         let req = match opened {
@@ -235,27 +238,29 @@ impl Wf {
     }
 
     async fn ask_jira(&self, req: &JiraRequest) -> Result<bool> {
-        let (text, handle) = self.queue_jira_ask(req, false)?;
-        self.store.jira_request_sent(&req.id, &handle, self.clock.now().as_millisecond())?;
-        let out = match self.send_wake(&req.thread, &text, &handle).await {
-            Ok(out) => out,
-            Err(e) => {
-                self.store.jira_request_take(&req.id)?;
-                return Err(e);
-            }
+        let delivered = async {
+            let (text, handle) = self.queue_jira_ask(req, false)?;
+            self.store.jira_request_sent(&req.id, &handle, self.clock.now().as_millisecond())?;
+            anyhow::Ok(self.send_wake(&req.thread, &text, &handle).await?["delivery"] != "noted")
         };
-        if out["delivery"] == "noted" {
-            self.store.jira_request_take(&req.id)?;
-            return Ok(false);
+        match delivered.await {
+            Ok(true) => Ok(true),
+            Ok(false) => {
+                self.store.jira_request_drop(&req.id)?;
+                Ok(false)
+            }
+            Err(e) => {
+                self.store.jira_request_drop(&req.id)?;
+                Err(e)
+            }
         }
-        Ok(true)
     }
 
     pub(crate) fn resend_jira_requests(&self, actions: &mut Vec<String>) -> Result<()> {
         let started = self.started.as_millisecond();
         for req in self.store.jira_requests()? {
             if !self.still_asked(&req)? {
-                self.store.jira_request_take(&req.id)?;
+                self.store.jira_request_drop(&req.id)?;
                 actions.push(format!("dropped Jira read request {}: {}'s link closed or rejoined", req.id, req.thread));
                 continue;
             }
@@ -318,7 +323,7 @@ impl Wf {
             return Ok(refused(id, "notAsked", detail));
         }
         if !self.still_asked(&req)? {
-            self.store.jira_request_take(id)?;
+            self.store.jira_request_drop(id)?;
             let detail = format!(
                 "request {id} was asked before this thread's link closed or rejoined, so it was dropped; the next read asks again"
             );
@@ -363,10 +368,18 @@ impl Wf {
             _ => None,
         };
         let stored = serde_json::to_string(&Answer { read: read.clone(), good })?;
-        if !self.store.jira_answer_apply(id, now.as_millisecond(), &stored, MAX_CACHED)? {
-            let detail = format!("request {id} was answered while this answer was checked");
-            return Ok(refused(id, "unknownRequest", detail));
+        match self.store.jira_answer_apply(id, now.as_millisecond(), &stored, MAX_CACHED)? {
+            JiraApplied::Taken => Ok(json!({"status": "accepted", "request": id, "read": read})),
+            JiraApplied::Gone => {
+                let detail = format!("request {id} was answered or dropped while this answer was checked");
+                Ok(refused(id, "unknownRequest", detail))
+            }
+            JiraApplied::Unbound => {
+                let detail = format!(
+                    "this thread's link closed or rejoined while the answer to {id} was checked, so it was dropped; the next read asks again"
+                );
+                Ok(refused(id, "notAsked", detail))
+            }
         }
-        Ok(json!({"status": "accepted", "request": id, "read": read}))
     }
 }

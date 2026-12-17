@@ -4,6 +4,7 @@ use inspan::config::Config;
 use inspan::fake::jira_issue;
 use inspan::jira::{Bound, Fetched, JiraRead, NO_TOKEN, Reason, Verdict};
 use inspan::jira_connector::MAX_ANSWER;
+use inspan::store::JiraApplied;
 use serde_json::{Value, json};
 
 const SITE: &str = "jira.acme.example/jira";
@@ -146,6 +147,8 @@ async fn a_mismatched_or_oversized_answer_is_refused_and_applies_nothing() {
     assert_eq!(paged["reason"], "malformed", "{paged}");
     let loose = answer(&h, TICKET, "jr-1", json!({"httpStatus": 404, "truncated": ["summary"]})).await;
     assert_eq!(loose["reason"], "malformed", "{loose}");
+    let padded = answer(&h, TICKET, "jr-1", json!({"issue": done_issue(), "truncated": vec!["summary"; 7]})).await;
+    assert_eq!(padded["reason"], "malformed", "{padded}");
 
     let mut big = done_issue();
     big["fields"]["description"] = json!("x".repeat(MAX_ANSWER));
@@ -271,6 +274,13 @@ async fn a_request_ends_when_the_asked_thread_rejoins() {
     let actions = h.tick(5).await;
     assert!(actions.iter().any(|a| a.starts_with("dropped Jira read request jr-4")), "{actions:?}");
     assert_eq!(pending(&h), ["jr-2"]);
+
+    read_for(&h, "PROJ-10", WORKER).await;
+    rejoin().await;
+    let applied = h.app.store.jira_answer_apply("jr-5", 0, "{}", 256).unwrap();
+    assert_eq!(applied, JiraApplied::Unbound, "the answer's own transaction checks the binding");
+    assert_eq!(pending(&h), ["jr-2"]);
+    assert!(h.app.store.jira_answer_get(SITE, "PROJ-10").unwrap().is_none());
 }
 
 #[tokio::test]
@@ -428,6 +438,17 @@ async fn a_site_whose_cli_config_cant_be_used_reads_through_the_connector() {
     let tokenless = read_for(&h, "PROJ-6", TICKET).await;
     assert_eq!((tokenless.reason, tokenless.request.as_deref()), (Some(Reason::Requested), Some("jr-3")));
     assert!(tokenless.detail.unwrap().contains(NO_TOKEN));
+    let tokenless_issue = jira_issue(BASE, "PROJ-6", "Tokenless", "Done", "done");
+    let took = h
+        .wf(TICKET, "jira.answer", json!({"request": "jr-3", "ref": "PROJ-6", "site": SITE, "issue": tokenless_issue}))
+        .await;
+    assert_eq!(took["status"], "accepted", "{took}");
+    let answered = read_for(&h, "PROJ-6", TICKET).await;
+    assert_eq!(
+        (answered.verdict, answered.request),
+        (Verdict::Complete, None),
+        "a still-tokenless CLI keeps the connector's answer"
+    );
 
     h.jira.set_bound(SITE, Bound::Elsewhere(Some("jira.acme.example".into())));
     let wrong = read_for(&h, "PROJ-8", TICKET).await;
@@ -452,4 +473,30 @@ async fn a_site_whose_cli_config_cant_be_used_reads_through_the_connector() {
         (Verdict::Inaccessible, Some("jr-4")),
         "the CLI read dropped the connector's"
     );
+    h.jira
+        .set_bound(SITE, Bound::To(inspan::jira::Snapshot::new("server: https://jira.acme.example/jira", Some("bot"))));
+    read_for(&h, "PROJ-7", TICKET).await;
+    assert_eq!(pending(&h), ["jr-2"], "a CLI read retires the ticket's open connector request");
+    let late = answer(&h, TICKET, "jr-4", json!({"issue": done_issue()})).await;
+    assert_eq!(late["reason"], "unknownRequest", "{late}");
+}
+
+#[tokio::test]
+async fn a_dropped_request_takes_its_queued_wake_with_it() {
+    let h = h_file();
+    on_board(&h).await;
+    h.fake.put(inspan::fake::thread(WORKER, "idle", T0));
+    h.tick(0).await;
+    h.fake.start_run(WORKER, None);
+    read_for(&h, "PROJ-7", WORKER).await;
+    let queued = |h: &H| h.app.store.outbox_all().unwrap().iter().filter(|o| o.text.contains("jr-1")).count();
+    assert_eq!(queued(&h), 1);
+
+    h.wf(WORKER, "join", json!({"parent": TICKET, "label": "PROJ-1 PR 1/1", "role": "worker"})).await;
+    let actions = h.tick(1).await;
+    assert!(actions.iter().any(|a| a.starts_with("dropped Jira read request jr-1")), "{actions:?}");
+    assert_eq!(queued(&h), 0, "the dropped request's wake leaves the outbox");
+    h.fake.finish_run(WORKER, "idle");
+    h.tick(2).await;
+    assert!(asks(&h, WORKER).is_empty());
 }
