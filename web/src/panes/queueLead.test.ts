@@ -51,6 +51,9 @@ describe("queue landing summary", () => {
       next: null,
     });
     expect(lead({ ...v, runs: [run("d", "done", { members: [member(1)] })] }).next?.number).toBe(1);
+    const cancelled = lead({ ...v, runs: [run("c", "cancelled", { members: [member(1), member(2)], held: ["acme/widgets#1"] })] });
+    expect(cancelled).toMatchObject({ line: "Ready, with a flow slot free." });
+    expect(cancelled.next?.number).toBe(2);
     const off = lead({ ...v, launch: "off" });
     expect(off).toMatchObject({ kind: "manual", line: "Ready, but launch is off, so nothing starts on its own. Plan work launches it now.", card: null });
     expect(off.next?.number).toBe(1);
