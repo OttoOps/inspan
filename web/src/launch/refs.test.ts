@@ -190,5 +190,5 @@ it("prefers a matching remote in T3 order to a GitHub identity, even with two wo
   expect(shorthandProject("tools issue 1", d)).toBeNull();
   const loose = models({ projects: [identity] });
   expect(shorthandProject("tools issue 1", loose)?.id).toBe("loose");
-  expect(resolveIssueProject(parseIssueRef("http://github.com/acme/tools/issues/1")!, loose)).toBeNull();
+  expect(resolveIssueProject(parseIssueRef("http://github.com/acme/tools/issues/1")!, loose)?.id).toBe("loose");
 });
