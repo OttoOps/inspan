@@ -1324,7 +1324,7 @@ launch you are about to send, without changing a setting. It shows one role
 at a time: pick **Ticket** or **Worker**, then one of three modes for it:
 
 - **Inherit**, the default, keeps that role's usual resolution for each
-  issue: the saved setting, a repository override, or a
+  issue: the saved setting, a repository or project override, or a
   [work profile](config.md#work-profiles).
 - **Pool** uses one of the pools configured in Inspan, picked when that
   role launches, as a saved pool would be.
@@ -1334,11 +1334,11 @@ at a time: pick **Ticket** or **Worker**, then one of three modes for it:
 The two roles are independent, so you can change only the ticket, only its
 workers, or both. A Worker choice reaches the ticket's own PR workers,
 including workers it launches after a resume, and wins over the worker
-setting, repository overrides and profiles. Ask, the reviewer and other
+setting, repository and project overrides, and profiles. Ask, the reviewer and other
 tickets are not affected.
 
 A role you changed shows its choice on its badge with a dashed outline and a
-hollow dot, distinct from the solid dot of a repository override, and its
+hollow dot, distinct from the solid dot of a repository or project override, and its
 tooltip says what it replaces. A line under the badges states the scope
 before you launch, such as `This launch only, for all 3 issues: Worker.
 Saved settings stay as they are.`, and the editor lists the pair each issue
