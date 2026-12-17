@@ -600,6 +600,7 @@ export function Finished() {
           <input
             type="search"
             className="fin-input"
+            data-view-state=""
             placeholder="Search finished tickets, settled tickets and asks"
             autoComplete="off"
             value={q}

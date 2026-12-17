@@ -66,7 +66,7 @@ const TEXT_FIELD = ["textarea", ...["", "text", "search", "url", "email", "numbe
   .map((f) => `${f}:not([readonly]):not([disabled])`)
   .join(", ");
 
-type Edits = Map<Element, string | null>;
+type Edits = Set<Element>;
 
 interface Keepers {
   reload: () => void;
@@ -75,36 +75,22 @@ interface Keepers {
   edits: Edits;
 }
 
-const textOf = (f: Element) => (f instanceof HTMLInputElement || f instanceof HTMLTextAreaElement ? f.value : (f.textContent ?? ""));
-
-function useEdits(): Edits {
-  const [edits] = useState<Edits>(() => new Map());
-  useEffect(() => {
-    const field = (e: Event) => (e.target instanceof Element && e.target.matches(TEXT_FIELD) ? e.target : null);
-    const before = (e: Event) => {
-      const f = field(e);
-      if (f && !edits.has(f)) edits.set(f, textOf(f));
-    };
-    const typed = (e: Event) => {
-      const f = field(e);
-      if (f && !edits.has(f)) edits.set(f, null);
-    };
-    document.addEventListener("beforeinput", before, true);
-    document.addEventListener("input", typed, true);
-    return () => {
-      document.removeEventListener("beforeinput", before, true);
-      document.removeEventListener("input", typed, true);
-    };
-  }, [edits]);
+function prune(edits: Edits): Edits {
+  for (const f of edits) if (!f.isConnected) edits.delete(f);
   return edits;
 }
 
-function editedText(edits: Edits): boolean {
-  for (const [f, was] of edits) {
-    if (!f.isConnected) edits.delete(f);
-    else if (was === null || textOf(f) !== was) return true;
-  }
-  return false;
+function useEdits(): Edits {
+  const [edits] = useState<Edits>(() => new Set());
+  useEffect(() => {
+    const typed = (e: Event) => {
+      const f = e.target;
+      if (f instanceof Element && f.matches(TEXT_FIELD) && !f.closest("[data-view-state]")) prune(edits).add(f);
+    };
+    document.addEventListener("input", typed, true);
+    return () => document.removeEventListener("input", typed, true);
+  }, [edits]);
+  return edits;
 }
 
 function unsavedWork(store: BoardStore, { composer, dictation, edits }: Keepers): boolean {
@@ -113,7 +99,7 @@ function unsavedWork(store: BoardStore, { composer, dictation, edits }: Keepers)
   if (leave.defaultPrevented) return true;
   const at = document.activeElement;
   if (at instanceof Element && at.closest(EDITING)) return true;
-  if (document.querySelector(OPEN_DIALOG) || editedText(edits)) return true;
+  if (document.querySelector(OPEN_DIALOG) || [...prune(edits)].some((f) => !f.closest("[hidden]"))) return true;
   if (store.hasDrafts()) return true;
   if (dictation && Object.values(dictation.getSnapshot().notes).some((n) => n.retry !== null)) return true;
   return composer !== null && (composer.drafts.launch.trim() !== "" || composer.drafts.ask.trim() !== "");

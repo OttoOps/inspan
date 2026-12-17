@@ -7,6 +7,7 @@ import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import type { UpdateProgress } from "../api/generated/UpdateProgress";
 import { boardState } from "../test/fixtures";
 import type { DictSnapshot, Dictation } from "../voice/dictation";
+import { BoardStoreProvider } from "../store/react";
 import { VoiceProvider } from "../voice/Voice";
 import { memoryStorage, renderWithStore } from "./harness";
 import { driftOf, UPDATE_HIDDEN_KEY, UPDATE_RELOADED_KEY, updateProgress, updateRefusal } from "./service";
@@ -601,23 +602,44 @@ describe("Auto-reload after an update", () => {
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
-  it("holds while an edited field differs from its value before the edit, even emptied and unfocused", async () => {
+  it("holds while a field the user edited stays on the page, even emptied and unfocused", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime.bind(vi) });
-    const { emit, reload } = renderPops();
-    await emit({ update: null });
-    const field = screen.getByRole<HTMLInputElement>("textbox", { name: "Draft" });
-    field.value = "saved-track";
-    const settle = async (n = 2) => act(async () => vi.advanceTimersByTime(AUTO_RELOAD_RETRY_MS * n));
-    await user.type(field, "{Backspace>11/}");
-    expect(field.value).toBe("");
+    const reload = vi.fn();
+    const pops = (track: boolean) => (
+      <>
+        <UpdateButton storage={memoryStorage()} session={memoryStorage()} reload={reload} />
+        {track ? <input aria-label="Track" /> : null}
+      </>
+    );
+    const out = renderWithStore(pops(true));
+    await out.emit({ service: { ...service, update: null } });
+    const field = screen.getByRole<HTMLInputElement>("textbox", { name: "Track" });
+    await user.type(field, "core");
+    await user.clear(field);
     field.blur();
-    await emit({ version: "0.36.0", update: done });
-    await settle();
+    await out.emit({ service: { ...service, version: "0.36.0", update: done } });
+    await act(async () => vi.advanceTimersByTime(AUTO_RELOAD_RETRY_MS * 2));
     expect(reload).not.toHaveBeenCalled();
-    await user.type(field, "saved-track");
-    field.blur();
-    await settle(1);
+    out.view.rerender(<BoardStoreProvider store={out.store}>{pops(false)}</BoardStoreProvider>);
+    await act(async () => vi.advanceTimersByTime(AUTO_RELOAD_RETRY_MS));
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not hold for a search, which is view state", async () => {
+    const user = userEvent.setup();
+    const reload = vi.fn();
+    const out = renderWithStore(
+      <>
+        <UpdateButton storage={memoryStorage()} session={memoryStorage()} reload={reload} />
+        <input type="search" aria-label="Search the board" data-view-state="" />
+      </>,
+    );
+    await out.emit({ service: { ...service, update: null } });
+    const search = screen.getByRole("searchbox", { name: "Search the board" });
+    await user.type(search, "flaky");
+    search.blur();
+    await out.emit({ service: { ...service, version: "0.36.0", update: done } });
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
