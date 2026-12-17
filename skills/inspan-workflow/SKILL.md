@@ -159,6 +159,8 @@ it took to the board, or the board's answer it sent back to the worker.
   `issues` (each issue's `id`, `key`, `self`, `summary` and `status`) with
   `isLast: true` only when Jira said no more issues remain, and `false` when
   you stopped at a limit, left one out, or can't tell, in place of `issue`.
+  When a later page fails, pass the issues you have with `isLast: false` and
+  that page's `httpStatus` or `error: "failed"`.
   Run that JQL as given: an issue from another project is refused.
 
 ## Slots

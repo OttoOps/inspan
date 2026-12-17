@@ -703,6 +703,31 @@ async fn a_truncated_capped_or_refused_search_answer_is_never_complete() {
         assert_eq!(verdict(&out), (Some(want.0.into()), Some(want.1.into())), "{extra}: {out}");
         assert_eq!(out["search"]["candidates"], json!([]), "{out}");
     }
+
+    let read = json!([child("PROJ-2"), child("PROJ-3")]);
+    for (n, failed, want, kept) in [
+        (8, json!({"httpStatus": 503}), ("partial", "unreachable"), 2),
+        (9, json!({"error": "failed"}), ("partial", "unreachable"), 2),
+        (10, json!({"httpStatus": 404}), ("partial", "missing"), 2),
+        (11, json!({"httpStatus": 401}), ("inaccessible", "denied"), 0),
+        (12, json!({"httpStatus": 403}), ("inaccessible", "denied"), 0),
+    ] {
+        h.clock.advance_minutes(6);
+        assert_eq!(search_for(&h, TICKET).await.request, Some(format!("js-{n}")));
+        let mut extra = json!({"issues": read, "isLast": false});
+        extra.as_object_mut().unwrap().extend(failed.as_object().unwrap().clone());
+        let out = answer_search(&h, TICKET, &format!("js-{n}"), extra.clone()).await;
+        assert_eq!(verdict(&out), (Some(want.0.into()), Some(want.1.into())), "{extra}: {out}");
+        assert_eq!(out["search"]["candidates"].as_array().unwrap().len(), kept, "{out}");
+        if kept > 0 {
+            assert_eq!(out["search"]["gaps"], json!([{"field": "candidates", "why": "truncated"}]), "{out}");
+            assert!(out["search"]["detail"].as_str().unwrap().ends_with("on a later page"), "{out}");
+        }
+    }
+    h.clock.advance_minutes(6);
+    search_for(&h, TICKET).await;
+    let first = answer_search(&h, TICKET, "js-13", json!({"issues": [], "isLast": false, "httpStatus": 503})).await;
+    assert_eq!(verdict(&first), (Some("inaccessible".into()), Some("unreachable".into())), "{first}");
 }
 
 #[tokio::test]
@@ -743,6 +768,15 @@ async fn a_search_answer_off_its_site_project_or_request_is_refused() {
         "malformed"
     );
     assert_eq!(answer_search(&h, TICKET, "js-1", issues(json!([{"fields": {}}]))).await["reason"], "malformed");
+    for both in [
+        json!({"issues": [child("PROJ-2")], "isLast": true, "httpStatus": 503}),
+        json!({"issues": [child("PROJ-2")], "httpStatus": 503}),
+        json!({"issues": [child("PROJ-2")], "isLast": false, "error": "noConnector"}),
+        json!({"httpStatus": 503, "error": "failed"}),
+        json!({"isLast": false, "error": "failed"}),
+    ] {
+        assert_eq!(answer_search(&h, TICKET, "js-1", both.clone()).await["reason"], "malformed", "{both}");
+    }
     let big = json!([{"key": "PROJ-2", "fields": {"summary": "x".repeat(MAX_ANSWER)}}]);
     assert_eq!(answer_search(&h, TICKET, "js-1", issues(big)).await["reason"], "tooLarge");
     assert_eq!(answer_search(&h, WORKER, "js-1", issues(json!([]))).await["reason"], "notAsked");

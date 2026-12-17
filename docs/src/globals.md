@@ -1523,7 +1523,7 @@ async () => wf.jira.answer({
 ```
 
 `ref` is the map's browse URL or key, and `site` the request's site. The
-answer carries exactly one of these:
+answer carries one of these:
 
 - `issues` with `isLast`: every issue the search found, each with its `id`,
   `key`, its `self` URL when the connector gives one, and the fields `summary`
@@ -1535,6 +1535,11 @@ answer carries exactly one of these:
   as `denied`, 400 and 404 as `missing` (no such project, or one the
   connector's account can't browse), and any other status as `unreachable`.
 - `error`: `"noConnector"` or `"failed"`, read as for a read request.
+- `issues` with `isLast: false`, plus `httpStatus` or `error: "failed"`: a page
+  failed after earlier pages came back. The search is `partial` with the
+  failure's reason and the issues it got, except that a 401 or 403 makes it
+  `denied` and `inaccessible` and drops them. With no issues, the answer reads
+  as the failure alone.
 
 An accepted answer returns `{ status: "accepted", request, search }`.
 `search` is the service's result: the map's `site`, `key`, `url`, `project`
@@ -1555,7 +1560,7 @@ is refused for, read for a search as follows:
 
 | `reason` | Why |
 |---|---|
-| `malformed` | Not exactly one of `issues`, `httpStatus` and `error`; `isLast` missing with `issues` or given without them; an issue with no `key`; or `issue` or `truncated`, which answer a read request. |
+| `malformed` | None of `issues`, `httpStatus` and `error`, or both `httpStatus` and `error`; `isLast` missing with `issues` or given without them; `isLast: true` or `error: "noConnector"` beside `issues` with a failure; an issue with no `key`; or `issue` or `truncated`, which answer a read request. |
 | `tooLarge` | `issues` is over 1 MiB as JSON. |
 | `wrongSite` | An issue's `self` URL is on another site or names no Jira REST issue. |
 | `wrongRef` | `ref` doesn't name the map, or an issue's `self` URL names another issue than its `key` or `id`. |
