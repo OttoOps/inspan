@@ -13537,7 +13537,8 @@ h2. Children
         map["fields"]["subtasks"] = json!([related("PROJ-2"), related("PROJ-6")]);
         map["fields"]["issuelinks"] = json!([
             link("Hierarchy", "is child of", "is parent of", "outward", "PROJ-3"),
-            link("Relates", "relates to", "relates to", "outward", "PROJ-4")
+            link("Relates", "relates to", "relates to", "outward", "PROJ-4"),
+            blocks("outward", "PROJ-1")
         ]);
         h.jira.put(SITE, map);
         let mut sub = ticket("PROJ-2", Value::Null);
@@ -13553,7 +13554,12 @@ h2. Children
         let mut moved = ticket("PROJ-6", json!("Part of PROJ-1"));
         moved["fields"]["parent"] = related("PROJ-60");
         h.jira.put(SITE, moved);
-        backlinks(&h, &["PROJ-5"]);
+        put(&h, "PROJ-7", "Part of PROJ-7, after PROJ-1");
+        let mut own_child = ticket("PROJ-8", json!("after PROJ-1"));
+        own_child["fields"]["issuelinks"] =
+            json!([link("Hierarchy", "is child of", "is parent of", "inward", "PROJ-8"), blocks("inward", "PROJ-8")]);
+        h.jira.put(SITE, own_child);
+        backlinks(&h, &["PROJ-5", "PROJ-7", "PROJ-8"]);
 
         let g = graph(&h, "PROJ-1").await;
         assert_eq!(
@@ -13574,11 +13580,26 @@ h2. Children
         assert_eq!(edges(&g), [("PROJ-3", "PROJ-2", vec![EdgeVia::Link])]);
         assert_eq!(
             problems(&g),
-            [(Problem::ContradictoryParents, Some("PROJ-6"))],
+            [
+                (Problem::SelfLink, Some("PROJ-1")),
+                (Problem::ContradictoryParents, Some("PROJ-6")),
+                (Problem::SelfLink, Some("PROJ-7")),
+                (Problem::SelfLink, Some("PROJ-8"))
+            ],
             "a subtask whose own parent is another issue contradicts the map, an epic over a backlink child does not: {:#?}",
             g.diagnostics
         );
-        assert_eq!(g.diagnostics[0].refs, [at("PROJ-1"), at("PROJ-60")]);
+        let details: Vec<&str> = g.diagnostics.iter().map(|d| d.detail.as_str()).collect();
+        assert_eq!(
+            [details[0], details[2], details[3]],
+            [
+                "PROJ-1 names itself as its own blocker",
+                "PROJ-7 names itself as its own parent",
+                "PROJ-8 names itself as its own parent"
+            ],
+            "the map's own links count, and a search candidate's self parent shows though it never joins"
+        );
+        assert_eq!(g.diagnostics[1].refs, [at("PROJ-1"), at("PROJ-60")]);
         assert!(!h.jira.calls().iter().any(|c| c.contains(" PROJ-4 ")), "a related link is never a candidate");
     }
 

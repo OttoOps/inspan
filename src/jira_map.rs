@@ -278,9 +278,22 @@ fn role_word(role: RefRole) -> &'static str {
 fn description<'t>(read: &JiraRead, ticket: &'t Ticket) -> &'t str {
     let text = ticket.description.as_deref().unwrap_or_default();
     if read.gaps.contains(&Gap::truncated("description")) {
-        return text.rsplit_once('\n').map_or("", |(whole, _)| whole);
+        return whole_lines(text);
     }
     text
+}
+
+fn whole_lines(text: &str) -> &str {
+    let mut rest = text;
+    while !rest.is_empty() {
+        let (head, last) = rest.rsplit_once('\n').unwrap_or(("", rest));
+        rest = head;
+        let last = last.trim();
+        if !(last.chars().all(|c| c == '`') || last.eq_ignore_ascii_case("{noformat}")) {
+            break;
+        }
+    }
+    rest
 }
 
 fn keys(refs: &[JiraRef]) -> String {
@@ -311,6 +324,7 @@ struct Wiring {
     at_edge: BTreeMap<(JiraRef, JiraRef), usize>,
     external: Vec<ExternalBlocker>,
     at_external: BTreeMap<JiraRef, usize>,
+    at_blocked: BTreeMap<(JiraRef, JiraRef), usize>,
 }
 
 struct Builder<'a> {
@@ -339,6 +353,23 @@ impl<'a> Builder<'a> {
     fn self_refs(&mut self, issue: &JiraRef, body: &JiraFlowBody) {
         for (refs, role) in [(&body.parents, "parent"), (&body.blockers, "blocker"), (&body.children, "child")] {
             if refs.contains(issue) {
+                self.self_link(issue, role);
+            }
+        }
+    }
+
+    fn native_self(&mut self, issue: &JiraRef, ticket: &Ticket, parent_only: bool) {
+        if ticket.parent.as_ref().is_some_and(|p| p.key == issue.key) {
+            self.self_link(issue, "parent");
+        }
+        for link in ticket.links.iter().filter(|l| l.issue.key == issue.key) {
+            let role = match link_role(link) {
+                Some(LinkRole::ChildOf) => "parent",
+                Some(LinkRole::ParentOf) => "child",
+                Some(LinkRole::Blocks | LinkRole::BlockedBy) => "blocker",
+                None => continue,
+            };
+            if !parent_only || role == "parent" {
                 self.self_link(issue, role);
             }
         }
@@ -386,11 +417,13 @@ impl<'a> Builder<'a> {
         let member = !confirmed.is_empty();
         if member || cand.claimed_by_map() {
             self.self_refs(&cand.id, &body);
-            if parents.contains(&cand.id) {
-                self.self_link(&cand.id, "parent");
-            }
+            self.native_self(&cand.id, ticket, false);
             self.ambiguous(&cand.id, &body, None);
         } else {
+            if body.parents.contains(&cand.id) {
+                self.self_link(&cand.id, "parent");
+            }
+            self.native_self(&cand.id, ticket, true);
             self.ambiguous(&cand.id, &body, Some(RefRole::Parent));
         }
         parents.retain(|p| *p != cand.id);
@@ -506,10 +539,12 @@ impl<'a> Builder<'a> {
             }
         };
         let blocks = &mut w.external[at].blocks;
-        match blocks.iter_mut().find(|b| b.child == *child) {
-            Some(b) => push(&mut b.via, via),
-            None => blocks.push(Blocked { child: child.clone(), via: vec![via] }),
-        }
+        let pair = (blocker.clone(), child.clone());
+        let at = *w.at_blocked.entry(pair).or_insert_with(|| {
+            blocks.push(Blocked { child: child.clone(), via: Vec::new() });
+            blocks.len() - 1
+        });
+        push(&mut blocks[at].via, via);
     }
 
     fn cycles(&mut self, members: &[Member], edges: &[MapEdge]) {
@@ -548,6 +583,7 @@ impl Wf {
         let mut b = Builder::new(&map, read.verdict);
         let body = parse_jira_body(&map.site, description(&read, ticket));
         b.self_refs(&map, &body);
+        b.native_self(&map, ticket, false);
         b.ambiguous(&map, &body, None);
         for child in &body.children {
             b.found(child.clone(), Evidence::Listed);
@@ -618,6 +654,16 @@ mod tests {
     fn role(kind: &str, direction: Direction, label: Option<&str>) -> Option<LinkRole> {
         let issue = Related { key: "PROJ-2".into(), url: String::new(), summary: None, status: None };
         link_role(&IssueLink { kind: kind.into(), direction, label: label.map(String::from), issue })
+    }
+
+    #[test]
+    fn a_cut_description_keeps_only_lines_before_the_cut() {
+        assert_eq!(whole_lines("Part of PROJ-1\nBlocked by: PROJ-12"), "Part of PROJ-1");
+        assert_eq!(whole_lines("a\n{noformat}\n## Flow\n- Parent: PROJ-1\n{noformat}\n"), "a\n{noformat}\n## Flow");
+        assert_eq!(whole_lines("a\n- ```\n  Blocked by: PROJ-1\n  ```\n\n"), "a\n- ```");
+        assert_eq!(whole_lines("a\nsee `PROJ-1`"), "a");
+        assert_eq!(whole_lines("PROJ-1"), "");
+        assert_eq!(whole_lines("```\n"), "");
     }
 
     #[test]
