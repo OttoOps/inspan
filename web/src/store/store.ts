@@ -318,7 +318,7 @@ export interface BoardStore {
   readonly layoutClient: LayoutClient;
 }
 
-export interface SettingsApi {
+export interface SettingsApi extends Pick<BoardApi, "putRepoModel" | "clearRepoModel" | "putProjectModel" | "clearProjectModel"> {
   putModel(which: ModelSlot, body: ModelSettingBody): Promise<JsonValue>;
   clearModel(which: "worker"): Promise<JsonValue>;
   get(signal?: AbortSignal): Promise<SettingsView>;
@@ -1149,6 +1149,10 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     settings: {
       putModel: (which, body) => read(() => options.api.putModel(which, body)),
       clearModel: (which) => read(() => options.api.clearModel(which)),
+      putRepoModel: (...args) => owner(() => options.api.putRepoModel(...args)),
+      clearRepoModel: (...args) => owner(() => options.api.clearRepoModel(...args)),
+      putProjectModel: (...args) => owner(() => options.api.putProjectModel(...args)),
+      clearProjectModel: (...args) => owner(() => options.api.clearProjectModel(...args)),
       get: (signal) => owner(() => options.api.settings(signalOf(signal))),
       save: (body) => owner(() => options.api.saveSettings(body)),
       pools: (signal) => owner(() => options.api.settingsPools(signalOf(signal))),

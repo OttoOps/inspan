@@ -1,4 +1,6 @@
 import { expect, test, type Page, type Request } from "@playwright/test";
+import { choice, role, target } from "../src/test/launchOverrides";
+import type { LaunchChoice } from "../src/api/generated/LaunchChoice";
 import { boardState, fromMenu, gateCards, liveStream, menuItem, serveBoard, watchCsp } from "./board";
 
 const DEFAULTS = {
@@ -429,4 +431,176 @@ test("notifies on a new card once the board is hidden and notifications are on",
   await expect.poll(() => page.evaluate(() => (window as unknown as { __shown: unknown[] }).__shown)).toEqual([
     { title: "widgets#11 gate (c1)", body: "Merge #81 at d4db97c?\nChecks are green.", tag: "inspan-c1" },
   ]);
+});
+
+async function serveOverrides(page: Page) {
+  const sent = await serve(page);
+  let rev = 1;
+  let session = "before";
+  const remote = { host: "github.com", path: "acme/widgets" };
+  const projects = [
+    { id: "main", title: "Widgets", remote },
+    { id: "next", title: "Widgets", remote },
+    { id: "loose", title: "Tools", githubRepo: "acme/tools" },
+  ];
+  const saved = new Map<string, LaunchChoice>([
+    ["project:loose:worker", choice({ source: "user project override", error: "Old worker unavailable" })],
+    ["project:gone:ticket", choice({ source: "user project override", error: "Retired model unavailable" })],
+  ]);
+  const defaults = { ticket: choice(MODELS.ticket), worker: choice() };
+  const checked = choice({ ...MODELS.ticket, effort: "low", source: ".inspan.json" });
+  function view() {
+    const repo = target("repo", remote.path, { projects: projects.slice(0, 2) });
+    const targets = projects.map(({ id, title, remote }) => target("project", id, {
+      title, label: remote ? `${title} (${remote.path}) · ${id}` : title, repo: remote?.path ?? null,
+    }));
+    for (const name of ["ticket", "worker"] as const) {
+      const base = name === "ticket" ? checked : defaults.worker;
+      repo[name] = role(base, saved.get(`${repo.id}:${name}`));
+      if (name === "ticket") repo.ticket.checkedIn = checked;
+      for (const t of targets) {
+        t[name] = role(t.repo ? repo[name].effective : defaults[name], saved.get(`${t.id}:${name}`));
+        if (name === "ticket" && t.repo) t.ticket.checkedIn = checked;
+      }
+    }
+    targets[1]!.worker.profiles = [{ name: "docs", source: "user", choice: checked }];
+    const gone = saved.get("project:gone:ticket");
+    if (gone) targets.push(target("project", "gone", { missing: true, label: "gone (not a T3 project)", ticket: role(defaults.ticket, gone) }));
+    targets.push(repo, target("repo", "other/widgets"), target("repo", "gitlab.example/acme/widgets"));
+    return {
+      ...MODELS, ...defaults, projects, modelsRev: rev, modelsSession: session,
+      pools: [{ name: "fast", strategy: "first", members: [{ instanceId: "codex-a" }] }],
+      launchOverrides: { targets, problems: [] },
+    };
+  }
+  await page.route(/\/api\/models(\/(repos|projects)\/(ticket|worker))?$/, (route) => {
+    const req = route.request();
+    if (req.method() === "GET") return route.fulfill({ json: view() });
+    record(sent, req);
+    const body = req.postDataJSON();
+    if (body.rev !== rev || body.session !== session) return route.fulfill({ status: 409, json: { error: "stale revision" } });
+    const [, kind, name] = req.url().match(/\/(repo|project)s\/(ticket|worker)$/)!;
+    const id = `${kind}:${body[kind!]}:${name}`;
+    if (req.method() === "DELETE") saved.delete(id);
+    else saved.set(id, choice({ ...body.value, instanceId: body.value.provider ?? null, source: `user ${kind} override` }));
+    rev++;
+    return route.fulfill({ json: view() });
+  });
+  return { sent, restart() { session = "after"; rev = 1; } };
+}
+
+test("edits launch defaults by origin and project and updates both badges live", async ({ page }) => {
+  const api = await serveOverrides(page);
+  await page.goto("./");
+  await page.keyboard.press("l");
+  const input = page.locator("#issues");
+  await input.fill("next issue 3");
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  const summary = dialog.getByText(/Repository and project overrides/);
+  const row = (name: RegExp) => dialog.getByRole("button", { name });
+  const ticket = dialog.getByRole("group", { name: "Ticket", exact: true });
+  const worker = dialog.getByRole("group", { name: "Worker", exact: true });
+  const badges = async (t: string, w: string) => {
+    await expect(page.getByRole("button", { name: `Ticket model: ${t}`, exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: `Worker model: ${w}`, exact: true })).toBeVisible();
+  };
+  async function edit() {
+    await page.getByRole("button", { name: "Change the launch model in Settings" }).click();
+    await expect(row(/· next/)).toBeHidden();
+    await summary.press("Enter");
+    await row(/· next/).press("Space");
+  }
+  await badges("gpt-5 · low", "provider default");
+  await edit();
+  await expect(summary).toContainText("(7)");
+  await expect(row(/^other\/widgets/)).toBeVisible();
+  await expect(row(/^gitlab.example\/acme\/widgets/)).toBeVisible();
+  await expect(ticket.getByText(/Checked in .*read-only/)).toBeVisible();
+  await expect(worker.getByText(/Profile docs/)).toBeVisible();
+  await expect(ticket.getByText("Clear ticket")).toHaveCount(0);
+  await ticket.getByLabel("Effort").selectOption("high");
+  await ticket.getByText("Save ticket").click();
+  await expect(ticket.getByText(/After clearing .*low · .inspan.json/)).toBeVisible();
+  await worker.getByRole("button", { name: "Pool" }).click();
+  await worker.getByText("Save worker").click();
+  await expect(worker.getByText(/Personal · pool fast/)).toBeVisible();
+  expect(api.sent.map((s) => s.body)).toEqual([
+    { project: "next", value: { mode: "model", provider: "codex-a", model: "gpt-5", effort: "high" }, rev: 1, session: "before" },
+    { project: "next", value: { mode: "pool", pool: "fast" }, rev: 2, session: "before" },
+  ]);
+  await expect(row(/· main/)).toContainText("gpt-5 · low");
+  await expect(row(/· main/)).toContainText("provider default");
+  await expect(row(/^Tools/)).toContainText("error");
+  await page.keyboard.press("Escape");
+  await badges("gpt-5 · high", "pool fast");
+  await input.fill("acme/widgets#1");
+  await badges("gpt-5 · low", "provider default");
+  await input.fill("acme/widgets#1\nnext issue 3");
+  await badges("mixed", "mixed");
+  api.restart();
+  await page.reload();
+  await page.keyboard.press("l");
+  await input.fill("next issue 3");
+  await badges("gpt-5 · high", "pool fast");
+  await edit();
+  await ticket.getByText("Clear ticket").click();
+  await expect(ticket.getByText(/Inherited .*low · .inspan.json/)).toBeVisible();
+  expect(api.sent.at(-1)).toEqual({ method: "DELETE", path: "/api/models/projects/ticket", body: { project: "next", rev: 1, session: "after" } });
+  await page.keyboard.press("Escape");
+  await badges("gpt-5 · low", "pool fast");
+  await edit();
+  await row(/^acme\/widgets Repository/).click();
+  await ticket.getByRole("button", { name: "Pool" }).click();
+  await ticket.getByText("Save ticket").click();
+  await expect(row(/· main/)).toContainText("pool fast");
+  await expect(row(/· next/)).toContainText("pool fast");
+  await page.keyboard.press("Escape");
+  await badges("pool fast", "pool fast");
+  await edit();
+  await row(/^acme\/widgets Repository/).click();
+  await ticket.getByText("Clear ticket").click();
+  await expect(row(/· next/)).toContainText("gpt-5 · low");
+  await row(/^Tools/).click();
+  await expect(dialog.getByText(/loose · no origin/)).toBeVisible();
+  await expect(worker.getByText(/Old worker unavailable/)).toBeVisible();
+  await expect(worker.getByText("Save worker")).toBeDisabled();
+  await ticket.getByLabel("Effort").selectOption("low");
+  await ticket.getByText("Save ticket").click();
+  await expect(ticket.getByText(/Personal .*low/)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await input.fill("acme/tools#2");
+  await badges("gpt-5 · low", "error");
+  await edit();
+  await row(/^Tools/).click();
+  await worker.getByText("Clear worker").click();
+  await expect(worker.getByText(/Inherited · provider default/)).toBeVisible();
+  await ticket.getByLabel("Effort").selectOption("high");
+  await ticket.getByText("Save ticket").click();
+  await expect(ticket.getByText(/Personal .*high/)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await badges("gpt-5 · high", "provider default");
+});
+
+test("clears a missing project and retries a stale edit without replacing the draft", async ({ page }) => {
+  const api = await serveOverrides(page);
+  await page.goto("./");
+  await fromMenu(page, "Settings");
+  const dlg = page.getByRole("dialog", { name: "Settings" });
+  const summary = dlg.getByText(/Repository and project overrides/);
+  await summary.click();
+  await dlg.getByRole("button", { name: /gone .*Missing project/ }).click();
+  await expect(dlg.getByText(/Retired model unavailable/)).toBeVisible();
+  await expect(dlg.getByText("Save ticket", { exact: true })).toHaveCount(0);
+  await dlg.getByText("Clear ticket").click();
+  await expect(summary).toContainText("(6)");
+  await dlg.getByRole("button", { name: /· next/ }).click();
+  const ticket = dlg.getByRole("group", { name: "Ticket", exact: true });
+  await ticket.getByLabel("Effort").selectOption("high");
+  api.restart();
+  await ticket.getByText("Save ticket").click();
+  await expect(dlg.getByText(/changed since Settings loaded it/)).toBeVisible();
+  await expect(ticket.getByLabel("Effort")).toHaveValue("high");
+  await ticket.getByText("Save ticket").click();
+  await expect(ticket.getByText(/Personal .*high/)).toBeVisible();
+  expect(api.sent.at(-1)?.body).toMatchObject({ session: "after", rev: 1, project: "next" });
 });

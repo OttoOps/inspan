@@ -1,0 +1,287 @@
+import { useRef, useState } from "react";
+import type { LaunchOverrideRole as Role } from "../api/board";
+import { ApiError } from "../api/errors";
+import type { LaunchChoice } from "../api/generated/LaunchChoice";
+import type { OverrideTarget } from "../api/generated/OverrideTarget";
+import { badgeSummary } from "../launch/badges";
+import { formatModelChoice, sourceLabel } from "../launch/refs";
+import { useBoardStore } from "../store/react";
+import { configForm, overrideProblem, savePayload, settle, type ModelsData, type PickerForm } from "./models";
+import { PickerFields } from "./PickerFields";
+import { stashTake, useAuthStash } from "./stash";
+
+const roles = ["ticket", "worker"] as const;
+const names = { ticket: "Ticket", worker: "Worker" };
+const stash = "models:overrides";
+
+interface Draft {
+  form: PickerForm;
+  rev: number;
+  session: string | null;
+}
+
+interface Edits {
+  open: string | null;
+  drafts: Record<string, Draft>;
+}
+
+function afterWrite(drafts: Edits["drafts"], id: string, before: ModelsData, reply: ModelsData): Edits["drafts"] {
+  const remaining = { ...drafts };
+  delete remaining[id];
+  if (!Object.keys(remaining).length || reply.modelsRev == null || reply.modelsSession !== before.modelsSession) return remaining;
+  const previous = new Map(before.launchOverrides?.targets.map((t) => [t.id, t]));
+  for (const target of reply.launchOverrides?.targets ?? []) {
+    for (const role of roles) {
+      const key = `${target.id}:${role}`;
+      const draft = remaining[key];
+      if (!draft || draft.rev !== before.modelsRev || draft.session !== (before.modelsSession ?? null)) continue;
+      const old = previous.get(target.id)?.[role];
+      const next = target[role];
+      if (old && old.saved === next.saved && (!old.saved || (old.personal && JSON.stringify(old.personal) === JSON.stringify(next.personal)))) {
+        remaining[key] = { ...draft, rev: reply.modelsRev };
+      }
+    }
+  }
+  return remaining;
+}
+
+interface Message {
+  id?: string;
+  text: string;
+  bad: boolean;
+}
+
+function Feedback({ message }: { message: Message | undefined }) {
+  return (
+    <p className={message?.bad ? "md-msg bad" : "md-msg"} aria-live="polite">
+      {message?.text}
+    </p>
+  );
+}
+
+interface Props {
+  data: ModelsData | null;
+  keep: boolean;
+  applied: (reply: unknown) => ModelsData | null;
+}
+
+function choice(value: LaunchChoice, data: ModelsData) {
+  return `${value.error || formatModelChoice(value, data)} · ${sourceLabel(value.source)}`;
+}
+
+function RoleEditor({
+  target,
+  role,
+  data,
+  draft,
+  busy,
+  message,
+  edit,
+  write,
+}: {
+  target: OverrideTarget;
+  role: Role;
+  data: ModelsData;
+  draft: Draft | undefined;
+  busy: boolean;
+  message: Message | undefined;
+  edit: (form: PickerForm) => void;
+  write: (form: PickerForm | null) => void;
+}) {
+  const action = useRef<HTMLDivElement>(null);
+  const submit = (value: PickerForm | null) => {
+    action.current?.focus({ preventScroll: true });
+    write(value);
+  };
+  const name = names[role];
+  const { effective, saved, personal, inherited, checkedIn, profiles } = target[role];
+  const initial = settle(data, configForm(effective));
+  const form: PickerForm = draft?.form ?? (effective.error ? { ...initial, mode: "model", model: "", effort: "" } : initial);
+  const problem = overrideProblem(data, form);
+  const list = Array.isArray(personal);
+  const checkedBelow = checkedIn && checkedIn.source === inherited.source;
+  const canSave = !target.missing && target.editable;
+  return (
+    <fieldset className="md-role" disabled={busy || data.modelsRev == null}>
+      <legend>{name}</legend>
+      <p className={effective.error ? "md-msg bad" : "meta"}>
+        {saved ? "Personal" : "Inherited"} · {!saved && checkedBelow && "Checked in (read-only) · "}
+        {choice(effective, data)}
+      </p>
+      {saved && (
+        <p className="meta">
+          After clearing · {checkedBelow && "Checked in (read-only) · "}
+          {choice(inherited, data)}
+        </p>
+      )}
+      {checkedIn && !checkedBelow && <p className="meta">Checked in (read-only) · {choice(checkedIn, data)}</p>}
+      {profiles.map((p) => (
+        <p className="meta" key={p.name}>
+          Profile {p.name} ({sourceLabel(p.source)}) uses {choice(p.choice, data)} instead.
+        </p>
+      ))}
+      {list && <p className="meta">This choice comes from a fallback list. Replace or clear it to remove the entire list for this role.</p>}
+      {canSave && (
+        <>
+          <PickerFields data={data} group={`${name} override mode`} form={form} edit={(next) => edit(next(form))} />
+          {problem && <p className="md-msg bad">{problem}</p>}
+        </>
+      )}
+      {target.editable && (canSave || saved) && (
+        <div className="md-acts" ref={action} tabIndex={-1}>
+          {canSave && (
+            <button type="button" className="pbtn go" disabled={!!problem || (list && !draft)} onClick={() => submit(form)}>
+              {list ? `Replace ${role} list` : `Save ${role}`}
+            </button>
+          )}
+          {saved && (
+            <button type="button" className="pbtn" onClick={() => submit(null)}>
+              Clear {role}
+              {list ? " list" : ""}
+            </button>
+          )}
+        </div>
+      )}
+      <Feedback message={message} />
+    </fieldset>
+  );
+}
+
+export function LaunchOverrides({ data, keep, applied }: Props) {
+  const store = useBoardStore();
+  const [back] = useState(() => stashTake<Edits>(stash));
+  const [open, setOpen] = useState<string | null>(back?.open ?? null);
+  const [drafts, setDrafts] = useState<Edits["drafts"]>(back?.drafts ?? {});
+  const [busy, setBusy] = useState(false);
+  const summary = useRef<HTMLElement>(null);
+  const [message, setMessage] = useState<Message>({ bad: false, text: back ? "Unsaved. Kept from before you signed in." : "" });
+  useAuthStash(stash, () => (keep && Object.keys(drafts).length ? { open, drafts } : null));
+  if (!data?.launchOverrides) return null;
+  const loaded = data;
+  const { targets, problems } = data.launchOverrides;
+  const rev = data.modelsRev;
+  const session = data.modelsSession ?? null;
+  const active = targets.find((t) => t.id === open);
+  const inline = active && roles.some((role) => message.id === `${active.id}:${role}`);
+  const labels = new Map(targets.filter((t) => t.kind === "project").map((t) => [t.key, t.label]));
+
+  async function write(target: OverrideTarget, role: Role, form: PickerForm | null) {
+    if (busy || rev == null) return;
+    const id = `${target.id}:${role}`;
+    const at = drafts[id] ?? { rev, session };
+    const { key, kind, label } = target;
+    const api = store.settings;
+    setBusy(true);
+    setMessage({ id, bad: false, text: form ? "Saving..." : "Clearing..." });
+    try {
+      const reply = form
+        ? await (kind === "repo" ? api.putRepoModel : api.putProjectModel)(role, key, savePayload(form), at.rev, at.session)
+        : await (kind === "repo" ? api.clearRepoModel : api.clearProjectModel)(role, key, at.rev, at.session);
+      applied(reply);
+      setDrafts(afterWrite(drafts, id, loaded, reply));
+      const remains = reply.launchOverrides?.targets.some((t) => t.id === target.id);
+      if (!remains) {
+        setOpen(null);
+        summary.current?.focus();
+      }
+      setMessage({ ...(remains ? { id } : {}), bad: false, text: `${names[role]} ${form ? "saved" : "cleared"} for ${label}.` });
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409) {
+        await store.refreshModels();
+        const latest = store.getState().models;
+        const fresh = latest.data;
+        const freshRev = !latest.error && !latest.loading ? fresh?.modelsRev : null;
+        const draft = drafts[id];
+        if (draft && freshRev != null) setDrafts({ ...drafts, [id]: { ...draft, rev: freshRev, session: fresh?.modelsSession ?? null } });
+        setMessage({
+          id,
+          bad: true,
+          text: `${label} changed since Settings loaded it. ${freshRev != null ? "Review the current choices and try again." : "Could not reload. Try again."}`,
+        });
+      } else {
+        setMessage({ id, bad: true, text: e instanceof Error ? e.message : String(e) });
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <details className="md-targets" open={!!back}>
+      <summary ref={summary}>Repository and project overrides ({targets.length})</summary>
+      <p className="meta">A project choice wins over its repository. A profile can replace either choice. A one-time launch choice wins for that launch.</p>
+      {!inline && <Feedback message={message} />}
+      {problems.map((p) => (
+        <p className="md-msg bad" key={p}>
+          {p}
+        </p>
+      ))}
+      {!targets.length && <p className="meta">No repositories or projects available.</p>}
+      {targets.map((target) => {
+        const expanded = open === target.id;
+        return (
+          <div className="md-target" key={target.id}>
+            <button type="button" className="md-pair" aria-expanded={expanded} disabled={busy} onClick={() => setOpen(expanded ? null : target.id)}>
+              <span>
+                <strong>{target.label}</strong>
+                <small>{target.kind === "repo" ? "Repository" : target.missing ? "Missing project" : "Project"}</small>
+              </span>
+              {roles.map((role) => {
+                const { effective, saved } = target[role];
+                return (
+                  <span key={role} className={effective.error ? "bad" : ""}>
+                    <small>
+                      {names[role]} · {drafts[`${target.id}:${role}`] ? "Unsaved" : saved ? "Personal" : "Inherited"}
+                    </small>
+                    {badgeSummary(effective, data)}
+                  </span>
+                );
+              })}
+              <span className="md-toggle">{expanded ? "Close" : target.editable ? "Edit" : "View"}</span>
+            </button>
+            {expanded && (
+              <>
+                <p className="meta">
+                  {target.kind === "repo"
+                    ? `Applies across worktrees. ${target.projects.map((p) => labels.get(p.id) ?? p.title).join(", ")}`
+                    : target.missing
+                      ? "T3 no longer lists this project. You can clear its saved choices."
+                      : `Only this project · ${target.key} · ${target.repo ?? "no origin"}`}
+                </p>
+                {!target.editable && <p className="meta">This target is read-only.</p>}
+                {target.problems.map((p) => (
+                  <p className="md-msg bad" key={p}>
+                    {p}
+                  </p>
+                ))}
+                <div className="md-roles">
+                  {roles.map((role) => {
+                    const id = `${target.id}:${role}`;
+                    const draft = drafts[id];
+                    return (
+                      <RoleEditor
+                        key={role}
+                        target={target}
+                        role={role}
+                        data={data}
+                        draft={draft}
+                        busy={busy}
+                        message={message.id === id ? message : undefined}
+                        edit={(form) => {
+                          if (rev == null) return;
+                          setDrafts({ ...drafts, [id]: { rev, session, ...draft, form } });
+                          setMessage({ bad: false, text: "" });
+                        }}
+                        write={(form) => void write(target, role, form)}
+                      />
+                    );
+                  })}
+                </div>
+              </>
+            )}
+          </div>
+        );
+      })}
+    </details>
+  );
+}

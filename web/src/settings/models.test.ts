@@ -9,6 +9,7 @@ import {
   modelChoice,
   modelsErrors,
   overrideLines,
+  overrideProblem,
   poolChoice,
   poolInfo,
   providerChoice,
@@ -176,4 +177,15 @@ describe("latestModels", () => {
     expect(latestModels({}, 11, { data: { ticket: {} }, base: 10 })).toEqual({});
     expect(latestModels({ modelsRev: 1, modelsSession: "a" }, 11, { data: { modelsRev: 9, modelsSession: "b" }, base: 10 })).toEqual({ modelsRev: 1, modelsSession: "a" });
   });
+});
+
+it("checks the exact override model, offered efforts and pool before saving", () => {
+  const form = { ...BLANK_FORM, provider: "codex-1", model: "gpt" };
+  expect(overrideProblem(D, form)).toBe("Choose an effort.");
+  expect(overrideProblem(D, { ...form, effort: "medium" })).toBeNull();
+  expect(overrideProblem(D, { ...form, effort: "low" })).toBe("Choose an effort.");
+  expect(overrideProblem(D, { ...form, provider: "claude-1", model: "opus" })).toBeNull();
+  expect(overrideProblem(D, { ...form, model: "gone" })).toBe("Choose an available model.");
+  expect(overrideProblem(D, { ...form, mode: "pool", pool: "gone" })).toBe("Choose a configured pool.");
+  expect(overrideProblem(D, { ...form, mode: "pool", pool: "mix" })).toBeNull();
 });
