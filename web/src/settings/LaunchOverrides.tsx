@@ -25,17 +25,21 @@ interface Edits {
   drafts: Record<string, Draft>;
 }
 
+function editorId(target: OverrideTarget) {
+  return target.kind === "repo" ? target.id.toLowerCase() : target.id;
+}
+
 function afterWrite(drafts: Edits["drafts"], id: string, before: ModelsData, reply: ModelsData): Edits["drafts"] {
   const remaining = { ...drafts };
   delete remaining[id];
   if (!Object.keys(remaining).length || reply.modelsRev == null || reply.modelsSession !== before.modelsSession) return remaining;
-  const previous = new Map(before.launchOverrides?.targets.map((t) => [t.id, t]));
+  const previous = new Map(before.launchOverrides?.targets.map((t) => [editorId(t), t]));
   for (const target of reply.launchOverrides?.targets ?? []) {
     for (const role of roles) {
-      const key = `${target.id}:${role}`;
+      const key = `${editorId(target)}:${role}`;
       const draft = remaining[key];
       if (!draft || draft.rev !== before.modelsRev || draft.session !== (before.modelsSession ?? null)) continue;
-      const old = previous.get(target.id)?.[role];
+      const old = previous.get(editorId(target))?.[role];
       const next = target[role];
       if (old && old.saved === next.saved && (!old.saved || (old.personal && JSON.stringify(old.personal) === JSON.stringify(next.personal)))) {
         remaining[key] = { ...draft, rev: reply.modelsRev };
@@ -161,13 +165,13 @@ export function LaunchOverrides({ data, keep, applied }: Props) {
   const { targets, problems } = data.launchOverrides;
   const rev = data.modelsRev;
   const session = data.modelsSession ?? null;
-  const active = targets.find((t) => t.id === open);
-  const inline = active && roles.some((role) => message.id === `${active.id}:${role}`);
+  const active = targets.find((t) => editorId(t) === open);
+  const inline = active && roles.some((role) => message.id === `${editorId(active)}:${role}`);
   const labels = new Map(targets.filter((t) => t.kind === "project").map((t) => [t.key, t.label]));
 
   async function write(target: OverrideTarget, role: Role, form: PickerForm | null) {
     if (busy || rev == null) return;
-    const id = `${target.id}:${role}`;
+    const id = `${editorId(target)}:${role}`;
     const at = drafts[id] ?? { rev, session };
     const { key, kind, label } = target;
     const api = store.settings;
@@ -179,7 +183,7 @@ export function LaunchOverrides({ data, keep, applied }: Props) {
         : await (kind === "repo" ? api.clearRepoModel : api.clearProjectModel)(role, key, at.rev, at.session);
       applied(reply);
       setDrafts(afterWrite(drafts, id, loaded, reply));
-      const remains = reply.launchOverrides?.targets.some((t) => t.id === target.id);
+      const remains = reply.launchOverrides?.targets.some((t) => editorId(t) === editorId(target));
       if (!remains) {
         setOpen(null);
         summary.current?.focus();
@@ -218,10 +222,12 @@ export function LaunchOverrides({ data, keep, applied }: Props) {
       ))}
       {!targets.length && <p className="meta">No repositories or projects available.</p>}
       {targets.map((target) => {
-        const expanded = open === target.id;
+        const row = editorId(target);
+        const expanded = open === row;
+        const sample = target.projects.find((p) => labels.has(p.id));
         return (
-          <div className="md-target" key={target.id}>
-            <button type="button" className="md-pair" aria-expanded={expanded} disabled={busy} onClick={() => setOpen(expanded ? null : target.id)}>
+          <div className="md-target" key={row}>
+            <button type="button" className="md-pair" aria-expanded={expanded} disabled={busy} onClick={() => setOpen(expanded ? null : row)}>
               <span>
                 <strong>{target.label}</strong>
                 <small>{target.kind === "repo" ? "Repository" : target.missing ? "Missing project" : "Project"}</small>
@@ -231,7 +237,7 @@ export function LaunchOverrides({ data, keep, applied }: Props) {
                 return (
                   <span key={role} className={effective.error ? "bad" : ""}>
                     <small>
-                      {names[role]} · {drafts[`${target.id}:${role}`] ? "Unsaved" : saved ? "Personal" : "Inherited"}
+                      {names[role]} · {drafts[`${row}:${role}`] ? "Unsaved" : saved ? "Personal" : "Inherited"}
                     </small>
                     {badgeSummary(effective, data)}
                   </span>
@@ -248,6 +254,9 @@ export function LaunchOverrides({ data, keep, applied }: Props) {
                       ? "T3 no longer lists this project. You can clear its saved choices."
                       : `Only this project · ${target.key} · ${target.repo ?? "no origin"}`}
                 </p>
+                {target.projects.length > 1 && sample && (
+                  <p className="meta">Preview for {labels.get(sample.id)}. Other worktrees can inherit different choices after clearing.</p>
+                )}
                 {!target.editable && <p className="meta">This target is read-only.</p>}
                 {target.problems.map((p) => (
                   <p className="md-msg bad" key={p}>
@@ -256,7 +265,7 @@ export function LaunchOverrides({ data, keep, applied }: Props) {
                 ))}
                 <div className="md-roles">
                   {roles.map((role) => {
-                    const id = `${target.id}:${role}`;
+                    const id = `${row}:${role}`;
                     const draft = drafts[id];
                     return (
                       <RoleEditor
