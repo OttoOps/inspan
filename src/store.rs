@@ -180,9 +180,10 @@ fn retire_pending(
     tx: &rusqlite::Transaction,
     parent: &str,
     label: &str,
-    child: &str,
+    link: &Link,
     launch_id: Option<&str>,
 ) -> Result<()> {
+    let child = link.child.as_str();
     let raw: Option<String> = tx
         .query_row("SELECT data FROM pending WHERE parent = ?1 AND label = ?2", params![parent, label], |r| r.get(0))
         .optional()?;
@@ -192,6 +193,13 @@ fn retire_pending(
             "wf.join: this thread's launch of {label} was dropped from {parent}, so this thread has no inspan link; \
              tell the user and stop"
         );
+    }
+    if let Some(p) = row.as_ref().filter(|p| !p.launch.model_overrides.is_empty())
+        && (p.role != link.role
+            || p.thread.as_deref().is_some_and(|t| t != child)
+            || !crate::board::identities_compatible(&p.identity, &link.identity))
+    {
+        bail!("wf.join: the role, thread or issue does not match the pending launch of {label}");
     }
     let unconfirmed =
         row.as_ref().is_some_and(|p| p.thread.is_none() && p.launch.stage == Some(LaunchStage::Dispatching));
@@ -1946,10 +1954,10 @@ impl Store {
                 params![ln.child, ln.role, ln.last_up],
             )?;
             if clear_pending {
-                retire_pending(&tx, &ln.parent, &ln.label, &ln.child, launch_id)?;
+                retire_pending(&tx, &ln.parent, &ln.label, ln, launch_id)?;
             }
             if let Some(p) = &launch {
-                retire_pending(&tx, &p.parent, &p.label, &ln.child, None)?;
+                retire_pending(&tx, &p.parent, &p.label, ln, None)?;
             }
         }
         self.commit(tx)?;

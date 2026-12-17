@@ -5427,7 +5427,11 @@ impl Wf {
         let rows = self.store.pending_all()?;
         drop(guard);
         for row in rows {
-            if row.parent != BOARD || row.launch.model_overrides.is_empty() || row.thread.is_some() {
+            if row.parent != BOARD
+                || row.role != ln.role
+                || row.launch.model_overrides.is_empty()
+                || row.thread.is_some()
+            {
                 continue;
             }
             let Some(request) = row.launch.request else { continue };
@@ -5474,7 +5478,7 @@ impl Wf {
                 let ours = is_same_launch_link(&ln, label, &reserved)
                     || is_early_auto_init_link(&ln, thread, label, expected_title, &reserved.identity)
                     || (proven_legacy_init && is_legacy_auto_init_link(&ln, label, &reserved.identity));
-                if !ours {
+                if !ours || (!reserved.launch.model_overrides.is_empty() && ln.role != reserved.role) {
                     bail!("thread {thread} is already linked to {} ({})", ln.parent, ln.label);
                 }
                 Some(ln)
@@ -5779,48 +5783,39 @@ impl Wf {
                     .issue_node
                     .as_deref()
                     .or_else(|| p.launch.after.as_ref().and_then(|a| a.status_node.as_deref()));
-                match (slug, node) {
+                let moved = match (slug, node) {
                     (Some(slug), Some(node)) => match self.check_node_at_slug(slug, node).await {
-                        NodeAtSlug::Same => Dispatch::of(self.harness().launch_thread(launch).await),
+                        NodeAtSlug::Same => None,
                         NodeAtSlug::Unknown(why) => {
-                            tracing::warn!(
-                                label,
-                                request = %request_id,
-                                "launch of {label}: deferring resend of request {request_id}, {why}"
-                            );
+                            tracing::warn!(label, request = %request_id, "deferring resend of {label}: {why}");
                             return;
                         }
-                        NodeAtSlug::Moved(why) => match self.find_existing_launch_thread(&p, launch).await {
-                            ExistingLaunch::Found(found) => {
-                                tracing::info!(
-                                    label,
-                                    thread = %found.thread_id,
-                                    request = %request_id,
-                                    "launch of {label}: {why}, reconciled already-created thread {} without resending",
-                                    found.thread_id
-                                );
-                                Dispatch::Launched(found)
-                            }
-                            ExistingLaunch::Absent => {
-                                tracing::warn!(
-                                    label,
-                                    request = %request_id,
-                                    "launch of {label}: stopped before resending request {request_id}, rolling back: {why}"
-                                );
-                                self.rollback_resend(label, p.launch.client_request_id.as_deref(), &why).await;
-                                return;
-                            }
-                            ExistingLaunch::Unknown(err) => {
-                                tracing::warn!(
-                                    label,
-                                    request = %request_id,
-                                    "launch of {label}: {why}, deferring rollback until T3 confirms whether a thread exists: {err}"
-                                );
-                                return;
-                            }
-                        },
+                        NodeAtSlug::Moved(why) => Some(why),
                     },
-                    _ => Dispatch::of(self.harness().launch_thread(launch).await),
+                    _ => None,
+                };
+                let ticket = &p.launch.model_overrides.ticket;
+                if moved.is_none() && ticket.inherits() {
+                    Dispatch::of(self.harness().launch_thread(launch).await)
+                } else {
+                    match self.find_existing_launch_thread(&p, launch).await {
+                        ExistingLaunch::Found(found) => Dispatch::Launched(found),
+                        ExistingLaunch::Unknown(why) => {
+                            tracing::warn!(label, request = %request_id, "deferring resend of {label}: {why}");
+                            return;
+                        }
+                        ExistingLaunch::Absent => {
+                            if let Some(why) = moved {
+                                Dispatch::Refused(why)
+                            } else if let Err(e) =
+                                self.check_launch_selection("ticket", ticket, &json!(launch.model)).await
+                            {
+                                Dispatch::Refused(self.t3.redact(format!("{e:#}")))
+                            } else {
+                                Dispatch::of(self.harness().launch_thread(launch).await)
+                            }
+                        }
+                    }
                 }
             }
             Err(why) => Dispatch::Refused(why.clone()),

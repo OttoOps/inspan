@@ -850,6 +850,9 @@ async fn launch_overrides_follow_early_init_and_end_when_the_thread_switches_tic
         s.h.wf(thread, "init", json!({"role": "ticket"})).await;
         let slot = s.h.wf(thread, "slot", json!({"name":"models"})).await;
         assert_eq!(slot["worker"]["modelSelection"]["instanceId"], "second", "{slot}");
+        join_board(&s.h, thread, "widgets#6").await;
+        let rejoined = s.h.wf(thread, "slot", json!({"name":"models"})).await;
+        assert_eq!(rejoined["worker"]["modelSelection"], slot["worker"]["modelSelection"]);
         gate.release();
     });
     assert_eq!(results[0]["thread"], thread, "{results}");
@@ -908,7 +911,7 @@ async fn launch_overrides_stop_linked_workers_that_try_the_default_or_a_differen
                     ),
                 )
                 .await;
-            assert!(err_text(&attempt).contains("Worker model"), "{}", attempt.text);
+            assert!(err_text(&attempt).contains("worker model"), "{}", attempt.text);
         }
         s.h.wf(
             thread,
@@ -920,4 +923,86 @@ async fn launch_overrides_stop_linked_workers_that_try_the_default_or_a_differen
         assert_eq!(slot["worker"]["spec"]["model"], "repo", "{slot}");
     }
     assert_eq!(s.h.fake.launched().len(), 3);
+}
+
+#[tokio::test]
+async fn launch_overrides_refuse_an_unrelated_first_join_without_retiring_the_launch() {
+    let s = override_board().await;
+    let results = submit_launch(&s, json!(["acme/widgets#6"]), json!({"worker": specific("second")})).await;
+    let thread = results[0]["thread"].as_str().unwrap();
+    for (method, args) in [
+        ("init", json!({"role":"ticket","issue":"acme/widgets#7"})),
+        ("join", json!({"parent": BOARD, "role":"ticket","label":"widgets#6","issue":"acme/widgets#7"})),
+        ("join", json!({"parent": BOARD, "role":"worker","label":"widgets#6"})),
+    ] {
+        let err = s.h.wf_err(thread, method, args).await;
+        assert!(err.contains("does not match the pending launch"), "{err}");
+        assert!(s.h.app.store.link_get(thread).unwrap().is_none());
+        assert_eq!(s.h.app.store.pending_all().unwrap().len(), 1);
+    }
+    join_board(&s.h, thread, "widgets#6").await;
+    assert_eq!(launch_worker(&s, thread).await["instanceId"], "second");
+}
+
+#[tokio::test]
+async fn launch_overrides_reconcile_before_resending_and_recheck_the_stored_pick() {
+    use inspan::fake::{Failure, Rule};
+    for choice in [specific("second"), json!({"mode":"pool","pool":"team"})] {
+        for (accepted, available) in [(false, true), (false, false), (true, false)] {
+            let s = override_board().await;
+            let failure = Failure::down("reply unavailable");
+            let rule = Rule::on("t3_thread_launch").call(1);
+            s.h.fake.fault(if accepted { rule.fail_after_effect(failure) } else { rule.fail(failure) });
+            let results = submit_launch(&s, json!(["acme/widgets#1"]), json!({"ticket":choice})).await;
+            assert_eq!(results[0]["pending"], true, "{results}");
+            if !available {
+                let mut provider = inspan::fake::provider("second", "claudeAgent", &["special"]);
+                provider["constraints"] = json!(["Provider is not authenticated."]);
+                s.h.fake.set_providers(vec![provider]);
+            }
+            s.h.app.wf.resume_launches().await.unwrap();
+            let sends = s.h.fake.calls().iter().filter(|c| *c == "t3_thread_launch").count();
+            assert_eq!(sends, if available { 2 } else { 1 });
+            let rows = s.h.app.store.pending_all().unwrap();
+            if accepted || available {
+                assert_eq!(rows[0].thread.as_deref(), Some("launch:1"));
+                assert_eq!(s.h.fake.launched()[0]["modelSelection"]["instanceId"], "second");
+                assert_eq!(s.h.app.store.picks("team", 10).unwrap().len(), usize::from(choice["mode"] == "pool"));
+            } else {
+                assert!(rows.is_empty(), "{rows:?}");
+                assert!(s.h.app.store.picks("team", 10).unwrap().is_empty());
+                assert!(s.h.app.wf.cards().unwrap().iter().any(|c| c.kind == "error"));
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn launch_overrides_allow_equivalent_t3_worker_selections() {
+    let s = override_board().await;
+    let mut no_effort = specific("second");
+    no_effort.as_object_mut().unwrap().remove("effort");
+    for (i, choice) in [no_effort, specific("second"), json!({"mode":"pool","pool":"team"})].into_iter().enumerate() {
+        let results = submit_launch(&s, json!([format!("acme/widgets#{}", i + 1)]), json!({"worker":choice})).await;
+        let thread = results[0]["thread"].as_str().unwrap();
+        join_board(&s.h, thread, results[0]["label"].as_str().unwrap()).await;
+        let options = match i {
+            0 => json!([]),
+            1 => json!([{"id":" effort ", "value":"high "}]),
+            _ => json!({"effort":"high"}),
+        };
+        let attempt =
+            s.h.exec_as(
+                thread,
+                &format!(
+                    r#"async () => {{
+            const {{brief}} = await wf.openChild({{role:"worker", label:"legacy"}});
+            const modelSelection = {{provider:"second", model:"special", options:{options}}};
+            return t3.call("t3_thread_launch", {{projectId:"p", title:"worker", message:brief, modelSelection}});
+        }}"#
+                ),
+            )
+            .await;
+        assert!(!attempt.is_error, "{}", attempt.text);
+    }
 }
