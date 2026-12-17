@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.101.0](https://github.com/OttoOps/inspan/compare/v0.100.0...v0.101.0) - 2026-12-17
+
+### Added
+
+- *(web)* add this-launch-only model overrides
+- preview a Jira map run
+- edit launch models by repo and project
+
+### Fixed
+
+- *(web)* show held launches, drop stale refusals
+- *(web)* hold dictated launches on project changes
+- *(web)* hold dictated launches on any draft change
+- *(web)* clear only the launch choices it sent
+- *(web)* name unknown models and allow default effort
+- *(web)* keep launch choices tied to their request
+- read board links and launches in one snapshot
+- refresh reserve warnings for launch overrides
+- restore override warnings and read-only lists
+- identify repository previews and rows
+- expire cached launch efforts on upgrade
+- keep effort with the chosen launch model
+- keep repo drafts and name preview projects
+- normalize GitHub badge lookup to HTTPS
+
+### Other
+
+- name project overrides in This launch only
+- *(web)* count repo and project model writes
+- *(web)* settle the queue scroll before its menu
+- say the drawer explains a held launch
+- scope the dictated launch hold
+- describe this-launch-only launch models
+- reduce heap use in TypeSafe budget test
+
 ## [0.100.0](https://github.com/OttoOps/inspan/compare/v0.99.0...v0.100.0) - 2026-12-17
 
 ### Added
