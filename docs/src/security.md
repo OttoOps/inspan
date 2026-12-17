@@ -486,13 +486,15 @@ weights that inspan later runs on this machine, so every download is pinned.
   sha256 digest, with or without `.part`. A recorded model file name holding a
   path separator is ignored, so an edited record can't reach outside the
   folder, a managed folder that is a link to somewhere else isn't walked, and
-  a file or folder inspan didn't name stays. A removal that can't read or
-  delete something of inspan's fails with the record unchanged, so repeating
-  it finishes the job. An `install.json` that is damaged, lacks a field,
-  repeats a field or a model, or names a runtime folder with a path separator
-  stops installs, switching and removing a model with an error in place of
-  being read as empty. Removing Unridden still works, and deletes only the
-  files above.
+  an install refuses a `downloads`, `runtime` or `staging` folder that is a
+  link, so nothing inspan writes sits where removal can't reach it, and a file
+  or folder inspan didn't name stays. A removal that can't read or delete
+  something of inspan's fails with the record unchanged, so repeating it
+  finishes the job. An `install.json` that is damaged, lacks a field, repeats
+  a field or a model, or names a runtime folder inspan didn't name stops
+  installs, switching and removing a model with an error in place of being
+  read as empty. Removing Unridden still works, and deletes only the files
+  above.
 
 ## The T3 token
 

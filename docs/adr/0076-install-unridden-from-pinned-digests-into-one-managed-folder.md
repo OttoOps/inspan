@@ -69,10 +69,10 @@ Chosen option 1.
   kept when it matches its pin. Verified weights reach `models/` by a rename,
   so an install refuses before downloading when a folder under `unridden/` is
   on another disk or can't be read and written. A record that can't be read,
-  lacks or repeats a field or a model, or names a runtime folder outside
-  `runtime/` stops every change but a full removal with an error, and a file
-  lock that stays in place beside it keeps two inspan processes from
-  installing into the folder at once.
+  lacks or repeats a field or a model, or names a runtime folder that isn't
+  one of inspan's install folders stops every change but a full removal with
+  an error, and a file lock that stays in place beside it keeps two inspan
+  processes from installing into the folder at once.
 - **Both models, one active.** Each model is recorded with its file and
   digest. The first model installed becomes active. Installing another one
   never changes an active model that is usable: only `PUT
@@ -89,8 +89,12 @@ Chosen option 1.
   without `.part`. A removal that can't read one of its folders fails and
   keeps the record, so it can be repeated. The record's file names can't hold
   a path separator, so a record edited by hand can't point outside the folder,
-  and removal doesn't walk a managed folder that is a link. A file inspan
-  didn't write stays, and so does any folder that still holds one.
+  and removal doesn't walk a managed folder that is a link. Only `models/` may
+  be a link, and an install refuses a linked `downloads/`, `runtime/` or
+  `staging/`, so removal can find every file inspan wrote. A runtime counts as
+  installed only while its `uv.lock`, `uv`, worker build file, worker
+  executable and Python environment are all there. A file inspan didn't write
+  stays, and so does any folder that still holds one.
 - **Refuse first.** An unsupported platform, glibc older than 2.39, a missing
   `libgomp.so.1` or too little free space refuses the install before anything
   is downloaded, and so does a probe that can't tell. A CUDA worker is picked
