@@ -75,7 +75,8 @@ export function graphData(view: FlowView | null, tickets: readonly Ticket[], fai
       };
     }
   }
-  return { mode: failed ? "error" : g ? "tickets" : "loading", nodes: open.map(ticketNode), edges: [], warnings: [], dismissed: [] };
+  if (view) return { mode: "tickets", nodes: open.map(ticketNode), edges: [], warnings: [], dismissed: [] };
+  return { mode: failed ? "error" : "loading", nodes: [], edges: [], warnings: [], dismissed: [] };
 }
 
 export const asNode = (n: GNode) => n as GraphNode;
@@ -240,9 +241,9 @@ export function epicRef(n: GNode | GraphNode, nodes: ReadonlyMap<string, GNode> 
 }
 
 export function graphNote(mode: GraphMode, lanes: number, failed: boolean): string {
-  if (mode === "tickets") return `No ${FLOW_FORGE.name} repositories found for the graph, so this shows the open tickets with no links, one lane per repository.`;
-  if (mode === "loading") return "Reading the dependency graph. Until it loads, this shows the open tickets, one lane per repository.";
-  if (mode === "error") return "Could not read the dependency graph, so this shows the open tickets, one lane per repository.";
+  if (mode === "tickets") return `${failed ? "Could not refresh the dependency graph. " : ""}No ${FLOW_FORGE.name} repositories found for the graph, so this shows the open tickets with no links, one lane per repository.`;
+  if (mode === "loading") return "Reading the dependency graph.";
+  if (mode === "error") return "Could not read the dependency graph. Your open tickets are on Dispatch.";
   const said = `${lanes} lane${lanes === 1 ? "" : "s"} by track, epic, milestone or links. Hover or focus an issue to trace it, or click it to pin the trace.`;
   return failed ? `Could not refresh the dependency graph, so this is the last one read. ${said}` : said;
 }

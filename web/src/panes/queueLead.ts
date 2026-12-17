@@ -2,11 +2,12 @@ import type { BlockedIssue } from "../api/generated/BlockedIssue";
 import type { FlowIssue } from "../api/generated/FlowIssue";
 import type { FlowView } from "../api/generated/FlowView";
 import type { GraphNode } from "../api/generated/GraphNode";
+import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { WaitKind } from "../api/generated/WaitKind";
 import type { WaitReason } from "../api/generated/WaitReason";
 import type { WaitTarget } from "../api/generated/WaitTarget";
 import { FLOW_FORGE } from "../forge";
-import { flowPhase, nodeById, runOpen, slotsLine, waitSentence } from "./queue";
+import { flowPhase, issueId, nodeById, runOpen, slotsLine, waitSentence } from "./queue";
 
 export type LeadKind = "loading" | "off" | "disabled" | "error" | "next" | "manual" | "paused" | "held" | "nomatch" | "blocked" | "skipped" | "runs" | "empty";
 
@@ -24,6 +25,7 @@ export interface Lead {
   runs: number;
   slots: string | null;
   stale: string | null;
+  fresh: string | null;
 }
 
 export interface LeadInput {
@@ -31,6 +33,8 @@ export interface LeadInput {
   flowOn: boolean;
   v: FlowView | null;
   error: string | null;
+  at?: string | null;
+  refreshing?: boolean;
   filtering: boolean;
   match: (i: FlowIssue | BlockedIssue, phase: readonly string[]) => boolean;
   count: (n: number, total: number) => number | string;
@@ -50,6 +54,7 @@ const BLANK: Omit<Lead, "kind" | "line"> = {
   runs: 0,
   slots: null,
   stale: null,
+  fresh: null,
 };
 
 export const LEAD_OFF = `The flow queue is off, so nothing starts on its own. Plan work launches an issue now.`;
@@ -80,6 +85,14 @@ export function runStarts(v: FlowView): Map<string, FlowIssue[]> {
   return out;
 }
 
+function staleLine(v: FlowView, error: string | null, at: string | null): string | null {
+  const from = at ? `the read from ${at}` : "the last read";
+  if (error) return `Could not refresh the flow queue (${error}), so this is ${from}.`;
+  return v.stale ? `Could not read the flow queue from ${FLOW_FORGE.name}, so this is ${from}.` : null;
+}
+
+export const LEAD_UNCONFIRMED = "Next at the last read, which may be out of date. Retry before you launch it.";
+
 const RUN_HOLDS: ReadonlySet<WaitKind> = new Set(["runPaused", "runHeld", "runStalled"]);
 
 function nextLine(i: FlowIssue): string {
@@ -90,7 +103,7 @@ function nextLine(i: FlowIssue): string {
   return `Ready. ${waitSentence(w)}`;
 }
 
-export function leadOf({ read, flowOn, v, error, filtering, match, count }: LeadInput): Lead {
+export function leadOf({ read, flowOn, v, error, at = null, refreshing = false, filtering, match, count }: LeadInput): Lead {
   if (!read) return { ...BLANK, kind: "loading", line: "Reading the flow queue." };
   if (!flowOn) return { ...BLANK, kind: "off", line: LEAD_OFF };
   if (!v) {
@@ -102,7 +115,7 @@ export function leadOf({ read, flowOn, v, error, filtering, match, count }: Lead
   const runs = v.runs ?? [];
   const openRuns = runs.filter(runOpen).length;
   const shownBlocked = v.blocked.filter((b) => match(b, flowPhase(v, b, ["blocked"]))).length;
-  const base = {
+  const base: Omit<Lead, "kind" | "line"> = {
     ...BLANK,
     ready: v.queue.length,
     waiting: v.blocked.length,
@@ -111,8 +124,11 @@ export function leadOf({ read, flowOn, v, error, filtering, match, count }: Lead
     openRuns,
     runs: runs.length,
     slots: slotsLine(v),
-    stale: v.stale || error ? `Could not read the flow queue from ${FLOW_FORGE.name}, so this is the last read.` : null,
+    stale: staleLine(v, error, at),
   };
+  const current = !base.stale;
+  base.fresh = current && at ? (refreshing ? `Refreshing. Read at ${at}.` : `Read at ${at}.`) : current && refreshing ? "Refreshing." : null;
+  if (!current) base.slots = null;
 
   if (v.queue.length) {
     const shown = (i: FlowIssue) => match(i, flowPhase(v, i, ["ready"]));
@@ -133,10 +149,11 @@ export function leadOf({ read, flowOn, v, error, filtering, match, count }: Lead
         : `Nothing can start yet: ${v.queue.length === 1 ? "the ready issue is" : `all ${v.queue.length} ready issues are`} held by ${whose}.`;
       return { ...base, kind: paused ? "paused" : "held", line };
     }
-    const line = nextLine(hit);
-    const said = filtering && hit !== order[0] ? `${line} First ready issue that matches the filter.` : line;
     const manual = hit.wait?.kind === "manual";
-    return { ...base, kind: manual ? "manual" : "next", line: said, next: hit, card: hit.wait?.kind === "offered" ? cardOf(hit.wait) : null };
+    const card = hit.wait?.kind === "offered" ? cardOf(hit.wait) : null;
+    const line = current || manual ? nextLine(hit) : LEAD_UNCONFIRMED;
+    const said = filtering && hit !== order[0] ? `${line} First ready issue that matches the filter.` : line;
+    return { ...base, kind: manual ? "manual" : "next", line: said, next: hit, card: current ? card : null };
   }
 
   if (v.blocked.length) {
@@ -153,6 +170,16 @@ export function leadOf({ read, flowOn, v, error, filtering, match, count }: Lead
   return {
     ...base,
     kind: "empty",
-    line: "The queue is empty. Open issues in the covered repositories join it when they match the flow's opt-in. Plan work launches one now.",
+    line: `The queue is empty. Open issues in the covered repositories join it when they match the flow's opt-in.${v.launch === "off" ? " Launch is off, so none would start on its own." : ""} Plan work launches one now.`,
   };
+}
+
+export function lastRead(held: Lead, now: Lead, cards: readonly PlacedCard[]): Lead {
+  if (held === now) return held;
+  const card = held.card !== null && cards.some((c) => c.id === held.card) ? held.card : null;
+  const read = { slots: now.slots, fresh: now.fresh, stale: now.stale };
+  if (held.kind !== "next") return held.stale === null && now.stale !== null ? { ...held, ...read, card } : held;
+  const same = now.stale === null && now.kind === "next" && now.next !== null && held.next !== null && issueId(now.next) === issueId(held.next);
+  if (same) return { ...held, ...read, line: now.line, card: now.card };
+  return { ...held, ...read, card, line: card ? held.line : LEAD_UNCONFIRMED };
 }

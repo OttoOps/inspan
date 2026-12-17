@@ -264,10 +264,61 @@ describe("Flow queue pane", () => {
     expect(flow.mock.calls).toEqual([[], [undefined, true]]);
   });
 
-  it("warns when the queue is a stale read", async () => {
-    await mountPane(<FlowQueue />, flowState(), { flow: queueView({ stale: true }) });
+  it("warns when the queue is a stale read and claims no slot from it", async () => {
+    await mountPane(
+      <>
+        <Summary />
+        <FlowQueue />
+      </>,
+      flowState(),
+      { flow: queueView({ stale: true, syncedAt: "2026-12-16T10:02:00Z" }) },
+    );
     await settle();
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^shown 3 Last read \d{2}:\d{2}$/);
     expect(screen.getByRole("alert")).toHaveTextContent("Could not read the flow queue from GitHub, so this is the last read.");
+    expect(document.querySelector(".fq-pane")).toHaveAttribute("data-read", "stale");
+    expect(document.querySelector('[data-part="fresh"]')).toHaveTextContent(/^Last read \d{2}:\d{2}\.$/);
+    expect(rows("ready")).toHaveLength(3);
+    expect(document.querySelectorAll('[data-col="ready"] [data-part="slot"]')).toHaveLength(0);
+  });
+
+  it("keeps the Ready column while the first read runs, then names a failed read", async () => {
+    let fail: (e: unknown) => void = () => {};
+    const flow = vi
+      .fn<BoardApi["flow"]>()
+      .mockImplementationOnce(() => new Promise<FlowView>((_, reject) => (fail = reject)))
+      .mockResolvedValue(queueView({ syncedAt: "2026-12-16T10:02:00Z" }));
+    const { user } = await mountPane(
+      <>
+        <Summary />
+        <FlowQueue />
+      </>,
+      flowState(),
+      { api: { flow } },
+    );
+    const pane = () => document.querySelector(".fq-pane");
+    const fresh = () => document.querySelector('[data-part="fresh"]');
+    expect(pane()).toHaveAttribute("data-read", "first");
+    expect(pane()).toHaveAttribute("aria-busy", "true");
+    expect(fresh()).toHaveTextContent("Reading the flow queue.");
+    expect(document.querySelector('[data-col="ready"]')).toHaveTextContent("Readyreading");
+    expect(document.querySelectorAll('[data-col="ready"] [aria-hidden="true"] .fq-ph-row')).toHaveLength(3);
+    expect(screen.getByTestId("summary")).toHaveTextContent("shown - Reading");
+
+    await act(async () => fail(new ApiError("http", "GitHub said no", 502, null)));
+    await settle();
+    expect(pane()).toHaveAttribute("data-read", "failed");
+    expect(pane()).not.toHaveAttribute("aria-busy");
+    expect(fresh()).toHaveTextContent("Not read yet.");
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not read the flow queue: GitHub said no");
+    expect(document.querySelector('[data-col="ready"]')).toHaveTextContent("Unknown until the flow queue is read.");
+    expect(screen.getByTestId("summary")).toHaveTextContent("shown - Unread");
+
+    await user.click(screen.getByRole("button", { name: "Refresh the flow queue from GitHub" }));
+    await settle();
+    expect(pane()).toHaveAttribute("data-read", "ready");
+    expect(rows("ready")).toHaveLength(3);
+    expect(fresh()).toHaveTextContent(/^Read at \d{2}:\d{2}\.$/);
   });
 
   it("leaves DAG triage to the graph pane", async () => {

@@ -172,6 +172,44 @@ export function isStale(state: BoardStoreState): boolean {
   return state.board.flow && (state.flow.error !== null || state.flow.data?.stale === true);
 }
 
+export type FlowReadKind = "first" | "failed" | "partial" | "stale" | "unconfigured" | "disabled" | "manual" | "empty" | "ready";
+
+export interface FlowRead {
+  readonly kind: FlowReadKind;
+  readonly view: FlowView | null;
+  readonly refreshing: boolean;
+  readonly live: boolean;
+  readonly syncedAt: number | null;
+  readonly error: ApiError | null;
+}
+
+export type FlowReadSource = Pick<BoardStoreState, "board" | "flow">;
+
+function flowKind(state: FlowReadSource, v: FlowView | null): FlowReadKind {
+  if (!state.board) return "first";
+  if (!state.board.flow) return "unconfigured";
+  if (!v) return state.flow.error ? "failed" : "first";
+  if (state.flow.error) return "partial";
+  if (v.stale) return "stale";
+  if (!v.enabled) return "disabled";
+  if (v.launch === "off") return "manual";
+  const open = (v.runs ?? []).some((r) => r.state === "active" || r.state === "paused");
+  return v.queue.length || v.blocked.length || v.skipped.length || open ? "ready" : "empty";
+}
+
+export function flowRead(state: FlowReadSource): FlowRead {
+  const v = state.flow.data;
+  const synced = Date.parse(v?.syncedAt ?? "");
+  return {
+    kind: flowKind(state, v),
+    view: v,
+    refreshing: state.flow.loading && v !== null,
+    live: v !== null && state.flow.error === null && v.stale !== true,
+    syncedAt: !v ? null : Number.isFinite(synced) ? synced : v.stale ? null : state.flow.at,
+    error: state.flow.error,
+  };
+}
+
 export function activeTriage(state: BoardStoreState): JsonValue {
   return state.triage !== undefined ? state.triage : (state.board?.flowTriage ?? null);
 }
@@ -347,7 +385,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
   let flowSigSeen = "";
   let ackSeq = 0;
   const runAcks = new Map<string, { state: RunView["state"]; n: number }>();
-  const flowLoad = { busy: false, again: false, release: false, force: false };
+  const flowLoad = { busy: false, again: false, release: false, force: false, forcing: false };
   let layoutsRetry: ReturnType<typeof setTimeout> | null = null;
   let flowPoll: ReturnType<typeof setInterval> | null = null;
   const visible = options.visible ?? (() => true);
@@ -680,6 +718,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
   }
 
   async function refreshFlow(opts: FlowRefresh = {}): Promise<void> {
+    if (opts.force && flowLoad.busy && flowLoad.forcing) return;
     if (opts.force) flowLoad.force = true;
     if (flowLoad.busy || state.flowBusy) {
       flowLoad.again = true;
@@ -688,6 +727,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     flowLoad.busy = true;
     const force = flowLoad.force;
     flowLoad.force = false;
+    flowLoad.forcing = force;
     try {
       const from = ackSeq;
       const armed = flowLoad.release;
@@ -703,6 +743,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       }
     } finally {
       flowLoad.busy = false;
+      flowLoad.forcing = false;
     }
     if (flowLoad.again) {
       flowLoad.again = false;

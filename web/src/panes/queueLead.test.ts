@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { FlowView } from "../api/generated/FlowView";
-import { flowView } from "../test/fixtures";
+import { card, flowView } from "../test/fixtures";
 import { at, blocked, issue, ref, run, wait } from "../test/flow";
 import { node } from "../test/tickets";
-import { LEAD_OFF, leadOf, runStarts, type LeadInput } from "./queueLead";
+import { lastRead, LEAD_OFF, LEAD_UNCONFIRMED, leadOf, runStarts, type LeadInput } from "./queueLead";
 
 const all: Pick<LeadInput, "filtering" | "match" | "count"> = { filtering: false, match: () => true, count: (n) => n };
 
@@ -75,10 +75,30 @@ describe("queue landing summary", () => {
     expect(lead(v, { ...only1, match: () => false })).toMatchObject({ kind: "nomatch", line: "No ready issues match the filter. 2 issues are ready in all." });
   });
 
-  it("marks a stale read", () => {
-    expect(lead(flowView({ queue: [issue(1)], stale: true })).stale).toBe("Could not read the flow queue from GitHub, so this is the last read.");
-    expect(lead(flowView({ queue: [issue(1)] })).stale).toBeNull();
-    expect(lead(flowView({ queue: [issue(1)] }), { error: "HTTP 502" })).toMatchObject({ kind: "next", stale: "Could not read the flow queue from GitHub, so this is the last read." });
+  it("marks a stale read and claims no slot from it", () => {
+    const v = flowView({ free: 1, queue: [starts(1)] });
+    expect(lead({ ...v, stale: true }).stale).toBe("Could not read the flow queue from GitHub, so this is the last read.");
+    expect(lead({ ...v, stale: true }, { at: "10:02" })).toMatchObject({
+      kind: "next",
+      line: LEAD_UNCONFIRMED,
+      slots: null,
+      fresh: null,
+      stale: "Could not read the flow queue from GitHub, so this is the read from 10:02.",
+    });
+    expect(lead(v)).toMatchObject({ stale: null, line: "Ready. Moves on when the next flow pass launches it while a slot stays free." });
+    expect(lead(v, { error: "HTTP 502", at: "10:02" })).toMatchObject({ kind: "next", line: LEAD_UNCONFIRMED, stale: "Could not refresh the flow queue (HTTP 502), so this is the read from 10:02." });
+    expect(lead(flowView({ stale: true, queue: [offered(1, "c9")] }))).toMatchObject({ card: null, line: LEAD_UNCONFIRMED });
+    const off = issue(1, { wait: wait("manual", [at.setting("flow.launch")], { next: "a person launches it from Plan work" }) });
+    expect(lead(flowView({ stale: true, launch: "off", queue: [off] })).line).toBe("Ready, but launch is off, so nothing starts on its own. Plan work launches it now.");
+  });
+
+  it("says when the queue was read", () => {
+    const v = flowView({ queue: [issue(1)] });
+    expect(lead(v, { at: "10:02" }).fresh).toBe("Read at 10:02.");
+    expect(lead(v, { at: "10:02", refreshing: true }).fresh).toBe("Refreshing. Read at 10:02.");
+    expect(lead(v, { refreshing: true }).fresh).toBe("Refreshing.");
+    expect(lead(v).fresh).toBeNull();
+    expect(lead(null, { at: "10:02" }).fresh).toBeNull();
   });
 
   it("says why nothing can start while every issue waits", () => {
@@ -95,6 +115,30 @@ describe("queue landing summary", () => {
     expect(lead({ ...v, blocked: [blocked(4)], runs: [] }).line).toBe("Nothing can start yet: 1 issue waits on other work.");
   });
 
+  it("keeps a held next issue but drops its slot promise when the read turns stale", () => {
+    const held = lead(flowView({ queue: [starts(1)], free: 1 }));
+    const stale = lead(flowView({ queue: [starts(3), starts(1)], free: 1, stale: true }));
+    const shown = lastRead(held, stale, []);
+    expect(shown).toMatchObject({ kind: "next", next: { number: 1 }, slots: null, fresh: null, stale: stale.stale, line: LEAD_UNCONFIRMED });
+    expect(lastRead(held, held, [])).toBe(held);
+    expect(lastRead(held, lead(flowView({ queue: [starts(3)], free: 1 })), [])).toMatchObject({ next: { number: 1 }, line: LEAD_UNCONFIRMED });
+    const offer = lead(flowView({ queue: [offered(1, "c1")], free: 1 }));
+    const open = card({ id: "c1", flow: { repo: "acme/widgets", number: 1, label: "widgets#1", url: "", title: "", priority: null } as never });
+    const reordered = lead(flowView({ queue: [offered(3, "c3"), offered(1, "c1")], free: 1 }));
+    expect(lastRead(offer, reordered, [open])).toMatchObject({ next: { number: 1 }, card: "c1", line: offer.line });
+    expect(lastRead(offer, reordered, [])).toMatchObject({ next: { number: 1 }, card: null, line: LEAD_UNCONFIRMED });
+  });
+
+  it("takes a held next issue's slot claim from the newest read", () => {
+    const held = lead(flowView({ queue: [starts(1), queued(2)], free: 1 }));
+    const fullWait = wait("flowFull", [at.setting("flow.maxTickets")], { next: "a flow ticket finishes or is paused: 2 of 2 flow slots are in use" });
+    const full = lead(flowView({ queue: [issue(1, { wait: fullWait }), queued(2)], free: 0 }));
+    const waits = "Ready. Waits until a flow ticket finishes or is paused: 2 of 2 flow slots are in use.";
+    expect(lastRead(held, full, [])).toMatchObject({ next: { number: 1 }, line: waits, slots: full.slots });
+    const stale = lead(flowView({ queue: [starts(1), queued(2)], free: 1, stale: true }));
+    expect(lastRead(lastRead(held, stale, []), full, [])).toMatchObject({ stale: null, line: waits });
+  });
+
   it("covers skipped work, open runs and an empty queue", () => {
     expect(lead(flowView({ skipped: [issue(7)] }))).toMatchObject({ kind: "skipped", line: "Nothing is ready. The flow skipped 1 issue." });
     expect(lead(flowView({ runs: [run("r1", "active")] }))).toMatchObject({ kind: "runs", line: "Nothing is queued, and 1 run is open." });
@@ -102,6 +146,8 @@ describe("queue landing summary", () => {
     expect(empty.kind).toBe("empty");
     expect(empty.line).toMatch(/^The queue is empty\. .* Plan work launches one now\.$/);
     expect(empty).toMatchObject({ waiting: 0, openRuns: 0, runs: 1 });
+    expect(empty.line).not.toContain("Launch is off");
+    expect(lead(flowView({ launch: "off" })).line).toContain("Launch is off, so none would start on its own.");
   });
 
   it("tells a filter with no ready match from an empty queue", () => {

@@ -47,6 +47,7 @@ export function SelBar({ count, selecting, busy, canOptIn, canEdit, launchCount,
     if (was && (!document.activeElement || document.activeElement === document.body)) bar.current?.querySelector<HTMLElement>(`[data-act="${was}"]`)?.focus();
   }, [field]);
 
+  const once = { onKeyDown: (e: KeyboardEvent<HTMLElement>) => e.repeat && e.preventDefault() };
   const act = (label: string, name: string, ask: BulkAsk | (() => void), disabled = off, id?: SelField) => (
     <button
       type="button"
@@ -55,6 +56,7 @@ export function SelBar({ count, selecting, busy, canOptIn, canEdit, launchCount,
       data-quiet=""
       aria-label={name}
       aria-disabled={disabled || undefined}
+      {...(typeof ask !== "function" && ask.action === "launch" ? once : null)}
       onClick={() => {
         if (disabled) return;
         if (typeof ask === "function") ask();

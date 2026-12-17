@@ -10,7 +10,9 @@ import type { PaneSummary } from "../layout/registry";
 import { useOptionalComposer } from "../launch/ComposerProvider";
 import { useOptionalSettings } from "../settings/SettingsProvider";
 import { useRowMenu, type MenuSpec } from "../shell/RowMenu";
-import { useBoard, useBoardStore } from "../store/react";
+import { hmAt } from "../shell/time";
+import type { FlowRead } from "../store/store";
+import { useBoard, useBoardStore, useFlowRead } from "../store/react";
 import { RUN_ASK, useAskJump, useRunJump } from "./AskLink";
 import { isInspected, useInspector, type InspectTarget } from "./inspect";
 import { Mark, type MarkState } from "./Mark";
@@ -18,6 +20,7 @@ import { rowIn, useFocusBack, type Back } from "./focusBack";
 import { usePaneMemory } from "./memory";
 import { useNodeTarget } from "./nodeTarget";
 import { safeUrl } from "./needs";
+import { useSteady } from "./steady";
 import {
   ACTOR_SAYS,
   blockedFacts,
@@ -49,7 +52,7 @@ import "./queue.css";
 export const FLOW_OPEN_KEY = "flow:open";
 export const FLOW_OPEN: Readonly<Record<"blocked" | "skipped", boolean>> = { blocked: true, skipped: true };
 
-export const FLOW_OFF = `Flow queue is off. Nothing is queued or launched from ${FLOW_FORGE.name}; use Launch to start work.`;
+export const FLOW_OFF = `Flow queue is off. Nothing is queued or launched from ${FLOW_FORGE.name}; use Launch to start work, or set Max open tickets in the Flow settings to turn the queue on.`;
 
 function RefLink({ r, home, near }: { r: RefLike; home: string | null; near?: readonly RefLike[] }) {
   const text = refText(r, home, near);
@@ -332,8 +335,50 @@ function useFlowData() {
   return { board, snap, v: board?.flow ? snap.data : null };
 }
 
+export function freshLine(r: FlowRead): string {
+  const at = r.syncedAt ? hmAt(r.syncedAt) : "";
+  if (r.kind === "unconfigured") return "";
+  if (!r.view) return r.kind === "failed" ? "Not read yet." : "Reading the flow queue.";
+  if (!r.live) return at ? `Last read ${at}.` : "Last read.";
+  if (r.refreshing) return at ? `Refreshing. Read at ${at}.` : "Refreshing.";
+  return at ? `Read at ${at}.` : "";
+}
+
+const PH_ROWS = 3;
+
+function Placeholder({ failed }: { failed: boolean }) {
+  return (
+    <div className="fq-strip" data-read={failed ? "failed" : "first"}>
+      <section className="fq-col" data-col="ready" aria-labelledby="fq-ready-h">
+        <h3 className="fq-h" id="fq-ready-h">
+          <Mark state={failed ? "fail" : "idle"} word="Ready" />
+          <span className="fq-why meta">{failed ? "unknown" : "reading"}</span>
+        </h3>
+        {failed ? (
+          <p className="pane-note fq-empty">Unknown until the flow queue is read. Refresh to try again, or use Launch to start work now.</p>
+        ) : (
+          <ol className="fq-list" aria-hidden="true">
+            {Array.from({ length: PH_ROWS }, (_, k) => (
+              <li key={k} className="fq-ph-row">
+                <span />
+                <span className="fq-1">
+                  <span className="fq-ph-l" />
+                  <span className="fq-ph-t" />
+                </span>
+              </li>
+            ))}
+          </ol>
+        )}
+      </section>
+    </div>
+  );
+}
+
+const PRESS_ONLY = { press: true } as const;
+
 export function FlowQueue() {
-  const { board, snap, v } = useFlowData();
+  const { board, snap, v: fresh } = useFlowData();
+  const read = useFlowRead();
   const store = useBoardStore();
   useEffect(() => store.watchFlow(), [store]);
   const filter = useBoardFilter();
@@ -362,15 +407,20 @@ export function FlowQueue() {
   const pane = useRef<HTMLDivElement>(null);
   const refreshBtn = useRef<HTMLButtonElement>(null);
   const errBack: Back = () => [refreshBtn.current, rowIn(pane.current)];
+  const v = useSteady(fresh);
+  const errNow = !board?.flow ? null : snap.error ? `Could not read the flow queue: ${snap.error.message}` : fresh?.stale ? `Could not read the flow queue from ${FLOW_FORGE.name}, so this is the last read.` : null;
+  const err = useSteady(errNow, PRESS_ONLY);
 
   const cards = board?.cards;
+  const waitsNow = useMemo(() => (read.live && fresh?.enabled ? new Map(fresh.queue.map((i) => [issueId(i), i.wait ?? null] as const)) : null), [read.live, fresh]);
+  const waitOf = useSteady(waitsNow, PRESS_ONLY);
   const rows = useMemo(() => {
     if (!v?.enabled) return null;
-    const ready = v.queue.map((i, n) => ({ i, n: n + 1, node: nodeOf(v, i), external: isExternal(v, i), phase: flowPhase(v, i, ["ready"]) }));
+    const ready = v.queue.map((i, n) => ({ i, n: n + 1, node: nodeOf(v, i), external: isExternal(v, i), wait: waitOf?.get(issueId(i)) ?? null, phase: flowPhase(v, i, ["ready"]) }));
     const blocked = v.blocked.map((b) => ({ b, node: nodeOf(v, b), external: isExternal(v, b), hot: hotBlocked(v, b), phase: flowPhase(v, b, ["blocked"]) }));
     const skipped = v.skipped.map((i) => ({ i, node: nodeOf(v, i), external: isExternal(v, i), phase: flowPhase(v, i, []) }));
     return { ready, blocked, skipped };
-  }, [v]);
+  }, [v, waitOf]);
   const canSet = !!settings && settings.access !== "models";
   const show = settings?.show;
   const acts = useMemo<WaitAct | null>(() => {
@@ -441,7 +491,6 @@ export function FlowQueue() {
 
   if (!board) return <p className="pane-note">Loading the board.</p>;
 
-  const err = !board.flow ? null : snap.error ? `Could not read the flow queue: ${snap.error.message}` : v?.stale ? `Could not read the flow queue from ${FLOW_FORGE.name}, so this is the last read.` : null;
   const showErr = err && err !== closedErr ? err : null;
   const busy = snap.loading;
 
@@ -450,13 +499,25 @@ export function FlowQueue() {
     void store.refreshFlow({ force: true });
   };
 
+  const freshText = freshLine(read);
   const ctl = (
     <div className="fq-ctl">
-      {board.flow ? (
-        <button ref={refreshBtn} type="button" className="ni-btn" data-quiet="" aria-label={`Refresh the flow queue from ${FLOW_FORGE.name}`} aria-busy={busy || undefined} onClick={refresh}>
-          Refresh
-        </button>
+      {freshText ? (
+        <span className="fq-fresh meta" data-part="fresh">
+          {freshText}
+        </span>
       ) : null}
+      <button
+        ref={refreshBtn}
+        type="button"
+        className="ni-btn"
+        data-quiet=""
+        aria-label={`Refresh the flow queue from ${FLOW_FORGE.name}`}
+        aria-busy={busy || undefined}
+        onClick={refresh}
+      >
+        Refresh
+      </button>
     </div>
   );
 
@@ -466,13 +527,22 @@ export function FlowQueue() {
     </p>
   );
 
+  if (!board.flow) {
+    return (
+      <div ref={pane} className="fq-pane" data-read={read.kind}>
+        {status}
+        <p className="pane-note">{FLOW_OFF}</p>
+      </div>
+    );
+  }
+
   if (!v || !rows) {
     return (
-      <div ref={pane} className="fq-pane">
+      <div ref={pane} className="fq-pane" data-read={read.kind} aria-busy={!v && !snap.error ? true : undefined}>
         {status}
-        {board.flow ? ctl : null}
+        {ctl}
         {showErr ? <ErrStrip text={showErr} back={errBack} onClose={() => setClosedErr(showErr)} /> : null}
-        {!showErr ? <p className="pane-note">{!board.flow ? FLOW_OFF : v ? "The flow queue is not enabled." : "Reading the flow queue."}</p> : null}
+        {v ? <p className="pane-note">The flow queue is not enabled.</p> : <Placeholder failed={!!snap.error} />}
       </div>
     );
   }
@@ -485,7 +555,7 @@ export function FlowQueue() {
 
   return (
     <WaitActs.Provider value={acts}>
-    <div ref={pane} className="fq-pane">
+    <div ref={pane} className="fq-pane" data-read={read.kind} data-refreshing={read.refreshing ? "" : undefined}>
       {status}
       {ctl}
       {showErr ? <ErrStrip text={showErr} back={errBack} onClose={() => setClosedErr(showErr)} /> : null}
@@ -511,7 +581,7 @@ export function FlowQueue() {
           {readyRows.length ? (
             <ol className="fq-list" aria-label="Ready queue">
               {readyRows.map((r) => (
-                <FlowRow key={issueId(r.i)} i={r.i} n={r.n} facts={readyFacts(r.i)} node={r.node} external={r.external} wait={r.i.wait} target={r.node ? targetOf(r.node) : null} />
+                <FlowRow key={issueId(r.i)} i={r.i} n={r.n} facts={readyFacts(r.i)} node={r.node} external={r.external} wait={r.wait} target={r.node ? targetOf(r.node) : null} />
               ))}
             </ol>
           ) : (
@@ -583,16 +653,19 @@ export function useFlowShown(): boolean {
 }
 
 export function useFlowSummary(): PaneSummary {
-  const { board, v } = useFlowData();
+  const { board, snap, v } = useFlowData();
+  const read = useFlowRead();
   const filter = useBoardFilter();
   return useMemo(() => {
     if (!board) return { count: null, text: "Loading", urgency: null };
     if (!board.flow) return { count: null, text: "Off", urgency: null };
-    if (!v) return { count: null, text: "Loading", urgency: null };
+    if (!v) return { count: null, text: snap.error ? "Unread" : "Reading", urgency: null };
     if (!v.enabled) return { count: null, text: "Not enabled", urgency: null };
     const n = v.queue.filter((i) => filter.flowIssue(i, flowPhase(v, i, ["ready"]))).length;
-    return { count: filter.count(n, v.queue.length), text: slotsShort(v), urgency: null };
-  }, [board, v, filter]);
+    const count = filter.count(n, v.queue.length);
+    if (!read.live) return { count, text: read.syncedAt ? `Last read ${hmAt(read.syncedAt)}` : "Last read", urgency: null };
+    return { count, text: slotsShort(v), urgency: null };
+  }, [board, snap.error, v, filter, read.live, read.syncedAt]);
 }
 
 
