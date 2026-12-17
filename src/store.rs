@@ -2198,6 +2198,24 @@ impl Store {
         raws.iter().map(|s| Ok(serde_json::from_str(s)?)).collect()
     }
 
+    /// Every open link and every pending launch, read in one snapshot.
+    pub fn open_links_and_pending(&self) -> Result<(Vec<Link>, Vec<Pending>)> {
+        let (links, pending) = {
+            let mut conn = self.lock();
+            let tx = conn.transaction()?;
+            let links = Self::link_rows(&tx, "WHERE closed = 0", []);
+            let pending = links.and_then(|links| {
+                let mut st = tx.prepare("SELECT data FROM pending ORDER BY rowid")?;
+                let rows: rusqlite::Result<Vec<String>> = st.query_map([], |r| r.get(0))?.collect();
+                Ok((links, rows?))
+            });
+            self.crashed();
+            pending?
+        };
+        let pending = pending.iter().map(|s| Ok(serde_json::from_str(s)?)).collect::<Result<_>>()?;
+        Ok((Self::decode_links(links)?, pending))
+    }
+
     fn put_merge_wait(c: &Connection, w: &MergeWait, data: &str) -> rusqlite::Result<usize> {
         c.execute(
             "INSERT INTO merge_waits (repo, pr, data) VALUES (?1, ?2, ?3)

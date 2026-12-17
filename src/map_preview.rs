@@ -4,12 +4,13 @@ use anyhow::{Result, bail};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::board::{BOARD, Tracker, jira_origin, parse_launch_issue};
+use crate::board::{BOARD, Own, Tracker, jira_origin, parse_launch_issue};
 use crate::flow::{Fresh, OPT_IN_RUNNING};
 use crate::flow_git::{TargetPath, clean_exact_repo_path, normalize_repo_path, overlap_paths};
 use crate::flow_run::{RUN_CONFLICT_WHY, RUN_READY, RUN_SKIPPED, RUN_START, RUN_WAITING, RunState, plan_active_runs};
 use crate::jira::{JiraRef, Resolved, Verdict, browse_url, resolve};
 use crate::jira_map::{Diagnostic, JiraMapGraph, MapChild, Problem, Reading};
+use crate::store::{Link, Pending};
 use crate::wf::Wf;
 
 const DONE: &str = "done";
@@ -341,18 +342,20 @@ pub(crate) fn plan_map(graph: &JiraMapGraph, inputs: MapInputs<'_>) -> MapPlan {
 }
 
 impl Wf {
-    fn ticketed_jira(&self) -> Result<HashSet<JiraRef>> {
+    fn ticketed_jira(&self, open_links: &[Link], pending: &[Pending]) -> HashSet<JiraRef> {
         let trackers = self.config().trackers.clone();
         let on = |raw: &str| match resolve(raw, &trackers) {
             Ok(Resolved::Found(t)) => Some(ticket_ref(&t.id)),
             _ => None,
         };
-        let pending = self.store.pending_all()?;
-        let links = self.store.children(BOARD, true)?;
-        let named = links.iter().map(|l| (l.identity.issue.as_deref(), l.label.as_str())).chain(
-            pending.iter().filter(|p| p.parent == BOARD).map(|p| (p.identity.issue.as_deref(), p.label.as_str())),
-        );
-        Ok(named.filter_map(|(issue, label)| on(issue.unwrap_or(label))).collect())
+        let named = open_links
+            .iter()
+            .filter(|l| l.parent == BOARD)
+            .map(|l| (l.identity.issue.as_deref(), l.label.as_str()))
+            .chain(
+                pending.iter().filter(|p| p.parent == BOARD).map(|p| (p.identity.issue.as_deref(), p.label.as_str())),
+            );
+        named.filter_map(|(issue, label)| on(issue.unwrap_or(label))).collect()
     }
 
     pub(crate) async fn map_preview(&self, raw: &str, slots: Option<usize>) -> Result<MapPreview> {
@@ -373,14 +376,16 @@ impl Wf {
         let map = JiraRef { site, key: graph.key.clone() };
         let _pick = self.flow_lock.lock().await;
         let runs = self.flow_runs()?;
-        let mut cap_free = self.flow_room_with(&self.run_watch()?)?;
+        let (open_links, pending) = self.store.open_links_and_pending()?;
+        let counts = self.slot_counts_in(Own::default(), &self.run_watch()?, &open_links, &pending)?;
+        let mut cap_free = Self::room_left(&self.config(), &counts);
         if runs.iter().any(|r| r.state == RunState::Active) {
             let (view, ..) = self.flow_view_at(Fresh::Cached).await?;
             let mut chosen = HashSet::new();
             cap_free =
                 plan_active_runs(&runs, &view, cap_free, usize::MAX, view.conflicts.as_ref(), &mut chosen).cap_free;
         }
-        let ticketed = self.ticketed_jira()?;
+        let ticketed = self.ticketed_jira(&open_links, &pending);
         let room = slots.min(cap_free);
         let plan = plan_map(&graph, MapInputs { ticketed: &ticketed, room, serialize: cfg.serialize_file_conflicts });
         let url = graph.url.clone().unwrap_or_else(|| browse(&map));
