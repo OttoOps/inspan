@@ -1,10 +1,21 @@
-use jiff::SignedDuration;
+use std::collections::{BTreeMap, HashMap};
+
+use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::clock::parse_ts;
 use crate::store::NewIssue;
 
 pub const HISTORY_CAP: usize = 16;
+
+/// How long after its last read a report not known closed is read again.
+pub const REREAD: SignedDuration = SignedDuration::from_mins(30);
+
+/// How long after its last read a closed report is read again, so a reopen still shows.
+pub const REREAD_CLOSED: SignedDuration = SignedDuration::from_hours(6);
+
+/// The most issues one pass asks GitHub about, all under one owner, in one query.
+pub const ASKS_PER_PASS: usize = 100;
 
 /// A thread reports an issue right after filing it, so the first read of a report with no node id
 /// accepts only an issue GitHub created up to this long before the report.
@@ -91,6 +102,133 @@ impl ReportGithub {
     pub fn reopened(&self) -> bool {
         self.state == ReportState::Open && self.history.iter().any(|c| c.state == ReportState::Closed)
     }
+
+    /// When the newest read inspan kept was sent: the last verified one or the newest failed one.
+    pub fn last_read(&self) -> Option<Timestamp> {
+        let failed = self.stale.as_ref().map(|s| s.last.as_str());
+        [self.checked_at.as_deref(), failed].into_iter().flatten().filter_map(parse_ts).max()
+    }
+
+    /// Whether a read is due at `now`: at once for a report never read, and otherwise once
+    /// [`REREAD`], or [`REREAD_CLOSED`] for a closed report, has passed since the last one.
+    pub fn due(&self, now: Timestamp) -> bool {
+        let every = if self.state == ReportState::Closed { REREAD_CLOSED } else { REREAD };
+        self.last_read().is_none_or(|last| last.checked_add(every).is_ok_and(|next| next <= now))
+    }
+}
+
+/// One issue to read on GitHub: the `owner/repo` and number to ask under, and the node id a read
+/// verified, which the read asks by instead.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IssueAsk {
+    pub repo: String,
+    pub number: u64,
+    pub node: Option<String>,
+}
+
+impl IssueAsk {
+    fn of(report: &NewIssue) -> Option<IssueAsk> {
+        let (repo, number) = report.github.ask(report);
+        let (owner, name) = repo.split_once('/')?;
+        let named = crate::github_app::is_owner(owner) && crate::github_app::is_repo_name(name);
+        let fits = (1..=i32::MAX as u64).contains(&number);
+        (named && fits).then(|| IssueAsk { repo: repo.to_string(), number, node: report.github.node_id.clone() })
+    }
+
+    fn owner(&self) -> String {
+        self.repo.split('/').next().unwrap_or_default().to_ascii_lowercase()
+    }
+
+    fn identity(&self) -> String {
+        match &self.node {
+            Some(node) => format!("node {node}"),
+            None => format!("slug {}#{}", self.repo.to_ascii_lowercase(), self.number),
+        }
+    }
+}
+
+/// A pass's reads: the distinct asks to send, and for each report the ask that answers it, with
+/// the `owner/repo` and number it is asked under.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReadPlan {
+    pub asks: Vec<IssueAsk>,
+    pub reports: Vec<PlannedRead>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlannedRead {
+    pub ask: usize,
+    pub key: String,
+    pub asked: String,
+    pub number: u64,
+}
+
+impl ReadPlan {
+    /// The reads to apply, each report given its ask's outcome and sent at `at`.
+    pub fn reads(&self, outcomes: &[ReadOutcome], at: &str) -> Vec<ReportRead> {
+        self.reports
+            .iter()
+            .map(|p| ReportRead {
+                key: p.key.clone(),
+                asked: p.asked.clone(),
+                number: p.number,
+                at: at.to_string(),
+                outcome: outcomes.get(p.ask).cloned().unwrap_or(ReadOutcome::Failed),
+            })
+            .collect()
+    }
+}
+
+/// The reports due at `now`, by the owner each is asked under in name order, each owner's longest
+/// unread first. A report GitHub's query can't name, such as one numbered past GraphQL's `Int`, is
+/// left out.
+pub fn due_by_owner(reports: &[(String, NewIssue)], now: Timestamp) -> Vec<(String, Vec<Due<'_>>)> {
+    let mut owners: BTreeMap<String, Vec<Due>> = BTreeMap::new();
+    for (key, report) in reports.iter().filter(|(_, r)| r.github.due(now)) {
+        if let Some(ask) = IssueAsk::of(report) {
+            owners.entry(ask.owner()).or_default().push(Due { key, report, ask });
+        }
+    }
+    for reports in owners.values_mut() {
+        reports.sort_by(|a, b| (a.report.github.last_read(), a.key).cmp(&(b.report.github.last_read(), b.key)));
+    }
+    owners.into_iter().collect()
+}
+
+/// A report due for a read, under the key it is stored by, with what to ask.
+#[derive(Clone, Debug)]
+pub struct Due<'a> {
+    pub key: &'a str,
+    pub report: &'a NewIssue,
+    pub ask: IssueAsk,
+}
+
+/// The owner to read this pass: the first in name order after `last`, the owner read last, and the
+/// first of all after the last owner or before any read, so each owner with reports due gets a turn.
+pub fn next_owner<'d, 'a>(due: &'d [(String, Vec<Due<'a>>)], last: Option<&str>) -> Option<&'d (String, Vec<Due<'a>>)> {
+    due.iter().find(|(owner, _)| last.is_some_and(|l| owner.as_str() > l)).or_else(|| due.first())
+}
+
+/// One owner's reads for a pass. Reports that share a verified node id, or the place they are
+/// asked at, share one ask, and the plan holds at most [`ASKS_PER_PASS`] asks, the longest unread
+/// first.
+pub fn plan(reports: &[Due]) -> ReadPlan {
+    let mut plan = ReadPlan::default();
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    for d in reports {
+        let at = match seen.get(&d.ask.identity()) {
+            Some(at) => *at,
+            None if plan.asks.len() == ASKS_PER_PASS => continue,
+            None => {
+                plan.asks.push(d.ask.clone());
+                seen.insert(d.ask.identity(), plan.asks.len() - 1);
+                plan.asks.len() - 1
+            }
+        };
+        let (asked, number) = d.report.github.ask(d.report);
+        plan.reports.push(PlannedRead { ask: at, key: d.key.to_string(), asked: asked.to_string(), number });
+    }
+    plan
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -498,6 +636,104 @@ mod tests {
         assert!(applied(&mut r, &read_at("acme/gadgets", 17, "2026-11-17T15:10:00Z", other)));
         assert_eq!(r.github.state, ReportState::Closed);
         assert_eq!(r.github.stale.as_ref().map(|s| s.reason), Some(StaleReason::Identity));
+    }
+
+    fn ts(at: &str) -> Timestamp {
+        parse_ts(at).unwrap()
+    }
+
+    fn keyed(repo: &str, number: u64) -> (String, NewIssue) {
+        (format!("{repo}#{number}").to_ascii_lowercase(), report(repo, number))
+    }
+
+    fn first_plan(due: &[(String, Vec<Due>)]) -> ReadPlan {
+        plan(&next_owner(due, None).unwrap().1)
+    }
+
+    fn asked(plan: &ReadPlan) -> Vec<String> {
+        plan.asks.iter().map(|a| format!("{}#{}", a.repo, a.number)).collect()
+    }
+
+    #[test]
+    fn a_report_is_read_at_once_then_every_half_hour_and_a_closed_one_every_six_hours() {
+        let mut r = report("acme/widgets", 4);
+        assert!(r.github.due(ts(FILED)), "a report never read is due at once");
+        applied(&mut r, &found("acme/widgets", "2026-11-17T13:00:00Z", facts("I_4", "acme/widgets", 4, false)));
+        assert!(!r.github.due(ts("2026-11-17T13:29:59Z")));
+        assert!(r.github.due(ts("2026-11-17T13:30:00Z")));
+        applied(&mut r, &read("acme/widgets", "2026-11-17T13:30:00Z", ReadOutcome::Failed));
+        assert_eq!(r.github.last_read(), Some(ts("2026-11-17T13:30:00Z")), "a failed read counts as a read");
+        assert!(!r.github.due(ts("2026-11-17T13:45:00Z")));
+        applied(&mut r, &found("acme/widgets", "2026-11-17T14:00:00Z", facts("I_4", "acme/widgets", 4, true)));
+        assert!(!r.github.due(ts("2026-11-17T19:59:00Z")), "a closed report waits six hours");
+        assert!(r.github.due(ts("2026-11-17T20:00:00Z")), "and is read again, so a reopen shows");
+    }
+
+    #[test]
+    fn a_pass_reads_one_owner_and_every_owner_gets_a_turn() {
+        let reports =
+            [keyed("acme/widgets", 1), keyed("other/widgets", 2), keyed("Acme/gadgets", 3), keyed("zeta/w", 4)];
+        let due = due_by_owner(&reports, ts(FILED));
+        let owner = |last: Option<&str>| next_owner(&due, last).map(|(o, _)| o.as_str());
+        assert_eq!(asked(&first_plan(&due)), ["Acme/gadgets#3", "acme/widgets#1"], "owners match ignoring case");
+        assert_eq!(
+            [owner(None), owner(Some("acme")), owner(Some("other")), owner(Some("zeta"))],
+            [Some("acme"), Some("other"), Some("zeta"), Some("acme")]
+        );
+        assert_eq!(owner(Some("beta")), Some("other"), "the next owner after one with nothing due any more");
+        assert!(next_owner(&due_by_owner(&[], ts(FILED)), None).is_none());
+    }
+
+    #[test]
+    fn an_owner_with_more_due_than_one_query_holds_reads_the_longest_unread_first() {
+        let mut reports: Vec<(String, NewIssue)> =
+            (1..=ASKS_PER_PASS as u64 + 1).map(|n| keyed("acme/widgets", n)).collect();
+        let last = "2026-11-17T13:00:00Z";
+        let first = reports[0].1.clone();
+        applied(&mut reports[0].1, &read_at("acme/widgets", 1, last, ReadOutcome::Failed));
+        assert_ne!(reports[0].1, first);
+        let now = ts("2026-11-17T13:30:00Z");
+        let p = first_plan(&due_by_owner(&reports, now));
+        assert_eq!(p.asks.len(), ASKS_PER_PASS);
+        assert!(!p.reports.iter().any(|r| r.number == 1), "the report read last waits for the next turn");
+        for (_, r) in reports.iter_mut().filter(|(_, r)| p.asks.iter().any(|a| a.number == r.number)) {
+            let number = r.number;
+            applied(r, &read_at("acme/widgets", number, "2026-11-17T13:30:00Z", ReadOutcome::Failed));
+        }
+        assert_eq!(asked(&first_plan(&due_by_owner(&reports, now))), ["acme/widgets#1"]);
+    }
+
+    #[test]
+    fn reports_of_one_verified_node_or_one_place_share_an_ask() {
+        let mut old = keyed("acme/old", 4);
+        applied(&mut old.1, &found("acme/old", "2026-11-17T13:00:00Z", facts("I_4", "acme/new", 4, false)));
+        let mut new = keyed("acme/new", 4);
+        applied(
+            &mut new.1,
+            &read_at("acme/new", 4, "2026-11-17T13:00:00Z", ReadOutcome::Found(facts("I_4", "acme/new", 4, false))),
+        );
+        let unverified = keyed("acme/new", 5);
+        let mut again = unverified.clone();
+        again.0 = "acme/new#5 n9".into();
+        let reports = [old, new, unverified, again];
+        let p = first_plan(&due_by_owner(&reports, ts("2026-11-17T14:00:00Z")));
+        assert_eq!(p.asks.len(), 2, "{p:?}");
+        assert_eq!(p.asks.iter().filter(|a| a.node.as_deref() == Some("I_4")).count(), 1);
+        let by_key = |k: &str| p.reports.iter().find(|r| r.key == k).unwrap();
+        assert_eq!(by_key("acme/old#4").ask, by_key("acme/new#4").ask);
+        assert_eq!((by_key("acme/old#4").asked.as_str(), by_key("acme/old#4").number), ("acme/new", 4));
+        assert_eq!(by_key("acme/new#5").ask, by_key("acme/new#5 n9").ask);
+        let reads = p.reads(&[ReadOutcome::NotFound], "2026-11-17T14:00:00Z");
+        assert_eq!(reads.len(), 4);
+        assert!(reads.iter().all(|r| r.at == "2026-11-17T14:00:00Z"));
+        let missing = reads.iter().filter(|r| r.outcome == ReadOutcome::Failed).count();
+        assert_eq!(missing, 2, "an ask with no outcome reads as failed");
+    }
+
+    #[test]
+    fn a_report_graphql_cannot_name_is_never_asked() {
+        let reports = [keyed("acme/widgets", 0), keyed("acme/widgets", 1 << 31), keyed("acme/wid gets", 4)];
+        assert!(due_by_owner(&reports, ts(FILED)).is_empty());
     }
 
     #[test]

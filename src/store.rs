@@ -5062,6 +5062,15 @@ impl Store {
         self.new_issue_where("ORDER BY seq", [])
     }
 
+    /// The new issues by the key a [`ReportRead`] names them by.
+    pub fn new_issues_by_key(&self) -> Result<Vec<(String, NewIssue)>> {
+        let rows: Vec<(String, String)> = self.with(|c| {
+            let mut st = c.prepare("SELECT key, data FROM new_issues ORDER BY seq")?;
+            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()
+        })?;
+        rows.into_iter().map(|(key, d)| Ok((key, serde_json::from_str(&d)?))).collect()
+    }
+
     pub fn new_issue_update(&self, seq: i64, issue: &NewIssue) -> Result<()> {
         let s = serde_json::to_string(issue)?;
         self.with(|c| c.execute("UPDATE new_issues SET data = ?2 WHERE seq = ?1", params![seq, s]))?;

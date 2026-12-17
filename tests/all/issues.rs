@@ -1,7 +1,7 @@
 use crate::common::*;
 use inspan::board::{BOARD, LaunchArgs};
 use inspan::config::{Config, FlowConfig, OptIn};
-use inspan::fake::{Failure, FakeGitHub, Gate, Nth, Rule, github_issue, project};
+use inspan::fake::{Failure, FakeGitHub, Gate, Nth, Rule, github_issue, project, pull_request, thread};
 use inspan::github::{self, EnsureLabelOutcome, LabelSpec, LinkOutcome, UnlinkOutcome};
 use inspan::reach::ReachPoint;
 use inspan::report_state::{IssueFacts, ReadOutcome, ReportRead};
@@ -377,6 +377,210 @@ impl Drop for Srv {
             let _ = s.send(());
         }
     }
+}
+
+const CREATED: &str = "2026-11-17T11:55:00Z";
+
+fn on_github(h: &H, repo: &str, number: u64) {
+    h.github.set_issue(repo, github_issue(number, &format!("Issue {number}"), &[], CREATED));
+}
+
+async fn report_issue(h: &H, repo: &str, number: u64) {
+    result(&h.exec_as(WORKER, &format!("async () => wf.issue({{ url: '{repo}#{number}' }})")).await);
+}
+
+fn state_reads(h: &H) -> Vec<Value> {
+    h.github.calls().into_iter().filter(|c| c["operation"] == "reportStates").collect()
+}
+
+fn entry(h: &H, repo: &str, number: u64) -> Value {
+    let s = snapshot(h);
+    let all = s["newIssues"].as_array().unwrap().iter().chain(s["dismissedIssues"].as_array().unwrap());
+    all.into_iter().find(|i| i["repo"] == repo && i["number"] == number).cloned().unwrap()
+}
+
+fn states(history: &Value) -> Vec<(String, String)> {
+    let changes = history.as_array().unwrap().iter();
+    changes.map(|c| (c["state"].as_str().unwrap().into(), c["seenAt"].as_str().unwrap().into())).collect()
+}
+
+fn change(state: &str, minutes: i64) -> (String, String) {
+    (state.into(), at(minutes))
+}
+
+#[tokio::test]
+async fn a_mixed_batch_moves_only_the_reports_github_answered_for() {
+    let mut h = H::new();
+    const COVERING: &str = "mcp:worker-2";
+    h.fake.put(thread(COVERING, "idle", T0));
+    h.wf(TICKET, "join", json!({"parent": BOARD, "label": "widgets#50", "role": "ticket", "issue": "acme/widgets#50"}))
+        .await;
+    let worker =
+        json!({"parent": TICKET, "label": "#50 PR 1/2", "role": "worker", "issue": "acme/widgets#45", "part": "1/2"});
+    h.wf(COVERING, "join", worker).await;
+    h.fake.set_prs(COVERING, vec![pull_request("acme/widgets", 6, "merged")]);
+    h.tick(0).await;
+    for n in 41..=45 {
+        on_github(&h, "Acme/widgets", n);
+        report_issue(&h, "Acme/widgets", n).await;
+    }
+    h.github.update_issue("Acme/widgets", 42, json!({"state": "CLOSED", "closedAt": T0}));
+
+    h.clock.set(&at(1));
+    let gate = Gate::new();
+    h.github.fault(Rule::on("reportStates").gate(&gate));
+    let dismiss = async {
+        gate.arrived().await;
+        h.app.wf.dismiss_new_issue("n4").await.unwrap();
+        gate.release();
+    };
+    let (pass, ()) = tokio::join!(h.app.wf.reconcile(), dismiss);
+    pass.unwrap();
+    h.github.clear_faults();
+    assert_eq!(state_reads(&h).len(), 1);
+    let first = &state_reads(&h)[0]["variables"];
+    assert_eq!((first["ro0"].as_str(), first["in0"].as_u64()), (Some("Acme"), Some(41)), "{first}");
+    assert!(
+        first["id0"].is_null() && first["in4"] == 45,
+        "every report is unverified, so each is asked by slug: {first}"
+    );
+    for n in [41, 43, 45] {
+        let i = entry(&h, "Acme/widgets", n);
+        assert_eq!(i["github"]["state"], "open", "{i}");
+        assert_eq!(i["github"]["checkedAt"], at(1), "{i}");
+        assert_eq!(states(&i["github"]["history"]), [change("open", 1)], "{i}");
+    }
+    let closed = entry(&h, "Acme/widgets", 42);
+    assert_eq!(closed["github"]["state"], "closed", "closed outside inspan: {closed}");
+    assert_eq!(closed["github"]["closedAt"], T0);
+    assert_eq!(closed["dismissed"], false, "a closed report is never dismissed for you: {closed}");
+    let dismissed = entry(&h, "Acme/widgets", 44);
+    assert_eq!(dismissed["dismissed"], true, "the dismissal made during the read stands: {dismissed}");
+    assert_eq!(dismissed["github"]["state"], "open", "{dismissed}");
+    let covered = entry(&h, "Acme/widgets", 45);
+    assert_eq!(covered["coveredBy"][0]["kind"], "merged", "{covered}");
+    assert_eq!(covered["github"]["state"], "open", "a merged pull request does not close the issue: {covered}");
+
+    h.github.update_issue("Acme/widgets", 41, json!({"state": "CLOSED", "closedAt": at(10)}));
+    h.github.update_issue("Acme/widgets", 42, json!({"state": "OPEN", "closedAt": null}));
+    h.github.fault(Rule::on("reportStates.issue").target("acme/widgets#43").fail(Failure::refused("timeout")));
+    h.clock.set(&at(20));
+    h.reopen();
+    h.app.wf.reconcile().await.unwrap();
+    assert_eq!(state_reads(&h).len(), 1, "a restart keeps when each report was read, so none is read early");
+
+    h.clock.set(&at(40));
+    h.app.wf.reconcile().await.unwrap();
+    let second = &state_reads(&h)[1]["variables"];
+    let asked: Vec<&str> = (0..3).filter_map(|k| second[format!("id{k}")].as_str()).collect();
+    assert_eq!(asked.len(), 3, "the open reports, by the node the first read verified: {second}");
+    assert!(second["id3"].is_null() && second["ro0"].is_null(), "{second}");
+    let closed = entry(&h, "Acme/widgets", 41);
+    assert_eq!(closed["github"]["state"], "closed", "{closed}");
+    assert_eq!(closed["github"]["closedAt"], at(10));
+    assert_eq!(states(&closed["github"]["history"]), [change("open", 1), change("closed", 40)]);
+    assert_eq!(entry(&h, "Acme/widgets", 42)["github"]["state"], "closed", "a closed report waits its longer turn");
+    let failed = entry(&h, "Acme/widgets", 43);
+    assert_eq!(failed["github"]["state"], "open", "a failed read keeps the last known state: {failed}");
+    assert_eq!(failed["github"]["checkedAt"], at(1));
+    assert_eq!(failed["github"]["stale"], json!({"since": at(40), "last": at(40), "reason": "failed"}));
+    assert_eq!(entry(&h, "Acme/widgets", 44)["github"]["checkedAt"], at(1), "a dismissed report is not read again");
+
+    h.github.clear_faults();
+    h.clock.set(&at(361));
+    h.app.wf.reconcile().await.unwrap();
+    let reopened = entry(&h, "Acme/widgets", 42);
+    assert_eq!(reopened["github"]["state"], "open", "a reopen after the close shows: {reopened}");
+    assert_eq!(states(&reopened["github"]["history"]), [change("closed", 1), change("open", 361)]);
+    assert_eq!(reopened["github"]["closedAt"], T0, "the last close is kept");
+    let recovered = entry(&h, "Acme/widgets", 43);
+    assert_eq!((&recovered["github"]["stale"], &recovered["github"]["checkedAt"]), (&Value::Null, &json!(at(361))));
+    assert_eq!(entry(&h, "Acme/widgets", 41)["github"]["checkedAt"], at(40), "the close read at 40 waits six hours");
+    let s = snapshot(&h);
+    assert_eq!(new_ids(&s["newIssues"]), [json!("n5"), json!("n3"), json!("n2"), json!("n1")]);
+    assert_eq!(new_ids(&s["dismissedIssues"]), [json!("n4")]);
+}
+
+#[tokio::test]
+async fn reports_are_read_one_owner_a_pass_as_that_owner_and_each_owner_in_turn() {
+    let h = H::new();
+    h.github.set_identities(vec![Ok(Some("app-token".into()))]);
+    for (repo, n) in [("Acme/widgets", 41), ("Other/widgets", 42), ("acme/gadgets", 43)] {
+        on_github(&h, repo, n);
+        report_issue(&h, repo, n).await;
+    }
+    for minutes in 1..=3 {
+        h.clock.set(&at(minutes));
+        h.app.wf.reconcile().await.unwrap();
+    }
+    let reads = state_reads(&h);
+    assert_eq!(reads.len(), 2, "the third pass finds nothing due: {reads:?}");
+    let scope = |r: &Value| (r["scope"]["owner"].as_str().unwrap().to_ascii_lowercase(), r["scope"]["names"].clone());
+    assert_eq!(scope(&reads[0]), ("acme".into(), json!(["gadgets", "widgets"])));
+    assert_eq!(scope(&reads[1]), ("other".into(), json!(["widgets"])));
+    assert!(reads.iter().all(|r| r["as"] == "app-token"), "{reads:?}");
+    for (repo, n, read) in [("Acme/widgets", 41, 1), ("Other/widgets", 42, 2), ("acme/gadgets", 43, 1)] {
+        assert_eq!(entry(&h, repo, n)["github"]["checkedAt"], at(read), "{repo}#{n}");
+    }
+}
+
+#[tokio::test]
+async fn reports_github_ties_to_one_node_share_one_read_by_that_node() {
+    let h = H::new();
+    on_github(&h, "Acme/widgets", 41);
+    h.github.alias_repo("Acme/gizmos", "Acme/widgets");
+    report_issue(&h, "Acme/gizmos", 41).await;
+    report_issue(&h, "Acme/widgets", 41).await;
+    h.clock.set(&at(1));
+    h.app.wf.reconcile().await.unwrap();
+    for repo in ["Acme/gizmos", "Acme/widgets"] {
+        let i = entry(&h, repo, 41);
+        assert_eq!((&i["github"]["state"], &i["github"]["repo"]), (&json!("open"), &json!("Acme/widgets")), "{i}");
+    }
+
+    h.github.update_issue("Acme/widgets", 41, json!({"state": "CLOSED", "closedAt": at(20)}));
+    h.clock.set(&at(40));
+    h.app.wf.reconcile().await.unwrap();
+    let second = &state_reads(&h)[1]["variables"];
+    assert_eq!(second.as_object().unwrap().len(), 1, "one read by node for both reports: {second}");
+    assert_eq!(second["id0"], entry(&h, "Acme/widgets", 41)["github"]["nodeId"]);
+    for repo in ["Acme/gizmos", "Acme/widgets"] {
+        assert_eq!(entry(&h, repo, 41)["github"]["state"], "closed", "{repo}");
+    }
+}
+
+#[tokio::test]
+async fn showing_the_board_reads_nothing_from_github() {
+    let h = H::new();
+    for n in [41, 42] {
+        on_github(&h, "Acme/widgets", n);
+        report_issue(&h, "Acme/widgets", n).await;
+    }
+    let before = h.github.calls().len();
+    for _ in 0..3 {
+        snapshot(&h);
+        h.app.wf.new_issues().unwrap();
+    }
+    assert_eq!(h.github.calls().len(), before, "rendering reads only what inspan stored");
+    h.clock.set(&at(1));
+    h.app.wf.reconcile_soon().await.unwrap();
+    assert_eq!(state_reads(&h).len(), 1, "one read for every report, not one a row");
+    h.clock.set(&at(2));
+    h.app.wf.reconcile_soon().await.unwrap();
+    snapshot(&h);
+    assert_eq!(state_reads(&h).len(), 1, "a page load reads no report that is not due");
+}
+
+#[tokio::test]
+async fn with_the_reconcile_off_no_report_is_read() {
+    let config = Config::from_value(json!({"board": {"reconcileIdleMinutes": 0}})).unwrap();
+    let h = H::build(Vec::new(), config);
+    on_github(&h, "Acme/widgets", 41);
+    report_issue(&h, "Acme/widgets", 41).await;
+    h.tick(1).await;
+    h.app.wf.reconcile_soon().await.unwrap();
+    assert_eq!(state_reads(&h), Vec::<Value>::new());
+    assert_eq!(entry(&h, "Acme/widgets", 41)["github"]["state"], "unknown");
 }
 
 async fn start(h: H) -> Srv {

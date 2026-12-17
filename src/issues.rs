@@ -15,7 +15,7 @@ use crate::github::{
 };
 use crate::harness::ReadThread;
 use crate::open_issue::{IssueAt, Settled};
-use crate::report_state::{ReportGithub, ReportRead};
+use crate::report_state::{self, ReportGithub, ReportRead};
 use crate::store::NewIssue;
 use crate::wf::{NO_CALLER, Wf};
 
@@ -2877,10 +2877,10 @@ impl Wf {
         let coverage = self.worker_coverage()?;
         let (mut open, mut dismissed) = (Vec::new(), Vec::new());
         for (seq, i) in self.store.new_issues()?.into_iter().rev() {
-            let slug = format!("{}#{}", i.repo, i.number).to_ascii_lowercase();
-            if tickets.contains(&slug) || tickets.contains(&i.label.to_ascii_lowercase()) {
+            if ticketed(&tickets, &i) {
                 continue;
             }
+            let slug = format!("{}#{}", i.repo, i.number).to_ascii_lowercase();
             let covered_by = coverage
                 .iter()
                 .filter(|(issue, ..)| self.same_issue_slug(issue, &slug))
@@ -2951,6 +2951,32 @@ impl Wf {
         failed.map_or(Ok(changed), Err)
     }
 
+    /// Read on GitHub the state of the reports New issues lists as open, one owner's due reports
+    /// a pass, and apply what came back. A read that fails still marks each report it asked about
+    /// stale, which also moves it to the back of the line. Returns how many reads changed a report.
+    pub(crate) async fn read_report_states(&self) -> Result<usize> {
+        let tickets = self.ticket_keys()?;
+        let mut reports = self.store.new_issues_by_key()?;
+        reports.retain(|(_, i)| i.dismissed_at.is_none() && !ticketed(&tickets, i));
+        let due = report_state::due_by_owner(&reports, self.clock.now());
+        let last = self.report_owner.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let Some((owner, due)) = report_state::next_owner(&due, last.as_deref()) else { return Ok(0) };
+        *self.report_owner.lock().unwrap_or_else(|e| e.into_inner()) = Some(owner.clone());
+        let plan = report_state::plan(due);
+        let at = self.now();
+        let (outcomes, failed) = match self.host.issue_states(&plan.asks).await {
+            Ok(outcomes) if outcomes.len() == plan.asks.len() => (outcomes, None),
+            Ok(outcomes) if outcomes.is_empty() => return Ok(0),
+            Ok(outcomes) => {
+                let why = anyhow!("GitHub returned {} reads for {} reported issues", outcomes.len(), plan.asks.len());
+                (Vec::new(), Some(why))
+            }
+            Err(e) => (Vec::new(), Some(e)),
+        };
+        let changed = self.apply_report_reads(&plan.reads(&outcomes, &at)).await?;
+        failed.map_or(Ok(changed), Err)
+    }
+
     pub async fn restore_new_issue(&self, id: &str) -> Result<Value> {
         let _g = self.lock.lock().await;
         let (seq, mut i) = self.new_issue_row(id)?;
@@ -2963,6 +2989,11 @@ impl Wf {
         self.changed();
         Ok(json!({"id": id, "dismissed": false}))
     }
+}
+
+fn ticketed(tickets: &HashSet<String>, i: &NewIssue) -> bool {
+    tickets.contains(&format!("{}#{}", i.repo, i.number).to_ascii_lowercase())
+        || tickets.contains(&i.label.to_ascii_lowercase())
 }
 
 pub(crate) const STATUS_BACKLOG: &str = "Backlog";
