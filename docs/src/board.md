@@ -2848,9 +2848,11 @@ label, ignoring case. The label leaves out the owner, so an issue in another
 owner's repo of the same name counts as having that ticket. If a ticket's
 launch ends before the ticket joins, dropped by hand, by `inspan doctor
 --repair`, or because its thread was archived, deleted, settled or ended
-badly, the first entry comes back on the list with its id, time, thread,
+badly, the entry it took off the list comes back with its id, time, thread,
 dismissal and `github` record, unless another open ticket or launch names the
-issue, and the board note about the drop says so, as
+issue, and the board note about the drop says so. That is the entry launched
+last at the issue's address, unless a read showed it was another issue than
+the one the launch names, as
 [ADR 0075](https://github.com/OttoOps/inspan/blob/main/docs/adr/0075-return-a-launched-report-when-its-launch-ends-or-its-issue-reopens.md)
 describes. A retry keeps it launched. An entry an older release left launched
 after such a drop comes back when the issue is reported again. Reporting an
@@ -3001,7 +3003,8 @@ number, under both the entry's own slug and the one GitHub last gave, and
 evidence that recorded another GitHub node id at that address is left out,
 so a new repository that takes a renamed one's old name doesn't borrow its
 issues' work. A pull request from a thread inspan did not launch takes the
-node id of the entry its thread reported.
+node id of the entry its thread reported, and a flow launch card records the
+node id of the issue it offers.
 
 `counts.newIssues` in `/api/state` counts only the `triage` entries. The list
 keeps every entry it had, so a routed or closed one stays findable. A board

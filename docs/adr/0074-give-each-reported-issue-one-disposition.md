@@ -81,8 +81,8 @@ worker finished without one. Evidence matches a report by its lowercased
 repository and number, under both the slug the report was filed with and the
 one GitHub last gave. Evidence that recorded a different GitHub node id at
 that address is left out, so when a new repository takes a renamed one's old
-name, its issues don't borrow the old issues' work. Tickets, workers, cards,
-flow runs and the flow queue record node ids, and a pull request from a
+name, its issues don't borrow the old issues' work. Tickets, workers, cards
+(flow launch cards included), flow runs and the flow queue record node ids, and a pull request from a
 thread inspan did not launch takes the node id of the report its thread
 filed. The flow queue and the flow's parent holds are the inputs that came
 only from a GitHub scan, so each flow pass saves the issue keys it holds in
