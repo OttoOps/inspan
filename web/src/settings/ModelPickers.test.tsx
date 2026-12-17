@@ -314,6 +314,33 @@ describe("launch overrides", () => {
     expect(putProjectModel).toHaveBeenCalledWith("ticket", "p2", { mode: "model", provider: "codex-1", model: "gpt", effort: "medium" }, 1, "s1");
   });
 
+  it("names the preview project and keeps a Worker draft when clearing Ticket changes repository casing", async () => {
+    const user = userEvent.setup();
+    const projects = [{ id: "p2", title: "widgets" }, { id: "p3", title: "widgets" }];
+    const other = target("project", "p3", { label: "widgets · p3" });
+    const ticketChoice = role(checked, choice({ mode: "pool", pool: "fast", source: "user repo override" }));
+    const saved = target("repo", "Acme/Widgets", { projects, ticket: ticketChoice });
+    const cleared = target("repo", "acme/widgets", { projects, ticket: role(checked) });
+    const before = models({ launchOverrides: { targets: [entry, other, saved], problems: [] } });
+    const after = models({ modelsRev: 2, launchOverrides: { targets: [entry, other, cleared], problems: [] } });
+    const clearRepoModel = vi.fn(async () => after);
+    const putRepoModel = vi.fn(async () => after);
+    const { serve } = await setup({}, { clearRepoModel, putRepoModel }, before);
+    await user.click(screen.getByText("Repository and project overrides (3)"));
+    await user.click(screen.getByRole("button", { name: /^Acme\/Widgets/ }));
+    expect(screen.getByText(/Preview for widgets · p2. Other worktrees can inherit different choices/)).toBeVisible();
+    expect(ticket().getByText(/After clearing .*sonnet · .inspan.json/)).toBeVisible();
+    const worker = () => within(screen.getByRole("group", { name: "Worker" }));
+    await user.click(worker().getByRole("button", { name: "Pool" }));
+    await user.selectOptions(worker().getByLabelText("Pool"), "mix");
+    serve(after);
+    await user.click(ticket().getByText("Clear ticket"));
+    expect(clearRepoModel).toHaveBeenCalledExactlyOnceWith("ticket", "Acme/Widgets", 1, "s1");
+    expect(worker().getByLabelText("Pool")).toHaveValue("mix");
+    await user.click(worker().getByText("Save worker"));
+    expect(putRepoModel).toHaveBeenCalledExactlyOnceWith("worker", "acme/widgets", { mode: "pool", pool: "mix" }, 2, "s1");
+  });
+
   it("keeps a draft on its original revision through refresh and requires a retry after 409", async () => {
     const user = userEvent.setup();
     const fresh = { ...view, modelsRev: 4, modelsSession: "s2" };
