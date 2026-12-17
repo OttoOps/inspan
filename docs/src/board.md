@@ -899,6 +899,21 @@ could not be read, a single note under the results lists the forms Launch
 takes. The screen reader announcement gives the same short reasons in one
 sentence.
 
+A new launch puts its rows at the top of Launch results and keeps every
+line of earlier launches that is still open: a line the board's model is
+still resolving, and a question you have not answered. They move under
+**Earlier launches**, keep the This launch only pair they were sent with,
+and keep resolving, until each one settles or you dismiss it. Under each
+open line is when you sent it and any pair it carries, such as
+`Sent 2:04:31 PM · This launch only: Ticket: pool claude`, so lines from
+different launches can be told apart. When you send the same batch again
+while the board's model is still on it, the model carries on with the first
+batch, and by its next status check the drawer shows each of the model's
+lines once, a question keeping the answer you were typing. The lines of
+earlier launches that already launched or failed leave the list. **Dismiss**
+on a resolving line stops the drawer from following it, but the board's
+model still works on it and may launch it.
+
   Before you launch, two badges show which models the launch will use:
   **Ticket** for the ticket thread and **Worker** for its PR workers. Each
   shows a pool name, or a short model name and its effort. Hover, focus or
@@ -1363,9 +1378,10 @@ choices. Everything works by tap and keyboard, with no hover.
 The choices apply to every line of that launch and are kept with each line:
 a line the board's model resolves later, and the answer you give to a line's
 clarifying question, launch with the pair the line was sent with, even after
-the editor has moved on. A launch with no failed line clears the choices it
-was sent with, unless you changed them since, and so does closing the
-drawer, so the next launch uses your saved settings. A launch you asked for
+the editor has moved on or a later launch has started. A launch with no
+failed line clears the choices it was sent with, unless you changed them
+since, and so does closing the drawer, so the next launch uses your saved
+settings. A launch you asked for
 while dictation was still transcribing keeps the choices you had when you
 asked. If you change the issues or pick another project before the
 transcript comes in, or a Flow queue or graph row's Launch action adds an
