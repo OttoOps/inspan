@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.98.0](https://github.com/OttoOps/inspan/compare/v0.97.0...v0.98.0) - 2026-12-17
+
+### Added
+
+- *(flow)* explain each waiting queue item
+- *(web)* lead Flow runs with open runs
+- *(web)* plan issues from Queue's Plan work
+- add the TypeSafe section to Settings
+- add TypeSafe key routes for Settings
+- override ticket and worker models per launch
+- *(issues)* record reported issue GitHub state
+
+### Fixed
+
+- allow worker refreshes on the same issue
+- keep worker rejoins on their own issue
+- guard worker bindings and launch recovery
+- verify ticket joins and pin retry identity
+- match ticket reservations and retry safely
+- verify launch identity and retry selections
+- enforce model choices across ticket joins
+- *(issues)* restore a filed issue only by node
+- *(issues)* ignore reads from the filing second
+- *(issues)* follow a read by node, not before filing
+- *(issues)* apply reads only where they asked
+- *(issues)* match reports by node and keep order
+- *(issues)* tighten report identity and staleness
+
+### Other
+
+- document the TypeSafe key in Settings
+
 ## [0.97.0](https://github.com/OttoOps/inspan/compare/v0.96.0...v0.97.0) - 2026-12-17
 
 ### Added
