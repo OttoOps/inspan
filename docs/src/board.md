@@ -2759,25 +2759,29 @@ describes:
 |---|---|
 | `state` | `open`, `closed` or `unknown`. An entry that no read has checked is `unknown`, and so is every entry filed before inspan kept this record |
 | `checkedAt` | the ISO time of the read that last checked the issue, or `null`. The entry's `checkedAtLocal` gives the same time on the local clock |
-| `stale` | `{since, reason}` while reads after `checkedAt` have not checked the issue, else `null`. `since` is when the first of those reads was sent. `reason` is the kind of the newest: `failed` when the read failed or came back incomplete, `notFound` when GitHub could not find the issue, as when it was deleted or access to it was lost, or `identity` when GitHub answered about another issue |
+| `stale` | `{since, last, reason}` while reads after `checkedAt` have not checked the issue, else `null`. `since` is when the first of those reads was sent, and `last` when the newest was. `reason` is the kind of the newest: `failed` when the read failed or came back incomplete, `notFound` when GitHub could not find the issue, as when it was deleted or access to it was lost, or `identity` when GitHub answered about another issue |
 | `nodeId`, `repoId` | GitHub's node ids for the issue and its repository, from the first read that checked it |
-| `repo` | the `owner/repo` GitHub gave at the last check. After a rename or transfer it differs from the entry's `repo` |
+| `repo`, `number` | the `owner/repo` and number GitHub gave at the last check. After a rename or transfer they differ from the entry's own |
 | `closedAt` | GitHub's close time at the last close inspan saw. It stays when the issue reopens |
 | `history` | each state change inspan saw, oldest first, as `{state, seenAt}`, up to the last 16 |
 
 Only a read that checks the issue changes `state`, so nothing but GitHub's own
 answer about this issue marks an entry closed. Once inspan has the issue's node
 id, a read checks the issue only when it returns that id. Before then, the read
-has to name the entry's `repo` or the `github.repo` an earlier read gave,
-return the same number, and describe an issue GitHub created no more than five
-minutes after the report. That lets inspan follow a rename through GitHub's
-redirect, while an issue in another owner's repo of the same name, or in a repo
-that took the name later, stays a different issue. A read that fails, can't
-find the issue, or answers about another issue keeps the last known state and
-sets `stale`, and a read sent before the last one that checked the issue
-changes nothing, so reads that finish out of order never move the state back.
-Launching, dismissing and restoring an entry keep its `github`, and so does a
-restart. inspan doesn't read issue state from GitHub yet, so every entry reads
+has to name the entry's own `repo` and number and describe an issue GitHub
+created in the hour before the report, with a minute's allowance for a clock
+behind GitHub's. That lets inspan follow a rename through GitHub's redirect,
+while an issue in another owner's repo of the same name, in a repo renamed into
+the name, or filed under a name reused later stays a different issue. An issue
+reported more than an hour after it was filed can't be checked this way, so its
+entry stays `unknown`. A read that fails, can't find the issue, or answers
+about another issue keeps the last known state and sets `stale`, and a checked
+read clears `stale` only when no failed read was sent after it. A read sent no
+later than the last one that checked the issue changes nothing, so reads that
+finish out of order never move the state back. Launching, dismissing and
+restoring an entry keep its `github`, and so does a restart. Launching an entry
+inspan has checked also hands the launch the node id, so the launch stops when
+GitHub can't confirm that the entry's `repo#n` still names that issue. inspan doesn't read issue state from GitHub yet, so every entry reads
 `unknown` until a later release adds that read.
 
 A covered entry's row carries a badge for each worker in `coveredBy`, with a

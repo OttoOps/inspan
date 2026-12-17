@@ -7,4 +7,4 @@ import type { ReportState } from "./ReportState";
  * What inspan last verified on GitHub about a reported issue. A report that no read has
  * verified, a legacy one included, is `unknown`.
  */
-export type ReportGithub = { state: ReportState, checkedAt: string | null, stale: ReportStale | null, nodeId: string | null, repoId: string | null, repo: string | null, closedAt: string | null, history: Array<ReportChange>, };
+export type ReportGithub = { state: ReportState, checkedAt: string | null, stale: ReportStale | null, nodeId: string | null, repoId: string | null, repo: string | null, number: number | null, closedAt: string | null, history: Array<ReportChange>, };

@@ -920,6 +920,9 @@ pub struct NewIssue {
     pub github: ReportGithub,
 }
 
+/// The reports on the new issues, by id, and the launched ones.
+pub type Reports = (Vec<(i64, NewIssue)>, Vec<NewIssue>);
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum LooseSource {
@@ -5070,12 +5073,16 @@ impl Store {
     }
 
     /// Take a launched issue off the new issues, keeping which thread reported it so that thread's
-    /// pull request for it still reaches the board.
+    /// pull request for it still reaches the board. A report an older release launched and then
+    /// took again keeps both: the first stays under the key, the later one beside it under its id.
     pub fn new_issue_launch(&self, key: &str) -> Result<bool> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         tx.execute(
-            "INSERT OR REPLACE INTO launched_reports (key, data, seq) SELECT key, data, seq FROM new_issues WHERE key = ?1",
+            "INSERT OR REPLACE INTO launched_reports (key, data, seq)
+             SELECT CASE WHEN EXISTS (SELECT 1 FROM launched_reports l WHERE l.key = n.key)
+                         THEN n.key || ' n' || n.seq ELSE n.key END, n.data, n.seq
+             FROM new_issues n WHERE n.key = ?1",
             [key],
         )?;
         let n = tx.execute("DELETE FROM new_issues WHERE key = ?1", [key])?;
@@ -5130,11 +5137,22 @@ impl Store {
     }
 
     pub fn launched_reports(&self) -> Result<Vec<NewIssue>> {
-        let raws: Vec<String> = self.with(|c| {
+        Ok(self.reports()?.1)
+    }
+
+    /// The reports on the new issues, by id, and the launched ones, read together so a report
+    /// moving between the two is in exactly one.
+    pub fn reports(&self) -> Result<Reports> {
+        let (fresh, launched): (Vec<(i64, String)>, Vec<String>) = self.with(|c| {
+            let mut st = c.prepare("SELECT seq, data FROM new_issues ORDER BY seq")?;
+            let fresh = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
             let mut st = c.prepare("SELECT data FROM launched_reports ORDER BY rowid")?;
-            st.query_map([], |r| r.get(0))?.collect()
+            let launched = st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+            Ok((fresh, launched))
         })?;
-        raws.iter().map(|s| Ok(serde_json::from_str(s)?)).collect()
+        let fresh = fresh.into_iter().map(|(seq, d)| Ok((seq, serde_json::from_str(&d)?))).collect::<Result<_>>()?;
+        let launched = launched.iter().map(|d| Ok(serde_json::from_str(d)?)).collect::<Result<_>>()?;
+        Ok((fresh, launched))
     }
 
     pub fn pairing_token_insert(
@@ -5409,6 +5427,25 @@ mod tests {
         assert!(fresh > 3, "a report launched before ids were kept comes back under a new one: {fresh}");
         assert!(store.launched_reports().unwrap().is_empty());
         assert_eq!(store.new_issue_restore_launched("acme/widgets#6").unwrap(), None);
+    }
+
+    #[test]
+    fn relaunching_a_report_an_older_release_launched_twice_keeps_the_first() {
+        let store = Store::open_memory().unwrap();
+        let first = legacy_report(4).replace("th-a", "th-first");
+        let later = legacy_report(4).replace("th-a", "th-later");
+        store
+            .with(|c| {
+                c.execute("INSERT INTO launched_reports (key, data, seq) VALUES ('acme/widgets#4', ?1, 2)", [&first])?;
+                c.execute("INSERT INTO new_issues (seq, key, data) VALUES (7, 'acme/widgets#4', ?1)", [&later])
+            })
+            .unwrap();
+        assert!(store.new_issue_launch("acme/widgets#4").unwrap());
+        let threads: Vec<String> = store.launched_reports().unwrap().into_iter().map(|i| i.thread).collect();
+        assert_eq!(threads, ["th-first", "th-later"]);
+        let (seq, back) = store.new_issue_restore_launched("acme/widgets#4").unwrap().unwrap();
+        assert_eq!((seq, back.thread.as_str()), (2, "th-first"));
+        assert_eq!(store.launched_reports().unwrap().len(), 1, "the later report stays launched");
     }
 
     #[test]

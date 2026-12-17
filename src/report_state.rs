@@ -6,9 +6,12 @@ use crate::store::NewIssue;
 
 pub const HISTORY_CAP: usize = 16;
 
-/// How far a reporting machine's clock may run behind GitHub's: an issue GitHub says was created
-/// up to this long after its report still counts as the reported issue.
-pub const CLOCK_SKEW: SignedDuration = SignedDuration::from_mins(5);
+/// A thread reports an issue right after filing it, so the first read of a report with no node id
+/// accepts only an issue GitHub created up to this long before the report.
+pub const FILED_BEFORE: SignedDuration = SignedDuration::from_hours(1);
+
+/// How far a reporting machine's clock may run behind GitHub's.
+pub const CLOCK_SKEW: SignedDuration = SignedDuration::from_mins(1);
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -34,6 +37,7 @@ pub enum StaleReason {
 #[serde(rename_all = "camelCase")]
 pub struct ReportStale {
     pub since: String,
+    pub last: String,
     pub reason: StaleReason,
 }
 
@@ -64,16 +68,21 @@ pub struct ReportGithub {
     #[serde(default)]
     pub repo: Option<String>,
     #[serde(default)]
+    pub number: Option<u64>,
+    #[serde(default)]
     pub closed_at: Option<String>,
     #[serde(default)]
     pub history: Vec<ReportChange>,
 }
 
 impl ReportGithub {
-    /// The `owner/repo` to ask GitHub under: where GitHub last placed the issue, else where it was
-    /// reported.
-    pub fn ask_repo<'a>(&'a self, report: &'a NewIssue) -> &'a str {
-        self.repo.as_deref().unwrap_or(&report.repo)
+    /// The `owner/repo` and number to ask GitHub under: where GitHub last placed the issue, else
+    /// where it was reported.
+    pub fn ask<'a>(&'a self, report: &'a NewIssue) -> (&'a str, u64) {
+        match (&self.repo, self.number) {
+            (Some(repo), Some(number)) => (repo, number),
+            _ => (&report.repo, report.number),
+        }
     }
 
     /// Whether the issue is open again after a verified close.
@@ -112,24 +121,26 @@ pub struct ReportRead {
 
 fn named(report: &NewIssue, asked: &str) -> bool {
     asked.eq_ignore_ascii_case(&report.repo)
-        || report.github.repo.as_deref().is_some_and(|r| r.eq_ignore_ascii_case(asked))
 }
 
-fn filed_by(created_at: &str, reported_at: &str) -> bool {
-    match (parse_ts(created_at), parse_ts(reported_at).and_then(|t| t.checked_add(CLOCK_SKEW).ok())) {
-        (Some(created), Some(latest)) => created <= latest,
+fn filed_just_before(created_at: &str, reported_at: &str) -> bool {
+    let (Some(created), Some(reported)) = (parse_ts(created_at), parse_ts(reported_at)) else { return false };
+    match (reported.checked_sub(FILED_BEFORE), reported.checked_add(CLOCK_SKEW)) {
+        (Ok(earliest), Ok(latest)) => earliest <= created && created <= latest,
         _ => false,
     }
 }
 
 /// Whether `facts` describe the reported issue. A verified node id decides alone. Without one, the
-/// read must name the report's repository or the one GitHub last placed it in, give the same
-/// number, and describe an issue created before it was reported, so a slug reused since names
-/// another issue.
+/// read must name the report's own repository, give its number, and describe an issue GitHub
+/// created in the hour before the report, so another owner's repository, a repository renamed into
+/// the slug and an issue filed at a reused slug all read as another issue.
 pub fn same_issue(report: &NewIssue, asked: &str, facts: &IssueFacts) -> bool {
     match &report.github.node_id {
         Some(id) => *id == facts.node_id,
-        None => named(report, asked) && facts.number == report.number && filed_by(&facts.created_at, &report.at),
+        None => {
+            named(report, asked) && facts.number == report.number && filed_just_before(&facts.created_at, &report.at)
+        }
     }
 }
 
@@ -141,21 +152,41 @@ fn older(at: &str, than: Option<&str>) -> bool {
     }
 }
 
+fn newer(at: &str, than: Option<&str>) -> bool {
+    match (parse_ts(at), than.and_then(parse_ts)) {
+        (Some(a), Some(b)) => a > b,
+        (Some(_), None) => true,
+        (None, _) => false,
+    }
+}
+
 fn mark_stale(g: &mut ReportGithub, reason: StaleReason, at: &str) {
+    let at = at.to_string();
     g.stale = Some(match g.stale.take() {
-        Some(s) if older(at, Some(&s.since)) => ReportStale { since: at.to_string(), reason: s.reason },
-        Some(s) => ReportStale { since: s.since, reason },
-        None => ReportStale { since: at.to_string(), reason },
+        None => ReportStale { since: at.clone(), last: at, reason },
+        Some(s) => {
+            let since = if older(&at, Some(&s.since)) { at.clone() } else { s.since };
+            if older(&at, Some(&s.last)) {
+                ReportStale { since, last: s.last, reason: s.reason }
+            } else {
+                ReportStale { since, last: at, reason }
+            }
+        }
     });
 }
 
+fn after_verified(stale: ReportStale, at: &str) -> Option<ReportStale> {
+    newer(&stale.last, Some(at)).then(|| ReportStale { since: stale.last.clone(), ..stale })
+}
+
 /// The report's GitHub record after `read`, or `None` when the read changes nothing. A read sent
-/// before the last verified one is ignored. A failed read, an issue GitHub cannot find and an
-/// answer that names another issue keep the last known state and mark it stale; only a verified
-/// read moves the state, so nothing but GitHub's own answer about this issue proves it closed.
+/// no later than the last verified one is ignored, since reads sent in the same second can't be
+/// ordered. A failed read, an issue GitHub cannot find and an answer that names another issue keep
+/// the last known state and mark it stale; only a verified read moves the state, so nothing but
+/// GitHub's own answer about this issue proves it closed.
 pub fn apply(report: &NewIssue, read: &ReportRead) -> Option<ReportGithub> {
     let mut g = report.github.clone();
-    if older(&read.at, g.checked_at.as_deref()) {
+    if !newer(&read.at, g.checked_at.as_deref()) {
         return None;
     }
     match &read.outcome {
@@ -164,8 +195,9 @@ pub fn apply(report: &NewIssue, read: &ReportRead) -> Option<ReportGithub> {
             g.node_id = Some(f.node_id.clone());
             g.repo_id = Some(f.repo_id.clone());
             g.repo = Some(f.repo.clone());
+            g.number = Some(f.number);
             g.checked_at = Some(read.at.clone());
-            g.stale = g.stale.filter(|s| older(&read.at, Some(&s.since)));
+            g.stale = g.stale.and_then(|s| after_verified(s, &read.at));
             if f.closed {
                 g.closed_at = f.closed_at.clone().or(g.closed_at);
             }
@@ -264,7 +296,8 @@ mod tests {
             assert!(applied(&mut r, &read("acme/widgets", at, outcome)));
             assert_eq!(r.github.state, ReportState::Closed);
             assert_eq!(r.github.checked_at, before.checked_at);
-            assert_eq!(r.github.stale, Some(ReportStale { since: "2026-11-17T13:10:00Z".into(), reason }));
+            let since = "2026-11-17T13:10:00Z".into();
+            assert_eq!(r.github.stale, Some(ReportStale { since, last: at.into(), reason }));
         }
         assert!(!applied(&mut r, &read("acme/widgets", "2026-11-17T13:20:00Z", ReadOutcome::NotFound)));
         assert!(applied(&mut r, &found("acme/widgets", "2026-11-17T13:30:00Z", facts("I_4", "acme/widgets", 4, true))));
@@ -286,6 +319,8 @@ mod tests {
         applied(&mut r, &found("acme/widgets", "2026-11-17T13:00:00Z", facts("I_4", "acme/widgets", 4, false)));
         let old = found("acme/widgets", "2026-11-17T12:50:00Z", facts("I_4", "acme/widgets", 4, true));
         assert!(!applied(&mut r, &old));
+        let same_second = found("acme/widgets", "2026-11-17T13:00:00Z", facts("I_4", "acme/widgets", 4, true));
+        assert!(!applied(&mut r, &same_second), "a read sent in the same second can't be ordered");
         assert!(!applied(&mut r, &read("acme/widgets", "2026-11-17T12:50:00Z", ReadOutcome::Failed)));
         assert!(!applied(&mut r, &read("acme/widgets", "not a time", ReadOutcome::Failed)));
         assert_eq!(r.github.state, ReportState::Open);
@@ -294,10 +329,19 @@ mod tests {
     #[test]
     fn a_verified_read_older_than_a_newer_failure_keeps_it_stale() {
         let mut r = report("acme/widgets", 4);
-        applied(&mut r, &read("acme/widgets", "2026-11-17T13:10:00Z", ReadOutcome::Failed));
-        applied(&mut r, &found("acme/widgets", "2026-11-17T13:00:00Z", facts("I_4", "acme/widgets", 4, false)));
+        applied(&mut r, &read("acme/widgets", "2026-11-17T13:20:00Z", ReadOutcome::NotFound));
+        applied(&mut r, &read("acme/widgets", "2026-11-17T13:00:00Z", ReadOutcome::Failed));
+        let stale = |since: &str| ReportStale {
+            since: since.into(),
+            last: "2026-11-17T13:20:00Z".into(),
+            reason: StaleReason::NotFound,
+        };
+        assert_eq!(r.github.stale, Some(stale("2026-11-17T13:00:00Z")), "the newest failure names the reason");
+        applied(&mut r, &found("acme/widgets", "2026-11-17T13:10:00Z", facts("I_4", "acme/widgets", 4, false)));
         assert_eq!(r.github.state, ReportState::Open);
-        assert_eq!(r.github.stale.as_ref().map(|s| s.since.as_str()), Some("2026-11-17T13:10:00Z"));
+        assert_eq!(r.github.stale, Some(stale("2026-11-17T13:20:00Z")));
+        applied(&mut r, &found("acme/widgets", "2026-11-17T13:30:00Z", facts("I_4", "acme/widgets", 4, false)));
+        assert_eq!(r.github.stale, None);
     }
 
     #[test]
@@ -335,7 +379,7 @@ mod tests {
         let redirected = found("acme/old", "2026-11-17T13:00:00Z", facts("I_4", "acme/new", 4, false));
         assert!(applied(&mut r, &redirected));
         assert_eq!(r.github.repo.as_deref(), Some("acme/new"));
-        assert_eq!(r.github.ask_repo(&r), "acme/new");
+        assert_eq!(r.github.ask(&r), ("acme/new", 4));
         let renamed = found("acme/new", "2026-11-17T14:00:00Z", facts("I_4", "acme/new", 4, true));
         assert!(applied(&mut r, &renamed));
         assert_eq!(r.github.state, ReportState::Closed);
@@ -361,13 +405,23 @@ mod tests {
         assert_eq!(verified.github.stale.as_ref().map(|s| s.reason), Some(StaleReason::Identity));
 
         let mut legacy = report("acme/widgets", 4);
-        let mut later = facts("I_new4", "acme/widgets", 4, true);
-        later.created_at = "2026-11-17T12:06:00Z".into();
-        assert!(applied(&mut legacy, &found("acme/widgets", "2026-11-17T14:00:00Z", later.clone())));
-        assert_eq!(legacy.github.state, ReportState::Unknown, "an issue created after the report is not it");
-        later.created_at = "2026-11-17T12:04:00Z".into();
-        assert!(applied(&mut legacy, &found("acme/widgets", "2026-11-17T14:10:00Z", later)));
-        assert_eq!(legacy.github.state, ReportState::Closed, "a clock a few minutes behind GitHub's still verifies");
+        let mut other = facts("I_new4", "acme/widgets", 4, true);
+        for (created, at, why) in [
+            ("2026-11-17T12:02:00Z", "2026-11-17T14:00:00Z", "an issue created after the report is not it"),
+            (
+                "2026-11-17T10:59:00Z",
+                "2026-11-17T14:10:00Z",
+                "an issue from a repository renamed into the slug is not it",
+            ),
+        ] {
+            other.created_at = created.into();
+            assert!(applied(&mut legacy, &found("acme/widgets", at, other.clone())));
+            assert_eq!(legacy.github.state, ReportState::Unknown, "{why}");
+            assert_eq!(legacy.github.node_id, None, "{why}");
+        }
+        other.created_at = "2026-11-17T12:00:40Z".into();
+        assert!(applied(&mut legacy, &found("acme/widgets", "2026-11-17T14:20:00Z", other)));
+        assert_eq!(legacy.github.state, ReportState::Closed, "a clock seconds behind GitHub's still verifies");
     }
 
     #[test]
@@ -377,7 +431,7 @@ mod tests {
         let moved = found("acme/gadgets", "2026-11-17T14:00:00Z", facts("I_4", "acme/gadgets", 17, true));
         assert!(applied(&mut r, &moved));
         assert_eq!(r.github.state, ReportState::Closed);
-        assert_eq!(r.github.repo.as_deref(), Some("acme/gadgets"));
+        assert_eq!(r.github.ask(&r), ("acme/gadgets", 17));
         let other_number = found("acme/widgets", "2026-11-17T15:00:00Z", facts("I_5", "acme/widgets", 4, false));
         assert!(applied(&mut r, &other_number));
         assert_eq!(r.github.state, ReportState::Closed);

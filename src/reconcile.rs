@@ -1834,9 +1834,9 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
     /// The link of the thread behind a loose row: for a pull request found by its closing
     /// reference, the thread that reported the issue it closes, else the thread that reported it.
     fn loose_thread_link(&self, row: &crate::store::LoosePr) -> Option<String> {
-        let mut issues: Vec<crate::store::NewIssue> =
-            self.store.new_issues().ok()?.into_iter().map(|(_, i)| i).collect();
-        issues.extend(self.store.launched_reports().ok()?);
+        let (fresh, launched) = self.store.reports().ok()?;
+        let mut issues: Vec<crate::store::NewIssue> = fresh.into_iter().map(|(_, i)| i).collect();
+        issues.extend(launched);
         let issue_of =
             |i: &crate::store::NewIssue| format!("{}#{}", i.repo, i.number).eq_ignore_ascii_case(&row.issue_ref);
         let (thread, stored) = match row.source {

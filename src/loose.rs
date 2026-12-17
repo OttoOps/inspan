@@ -95,8 +95,9 @@ impl Wf {
     /// Every issue a thread reported that you have not dismissed, still on the new issues or since
     /// launched as a ticket, newest report first.
     fn open_reports(&self) -> Result<Vec<NewIssue>> {
-        let mut all: Vec<NewIssue> = self.store.new_issues()?.into_iter().rev().map(|(_, i)| i).collect();
-        all.extend(self.store.launched_reports()?.into_iter().rev());
+        let (fresh, launched) = self.store.reports()?;
+        let mut all: Vec<NewIssue> = fresh.into_iter().rev().map(|(_, i)| i).collect();
+        all.extend(launched.into_iter().rev());
         all.retain(|i| i.dismissed_at.is_none());
         all.sort_by(|a, b| b.at.cmp(&a.at));
         Ok(all)
@@ -269,7 +270,8 @@ impl Wf {
         };
         let tickets = self.ticket_keys()?;
         let open = self.store.children(BOARD, true)?;
-        for (_, i) in self.store.new_issues()?.into_iter().filter(|(_, i)| i.dismissed_at.is_none()) {
+        let (fresh, launched) = self.store.reports()?;
+        for (_, i) in fresh.into_iter().filter(|(_, i)| i.dismissed_at.is_none()) {
             if tickets.contains(&issue_ref(&i).to_ascii_lowercase()) {
                 continue;
             }
@@ -283,7 +285,6 @@ impl Wf {
             }
             put(i.thread.clone(), i);
         }
-        let launched = self.store.launched_reports()?;
         for p in self.store.pending_all()?.into_iter().filter(|p| p.parent == BOARD) {
             let Some(raw) = p.identity.issue.as_deref() else { continue };
             let Some(mut issue) = self.ticket_issue(raw, &p.label, "", p.link.as_deref(), &p.at) else { continue };
@@ -745,8 +746,9 @@ impl Wf {
 
     pub(crate) fn loose_prs_view(&self) -> Result<Vec<Value>> {
         let forges = self.config().forges.clone();
-        let mut issues: Vec<NewIssue> = self.store.new_issues()?.into_iter().map(|(_, i)| i).collect();
-        issues.extend(self.store.launched_reports()?);
+        let (fresh, launched) = self.store.reports()?;
+        let mut issues: Vec<NewIssue> = fresh.into_iter().map(|(_, i)| i).collect();
+        issues.extend(launched);
         let checking = self.checking();
         let mut out = Vec::new();
         for row in self.store.loose_prs()?.into_iter().filter(|r| r.ended_at.is_none()) {

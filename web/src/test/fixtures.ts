@@ -178,7 +178,7 @@ export function newIssue(id: string, repo = "acme/widgets", number = 21, overrid
     dismissedAtLocal: null,
     checkedAtLocal: null,
     restoredAt: null,
-    github: { state: "unknown", checkedAt: null, stale: null, nodeId: null, repoId: null, repo: null, closedAt: null, history: [] },
+    github: { state: "unknown", checkedAt: null, stale: null, nodeId: null, repoId: null, repo: null, number: null, closedAt: null, history: [] },
     coveredBy: [],
     ...overrides,
   };
