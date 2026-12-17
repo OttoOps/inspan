@@ -1293,8 +1293,9 @@ project for issues whose description names the map
 ([ADR 0069](https://github.com/OttoOps/inspan/blob/main/docs/adr/0069-search-jira-for-a-maps-backlinks.md)).
 It uses the same access as a read. With a `trackers.sites` entry it runs
 `<cli> issue list --project <PROJECT> --jql '<JQL>' --order-by key --reverse
---paginate <from>:100 --raw` with the same private config copy, a page at a
-time, for at most 5 pages and 200 candidates. Without one, a search made on
+--paginate 0:100 --raw` with the same private config copy, a page at a time,
+for at most 5 pages and 200 candidates; each page after the first asks for
+the keys after the last one it read. Without one, a search made on
 behalf of a thread asks that thread's agent, as a read does, with a
 `Jira search request js-3` reply answered through
 [`wf.jira.answer`](globals.md#answering-a-search-request); search requests have
@@ -1303,10 +1304,10 @@ their own ids and their own limit of 256.
 The search is `complete` only when Jira's last page came back and nothing was
 cut, capped or left out; anything less is `partial` with a `candidates` gap,
 and a denied search is `inaccessible`. Through the CLI, only an empty page is
-the last, since Jira may send a short page while more remain. jira-cli pages
-only on Jira Server and Data Center: on Jira Cloud it answers every page with
-the first one, so a search there that finds any issue reads as `partial`. A search through the CLI keeps nothing, so a Jira it can't reach
-makes it `inaccessible`, never `stale`.
+the last, since Jira may send a short page while more remain, and a config
+reload between pages stops the search as `partial`. A search through the CLI
+keeps nothing, so a Jira it can't reach makes it `inaccessible`, never
+`stale`.
 
 ### Forges
 

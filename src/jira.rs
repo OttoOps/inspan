@@ -83,7 +83,7 @@ pub trait Jira: Send + Sync {
         &'a self,
         to: Access<'a>,
         query: &'a Backlinks,
-        from: usize,
+        after: Option<&'a str>,
         config: &'a Snapshot,
     ) -> BoxFut<'a, Fetched>;
 }
@@ -126,21 +126,25 @@ impl Jira for JiraCli {
         &'a self,
         to: Access<'a>,
         query: &'a Backlinks,
-        from: usize,
+        after: Option<&'a str>,
         config: &'a Snapshot,
     ) -> BoxFut<'a, Fetched> {
+        let Some(filter) = query.filter_after(after) else {
+            let detail = format!("{} is no issue in project {} to search past", after.unwrap_or(""), query.project);
+            return Box::pin(async move { Fetched::NotRun(detail) });
+        };
         let args = vec![
             "issue".into(),
             "list".into(),
             "--project".into(),
             query.project.clone(),
             "--jql".into(),
-            query.filter(),
+            filter,
             "--order-by".into(),
             "key".into(),
             "--reverse".into(),
             "--paginate".into(),
-            format!("{from}:{SEARCH_PAGE}"),
+            format!("0:{SEARCH_PAGE}"),
             "--raw".into(),
         ];
         Box::pin(run_copied(to, config, Run { args, cap: MAX_PAGE_OUTPUT, judge: page }))
@@ -1228,9 +1232,8 @@ mod tests {
         let log = dir.path().join("log");
         let cli = dir.path().join("jira");
         let script = format!(
-            "#!/bin/sh\nprintf '%s | %s | %s\\n' \"$*\" \"$(cat \"${{14}}\")\" \"$(find \"${{14}}\" -perm 0600)\" >> {log}\ncase \"${{11}}\" in\n  0:{page}) printf '[{{\"key\": \"PROJ-2\", \"fields\": {{\"summary\": \"Child\"}}}}]' ;;\n  {page}:{page}) printf 'No result found for given query in project \"PROJ\"\\n' >&2; exit 1 ;;\n  *) echo \"jira: Received unexpected response '403 Forbidden'.\" >&2; exit 1 ;;\nesac\n",
+            "#!/bin/sh\nn=$(cat {log} 2>/dev/null | wc -l)\nprintf '%s | %s | %s\\n' \"$*\" \"$(cat \"${{14}}\")\" \"$(find \"${{14}}\" -perm 0600)\" >> {log}\ncase $n in\n  0) printf '[{{\"key\": \"PROJ-2\", \"fields\": {{\"summary\": \"Child\"}}}}]' ;;\n  1) printf 'No result found for given query in project \"PROJ\"\\n' >&2; exit 1 ;;\n  *) echo \"jira: Received unexpected response '403 Forbidden'.\" >&2; exit 1 ;;\nesac\n",
             log = log.display(),
-            page = SEARCH_PAGE,
         );
         crate::fake::write_executable(&cli, &script);
         let config = dir.path().join("acme.yml");
@@ -1238,25 +1241,29 @@ mod tests {
         let snap = Snapshot::new("server: https://jira.acme.example/jira", Some("bot"));
         let query = Backlinks::of("PROJ-1").unwrap();
 
-        let first = JiraCli.search(to, &query, 0, &snap).await;
+        let first = JiraCli.search(to, &query, None, &snap).await;
         assert_eq!(first, Fetched::Page(vec![json!({"key": "PROJ-2", "fields": {"summary": "Child"}})]));
-        assert_eq!(JiraCli.search(to, &query, SEARCH_PAGE, &snap).await, Fetched::Page(Vec::new()));
-        assert_eq!(JiraCli.search(to, &query, 2 * SEARCH_PAGE, &snap).await, Fetched::Status(403));
+        assert_eq!(JiraCli.search(to, &query, Some("PROJ-2"), &snap).await, Fetched::Page(Vec::new()));
+        assert_eq!(JiraCli.search(to, &query, Some("PROJ-200"), &snap).await, Fetched::Status(403));
+        for stray in ["OTHER-2", "PROJ-2\" OR project = \"OTHER"] {
+            assert!(matches!(JiraCli.search(to, &query, Some(stray), &snap).await, Fetched::NotRun(_)), "{stray}");
+        }
 
         let lines: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(String::from).collect();
         assert_eq!(lines.len(), 3, "{lines:?}");
-        for (line, from) in lines.iter().zip([0, SEARCH_PAGE, 2 * SEARCH_PAGE]) {
+        let bounds = ["", r#" AND key > "PROJ-2""#, r#" AND key > "PROJ-200""#];
+        for (line, bound) in lines.iter().zip(bounds) {
             let [args, text, file] = line.split(" | ").collect::<Vec<_>>()[..] else { panic!("{line}") };
             assert_eq!(
                 args,
                 format!(
-                    r#"issue list --project PROJ --jql project = "PROJ" AND description ~ "\"PROJ-1\"" --order-by key --reverse --paginate {from}:{SEARCH_PAGE} --raw --config {file}"#
+                    r#"issue list --project PROJ --jql project = "PROJ" AND description ~ "\"PROJ-1\""{bound} --order-by key --reverse --paginate 0:{SEARCH_PAGE} --raw --config {file}"#
                 ),
                 "{line}"
             );
             assert_eq!(text, &*snap.text, "{line}");
             assert_ne!(Path::new(file), config.as_path());
-            assert!(!Path::new(file).exists(), "the copy for page {from} was left behind");
+            assert!(!Path::new(file).exists(), "the copy for {line} was left behind");
         }
     }
 }

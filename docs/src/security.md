@@ -285,8 +285,9 @@ traced only to Jira Cloud, so the gateway counts only for a
 `<name>.atlassian.net` site.
 
 A search for a Jira map's children runs under the same rules. Through the CLI
-it passes only the map's project key and a JQL text match on the map's key,
-both checked as a Jira key, under the same site binding and login check, and
+it passes only the map's project key, a JQL text match on the map's key and,
+past the first page, a lower bound on keys in that project, each checked as a
+Jira key, under the same site binding and login check, and
 reads at most 5 pages of at most 16 MiB each. It keeps nothing in memory.
 jira-cli's issue list prints no `self` URL, so the read that confirms each
 candidate is what checks the site that answered; an answer that does carry a

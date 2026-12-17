@@ -3564,8 +3564,8 @@ struct JiraState {
     down: BTreeSet<String>,
     calls: Vec<String>,
     found: BTreeMap<(String, String), Vec<Value>>,
-    page_answers: BTreeMap<(String, usize), crate::jira::Fetched>,
-    first_page_only: BTreeSet<String>,
+    page_answers: BTreeMap<(String, Option<String>), crate::jira::Fetched>,
+    unbounded: BTreeSet<String>,
     page_size: BTreeMap<String, usize>,
 }
 
@@ -3636,12 +3636,12 @@ impl FakeJira {
         self.st().found.insert((site.to_string(), map.to_string()), issues);
     }
 
-    pub fn answer_page(&self, site: &str, page: usize, fetched: crate::jira::Fetched) {
-        self.st().page_answers.insert((site.to_string(), page), fetched);
+    pub fn answer_page(&self, site: &str, after: Option<&str>, fetched: crate::jira::Fetched) {
+        self.st().page_answers.insert((site.to_string(), after.map(String::from)), fetched);
     }
 
-    pub fn serve_only_the_first_page(&self, site: &str) {
-        self.st().first_page_only.insert(site.to_string());
+    pub fn ignore_key_bounds(&self, site: &str) {
+        self.st().unbounded.insert(site.to_string());
     }
 
     pub fn serve_pages_of(&self, site: &str, size: usize) {
@@ -3704,28 +3704,37 @@ impl crate::jira::Jira for FakeJira {
         &'a self,
         to: crate::jira::Access<'a>,
         query: &'a crate::jira_search::Backlinks,
-        from: usize,
+        after: Option<&'a str>,
         _config: &'a crate::jira::Snapshot,
     ) -> BoxFut<'a, crate::jira::Fetched> {
         use crate::jira_search::SEARCH_PAGE;
+        let number = |key: &str| key.rsplit_once('-').and_then(|(_, n)| n.parse::<u64>().ok());
         let fetched = {
             let mut st = self.st();
             st.calls.push(format!(
-                "{} search {} from {from} via {} --config {}",
+                "{} search {} via {} --config {}",
                 to.site,
-                query.jql(),
+                query.filter_after(after).unwrap_or_default(),
                 to.cli,
                 to.config.display()
             ));
+            if st.hold_after_view.remove(to.site) {
+                st.armed.insert(to.site.to_string());
+            }
             if st.down.contains(to.site) {
                 crate::jira::Fetched::Failed("it could not reach the Jira server")
-            } else if let Some(answer) = st.page_answers.get(&(to.site.to_string(), from / SEARCH_PAGE)) {
+            } else if let Some(answer) = st.page_answers.get(&(to.site.to_string(), after.map(String::from))) {
                 answer.clone()
             } else {
                 let found = st.found.get(&(to.site.to_string(), query.key.clone())).cloned().unwrap_or_default();
-                let from = if st.first_page_only.contains(to.site) { 0 } else { from };
+                let bound = after.filter(|_| !st.unbounded.contains(to.site)).and_then(number);
                 let size = st.page_size.get(to.site).copied().unwrap_or(SEARCH_PAGE);
-                crate::jira::Fetched::Page(found.into_iter().skip(from).take(size).collect())
+                let past = |issue: &Value| {
+                    let Some(bound) = bound else { return true };
+                    let key = issue["key"].as_str().unwrap_or("");
+                    key.starts_with(&format!("{}-", query.project)) && number(key).is_some_and(|n| n > bound)
+                };
+                crate::jira::Fetched::Page(found.into_iter().filter(past).take(size).collect())
             }
         };
         Box::pin(async move { fetched })

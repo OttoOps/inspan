@@ -785,7 +785,7 @@ async fn a_restart_resends_an_open_search_and_a_cli_without_a_token_asks_the_con
     .unwrap();
     let h = H::build(Vec::new(), config);
     on_board(&h).await;
-    h.jira.answer_page(SITE, 0, Fetched::Failed(NO_TOKEN));
+    h.jira.answer_page(SITE, None, Fetched::Failed(NO_TOKEN));
     let tokenless = search_for(&h, TICKET).await;
     assert_eq!((tokenless.reason, tokenless.request.as_deref()), (Some(Reason::Requested), Some("js-1")));
     assert!(tokenless.detail.unwrap().contains(NO_TOKEN));
