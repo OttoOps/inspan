@@ -120,8 +120,13 @@ function usage(window: string) {
   };
 }
 
-async function serveQueue(page: Page, f = flow(), cards: unknown[] = []): Promise<{ posts: Request[]; usageWindows: string[]; flowReads: () => number; forcedReads: () => number }> {
-  const base = { ...boardState(cards), flow: true, routing };
+async function serveQueue(
+  page: Page,
+  f = flow(),
+  cards: unknown[] = [],
+  extra: Record<string, unknown> = {},
+): Promise<{ posts: Request[]; usageWindows: string[]; flowReads: () => number; forcedReads: () => number }> {
+  const base = { ...boardState(cards), flow: true, routing, ...extra };
   await serveBoard(page, base);
   let triage: unknown = null;
   await page.route("**/api/events", (route) =>
@@ -467,6 +472,41 @@ test("jumps from an offered next item to its launch card in Needs you", async ({
   await page.goBack();
   await expect(page).toHaveURL(/#queue$/);
   await expect(answer).toBeFocused();
+});
+
+test("returns through a chained jump on Dispatch before it returns to Queue", async ({ page, isMobile }) => {
+  test.skip(isMobile, "Issues in progress sits beside Needs you on the desktop workbench");
+  const gate = { ...gateCards(1)[0], id: "c1", label: "widgets#13", ticket: "th-widgets-13", text: "Merge https://github.com/acme/widgets/pull/82 at d4db97c?" };
+  const at = new Date().toISOString();
+  const tree = [{ thread: "th-widgets-13", label: "widgets#13", issue: "acme/widgets#13", repo: "acme/widgets", title: "Widgets ticket 13", status: "idle", done: false, workers: [], upAt: at, lastProgressAt: at, activeSlots: 1 }];
+  await serveQueue(page, busy(), [offer(1), gate], { tree });
+  await page.goto("#queue");
+  const answer = lead(page).getByRole("button", { name: "Answer in Needs you: launch card a5" });
+  await answer.click();
+  await expect(pane(page, "needs").locator('article.nc[data-card="a5"]')).toBeFocused();
+  const view = pane(page, "issues").getByRole("button", { name: "View the decision for widgets#13 in Needs you" });
+  await view.click();
+  await expect(pane(page, "needs").locator('article.nc[data-card="c1"]')).toBeFocused();
+  await page.goBack();
+  await expect(page).toHaveURL(/#dispatch$/);
+  await expect(view).toBeFocused();
+  await page.goBack();
+  await expect(page).toHaveURL(/#queue$/);
+  await expect(answer).toBeFocused();
+});
+
+test("puts focus on the summary when Back returns after the offer is gone", async ({ page }) => {
+  await serveQueue(page, busy(), [offer(1)]);
+  await page.goto("#queue");
+  await lead(page).getByRole("button", { name: "Answer in Needs you: launch card a5" }).click();
+  await expect(pane(page, "needs").locator('article.nc[data-card="a5"]')).toBeFocused();
+  await (await searchBox(page)).fill("every tenant 2");
+  await page.goBack();
+  await expect(page).toHaveURL(/#queue$/);
+  const l = lead(page);
+  await expect(l.locator(".ql-item")).toHaveAttribute("data-key", "acme/widgets#2");
+  await expect(l.getByRole("button", { name: /Answer in Needs you/ })).toHaveCount(0);
+  await expect(l).toBeFocused();
 });
 
 test("says so when the filter hides the offered launch card", async ({ page }) => {
