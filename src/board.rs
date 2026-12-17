@@ -1318,7 +1318,7 @@ enum BindPick<'a> {
     Picked(Option<(&'a Picked, &'a mut Value)>),
 }
 
-fn identities_compatible(existing: &Identity, expected: &Identity) -> bool {
+pub(crate) fn identities_compatible(existing: &Identity, expected: &Identity) -> bool {
     let eq_ci = |a: Option<&str>, b: Option<&str>| match (a, b) {
         (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
         _ => true,
@@ -4166,16 +4166,19 @@ impl Wf {
             LaunchModel::Inherit => self.resolve_ticket_spec(&resolved, model_arg, effort_arg).await?,
             LaunchModel::Pool { pool } => self.resolve_launch_pool(pool, "launch".into()).await?,
             LaunchModel::Model { provider, model, effort } => {
-                self.resolve_specific_model(
-                    Some(provider.clone()),
-                    model.clone(),
-                    effort.clone(),
-                    true,
-                    false,
-                    None,
-                    "launch".into(),
-                )
-                .await?
+                let entry = self.launch_model_entry("ticket", choice).await;
+                if let Some(problem) = entry["problem"].as_str() {
+                    bail!("{problem}");
+                }
+                ResolvedLaunch {
+                    selection: entry["modelSelection"].clone(),
+                    instance_id: provider.clone(),
+                    model: model.clone(),
+                    effort: effort.clone(),
+                    source: "launch".into(),
+                    picked: None,
+                    profile: None,
+                }
             }
         };
         launch.profile = profile;
@@ -5413,6 +5416,33 @@ impl Wf {
         matches!(self.thread_matches_launch(thread, expected_message).await, Ok(Some(_)))
     }
 
+    pub(crate) async fn ticket_models(&self, thread: &str) -> Result<ModelOverrides> {
+        let guard = self.lock.lock().await;
+        let Some(ln) = self.store.link_get(thread)?.filter(|l| !l.closed && l.parent == BOARD) else {
+            return Ok(ModelOverrides::default());
+        };
+        if ln.auto_init != Some(true) || ln.launch_id.is_some() {
+            return Ok(ln.model_overrides);
+        }
+        let rows = self.store.pending_all()?;
+        drop(guard);
+        for row in rows {
+            if row.parent != BOARD || row.launch.model_overrides.is_empty() || row.thread.is_some() {
+                continue;
+            }
+            let Some(request) = row.launch.request else { continue };
+            if !is_early_auto_init_link(&ln, thread, &row.label, request["title"].as_str(), &row.identity) {
+                continue;
+            }
+            if let Some(message) = request["message"].as_str()
+                && self.thread_matches_launch(thread, message.trim()).await?.is_some()
+            {
+                return Ok(row.launch.model_overrides);
+            }
+        }
+        Ok(ln.model_overrides)
+    }
+
     #[allow(clippy::too_many_arguments)]
     async fn bind_launched(
         &self,
@@ -5470,7 +5500,7 @@ impl Wf {
             self.store.launch_after_put(thread, &queued)?;
         }
         if let Some(mut ln) = early {
-            self.store.pending_remove_request(BOARD, label, request_id)?;
+            ln.model_overrides = reserved.launch.model_overrides;
             ln.label = label.to_string();
             ln.auto_init = Some(false);
             if ln.launch_id.is_none() {
@@ -5483,19 +5513,18 @@ impl Wf {
             if ln.profile.is_none() {
                 ln.profile = reserved.profile;
             }
-            self.store.link_save(&ln)?;
-        } else {
-            let mut p = reserved;
-            p.thread = Some(thread.to_string());
-            p.link = link.map(String::from);
-            p.launch = PendingLaunch {
-                model_overrides: p.launch.model_overrides,
-                stage: Some(LaunchStage::AwaitingJoin),
-                client_request_id: p.launch.client_request_id,
-                ..Default::default()
-            };
-            self.store.pending_put(&p)?;
+            return self.store.adopt_launch(&ln, request_id);
         }
+        let mut p = reserved;
+        p.thread = Some(thread.to_string());
+        p.link = link.map(String::from);
+        p.launch = PendingLaunch {
+            model_overrides: p.launch.model_overrides,
+            stage: Some(LaunchStage::AwaitingJoin),
+            client_request_id: p.launch.client_request_id,
+            ..Default::default()
+        };
+        self.store.pending_put(&p)?;
         Ok(true)
     }
 

@@ -1991,17 +1991,23 @@ impl Store {
             > 0)
     }
 
-    pub fn pending_remove_request(&self, parent: &str, label: &str, request_id: Option<&str>) -> Result<bool> {
-        Ok(self.with(|c| match request_id {
-            Some(id) => c.execute(
-                "DELETE FROM pending WHERE parent = ?1 AND label = ?2 AND json_extract(data, '$.clientRequestId') = ?3",
-                params![parent, label, id],
-            ),
-            None => c.execute(
-                "DELETE FROM pending WHERE parent = ?1 AND label = ?2 AND json_extract(data, '$.clientRequestId') IS NULL",
-                params![parent, label],
-            ),
-        })? > 0)
+    pub(crate) fn adopt_launch(&self, ln: &Link, request_id: Option<&str>) -> Result<bool> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if tx.execute(
+            "DELETE FROM pending WHERE parent = ?1 AND label = ?2 AND json_extract(data, '$.clientRequestId') IS ?3",
+            params![ln.parent, ln.label, request_id],
+        )? == 0
+        {
+            return Ok(false);
+        }
+        let Some(saved) = Self::save_link(&tx, ln)? else { return Ok(false) };
+        if saved.parent != ln.parent || saved.binding != ln.binding {
+            return Ok(false);
+        }
+        self.commit(tx)?;
+        self.saved(ln, saved);
+        Ok(true)
     }
 
     pub fn pending_refund(&self, parent: &str, label: &str, request_id: Option<&str>) -> Result<bool> {

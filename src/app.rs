@@ -1092,6 +1092,9 @@ impl App {
             }
         }
         let child = (resolved == "t3_thread_launch").then(|| input["message"].as_str().and_then(join_target)).flatten();
+        if let Some((parent, label)) = &child {
+            self.wf.check_worker_launch(parent, label, &input["modelSelection"]).await.map_err(|e| e.to_string())?;
+        }
         let value = self.t3.call(&resolved, input).await.map_err(|e| e.to_string())?;
         if let Some((parent, label)) = child
             && let Err(e) = self.wf.note_launch(&parent, &label, &value).await

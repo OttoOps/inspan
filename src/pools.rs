@@ -389,14 +389,18 @@ fn active_limit<'a>(limits: &'a BTreeMap<String, Limit>, id: &str, now: Timestam
     limits.get(id).filter(|l| parse_ts(&l.until).is_some_and(|u| u > now))
 }
 
+pub(crate) fn provider_constraint(p: &Value) -> Option<String> {
+    let constraints: Vec<&str> = p["constraints"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    (!constraints.is_empty()).then(|| constraints.join("; "))
+}
+
 fn member_state(pool: &PoolConfig, m: &PoolMember, p: &Value, limit: Option<&Limit>, usage: Option<&Usage>) -> State {
     let disabled = crate::slots::provider_disabled_constraints(p);
     if !disabled.is_empty() {
         return State::Disabled(disabled.join("; "));
     }
-    let constraints: Vec<&str> = p["constraints"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-    if !constraints.is_empty() {
-        return State::Constrained(constraints.join("; "));
+    if let Some(why) = provider_constraint(p) {
+        return State::Constrained(why);
     }
     let model = pool.model_of(m);
     if !lists_model(p, model) {
@@ -1138,6 +1142,19 @@ impl Wf {
         let debit = debit_of(&c, &credits);
         let seq = self.store.pick_add(&pick_record(name, &pool, &c, tags, self.now())?, &debit)?;
         Ok(Picked::new(name, c, seq, debit))
+    }
+
+    pub(crate) async fn pool_accepts_selection(&self, name: &str, selection: &Value) -> Result<bool> {
+        let (pool, caps) = self.pool_with_caps(name).await?;
+        let Some(id) = selection["instanceId"].as_str() else { return Ok(false) };
+        let Some(provider) = crate::slots::provider_by_id(&caps, id) else { return Ok(false) };
+        Ok(pool.members.iter().any(|m| {
+            let model = pool.model_of(m);
+            m.instance_id == id
+                && member_unready(&pool, m, provider).is_none()
+                && effort_options(model, pool.effort_of(m), provider)
+                    .is_some_and(|options| model_selection(id, model, &options) == *selection)
+        }))
     }
 
     pub(crate) async fn pool_with_caps(&self, name: &str) -> Result<(PoolConfig, Value)> {
