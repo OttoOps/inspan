@@ -3853,13 +3853,14 @@ impl Store {
         Ok(raw.map(|s| serde_json::from_str(&s)).transpose()?)
     }
 
-    pub fn jira_request_queue(&self, id: &str, wake: &OutboxItem, at: i64) -> Result<bool> {
+    pub fn jira_request_queue(&self, id: &str, after: Option<&str>, wake: &OutboxItem, at: i64) -> Result<bool> {
         let Some(seq) = jira_request_seq(id) else { return Ok(false) };
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let marked = tx.execute(
-            "UPDATE jira_requests SET data = json_set(data, '$.sentAt', ?2, '$.handle', ?3) WHERE seq = ?1",
-            params![seq, at, wake.handle],
+            "UPDATE jira_requests SET data = json_set(data, '$.sentAt', ?2, '$.handle', ?3)
+             WHERE seq = ?1 AND json_extract(data, '$.handle') IS ?4",
+            params![seq, at, wake.handle, after],
         )?;
         if marked == 0 {
             return Ok(false);

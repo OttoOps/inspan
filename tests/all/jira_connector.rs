@@ -300,7 +300,8 @@ async fn the_cloud_api_gateway_answers_for_a_jira_cloud_site() {
     let h = H::build(Vec::new(), config);
     on_board(&h).await;
     read_for(&h, "ACME-6", TICKET).await;
-    let issue = jira_issue("https://api.atlassian.com/ex/jira/5f1c-cloud", "ACME-6", "Cloud", "To Do", "new");
+    let mut issue = jira_issue("https://api.atlassian.com/ex/jira/5f1c-cloud", "ACME-6", "Cloud", "To Do", "new");
+    issue["self"] = json!(format!("{}?fields=summary#top", issue["self"].as_str().unwrap()));
     let out =
         h.wf(TICKET, "jira.answer", json!({"request": "jr-1", "ref": "ACME-6", "site": cloud, "issue": issue})).await;
     assert_eq!(out["read"]["verdict"], "complete", "{out}");
@@ -499,6 +500,20 @@ async fn an_answered_or_dropped_request_takes_its_queued_wake_with_it() {
     read_for(&h, "PROJ-7", WORKER).await;
     let queued = |h: &H| h.app.store.outbox_all().unwrap().iter().filter(|o| o.text.contains("jr-1")).count();
     assert_eq!(queued(&h), 1);
+    let wake = |text: &str, handle: &str| inspan::store::OutboxItem {
+        id: 0,
+        to: WORKER.into(),
+        text: text.into(),
+        handle: handle.into(),
+        queued: T0.into(),
+        allow_closed: false,
+    };
+    let twin = wake("Jira read request jr-1", "m-twin");
+    assert!(
+        !h.app.store.jira_request_queue("jr-1", None, &twin, 0).unwrap(),
+        "a second watcher that read jr-1 before its wake was queued queues no other"
+    );
+    assert_eq!(queued(&h), 1);
     let answered = answer(&h, WORKER, "jr-1", json!({"httpStatus": 404})).await;
     assert_eq!(answered["status"], "accepted", "{answered}");
     assert_eq!(queued(&h), 0, "an answered request's wake leaves the outbox");
@@ -510,15 +525,8 @@ async fn an_answered_or_dropped_request_takes_its_queued_wake_with_it() {
     let actions = h.tick(1).await;
     assert!(actions.iter().any(|a| a.starts_with("dropped Jira read request jr-2")), "{actions:?}");
     assert_eq!(queued(&h), 0, "the dropped request's wake leaves the outbox");
-    let late = inspan::store::OutboxItem {
-        id: 0,
-        to: WORKER.into(),
-        text: "Jira read request jr-2".into(),
-        handle: "m-late".into(),
-        queued: T0.into(),
-        allow_closed: false,
-    };
-    assert!(!h.app.store.jira_request_queue("jr-2", &late, 0).unwrap(), "a dropped request queues no wake");
+    let late = wake("Jira read request jr-2", "m-late");
+    assert!(!h.app.store.jira_request_queue("jr-2", None, &late, 0).unwrap(), "a dropped request queues no wake");
     assert_eq!(queued(&h), 0);
     h.fake.finish_run(WORKER, "idle");
     h.tick(2).await;
