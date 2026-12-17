@@ -47,6 +47,13 @@ const ROUTES: &[(&str, &str)] = &[
     ("PUT", "/api/settings/unridden/active"),
     ("DELETE", "/api/settings/unridden/models/e4b"),
     ("DELETE", "/api/settings/unridden"),
+    ("GET", "/api/settings/unridden/worker"),
+    ("HEAD", "/api/settings/unridden/worker"),
+    ("POST", "/api/settings/unridden/worker/start"),
+    ("POST", "/api/settings/unridden/worker/stop"),
+    ("POST", "/api/settings/unridden/worker/unload"),
+    ("PUT", "/api/settings/unridden/worker/model"),
+    ("POST", "/api/settings/unridden/test"),
 ];
 
 struct Board {

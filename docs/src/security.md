@@ -496,6 +496,38 @@ weights that inspan later runs on this machine, so every download is pinned.
   read as empty. Removing Unridden still works, and deletes only the files
   above.
 
+## Unridden worker
+
+[Running Unridden](config.md#running-unridden) starts a local process that
+reads board questions, so inspan limits who can reach it and what it can see.
+
+- **Private transport.** The worker listens on a Unix socket in a new folder
+  of mode 0700, under `unridden/run` in the state directory or, when that
+  path is too long for a socket, under the temporary folder. It opens no
+  port, and the folder goes when the worker stops.
+- **Only its own process.** Inspan starts the worker in a process group of
+  its own and stops only that group, and only while the process it started
+  has not been reaped, so the group can't be anyone else's. It never looks for
+  a worker by name, port or pid file, and leaves any other process alone.
+- **No key, no fallback.** The worker gets a cleared environment with no
+  inspan or TypeSafe variable, and the local provider holds no TypeSafe
+  config. A question the worker can't answer, or answers late, fails back to
+  the board feature and is never sent to TypeSafe.
+- **Pinned weights.** The worker starts with the installed model's pinned
+  sha256, which Unridden checks before it loads the file, and inspan checks
+  the digest the worker reports on its first answer and on every answer after
+  it. A mismatch stops the worker.
+- **No content in diagnostics.** The worker's state, inspan's logs, the
+  errors a decision returns and the usage record hold no state, question or
+  answer text and no credential. Errors name counts and limits, such as how
+  many options a choice had, and never repeat the worker's own error text.
+  The worker runs at log level `warning`, and its output goes to
+  `unridden/worker.log`, mode 0600, which each start replaces.
+- **Settings checks.** The worker routes have the CSRF, origin and owner
+  checks of every [settings route](#board-settings), and a remote change is
+  logged with the Tailscale login. The test route sends only a fixed made-up
+  question.
+
 ## The T3 token
 
 The token lives only in the store and in memory. It never enters the sandbox,

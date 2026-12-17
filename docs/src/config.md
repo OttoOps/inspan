@@ -1553,7 +1553,7 @@ is set to.
 |---|---|
 | `off` | The board asks no model. A board feature uses its own rules. |
 | `typesafe` | The board asks TypeSafe's Jev model with the `typesafe` section's key, host and timeout. It needs `typesafe.enabled`, and without it each question fails with `disabled`. It doesn't need `typesafe.sandbox`. |
-| `unridden` | The board asks a local Unridden model on the machine that runs inspan. It never reads or sends the TypeSafe key. A question it can't answer is never sent to TypeSafe in its place. Inspan can [install Unridden](#installing-unridden) but can't run it yet, so for now each question fails with `unavailable`, saying whether Unridden is installed. |
+| `unridden` | The board asks a local Unridden model on the machine that runs inspan, through the worker inspan [installs](#installing-unridden) and [runs](#running-unridden). It never reads or sends the TypeSafe key. A question it can't answer in time fails with `unavailable`, `busy`, `timeout`, `stale` or `unsupported`, the feature uses its own rules, and nothing is sent to TypeSafe in its place. |
 
 When `decisions.activity` is `true` and a provider is active, inspan stores
 each new note first, then classifies a bounded, redacted excerpt (up to 400
@@ -1629,6 +1629,78 @@ space, the glibc version or whether `libgomp.so.1` is there.
 
 [ADR 0076](https://github.com/OttoOps/inspan/blob/main/docs/adr/0076-install-unridden-from-pinned-digests-into-one-managed-folder.md)
 records how the install is pinned and laid out.
+
+#### Running Unridden
+
+Once a model is installed, inspan runs Unridden's decision worker itself, on
+the machine that runs inspan. It starts one worker process for the active
+model, talks to it over a Unix socket that only your user can open, and stops
+only that process. The worker serves Unridden's v1 decision API, never its
+experimental snapshot routes. Settings shows the worker in a later release;
+until then the [worker routes](board.md#unridden-worker) drive it.
+
+- **Starting.** The first board question after inspan starts, or after an
+  unload, starts the worker in the background and fails with `unavailable`
+  at once, so no question waits for the model to load. `POST
+  /api/settings/unridden/worker/start` starts it on purpose. Loading can take
+  minutes. Before the worker answers anything, inspan checks that it answers
+  choice, score and yes-or-no questions without generating text, reads its
+  limits, and asks it a fixed made-up question to confirm that the weights it
+  loaded match the installed model's pinned sha256. Both models report the
+  same model ID, `local-gemma-unridden-v1`, so the digest tells them apart,
+  and inspan checks it on every answer. A worker that exits on its own, or
+  fails a check, is stopped and stays down with its reason until you start it
+  again.
+- **Answering.** The worker answers one question set at a time. A set the
+  model can't take, such as a choice with more options than the model has
+  labels, fails with `unsupported` before anything is sent. While another
+  answer runs, a question fails at once with `busy`, and one that takes longer
+  than `timeoutSecs`, or the feature's own shorter deadline, fails with
+  `timeout`. An answer that arrives after the model was switched or restarted
+  is dropped as `stale`. Nothing is retried, and the board feature falls back
+  to its own rules. Each answer is recorded under the `unridden` service with
+  the weights' sha256 and the feature's rubric version.
+- **Offline.** Running needs no network. Once a model is installed,
+  decisions work with the machine offline.
+- **Switching, unloading and stopping.** `PUT /api/settings/unridden/active`
+  makes another installed model active and restarts a running worker on it.
+  An unload stops the worker to free its memory, and the next question starts
+  it again. A stop keeps it stopped until a start. Removing the running model,
+  or Unridden, stops the worker first, and so does shutting inspan down. On
+  Linux, the process inspan started is also sent SIGTERM if inspan dies.
+
+`decisions.unridden` sets how inspan starts the worker. Each key applies at
+the worker's next start:
+
+```json
+{
+  "decisions": {
+    "provider": "unridden",
+    "unridden": {
+      "device": "auto",
+      "launcher": [],
+      "timeoutSecs": 30,
+      "startupTimeoutSecs": 600
+    }
+  }
+}
+```
+
+| Key | Default | Does |
+|---|---|---|
+| `device` | `auto` | Where the worker runs. `auto` uses the first GPU `nvidia-smi` lists, which is the one the install picked the worker's flavor for, or the CPU for the `cpu` worker. A GPU index as `nvidia-smi` lists it, such as `"1"`, or a GPU UUID picks another GPU, and inspan refuses to start on a GPU the installed worker wasn't built for. `cpu` runs the model on the CPU, slowly. Inspan sets `CUDA_DEVICE_ORDER=PCI_BUS_ID`, so an index names the same GPU to CUDA as to `nvidia-smi`. |
+| `launcher` | `[]` | Words put in front of the worker's command, such as a wrapper that queues GPU jobs on a shared machine: `["gpu-queue", "run", "--"]`. Inspan stops the wrapper and everything it starts together. |
+| `contextTokens` | Unridden's 2048 | The model's context, 256 to 131072 tokens. A longer one fits a longer state and uses more memory. |
+| `threads` | Unridden's 8 | CPU threads, 1 to 256. |
+| `timeoutSecs` | 30 | How long one question set may take, 1 to 600 seconds. A feature's own deadline can only shorten it. |
+| `startupTimeoutSecs` | 600 | How long loading and the first check may take, 10 to 3600 seconds. |
+
+The worker gets a cleared environment that keeps only `PATH`, `HOME`, `USER`,
+`LOGNAME`, `LANG`, `LC_ALL`, `TMPDIR` and `XDG_RUNTIME_DIR`, plus the
+variables that point Python at the runtime and CUDA at the device. Its output
+goes to `worker.log` in the `unridden` folder, which each start replaces.
+[ADR 0077](https://github.com/OttoOps/inspan/blob/main/docs/adr/0077-supervise-one-unridden-worker-over-a-private-unix-socket.md)
+records how inspan runs it.
 
 ### Harness
 
