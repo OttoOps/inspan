@@ -77,7 +77,8 @@ const ERROR_CODES: &[&str] = &[
     "enum",
 ];
 const CHOICE_SLACK: f64 = 0.02;
-const ROUNDING: f64 = 0.05;
+const ROUNDING: f64 = 0.005;
+const SUM_SLACK: f64 = 0.01;
 const SCORE_SLACK: f64 = 0.25;
 const MAX_ANSWER_BYTES: usize = 8 * 1024 * 1024;
 const FIRST_BACKOFF: Duration = Duration::from_millis(250);
@@ -685,7 +686,7 @@ impl Client {
         let url = self.url(config)?;
         let mut prepared = {
             let (ask, config, model) = (ask.clone(), config.clone(), model.to_string());
-            tokio::task::spawn_blocking(move || prepare(&ask, &config, &model))
+            tokio::task::spawn_blocking(move || prepare(&ask, &config, &model, deadline))
         };
         let (bytes, prepared) =
             match tokio::time::timeout(deadline.saturating_duration_since(Instant::now()), &mut prepared).await {
@@ -793,7 +794,7 @@ async fn read(mut response: reqwest::Response) -> Result<Vec<u8>, TypesafeError>
 
 type Prepared = Result<(SystemOneRequest, Vec<u8>, Secret), TypesafeError>;
 
-fn prepare(ask: &Ask, config: &TypesafeConfig, model: &str) -> (usize, Prepared) {
+fn prepare(ask: &Ask, config: &TypesafeConfig, model: &str, deadline: Instant) -> (usize, Prepared) {
     let request = match build(ask, model) {
         Ok(request) => request,
         Err(e) => return (0, Err(e)),
@@ -804,6 +805,9 @@ fn prepare(ask: &Ask, config: &TypesafeConfig, model: &str) -> (usize, Prepared)
     let bytes = body.len();
     if bytes > MAX_BODY_BYTES {
         return (bytes, Err(TypesafeError::TooLarge));
+    }
+    if Instant::now() >= deadline {
+        return (bytes, Err(TypesafeError::Timeout));
     }
     (bytes, api_key(config).map(|key| (request, body, key)))
 }
@@ -1050,7 +1054,7 @@ fn probabilities(found: &BTreeMap<String, f64>, expected: &BTreeSet<String>) -> 
     found.values().try_for_each(|p| unit("a probability", *p))?;
     let lowest: f64 = found.values().map(|p| (p - ROUNDING).max(0.0)).sum();
     let highest: f64 = found.values().map(|p| (p + ROUNDING).min(1.0)).sum();
-    if lowest > 1.0 || highest < 1.0 {
+    if lowest > 1.0 + SUM_SLACK || highest < 1.0 - SUM_SLACK {
         return Err("its probabilities do not sum to 1".into());
     }
     Ok(())
@@ -1137,8 +1141,9 @@ fn problem(item: &Value, names: &[&str]) -> String {
                 Value::Number(n) if n.is_u64() => n.to_string(),
                 _ => "*".into(),
             };
+            let named = after_questions;
             after_questions = segment.as_str() == Some("questions");
-            free_form |= matches!(segment.as_str(), Some("state" | "instructions" | "criteria" | "assets"));
+            free_form |= !named && matches!(segment.as_str(), Some("state" | "instructions" | "criteria" | "assets"));
             shown
         })
         .collect();
@@ -1493,6 +1498,11 @@ mod tests {
         let excess =
             json!({ "tone": { "type": "choice", "choice": "c0", "confidence": 0.9, "probabilities": spread } });
         assert!(bad_detail(&reply(excess), &wide_req).contains("sum to 1"));
+        let wider: Map<String, Value> = (0..255).map(|i| (format!("c{i}"), Value::Null)).collect();
+        let wider_req = request(json!({ "tone": { "type": "choice", "criteria": wider } }));
+        let flat: Map<String, Value> = (0..255).map(|i| (format!("c{i}"), json!(0.05))).collect();
+        let flat = json!({ "tone": { "type": "choice", "choice": "c0", "confidence": 0.1, "probabilities": flat } });
+        assert!(bad_detail(&reply(flat), &wider_req).contains("sum to 1"));
         let mut tied = good.clone();
         tied["tone"]["probabilities"] = json!({ "calm": 0.5, "angry": 0.5 });
         tied["urgency"]["score"] = json!(1.8);
@@ -1581,13 +1591,14 @@ mod tests {
               "msg": format!("Field required {MARKER}"), "type": "missing", "input": "private state text" },
             { "loc": ["body", "state", "customer_email", 0], "msg": "bad", "type": "string_type" },
             { "loc": ["body", "state", "model"], "msg": "bad", "type": "missing" },
+            { "loc": ["body", "questions", "state", "instructions"], "msg": "bad", "type": "string_type" },
             { "loc": [], "msg": "bad", "type": "Not A Code" },
             { "loc": ["body"], "msg": "bad", "type": "private_customer_name" }
         ] });
-        let detail = error_detail(422, body.to_string().as_bytes(), &["private_name"]);
+        let detail = error_detail(422, body.to_string().as_bytes(), &["private_name", "state"]);
         assert_eq!(
             detail,
-            "body.questions.#1.criteria.*: missing; body.state.*.0: string_type; body.state.*: missing; invalid; body: invalid (HTTP 422)"
+            "body.questions.#1.criteria.*: missing; body.state.*.0: string_type; body.state.*: missing; body.questions.#2.instructions: string_type; invalid; body: invalid (HTTP 422)"
         );
         assert_eq!(error_detail(400, b"", &[]), "TypeSafe refused the request (HTTP 400)");
         assert_eq!(error_detail(415, b"", &[]), "TypeSafe refused the request's encoding (HTTP 415)");
