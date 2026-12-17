@@ -75,11 +75,10 @@ GitHub last gave, `closedAt`, and the last 16 state changes.
   same second keep the greater reason, in the order `failed`, `notFound`,
   `identity`, so a replay changes nothing. A verified read clears `stale` only
   when no failed read was sent after it. inspan keeps only the first and the
-  newest failure, so a verified read sent after `since` but before `last`
-  moves `since` to `last`. A read
-  sent no later than the last verified one changes nothing, because two reads
-  sent in the same second can't be ordered, so reads that finish out of order
-  can't move the state back.
+  newest failure, so a verified read sent at or after `since` but before
+  `last` moves `since` to `last`. A read sent no later than the last verified
+  one changes nothing, because two reads sent in the same second can't be
+  ordered, so reads that finish out of order can't move the state back.
 - **Legacy reports.** Stored reports have no `github` record, so they read as
   `unknown`, and the migration infers nothing from coverage, pull requests or
   age.
@@ -87,10 +86,11 @@ GitHub last gave, `closedAt`, and the last 16 state changes.
   dismissing and restoring take, and the store changes only the report's
   `github` field, in the new issues and the launched reports alike, so a read
   can't undo a dismissal. A read names the `owner/repo` and number it asked,
-  and applies only to a report filed before the read was sent, and only when
-  GitHub last placed that report there, it was reported there before any read
-  placed it, or the read returned its node id. A read that reaches several
-  reports under one key changes only the ones it is about.
+  and applies only to a report filed in an earlier second than the read was
+  sent, and only when GitHub last placed that report there, it was reported
+  there before any read placed it, or the read returned its node id. A read
+  that reaches several reports under one key changes only the ones it is
+  about.
 - **Launch and re-report.** A launched report now keeps its id. When a
   ticket's launch is dropped before the ticket joins, the issue is left with
   no ticket, and a new report of it puts back the first report with its id,
