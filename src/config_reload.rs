@@ -33,9 +33,13 @@ impl Wf {
         let mut next: Config = Document::read(&path)
             .and_then(|file| Ok(file.config()?))
             .with_context(|| format!("config {}", path.display()))?;
-        let restart = next.hold_restart_only(&self.config());
-        let flow_changed = flow_inputs(&self.config()) != flow_inputs(&next);
-        self.config.send_replace(Arc::new(next));
+        let prev = self.config();
+        let restart = next.hold_restart_only(&prev);
+        let flow_changed = flow_inputs(&prev) != flow_inputs(&next);
+        let next = Arc::new(next);
+        self.activity.apply_config_change(&prev, &next, || {
+            self.config.send_replace(next.clone());
+        });
         if flow_changed {
             self.store.flow_written_or_retry();
         }

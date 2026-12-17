@@ -383,7 +383,7 @@ async fn settings_show_each_value_and_whether_the_file_sets_it() {
     assert_eq!(fresh["file"], json!({}));
     assert_eq!(fresh["values"], effective(&Config::default()));
     let mut defaults = effective(&Config::default());
-    defaults["decisions"] = json!({});
+    defaults["decisions"] = json!({ "activity": false });
     assert_eq!(fresh["defaults"], defaults, "the decision provider's default follows typesafe.enabled");
     assert_eq!(fresh["running"], fresh["values"]);
     assert_eq!((&fresh["errors"], &fresh["restart"]), (&json!([]), &json!([])));

@@ -3,7 +3,7 @@ import { useBoardFilter } from "../filter/FilterProvider";
 import { focusStop } from "../layout/rowNav";
 import type { PaneSummary } from "../layout/registry";
 import { useBoard } from "../store/react";
-import { feedGroups, feedHead, feedKey, feedOf, holdFeed, pool, whoOf, type FeedEntry, type FeedGroup } from "./activity";
+import { activityLabel, feedGroups, feedHead, feedKey, feedOf, holdFeed, pool, whoOf, type FeedEntry, type FeedGroup } from "./activity";
 import { AGE_TICK_MS, useNow } from "./hooks";
 import { useInspector } from "./inspect";
 import { useLiveEdge } from "./liveEdge";
@@ -48,6 +48,7 @@ function Row({ g, tickets, now, open, onFlip, arrive }: RowProps) {
   const { inspect } = useInspector();
   const f = g.rows[0] as FeedEntry;
   const { ticket, sub } = whoOf(f, tickets);
+  const act = f.kind === "note" ? activityLabel(f.activity) : null;
   const n = g.rows.length - 1;
   const from = sub || ticket;
   const thread = g.ticket && tickets.some((t) => t.thread === g.ticket) ? g.ticket : null;
@@ -74,6 +75,11 @@ function Row({ g, tickets, now, open, onFlip, arrive }: RowProps) {
             {sub}
           </span>
         ) : null}
+        {act ? (
+          <span className="af-act" data-activity={f.activity ?? undefined} title={`Current activity: ${act}`}>
+            {act}
+          </span>
+        ) : null}
         <When f={f} now={now} />
       </div>
       <Line f={f} sub={sub} />
@@ -90,14 +96,22 @@ function Row({ g, tickets, now, open, onFlip, arrive }: RowProps) {
       ) : null}
       {open && n ? (
         <ol className="af-earlier">
-          {g.rows.slice(1).map((r) => (
-            <li key={feedKey(r)} data-fk={feedKey(r)}>
-              <div className="af-1">
-                <When f={r} now={now} />
-              </div>
-              <Line f={r} sub={sub} />
-            </li>
-          ))}
+          {g.rows.slice(1).map((r) => {
+            const rAct = r.kind === "note" ? activityLabel(r.activity) : null;
+            return (
+              <li key={feedKey(r)} data-fk={feedKey(r)}>
+                <div className="af-1">
+                  {rAct ? (
+                    <span className="af-act" data-activity={r.activity ?? undefined} title={`Current activity: ${rAct}`}>
+                      {rAct}
+                    </span>
+                  ) : null}
+                  <When f={r} now={now} />
+                </div>
+                <Line f={r} sub={sub} />
+              </li>
+            );
+          })}
         </ol>
       ) : null}
     </li>

@@ -4,6 +4,21 @@ import { tidy } from "./needs";
 import { shortLabel } from "./prs";
 import { ticketsOf, titleOf, type Ticket, type TreePr } from "./tickets";
 
+export type ActivityKind = "implementation" | "testing" | "review" | "waiting_for_ci" | "addressing_feedback";
+
+export const ACTIVITY_LABELS: Readonly<Record<ActivityKind, string>> = {
+  implementation: "Implementation",
+  testing: "Testing",
+  review: "Review",
+  waiting_for_ci: "Waiting for CI",
+  addressing_feedback: "Addressing feedback",
+};
+
+export function activityLabel(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  return ACTIVITY_LABELS[raw as ActivityKind] ?? null;
+}
+
 export interface FeedEntry {
   handle?: string | null;
   at?: string | null;
@@ -11,6 +26,7 @@ export interface FeedEntry {
   label?: string | null;
   kind?: string | null;
   head?: string | null;
+  activity?: string | null;
   ticket?: string | null;
   ticketLabel?: string | null;
   ticketTitle?: string | null;
@@ -107,7 +123,10 @@ export function holdFeed(groups: readonly FeedGroup[], prior: readonly FeedGroup
   const now = new Map(groups.flatMap((g) => g.rows.map((r) => [feedKey(r), r] as const)));
   const seen = new Set(prior.flatMap((g) => g.rows.map(feedKey)));
   return {
-    groups: prior.map((g) => ({ ...g, rows: g.rows.map((r) => now.get(feedKey(r)) ?? r) })),
+    groups: prior.map((g) => ({
+      ...g,
+      rows: g.rows.map((r) => now.get(feedKey(r)) ?? (r.activity ? { ...r, activity: null } : r)),
+    })),
     held: groups.filter((g) => g.rows.some((r) => !seen.has(feedKey(r)))).length,
   };
 }

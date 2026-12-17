@@ -466,8 +466,12 @@ records these layouts at each reference size.
   not joined yet shows Retry and Drop there ([stuck launches](#stuck-launches)).
   Each one's tooltip and accessible name say what it acts on, such as
   `Pause widgets#12`. A ticket split into pull requests shows
-  `Step 3/4` beside the pill, and its tooltip adds how many have merged. The
-  row's mark repeats its state:
+  `Step 3/4` beside the pill, and its tooltip adds how many have merged. When
+  [`decisions.activity`](config.md#board-decisions) is enabled and the ticket's
+  latest progress note classified clearly, a current activity chip
+  (`Implementation`, `Testing`, `Review`, `Waiting for CI` or `Addressing
+  feedback`) sits beside the state pill while the original note stays visible
+  below. The row's mark repeats its state:
 
   | Mark | State |
   |---|---|
@@ -827,7 +831,17 @@ bottom:
   sender fold into one row that expands. The board drops kind prefixes and
   `Publishing:` tails, and shortens hashes to 7 characters and GitHub links to
   `#65`. When a launch picks from a pool in `models.ticket` or `board.pool`,
-  each launch adds an entry that names the instance it went to and why.
+  each launch adds an entry that names the instance it went to and why. When
+  [`decisions.activity`](config.md#board-decisions) is enabled, eligible new
+  progress notes are classified in the background from a bounded, redacted
+  excerpt (up to 400 characters, skipping generated notices, structured events
+  and notes outside board scope) and show the same activity label
+  (`Implementation`, `Testing`, `Review`, `Waiting for CI` or `Addressing
+  feedback`) as the ticket's row in Issues in progress while keeping the
+  original note visible. When the feature is off, the evidence is weak or
+  ambiguous (`unclear`), the result arrives after a newer message on the
+  ticket, or the decision provider times out or errors, no label is shown and
+  the note and ticket state behave as usual.
 - **Finished,** with Done and Settled tabs and one search box over both. Done
   holds the tickets that finished and wait for you to settle them, with
   Settle all done. The search matches a finished ticket's label, title and
@@ -1609,7 +1623,7 @@ the sign-in, so Save stays blocked until you resolve it.
 | Workflow links | `link`, `wake`, the body and reply caps, `digestLines`, and a JSON editor for `roles` |
 | Runtime | Timeouts, run limits, the watcher interval, the hold limits and `updateCheck` |
 | Upstreams and deny list | `deny`, one tool per line, and a JSON editor for `upstreams` |
-| Decisions | The [`decisions.provider`](config.md#board-decisions) picker: Off, Hosted (TypeSafe Jev), Local (Unridden), or the default, which follows TypeSafe's Enabled switch and names the provider it gives now |
+| Decisions | The [`decisions.provider`](config.md#board-decisions) picker (Off, Hosted (TypeSafe Jev), Local (Unridden), or the default following TypeSafe's Enabled switch) and the default-off [`decisions.activity`](config.md#board-decisions) toggle for labeling current activity from progress notes |
 | TypeSafe (Jev) | The [`typesafe`](config.md#typesafe) switch, agent access (`typesafe.sandbox`), model, region and timeout, and the API key, described [below](#the-typesafe-key) |
 | All keys (JSON) | An editor for the whole file, and a read-only view of every key with its default |
 

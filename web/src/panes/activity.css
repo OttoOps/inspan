@@ -35,6 +35,13 @@
 button.af-who { cursor: pointer; }
 button.af-who:hover { text-decoration: underline; text-underline-offset: 2px; }
 .af-sub { flex: 0 1 auto; min-width: 0; color: var(--fg-2); font-size: 12.5px; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.af-act {
+  flex: none;
+  display: inline-flex; align-items: center; height: 18px; padding: 0 7px;
+  border: 1px solid var(--border-strong); border-radius: 9px;
+  background: var(--surface-2); color: var(--fg);
+  font: 600 11px/16px var(--sans); white-space: nowrap;
+}
 .af-age, .fin-age { flex: none; margin-left: auto; color: var(--fg-2); font-size: 12px; line-height: 16px; white-space: nowrap; }
 .af-msg { margin: 0; color: var(--fg); font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
 .af-more, .fin-more {

@@ -32,11 +32,14 @@ impl DecisionProvider {
 }
 
 /// `provider` unset follows `typesafe.enabled`, so a config from before the setting keeps its behavior.
+/// `activity` is a separate default-off opt-in for labeling current activity from progress notes.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DecisionsConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<DecisionProvider>,
+    #[serde(default)]
+    pub activity: bool,
 }
 
 impl DecisionsConfig {
@@ -122,6 +125,7 @@ pub struct Decide {
 pub struct Decision {
     pub key: DecisionKey,
     pub answers: BTreeMap<String, Verdict>,
+    pub(crate) attempt_seq: u64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -201,7 +205,7 @@ impl Decider for Typesafe<'_> {
                 self.wf.typesafe_call(self.config.clone(), ask, Some(&rubric)).await.map_err(DecideError::Typesafe)?;
             let answers =
                 answered.answers.into_iter().map(|(n, a)| Ok((n, Verdict::try_from(a)?))).collect::<Result<_, _>>()?;
-            Ok(Decision { key: key(answered.model), answers })
+            Ok(Decision { key: key(answered.model), answers, attempt_seq: answered.attempt_seq })
         })
     }
 }
@@ -248,8 +252,7 @@ fn check_rubric(rubric: &str) -> Result<(), DecideError> {
 }
 
 impl Wf {
-    fn decider(&self) -> Box<dyn Decider + '_> {
-        let config = self.config();
+    fn decider_for<'a>(&'a self, config: &crate::config::Config) -> Box<dyn Decider + 'a> {
         match config.decision_provider() {
             DecisionProvider::Off => Box::new(Off),
             DecisionProvider::Typesafe => Box::new(Typesafe { wf: self, config: config.typesafe.clone() }),
@@ -259,8 +262,19 @@ impl Wf {
 
     /// Asks the provider the running config selects at the time of the call, with no T3 call.
     pub async fn decide(&self, ask: Decide) -> Result<Decision, DecideError> {
+        let config = self.config();
+        self.decide_with(&config, ask).await
+    }
+
+    /// Asks the provider selected by a caller-supplied config snapshot so opt-in checks and provider
+    /// dispatch observe the exact same configuration.
+    pub(crate) async fn decide_with(
+        &self,
+        config: &crate::config::Config,
+        ask: Decide,
+    ) -> Result<Decision, DecideError> {
         check_rubric(&ask.rubric)?;
-        self.decider().decide(ask).await
+        self.decider_for(config).decide(ask).await
     }
 }
 
@@ -277,7 +291,7 @@ mod tests {
         assert_eq!(unset.resolved(&TypesafeConfig::default()), DecisionProvider::Off);
         assert_eq!(unset.resolved(&on), DecisionProvider::Typesafe);
         for provider in [DecisionProvider::Off, DecisionProvider::Typesafe, DecisionProvider::Unridden] {
-            let set = DecisionsConfig { provider: Some(provider) };
+            let set = DecisionsConfig { provider: Some(provider), activity: false };
             assert_eq!(set.resolved(&on), provider);
             assert_eq!(set.resolved(&TypesafeConfig::default()), provider);
         }

@@ -16,6 +16,7 @@ import { AskLink, askWord, useAskJump } from "./AskLink";
 import { AGE_TICK_MS, useDeadline, useNow } from "./hooks";
 import { isInspected, useInspector, type InspectTarget } from "./inspect";
 import {
+  activityOf,
   canClose,
   canPause,
   groupKeys,
@@ -344,8 +345,10 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
     if (btn instanceof HTMLButtonElement) open(btn);
   };
   const tlink = safeUrl(t.link);
-  const note = d?.run ?? noteOf(t);
-  const by = d?.run ? null : noteBy(t);
+  const run = d?.run ?? null;
+  const note = noteOf(t);
+  const by = noteBy(t);
+  const act = activityOf(t);
   const first = cards[0];
   const pinned = ctx.pin(r.key);
   return (
@@ -409,6 +412,11 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
           </span>
         ) : null}
         {pill ? <Mark state={pill[0]} word={pill[1]} pill /> : null}
+        {act ? (
+          <span className="ix-activity" data-activity={act.code} title={`Current activity: ${act.label}`}>
+            {act.label}
+          </span>
+        ) : null}
         {d?.holds ? (
           <span className="ix-holds num" title={`${label} holds ${d.holds[0]} issues directly and ${d.holds[1]} in all`}>
             Holds {d.holds[0]}/{d.holds[1]}
@@ -439,21 +447,38 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
         ) : null}
         {d?.watch ? <span className="ix-chip ix-watch">{d.watch}</span> : null}
         {first ? (
-          cards.map((c, i) => (
-            <AskLink
-              key={c.id}
-              card={c}
-              target={cards.length > 1 ? `${label} (${i + 1})` : label}
-              text={cards.length > 1 ? `View ${askWord(c)} ${i + 1}` : undefined}
-              className="ix-needs"
-              jump={ctx.jump}
-            />
-          ))
+          <>
+            {cards.map((c, i) => (
+              <AskLink
+                key={c.id}
+                card={c}
+                target={cards.length > 1 ? `${label} (${i + 1})` : label}
+                text={cards.length > 1 ? `View ${askWord(c)} ${i + 1}` : undefined}
+                className="ix-needs"
+                jump={ctx.jump}
+              />
+            ))}
+            {act && note ? (
+              <span className="ix-note" title={by ? `${by}: ${note}` : note}>
+                {by ? <span className="ix-by">{by}:</span> : null}
+                {by ? ` ${note}` : note}
+              </span>
+            ) : null}
+          </>
         ) : (
-          <span className="ix-note" data-run={d?.run ? "" : undefined} title={by ? `${by}: ${note}` : note}>
-            {by ? <span className="ix-by">{by}:</span> : null}
-            {by ? ` ${note}` : note}
-          </span>
+          <>
+            {run ? (
+              <span className="ix-note" data-run="" title={run}>
+                {run}
+              </span>
+            ) : null}
+            {!run || (act && note) ? (
+              <span className="ix-note" title={by ? `${by}: ${note}` : note}>
+                {by ? <span className="ix-by">{by}:</span> : null}
+                {by ? ` ${note}` : note}
+              </span>
+            ) : null}
+          </>
         )}
         {wv.all.length ? (
           <span className="ix-ws">
