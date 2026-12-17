@@ -7,6 +7,7 @@ import { AGE_TICK_MS, useNow } from "../panes/hooks";
 import { useInspector } from "../panes/inspect";
 import { useSnoozeSplit } from "../panes/snooze";
 import { prRows } from "../panes/prs";
+import { CAP_NOTE, capacityRows } from "../panes/queue";
 import { isWatcher, ticketsOf } from "../panes/tickets";
 import { useBoard } from "../store/react";
 import { isStale } from "../store/store";
@@ -14,6 +15,7 @@ import { useOutside, useStripExclusive } from "./popover";
 import { QUEUE_HREF, RouteIndicator, useKeepInView } from "./RoutePopover";
 import { routeHealth, routingOf, type Routing } from "./routing";
 import { connectionView, slotsOf, WAIT_SPOKEN, waitingOf, waitParts, type SlotsView } from "./telemetry";
+import type { FlowView } from "../api/generated/FlowView";
 
 function useWaiting(board: BoardState) {
   const flow = useBoard((s) => s.flow.data);
@@ -21,12 +23,37 @@ function useWaiting(board: BoardState) {
   return waitingOf(board, flow, snoozed);
 }
 
-function Row({ term, full, children, title }: { term: string; full?: boolean; children: ReactNode; title?: string }) {
+function Row({ term, full, children, note, k }: { term: string; full?: boolean; children: ReactNode; note?: string; k?: string }) {
   return (
-    <div className="cap-row" data-full={full ? "" : undefined}>
+    <div className="cap-row" data-full={full ? "" : undefined} data-cap={k}>
       <dt>{term}</dt>
-      <dd title={title}>{children}</dd>
+      <dd>{children}</dd>
+      {note ? <dd className="cap-note">{note}</dd> : null}
     </div>
+  );
+}
+
+function FlowRows({ v }: { v: FlowView }) {
+  const stale = useBoard((st) => st.flow.error !== null) || v.stale === true;
+  const rows = capacityRows(v.capacity!, v.launch);
+  return (
+    <section className="cap-flow" aria-labelledby="cap-flow-h">
+      <h3 className="cap-h" id="cap-flow-h">
+        Flow queue
+      </h3>
+      {stale ? (
+        <p className="cap-note" data-part="flow-stale">
+          The last flow read, kept after a failed refresh. Its numbers can differ from the board counts below until the next read.
+        </p>
+      ) : null}
+      <dl className="cap-list">
+        {rows.map((r) => (
+          <Row key={r.key} k={r.key} term={r.term} full={r.full} note={r.note}>
+            {r.value}
+          </Row>
+        ))}
+      </dl>
+    </section>
   );
 }
 
@@ -49,19 +76,22 @@ function CapacityDetails({ board, s, routing, id, onGo }: DetailsProps) {
   const waits = [...(w?.parts.map((p) => `${p.n} on ${WAIT_SPOKEN[p.key]}`) ?? []), ...(waiting.flowUnknown ? ["flow waits unknown"] : [])];
   const execFull = s.full.includes("execution");
   const capFull = s.full.includes("ticket");
+  const flow = useBoard((st) => st.flow.data);
+  const fv = board.flow && flow?.enabled && flow.capacity ? flow : null;
   return (
     <div className="pop cap-pop" id={id} ref={pop} role="group" aria-label="Capacity details">
+      {fv ? <FlowRows v={fv} /> : null}
       <dl className="cap-list">
-        <Row term="Execution slots" full={execFull}>
+        <Row term="Execution slots" full={execFull} note={fv ? CAP_NOTE.execution : undefined}>
           {s.active.used} of {s.active.cap} used, {s.active.free} free{execFull ? ". Full" : ""}
         </Row>
-        <Row term="Ticket cap" full={capFull}>
+        <Row term="Ticket cap" full={capFull} note={fv ? CAP_NOTE.tickets : undefined}>
           {s.open.used} of {s.open.cap} open tickets, {s.open.free} free{capFull ? ". Full: new launches are refused" : ""}
         </Row>
         <Row term="Workers running">{s.running}</Row>
-        {s.maxTickets ? <Row term="Flow limit">{`${s.maxTickets} unpaused flow ${s.maxTickets === 1 ? "ticket" : "tickets"} at most`}</Row> : null}
+        {s.maxTickets && !fv ? <Row term="Flow limit">{`${s.maxTickets} unpaused flow ${s.maxTickets === 1 ? "ticket" : "tickets"} at most`}</Row> : null}
         {watchers ? <Row term="Epic watchers">{`${watchers} open, in neither budget`}</Row> : null}
-        <Row term="Waiting" title={w?.title}>
+        <Row term="Waiting" k="waiting" note={w?.title.split("\n").join(". ")}>
           {waits.join(" · ") || "Nothing waits"}
         </Row>
         <Row term="Merged">{`${merged} pull ${merged === 1 ? "request" : "requests"} on open tickets`}</Row>

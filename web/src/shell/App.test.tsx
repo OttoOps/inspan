@@ -486,7 +486,7 @@ describe("Board views", () => {
     });
     const { sources } = renderApp(undefined, { api: { flow: vi.fn(async () => flow) } });
     await act(async () => sources.last().emit("state", boardState({ flow: true, routing: { mode: "pool", pool: "claude", members: [] } })));
-    const queue = screen.getByRole("tab", { name: "Queue & graph, 1 ready to launch" });
+    const queue = screen.getByRole("tab", { name: "Queue & graph, 1 ready in the flow queue" });
     await user.click(queue);
     expect(document.querySelector("main")).toHaveAttribute("id", "view-queue");
     expect(window.location.hash).toBe("#queue");

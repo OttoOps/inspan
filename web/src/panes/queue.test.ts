@@ -1,18 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { card, flowView } from "../test/fixtures";
-import { blocked, issue, ref, run } from "../test/flow";
+import { flowView } from "../test/fixtures";
+import { at, blocked, capacity, issue, ref, run, wait } from "../test/flow";
 import { node } from "../test/tickets";
 import {
+  ACTOR_SAYS,
+  blockedFacts,
   applySaid,
+  capacityRows,
   blockerSegs,
   cancelSays,
   dueOf,
   fileConflictDetail,
+  heldSays,
   hotBlocked,
   prStackDetail,
   readyCount,
   readyFacts,
-  readySlots,
   readyWhy,
   refText,
   runCounts,
@@ -21,12 +24,14 @@ import {
   runNames,
   runNext,
   runStuck,
-  slotsHeldBy,
   slotsLine,
-  slotsTitle,
+  slotsShort,
   sortRuns,
   triageOf,
   triageTitle,
+  waitLinks,
+  waitSentence,
+  waitTone,
   type Seg,
 } from "./queue";
 
@@ -47,38 +52,73 @@ describe("flow queue helpers", () => {
     expect(dueOf(issue(1, { milestone: { title: "M2", dueOn: null } }))).toBe("M2");
   });
 
-  it("gives offered issues their card, then free slots, then waits", () => {
-    const queue = [issue(1), issue(2), issue(3), issue(4)];
-    const offer = card({ id: "c9", flow: { repo: "acme/widgets", number: 3, label: "widgets#3", url: "", title: "", priority: null } as never });
-    const slots = readySlots(queue, 2, [offer]);
-    expect(slots.map((s) => s.text)).toEqual(["Slot free", "Waits for slot", "Offered free slot (c9)", "Waits for slot"]);
-    expect(readyWhy(4, slots)).toBe("4 · 1 offered, 2 wait for slot");
-    expect(readyWhy(0, [])).toBe("");
-    expect(readySlots([issue(1)], Number.NaN, [])[0]!.wait).toBe(true);
+  it("qualifies a ref with its owner when another owner has a repository of the same name", () => {
+    expect(refText(ref(7, "other/widgets"), "acme/widgets")).toBe("other/widgets#7");
+    expect(refText(ref(7, "acme/widgets"), "other/widgets")).toBe("acme/widgets#7");
+    expect(refText(ref(7, "acme/gizmo"), "other/widgets")).toBe("gizmo#7");
   });
 
-  it("names free flow slots and the launch mode", () => {
-    expect(slotsLine(flowView({ free: 1, maxTickets: 2, launch: null }))).toBe("1 of 2 flow slots free · launch: ask");
-    expect(slotsLine(flowView({ free: 0, maxTickets: 1, launch: "auto" }))).toBe("0 of 1 flow slot free (1 active) · launch: auto");
-    expect(slotsHeldBy(flowView({ free: 1, maxTickets: 2, active: 1 }))).toBeNull();
+  it("says who acts and when each wait moves on, in the server's words", () => {
+    const off = wait("manual", [], { next: "a person launches it from Plan work." });
+    expect(waitSentence(off)).toBe("Waits until a person launches it from Plan work.");
+    expect(waitSentence(wait("starts", [], { next: "the next flow pass launches it while a slot stays free" }))).toBe("Moves on when the next flow pass launches it while a slot stays free.");
+    expect(waitSentence(wait("launching", [], { next: "its launch is under way" }))).toBe("Its launch is under way.");
+    expect(ACTOR_SAYS.person).toBe("You act");
+    expect([waitTone(off), waitTone(wait("runStarts")), waitTone(wait("blocker")), waitTone(wait("conflict"))]).toEqual(["act", "next", "hold", "hold"]);
   });
 
-  it("says the flow cap, not the global caps, holds the queue", () => {
-    const v = flowView({ free: 0, maxTickets: 8, maxTicketsTotal: 16, active: 12 });
-    expect(slotsHeldBy(v)).toBe("flow");
-    expect(slotsLine(v)).toBe("0 of 8 flow slots free (12 active) · launch: ask");
-    expect(slotsTitle(v)).toBe(
-      "Flow slots: the flow queue runs at most 8 tickets at once (flow.maxTickets). The telemetry bar counts the global caps, maxActiveWork and maxTicketsTotal, across every ticket. " +
-        "The flow limit is full: 12 flow tickets count against it, so the queue launches nothing until fewer than 8 do, whatever room the global caps have. A paused ticket does not count.",
-    );
+  it("lists what to open for a wait once each, leaving out the issue's own row", () => {
+    const w = wait("queued", [at.card("c2"), at.issue(1), at.issue(2), at.run("r1"), at.card("c2"), at.setting("maxTicketsTotal")], { advisory: [at.issue(3, "acme/gizmo"), at.issue(1)] });
+    expect(waitLinks(w, issue(1))).toEqual({
+      links: [{ kind: "card", id: "c2" }, { kind: "issue", ref: { repo: "acme/widgets", number: 2, label: "widgets#2", url: "https://github.com/acme/widgets/issues/2" }, self: false }, { kind: "run", id: "r1", state: "active" }, { kind: "setting", key: "maxTicketsTotal" }],
+      advisory: [{ repo: "acme/gizmo", number: 3, label: "gizmo#3", url: "https://github.com/acme/gizmo/issues/3" }],
+    });
+    const mine = wait("external", [at.issue(1)], { actor: "person" });
+    expect(waitLinks(mine, issue(1)).links).toEqual([{ kind: "issue", ref: { repo: "acme/widgets", number: 1, label: "widgets#1", url: "https://github.com/acme/widgets/issues/1" }, self: true }]);
   });
 
-  it("says when the global caps hold the flow below its own limit", () => {
-    const v = flowView({ free: 2, maxTickets: 8, active: 3 });
-    expect(slotsHeldBy(v)).toBe("global");
-    expect(slotsLine(v)).toBe("2 of 8 flow slots free (global cap) · launch: ask");
-    expect(slotsTitle(v)).toMatch(/The flow limit leaves 5 free, but the global caps have room for only 2 more\.$/);
-    expect(slotsTitle(flowView({ free: 5, maxTickets: 8, active: 3 }))).not.toMatch(/flow limit (is full|leaves)/);
+  it("names the owner when two shown refs share a repo name and number", () => {
+    const facts = blockedFacts(blocked(9, { repo: "acme/gizmo", label: "gizmo#9", blockers: [ref(7, "acme/widgets"), ref(7, "other/widgets")] }));
+    const shown = facts.map((f) => f.map((s) => (typeof s === "string" ? s : refText(s.ref, s.home, s.near))).join(""));
+    expect(shown).toContain("blocked by acme/widgets#7, other/widgets#7");
+    const stacked = blockedFacts(blocked(9, { repo: "acme/gizmo", label: "gizmo#9", blockers: [ref(7, "other/widgets")], prStack: [{ ...ref(7, "acme/widgets"), branch: "feat/b", baseBranch: "feat/a", pr: 11, basePr: 10, part: "2/2" }] }));
+    const said = stacked.map((f) => f.map((s) => (typeof s === "string" ? s : refText(s.ref, s.home, s.near))).join(""));
+    expect(said.join(" | ")).toMatch(/blocked by other\/widgets#7.*stacked on acme\/widgets#7/);
+    expect(refText(ref(5, "acme/widgets"), "acme/gizmo", [ref(5, "other/widgets")])).toBe("acme/widgets#5");
+    expect(refText(ref(5, "other/widgets"), "acme/gizmo", [ref(5, "acme/widgets")])).toBe("other/widgets#5");
+    expect(refText(ref(5, "acme/widgets"), "acme/gizmo", [ref(9, "acme/tools")])).toBe("widgets#5");
+  });
+
+  it("sums the ready queue by who acts", () => {
+    const queue = [issue(1, { wait: wait("offered") }), issue(2, { wait: wait("starts") }), issue(3, { wait: wait("flowFull") }), issue(4)];
+    expect(readyWhy(queue)).toBe("4 · 1 need you, 1 start next, 2 wait");
+    expect(readyWhy([])).toBe("");
+  });
+
+  it("names free flow slots and the launch mode from the capacity breakdown", () => {
+    expect(slotsLine(flowView({ capacity: capacity(), launch: null }))).toBe("1 of 2 flow slots free · launch: ask");
+    expect(slotsShort(flowView({ capacity: capacity({ free: 0 }) }))).toBe("0 of 2 free");
+    expect(slotsLine(flowView({ free: 0, maxTickets: 1, active: 1, launch: "auto" }))).toBe("0 of 1 flow slot free · launch: auto");
+  });
+
+  it("says which limit holds the queue below its own room", () => {
+    expect(heldSays(capacity({ flow: { used: 8, cap: 8, free: 0 }, free: 0, heldBy: "flow" }))).toBe("The flow limit is full: 8 of 8 flow slots are in use, so the queue launches nothing until one frees.");
+    expect(heldSays(capacity({ flow: { used: 3, cap: 8, free: 5 }, free: 2, heldBy: "tickets" }))).toBe("The ticket cap leaves room for only 2 more tickets, fewer than the 5 the flow limit leaves.");
+    expect(heldSays(capacity({ flow: { used: 3, cap: 8, free: 5 }, free: 1, heldBy: "execution" }))).toBe("The execution slots leave room for only 1 more ticket, fewer than the 5 the flow limit leaves.");
+    expect(heldSays(capacity())).toBe("The flow limit leaves 1 free, and the global caps have room for them.");
+  });
+
+  it("breaks the capacity down row by row with what each number counts", () => {
+    const rows = capacityRows(capacity({ pendingLaunches: 1, offers: 2, runs: [{ id: "r1", state: "paused", slots: 2, busy: 2, free: 0 }] }), "auto");
+    expect(rows.map((r) => [r.term, r.value])).toEqual([
+      ["Free flow slots", "1"],
+      ["Launch mode", "auto"],
+      ["Flow limit", "1 of 2 used, 1 free"],
+      ["In line", "1 launch under way · 2 launch cards open · 2 ready issues the flow may launch"],
+      ["Run r1", "2 of 2 busy, 0 free, paused"],
+    ]);
+    expect(rows.every((r) => r.note.length > 0)).toBe(true);
+    expect(rows.filter((r) => r.full).map((r) => r.key)).toEqual(["run:r1"]);
   });
 
   it("explains every kind of blocker", () => {
@@ -113,11 +153,11 @@ describe("flow queue helpers", () => {
     expect(hotBlocked(v, blocked(1, { blockers: [ref(3)] }))).toBe(false);
   });
 
-  it("counts ready issues from the graph, else the queue", () => {
+  it("counts the flow queue's ready list, the same list the pane shows", () => {
     expect(readyCount(null)).toBe(0);
     expect(readyCount(flowView({ enabled: false, queue: [issue(1)] }))).toBe(0);
     expect(readyCount(flowView({ queue: [issue(1), issue(2)] }))).toBe(2);
-    expect(readyCount(flowView({ graph: { nodes: [node(1, null, { ready: true }), node(2, null)], edges: [], warnings: [] } }))).toBe(1);
+    expect(readyCount(flowView({ queue: [issue(1)], graph: { nodes: [node(1, null, { ready: true }), node(2, null, { ready: true })], edges: [], warnings: [] } }))).toBe(1);
   });
 });
 

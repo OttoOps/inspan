@@ -13,8 +13,11 @@ export function focusFirst(...els: readonly (HTMLElement | null | undefined)[]):
 }
 
 export function rowIn(root: ParentNode | null | undefined): HTMLElement | null {
-  const stop = root ? firstRow(root) : undefined;
-  if (!stop) return null;
+  return rowAt(root ? firstRow(root) : undefined);
+}
+
+export function rowAt(stop: HTMLElement | null | undefined): HTMLElement | null {
+  if (!stop?.isConnected) return null;
   const to = openerOf(stop) ?? stop;
   if (to.tabIndex < 0 && !to.hasAttribute("tabindex")) to.tabIndex = -1;
   return to;

@@ -23,7 +23,8 @@ Launch, the update and skills alerts while they apply, and **Menu**. Menu
 holds Edit layout on Dispatch, Show text labels, the mode, Themes,
 notifications, Settings and Keyboard shortcuts. Each tab
 carries one count: Dispatch the cards waiting on you, New Issues the issues
-with no ticket, Queue & Graph the issues ready to launch, and Activity &
+with no ticket, Queue & Graph the issues in the flow queue's Ready list,
+across every covered repository, and Activity &
 Settled the finished tickets waiting to be settled. A filter never changes the
 tab counts. The tabs follow the WAI-ARIA
 tab pattern, so the arrow keys, Home and End move between them, and the page
@@ -71,7 +72,27 @@ Below 641 px it shortens to "3/4 slots · 2 running".
   join takes one, and a paused ticket or an epic watcher takes none.
 - **workers running** counts the running workers under open tickets.
 
-Click the summary, or press Enter or Space on it, for its details:
+Click or tap the summary, or press Enter or Space on it, for its details.
+With the flow queue on, they open with a **Flow queue** section built from
+the `capacity` in `GET /api/flow`, each number with a line under it that
+says what it counts, so nothing needs a hover:
+
+- **Free flow slots**, how many issues the ordinary flow has room for, and
+  which limit holds it below the flow's own room: the flow limit, the ticket
+  cap or the execution slots. With launch off it adds that the flow fills
+  none of them on its own,
+- **Launch mode**, `flow.launch`, and what a free slot does under it,
+- **Flow limit**, `flow.maxTickets` used and free,
+- **In line**, the launches under way, the open launch cards and the ready
+  issues the flow may launch,
+- one row per active or paused flow run, its slots busy and free.
+
+When a flow refresh failed and the board keeps the last read, a line under
+the heading says so, since its numbers can differ from the board counts
+below until the next read.
+
+Then come the board-wide counts, the ticket cap and execution slots each with
+a line saying what counts against them:
 
 - the execution slots used and free,
 - the [ticket cap](config.md#the-ticket-cap), `maxTicketsTotal`: the
@@ -79,7 +100,7 @@ Click the summary, or press Enter or Space on it, for its details:
   epic watchers left out, and the free ones,
 - the workers running,
 - the flow's `maxTickets`, the most unpaused flow tickets, when a flow queue
-  is set,
+  is set but has not loaded,
 - the open epic watchers, which use neither budget,
 - every wait cause, zeros included, and "flow waits unknown" while the flow
   queue has not loaded,
@@ -108,7 +129,8 @@ queue on, **dep** is the flow queue's issues held by other work: an open or
 unresolved blocker, a blocker list GitHub cut short, `blocked: external`, a
 stacked pull request or a file conflict. It is not every unstarted issue in
 the dependency graph. **slot** is the ready flow queue issues minus the open
-flow launch offers, never below zero. Its tooltip says the same.
+flow launch offers, never below zero. The capacity details say the same in
+words.
 
 Dispatch's four panes fill the window, and each pane scrolls its own list.
 Their arrangement comes from a preset, as
@@ -684,17 +706,18 @@ dismissed, swaps the list for the dismissed issues, each with Restore.
 fits the first screen at every window size, phone included, however many
 issues, initiatives or runs the board holds:
 
-- **What comes next.** The ready issue the flow starts next, in the order
-  the flow picks: an active flow run's ready issues take the slots the run
-  and the global caps leave free, then the ready issues outside a run, those
-  with an open launch card first because a card holds its slot (auto launch
-  retires cards instead), then the rest
-  in queue order, and last a run's issues waiting for its slots. Its `repo#n` links to
-  GitHub and its title opens it in [the inspector](#the-inspector), with its
-  slot: offered in Needs you, free, or waiting for one, in the flow or in its
-  run. An issue held by a paused run, or still held by a cancelled run that
-  could not remove its opt-in label, is passed over, and with launch off the
-  summary says nothing starts on its own. With nothing ready, it says why:
+- **What comes next.** The ready issue the flow moves on next, read from
+  each issue's `wait` in `GET /api/flow` rather than worked out in the page:
+  an issue whose launch card holds a slot first, then one a flow run starts
+  next, then one the next flow pass launches or offers, then one whose
+  launch is under way,
+  then the rest in queue order. Its `repo#n` links to GitHub and its title
+  opens it in [the inspector](#the-inspector). The line under it is the
+  server's `next` for that issue, such as "Ready. Waits until a flow ticket
+  finishes or is paused: 3 of 3 flow slots are in use.", and names no start
+  time. An issue held by a paused or cancelled run, or a stalled run member,
+  is passed over, and with launch off the summary says nothing starts on its
+  own. With nothing ready, it says why:
   every ready issue is held by a flow run (marked Paused when paused runs
   hold them all, Held otherwise), every issue waits on other work
   (with the open runs and a button for the top bottleneck), the flow skipped
@@ -2925,16 +2948,20 @@ columns side by side. They wrap under each other on a narrow screen. It reads `G
 what [`wf.flow()`](globals.md#wfflow) returns. Reading the panel never records
 a skip, raises a card or launches anything.
 
-- The heading counts the ready issues and shows the free flow slots and the
-  launch mode, such as "1 of 3 flow slots free · launch: ask". Flow slots are
-  `flow.maxTickets`, apart from the global caps the telemetry line counts.
-  When the flow limit is what holds the queue, the heading names the flow
-  tickets using it, such as "0 of 8 flow slots free (12 active)", even while
-  the telemetry line shows global slots free. When `maxTicketsTotal` or
-  `maxActiveWork` leaves fewer than the flow limit would, it adds "(global
-  cap)". Its tooltip says which limit holds the queue. The Ready column heading
-  splits its count by slot, such as `Ready (13 · 1 offered, 12 wait for
-  slot)`.
+- The heading counts the ready issues and shows the flow slots free now,
+  such as "1 of 3 free". Under the Refresh button the panel spells the slots
+  out: "1 of 3 flow slots free · launch: ask", which limit holds the queue
+  (the flow limit, or the ticket cap or execution slots when they leave less
+  than the flow limit would), what the launch mode does with a free slot,
+  and the scope of the rows. Flow slots are `flow.maxTickets`, apart from
+  the global caps the telemetry line counts.
+- The tab, the heading count and the Ready rows count the same list, the
+  flow queue's Ready list across every covered repository. The scope line
+  says so, and while the filter is on it reads "Filtered: 2 of 13 ready
+  issues in the flow queue match. The Queue tab counts all 13.", since a
+  filter never changes a tab count. The Ready column heading splits its
+  count by who acts, such as `Ready (13 · 1 need you, 2 start next, 10
+  wait)`.
 - Each ready issue is a numbered row in queue order: its `repo#n` linked to
   GitHub, its title, its priority (`none` without a priority label), the
   blockers that closed (unblocked by #115), and its milestone and due date.
@@ -2955,10 +2982,40 @@ stop for `j`, `k` and the arrow keys, keeps its focus when the queue reloads,
 and opens its issue in [the inspector](#the-inspector) on a click or Enter.
 
 A ready row carries no state pill, since the column already says ready.
-Instead it names its slot: **Offered free slot (a5)** when a launch card for
-it is open in Needs you, **Slot free** when a slot is open for it, and
-**Waits for slot** otherwise. A blocked row that waits on something outside
-the covered repos carries an **external** pill. The filter
+Instead every ready, blocked and skipped row names its wait from the
+issue's `wait` ([`wf.flow`](globals.md#wfflow) lists the kinds): a short
+reason such as **Offered**, **Starts next**, **Flow limit full**, **Cap
+full**, **Queued**, **Run full** or **Blocked**, then a line that says who
+acts and the server's `next` sentence. **You act** marks a wait a person has
+to clear; any other says **No action needed** and why: the flow acts on its
+own, other work has to finish, or the launch is under way. A hold the
+planner enforces reads "Waits until ...", one it does not "Moves on when
+...". The line ends on a button for each thing to open:
+
+- **Answer card a5** goes to that launch card in Needs you, as the summary's
+  Answer in Needs you does,
+- **Inspect #5** opens a blocker or the issue picked ahead in the
+  inspector, or, for an issue the graph does not hold, **Open #5** opens it
+  on GitHub in a new tab,
+- **Run r2** moves focus to that run in Flow runs, opening History for a
+  finished one. On a paused run focus lands on Resume, and on a cancelled
+  run with labels left to remove, on Retry label removal,
+- a setting, such as **Execution slots setting**, opens Settings at the
+  Flow section and focuses that field once Settings has read it, unless
+  you click or type first.
+
+Back, or closing the inspector or Settings, puts focus back on the button in
+the row. When a refresh has taken that button away by the time Back returns
+from Needs you or Flow runs, Back lands on the row itself. When the filter
+hides the launch card, or the card or run is gone, the row says so under its
+buttons until the filter changes, and for a hidden card focus moves to Clear
+filters. A reference into another repository reads `repo#n`, and
+`owner/repo#n` when another owner has a repository of the same name, so two
+issues that share a number never read alike. Advisory edges (`codeDep`, and
+`fileConflict` while `flow.serializeFileConflicts` is off) show on their own
+line, "Advisory, holds nothing", apart from the hold. A blocked row that
+waits on something outside the covered repos also carries an **external**
+pill. The filter
 bar narrows these rows like the rest of the page, and while it is on, each
 heading count reads visible/total.
 

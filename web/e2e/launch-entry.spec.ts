@@ -30,6 +30,7 @@ test("opens Launch from a Flow queue row with its ref filled in", async ({ page 
   );
   await page.goto("#queue");
   const row = page.locator('.fq-row[data-key="acme/widgets#3"]');
+  await row.scrollIntoViewIfNeeded();
   await row.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Launch a ticket for widgets#3" }).click();
   const d = drawer(page);

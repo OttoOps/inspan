@@ -103,8 +103,23 @@ button.fq-h[aria-expanded="false"] { border-bottom: 0; }
   background: var(--code-bg); color: var(--fg-2);
   font: 600 11px/16px var(--mono);
 }
-.fq-slot[data-offer] { background: var(--ochre-bg); color: var(--ochre-text); }
+.fq-slot[data-tone="act"] { background: var(--ochre-bg); color: var(--ochre-text); }
+.fq-slot[data-tone="next"] { background: var(--blue-bg); color: var(--fg); }
 .fq-2 { grid-column: 2; color: var(--fg-2); font-size: 12.5px; line-height: 18px; overflow-wrap: anywhere; }
+
+.fq-3 { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; color: var(--fg-2); font-size: 12.5px; line-height: 18px; overflow-wrap: anywhere; }
+.fq-who { font-weight: 600; color: var(--fg-2); }
+.fq-3[data-actor="person"] .fq-who { color: var(--ochre-text); }
+.fq-next { min-width: 0; color: var(--fg); }
+.fq-gos { display: inline-flex; flex-wrap: wrap; gap: 4px 6px; min-width: 0; max-width: 100%; }
+.fq-go { height: auto; min-height: 24px; max-width: 100%; padding: 2px 8px; font: 600 12px/16px var(--sans); text-decoration: none; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.fq-gone { color: var(--fg-3); font-style: italic; }
+.fq-adv { flex-basis: 100%; color: var(--fg-3); }
+.fq-cap { display: flex; flex-direction: column; gap: 2px; padding: 6px 12px; }
+.fq-cap p { margin: 0; overflow-wrap: anywhere; }
+.fq-cap-line { font: 600 12.5px/18px var(--mono); color: var(--fg); }
+.fq-refused { margin: 4px 0 0; font: 600 12px/16px var(--sans); color: var(--fg); }
+.fq-3 .fq-refused { display: block; }
 
 .fq-chip {
   display: inline-flex; padding: 0 6px; border: 1px solid var(--border-strong); border-radius: var(--r-sm);
@@ -208,5 +223,5 @@ span.fq-chip { cursor: default; border-style: dashed; color: var(--fg-2); }
 
 @media (pointer: coarse) {
   button.fq-h, button.fq-chip { min-height: 44px; align-items: center; }
-  .ql .ni-btn, .ql-plan .ni-btn { min-height: 44px; height: auto; }
+  .ql .ni-btn, .ql-plan .ni-btn, .fq-go { min-height: 44px; height: auto; }
 }

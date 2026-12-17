@@ -60,7 +60,7 @@ export const VIEWS: readonly ViewSpec[] = [
     stack: true,
     lead: QueueLead,
     count: (b, s) => (b.flow ? readyCount(s.flow.data) : 0),
-    countWord: "ready to launch",
+    countWord: "ready in the flow queue",
     hot: false,
   },
   {
