@@ -962,7 +962,31 @@ impl Wf {
             .is_ok_and(|sides| sides.iter().any(|s| s.drivers.iter().any(|d| !d.is_empty() && d != driver)))
     }
 
-    async fn launch_model_entry(&self, role: &str, choice: &LaunchModel) -> Value {
+    pub(crate) async fn check_worker_launch(&self, parent: &str, label: &str, selection: &Value) -> Result<()> {
+        let worker = self.ticket_models(parent).await?.worker;
+        if worker.inherits()
+            || !self.store.pending_all()?.iter().any(|p| p.parent == parent && p.label == label && p.role == "worker")
+        {
+            return Ok(());
+        }
+        let matches = match &worker {
+            LaunchModel::Inherit => true,
+            LaunchModel::Pool { pool } => self.pool_accepts_selection(pool, selection).await?,
+            LaunchModel::Model { .. } => {
+                let entry = self.launch_model_entry("worker", &worker).await;
+                if let Some(why) = entry["problem"].as_str() {
+                    bail!("Worker model unavailable: {why}");
+                }
+                entry["modelSelection"] == *selection
+            }
+        };
+        if !matches {
+            bail!("Worker modelSelection must match this ticket's launch override; check wf.slot(\"models\")");
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn launch_model_entry(&self, role: &str, choice: &LaunchModel) -> Value {
         let mut spec = json!(choice);
         spec.as_object_mut().unwrap().remove("mode");
         let slot = ModelSlot::from_value(role.into(), &spec, "launch".into());
@@ -979,8 +1003,17 @@ impl Wf {
         if let Caps::Failed(why) = &caps {
             entry["problem"] = json!(self.t3.redact(format!("T3 capabilities unreachable: {why}")));
         }
-        entry["modelSelection"] =
-            if entry["problem"].is_string() { Value::Null } else { model_selection(&entry, None, &caps) };
+        let selection = model_selection(&entry, None, &caps);
+        if let LaunchModel::Model { provider, .. } = choice {
+            if let Some(p) = caps.get().and_then(|c| slots::provider_by_id(c, provider))
+                && let Some(why) = pools::provider_constraint(p)
+            {
+                entry["problem"] = json!(self.t3.redact(why));
+            } else if !entry["problem"].is_string() && selection["instanceId"] != *provider {
+                entry["problem"] = json!(format!("T3 does not offer this model on {provider}"));
+            }
+        }
+        entry["modelSelection"] = if entry["problem"].is_string() { Value::Null } else { selection };
         entry
     }
 
@@ -1164,17 +1197,22 @@ impl Wf {
                 }
                 let files = if a.name == "delivery" { a.files.as_deref() } else { None };
                 let mut out = slot_view(&a.name, &eff, ctx.instance.as_deref(), &caps, files, &view.models);
-                if a.name == "models"
+                let worker_role = role.as_ref().filter(|r| slots::role_side(r) == "worker");
+                if (a.name == "models" || worker_role.is_some())
                     && let Some(thread) = thread_id
-                    && let Some(link) = self.store.link_get(thread)?.filter(|l| !l.closed)
                 {
-                    let models = link.model_overrides;
-                    for (role, choice) in [("ticket", models.ticket), ("worker", models.worker)] {
-                        if !choice.inherits() {
-                            let entry = self.launch_model_entry(role, &choice).await;
-                            eff["models"][role] = entry.clone();
-                            out[role] = entry;
+                    let models = self.ticket_models(thread).await?;
+                    for (side, choice) in [("ticket", models.ticket), ("worker", models.worker)] {
+                        if choice.inherits() || (side == "ticket" && worker_role.is_some()) {
+                            continue;
                         }
+                        let mut entry = self.launch_model_entry(side, &choice).await;
+                        if let Some((_, needs)) = worker_role.and_then(slots::role_needs_key) {
+                            capabilities::mark_needs(&mut entry, side, &needs, &Tagger::new(&self.config()));
+                            self.mark_ready_needs(&mut entry, &needs, &mut BTreeMap::new()).await;
+                        }
+                        eff["models"][side] = entry.clone();
+                        out[side] = entry;
                     }
                 }
                 if let Some(role) = &role {

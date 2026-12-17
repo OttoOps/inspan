@@ -1409,6 +1409,17 @@ impl Wf {
                     Some(o) => o.profile.clone(),
                     None => reserved_profile.clone(),
                 });
+            let continuing = old.as_ref().filter(|o| {
+                !auto
+                    && o.role == a.role
+                    && a.launch_id.as_ref().is_none_or(|id| Some(id) == o.launch_id.as_ref())
+                    && crate::board::identities_compatible(&o.identity, &identity)
+            });
+            let model_overrides = launch
+                .map(|p| p.launch.model_overrides.clone())
+                .or(reserved_models)
+                .or_else(|| continuing.map(|o| o.model_overrides.clone()))
+                .unwrap_or_default();
             Bind::Saved(Link {
                 child: me.into(),
                 parent: a.parent.clone(),
@@ -1460,11 +1471,7 @@ impl Wf {
                     .map(String::from)
                     .or_else(|| launch.and_then(|p| p.launch_id.clone()))
                     .or_else(|| old.as_ref().and_then(|o| o.launch_id.clone())),
-                model_overrides: launch
-                    .map(|p| p.launch.model_overrides.clone())
-                    .or(reserved_models)
-                    .or_else(|| old.as_ref().map(|o| o.model_overrides.clone()))
-                    .unwrap_or_default(),
+                model_overrides,
                 auto_init: Some(auto),
             })
         })?;
