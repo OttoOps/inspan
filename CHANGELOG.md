@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.96.0](https://github.com/OttoOps/inspan/compare/v0.95.0...v0.96.0) - 2026-12-17
+
+### Added
+
+- read Jira through an agent connector
+
+### Fixed
+
+- need the Jira id for a numbered self link
+- keep a peer's Jira wake on a stale send
+- queue one Jira wake per request send
+- queue Jira wakes with their request state
+- retire stale Jira requests with their wakes
+- persist Jira connector answers and requests
+
 ## [0.95.0](https://github.com/OttoOps/inspan/compare/v0.94.2...v0.95.0) - 2026-12-16
 
 ### Added
