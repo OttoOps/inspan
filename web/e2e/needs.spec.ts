@@ -2157,7 +2157,7 @@ test.describe("top bottleneck badge", () => {
 });
 
 test.describe("holding cards still while the pane is in use", () => {
-  async function setUp(page: Page, how: "hover" | "focus", bnAt: number | null = null, width = 0) {
+  async function setUp(page: Page, how: "hover" | "focus" | "none", bnAt: number | null = null, width = 0) {
     await page.setViewportSize({ width: 2000, height: 1250 });
     await page.addInitScript(() => {
       const seen: number[] = [];
@@ -2184,7 +2184,7 @@ test.describe("holding cards still while the pane is in use", () => {
     if (width) await slot(page, width);
     const target = card(page, "c2");
     if (how === "hover") await target.locator(".nc-top").hover();
-    else {
+    else if (how === "focus") {
       await target.getByRole("button", { name: /^merge, reply to / }).focus();
       await page.mouse.move(0, 0);
     }
@@ -2268,6 +2268,110 @@ test.describe("holding cards still while the pane is in use", () => {
       for (const ms of moves) expect(ms).toBeLessThanOrEqual(200);
     });
   }
+
+  async function resolveC1(page: Page, s: Awaited<ReturnType<typeof setUp>>, how: "answer" | "snooze", keys: boolean) {
+    const posted = page.waitForRequest(/\/api\/cards\/c1\/(answer|snooze)$/, { timeout: 10_000 });
+    await page.route(/\/api\/cards\/[^/]+\/(answer|snooze)$/, (route) => route.fulfill({ status: 200, json: { ok: true, card: "c1" } }));
+    const c1 = card(page, "c1");
+    if (how === "snooze") {
+      await c1.getByRole("button", { name: "More for c1 widgets#11" }).click();
+      await page.getByRole("menuitem", { name: "Snooze 1 hour, c1 widgets#11" }).click();
+    } else if (keys) {
+      await c1.getByRole("button", { name: /^merge, reply to c1 / }).focus();
+      await page.keyboard.press("Enter");
+    } else await c1.getByRole("button", { name: /^merge, reply to c1 / }).click();
+    await posted;
+    const rest = s.cards.filter((c) => c.id !== "c1");
+    const asleep = { ...s.cards[1]!, snoozedUntil: new Date(Date.now() + 3600_000).toISOString() };
+    await s.emit({ ...s.first, rev: 2, cards: how === "snooze" ? [...rest, asleep] : rest });
+    const stand = s.needs.locator(".nc-gone");
+    await expect(stand).toHaveText(how === "snooze" ? "c1 snoozed" : "c1 resolved");
+    await expect(stand).toBeFocused();
+    return stand;
+  }
+
+  async function pointAt(page: Page, at: Locator, steps = 4) {
+    const box = (await at.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps });
+  }
+
+  for (const how of ["answer", "snooze"] as const) {
+    test(`keeps the stand-in a mouse ${how} left while the pointer is anywhere in Needs you, and clears it once the pointer moves to Initiatives and stays out the idle second`, async ({ page, isMobile }) => {
+      test.skip(isMobile, "points a mouse at a desktop pane");
+      const s = await setUp(page, "hover");
+      const stand = await resolveC1(page, s, how, false);
+      await page.waitForTimeout(1500);
+      await expect(stand).toHaveCount(1);
+      const title = s.needs.locator(".pane-title");
+      await pointAt(page, title);
+      await page.waitForTimeout(1500);
+      await expect(stand).toHaveCount(1);
+      const initiatives = page.locator('.pane[data-pane="initiatives"]');
+      await pointAt(page, initiatives);
+      await page.waitForTimeout(300);
+      await pointAt(page, title);
+      await page.waitForTimeout(1500);
+      await expect(stand).toHaveCount(1);
+      await pointAt(page, initiatives);
+      await expect(stand).toHaveCount(0);
+      await expect(s.needs.locator(".nc-wait")).toHaveCount(0);
+      expect(await order(page)).toEqual(["c0", "c2", "c3"]);
+    });
+  }
+
+  test("holds a hovered Needs you title again once the pane is expanded under the pointer", async ({ page, isMobile }) => {
+    test.skip(isMobile, "points a mouse at a desktop pane");
+    const s = await setUp(page, "hover");
+    await s.needs.getByRole("button", { name: "Collapse Needs you" }).click();
+    await expect(s.needs).toHaveAttribute("data-folded", /.+/);
+    await page.waitForTimeout(1500);
+    await s.needs.getByRole("button", { name: "Expand Needs you" }).click();
+    await expect(s.needs).not.toHaveAttribute("data-folded");
+    await page.waitForTimeout(1500);
+    const blocker = { ...s.cards[0]!, id: "c9", kind: "blocker", label: "widgets#19", ticket: "thread-9", token: "tok-9", text: "CI is red", options: [] };
+    await s.emit({ ...s.first, rev: 2, cards: [...s.cards, blocker] });
+    await expect(s.needs.getByRole("button", { name: "Show 1 new - 1 blocker in Needs you" })).toBeVisible();
+    expect(await order(page)).toEqual(["c0", "c1", "c2", "c3"]);
+  });
+
+  test("lets go of Needs you after Collapse and Expand are tapped", async ({ page, isMobile }) => {
+    test.skip(!isMobile, "taps a touch screen");
+    const s = await setUp(page, "none");
+    await s.needs.getByRole("button", { name: "Collapse Needs you" }).tap();
+    await expect(s.needs).toHaveAttribute("data-folded", /.+/);
+    await s.needs.getByRole("button", { name: "Expand Needs you" }).tap();
+    await expect(s.needs).not.toHaveAttribute("data-folded");
+    await page.waitForTimeout(6500);
+    const blocker = { ...s.cards[0]!, id: "c9", kind: "blocker", label: "widgets#19", ticket: "thread-9", token: "tok-9", text: "CI is red", options: [] };
+    await s.emit({ ...s.first, rev: 2, cards: [...s.cards, blocker] });
+    await expect.poll(() => order(page)).toEqual(["c9", "c0", "c1", "c2"]);
+  });
+
+  test("holds Needs you again when the pointer comes straight to its title after another window had focus", async ({ page, isMobile }) => {
+    test.skip(isMobile, "points a mouse at a desktop pane");
+    const s = await setUp(page, "hover");
+    await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+    await pointAt(page, page.locator('.pane[data-pane="initiatives"]'));
+    await pointAt(page, s.needs.locator(".pane-title"), 1);
+    await page.mouse.move(...(await s.needs.locator(".pane-title").boundingBox().then((b) => [b!.x + 4, b!.y + b!.height / 2] as const)));
+    await page.waitForTimeout(1500);
+    const blocker = { ...s.cards[0]!, id: "c9", kind: "blocker", label: "widgets#19", ticket: "thread-9", token: "tok-9", text: "CI is red", options: [] };
+    await s.emit({ ...s.first, rev: 2, cards: [...s.cards, blocker] });
+    await expect(s.needs.getByRole("button", { name: "Show 1 new - 1 blocker in Needs you" })).toBeVisible();
+    expect(await order(page)).toEqual(["c0", "c1", "c2", "c3"]);
+  });
+
+  test("keeps holding on the stand-in a keyboard answer left after the pointer moves to Initiatives", async ({ page, isMobile }) => {
+    test.skip(isMobile, "uses a wide desktop pane");
+    const s = await setUp(page, "focus");
+    const stand = await resolveC1(page, s, "answer", true);
+    await pointAt(page, page.locator('.pane[data-pane="initiatives"]'));
+    await page.waitForTimeout(2000);
+    await expect(stand).toHaveCount(1);
+    await expect(stand).toBeFocused();
+    await s.release();
+    await expect(stand).toHaveCount(0);
+  });
 
   test("keeps the hovered card still in a narrow single column when an earlier card resolves", async ({ page, isMobile }) => {
     test.skip(isMobile, "uses a desktop pane");

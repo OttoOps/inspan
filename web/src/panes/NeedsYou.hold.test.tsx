@@ -189,9 +189,10 @@ describe("Needs you live updates", () => {
     expect(api.answerCard).not.toHaveBeenCalled();
   });
 
-  it("moves focus from a card that leaves to its stand-in, then to the card in that slot on release", async () => {
+  it("moves keyboard focus from a card that leaves to its stand-in, holds there, then moves it to the card in that slot on release", async () => {
     const { emit } = await mountPane(<NeedsYou />, boardState({ cards: [c1, c2] }));
     fireEvent.pointerEnter(list());
+    fireEvent.keyDown(document.body, { key: "Tab" });
     act(() => item("c1").querySelector<HTMLElement>("article")!.focus());
     await emit(boardState({ rev: 2, cards: [c2, c3] }));
     expect(keys()).toEqual(["gone:c1 resolved", "c2"]);
@@ -205,6 +206,127 @@ describe("Needs you live updates", () => {
     });
     expect(keys()).toEqual(["c3", "c2"]);
     expect(document.activeElement).toBe(item("c3").querySelector("article"));
+  });
+
+  it("lets go of the stand-in a mouse answer left one idle second after the pointer leaves, unless the pointer comes back", async () => {
+    const { emit, api, user } = await mountPane(<NeedsYou />, boardState({ cards: [c1, c2] }));
+    const body = document.querySelector(".nc-hold")!;
+    await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }));
+    await wait(5000);
+    expect(api.answerCard).toHaveBeenCalled();
+    await emit(boardState({ rev: 2, cards: [c2, c3] }));
+    expect(keys()).toEqual(["gone:c1 resolved", "c2"]);
+    expect(document.activeElement).toBe(document.querySelector(".nc-gone"));
+    await wait(IDLE_MS * 3);
+    expect(keys()).toEqual(["gone:c1 resolved", "c2"]);
+    fireEvent.pointerLeave(body);
+    await wait(IDLE_MS / 2);
+    fireEvent.pointerEnter(body);
+    await wait(IDLE_MS * 3);
+    expect(keys()).toEqual(["gone:c1 resolved", "c2"]);
+    fireEvent.pointerLeave(body);
+    await wait(IDLE_MS - 1);
+    expect(keys()).toEqual(["gone:c1 resolved", "c2"]);
+    await wait(1);
+    expect(keys()).toEqual(["c3", "c2"]);
+    expect(document.activeElement).toBe(item("c3").querySelector("article"));
+    await emit(boardState({ rev: 3, cards: [c2] }));
+    await wait(IDLE_MS);
+    expect(keys()).toEqual(["c2"]);
+  });
+
+  it("lets go of the stand-in a mouse snooze left once the pointer leaves", async () => {
+    const { emit, api, user } = await mountPane(<NeedsYou />, boardState({ cards: [c1, c2] }));
+    const body = document.querySelector(".nc-hold")!;
+    await user.click(screen.getByRole("button", { name: "More for c1 widgets#12" }));
+    await user.click(screen.getByRole("menuitem", { name: "Snooze 1 hour, c1 widgets#12" }));
+    await wait(0);
+    expect(api.snoozeCard).toHaveBeenCalled();
+    await emit(boardState({ rev: 2, cards: [card({ snoozedUntil: new Date(NOW + 3600_000).toISOString() }), c2, c3] }));
+    expect(keys()).toEqual(["gone:c1 snoozed", "c2"]);
+    expect(document.activeElement).toBe(document.querySelector(".nc-gone"));
+    await wait(IDLE_MS * 3);
+    expect(keys()).toEqual(["gone:c1 snoozed", "c2"]);
+    fireEvent.pointerLeave(body);
+    await wait(IDLE_MS);
+    expect(keys()).toEqual(["c3", "c2"]);
+  });
+
+  it("keeps the stand-in a mouse answer left while the pointer moves to the pane's title bar, and lets go once it leaves the pane", async () => {
+    const { emit, user } = await mountPane(
+      <section className="pane">
+        <h2 className="pane-title">Needs you</h2>
+        <NeedsYou />
+      </section>,
+      boardState({ cards: [c1, c2] }),
+    );
+    const body = document.querySelector(".nc-hold")!;
+    const frame = document.querySelector<HTMLElement>("section.pane")!;
+    const title = document.querySelector(".pane-title")!;
+    await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }));
+    await wait(5000);
+    await emit(boardState({ rev: 2, cards: [c2, c3] }));
+    expect(document.activeElement).toBe(document.querySelector(".nc-gone"));
+    fireEvent.pointerLeave(body, { relatedTarget: title });
+    await wait(IDLE_MS * 3);
+    expect(keys()).toEqual(["gone:c1 resolved", "c2"]);
+    act(() => {
+      frame.dispatchEvent(new MouseEvent("pointerleave"));
+    });
+    await wait(IDLE_MS);
+    expect(keys()).toEqual(["c3", "c2"]);
+  });
+
+  it("keeps holding on the stand-in a keyboard answer left though a press on a tooltip took no focus", async () => {
+    const { emit } = await mountPane(<NeedsYou />, boardState({ cards: [c1, c2] }));
+    const body = document.querySelector(".nc-hold")!;
+    fireEvent.pointerEnter(body);
+    const merge = screen.getByRole("button", { name: "merge, reply to c1 widgets#12" });
+    act(() => merge.focus());
+    fireEvent.keyDown(merge, { key: "Enter" });
+    fireEvent.click(merge, { detail: 0 });
+    const undo = screen.getByRole("button", { name: "Undo reply “merge” to c1" });
+    expect(document.activeElement).toBe(undo);
+    fireEvent.pointerDown(item("c2").querySelector(".icon-btn-tip")!, { pointerType: "mouse" });
+    expect(document.activeElement).toBe(undo);
+    await wait(5000);
+    await emit(boardState({ rev: 2, cards: [c2, c3] }));
+    expect(document.activeElement).toBe(document.querySelector(".nc-gone"));
+    fireEvent.pointerLeave(body);
+    await wait(IDLE_MS * 3);
+    expect(keys()).toEqual(["gone:c1 resolved", "c2"]);
+  });
+
+  it("keeps holding on the stand-in a keyboard answer left though a pointer press came just before the key", async () => {
+    const { emit } = await mountPane(<NeedsYou />, boardState({ cards: [c1, c2] }));
+    const body = document.querySelector(".nc-hold")!;
+    fireEvent.pointerEnter(body);
+    const merge = screen.getByRole("button", { name: "merge, reply to c1 widgets#12" });
+    fireEvent.pointerDown(item("c1").querySelector("article")!, { pointerType: "mouse" });
+    act(() => merge.focus());
+    fireEvent.keyDown(merge, { key: "Enter" });
+    fireEvent.click(merge, { detail: 0 });
+    await wait(5000);
+    await emit(boardState({ rev: 2, cards: [c2, c3] }));
+    expect(document.activeElement).toBe(document.querySelector(".nc-gone"));
+    fireEvent.pointerLeave(body);
+    await wait(IDLE_MS * 3);
+    expect(keys()).toEqual(["gone:c1 resolved", "c2"]);
+  });
+
+  it("holds again on a stand-in a mouse answer left once a key is pressed there", async () => {
+    const { emit, user } = await mountPane(<NeedsYou />, boardState({ cards: [c1, c2] }));
+    const body = document.querySelector(".nc-hold")!;
+    await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }));
+    await wait(5000);
+    await emit(boardState({ rev: 2, cards: [c2, c3] }));
+    const gone = document.querySelector<HTMLElement>(".nc-gone")!;
+    expect(document.activeElement).toBe(gone);
+    fireEvent.keyDown(gone, { key: "Shift" });
+    fireEvent.pointerLeave(body);
+    await wait(IDLE_MS * 3);
+    expect(keys()).toEqual(["gone:c1 resolved", "c2"]);
+    expect(document.activeElement).toBe(gone);
   });
 
   it("leaves focus alone once the owner moves it off a stand-in", async () => {

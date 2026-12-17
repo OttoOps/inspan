@@ -180,6 +180,19 @@ describe("Workbench", () => {
     expect(within(needs).getByText("Sign in again")).toBeVisible();
   });
 
+  it("lets go of a card hover once Needs you collapses, so a card that arrives shows on Expand", async () => {
+    const user = userEvent.setup();
+    const { emit } = renderWorkbench();
+    await emit([card()]);
+    const needs = pane("needs");
+    await user.hover(needs.querySelector(".nc-hold article")!);
+    await user.click(screen.getByRole("button", { name: "Collapse Needs you" }));
+    expect(needs).toHaveAttribute("data-folded", "height");
+    await emit([card(), card({ id: "c2", kind: "blocker", text: "Sign in again" })]);
+    await user.click(screen.getByRole("button", { name: "Expand Needs you" }));
+    expect(within(needs).getByText("Sign in again")).toBeVisible();
+  });
+
   it("collapses a side-by-side pane across its width", async () => {
     const user = userEvent.setup();
     renderWorkbench();

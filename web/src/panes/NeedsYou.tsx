@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type FormEvent, type FocusEvent, type KeyboardEvent, type MouseEvent, type MutableRefObject, type ReactNode, type Ref } from "react";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type FormEvent, type FocusEvent, type KeyboardEvent, type MouseEvent, type MutableRefObject, type PointerEvent, type ReactNode, type Ref } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { setPaneNews } from "./paneNews";
 import { cardInstance, cardKey, decisionOf as decisionSeq } from "../api/board";
@@ -27,7 +27,7 @@ import "./needs.css";
 import { CardLink, OPT_EVENT, REPLY_EVENT, RefTab, RefText, RefTime, TicketGo } from "./RefChip";
 import { refIndex, tokPrs } from "./refs";
 import { ctlItem } from "./rowItems";
-import { GUARD_MS, HOLD_FREE, MOVE_MS, usePaneHold } from "./liveEdge";
+import { GUARD_MS, HOLD_FREE, MOVE_MS, hovered, usePaneHold } from "./liveEdge";
 import { flashMs } from "./NewIssues";
 import { focusStop } from "../layout/rowNav";
 import { ROOM_EVENT, layoutTop } from "../layout/stackedDispatch";
@@ -1737,7 +1737,10 @@ export function NeedsYou() {
   const allOn = useRef(false);
   const onCardMenu = useCallback((open: boolean) => setCardMenus((n) => n + (open ? 1 : -1)), []);
   const busy = sends.some((s) => s.phase === "waiting" && !!cards?.some((c) => c.id === s.id && cardInstance(c) === s.inst)) || !!dictSnap.session?.slot?.startsWith(REPLY_SLOT) || menu !== null || cardMenus > 0;
-  const hold = usePaneHold<HTMLDivElement, HTMLUListElement>(busy);
+  const pane = useRef<HTMLDivElement>(null);
+  const [frame, setFrame] = useState<HTMLElement | null>(null);
+  const [folded, setFolded] = useState(false);
+  const hold = usePaneHold<HTMLDivElement, HTMLUListElement>(busy, !folded);
   const held = hold.held;
   const prior = useRef<string[] | null>(null);
   const last = useRef(new Map<string, PlacedCard>());
@@ -1921,7 +1924,46 @@ export function NeedsYou() {
     fewer.current = whole;
     setWhole(!whole);
   };
-  const pane = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const f = pane.current?.parentElement?.closest<HTMLElement>(".pane") ?? null;
+    if (f !== frame) setFrame(f);
+  });
+  const holdBody = useRef(hold.body);
+  holdBody.current = hold.body;
+  const holdFrame = hold.frame;
+  useEffect(() => {
+    holdFrame(frame);
+    if (!frame) return;
+    const shut = () => frame.hasAttribute("data-folded");
+    const relay = (name: "onPointerEnter" | "onPointerLeave" | "onPointerOver") => (e: globalThis.PointerEvent | Event) => {
+      if (name === "onPointerEnter" && shut()) return;
+      const { pointerType, target, currentTarget, relatedTarget } = e as globalThis.PointerEvent;
+      holdBody.current[name]({ nativeEvent: e, pointerType, target, currentTarget, relatedTarget } as unknown as PointerEvent<HTMLDivElement>);
+    };
+    const handlers = [
+      ["pointerenter", relay("onPointerEnter")],
+      ["pointerleave", relay("onPointerLeave")],
+      ["pointerover", relay("onPointerOver")],
+    ] as const;
+    for (const [type, fn] of handlers) frame.addEventListener(type, fn);
+    const look = () => {
+      setFolded(shut());
+      if (shut()) relay("onPointerLeave")(new Event("pointerleave"));
+      else if (hovered(frame)) relay("onPointerEnter")(new Event("pointerenter"));
+    };
+    look();
+    const watch = new MutationObserver(look);
+    watch.observe(frame, { attributes: true, attributeFilter: ["data-folded"] });
+    return () => {
+      watch.disconnect();
+      setFolded(false);
+      for (const [type, fn] of handlers) frame.removeEventListener(type, fn);
+    };
+  }, [frame, holdFrame]);
+  const inFrame = <E extends HTMLElement>(leave: (e: PointerEvent<E>) => void) => (e: PointerEvent<E>) => {
+    if (frame && e.relatedTarget instanceof Node && frame.contains(e.relatedTarget)) return;
+    leave(e);
+  };
   const onStatus = useRef(false);
   onStatus.current = !!document.activeElement?.matches(".all-clear, .nc-none") && !!pane.current?.contains(document.activeElement);
   useLayoutEffect(() => {
@@ -2044,13 +2086,13 @@ export function NeedsYou() {
     const lost = (!active || active === document.body) && !f.el.isConnected;
     if (i >= 0) {
       f.at = i;
-      if (lost && items[i]?.dataset.gone !== undefined) items[i]?.querySelector<HTMLElement>(".nc-gone")?.focus({ preventScroll: true });
+      if (lost && items[i]?.dataset.gone !== undefined) hold.place(items[i]?.querySelector<HTMLElement>(".nc-gone"), { preventScroll: true });
       return;
     }
     if (!lost) return;
     focused.current = null;
     const next = items[Math.min(Math.max(f.at, 0), items.length - 1)];
-    (next?.querySelector<HTMLElement>("article.nc, .nc-gone") ?? root.querySelector<HTMLElement>(".all-clear, .nc-none"))?.focus();
+    hold.place(next?.querySelector<HTMLElement>("article.nc, .nc-gone") ?? root.querySelector<HTMLElement>(".all-clear, .nc-none"));
   });
 
   const dismissNotice = (btn: HTMLButtonElement, id: number) => {
@@ -2075,7 +2117,7 @@ export function NeedsYou() {
     shifted.current = Date.now() + GUARD_MS;
   };
   const upNext = preview ? slots.slice(columns, columns + (columns >= 3 ? 4 : 6)) : [];
-  const stripHold = { onPointerEnter: hold.also.onPointerEnter, onPointerLeave: hold.also.onPointerLeave, onPointerDown: hold.also.onPointerDown, onPointerOver: hold.also.onPointerOver };
+  const stripHold = { onPointerEnter: hold.also.onPointerEnter, onPointerLeave: inFrame(hold.also.onPointerLeave), onPointerDown: hold.also.onPointerDown, onPointerOver: hold.also.onPointerOver };
   const strip =
     slots.length || heldWord ? (
       <div ref={hold.also.ref} className="nc-strip" {...(stripSlot ? stripHold : {})}>
@@ -2103,7 +2145,7 @@ export function NeedsYou() {
         {said}
       </p>
       {strip && stripSlot ? createPortal(strip, stripSlot) : null}
-      <div ref={hold.body.ref} className="nc-hold" onPointerEnter={hold.body.onPointerEnter} onPointerLeave={hold.body.onPointerLeave} onPointerDown={hold.body.onPointerDown} onPointerOver={hold.body.onPointerOver}>
+      <div ref={hold.body.ref} className="nc-hold" onPointerEnter={hold.body.onPointerEnter} onPointerLeave={inFrame(hold.body.onPointerLeave)} onPointerDown={hold.body.onPointerDown} onPointerOver={hold.body.onPointerOver}>
         {fails.map((n) => {
           const shownFull = full.includes(n);
           return (
