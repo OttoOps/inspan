@@ -85,7 +85,7 @@ impl Ended {
         match self {
             Ended::Merged(n) => format!("PR #{n} merged"),
             Ended::Closed(n) => format!("PR #{n} closed unmerged"),
-            Ended::Gone(n) => format!("PR #{n} is no longer open"),
+            Ended::Gone(n) => format!("PR #{n} is no longer tracked as open"),
             Ended::Worker(label) => format!("worker {label} finished with no pull request"),
             Ended::Ticket(label) => format!("ticket {label} finished"),
         }
@@ -146,7 +146,8 @@ pub fn decide(report: &NewIssue, ev: &Evidence) -> Triage {
             (ReportState::Open, Some(r)) => {
                 format!("GitHub showed the issue open at the last check; {} since", stale_words(r))
             }
-            _ => "GitHub has not confirmed the issue closed".to_string(),
+            (_, None) => "GitHub has not confirmed the issue closed".to_string(),
+            (_, Some(r)) => format!("GitHub has not confirmed the issue closed; {}", stale_words(r)),
         };
         (
             TriageReason::CoverageEnded,
@@ -288,6 +289,13 @@ mod tests {
         assert_eq!(
             t.why,
             "PR #5 merged, but GitHub showed the issue open at the last check; its repo#number names another issue since, and nothing else covers it."
+        );
+        let mut r = report(ReportState::Unknown);
+        stale(&mut r, StaleReason::Failed);
+        let t = decide(&r, &Evidence { leads: vec![], ended: vec![Ended::Gone(5)] });
+        assert_eq!(
+            t.why,
+            "PR #5 is no longer tracked as open, but GitHub has not confirmed the issue closed; reads of it have failed, and nothing else covers it."
         );
     }
 

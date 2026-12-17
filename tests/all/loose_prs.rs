@@ -440,6 +440,23 @@ async fn a_pr_that_closes_a_reported_issue_shows_with_no_t3_link() {
 }
 
 #[tokio::test]
+async fn a_pr_that_closes_a_reported_issue_shows_once_its_direct_ticket_finishes() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    let ticket = json!({"parent": BOARD, "label": "widgets#41", "role": "ticket", "issue": "Acme/widgets#41"});
+    h.wf(TICKET, "join", ticket).await;
+    h.wf(TICKET, "send", json!({"kind": "handoff", "body": "stopped short"})).await;
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "CLEAN", false));
+    h.github.set_closing(REPO, 41, &[(REPO, 7)]);
+
+    board_pass(&h, 1).await;
+
+    let prs = loose(&h);
+    assert_eq!(prs.len(), 1, "{prs:?}");
+    assert_eq!((&prs[0]["thread"], &prs[0]["source"]), (&json!(SOLO), &json!("closes")));
+}
+
+#[tokio::test]
 async fn a_pr_that_closes_a_tickets_issue_shows_under_the_ticket() {
     let h = H::new();
     let ticket = json!({"parent": BOARD, "label": "widgets#50", "role": "ticket", "issue": "acme/widgets#50"});
@@ -639,9 +656,10 @@ async fn closing_reads_batch_every_known_issue_into_one_query() {
 }
 
 #[tokio::test]
-async fn an_issue_hidden_by_a_closed_ticket_feeds_no_closing_read() {
+async fn a_launched_issue_whose_ticket_closed_feeds_no_closing_read() {
     let h = H::new();
     report_issue(&h, SOLO).await;
+    assert!(h.app.store.new_issue_launch("acme/widgets#41").unwrap());
     let ticket = json!({"parent": BOARD, "label": "widgets#41", "role": "ticket", "issue": "acme/widgets#41"});
     h.wf(TICKET, "join", ticket).await;
     h.wf(TICKET, "send", json!({"kind": "closed", "body": "done"})).await;

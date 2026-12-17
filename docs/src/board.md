@@ -2984,14 +2984,21 @@ card route gives the `thread` and T3 `link` of the thread that holds the work
 or raised the card, when there is one. A card or run route gives its `id`,
 such as `b7` or `run-3`. The
 entry's `coveredBy` and `github` stay as they are, so a routed or closed entry
-still shows its evidence.
+still shows its evidence. Evidence matches an entry by its repository and
+number, under both the entry's own slug and the one GitHub last gave, and
+evidence that recorded another GitHub node id at that address is left out,
+so a new repository that takes a renamed one's old name doesn't borrow its
+issues' work.
 
 `counts.newIssues` in `/api/state` counts only the `triage` entries. The list
 keeps every entry it had, so a routed or closed one stays findable. A board
 ticket that is open or still launching keeps its issue's entry off the list,
-as before. Once the ticket finishes, the entry comes back: to the open-issue
-card the ticket raised when its issue was still open, and to triage once that
-card is gone. Runs, the queue and flow launch offers count only while the
+as before. Once the ticket finishes, an entry still on the list, such as one
+whose issue a thread took on by joining the board as its ticket, goes to the
+open-issue card the ticket raised when its issue was still open, and to
+triage once that card is gone. An entry you launched from the list left it
+at launch and stays off after its ticket finishes, so the open-issue card is
+where you decide what happens to the issue next. Runs, the queue and flow launch offers count only while the
 config has a flow queue whose `launch` isn't `off`, since otherwise nothing
 launches them. A cancelled run still holds the issues whose opt-in label it
 could not remove. The flow queue is the one the last flow pass saw, ready or
