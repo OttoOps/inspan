@@ -2801,14 +2801,6 @@ impl Store {
         Ok(())
     }
 
-    pub fn outbox_holds(&self, to: &str, handle: &str) -> Result<bool> {
-        self.with(|c| {
-            c.query_row("SELECT EXISTS (SELECT 1 FROM outbox WHERE to_id = ?1 AND handle = ?2)", [to, handle], |r| {
-                r.get(0)
-            })
-        })
-    }
-
     pub fn outbox_all(&self) -> Result<Vec<OutboxItem>> {
         self.with(|c| {
             let mut st = c.prepare("SELECT id, to_id, text, handle, queued, allow_closed FROM outbox ORDER BY id")?;
@@ -3835,15 +3827,18 @@ impl Store {
         Ok(JiraOpened::New(req))
     }
 
-    pub fn jira_request_sent(&self, id: &str, handle: &str, at: i64) -> Result<()> {
-        let Some(seq) = jira_request_seq(id) else { return Ok(()) };
-        self.with(|c| {
+    pub fn jira_request_sent(&self, id: &str, handle: &str, at: i64) -> Result<bool> {
+        let Some(seq) = jira_request_seq(id) else { return Ok(false) };
+        let marked = self.with(|c| {
             c.execute(
-                "UPDATE jira_requests SET data = json_set(data, '$.sentAt', ?2, '$.handle', ?3) WHERE seq = ?1",
+                "UPDATE jira_requests SET data = json_set(data, '$.sentAt', ?2)
+                 WHERE seq = ?1 AND json_extract(data, '$.handle') = ?3
+                 AND EXISTS (SELECT 1 FROM outbox
+                             WHERE outbox.handle = ?3 AND outbox.to_id = json_extract(jira_requests.data, '$.thread'))",
                 params![seq, at, handle],
             )
         })?;
-        Ok(())
+        Ok(marked > 0)
     }
 
     pub fn jira_request_get(&self, id: &str) -> Result<Option<JiraRequest>> {

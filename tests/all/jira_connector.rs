@@ -513,6 +513,10 @@ async fn an_answered_or_dropped_request_takes_its_queued_wake_with_it() {
         !h.app.store.jira_request_queue("jr-1", None, &twin, 0).unwrap(),
         "a second watcher that read jr-1 before its wake was queued queues no other"
     );
+    assert!(
+        !h.app.store.jira_request_sent("jr-1", "m-twin", 0).unwrap(),
+        "a watcher holding a handle jr-1 no longer carries can't put it back"
+    );
     assert_eq!(queued(&h), 1);
     let answered = answer(&h, WORKER, "jr-1", json!({"httpStatus": 404})).await;
     assert_eq!(answered["status"], "accepted", "{answered}");
