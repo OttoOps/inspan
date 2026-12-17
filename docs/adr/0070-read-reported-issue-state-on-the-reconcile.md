@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: "superseded by ADR 0074 for which reports a check reads; the rest stands"
 date: 2026-12-16
 ---
 

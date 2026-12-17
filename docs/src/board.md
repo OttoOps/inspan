@@ -2910,9 +2910,15 @@ nothing. Neither does reporting an issue that already has a board ticket, open,
 done or still waiting to join. The board matches tickets by their `repo#n`
 label, ignoring case. The label leaves out the owner, so an issue in another
 owner's repo of the same name counts as having that ticket. If a ticket's
-launch is dropped before the ticket joins, the issue is left with no ticket,
-so reporting it again brings back the first entry with its id, time, thread,
-dismissal and `github` record. Reporting an issue under the `owner/repo` and
+launch ends before the ticket joins, dropped by hand, by `inspan doctor
+--repair`, or because its thread was archived, deleted, settled or ended
+badly, the first entry comes back on the list with its id, time, thread,
+dismissal and `github` record, unless another open ticket or launch names the
+issue, and the board note about the drop says so, as
+[ADR 0074](https://github.com/OttoOps/inspan/blob/main/docs/adr/0074-return-a-launched-report-when-its-launch-ends-or-its-issue-reopens.md)
+describes. A retry keeps it launched. An entry an older release left launched
+after such a drop comes back when the issue is reported again. Reporting an
+issue under the `owner/repo` and
 number GitHub moved it to also matches its entry. A `wf.fileIssues` report
 knows the new issue's node id, so a launched entry at the same slug comes back
 only when a read verified it as that node. Otherwise it stays launched, and the
@@ -2988,8 +2994,14 @@ on GitHub reads `open` again. The last read is the newer of `checkedAt` and
 has given an entry its node id, later reads ask GitHub by that id, and
 entries with the same node id share one read. A closed entry stays on the
 list, and a merged pull request in `coveredBy` doesn't change `state`.
-inspan doesn't read a dismissed entry or one launched as a ticket, so it keeps
-the `github` it had. Showing the page reads only what inspan stored. With
+inspan doesn't read a dismissed entry or one whose ticket is open or still
+launching, so it keeps the `github` it had. An entry launched as a ticket
+leaves the list, and once that ticket has finished, inspan reads it every 6
+hours until GitHub has shown its issue closed for 30 days, by `closedAt` or
+else by when inspan saw the close. When such a read finds the issue open
+again after a close, the entry comes back on the list as `reopened`, and a
+board note says so. An issue still open when its ticket finished stays off
+the list, since its open-issue card asks about it. Showing the page reads only what inspan stored. With
 `reconcileIdleMinutes` at `0`, inspan reads no entry, so each keeps the
 `github` of its last read, or `unknown` if no read has run.
 
@@ -3028,7 +3040,7 @@ order, so the first that applies wins:
 |---|---|---|
 | `dismissed` | you dismissed the entry. Restore works as before | `dismissed` |
 | `closed` | the last read that checked the issue found it closed, even while work on it is still open | `closed` |
-| `routed` | something on the board already carries the work, best first: an open pull request from a worker or from a thread inspan did not launch, an open worker or one still starting under its ticket, a Needs you card about the issue such as an open-issue card or a flow launch offer, a flow run that holds it, or the flow queue | `pr`, `worker`, `card`, `run` or `queued` |
+| `routed` | something on the board already carries the work, best first: an open pull request from a worker or from a thread inspan did not launch, an open worker or one still starting under its ticket, the open ticket of a parent issue the flow holds this sub-issue back for, a Needs you card about the issue such as an open-issue card or a flow launch offer, a flow run that holds it, or the flow queue | `pr`, `worker`, `ticket`, `card`, `run` or `queued` |
 | `triage` | nothing does, so the entry needs a decision | `reopened`, `coverageEnded`, `unverified`, `open` or `unchecked` |
 
 A `triage` entry's `reason` says why it waits:
@@ -3042,17 +3054,18 @@ A `triage` entry's `reason` says why it waits:
 | `unchecked` | no read has checked it yet |
 
 `route` is `null` unless the entry is `routed`. A route's `kind` is `pr`,
-`worker`, `card`, `run` or `queue`, and its `label` is the text to show. A
-pull request route gives the pull request's `url`. A pull request, worker or
-card route gives the `thread` and T3 `link` of the thread that holds the work
-or raised the card, when there is one. A card or run route gives its `id`,
-such as `b7` or `run-3`. The
+`worker`, `ticket`, `card`, `run` or `queue`, and its `label` is the text to
+show. A pull request route gives the pull request's `url`. A pull request,
+worker, ticket or card route gives the `thread` and T3 `link` of the thread
+that holds the work or raised the card, when there is one. A card or run
+route gives its `id`, such as `b7` or `run-3`. The
 entry's `coveredBy` and `github` stay as they are, so a routed or closed entry
 still shows its evidence. Evidence matches an entry by its repository and
 number, under both the entry's own slug and the one GitHub last gave, and
 evidence that recorded another GitHub node id at that address is left out,
 so a new repository that takes a renamed one's old name doesn't borrow its
-issues' work.
+issues' work. A pull request from a thread inspan did not launch takes the
+node id of the entry its thread reported.
 
 `counts.newIssues` in `/api/state` counts only the `triage` entries. The list
 keeps every entry it had, so a routed or closed one stays findable. A board
@@ -3062,15 +3075,23 @@ whose issue a thread took on by joining the board as its ticket, goes to the
 open-issue card the ticket raised when its issue was still open, and to
 triage once that card is gone. An entry you launched from the list left it
 at launch and stays off after its ticket finishes, so the open-issue card is
-where you decide what happens to the issue next. Runs, the queue and flow launch offers count only while the
-config has a flow queue whose `launch` isn't `off`, since otherwise nothing
-launches them. A cancelled run still holds the issues whose opt-in label it
-could not remove. The flow queue is the one the last flow pass saw, ready or
-blocked, which inspan saves with the flow settings of that pass, so a restart
-keeps it and a change to those settings sets it aside until the next pass. A
-closed worker counts only once the watcher has read its thread since inspan
-started, so right after a restart an entry whose only evidence is that
-worker's pull request waits in triage for the watcher's first pass. An entry
+where you decide what happens to the issue next. It comes back when its
+launch ends before the ticket joins, or when GitHub reopens the issue after
+its ticket finished. Runs, the queue, the
+flow's parent holds and flow launch offers count only while the config has a
+flow queue whose `launch` isn't `off`, since otherwise nothing launches them.
+A cancelled run still holds the issues whose opt-in label it could not
+remove. The flow queue is the one the last flow pass saw, ready or blocked,
+together with each sub-issue that pass held back for its parent's open
+ticket. inspan saves them with the flow settings of that pass, so a restart
+keeps them and a change to those settings sets them aside until the next
+pass. A parent hold routes the entry only while the parent's ticket or launch
+is open. Until the watcher reads a worker's thread after a restart, the
+entry uses the pull request the worker reported with `wf.pr`, in the state
+the reconcile last saved. The watcher reads a closed worker again on each
+pass while its pull request can still change, under a settled ticket too
+while the worker's issue is on the list. A closed
+worker that reported no pull request counts only once that read lands. An entry
 that waits in triage comes back there as itself: after GitHub reopens the
 issue, after its pull request closes or its worker or ticket finishes, or
 after you restore it. A Needs you card about the issue routes the entry to
@@ -5035,7 +5056,7 @@ return the updated workflow view.
 | `DELETE /api/settings/typesafe-key` | Loopback or the Tailscale owner: clear `typesafe.apiKey` and delete inspan's own key file; 409 for a key inspan doesn't manage |
 | `POST /api/settings/typesafe-key/test` | Loopback or the Tailscale owner: send TypeSafe one synthetic question and return `{ok, code, message, model, latencyMs}` |
 | `POST /api/update` | Loopback or the Tailscale owner: start the same update `inspan update` runs, in a process outside the service. Returns 202 `{progress}` with the `started` record, 409 `{error: "already updating", progress}` while another update holds the update lock or a board update is still starting, 503 when the service was not started by `inspan serve` or was started with `--port 0`, and 500 `{error, progress}` when the update could not be started. See [Updates](#updates) |
-| `POST /api/pending/{label}/drop` `{launchId}` | Drop a board launch that has not joined yet, keyed by its URL-encoded label, such as `widgets%239`. The drop frees the launch's [ticket cap](config.md#the-ticket-cap) slot, so the issue can launch again. It resolves the launch's never-joined card and gives back the pool pick the launch holds until T3 confirms it. Answers `{ok, label, issue, thread, link, picks, cards}`, or 404 when no launch with that label and `launchId` is waiting. `launchId` is the launch row's `launchId` from `/api/state`. Each launch gets its own, so a repeated or stale request never drops a launch that replaced it, even one opened in the same second. A launch with no thread yet answers 400 while its launch request to T3 is still in flight. Once that call ends, the drop also stops Inspan from resending the request |
+| `POST /api/pending/{label}/drop` `{launchId}` | Drop a board launch that has not joined yet, keyed by its URL-encoded label, such as `widgets%239`. The drop frees the launch's [ticket cap](config.md#the-ticket-cap) slot, so the issue can launch again. It resolves the launch's never-joined card and gives back the pool pick the launch holds until T3 confirms it. Answers `{ok, label, issue, thread, link, picks, cards, report}`, or 404 when no launch with that label and `launchId` is waiting. `report` is the id of the New issues report the drop put back, such as `n3`, or `null` when it put none back (see [Where each entry belongs](#where-each-entry-belongs)). `launchId` is the launch row's `launchId` from `/api/state`. Each launch gets its own, so a repeated or stale request never drops a launch that replaced it, even one opened in the same second. A launch with no thread yet answers 400 while its launch request to T3 is still in flight. Once that call ends, the drop also stops Inspan from resending the request |
 | `POST /api/pending/{label}/retry` `{launchId}` | Launch that launch's issue again through the same path as `POST /api/launch`, with its parent issue, part and project, and swap the stuck launch for the new one when the new one takes its label. Answers `{ok, dropped, launch}`; `dropped` is `null` when the new launch stopped before then, so the retry dropped nothing. Returns 404 when no such launch is waiting and 400 for a launch with no issue, such as a dispatch, which can only be dropped |
 | `POST /api/tickets/{thread}/close` `{notify?}` | Close an idle, paused or failed open ticket's link, resolve its open cards, and move it to Done; with `notify: true`, also message the thread (404 if not a board ticket, 400 if running, waiting or already done, 503 if T3 cannot verify the thread) |
 | `POST /api/tickets/{thread}/settle`, `/restore` | Settle a done ticket, or bring a settled one back (400 if open, or not settled; settle answers 502 when T3 refuses it) |
