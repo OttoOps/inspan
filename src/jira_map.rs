@@ -249,8 +249,8 @@ fn rank(v: Verdict) -> u8 {
     }
 }
 
-fn soundness(v: Verdict) -> Verdict {
-    if v == Verdict::Inaccessible { Verdict::Partial } else { v }
+fn soundness(v: Verdict, gaps: &[Gap]) -> Verdict {
+    if v == Verdict::Inaccessible || !gaps.is_empty() { Verdict::Partial } else { v }
 }
 
 fn worse(a: Verdict, b: Verdict) -> Verdict {
@@ -405,17 +405,20 @@ impl<'a> Builder<'a> {
     }
 
     fn judge(&mut self, cand: &Candidate, read: &JiraRead) -> Option<(MapChild, Member)> {
-        self.verdict = worse(self.verdict, soundness(read.verdict));
+        self.verdict = worse(self.verdict, soundness(read.verdict, &read.gaps));
         let unreadable = || {
             let gaps = read.gaps.iter().map(|g| format!("{} {}", g.field, g.why.word())).collect::<Vec<_>>();
-            let why = read.detail.clone().unwrap_or_else(|| format!("Jira's answer left {}", gaps.join(", ")));
+            let why = match &read.detail {
+                Some(detail) if read.verdict != Verdict::Stale => detail.clone(),
+                _ => format!("Jira's answer left {}", gaps.join(", ")),
+            };
             format!("{} could not be read in full: {why}", cand.id.key)
         };
         let (Some(site), Some(ticket)) = (read.site.as_deref(), read.ticket.as_ref()) else {
             self.note(Problem::Unreadable, &cand.id, Vec::new(), None, unreadable());
             return None;
         };
-        if read.verdict == Verdict::Partial {
+        if read.verdict == Verdict::Partial || !read.gaps.is_empty() {
             self.note(Problem::Unreadable, &cand.id, Vec::new(), None, unreadable());
         }
         let body = parse_jira_body(site, description(read, ticket));
@@ -586,7 +589,7 @@ impl Wf {
             return Ok(JiraMapGraph::unread(&read));
         };
         let map = JiraRef { site, key: read.key.clone() };
-        let mut b = Builder::new(&map, read.verdict);
+        let mut b = Builder::new(&map, soundness(read.verdict, &read.gaps));
         let body = parse_jira_body(&map.site, description(&read, ticket));
         b.self_refs(&map, &body);
         b.native_self(&map, ticket, false);
@@ -602,7 +605,7 @@ impl Wf {
             b.found(on_map(&link.issue.key), Evidence::Link);
         }
         let search = self.search_jira_backlinks(&map, asker).await?;
-        b.verdict = worse(b.verdict, soundness(search.verdict));
+        b.verdict = worse(b.verdict, soundness(search.verdict, &search.gaps));
         for c in &search.candidates {
             b.found(on_map(&c.key), Evidence::Backlink);
         }
