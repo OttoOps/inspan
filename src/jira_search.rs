@@ -8,9 +8,10 @@ use serde_json::Value;
 use crate::board::{Tracker, jira_origin, jira_site, parse_launch_issue};
 use crate::clock::iso;
 use crate::jira::{
-    Fetched, Gap, JiraRef, MAX_RELATED, NO_TOKEN, Reason, Related, Signing, Target, Verdict, Via, answered_site,
-    browse_url, related, sign_in,
+    Bound, Fetched, Gap, JiraRef, MAX_RELATED, NO_TOKEN, Reason, Related, Signing, Target, Verdict, Via, answered_site,
+    browse_url, jira_key, related, sign_in,
 };
+use crate::store::JiraKind;
 use crate::wf::Wf;
 
 pub const SEARCH_PAGE: usize = 100;
@@ -151,7 +152,7 @@ impl<'a> Gather<'a> {
     pub(crate) fn take(&mut self, issues: &[Value]) -> Result<usize, String> {
         let (site, map) = (&self.scope.target.id.site, &self.scope.target.id.key);
         self.pages += 1;
-        let mut new = 0;
+        let mut fresh = 0;
         for issue in issues {
             if self.by == Via::Cli && issue.get("self").is_some_and(|s| !s.is_null()) {
                 let from = answered_site(issue);
@@ -162,19 +163,22 @@ impl<'a> Gather<'a> {
                     ));
                 }
             }
+            let key = issue.get("key").and_then(Value::as_str).and_then(jira_key);
+            if key.is_some_and(|key| !self.seen.insert(key)) {
+                continue;
+            }
+            fresh += 1;
             let found = related(issue, self.scope.target.base())
                 .filter(|r| Backlinks::of(&r.key).is_some_and(|b| b.project == self.scope.query.project));
             let Some(found) = found else {
                 self.stray += 1;
                 continue;
             };
-            if found.key == *map || !self.seen.insert(found.key.clone()) {
-                continue;
+            if found.key != *map {
+                self.candidates.push(found);
             }
-            new += 1;
-            self.candidates.push(found);
         }
-        Ok(new)
+        Ok(fresh)
     }
 
     pub(crate) fn over(&self) -> bool {
@@ -190,7 +194,9 @@ impl<'a> Gather<'a> {
                 gaps.push(Gap::truncated("candidates"));
                 details.push(why);
             }
-            End::Broke(why, detail) if self.pages == 0 => return scope.inaccessible(why, detail),
+            End::Broke(why, detail) if self.pages == 0 || why == Reason::Denied => {
+                return scope.inaccessible(why, detail);
+            }
             End::Broke(why, detail) => {
                 reason = Some(why);
                 gaps.push(Gap::truncated("candidates"));
@@ -233,22 +239,34 @@ impl<'a> Gather<'a> {
 impl Wf {
     pub async fn search_jira_backlinks(&self, map: &JiraRef, asker: Option<&str>) -> Result<JiraSearch> {
         let scope = Scope::of(map)?;
-        let config = self.config.subscribe().borrow().clone();
+        let mut seen = self.config.subscribe();
+        let config = seen.borrow_and_update().clone();
         let jira = self.jira.lock().unwrap().clone();
         let site = &scope.target.id.site;
         let signed = match sign_in(&*jira, &config.trackers, site).await {
             Signing::Signed(signed) => signed,
             Signing::NoAccess(detail) => return self.no_jira_search_access(&scope, detail, asker).await,
-            Signing::Elsewhere(detail) => return Ok(scope.inaccessible(Reason::WrongSite, detail)),
+            Signing::Elsewhere(detail) => {
+                self.forget_connector(JiraKind::Search, &scope.target.id)?;
+                return Ok(scope.inaccessible(Reason::WrongSite, detail));
+            }
         };
         let to = signed.access(site);
         let mut gather = Gather::new(&scope, Via::Cli);
-        let mut end = None;
+        let (mut end, mut from) = (None, 0);
         for page in 0..MAX_SEARCH_PAGES {
-            let fetched = jira.search(to, &scope.query, page * SEARCH_PAGE, &signed.snapshot).await;
-            if page == 0 && fetched == Fetched::Failed(NO_TOKEN) {
-                let detail = format!("the Jira CLI for {site} failed: {NO_TOKEN}");
-                return self.no_jira_search_access(&scope, detail, asker).await;
+            let fetched = jira.search(to, &scope.query, from, &signed.snapshot).await;
+            if page == 0 {
+                if fetched == Fetched::Failed(NO_TOKEN) {
+                    let detail = format!("the Jira CLI for {site} failed: {NO_TOKEN}");
+                    return self.no_jira_search_access(&scope, detail, asker).await;
+                }
+                let rebound = jira.bind(to).await;
+                let reloads = self.config_lock.lock().await;
+                if rebound == Bound::To(signed.snapshot.clone()) && !seen.has_changed().unwrap_or(true) {
+                    self.forget_connector(JiraKind::Search, &scope.target.id)?;
+                }
+                drop(reloads);
             }
             let issues = match fetched {
                 Fetched::Page(issues) => issues,
@@ -262,11 +280,11 @@ impl Wf {
                     break;
                 }
             };
-            let new = match gather.take(&issues) {
-                Ok(new) => new,
+            let fresh = match gather.take(&issues) {
+                Ok(fresh) => fresh,
                 Err(detail) => return Ok(scope.inaccessible(Reason::WrongSite, detail)),
             };
-            if issues.len() < SEARCH_PAGE {
+            if issues.is_empty() {
                 end = Some(End::Last);
                 break;
             }
@@ -274,16 +292,18 @@ impl Wf {
                 end = Some(End::Capped);
                 break;
             }
-            if new == 0 {
+            if fresh == 0 {
                 end = Some(End::Stopped(format!(
-                    "the CLI answered page {} with only issues it had already sent, so it can't page past them",
+                    "the CLI answered page {} with only issues it had already sent, as jira-cli does on Jira Cloud, \
+                     so it can't show that Jira has no more",
                     page + 1
                 )));
                 break;
             }
+            from += issues.len();
         }
         let end = end.unwrap_or_else(|| {
-            End::Stopped(format!("it stopped after {MAX_SEARCH_PAGES} pages of {SEARCH_PAGE} issues"))
+            End::Stopped(format!("it stopped after {MAX_SEARCH_PAGES} pages of up to {SEARCH_PAGE} issues"))
         });
         Ok(gather.finish(end, self.clock.now()))
     }

@@ -1302,10 +1302,10 @@ their own ids and their own limit of 256.
 
 The search is `complete` only when Jira's last page came back and nothing was
 cut, capped or left out; anything less is `partial` with a `candidates` gap,
-and a denied search is `inaccessible`. jira-cli pages only on Jira Server and
-Data Center: on Jira Cloud it answers every page with the first one, so a
-search there that finds 100 issues or more stops at the first page and reads
-as `partial`. A search through the CLI keeps nothing, so a Jira it can't reach
+and a denied search is `inaccessible`. Through the CLI, only an empty page is
+the last, since Jira may send a short page while more remain. jira-cli pages
+only on Jira Server and Data Center: on Jira Cloud it answers every page with
+the first one, so a search there that finds any issue reads as `partial`. A search through the CLI keeps nothing, so a Jira it can't reach
 makes it `inaccessible`, never `stale`.
 
 ### Forges

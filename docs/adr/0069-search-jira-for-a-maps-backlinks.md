@@ -18,7 +18,8 @@ lookup that finds those children, through both routes
 reads, bounded, paginated, and never reported complete when it isn't.
 
 Two facts about jira-cli shape the CLI route. `jira issue list --raw` prints
-only the issues, with no total and no `isLast`. And on Jira Cloud it calls
+only the issues, with no total, no `isLast` and no `self`, and Jira may send
+fewer issues than a page asks for while more remain. And on Jira Cloud it calls
 `/rest/api/3/search/jql` without the page token, so it answers every
 `--paginate <from>:<limit>` with the first page; only Server and Data Center
 page by `from`. A search that ends with no results makes jira-cli exit 1 with
@@ -47,11 +48,13 @@ Chosen option 1.
   <PROJECT> --jql <query> --order-by key --reverse --paginate <from>:100
   --raw`, under the same site binding, login check, private config copy and
   cleared `JIRA_*` variables as a read. It reads at most 5 pages, at most
-  16 MiB each, and keeps at most 200 candidates. A page shorter than 100
-  issues is Jira's last. A full page that adds no new issue means the CLI
-  can't page further, as on Jira Cloud, and stops the search. Exit 1 with
+  16 MiB each, and keeps at most 200 candidates. Each page starts where the
+  issues so far end, and only an empty page is Jira's last, since a short
+  one proves nothing. A page that adds no new issue means the CLI can't page
+  further, as on Jira Cloud, and stops the search. Exit 1 with
   `No result found for given query` and no HTTP status reads as an empty
-  page. A search through the CLI keeps nothing in memory, so it has no
+  page. When the CLI answers, the service drops the map's connector search
+  request and answer, as a read does. A search through the CLI keeps nothing in memory, so it has no
   `stale` result: a Jira it can't reach makes it `inaccessible`.
 - **Through a connector.** With no access, a search made on behalf of a
   thread stores a search request (`js-<n>`) in its own table, beside read
@@ -59,7 +62,8 @@ Chosen option 1.
   thread's link binding, a wake that names the JQL, re-sent after a restart,
   dropped when the link closes or rejoins. The agent pages through the
   search itself and answers through the same `wf.jira.answer` call, with
-  `{ request, ref, site, issues, isLast }`, or `httpStatus` or `error`; the
+  `{ request, ref, site, issues, isLast }`, or `httpStatus` or `error`, and
+  sets `isLast` only when Jira said no more issues remain; the
   request's `js-` id tells the service it answers a search. The service refuses an
   answer with an issue from another project, a `self` URL on another site or
   for another issue, or over 1 MiB, and keeps the search it makes of an
@@ -70,9 +74,10 @@ Chosen option 1.
   were found, and every issue had a key in the project. Otherwise it is
   `partial` with a `candidates` gap (`truncated`, or `absent` for issues it
   left out), and a cut answer adds a `response` gap. A page refused with 401
-  or 403 is `denied`, 400 or 404 `missing`, and any other failure
-  `unreachable`: `inaccessible` when it is the first page, and `partial` with
-  that reason when earlier pages were read.
+  or 403 is `denied` and `inaccessible` on any page. A page refused with 400
+  or 404 is `missing`, and any other failure `unreachable`: `inaccessible`
+  when it is the first page, and `partial` with that reason when earlier
+  pages were read.
 
 Option 2 queries projects the map never named, so a search could reach
 issues the user didn't scope it to. Option 3 misses exactly the children the
@@ -83,8 +88,12 @@ reverse lookup is for.
 - Good: a child that names its map only in its own description is found.
 - Good: a capped, cut, refused or unpageable search is never `complete`, so
   it is never read as "no children".
-- Bad: through jira-cli on Jira Cloud a map with 100 or more backlinks is
-  `partial` until jira-cli pages there; the connector route pages.
+- Bad: through jira-cli on Jira Cloud a search that finds any issue is
+  `partial`, since the CLI can't show that Jira has no more; the connector
+  route pages. Every other CLI search costs one more call, for the empty
+  page that ends it.
+- Bad: CLI search results carry no `self`, so only the read that confirms a
+  candidate checks which site answered it.
 - Bad: a child in another project than its map isn't found by the search.
 - Bad: the text match finds every issue that mentions the map, so each
   candidate costs a read to confirm.

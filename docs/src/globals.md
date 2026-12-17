@@ -1489,9 +1489,10 @@ answer carries exactly one of these:
 
 - `issues` with `isLast`: every issue the search found, each with its `id`,
   `key`, its `self` URL when the connector gives one, and the fields `summary`
-  and `status`, at most 1 MiB as JSON. `isLast` is `true` once the connector
-  passed Jira's last page, and `false` when it stopped paging before it, which
-  makes the search `partial`.
+  and `status`, at most 1 MiB as JSON. `isLast` is `true` only when Jira's
+  last page said no more issues remain, and `false` when the connector stopped
+  at a limit (5 pages, 200 issues), left an issue out, or doesn't say whether
+  more remain, which makes the search `partial`.
 - `httpStatus`: the HTTP status Jira refused the search with. 401 and 403 read
   as `denied`, 400 and 404 as `missing` (no such project, or one the
   connector's account can't browse), and any other status as `unreachable`.
@@ -1502,7 +1503,7 @@ An accepted answer returns `{ status: "accepted", request, search }`.
 and `jql`, a `verdict` with its `reason`, `detail` and `gaps` as a read has
 them, and `candidates`, each issue once by key (`key`, `url`, `summary`,
 `status`), without the map itself. A search is `complete` only when the
-connector passed Jira's last page and the service kept every candidate it
+answer says `isLast` and the service kept every candidate it
 found; it keeps at most 200, and past that the search is `partial` with a
 `candidates` gap. A candidate only names the map somewhere in its
 description: whoever reads the search reads each candidate to confirm its

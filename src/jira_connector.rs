@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use crate::board::{Tracker, jira_site, parse_launch_issue};
 use crate::jira::{Fetched, Gap, JiraRead, JiraRef, MAX_CACHED, Reason, Target, Verdict, Via, answered_site, jira_key};
-use crate::jira_search::{Backlinks, End, Gather, JiraSearch, MAX_CANDIDATES, Scope};
+use crate::jira_search::{Backlinks, End, Gather, JiraSearch, MAX_CANDIDATES, MAX_SEARCH_PAGES, Scope};
 use crate::store::{JiraApplied, JiraAsk, JiraKind, JiraOpened, JiraRequest, OutboxItem};
 use crate::wf::{WATCHER, Wf, header};
 
@@ -248,12 +248,14 @@ fn search_text(req: &JiraRequest, lead: &str) -> String {
     let jql = Backlinks::of(&req.key).map(|b| b.jql()).unwrap_or_default();
     format!(
         "{lead}Jira search request {id}: the service can't search {site} for the issues that name {key}. Through \
-         your approved Jira connector, search {site} with this JQL, following its pages, for at most {max} issues:\n\
+         your approved Jira connector, search {site} with this JQL, following its pages, for at most {pages} pages \
+         and {max} issues:\n\
          {jql}\n\
          then answer in execute:\n\
-         async () => wf.jira.answer({{ request: \"{id}\", ref: \"{url}\", site: \"{site}\", issues: <the issues Jira found>, isLast: <true when you passed Jira's last page> }})\n\
+         async () => wf.jira.answer({{ request: \"{id}\", ref: \"{url}\", site: \"{site}\", issues: <the issues Jira found>, isLast: <true only when Jira said it had no more> }})\n\
          Pass each issue's id, key, self and the fields summary and status, at most 1 MiB as JSON. Set isLast to \
-         false when you stopped paging before Jira's last page. In place of issues and isLast, answer httpStatus 400, \
+         true only when Jira's last page said no more issues remain, and false when you stopped at a limit, left an \
+         issue out, or the connector doesn't say whether more remain. In place of issues and isLast, answer httpStatus 400, \
          401, 403 or 404 when Jira refuses the search, error \"noConnector\" when you have no approved Jira connector \
          for {site}, or error \"failed\" when the connector fails. Keep tokens and credentials out of the answer.",
         id = req.id,
@@ -261,6 +263,7 @@ fn search_text(req: &JiraRequest, lead: &str) -> String {
         site = req.site,
         url = req.url,
         max = MAX_CANDIDATES,
+        pages = MAX_SEARCH_PAGES,
     )
 }
 

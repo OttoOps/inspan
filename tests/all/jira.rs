@@ -584,10 +584,19 @@ async fn a_search_that_spans_several_pages_returns_each_candidate_once() {
     assert_eq!(s.jql, r#"project = "PROJ" AND description ~ "\"PROJ-1\"" ORDER BY key ASC"#);
     assert_eq!(s.fetched_at.as_deref(), Some(T0));
     let calls = search_calls(&h);
-    assert_eq!(calls.len(), 2, "{calls:?}");
-    for (call, from) in calls.iter().zip([0, SEARCH_PAGE]) {
+    assert_eq!(calls.len(), 3, "it pages until Jira answers an empty page: {calls:?}");
+    for (call, from) in calls.iter().zip([0, SEARCH_PAGE, SEARCH_PAGE + 52]) {
         assert!(call.starts_with(&format!("{SITE} search {} from {from} via jira-acme --config ", s.jql)), "{call}");
     }
+
+    h.jira.serve_pages_of(SITE, 60);
+    let before = search_calls(&h).len();
+    let short = search(&h).await;
+    assert_eq!((short.verdict, keys(&short)), (Verdict::Complete, keys(&s)), "pages Jira keeps short: {short:?}");
+    let froms: Vec<String> =
+        search_calls(&h)[before..].iter().map(|c| c.split(" from ").nth(1).unwrap().into()).collect();
+    assert!(froms.iter().zip(["0 ", "60 ", "120 ", "152 "]).all(|(f, want)| f.starts_with(want)), "{froms:?}");
+    assert_eq!(froms.len(), 4);
 
     h.jira.put_backlinks(SITE, "PROJ-1", Vec::new());
     let none = search(&h).await;
@@ -624,6 +633,15 @@ async fn a_capped_or_unpageable_search_is_partial_never_complete() {
     assert_eq!((repeated.verdict, repeated.candidates.len()), (Verdict::Partial, SEARCH_PAGE), "{repeated:?}");
     assert!(repeated.detail.as_deref().unwrap().contains("only issues it had already sent"), "{repeated:?}");
     assert!(!repeated.complete());
+
+    h.jira.put_backlinks(SITE, "PROJ-1", hits(2, 31));
+    let short = search(&h).await;
+    assert_eq!(
+        (short.verdict, short.candidates.len()),
+        (Verdict::Partial, 30),
+        "a short page proves no end: {short:?}"
+    );
+    assert_eq!(serde_json::to_value(&short.gaps).unwrap(), json!([{ "field": "candidates", "why": "truncated" }]));
 }
 
 #[tokio::test]
@@ -658,8 +676,13 @@ async fn a_denied_cut_or_broken_search_never_reads_as_complete() {
 
     h.jira.answer_page(SITE, 0, Fetched::Page(hits(2, SEARCH_PAGE as u32 + 1)));
     h.jira.answer_page(SITE, 1, Fetched::Status(403));
+    let denied = search(&h).await;
+    assert_eq!((denied.verdict, denied.reason), (Verdict::Inaccessible, Some(Reason::Denied)), "{denied:?}");
+    assert!(denied.candidates.is_empty(), "a search denied on any page is inaccessible");
+
+    h.jira.answer_page(SITE, 1, Fetched::Status(500));
     let midway = search(&h).await;
-    assert_eq!((midway.verdict, midway.reason), (Verdict::Partial, Some(Reason::Denied)), "{midway:?}");
+    assert_eq!((midway.verdict, midway.reason), (Verdict::Partial, Some(Reason::Unreachable)), "{midway:?}");
     assert_eq!(midway.candidates.len(), SEARCH_PAGE, "what the first page found stays, marked partial");
     assert!(midway.detail.as_deref().unwrap().ends_with("on page 2"), "{midway:?}");
 

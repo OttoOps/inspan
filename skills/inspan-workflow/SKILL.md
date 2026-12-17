@@ -153,9 +153,10 @@ it took to the board, or the board's answer it sent back to the worker.
 - **Jira search request** (a `reply from=inspan` whose body opens with
   `Jira search request js-<n>`): answer it the same way, with the
   `wf.jira.answer` line it gives. Run the JQL it names on its site through
-  your connector, following its pages, and pass `issues` (each issue's `id`,
-  `key`, `self`, `summary` and `status`) with `isLast: true` once you passed
-  Jira's last page, `false` if you stopped before it, in place of `issue`.
+  your connector, following its pages up to the limits it names, and pass
+  `issues` (each issue's `id`, `key`, `self`, `summary` and `status`) with
+  `isLast: true` only when Jira said no more issues remain, and `false` when
+  you stopped at a limit, left one out, or can't tell, in place of `issue`.
   Run that JQL as given: an issue from another project is refused.
 
 ## Slots

@@ -701,7 +701,7 @@ impl Wf {
         let reloads = self.config_lock.lock().await;
         let settled = rebound == bound && !seen.has_changed().unwrap_or(true);
         if settled {
-            self.forget_connector(&target.id)?;
+            self.forget_connector(JiraKind::Read, &target.id)?;
         }
         drop(reloads);
         let read = self.judge_jira(&target, Via::Cli, settled.then_some((via.as_str(), seq)), fetched);
@@ -796,12 +796,12 @@ impl Wf {
 
     pub(crate) fn forget_jira(&self, id: &JiraRef) -> Result<()> {
         self.drop_cached(id);
-        self.forget_connector(id)
+        self.forget_connector(JiraKind::Read, id)
     }
 
-    fn forget_connector(&self, id: &JiraRef) -> Result<()> {
-        self.store.jira_request_drop_for(JiraKind::Read, &id.site, &id.key)?;
-        self.store.jira_answer_drop(JiraKind::Read, &id.site, &id.key)
+    pub(crate) fn forget_connector(&self, kind: JiraKind, id: &JiraRef) -> Result<()> {
+        self.store.jira_request_drop_for(kind, &id.site, &id.key)?;
+        self.store.jira_answer_drop(kind, &id.site, &id.key)
     }
 
     pub(crate) fn forget_jira_unless(&self, id: &JiraRef, via: &str) {

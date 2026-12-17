@@ -3566,6 +3566,7 @@ struct JiraState {
     found: BTreeMap<(String, String), Vec<Value>>,
     page_answers: BTreeMap<(String, usize), crate::jira::Fetched>,
     first_page_only: BTreeSet<String>,
+    page_size: BTreeMap<String, usize>,
 }
 
 #[derive(Default)]
@@ -3642,6 +3643,14 @@ impl FakeJira {
     pub fn serve_only_the_first_page(&self, site: &str) {
         self.st().first_page_only.insert(site.to_string());
     }
+
+    pub fn serve_pages_of(&self, site: &str, size: usize) {
+        self.st().page_size.insert(site.to_string(), size);
+    }
+
+    pub fn forget_page_answers(&self, site: &str) {
+        self.st().page_answers.retain(|(s, _), _| s != site);
+    }
 }
 
 impl crate::jira::Jira for FakeJira {
@@ -3715,7 +3724,8 @@ impl crate::jira::Jira for FakeJira {
             } else {
                 let found = st.found.get(&(to.site.to_string(), query.key.clone())).cloned().unwrap_or_default();
                 let from = if st.first_page_only.contains(to.site) { 0 } else { from };
-                crate::jira::Fetched::Page(found.into_iter().skip(from).take(SEARCH_PAGE).collect())
+                let size = st.page_size.get(to.site).copied().unwrap_or(SEARCH_PAGE);
+                crate::jira::Fetched::Page(found.into_iter().skip(from).take(size).collect())
             }
         };
         Box::pin(async move { fetched })

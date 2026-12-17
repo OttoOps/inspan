@@ -287,8 +287,10 @@ traced only to Jira Cloud, so the gateway counts only for a
 A search for a Jira map's children runs under the same rules. Through the CLI
 it passes only the map's project key and a JQL text match on the map's key,
 both checked as a Jira key, under the same site binding and login check, and
-reads at most 5 pages of at most 16 MiB each. It keeps nothing in memory. An
-answer whose `self` URL names another site ends the search as `wrongSite`.
+reads at most 5 pages of at most 16 MiB each. It keeps nothing in memory.
+jira-cli's issue list prints no `self` URL, so the read that confirms each
+candidate is what checks the site that answered; an answer that does carry a
+`self` URL on another site ends the search as `wrongSite`.
 Through a connector the request names the same JQL, and the service refuses
 an answer that holds an issue from another project, or a `self` URL on another
 site or for another issue, and keeps only the search it makes of an accepted

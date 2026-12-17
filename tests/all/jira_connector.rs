@@ -789,6 +789,10 @@ async fn a_restart_resends_an_open_search_and_a_cli_without_a_token_asks_the_con
     let tokenless = search_for(&h, TICKET).await;
     assert_eq!((tokenless.reason, tokenless.request.as_deref()), (Some(Reason::Requested), Some("js-1")));
     assert!(tokenless.detail.unwrap().contains(NO_TOKEN));
+    h.jira.forget_page_answers(SITE);
+    let by_cli = search_for(&h, TICKET).await;
+    assert_eq!((by_cli.verdict, by_cli.request.as_deref()), (Verdict::Complete, None), "{by_cli:?}");
+    assert!(pending(&h).is_empty(), "a search the CLI answers retires the connector's request");
     h.jira.set_bound(SITE, Bound::Elsewhere(Some("jira.acme.example".into())));
     let wrong = search_for(&h, TICKET).await;
     assert_eq!(
