@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.99.0](https://github.com/OttoOps/inspan/compare/v0.98.0...v0.99.0) - 2026-12-17
+
+### Added
+
+- *(web)* link each wait to its unblocking action
+- search Jira for issues that name a map
+- *(reconcile)* read reported issue state
+
+### Fixed
+
+- *(web)* keep Queue usable during flow reads
+- let a connector report a later page failing
+- check Jira search access after every page
+- stop a Jira search when its CLI config moves
+- page Jira searches by key, not offset
+- name resent Jira search wakes in the skill
+- end a Jira search only on an empty page
+- *(reconcile)* read at most 20 repos per query
+- *(reconcile)* read at most 50 repos per query
+- *(reconcile)* bound the report read, oldest first
+- *(reconcile)* require closedAt in an issue read
+
+### Other
+
+- trim the padded line count on macOS
+- record the Jira backlink search
+- tighten the reported issue read docs
+- describe the reported issue state read
+
 ## [0.98.0](https://github.com/OttoOps/inspan/compare/v0.97.0...v0.98.0) - 2026-12-17
 
 ### Added
