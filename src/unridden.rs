@@ -1,0 +1,1578 @@
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use anyhow::{Context, Result, anyhow};
+use futures_util::StreamExt;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::watch;
+
+use crate::t3::BoxFut;
+use crate::unridden_pins::{Artifact, Flavor, Manifest, Model, host_platform};
+
+pub const LOCK_TRIES: u32 = 20;
+const LOCK_PAUSE: std::time::Duration = std::time::Duration::from_millis(10);
+const FOLDER: &str = "unridden";
+const RECORD: &str = "install.json";
+const RUNTIME: &str = "runtime";
+const MODELS: &str = "models";
+const DOWNLOADS: &str = "downloads";
+const STAGING: &str = "staging";
+const MIB: u64 = 1024 * 1024;
+const ARCHIVE_ROOM: u64 = 3;
+const PYTHON_ROOM: u64 = 512 * MIB;
+const PROBE_DEADLINE: Duration = Duration::from_secs(10);
+const CONNECT_DEADLINE: Duration = Duration::from_secs(30);
+const READ_DEADLINE: Duration = Duration::from_secs(120);
+const PROVISION_DEADLINE: Duration = Duration::from_secs(20 * 60);
+const PASSED_ENV: &[&str] = &[
+    "PATH",
+    "TMPDIR",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "HTTPS_PROXY",
+    "https_proxy",
+    "HTTP_PROXY",
+    "http_proxy",
+    "ALL_PROXY",
+    "all_proxy",
+    "NO_PROXY",
+    "no_proxy",
+];
+
+pub type Version = (u32, u32);
+
+#[derive(Clone, Debug, Default)]
+pub struct Probe {
+    pub platform: String,
+    pub machine: String,
+    pub glibc: Option<Version>,
+    pub libgomp: Option<bool>,
+    pub driver: Option<Version>,
+    pub compute: Option<Version>,
+    pub free: Option<u64>,
+}
+
+pub trait Host: Send + Sync {
+    fn probe<'a>(&'a self, root: &'a Path) -> BoxFut<'a, Probe>;
+}
+
+pub struct RealHost;
+
+impl Host for RealHost {
+    fn probe<'a>(&'a self, root: &'a Path) -> BoxFut<'a, Probe> {
+        Box::pin(async move {
+            let linux = cfg!(target_os = "linux");
+            let glibc =
+                if linux { output(&["getconf", "GNU_LIBC_VERSION"]).await.and_then(|o| glibc(&o)) } else { None };
+            let libgomp = if linux { libgomp().await } else { None };
+            let smi = output(&["nvidia-smi", "--query-gpu=driver_version,compute_cap", "--format=csv,noheader"]).await;
+            let (driver, compute) = smi.as_deref().map(gpu).unwrap_or_default();
+            Probe {
+                platform: host_platform(),
+                machine: machine(),
+                glibc,
+                libgomp,
+                driver,
+                compute,
+                free: free_space(root),
+            }
+        })
+    }
+}
+
+async fn output(argv: &[&str]) -> Option<String> {
+    let run = tokio::process::Command::new(argv[0])
+        .args(&argv[1..])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    let out = tokio::time::timeout(PROBE_DEADLINE, run).await.ok()?.ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+fn version_pair(text: &str) -> Option<Version> {
+    let mut parts = text.trim().split('.');
+    let major = parts.next()?.trim().parse().ok()?;
+    let minor = parts.next()?.trim().parse().ok()?;
+    Some((major, minor))
+}
+
+fn glibc(out: &str) -> Option<Version> {
+    version_pair(out.trim().strip_prefix("glibc")?)
+}
+
+fn gpu(out: &str) -> (Option<Version>, Option<Version>) {
+    let mut fields = out.lines().next().unwrap_or("").split(',');
+    let driver = fields.next().and_then(version_pair);
+    (driver, fields.next().and_then(version_pair))
+}
+
+async fn libgomp() -> Option<bool> {
+    for ldconfig in ["ldconfig", "/sbin/ldconfig", "/usr/sbin/ldconfig"] {
+        if let Some(out) = output(&[ldconfig, "-p"]).await {
+            return Some(out.contains("libgomp.so.1"));
+        }
+    }
+    None
+}
+
+#[cfg(unix)]
+fn machine() -> String {
+    let mut buf = [0u8; 256];
+    // SAFETY: gethostname writes at most buf.len() bytes into a buffer we own.
+    let rc = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) };
+    let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+    if rc == 0 { String::from_utf8_lossy(&buf[..end]).into_owned() } else { String::new() }
+}
+
+#[cfg(not(unix))]
+fn machine() -> String {
+    std::env::var("COMPUTERNAME").unwrap_or_default()
+}
+
+#[cfg(unix)]
+fn free_space(root: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let at = root.ancestors().find(|p| p.exists())?;
+    let path = std::ffi::CString::new(at.as_os_str().as_bytes()).ok()?;
+    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: path is NUL-terminated and stat is a valid, owned statvfs.
+    let rc = unsafe { libc::statvfs(path.as_ptr(), &mut stat) };
+    #[allow(clippy::unnecessary_cast)]
+    (rc == 0).then(|| stat.f_bavail as u64 * stat.f_frsize as u64)
+}
+
+#[cfg(not(unix))]
+fn free_space(_: &Path) -> Option<u64> {
+    None
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum JobStage {
+    Downloading,
+    Verifying,
+    Unpacking,
+    Installing,
+    Done,
+    Failed,
+    Cancelled,
+}
+
+impl JobStage {
+    pub fn finished(self) -> bool {
+        matches!(self, JobStage::Done | JobStage::Failed | JobStage::Cancelled)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct UnriddenJob {
+    pub id: String,
+    pub model: String,
+    pub stage: JobStage,
+    pub artifact: Option<String>,
+    pub done: u64,
+    pub total: u64,
+    pub error: Option<String>,
+    pub note: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct UnriddenRuntime {
+    pub version: String,
+    pub flavor: Flavor,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct UnriddenModel {
+    pub id: String,
+    pub name: String,
+    pub file: String,
+    pub size: u64,
+    pub required: u64,
+    pub license: String,
+    pub source: String,
+    pub sha256: String,
+    pub hardware: String,
+    pub installed: bool,
+    pub active: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct UnriddenStatus {
+    pub machine: String,
+    pub platform: String,
+    pub supported: bool,
+    pub refused: Option<String>,
+    pub folder: String,
+    pub version: String,
+    pub flavor: Option<Flavor>,
+    pub free: Option<u64>,
+    pub runtime: Option<UnriddenRuntime>,
+    pub active: Option<String>,
+    pub models: Vec<UnriddenModel>,
+    pub job: Option<UnriddenJob>,
+}
+
+#[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct UnriddenModelBody {
+    pub model: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Installed {
+    pub model: String,
+    pub weights: String,
+    pub version: String,
+    pub flavor: Flavor,
+}
+
+#[derive(Debug)]
+pub enum Refused {
+    Busy,
+    Unsupported(String),
+    NoSpace(String),
+    UnknownModel(String),
+    NotInstalled(String),
+    Failed(anyhow::Error),
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Refused::Busy => write!(f, "an Unridden install is already running; cancel it or wait for it to finish"),
+            Refused::Unsupported(why) | Refused::NoSpace(why) => write!(f, "{why}"),
+            Refused::UnknownModel(id) => write!(f, "{id:?} is not a model inspan can install"),
+            Refused::NotInstalled(id) => write!(f, "{id:?} is not installed"),
+            Refused::Failed(e) => write!(f, "{e:#}"),
+        }
+    }
+}
+
+impl From<anyhow::Error> for Refused {
+    fn from(e: anyhow::Error) -> Refused {
+        Refused::Failed(e)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Record {
+    runtime: Option<RuntimeRecord>,
+    #[serde(deserialize_with = "unique_models")]
+    models: BTreeMap<String, ModelRecord>,
+    active: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RuntimeRecord {
+    version: String,
+    commit: String,
+    flavor: Flavor,
+    dir: String,
+    source: String,
+    uv: String,
+    worker: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ModelRecord {
+    file: String,
+    sha256: String,
+    size: u64,
+    stamp: Option<String>,
+}
+
+fn unique_models<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<String, ModelRecord>, D::Error> {
+    struct Unique;
+    impl<'de> serde::de::Visitor<'de> for Unique {
+        type Value = BTreeMap<String, ModelRecord>;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("a map of model ids")
+        }
+        fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut out = BTreeMap::new();
+            while let Some((id, model)) = map.next_entry::<String, ModelRecord>()? {
+                if out.insert(id.clone(), model).is_some() {
+                    return Err(serde::de::Error::custom(format!("model {id} appears twice")));
+                }
+            }
+            Ok(out)
+        }
+    }
+    d.deserialize_map(Unique)
+}
+
+fn plain(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && !name.contains(['/', '\\', ':'])
+        && Path::new(name).components().count() == 1
+}
+
+#[derive(Clone)]
+struct Plan {
+    model: Model,
+    runtime: Option<(Flavor, [Artifact; 3])>,
+    fetch_model: bool,
+    leftover: bool,
+}
+
+impl Plan {
+    fn downloads(&self) -> Vec<Artifact> {
+        let mut all: Vec<Artifact> = self.runtime.iter().flat_map(|(_, a)| a.iter().cloned()).collect();
+        if self.fetch_model {
+            all.push(self.model.artifact.clone());
+        }
+        all
+    }
+}
+
+struct Job {
+    view: Mutex<UnriddenJob>,
+    cancel: watch::Sender<bool>,
+    finished: watch::Sender<bool>,
+}
+
+impl Job {
+    fn quiet() -> Job {
+        Job {
+            view: Mutex::new(UnriddenJob {
+                id: String::new(),
+                model: String::new(),
+                stage: JobStage::Verifying,
+                artifact: None,
+                done: 0,
+                total: 0,
+                error: None,
+                note: None,
+            }),
+            cancel: watch::channel(false).0,
+            finished: watch::channel(false).0,
+        }
+    }
+
+    fn view(&self) -> UnriddenJob {
+        self.view.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    fn update(&self, f: impl FnOnce(&mut UnriddenJob)) {
+        f(&mut self.view.lock().unwrap_or_else(|e| e.into_inner()));
+    }
+
+    fn running(&self) -> bool {
+        !self.view().stage.finished()
+    }
+
+    fn cancelled(&self) -> bool {
+        *self.cancel.borrow()
+    }
+
+    async fn until_cancelled(&self) {
+        let mut rx = self.cancel.subscribe();
+        let _ = rx.wait_for(|c| *c).await;
+    }
+}
+
+enum Stop {
+    Cancelled,
+    Failed(anyhow::Error),
+}
+
+impl From<anyhow::Error> for Stop {
+    fn from(e: anyhow::Error) -> Stop {
+        Stop::Failed(e)
+    }
+}
+
+pub struct Manager {
+    root: PathBuf,
+    manifest: Manifest,
+    host: Arc<dyn Host>,
+    client: reqwest::Client,
+    job: Mutex<Option<Arc<Job>>>,
+    record_lock: tokio::sync::Mutex<()>,
+}
+
+impl Manager {
+    pub fn new(root: PathBuf) -> Manager {
+        Manager::with(root, Manifest::pinned(), Arc::new(RealHost))
+    }
+
+    pub fn with(root: PathBuf, manifest: Manifest, host: Arc<dyn Host>) -> Manager {
+        let root = std::path::absolute(&root).unwrap_or(root);
+        Manager { root, manifest, host, client: client(), job: Mutex::new(None), record_lock: Default::default() }
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    fn current(&self) -> Option<Arc<Job>> {
+        self.job.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    fn busy(&self) -> bool {
+        self.current().is_some_and(|j| j.running())
+    }
+
+    fn record_path(&self) -> PathBuf {
+        self.root.join(RECORD)
+    }
+
+    fn load_record(&self) -> Result<Record> {
+        let path = self.record_path();
+        let bytes = match std::fs::read(&path) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Record::default()),
+            Err(e) => return Err(anyhow::Error::from(e).context(format!("reading {}", path.display()))),
+        };
+        let damaged =
+            || format!("{} is damaged, so inspan changes nothing until it is fixed or removed", path.display());
+        let rec = serde_json::from_slice::<Record>(&bytes).with_context(damaged)?;
+        let value = serde_json::from_slice::<serde_json::Value>(&bytes).with_context(damaged)?;
+        if !["runtime", "models", "active"].iter().all(|k| value.get(k).is_some()) {
+            return Err(anyhow!(damaged()));
+        }
+        if rec.runtime.as_ref().is_some_and(|r| !plain(&r.dir)) {
+            return Err(anyhow!(damaged()));
+        }
+        Ok(sanitized(rec))
+    }
+
+    fn read_record(&self) -> Record {
+        self.load_record().unwrap_or_default()
+    }
+
+    async fn try_lock(&self) -> Result<Option<FolderLock>> {
+        std::fs::create_dir_all(&self.root).with_context(|| format!("creating {}", self.root.display()))?;
+        let file = crate::steps::open_lock_beside(&self.record_path())?;
+        for _ in 0..LOCK_TRIES {
+            match file.try_lock() {
+                Ok(()) => return Ok(Some(FolderLock(file))),
+                Err(std::fs::TryLockError::WouldBlock) => tokio::time::sleep(LOCK_PAUSE).await,
+                Err(std::fs::TryLockError::Error(e)) => {
+                    return Err(anyhow::Error::from(e).context("locking the Unridden folder"));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    fn flavor(&self, probe: &Probe) -> Flavor {
+        match probe.compute {
+            Some(cc) if self.manifest.runtime.cuda_archs.contains(&cc) => Flavor::for_driver(probe.driver),
+            _ => Flavor::Cpu,
+        }
+    }
+
+    fn write_record(&self, rec: &Record) -> Result<()> {
+        std::fs::create_dir_all(&self.root).with_context(|| format!("creating {}", self.root.display()))?;
+        let staged = self.root.join(format!("{RECORD}.{}", std::process::id()));
+        let bytes = serde_json::to_vec_pretty(rec)?;
+        let written = std::fs::File::create(&staged)
+            .and_then(|mut f| std::io::Write::write_all(&mut f, &bytes).and_then(|()| f.sync_all()))
+            .and_then(|()| std::fs::rename(&staged, self.record_path()));
+        if written.is_err() {
+            let _ = std::fs::remove_file(&staged);
+        }
+        written.with_context(|| format!("writing {}", self.record_path().display()))
+    }
+
+    fn runtime_dir(&self, name: &str) -> PathBuf {
+        self.root.join(RUNTIME).join(name)
+    }
+
+    fn model_path(&self, file: &str) -> PathBuf {
+        self.root.join(MODELS).join(file)
+    }
+
+    fn runtime_ready(&self, rec: &Record) -> Option<RuntimeRecord> {
+        let rt = rec.runtime.clone()?;
+        let pins = &self.manifest.runtime;
+        let current = rt.version == pins.version && rt.commit == pins.commit && rt.source == pins.source.sha256;
+        (current && self.runtime_dir(&rt.dir).is_dir()).then_some(rt)
+    }
+
+    fn model_ready(&self, rec: &Record, model: &Model) -> bool {
+        rec.models.get(&model.id).is_some_and(|m| {
+            let path = self.model_path(&m.file);
+            m.sha256 == model.artifact.sha256
+                && std::fs::symlink_metadata(&path).is_ok_and(|md| md.is_file() && md.len() == m.size)
+                && m.stamp.is_some()
+                && stamp(&path) == m.stamp
+        })
+    }
+
+    fn active_ready(&self, rec: &Record) -> bool {
+        rec.active.as_deref().and_then(|a| self.manifest.model(a)).is_some_and(|m| self.model_ready(rec, m))
+    }
+
+    pub fn installed(&self) -> Option<Installed> {
+        let rec = self.read_record();
+        let rt = self.runtime_ready(&rec)?;
+        let active = rec.active.as_deref()?;
+        let model = self.manifest.model(active)?;
+        self.model_ready(&rec, model).then(|| Installed {
+            model: model.id.clone(),
+            weights: model.artifact.sha256.clone(),
+            version: rt.version,
+            flavor: rt.flavor,
+        })
+    }
+
+    fn refusal(&self, probe: &Probe) -> Option<String> {
+        if let Some((_, why)) = self.manifest.refused.iter().find(|(p, _)| *p == probe.platform) {
+            return Some(why.clone());
+        }
+        let pins = &self.manifest.runtime;
+        if !pins.publishes(&probe.platform) {
+            return Some(format!(
+                "Unridden {} publishes no worker bundle for {}, so inspan cannot install local board decisions on \
+                 this machine. Nothing was downloaded, and no hosted model is used in its place.",
+                pins.version, probe.platform
+            ));
+        }
+        if let Some(need) = pins.glibc {
+            match probe.glibc {
+                Some(have) if have >= need => {}
+                Some(have) => {
+                    return Some(format!(
+                        "the Unridden worker needs glibc {}.{} or newer, and this machine has {}.{}. Nothing was \
+                         downloaded.",
+                        need.0, need.1, have.0, have.1
+                    ));
+                }
+                None => {
+                    return Some(format!(
+                        "the Unridden worker needs glibc {}.{} or newer, and `getconf GNU_LIBC_VERSION` could not \
+                         confirm this machine has it (a musl-based Linux can't run the worker). Nothing was downloaded.",
+                        need.0, need.1
+                    ));
+                }
+            }
+        }
+        match probe.libgomp {
+            Some(true) => None,
+            Some(false) => Some(
+                "the Unridden worker needs OpenMP's libgomp.so.1 (the libgomp1 package on Debian and Ubuntu, libgomp \
+                 on Fedora), which this machine does not have. Nothing was downloaded."
+                    .into(),
+            ),
+            None => Some(
+                "the Unridden worker needs OpenMP's libgomp.so.1, and `ldconfig -p` could not confirm this machine \
+                 has it. Nothing was downloaded."
+                    .into(),
+            ),
+        }
+    }
+
+    fn plan(&self, rec: &Record, model: &Model, probe: &Probe) -> Plan {
+        let flavor = self.flavor(probe);
+        let pins = &self.manifest.runtime;
+        let runtime = match (self.runtime_ready(rec), pins.uv(&probe.platform), pins.worker(&probe.platform, flavor)) {
+            (Some(rt), Some(uv), Some(worker))
+                if rt.flavor == flavor && rt.uv == uv.sha256 && rt.worker == worker.sha256 =>
+            {
+                None
+            }
+            (_, Some(uv), Some(worker)) => Some((flavor, [pins.source.clone(), uv.clone(), worker.clone()])),
+            _ => None,
+        };
+        let fetch_model = !self.model_ready(rec, model);
+        let leftover = fetch_model
+            && std::fs::symlink_metadata(self.model_path(&model_file(model)))
+                .is_ok_and(|m| m.is_file() && m.len() == model.artifact.size);
+        Plan { model: model.clone(), runtime, fetch_model, leftover }
+    }
+
+    fn room(&self, plan: &Plan, leftover: bool) -> u64 {
+        let have = |a: &Artifact| {
+            let done = self.root.join(DOWNLOADS).join(&a.sha256);
+            if std::fs::metadata(&done).is_ok_and(|m| m.len() == a.size) {
+                return a.size;
+            }
+            let part = self.root.join(DOWNLOADS).join(format!("{}.part", a.sha256));
+            std::fs::metadata(part).map(|m| m.len().min(a.size)).unwrap_or(0)
+        };
+        let runtime: u64 = plan
+            .runtime
+            .iter()
+            .flat_map(|(_, all)| all.iter())
+            .map(|a| a.size.saturating_mul(ARCHIVE_ROOM).saturating_sub(have(a)))
+            .sum();
+        let runtime = if plan.runtime.is_some() { runtime + PYTHON_ROOM } else { 0 };
+        let model =
+            if plan.fetch_model && !leftover { plan.model.artifact.size - have(&plan.model.artifact) } else { 0 };
+        runtime + model
+    }
+
+    pub async fn status(&self) -> UnriddenStatus {
+        let probe = self.host.probe(&self.root).await;
+        let rec = self.read_record();
+        let refused = self.refusal(&probe);
+        let models = self
+            .manifest
+            .models
+            .iter()
+            .map(|m| {
+                let installed = self.model_ready(&rec, m);
+                UnriddenModel {
+                    id: m.id.clone(),
+                    name: m.name.clone(),
+                    file: m.file.clone(),
+                    size: m.artifact.size,
+                    required: if refused.is_some() {
+                        0
+                    } else {
+                        let plan = self.plan(&rec, m, &probe);
+                        self.room(&plan, plan.leftover)
+                    },
+                    license: m.artifact.license.clone(),
+                    source: m.artifact.url.clone(),
+                    sha256: m.artifact.sha256.clone(),
+                    hardware: m.hardware.clone(),
+                    installed,
+                    active: installed && rec.active.as_deref() == Some(m.id.as_str()),
+                }
+            })
+            .collect();
+        UnriddenStatus {
+            machine: probe.machine.clone(),
+            platform: probe.platform.clone(),
+            supported: refused.is_none(),
+            refused,
+            folder: self.root.to_string_lossy().into_owned(),
+            version: self.manifest.runtime.version.clone(),
+            flavor: self.manifest.runtime.publishes(&probe.platform).then(|| self.flavor(&probe)),
+            free: probe.free,
+            runtime: self.runtime_ready(&rec).map(|rt| UnriddenRuntime { version: rt.version, flavor: rt.flavor }),
+            active: rec.active.clone().filter(|a| self.manifest.model(a).is_some_and(|m| self.model_ready(&rec, m))),
+            models,
+            job: self.current().map(|j| j.view()),
+        }
+    }
+
+    pub async fn install(self: &Arc<Self>, model: &str) -> Result<UnriddenStatus, Refused> {
+        let pin = self.manifest.model(model).cloned().ok_or_else(|| Refused::UnknownModel(model.into()))?;
+        if self.busy() {
+            return Err(Refused::Busy);
+        }
+        let probe = self.host.probe(&self.root).await;
+        if let Some(why) = self.refusal(&probe) {
+            return Err(Refused::Unsupported(why));
+        }
+        let Some(free) = probe.free else {
+            return Err(Refused::NoSpace(format!(
+                "inspan could not read the free disk space in {}, so it downloaded nothing",
+                self.root.display()
+            )));
+        };
+        let held = self.record_lock.lock().await;
+        let Some(folder) = self.try_lock().await? else {
+            return Err(Refused::Busy);
+        };
+        let Some(free) = self.host.probe(&self.root).await.free.map(|now| now.min(free)) else {
+            return Err(Refused::NoSpace(format!(
+                "inspan could not read the free disk space in {}, so it downloaded nothing",
+                self.root.display()
+            )));
+        };
+        let rec = self.load_record()?;
+        for dir in [MODELS, DOWNLOADS, RUNTIME, STAGING].map(|d| self.root.join(d)) {
+            if !same_disk(&dir, &self.root) {
+                return Err(Refused::Unsupported(format!(
+                    "{} is not a folder inspan can read and write on the same disk as {}, so inspan can't install into it. Nothing was \
+                     downloaded.",
+                    dir.display(),
+                    self.root.display()
+                )));
+            }
+        }
+        let plan = self.plan(&rec, &pin, &probe);
+        let need = self.room(&plan, plan.leftover);
+        if need > free {
+            return Err(Refused::NoSpace(format!(
+                "installing {} needs about {} of free disk space in {}, and it has {}. Nothing was downloaded.",
+                pin.name,
+                gigabytes(need),
+                self.root.display(),
+                gigabytes(free)
+            )));
+        }
+        let job = {
+            let mut slot = self.job.lock().unwrap_or_else(|e| e.into_inner());
+            if slot.as_ref().is_some_and(|j| j.running()) {
+                return Err(Refused::Busy);
+            }
+            let total = plan.downloads().iter().map(|a| a.size).sum();
+            let job = Arc::new(Job {
+                view: Mutex::new(UnriddenJob {
+                    id: crate::board::random_id(),
+                    model: pin.id.clone(),
+                    stage: JobStage::Downloading,
+                    artifact: None,
+                    done: 0,
+                    total,
+                    error: None,
+                    note: None,
+                }),
+                cancel: watch::channel(false).0,
+                finished: watch::channel(false).0,
+            });
+            *slot = Some(job.clone());
+            job
+        };
+        self.sweep(&rec);
+        drop(held);
+        let me = self.clone();
+        let running = job.clone();
+        tokio::spawn(async move {
+            let ended = me.run(&running, plan).await;
+            let _ = std::fs::remove_dir_all(me.root.join(STAGING).join(running.view().id));
+            drop(folder);
+            me.end(&running, ended);
+        });
+        Ok(UnriddenStatus { job: Some(job.view()), ..self.status().await })
+    }
+
+    fn end(&self, job: &Job, ended: Result<Option<String>, Stop>) {
+        let staging = self.root.join(STAGING).join(job.view().id);
+        let _ = std::fs::remove_dir_all(staging);
+        job.update(|v| match ended {
+            Ok(note) => {
+                v.stage = JobStage::Done;
+                v.artifact = None;
+                v.note = note;
+            }
+            Err(Stop::Cancelled) => v.stage = JobStage::Cancelled,
+            Err(Stop::Failed(e)) => {
+                v.stage = JobStage::Failed;
+                v.error = Some(format!("{e:#}"));
+            }
+        });
+        job.finished.send_replace(true);
+    }
+
+    pub async fn wait(&self) -> Option<UnriddenJob> {
+        let job = self.current()?;
+        let mut rx = job.finished.subscribe();
+        let _ = rx.wait_for(|f| *f).await;
+        Some(job.view())
+    }
+
+    pub async fn cancel(&self) -> UnriddenStatus {
+        if let Some(job) = self.current().filter(|j| j.running()) {
+            job.cancel.send_replace(true);
+            let mut rx = job.finished.subscribe();
+            let _ = rx.wait_for(|f| *f).await;
+        }
+        self.status().await
+    }
+
+    fn sweep(&self, rec: &Record) {
+        let keep = rec.runtime.as_ref().map(|r| r.dir.clone());
+        let current = self.current().map(|j| j.view().id);
+        for name in managed(&self.root.join(RUNTIME), runtime_name).unwrap_or_default() {
+            if Some(&name) != keep.as_ref() && current.as_ref().is_none_or(|id| !name.ends_with(id.as_str())) {
+                let _ = std::fs::remove_dir_all(self.runtime_dir(&name));
+            }
+        }
+        for name in managed(&self.root.join(STAGING), job_id).unwrap_or_default() {
+            if current.as_deref() != Some(name.as_str()) {
+                let _ = std::fs::remove_dir_all(self.root.join(STAGING).join(name));
+            }
+        }
+    }
+
+    async fn run(&self, job: &Job, plan: Plan) -> Result<Option<String>, Stop> {
+        let downloads = plan.downloads();
+        if downloads.is_empty() && plan.runtime.is_none() {
+            let _g = self.record_lock.lock().await;
+            if job.cancelled() {
+                return Err(Stop::Cancelled);
+            }
+            let mut rec = self.load_record()?;
+            if !self.active_ready(&rec) {
+                rec.active = Some(plan.model.id.clone());
+                self.write_record(&rec)?;
+            }
+            return Ok(Some(format!("{} is already installed", plan.model.name)));
+        }
+        if plan.fetch_model {
+            self.adopt(job, &plan.model).await?;
+            self.clear_way(job, &self.load_record()?, &plan.model).await?;
+            let need = self.room(&plan, false);
+            if plan.leftover && self.host.probe(&self.root).await.free.is_none_or(|free| need > free) {
+                return Err(Stop::Failed(anyhow!(
+                    "installing {} now needs about {} of free disk space in {}, and it has less. Nothing was downloaded.",
+                    plan.model.name,
+                    gigabytes(need),
+                    self.root.display()
+                )));
+            }
+        }
+        let mut files = BTreeMap::new();
+        let mut base = 0;
+        for a in &downloads {
+            files.insert(a.id.clone(), self.fetch(job, a, base).await?);
+            base += a.size;
+        }
+        let built = match &plan.runtime {
+            Some((flavor, archives)) => Some(self.build(job, *flavor, archives, &files).await?),
+            None => None,
+        };
+        let committed = self.commit(job, &plan, built.as_ref(), &files).await;
+        if committed.is_err()
+            && let Some((name, _)) = &built
+        {
+            let _ = std::fs::remove_dir_all(self.runtime_dir(name));
+        }
+        committed?;
+        for a in plan.runtime.iter().flat_map(|(_, a)| a.iter()) {
+            let _ = std::fs::remove_file(self.root.join(DOWNLOADS).join(&a.sha256));
+        }
+        Ok(None)
+    }
+
+    async fn fetch(&self, job: &Job, a: &Artifact, base: u64) -> Result<PathBuf, Stop> {
+        let dir = self.root.join(DOWNLOADS);
+        tokio::fs::create_dir_all(&dir).await.with_context(|| format!("creating {}", dir.display()))?;
+        let done = dir.join(&a.sha256);
+        let part = dir.join(format!("{}.part", a.sha256));
+        if tokio::fs::metadata(&done).await.is_ok() {
+            job.update(|v| {
+                v.stage = JobStage::Verifying;
+                v.artifact = Some(a.id.clone());
+            });
+            match digest(job, &done).await? {
+                Some((size, sum)) if size == a.size && sum == a.sha256 => {
+                    job.update(|v| v.done = base + a.size);
+                    return Ok(done);
+                }
+                _ => {
+                    let _ = tokio::fs::remove_file(&done).await;
+                }
+            }
+        }
+        job.update(|v| {
+            v.stage = JobStage::Downloading;
+            v.artifact = Some(a.id.clone());
+            v.done = base;
+        });
+        let mut hasher = Sha256::new();
+        let mut have = match tokio::fs::metadata(&part).await {
+            Ok(m) if m.len() == a.size => {
+                job.update(|v| v.stage = JobStage::Verifying);
+                if digest(job, &part).await?.is_some_and(|(_, sum)| sum == a.sha256) {
+                    tokio::fs::rename(&part, &done).await.with_context(|| format!("moving {}", part.display()))?;
+                    job.update(|v| v.done = base + a.size);
+                    return Ok(done);
+                }
+                job.update(|v| v.stage = JobStage::Downloading);
+                let _ = tokio::fs::remove_file(&part).await;
+                0
+            }
+            Ok(m) if m.len() > 0 && m.len() < a.size => {
+                hash_into(job, &part, &mut hasher).await?;
+                m.len()
+            }
+            Ok(_) => {
+                let _ = tokio::fs::remove_file(&part).await;
+                0
+            }
+            Err(_) => 0,
+        };
+        let mut req = self.client.get(&a.url);
+        if have > 0 {
+            req = req.header(reqwest::header::RANGE, format!("bytes={have}-"));
+        }
+        let resp = tokio::select! {
+            r = req.send() => r.map_err(|e| anyhow!("could not download {}: {}", a.id, without_query(&e.to_string())))?,
+            _ = job.until_cancelled() => return Err(Stop::Cancelled),
+        };
+        let status = resp.status();
+        let resumed = have > 0 && status == reqwest::StatusCode::PARTIAL_CONTENT;
+        if resumed && !resumes_at(&resp, have) {
+            let _ = tokio::fs::remove_file(&part).await;
+            return Err(anyhow!("the server resumed {} at the wrong offset; retry to download it again", a.id).into());
+        }
+        if !resumed {
+            if !status.is_success() {
+                return Err(anyhow!("downloading {} failed: HTTP {}", a.id, status.as_u16()).into());
+            }
+            hasher = Sha256::new();
+            have = 0;
+        }
+        let mut file = tokio::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .append(resumed)
+            .truncate(!resumed)
+            .open(&part)
+            .await
+            .with_context(|| format!("opening {}", part.display()))?;
+        let mut body = resp.bytes_stream();
+        loop {
+            let chunk = tokio::select! {
+                c = body.next() => c,
+                _ = job.until_cancelled() => {
+                    let _ = file.flush().await;
+                    return Err(Stop::Cancelled);
+                }
+            };
+            let Some(chunk) = chunk else { break };
+            let chunk = match chunk {
+                Ok(c) => c,
+                Err(e) => {
+                    let _ = file.flush().await;
+                    return Err(anyhow!(
+                        "the download of {} stopped at {} of {} bytes ({}); retry resumes it",
+                        a.id,
+                        have,
+                        a.size,
+                        without_query(&e.to_string())
+                    )
+                    .into());
+                }
+            };
+            have += chunk.len() as u64;
+            if have > a.size {
+                drop(file);
+                let _ = tokio::fs::remove_file(&part).await;
+                return Err(anyhow!("{} is larger than its pinned {} bytes, so it was discarded", a.id, a.size).into());
+            }
+            hasher.update(&chunk);
+            file.write_all(&chunk).await.with_context(|| format!("writing {}", part.display()))?;
+            job.update(|v| v.done = base + have);
+        }
+        file.flush().await.with_context(|| format!("writing {}", part.display()))?;
+        file.sync_all().await.with_context(|| format!("writing {}", part.display()))?;
+        drop(file);
+        if have < a.size {
+            return Err(
+                anyhow!("the download of {} ended at {} of {} bytes; retry resumes it", a.id, have, a.size).into()
+            );
+        }
+        job.update(|v| v.stage = JobStage::Verifying);
+        if hex(&hasher.finalize()) != a.sha256 {
+            let _ = tokio::fs::remove_file(&part).await;
+            return Err(anyhow!(
+                "{} does not match its pinned sha256, so it was discarded and nothing was installed",
+                a.id
+            )
+            .into());
+        }
+        tokio::fs::rename(&part, &done).await.with_context(|| format!("moving {}", part.display()))?;
+        Ok(done)
+    }
+
+    async fn build(
+        &self,
+        job: &Job,
+        flavor: Flavor,
+        archives: &[Artifact; 3],
+        files: &BTreeMap<String, PathBuf>,
+    ) -> Result<(String, RuntimeRecord), Stop> {
+        let pins = &self.manifest.runtime;
+        let id = job.view().id;
+        let name = format!("{}-{}-{id}", pins.version, flavor.as_str());
+        let dir = self.runtime_dir(&name);
+        let built = self.unpack_and_provision(job, &dir, archives, files).await;
+        if built.is_err() {
+            let _ = tokio::fs::remove_dir_all(&dir).await;
+        }
+        built?;
+        let [source, uv, worker] = archives;
+        Ok((
+            name.clone(),
+            RuntimeRecord {
+                version: pins.version.clone(),
+                commit: pins.commit.clone(),
+                flavor,
+                dir: name,
+                source: source.sha256.clone(),
+                uv: uv.sha256.clone(),
+                worker: worker.sha256.clone(),
+            },
+        ))
+    }
+
+    async fn unpack_and_provision(
+        &self,
+        job: &Job,
+        dir: &Path,
+        archives: &[Artifact; 3],
+        files: &BTreeMap<String, PathBuf>,
+    ) -> Result<(), Stop> {
+        job.update(|v| {
+            v.stage = JobStage::Unpacking;
+            v.artifact = None;
+        });
+        let [source, uv, worker] = archives;
+        for (a, into, strip) in [(source, "source", 1), (uv, "uv", 1), (worker, "worker", 0)] {
+            if job.cancelled() {
+                return Err(Stop::Cancelled);
+            }
+            let file = files.get(&a.id).ok_or_else(|| anyhow!("{} was not downloaded", a.id))?;
+            untar(job, file, &dir.join(into), strip).await?;
+        }
+        for (want, what) in [
+            ("source/uv.lock", "the Unridden source has no uv.lock"),
+            ("uv/uv", "the uv archive has no uv executable"),
+            ("worker/build.json", "the worker bundle has no build.json"),
+            ("worker/build/unridden-worker", "the worker bundle has no unridden-worker executable"),
+        ] {
+            if !dir.join(want).is_file() {
+                return Err(anyhow!("{what}, so nothing was installed").into());
+            }
+        }
+        job.update(|v| v.stage = JobStage::Installing);
+        let staging = self.root.join(STAGING).join(job.view().id);
+        self.provision(job, dir, &staging).await
+    }
+
+    /// Installs Python and the runtime's dependencies with the pinned uv, from the hashes in Unridden's own
+    /// uv.lock, into the runtime folder. It builds nothing from source and reads no uv config.
+    async fn provision(&self, job: &Job, dir: &Path, staging: &Path) -> Result<(), Stop> {
+        let home = staging.join("home");
+        std::fs::create_dir_all(&home).with_context(|| format!("creating {}", home.display()))?;
+        let mut cmd = tokio::process::Command::new(dir.join("uv").join("uv"));
+        cmd.args(["sync", "--frozen", "--no-dev", "--no-install-project", "--no-build", "--python"])
+            .arg(&self.manifest.runtime.python)
+            .arg("--directory")
+            .arg(dir.join("source"))
+            .env_clear();
+        for key in PASSED_ENV {
+            if let Some(v) = std::env::var_os(key) {
+                cmd.env(key, v);
+            }
+        }
+        cmd.env("HOME", &home)
+            .env("UV_NO_CONFIG", "1")
+            .env("UV_NO_PROGRESS", "1")
+            .env("UV_PYTHON_PREFERENCE", "only-managed")
+            .env("UV_PYTHON_DOWNLOADS", "automatic")
+            .env("UV_CACHE_DIR", staging.join("uv-cache"))
+            .env("UV_PYTHON_INSTALL_DIR", dir.join("python"))
+            .env("UV_PROJECT_ENVIRONMENT", dir.join("venv"))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        let child = cmd.spawn().context("could not run the pinned uv to install the Unridden runtime")?;
+        let out = tokio::select! {
+            o = tokio::time::timeout(PROVISION_DEADLINE, child.wait_with_output()) => o,
+            _ = job.until_cancelled() => return Err(Stop::Cancelled),
+        };
+        let out = out
+            .map_err(|_| anyhow!("installing the Unridden runtime's dependencies took over {PROVISION_DEADLINE:?}"))?
+            .context("waiting for uv")?;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr);
+            let last = err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("no output");
+            return Err(anyhow!("uv could not install the Unridden runtime's dependencies: {}", last.trim()).into());
+        }
+        if !dir.join("venv").is_dir() {
+            return Err(anyhow!("uv finished without creating the runtime's environment").into());
+        }
+        Ok(())
+    }
+
+    async fn adopt(&self, job: &Job, model: &Model) -> Result<(), Stop> {
+        let a = &model.artifact;
+        let stranded = self.model_path(&model_file(model));
+        let done = self.root.join(DOWNLOADS).join(&a.sha256);
+        let cached = std::fs::symlink_metadata(&done).is_ok_and(|m| m.is_file() && m.len() == a.size);
+        if cached || !holds(job, &stranded, a.size, &a.sha256).await? {
+            return Ok(());
+        }
+        std::fs::create_dir_all(self.root.join(DOWNLOADS)).context("creating the downloads folder")?;
+        std::fs::rename(&stranded, done).with_context(|| format!("reusing {}", stranded.display()))?;
+        Ok(())
+    }
+
+    async fn clear_way(&self, job: &Job, rec: &Record, model: &Model) -> Result<(), Stop> {
+        let to = self.model_path(&model_file(model));
+        match std::fs::symlink_metadata(&to) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(anyhow::Error::from(e).context(format!("reading {}", to.display())).into()),
+            Ok(_) => {}
+        }
+        if self.written(rec, &to) || holds(job, &to, model.artifact.size, &model.artifact.sha256).await? {
+            return Ok(());
+        }
+        Err(Stop::Failed(anyhow!(
+            "{} is in the way, and inspan did not put it there. Move it elsewhere and install again.",
+            to.display()
+        )))
+    }
+
+    fn written(&self, rec: &Record, path: &Path) -> bool {
+        let now = stamp(path);
+        identity(&now).is_some()
+            && rec.models.values().any(|m| self.model_path(&m.file) == path && identity(&m.stamp) == identity(&now))
+    }
+
+    async fn commit(
+        &self,
+        job: &Job,
+        plan: &Plan,
+        built: Option<&(String, RuntimeRecord)>,
+        files: &BTreeMap<String, PathBuf>,
+    ) -> Result<(), Stop> {
+        let _g = self.record_lock.lock().await;
+        if job.cancelled() {
+            return Err(Stop::Cancelled);
+        }
+        let mut rec = self.load_record()?;
+        let old_runtime = rec.runtime.clone();
+        let mut old_model = None;
+        let mut moved = None;
+        if plan.fetch_model {
+            let a = &plan.model.artifact;
+            let from = files.get(&a.id).ok_or_else(|| anyhow!("{} was not downloaded", a.id))?;
+            let file = model_file(&plan.model);
+            let to = self.model_path(&file);
+            std::fs::create_dir_all(self.root.join(MODELS)).context("creating the models folder")?;
+            self.clear_way(job, &rec, &plan.model).await?;
+            std::fs::rename(from, &to).with_context(|| format!("moving the weights to {}", to.display()))?;
+            let record = ModelRecord { file, sha256: a.sha256.clone(), size: a.size, stamp: stamp(&to) };
+            old_model = rec.models.insert(plan.model.id.clone(), record);
+            moved = Some((to, from.clone()));
+        }
+        if let Some((_, rt)) = built {
+            rec.runtime = Some(rt.clone());
+        }
+        if !self.active_ready(&rec) {
+            rec.active = Some(plan.model.id.clone());
+        }
+        if let Err(e) = self.write_record(&rec) {
+            if let Some((to, from)) = moved {
+                let _ = std::fs::rename(to, from);
+            }
+            return Err(e.into());
+        }
+        if let Some(old) = old_model.filter(|old| rec.models.values().all(|m| m.file != old.file)) {
+            let _ = self.remove_written(&old).await;
+        }
+        if let (Some((name, _)), Some(old)) = (built, old_runtime)
+            && *name != old.dir
+        {
+            let _ = std::fs::remove_dir_all(self.runtime_dir(&old.dir));
+        }
+        Ok(())
+    }
+
+    pub async fn activate(&self, model: &str) -> Result<UnriddenStatus, Refused> {
+        let pin = self.manifest.model(model).ok_or_else(|| Refused::UnknownModel(model.into()))?;
+        {
+            let _g = self.record_lock.lock().await;
+            let Some(_folder) = self.try_lock().await? else {
+                return Err(Refused::Busy);
+            };
+            let mut rec = self.load_record()?;
+            if !self.model_ready(&rec, pin) {
+                return Err(Refused::NotInstalled(model.into()));
+            }
+            rec.active = Some(pin.id.clone());
+            self.write_record(&rec)?;
+        }
+        Ok(self.status().await)
+    }
+
+    async fn remove_written(&self, m: &ModelRecord) -> Result<()> {
+        let path = self.model_path(&m.file);
+        if (m.stamp.is_some() && stamp(&path) == m.stamp) || unchanged(&path, m.size, &m.sha256).await? {
+            remove_file(&path)?;
+        }
+        Ok(())
+    }
+
+    pub async fn remove_model(&self, model: &str) -> Result<UnriddenStatus, Refused> {
+        self.manifest.model(model).ok_or_else(|| Refused::UnknownModel(model.into()))?;
+        {
+            let _g = self.record_lock.lock().await;
+            if self.busy() {
+                return Err(Refused::Busy);
+            }
+            let Some(_folder) = self.try_lock().await? else {
+                return Err(Refused::Busy);
+            };
+            let mut rec = self.load_record()?;
+            let Some(m) = rec.models.remove(model) else {
+                return Err(Refused::NotInstalled(model.into()));
+            };
+            self.remove_written(&m).await?;
+            if rec.active.as_deref() == Some(model) {
+                rec.active = None;
+            }
+            self.write_record(&rec)?;
+        }
+        Ok(self.status().await)
+    }
+
+    pub async fn remove_all(&self) -> Result<UnriddenStatus, Refused> {
+        {
+            let _g = self.record_lock.lock().await;
+            if self.busy() {
+                return Err(Refused::Busy);
+            }
+            let Some(_folder) = self.try_lock().await? else {
+                return Err(Refused::Busy);
+            };
+            for m in self.read_record().models.values() {
+                self.remove_written(m).await?;
+            }
+            if !linked(&self.root.join(MODELS)) {
+                for model in &self.manifest.models {
+                    let path = self.model_path(&model_file(model));
+                    if unchanged(&path, model.artifact.size, &model.artifact.sha256).await? {
+                        remove_file(&path)?;
+                    }
+                }
+            }
+            for name in managed(&self.root.join(RUNTIME), runtime_name)? {
+                remove_tree(&self.runtime_dir(&name))?;
+            }
+            for name in managed(&self.root.join(STAGING), job_id)? {
+                remove_tree(&self.root.join(STAGING).join(name))?;
+            }
+            for name in managed(&self.root.join(DOWNLOADS), download_name)? {
+                remove_file(&self.root.join(DOWNLOADS).join(name))?;
+            }
+            remove_file(&self.record_path())?;
+            for dir in [MODELS, RUNTIME, STAGING, DOWNLOADS] {
+                let _ = std::fs::remove_dir(self.root.join(dir));
+            }
+        }
+        Ok(self.status().await)
+    }
+}
+
+impl crate::wf::Wf {
+    pub fn set_unridden(&self, manager: Manager) {
+        *self.unridden.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(manager));
+    }
+
+    pub fn unridden(&self) -> Option<Arc<Manager>> {
+        let mut slot = self.unridden.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.is_none() {
+            let store = self.store.path();
+            if store == Path::new(":memory:") {
+                return None;
+            }
+            let dir = store.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+            *slot = Some(Arc::new(Manager::new(dir.join(FOLDER))));
+        }
+        slot.clone()
+    }
+
+    pub fn unridden_installed(&self) -> Option<Installed> {
+        self.unridden()?.installed()
+    }
+}
+
+fn model_file(model: &Model) -> String {
+    format!("{}-{}", &model.artifact.sha256[..12], model.file)
+}
+
+fn hexish(s: &str) -> bool {
+    s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+fn job_id(name: &str) -> bool {
+    name.len() == 24 && hexish(name)
+}
+
+fn runtime_name(name: &str) -> bool {
+    name.rsplit_once('-').is_some_and(|(head, id)| job_id(id) && head.contains('-'))
+}
+
+fn download_name(name: &str) -> bool {
+    let sha = name.strip_suffix(".part").unwrap_or(name);
+    sha.len() == 64 && hexish(sha)
+}
+
+struct FolderLock(std::fs::File);
+
+impl Drop for FolderLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+fn usable(dir: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let Ok(path) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else { return false };
+        unsafe { libc::access(path.as_ptr(), libc::R_OK | libc::W_OK | libc::X_OK) == 0 }
+    }
+    #[cfg(not(unix))]
+    std::fs::read_dir(dir).is_ok()
+}
+
+fn same_disk(dir: &Path, root: &Path) -> bool {
+    if std::fs::symlink_metadata(dir).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+        return true;
+    }
+    let (Ok(a), Ok(b)) = (std::fs::metadata(dir), std::fs::metadata(root)) else { return false };
+    #[cfg(unix)]
+    let same = std::os::unix::fs::MetadataExt::dev(&a) == std::os::unix::fs::MetadataExt::dev(&b);
+    #[cfg(not(unix))]
+    let same = b.is_dir();
+    a.is_dir() && same && usable(dir)
+}
+
+fn linked(dir: &Path) -> bool {
+    std::fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_symlink())
+}
+
+fn absent(e: &std::io::Error) -> bool {
+    matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory)
+}
+
+fn managed(dir: &Path, ours: impl Fn(&str) -> bool) -> Result<Vec<String>> {
+    if linked(dir) {
+        return Ok(Vec::new());
+    }
+    let names = std::fs::read_dir(dir)
+        .and_then(|all| all.map(|e| Ok(e?.file_name().to_string_lossy().into_owned())).collect::<Result<Vec<_>, _>>());
+    match names {
+        Ok(names) => Ok(names.into_iter().filter(|n| plain(n) && ours(n)).collect()),
+        Err(e) if absent(&e) => Ok(Vec::new()),
+        Err(e) => Err(anyhow::Error::from(e).context(format!("reading {}", dir.display()))),
+    }
+}
+
+fn stamp(path: &Path) -> Option<String> {
+    std::fs::symlink_metadata(path).ok().filter(|md| md.is_file()).and_then(|md| stamp_of(&md))
+}
+
+fn identity(stamp: &Option<String>) -> Option<(&str, &str)> {
+    let mut parts = stamp.as_deref()?.rsplit('.');
+    let ino = parts.next()?;
+    let dev = parts.next()?;
+    parts.next().map(|_| (dev, ino))
+}
+
+fn stamp_of(md: &std::fs::Metadata) -> Option<String> {
+    let at = md.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Some(format!("{at}.{}.{}.{}.{}", md.ctime(), md.ctime_nsec(), md.dev(), md.ino()))
+    }
+    #[cfg(not(unix))]
+    Some(at.to_string())
+}
+
+fn sanitized(mut rec: Record) -> Record {
+    rec.models.retain(|_, m| plain(&m.file));
+    rec
+}
+
+fn remove_file(path: &Path) -> Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(anyhow::Error::from(e).context(format!("removing {}", path.display())))
+        }
+        _ => Ok(()),
+    }
+}
+
+fn remove_tree(path: &Path) -> Result<()> {
+    match std::fs::remove_dir_all(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(anyhow::Error::from(e).context(format!("removing {}", path.display())))
+        }
+        _ => Ok(()),
+    }
+}
+
+fn client() -> reqwest::Client {
+    let policy = reqwest::redirect::Policy::custom(|attempt| {
+        let downgrade = attempt.previous().iter().any(|u| u.scheme() == "https") && attempt.url().scheme() != "https";
+        if downgrade {
+            attempt.error("refused a redirect from https to http")
+        } else if attempt.previous().len() >= 10 {
+            attempt.error("too many redirects")
+        } else {
+            attempt.follow()
+        }
+    });
+    reqwest::Client::builder()
+        .user_agent(concat!("inspan/", env!("CARGO_PKG_VERSION")))
+        .redirect(policy)
+        .connect_timeout(CONNECT_DEADLINE)
+        .read_timeout(READ_DEADLINE)
+        .build()
+        .unwrap_or_default()
+}
+
+fn resumes_at(resp: &reqwest::Response, have: u64) -> bool {
+    resp.headers()
+        .get(reqwest::header::CONTENT_RANGE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("bytes "))
+        .and_then(|v| v.split('-').next())
+        .and_then(|start| start.trim().parse::<u64>().ok())
+        == Some(have)
+}
+
+fn without_query(text: &str) -> String {
+    text.split_whitespace()
+        .map(|w| if w.contains("://") { w.split(['?', '#']).next().unwrap_or(w) } else { w })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+async fn hash_into(job: &Job, path: &Path, hasher: &mut Sha256) -> Result<u64, Stop> {
+    let mut f = tokio::fs::File::open(path).await.with_context(|| format!("opening {}", path.display()))?;
+    let mut buf = vec![0u8; 1 << 20];
+    let mut total = 0;
+    loop {
+        if job.cancelled() {
+            return Err(Stop::Cancelled);
+        }
+        let n = f.read(&mut buf).await.with_context(|| format!("reading {}", path.display()))?;
+        if n == 0 {
+            return Ok(total);
+        }
+        hasher.update(&buf[..n]);
+        total += n as u64;
+    }
+}
+
+async fn holds(job: &Job, path: &Path, size: u64, sha256: &str) -> Result<bool, Stop> {
+    match std::fs::symlink_metadata(path) {
+        Err(e) if absent(&e) => return Ok(false),
+        Err(e) => return Err(anyhow::Error::from(e).context(format!("reading {}", path.display())).into()),
+        Ok(md) if !md.is_file() || md.len() != size => return Ok(false),
+        Ok(_) => {}
+    }
+    let mut hasher = Sha256::new();
+    hash_into(job, path, &mut hasher).await?;
+    Ok(hex(&hasher.finalize()) == sha256)
+}
+
+async fn unchanged(path: &Path, size: u64, sha256: &str) -> Result<bool> {
+    match holds(&Job::quiet(), path, size, sha256).await {
+        Ok(same) => Ok(same),
+        Err(Stop::Failed(e)) => Err(e),
+        Err(Stop::Cancelled) => Ok(false),
+    }
+}
+
+async fn digest(job: &Job, path: &Path) -> Result<Option<(u64, String)>, Stop> {
+    let mut hasher = Sha256::new();
+    match hash_into(job, path, &mut hasher).await {
+        Ok(size) => Ok(Some((size, hex(&hasher.finalize())))),
+        Err(Stop::Cancelled) => Err(Stop::Cancelled),
+        Err(Stop::Failed(_)) => Ok(None),
+    }
+}
+
+async fn untar(job: &Job, archive: &Path, into: &Path, strip: u32) -> Result<(), Stop> {
+    tokio::fs::create_dir_all(into).await.with_context(|| format!("creating {}", into.display()))?;
+    let mut cmd = tokio::process::Command::new("tar");
+    cmd.arg("-xzf")
+        .arg(archive)
+        .arg("-C")
+        .arg(into)
+        .arg(format!("--strip-components={strip}"))
+        .env_clear()
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    if let Some(path) = std::env::var_os("PATH") {
+        cmd.env("PATH", path);
+    }
+    let child = cmd.spawn().context("could not run tar to unpack the Unridden runtime")?;
+    let out = tokio::select! {
+        o = child.wait_with_output() => o.context("waiting for tar")?,
+        _ = job.until_cancelled() => return Err(Stop::Cancelled),
+    };
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(anyhow!("tar could not unpack {}: {}", archive.display(), err.trim()).into());
+    }
+    Ok(())
+}
+
+fn gigabytes(bytes: u64) -> String {
+    format!("{:.1} GB", bytes as f64 / 1e9)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn host_versions_parse_from_their_tools() {
+        assert_eq!(glibc("glibc 2.39\n"), Some((2, 39)));
+        assert_eq!(glibc("musl"), None);
+        assert_eq!(gpu("580.95.05, 8.9\n580.95.05, 8.9\n"), (Some((580, 95)), Some((8, 9))));
+        assert_eq!(gpu("525.60.13, 7.5"), (Some((525, 60)), Some((7, 5))));
+        assert_eq!(gpu(""), (None, None));
+    }
+
+    #[test]
+    fn a_record_cannot_name_a_path_outside_its_folder() {
+        for bad in ["", ".", "..", "../x", "a/b", "/etc/passwd", "c:x"] {
+            assert!(!plain(bad), "{bad}");
+        }
+        assert!(plain("gemma-4-E4B-it-UD-Q4_K_XL.gguf"));
+        let rec = Record {
+            runtime: Some(RuntimeRecord {
+                version: "1".into(),
+                commit: "c".into(),
+                flavor: Flavor::Cpu,
+                dir: "../../home".into(),
+                source: String::new(),
+                uv: String::new(),
+                worker: String::new(),
+            }),
+            models: BTreeMap::from([(
+                "e4b".into(),
+                ModelRecord { file: "../../user.gguf".into(), sha256: String::new(), size: 1, stamp: None },
+            )]),
+            active: Some("e4b".into()),
+        };
+        assert!(sanitized(rec).models.is_empty());
+    }
+
+    #[test]
+    fn errors_drop_url_queries() {
+        assert_eq!(
+            without_query("error sending request for url (https://cdn.example/f?sig=abc&exp=1)"),
+            "error sending request for url (https://cdn.example/f"
+        );
+    }
+}

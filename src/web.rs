@@ -8,7 +8,7 @@ use axum::extract::{DefaultBodyLimit, Extension, Path, RawQuery, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post, put};
+use axum::routing::{delete, get, post, put};
 use futures_util::stream;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -2383,6 +2383,91 @@ async fn get_settings_pools(State(web): State<Web>) -> Response {
     }
 }
 
+fn unridden_refused(app: &App, e: crate::unridden::Refused) -> Response {
+    use crate::unridden::Refused;
+    let status = match &e {
+        Refused::Busy => StatusCode::CONFLICT,
+        Refused::Unsupported(_) => StatusCode::UNPROCESSABLE_ENTITY,
+        Refused::NoSpace(_) => StatusCode::INSUFFICIENT_STORAGE,
+        Refused::UnknownModel(_) | Refused::NotInstalled(_) => StatusCode::NOT_FOUND,
+        Refused::Failed(_) => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    error(status, app.redact(e.to_string()))
+}
+
+fn no_unridden() -> Response {
+    error(StatusCode::SERVICE_UNAVAILABLE, "this inspan keeps no state directory, so it cannot install Unridden")
+}
+
+fn unridden_model(raw: &[u8]) -> Option<String> {
+    serde_json::from_slice::<crate::unridden::UnriddenModelBody>(raw).ok().map(|b| b.model)
+}
+
+fn bad_unridden_body() -> Response {
+    error(StatusCode::BAD_REQUEST, r#"bad request body: send {"model": "<model id>"}"#)
+}
+
+fn unridden_done(
+    web: &Web,
+    remote: Option<Extension<SettingsLogin>>,
+    what: &str,
+    done: Result<crate::unridden::UnriddenStatus, crate::unridden::Refused>,
+    ok: StatusCode,
+) -> Response {
+    if let Some(Extension(SettingsLogin(login))) = remote {
+        tracing::info!(login = %login, action = what, ok = done.is_ok(), "remote Unridden settings change");
+    }
+    match done {
+        Ok(status) => json_ok(ok, web.app.redact_value(json!(status))),
+        Err(e) => unridden_refused(&web.app, e),
+    }
+}
+
+async fn get_unridden(State(web): State<Web>) -> Response {
+    let Some(m) = web.app.wf.unridden() else { return no_unridden() };
+    json_ok(StatusCode::OK, web.app.redact_value(json!(m.status().await)))
+}
+
+async fn post_unridden_install(
+    State(web): State<Web>,
+    remote: Option<Extension<SettingsLogin>>,
+    raw: Bytes,
+) -> Response {
+    let Some(m) = web.app.wf.unridden() else { return no_unridden() };
+    let Some(model) = unridden_model(&raw) else { return bad_unridden_body() };
+    let done = m.install(&model).await;
+    unridden_done(&web, remote, "install", done, StatusCode::ACCEPTED)
+}
+
+async fn post_unridden_cancel(State(web): State<Web>, remote: Option<Extension<SettingsLogin>>) -> Response {
+    let Some(m) = web.app.wf.unridden() else { return no_unridden() };
+    let done = Ok(m.cancel().await);
+    unridden_done(&web, remote, "cancel", done, StatusCode::OK)
+}
+
+async fn put_unridden_active(State(web): State<Web>, remote: Option<Extension<SettingsLogin>>, raw: Bytes) -> Response {
+    let Some(m) = web.app.wf.unridden() else { return no_unridden() };
+    let Some(model) = unridden_model(&raw) else { return bad_unridden_body() };
+    let done = m.activate(&model).await;
+    unridden_done(&web, remote, "activate", done, StatusCode::OK)
+}
+
+async fn delete_unridden_model(
+    State(web): State<Web>,
+    remote: Option<Extension<SettingsLogin>>,
+    Path(model): Path<String>,
+) -> Response {
+    let Some(m) = web.app.wf.unridden() else { return no_unridden() };
+    let done = m.remove_model(&model).await;
+    unridden_done(&web, remote, "remove model", done, StatusCode::OK)
+}
+
+async fn delete_unridden(State(web): State<Web>, remote: Option<Extension<SettingsLogin>>) -> Response {
+    let Some(m) = web.app.wf.unridden() else { return no_unridden() };
+    let done = m.remove_all().await;
+    unridden_done(&web, remote, "remove", done, StatusCode::OK)
+}
+
 async fn post_update(State(web): State<Web>) -> Response {
     use crate::board_update::{ALREADY_UPDATING, StartRefused, UpdateRefused, UpdateStarted};
     let refused = |status, error: String, progress| json_ok(status, json!(UpdateRefused { error, progress }));
@@ -2408,6 +2493,11 @@ pub fn routes(app: Arc<App>, port: u16) -> Router {
         .route("/api/settings/pools", get(get_settings_pools))
         .route("/api/settings/typesafe-key", get(get_typesafe_key).put(put_typesafe_key).delete(delete_typesafe_key))
         .route("/api/settings/typesafe-key/test", post(test_typesafe_key))
+        .route("/api/settings/unridden", get(get_unridden).delete(delete_unridden))
+        .route("/api/settings/unridden/install", post(post_unridden_install))
+        .route("/api/settings/unridden/cancel", post(post_unridden_cancel))
+        .route("/api/settings/unridden/active", put(put_unridden_active))
+        .route("/api/settings/unridden/models/{model}", delete(delete_unridden_model))
         .route("/api/settings/workflow", get(get_workflow))
         .route("/api/settings/workflow/tiers", put(put_workflow_tier).delete(delete_workflow_tier))
         .route("/api/settings/workflow/{slot}", put(put_workflow_slot).delete(delete_workflow_slot))

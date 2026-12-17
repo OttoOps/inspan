@@ -69,6 +69,7 @@ mod types;
 mod typesafe;
 mod typesafe_key;
 mod typesafe_sandbox;
+mod unridden;
 mod update;
 mod upstream_catalog;
 mod upstream_client;

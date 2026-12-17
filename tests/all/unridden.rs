@@ -1,0 +1,951 @@
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use axum::Router;
+use axum::body::{Body, Bytes};
+use axum::extract::{Request, State};
+use axum::http::{StatusCode, header};
+use axum::response::Response;
+use inspan::config::Config;
+use inspan::decide::{Decide, DecisionProvider, DecisionsConfig, Query};
+use inspan::server;
+use inspan::t3::BoxFut;
+use inspan::unridden::{Host, JobStage, Manager, Probe, Refused};
+use inspan::unridden_pins::{Artifact, Flavor, LINUX_X64, MACOS_ARM64, Manifest, Model, Runtime, Worker};
+use reqwest::Method;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+use crate::common::H;
+
+#[derive(Clone)]
+enum Mode {
+    Normal,
+    Corrupt,
+    CutAt(usize),
+    Hold,
+}
+
+#[derive(Default)]
+struct Release {
+    files: Mutex<HashMap<String, (Vec<u8>, Mode)>>,
+    seen: Mutex<Vec<(String, Option<String>)>>,
+}
+
+impl Release {
+    fn put(&self, path: &str, bytes: Vec<u8>) {
+        self.files.lock().unwrap().insert(path.into(), (bytes, Mode::Normal));
+    }
+
+    fn mode(&self, path: &str, mode: Mode) {
+        self.files.lock().unwrap().get_mut(path).unwrap().1 = mode;
+    }
+
+    fn seen(&self) -> Vec<(String, Option<String>)> {
+        self.seen.lock().unwrap().clone()
+    }
+}
+
+async fn serve(State(release): State<Arc<Release>>, req: Request) -> Response {
+    let path = req.uri().path().to_string();
+    let range = req.headers().get(header::RANGE).and_then(|v| v.to_str().ok()).map(String::from);
+    release.seen.lock().unwrap().push((path.clone(), range.clone()));
+    let Some((bytes, mode)) = release.files.lock().unwrap().get(&path).cloned() else {
+        return Response::builder().status(404).body(Body::empty()).unwrap();
+    };
+    let mut bytes = bytes;
+    if matches!(mode, Mode::Corrupt) {
+        let last = bytes.len() - 1;
+        bytes[last] ^= 0xff;
+    }
+    let from = range
+        .as_deref()
+        .and_then(|r| r.strip_prefix("bytes="))
+        .and_then(|r| r.strip_suffix('-'))
+        .and_then(|n| n.parse::<usize>().ok());
+    let len = bytes.len();
+    let mut builder = Response::builder();
+    let body = match from {
+        Some(from) => {
+            builder = builder
+                .status(StatusCode::PARTIAL_CONTENT)
+                .header(header::CONTENT_RANGE, format!("bytes {from}-{}/{len}", len - 1));
+            bytes[from..].to_vec()
+        }
+        None => bytes,
+    };
+    let full = body.len();
+    let body = match mode {
+        Mode::CutAt(n) => {
+            let head = futures_util::stream::iter(vec![Ok::<_, std::io::Error>(Bytes::from(body[..n].to_vec()))]);
+            let cut = futures_util::stream::once(async {
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                Err(std::io::Error::other("cut"))
+            });
+            Body::from_stream(futures_util::StreamExt::chain(head, cut))
+        }
+        Mode::Hold => {
+            let head = Bytes::from(body[..body.len() / 2].to_vec());
+            let first = futures_util::stream::iter(vec![Ok::<_, std::io::Error>(head)]);
+            Body::from_stream(futures_util::StreamExt::chain(first, futures_util::stream::pending()))
+        }
+        _ => Body::from(body),
+    };
+    builder.header(header::CONTENT_LENGTH, full).body(body).unwrap()
+}
+
+async fn release_host() -> (Arc<Release>, String) {
+    let release = Arc::new(Release::default());
+    let app = Router::new().fallback(serve).with_state(release.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    (release, format!("http://{addr}"))
+}
+
+struct FakeHost {
+    probe: Mutex<Probe>,
+}
+
+impl Host for FakeHost {
+    fn probe<'a>(&'a self, _: &'a Path) -> BoxFut<'a, Probe> {
+        let probe = self.probe.lock().unwrap().clone();
+        Box::pin(async move { probe })
+    }
+}
+
+impl FakeHost {
+    fn set(&self, f: impl FnOnce(&mut Probe)) {
+        f(&mut self.probe.lock().unwrap());
+    }
+}
+
+fn sha(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn tarball(files: &[(&str, &[u8], bool)], top: &[&str]) -> Vec<u8> {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, bytes, exec) in files {
+        let path = dir.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, bytes).unwrap();
+        #[cfg(unix)]
+        if *exec {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+    let out = dir.path().join("out.tar.gz");
+    let status =
+        std::process::Command::new("tar").arg("-czf").arg(&out).arg("-C").arg(dir.path()).args(top).status().unwrap();
+    assert!(status.success());
+    std::fs::read(out).unwrap()
+}
+
+const UV: &[u8] = b"#!/bin/sh
+mkdir -p \"$UV_PROJECT_ENVIRONMENT/bin\" || exit 1
+printf '%s\\n' \"$@\" > \"$UV_PROJECT_ENVIRONMENT/args\"
+env > \"$UV_PROJECT_ENVIRONMENT/env\"
+";
+
+const MACOS: &str = "no macOS arm64 worker bundle yet (potto007/unridden#49)";
+
+struct Fixture {
+    h: H,
+    release: Arc<Release>,
+    host: Arc<FakeHost>,
+    manager: Arc<Manager>,
+    manifest: Manifest,
+    small: Vec<u8>,
+    large: Vec<u8>,
+}
+
+impl Fixture {
+    async fn new() -> Fixture {
+        Fixture::with(Config::default()).await
+    }
+
+    async fn with(config: Config) -> Fixture {
+        let h = H::build(Vec::new(), config);
+        let (release, base) = release_host().await;
+        let source = tarball(&[("unridden-c/uv.lock", b"lock", false)], &["unridden-c"]);
+        let uv = tarball(&[("uv-x/uv", UV, true)], &["uv-x"]);
+        let worker = |exe: bool| {
+            let mut files: Vec<(&str, &[u8], bool)> =
+                vec![("build.json", b"{}", false), ("runtime/libggml.so", b"so", false)];
+            if exe {
+                files.push(("build/unridden-worker", b"elf", true));
+            }
+            tarball(&files, &if exe { vec!["build.json", "build", "runtime"] } else { vec!["build.json", "runtime"] })
+        };
+        let (cpu, cuda) = (worker(true), worker(false));
+        let small: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+        let large: Vec<u8> = (0..300_000u32).map(|i| (i % 241) as u8).collect();
+        let art = |id: &str, path: &str, bytes: &[u8]| {
+            release.put(path, bytes.to_vec());
+            Artifact {
+                id: id.into(),
+                url: format!("{base}{path}"),
+                size: bytes.len() as u64,
+                sha256: sha(bytes),
+                license: "Apache-2.0".into(),
+            }
+        };
+        let manifest = Manifest {
+            runtime: Runtime {
+                version: "0.4.0".into(),
+                commit: "c".into(),
+                python: "3.12".into(),
+                glibc: Some((2, 39)),
+                cuda_archs: vec![(8, 9)],
+                source: art("source", "/source.tar.gz", &source),
+                uv: vec![(LINUX_X64.into(), art("uv", "/uv.tar.gz", &uv))],
+                workers: vec![
+                    Worker {
+                        platform: LINUX_X64.into(),
+                        flavor: Flavor::Cpu,
+                        artifact: art("worker-cpu", "/worker-cpu.tar.gz", &cpu),
+                    },
+                    Worker {
+                        platform: LINUX_X64.into(),
+                        flavor: Flavor::Cuda13,
+                        artifact: art("worker-cuda13", "/worker-cuda13.tar.gz", &cuda),
+                    },
+                ],
+            },
+            models: vec![
+                Model {
+                    id: "small".into(),
+                    name: "Small".into(),
+                    file: "small.gguf".into(),
+                    hardware: "any".into(),
+                    artifact: art("model-small", "/small.gguf", &small),
+                },
+                Model {
+                    id: "large".into(),
+                    name: "Large".into(),
+                    file: "large.gguf".into(),
+                    hardware: "any".into(),
+                    artifact: art("model-large", "/large.gguf", &large),
+                },
+            ],
+            refused: vec![(MACOS_ARM64.into(), format!("Unridden publishes {MACOS}"))],
+        };
+        let host = Arc::new(FakeHost {
+            probe: Mutex::new(Probe {
+                platform: LINUX_X64.into(),
+                machine: "acme-desktop".into(),
+                glibc: Some((2, 39)),
+                libgomp: Some(true),
+                driver: None,
+                compute: None,
+                free: Some(u64::MAX),
+            }),
+        });
+        h.app.wf.set_unridden(Manager::with(h.dir.path().join("unridden"), manifest.clone(), host.clone()));
+        let manager = h.app.wf.unridden().unwrap();
+        Fixture { h, release, host, manager, manifest, small, large }
+    }
+
+    fn root(&self) -> PathBuf {
+        self.h.dir.path().join("unridden")
+    }
+
+    async fn install(&self, model: &str) -> inspan::unridden::UnriddenJob {
+        self.manager.install(model).await.unwrap();
+        self.manager.wait().await.unwrap()
+    }
+
+    fn runtimes(&self) -> Vec<String> {
+        let Ok(dir) = std::fs::read_dir(self.root().join("runtime")) else { return Vec::new() };
+        let mut names: Vec<String> = dir.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        names
+    }
+
+    fn model(&self, bytes: &[u8], name: &str) -> PathBuf {
+        self.root().join("models").join(format!("{}-{name}.gguf", &sha(bytes)[..12]))
+    }
+
+    fn small_file(&self) -> PathBuf {
+        self.model(&self.small, "small")
+    }
+
+    fn large_file(&self) -> PathBuf {
+        self.model(&self.large, "large")
+    }
+
+    fn twin(&self, manifest: Manifest) -> Arc<Manager> {
+        Arc::new(Manager::with(self.root(), manifest, self.host.clone()))
+    }
+
+    fn downloads(&self) -> usize {
+        self.release.seen().len()
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_install_verifies_and_activates_then_a_repeat_downloads_nothing() {
+    let f = Fixture::new().await;
+    let before = f.manager.status().await;
+    assert!(before.supported && before.runtime.is_none() && before.active.is_none());
+    assert_eq!(before.machine, "acme-desktop");
+    let small = before.models.iter().find(|m| m.id == "small").unwrap();
+    assert!(small.required > small.size, "the first install needs room for the runtime too");
+    assert!(f.h.app.wf.unridden_installed().is_none());
+
+    let job = f.install("small").await;
+    assert_eq!(job.stage, JobStage::Done, "{job:?}");
+    assert_eq!(job.done, job.total);
+    let status = f.manager.status().await;
+    assert_eq!(status.runtime.as_ref().unwrap().flavor, Flavor::Cpu);
+    assert_eq!(status.active.as_deref(), Some("small"));
+    let installed = f.h.app.wf.unridden_installed().unwrap();
+    assert_eq!(installed.weights, sha(&f.small));
+    assert_eq!(std::fs::read(f.small_file()).unwrap(), f.small);
+    let runtime = f.root().join("runtime").join(&f.runtimes()[0]);
+    assert!(runtime.join("worker/build/unridden-worker").is_file());
+    let args = std::fs::read_to_string(runtime.join("venv/args")).unwrap();
+    for flag in ["sync", "--frozen", "--no-dev", "--no-install-project", "--no-build", "3.12"] {
+        assert!(args.lines().any(|l| l == flag), "uv got {args}");
+    }
+    let env = std::fs::read_to_string(runtime.join("venv/env")).unwrap();
+    assert!(env.lines().any(|l| l == "UV_NO_CONFIG=1"), "{env}");
+    assert!(env.lines().any(|l| l == "UV_PYTHON_PREFERENCE=only-managed"), "{env}");
+    assert!(!env.contains("INSPAN") && !env.contains("TYPESAFE"), "uv sees only the variables it needs: {env}");
+    let home = env.lines().find_map(|l| l.strip_prefix("HOME=")).unwrap();
+    assert!(Path::new(home).starts_with(f.root().join("staging")), "uv gets a home of its own: {home}");
+    let left: Vec<_> = std::fs::read_dir(f.root().join("downloads")).unwrap().flatten().collect();
+    assert!(left.is_empty(), "consumed downloads are removed: {left:?}");
+    assert!(!f.root().join("staging").read_dir().is_ok_and(|mut d| d.next().is_some()));
+
+    let fetched = f.downloads();
+    let again = f.install("small").await;
+    assert_eq!(again.stage, JobStage::Done);
+    assert_eq!(again.note.as_deref(), Some("Small is already installed"));
+    assert_eq!(f.downloads(), fetched, "a repeated install fetches nothing");
+    assert_eq!(f.runtimes().len(), 1);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_second_model_installs_beside_the_first_without_changing_the_active_one() {
+    let f = Fixture::new().await;
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    let fetched = f.downloads();
+    assert_eq!(f.install("large").await.stage, JobStage::Done);
+    let seen: Vec<String> = f.release.seen()[fetched..].iter().map(|(p, _)| p.clone()).collect();
+    assert_eq!(seen, ["/large.gguf"], "the runtime is reused");
+    let status = f.manager.status().await;
+    assert!(status.models.iter().all(|m| m.installed));
+    assert_eq!(status.active.as_deref(), Some("small"));
+    assert_eq!(f.h.app.wf.unridden_installed().unwrap().weights, sha(&f.small));
+
+    let switched = f.manager.activate("large").await.unwrap();
+    assert_eq!(switched.active.as_deref(), Some("large"));
+    assert_eq!(f.h.app.wf.unridden_installed().unwrap().weights, sha(&f.large));
+    assert!(matches!(f.manager.activate("nope").await, Err(Refused::UnknownModel(_))));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_corrupt_download_is_discarded_and_the_working_install_stays() {
+    let f = Fixture::new().await;
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    let before = f.h.app.wf.unridden_installed().unwrap();
+    f.release.mode("/large.gguf", Mode::Corrupt);
+    let job = f.install("large").await;
+    assert_eq!(job.stage, JobStage::Failed);
+    assert!(job.error.as_deref().unwrap().contains("does not match its pinned sha256"), "{job:?}");
+    assert_eq!(f.h.app.wf.unridden_installed().unwrap(), before);
+    assert!(!f.large_file().exists());
+    let left: Vec<_> = std::fs::read_dir(f.root().join("downloads")).unwrap().flatten().collect();
+    assert!(left.is_empty(), "the bad file is not kept: {left:?}");
+
+    f.release.mode("/large.gguf", Mode::Normal);
+    assert_eq!(f.install("large").await.stage, JobStage::Done, "a retry succeeds");
+    assert_eq!(f.manager.status().await.active.as_deref(), Some("small"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_interrupted_download_keeps_its_bytes_and_a_retry_resumes_it() {
+    let f = Fixture::new().await;
+    f.release.mode("/small.gguf", Mode::CutAt(120_000));
+    let job = f.install("small").await;
+    assert_eq!(job.stage, JobStage::Failed, "{job:?}");
+    assert!(job.error.as_deref().unwrap().contains("retry resumes it"), "{job:?}");
+    assert!(f.h.app.wf.unridden_installed().is_none(), "nothing half-installed is active");
+    assert!(f.runtimes().is_empty(), "the runtime waits for every download");
+    let part = f.root().join("downloads").join(format!("{}.part", sha(&f.small)));
+    assert_eq!(std::fs::metadata(&part).unwrap().len(), 120_000);
+
+    f.release.mode("/small.gguf", Mode::Normal);
+    let fetched = f.downloads();
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    let again: Vec<_> = f.release.seen()[fetched..].to_vec();
+    assert_eq!(again, [("/small.gguf".to_string(), Some("bytes=120000-".to_string()))], "verified archives are reused");
+    assert_eq!(std::fs::read(f.small_file()).unwrap(), f.small);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_failed_runtime_upgrade_keeps_the_runtime_that_worked() {
+    let f = Fixture::new().await;
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    let working = f.runtimes();
+    f.host.set(|p| {
+        p.driver = Some((590, 1));
+        p.compute = Some((8, 9));
+    });
+    let job = f.install("small").await;
+    assert_eq!(job.stage, JobStage::Failed);
+    assert!(job.error.as_deref().unwrap().contains("no unridden-worker executable"), "{job:?}");
+    assert_eq!(f.runtimes(), working, "the failed runtime folder is removed and the old one kept");
+    assert_eq!(f.h.app.wf.unridden_installed().unwrap().flavor, Flavor::Cpu);
+}
+
+#[tokio::test]
+async fn an_unsupported_platform_is_refused_before_any_download() {
+    let f = Fixture::new().await;
+    for (platform, says) in [(MACOS_ARM64, MACOS), ("windows-x64", "publishes no worker bundle for windows-x64")] {
+        f.host.set(|p| p.platform = platform.into());
+        let refused = f.manager.install("large").await.unwrap_err();
+        assert!(matches!(&refused, Refused::Unsupported(why) if why.contains(says)), "{refused}");
+        let status = f.manager.status().await;
+        assert!(!status.supported && status.refused.unwrap().contains(says));
+        assert!(status.job.is_none());
+    }
+    f.host.set(|p| {
+        p.platform = LINUX_X64.into();
+        p.glibc = Some((2, 35));
+    });
+    assert!(matches!(f.manager.install("small").await, Err(Refused::Unsupported(why)) if why.contains("glibc 2.39")));
+    f.host.set(|p| {
+        p.glibc = Some((2, 39));
+        p.libgomp = Some(false);
+    });
+    assert!(matches!(f.manager.install("small").await, Err(Refused::Unsupported(why)) if why.contains("libgomp")));
+    f.host.set(|p| p.libgomp = None);
+    assert!(
+        matches!(f.manager.install("small").await, Err(Refused::Unsupported(why)) if why.contains("could not confirm"))
+    );
+    f.host.set(|p| {
+        p.libgomp = Some(true);
+        p.glibc = None;
+    });
+    assert!(matches!(f.manager.install("small").await, Err(Refused::Unsupported(why)) if why.contains("musl")));
+    f.host.set(|p| {
+        p.glibc = Some((2, 39));
+        p.free = None;
+    });
+    assert!(matches!(f.manager.install("small").await, Err(Refused::NoSpace(why)) if why.contains("could not read")));
+    f.host.set(|p| p.free = Some(100_000));
+    assert!(matches!(f.manager.install("small").await, Err(Refused::NoSpace(why)) if why.contains("free disk space")));
+    assert_eq!(f.downloads(), 0, "nothing was fetched");
+    assert!(!f.root().join("install.json").exists() && !f.root().join("downloads").exists(), "nothing was written");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_cancelled_install_stops_and_a_second_install_waits_its_turn() {
+    let f = Fixture::new().await;
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    f.release.mode("/large.gguf", Mode::Hold);
+    f.manager.install("large").await.unwrap();
+    for _ in 0..200 {
+        let job = f.manager.status().await.job.unwrap();
+        if job.done > 0 && job.artifact.as_deref() == Some("model-large") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(matches!(f.manager.install("small").await, Err(Refused::Busy)));
+    assert!(matches!(f.manager.remove_all().await, Err(Refused::Busy)));
+    let status = f.manager.cancel().await;
+    assert_eq!(status.job.unwrap().stage, JobStage::Cancelled);
+    assert_eq!(status.active.as_deref(), Some("small"));
+    assert!(!status.models.iter().find(|m| m.id == "large").unwrap().installed);
+    assert!(f.root().join("downloads").join(format!("{}.part", sha(&f.large))).exists(), "a retry can resume");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn removing_deletes_only_what_inspan_installed() {
+    let f = Fixture::new().await;
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    assert_eq!(f.install("large").await.stage, JobStage::Done);
+    let mine = f.root().join("models/my-own.gguf");
+    std::fs::write(&mine, b"user weights").unwrap();
+    let notes = f.root().join("notes.txt");
+    std::fs::write(&notes, b"mine").unwrap();
+    let outside = f.h.dir.path().join("elsewhere.gguf");
+    std::fs::write(&outside, b"user weights").unwrap();
+    let record = f.root().join("install.json");
+    let mut rec: Value = serde_json::from_slice(&std::fs::read(&record).unwrap()).unwrap();
+    rec["models"]["evil"] = json!({ "file": "../elsewhere.gguf", "sha256": "x", "size": 12 });
+    std::fs::write(&record, rec.to_string()).unwrap();
+    std::fs::write(f.root().join("runtime/backup.gguf"), b"user").unwrap();
+    std::fs::create_dir_all(f.root().join("downloads")).unwrap();
+    std::fs::write(f.root().join("downloads/notes.txt"), b"user").unwrap();
+    let lookalike = f.root().join("models/000000000000-small.gguf");
+    std::fs::write(&lookalike, b"user weights").unwrap();
+    let shared = f.h.dir.path().join("shared/0123456789abcdef01234567");
+    std::fs::create_dir_all(&shared).unwrap();
+    std::fs::write(shared.join("keep.txt"), b"user").unwrap();
+    let _ = std::fs::remove_dir_all(f.root().join("staging"));
+    std::os::unix::fs::symlink(shared.parent().unwrap(), f.root().join("staging")).unwrap();
+
+    let removed = f.manager.remove_model("small").await.unwrap();
+    assert!(!f.small_file().exists());
+    assert_eq!(removed.active, None, "removing the active model leaves none active");
+    assert!(f.h.app.wf.unridden_installed().is_none());
+    assert!(matches!(f.manager.remove_model("small").await, Err(Refused::NotInstalled(_))));
+
+    let gone = f.manager.remove_all().await.unwrap();
+    assert!(gone.runtime.is_none() && gone.models.iter().all(|m| !m.installed));
+    assert!(!f.large_file().exists());
+    assert!(!f.root().join("install.json").exists());
+    assert_eq!(std::fs::read(&mine).unwrap(), b"user weights");
+    assert_eq!(std::fs::read(&lookalike).unwrap(), b"user weights", "a prefix no pin carries is not inspan's");
+    assert_eq!(std::fs::read(shared.join("keep.txt")).unwrap(), b"user", "a linked folder is not walked");
+    for kept in ["runtime/backup.gguf", "downloads/notes.txt"] {
+        assert_eq!(std::fs::read(f.root().join(kept)).unwrap(), b"user", "{kept} stays");
+    }
+    let runtime: Vec<_> = std::fs::read_dir(f.root().join("runtime")).unwrap().flatten().collect();
+    assert_eq!(runtime.len(), 1, "only inspan's runtime folders go: {runtime:?}");
+    assert_eq!(std::fs::read(&notes).unwrap(), b"mine");
+    assert_eq!(std::fs::read(&outside).unwrap(), b"user weights");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_local_provider_tells_installed_from_not_installed_and_stays_unavailable() {
+    let config =
+        Config { decisions: DecisionsConfig { provider: Some(DecisionProvider::Unridden) }, ..Config::default() };
+    let f = Fixture::with(config).await;
+    let ask = || Decide {
+        state: json!("state"),
+        questions: BTreeMap::from([(
+            "q".to_string(),
+            Query::Noul { instructions: Some(json!("i")), yes: None, no: None },
+        )]),
+        rubric: "activity-1".into(),
+        deadline: None,
+    };
+    let before = f.h.app.wf.decide(ask()).await.unwrap_err();
+    assert_eq!(before.code(), "unavailable");
+    assert!(before.to_string().contains("not installed"), "{before}");
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    let after = f.h.app.wf.decide(ask()).await.unwrap_err();
+    assert_eq!(after.code(), "unavailable");
+    assert!(after.to_string().contains("is installed") && after.to_string().contains("small"), "{after}");
+}
+
+struct Board {
+    f: Fixture,
+    base: String,
+    http: reqwest::Client,
+}
+
+impl Board {
+    async fn start() -> Board {
+        let f = Fixture::new().await;
+        let (listener, addr) = server::bind(0).await.unwrap();
+        let app = f.h.app.clone();
+        tokio::spawn(async move {
+            let _ = server::serve(app, listener, std::future::pending()).await;
+        });
+        Board { f, base: format!("http://{addr}"), http: reqwest::Client::builder().no_proxy().build().unwrap() }
+    }
+
+    fn req(&self, method: &str, path: &str) -> reqwest::RequestBuilder {
+        self.http.request(Method::from_bytes(method.as_bytes()).unwrap(), format!("{}{path}", self.base))
+    }
+
+    async fn send(&self, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
+        let mut req = self.req(method, path).header("X-Inspan-CSRF", &self.f.h.app.csrf);
+        if let Some(body) = body {
+            req = req.json(&body);
+        }
+        let r = req.send().await.unwrap();
+        (r.status().as_u16(), r.json().await.unwrap())
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_routes_install_switch_and_remove_through_the_settings_checks() {
+    let b = Board::start().await;
+    let (status, view) = b.send("GET", "/api/settings/unridden", None).await;
+    assert_eq!(status, 200);
+    assert_eq!(view["supported"], true);
+    assert_eq!(view["models"][0]["id"], "small");
+
+    for (method, path) in [
+        ("POST", "/api/settings/unridden/install"),
+        ("POST", "/api/settings/unridden/cancel"),
+        ("PUT", "/api/settings/unridden/active"),
+        ("DELETE", "/api/settings/unridden/models/small"),
+        ("DELETE", "/api/settings/unridden"),
+    ] {
+        let body = json!({ "model": "small" });
+        assert_eq!(
+            b.req(method, path).json(&body).send().await.unwrap().status(),
+            403,
+            "{method} {path} with no token"
+        );
+        let foreign = b.req(method, path).json(&body).header("X-Inspan-CSRF", &b.f.h.app.csrf);
+        let foreign = foreign.header("origin", "https://evil.example");
+        assert_eq!(foreign.send().await.unwrap().status(), 403, "{method} {path} from another origin");
+    }
+    assert_eq!(b.f.downloads(), 0);
+
+    let (status, _) = b.send("POST", "/api/settings/unridden/install", Some(json!({ "model": "nope" }))).await;
+    assert_eq!(status, 404);
+    let (status, _) = b.send("POST", "/api/settings/unridden/install", Some(json!({ "modle": "small" }))).await;
+    assert_eq!(status, 400);
+    let (status, started) = b.send("POST", "/api/settings/unridden/install", Some(json!({ "model": "small" }))).await;
+    assert_eq!(status, 202, "{started}");
+    assert_eq!(started["job"]["model"], "small");
+    assert_eq!(b.f.manager.wait().await.unwrap().stage, JobStage::Done);
+    let (_, view) = b.send("GET", "/api/settings/unridden", None).await;
+    assert_eq!(view["active"], "small");
+    assert_eq!(view["runtime"]["flavor"], "cpu");
+    let (status, _) = b.send("PUT", "/api/settings/unridden/active", Some(json!({ "model": "large" }))).await;
+    assert_eq!(status, 404, "only an installed model can be active");
+    let (status, view) = b.send("DELETE", "/api/settings/unridden", None).await;
+    assert_eq!(status, 200);
+    assert_eq!(view["active"], Value::Null);
+
+    b.f.host.set(|p| p.platform = MACOS_ARM64.into());
+    let (status, refused) = b.send("POST", "/api/settings/unridden/install", Some(json!({ "model": "small" }))).await;
+    assert_eq!(status, 422);
+    assert!(refused["error"].as_str().unwrap().contains("#49"), "{refused}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_damaged_record_stops_installs_and_keeps_the_runtime() {
+    let f = Fixture::new().await;
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    let runtime = f.runtimes();
+    let twice = br#"{"runtime":null,"models":{"small":{"file":"a","sha256":"b","size":1,"stamp":null},"small":{"file":"c","sha256":"d","size":1,"stamp":null}},"active":null}"#;
+    for damaged in [&b"{}"[..], br#"{"models":{},"active":null}"#, &twice[..], br#"{"runtime":null,"models":{},"active":null,"runtime":null}"#, br#"{"runtime":{"version":"0.4.0","commit":"c","flavor":"cpu","dir":"../x","source":"s","uv":"u","worker":"w"},"models":{},"active":null}"#] {
+        std::fs::write(f.root().join("install.json"), damaged).unwrap();
+        let refused = f.manager.install("large").await.unwrap_err();
+        assert!(refused.to_string().contains("is damaged"), "{refused}");
+        assert_eq!(f.runtimes(), runtime);
+    }
+    std::fs::write(f.root().join("install.json"), b"{ not json").unwrap();
+    let refused = f.manager.install("large").await.unwrap_err();
+    assert!(refused.to_string().contains("is damaged"), "{refused}");
+    assert!(matches!(f.manager.activate("small").await, Err(Refused::Failed(_))));
+    assert!(matches!(f.manager.remove_model("small").await, Err(Refused::Failed(_))));
+    assert_eq!(f.runtimes(), runtime);
+    assert!(f.small_file().exists());
+    f.manager.remove_all().await.unwrap();
+    assert!(!f.small_file().exists() && f.runtimes().is_empty(), "removing everything is the way back");
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn weights_left_by_an_interrupted_commit_are_verified_and_adopted() {
+    let f = Fixture::new().await;
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    std::fs::write(f.large_file(), &f.large).unwrap();
+    let fetched = f.downloads();
+    assert_eq!(f.install("large").await.stage, JobStage::Done);
+    assert_eq!(f.downloads(), fetched, "the stranded file is reused");
+    assert!(f.manager.status().await.models.iter().all(|m| m.installed));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_changed_weights_file_is_no_longer_installed_until_it_verifies_again() {
+    let f = Fixture::new().await;
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    let mtime = std::fs::metadata(f.small_file()).unwrap().modified().unwrap();
+    let mut swapped = f.small.clone();
+    swapped[0] ^= 0xff;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    std::fs::write(f.small_file(), &swapped).unwrap();
+    std::fs::File::options().write(true).open(f.small_file()).unwrap().set_modified(mtime).unwrap();
+    assert!(f.h.app.wf.unridden_installed().is_none(), "same size and mtime, different bytes");
+    let fetched = f.downloads();
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    assert_eq!(f.downloads(), fetched + 1, "the bad file failed its digest and was fetched again");
+    assert_eq!(std::fs::read(f.small_file()).unwrap(), f.small);
+    assert_eq!(f.h.app.wf.unridden_installed().unwrap().weights, sha(&f.small));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_complete_partial_download_is_verified_and_kept() {
+    let f = Fixture::new().await;
+    let downloads = f.root().join("downloads");
+    std::fs::create_dir_all(&downloads).unwrap();
+    std::fs::write(downloads.join(format!("{}.part", sha(&f.small))), &f.small).unwrap();
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    assert!(f.release.seen().iter().all(|(p, _)| p != "/small.gguf"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_new_pin_installs_beside_the_old_weights_and_retires_them() {
+    let f = Fixture::new().await;
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    let newer: Vec<u8> = f.small.iter().map(|b| b.wrapping_add(1)).collect();
+    f.release.put("/small-2.gguf", newer.clone());
+    let mut manifest = f.manifest.clone();
+    let pin = &mut manifest.models[0].artifact;
+    pin.url = pin.url.replace("/small.gguf", "/small-2.gguf");
+    pin.sha256 = sha(&newer);
+    let upgraded = f.twin(manifest);
+    upgraded.install("small").await.unwrap();
+    assert_eq!(upgraded.wait().await.unwrap().stage, JobStage::Done);
+    assert_eq!(upgraded.installed().unwrap().weights, sha(&newer));
+    assert!(!f.small_file().exists(), "the old pin's file is retired once the record names the new one");
+    assert_eq!(std::fs::read(f.model(&newer, "small")).unwrap(), newer);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_second_service_on_the_same_folder_waits_for_the_install() {
+    let f = Fixture::new().await;
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    f.release.mode("/large.gguf", Mode::Hold);
+    f.manager.install("large").await.unwrap();
+    let other = f.twin(f.manifest.clone());
+    assert!(matches!(other.install("large").await, Err(Refused::Busy)));
+    assert!(matches!(other.remove_all().await, Err(Refused::Busy)));
+    assert!(matches!(other.activate("small").await, Err(Refused::Busy)));
+    f.manager.cancel().await;
+    assert!(other.activate("small").await.is_ok(), "the folder is free once the install ends");
+    other.remove_all().await.unwrap();
+    assert!(f.root().join(".install.json.inspan-lock").exists(), "the lock file outlives a removal");
+    other.install("large").await.unwrap();
+    assert!(matches!(f.manager.install("small").await, Err(Refused::Busy)), "one lock, not two");
+    assert_eq!(other.cancel().await.job.unwrap().stage, JobStage::Cancelled);
+}
+
+#[tokio::test]
+async fn a_gpu_the_cuda_workers_were_not_built_for_gets_the_cpu_worker() {
+    let f = Fixture::new().await;
+    f.host.set(|p| {
+        p.driver = Some((590, 1));
+        p.compute = Some((7, 5));
+    });
+    assert_eq!(f.manager.status().await.flavor, Some(Flavor::Cpu));
+    f.host.set(|p| p.compute = Some((8, 9)));
+    assert_eq!(f.manager.status().await.flavor, Some(Flavor::Cuda13));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_model_removal_that_fails_can_be_retried() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new().await;
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    let models = f.root().join("models");
+    for locked in [0o555, 0o000] {
+        std::fs::set_permissions(&models, std::fs::Permissions::from_mode(locked)).unwrap();
+        let failed = f.manager.remove_model("small").await;
+        std::fs::set_permissions(&models, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(matches!(failed, Err(Refused::Failed(_))), "mode {locked:o}: the file could not be deleted");
+        assert!(f.small_file().exists());
+        assert!(f.manager.status().await.models.iter().any(|m| m.installed), "the record still names it");
+    }
+    f.manager.remove_model("small").await.unwrap();
+    assert!(!f.small_file().exists(), "the retry deletes what the first try left");
+    assert!(matches!(f.manager.remove_model("small").await, Err(Refused::NotInstalled(_))));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_weights_file_inspan_did_not_write_is_left_alone() {
+    let f = Fixture::new().await;
+    let shared = f.h.dir.path().join("shared-models");
+    std::fs::create_dir_all(&shared).unwrap();
+    std::fs::create_dir_all(f.root()).unwrap();
+    std::os::unix::fs::symlink(&shared, f.root().join("models")).unwrap();
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    assert!(shared.join(f.small_file().file_name().unwrap()).exists(), "weights land in the linked folder");
+    let theirs = shared.join("theirs.gguf");
+    std::fs::write(&theirs, b"user weights").unwrap();
+    std::fs::rename(&theirs, f.small_file()).unwrap();
+    f.manager.remove_model("small").await.unwrap();
+    assert_eq!(std::fs::read(f.small_file()).unwrap(), b"user weights", "a file inspan did not write stays");
+    assert!(f.manager.status().await.models.iter().all(|m| !m.installed));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_user_file_at_the_weights_name_is_never_replaced_moved_or_removed() {
+    let f = Fixture::new().await;
+    assert_eq!(f.install("large").await.stage, JobStage::Done);
+    std::fs::create_dir_all(f.root().join("models")).unwrap();
+    std::fs::write(f.small_file(), b"user weights").unwrap();
+    let fetched = f.downloads();
+    let job = f.install("small").await;
+    assert_eq!(job.stage, JobStage::Failed);
+    assert!(job.error.unwrap().contains("is in the way"));
+    assert_eq!(f.downloads(), fetched, "it stops before it downloads the weights");
+    assert_eq!(std::fs::read(f.small_file()).unwrap(), b"user weights", "an install does not overwrite it");
+
+    let theirs = f.root().join("theirs.gguf");
+    std::fs::write(&theirs, b"user weights").unwrap();
+    std::fs::rename(&theirs, f.large_file()).unwrap();
+    f.manager.remove_all().await.unwrap();
+    assert_eq!(std::fs::read(f.small_file()).unwrap(), b"user weights", "removal leaves it");
+    assert_eq!(std::fs::read(f.large_file()).unwrap(), b"user weights", "a replacement at a recorded name stays too");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn weights_whose_metadata_changed_are_still_removed() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new().await;
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    std::fs::set_permissions(f.small_file(), std::fs::Permissions::from_mode(0o600)).unwrap();
+    f.manager.remove_model("small").await.unwrap();
+    assert!(!f.small_file().exists(), "the bytes still match, so the disk space comes back");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_link_at_the_weights_name_is_never_followed_moved_or_removed() {
+    let f = Fixture::new().await;
+    assert_eq!(f.install("large").await.stage, JobStage::Done);
+    let theirs = f.h.dir.path().join("theirs.gguf");
+    std::fs::write(&theirs, &f.small).unwrap();
+    std::os::unix::fs::symlink(&theirs, f.small_file()).unwrap();
+    let fetched = f.downloads();
+    let job = f.install("small").await;
+    assert_eq!(job.stage, JobStage::Failed, "{job:?}");
+    assert!(job.error.unwrap().contains("is in the way"));
+    assert_eq!(f.downloads(), fetched);
+    f.manager.remove_all().await.unwrap();
+    assert_eq!(std::fs::read_link(f.small_file()).unwrap(), theirs, "the link stays");
+    assert_eq!(std::fs::read(&theirs).unwrap(), f.small);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_install_becomes_active_when_the_active_weights_are_gone() {
+    let f = Fixture::new().await;
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    assert_eq!(f.install("large").await.stage, JobStage::Done);
+    assert_eq!(f.manager.status().await.active.as_deref(), Some("small"));
+    std::fs::remove_file(f.small_file()).unwrap();
+    assert!(f.h.app.wf.unridden_installed().is_none());
+    assert_eq!(f.install("large").await.stage, JobStage::Done);
+    assert_eq!(f.h.app.wf.unridden_installed().unwrap().weights, sha(&f.large), "a repeat install recovers");
+
+    std::fs::remove_file(f.large_file()).unwrap();
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    assert_eq!(f.h.app.wf.unridden_installed().unwrap().weights, sha(&f.small), "a fresh install recovers");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn recovering_weights_needs_no_space_unless_they_must_be_fetched_again() {
+    let f = Fixture::new().await;
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    std::fs::write(f.large_file(), &f.large).unwrap();
+    std::fs::write(f.root().join("downloads").join(sha(&f.large)), b"short").unwrap();
+    f.host.set(|p| p.free = Some(1000));
+    let fetched = f.downloads();
+    let job = f.install("large").await;
+    assert_eq!(job.stage, JobStage::Done, "{job:?}");
+
+    let mut changed = f.large.clone();
+    changed[0] ^= 0xff;
+    std::fs::write(f.large_file(), &changed).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(f.large_file())
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1))
+        .unwrap();
+    let job = f.install("large").await;
+    assert_eq!(job.stage, JobStage::Failed, "{job:?}");
+    assert!(job.error.unwrap().contains("Nothing was downloaded"));
+    assert_eq!(f.downloads(), fetched, "it stops before it downloads");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_folder_inspan_cannot_use_stops_the_install_before_any_download() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new().await;
+    std::fs::create_dir_all(f.root()).unwrap();
+    for name in ["models", "downloads", "runtime", "staging"] {
+        let dir = f.root().join(name);
+        std::fs::write(&dir, b"a file").unwrap();
+        assert!(matches!(f.manager.install("small").await, Err(Refused::Unsupported(_))), "{name} is a file");
+        std::fs::remove_file(&dir).unwrap();
+        std::os::unix::fs::symlink(f.root().join("gone"), &dir).unwrap();
+        assert!(matches!(f.manager.install("small").await, Err(Refused::Unsupported(_))), "{name} dangles");
+        std::fs::remove_file(&dir).unwrap();
+    }
+    for name in ["models", "downloads", "runtime", "staging"] {
+        let dir = f.root().join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        for locked in [0o000, 0o555] {
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(locked)).unwrap();
+            let refused = f.manager.install("small").await;
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(matches!(refused, Err(Refused::Unsupported(_))), "{name} at mode {locked:o}");
+        }
+    }
+    assert_eq!(f.downloads(), 0);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_full_removal_that_cannot_read_a_folder_fails_and_can_be_retried() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new().await;
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    for name in ["runtime", "downloads", "staging", "models"] {
+        let dir = f.root().join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let failed = f.manager.remove_all().await;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(matches!(failed, Err(Refused::Failed(_))), "{name}: {failed:?}");
+        assert!(f.root().join("install.json").exists(), "{name}: the record stays for the retry");
+    }
+    f.manager.remove_all().await.unwrap();
+    assert!(!f.root().join("install.json").exists() && f.runtimes().is_empty() && !f.small_file().exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_link_that_reuses_the_recorded_inode_is_still_not_inspans() {
+    use std::os::unix::fs::MetadataExt;
+    let f = Fixture::new().await;
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    let old = std::fs::metadata(f.small_file()).unwrap().ino();
+    std::fs::remove_file(f.small_file()).unwrap();
+    let theirs = f.h.dir.path().join("theirs.gguf");
+    std::fs::write(&theirs, b"user weights").unwrap();
+    std::os::unix::fs::symlink(&theirs, f.small_file()).unwrap();
+    let new = std::fs::symlink_metadata(f.small_file()).unwrap().ino();
+    let path = f.root().join("install.json");
+    let mut record: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let stamp = record["models"]["small"]["stamp"].as_str().unwrap();
+    record["models"]["small"]["stamp"] = json!(format!("{}.{new}", stamp.strip_suffix(&format!(".{old}")).unwrap()));
+    std::fs::write(&path, record.to_string()).unwrap();
+    let job = f.install("small").await;
+    assert_eq!(job.stage, JobStage::Failed, "{job:?}");
+    assert!(job.error.unwrap().contains("is in the way"));
+    assert_eq!(std::fs::read_link(f.small_file()).unwrap(), theirs);
+}
