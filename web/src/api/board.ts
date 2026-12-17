@@ -9,6 +9,8 @@ import type { PlacedCard } from "./generated/PlacedCard";
 import type { Saved } from "./generated/Saved";
 import type { SettingsBody } from "./generated/SettingsBody";
 import type { SettingsView } from "./generated/SettingsView";
+import type { TypesafeKeyStatus } from "./generated/TypesafeKeyStatus";
+import type { TypesafeKeyTest } from "./generated/TypesafeKeyTest";
 import type { RunEntry } from "./generated/RunEntry";
 import type { RunIssue } from "./generated/RunIssue";
 import type { RunTarget } from "./generated/RunTarget";
@@ -361,6 +363,10 @@ export interface BoardApi {
   clearWorkflowTier(tier: string, rev: number, session: string | null): Promise<JsonValue>;
   putRepoRole(repo: string, role: string, value: JsonValue, rev: number, session: string | null): Promise<JsonValue>;
   clearRepoRole(repo: string, role: string, rev: number, session: string | null): Promise<JsonValue>;
+  typesafeKey(options?: RequestOptions): Promise<TypesafeKeyStatus>;
+  putTypesafeKey(key: string): Promise<TypesafeKeyStatus>;
+  clearTypesafeKey(): Promise<TypesafeKeyStatus>;
+  testTypesafeKey(): Promise<TypesafeKeyTest>;
 }
 
 export function createBoardApi(http: HttpClient): BoardApi {
@@ -426,5 +432,9 @@ export function createBoardApi(http: HttpClient): BoardApi {
     clearWorkflowTier: (tier, rev, session) => http.request<JsonValue>("DELETE", "/api/settings/workflow/tiers", { body: { tier, rev, ...(session === null ? {} : { session }) } }),
     putRepoRole: (repo, role, value, rev, session) => http.request<JsonValue>("PUT", "/api/settings/workflow/repos/roles", { body: { repo, role, value, rev, ...(session === null ? {} : { session }) } }),
     clearRepoRole: (repo, role, rev, session) => http.request<JsonValue>("DELETE", "/api/settings/workflow/repos/roles", { body: { repo, role, rev, ...(session === null ? {} : { session }) } }),
+    typesafeKey: (options) => http.get<TypesafeKeyStatus>("/api/settings/typesafe-key", options),
+    putTypesafeKey: (key) => http.request<TypesafeKeyStatus>("PUT", "/api/settings/typesafe-key", { body: { key } }),
+    clearTypesafeKey: () => http.request<TypesafeKeyStatus>("DELETE", "/api/settings/typesafe-key"),
+    testTypesafeKey: () => http.request<TypesafeKeyTest>("POST", "/api/settings/typesafe-key/test"),
   };
 }

@@ -29,6 +29,10 @@ export function settingsFakes(): Pick<
   | "clearWorkflowTier"
   | "putRepoRole"
   | "clearRepoRole"
+  | "typesafeKey"
+  | "putTypesafeKey"
+  | "clearTypesafeKey"
+  | "testTypesafeKey"
   | "startUpdate"
 > {
   return {
@@ -47,5 +51,9 @@ export function settingsFakes(): Pick<
     clearWorkflowTier: vi.fn(async () => ({})),
     putRepoRole: vi.fn(async () => ({})),
     clearRepoRole: vi.fn(async () => ({})),
+    typesafeKey: vi.fn(async () => ({ state: "notSet" as const, source: null, editable: true, enabled: false, problem: null })),
+    putTypesafeKey: vi.fn(async () => ({ state: "set" as const, source: "managed" as const, editable: true, enabled: false, problem: null })),
+    clearTypesafeKey: vi.fn(async () => ({ state: "notSet" as const, source: null, editable: true, enabled: false, problem: null })),
+    testTypesafeKey: vi.fn(async () => ({ ok: false, code: "disabled", message: "TypeSafe is not enabled (typesafe.enabled is false)", model: null, latencyMs: 0 })),
   };
 }

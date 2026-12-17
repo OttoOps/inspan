@@ -109,6 +109,56 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe("SettingsDialog TypeSafe section", () => {
+  const TS_DEFAULTS: JsonObj = { ...DEFAULTS, typesafe: { enabled: false, apiKey: null, model: "jev-1.16.0", baseUrl: "https://api.typesafe.ai", timeoutSecs: 30 } };
+
+  it("edits the opt-in fields through the settings save and holds the key while they are unsaved", async () => {
+    const user = userEvent.setup();
+    const settings = vi.fn(async () => view({}, { defaults: TS_DEFAULTS }));
+    const { saveSettings } = renderDialog({ settings });
+    await openDialog(user);
+    await loaded();
+    await user.click(screen.getByRole("tab", { name: /^TypeSafe/ }));
+    expect(screen.getByText(/content leaves this machine/)).toBeVisible();
+    const region = screen.getByLabelText("Region") as HTMLSelectElement;
+    expect([...region.options].map((o) => o.value)).toEqual(expect.arrayContaining(["https://api.typesafe.ai", "https://api.us.typesafe.ai"]));
+    const key = (await screen.findByLabelText("API key", { selector: "input" })) as HTMLInputElement;
+    await waitFor(() => expect(key).toBeEnabled());
+    await user.click(screen.getByLabelText("Enabled"));
+    await user.selectOptions(region, "https://api.us.typesafe.ai");
+    expect(key).toBeDisabled();
+    expect(screen.getByText("Save or discard your other changes before you change the key.")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(saveSettings).toHaveBeenCalledTimes(1));
+    const sent = (saveSettings.mock.calls[0] as unknown as [{ file: JsonObj }])[0].file;
+    expect(sent.typesafe).toEqual({ enabled: true, baseUrl: "https://api.us.typesafe.ai" });
+  });
+
+  it("locks the form while the key saves and reloads the file after", async () => {
+    const user = userEvent.setup();
+    let release = () => {};
+    const putTypesafeKey = vi.fn(
+      () =>
+        new Promise<{ state: "set"; source: "managed"; editable: boolean; enabled: boolean; problem: null }>((done) => {
+          release = () => done({ state: "set", source: "managed", editable: true, enabled: false, problem: null });
+        }),
+    );
+    const { settings } = renderDialog({ putTypesafeKey, settings: vi.fn(async () => view({}, { defaults: TS_DEFAULTS })) });
+    await openDialog(user);
+    await loaded();
+    await user.click(screen.getByRole("tab", { name: /^TypeSafe/ }));
+    const key = (await screen.findByLabelText("API key", { selector: "input" })) as HTMLInputElement;
+    await waitFor(() => expect(key).toBeEnabled());
+    await user.type(key, "tsk-SYNTHETIC-MARKER-1216");
+    await user.click(screen.getByRole("button", { name: "Save key" }));
+    expect(document.getElementById("settings-status")?.textContent).toMatch(/Saving the TypeSafe key/);
+    const loads = settings.mock.calls.length;
+    await act(async () => release());
+    await waitFor(() => expect(settings.mock.calls.length).toBeGreaterThan(loads));
+    expect(document.body.innerHTML).not.toContain("tsk-SYNTHETIC-MARKER-1216");
+  });
+});
+
 describe("SettingsDialog modes", () => {
   it("opens the full dialog on Launches with every section, loading the settings each time it opens", async () => {
     const user = userEvent.setup();
@@ -128,6 +178,7 @@ describe("SettingsDialog modes", () => {
       "Workflow links",
       "Runtime",
       "Upstreams and deny list",
+      "TypeSafe (Jev)",
       "All keys (JSON)",
     ]);
     const launches = screen.getByRole("tab", { name: "Launches" });

@@ -437,6 +437,26 @@ function upstreams(): Item[] {
   ];
 }
 
+export const TYPESAFE_REGIONS = [
+  ["https://api.typesafe.ai", "Any region"],
+  ["https://api.us.typesafe.ai", "United States only, at 1.1 times the rate"],
+] as const;
+
+function typesafe(): Item[] {
+  const sec = "typesafe";
+  const at = (key: string) => ["typesafe", key];
+  return [
+    slot(sec, [["typesafe"]]),
+    meta("Lets inspan ask TypeSafe's Jev model a bounded question without starting a thread. Each question's content leaves this machine. A change applies on save, with no restart."),
+    grid(
+      toggle(sec, at("enabled"), { label: "Enabled", preset: false, help: "Off: inspan sends nothing to TypeSafe." }),
+      text(sec, at("model"), { label: "Model", placeholder: "jev-1.16.0", help: "A versioned ID such as jev-1.16.0 pins the model. An alias such as jev-latest follows it." }),
+      select(sec, at("baseUrl"), { label: "Region", options: TYPESAFE_REGIONS, help: "The US-only endpoint keeps processing in the United States." }),
+      num(sec, at("timeoutSecs"), { label: "Timeout", unit: "seconds", min: 1, max: 300, help: "The longest a whole call may take, retries included. From 1 to 300." }),
+    ),
+  ];
+}
+
 function allKeys(m: ConfModel): Item[] {
   return jsonField(
     "json",
@@ -709,6 +729,8 @@ export function buildSection(m: ConfModel, sec: Section): Item[] {
       return runtime();
     case "upstreams":
       return upstreams();
+    case "typesafe":
+      return typesafe();
     case "json":
       return allKeys(m);
   }

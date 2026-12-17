@@ -23,6 +23,15 @@
 }
 .md-field select:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; border-color: var(--accent); }
 .md-field select:disabled { opacity: 0.55; cursor: default; }
+.ts-key-in {
+  width: 100%; min-width: 0; height: 32px; padding: 0 var(--sp-sm);
+  background: var(--bg); color: var(--fg);
+  border: 1px solid var(--border-strong); border-radius: var(--r-md);
+  font-family: var(--mono); font-size: 13px; line-height: 18px;
+}
+.ts-key-in:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; border-color: var(--accent); }
+.ts-key-in:disabled { opacity: 0.55; cursor: default; }
+.ts-key > .md-msg:empty { position: absolute; }
 .md-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--sp-sm); }
 .md-ovr {
   display: grid; gap: var(--sp-xs); padding: var(--sp-sm) 10px;
