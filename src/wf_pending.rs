@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 
 use crate::board::{BOARD, LaunchArgs, NewCard, Prelaunch, Swap, board_join_call, parse_github_issue_only};
 use crate::harness::{Delivery, Message, Thread};
+use crate::issues::issue_key;
 use crate::store::DroppedLaunch;
 use crate::store::Pending;
 use crate::wf::{ENDED_BADLY, WATCHER, Wf, child_join_call, header, thread_is_busy, thread_is_stopped};
@@ -39,11 +40,42 @@ impl Parent {
 impl Wf {
     pub async fn drop_launch(&self, label: &str, launch_id: &str) -> Result<Value> {
         let d = self.drop_board_launch(label, launch_id).await?;
-        let body = format!("{label}'s launch was dropped by hand before it joined, so its slot is free.");
+        let v = self.finish_drop(d);
+        let back = back_on_list(v["report"].as_str());
+        let body = format!("{label}'s launch was dropped by hand before it joined, so its slot is free.{back}");
         if let Err(e) = self.store.msg_new(WATCHER, BOARD, "note", &body, &self.now()) {
             tracing::warn!(label, "dropped {label}, but noting it on the board failed: {e:#}");
         }
-        Ok(self.finish_drop(d))
+        Ok(v)
+    }
+
+    /// Put a board launch's report back on New issues under its first id once the launch ended
+    /// before its thread joined, unless another ticket or launch holds the issue. Returns the id.
+    fn return_unjoined(&self, p: &Pending) -> Option<String> {
+        if p.parent != BOARD {
+            return None;
+        }
+        let slug = p.identity.issue.as_deref()?;
+        let issue = parse_github_issue_only(slug)?;
+        match self.slug_held_elsewhere(p, slug) {
+            Ok(false) => {}
+            Ok(true) => return None,
+            Err(e) => {
+                tracing::warn!(label = %p.label, "{} ended unjoined, but checking who holds {slug} failed: {e:#}", p.label);
+                return None;
+            }
+        }
+        match self.store.new_issue_restore_launched(&issue_key(&issue), p.identity.issue_node.as_deref()) {
+            Ok(Some((seq, _))) => {
+                self.changed();
+                Some(format!("n{seq}"))
+            }
+            Ok(None) => None,
+            Err(e) => {
+                tracing::warn!(label = %p.label, "{} ended unjoined, but putting its report back failed: {e:#}", p.label);
+                None
+            }
+        }
     }
 
     pub async fn retry_launch(&self, label: &str, launch_id: &str) -> Result<Value> {
@@ -185,6 +217,7 @@ impl Wf {
             }
         }
         tracing::info!(label, "dropped pending launch {label} by hand");
+        let report = self.return_unjoined(&d.pending);
         self.changed();
         self.flow_soon();
         json!({
@@ -195,6 +228,7 @@ impl Wf {
             "link": d.pending.link,
             "picks": d.picks,
             "cards": cards,
+            "report": report,
         })
     }
 
@@ -298,7 +332,8 @@ impl Wf {
     }
 
     fn drop_pending(&self, p: &Pending, thread: &str, why: &str, actions: &mut Vec<String>) -> Result<()> {
-        let body = format!("{}'s thread {why} before it joined, so inspan dropped its launch.", p.label);
+        let back = back_on_list(self.return_unjoined(p).as_deref());
+        let body = format!("{}'s thread {why} before it joined, so inspan dropped its launch.{back}", p.label);
         if p.parent == BOARD {
             self.resolve_ticket_cards(thread, &format!("launch dropped: thread {why}"))?;
             self.store.msg_new(WATCHER, BOARD, "note", &body, &self.now())?;
@@ -319,8 +354,9 @@ impl Wf {
         ended: f64,
         actions: &mut Vec<String>,
     ) -> Result<()> {
+        let back = back_on_list(self.return_unjoined(p).as_deref());
         let body = format!(
-            "{}'s thread ended {status} {ended:.0} min ago before it joined, so inspan dropped its launch.",
+            "{}'s thread ended {status} {ended:.0} min ago before it joined, so inspan dropped its launch.{back}",
             p.label
         );
         if p.parent == BOARD {
@@ -451,4 +487,8 @@ impl Wf {
         let msg = format!("{}\n{body}", header("report", &p.label, &handle, None));
         self.store.outbox_push(&p.parent, &msg, &handle, &now)
     }
+}
+
+fn back_on_list(report: Option<&str>) -> String {
+    report.map(|id| format!(" Its report is back on New issues as {id}.")).unwrap_or_default()
 }

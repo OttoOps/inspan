@@ -24,6 +24,7 @@ pub enum TriageReason {
     Unverified,
     Pr,
     Worker,
+    Ticket,
     Card,
     Run,
     Queued,
@@ -38,6 +39,7 @@ pub enum TriageReason {
 pub enum RouteKind {
     Pr,
     Worker,
+    Ticket,
     Card,
     Run,
     Queue,
@@ -119,6 +121,7 @@ pub fn decide(report: &NewIssue, ev: &Evidence) -> Triage {
         let reason = match lead.route.kind {
             RouteKind::Pr => TriageReason::Pr,
             RouteKind::Worker => TriageReason::Worker,
+            RouteKind::Ticket => TriageReason::Ticket,
             RouteKind::Card => TriageReason::Card,
             RouteKind::Run => TriageReason::Run,
             RouteKind::Queue => TriageReason::Queued,
@@ -259,6 +262,7 @@ mod tests {
         assert_eq!(t.why, "#9 has it.");
         for (kind, reason) in [
             (RouteKind::Worker, TriageReason::Worker),
+            (RouteKind::Ticket, TriageReason::Ticket),
             (RouteKind::Card, TriageReason::Card),
             (RouteKind::Run, TriageReason::Run),
             (RouteKind::Queue, TriageReason::Queued),

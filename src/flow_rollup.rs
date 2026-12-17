@@ -1213,8 +1213,6 @@ impl Wf {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
-
     use serde_json::{Value, json};
 
     use super::*;
@@ -1281,7 +1279,7 @@ mod tests {
             blocked: Vec::new(),
             skipped: Vec::new(),
             runs: Vec::new(),
-            parent_held: HashSet::new(),
+            parent_held: HashMap::new(),
             held_blockers: Vec::new(),
             stalled: HashMap::new(),
             conflicts: None,

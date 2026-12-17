@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use crate::codehost::RequestedChanges;
 use crate::config::LinkParams;
 use crate::merge_answer::Answered;
-use crate::report_state::{ReportGithub, ReportRead};
+use crate::report_state::{ReportGithub, ReportRead, ReportState};
 use crate::tokens::RunTokens;
 use crate::usage::ApiCall;
 
@@ -999,6 +999,26 @@ pub struct UnboundPick {
     pub instance_id: String,
     pub at: String,
     pub credited: bool,
+}
+
+/// Move the launched report under `key` back to the new issues under its first id, unless a new
+/// issue already holds the key or `node` shows the launched one was another issue.
+fn restore_launched_in(tx: &Connection, key: &str, node: Option<&str>) -> Result<Option<i64>> {
+    let n = tx.execute(
+        "INSERT INTO new_issues (seq, key, data)
+         SELECT CASE WHEN l.seq IS NULL OR EXISTS (SELECT 1 FROM new_issues n WHERE n.seq = l.seq) THEN NULL
+                     ELSE l.seq END, l.key, l.data
+         FROM launched_reports l
+         WHERE l.key = ?1 AND NOT EXISTS (SELECT 1 FROM new_issues n WHERE n.key = l.key)
+           AND (?2 IS NULL OR json_extract(l.data, '$.github.nodeId') = ?2)",
+        params![key, node],
+    )?;
+    if n == 0 {
+        return Ok(None);
+    }
+    let seq = tx.last_insert_rowid();
+    tx.execute("DELETE FROM launched_reports WHERE key = ?1", [key])?;
+    Ok(Some(seq))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -5339,20 +5359,7 @@ impl Store {
     pub fn new_issue_restore_launched(&self, key: &str, node: Option<&str>) -> Result<Option<(i64, NewIssue)>> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let n = tx.execute(
-            "INSERT INTO new_issues (seq, key, data)
-             SELECT CASE WHEN l.seq IS NULL OR EXISTS (SELECT 1 FROM new_issues n WHERE n.seq = l.seq) THEN NULL
-                         ELSE l.seq END, l.key, l.data
-             FROM launched_reports l
-             WHERE l.key = ?1 AND NOT EXISTS (SELECT 1 FROM new_issues n WHERE n.key = l.key)
-               AND (?2 IS NULL OR json_extract(l.data, '$.github.nodeId') = ?2)",
-            params![key, node],
-        )?;
-        if n == 0 {
-            return Ok(None);
-        }
-        let seq = tx.last_insert_rowid();
-        tx.execute("DELETE FROM launched_reports WHERE key = ?1", [key])?;
+        let Some(seq) = restore_launched_in(&tx, key, node)? else { return Ok(None) };
         let data: String = tx.query_row("SELECT data FROM new_issues WHERE seq = ?1", [seq], |r| r.get(0))?;
         self.commit(tx)?;
         Ok(Some((seq, serde_json::from_str(&data)?)))
@@ -5362,9 +5369,18 @@ impl Store {
     /// launched reports, touching nothing but each report's `github` record. A report the read did
     /// not ask about stays as it is. True when one changed.
     pub fn new_issue_apply_read(&self, read: &ReportRead) -> Result<bool> {
+        Ok(self.new_issue_apply_read_returning(read, false)?.0)
+    }
+
+    /// [`Store::new_issue_apply_read`], and with `returning`, put the launched report under the
+    /// read's own key back on the new issues under its first id when the read finds its issue open
+    /// again after it last read closed, in the same transaction. Returns whether a report changed,
+    /// and the id of the one put back.
+    pub fn new_issue_apply_read_returning(&self, read: &ReportRead, returning: bool) -> Result<(bool, Option<i64>)> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let mut changed = false;
+        let mut reopened = false;
         for table in ["new_issues", "launched_reports"] {
             let rows: Vec<(String, String)> = {
                 let mut st = tx.prepare(&format!(
@@ -5380,14 +5396,33 @@ impl Store {
                     params![key, serde_json::to_string(&github)?],
                 )?;
                 changed = true;
+                reopened |= table == "launched_reports"
+                    && key == read.key
+                    && report.github.state == ReportState::Closed
+                    && github.state == ReportState::Open;
             }
         }
+        let back = match returning && reopened {
+            true => restore_launched_in(&tx, &read.key, None)?,
+            false => None,
+        };
         self.commit(tx)?;
-        Ok(changed)
+        Ok((changed, back))
     }
 
     pub fn launched_reports(&self) -> Result<Vec<NewIssue>> {
         Ok(self.reports()?.1)
+    }
+
+    /// The launched reports by the key a [`ReportRead`] names them by, leaving out the later
+    /// copies an older release kept beside the first.
+    pub fn launched_reports_by_key(&self) -> Result<Vec<(String, NewIssue)>> {
+        let rows: Vec<(String, String)> = self.with(|c| {
+            let mut st =
+                c.prepare("SELECT key, data FROM launched_reports WHERE instr(key, ' ') = 0 ORDER BY rowid")?;
+            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()
+        })?;
+        rows.into_iter().map(|(key, d)| Ok((key, serde_json::from_str(&d)?))).collect()
     }
 
     /// The reports on the new issues, by id, and the launched ones, read together so a report

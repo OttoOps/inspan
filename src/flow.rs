@@ -271,6 +271,14 @@ pub struct FlowTicket {
     pub node: Option<String>,
 }
 
+/// A sub-issue the flow holds back while its parent's ticket is open: the parent's key, and the
+/// sub-issue's own GitHub node id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ParentHold {
+    pub(crate) parent: String,
+    pub(crate) node: Option<String>,
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -288,7 +296,7 @@ pub struct FlowView {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub runs: Vec<crate::flow_run::RunView>,
     #[serde(skip)]
-    pub(crate) parent_held: HashSet<String>,
+    pub(crate) parent_held: HashMap<String, ParentHold>,
     #[serde(skip)]
     pub(crate) held_blockers: Vec<(String, String)>,
     #[serde(skip)]
@@ -2036,7 +2044,7 @@ fn plan_flow(
     let mut meta_ops = Vec::new();
     let mut skip_overlay: BTreeMap<String, Option<String>> = BTreeMap::new();
     let mut marked_held = HashSet::new();
-    let mut parent_held = HashSet::new();
+    let mut parent_held = HashMap::new();
     let mut held_blockers = Vec::new();
     for r in r.reads {
         let has = |want: &str| r.labels.iter().any(|l| l.eq_ignore_ascii_case(want));
@@ -2050,14 +2058,17 @@ fn plan_flow(
         {
             stalled.insert(slug_key.clone(), r.issue.node.clone());
         }
-        if r.issue.parent.as_ref().is_some_and(|p| {
-            let parent = node_key(&p.repo, p.number);
-            open.contains(&parent) && !crate::flow_run::unheld_under(unheld, &slug_key, &parent)
-        }) {
+        if let Some(parent) = r
+            .issue
+            .parent
+            .as_ref()
+            .map(|p| node_key(&p.repo, p.number))
+            .filter(|parent| open.contains(parent) && !crate::flow_run::unheld_under(unheld, &slug_key, parent))
+        {
             let to = r.open_blockers.iter().map(|b| node_key(&b.repo, b.number));
             let to = to.chain(r.pr_stack.iter().map(|p| node_key(&p.repo, p.number)));
             held_blockers.extend(to.map(|t| (slug_key.clone(), t)));
-            parent_held.insert(slug_key);
+            parent_held.insert(slug_key, ParentHold { parent, node: r.issue.node.clone() });
             continue;
         }
         let key = skip_key(&r.issue.repo, r.issue.number);
@@ -4447,7 +4458,7 @@ impl Wf {
             blocked: Vec::new(),
             skipped: Vec::new(),
             runs: Vec::new(),
-            parent_held: HashSet::new(),
+            parent_held: HashMap::new(),
             held_blockers: Vec::new(),
             stalled: HashMap::new(),
             conflicts: None,
@@ -4891,12 +4902,20 @@ impl Wf {
         let held: Vec<&FlowIssue> =
             pass.into_iter().flat_map(|(v, _)| v.queue.iter().chain(v.blocked.iter().map(|b| &b.issue))).collect();
         let keys: Vec<String> = held.iter().map(|i| node_key(&i.repo, i.number)).collect();
-        let nodes: serde_json::Map<String, Value> =
+        let mut nodes: serde_json::Map<String, Value> =
             held.iter().filter_map(|i| Some((node_key(&i.repo, i.number), json!(i.node.as_ref()?)))).collect();
+        let held_back: BTreeMap<&String, &ParentHold> = pass.into_iter().flat_map(|(v, _)| &v.parent_held).collect();
+        let mut parents = serde_json::Map::new();
+        for (key, hold) in held_back {
+            parents.insert(key.clone(), json!(hold.parent));
+            if let Some(node) = &hold.node {
+                nodes.insert(key.clone(), json!(node));
+            }
+        }
         let was = self.store.meta_get(FLOW_QUEUED).ok().flatten();
         let now = pass
-            .filter(|_| !keys.is_empty())
-            .map(|(_, cfg)| json!({"flow": cfg, "keys": keys, "nodes": nodes}).to_string());
+            .filter(|_| !keys.is_empty() || !parents.is_empty())
+            .map(|(_, cfg)| json!({"flow": cfg, "keys": keys, "nodes": nodes, "parents": parents}).to_string());
         if was == now {
             return;
         }
@@ -4925,7 +4944,7 @@ impl Wf {
         if let Some(nodes) = saved["nodes"].as_object_mut() {
             nodes.remove(key);
         }
-        let saved = if keys.is_empty() {
+        let saved = if keys.is_empty() && saved["parents"].as_object().is_none_or(|p| p.is_empty()) {
             self.store.meta_del(FLOW_QUEUED).map(drop)
         } else {
             self.store.meta_set(FLOW_QUEUED, &saved.to_string())
@@ -4942,19 +4961,38 @@ impl Wf {
         self.config().flow.as_ref().is_some_and(|f| f.queue_enabled() && f.launch != Launch::Off)
     }
 
-    /// The issue keys the last flow pass held in its queue, ready or blocked, each with the
-    /// GitHub node id the pass knew for it.
-    pub(crate) fn flow_queued(&self) -> Vec<(String, Option<String>)> {
+    fn saved_flow_queue(&self) -> Value {
         let saved = self.store.meta_get(FLOW_QUEUED).ok().flatten();
         let saved: Value = saved.and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default();
         if saved["flow"] != json!(self.config().flow) {
-            return Vec::new();
+            return Value::Null;
         }
+        saved
+    }
+
+    /// The issue keys the last flow pass held in its queue, ready or blocked, each with the
+    /// GitHub node id the pass knew for it.
+    pub(crate) fn flow_queued(&self) -> Vec<(String, Option<String>)> {
+        let saved = self.saved_flow_queue();
         let keys: Vec<String> = serde_json::from_value(saved["keys"].clone()).unwrap_or_default();
         keys.into_iter()
             .map(|k| {
                 let node = saved["nodes"][&k].as_str().map(String::from);
                 (k, node)
+            })
+            .collect()
+    }
+
+    /// The sub-issues the last flow pass held back for their parent's open ticket, each with its
+    /// parent's key and its own GitHub node id.
+    pub(crate) fn flow_parent_held(&self) -> Vec<(String, ParentHold)> {
+        let saved = self.saved_flow_queue();
+        let Some(parents) = saved["parents"].as_object() else { return Vec::new() };
+        parents
+            .iter()
+            .filter_map(|(k, parent)| {
+                let parent = parent.as_str()?.to_string();
+                Some((k.clone(), ParentHold { parent, node: saved["nodes"][k].as_str().map(String::from) }))
             })
             .collect()
     }

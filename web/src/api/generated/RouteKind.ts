@@ -3,4 +3,4 @@
 /**
  * The kinds of route, best first: the first one a report has is the one it shows.
  */
-export type RouteKind = "pr" | "worker" | "card" | "run" | "queue";
+export type RouteKind = "pr" | "worker" | "ticket" | "card" | "run" | "queue";

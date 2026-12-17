@@ -680,7 +680,7 @@ impl Waits {
                 blocked_wait(b, &cycles)
             } else if let Some(j) = plan.skipped.iter().find(|j| same(j)) {
                 skipped_wait(j)
-            } else if plan.parent_held.contains(&k) {
+            } else if plan.parent_held.contains_key(&k) {
                 parent_held(i)
             } else {
                 continue;
@@ -847,7 +847,7 @@ mod tests {
             blocked: Vec::new(),
             skipped: Vec::new(),
             runs: Vec::new(),
-            parent_held: HashSet::new(),
+            parent_held: HashMap::new(),
             held_blockers: Vec::new(),
             stalled: HashMap::new(),
             conflicts: None,
@@ -977,7 +977,7 @@ mod tests {
         with_claim(&mut v, 1);
         let plan = v.planning.as_mut().unwrap();
         plan.queue.retain(|i| i.number != 2);
-        plan.parent_held.insert(node_key(W, 2));
+        plan.parent_held.insert(node_key(W, 2), crate::flow::ParentHold { parent: node_key(W, 1), node: None });
         let claimed = HashSet::from([node_key(W, 1)]);
 
         let w = waits_of(&mut v, &inputs(Launch::Auto, &[], &[], 7), &claimed);

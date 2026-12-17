@@ -813,7 +813,7 @@ fn not_listed(
         .parent
         .as_ref()
         .and_then(|p| nodes.get(&p.to_ascii_lowercase()))
-        .filter(|p| p.ticket.is_some() && view.parent_held.contains(&issue.key()));
+        .filter(|p| p.ticket.is_some() && view.parent_held.contains_key(&issue.key()));
     let locked = n.opt_in.as_ref().and_then(|o| o.locked);
     if n.state == Some("closed") {
         RunEntry::skipped(issue, "closed", "Closed")
@@ -960,9 +960,9 @@ pub(crate) fn plan_run(members: &[RunIssue], inputs: RunPlanInputs<'_>, chosen: 
                 e
             } else if stalled(m) {
                 RunEntry::new(m.clone(), RUN_STALLED, STALLED_WHY)
-            } else if !preview && view.parent_held.contains(&k) && cycles.contains(&k) {
+            } else if !preview && view.parent_held.contains_key(&k) && cycles.contains(&k) {
                 RunEntry::skipped(m.clone(), "cycle", "In a dependency cycle")
-            } else if !preview && view.parent_held.contains(&k) {
+            } else if !preview && view.parent_held.contains_key(&k) {
                 RunEntry::new(m.clone(), RUN_WAITING, "Waits for its parent's ticket to finish")
             } else {
                 not_listed(m.clone(), view, graph, &nodes)
