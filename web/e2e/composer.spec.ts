@@ -1,11 +1,15 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { boardState, serveBoard, watchCsp } from "./board";
 
 const THREAD = "https://app.t3.codes/threads/p/t1";
 const GITLAB = "https://gitlab.acme.example/acme/gears/-/issues/3";
 
 const MODELS = {
-  instanceLabels: { "claude-1": "Claude" },
+  instanceLabels: { "claude-1": "Claude", "codex-1": "Codex" },
+  providers: [
+    { id: "claude-1", models: [{ id: "opus", efforts: ["high", "low"] }] },
+    { id: "codex-1", models: [{ id: "gpt-5", efforts: ["medium", "high"] }] },
+  ],
   ticket: { mode: "model", instanceId: "claude-1", model: "opus", effort: "high", source: "default" },
   worker: { mode: "pool", pool: "claude", model: "opus", effort: "high", source: "user" },
   pools: [{ name: "claude", driver: "claudeAgent", model: "opus", effort: "high", strategy: "weighted", members: [{ instanceId: "claude-1" }, { instanceId: "claude-2" }] }],
@@ -151,4 +155,157 @@ test("toggles a badge's tooltip with each tap", async ({ page, isMobile }) => {
   await expect(tip).toHaveText(/Worker launches/);
   await worker.tap();
   await expect(tip).toHaveCount(0);
+});
+
+async function settingsWrites(page: Page): Promise<string[]> {
+  const writes: string[] = [];
+  await page.route(/\/api\/(models|settings)(\/|$)/, (route) => {
+    const req = route.request();
+    if (req.method() === "GET") return route.fallback();
+    writes.push(`${req.method()} ${new URL(req.url()).pathname}`);
+    return route.fulfill({ status: 500, json: { error: "no settings writes in this test" } });
+  });
+  return writes;
+}
+
+const press = (isMobile: boolean, target: Locator) => (isMobile ? target.tap() : target.click());
+
+test("sets, previews, resets and launches Ticket and Worker choices for one batch only", async ({ page, isMobile }) => {
+  await serve(page);
+  const writes = await settingsWrites(page);
+  const posts: unknown[] = [];
+  await page.route(/\/api\/launch$/, (route) => {
+    posts.push(route.request().postDataJSON());
+    if (posts.length === 1) {
+      return route.fulfill({
+        status: 200,
+        json: {
+          results: [
+            { issue: "acme/widgets#4", ok: true, label: "widgets#4", resolution: "ref", instanceId: "claude-1", model: "opus", modelSource: "default" },
+            { issue: "widgets issue 9", ok: false, resolution: "clarify", question: "Which repo?", options: [{ issue: "acme/widgets#9", project: "p-widgets", title: "widgets" }] },
+          ],
+        },
+      });
+    }
+    return route.fulfill({ status: 200, json: { results: [{ issue: "acme/widgets#9", ok: true, label: "widgets#9", resolution: "ref" }] } });
+  });
+  await page.goto("");
+  await page.keyboard.press("l");
+  const d = drawer(page);
+  const box = d.getByRole("textbox", { name: "Issues to launch, one per line" });
+  await box.fill("acme/widgets#4\nwidgets issue 9");
+  const toggle = d.getByRole("button", { name: "This launch only", exact: true });
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  if (isMobile) await toggle.tap();
+  else {
+    await toggle.focus();
+    await page.keyboard.press("Enter");
+  }
+  const ed = d.getByRole("group", { name: "This launch only", exact: true });
+  await expect(ed).toBeVisible();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  const ticketPool = ed.getByRole("button", { name: "Pool" });
+  if (isMobile) await ticketPool.tap();
+  else {
+    await ticketPool.focus();
+    await page.keyboard.press("Space");
+  }
+  await expect(ed.getByLabel("Ticket pool")).toHaveValue("claude");
+  await press(isMobile, ed.getByRole("button", { name: /^Worker/ }));
+  await press(isMobile, ed.getByRole("button", { name: "Specific model" }));
+  await ed.getByLabel("Worker instance").selectOption("codex-1");
+  await ed.getByLabel("Worker effort").selectOption("high");
+  const ticket = d.getByRole("button", { name: /^Ticket model: / });
+  const worker = d.getByRole("button", { name: /^Worker model: / });
+  await expect(ticket).toHaveAccessibleName("Ticket model: pool claude, this launch only");
+  await expect(worker).toHaveAccessibleName("Worker model: gpt-5 · high, this launch only");
+  await expect(d.locator("#launch-once-scope")).toHaveText("This launch only, for all 2 issues: Ticket and Worker. Saved settings stay as they are.");
+  await expect(ed.getByText("Launches with Ticket: pool claude (this launch only) · Worker: gpt-5 · high (this launch only)")).toBeVisible();
+  const overflow = await d.evaluate((el) => el.scrollWidth - el.clientWidth);
+  expect(overflow).toBeLessThanOrEqual(0);
+  await press(isMobile, ed.getByRole("button", { name: /^Ticket/ }));
+  await press(isMobile, ed.getByRole("button", { name: "Reset Ticket" }));
+  await expect(ticket).toHaveAccessibleName("Ticket model: opus · high");
+  await expect(worker).toHaveAccessibleName("Worker model: gpt-5 · high, this launch only");
+  await expect(d.locator("#launch-once-scope")).toHaveText("This launch only, for all 2 issues: Worker. Saved settings stay as they are.");
+  if (isMobile) await d.locator("#launch-btn").tap();
+  else await box.press("Control+Enter");
+  const pair = { worker: { mode: "model", provider: "codex-1", model: "gpt-5", effort: "high" } };
+  await expect.poll(() => posts.length).toBe(1);
+  expect(posts[0]).toEqual({ issues: ["acme/widgets#4", "widgets issue 9"], modelOverrides: pair });
+  const out = d.getByRole("list", { name: "Launch results" });
+  await expect(out).toContainText("Launched widgets#4");
+  await expect(worker).toHaveAccessibleName("Worker model: pool claude");
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(d.locator("#launch-once-scope")).toHaveCount(0);
+  await press(isMobile, out.getByRole("button", { name: "Launch acme/widgets#9 in widgets" }));
+  await expect(out).toContainText("Launched widgets#9 from widgets issue 9");
+  expect(posts[1]).toEqual({ issues: [{ issue: "acme/widgets#9", project: "p-widgets", modelOverrides: pair }] });
+  expect(writes).toEqual([]);
+});
+
+test("keeps a line's pair through delayed resolution and its clarifying answer", async ({ page }) => {
+  await serve(page);
+  const posts: unknown[] = [];
+  await page.route(/\/api\/launch$/, (route) => {
+    posts.push(route.request().postDataJSON());
+    if (posts.length === 1) return route.fulfill({ status: 200, json: { results: [{ issue: "the login bug", ok: false, pending: true, resolution: "model", resolve: "l3", slot: 0 }] } });
+    return route.fulfill({ status: 200, json: { results: [{ issue: "acme/widgets#7", ok: true, label: "widgets#7", resolution: "shorthand", resolved: "acme/widgets#7" }] } });
+  });
+  await page.route(/\/api\/launch\/l3$/, (route) =>
+    route.fulfill({ status: 200, json: { id: "l3", done: true, results: [{ issue: "the login bug", ok: false, resolution: "clarify", question: "Web or mobile login?" }] } }),
+  );
+  await page.goto("");
+  await page.keyboard.press("l");
+  const d = drawer(page);
+  await d.getByRole("textbox", { name: "Issues to launch, one per line" }).fill("the login bug");
+  await d.getByRole("button", { name: "This launch only", exact: true }).click();
+  const ed = d.getByRole("group", { name: "This launch only", exact: true });
+  await ed.getByRole("button", { name: "Specific model" }).click();
+  await ed.getByLabel("Ticket instance").selectOption("codex-1");
+  await d.locator("#launch-btn").click();
+  const pair = { ticket: { mode: "model", provider: "codex-1", model: "gpt-5" } };
+  await expect.poll(() => posts.length).toBe(1);
+  expect(posts[0]).toEqual({ issues: ["the login bug"], modelOverrides: pair });
+  const out = d.getByRole("list", { name: "Launch results" });
+  await expect(out).toContainText("Resolving the login bug with the board model...");
+  await expect(out).toContainText("the login bug: Web or mobile login?");
+  await out.getByRole("textbox", { name: "Answer for the login bug" }).fill("web");
+  await out.getByRole("button", { name: "Send" }).click();
+  await expect(out).toContainText("Launched widgets#7 from the login bug");
+  expect(posts[1]).toEqual({ issues: [{ issue: "the login bug", answer: "web", modelOverrides: pair }] });
+});
+
+test("cancelling the drawer drops temporary choices, so the next launch uses saved settings", async ({ page, isMobile }) => {
+  await serve(page);
+  const writes = await settingsWrites(page);
+  const posts: unknown[] = [];
+  await page.route(/\/api\/launch$/, (route) => {
+    posts.push(route.request().postDataJSON());
+    return route.fulfill({ status: 200, json: { results: [{ issue: "acme/widgets#4", ok: true, label: "widgets#4", resolution: "ref" }] } });
+  });
+  await page.goto("");
+  await page.keyboard.press("l");
+  const d = drawer(page);
+  await d.getByRole("textbox", { name: "Issues to launch, one per line" }).fill("acme/widgets#4");
+  await press(isMobile, d.getByRole("button", { name: "This launch only", exact: true }));
+  const ed = d.getByRole("group", { name: "This launch only", exact: true });
+  await press(isMobile, ed.getByRole("button", { name: "Pool" }));
+  await expect(d.getByRole("button", { name: /^Ticket model: / })).toHaveAccessibleName("Ticket model: pool claude, this launch only");
+  if (isMobile) await d.getByRole("button", { name: "Close Launch and Ask" }).tap();
+  else {
+    await ed.getByRole("button", { name: "Pool" }).focus();
+    await page.keyboard.press("Escape");
+    await expect(ed).toHaveCount(0);
+    await expect(d.getByRole("button", { name: "This launch only", exact: true })).toBeFocused();
+    await page.keyboard.press("Escape");
+  }
+  await expect(d).toBeHidden();
+  await page.keyboard.press("l");
+  await expect(d.getByRole("button", { name: /^Ticket model: / })).toHaveAccessibleName("Ticket model: opus · high");
+  await expect(d.getByRole("button", { name: "This launch only", exact: true })).toHaveAttribute("aria-expanded", "false");
+  await press(isMobile, d.locator("#launch-btn"));
+  await expect.poll(() => posts.length).toBe(1);
+  expect(posts[0]).toEqual({ issues: ["acme/widgets#4"] });
+  expect(writes).toEqual([]);
 });

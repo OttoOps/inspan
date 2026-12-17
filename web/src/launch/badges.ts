@@ -1,8 +1,15 @@
-import type { ModelChoice, RepoOverride } from "../api/board";
-import { asModelsData, poolInfo, type ModelsData } from "../settings/models";
+import type { LaunchModel, ModelChoice, ModelOverrides, RepoOverride } from "../api/board";
+import { asModelsData, poolInfo, providerOf, type ModelsData } from "../settings/models";
 import { formatModelChoice, instanceName, matchOverrides, projectOverrides, reserveNote, sourceLabel, type ModelState } from "./refs";
 
 export type LaunchRole = "ticket" | "worker";
+
+export const LAUNCH_ROLES: readonly LaunchRole[] = ["ticket", "worker"];
+
+export type OncePair = Readonly<Record<LaunchRole, LaunchModel>>;
+
+export const INHERIT: LaunchModel = { mode: "inherit" };
+export const NO_ONCE: OncePair = { ticket: INHERIT, worker: INHERIT };
 
 export type BadgeStatus = "error" | "reserve" | null;
 
@@ -13,6 +20,7 @@ export interface Badge {
   tip: string[];
   override: boolean;
   status: BadgeStatus;
+  temp?: true;
 }
 
 const ROLES: Record<LaunchRole, { name: string; title: string }> = {
@@ -156,6 +164,72 @@ export function launchBadge(role: LaunchRole, refs: readonly string[], picks: Re
   return badge;
 }
 
-export function launchBadges(refs: readonly string[], picks: ReadonlyMap<string, string>, st: ModelState): Badge[] {
-  return [launchBadge("ticket", refs, picks, st), launchBadge("worker", refs, picks, st)];
+export function onceRoles(pair: OncePair): LaunchRole[] {
+  return LAUNCH_ROLES.filter((r) => pair[r].mode !== "inherit");
+}
+
+export function onceWire(pair: OncePair): ModelOverrides | null {
+  const roles = onceRoles(pair);
+  return roles.length ? Object.fromEntries(roles.map((r) => [r, pair[r]])) : null;
+}
+
+export function sameOnce(a: OncePair, b: OncePair): boolean {
+  return JSON.stringify(onceWire(a)) === JSON.stringify(onceWire(b));
+}
+
+export function onceProblem(m: LaunchModel, d: ModelsData | null): string | null {
+  if (m.mode === "inherit" || !d) return null;
+  if (m.mode === "pool") return (d.pools ?? []).some((p) => p.name === m.pool) ? null : `pool ${m.pool} is not configured`;
+  if (d.capabilitiesError || !Array.isArray(d.providers)) return null;
+  const prov = providerOf(d, m.provider);
+  const who = instanceName(m.provider, d, true);
+  if (!prov) return `instance ${who} is not available`;
+  const model = (prov.models ?? []).find((x) => x.id === m.model);
+  if (!model) return `${who} does not offer ${m.model}`;
+  if (m.effort && !(model.efforts ?? []).includes(m.effort)) return `${m.model} on ${who} does not offer effort ${m.effort}`;
+  return null;
+}
+
+export function onceSummary(m: LaunchModel): string {
+  if (m.mode === "inherit") return "inherit";
+  if (m.mode === "pool") return `pool ${m.pool}`;
+  return [shortModel(m.model), m.effort].filter(Boolean).join(" · ");
+}
+
+export function onceLine(m: LaunchModel, d: ModelsData | null): string {
+  if (m.mode === "inherit") return "inherit";
+  if (m.mode === "pool") return `pool ${m.pool}`;
+  return [instanceName(m.provider, d, true), m.model, m.effort || "default effort"].join(" · ");
+}
+
+function onceDetail(m: LaunchModel, d: ModelsData | null): string | null {
+  if (m.mode === "pool") return (d?.pools ?? []).some((p) => p.name === m.pool) ? poolInfo(d, m.pool) : null;
+  return m.mode === "model" ? onceLine(m, d) : null;
+}
+
+export function onceScope(count: number): string {
+  return count > 1 ? `This launch only, for all ${count} issues` : "This launch only";
+}
+
+function onceBadge(role: LaunchRole, m: LaunchModel, count: number, normal: Badge, st: ModelState): Badge {
+  const d = asModelsData(st.data);
+  const problem = onceProblem(m, d);
+  const tip = [
+    ROLES[role].title,
+    onceScope(count),
+    m.mode === "pool" ? `Mode: pool ${m.pool}` : "Mode: specific model",
+    onceDetail(m, d),
+    problem ? `Unavailable: ${problem}` : null,
+    `Instead of: ${normal.summary}`,
+    "Saved settings stay as they are",
+    st.error,
+  ].filter((x): x is string => !!x);
+  return { role, name: ROLES[role].name, summary: problem ? "unavailable" : onceSummary(m), tip, override: false, status: problem || st.error ? "error" : null, temp: true };
+}
+
+export function launchBadges(refs: readonly string[], picks: ReadonlyMap<string, string>, st: ModelState, once: OncePair = NO_ONCE): Badge[] {
+  return LAUNCH_ROLES.map((role) => {
+    const normal = launchBadge(role, refs, picks, st);
+    return once[role].mode === "inherit" ? normal : onceBadge(role, once[role], refs.length, normal, st);
+  });
 }

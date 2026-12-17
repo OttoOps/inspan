@@ -15,6 +15,7 @@ import {
   type LaunchItem,
   type LaunchReply,
   type LaunchResults,
+  type ModelOverrides,
   type ModelSettingBody,
   type ModelSlot,
   type ModelsView,
@@ -310,7 +311,7 @@ export interface BoardStore {
   archiveAction(action: ArchiveAction): Promise<unknown>;
   putContext(id: string, body: ContextBody): Promise<ContextSaved>;
   deleteContext(id: string): Promise<ContextDeleted>;
-  launch(issues: LaunchItem[]): Promise<LaunchResults>;
+  launch(issues: LaunchItem[], modelOverrides?: ModelOverrides): Promise<LaunchResults>;
   launchStatus(id: string): Promise<LaunchResults>;
   ask(question: string): Promise<AskReply>;
   readonly voice: VoiceApi;
@@ -1137,7 +1138,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       landing.set(key, { timer: setTimeout(() => set(unbusy([key])), ISSUE_LAND_MS), landed });
     },
     readCardContext: (id) => (options.loopback ? read(() => options.api.cardContext(id)) : Promise.resolve(null)),
-    launch: (issues) => read(() => options.api.launch(issues)),
+    launch: (issues, modelOverrides) => read(() => (modelOverrides ? options.api.launch(issues, modelOverrides) : options.api.launch(issues))),
     launchStatus: (id) => read(() => options.api.launchStatus(id)),
     ask: (question) => read(() => options.api.ask(question)),
     voice: {

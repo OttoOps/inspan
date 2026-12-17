@@ -10,7 +10,7 @@ import { fakeApi } from "../shell/harness";
 import { BoardStoreProvider } from "../store/react";
 import { createBoardStore } from "../store/store";
 import { boardLayouts, boardState } from "../test/fixtures";
-import { choice, role, target } from "../test/launchOverrides";
+import { choice, role as overrideRole, target } from "../test/launchOverrides";
 import { watchReserves } from "./ComposerProvider";
 import { pr, ticket } from "../test/tickets";
 import { fakeEventSources } from "../test/fakeEventSource";
@@ -345,12 +345,12 @@ describe("Launch and Ask drawer", () => {
     const close = screen.getByRole("button", { name: "Close Launch and Ask" });
     close.focus();
     await user.tab({ shift: true });
-    expect(within(drawer()).getByRole("button", { name: /Change the launch model/ })).toHaveFocus();
+    expect(within(drawer()).getByRole("button", { name: "This launch only" })).toHaveFocus();
     await user.tab();
     expect(close).toHaveFocus();
     within(drawer()).getByRole("heading", { name: "Launch tickets", level: 2 }).focus();
     await user.tab({ shift: true });
-    expect(within(drawer()).getByRole("button", { name: /Change the launch model/ })).toHaveFocus();
+    expect(within(drawer()).getByRole("button", { name: "This launch only" })).toHaveFocus();
   });
 
   it("offers Show all when a short answer still overflows its box", async () => {
@@ -378,7 +378,7 @@ describe("Launch and Ask drawer", () => {
 
   it("polls when only a Worker profile uses a reserved instance, then stops when the project is removed", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const worker = role(choice({ mode: "pool", pool: "claude" }));
+    const worker = overrideRole(choice({ mode: "pool", pool: "claude" }));
     const view = { ...MODELS, launchOverrides: { targets: [target("project", "p-docs", { worker })], problems: [] } };
     worker.profiles = [{ name: "docs", source: "user", choice: choice({ mode: "model", instanceId: "codex-1", reserve: 10, usageLeft: 40 }) }];
     const models = vi.fn(async () => view);
@@ -394,7 +394,7 @@ describe("Launch and Ask drawer", () => {
   it.each(["effective", "inherited", "checkedIn"] as const)("watches a repository's %s Ticket reserve, excluding pools and zero reserves", (key) => {
     const reserved = choice({ mode: "model", reserve: 10 });
     const watching = (value: typeof reserved) => {
-      const ticket = { ...role(), [key]: value };
+      const ticket = { ...overrideRole(), [key]: value };
       return watchReserves({ ...MODELS, launchOverrides: { targets: [target("repo", "acme/docs", { ticket })], problems: [] } });
     };
     expect(watching(reserved)).toBe(true);
@@ -549,3 +549,276 @@ describe("Launch and Ask drawer", () => {
   });
 });
 
+
+const SETTINGS_WRITES = ["putModel", "clearModel", "saveSettings", "putWorkflowSlot", "clearWorkflowSlot", "putRepoOverride", "clearRepoOverride", "putWorkflowTier", "clearWorkflowTier", "putRepoRole", "clearRepoRole"] as const;
+const noSettingsWrites = (api: BoardApi) => {
+  for (const k of SETTINGS_WRITES) expect(api[k], k).not.toHaveBeenCalled();
+};
+const onceBtn = () => within(drawer()).getByRole("button", { name: "This launch only" });
+const editor = () => within(drawer()).getByRole("group", { name: "This launch only" });
+const role = (name: "Ticket" | "Worker") => within(editor()).getByRole("button", { name: new RegExp(`^${name}`) });
+const scope = () => document.getElementById("launch-once-scope");
+const launched = (results: LaunchResults["results"]) => vi.fn<BoardApi["launch"]>(async () => ({ results }));
+const ok4 = { issue: "acme/widgets#4", ok: true, label: "widgets#4", resolution: "ref" };
+
+describe("This launch only", () => {
+  it("launches one ticket with a Ticket pool by keyboard, then forgets it", async () => {
+    const user = userEvent.setup();
+    const launch = launched([{ ...ok4, instanceId: "claude-2", model: "opus", modelSource: "launch", pool: "claude" }]);
+    const { api } = await setup({ launch });
+    await user.click(top("launch"));
+    await user.type(issues(), "acme/widgets#4");
+    expect(onceBtn()).toHaveAttribute("aria-expanded", "false");
+    expect(within(drawer()).queryByRole("group", { name: "This launch only" })).toBeNull();
+    act(() => onceBtn().focus());
+    await user.keyboard("{Enter}");
+    expect(onceBtn()).toHaveAttribute("aria-expanded", "true");
+    expect(role("Ticket")).toHaveAttribute("aria-pressed", "true");
+    expect(within(editor()).getByRole("button", { name: "Inherit" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(editor()).getByText("Uses the usual ticket model for each issue: opus · high.")).toBeInTheDocument();
+    await user.tab();
+    expect(within(editor()).getByRole("button", { name: "Done" })).toHaveFocus();
+    act(() => within(editor()).getByRole("button", { name: "Pool" }).focus());
+    await user.keyboard(" ");
+    expect(within(editor()).getByRole("button", { name: "Pool" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(editor()).getByLabelText("Ticket pool")).toHaveValue("claude");
+    expect(badge("Ticket")).toHaveAccessibleName("Ticket model: pool claude, this launch only");
+    expect(badge("Ticket")).toHaveAttribute("data-temp", "true");
+    expect(desc(badge("Ticket"))).toBe(
+      "Ticket launches This launch only Mode: pool claude claudeAgent · opus · high · weighted (2 members) Instead of: opus · high Saved settings stay as they are",
+    );
+    expect(badge("Worker")).toHaveAccessibleName("Worker model: pool claude");
+    expect(badge("Worker")).not.toHaveAttribute("data-temp");
+    expect(scope()).toHaveTextContent("This launch only: Ticket. Saved settings stay as they are.");
+    expect(go()).toHaveAccessibleDescription("This launch only: Ticket. Saved settings stay as they are.");
+    expect(within(editor()).getByText("Launches with Ticket: pool claude (this launch only) · Worker: pool claude (inherited)")).toBeInTheDocument();
+    await user.click(go());
+    expect(launch).toHaveBeenCalledWith(["acme/widgets#4"], { ticket: { mode: "pool", pool: "claude" } });
+    expect(await within(drawer()).findByText("Launched widgets#4 (claude-2 · opus, this launch only)")).toBeInTheDocument();
+    expect(issues()).toHaveValue("");
+    expect(badge("Ticket")).toHaveAccessibleName("Ticket model: opus · high");
+    expect(badge("Ticket")).not.toHaveAttribute("data-temp");
+    expect(onceBtn()).toHaveAttribute("aria-expanded", "false");
+    expect(scope()).toBeNull();
+    noSettingsWrites(api);
+  });
+
+  it("launches with a Worker model, instance and effort for this launch only", async () => {
+    const user = userEvent.setup();
+    const launch = launched([ok4]);
+    const { api } = await setup({ launch });
+    await user.click(top("launch"));
+    await user.type(issues(), "acme/widgets#4");
+    await user.click(onceBtn());
+    await user.click(role("Worker"));
+    await user.click(within(editor()).getByRole("button", { name: "Specific model" }));
+    expect(badge("Worker")).toHaveAccessibleName("Worker model: opus · high, this launch only");
+    await user.selectOptions(within(editor()).getByLabelText("Worker instance"), "codex-1");
+    expect(within(editor()).getByLabelText("Worker model")).toHaveValue("gpt-5");
+    await user.selectOptions(within(editor()).getByLabelText("Worker effort"), "medium");
+    expect(badge("Worker")).toHaveAccessibleName("Worker model: gpt-5 · medium, this launch only");
+    expect(badge("Ticket")).toHaveAccessibleName("Ticket model: opus · high");
+    expect(role("Worker")).toHaveAccessibleName("Worker, changed for this launch");
+    expect(role("Ticket")).toHaveAccessibleName("Ticket");
+    await user.click(go());
+    expect(launch).toHaveBeenCalledWith(["acme/widgets#4"], { worker: { mode: "model", provider: "codex-1", model: "gpt-5", effort: "medium" } });
+    noSettingsWrites(api);
+  });
+
+  it("sets both roles, resets each one on its own, and keeps the other", async () => {
+    const user = userEvent.setup();
+    const launch = launched([ok4]);
+    await setup({ launch });
+    await user.click(top("launch"));
+    await user.type(issues(), "acme/widgets#4");
+    await user.click(onceBtn());
+    await user.click(within(editor()).getByRole("button", { name: "Specific model" }));
+    await user.click(role("Worker"));
+    await user.click(within(editor()).getByRole("button", { name: "Specific model" }));
+    await user.selectOptions(within(editor()).getByLabelText("Worker instance"), "codex-1");
+    expect(scope()).toHaveTextContent("This launch only: Ticket and Worker.");
+    expect(within(editor()).getByText("Launches with Ticket: opus · high (this launch only) · Worker: gpt-5 (this launch only)")).toBeInTheDocument();
+    await user.click(role("Ticket"));
+    await user.click(within(editor()).getByRole("button", { name: "Reset Ticket" }));
+    expect(within(editor()).getByRole("button", { name: "Inherit" })).toHaveFocus();
+    expect(badge("Ticket")).toHaveAccessibleName("Ticket model: opus · high");
+    expect(badge("Ticket")).not.toHaveAttribute("data-temp");
+    expect(within(editor()).getByRole("button", { name: "Reset Ticket" })).toBeDisabled();
+    expect(badge("Worker")).toHaveAccessibleName("Worker model: gpt-5, this launch only");
+    expect(scope()).toHaveTextContent("This launch only: Worker.");
+    await user.click(go());
+    expect(launch).toHaveBeenCalledWith(["acme/widgets#4"], { worker: { mode: "model", provider: "codex-1", model: "gpt-5" } });
+  });
+
+  it("states a batch's scope and keeps the mixed summary of an inherited role", async () => {
+    const user = userEvent.setup();
+    const workerRepoOverrides = [{ projectId: "p-widgets", title: "widgets", repo: "acme/widgets", mode: "model", instanceId: "codex-1", model: "gpt-5", effort: "medium", source: "AGENTS.md" }];
+    const launch = launched([ok4, { issue: "acme/other#1", ok: true, label: "other#1", resolution: "ref" }]);
+    await setup({ launch, models: vi.fn(async () => ({ ...MODELS, workerRepoOverrides })) });
+    await user.click(top("launch"));
+    await user.type(issues(), "acme/widgets#4{Enter}acme/other#1");
+    await user.click(onceBtn());
+    await user.click(within(editor()).getByRole("button", { name: "Pool" }));
+    expect(scope()).toHaveTextContent("This launch only, for all 2 issues: Ticket. Saved settings stay as they are.");
+    expect(desc(badge("Ticket"))).toMatch(/^Ticket launches This launch only, for all 2 issues Mode: pool claude /);
+    expect(badge("Worker")).toHaveAccessibleName("Worker model: mixed");
+    expect(desc(badge("Worker"))).toMatch(/Mixed: these issues launch with different models/);
+    expect(within(editor()).getByText("Launches with Ticket: pool claude (this launch only) · Worker: mixed (inherited)")).toBeInTheDocument();
+    await user.click(go());
+    expect(launch).toHaveBeenCalledWith(["acme/widgets#4", "acme/other#1"], { ticket: { mode: "pool", pool: "claude" } });
+  });
+
+  it("answers a clarifying question with the pair its line was launched with, after the editor is reset", async () => {
+    const user = userEvent.setup();
+    const launch = vi
+      .fn<BoardApi["launch"]>()
+      .mockResolvedValueOnce({
+        results: [{ issue: "widgets issue 4", ok: false, resolution: "clarify", question: "Which project?", options: [{ issue: "acme/widgets#4", project: "p-widgets", title: "widgets" }] }],
+      })
+      .mockResolvedValueOnce({ results: [{ issue: "acme/widgets#4", ok: true, label: "widgets#4", resolution: "ref" }] });
+    const { api } = await setup({ launch });
+    await user.click(top("launch"));
+    await user.type(issues(), "widgets issue 4");
+    await user.click(onceBtn());
+    await user.click(role("Worker"));
+    await user.click(within(editor()).getByRole("button", { name: "Pool" }));
+    await user.click(go());
+    expect(launch).toHaveBeenLastCalledWith(["widgets issue 4"], { worker: { mode: "pool", pool: "claude" } });
+    expect(await within(drawer()).findByText("widgets issue 4: Which project?")).toBeInTheDocument();
+    expect(badge("Worker")).not.toHaveAttribute("data-temp");
+    await user.click(screen.getByRole("button", { name: "Launch acme/widgets#4 in widgets" }));
+    expect(launch).toHaveBeenLastCalledWith([{ issue: "acme/widgets#4", project: "p-widgets", modelOverrides: { worker: { mode: "pool", pool: "claude" } } }]);
+    expect(await within(drawer()).findByText("Launched widgets#4 from widgets issue 4")).toBeInTheDocument();
+    noSettingsWrites(api);
+  });
+
+  it("keeps a line's pair through delayed resolution and an answer in your own words", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const launch = vi
+      .fn<BoardApi["launch"]>()
+      .mockResolvedValueOnce({ results: [{ issue: "fix the docs", ok: false, pending: true, resolution: "model", resolve: "l3", slot: 0 }] })
+      .mockResolvedValueOnce({ results: [{ issue: "acme/widgets#9", ok: true, label: "widgets#9", resolution: "shorthand", resolved: "acme/widgets#9" }] });
+    const launchStatus = vi.fn<BoardApi["launchStatus"]>().mockResolvedValue({ results: [{ issue: "fix the docs", ok: false, resolution: "clarify", question: "Which docs?" }] });
+    await setup({ launch, launchStatus });
+    fireEvent.click(top("launch"));
+    fireEvent.change(issues(), { target: { value: "fix the docs" } });
+    fireEvent.click(onceBtn());
+    fireEvent.click(within(editor()).getByRole("button", { name: "Specific model" }));
+    fireEvent.change(within(editor()).getByLabelText("Ticket instance"), { target: { value: "codex-1" } });
+    await act(async () => fireEvent.submit(document.getElementById("launch")!));
+    const pair = { ticket: { mode: "model", provider: "codex-1", model: "gpt-5" } };
+    expect(launch).toHaveBeenLastCalledWith(["fix the docs"], pair);
+    expect(screen.getByText("Resolving fix the docs with the board model...")).toBeInTheDocument();
+    expect(badge("Ticket")).not.toHaveAttribute("data-temp");
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(within(drawer()).getByText("fix the docs: Which docs?")).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("textbox", { name: "Answer for fix the docs" }), { target: { value: "the widgets ones" } });
+    await act(async () => fireEvent.click(within(drawer()).getByRole("button", { name: "Send" })));
+    expect(launch).toHaveBeenLastCalledWith([{ issue: "fix the docs", answer: "the widgets ones", modelOverrides: pair }]);
+  });
+
+  it("drops every temporary choice when the drawer closes, and launches the next time with saved settings", async () => {
+    const user = userEvent.setup();
+    const launch = launched([ok4]);
+    const { api } = await setup({ launch });
+    await user.click(top("launch"));
+    await user.type(issues(), "acme/widgets#4");
+    await user.click(onceBtn());
+    await user.click(within(editor()).getByRole("button", { name: "Pool" }));
+    await user.keyboard("{Escape}");
+    expect(within(drawer()).queryByRole("group", { name: "This launch only" })).toBeNull();
+    expect(onceBtn()).toHaveFocus();
+    expect(badge("Ticket")).toHaveAttribute("data-temp", "true");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Launch tickets" })).toBeNull();
+    await user.keyboard("l");
+    expect(issues()).toHaveValue("acme/widgets#4");
+    expect(badge("Ticket")).toHaveAccessibleName("Ticket model: opus · high");
+    expect(badge("Ticket")).not.toHaveAttribute("data-temp");
+    expect(onceBtn()).toHaveAttribute("aria-expanded", "false");
+    expect(scope()).toBeNull();
+    await user.click(go());
+    expect(launch).toHaveBeenCalledWith(["acme/widgets#4"]);
+    noSettingsWrites(api);
+  });
+
+  it("refuses to launch with an explicit choice that is no longer available, and never swaps in another", async () => {
+    const user = userEvent.setup();
+    let current: ModelsData = MODELS;
+    const launch = launched([ok4]);
+    const { store } = await setup({ launch, models: vi.fn(async () => current) });
+    await user.click(top("launch"));
+    await user.type(issues(), "acme/widgets#4");
+    await user.click(onceBtn());
+    await user.click(role("Worker"));
+    await user.click(within(editor()).getByRole("button", { name: "Specific model" }));
+    await user.selectOptions(within(editor()).getByLabelText("Worker instance"), "codex-1");
+    await user.click(within(editor()).getByRole("button", { name: "Done" }));
+    current = { ...MODELS, modelsRev: 2, providers: [MODELS.providers![0]!] };
+    await act(async () => store.refreshModels());
+    expect(badge("Worker")).toHaveAccessibleName("Worker model: unavailable, this launch only");
+    expect(badge("Worker")).toHaveAttribute("data-status", "error");
+    expect(desc(badge("Worker"))).toMatch(/Unavailable: instance Codex is not available/);
+    await user.click(go());
+    expect(launch).not.toHaveBeenCalled();
+    expect(within(drawer()).getByText("Worker for this launch is unavailable: instance Codex is not available. Pick another or reset it before launching.")).toBeInTheDocument();
+    expect(role("Worker")).toHaveAttribute("aria-pressed", "true");
+    expect(within(editor()).getByLabelText("Worker instance")).toHaveValue("codex-1");
+    expect(within(within(editor()).getByLabelText("Worker instance")).getByRole("option", { name: "Codex (unavailable)" })).toBeInTheDocument();
+    expect(within(editor()).getByLabelText("Worker model")).toHaveValue("gpt-5");
+    await user.click(within(editor()).getByRole("button", { name: "Reset Worker" }));
+    expect(within(drawer()).queryByText(/Worker for this launch is unavailable/)).toBeNull();
+    await user.click(go());
+    expect(launch).toHaveBeenCalledWith(["acme/widgets#4"]);
+  });
+
+  it("shows a refused explicit Ticket as a failure and keeps the choice to change", async () => {
+    const user = userEvent.setup();
+    const models = vi.fn(async () => MODELS);
+    const launch = launched([{ issue: "acme/widgets#4", ok: false, error: "models.ticket for this launch: instance codex-1 cannot run gpt-5.", card: "b9", resolution: "ref" }]);
+    await setup({ launch, models });
+    await user.click(top("launch"));
+    await user.type(issues(), "acme/widgets#4");
+    await user.click(onceBtn());
+    await user.click(within(editor()).getByRole("button", { name: "Specific model" }));
+    await user.selectOptions(within(editor()).getByLabelText("Ticket instance"), "codex-1");
+    const before = models.mock.calls.length;
+    await user.click(go());
+    const out = await screen.findByRole("list", { name: "Launch results" });
+    expect(out).toHaveTextContent("acme/widgets#4: models.ticket for this launch: instance codex-1 cannot run gpt-5 (card b9)");
+    expect(within(out).queryAllByRole("button")).toEqual([]);
+    expect(issues()).toHaveValue("acme/widgets#4");
+    expect(badge("Ticket")).toHaveAccessibleName("Ticket model: gpt-5, this launch only");
+    await waitFor(() => expect(models.mock.calls.length).toBeGreaterThan(before));
+  });
+
+  it("reports an unconfirmed launch as sent, not as resolving", async () => {
+    const user = userEvent.setup();
+    const launchStatus = vi.fn<BoardApi["launchStatus"]>();
+    const launch = launched([
+      { issue: "acme/widgets#4", ok: false, pending: true, label: "widgets#4", clientRequestId: "req-1", error: "T3 did not confirm launching widgets#4 (timed out); inspan keeps it and resends the same launch request until T3 answers, so it launches at most once" },
+    ]);
+    await setup({ launch, launchStatus });
+    await user.click(top("launch"));
+    await user.type(issues(), "acme/widgets#4");
+    await user.click(go());
+    const out = await screen.findByRole("list", { name: "Launch results" });
+    expect(out).toHaveTextContent("widgets#4: T3 did not confirm launching widgets#4 (timed out); inspan keeps it");
+    expect(out).not.toHaveTextContent("Resolving");
+    expect(launchStatus).not.toHaveBeenCalled();
+    expect(issues()).toHaveValue("");
+  });
+
+  it("leaves Ask alone while a launch has temporary choices", async () => {
+    const user = userEvent.setup();
+    const ask = vi.fn(async () => ({ id: "a9" }));
+    await setup({ ask });
+    await user.click(top("launch"));
+    await user.click(onceBtn());
+    await user.click(within(editor()).getByRole("button", { name: "Pool" }));
+    await user.click(within(drawer()).getByRole("button", { name: "Ask", pressed: false }));
+    expect(drawer().querySelector('[data-model="ask"]')).toHaveTextContent("Ask: Claude · sonnet (board setting)");
+    await user.type(screen.getByRole("textbox", { name: "Question about the board, or work to launch in a project" }), "Why?{Enter}");
+    expect(ask).toHaveBeenCalledWith("Why?");
+  });
+});
