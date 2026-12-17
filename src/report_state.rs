@@ -190,7 +190,7 @@ pub fn due_by_owner(reports: &[(String, NewIssue)], now: Timestamp) -> Vec<(Stri
         }
     }
     for reports in owners.values_mut() {
-        reports.sort_by(|a, b| (a.report.github.last_read(), a.key).cmp(&(b.report.github.last_read(), b.key)));
+        reports.sort_by_cached_key(|d| (d.report.github.last_read().or_else(|| parse_ts(&d.report.at)), d.key));
     }
     owners.into_iter().collect()
 }
@@ -701,6 +701,24 @@ mod tests {
             applied(r, &read_at("acme/widgets", number, "2026-11-17T13:30:00Z", ReadOutcome::Failed));
         }
         assert_eq!(asked(&first_plan(&due_by_owner(&reports, now))), ["acme/widgets#1"]);
+    }
+
+    #[test]
+    fn newer_reports_never_starve_one_that_has_waited_longer() {
+        let mut reports: Vec<(String, NewIssue)> = (1..=ASKS_PER_PASS as u64)
+            .map(|n| keyed("acme/widgets", n))
+            .map(|(k, mut r)| {
+                r.at = "2026-11-17T12:30:00Z".into();
+                (k, r)
+            })
+            .collect();
+        reports.push(keyed("acme/zebra", 1));
+        let mut reread = keyed("acme/zebra", 2);
+        applied(&mut reread.1, &read_at("acme/zebra", 2, "2026-11-17T12:10:00Z", ReadOutcome::Failed));
+        reports.push(reread);
+        let p = first_plan(&due_by_owner(&reports, ts("2026-11-17T13:00:00Z")));
+        assert_eq!(asked(&p)[..2], ["acme/zebra#1", "acme/zebra#2"], "filed, then read, before the others came");
+        assert_eq!(p.asks.len(), ASKS_PER_PASS);
     }
 
     #[test]
