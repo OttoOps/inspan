@@ -474,7 +474,7 @@ test("jumps from an offered next item to its launch card in Needs you", async ({
   await expect(answer).toBeFocused();
 });
 
-test("returns through a chained jump on Dispatch before it returns to Queue", async ({ page, isMobile }) => {
+test("returns through a chained jump on Dispatch before it returns to Queue, after Forward too", async ({ page, isMobile }) => {
   test.skip(isMobile, "Issues in progress sits beside Needs you on the desktop workbench");
   const gate = { ...gateCards(1)[0], id: "c1", label: "widgets#13", ticket: "th-widgets-13", text: "Merge https://github.com/acme/widgets/pull/82 at d4db97c?" };
   const at = new Date().toISOString();
@@ -489,6 +489,9 @@ test("returns through a chained jump on Dispatch before it returns to Queue", as
   await expect(pane(page, "needs").locator('article.nc[data-card="c1"]')).toBeFocused();
   await page.goBack();
   await expect(page).toHaveURL(/#dispatch$/);
+  await expect(view).toBeFocused();
+  await page.goForward();
+  await page.goBack();
   await expect(view).toBeFocused();
   await page.goBack();
   await expect(page).toHaveURL(/#queue$/);
