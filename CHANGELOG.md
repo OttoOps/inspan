@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.100.0](https://github.com/OttoOps/inspan/compare/v0.99.0...v0.100.0) - 2026-12-17
+
+### Added
+
+- *(web)* name why each run member waits
+- *(flow)* serve ticket and epic issue nodes
+- expose launch model overrides in board API
+- *(web)* preview epic or lane runs from Plan work
+- build a Jira map's child and edge graph
+- add typesafe.ask sandbox namespace
+- add the typesafe.sandbox opt-in
+
+### Fixed
+
+- *(web)* read run member waits as the queue does
+- keep a stale read's gaps in a map graph
+- read Flow lines in Jira task lists
+- keep whole lines when a cut ends a line
+- keep old-shape answers out of request opens
+- close map graph review round 3 findings
+- close map graph review round 2 findings
+- address map graph review findings
+
+### Other
+
+- describe Held, launching and stale waits
+- explain Flow run member wait lines
+- name the noformat rule for ADF code blocks
+- tighten the Jira map graph docs
+- document typesafe.ask and agent access
+
 ## [0.99.0](https://github.com/OttoOps/inspan/compare/v0.98.0...v0.99.0) - 2026-12-17
 
 ### Added
