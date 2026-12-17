@@ -813,6 +813,37 @@ describe("This launch only", () => {
     expect(launch).toHaveBeenLastCalledWith(["acme/widgets#5"]);
   });
 
+  it("lets an effort a refresh removed go back to the model's default, keeping the instance and model", async () => {
+    const user = userEvent.setup();
+    let current: ModelsData = MODELS;
+    const launch = launched([ok4]);
+    const { store } = await setup({ launch, models: vi.fn(async () => current) });
+    await user.click(top("launch"));
+    await user.type(issues(), "acme/widgets#4");
+    await user.click(onceBtn());
+    await user.click(role("Worker"));
+    await user.click(within(editor()).getByRole("button", { name: "Specific model" }));
+    await user.selectOptions(within(editor()).getByLabelText("Worker instance"), "codex-1");
+    await user.selectOptions(within(editor()).getByLabelText("Worker effort"), "medium");
+    current = { ...MODELS, modelsRev: 2, providers: [MODELS.providers![0]!, { id: "codex-1", models: [{ id: "gpt-5", efforts: [] }] }] };
+    await act(async () => store.refreshModels());
+    expect(badge("Worker")).toHaveAccessibleName("Worker model: unavailable, this launch only");
+    await user.selectOptions(within(editor()).getByLabelText("Worker effort"), "Default");
+    expect(badge("Worker")).toHaveAccessibleName("Worker model: gpt-5, this launch only");
+    await user.click(go());
+    expect(launch).toHaveBeenCalledWith(["acme/widgets#4"], { worker: { mode: "model", provider: "codex-1", model: "gpt-5" } });
+  });
+
+  it("says which issues have no known inherited model yet", async () => {
+    const user = userEvent.setup();
+    await setup({ launch: launched([ok4]) });
+    await user.click(top("launch"));
+    await user.type(issues(), "acme/widgets#4\nfix the flaky login test");
+    await user.click(onceBtn());
+    await user.click(within(editor()).getByRole("button", { name: "Pool" }));
+    expect(within(editor()).getByText("fix the flaky login test: needs a project before its model is known.")).toBeInTheDocument();
+  });
+
   it("shows a refused explicit Ticket as a failure and keeps the choice to change", async () => {
     const user = userEvent.setup();
     const models = vi.fn(async () => MODELS);

@@ -243,6 +243,7 @@ describe("launchBadge", () => {
       tip: ["Worker launches", "Without a repo override: Claude · claude-opus-5-5 · high · default", "PROJ-7: needs a project before its model is known"],
       override: false,
       status: null,
+      unknown: "PROJ-7: needs a project before its model is known",
     });
   });
 

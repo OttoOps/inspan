@@ -21,6 +21,7 @@ export interface Badge {
   override: boolean;
   status: BadgeStatus;
   temp?: true;
+  unknown?: string;
 }
 
 const ROLES: Record<LaunchRole, { name: string; title: string }> = {
@@ -152,7 +153,10 @@ export function launchBadge(role: LaunchRole, refs: readonly string[], picks: Re
     const more = rows.length > LISTED_OVERRIDES ? [`${rows.length - LISTED_OVERRIDES} more ${d.launchOverrides ? "" : "repo "}overrides in Settings`] : [];
     badge = { ...head, summary: badgeSummary(base, d), tip: [r.title, ...choiceLines(base, d), ...rows.slice(0, LISTED_OVERRIDES), ...more], override: false, status: statusOf([base]) };
   }
-  if (pending.length) badge.tip.push(`${pending.join(", ")}: needs a project before its model is known`);
+  if (pending.length) {
+    badge.unknown = `${pending.join(", ")}: needs a project before its model is known`;
+    badge.tip.push(badge.unknown);
+  }
   if (refs.length && d.projectsError) {
     badge.tip.push(`Repo overrides unknown: could not load T3 projects: ${d.projectsError}`);
     badge.status = "error";
