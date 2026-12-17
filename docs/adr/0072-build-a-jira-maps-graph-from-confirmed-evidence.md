@@ -51,7 +51,8 @@ Chosen option 1, through `Wf::jira_map_graph(ref, asker)`.
   that is the map, or a link that calls it the map's child. A native parent
   that is another issue, such as an epic, is Jira's hierarchy and contradicts
   nothing, unless the map holds the candidate as a subtask. A description the
-  read cut short is read without its last line, which may end inside a key.
+  read cut short mid-line is read without that line, which may end inside a
+  key, and without any closing fence or `{noformat}` line after it.
 - **Edges.** A child depends on each issue its description lists as a
   blocker, in a Flow block or a plain `Blocked by:` line, and on each issue a
   link says blocks it ("is blocked by", "depends on", or the `Blocks` type).

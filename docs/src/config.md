@@ -1374,7 +1374,7 @@ only when that read names the map, on the same site: a `Part of` line or a
 Flow `Parent:` in its description, a native parent field that is the map, or
 an "is child of" link to it. The map's related work, its other links and keys
 in code or `{code}` blocks are never candidates. A description the read cut
-short loses its last line, so half a key names no issue.
+short mid-line loses that line, so half a key names no issue.
 
 A child depends on each issue its description lists under `Blocked by`, in a
 Flow block or a plain line, and on each issue an "is blocked by" or "depends
