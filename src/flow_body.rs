@@ -293,7 +293,53 @@ fn fence_close(cursor: &LineCursor<'_>, open_ch: u8, open_len: usize) -> bool {
     bytes[len..].iter().all(|b| *b == b' ' || *b == b'\t' || *b == b'\r')
 }
 
-fn find_inline_code_end(bytes: &[u8], start: usize) -> Option<(usize, usize)> {
+#[derive(Default)]
+pub(crate) struct FenceTracker {
+    containers: Vec<Container>,
+    fence: Option<ActiveFence>,
+}
+
+impl FenceTracker {
+    pub(crate) fn in_code(&mut self, line: &str) -> bool {
+        if let Some(active) = self.fence.as_ref() {
+            let (matched, cursor) = match_containers(line, &active.containers);
+            if matched == active.containers.len() {
+                if fence_close(&cursor, active.ch, active.len) {
+                    self.containers = active.containers.clone();
+                    self.fence = None;
+                }
+                return true;
+            }
+            self.containers = active.containers[..matched].to_vec();
+            self.fence = None;
+        }
+        if line.trim().is_empty() {
+            return false;
+        }
+        let (matched, mut cursor) = match_containers(line, &self.containers);
+        self.containers.truncate(matched);
+        loop {
+            if cursor.consume_quote() {
+                self.containers.push(Container::Quote);
+                continue;
+            }
+            if let Some(content_col) = cursor.consume_list_marker() {
+                self.containers.push(Container::ListItem { content_col });
+                continue;
+            }
+            break;
+        }
+        if !cursor.is_blank()
+            && let Some((ch, len)) = fence_open(&cursor)
+        {
+            self.fence = Some(ActiveFence { containers: self.containers.clone(), ch, len });
+            return true;
+        }
+        false
+    }
+}
+
+pub(crate) fn find_inline_code_end(bytes: &[u8], start: usize) -> Option<(usize, usize)> {
     let mut i = start;
     while i < bytes.len() && bytes[i] == b'`' {
         i += 1;
@@ -459,7 +505,7 @@ fn phase_title_end(tail: &str, after_label: usize) -> usize {
         .map_or(after_label, |close| tail.len() - quoted.len() + 1 + close + 1)
 }
 
-fn parse_heading(line: &str) -> Option<(usize, &str)> {
+pub(crate) fn parse_heading(line: &str) -> Option<(usize, &str)> {
     let bytes = line.as_bytes();
     let mut i = 0;
     while i < bytes.len() && i < 3 && bytes[i] == b' ' {
@@ -492,7 +538,7 @@ fn is_dep_heading(title: &str) -> bool {
     matches!(norm.as_str(), "dependencies" | "depends on" | "blockers" | "blocked by" | "blocked-by" | "prerequisites")
 }
 
-fn is_placeholder(s: &str) -> bool {
+pub(crate) fn is_placeholder(s: &str) -> bool {
     let lower =
         s.trim().trim_matches(|c| matches!(c, '`' | '"' | '\'' | '(' | ')' | '_' | '*')).trim().to_ascii_lowercase();
     matches!(lower.as_str(), "" | "none" | "-" | "--" | "—" | "–" | "n/a" | "na" | "nothing" | "no response")
@@ -548,7 +594,7 @@ fn unwrap_bold_key(s: &str) -> String {
     s.to_string()
 }
 
-fn split_flow_kv(s: &str) -> Option<(String, &str)> {
+pub(crate) fn split_flow_kv(s: &str) -> Option<(String, &str)> {
     let trimmed = s.trim();
     if let Some(rest) = trimmed.strip_prefix("**").or_else(|| trimmed.strip_prefix("__")) {
         let marker = &trimmed[..2];
@@ -571,7 +617,7 @@ fn split_flow_kv(s: &str) -> Option<(String, &str)> {
     Some((key, val.trim()))
 }
 
-fn strip_wrappers(s: &str) -> &str {
+pub(crate) fn strip_wrappers(s: &str) -> &str {
     let mut cur = s.trim();
     loop {
         let next = cur
@@ -588,7 +634,7 @@ fn strip_wrappers(s: &str) -> &str {
     }
 }
 
-fn parse_touches_items(raw: &str, out: &mut Vec<String>) {
+pub(crate) fn parse_touches_items(raw: &str, out: &mut Vec<String>) {
     for part in raw.split([',', ';']) {
         let p = strip_wrappers(part).trim();
         if !p.is_empty() && !is_placeholder(p) && !out.iter().any(|x| x == p) {
@@ -597,7 +643,7 @@ fn parse_touches_items(raw: &str, out: &mut Vec<String>) {
     }
 }
 
-fn is_boundary_before(bytes: &[u8], idx: usize) -> bool {
+pub(crate) fn is_boundary_before(bytes: &[u8], idx: usize) -> bool {
     if idx == 0 {
         return true;
     }
@@ -605,7 +651,7 @@ fn is_boundary_before(bytes: &[u8], idx: usize) -> bool {
     !prev.is_ascii_alphanumeric() && !matches!(prev, b'/' | b'-' | b'_' | b'.' | b'&')
 }
 
-fn is_boundary_after(bytes: &[u8], idx: usize) -> bool {
+pub(crate) fn is_boundary_after(bytes: &[u8], idx: usize) -> bool {
     match bytes.get(idx) {
         None => true,
         Some(b) => !b.is_ascii_alphanumeric() && *b != b'_' && *b != b'-',
