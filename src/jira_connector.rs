@@ -86,8 +86,8 @@ fn self_elsewhere(issue: &Value, site: &str) -> Option<String> {
 }
 
 fn self_other_issue(issue: &Value) -> Option<String> {
-    let link = issue["self"].as_str()?;
-    let named = link.trim_end_matches('/').rsplit('/').next()?;
+    let link = reqwest::Url::parse(issue["self"].as_str()?).ok()?;
+    let named = link.path_segments()?.rfind(|p| !p.is_empty())?;
     let key = issue["key"].as_str()?;
     let id = issue["id"].as_str();
     let same = named.eq_ignore_ascii_case(key)
@@ -254,7 +254,8 @@ impl Wf {
             queued: self.now(),
             allow_closed: false,
         };
-        let queued = self.store.jira_request_queue(&req.id, &wake, self.clock.now().as_millisecond())?;
+        let at = self.clock.now().as_millisecond();
+        let queued = self.store.jira_request_queue(&req.id, req.handle.as_deref(), &wake, at)?;
         Ok(queued.then_some(handle))
     }
 

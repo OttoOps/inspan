@@ -663,10 +663,12 @@ impl Wf {
         }
         self.forget_jira_unless(&target.id, &via);
         let rebound = jira.bind(to).await;
+        let reloads = self.config_lock.lock().await;
         let settled = rebound == bound && !seen.has_changed().unwrap_or(true);
         if settled {
             self.forget_connector(&target.id)?;
         }
+        drop(reloads);
         let read = self.judge_jira(&target, Via::Cli, settled.then_some((via.as_str(), seq)), fetched);
         if !settled {
             self.forget_jira_before(&target.id, seq);
