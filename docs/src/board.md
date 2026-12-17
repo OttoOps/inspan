@@ -1351,13 +1351,14 @@ choices. Everything works by tap and keyboard, with no hover.
 The choices apply to every line of that launch and are kept with each line:
 a line the board's model resolves later, and the answer you give to a line's
 clarifying question, launch with the pair the line was sent with, even after
-the editor has moved on. A launch with no failed line clears the choices
-along with the box, and so does closing the drawer, so the next launch uses
-your saved settings. A launch you asked for while dictation was still
-transcribing keeps the choices you had when you asked. If you edit the
-issues before the transcript comes in, nothing launches until you press
-Launch again.
-Neither ever writes to `workflow.json`, `config.json`, `.inspan.json` or
+the editor has moved on. A launch with no failed line clears the choices it
+was sent with, unless you changed them since, and so does closing the
+drawer, so the next launch uses your saved settings. A launch you asked for
+while dictation was still transcribing keeps the choices you had when you
+asked. If the issues change before the transcript comes in, whether you type
+or a Flow queue or graph row's Launch action adds an issue, nothing launches
+until you press Launch again.
+None of this writes to `workflow.json`, `config.json`, `.inspan.json` or
 `AGENTS.md`.
 
 An explicit choice is never swapped for another model. When the models
