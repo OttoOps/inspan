@@ -77,9 +77,11 @@ Chosen option 1, through `Wf::jira_map_graph(ref, asker)`.
   their markers and nesting, task items as checkboxes, and inline code in
   backticks, and puts a block card on its own line. A code block becomes a
   fenced block, which the parser skips, except one with no language whose
-  first line is a Flow heading. That is what Jira makes of a wiki Flow block
-  kept in `{noformat}`, so it becomes a `{noformat}` block again, which the
-  parser reads as it reads one in wiki markup. An answer a Jira connector gave
+  first line is a Flow heading and whose text holds no `{noformat}`. That is
+  what Jira makes of a wiki Flow block kept in `{noformat}`, which can't hold
+  that word, because the first `{noformat}` in it closes the block. Such a
+  code block becomes a `{noformat}` block again, which the parser reads as it
+  reads one in wiki markup. An answer a Jira connector gave
   an earlier build holds the old flattening, so the next read drops it and
   asks the connector again, and serves it neither fresh nor stale.
 
