@@ -103,6 +103,7 @@ function Facet({ ctl, fkey, name, known, open, setOpen }: FacetProps) {
           ref={input}
           type="text"
           className="fb-find"
+          data-view-state=""
           autoComplete="off"
           placeholder={`Find a ${what}`}
           aria-label={`Find a ${what}`}
@@ -496,6 +497,7 @@ export function FilterBar() {
             id={searchId}
             type="search"
             className="fb-q"
+            data-view-state=""
             placeholder="Search tickets, cards and activity (/)"
             aria-label="Search the board"
             aria-keyshortcuts="/"
