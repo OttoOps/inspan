@@ -258,6 +258,7 @@ test("holds back a dictated launch when the Flow queue adds an issue before the 
   const row = page.locator('.fq-row[data-key="acme/widgets#3"]');
   await row.scrollIntoViewIfNeeded();
   await row.getByRole("link", { name: "Open issue widgets#3 on GitHub" }).focus();
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   await page.keyboard.press("Shift+F10");
   await page.getByRole("menuitem", { name: "Launch a ticket for widgets#3" }).click();
   await expect(box).toHaveValue(/acme\/widgets#3/);
