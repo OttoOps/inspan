@@ -44,9 +44,11 @@ Chosen: put the report back when its launch ends unjoined, and read launched
 reports whose ticket finished.
 
 - **A launch that ends unjoined.** When a board launch ends before its thread
-  joins, the launched report goes back on New issues under its first id,
-  with everything ADR 0069 keeps, unless another open ticket or launch names
-  the same issue. That covers a drop by hand, a drop by `inspan doctor
+  joins, the report it took off the list goes back on New issues under its
+  first id, with everything ADR 0069 keeps, unless another open ticket or
+  launch names the same issue. That is the report launched last at the
+  issue's address, unless a read showed it was another issue than the one
+  the launch names. That covers a drop by hand, a drop by `inspan doctor
   --repair`, and a drop because the thread was archived, deleted, settled or
   ended badly. A retry puts its new launch in place first, so its report
   stays launched. The board
@@ -76,7 +78,9 @@ reports whose ticket finished.
   owner's turn with the reports the list shows, oldest read first.
 - Bad: a reopen more than 30 days after the close doesn't bring the report
   back, and neither does a close and a reopen that both fall between two
-  reads. Reporting the issue again still does.
+  reads. Reporting the issue again doesn't either, because the issue's
+  finished ticket still answers a new report of it, so the way back is to
+  launch the issue again, which only an open ticket or launch refuses.
 - Bad: the first read after a ticket finishes can wait up to 6 hours after
   the report's last read.
 - Neutral: `inspan doctor --repair` runs without the service, so it checks
