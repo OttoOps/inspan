@@ -6,7 +6,7 @@
 .md-sec code.mono { font-family: var(--mono); font-size: 12px; }
 .md-cur { font-size: 12px; line-height: 16px; color: var(--fg-2); overflow-wrap: anywhere; }
 .md-cur.bad { color: var(--fail); }
-.md-sec .rwarn { display: inline-flex; align-items: center; gap: var(--sp-xs); color: var(--ochre-text); font-weight: 500; }
+.md-sec .rwarn, .md-targets .rwarn { display: inline-flex; align-items: center; gap: var(--sp-xs); color: var(--ochre-text); font-weight: 500; }
 .md-modes { display: inline-flex; gap: 0; justify-self: start; }
 .md-modes .pbtn { border-radius: 0; color: var(--fg-2); height: 28px; }
 .md-modes .pbtn:first-child { border-radius: var(--r-md) 0 0 var(--r-md); }

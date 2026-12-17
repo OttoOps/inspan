@@ -8,10 +8,25 @@ import {
   providerChoice,
   settle,
   type Choice,
+  type Line,
   type ModelsData,
   type PickerForm,
   type PickerMode,
 } from "./models";
+
+export function LineText({ line }: { line: Pick<Line, "text" | "warn"> }) {
+  if (!line.warn) return <>{line.text}</>;
+  return (
+    <>
+      {line.text}
+      {" · "}
+      <span className="rwarn" data-part="reserve">
+        <span className="rdot" data-status="reserve" aria-hidden="true" />
+        {line.warn}
+      </span>
+    </>
+  );
+}
 
 interface Props {
   data: ModelsData | null;

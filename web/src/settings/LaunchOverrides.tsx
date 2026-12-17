@@ -4,10 +4,10 @@ import { ApiError } from "../api/errors";
 import type { LaunchChoice } from "../api/generated/LaunchChoice";
 import type { OverrideTarget } from "../api/generated/OverrideTarget";
 import { badgeSummary } from "../launch/badges";
-import { formatModelChoice, sourceLabel } from "../launch/refs";
+import { formatModelChoice, reserveNote, sourceLabel } from "../launch/refs";
 import { useBoardStore } from "../store/react";
 import { configForm, overrideProblem, savePayload, settle, type ModelsData, type PickerForm } from "./models";
-import { PickerFields } from "./PickerFields";
+import { LineText, PickerFields } from "./PickerFields";
 import { stashTake, useAuthStash } from "./stash";
 
 const roles = ["ticket", "worker"] as const;
@@ -69,8 +69,18 @@ interface Props {
   applied: (reply: unknown) => ModelsData | null;
 }
 
-function choice(value: LaunchChoice, data: ModelsData) {
-  return `${value.error || formatModelChoice(value, data)} · ${sourceLabel(value.source)}`;
+function choice(value: LaunchChoice, data: ModelsData, compact = false) {
+  const text = compact ? badgeSummary(value, data) : `${value.error || formatModelChoice(value, data)} · ${sourceLabel(value.source)}`;
+  if (value.error || value.mode === "pool" || value.status !== "reserve") return text;
+  let warn = "At reserve";
+  if (!compact) {
+    const choices = [data.ticket, data.worker, data.ask, ...(data.repoOverrides ?? []), ...(data.workerRepoOverrides ?? [])];
+    const usage = choices.find((c) => value.instanceId && c?.instanceId === value.instanceId && c.status === "reserve" && c.mode !== "pool");
+    const note = reserveNote(usage);
+    if (note) warn = `At reserve: ${note}`;
+    else if (value.reason) warn = `At reserve · ${value.reason}`;
+  }
+  return <LineText line={{ text, warn }} />;
 }
 
 function RoleEditor({
@@ -242,7 +252,7 @@ export function LaunchOverrides({ data, keep, applied }: Props) {
                     <small>
                       {names[role]} · {drafts[`${row}:${role}`] ? "Unsaved" : saved ? "Personal" : "Inherited"}
                     </small>
-                    {badgeSummary(effective, data)}
+                    {choice(effective, data, true)}
                   </span>
                 );
               })}

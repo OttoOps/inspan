@@ -429,8 +429,44 @@ describe("launch overrides", () => {
     expect(screen.queryByText("Clear worker")).toBeNull();
   });
 
-  it("omits owner-only controls in the models-only dialog", async () => {
-    await setup({ full: false }, {}, view);
-    expect(screen.queryByText(/Repository and project overrides/)).toBeNull();
+  it("shows direct reserve warnings on the row and in the editor without blocking saves", async () => {
+    const user = userEvent.setup();
+    const low = choice({ ...checked, source: "user project override", status: "reserve", reason: "inside its 10% reserve with 6% left" });
+    const pool = choice({ ...low, mode: "pool", pool: "fast" });
+    const project = target("project", "p2", { label: entry.label, ticket: role(choice(), low), worker: role(choice(), pool) });
+    const repo = target("repo", "acme/widgets", { ticket: role(choice({ ...low, error: "Model unavailable" })) });
+    await setup({}, {}, models({
+      launchOverrides: { targets: [project, repo], problems: [] },
+      repoOverrides: [{ ...low, title: "widgets", projectId: "p2", usageLeft: 6, reserve: 10 }],
+    }));
+    await user.click(screen.getByText("Repository and project overrides (2)"));
+    const row = screen.getByRole("button", { name: /widgets · p2/ });
+    expect(within(row).getByText("At reserve")).toBeVisible();
+    expect(screen.getByRole("button", { name: /^acme\/widgets/ })).not.toHaveTextContent("At reserve");
+    await user.click(row);
+    const warning = ticket().getByText("At reserve: 6% left, 10% reserve");
+    expect(warning.querySelector('[data-status="reserve"]')).toBeInTheDocument();
+    expect(ticket().getByText("Save ticket")).toBeEnabled();
+    expect(screen.getByRole("group", { name: "Worker" })).not.toHaveTextContent("At reserve");
+    expect(sec("Ticket launches")).not.toHaveTextContent("user project override");
+  });
+
+  it("uses the server's reserve reason when the instance has no usage entry in the global pickers", async () => {
+    const user = userEvent.setup();
+    const low = choice({ ...checked, status: "reserve", reason: "inside its 10% reserve with 5% left" });
+    const repo = target("repo", "acme/widgets", { ticket: role(low) });
+    await setup({}, {}, models({ launchOverrides: { targets: [repo], problems: [] } }));
+    await user.click(screen.getByText("Repository and project overrides (1)"));
+    await user.click(screen.getByRole("button", { name: /^acme\/widgets/ }));
+    expect(ticket().getByText(/inside its 10% reserve with 5% left/)).toBeVisible();
+  });
+
+  it("keeps both override lists read-only in the models-only dialog", async () => {
+    const worker = { projectId: "p2", title: "Tools", source: "user project override", mode: "pool", pool: "mix" };
+    await setup({ full: false }, {}, { ...view, workerRepoOverrides: [worker] });
+    expect(screen.queryByText(/Repository and project overrides \(/)).toBeNull();
+    expect(sec("Ticket launches")).toHaveTextContent("widgets (acme/widgets): repo sets Codex · gpt");
+    expect(sec("Worker launches")).toHaveTextContent("Tools: user project override sets pool mix");
+    expect(screen.queryByRole("button", { name: "Save ticket" })).toBeNull();
   });
 });

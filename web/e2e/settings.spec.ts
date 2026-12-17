@@ -448,7 +448,7 @@ async function serveOverrides(page: Page) {
     ["project:gone:ticket", choice({ source: "user project override", error: "Retired model unavailable" })],
   ]);
   const defaults = { ticket: choice(MODELS.ticket), worker: choice() };
-  const checked = choice({ ...MODELS.ticket, effort: "low", source: ".inspan.json" });
+  const checked = choice({ ...MODELS.ticket, effort: "low", source: ".inspan.json", status: "reserve", reason: "inside its 10% reserve with 6% left" });
   function view() {
     const repo = target("repo", remote.path, { projects: projects.slice(0, 2) });
     const targets = projects.map(({ id, title, remote }) => target("project", id, {
@@ -469,6 +469,7 @@ async function serveOverrides(page: Page) {
     targets.push(repo, target("repo", "other/widgets"), target("repo", "gitlab.example/acme/widgets"));
     return {
       ...MODELS, ...defaults, projects, modelsRev: rev, modelsSession: session,
+      repoOverrides: targets.slice(0, 2).map((t) => ({ ...t.ticket.effective, projectId: t.key, title: t.title, repo: t.repo, usageLeft: 6, reserve: 10 })),
       pools: [{ name: "fast", strategy: "first", members: [{ instanceId: "codex-a" }] }],
       launchOverrides: { targets, problems: [] },
     };
@@ -517,6 +518,8 @@ test("edits launch defaults by origin and project and updates both badges live",
   await expect(row(/^other\/widgets/)).toBeVisible();
   await expect(row(/^gitlab.example\/acme\/widgets/)).toBeVisible();
   await expect(ticket.getByText(/Checked in .*read-only/)).toBeVisible();
+  await expect(row(/· next/).getByText("At reserve")).toBeVisible();
+  await expect(ticket.getByText("At reserve: 6% left, 10% reserve")).toBeVisible();
   await expect(worker.getByText(/Profile docs/)).toBeVisible();
   await expect(ticket.getByText("Clear ticket")).toHaveCount(0);
   await ticket.getByLabel("Effort").selectOption("high");
