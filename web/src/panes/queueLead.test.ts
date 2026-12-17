@@ -12,7 +12,7 @@ function lead(v: FlowView | null, over: Partial<LeadInput> = {}) {
   return leadOf({ read: true, flowOn: true, v, error: null, cards: [], ...all, ...over });
 }
 
-const member = (n: number, why: string): RunEntry => ({ status: "ready", why, id: `acme/widgets#${n}`, repo: "acme/widgets", number: n, label: `widgets#${n}`, url: "", title: "" });
+const member = (n: number): RunEntry => ({ status: "ready", why: "Waits for a free run slot", id: `acme/widgets#${n}`, repo: "acme/widgets", number: n, label: `widgets#${n}`, url: "", title: "" });
 
 describe("queue landing summary", () => {
   it("names the next ready issue and its slot", () => {
@@ -29,26 +29,38 @@ describe("queue landing summary", () => {
     expect(lead(v, { cards: [offer] })).toMatchObject({ kind: "next", card: "c9", line: "Offered a free slot. Answer its launch card in Needs you." });
   });
 
-  it("follows the scheduler past paused runs and when launch is off", () => {
+  it("follows the scheduler: active runs first, then free issues, past paused runs", () => {
     const v = flowView({ free: 1, launch: "auto", queue: [issue(1), issue(2), issue(3)] });
-    const held = { ...v, runs: [run("p", "paused", { members: [member(1, "Waits for a free run slot")] }), run("a", "active", { members: [member(2, "Starts now")] })] };
-    expect(lead(held)).toMatchObject({ kind: "next", line: "Starts now, as part of the lane a run." });
-    expect(lead(held).next?.number).toBe(2);
-    const first = lead({ ...v, runs: [run("p", "paused", { members: [member(1, "")] })] });
-    expect(first).toMatchObject({ kind: "next", line: "Ready, with a flow slot free." });
-    expect(first.next?.number).toBe(2);
-    const busy = lead({ ...v, runs: [run("a", "active", { members: [{ ...member(3, "Starts now"), status: "start" }] })] });
-    expect(busy).toMatchObject({ line: "Ready, and waits for a flow slot to open." });
-    expect(busy.next?.number).toBe(1);
-    expect(lead({ ...v, runs: [run("p", "paused", { members: [member(1, ""), member(2, ""), member(3, "")] })] })).toMatchObject({
+    const active = (members: RunEntry[], slots = 1) => run("a", "active", { slots, members });
+    const runFirst = lead({ ...v, runs: [active([member(2)])] });
+    expect(runFirst).toMatchObject({ kind: "next", line: "Ready, with a slot free in the lane a run." });
+    expect(runFirst.next?.number).toBe(2);
+    const full = lead({ ...v, runs: [active([member(2), { ...member(4), status: "running" }])] });
+    expect(full).toMatchObject({ line: "Ready, with a flow slot free." });
+    expect(full.next?.number).toBe(1);
+    const none = lead({ ...v, free: 0, queue: [issue(2)], runs: [active([member(2)])] });
+    expect(none).toMatchObject({ line: "Ready, and waits for a free slot in the lane a run." });
+    const stalled = lead({ ...v, runs: [active([{ ...member(1), status: "stalled" }])] });
+    expect(stalled.next?.number).toBe(2);
+    const pausedFirst = lead({ ...v, runs: [run("p", "paused", { members: [member(1)] })] });
+    expect(pausedFirst).toMatchObject({ kind: "next", line: "Ready, with a flow slot free." });
+    expect(pausedFirst.next?.number).toBe(2);
+    expect(lead({ ...v, runs: [run("p", "paused", { members: [member(1), member(2), member(3)] })] })).toMatchObject({
       kind: "paused",
-      line: "Nothing can start yet: all 3 ready issues belong to a paused run.",
+      line: "Nothing can start yet: all 3 ready issues are held by a paused flow run.",
       next: null,
     });
-    expect(lead({ ...v, runs: [run("d", "done", { members: [member(1, "Done")] })] }).next?.number).toBe(1);
+    expect(lead({ ...v, runs: [run("d", "done", { members: [member(1)] })] }).next?.number).toBe(1);
     const off = lead({ ...v, launch: "off" });
     expect(off).toMatchObject({ kind: "manual", line: "Ready, but launch is off, so nothing starts on its own. Plan work launches it now.", card: null });
     expect(off.next?.number).toBe(1);
+  });
+
+  it("tells a filter that matches only paused work from no match", () => {
+    const v = flowView({ free: 1, queue: [issue(1), issue(2)], runs: [run("p", "paused", { members: [member(1)] })] });
+    const only1: Partial<LeadInput> = { filtering: true, match: (i) => i.number === 1, count: (n, total) => `${n}/${total}` };
+    expect(lead(v, only1)).toMatchObject({ kind: "paused", line: "Nothing can start yet: the ready issues that match the filter are held by a paused flow run." });
+    expect(lead(v, { ...only1, match: () => false }).kind).toBe("nomatch");
   });
 
   it("marks a stale read", () => {

@@ -30,6 +30,7 @@ interface Origin {
   token: string;
   pane: string;
   scope: string;
+  home: boolean;
   ask: string;
   el: HTMLElement;
   root: HTMLElement;
@@ -37,7 +38,7 @@ interface Origin {
   max: WorkbenchController | null;
 }
 
-let origin: Origin | null = null;
+let origins: Origin[] = [];
 let listening = false;
 let seq = 0;
 
@@ -53,7 +54,7 @@ function returnTo(o: Origin): void {
   if (o.root.isConnected) o.max?.maximize(o.pane);
   let left = JUMP_FRAMES;
   const land = () => {
-    const pane = document.querySelector(o.scope);
+    const pane = document.querySelector<HTMLElement>(o.scope);
     const same = pane ? [...pane.querySelectorAll<HTMLElement>("[data-ask]")].find((x) => x.dataset.ask === o.ask) : undefined;
     const to = [o.el, same].find(shown);
     if (to && focusFirst(to)) {
@@ -61,16 +62,17 @@ function returnTo(o: Origin): void {
       return;
     }
     if (left-- > 0) requestAnimationFrame(land);
-    else focusFirst(rowIn(pane));
+    else focusFirst(rowIn(pane), o.home ? pane : null);
   };
   requestAnimationFrame(land);
 }
 
 function onPop(): void {
-  const o = origin;
-  if (!o || stateOf()[ASK_MARK] === o.token) return;
-  origin = null;
-  returnTo(o);
+  const at = stateOf()[ASK_MARK];
+  const i = typeof at === "string" ? origins.findIndex((o) => o.token === at) : -1;
+  if (typeof at === "string" && i < 0) return;
+  const o = origins.splice(i + 1)[0];
+  if (o) returnTo(o);
 }
 
 function remember(o: Omit<Origin, "token">): void {
@@ -80,14 +82,20 @@ function remember(o: Omit<Origin, "token">): void {
   }
   const token = `ask-${++seq}`;
   const s = stateOf();
-  const again = typeof s[ASK_MARK] === "string" && origin !== null;
+  const top = origins.at(-1);
+  const chained = typeof s[ASK_MARK] === "string" && top !== undefined;
+  const next = { ...o, token };
   delete s[BACK_MARK];
   try {
-    if (again) window.history.replaceState({ ...s, [ASK_MARK]: token }, "");
-    else window.history.pushState({ ...s, [ASK_MARK]: token }, "");
-    origin = { ...o, token };
+    if (chained && !top.home) {
+      window.history.replaceState({ ...s, [ASK_MARK]: token }, "");
+      origins = [...origins.slice(0, -1), next];
+    } else {
+      window.history.pushState({ ...s, [ASK_MARK]: token }, "");
+      origins = chained ? [...origins, next] : [next];
+    }
   } catch {
-    origin = null;
+    origins = [];
   }
 }
 
@@ -107,7 +115,7 @@ export function useAskJump(say?: (text: string) => void): (card: PlacedCard, fro
       const home = root?.dataset.askHome;
       const pane = home ?? root?.dataset.pane;
       const scope = home ? `[data-ask-home="${home}"]` : `[data-pane="${pane}"]`;
-      if (from && root && pane && pane !== "needs") remember({ pane, scope, ask: card.id, el: from, root, reveal: home ? reveal : (host?.reveal ?? reveal), max: wb?.isMaximized(pane) ? wb : null });
+      if (from && root && pane && pane !== "needs") remember({ pane, scope, home: !!home, ask: card.id, el: from, root, reveal: home ? reveal : (host?.reveal ?? reveal), max: wb?.isMaximized(pane) ? wb : null });
       const key = cardKey(card);
       reveal("needs");
       let left = JUMP_FRAMES;
