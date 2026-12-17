@@ -142,6 +142,7 @@ test("the top bar fits Reload, skill drift and the menu from 360 to 1920 px", as
     const res = await route.fetch();
     await route.fulfill({ response: res, body: (await res.text()).replace("{{VERSION}}", "0.34.0") });
   });
+  await page.addInitScript(() => sessionStorage.setItem("t3board.update.reloaded", "0.35.0"));
   await open(page);
   await expect(page.getByRole("button", { name: /Reload/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /^Skills out of date/ })).toBeVisible();
