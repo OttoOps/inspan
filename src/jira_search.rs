@@ -214,7 +214,11 @@ impl<'a> Gather<'a> {
             End::Broke(why, detail) => {
                 reason = Some(why);
                 gaps.push(Gap::truncated("candidates"));
-                details.push(format!("{detail} on page {}", self.pages + 1));
+                let at = match self.by {
+                    Via::Cli => format!("on page {}", self.pages + 1),
+                    Via::Connector => "on a later page".into(),
+                };
+                details.push(format!("{detail} {at}"));
             }
             End::Cut => {
                 gaps.extend([Gap::truncated("response"), Gap::truncated("candidates")]);

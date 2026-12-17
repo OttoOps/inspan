@@ -72,7 +72,10 @@ Chosen option 1.
   dropped when the link closes or rejoins. The agent pages through the
   search itself and answers through the same `wf.jira.answer` call, with
   `{ request, ref, site, issues, isLast }`, or `httpStatus` or `error`, and
-  sets `isLast` only when Jira said no more issues remain; the
+  sets `isLast` only when Jira said no more issues remain. When a page fails
+  after earlier pages came back, it sends the issues it has with `isLast:
+  false` and that page's `httpStatus` or `error`, so the verdicts below hold
+  for a connector as they do for the CLI; the
   request's `js-` id tells the service it answers a search. The service refuses an
   answer with an issue from another project, a `self` URL on another site or
   for another issue, or over 1 MiB, and keeps the search it makes of an

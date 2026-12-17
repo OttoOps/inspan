@@ -255,9 +255,11 @@ fn search_text(req: &JiraRequest, lead: &str) -> String {
          async () => wf.jira.answer({{ request: \"{id}\", ref: \"{url}\", site: \"{site}\", issues: <the issues Jira found>, isLast: <true only when Jira said it had no more> }})\n\
          Pass each issue's id, key, self and the fields summary and status, at most 1 MiB as JSON. Set isLast to \
          true only when Jira's last page said no more issues remain, and false when you stopped at a limit, left an \
-         issue out, or the connector doesn't say whether more remain. In place of issues and isLast, answer httpStatus 400, \
-         401, 403 or 404 when Jira refuses the search, error \"noConnector\" when you have no approved Jira connector \
-         for {site}, or error \"failed\" when the connector fails. Keep tokens and credentials out of the answer.",
+         issue out, or the connector doesn't say whether more remain. When a page fails after earlier pages came back, \
+         pass the issues you have with isLast false, plus that page's httpStatus or error \"failed\". In place of issues \
+         and isLast, answer httpStatus 400, 401, 403 or 404 when Jira refuses the first page, error \"noConnector\" when \
+         you have no approved Jira connector for {site}, or error \"failed\" when the connector fails on the first \
+         page. Keep tokens and credentials out of the answer.",
         id = req.id,
         key = req.key,
         site = req.site,
@@ -519,12 +521,28 @@ impl Wf {
                     .into();
             return Ok(refused(id, "malformed", detail));
         }
-        let given = [a.issues.is_some(), a.http_status.is_some(), a.error.is_some()];
-        if given.iter().filter(|g| **g).count() != 1 {
-            return Ok(refused(id, "malformed", "give exactly one of issues, httpStatus or error".into()));
+        if a.http_status.is_some() && a.error.is_some() {
+            return Ok(refused(
+                id,
+                "malformed",
+                "give httpStatus or error for the page that failed, never both".into(),
+            ));
+        }
+        let broke = a.http_status.is_some() || a.error.is_some();
+        if a.issues.is_none() && !broke {
+            return Ok(refused(id, "malformed", "give issues, httpStatus or error".into()));
         }
         if a.issues.is_some() != a.is_last.is_some() {
             return Ok(refused(id, "malformed", "isLast goes with issues, and only with issues".into()));
+        }
+        if a.issues.is_some() && broke && a.is_last == Some(true) {
+            let detail = "with issues, httpStatus or error names a later page that failed, so isLast is false".into();
+            return Ok(refused(id, "malformed", detail));
+        }
+        if a.issues.is_some() && matches!(a.error, Some(ConnectorError::NoConnector)) {
+            let detail =
+                "noConnector answers alone; a later page that failed after these issues is error \"failed\"".into();
+            return Ok(refused(id, "malformed", detail));
         }
         if let Some(issues) = &a.issues {
             let size = serde_json::to_vec(issues)?.len();
@@ -569,26 +587,30 @@ impl Wf {
         }
         let prior = self.stored_answer::<JiraSearch>(&map)?.and_then(|(_, answer)| answer.good);
         let now = self.clock.now();
-        let search = match (a.issues, a.is_last, a.http_status, a.error) {
-            (Some(issues), Some(last), ..) => {
+        let failure = match (a.http_status, a.error) {
+            (Some(code), _) => Some(scope.refused(Via::Connector, Fetched::Status(code))),
+            (_, Some(ConnectorError::Failed)) => {
+                Some((Reason::Unreachable, "the agent's Jira connector failed".to_string()))
+            }
+            _ => None,
+        };
+        let search = match (a.issues, failure) {
+            (Some(issues), failure) => {
                 let mut gather = Gather::new(&scope, Via::Connector);
-                if let Err(detail) = gather.take(&issues) {
+                if !issues.is_empty()
+                    && let Err(detail) = gather.take(&issues)
+                {
                     return Ok(refused(id, "wrongSite", detail));
                 }
-                let end = match last {
-                    true => End::Last,
-                    false => End::Stopped("the agent's Jira connector stopped before Jira's last page".into()),
+                let end = match (failure, a.is_last) {
+                    (Some((why, detail)), _) => End::Broke(why, detail),
+                    (None, Some(true)) => End::Last,
+                    (None, _) => End::Stopped("the agent's Jira connector stopped before Jira's last page".into()),
                 };
                 gather.finish(end, now)
             }
-            (_, _, Some(code), _) => {
-                let (reason, detail) = scope.refused(Via::Connector, Fetched::Status(code));
-                scope.inaccessible(reason, detail)
-            }
-            (.., Some(ConnectorError::Failed)) => {
-                scope.inaccessible(Reason::Unreachable, "the agent's Jira connector failed".into())
-            }
-            _ => scope.inaccessible(Reason::NoAccess, self.no_connector(me, &req.site)?),
+            (None, Some((reason, detail))) => scope.inaccessible(reason, detail),
+            (None, None) => scope.inaccessible(Reason::NoAccess, self.no_connector(me, &req.site)?),
         };
         self.keep_answer(id, search, prior)
     }
@@ -639,7 +661,7 @@ impl Wf {
 
     fn keep_answer<T: Kept>(&self, id: &str, read: T, prior: Option<T>) -> Result<Value> {
         let now = self.clock.now();
-        let unreachable = read.reason() == Some(Reason::Unreachable);
+        let unreachable = read.verdict() == Verdict::Inaccessible && read.reason() == Some(Reason::Unreachable);
         let read = match (&prior, unreachable) {
             (Some(good), true) => {
                 let detail = read.detail().unwrap_or_default().to_string();
