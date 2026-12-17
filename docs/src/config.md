@@ -1319,8 +1319,9 @@ a fixed code: `no_key`, `unauthorized` (401), `insufficient_credits` (402),
 `status` for any other HTTP status, a redirect included, and `bad_response`
 for an answer that doesn't match the questions asked or contradicts its own
 probabilities. The detail of an `invalid` error holds only fixed text and, for
-a 422, the schema path and error code of each problem, with a question shown
-by its number, so it never repeats the request's content.
+a 422, the schema path of each problem and its error code when inspan knows
+the code, with a question shown by its number, so it never repeats the
+request's content.
 
 Inspan checks a request before it sends it: at least one question, 1 to 255
 choices for a choice question and 1 to 10 levels for a score question, no more

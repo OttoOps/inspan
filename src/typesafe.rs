@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderMap, RETRY_AFTER};
-use serde::de::{DeserializeSeed, IgnoredAny, MapAccess, Visitor};
+use serde::de::{DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
@@ -46,6 +46,35 @@ const SCHEMA_WORDS: &[&str] = &[
     "false",
     "format",
     "data_base64",
+];
+const ERROR_CODES: &[&str] = &[
+    "missing",
+    "extra_forbidden",
+    "string_type",
+    "string_too_short",
+    "string_too_long",
+    "int_type",
+    "int_parsing",
+    "float_type",
+    "float_parsing",
+    "bool_type",
+    "dict_type",
+    "list_type",
+    "too_short",
+    "too_long",
+    "greater_than",
+    "greater_than_equal",
+    "less_than",
+    "less_than_equal",
+    "literal_error",
+    "union_tag_invalid",
+    "union_tag_not_found",
+    "model_type",
+    "json_invalid",
+    "json_type",
+    "value_error",
+    "finite_number",
+    "enum",
 ];
 const CHOICE_SLACK: f64 = 0.02;
 const SCORE_SLACK: f64 = 0.25;
@@ -258,7 +287,36 @@ impl<'de> Visitor<'de> for Section<'_> {
     type Value = ();
 
     fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        f.write_str("an object")
+        f.write_str("any JSON value")
+    }
+
+    fn visit_bool<E>(self, _: bool) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_i64<E>(self, _: i64) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_u64<E>(self, _: u64) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_f64<E>(self, _: f64) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_str<E>(self, _: &str) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_unit<E>(self) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
+        while seq.next_element::<IgnoredAny>()?.is_some() {}
+        Ok(())
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
@@ -584,8 +642,13 @@ impl Client {
         } else {
             Err(TypesafeError::Disabled)
         };
+        let model = match &result {
+            Ok(answer) => answer.model.clone(),
+            Err(_) if check_model(&model).is_ok() => model,
+            Err(_) => REDACTED.into(),
+        };
         let call = Call {
-            model: result.as_ref().map_or(model, |answer| answer.model.clone()),
+            model,
             kinds: kinds(&ask.questions),
             bytes: progress.bytes,
             status: progress.status,
@@ -617,16 +680,19 @@ impl Client {
         started: Instant,
         progress: &mut Progress,
     ) -> Result<SystemOneResponse, TypesafeError> {
-        let request = build(ask, model)?;
-        let body = serde_json::to_vec(&request).map_err(|_| invalid_request("the request is not valid JSON"))?;
-        progress.bytes = body.len();
-        if body.len() > MAX_BODY_BYTES {
-            return Err(TypesafeError::TooLarge);
-        }
-        let url = self.url(config)?;
-        let key = api_key(config)?;
         let deadline = started + budget(config, ask);
-        let names: Vec<&str> = request.questions.keys().map(String::as_str).collect();
+        let url = self.url(config)?;
+        let prepared = {
+            let (ask, config, model) = (ask.clone(), config.clone(), model.to_string());
+            tokio::task::spawn_blocking(move || prepare(&ask, &config, &model))
+        };
+        let (bytes, prepared) =
+            match tokio::time::timeout(deadline.saturating_duration_since(Instant::now()), prepared).await {
+                Err(_) => return Err(TypesafeError::Timeout),
+                Ok(joined) => joined.map_err(|_| invalid_request("the request could not be prepared"))?,
+            };
+        progress.bytes = bytes;
+        let (request, body, key) = prepared?;
         let mut failures = 0u32;
         loop {
             let remaining = deadline.saturating_duration_since(Instant::now());
@@ -644,18 +710,31 @@ impl Client {
             let left = || deadline.saturating_duration_since(Instant::now());
             let retry = match status {
                 200 => {
-                    let bytes = match tokio::time::timeout(left(), read(response)).await {
-                        Err(_) => return Err(TypesafeError::Timeout),
-                        Ok(bytes) => bytes?,
+                    let checked = async move {
+                        let bytes = read(response).await?;
+                        let check = move || {
+                            let mut usage = None;
+                            let result = validate(&bytes, &request, &mut usage);
+                            (result, usage)
+                        };
+                        tokio::task::spawn_blocking(check).await.map_err(|_| bad("the answer could not be checked"))
                     };
-                    return validate(&bytes, &request, &mut progress.usage);
+                    return match tokio::time::timeout(left(), checked).await {
+                        Err(_) => Err(TypesafeError::Timeout),
+                        Ok(Err(e)) => Err(e),
+                        Ok(Ok((result, usage))) => {
+                            progress.usage = usage;
+                            result
+                        }
+                    };
                 }
                 422 => {
                     let read = tokio::time::timeout(left(), read(response)).await;
                     let bytes = read.ok().and_then(Result::ok).unwrap_or_default();
+                    let names: Vec<&str> = request.questions.keys().map(String::as_str).collect();
                     return Err(invalid_request(error_detail(status, &bytes, &names)));
                 }
-                400 | 415 => return Err(invalid_request(error_detail(status, &[], &names))),
+                400 | 415 => return Err(invalid_request(error_detail(status, &[], &[]))),
                 401 => return Err(TypesafeError::Unauthorized),
                 402 => return Err(TypesafeError::InsufficientCredits),
                 413 => return Err(TypesafeError::TooLarge),
@@ -663,6 +742,7 @@ impl Client {
                 529 => TypesafeError::Overloaded,
                 _ => return Err(TypesafeError::Status { status }),
             };
+            drop(response);
             failures += 1;
             let wait = waited.unwrap_or_else(|| backoff(failures));
             if failures >= MAX_ATTEMPTS || wait.saturating_add(MIN_ATTEMPT) > left() {
@@ -705,6 +785,23 @@ async fn read(mut response: reqwest::Response) -> Result<Vec<u8>, TypesafeError>
         bytes.extend_from_slice(&chunk);
     }
     Ok(bytes)
+}
+
+type Prepared = Result<(SystemOneRequest, Vec<u8>, Secret), TypesafeError>;
+
+fn prepare(ask: &Ask, config: &TypesafeConfig, model: &str) -> (usize, Prepared) {
+    let request = match build(ask, model) {
+        Ok(request) => request,
+        Err(e) => return (0, Err(e)),
+    };
+    let Ok(body) = serde_json::to_vec(&request) else {
+        return (0, Err(invalid_request("the request is not valid JSON")));
+    };
+    let bytes = body.len();
+    if bytes > MAX_BODY_BYTES {
+        return (bytes, Err(TypesafeError::TooLarge));
+    }
+    (bytes, api_key(config).map(|key| (request, body, key)))
 }
 
 fn budget(config: &TypesafeConfig, ask: &Ask) -> Duration {
@@ -791,6 +888,9 @@ fn build(ask: &Ask, model: &str) -> Result<SystemOneRequest, TypesafeError> {
     }
     if ask.assets.is_empty() && ask.questions.values().any(|q| matches!(q, Question::Box { .. })) {
         return Err(invalid_request("a box question reads an image, so the request needs one in assets"));
+    }
+    if ask.assets.keys().any(|name| name.trim().is_empty()) {
+        return Err(invalid_request("an asset name must not be blank"));
     }
     let texts: Vec<&Value> =
         std::iter::once(&ask.state).chain(ask.questions.values().flat_map(Question::texts)).collect();
@@ -943,7 +1043,12 @@ fn probabilities(found: &BTreeMap<String, f64>, expected: &BTreeSet<String>) -> 
     if found.keys().cloned().collect::<BTreeSet<_>>() != *expected {
         return Err("its probabilities do not name exactly the question's options".into());
     }
-    found.values().try_for_each(|p| unit("a probability", *p))
+    found.values().try_for_each(|p| unit("a probability", *p))?;
+    let rounding = 0.05 + 0.005 * found.len() as f64;
+    if (found.values().sum::<f64>() - 1.0).abs() > rounding {
+        return Err("its probabilities do not sum to 1".into());
+    }
+    Ok(())
 }
 
 fn check_answer(question: &Question, answer: &Answer) -> Result<(), String> {
@@ -972,9 +1077,8 @@ fn check_answer(question: &Question, answer: &Answer) -> Result<(), String> {
                 return Err("its legend does not name exactly the question's levels".into());
             }
             probabilities(p, &levels)?;
-            let total: f64 = p.values().sum();
             let mean: f64 = p.iter().map(|(level, q)| level.parse::<f64>().unwrap_or(0.0) * q).sum();
-            if (total - 1.0).abs() > 0.1 || (score - mean).abs() > SCORE_SLACK {
+            if (score - mean).abs() > SCORE_SLACK {
                 return Err("its score is not the probability-weighted mean of its levels".into());
             }
             Ok(())
@@ -1031,14 +1135,7 @@ fn problem(item: &Value, names: &[&str]) -> String {
             shown
         })
         .collect();
-    let code = item["type"]
-        .as_str()
-        .filter(|t| {
-            !t.is_empty()
-                && t.len() <= 64
-                && t.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-        })
-        .unwrap_or("invalid");
+    let code = item["type"].as_str().filter(|t| ERROR_CODES.contains(t)).unwrap_or("invalid");
     if loc.is_empty() { code.to_string() } else { format!("{}: {code}", loc.join(".")) }
 }
 
@@ -1160,8 +1257,10 @@ mod tests {
     fn model_and_timeout_are_bounded() {
         assert_eq!(rejected(json!({ "model": "" })).0, "typesafe.model");
         assert_eq!(rejected(json!({ "model": "jev 1" })).0, "typesafe.model");
-        for model in [MARKER, "jev-1.16", "Jev-1.16.0", "jev-latest-2", "jev_1.16.0", "jev-1.16.0.1"] {
-            assert_eq!(rejected(json!({ "model": model })).0, "typesafe.model", "{model}");
+        for (i, model) in
+            [MARKER, "jev-1.16", "Jev-1.16.0", "jev-latest-2", "jev_1.16.0", "jev-1.16.0.1"].iter().enumerate()
+        {
+            assert_eq!(rejected(json!({ "model": model })).0, "typesafe.model", "case {i}");
         }
         for model in ["jev-1.16.0", "jev-latest", "jev-preview", "jev2-10.0.1"] {
             assert_eq!(load(json!({ "model": model })).unwrap().typesafe.model, model);
@@ -1205,6 +1304,10 @@ mod tests {
         assert_eq!(repeated_field(&named).as_deref(), Some("typesafe"));
         let elsewhere = r#"{"board": {"feed": 1, "feed": 2}, "typesafe": {"enabled": true}}"#;
         assert_eq!(repeated_field(elsewhere), None);
+        let scalar_first = format!(r#"{{"typesafe": "{MARKER}", "typesafe": {{"enabled": true}}}}"#);
+        assert_eq!(repeated_field(&scalar_first).as_deref(), Some("typesafe"));
+        let list_first = r#"{"typesafe": [1, {"a": 2}], "typesafe": {}}"#;
+        assert_eq!(repeated_field(list_first).as_deref(), Some("typesafe"));
         for other in ["[1, 2]", r#"{"typesafe": "x"}"#, "not json", ""] {
             assert_eq!(repeated_field(other), None, "{other}");
         }
@@ -1297,6 +1400,9 @@ mod tests {
         assert!(refusal(&flagged).contains("asset #1 is not named"));
         flagged.state = json!({ "photo": ["see img-1 here"] });
         assert!(build(&flagged, DEFAULT_MODEL).is_ok());
+        let mut blank = flagged.clone();
+        blank.assets.insert(" ".into(), Asset { format: ImageFormat::Png, data_base64: "AAAA".into() });
+        assert!(refusal(&blank).contains("must not be blank"));
         flagged.state = json!("a photo");
         flagged
             .questions
@@ -1368,9 +1474,10 @@ mod tests {
         assert!(broken("/tone/probabilities", json!({ "calm": 1.0 })).contains("probabilities"));
         assert!(broken("/urgency/score", json!(2.5)).contains("outside 0 to 2"));
         assert!(broken("/tone/choice", json!("angry")).contains("highest probability"));
-        assert!(broken("/tone/probabilities", json!({ "calm": 0, "angry": 0 })).contains("highest probability"));
+        assert!(broken("/tone/probabilities", json!({ "calm": 0, "angry": 0 })).contains("sum to 1"));
         assert!(broken("/urgency/score", json!(0.2)).contains("weighted mean"));
-        assert!(broken("/urgency/probabilities", json!({ "0": 0.1, "1": 0.1, "2": 0.1 })).contains("weighted mean"));
+        assert!(broken("/urgency/probabilities", json!({ "0": 0.1, "1": 0.1, "2": 0.1 })).contains("sum to 1"));
+        assert!(broken("/tone/probabilities", json!({ "calm": 0.9, "angry": 0.8 })).contains("sum to 1"));
         let mut tied = good.clone();
         tied["tone"]["probabilities"] = json!({ "calm": 0.5, "angry": 0.5 });
         tied["urgency"]["score"] = json!(1.8);
@@ -1458,10 +1565,14 @@ mod tests {
             { "loc": ["body", "questions", "private_name", "criteria", "private_option"],
               "msg": format!("Field required {MARKER}"), "type": "missing", "input": "private state text" },
             { "loc": ["body", "state", "customer_email", 0], "msg": "bad", "type": "string_type" },
-            { "loc": [], "msg": "bad", "type": "Not A Code" }
+            { "loc": [], "msg": "bad", "type": "Not A Code" },
+            { "loc": ["body"], "msg": "bad", "type": "private_customer_name" }
         ] });
         let detail = error_detail(422, body.to_string().as_bytes(), &["private_name"]);
-        assert_eq!(detail, "body.questions.#1.criteria.*: missing; body.state.*.0: string_type; invalid (HTTP 422)");
+        assert_eq!(
+            detail,
+            "body.questions.#1.criteria.*: missing; body.state.*.0: string_type; invalid; body: invalid (HTTP 422)"
+        );
         assert_eq!(error_detail(400, b"", &[]), "TypeSafe refused the request (HTTP 400)");
         assert_eq!(error_detail(415, b"", &[]), "TypeSafe refused the request's encoding (HTTP 415)");
         assert_eq!(error_detail(422, b"<html>", &[]), "HTTP 422");

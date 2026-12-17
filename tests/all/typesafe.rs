@@ -323,7 +323,7 @@ async fn every_listed_status_maps_to_its_typed_error() {
         &short,
     )
     .await;
-    assert_eq!(answered, Err(TypesafeError::Invalid { detail: "body.questions.#1: x (HTTP 422)".into() }));
+    assert_eq!(answered, Err(TypesafeError::Invalid { detail: "body.questions.#1: invalid (HTTP 422)".into() }));
 }
 
 #[tokio::test]
@@ -527,6 +527,9 @@ async fn logs_hold_only_model_kinds_size_status_and_latency() {
     let echo = status(400, json!({ "detail": format!("{MARKER} private state text") }));
     let (_, answered) = ask_mock(vec![echo], &config, &noul()).await;
     answered.unwrap_err();
+    let misused = Ask { model: Some(MARKER.into()), ..noul() };
+    let (mock, answered) = ask_mock(vec![ok(noul_answer())], &config, &misused).await;
+    assert!(matches!(answered, Err(TypesafeError::Invalid { .. })) && mock.requests() == 0);
     let text = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
     no_marker("the log", &text);
     assert!(text.contains("typesafe call"), "{text}");
