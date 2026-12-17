@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.97.0](https://github.com/OttoOps/inspan/compare/v0.96.0...v0.97.0) - 2026-12-17
+
+### Added
+
+- parse Jira Flow blocks and map references
+- list a cancelled run's held issues
+- *(web)* lead Queue with next, waiting and plan
+- add opt-in TypeSafe Jev client and config
+
+### Fixed
+
+- *(web)* ignore launch cards under auto launch
+- *(web)* rank offers first and mark non-paused holds
+- *(web)* keep ask origins across Forward
+- *(web)* budget run picks on the global room
+- *(web)* pick next in the scheduler's run order
+- *(web)* count slots the scheduler leaves free
+- *(web)* lead with what the scheduler starts
+- tighten TypeSafe sums and question paths
+- mask free-form 422 paths, bound sums
+- bound TypeSafe prep and allowlist error codes
+- close TypeSafe leak and validation gaps
+- harden TypeSafe masking, usage and checks
+- *(web)* keep 44px quick icons by the bottleneck
+
+### Other
+
+- note auto launch retires launch cards
+- keep the flow catalog within its budget
+- list held in the wf.flow() signature
+- document the TypeSafe client and ADR 0068
+
 ## [0.96.0](https://github.com/OttoOps/inspan/compare/v0.95.0...v0.96.0) - 2026-12-17
 
 ### Added
