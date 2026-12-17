@@ -3563,6 +3563,9 @@ struct JiraState {
     release: Arc<tokio::sync::Notify>,
     down: BTreeSet<String>,
     calls: Vec<String>,
+    found: BTreeMap<(String, String), Vec<Value>>,
+    page_answers: BTreeMap<(String, usize), crate::jira::Fetched>,
+    first_page_only: BTreeSet<String>,
 }
 
 #[derive(Default)]
@@ -3627,6 +3630,18 @@ impl FakeJira {
     pub fn calls(&self) -> Vec<String> {
         self.st().calls.clone()
     }
+
+    pub fn put_backlinks(&self, site: &str, map: &str, issues: Vec<Value>) {
+        self.st().found.insert((site.to_string(), map.to_string()), issues);
+    }
+
+    pub fn answer_page(&self, site: &str, page: usize, fetched: crate::jira::Fetched) {
+        self.st().page_answers.insert((site.to_string(), page), fetched);
+    }
+
+    pub fn serve_only_the_first_page(&self, site: &str) {
+        self.st().first_page_only.insert(site.to_string());
+    }
 }
 
 impl crate::jira::Jira for FakeJira {
@@ -3671,6 +3686,36 @@ impl crate::jira::Jira for FakeJira {
                     .get(&(to.site.to_string(), key.to_string()))
                     .cloned()
                     .unwrap_or(crate::jira::Fetched::Status(404))
+            }
+        };
+        Box::pin(async move { fetched })
+    }
+
+    fn search<'a>(
+        &'a self,
+        to: crate::jira::Access<'a>,
+        query: &'a crate::jira_search::Backlinks,
+        from: usize,
+        _config: &'a crate::jira::Snapshot,
+    ) -> BoxFut<'a, crate::jira::Fetched> {
+        use crate::jira_search::SEARCH_PAGE;
+        let fetched = {
+            let mut st = self.st();
+            st.calls.push(format!(
+                "{} search {} from {from} via {} --config {}",
+                to.site,
+                query.jql(),
+                to.cli,
+                to.config.display()
+            ));
+            if st.down.contains(to.site) {
+                crate::jira::Fetched::Failed("it could not reach the Jira server")
+            } else if let Some(answer) = st.page_answers.get(&(to.site.to_string(), from / SEARCH_PAGE)) {
+                answer.clone()
+            } else {
+                let found = st.found.get(&(to.site.to_string(), query.key.clone())).cloned().unwrap_or_default();
+                let from = if st.first_page_only.contains(to.site) { 0 } else { from };
+                crate::jira::Fetched::Page(found.into_iter().skip(from).take(SEARCH_PAGE).collect())
             }
         };
         Box::pin(async move { fetched })

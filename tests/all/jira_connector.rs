@@ -2,9 +2,10 @@ use crate::common::*;
 use inspan::board::BOARD;
 use inspan::config::Config;
 use inspan::fake::jira_issue;
-use inspan::jira::{Bound, Fetched, JiraRead, NO_TOKEN, Reason, Verdict};
+use inspan::jira::{Bound, Fetched, JiraRead, JiraRef, NO_TOKEN, Reason, Verdict};
 use inspan::jira_connector::MAX_ANSWER;
-use inspan::store::JiraApplied;
+use inspan::jira_search::{JiraSearch, MAX_CANDIDATES};
+use inspan::store::{JiraApplied, JiraKind};
 use serde_json::{Value, json};
 
 const SITE: &str = "jira.acme.example/jira";
@@ -293,7 +294,7 @@ async fn a_request_ends_when_the_asked_thread_rejoins() {
     let applied = h.app.store.jira_answer_apply("jr-5", 0, "{}", 256).unwrap();
     assert_eq!(applied, JiraApplied::Unbound, "the answer's own transaction checks the binding");
     assert_eq!(pending(&h), ["jr-2"]);
-    assert!(h.app.store.jira_answer_get(SITE, "PROJ-10").unwrap().is_none());
+    assert!(h.app.store.jira_answer_get(JiraKind::Read, SITE, "PROJ-10").unwrap().is_none());
 }
 
 #[tokio::test]
@@ -570,4 +571,229 @@ async fn a_cli_read_that_a_reload_overtakes_leaves_the_new_request_open() {
     release.notify_one();
     reading.await.unwrap();
     assert_eq!(pending(&h), ["jr-1"], "the overtaken CLI read leaves the new config's request open");
+}
+
+const MAP_URL: &str = "https://jira.acme.example/jira/browse/PROJ-1";
+
+fn map() -> JiraRef {
+    JiraRef { site: SITE.into(), key: "PROJ-1".into() }
+}
+
+async fn search_for(h: &H, asker: &str) -> JiraSearch {
+    h.app.wf.search_jira_backlinks(&map(), Some(asker)).await.unwrap()
+}
+
+fn search_asks(h: &H, thread: &str) -> Vec<String> {
+    h.sent()
+        .into_iter()
+        .filter(|s| s["threadId"] == thread)
+        .filter_map(|s| s["message"].as_str().map(String::from))
+        .filter(|m| m.contains("Jira search request"))
+        .collect()
+}
+
+fn child(key: &str) -> Value {
+    jira_issue(BASE, key, &format!("Child {key}"), "To Do", "new")
+}
+
+async fn answer_search(h: &H, thread: &str, request: &str, extra: Value) -> Value {
+    let mut args = json!({"request": request, "ref": MAP_URL, "site": SITE});
+    args.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+    h.wf(thread, "jira.answer", args).await
+}
+
+#[tokio::test]
+async fn a_search_with_no_service_access_round_trips_through_the_asked_threads_connector() {
+    let h = h_file();
+    on_board(&h).await;
+
+    let asked = search_for(&h, TICKET).await;
+    assert_eq!((asked.verdict, asked.reason), (Verdict::Inaccessible, Some(Reason::Requested)), "{asked:?}");
+    assert_eq!(asked.request.as_deref(), Some("js-1"));
+    assert!(asked.detail.as_deref().unwrap().contains("asked PROJ-1 to search it"), "{asked:?}");
+    let wakes = search_asks(&h, TICKET);
+    assert_eq!(wakes.len(), 1, "{wakes:?}");
+    assert!(wakes[0].starts_with("[inspan reply from=inspan msg="), "{}", wakes[0]);
+    for part in [
+        "js-1",
+        MAP_URL,
+        SITE,
+        asked.jql.as_str(),
+        "wf.jira.answer",
+        "issues: <",
+        "isLast",
+        "httpStatus",
+        "noConnector",
+    ] {
+        assert!(wakes[0].contains(part), "the wake names {part}: {}", wakes[0]);
+    }
+    assert!(h.jira.calls().is_empty(), "no CLI runs for a site with no access");
+
+    let read = read_for(&h, "PROJ-1", TICKET).await;
+    assert_eq!(read.request.as_deref(), Some("jr-1"), "reading the map is a request of its own");
+    assert_eq!(search_for(&h, TICKET).await.request.as_deref(), Some("js-1"), "one open search per map");
+    assert_eq!(search_asks(&h, TICKET).len(), 1);
+
+    let mut lower = child("PROJ-3");
+    lower["key"] = json!("proj-3");
+    let issues = json!([child("PROJ-3"), child("PROJ-2"), lower, child("PROJ-1")]);
+    let code = format!(
+        "async () => wf.jira.answer({{ request: \"js-1\", ref: \"{MAP_URL}\", site: \"{SITE}\", issues: {issues}, isLast: true }})"
+    );
+    let out = result(&h.exec_as(TICKET, &code).await);
+    assert_eq!(out["status"], "accepted", "{out}");
+    assert_eq!(out["search"]["verdict"], "complete", "{out}");
+    let keys: Vec<&str> =
+        out["search"]["candidates"].as_array().unwrap().iter().map(|c| c["key"].as_str().unwrap()).collect();
+    assert_eq!(keys, ["PROJ-3", "PROJ-2"], "each candidate once, without the map");
+
+    let held = search_for(&h, TICKET).await;
+    assert_eq!((held.verdict, held.request.as_deref(), held.candidates.len()), (Verdict::Complete, None, 2));
+    let peer = h.peer().wf.search_jira_backlinks(&map(), None).await.unwrap();
+    assert_eq!(peer.verdict, Verdict::Complete, "another process on the store gets the answer");
+    assert_eq!(pending(&h), ["jr-1"], "the read request stays open");
+    let map_issue = jira_issue(BASE, "PROJ-1", "Map: demo", "To Do", "new");
+    let read_answer =
+        h.wf(TICKET, "jira.answer", json!({"request": "jr-1", "ref": "PROJ-1", "site": SITE, "issue": map_issue}));
+    assert_eq!(read_answer.await["status"], "accepted");
+    assert_eq!(search_for(&h, TICKET).await.candidates.len(), 2, "a read answer leaves the search answer alone");
+}
+
+#[tokio::test]
+async fn a_truncated_capped_or_refused_search_answer_is_never_complete() {
+    let h = h_file();
+    on_board(&h).await;
+    search_for(&h, TICKET).await;
+    let verdict = |v: &Value| {
+        (v["search"]["verdict"].as_str().map(String::from), v["search"]["reason"].as_str().map(String::from))
+    };
+
+    let paged = answer_search(&h, TICKET, "js-1", json!({"issues": [child("PROJ-2")], "isLast": false})).await;
+    assert_eq!(verdict(&paged), (Some("partial".into()), None), "{paged}");
+    assert_eq!(paged["search"]["gaps"], json!([{"field": "candidates", "why": "truncated"}]));
+    assert_eq!(paged["search"]["candidates"][0]["key"], "PROJ-2");
+
+    h.clock.advance_minutes(6);
+    let stale = search_for(&h, TICKET).await;
+    assert_eq!(
+        (stale.verdict, stale.reason, stale.request.as_deref()),
+        (Verdict::Stale, Some(Reason::Requested), Some("js-2"))
+    );
+    assert_eq!((stale.age_secs, stale.candidates.len()), (Some(360), 1), "the last answer is served as stale");
+    let failed = answer_search(&h, TICKET, "js-2", json!({"error": "failed"})).await;
+    assert_eq!(verdict(&failed), (Some("stale".into()), Some("unreachable".into())), "{failed}");
+
+    h.clock.advance_minutes(6);
+    search_for(&h, TICKET).await;
+    let many: Vec<Value> = (2..=MAX_CANDIDATES + 2).map(|n| child(&format!("PROJ-{n}"))).collect();
+    let capped = answer_search(&h, TICKET, "js-3", json!({"issues": many, "isLast": true})).await;
+    assert_eq!(verdict(&capped), (Some("partial".into()), None), "{capped}");
+    assert_eq!(capped["search"]["candidates"].as_array().unwrap().len(), MAX_CANDIDATES);
+
+    for (n, extra, want) in [
+        (4, json!({"httpStatus": 403}), ("inaccessible", "denied")),
+        (5, json!({"httpStatus": 400}), ("inaccessible", "missing")),
+        (6, json!({"httpStatus": 503}), ("inaccessible", "unreachable")),
+        (7, json!({"error": "noConnector"}), ("inaccessible", "noAccess")),
+    ] {
+        h.clock.advance_minutes(6);
+        h.app.store.jira_answer_drop(JiraKind::Search, SITE, "PROJ-1").unwrap();
+        assert_eq!(search_for(&h, TICKET).await.request, Some(format!("js-{n}")));
+        let out = answer_search(&h, TICKET, &format!("js-{n}"), extra.clone()).await;
+        assert_eq!(verdict(&out), (Some(want.0.into()), Some(want.1.into())), "{extra}: {out}");
+        assert_eq!(out["search"]["candidates"], json!([]), "{out}");
+    }
+}
+
+#[tokio::test]
+async fn a_search_answer_off_its_site_project_or_request_is_refused() {
+    let h = h_file();
+    on_board(&h).await;
+    search_for(&h, TICKET).await;
+    read_for(&h, "PROJ-7", TICKET).await;
+    let issues = |list: Value| json!({"issues": list, "isLast": true});
+
+    let foreign = answer_search(&h, TICKET, "js-1", issues(json!([child("PROJ-2"), child("OTHER-3")]))).await;
+    assert_eq!(foreign["reason"], "wrongProject", "{foreign}");
+    let root = jira_issue("https://jira.acme.example", "PROJ-2", "Root", "To Do", "new");
+    assert_eq!(answer_search(&h, TICKET, "js-1", issues(json!([root]))).await["reason"], "wrongSite");
+    let mut crossed = child("PROJ-2");
+    crossed["self"] = json!(format!("{BASE}/rest/api/2/issue/PROJ-9"));
+    assert_eq!(answer_search(&h, TICKET, "js-1", issues(json!([crossed]))).await["reason"], "wrongRef");
+    let other_map = h
+        .wf(
+            TICKET,
+            "jira.answer",
+            json!({"request": "js-1", "ref": "PROJ-7", "site": SITE, "issues": [], "isLast": true}),
+        )
+        .await;
+    assert_eq!(other_map["reason"], "wrongRef", "{other_map}");
+    let other_site = h
+        .wf(
+            TICKET,
+            "jira.answer",
+            json!({"request": "js-1", "ref": MAP_URL, "site": "jira.acme.example", "issues": [], "isLast": true}),
+        )
+        .await;
+    assert_eq!(other_site["reason"], "wrongSite", "{other_site}");
+
+    assert_eq!(answer_search(&h, TICKET, "js-1", json!({"issues": []})).await["reason"], "malformed");
+    assert_eq!(
+        answer_search(&h, TICKET, "js-1", json!({"httpStatus": 403, "isLast": true})).await["reason"],
+        "malformed"
+    );
+    assert_eq!(answer_search(&h, TICKET, "js-1", issues(json!([{"fields": {}}]))).await["reason"], "malformed");
+    let big = json!([{"key": "PROJ-2", "fields": {"summary": "x".repeat(MAX_ANSWER)}}]);
+    assert_eq!(answer_search(&h, TICKET, "js-1", issues(big)).await["reason"], "tooLarge");
+    assert_eq!(answer_search(&h, WORKER, "js-1", issues(json!([]))).await["reason"], "notAsked");
+    let crossed_kind = answer_search(&h, TICKET, "jr-1", issues(json!([]))).await;
+    assert_eq!(crossed_kind["reason"], "malformed", "a read request takes no issues: {crossed_kind}");
+    let read_as_search = answer(&h, TICKET, "js-1", json!({"issue": done_issue()})).await;
+    assert_eq!(read_as_search["reason"], "malformed", "a search request takes no issue: {read_as_search}");
+    let paged_search =
+        answer_search(&h, TICKET, "js-1", json!({"issues": [], "isLast": true, "truncated": ["summary"]}));
+    assert_eq!(paged_search.await["reason"], "malformed");
+    assert_eq!(answer_search(&h, TICKET, "js-9", issues(json!([]))).await["reason"], "unknownRequest");
+    let unknown =
+        h.wf_err(TICKET, "jira.answer", json!({"request": "js-1", "ref": MAP_URL, "site": SITE, "token": "x"}));
+    assert!(unknown.await.contains("unknown field"));
+
+    let waiting = search_for(&h, TICKET).await;
+    assert_eq!((waiting.verdict, waiting.request.as_deref()), (Verdict::Inaccessible, Some("js-1")));
+    assert_eq!(pending(&h), ["jr-1", "js-1"], "a refusal applies nothing");
+    let ok = answer_search(&h, TICKET, "js-1", issues(json!([child("PROJ-2")]))).await;
+    assert_eq!(ok["status"], "accepted", "{ok}");
+}
+
+#[tokio::test]
+async fn a_restart_resends_an_open_search_and_a_cli_without_a_token_asks_the_connector() {
+    let mut h = h_file();
+    on_board(&h).await;
+    search_for(&h, TICKET).await;
+    h.tick(1).await;
+    h.reopen();
+    let actions = h.tick(2).await;
+    assert!(actions.contains(&format!("re-sent Jira search request js-1 to {TICKET}")), "{actions:?}");
+    let wakes = search_asks(&h, TICKET);
+    assert_eq!(wakes.len(), 2, "{wakes:?}");
+    assert!(wakes[1].contains("inspan restarted, and this Jira search request still waits on you"), "{}", wakes[1]);
+
+    let config = Config::from_value(json!({ "trackers": {
+        "jira": { "PROJ": { "project": "p-widgets", "site": SITE } },
+        "sites": { SITE: { "cli": "jira-acme", "config": "~/.config/.jira/acme.yml" } }
+    }}))
+    .unwrap();
+    let h = H::build(Vec::new(), config);
+    on_board(&h).await;
+    h.jira.answer_page(SITE, 0, Fetched::Failed(NO_TOKEN));
+    let tokenless = search_for(&h, TICKET).await;
+    assert_eq!((tokenless.reason, tokenless.request.as_deref()), (Some(Reason::Requested), Some("js-1")));
+    assert!(tokenless.detail.unwrap().contains(NO_TOKEN));
+    h.jira.set_bound(SITE, Bound::Elsewhere(Some("jira.acme.example".into())));
+    let wrong = search_for(&h, TICKET).await;
+    assert_eq!(
+        (wrong.reason, wrong.request),
+        (Some(Reason::WrongSite), None),
+        "a config for another server asks no one"
+    );
 }

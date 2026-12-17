@@ -110,6 +110,11 @@ CREATE TABLE IF NOT EXISTS jira_requests (
   UNIQUE (site, key));
 CREATE TABLE IF NOT EXISTS jira_answers (
   site TEXT NOT NULL, key TEXT NOT NULL, at INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (site, key));
+CREATE TABLE IF NOT EXISTS jira_searches (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT, site TEXT NOT NULL, key TEXT NOT NULL, data TEXT NOT NULL,
+  UNIQUE (site, key));
+CREATE TABLE IF NOT EXISTS jira_search_answers (
+  site TEXT NOT NULL, key TEXT NOT NULL, at INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (site, key));
 "#;
 
 fn ensure_not_joined(c: &Connection, parent: &str, label: &str) -> Result<()> {
@@ -598,11 +603,51 @@ impl AfterLaunch {
     }
 }
 
-pub const JIRA_REQUEST_PREFIX: &str = "jr-";
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JiraKind {
+    Read,
+    Search,
+}
 
-fn jira_request_seq(id: &str) -> Option<i64> {
-    let seq: i64 = id.strip_prefix(JIRA_REQUEST_PREFIX)?.parse().ok()?;
-    (seq > 0 && id == format!("{JIRA_REQUEST_PREFIX}{seq}")).then_some(seq)
+impl JiraKind {
+    pub fn prefix(self) -> &'static str {
+        match self {
+            JiraKind::Read => "jr-",
+            JiraKind::Search => "js-",
+        }
+    }
+
+    pub fn noun(self) -> &'static str {
+        match self {
+            JiraKind::Read => "read",
+            JiraKind::Search => "search",
+        }
+    }
+
+    fn requests(self) -> &'static str {
+        match self {
+            JiraKind::Read => "jira_requests",
+            JiraKind::Search => "jira_searches",
+        }
+    }
+
+    fn answers(self) -> &'static str {
+        match self {
+            JiraKind::Read => "jira_answers",
+            JiraKind::Search => "jira_search_answers",
+        }
+    }
+
+    pub fn of(id: &str) -> Option<JiraKind> {
+        jira_request_seq(id).map(|(kind, _)| kind)
+    }
+}
+
+fn jira_request_seq(id: &str) -> Option<(JiraKind, i64)> {
+    [JiraKind::Read, JiraKind::Search].into_iter().find_map(|kind| {
+        let seq: i64 = id.strip_prefix(kind.prefix())?.parse().ok()?;
+        (seq > 0 && id == format!("{}{seq}", kind.prefix())).then_some((kind, seq))
+    })
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -620,7 +665,14 @@ pub struct JiraRequest {
     pub handle: Option<String>,
 }
 
+impl JiraRequest {
+    pub fn kind(&self) -> JiraKind {
+        JiraKind::of(&self.id).unwrap_or(JiraKind::Read)
+    }
+}
+
 pub struct JiraAsk<'a> {
+    pub kind: JiraKind,
     pub site: &'a str,
     pub key: &'a str,
     pub url: &'a str,
@@ -3790,11 +3842,12 @@ impl Store {
     }
 
     pub fn jira_request_open(&self, ask: &JiraAsk<'_>, cap: usize) -> Result<JiraOpened> {
+        let (requests, answers) = (ask.kind.requests(), ask.kind.answers());
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let answered: Option<String> = tx
             .query_row(
-                "SELECT data FROM jira_answers WHERE site = ?1 AND key = ?2 AND at > ?3",
+                &format!("SELECT data FROM {answers} WHERE site = ?1 AND key = ?2 AND at > ?3"),
                 params![ask.site, ask.key, ask.answered_after],
                 |r| r.get(0),
             )
@@ -3803,21 +3856,26 @@ impl Store {
             return Ok(JiraOpened::Answered(raw));
         }
         let open: Option<String> = tx
-            .query_row("SELECT data FROM jira_requests WHERE site = ?1 AND key = ?2", params![ask.site, ask.key], |r| {
-                r.get(0)
-            })
+            .query_row(
+                &format!("SELECT data FROM {requests} WHERE site = ?1 AND key = ?2"),
+                params![ask.site, ask.key],
+                |r| r.get(0),
+            )
             .optional()?;
         if let Some(raw) = open {
             return Ok(JiraOpened::Open(serde_json::from_str(&raw)?));
         }
-        let held: i64 = tx.query_row("SELECT COUNT(*) FROM jira_requests", [], |r| r.get(0))?;
+        let held: i64 = tx.query_row(&format!("SELECT COUNT(*) FROM {requests}"), [], |r| r.get(0))?;
         if held as usize >= cap {
             return Ok(JiraOpened::Full);
         }
-        tx.execute("INSERT INTO jira_requests (site, key, data) VALUES (?1, ?2, '')", params![ask.site, ask.key])?;
+        tx.execute(
+            &format!("INSERT INTO {requests} (site, key, data) VALUES (?1, ?2, '')"),
+            params![ask.site, ask.key],
+        )?;
         let seq = tx.last_insert_rowid();
         let req = JiraRequest {
-            id: format!("{JIRA_REQUEST_PREFIX}{seq}"),
+            id: format!("{}{seq}", ask.kind.prefix()),
             site: ask.site.into(),
             key: ask.key.into(),
             url: ask.url.into(),
@@ -3827,19 +3885,25 @@ impl Store {
             sent_at: ask.sent_at,
             handle: None,
         };
-        tx.execute("UPDATE jira_requests SET data = ?2 WHERE seq = ?1", params![seq, serde_json::to_string(&req)?])?;
+        tx.execute(
+            &format!("UPDATE {requests} SET data = ?2 WHERE seq = ?1"),
+            params![seq, serde_json::to_string(&req)?],
+        )?;
         self.commit(tx)?;
         Ok(JiraOpened::New(req))
     }
 
     pub fn jira_request_sent(&self, id: &str, handle: &str, at: i64) -> Result<bool> {
-        let Some(seq) = jira_request_seq(id) else { return Ok(false) };
+        let Some((kind, seq)) = jira_request_seq(id) else { return Ok(false) };
+        let requests = kind.requests();
         let marked = self.with(|c| {
             c.execute(
-                "UPDATE jira_requests SET data = json_set(data, '$.sentAt', ?2)
-                 WHERE seq = ?1 AND json_extract(data, '$.handle') = ?3
-                 AND EXISTS (SELECT 1 FROM outbox
-                             WHERE outbox.handle = ?3 AND outbox.to_id = json_extract(jira_requests.data, '$.thread'))",
+                &format!(
+                    "UPDATE {requests} SET data = json_set(data, '$.sentAt', ?2)
+                     WHERE seq = ?1 AND json_extract(data, '$.handle') = ?3
+                     AND EXISTS (SELECT 1 FROM outbox
+                                 WHERE outbox.handle = ?3 AND outbox.to_id = json_extract({requests}.data, '$.thread'))"
+                ),
                 params![seq, at, handle],
             )
         })?;
@@ -3847,19 +3911,23 @@ impl Store {
     }
 
     pub fn jira_request_get(&self, id: &str) -> Result<Option<JiraRequest>> {
-        let Some(seq) = jira_request_seq(id) else { return Ok(None) };
-        let raw: Option<String> = self
-            .with(|c| c.query_row("SELECT data FROM jira_requests WHERE seq = ?1", [seq], |r| r.get(0)).optional())?;
+        let Some((kind, seq)) = jira_request_seq(id) else { return Ok(None) };
+        let raw: Option<String> = self.with(|c| {
+            c.query_row(&format!("SELECT data FROM {} WHERE seq = ?1", kind.requests()), [seq], |r| r.get(0)).optional()
+        })?;
         Ok(raw.map(|s| serde_json::from_str(&s)).transpose()?)
     }
 
     pub fn jira_request_queue(&self, id: &str, after: Option<&str>, wake: &OutboxItem, at: i64) -> Result<bool> {
-        let Some(seq) = jira_request_seq(id) else { return Ok(false) };
+        let Some((kind, seq)) = jira_request_seq(id) else { return Ok(false) };
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let marked = tx.execute(
-            "UPDATE jira_requests SET data = json_set(data, '$.sentAt', ?2, '$.handle', ?3)
-             WHERE seq = ?1 AND json_extract(data, '$.handle') IS ?4",
+            &format!(
+                "UPDATE {} SET data = json_set(data, '$.sentAt', ?2, '$.handle', ?3)
+                 WHERE seq = ?1 AND json_extract(data, '$.handle') IS ?4",
+                kind.requests()
+            ),
             params![seq, at, wake.handle, after],
         )?;
         if marked == 0 {
@@ -3874,23 +3942,28 @@ impl Store {
     }
 
     pub fn jira_request_drop(&self, id: &str) -> Result<bool> {
-        let Some(seq) = jira_request_seq(id) else { return Ok(false) };
-        self.drop_jira_request(seq)
+        let Some((kind, seq)) = jira_request_seq(id) else { return Ok(false) };
+        self.drop_jira_request(kind, seq)
     }
 
-    pub fn jira_request_drop_for(&self, site: &str, key: &str) -> Result<bool> {
+    pub fn jira_request_drop_for(&self, kind: JiraKind, site: &str, key: &str) -> Result<bool> {
         let seq: Option<i64> = self.with(|c| {
-            c.query_row("SELECT seq FROM jira_requests WHERE site = ?1 AND key = ?2", [site, key], |r| r.get(0))
-                .optional()
+            c.query_row(
+                &format!("SELECT seq FROM {} WHERE site = ?1 AND key = ?2", kind.requests()),
+                [site, key],
+                |r| r.get(0),
+            )
+            .optional()
         })?;
-        seq.map_or(Ok(false), |seq| self.drop_jira_request(seq))
+        seq.map_or(Ok(false), |seq| self.drop_jira_request(kind, seq))
     }
 
-    fn drop_jira_request(&self, seq: i64) -> Result<bool> {
+    fn drop_jira_request(&self, kind: JiraKind, seq: i64) -> Result<bool> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let raw: Option<String> =
-            tx.query_row("DELETE FROM jira_requests WHERE seq = ?1 RETURNING data", [seq], |r| r.get(0)).optional()?;
+        let raw: Option<String> = tx
+            .query_row(&format!("DELETE FROM {} WHERE seq = ?1 RETURNING data", kind.requests()), [seq], |r| r.get(0))
+            .optional()?;
         let Some(raw) = raw else { return Ok(false) };
         if let Some(handle) = serde_json::from_str::<JiraRequest>(&raw)?.handle {
             tx.execute("DELETE FROM outbox WHERE handle = ?1", [handle])?;
@@ -3900,33 +3973,43 @@ impl Store {
     }
 
     pub fn jira_requests(&self) -> Result<Vec<JiraRequest>> {
-        let rows: Vec<String> = self.with(|c| {
-            let mut st = c.prepare("SELECT data FROM jira_requests ORDER BY seq")?;
-            st.query_map([], |r| r.get(0))?.collect()
-        })?;
-        rows.iter().map(|s| Ok(serde_json::from_str(s)?)).collect()
+        let mut all = Vec::new();
+        for kind in [JiraKind::Read, JiraKind::Search] {
+            let rows: Vec<String> = self.with(|c| {
+                let mut st = c.prepare(&format!("SELECT data FROM {} ORDER BY seq", kind.requests()))?;
+                st.query_map([], |r| r.get(0))?.collect()
+            })?;
+            for row in rows {
+                all.push(serde_json::from_str(&row)?);
+            }
+        }
+        Ok(all)
     }
 
-    pub fn jira_answer_get(&self, site: &str, key: &str) -> Result<Option<(i64, String)>> {
+    pub fn jira_answer_get(&self, kind: JiraKind, site: &str, key: &str) -> Result<Option<(i64, String)>> {
         self.with(|c| {
-            c.query_row("SELECT at, data FROM jira_answers WHERE site = ?1 AND key = ?2", [site, key], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })
+            c.query_row(
+                &format!("SELECT at, data FROM {} WHERE site = ?1 AND key = ?2", kind.answers()),
+                [site, key],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
             .optional()
         })
     }
 
-    pub fn jira_answer_drop(&self, site: &str, key: &str) -> Result<()> {
-        self.with(|c| c.execute("DELETE FROM jira_answers WHERE site = ?1 AND key = ?2", [site, key]))?;
+    pub fn jira_answer_drop(&self, kind: JiraKind, site: &str, key: &str) -> Result<()> {
+        self.with(|c| c.execute(&format!("DELETE FROM {} WHERE site = ?1 AND key = ?2", kind.answers()), [site, key]))?;
         Ok(())
     }
 
     pub fn jira_answer_apply(&self, id: &str, at: i64, data: &str, cap: usize) -> Result<JiraApplied> {
-        let Some(seq) = jira_request_seq(id) else { return Ok(JiraApplied::Gone) };
+        let Some((kind, seq)) = jira_request_seq(id) else { return Ok(JiraApplied::Gone) };
+        let answers = kind.answers();
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let taken: Option<String> =
-            tx.query_row("DELETE FROM jira_requests WHERE seq = ?1 RETURNING data", [seq], |r| r.get(0)).optional()?;
+        let taken: Option<String> = tx
+            .query_row(&format!("DELETE FROM {} WHERE seq = ?1 RETURNING data", kind.requests()), [seq], |r| r.get(0))
+            .optional()?;
         let Some(taken) = taken else { return Ok(JiraApplied::Gone) };
         let req: JiraRequest = serde_json::from_str(&taken)?;
         if let Some(handle) = &req.handle {
@@ -3943,12 +4026,16 @@ impl Store {
             return Ok(JiraApplied::Unbound);
         }
         tx.execute(
-            "INSERT INTO jira_answers (site, key, at, data) VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT (site, key) DO UPDATE SET at = excluded.at, data = excluded.data",
+            &format!(
+                "INSERT INTO {answers} (site, key, at, data) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT (site, key) DO UPDATE SET at = excluded.at, data = excluded.data"
+            ),
             params![req.site, req.key, at, data],
         )?;
         tx.execute(
-            "DELETE FROM jira_answers WHERE rowid NOT IN (SELECT rowid FROM jira_answers ORDER BY at DESC LIMIT ?1)",
+            &format!(
+                "DELETE FROM {answers} WHERE rowid NOT IN (SELECT rowid FROM {answers} ORDER BY at DESC LIMIT ?1)"
+            ),
             [cap as i64],
         )?;
         self.commit(tx)?;

@@ -15,11 +15,14 @@ use crate::agent_github::{Yaml, yaml_tree};
 use crate::board::{Tracker, jira_site, parse_issue, parse_launch_issue, site_of_url};
 use crate::clock::iso;
 use crate::config::TrackersConfig;
+use crate::jira_search::{Backlinks, SEARCH_PAGE};
+use crate::store::JiraKind;
 use crate::t3::BoxFut;
 use crate::wf::Wf;
 
 const CLI_DEADLINE: Duration = Duration::from_secs(30);
 pub const MAX_OUTPUT: usize = 4 << 20;
+pub const MAX_PAGE_OUTPUT: usize = 16 << 20;
 const MAX_STDERR: usize = 64 << 10;
 const MAX_CONFIG: u64 = 256 << 10;
 const CONFIG_DEADLINE: Duration = Duration::from_secs(5);
@@ -40,6 +43,7 @@ pub struct Access<'a> {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Fetched {
     Issue(Value),
+    Page(Vec<Value>),
     Status(u16),
     Cut,
     Failed(&'static str),
@@ -75,6 +79,13 @@ pub enum Bound {
 pub trait Jira: Send + Sync {
     fn bind<'a>(&'a self, to: Access<'a>) -> BoxFut<'a, Bound>;
     fn view<'a>(&'a self, to: Access<'a>, key: &'a str, config: &'a Snapshot) -> BoxFut<'a, Fetched>;
+    fn search<'a>(
+        &'a self,
+        to: Access<'a>,
+        query: &'a Backlinks,
+        from: usize,
+        config: &'a Snapshot,
+    ) -> BoxFut<'a, Fetched>;
 }
 
 pub struct JiraCli;
@@ -107,15 +118,48 @@ impl Jira for JiraCli {
     }
 
     fn view<'a>(&'a self, to: Access<'a>, key: &'a str, config: &'a Snapshot) -> BoxFut<'a, Fetched> {
-        Box::pin(async move {
-            let copy = match PrivateCopy::write(&config.text) {
-                Ok(copy) => copy,
-                Err(e) => return Fetched::NotRun(format!("cannot copy the Jira CLI config for {}: {e}", to.site)),
-            };
-            let to = Access { config: &copy.file, ..to };
-            run(to, key).await.unwrap_or_else(|e| Fetched::NotRun(format!("{e:#}")))
-        })
+        let args = vec!["issue".into(), "view".into(), key.into(), "--raw".into()];
+        Box::pin(run_copied(to, config, Run { args, cap: MAX_OUTPUT, judge: answer }))
     }
+
+    fn search<'a>(
+        &'a self,
+        to: Access<'a>,
+        query: &'a Backlinks,
+        from: usize,
+        config: &'a Snapshot,
+    ) -> BoxFut<'a, Fetched> {
+        let args = vec![
+            "issue".into(),
+            "list".into(),
+            "--project".into(),
+            query.project.clone(),
+            "--jql".into(),
+            query.filter(),
+            "--order-by".into(),
+            "key".into(),
+            "--reverse".into(),
+            "--paginate".into(),
+            format!("{from}:{SEARCH_PAGE}"),
+            "--raw".into(),
+        ];
+        Box::pin(run_copied(to, config, Run { args, cap: MAX_PAGE_OUTPUT, judge: page }))
+    }
+}
+
+struct Run {
+    args: Vec<String>,
+    cap: usize,
+    judge: fn(bool, &[u8], &[u8]) -> Fetched,
+}
+
+async fn run_copied(to: Access<'_>, config: &Snapshot, how: Run) -> Fetched {
+    let copy = match PrivateCopy::write(&config.text) {
+        Ok(copy) => copy,
+        Err(e) => return Fetched::NotRun(format!("cannot copy the Jira CLI config for {}: {e}", to.site)),
+    };
+    let to = Access { config: &copy.file, ..to };
+    run(to, how).await.unwrap_or_else(|e| Fetched::NotRun(format!("{e:#}")))
 }
 
 struct PrivateCopy {
@@ -187,9 +231,9 @@ pub fn fingerprint(text: &str) -> u64 {
     hasher.finish()
 }
 
-async fn run(to: Access<'_>, key: &str) -> Result<Fetched> {
+async fn run(to: Access<'_>, Run { args, cap, judge }: Run) -> Result<Fetched> {
     let mut cmd = tokio::process::Command::new(to.cli);
-    cmd.args(["issue", "view", key, "--raw", "--config"]).arg(to.config);
+    cmd.args(&args).arg("--config").arg(to.config);
     for (name, _) in std::env::vars_os().filter(|(name, _)| jira_var(name)) {
         cmd.env_remove(name);
     }
@@ -205,23 +249,23 @@ async fn run(to: Access<'_>, key: &str) -> Result<Fetched> {
     let work = async move {
         let read_out = async {
             let mut out = Vec::new();
-            stdout.take(MAX_OUTPUT as u64 + 1).read_to_end(&mut out).await?;
+            stdout.take(cap as u64 + 1).read_to_end(&mut out).await?;
             Ok::<_, std::io::Error>(out)
         };
         let drain = tail(stderr, MAX_STDERR);
         tokio::pin!(read_out, drain);
         let (out, err) = tokio::select! {
             out = &mut read_out => match out? {
-                out if out.len() > MAX_OUTPUT => return Ok::<_, anyhow::Error>(Fetched::Cut),
+                out if out.len() > cap => return Ok::<_, anyhow::Error>(Fetched::Cut),
                 out => (out, drain.await?),
             },
             err = &mut drain => (read_out.await?, err?),
         };
-        if out.len() > MAX_OUTPUT {
+        if out.len() > cap {
             return Ok(Fetched::Cut);
         }
         let status = child.wait().await?;
-        Ok(answer(status.success(), &out, &err))
+        Ok(judge(status.success(), &out, &err))
     };
     tokio::time::timeout(CLI_DEADLINE, work)
         .await
@@ -247,13 +291,8 @@ async fn tail(mut from: impl AsyncRead + Unpin, keep: usize) -> std::io::Result<
 }
 
 pub fn answer(exited_ok: bool, stdout: &[u8], stderr: &[u8]) -> Fetched {
-    let err = String::from_utf8_lossy(stderr);
     if !exited_ok {
-        return match http_status(&err) {
-            Some(code) => Fetched::Status(code),
-            None if err.contains("unexpected EOF") => Fetched::Cut,
-            None => Fetched::Failed(failure(&err)),
-        };
+        return refused(&String::from_utf8_lossy(stderr));
     }
     if stdout.iter().all(u8::is_ascii_whitespace) {
         return Fetched::Failed("it printed no issue");
@@ -263,6 +302,33 @@ pub fn answer(exited_ok: bool, stdout: &[u8], stderr: &[u8]) -> Fetched {
         Ok(_) => Fetched::Failed("it printed JSON that is not an issue"),
         Err(e) if e.is_eof() => Fetched::Cut,
         Err(_) => Fetched::Failed("it printed output that is not JSON"),
+    }
+}
+
+pub fn page(exited_ok: bool, stdout: &[u8], stderr: &[u8]) -> Fetched {
+    if !exited_ok {
+        let err = String::from_utf8_lossy(stderr);
+        return match http_status(&err) {
+            None if err.contains("No result found for given query") => Fetched::Page(Vec::new()),
+            _ => refused(&err),
+        };
+    }
+    if stdout.iter().all(u8::is_ascii_whitespace) {
+        return Fetched::Failed("it printed no issues");
+    }
+    match serde_json::from_slice::<Value>(stdout) {
+        Ok(Value::Array(issues)) => Fetched::Page(issues),
+        Ok(_) => Fetched::Failed("it printed JSON that is not a list of issues"),
+        Err(e) if e.is_eof() => Fetched::Cut,
+        Err(_) => Fetched::Failed("it printed output that is not JSON"),
+    }
+}
+
+fn refused(err: &str) -> Fetched {
+    match http_status(err) {
+        Some(code) => Fetched::Status(code),
+        None if err.contains("unexpected EOF") => Fetched::Cut,
+        None => Fetched::Failed(failure(err)),
     }
 }
 
@@ -381,8 +447,8 @@ pub struct Gap {
     pub why: GapKind,
 }
 
-const GAP_FIELDS: [&str; 8] =
-    ["summary", "description", "status", "status.category", "parent", "subtasks", "links", "response"];
+const GAP_FIELDS: [&str; 9] =
+    ["summary", "description", "status", "status.category", "parent", "subtasks", "links", "response", "candidates"];
 
 impl<'de> Deserialize<'de> for Gap {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Gap, D::Error> {
@@ -518,14 +584,14 @@ pub(crate) enum Via {
 }
 
 impl Via {
-    fn account(self) -> &'static str {
+    pub(crate) fn account(self) -> &'static str {
         match self {
             Via::Cli => "the Jira CLI's account",
             Via::Connector => "the agent's Jira connector",
         }
     }
 
-    fn failed(self) -> &'static str {
+    pub(crate) fn failed(self) -> &'static str {
         match self {
             Via::Cli => "the Jira CLI failed",
             Via::Connector => "the agent's Jira connector failed",
@@ -589,7 +655,7 @@ impl Target {
         }
     }
 
-    fn base(&self) -> &str {
+    pub(crate) fn base(&self) -> &str {
         self.url.rsplit_once("/browse/").map_or(self.url.as_str(), |(base, _)| base)
     }
 }
@@ -611,56 +677,19 @@ impl Wf {
             Resolved::Found(target) => target,
             Resolved::Unmapped { key, detail } => return Ok(JiraRead::unmapped(key, detail)),
         };
-        let Some(access) = config.trackers.site_access(&target.id.site) else {
-            let detail = format!(
-                "the service has no access to {}; add it under trackers.sites with a Jira CLI signed in to it",
-                target.id.site
-            );
-            return self.no_jira_access(&target, detail, asker).await;
-        };
         let jira = self.jira.lock().unwrap().clone();
-        let config_path = access.config_path();
-        let to = Access { site: &target.id.site, cli: access.cli.trim(), config: &config_path };
         let site = &target.id.site;
-        let bound = jira.bind(to).await;
-        let snapshot = match &bound {
-            Bound::To(snapshot) => snapshot,
-            Bound::Unread => {
-                let detail = format!(
-                    "cannot read the Jira CLI config file for {site}; point trackers.sites.{site}.config at the file `jira init` wrote for it"
-                );
-                return self.no_jira_access(&target, detail, asker).await;
-            }
-            Bound::Elsewhere(None) => {
-                let detail = format!(
-                    "the Jira CLI config file for {site} names no server it can read (it must be YAML with one `server` key and at most one `login` key), so nothing was sent; point trackers.sites.{site}.config at a config for {site}"
-                );
-                return self.no_jira_access(&target, detail, asker).await;
-            }
-            Bound::Elsewhere(Some(other)) => {
-                let other = format!("server {other}");
-                let detail = format!(
-                    "the Jira CLI config file for {site} names {other}, so nothing was sent; point trackers.sites.{site}.config at a config for {site}"
-                );
+        let signed = match sign_in(&*jira, &config.trackers, site).await {
+            Signing::Signed(signed) => signed,
+            Signing::NoAccess(detail) => return self.no_jira_access(&target, detail, asker).await,
+            Signing::Elsewhere(detail) => {
                 self.forget_jira(&target.id)?;
                 return Ok(target.inaccessible(Reason::WrongSite, detail));
             }
         };
-        for (other, access) in &config.trackers.sites {
-            let Some(other) = jira_site(other).filter(|other| other != site) else { continue };
-            let path = access.config_path();
-            let theirs = Access { site: &other, cli: access.cli.trim(), config: &path };
-            let detail = match jira.bind(theirs).await {
-                Bound::To(theirs) if !theirs.same_login(snapshot) => continue,
-                Bound::To(_) => format!(
-                    "the Jira CLI configs for {site} and {other} sign in with the same login, so jira-cli could send one site's token to the other, and nothing was sent; give each site its own login"
-                ),
-                Bound::Unread | Bound::Elsewhere(_) => format!(
-                    "the service can't read a login from the Jira CLI config for {other}, so it can't check that {site} signs in with a different one, and nothing was sent; fix trackers.sites.{other} or remove it"
-                ),
-            };
-            return self.no_jira_access(&target, detail, asker).await;
-        }
+        let (config_path, snapshot) = (&signed.config, &signed.snapshot);
+        let to = signed.access(site);
+        let bound = Bound::To(snapshot.clone());
         let via = format!("{}\0{}\0{:x}", to.cli, config_path.display(), fingerprint(&snapshot.text));
         let fetched = jira.view(to, &target.id.key, snapshot).await;
         if fetched == Fetched::Failed(NO_TOKEN) {
@@ -733,6 +762,12 @@ impl Wf {
             Fetched::Failed(why) => {
                 self.jira_unreachable(target, via.map(|(via, _)| via), format!("{}: {why}", by.failed()), now)
             }
+            Fetched::Page(_) => self.jira_unreachable(
+                target,
+                via.map(|(via, _)| via),
+                format!("{}: it answered a list of issues, not {key}", by.failed()),
+                now,
+            ),
             Fetched::NotRun(why) => self.jira_unreachable(target, via.map(|(via, _)| via), why, now),
         }
     }
@@ -765,8 +800,8 @@ impl Wf {
     }
 
     fn forget_connector(&self, id: &JiraRef) -> Result<()> {
-        self.store.jira_request_drop_for(&id.site, &id.key)?;
-        self.store.jira_answer_drop(&id.site, &id.key)
+        self.store.jira_request_drop_for(JiraKind::Read, &id.site, &id.key)?;
+        self.store.jira_answer_drop(JiraKind::Read, &id.site, &id.key)
     }
 
     pub(crate) fn forget_jira_unless(&self, id: &JiraRef, via: &str) {
@@ -784,6 +819,68 @@ impl Wf {
     }
 }
 
+pub(crate) struct Signed {
+    cli: String,
+    pub(crate) config: PathBuf,
+    pub(crate) snapshot: Snapshot,
+}
+
+impl Signed {
+    pub(crate) fn access<'a>(&'a self, site: &'a str) -> Access<'a> {
+        Access { site, cli: &self.cli, config: &self.config }
+    }
+}
+
+pub(crate) enum Signing {
+    Signed(Signed),
+    NoAccess(String),
+    Elsewhere(String),
+}
+
+pub(crate) async fn sign_in(jira: &dyn Jira, trackers: &TrackersConfig, site: &str) -> Signing {
+    let Some(access) = trackers.site_access(site) else {
+        return Signing::NoAccess(format!(
+            "the service has no access to {site}; add it under trackers.sites with a Jira CLI signed in to it"
+        ));
+    };
+    let config = access.config_path();
+    let to = Access { site, cli: access.cli.trim(), config: &config };
+    let snapshot = match jira.bind(to).await {
+        Bound::To(snapshot) => snapshot,
+        Bound::Unread => {
+            return Signing::NoAccess(format!(
+                "cannot read the Jira CLI config file for {site}; point trackers.sites.{site}.config at the file `jira init` wrote for it"
+            ));
+        }
+        Bound::Elsewhere(None) => {
+            return Signing::NoAccess(format!(
+                "the Jira CLI config file for {site} names no server it can read (it must be YAML with one `server` key and at most one `login` key), so nothing was sent; point trackers.sites.{site}.config at a config for {site}"
+            ));
+        }
+        Bound::Elsewhere(Some(other)) => {
+            return Signing::Elsewhere(format!(
+                "the Jira CLI config file for {site} names server {other}, so nothing was sent; point trackers.sites.{site}.config at a config for {site}"
+            ));
+        }
+    };
+    for (other, access) in &trackers.sites {
+        let Some(other) = jira_site(other).filter(|other| other != site) else { continue };
+        let path = access.config_path();
+        let theirs = Access { site: &other, cli: access.cli.trim(), config: &path };
+        let detail = match jira.bind(theirs).await {
+            Bound::To(theirs) if !theirs.same_login(&snapshot) => continue,
+            Bound::To(_) => format!(
+                "the Jira CLI configs for {site} and {other} sign in with the same login, so jira-cli could send one site's token to the other, and nothing was sent; give each site its own login"
+            ),
+            Bound::Unread | Bound::Elsewhere(_) => format!(
+                "the service can't read a login from the Jira CLI config for {other}, so it can't check that {site} signs in with a different one, and nothing was sent; fix trackers.sites.{other} or remove it"
+            ),
+        };
+        return Signing::NoAccess(detail);
+    }
+    Signing::Signed(Signed { cli: access.cli.trim().to_string(), config, snapshot })
+}
+
 pub(crate) fn answered_site(issue: &Value) -> Option<String> {
     site_of_url(issue["self"].as_str()?, |p| {
         let base = p.len().checked_sub(5)?;
@@ -791,7 +888,7 @@ pub(crate) fn answered_site(issue: &Value) -> Option<String> {
     })
 }
 
-fn jira_key(raw: &str) -> Option<String> {
+pub(crate) fn jira_key(raw: &str) -> Option<String> {
     parse_launch_issue(raw).filter(|i| i.tracker == Tracker::Jira && i.host.is_none()).map(|i| i.key)
 }
 
@@ -859,7 +956,7 @@ fn status(v: &Value) -> Option<Status> {
     Some(Status { name, category: v["statusCategory"]["key"].as_str().map(String::from) })
 }
 
-fn related(v: &Value, base: &str) -> Option<Related> {
+pub(crate) fn related(v: &Value, base: &str) -> Option<Related> {
     let key = jira_key(v["key"].as_str()?)?;
     Some(Related {
         url: format!("{base}/browse/{key}"),
@@ -962,6 +1059,21 @@ mod tests {
             answer(false, b"", tokenless),
             Fetched::Failed("it found no API token for this login in .netrc or the system keychain")
         );
+    }
+
+    #[test]
+    fn reads_a_cli_search_page() {
+        let found = br#"[{"key": "PROJ-2", "fields": {}}]"#;
+        assert_eq!(page(true, found, b""), Fetched::Page(vec![json!({"key": "PROJ-2", "fields": {}})]));
+        let none = "\u{1b}[0;31m\u{2717}\u{1b}[0m No result found for given query in project \"PROJ\"\n";
+        assert_eq!(page(false, b"", none.as_bytes()), Fetched::Page(Vec::new()));
+        let denied = b"jira: Received unexpected response '400 Bad Request'.\nNo result found for given query";
+        assert_eq!(page(false, b"", denied), Fetched::Status(400), "a refusal is never an empty page");
+        assert_eq!(page(true, br#"[{"key": "PROJ-2", "fie"#, b""), Fetched::Cut);
+        assert_eq!(page(true, b"{}", b""), Fetched::Failed("it printed JSON that is not a list of issues"));
+        assert_eq!(page(true, b" ", b""), Fetched::Failed("it printed no issues"));
+        assert_eq!(page(false, b"", b"Error: unexpected EOF"), Fetched::Cut);
+        assert_eq!(page(false, b"", b"dial tcp: no such host"), Fetched::Failed("it could not reach the Jira server"));
     }
 
     #[test]
@@ -1106,6 +1218,45 @@ mod tests {
             assert_eq!((text, Path::new(dir)), (&*snap.text, copy.parent().unwrap()), "{line}");
             assert_ne!(copy, config.as_path());
             assert!(!copy.parent().unwrap().exists(), "the copy for {key} was left behind");
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn searches_one_project_a_page_at_a_time_through_the_cli() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("log");
+        let cli = dir.path().join("jira");
+        let script = format!(
+            "#!/bin/sh\nprintf '%s | %s | %s\\n' \"$*\" \"$(cat \"${{14}}\")\" \"$(find \"${{14}}\" -perm 0600)\" >> {log}\ncase \"${{11}}\" in\n  0:{page}) printf '[{{\"key\": \"PROJ-2\", \"fields\": {{\"summary\": \"Child\"}}}}]' ;;\n  {page}:{page}) printf 'No result found for given query in project \"PROJ\"\\n' >&2; exit 1 ;;\n  *) echo \"jira: Received unexpected response '403 Forbidden'.\" >&2; exit 1 ;;\nesac\n",
+            log = log.display(),
+            page = SEARCH_PAGE,
+        );
+        crate::fake::write_executable(&cli, &script);
+        let config = dir.path().join("acme.yml");
+        let to = Access { site: "jira.acme.example/jira", cli: cli.to_str().unwrap(), config: &config };
+        let snap = Snapshot::new("server: https://jira.acme.example/jira", Some("bot"));
+        let query = Backlinks::of("PROJ-1").unwrap();
+
+        let first = JiraCli.search(to, &query, 0, &snap).await;
+        assert_eq!(first, Fetched::Page(vec![json!({"key": "PROJ-2", "fields": {"summary": "Child"}})]));
+        assert_eq!(JiraCli.search(to, &query, SEARCH_PAGE, &snap).await, Fetched::Page(Vec::new()));
+        assert_eq!(JiraCli.search(to, &query, 2 * SEARCH_PAGE, &snap).await, Fetched::Status(403));
+
+        let lines: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(String::from).collect();
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        for (line, from) in lines.iter().zip([0, SEARCH_PAGE, 2 * SEARCH_PAGE]) {
+            let [args, text, file] = line.split(" | ").collect::<Vec<_>>()[..] else { panic!("{line}") };
+            assert_eq!(
+                args,
+                format!(
+                    r#"issue list --project PROJ --jql project = "PROJ" AND description ~ "\"PROJ-1\"" --order-by key --reverse --paginate {from}:{SEARCH_PAGE} --raw --config {file}"#
+                ),
+                "{line}"
+            );
+            assert_eq!(text, &*snap.text, "{line}");
+            assert_ne!(Path::new(file), config.as_path());
+            assert!(!Path::new(file).exists(), "the copy for page {from} was left behind");
         }
     }
 }
