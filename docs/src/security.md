@@ -383,6 +383,12 @@ turned on for the organization, so check its settings before you rely on it.
 With `typesafe` off, the default, nothing is sent, and only Settings reads the
 key, to show whether it can be read.
 
+[`decisions.provider`](config.md#board-decisions) picks which model answers
+the board's own questions. Only `typesafe` sends their content to TypeSafe.
+With `unridden`, a board question never reads or sends the TypeSafe key and is
+never sent to TypeSafe, even when the local model fails, and with `off` the
+board asks no model.
+
 - **The key.** `typesafe.apiKey` holds only a `${file:..}` or `${env:..}`
   reference, and the service refuses the key itself on load, on
   `inspan config set` and on a Settings save, with an error that names the
