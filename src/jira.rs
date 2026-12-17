@@ -1232,7 +1232,7 @@ mod tests {
         let log = dir.path().join("log");
         let cli = dir.path().join("jira");
         let script = format!(
-            "#!/bin/sh\nn=$(cat {log} 2>/dev/null | wc -l)\nprintf '%s | %s | %s\\n' \"$*\" \"$(cat \"${{14}}\")\" \"$(find \"${{14}}\" -perm 0600)\" >> {log}\ncase $n in\n  0) printf '[{{\"key\": \"PROJ-2\", \"fields\": {{\"summary\": \"Child\"}}}}]' ;;\n  1) printf 'No result found for given query in project \"PROJ\"\\n' >&2; exit 1 ;;\n  *) echo \"jira: Received unexpected response '403 Forbidden'.\" >&2; exit 1 ;;\nesac\n",
+            "#!/bin/sh\nn=$(cat {log} 2>/dev/null | wc -l | tr -d ' ')\nprintf '%s | %s | %s\\n' \"$*\" \"$(cat \"${{14}}\")\" \"$(find \"${{14}}\" -perm 0600)\" >> {log}\ncase $n in\n  0) printf '[{{\"key\": \"PROJ-2\", \"fields\": {{\"summary\": \"Child\"}}}}]' ;;\n  1) printf 'No result found for given query in project \"PROJ\"\\n' >&2; exit 1 ;;\n  *) echo \"jira: Received unexpected response '403 Forbidden'.\" >&2; exit 1 ;;\nesac\n",
             log = log.display(),
         );
         crate::fake::write_executable(&cli, &script);
