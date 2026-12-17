@@ -84,6 +84,37 @@ test("launches the dictated ref when Ctrl+Enter is pressed while recording", asy
   await expect.poll(() => launched).toEqual([["acme/widgets#12"]]);
 });
 
+test("launches a dictated ref with the This launch only choice it was asked with after the drawer closes", async ({ page }) => {
+  await serveBoard(page, boardState());
+  const pools = [{ name: "claude", driver: "claudeAgent", model: "opus", strategy: "weighted", members: [{ instanceId: "claude-1" }] }];
+  await page.route(/\/api\/models$/, (route) => route.fulfill({ status: 200, json: { ...MODELS, pools } }));
+  await fakeVoice(page, "acme widgets 12", "acme/widgets#12");
+  let release = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  await page.route(/\/api\/voice\/post-process$/, async (route) => {
+    await held;
+    return route.fulfill({ status: 200, json: { text: "acme/widgets#12" } });
+  });
+  const launched: unknown[] = [];
+  await page.route(/\/api\/launch$/, (route) => {
+    launched.push(route.request().postDataJSON());
+    return route.fulfill({ status: 200, json: { results: [{ issue: "acme/widgets#12", ok: true, label: "widgets#12", resolution: "ref" }] } });
+  });
+  await page.goto("");
+  await page.keyboard.press("l");
+  const d = drawer(page);
+  await d.getByRole("button", { name: "This launch only", exact: true }).click();
+  await d.getByRole("group", { name: "This launch only", exact: true }).getByRole("button", { name: "Pool" }).click();
+  const box = d.getByRole("textbox", { name: "Issues to launch, one per line" });
+  await d.getByRole("button", { name: "Dictate issues to launch", exact: true }).click();
+  await expect(d.getByRole("group", { name: "Dictation" })).toContainText("acme widgets 12");
+  await box.press("Control+Enter");
+  await d.getByRole("button", { name: "Close Launch and Ask" }).click();
+  await expect(d).toBeHidden();
+  release();
+  await expect.poll(() => launched).toEqual([{ issues: ["acme/widgets#12"], modelOverrides: { ticket: { mode: "pool", pool: "claude" } } }]);
+});
+
 test("streams the fake microphone through the PCM worklet and a real same-origin socket", async ({ page }) => {
   await serve(page);
   await page.route(/\/api\/voice\/status$/, (route) => route.fulfill({ status: 200, json: { available: true, supportsStreaming: true } }));

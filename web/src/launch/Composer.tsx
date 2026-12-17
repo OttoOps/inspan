@@ -12,7 +12,7 @@ import { useOptionalSettings } from "../settings/SettingsProvider";
 import { useBoard, useBoardStore } from "../store/react";
 import { DictBox, MicButton, useDictation, useDictSlot } from "../voice/Voice";
 import { hasNonGithub, launchPayload, launchSaid, SLOTS, useComposer, type ComposerMode, type OutRow } from "./ComposerProvider";
-import { INHERIT, LAUNCH_ROLES, launchBadges, onceProblem, onceRoles, onceWire, sameOnce, type Badge, type LaunchRole, type OncePair } from "./badges";
+import { INHERIT, LAUNCH_ROLES, launchBadges, onceLine, onceProblem, onceRoles, onceWire, sameOnce, type Badge, type LaunchRole, type OncePair } from "./badges";
 import { askModelLine, instanceName, launchEntries, launchRef, projectOptions, sourceLabel, unresolvedRefs, type ModelPart, type ModelState } from "./refs";
 import "./composer.css";
 
@@ -242,7 +242,7 @@ function OnceEditor({ badges, models, role, setRole, onDone }: { badges: Badge[]
       {label}
     </button>
   );
-  const pair = badges.map((b) => `${b.name}: ${b.summary} (${b.temp ? "this launch only" : "inherited"})`).join(" · ");
+  const pair = badges.map((b) => (b.temp ? `${b.name}: ${onceLine(c.once[b.role], d)} (this launch only)` : `${b.name}: ${b.summary} (inherited)`)).join(" · ");
   return (
     <div
       className="launch-once"
@@ -509,7 +509,12 @@ function LaunchForm({ hidden }: { hidden: boolean }) {
   const toggler = useRef<HTMLButtonElement>(null);
   const onceNow = useRef(c.once);
   onceNow.current = c.once;
-  const capture = (): Sent => ({ text: field.el.current?.value ?? draft, picks, once: c.once });
+  const owed = useRef<OncePair | null>(null);
+  const capture = (): Sent => {
+    const once = owed.current ?? c.once;
+    owed.current = null;
+    return { text: field.el.current?.value ?? draft, picks, once };
+  };
   const lock = useLock(capture, (v: Sent) => launch(v));
   useSlot(SLOTS.launch, "Dictate issues to launch", field, box, lock.submit, "Launches once the text is in.");
 
@@ -526,7 +531,11 @@ function LaunchForm({ hidden }: { hidden: boolean }) {
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (dict.submitLater(SLOTS.launch)) return;
+    owed.current = null;
+    if (dict.submitLater(SLOTS.launch)) {
+      owed.current = c.once;
+      return;
+    }
     await lock.go(capture());
   };
 
@@ -584,10 +593,10 @@ function LaunchForm({ hidden }: { hidden: boolean }) {
       if (!said.bad && (field.el.current?.value ?? now) === now) {
         c.setDraft("launch", "");
         c.clearPicks();
-        if (sameOnce(onceNow.current, once)) {
-          c.resetOnce();
-          setEditing(false);
-        }
+      }
+      if (!said.bad && sameOnce(onceNow.current, once)) {
+        c.resetOnce();
+        setEditing(false);
       }
       refresh = r.results.some((x) => !x.ok && !x.pending && x.resolution !== "clarify" && (!!pair || hasNonGithub([x.issue])));
     } catch (error) {
@@ -810,6 +819,14 @@ function ClarifyRow({ row }: { row: Extract<OutRow, { k: "clarify" }> }) {
   const [err, setErr] = useState("");
   const [text, setText] = useState("");
   const answer = async (item: { issue: string; project?: string; answer?: string }) => {
+    const d = asModelsData(store.getState().models.data);
+    const gone = LAUNCH_ROLES.map((r) => [r, row.models?.[r] ? onceProblem(row.models[r], d) : null] as const).find(([, why]) => why);
+    if (gone) {
+      const text = `${ROLE_NAME[gone[0]]} for this launch is unavailable: ${gone[1]}. Send the line again from the box with another choice.`;
+      setErr(text);
+      c.announce(text, true);
+      return;
+    }
     setBusy(true);
     setErr("");
     try {

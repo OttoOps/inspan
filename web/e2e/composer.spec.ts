@@ -220,7 +220,7 @@ test("sets, previews, resets and launches Ticket and Worker choices for one batc
   await expect(ticket).toHaveAccessibleName("Ticket model: pool claude, this launch only");
   await expect(worker).toHaveAccessibleName("Worker model: gpt-5 · high, this launch only");
   await expect(d.locator("#launch-once-scope")).toHaveText("This launch only, for all 2 issues: Ticket and Worker. Saved settings stay as they are.");
-  await expect(ed.getByText("Launches with Ticket: pool claude (this launch only) · Worker: gpt-5 · high (this launch only)")).toBeVisible();
+  await expect(ed.getByText("Launches with Ticket: pool claude (this launch only) · Worker: Codex · gpt-5 · high (this launch only)")).toBeVisible();
   const overflow = await d.evaluate((el) => el.scrollWidth - el.clientWidth);
   expect(overflow).toBeLessThanOrEqual(0);
   await press(isMobile, ed.getByRole("button", { name: /^Ticket/ }));
