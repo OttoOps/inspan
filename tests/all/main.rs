@@ -64,6 +64,7 @@ mod t3_http;
 mod trackers;
 mod types;
 mod typesafe;
+mod typesafe_key;
 mod update;
 mod upstream_catalog;
 mod upstream_client;

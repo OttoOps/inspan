@@ -683,7 +683,7 @@ pub fn referenced_files(value: &serde_json::Value) -> Vec<PathBuf> {
     }
 }
 
-fn expand_tilde(raw: &str) -> PathBuf {
+pub(crate) fn expand_tilde(raw: &str) -> PathBuf {
     let rest =
         raw.strip_prefix('~').filter(|r| r.is_empty() || r.starts_with('/') || (cfg!(windows) && r.starts_with('\\')));
     match (rest, home_dir()) {

@@ -86,6 +86,7 @@ pub mod tokens;
 pub mod truncate;
 pub mod types;
 pub mod typesafe;
+pub mod typesafe_key;
 pub mod upgrade;
 pub mod upstream;
 pub mod usage;

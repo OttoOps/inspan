@@ -20,11 +20,11 @@ use serde_json::{Value, json};
 
 use crate::common::H;
 
-const MARKER: &str = "tsk-SYNTHETIC-MARKER-1216";
+pub(crate) const MARKER: &str = "tsk-SYNTHETIC-MARKER-1216";
 const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAARgAAAEYCAAAAACi5bZQAAABXElEQVR42u3QAQ0AAAwCIKMb3QJP8EEEUk5RIEaMGDFixIgRI0aMGMSIESNGjBgxYsSIEYMYMWLEiBEjRowYMWIQI0aMGDFixIgRI0YMYsSIESNGjBgxYsSIEYMYMWLEiBEjRowYMWIQI0aMGDFixIgRI0YMYsSIESNGjBgxYsSIQYwYMWLEiBEjRowYMYgRI0aMGDFixIgRI0YMYsSIESNGjBgxYsSIQYwYMWLEiBEjRowYMYgRI0aMGDFixIgRIwYxYsSIESNGjBgxYsSIQYwYMWLEiBEjRowYMYgRI0aMGDFixIgRIwYxYsSIESNGjBgxYsQgRowYMWLEiBEjRowYxIgRI0aMGDFixIgRIwYxYsSIESNGjBgxYsQgRowYMWLEiBEjRowYxIgRI0aMGDFixIgRgxgxYsSIESNGjBgxYsQoECNGjBgxYsSIESNGDGLEiBEjRowYMWK+G8lDKPi79DqxAAAAAElFTkSuQmCC";
 
 #[derive(Clone)]
-enum Reply {
+pub(crate) enum Reply {
     Json(u16, Value, Vec<(&'static str, String)>),
     Stall,
     StalledBody(u16, Vec<(&'static str, String)>),
@@ -32,19 +32,23 @@ enum Reply {
 }
 
 #[derive(Default)]
-struct Mock {
+pub(crate) struct Mock {
     replies: Mutex<VecDeque<Reply>>,
     seen: Mutex<Vec<(HeaderMap, Value)>>,
     elsewhere: AtomicUsize,
 }
 
 impl Mock {
-    fn requests(&self) -> usize {
+    pub(crate) fn requests(&self) -> usize {
         self.seen.lock().unwrap().len()
     }
 
-    fn first(&self) -> (HeaderMap, Value) {
+    pub(crate) fn first(&self) -> (HeaderMap, Value) {
         self.seen.lock().unwrap()[0].clone()
+    }
+
+    pub(crate) fn seen_headers(&self, at: usize) -> HeaderMap {
+        self.seen.lock().unwrap()[at].0.clone()
     }
 }
 
@@ -81,7 +85,7 @@ async fn elsewhere(State(mock): State<Arc<Mock>>) -> Response {
     (StatusCode::OK, "{}").into_response()
 }
 
-async fn start(replies: Vec<Reply>) -> (Arc<Mock>, String) {
+pub(crate) async fn start(replies: Vec<Reply>) -> (Arc<Mock>, String) {
     let mock = Arc::new(Mock { replies: Mutex::new(replies.into()), ..Mock::default() });
     let app = Router::new()
         .route("/v1/systemone", post(answer))
@@ -95,7 +99,7 @@ async fn start(replies: Vec<Reply>) -> (Arc<Mock>, String) {
     (mock, base)
 }
 
-fn ok(answers: Value) -> Reply {
+pub(crate) fn ok(answers: Value) -> Reply {
     Reply::Json(
         200,
         json!({ "model": "jev-1.16.0", "answers": answers, "usage": { "input_tokens": 120, "output_tokens": 12 } }),
@@ -494,7 +498,7 @@ async fn an_oversized_request_is_refused_before_sending() {
 }
 
 #[derive(Clone, Default)]
-struct Logs(Arc<Mutex<Vec<u8>>>);
+pub(crate) struct Logs(pub(crate) Arc<Mutex<Vec<u8>>>);
 
 impl std::io::Write for Logs {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
