@@ -683,7 +683,8 @@ issues, initiatives or runs the board holds:
 - **What comes next.** The ready issue the flow starts next, in the order
   the flow picks: an active flow run's ready issues take the slots the run
   and the global caps leave free, then the ready issues outside a run, those
-  with an open launch card first because a card holds its slot, then the rest
+  with an open launch card first because a card holds its slot (auto launch
+  retires cards instead), then the rest
   in queue order, and last a run's issues waiting for its slots. Its `repo#n` links to
   GitHub and its title opens it in [the inspector](#the-inspector), with its
   slot: offered in Needs you, free, or waiting for one, in the flow or in its
