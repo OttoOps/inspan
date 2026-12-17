@@ -74,9 +74,7 @@ function choice(value: LaunchChoice, data: ModelsData, compact = false) {
   if (value.error || value.mode === "pool" || value.status !== "reserve") return text;
   let warn = "At reserve";
   if (!compact) {
-    const choices = [data.ticket, data.worker, data.ask, ...(data.repoOverrides ?? []), ...(data.workerRepoOverrides ?? [])];
-    const usage = choices.find((c) => value.instanceId && c?.instanceId === value.instanceId && c.status === "reserve" && c.mode !== "pool");
-    const note = reserveNote(usage);
+    const note = reserveNote(value);
     if (note) warn = `At reserve: ${note}`;
     else if (value.reason) warn = `At reserve · ${value.reason}`;
   }

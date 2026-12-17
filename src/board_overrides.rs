@@ -37,6 +37,10 @@ pub struct LaunchChoice {
     pub status: Option<String>,
     #[serde(default)]
     pub reason: Option<String>,
+    #[serde(default)]
+    pub reserve: Option<f64>,
+    #[serde(default)]
+    pub usage_left: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

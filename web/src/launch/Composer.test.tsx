@@ -10,6 +10,8 @@ import { fakeApi } from "../shell/harness";
 import { BoardStoreProvider } from "../store/react";
 import { createBoardStore } from "../store/store";
 import { boardLayouts, boardState } from "../test/fixtures";
+import { choice, role, target } from "../test/launchOverrides";
+import { watchReserves } from "./ComposerProvider";
 import { pr, ticket } from "../test/tickets";
 import { fakeEventSources } from "../test/fakeEventSource";
 
@@ -372,6 +374,32 @@ describe("Launch and Ask drawer", () => {
     const before = models.mock.calls.length;
     await act(async () => vi.advanceTimersByTimeAsync(60000));
     expect(models.mock.calls.length).toBe(before + 1);
+  });
+
+  it("polls when only a Worker profile uses a reserved instance, then stops when the project is removed", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const worker = role(choice({ mode: "pool", pool: "claude" }));
+    const view = { ...MODELS, launchOverrides: { targets: [target("project", "p-docs", { worker })], problems: [] } };
+    worker.profiles = [{ name: "docs", source: "user", choice: choice({ mode: "model", instanceId: "codex-1", reserve: 10, usageLeft: 40 }) }];
+    const models = vi.fn(async () => view);
+    await setup({ models });
+    const before = models.mock.calls.length;
+    models.mockResolvedValue({ ...view, launchOverrides: { targets: [], problems: [] } });
+    await act(async () => vi.advanceTimersByTimeAsync(60000));
+    expect(models.mock.calls.length).toBe(before + 1);
+    await act(async () => vi.advanceTimersByTimeAsync(60000));
+    expect(models.mock.calls.length).toBe(before + 1);
+  });
+
+  it.each(["effective", "inherited", "checkedIn"] as const)("watches a repository's %s Ticket reserve, excluding pools and zero reserves", (key) => {
+    const reserved = choice({ mode: "model", reserve: 10 });
+    const watching = (value: typeof reserved) => {
+      const ticket = { ...role(), [key]: value };
+      return watchReserves({ ...MODELS, launchOverrides: { targets: [target("repo", "acme/docs", { ticket })], problems: [] } });
+    };
+    expect(watching(reserved)).toBe(true);
+    expect(watching({ ...reserved, mode: "pool" })).toBe(false);
+    expect(watching({ ...reserved, reserve: 0 })).toBe(false);
   });
 
   it("shows Ticket and Worker badges whose tooltip matches Settings on focus, hover and tap", async () => {

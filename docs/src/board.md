@@ -1555,6 +1555,11 @@ launch choice wins for that launch. If the workflow config changes while
 you edit, Settings keeps your draft and loads the current choices so you
 can review them before you try again.
 
+The board checks usage every minute while a model in the override editor
+has a [reserve](config.md#instance-reserves) above zero. This includes
+inherited and checked-in choices and models only a profile uses. The
+warning appears or clears as usage changes, and your draft stays open.
+
 **Workflow** edits the user-config layer of four
 [slots](getting-started.md#slots) in the Inspan workflow config,
 [`workflow.json`](config.md#the-workflow-config), the same file the worker picker writes.
@@ -4692,9 +4697,13 @@ the checks the user workflow config fails. Each target holds:
 `inherited` is the choice it uses once the target's own entry no longer sets
 the role. `checkedIn` is the choice the checkout's `.inspan.json` or
 `AGENTS.md` sets, or `null`. Each choice is
-`{mode, source, provider, instanceId, model, effort, pool, mixed, error, status, reason}`,
+`{mode, source, provider, instanceId, model, effort, pool, mixed, error, status, reason, reserve, usageLeft}`,
 shaped as the top-level `ticket` and `worker`, so a model T3 does not offer
-shows its `error`. `saved` says whether the target's `repos` or `projects`
+shows its `error`. The board reports `reserve` and `usageLeft` as percentages.
+A pool has `null` for both, and a model with no usage reading has `null` for
+`usageLeft`.
+
+`saved` says whether the target's `repos` or `projects`
 entry sets the role, and `personal` is the role as the entry has it. `personal`
 is `null` when the entry leaves the role out, and also when the value fails the
 checks `problems` lists, so the view never serves a value the checks refuse.
