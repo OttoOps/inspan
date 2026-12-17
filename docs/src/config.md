@@ -1607,8 +1607,8 @@ space, the glibc version or whether `libgomp.so.1` is there.
   job. If `install.json` is damaged, installing, switching and removing a
   model stop with an error and leave the folder as it is, and removing
   Unridden clears inspan's files so that a new install can start over. Keep
-  every folder inside `unridden` on the same disk: an install refuses
-  otherwise.
+  every folder inside `unridden` on the same disk, and make only `models` a
+  link if you want one elsewhere: an install refuses otherwise.
 
 [ADR 0076](https://github.com/OttoOps/inspan/blob/main/docs/adr/0076-install-unridden-from-pinned-digests-into-one-managed-folder.md)
 records how the install is pinned and laid out.
