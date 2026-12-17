@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { InspectProvider, useInspector } from "../panes/inspect";
 import { boardState, card, flowView } from "../test/fixtures";
+import { capacity as flowCapacity } from "../test/flow";
 import { pr, ticket, worker } from "../test/tickets";
 import { renderWithStore } from "./harness";
 import { Telemetry } from "./Telemetry";
@@ -155,6 +156,50 @@ describe("Telemetry strip", () => {
     await user.click(slots());
     expect(row("Waiting").querySelector("dd")).toHaveTextContent(/^0 on a person · 0 on a dependency in the flow queue · 0 on a flow launch$/);
     expect(screen.queryByRole("group", { name: /^Waiting/ })).toBeNull();
+  });
+
+  it("explains the flow's slots in words, without hover, when the queue is capped", async () => {
+    const user = userEvent.setup();
+    const flow = flowView({
+      launch: "ask",
+      capacity: flowCapacity({ flow: { used: 3, cap: 8, free: 5 }, tickets: { used: 4, cap: 6, free: 2 }, free: 2, heldBy: "tickets", offers: 1, runs: [{ id: "r1", state: "active", slots: 2, busy: 2, free: 0 }] }),
+      waitingByCause: { personOpenTickets: 0, personLaunchOffers: 1, dependency: 0, slot: 1 },
+    });
+    const { emit } = renderStrip({ flow });
+    await emit({ flow: true });
+    await user.click(await screen.findByRole("button", { name: /^Capacity:/ }));
+    const pop = within(details() as HTMLElement);
+    expect(pop.getByRole("heading", { name: "Flow queue" })).toBeVisible();
+    expect(row("Free flow slots")).toHaveTextContent("2");
+    expect(row("Free flow slots")).toHaveTextContent("The ticket cap leaves room for only 2 more tickets, fewer than the 5 the flow limit leaves.");
+    expect(row("Launch mode")).toHaveTextContent("askA free slot raises a launch card for you to answer in Needs you.");
+    expect(row("Ticket cap")).toHaveTextContent("epic watchers do not");
+    expect(row("Run r1")).toHaveAttribute("data-full");
+    expect(row("Waiting")).toHaveTextContent("slot: ready flow queue issues minus the open flow launch offers");
+    expect(pop.queryByText("Flow limit", { selector: "dt" })).toBeInTheDocument();
+    for (const el of (details() as HTMLElement).querySelectorAll(".cap-row [title]")) expect(el).toBeNull();
+    expect((details() as HTMLElement).querySelector('[data-part="flow-stale"]')).toBeNull();
+  });
+
+  it("marks the flow's slots as the last read when a later read fails", async () => {
+    const user = userEvent.setup();
+    const good = flowView({ launch: "ask", capacity: flowCapacity() });
+    const flowApi = vi.fn().mockResolvedValueOnce(good).mockRejectedValue(new Error("502"));
+    const { emit, store } = renderStrip({ api: { flow: flowApi } });
+    await emit({ flow: true });
+    await act(async () => store.refreshFlow({ force: true }));
+    await act(async () => store.refreshFlow({ force: true }));
+    expect(store.getState().flow.error).not.toBeNull();
+    await user.click(await screen.findByRole("button", { name: /^Capacity:/ }));
+    expect((details() as HTMLElement).querySelector('[data-part="flow-stale"]')).toBeInTheDocument();
+  });
+
+  it("marks the flow's slots as the last read when the refresh failed", async () => {
+    const user = userEvent.setup();
+    const { emit } = renderStrip({ flow: flowView({ launch: "ask", stale: true, capacity: flowCapacity() }) });
+    await emit({ flow: true });
+    await user.click(await screen.findByRole("button", { name: /^Capacity:/ }));
+    expect((details() as HTMLElement).querySelector('[data-part="flow-stale"]')).toHaveTextContent("The last flow read, kept after a failed refresh.");
   });
 
   it("keeps focus on the button when the view switch refuses Queue", async () => {

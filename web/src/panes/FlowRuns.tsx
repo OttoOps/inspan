@@ -199,7 +199,6 @@ function RunRow({
 export function FlowRuns() {
   const { v, runs } = useRuns();
   const store = useBoardStore();
-  const board = useBoard((s) => s.board);
   const seen = useBoard((s) => s.flowSeen);
   const [folds, setFolds] = usePaneMemory<readonly string[]>("runs:open", NO_FOLDS);
   const [history, setHistory] = usePaneMemory("runs:history", false);
@@ -229,8 +228,7 @@ export function FlowRuns() {
   };
   const sorted = useMemo(() => sortRuns(runs), [runs]);
   const names = useMemo(() => runNames(runs, v), [runs, v]);
-  const room = board ? Math.min(board.capacity.slotsFree, board.capacity.activeWorkFree) : null;
-  const starts = useMemo(() => (v ? runStarts(v, room) : new Map<string, FlowIssue[]>()), [v, room]);
+  const starts = useMemo(() => (v ? runStarts(v) : new Map<string, FlowIssue[]>()), [v]);
   const open = sorted.filter(runOpen);
   const done = sorted.filter((r) => !runOpen(r));
   const retrying = (id: string) => retry.some((x) => x.id === id);

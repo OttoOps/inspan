@@ -6,7 +6,7 @@ import { WorkbenchContext } from "../layout/context";
 import type { WorkbenchController } from "../layout/controller";
 import { PaneNavHostContext, useRevealPane, type RevealPane } from "../layout/nav";
 import { BACK_MARK } from "../shell/backStep";
-import { focusFirst, rowIn } from "./focusBack";
+import { focusFirst, rowAt, rowIn } from "./focusBack";
 import { FAIL_KINDS } from "./needs";
 import { showAllFor, snoozedHeadFor } from "./NeedsYou";
 import "./askLink.css";
@@ -32,6 +32,7 @@ interface Origin {
   scope: string;
   home: boolean;
   ask: string;
+  row: string | null;
   el: HTMLElement;
   root: HTMLElement;
   reveal: RevealPane;
@@ -50,20 +51,45 @@ function stateOf(): Record<string, unknown> {
   return s && typeof s === "object" ? { ...(s as Record<string, unknown>) } : {};
 }
 
+const KEEP_MS = 3000;
+
+function keepInRow(pane: HTMLElement, to: HTMLElement, key: string): void {
+  const seen = new MutationObserver(() => {
+    if (to.isConnected) return;
+    stop();
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const row = [...pane.querySelectorAll<HTMLElement>("[data-key]")].find((x) => x.dataset.key === key);
+    if (focusFirst(rowAt(row))) document.activeElement?.scrollIntoView?.({ block: "nearest" });
+  });
+  const stop = () => {
+    seen.disconnect();
+    clearTimeout(timer);
+    document.removeEventListener("focusin", moved, true);
+  };
+  const moved = (e: FocusEvent) => {
+    if (e.target !== to) stop();
+  };
+  const timer = setTimeout(stop, KEEP_MS);
+  seen.observe(pane, { childList: true, subtree: true });
+  document.addEventListener("focusin", moved, true);
+}
+
 function returnTo(o: Origin): void {
   o.reveal(o.pane);
   if (o.root.isConnected) o.max?.maximize(o.pane);
   let left = JUMP_FRAMES;
   const land = () => {
     const pane = document.querySelector<HTMLElement>(o.scope);
-    const same = pane ? [...pane.querySelectorAll<HTMLElement>("[data-ask]")].find((x) => x.dataset.ask === o.ask) : undefined;
+    const row = pane && o.row ? [...pane.querySelectorAll<HTMLElement>("[data-key]")].find((x) => x.dataset.key === o.row) : undefined;
+    const same = pane ? [...(row ?? pane).querySelectorAll<HTMLElement>("[data-ask]")].find((x) => x.dataset.ask === o.ask) : undefined;
     const to = [o.el, same].find(shown);
     if (to && focusFirst(to)) {
       to.scrollIntoView?.({ block: "nearest" });
+      if (pane && o.row) keepInRow(pane, to, o.row);
       return;
     }
     if (left-- > 0) requestAnimationFrame(land);
-    else focusFirst(rowIn(pane), o.home ? pane : null);
+    else if (focusFirst(rowAt(row), rowIn(pane), o.home ? pane : null)) document.activeElement?.scrollIntoView?.({ block: "nearest" });
   };
   requestAnimationFrame(land);
 }
@@ -104,6 +130,16 @@ function remember(o: Omit<Origin, "token">): void {
   }
 }
 
+function originOf(from: HTMLElement | null, ask: string, reveal: RevealPane, hostReveal: RevealPane | undefined, wb: WorkbenchController | null): Omit<Origin, "token"> | null {
+  const root = from?.closest<HTMLElement>("[data-pane], [data-ask-home]");
+  const home = root?.dataset.askHome;
+  const pane = home ?? root?.dataset.pane;
+  if (!from || !root || !pane) return null;
+  const scope = home ? `[data-ask-home="${home}"]` : `[data-pane="${pane}"]`;
+  const row = from.closest<HTMLElement>("[data-key]");
+  return { pane, scope, home: !!home, ask, row: row && root.contains(row) ? (row.dataset.key ?? null) : null, el: from, root, reveal: home ? reveal : (hostReveal ?? reveal), max: wb?.isMaximized(pane) ? wb : null };
+}
+
 export function useAskJump(say?: (text: string) => void): (card: PlacedCard, from: HTMLElement | null) => void {
   const reveal = useRevealPane();
   const host = useContext(PaneNavHostContext);
@@ -116,11 +152,8 @@ export function useAskJump(say?: (text: string) => void): (card: PlacedCard, fro
         document.querySelector<HTMLElement>(".fbar .fb-clear")?.focus();
         return;
       }
-      const root = from?.closest<HTMLElement>("[data-pane], [data-ask-home]");
-      const home = root?.dataset.askHome;
-      const pane = home ?? root?.dataset.pane;
-      const scope = home ? `[data-ask-home="${home}"]` : `[data-pane="${pane}"]`;
-      if (from && root && pane && pane !== "needs") remember({ pane, scope, home: !!home, ask: card.id, el: from, root, reveal: home ? reveal : (host?.reveal ?? reveal), max: wb?.isMaximized(pane) ? wb : null });
+      const o = originOf(from, card.id, reveal, host?.reveal, wb);
+      if (o && o.pane !== "needs") remember(o);
       const key = cardKey(card);
       reveal("needs");
       let left = JUMP_FRAMES;
@@ -139,6 +172,34 @@ export function useAskJump(say?: (text: string) => void): (card: PlacedCard, fro
       requestAnimationFrame(seek);
     },
     [reveal, say, wb, filter, host],
+  );
+}
+
+export const RUN_ASK = "run:";
+
+export function useRunJump(say?: (text: string) => void): (run: string, from: HTMLElement | null) => void {
+  const reveal = useRevealPane();
+  const host = useContext(PaneNavHostContext);
+  const wb = useContext(WorkbenchContext);
+  return useCallback(
+    (run: string, from: HTMLElement | null) => {
+      const o = originOf(from, `${RUN_ASK}${run}`, reveal, host?.reveal, wb);
+      if (o && o.pane !== "runs") remember(o);
+      reveal("runs");
+      let left = JUMP_FRAMES;
+      const seek = () => {
+        const row = document.querySelector<HTMLElement>(`[data-pane="runs"] [data-run="${CSS.escape(run)}"]`);
+        if (row && shown(row)) {
+          row.scrollIntoView?.({ block: "nearest" });
+          focusFirst(row.querySelector<HTMLElement>('[data-act="resume"], [data-act="cancel"]:not([data-quiet])') ?? row.querySelector<HTMLElement>(".run-t a, [data-act]"), row.querySelector<HTMLElement>("a, button"));
+        } else if (left-- > 0) {
+          document.querySelector<HTMLElement>('[data-pane="runs"] [data-act="history"][aria-expanded="false"]')?.click();
+          requestAnimationFrame(seek);
+        } else say?.(`Run ${run} is no longer listed in Flow runs.`);
+      };
+      requestAnimationFrame(seek);
+    },
+    [reveal, say, wb, host],
   );
 }
 

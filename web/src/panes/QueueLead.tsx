@@ -100,16 +100,14 @@ export function QueueLead() {
     () =>
       leadOf({
         read: !!board,
-        room: board ? Math.min(board.capacity.slotsFree, board.capacity.activeWorkFree) : null,
         flowOn,
         v,
         error: snap.error ? snap.error.message : null,
-        cards: cards ?? [],
         filtering: filter.on,
         match: (i, phase) => filter.flowIssue(i, phase),
         count: filter.count,
       }),
-    [board, flowOn, v, snap.error, cards, filter],
+    [board, flowOn, v, snap.error, filter],
   );
 
   useLayoutEffect(() => {

@@ -1,11 +1,17 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { createContext, Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import type { FlowView } from "../api/generated/FlowView";
 import type { GraphNode } from "../api/generated/GraphNode";
-import { useBoardFilter } from "../filter/FilterProvider";
+import type { PlacedCard } from "../api/generated/PlacedCard";
+import type { WaitReason } from "../api/generated/WaitReason";
+import type { WaitSetting } from "../api/generated/WaitSetting";
+import { useBoardFilter, useFilterController } from "../filter/FilterProvider";
 import { FLOW_FORGE, onForge } from "../forge";
 import type { PaneSummary } from "../layout/registry";
 import { useOptionalComposer } from "../launch/ComposerProvider";
+import { useOptionalSettings } from "../settings/SettingsProvider";
 import { useRowMenu, type MenuSpec } from "../shell/RowMenu";
 import { useBoard, useBoardStore } from "../store/react";
+import { RUN_ASK, useAskJump, useRunJump } from "./AskLink";
 import { isInspected, useInspector, type InspectTarget } from "./inspect";
 import { Mark, type MarkState } from "./Mark";
 import { rowIn, useFocusBack, type Back } from "./focusBack";
@@ -13,22 +19,29 @@ import { usePaneMemory } from "./memory";
 import { useNodeTarget } from "./nodeTarget";
 import { safeUrl } from "./needs";
 import {
+  ACTOR_SAYS,
   blockedFacts,
+  capacityOf,
   flowPhase,
+  heldSays,
   hotBlocked,
   isExternal,
   issueId,
+  LAUNCH_SAYS,
   nodeOf,
   readyFacts,
-  readySlots,
   readyWhy,
   refText,
-  SLOT_TIP,
+  SETTING_NAME,
   slotsLine,
-  slotsTitle,
+  slotsShort,
+  WAIT_WORD,
+  waitLinks,
+  waitSentence,
+  waitTone,
   type RefLike,
   type Seg,
-  type Slot,
+  type WaitLink,
 } from "./queue";
 import "./newIssues.css";
 import "./queue.css";
@@ -38,8 +51,8 @@ export const FLOW_OPEN: Readonly<Record<"blocked" | "skipped", boolean>> = { blo
 
 export const FLOW_OFF = `Flow queue is off. Nothing is queued or launched from ${FLOW_FORGE.name}; use Launch to start work.`;
 
-function RefLink({ r, home }: { r: RefLike; home: string | null }) {
-  const text = refText(r, home);
+function RefLink({ r, home, near }: { r: RefLike; home: string | null; near?: readonly RefLike[] }) {
+  const text = refText(r, home, near);
   const u = safeUrl(r.url);
   return u ? (
     <a href={u} target="_blank" rel="noopener noreferrer" title={r.title ?? undefined}>
@@ -53,7 +66,7 @@ function RefLink({ r, home }: { r: RefLike; home: string | null }) {
 export function Segs({ segs }: { segs: readonly Seg[] }) {
   return (
     <>
-      {segs.map((s, i) => (typeof s === "string" ? <Fragment key={i}>{s}</Fragment> : <RefLink key={i} r={s.ref} home={s.home} />))}
+      {segs.map((s, i) => (typeof s === "string" ? <Fragment key={i}>{s}</Fragment> : <RefLink key={i} r={s.ref} home={s.home} near={s.near} />))}
     </>
   );
 }
@@ -63,18 +76,159 @@ interface RowIssue extends RefLike {
   external?: boolean;
 }
 
+interface WaitAct {
+  v: FlowView;
+  cards: readonly PlacedCard[];
+  card: (card: PlacedCard, from: HTMLElement) => void;
+  run: (id: string, from: HTMLElement) => void;
+  setting: ((key: WaitSetting, from: HTMLElement) => void) | null;
+  issue: (node: GraphNode, from: HTMLElement) => void;
+  refused: Refusal | null;
+}
+
+interface Refusal {
+  text: string;
+  key: string | null;
+}
+
+const WaitActs = createContext<WaitAct | null>(null);
+
+const SETTING_WAIT_MS = 15_000;
+
+function focusSetting(key: WaitSetting) {
+  const seen = new MutationObserver(() => seek());
+  const stop = () => {
+    seen.disconnect();
+    clearTimeout(timer);
+    document.removeEventListener("pointerdown", stop, true);
+    document.removeEventListener("keydown", stop, true);
+  };
+  const timer = setTimeout(stop, SETTING_WAIT_MS);
+  let opened = false;
+  function seek() {
+    const dlg = document.getElementById("settings-dlg") as HTMLDialogElement | null;
+    if (dlg?.open) opened = true;
+    else if (opened) return stop();
+    const el = document.querySelector<HTMLElement>(`[data-uid$="|${key}"]`);
+    if (!el?.isConnected || el.closest("[hidden]")) return;
+    stop();
+    el.scrollIntoView?.({ block: "center" });
+    el.focus({ preventScroll: true });
+  }
+  seen.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "open"] });
+  document.addEventListener("pointerdown", stop, true);
+  document.addEventListener("keydown", stop, true);
+  requestAnimationFrame(seek);
+}
+
+function WaitGo({ l, row, near }: { l: WaitLink; row: RowIssue; near: readonly RefLike[] }) {
+  const act = useContext(WaitActs);
+  if (!act) return null;
+  const stop = (e: MouseEvent) => e.stopPropagation();
+  if (l.kind === "card") {
+    const c = act.cards.find((x) => x.id === l.id);
+    if (!c) return <span className="fq-gone">{`launch card ${l.id}, no longer open`}</span>;
+    return (
+      <button type="button" className="ni-btn fq-go" data-go="card" data-ask={l.id} aria-label={`Answer launch card ${l.id} for ${row.label} in Needs you`} onClick={(e) => (stop(e), act.card(c, e.currentTarget))}>
+        {`Answer card ${l.id}`}
+      </button>
+    );
+  }
+  if (l.kind === "run") {
+    return (
+      <button type="button" className="ni-btn fq-go" data-quiet="" data-go="run" data-ask={`${RUN_ASK}${l.id}`} aria-label={`Open run ${l.id} in Flow runs`} onClick={(e) => (stop(e), act.run(l.id, e.currentTarget))}>
+        {`Run ${l.id}`}
+      </button>
+    );
+  }
+  if (l.kind === "setting") {
+    const name = SETTING_NAME[l.key];
+    if (!act.setting) return <span className="fq-gone">{`${name} (${l.key}) in Settings`}</span>;
+    const open = act.setting;
+    return (
+      <button type="button" className="ni-btn fq-go" data-quiet="" data-go="setting" data-setting={l.key} aria-label={`Open the ${name} setting, ${l.key}`} onClick={(e) => (stop(e), open(l.key, e.currentTarget))}>
+        {`${name} setting`}
+      </button>
+    );
+  }
+  const text = refText(l.ref, row.repo, near);
+  const node = l.self ? null : nodeOf(act.v, l.ref);
+  if (node) {
+    return (
+      <button type="button" className="ni-btn fq-go" data-quiet="" data-go="issue" data-issue={issueId(l.ref)} aria-label={`Inspect ${l.ref.repo}#${l.ref.number}`} onClick={(e) => (stop(e), act.issue(node, e.currentTarget))}>
+        {`Inspect ${text}`}
+      </button>
+    );
+  }
+  const u = safeUrl(l.ref.url);
+  return u ? (
+    <a className="ni-btn fq-go" data-quiet="" data-go="issue" href={u} target="_blank" rel="noopener noreferrer" aria-label={`Open ${l.ref.repo}#${l.ref.number} ${onForge(u)}`}>
+      {`Open ${text}`}
+    </a>
+  ) : (
+    <span className="fq-gone">{text}</span>
+  );
+}
+
+function WaitLine({ w, row }: { w: WaitReason | null | undefined; row: RowIssue }) {
+  if (!w) {
+    return (
+      <span className="fq-3" data-part="wait">
+        <span className="fq-next">The flow gave no reason it waits.</span>
+      </span>
+    );
+  }
+  const { links, advisory } = waitLinks(w, row);
+  const near = [...links.flatMap((l) => (l.kind === "issue" ? [l.ref] : [])), ...advisory];
+  const refused = useContext(WaitActs)?.refused;
+  return (
+    <span className="fq-3" data-part="wait" data-tone={waitTone(w)} data-actor={w.actor} data-hold={w.hold}>
+      <span className="fq-who" data-part="who">
+        {ACTOR_SAYS[w.actor]}
+      </span>
+      <span aria-hidden="true"> · </span>
+      <span className="fq-next" data-part="next">
+        {waitSentence(w)}
+      </span>
+      {links.length ? (
+        <span className="fq-gos" role="group" aria-label={`Act on ${row.label}`}>
+          {links.map((l) => (
+            <WaitGo key={l.kind === "issue" ? `issue:${issueId(l.ref)}` : l.kind === "setting" ? `setting:${l.key}` : `${l.kind}:${l.id}`} l={l} row={row} near={near} />
+          ))}
+        </span>
+      ) : null}
+      {refused && refused.key === issueId(row) ? (
+        <span className="fq-refused" data-part="refused">
+          {refused.text}
+        </span>
+      ) : null}
+      {advisory.length ? (
+        <span className="fq-adv" data-part="advisory">
+          {"Advisory, holds nothing: "}
+          {advisory.map((r, k) => (
+            <Fragment key={issueId(r)}>
+              {k ? ", " : null}
+              <RefLink r={r} home={row.repo} near={near} />
+            </Fragment>
+          ))}
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
 interface RowProps {
   i: RowIssue;
   n: number;
   facts: readonly Seg[][];
   node: GraphNode | null;
   external: boolean;
-  slot?: Slot | undefined;
+  wait: WaitReason | null | undefined;
   hot?: boolean;
   target: InspectTarget | null;
 }
 
-function FlowRow({ i, n, facts, node, external, slot, hot, target }: RowProps) {
+function FlowRow({ i, n, facts, node, external, wait, hot, target }: RowProps) {
   const { current, inspect } = useInspector();
   const id = issueId(i);
   const gh = safeUrl(i.url);
@@ -118,13 +272,13 @@ function FlowRow({ i, n, facts, node, external, slot, hot, target }: RowProps) {
           </span>
         )}
         {external ? (
-          <span className="fq-pill" title={SLOT_TIP.external}>
+          <span className="fq-pill">
             <Mark state="external" word="external" pill />
           </span>
         ) : null}
-        {slot ? (
-          <span className="fq-slot" data-offer={slot.offer ? "" : undefined} data-part="slot" title={slot.offer ? SLOT_TIP.offer : SLOT_TIP.ready}>
-            {slot.text}
+        {wait ? (
+          <span className="fq-slot" data-tone={waitTone(wait)} data-offer={wait.kind === "offered" ? "" : undefined} data-part="slot">
+            {WAIT_WORD[wait.kind]}
           </span>
         ) : null}
       </span>
@@ -140,6 +294,7 @@ function FlowRow({ i, n, facts, node, external, slot, hot, target }: RowProps) {
           ))}
         </span>
       ) : null}
+      <WaitLine w={wait} row={i} />
     </li>
   );
 }
@@ -189,6 +344,21 @@ export function FlowQueue() {
   const [open, setOpen] = usePaneMemory(FLOW_OPEN_KEY, FLOW_OPEN);
   const [closedErr, setClosedErr] = usePaneMemory<string | null>("flow:closedErr", null);
   const [said, setSaid] = useState("");
+  const filterCtl = useFilterController();
+  const [refused, setRefused] = useState<Refusal | null>(null);
+  const from = useRef<string | null>(null);
+  useEffect(() => setRefused(null), [filter.sig]);
+  const say = useCallback(
+    (text: string) => {
+      setRefused({ text, key: from.current });
+      if (filterCtl) filterCtl.announce(text);
+      else setSaid(text);
+    },
+    [filterCtl],
+  );
+  const askJump = useAskJump(say);
+  const runJump = useRunJump(say);
+  const settings = useOptionalSettings();
   const pane = useRef<HTMLDivElement>(null);
   const refreshBtn = useRef<HTMLButtonElement>(null);
   const errBack: Back = () => [refreshBtn.current, rowIn(pane.current)];
@@ -196,12 +366,35 @@ export function FlowQueue() {
   const cards = board?.cards;
   const rows = useMemo(() => {
     if (!v?.enabled) return null;
-    const slots = readySlots(v.queue, v.free, cards ?? []);
-    const ready = v.queue.map((i, n) => ({ i, n: n + 1, node: nodeOf(v, i), external: isExternal(v, i), slot: slots[n], phase: flowPhase(v, i, ["ready"]) }));
+    const ready = v.queue.map((i, n) => ({ i, n: n + 1, node: nodeOf(v, i), external: isExternal(v, i), phase: flowPhase(v, i, ["ready"]) }));
     const blocked = v.blocked.map((b) => ({ b, node: nodeOf(v, b), external: isExternal(v, b), hot: hotBlocked(v, b), phase: flowPhase(v, b, ["blocked"]) }));
     const skipped = v.skipped.map((i) => ({ i, node: nodeOf(v, i), external: isExternal(v, i), phase: flowPhase(v, i, []) }));
-    return { slots, ready, blocked, skipped };
-  }, [v, cards]);
+    return { ready, blocked, skipped };
+  }, [v]);
+  const canSet = !!settings && settings.access !== "models";
+  const show = settings?.show;
+  const acts = useMemo<WaitAct | null>(() => {
+    if (!v) return null;
+    const setting = canSet && show
+      ? (key: WaitSetting, from: HTMLElement) => {
+          show(null, from, "flow");
+          focusSetting(key);
+        }
+      : null;
+    const mark = (el: HTMLElement) => {
+      from.current = el.closest<HTMLElement>("[data-key]")?.dataset.key ?? null;
+      setRefused(null);
+    };
+    return {
+      v,
+      cards: cards ?? [],
+      card: (c, el) => (mark(el), askJump(c, el)),
+      run: (id, el) => (mark(el), runJump(id, el)),
+      setting,
+      issue: (node, el) => inspect(targetOf(node), el),
+      refused,
+    };
+  }, [v, cards, askJump, runJump, canSet, show, inspect, targetOf, refused]);
 
   const build = useCallback(
     (row: HTMLElement): MenuSpec | null => {
@@ -288,23 +481,37 @@ export function FlowQueue() {
   const blockedRows = rows.blocked.filter((r) => filter.flowIssue(r.b, r.phase));
   const skippedRows = rows.skipped.filter((r) => filter.flowIssue(r.i, r.phase));
   const toggle = (k: "blocked" | "skipped") => setOpen((o) => ({ ...o, [k]: !o[k] }));
+  const cap = capacityOf(v);
 
   return (
+    <WaitActs.Provider value={acts}>
     <div ref={pane} className="fq-pane">
       {status}
       {ctl}
       {showErr ? <ErrStrip text={showErr} back={errBack} onClose={() => setClosedErr(showErr)} /> : null}
+      <div className="fq-cap" data-part="capacity">
+        <p className="fq-cap-line num">{slotsLine(v)}</p>
+        <p className="meta">{`${heldSays(cap)} ${LAUNCH_SAYS[v.launch || "ask"]}`}</p>
+        <p className="meta" data-part="scope">
+          {scopeLine(v, filter.on, readyRows.length)}
+        </p>
+        {refused && !refused.key ? (
+          <p className="fq-refused" data-part="refused">
+            {refused.text}
+          </p>
+        ) : null}
+      </div>
       <div className="fq-strip" {...menuOn}>
         <section className="fq-col" data-col="ready" aria-labelledby="fq-ready-h">
           <h3 className="fq-h" id="fq-ready-h">
             <Mark state="launch" word="Ready" />
-            <span className="fq-why meta">{readyWhy(v.queue.length, rows.slots)}</span>
+            <span className="fq-why meta">{readyWhy(v.queue)}</span>
             {filter.on ? <span className="fq-hn num">{filter.count(readyRows.length, v.queue.length)}</span> : null}
           </h3>
           {readyRows.length ? (
             <ol className="fq-list" aria-label="Ready queue">
               {readyRows.map((r) => (
-                <FlowRow key={issueId(r.i)} i={r.i} n={r.n} facts={readyFacts(r.i)} node={r.node} external={r.external} slot={r.slot} target={r.node ? targetOf(r.node) : null} />
+                <FlowRow key={issueId(r.i)} i={r.i} n={r.n} facts={readyFacts(r.i)} node={r.node} external={r.external} wait={r.i.wait} target={r.node ? targetOf(r.node) : null} />
               ))}
             </ol>
           ) : (
@@ -318,7 +525,7 @@ export function FlowQueue() {
               title: "Blocked by dependency",
               mark: "alert",
               total: v.blocked.length,
-              rows: blockedRows.map((r) => <FlowRow key={issueId(r.b)} i={r.b} n={0} facts={blockedFacts(r.b)} node={r.node} external={r.external} hot={r.hot} target={r.node ? targetOf(r.node) : null} />),
+              rows: blockedRows.map((r) => <FlowRow key={issueId(r.b)} i={r.b} n={0} facts={blockedFacts(r.b)} node={r.node} external={r.external} wait={r.b.wait} hot={r.hot} target={r.node ? targetOf(r.node) : null} />),
             }}
             open={open.blocked}
             onToggle={() => toggle("blocked")}
@@ -333,7 +540,7 @@ export function FlowQueue() {
               title: "Skipped",
               mark: "idle",
               total: v.skipped.length,
-              rows: skippedRows.map((r) => <FlowRow key={issueId(r.i)} i={r.i} n={0} facts={readyFacts(r.i)} node={r.node} external={r.external} target={r.node ? targetOf(r.node) : null} />),
+              rows: skippedRows.map((r) => <FlowRow key={issueId(r.i)} i={r.i} n={0} facts={readyFacts(r.i)} node={r.node} external={r.external} wait={r.i.wait} target={r.node ? targetOf(r.node) : null} />),
             }}
             open={open.skipped}
             onToggle={() => toggle("skipped")}
@@ -344,7 +551,16 @@ export function FlowQueue() {
       </div>
       {menu}
     </div>
+    </WaitActs.Provider>
   );
+}
+
+export const SCOPE_ALL = "every covered repository";
+
+export function scopeLine(v: Pick<FlowView, "queue">, filtering: boolean, shown: number): string {
+  const n = v.queue.length;
+  const word = n === 1 ? "issue" : "issues";
+  return filtering ? `Filtered: ${shown} of ${n} ready ${word} in the flow queue match. The Queue tab counts all ${n}.` : `${n} ready ${word} in the flow queue, from ${SCOPE_ALL}.`;
 }
 
 export function ErrStrip({ text, onClose, action = "Close", back }: { text: string; onClose: () => void; action?: string; back?: Back }) {
@@ -375,7 +591,7 @@ export function useFlowSummary(): PaneSummary {
     if (!v) return { count: null, text: "Loading", urgency: null };
     if (!v.enabled) return { count: null, text: "Not enabled", urgency: null };
     const n = v.queue.filter((i) => filter.flowIssue(i, flowPhase(v, i, ["ready"]))).length;
-    return { count: filter.count(n, v.queue.length), text: slotsLine(v), urgency: null, title: slotsTitle(v) };
+    return { count: filter.count(n, v.queue.length), text: slotsShort(v), urgency: null };
   }, [board, v, filter]);
 }
 

@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { StrictMode, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BoardApi } from "../api/board";
@@ -6,9 +6,10 @@ import { ApiError } from "../api/errors";
 import type { FlowView } from "../api/generated/FlowView";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { boardState, card, flowView, usageStats } from "../test/fixtures";
-import { blocked, issue, ref, run } from "../test/flow";
+import { at, blocked, capacity, issue, ref, run, wait } from "../test/flow";
 import { mountPane, node, NOW, ticket } from "../test/tickets";
-import { FLOW_OFF, FlowQueue, useFlowShown, useFlowSummary } from "./FlowQueue";
+import { FLOW_OFF, FlowQueue, scopeLine, useFlowShown, useFlowSummary } from "./FlowQueue";
+import { readyCount } from "./queue";
 import { FlowRuns } from "./FlowRuns";
 import { LaunchRouting, RoutingFold } from "./LaunchRouting";
 import { useRevealRouting } from "./routingReveal";
@@ -26,9 +27,17 @@ function queueView(over: Partial<FlowView> = {}): FlowView {
     free: 1,
     maxTickets: 2,
     launch: "ask",
-    queue: [issue(1, { priority: "high", unblockedBy: [ref(9)] }), issue(2), issue(3, { repo: "acme/gizmo", label: "gizmo#3" })],
-    blocked: [blocked(4, { blockers: [ref(5)] }), blocked(6, { external: true })],
-    skipped: [issue(7)],
+    queue: [
+      issue(1, { priority: "high", unblockedBy: [ref(9)], wait: wait("offerNext", [at.issue(1)], { next: "the next flow pass offers it on a launch card while a slot stays free" }) }),
+      issue(2, { wait: wait("offered", [at.card("c7")], { next: "a person answers launch card c7: it holds a free flow slot" }) }),
+      issue(3, { repo: "acme/gizmo", label: "gizmo#3", url: "https://github.com/acme/gizmo/issues/3", wait: wait("queued", [at.card("c7"), at.issue(1)], { actor: "person", next: "a person answers launch card c7, which holds the free flow slots" }) }),
+    ],
+    blocked: [
+      blocked(4, { blockers: [ref(5)], wait: wait("blocker", [at.issue(5)], { next: "widgets#5 closes" }) }),
+      blocked(6, { external: true, wait: wait("external", [at.issue(6)], { next: "the outside work finishes, then a person removes the blocked: external label" }) }),
+    ],
+    skipped: [issue(7, { wait: wait("skipped", [at.issue(7)], { next: "its labels or blockers change, or a person launches it from Plan work" }) })],
+    capacity: capacity({ offers: 1 }),
     graph: { nodes: [node(1, null, { ready: true, ticket: null }), node(4, null, { ticket: null }), node(5, null)], edges: [], warnings: [] },
     topBottleneck: { issueId: "acme/widgets#5", initiativeId: "", directCount: 1, directIssues: [], transitiveCount: 1, transitiveIssues: [], crossScopeIssues: [] },
     ...over,
@@ -60,7 +69,7 @@ describe("Flow queue pane", () => {
     expect(screen.getByTestId("summary")).toHaveTextContent("shown - Off");
   });
 
-  it("lists ready, blocked and skipped issues with their slots and blockers", async () => {
+  it("lists ready, blocked and skipped issues with each wait, who acts and what to open", async () => {
     const offer = card({ id: "c7", flow: { repo: "acme/widgets", number: 2 } as never });
     await mountPane(
       <>
@@ -74,17 +83,123 @@ describe("Flow queue pane", () => {
     expect(rows("ready")).toEqual(["acme/widgets#1", "acme/widgets#2", "acme/gizmo#3"]);
     expect(rows("blocked")).toEqual(["acme/widgets#4", "acme/widgets#6"]);
     expect(rows("skipped")).toEqual(["acme/widgets#7"]);
-    expect(document.querySelector(".fq-why")).toHaveTextContent("3 · 1 offered, 1 wait for slot");
+    expect(document.querySelector(".fq-why")).toHaveTextContent("3 · 2 need you, 1 start next");
     const slots = [...document.querySelectorAll('[data-col="ready"] [data-part="slot"]')].map((s) => s.textContent);
-    expect(slots).toEqual(["Slot free", "Offered free slot (c7)", "Waits for slot"]);
+    expect(slots).toEqual(["Offered next", "Offered", "Queued"]);
     const first = document.querySelector<HTMLElement>('[data-key="acme/widgets#1"]')!;
     expect(within(first).getByText("priority: high")).toBeInTheDocument();
     expect(within(first).getByRole("link", { name: "#9" })).toHaveAttribute("href", "https://github.com/acme/widgets/issues/9");
+    expect(first.querySelector('[data-part="wait"]')).toHaveTextContent("No action needed: the flow acts on its own · Moves on when the next flow pass offers it on a launch card while a slot stays free.");
+    expect(within(first).queryByRole("group", { name: /^Act on/ })).toBeNull();
+    const second = document.querySelector<HTMLElement>('[data-key="acme/widgets#2"]')!;
+    expect(second.querySelector('[data-part="wait"]')).toHaveTextContent("You act · Waits until a person answers launch card c7: it holds a free flow slot.");
+    expect(within(second).getByRole("button", { name: "Answer launch card c7 for widgets#2 in Needs you" })).toHaveAttribute("data-ask", "c7");
+    const third = document.querySelector<HTMLElement>('[data-key="acme/gizmo#3"]')!;
+    expect(within(third).getByRole("group", { name: "Act on gizmo#3" })).toHaveTextContent("Answer card c7Inspect widgets#1");
     const hot = document.querySelector<HTMLElement>('[data-key="acme/widgets#4"]')!;
     expect(hot).toHaveAttribute("data-hot");
     expect(hot.querySelector('[data-part="why"]')).toHaveTextContent("blocked by #5 · priority: none");
-    expect(document.querySelector('[data-key="acme/widgets#6"]')).toHaveTextContent("external");
-    expect(screen.getByTestId("summary")).toHaveTextContent("shown 3 2 of 2 flow slots free · launch: ask");
+    expect(hot.querySelector('[data-part="wait"]')).toHaveTextContent("No action needed: other work has to finish · Waits until widgets#5 closes.");
+    const ext = document.querySelector<HTMLElement>('[data-key="acme/widgets#6"]')!;
+    expect(ext).toHaveTextContent("external");
+    expect(ext.querySelector('[data-part="wait"]')).toHaveTextContent("You act · Waits until the outside work finishes, then a person removes the blocked: external label.");
+    expect(within(ext).getByRole("link", { name: "Open acme/widgets#6 on GitHub" })).toHaveTextContent("Open #6");
+    expect(document.querySelector('[data-key="acme/widgets#7"] [data-part="slot"]')).toHaveTextContent("Skipped");
+    expect(document.querySelector('[data-part="capacity"]')).toHaveTextContent("1 of 2 flow slots free · launch: ask");
+    expect(document.querySelector('[data-part="scope"]')).toHaveTextContent("3 ready issues in the flow queue, from every covered repository.");
+    expect(screen.getByTestId("summary")).toHaveTextContent("shown 3 1 of 2 free");
+  });
+
+  it("says what holds a busy or capped queue and opens the setting that caps it", async () => {
+    const flowFull = wait("flowFull", [at.setting("flow.maxTickets")], { next: "a flow ticket finishes or is paused: 2 of 2 flow slots are in use" });
+    const capFull = wait("capFull", [at.setting("maxActiveWork")], { next: "a worker or ticket anywhere on the board finishes or is paused: the execution slots (maxActiveWork) are full" });
+    const busy = capacity({ flow: { used: 2, cap: 2, free: 0 }, free: 0, heldBy: "flow" });
+    await mountPane(<FlowQueue />, flowState(), { flow: queueView({ free: 0, queue: [issue(1, { wait: flowFull }), issue(2, { wait: capFull })], capacity: busy }) });
+    await settle();
+    const a = document.querySelector<HTMLElement>('[data-key="acme/widgets#1"]')!;
+    expect(a.querySelector('[data-part="slot"]')).toHaveTextContent("Flow limit full");
+    expect(a.querySelector('[data-part="wait"]')).toHaveTextContent("No action needed: other work has to finish · Waits until a flow ticket finishes or is paused: 2 of 2 flow slots are in use.");
+    expect(a).toHaveTextContent("Max open tickets (flow.maxTickets) in Settings");
+    const b = document.querySelector<HTMLElement>('[data-key="acme/widgets#2"]')!;
+    expect(b.querySelector('[data-part="slot"]')).toHaveTextContent("Cap full");
+    expect(b).toHaveTextContent("Execution slots (maxActiveWork) in Settings");
+    expect(document.querySelector('[data-part="capacity"]')).toHaveTextContent("0 of 2 flow slots free · launch: ask");
+    expect(document.querySelector('[data-part="capacity"]')).toHaveTextContent("The flow limit is full: 2 of 2 flow slots are in use, so the queue launches nothing until one frees.");
+  });
+
+  it("opens a setting target in Settings at its field", async () => {
+    const { SettingsProvider, useSettings } = await import("../settings/SettingsProvider");
+    const shown: unknown[] = [];
+    function Spy() {
+      const s = useSettings();
+      if (s.open) shown.push(s.section);
+      return null;
+    }
+    const capped = wait("manual", [at.setting("flow.launch")], { next: "a person launches it from Plan work: flow.launch is off, so nothing starts on its own" });
+    const { user } = await mountPane(
+      <SettingsProvider loopback>
+        <Spy />
+        <FlowQueue />
+      </SettingsProvider>,
+      flowState(),
+      { flow: queueView({ launch: "off", queue: [issue(1, { wait: capped })] }) },
+    );
+    await settle();
+    const row = document.querySelector<HTMLElement>('[data-key="acme/widgets#1"]')!;
+    expect(row.querySelector('[data-part="wait"]')).toHaveTextContent("You act · Waits until a person launches it from Plan work: flow.launch is off, so nothing starts on its own.");
+    await user.click(within(row).getByRole("button", { name: "Open the Launch mode setting, flow.launch" }));
+    expect(shown.at(-1)).toBe("flow");
+    const late = document.createElement("input");
+    late.dataset.uid = "flow|enum|flow.launch";
+    setTimeout(() => document.body.append(late), 2300);
+    await waitFor(() => expect(late).toHaveFocus(), { timeout: 4000 });
+    late.remove();
+    expect(document.querySelector('[data-part="capacity"]')).toHaveTextContent("Nothing starts on its own: launch issues from Plan work.");
+  });
+
+  it("keeps references repository-qualified when two repositories share a number", async () => {
+    const twin = (repo: string) => ({ repo, label: `${repo.split("/")[1]}#7`, url: `https://github.com/${repo}/issues/7` });
+    const queue = [
+      issue(7, { ...twin("acme/widgets"), wait: wait("starts", [at.issue(7)], { next: "the next flow pass launches it while a slot stays free" }) }),
+      issue(7, { ...twin("acme/gizmo"), wait: wait("queued", [at.issue(7)], { next: "the issues picked ahead of it take the free slots" }) }),
+      issue(7, { ...twin("other/widgets"), wait: wait("queued", [at.issue(7), at.issue(7, "acme/gizmo")], { next: "the issues picked ahead of it take the free slots" }) }),
+    ];
+    const graph = { nodes: [node(7, null, { ready: true })], edges: [], warnings: [] };
+    const { user, inspected } = await mountPane(<FlowQueue />, flowState(), { flow: queueView({ queue, blocked: [], skipped: [], graph }) });
+    await settle();
+    expect(rows("ready")).toEqual(["acme/widgets#7", "acme/gizmo#7", "other/widgets#7"]);
+    const gizmo = document.querySelector<HTMLElement>('[data-key="acme/gizmo#7"]')!;
+    expect(within(gizmo).getByRole("group", { name: "Act on gizmo#7" })).toHaveTextContent("Inspect widgets#7");
+    const other = document.querySelector<HTMLElement>('[data-key="other/widgets#7"]')!;
+    expect(within(other).getByRole("group", { name: "Act on widgets#7" })).toHaveTextContent("Inspect acme/widgets#7Open gizmo#7");
+    expect(within(other).getByRole("link", { name: "Open acme/gizmo#7 on GitHub" })).toHaveAttribute("href", "https://github.com/acme/gizmo/issues/7");
+    await user.click(within(gizmo).getByRole("button", { name: "Inspect acme/widgets#7" }));
+    expect(inspected).toEqual([{ kind: "issue", key: "acme/widgets#7" }]);
+  });
+
+  it("shows advisory edges apart from the hold, and a launch card that is gone", async () => {
+    const held = wait("offered", [at.card("c9")], { next: "a person answers launch card c9: it holds a free flow slot", advisory: [at.issue(8, "acme/gizmo")] });
+    await mountPane(<FlowQueue />, flowState(), { flow: queueView({ queue: [issue(1, { wait: held })] }) });
+    await settle();
+    const row = document.querySelector<HTMLElement>('[data-key="acme/widgets#1"]')!;
+    expect(row.querySelector('[data-part="advisory"]')).toHaveTextContent("Advisory, holds nothing: gizmo#8");
+    expect(row.querySelector('[data-part="next"]')).not.toHaveTextContent("gizmo#8");
+    expect(row).toHaveTextContent("launch card c9, no longer open");
+  });
+
+  it("labels the filtered scope apart from the queue the tab counts", async () => {
+    const { store } = await mountPane(
+      <>
+        <Summary />
+        <FlowQueue />
+      </>,
+      flowState(),
+      { flow: queueView() },
+    );
+    await settle();
+    expect(readyCount(store.getState().flow.data)).toBe(3);
+    expect(document.querySelector('[data-part="scope"]')).toHaveTextContent("3 ready issues in the flow queue, from every covered repository.");
+    expect(scopeLine(queueView(), true, 1)).toBe("Filtered: 1 of 3 ready issues in the flow queue match. The Queue tab counts all 3.");
   });
 
   it("inspects a ready issue it can find in the graph", async () => {
@@ -461,7 +576,8 @@ describe("Flow runs pane", () => {
     const edge = { from: "acme/widgets#1", to: "acme/widgets#2", kind: "fileConflict", source: "files" };
     const base = boardState();
     const state = flowState({ capacity: { ...base.capacity, slotsFree: 3, activeWorkFree: 3 } });
-    const view = (edges: (typeof edge)[]) => flowView({ free: 3, queue: [issue(1), issue(2), issue(3)], runs: [lane("a", 1), lane("b", 2), lane("c", 3)], graph: { nodes: [], edges, warnings: [] } });
+    const starts = (n: number, id: string) => issue(n, { wait: wait("runStarts", [at.run(id)]) });
+    const view = (edges: (typeof edge)[]) => flowView({ free: 3, queue: [starts(1, "a"), starts(2, "b"), starts(3, "c")], runs: [lane("a", 1), lane("b", 2), lane("c", 3)], graph: { nodes: [], edges, warnings: [] } });
     const next = (id: string) => document.querySelector(`[data-run="${id}"] [data-part="next"]`);
     const flow = vi.fn(async () => view([]));
     const { store } = await mountPane(<FlowRuns />, state, { api: { flow } });

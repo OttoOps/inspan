@@ -192,6 +192,11 @@ a.hbtn { text-decoration: none; }
 .cap-row dt { color: var(--fg-2); font-weight: 600; }
 .cap-row dd { margin: 0; min-width: 0; overflow-wrap: anywhere; color: var(--fg); }
 .cap-row[data-full] :is(dt, dd) { color: var(--fail); font-weight: 600; }
+.cap-row .cap-note { grid-column: 2; color: var(--fg-2); font-weight: 400; font-size: 12px; line-height: 16px; }
+.cap-row[data-full] dd.cap-note { color: var(--fg-2); font-weight: 400; }
+.cap-flow > .cap-note { margin: 0 0 6px; color: var(--fg-2); font-size: 12px; line-height: 16px; }
+.cap-flow { margin-bottom: 10px; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+.cap-h { margin: 0 0 6px; font: 700 12.5px/18px var(--sans); color: var(--fg); }
 
 .t-group[data-fold~="words"] .t-slots .t-long, .t-group[data-fold~="wait"] > .t-wait, .t-group[data-fold~="facts"] .conn-facts, .t-group[data-fold~="full"] .t-slots .t-full { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .t-group[data-fold~="route"] .route-btn .rm > :is(.route-label, .route-note) { display: none; }

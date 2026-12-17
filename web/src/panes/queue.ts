@@ -1,12 +1,20 @@
 import type { BlockedIssue } from "../api/generated/BlockedIssue";
+import type { FlowCapacity } from "../api/generated/FlowCapacity";
 import type { FlowIssue } from "../api/generated/FlowIssue";
 import type { FlowView } from "../api/generated/FlowView";
 import type { GraphNode } from "../api/generated/GraphNode";
-import type { PlacedCard } from "../api/generated/PlacedCard";
+import type { Launch } from "../api/generated/Launch";
 import type { PrStackBlock } from "../api/generated/PrStackBlock";
 import type { RunProgress } from "../api/generated/RunProgress";
 import type { RunTarget } from "../api/generated/RunTarget";
+import type { RunState } from "../api/generated/RunState";
 import type { RunView } from "../api/generated/RunView";
+import type { SlotBudget } from "../api/generated/SlotBudget";
+import type { WaitActor } from "../api/generated/WaitActor";
+import type { WaitKind } from "../api/generated/WaitKind";
+import type { WaitReason } from "../api/generated/WaitReason";
+import type { WaitSetting } from "../api/generated/WaitSetting";
+import type { WaitTarget } from "../api/generated/WaitTarget";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { FLOW_FORGE } from "../forge";
 import type { MarkState } from "./Mark";
@@ -20,16 +28,21 @@ export interface RefLike {
   title?: string | null;
 }
 
-export type Seg = string | { ref: RefLike; home: string | null };
+export type Seg = string | { ref: RefLike; home: string | null; near?: readonly RefLike[] };
 
-export function refText(r: RefLike, home: string | null): string {
-  return r.repo && home && r.repo.toLowerCase() === home.toLowerCase() ? `#${r.number}` : r.label;
+const repoName = (repo: string) => repo.slice(repo.lastIndexOf("/") + 1).toLowerCase();
+
+export function refText(r: RefLike, home: string | null, near: readonly Pick<RefLike, "repo">[] = []): string {
+  if (!r.repo || !home) return r.label;
+  if (r.repo.toLowerCase() === home.toLowerCase()) return `#${r.number}`;
+  const twin = [{ repo: home }, ...near].some((o) => o.repo && o.repo.toLowerCase() !== r.repo.toLowerCase() && repoName(o.repo) === repoName(r.repo));
+  return twin ? `${r.repo}#${r.number}` : r.label;
 }
 
 export const issueId = (i: Pick<RefLike, "repo" | "number">) => `${i.repo}#${i.number}`;
 
-function refList(list: readonly RefLike[], home: string | null): Seg[] {
-  return list.flatMap((r, i): Seg[] => (i ? [", ", { ref: r, home }] : [{ ref: r, home }]));
+function refList(list: readonly RefLike[], home: string | null, near: readonly RefLike[] = list): Seg[] {
+  return list.flatMap((r, i): Seg[] => (i ? [", ", { ref: r, home, near }] : [{ ref: r, home, near }]));
 }
 
 export function dueOf(i: Pick<FlowIssue, "milestone">): string | null {
@@ -75,7 +88,8 @@ export function blockerSegs(b: BlockedIssue): Seg[] | null {
   const stack = b.prStack ?? [];
   const stackKeys = new Set(stack.map((s) => `${String(s.repo || "").toLowerCase()}#${s.number}`));
   const nonStack = b.blockers.filter((r) => !stackKeys.has(`${String(r.repo || "").toLowerCase()}#${r.number}`));
-  const refs = refList(nonStack, b.repo);
+  const near = [...b.blockers, ...stack];
+  const refs = refList(nonStack, b.repo, near);
   if (b.moreBlockers) refs.push(refs.length ? ", and more" : `more than ${FLOW_FORGE.name} lists`);
   if (refs.length) parts.push(["blocked by ", ...refs]);
   if (stack.length) {
@@ -83,7 +97,7 @@ export function blockerSegs(b: BlockedIssue): Seg[] | null {
       "stacked on ",
       ...stack.flatMap((s, i): Seg[] => {
         const d = prStackDetail(s);
-        return [...(i ? [", "] : []), { ref: s, home: b.repo }, ...(d ? [` (${d})`] : [])];
+        return [...(i ? [", "] : []), { ref: s, home: b.repo, near }, ...(d ? [` (${d})`] : [])];
       }),
     ]);
   }
@@ -129,72 +143,166 @@ export function flowRowsOf(v: FlowView | null): { i: FlowIssue; phase: string[] 
   ];
 }
 
-export interface Slot {
-  text: string;
-  offer: boolean;
-  wait: boolean;
-  card?: string;
+export type WaitTone = "act" | "next" | "hold";
+
+export const WAIT_WORD: Readonly<Record<WaitKind, string>> = {
+  starts: "Starts next",
+  offerNext: "Offered next",
+  offered: "Offered",
+  launching: "Launching",
+  parentHeld: "Parent has a ticket",
+  manual: "Launch off",
+  flowFull: "Flow limit full",
+  capFull: "Cap full",
+  queued: "Queued",
+  conflict: "Same files",
+  runStarts: "Run starts it",
+  runSlot: "Run full",
+  runPaused: "Run paused",
+  runHeld: "Run holds it",
+  runStalled: "Run stalled",
+  blocker: "Blocked",
+  prStack: "Stacked PR",
+  fileConflict: "File conflict",
+  moreBlockers: "More blockers",
+  unresolved: "Unresolved blocker",
+  blockedLabel: "Labelled blocked",
+  external: "External",
+  cycle: "Cycle",
+  skipped: "Skipped",
+};
+
+const STARTING: ReadonlySet<WaitKind> = new Set(["starts", "offerNext", "runStarts", "launching"]);
+
+export function waitTone(w: Pick<WaitReason, "kind" | "actor">): WaitTone {
+  if (w.actor === "person") return "act";
+  return STARTING.has(w.kind) ? "next" : "hold";
 }
 
-export const SLOT_TIP = {
-  ready: "Ready to launch: no open blocker and no ticket yet",
-  offer: "Offered the free slot: answer its launch card in Needs you",
-  external: "Blocked from outside: labelled blocked: external, or every open blocker is outside the covered repos",
+export const ACTOR_SAYS: Readonly<Record<WaitActor, string>> = {
+  person: "You act",
+  planner: "No action needed: the flow acts on its own",
+  work: "No action needed: other work has to finish",
+  nobody: "No action needed: the launch is under way",
+};
+
+export function waitSentence(w: Pick<WaitReason, "kind" | "hold" | "next">): string {
+  const said = w.next.trim().replace(/\.$/, "");
+  if (w.kind === "launching") return `${said.charAt(0).toUpperCase()}${said.slice(1)}.`;
+  return w.hold === "enforced" ? `Waits until ${said}.` : `Moves on when ${said}.`;
+}
+
+export const SETTING_NAME: Readonly<Record<WaitSetting, string>> = {
+  "flow.launch": "Launch mode",
+  "flow.maxTickets": "Max open tickets",
+  maxTicketsTotal: "Ticket cap",
+  maxActiveWork: "Execution slots",
+};
+
+export type WaitLink =
+  | { kind: "card"; id: string }
+  | { kind: "issue"; ref: RefLike; self: boolean }
+  | { kind: "run"; id: string; state: RunState }
+  | { kind: "setting"; key: WaitSetting };
+
+export interface WaitShown {
+  links: WaitLink[];
+  advisory: RefLike[];
+}
+
+const issueRef = (t: Extract<WaitTarget, { kind: "issue" }>): RefLike => ({ repo: t.repo, number: t.number, label: t.label, url: t.url });
+
+export function waitLinks(w: Pick<WaitReason, "targets" | "advisory" | "actor">, self: Pick<RefLike, "repo" | "number">): WaitShown {
+  const own = refKey(issueId(self));
+  const seen = new Set<string>();
+  const links: WaitLink[] = [];
+  for (const t of w.targets) {
+    const k = t.kind === "issue" ? `issue:${refKey(issueId(t))}` : t.kind === "setting" ? `setting:${t.key}` : `${t.kind}:${t.id}`;
+    const self = t.kind === "issue" && refKey(issueId(t)) === own;
+    if (seen.has(k) || (self && w.actor !== "person")) continue;
+    seen.add(k);
+    links.push(t.kind === "issue" ? { kind: "issue", ref: issueRef(t), self } : t);
+  }
+  const advisory = (w.advisory ?? []).flatMap((t) => {
+    if (t.kind !== "issue") return [];
+    const k = `advisory:${refKey(issueId(t))}`;
+    if (seen.has(k) || refKey(issueId(t)) === own) return [];
+    seen.add(k);
+    return [issueRef(t)];
+  });
+  return { links, advisory };
+}
+
+export function readyWhy(queue: readonly Pick<FlowIssue, "wait">[]): string {
+  if (!queue.length) return "";
+  const tones = queue.map((i) => (i.wait ? waitTone(i.wait) : "hold"));
+  const n = (t: WaitTone) => tones.filter((x) => x === t).length;
+  const why = [n("act") ? `${n("act")} need you` : "", n("next") ? `${n("next")} start next` : "", n("hold") ? `${n("hold")} wait` : ""].filter(Boolean);
+  return `${queue.length}${why.length ? ` · ${why.join(", ")}` : ""}`;
+}
+
+export function capacityOf(v: Pick<FlowView, "capacity" | "free" | "maxTickets" | "active">): FlowCapacity {
+  if (v.capacity) return v.capacity;
+  const flow = { used: Math.max(0, v.active), cap: v.maxTickets, free: Math.max(0, v.maxTickets - v.active) };
+  const none = { used: 0, cap: 0, free: v.free };
+  return { flow, tickets: none, execution: none, room: v.free, free: Math.min(flow.free, v.free), heldBy: null, runningWorkers: 0, pendingLaunches: 0, watchers: 0, offers: 0, eligible: 0, runs: [] };
+}
+
+const slotWord = (n: number) => `flow slot${n === 1 ? "" : "s"}`;
+
+export function slotsLine(v: Pick<FlowView, "capacity" | "free" | "maxTickets" | "active" | "launch">): string {
+  const c = capacityOf(v);
+  return `${c.free} of ${c.flow.cap} ${slotWord(c.flow.cap)} free · launch: ${v.launch || "ask"}`;
+}
+
+export function slotsShort(v: Pick<FlowView, "capacity" | "free" | "maxTickets" | "active">): string {
+  const c = capacityOf(v);
+  return `${c.free} of ${c.flow.cap} free`;
+}
+
+export const LAUNCH_SAYS: Readonly<Record<Launch, string>> = {
+  ask: "A free slot raises a launch card for you to answer in Needs you.",
+  auto: "A free slot launches the next ready issue on its own.",
+  off: "Nothing starts on its own: launch issues from Plan work.",
+};
+
+export function heldSays(c: FlowCapacity): string {
+  if (c.heldBy === "flow") return `The flow limit is full: ${c.flow.used} of ${c.flow.cap} flow slots are in use, so the queue launches nothing until one frees.`;
+  if (c.heldBy === "tickets") return `The ticket cap leaves room for ${c.free === 1 ? "only 1 more ticket" : `only ${c.free} more tickets`}, fewer than the ${c.flow.free} the flow limit leaves.`;
+  if (c.heldBy === "execution") return `The execution slots leave room for ${c.free === 1 ? "only 1 more ticket" : `only ${c.free} more tickets`}, fewer than the ${c.flow.free} the flow limit leaves.`;
+  return c.free ? `The flow limit leaves ${c.free} free, and the global caps have room for them.` : "Nothing is free, and no single limit is to blame.";
+}
+
+export interface CapRow {
+  key: string;
+  term: string;
+  value: string;
+  note: string;
+  full: boolean;
+}
+
+const used = (b: SlotBudget) => `${b.used} of ${b.cap} used, ${b.free} free`;
+
+export const CAP_NOTE = {
+  tickets: "Every open ticket on the board and every launch under way count against maxTicketsTotal; epic watchers do not.",
+  execution: "Each unpaused worker takes one slot of maxActiveWork, at least one per ticket.",
 } as const;
 
-export const offersOf = (cards: readonly PlacedCard[]): Map<string, PlacedCard> =>
-  new Map(cards.filter((c) => c.flow?.repo).map((c) => [refKey(`${c.flow!.repo}#${c.flow!.number}`), c]));
-
-export function readySlots(queue: readonly FlowIssue[], free: number, cards: readonly PlacedCard[]): Slot[] {
-  const offers = offersOf(cards);
-  let spare = Math.max(0, (Number.isFinite(free) ? free : 0) - queue.filter((i) => offers.has(refKey(issueId(i)))).length);
-  return queue.map((i) => {
-    const c = offers.get(refKey(issueId(i)));
-    if (c) return { text: `Offered free slot (${c.id})`, offer: true, wait: false, card: c.id };
-    if (spare > 0) {
-      spare--;
-      return { text: "Slot free", offer: false, wait: false };
-    }
-    return { text: "Waits for slot", offer: false, wait: true };
-  });
-}
-
-export function readyWhy(total: number, slots: readonly Slot[]): string {
-  if (!total) return "";
-  const offered = slots.filter((s) => s.offer).length;
-  const waits = slots.filter((s) => s.wait).length;
-  const why = [offered ? `${offered} offered` : "", waits ? `${waits} wait for slot` : ""].filter(Boolean).join(", ");
-  return `${total}${why ? ` · ${why}` : ""}`;
-}
-
-type SlotsSource = Pick<FlowView, "free" | "maxTickets" | "launch"> & { active?: number | undefined };
-
-export function slotsHeldBy(v: SlotsSource): "flow" | "global" | null {
-  if (typeof v.active !== "number") return null;
-  const own = Math.max(0, v.maxTickets - v.active);
-  if (v.free < own) return "global";
-  return v.free === 0 ? "flow" : null;
-}
-
-export function slotsLine(v: SlotsSource): string {
-  const held = slotsHeldBy(v);
-  const why = held === "flow" ? ` (${v.active} active)` : held === "global" ? " (global cap)" : "";
-  return `${v.free} of ${v.maxTickets} flow slot${v.maxTickets === 1 ? "" : "s"} free${why} · launch: ${v.launch || "ask"}`;
-}
-
-export function slotsTitle(v: SlotsSource): string {
-  const n = v.maxTickets;
-  const base = `Flow slots: the flow queue runs at most ${n} ticket${n === 1 ? "" : "s"} at once (flow.maxTickets). The telemetry bar counts the global caps, maxActiveWork and maxTicketsTotal, across every ticket.`;
-  const held = slotsHeldBy(v);
-  if (held === "flow") {
-    const active = v.active ?? 0;
-    return `${base} The flow limit is full: ${active} flow ticket${active === 1 ? "" : "s"} count against it, so the queue launches nothing until fewer than ${n} do, whatever room the global caps have. A paused ticket does not count.`;
-  }
-  if (held === "global") {
-    const room = Math.max(0, n - (v.active ?? 0));
-    return `${base} The flow limit leaves ${room} free, but the global caps have room for only ${v.free} more.`;
-  }
-  return base;
+export function capacityRows(c: FlowCapacity, launch: Launch | null): CapRow[] {
+  const mode = launch || "ask";
+  const rows: CapRow[] = [
+    { key: "free", term: "Free flow slots", value: `${c.free}`, note: mode === "off" ? `${heldSays(c)} Launch is off, so the flow fills none of them on its own.` : heldSays(c), full: c.free === 0 },
+    { key: "flow.launch", term: "Launch mode", value: mode, note: LAUNCH_SAYS[mode], full: mode === "off" },
+    { key: "flow.maxTickets", term: "Flow limit", value: used(c.flow), note: "Unpaused flow tickets and flow launches under way count against flow.maxTickets.", full: c.flow.free === 0 },
+  ];
+  const also = [
+    c.pendingLaunches ? `${c.pendingLaunches} ${c.pendingLaunches === 1 ? "launch" : "launches"} under way` : "",
+    c.offers ? `${c.offers} launch ${c.offers === 1 ? "card" : "cards"} open` : "",
+    `${c.eligible} ready ${c.eligible === 1 ? "issue" : "issues"} the flow may launch`,
+  ].filter(Boolean);
+  rows.push({ key: "eligible", term: "In line", value: also.join(" · "), note: "Issues a flow run holds, and launches already under way, are not in line.", full: false });
+  for (const r of c.runs) rows.push({ key: `run:${r.id}`, term: `Run ${r.id}`, value: `${r.busy} of ${r.slots} busy, ${r.free} free${r.state === "paused" ? ", paused" : ""}`, note: "A run launches its own members into its own slots, within the global caps.", full: r.free === 0 });
+  return rows;
 }
 
 export function hotBlocked(v: FlowView, b: BlockedIssue): boolean {
@@ -203,9 +311,7 @@ export function hotBlocked(v: FlowView, b: BlockedIssue): boolean {
 }
 
 export function readyCount(v: FlowView | null): number {
-  if (!v?.enabled) return 0;
-  const nodes = v.graph?.nodes;
-  return nodes ? nodes.filter((n) => n.ready).length : v.queue.length;
+  return v?.enabled ? v.queue.length : 0;
 }
 
 export const RUN_STATE: Readonly<Record<string, readonly [MarkState, string]>> = {
