@@ -2829,8 +2829,8 @@ entries with the same node id share one read. A closed entry stays on the
 list, and a merged pull request in `coveredBy` doesn't change `state`. A
 dismissed entry, or one launched as a ticket, is not read, so it keeps the
 `github` it had. Showing the page reads only what inspan stored, and with
-`reconcileIdleMinutes` at `0` no entry is read, so every entry stays
-`unknown`.
+`reconcileIdleMinutes` at `0` no entry is read, so each keeps the `github` of
+its last read, or `unknown` if none has run.
 
 A covered entry's row carries a badge for each worker in `coveredBy`, with a
 mark, a word and a color: Fixed by PR #N in green for `merged`, PR #N open in

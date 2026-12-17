@@ -478,7 +478,11 @@ fn issue_facts(issue: &Value) -> Option<IssueFacts> {
         repo: issue["repository"]["nameWithOwner"].as_str()?.to_string(),
         number: issue["number"].as_u64()?,
         closed,
-        closed_at: issue["closedAt"].as_str().map(String::from),
+        closed_at: match issue.get("closedAt")? {
+            Value::Null => None,
+            Value::String(at) => Some(at.clone()),
+            _ => return None,
+        },
         created_at: issue["createdAt"].as_str()?.to_string(),
     })
 }
@@ -1223,6 +1227,9 @@ mod tests {
             "q1": {"issue": null}}});
         assert_eq!(issue_state(&resp, 0, &ask("acme/widgets", 4, None)), ReadOutcome::Failed);
         assert_eq!(issue_state(&resp, 1, &ask("acme/widgets", 5, None)), ReadOutcome::Failed, "no error says why");
+        let closed = json!({"data": {"q0": {"issue": {"id": "I_4", "number": 4, "state": "CLOSED",
+            "createdAt": "2026-11-17T11:59:00Z", "repository": {"id": "R_1", "nameWithOwner": "acme/widgets"}}}}});
+        assert_eq!(issue_state(&closed, 0, &ask("acme/widgets", 4, None)), ReadOutcome::Failed, "no closedAt");
     }
 
     #[tokio::test]
