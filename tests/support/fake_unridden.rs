@@ -1,6 +1,8 @@
 //! A stand-in for `python -m unridden.api.cli serve`, for inspan's tests. It loads no model and touches no GPU.
 //! It serves the Unridden v1 routes on the `--uds` socket, reads `fake.json` beside its own path before each
-//! answer, and appends what it saw to `launches.jsonl`, `requests.jsonl` and `exits.jsonl` there.
+//! answer, and appends what it saw to `launches.jsonl`, `requests.jsonl` and `exits.jsonl` there. With
+//! `"helper": true` it starts a shell in its process group that outlives SIGTERM by a second, as Unridden's
+//! native backend can, and writes that shell's pid to `helper.pid`.
 
 #[cfg(unix)]
 #[tokio::main(flavor = "current_thread")]
@@ -77,6 +79,13 @@ mod fake {
         if let Some(code) = control["exitAtStart"].as_i64() {
             std::process::exit(code as i32);
         }
+        if control["helper"] == true {
+            let pid = dir.join("helper.pid");
+            let script =
+                format!("trap 'sleep 1; exit 0' TERM; echo $$ > '{}'; while :; do sleep 0.1; done", pid.display());
+            let mut helper = tokio::process::Command::new("sh").args(["-c", &script]).spawn().unwrap();
+            tokio::spawn(async move { helper.wait().await });
+        }
         tokio::time::sleep(Duration::from_millis(control["startupMs"].as_u64().unwrap_or(0))).await;
         let listener = tokio::net::UnixListener::bind(arg("--uds").expect("--uds")).unwrap();
         let app = Router::new()
@@ -98,8 +107,11 @@ mod fake {
         append(&dir, "exits.jsonl", json!({ "pid": std::process::id() }));
     }
 
-    async fn health() -> Response {
-        axum::Json(json!({ "status": "ok", "model": MODEL })).into_response()
+    async fn health(State(fake): State<Arc<Fake>>) -> Response {
+        match fake.control()["healthStatus"].as_u64() {
+            Some(status) => error(status as u16, "unavailable"),
+            None => axum::Json(json!({ "status": "ok", "model": MODEL })).into_response(),
+        }
     }
 
     async fn models(State(fake): State<Arc<Fake>>) -> Response {
@@ -159,6 +171,9 @@ mod fake {
             };
             answers.insert(id.clone(), answer);
             diagnostics.insert(id.clone(), json!({ "model_sha256": sha }));
+            if c["partial"] == true {
+                break;
+            }
         }
         axum::Json(json!({
             "model": MODEL,

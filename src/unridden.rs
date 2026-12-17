@@ -13,7 +13,7 @@ use tokio::sync::watch;
 
 use crate::t3::BoxFut;
 use crate::unridden_pins::{Artifact, Flavor, Manifest, Model, host_platform};
-use crate::unridden_run::{Gpu, LaunchSpec, Runtime};
+use crate::unridden_run::{Gpu, LaunchSpec, Runtime, clear_launch_dir, detach, launch_dir_pid};
 
 pub const LOCK_TRIES: u32 = 20;
 const LOCK_PAUSE: std::time::Duration = std::time::Duration::from_millis(10);
@@ -24,7 +24,6 @@ const MODELS: &str = "models";
 const DOWNLOADS: &str = "downloads";
 const STAGING: &str = "staging";
 const RUN: &str = "run";
-const WORKER_LOG: &str = "worker.log";
 const MIB: u64 = 1024 * 1024;
 const ARCHIVE_ROOM: u64 = 3;
 const PYTHON_ROOM: u64 = 512 * MIB;
@@ -1273,13 +1272,20 @@ impl Manager {
         Ok(())
     }
 
-    pub async fn remove_model(&self, model: &str) -> Result<UnriddenStatus, Refused> {
+    /// Removes one model. It stops the worker first when that worker runs the model, and no worker can start until
+    /// the files are gone.
+    pub async fn remove_model(self: &Arc<Self>, model: &str) -> Result<UnriddenStatus, Refused> {
+        let (me, model) = (self.clone(), model.to_string());
+        detach(async move { me.remove_model_held(&model).await }).await
+    }
+
+    async fn remove_model_held(&self, model: &str) -> Result<UnriddenStatus, Refused> {
         self.manifest.model(model).ok_or_else(|| Refused::UnknownModel(model.into()))?;
         if self.busy() {
             return Err(Refused::Busy);
         }
-        self.runtime.stop_model(Some(model)).await;
         {
+            let _ops = self.runtime.hold().await;
             let _g = self.record_lock.lock().await;
             if self.busy() {
                 return Err(Refused::Busy);
@@ -1291,6 +1297,7 @@ impl Manager {
             let Some(m) = rec.models.remove(model) else {
                 return Err(Refused::NotInstalled(model.into()));
             };
+            self.runtime.stop_model(Some(model)).await;
             self.remove_written(&m).await?;
             if rec.active.as_deref() == Some(model) {
                 rec.active = None;
@@ -1300,12 +1307,18 @@ impl Manager {
         Ok(self.status().await)
     }
 
-    pub async fn remove_all(&self) -> Result<UnriddenStatus, Refused> {
+    /// Removes everything inspan installed, after stopping the worker. No worker can start until the files are gone.
+    pub async fn remove_all(self: &Arc<Self>) -> Result<UnriddenStatus, Refused> {
+        let me = self.clone();
+        detach(async move { me.remove_all_held().await }).await
+    }
+
+    async fn remove_all_held(&self) -> Result<UnriddenStatus, Refused> {
         if self.busy() {
             return Err(Refused::Busy);
         }
-        self.runtime.stop_model(None).await;
         {
+            let _ops = self.runtime.hold().await;
             let _g = self.record_lock.lock().await;
             if self.busy() {
                 return Err(Refused::Busy);
@@ -1313,6 +1326,7 @@ impl Manager {
             let Some(_folder) = self.try_lock().await? else {
                 return Err(Refused::Busy);
             };
+            self.runtime.stop_model(None).await;
             for m in self.read_record().models.values() {
                 self.remove_written(m).await?;
             }
@@ -1333,7 +1347,9 @@ impl Manager {
             for name in managed(&self.root.join(DOWNLOADS), download_name)? {
                 remove_file(&self.root.join(DOWNLOADS).join(name))?;
             }
-            remove_file(&self.root.join(WORKER_LOG))?;
+            for name in managed(&self.root.join(RUN), |n| launch_dir_pid(n).is_some())? {
+                clear_launch_dir(&self.root.join(RUN).join(name));
+            }
             remove_file(&self.record_path())?;
             for dir in [MODELS, RUNTIME, STAGING, DOWNLOADS, RUN] {
                 let _ = std::fs::remove_dir(self.root.join(dir));
