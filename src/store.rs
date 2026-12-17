@@ -620,6 +620,8 @@ pub struct PendingLaunch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launch_namespace: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_thread: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pick: Option<PickHold>,
@@ -1981,6 +1983,23 @@ impl Store {
             )
         })?;
         Ok(())
+    }
+
+    pub(crate) fn pending_launch_target(
+        &self,
+        label: &str,
+        request: &str,
+        namespace: Option<&str>,
+        expected: Option<&str>,
+    ) -> Result<bool> {
+        Ok(self.with(|c| {
+            c.execute(
+                "UPDATE pending SET data = json_set(data, '$.launchNamespace', ?4, '$.expectedThread', ?5)
+             WHERE parent = ?1 AND label = ?2 AND json_extract(data, '$.clientRequestId') = ?3
+             AND json_extract(data, '$.stage') = 'dispatching'",
+                params![crate::board::BOARD, label, request, namespace, expected],
+            )
+        })? == 1)
     }
 
     pub fn pending_mark_nudged(&self, parent: &str, label: &str, at: &str) -> Result<bool> {

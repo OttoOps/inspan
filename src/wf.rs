@@ -1325,6 +1325,16 @@ impl Wf {
         checked_identity("join", a.issue.as_deref(), a.parent_issue.as_deref(), a.part.as_deref())?;
         crate::slots::checked_profile("join", a.profile.as_deref())?;
         self.recheck_board_issue(&a).await;
+        if a.parent == BOARD
+            && a.launch_id.is_some()
+            && let Some(p) =
+                self.store.pending_all()?.into_iter().find(|p| p.parent == BOARD && p.launch_id == a.launch_id)
+            && p.thread.is_none()
+            && !p.launch.model_overrides.is_empty()
+            && !self.matches_pending_ticket(me, &p).await?
+        {
+            bail!("wf.join: this thread does not match the pending launch of {}", p.label);
+        }
         let thread = self.read_thread(me).await.ok();
         self.bind(me, a, thread.as_ref(), false).await
     }
