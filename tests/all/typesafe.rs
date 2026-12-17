@@ -118,7 +118,7 @@ pub(crate) fn key_file(dir: &Path) -> String {
     format!("${{file:{}}}", path.display())
 }
 
-fn enabled(dir: &Path) -> TypesafeConfig {
+pub(crate) fn enabled(dir: &Path) -> TypesafeConfig {
     TypesafeConfig { enabled: true, api_key: Some(key_file(dir)), ..TypesafeConfig::default() }
 }
 

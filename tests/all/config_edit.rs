@@ -184,6 +184,7 @@ pub(crate) fn every_kind_of_key() -> Vec<(&'static str, Value)> {
         ("typesafe.model", json!("jev-1.14.0")),
         ("typesafe.baseUrl", json!("https://api.us.typesafe.ai")),
         ("typesafe.timeoutSecs", json!(10)),
+        ("decisions.provider", json!("unridden")),
     ]
 }
 

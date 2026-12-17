@@ -54,12 +54,14 @@ impl Wf {
             Ok(mut saved) => (Some(effective(&saved)), Some(saved.hold_restart_only(&running)), Vec::new()),
             Err(rejected) => (None, None, rejected.errors),
         };
+        let mut defaults = effective(&Config::default());
+        defaults["decisions"] = json!({});
         Ok(SettingsView {
             path: path.to_string_lossy().into_owned(),
             revision: file.revision().clone(),
             file: file.value().ok().map(crate::typesafe::mask_key),
             values,
-            defaults: effective(&Config::default()),
+            defaults,
             running: effective(&running),
             restart,
             errors,

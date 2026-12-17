@@ -16,6 +16,7 @@ export const CONF_SECTIONS = [
   ["links", "Workflow links"],
   ["runtime", "Runtime"],
   ["upstreams", "Upstreams and deny list"],
+  ["decisions", "Decisions"],
   ["typesafe", "TypeSafe (Jev)"],
   ["json", "All keys (JSON)"],
 ] as const;

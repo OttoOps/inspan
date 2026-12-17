@@ -14,6 +14,7 @@ mod config_edit;
 #[cfg(unix)]
 mod config_paths;
 mod config_reload;
+mod decide;
 mod detached;
 mod flow;
 mod flow_bulk;

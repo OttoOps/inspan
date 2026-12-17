@@ -5,7 +5,7 @@ import type { BoardApi } from "../api/board";
 import { ApiError } from "../api/errors";
 import type { SettingsView } from "../api/generated/SettingsView";
 import { renderWithStore } from "../shell/harness";
-import type { JsonObj } from "./conf";
+import { OPT_NULL, type JsonObj } from "./conf";
 import type { ModelPickersProps } from "./ModelPickers";
 import { SettingsDialog } from "./SettingsDialog";
 import { SettingsProvider, useSettings } from "./SettingsProvider";
@@ -109,6 +109,70 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe("SettingsDialog Decisions section", () => {
+  const DEC_DEFAULTS: JsonObj = { ...DEFAULTS, typesafe: { enabled: false, sandbox: false }, decisions: {} };
+
+  async function provider(user: ReturnType<typeof userEvent.setup>, file: JsonObj) {
+    const { saveSettings } = renderDialog({ settings: vi.fn(async () => view(file, { defaults: DEC_DEFAULTS })) });
+    await openDialog(user);
+    await loaded();
+    await user.click(screen.getByRole("tab", { name: /^Decisions/ }));
+    return { saveSettings, select: screen.getByLabelText("Provider") as HTMLSelectElement };
+  }
+
+  async function sent(user: ReturnType<typeof userEvent.setup>, saveSettings: ReturnType<typeof vi.fn>) {
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(saveSettings).toHaveBeenCalledTimes(1));
+    return (saveSettings.mock.calls[0] as unknown as [{ file: JsonObj }])[0].file;
+  }
+
+  it("offers off, hosted and local, starts a fresh file following TypeSafe (off), and saves the pick", async () => {
+    const user = userEvent.setup();
+    const { saveSettings, select } = await provider(user, {});
+    expect([...select.options].map((o) => o.value)).toEqual([OPT_NULL, "off", "typesafe", "unridden"]);
+    expect(select.selectedOptions[0]?.textContent).toBe("Follow TypeSafe's Enabled switch (now Off) (default)");
+    expect(screen.getByText(/never falls back to TypeSafe/)).toBeVisible();
+    await user.selectOptions(select, "unridden");
+    expect((await sent(user, saveSettings)).decisions).toEqual({ provider: "unridden" });
+  });
+
+  it("keeps an explicit Off while TypeSafe is disabled, so turning TypeSafe on later can't switch the board to hosted", async () => {
+    const user = userEvent.setup();
+    const { saveSettings, select } = await provider(user, {});
+    await user.selectOptions(select, "off");
+    expect((await sent(user, saveSettings)).decisions).toEqual({ provider: "off" });
+  });
+
+  it("follows the TypeSafe switch while unset, so an upgrade keeps hosted decisions", async () => {
+    const user = userEvent.setup();
+    const { saveSettings, select } = await provider(user, { typesafe: { enabled: true } });
+    expect(select.selectedOptions[0]?.textContent).toBe("Follow TypeSafe's Enabled switch (now Hosted) (default)");
+    await user.selectOptions(select, "off");
+    const file = await sent(user, saveSettings);
+    expect(file.decisions).toEqual({ provider: "off" });
+    expect(file.typesafe).toEqual({ enabled: true });
+  });
+
+  it("shows the provider an unset file follows under every key", async () => {
+    const user = userEvent.setup();
+    renderDialog({ settings: vi.fn(async () => view({ typesafe: { enabled: true } }, { defaults: DEC_DEFAULTS })) });
+    await openDialog(user);
+    await loaded();
+    await user.click(screen.getByRole("tab", { name: /^All keys/ }));
+    await user.click(screen.getByText("Every key, with defaults"));
+    const shown = JSON.parse(screen.getByLabelText("Every key, with defaults").textContent ?? "") as JsonObj;
+    expect(shown.decisions).toEqual({ provider: "typesafe" });
+  });
+
+  it("returns a set provider to following TypeSafe", async () => {
+    const user = userEvent.setup();
+    const { saveSettings, select } = await provider(user, { decisions: { provider: "unridden" } });
+    expect(select.value).toBe("unridden");
+    await user.selectOptions(select, OPT_NULL);
+    expect((await sent(user, saveSettings)).decisions).toEqual({ provider: null });
+  });
+});
+
 describe("SettingsDialog TypeSafe section", () => {
   const TS_DEFAULTS: JsonObj = { ...DEFAULTS, typesafe: { enabled: false, sandbox: false, apiKey: null, model: "jev-1.16.0", baseUrl: "https://api.typesafe.ai", timeoutSecs: 30 } };
 
@@ -192,6 +256,7 @@ describe("SettingsDialog modes", () => {
       "Workflow links",
       "Runtime",
       "Upstreams and deny list",
+      "Decisions",
       "TypeSafe (Jev)",
       "All keys (JSON)",
     ]);

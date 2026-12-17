@@ -231,6 +231,7 @@ pub fn check_members(config: &Config, pools: &[&str], caps: &Value) -> Result<()
 
 pub fn effective(config: &Config) -> Value {
     let mut out = json!(config);
+    out["decisions"]["provider"] = json!(config.decision_provider());
     if let Some(remote) = &config.board.remote {
         out["board"]["remote"] = remote_value(remote);
     }
