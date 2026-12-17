@@ -1277,6 +1277,26 @@ mod tests {
     }
 
     #[test]
+    fn a_task_list_in_a_flow_section_keeps_its_references() {
+        let task = |state: &str, text: &str| json!({"type": "taskItem", "attrs": {"state": state}, "content": [{"type": "text", "text": text}]});
+        let para = |text: &str| json!({"type": "paragraph", "content": [{"type": "text", "text": text}]});
+        let doc = json!({"type": "doc", "content": [
+            {"type": "heading", "attrs": {"level": 2}, "content": [{"type": "text", "text": "Flow"}]},
+            {"type": "taskList", "content": [task("DONE", "Parent: DEMO-1")]},
+            para("Blocked by:"),
+            {"type": "taskList", "content": [task("TODO", "DEMO-2"), task("DONE", "DEMO-3")]}
+        ]});
+        let text = adf_text(&doc);
+        assert_eq!(text, "## Flow\n- [x] Parent: DEMO-1\nBlocked by:\n- [ ] DEMO-2\n- [x] DEMO-3");
+        let body = crate::jira_flow_body::parse_jira_body("jira.example.com/jira", &text);
+        let keys = |refs: &[JiraRef]| refs.iter().map(|r| r.key.clone()).collect::<Vec<_>>();
+        assert_eq!(
+            (keys(&body.parents), keys(&body.blockers), body.unresolved.len()),
+            (vec!["DEMO-1".into()], vec!["DEMO-2".into(), "DEMO-3".into()], 0)
+        );
+    }
+
+    #[test]
     fn cuts_text_on_a_char_boundary() {
         assert_eq!(cut_text("héllo".into(), 2), ("h".into(), true));
         assert_eq!(cut_text("hi".into(), 2), ("hi".into(), false));
