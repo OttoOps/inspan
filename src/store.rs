@@ -758,6 +758,7 @@ pub struct JiraAsk<'a> {
     pub at: &'a str,
     pub sent_at: i64,
     pub answered_after: i64,
+    pub shape: u32,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -3965,8 +3966,11 @@ impl Store {
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let answered: Option<String> = tx
             .query_row(
-                &format!("SELECT data FROM {answers} WHERE site = ?1 AND key = ?2 AND at > ?3"),
-                params![ask.site, ask.key, ask.answered_after],
+                &format!(
+                    "SELECT data FROM {answers} WHERE site = ?1 AND key = ?2 AND at > ?3 \
+                     AND coalesce(json_extract(data, '$.shape'), 0) >= ?4"
+                ),
+                params![ask.site, ask.key, ask.answered_after, ask.shape],
                 |r| r.get(0),
             )
             .optional()?;

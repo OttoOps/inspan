@@ -28,6 +28,13 @@ const TRUNCATABLE: [(&str, &str); 6] = [
 
 const ANSWER_SHAPE: u32 = 1;
 
+fn least_shape(kind: JiraKind) -> u32 {
+    match kind {
+        JiraKind::Read => ANSWER_SHAPE,
+        JiraKind::Search => 0,
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(bound(serialize = "T: Serialize", deserialize = "T: DeserializeOwned"))]
 struct Answer<T> {
@@ -340,6 +347,7 @@ impl Wf {
             at: at.as_str(),
             sent_at: now.as_millisecond(),
             answered_after: fresh_after,
+            shape: least_shape(T::KIND),
         };
         let mut opened = self.store.jira_request_open(&ask, MAX_PENDING)?;
         if let JiraOpened::Open(req) = &opened
@@ -379,7 +387,7 @@ impl Wf {
         for _ in 0..2 {
             let Some((at, raw)) = self.store.jira_answer_get(T::KIND, &id.site, &id.key)? else { return Ok(None) };
             let answer: Answer<T> = serde_json::from_str(&raw)?;
-            if answer.shape == ANSWER_SHAPE || T::KIND == JiraKind::Search {
+            if answer.shape >= least_shape(T::KIND) {
                 return Ok(Some((at, answer)));
             }
             self.store.jira_answer_drop_if(T::KIND, &id.site, &id.key, &raw)?;

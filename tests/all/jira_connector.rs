@@ -5,7 +5,7 @@ use inspan::fake::jira_issue;
 use inspan::jira::{Bound, Fetched, JiraRead, JiraRef, NO_TOKEN, Reason, Verdict};
 use inspan::jira_connector::MAX_ANSWER;
 use inspan::jira_search::{JiraSearch, MAX_CANDIDATES};
-use inspan::store::{JiraApplied, JiraKind};
+use inspan::store::{JiraApplied, JiraAsk, JiraKind, JiraOpened};
 use serde_json::{Value, json};
 
 const SITE: &str = "jira.acme.example/jira";
@@ -367,6 +367,33 @@ async fn an_answer_kept_in_an_older_shape_is_dropped_and_asked_again() {
     );
     assert_eq!(h.app.store.jira_answer_get(JiraKind::Read, SITE, "PROJ-7").unwrap(), None);
     assert_eq!(asks(&h, TICKET).len(), 2);
+}
+
+#[tokio::test]
+async fn opening_a_request_never_takes_an_older_shaped_read_answer_as_its_answer() {
+    let h = h_file();
+    on_board(&h).await;
+    read_for(&h, "PROJ-7", TICKET).await;
+    answer(&h, TICKET, "jr-1", json!({"issue": done_issue()})).await;
+    let db = rusqlite::Connection::open(h.app.store.path()).unwrap();
+    db.execute("UPDATE jira_answers SET data = json_remove(data, '$.shape')", []).unwrap();
+    let ask = |shape| JiraAsk {
+        kind: JiraKind::Read,
+        site: SITE,
+        key: "PROJ-7",
+        url: URL,
+        thread: TICKET,
+        binding: 0,
+        at: "",
+        sent_at: 0,
+        answered_after: 0,
+        shape,
+    };
+    assert!(matches!(h.app.store.jira_request_open(&ask(0), 16).unwrap(), JiraOpened::Answered(_)));
+    assert!(
+        !matches!(h.app.store.jira_request_open(&ask(1), 16).unwrap(), JiraOpened::Answered(_)),
+        "an answer an older build wrote between the cache check and the open is no answer"
+    );
 }
 
 #[tokio::test]
