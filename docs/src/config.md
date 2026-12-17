@@ -1363,6 +1363,35 @@ search there as `partial`. A search through the CLI
 keeps nothing, so a Jira it can't reach makes it `inaccessible`, never
 `stale`.
 
+#### A map's children and dependencies
+
+A map's graph is built from evidence each child confirms
+([ADR 0072](https://github.com/OttoOps/inspan/blob/main/docs/adr/0072-build-a-jira-maps-graph-from-confirmed-evidence.md)).
+Its candidates are the issues the map lists under a `Children` heading, its
+native subtasks, the issues its links call its children ("is parent of"), and
+what the search above finds. Each candidate is read again, and it is a child
+only when that read names the map, on the same site: a `Part of` line or a
+Flow `Parent:` in its description, a native parent field that is the map, or
+an "is child of" link to it. The map's related work, its other links and keys
+in code or `{code}` blocks are never candidates.
+
+A child depends on each issue its description lists under `Blocked by`, in a
+Flow block or a plain line, and on each issue an "is blocked by" or "depends
+on" link names; the same dependency named twice is one edge. A blocker that is
+not a child is an external blocker, kept apart from the children. The graph
+also names what preview shows as warnings: a child that names another parent
+or two, a listed child that names none, a candidate it could not read in full,
+a reference it can't resolve to one issue, an issue that names itself, and
+each dependency cycle. It is `complete` only when the map's read, the search
+and every candidate's read are; a search that broke off leaves it `partial`,
+never "no more children".
+
+A Jira Cloud description comes as Atlassian Document Format, which the read
+flattens to text with `#` headings, list markers and inline code in
+backticks. A code block with a language becomes a fenced block, which adds
+nothing to the graph; one with no language, which is what Jira makes of a
+`{noformat}` block, is read like a `{noformat}` block, for a Flow block only.
+
 ### Forges
 
 `forges` names the git hosts, other than github.com, whose merge requests the

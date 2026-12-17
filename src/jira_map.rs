@@ -1,0 +1,590 @@
+use std::collections::BTreeMap;
+
+use anyhow::Result;
+use futures_util::stream::{self, StreamExt, TryStreamExt};
+use serde::Serialize;
+
+use crate::board::jira_origin;
+use crate::flow_body::{RefRole, find_cycles};
+use crate::jira::{
+    Direction, Gap, IssueLink, JiraRead, JiraRef, MAX_RELATED, Reason, Status, Ticket, Verdict, browse_url,
+};
+use crate::jira_flow_body::{JiraFlowBody, parse_jira_body};
+use crate::jira_search::JiraSearch;
+use crate::wf::Wf;
+
+pub const MAX_MAP_CANDIDATES: usize = MAX_RELATED;
+const READS_AT_ONCE: usize = 8;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Reading {
+    pub verdict: Verdict,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<Reason>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub gaps: Vec<Gap>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fetched_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub age_secs: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request: Option<String>,
+}
+
+impl Reading {
+    fn of_read(r: &JiraRead) -> Reading {
+        Reading {
+            verdict: r.verdict,
+            reason: r.reason,
+            detail: r.detail.clone(),
+            gaps: r.gaps.clone(),
+            fetched_at: r.fetched_at.clone(),
+            age_secs: r.age_secs,
+            request: r.request.clone(),
+        }
+    }
+
+    fn of_search(s: &JiraSearch) -> Reading {
+        Reading {
+            verdict: s.verdict,
+            reason: s.reason,
+            detail: s.detail.clone(),
+            gaps: s.gaps.clone(),
+            fetched_at: s.fetched_at.clone(),
+            age_secs: s.age_secs,
+            request: s.request.clone(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Evidence {
+    Listed,
+    Subtask,
+    Link,
+    Backlink,
+}
+
+impl Evidence {
+    fn claimed_by_map(self) -> bool {
+        self != Evidence::Backlink
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Claim {
+    Named,
+    Parent,
+    Link,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EdgeVia {
+    Description,
+    Link,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MapChild {
+    pub site: String,
+    pub key: String,
+    pub url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<Status>,
+    pub found: Vec<Evidence>,
+    pub confirmed: Vec<Claim>,
+    pub read: Reading,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub track: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub priority: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub touches: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MapEdge {
+    pub child: JiraRef,
+    pub blocker: JiraRef,
+    pub via: Vec<EdgeVia>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExternalBlocker {
+    pub site: String,
+    pub key: String,
+    pub url: String,
+    pub blocks: Vec<JiraRef>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Problem {
+    ContradictoryParents,
+    Unconfirmed,
+    Unreadable,
+    Ambiguous,
+    SelfLink,
+    Cycle,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Diagnostic {
+    pub kind: Problem,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub issue: Option<JiraRef>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub refs: Vec<JiraRef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    pub detail: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JiraMapGraph {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub site: Option<String>,
+    pub key: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    pub verdict: Verdict,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub gaps: Vec<Gap>,
+    pub read: Reading,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub search: Option<Reading>,
+    pub children: Vec<MapChild>,
+    pub edges: Vec<MapEdge>,
+    pub external: Vec<ExternalBlocker>,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+impl JiraMapGraph {
+    pub fn complete(&self) -> bool {
+        self.verdict == Verdict::Complete
+    }
+
+    fn unread(read: &JiraRead) -> JiraMapGraph {
+        JiraMapGraph {
+            site: read.site.clone(),
+            key: read.key.clone(),
+            url: read.url.clone(),
+            summary: None,
+            verdict: Verdict::Inaccessible,
+            detail: None,
+            gaps: Vec::new(),
+            read: Reading::of_read(read),
+            search: None,
+            children: Vec::new(),
+            edges: Vec::new(),
+            external: Vec::new(),
+            diagnostics: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LinkRole {
+    ParentOf,
+    ChildOf,
+    Blocks,
+    BlockedBy,
+}
+
+fn link_role(link: &IssueLink) -> Option<LinkRole> {
+    let label = link.label.as_deref().map(|l| l.trim().to_ascii_lowercase()).unwrap_or_default();
+    let phrase = label.strip_prefix("is ").unwrap_or(&label);
+    let phrase = phrase.strip_prefix("a ").or_else(|| phrase.strip_prefix("the ")).unwrap_or(phrase);
+    if phrase == "blocked by" || phrase == "depends on" {
+        return Some(LinkRole::BlockedBy);
+    }
+    if label == "blocks" || phrase == "depended on by" {
+        return Some(LinkRole::Blocks);
+    }
+    if ["parent of", "parent to", "has child"].iter().any(|p| phrase.starts_with(p)) {
+        return Some(LinkRole::ParentOf);
+    }
+    if ["child of", "child to"].iter().any(|p| phrase.starts_with(p)) {
+        return Some(LinkRole::ChildOf);
+    }
+    if !link.kind.trim().eq_ignore_ascii_case("blocks") {
+        return None;
+    }
+    Some(match link.direction {
+        Direction::Inward => LinkRole::BlockedBy,
+        Direction::Outward => LinkRole::Blocks,
+    })
+}
+
+fn rank(v: Verdict) -> u8 {
+    match v {
+        Verdict::Complete => 0,
+        Verdict::Stale => 1,
+        Verdict::Partial => 2,
+        Verdict::Inaccessible => 3,
+    }
+}
+
+fn soundness(v: Verdict) -> Verdict {
+    if v == Verdict::Inaccessible { Verdict::Partial } else { v }
+}
+
+fn worse(a: Verdict, b: Verdict) -> Verdict {
+    if rank(b) > rank(a) { b } else { a }
+}
+
+fn browse(id: &JiraRef) -> Option<String> {
+    jira_origin(&id.site).map(|origin| browse_url(&origin, &id.key))
+}
+
+fn push<T: PartialEq>(list: &mut Vec<T>, item: T) {
+    if !list.contains(&item) {
+        list.push(item);
+    }
+}
+
+fn role_word(role: RefRole) -> &'static str {
+    match role {
+        RefRole::Blocker => "blocker",
+        RefRole::Parent => "parent",
+        RefRole::SubIssue => "child",
+    }
+}
+
+fn keys(refs: &[JiraRef]) -> String {
+    refs.iter().map(|r| r.key.as_str()).collect::<Vec<_>>().join(", ")
+}
+
+struct Candidate {
+    id: JiraRef,
+    url: String,
+    found: Vec<Evidence>,
+}
+
+impl Candidate {
+    fn claimed_by_map(&self) -> bool {
+        self.found.iter().any(|e| e.claimed_by_map())
+    }
+}
+
+struct Member {
+    id: JiraRef,
+    body: JiraFlowBody,
+    links: Vec<IssueLink>,
+}
+
+struct Builder<'a> {
+    map: &'a JiraRef,
+    verdict: Verdict,
+    candidates: Vec<Candidate>,
+    index: BTreeMap<JiraRef, usize>,
+    diagnostics: Vec<Diagnostic>,
+}
+
+impl<'a> Builder<'a> {
+    fn new(map: &'a JiraRef, verdict: Verdict) -> Self {
+        Builder { map, verdict, candidates: Vec::new(), index: BTreeMap::new(), diagnostics: Vec::new() }
+    }
+
+    fn note(&mut self, kind: Problem, issue: &JiraRef, refs: Vec<JiraRef>, text: Option<String>, detail: String) {
+        let d = Diagnostic { kind, issue: Some(issue.clone()), refs, text, detail };
+        push(&mut self.diagnostics, d);
+    }
+
+    fn self_link(&mut self, issue: &JiraRef, role: &str) {
+        let detail = format!("{} names itself as its own {role}", issue.key);
+        self.note(Problem::SelfLink, issue, Vec::new(), None, detail);
+    }
+
+    fn ambiguous(&mut self, issue: &JiraRef, body: &JiraFlowBody) {
+        for u in &body.unresolved {
+            let detail =
+                format!("{} names a {} it can't resolve to one Jira issue: {}", issue.key, role_word(u.role), u.text);
+            self.note(Problem::Ambiguous, issue, Vec::new(), Some(u.text.clone()), detail);
+        }
+    }
+
+    fn found(&mut self, id: JiraRef, how: Evidence) {
+        if id == *self.map {
+            let map = self.map.clone();
+            self.self_link(&map, "child");
+            return;
+        }
+        if let Some(&at) = self.index.get(&id) {
+            push(&mut self.candidates[at].found, how);
+            return;
+        }
+        let Some(url) = browse(&id) else { return };
+        self.index.insert(id.clone(), self.candidates.len());
+        self.candidates.push(Candidate { id, url, found: vec![how] });
+    }
+
+    fn judge(&mut self, cand: &Candidate, read: &JiraRead) -> Option<(MapChild, Member)> {
+        self.verdict = worse(self.verdict, soundness(read.verdict));
+        let unreadable = || {
+            let gaps = read.gaps.iter().map(|g| format!("{} {}", g.field, g.why.word())).collect::<Vec<_>>();
+            let why = read.detail.clone().unwrap_or_else(|| format!("Jira's answer left {}", gaps.join(", ")));
+            format!("{} could not be read in full: {why}", cand.id.key)
+        };
+        let (Some(site), Some(ticket)) = (read.site.as_deref(), read.ticket.as_ref()) else {
+            self.note(Problem::Unreadable, &cand.id, Vec::new(), None, unreadable());
+            return None;
+        };
+        if read.verdict == Verdict::Partial {
+            self.note(Problem::Unreadable, &cand.id, Vec::new(), None, unreadable());
+        }
+        let body = parse_jira_body(site, ticket.description.as_deref().unwrap_or_default());
+        let (confirmed, mut parents) = self.claims(site, ticket, &body);
+        if parents.contains(&cand.id) {
+            self.self_link(&cand.id, "parent");
+            parents.retain(|p| *p != cand.id);
+        }
+        let member = !confirmed.is_empty();
+        if member || cand.claimed_by_map() {
+            self.ambiguous(&cand.id, &body);
+        }
+        let others: Vec<JiraRef> = parents.iter().filter(|p| *p != self.map).cloned().collect();
+        match (member, others.is_empty()) {
+            (true, false) => {
+                let detail =
+                    format!("{} names {} as its parents, not {} alone", cand.id.key, keys(&parents), self.map.key);
+                self.note(Problem::ContradictoryParents, &cand.id, parents, None, detail);
+            }
+            (false, false) if cand.claimed_by_map() => {
+                let detail =
+                    format!("{} names {} as its parent, but {} claims it", cand.id.key, keys(&parents), self.map.key);
+                self.note(Problem::ContradictoryParents, &cand.id, parents, None, detail);
+            }
+            (false, true) if cand.claimed_by_map() => {
+                let detail =
+                    format!("{} claims {} as a child, but {} names no parent", self.map.key, cand.id.key, cand.id.key);
+                self.note(Problem::Unconfirmed, &cand.id, Vec::new(), None, detail);
+            }
+            _ => {}
+        }
+        if !member {
+            return None;
+        }
+        let child = MapChild {
+            site: cand.id.site.clone(),
+            key: cand.id.key.clone(),
+            url: cand.url.clone(),
+            summary: ticket.summary.clone(),
+            status: ticket.status.clone(),
+            found: cand.found.clone(),
+            confirmed,
+            read: Reading::of_read(read),
+            track: body.track.clone(),
+            priority: body.priority.clone(),
+            touches: body.touches.clone(),
+        };
+        Some((child, Member { id: cand.id.clone(), body, links: ticket.links.clone() }))
+    }
+
+    fn claims(&self, site: &str, ticket: &Ticket, body: &JiraFlowBody) -> (Vec<Claim>, Vec<JiraRef>) {
+        let on_site = |key: &str| JiraRef { site: site.to_string(), key: key.to_string() };
+        let mut parents = Vec::new();
+        let mut confirmed = Vec::new();
+        for p in &body.parents {
+            if p == self.map {
+                push(&mut confirmed, Claim::Named);
+            }
+            push(&mut parents, p.clone());
+        }
+        if let Some(native) = ticket.parent.as_ref().map(|p| on_site(&p.key))
+            && native == *self.map
+        {
+            push(&mut confirmed, Claim::Parent);
+            push(&mut parents, native);
+        }
+        for link in ticket.links.iter().filter(|l| link_role(l) == Some(LinkRole::ChildOf)) {
+            let to = on_site(&link.issue.key);
+            if to == *self.map {
+                push(&mut confirmed, Claim::Link);
+            }
+            push(&mut parents, to);
+        }
+        (confirmed, parents)
+    }
+
+    fn wire(&mut self, members: &[Member]) -> (Vec<MapEdge>, Vec<ExternalBlocker>) {
+        let is_member = |r: &JiraRef| members.iter().any(|m| m.id == *r);
+        let mut deps: Vec<(JiraRef, JiraRef, EdgeVia)> = Vec::new();
+        for m in members {
+            for b in &m.body.blockers {
+                deps.push((m.id.clone(), b.clone(), EdgeVia::Description));
+            }
+            for link in &m.links {
+                let other = JiraRef { site: m.id.site.clone(), key: link.issue.key.clone() };
+                match link_role(link) {
+                    Some(LinkRole::BlockedBy) => deps.push((m.id.clone(), other, EdgeVia::Link)),
+                    Some(LinkRole::Blocks) if is_member(&other) => deps.push((other, m.id.clone(), EdgeVia::Link)),
+                    _ => {}
+                }
+            }
+        }
+        let mut edges: Vec<MapEdge> = Vec::new();
+        let mut external: Vec<ExternalBlocker> = Vec::new();
+        for (child, blocker, via) in deps {
+            if child == blocker {
+                self.self_link(&child, "blocker");
+                continue;
+            }
+            if is_member(&blocker) {
+                match edges.iter_mut().find(|e| e.child == child && e.blocker == blocker) {
+                    Some(e) => push(&mut e.via, via),
+                    None => edges.push(MapEdge { child, blocker, via: vec![via] }),
+                }
+                continue;
+            }
+            match external.iter_mut().find(|x| x.site == blocker.site && x.key == blocker.key) {
+                Some(x) => push(&mut x.blocks, child),
+                None => {
+                    let Some(url) = browse(&blocker) else { continue };
+                    external.push(ExternalBlocker { site: blocker.site, key: blocker.key, url, blocks: vec![child] });
+                }
+            }
+        }
+        (edges, external)
+    }
+
+    fn cycles(&mut self, members: &[Member], edges: &[MapEdge]) {
+        let id = |r: &JiraRef| format!("{}\u{0}{}", r.site, r.key);
+        let named: BTreeMap<String, JiraRef> = members.iter().map(|m| (id(&m.id), m.id.clone())).collect();
+        let nodes: Vec<String> = named.keys().cloned().collect();
+        let pairs: Vec<(String, String)> = edges.iter().map(|e| (id(&e.child), id(&e.blocker))).collect();
+        for comp in find_cycles(&nodes, &pairs) {
+            let path: Vec<JiraRef> = comp.cycle.iter().filter_map(|n| named.get(n).cloned()).collect();
+            let all: Vec<JiraRef> = comp.all_nodes.iter().filter_map(|n| named.get(n).cloned()).collect();
+            let Some(first) = path.first().cloned() else { continue };
+            let mut detail = format!(
+                "dependency cycle: {} -> {}",
+                path.iter().map(|r| r.key.as_str()).collect::<Vec<_>>().join(" -> "),
+                first.key
+            );
+            let extra: Vec<&str> = all.iter().filter(|r| !path.contains(r)).map(|r| r.key.as_str()).collect();
+            if !extra.is_empty() {
+                detail.push_str(&format!(" (and {})", extra.join(", ")));
+            }
+            push(
+                &mut self.diagnostics,
+                Diagnostic { kind: Problem::Cycle, issue: None, refs: all, text: None, detail },
+            );
+        }
+    }
+}
+
+impl Wf {
+    pub async fn jira_map_graph(&self, raw: &str, asker: Option<&str>) -> Result<JiraMapGraph> {
+        let read = self.read_jira_for(raw, asker).await?;
+        let (Some(site), Some(ticket)) = (read.site.clone(), read.ticket.as_ref()) else {
+            return Ok(JiraMapGraph::unread(&read));
+        };
+        let map = JiraRef { site, key: read.key.clone() };
+        let mut b = Builder::new(&map, read.verdict);
+        let body = parse_jira_body(&map.site, ticket.description.as_deref().unwrap_or_default());
+        b.ambiguous(&map, &body);
+        for child in &body.children {
+            b.found(child.clone(), Evidence::Listed);
+        }
+        let on_map = |key: &str| JiraRef { site: map.site.clone(), key: key.to_string() };
+        for sub in &ticket.subtasks {
+            b.found(on_map(&sub.key), Evidence::Subtask);
+        }
+        for link in ticket.links.iter().filter(|l| link_role(l) == Some(LinkRole::ParentOf)) {
+            b.found(on_map(&link.issue.key), Evidence::Link);
+        }
+        let search = self.search_jira_backlinks(&map, asker).await?;
+        b.verdict = worse(b.verdict, soundness(search.verdict));
+        for c in &search.candidates {
+            b.found(on_map(&c.key), Evidence::Backlink);
+        }
+
+        let (mut gaps, mut detail) = (Vec::new(), None);
+        let mut candidates = std::mem::take(&mut b.candidates);
+        if candidates.len() > MAX_MAP_CANDIDATES {
+            detail = Some(format!(
+                "it found {} candidate children and read the first {MAX_MAP_CANDIDATES}",
+                candidates.len()
+            ));
+            candidates.truncate(MAX_MAP_CANDIDATES);
+            gaps.push(Gap::truncated("candidates"));
+            b.verdict = worse(b.verdict, Verdict::Partial);
+        }
+        let reads: Vec<JiraRead> = stream::iter(&candidates)
+            .map(|c| self.read_jira_for(&c.url, asker))
+            .buffered(READS_AT_ONCE)
+            .try_collect()
+            .await?;
+
+        let mut children = Vec::new();
+        let mut members = Vec::new();
+        for (cand, child_read) in candidates.iter().zip(&reads) {
+            if let Some((child, member)) = b.judge(cand, child_read) {
+                children.push(child);
+                members.push(member);
+            }
+        }
+        let (edges, external) = b.wire(&members);
+        b.cycles(&members, &edges);
+        Ok(JiraMapGraph {
+            site: Some(map.site.clone()),
+            key: map.key.clone(),
+            url: read.url.clone(),
+            summary: ticket.summary.clone(),
+            verdict: b.verdict,
+            detail,
+            gaps,
+            read: Reading::of_read(&read),
+            search: Some(Reading::of_search(&search)),
+            children,
+            edges,
+            external,
+            diagnostics: b.diagnostics,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::jira::Related;
+
+    fn role(kind: &str, direction: Direction, label: Option<&str>) -> Option<LinkRole> {
+        let issue = Related { key: "PROJ-2".into(), url: String::new(), summary: None, status: None };
+        link_role(&IssueLink { kind: kind.into(), direction, label: label.map(String::from), issue })
+    }
+
+    #[test]
+    fn reads_link_roles_from_labels_then_the_blocks_type() {
+        use Direction::{Inward, Outward};
+        assert_eq!(role("Blocks", Inward, Some("is blocked by")), Some(LinkRole::BlockedBy));
+        assert_eq!(role("Blocks", Outward, Some("Blocks")), Some(LinkRole::Blocks));
+        assert_eq!(role("Blocks", Inward, Some("waits for")), Some(LinkRole::BlockedBy));
+        assert_eq!(role("blocks", Outward, None), Some(LinkRole::Blocks));
+        assert_eq!(role("Dependency", Outward, Some("depends on")), Some(LinkRole::BlockedBy));
+        assert_eq!(role("Dependency", Inward, Some("is depended on by")), Some(LinkRole::Blocks));
+        assert_eq!(role("Hierarchy", Outward, Some("is the parent of")), Some(LinkRole::ParentOf));
+        assert_eq!(role("Parent-Child", Outward, Some("has child")), Some(LinkRole::ParentOf));
+        assert_eq!(role("Hierarchy", Inward, Some("is a child of")), Some(LinkRole::ChildOf));
+        assert_eq!(role("Relates", Outward, Some("relates to")), None);
+        assert_eq!(role("Cloners", Inward, Some("is cloned by")), None);
+    }
+}

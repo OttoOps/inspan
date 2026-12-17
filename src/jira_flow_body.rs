@@ -1,5 +1,3 @@
-#![cfg_attr(not(test), expect(dead_code, reason = "Jira map discovery (#1203) consumes this parser"))]
-
 use crate::board::{Tracker, jira_site, parse_issue};
 use crate::flow_body::{
     FenceTracker, RefRole, find_inline_code_end, is_boundary_after, is_boundary_before, is_placeholder, parse_heading,

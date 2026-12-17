@@ -50,6 +50,7 @@ pub mod issues;
 pub mod jira;
 pub mod jira_connector;
 mod jira_flow_body;
+pub mod jira_map;
 pub mod jira_search;
 pub mod js;
 mod json_patch;

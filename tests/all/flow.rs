@@ -13208,3 +13208,369 @@ async fn a_stalled_member_of_a_paused_run_still_waits_on_a_person_to_close_or_re
     assert_eq!((&w["kind"], &w["actor"]), (&json!("runStalled"), &json!("person")), "{w}");
     assert_eq!(w["targets"], json!([issue_target(REPO, 1), {"kind": "run", "id": "run-1", "state": "paused"}]));
 }
+
+mod jira_map {
+    use super::*;
+    use inspan::fake::jira_issue;
+    use inspan::jira::{Fetched, JiraRef, Reason, Verdict};
+    use inspan::jira_map::{Claim, EdgeVia, Evidence, JiraMapGraph, Problem};
+
+    const SITE: &str = "jira.acme.example/jira";
+    const BASE: &str = "https://jira.acme.example/jira";
+
+    fn jira_h() -> H {
+        let cfg = Config::from_value(json!({ "trackers": {
+            "jira": { "PROJ": { "project": "p-widgets", "site": SITE } },
+            "sites": { SITE: { "cli": "jira-acme", "config": "~/.config/.jira/acme.yml" } }
+        }}));
+        H::build(Vec::new(), cfg.unwrap())
+    }
+
+    fn at(key: &str) -> JiraRef {
+        JiraRef { site: SITE.into(), key: key.into() }
+    }
+
+    fn ticket(key: &str, description: Value) -> Value {
+        let mut issue = jira_issue(BASE, key, &format!("Ticket {key}"), "To Do", "new");
+        issue["fields"]["description"] = description;
+        issue
+    }
+
+    fn put(h: &H, key: &str, description: &str) {
+        h.jira.put(SITE, ticket(key, json!(description)));
+    }
+
+    fn related(key: &str) -> Value {
+        json!({ "key": key, "fields": { "summary": format!("Ticket {key}"), "status": { "name": "To Do", "statusCategory": { "key": "new" } } } })
+    }
+
+    fn link(name: &str, inward: &str, outward: &str, toward: &str, key: &str) -> Value {
+        let mut link = json!({ "type": { "name": name, "inward": inward, "outward": outward } });
+        link[format!("{toward}Issue")] = related(key);
+        link
+    }
+
+    fn blocks(toward: &str, key: &str) -> Value {
+        link("Blocks", "is blocked by", "blocks", toward, key)
+    }
+
+    fn backlinks(h: &H, keys: &[&str]) {
+        h.jira.put_backlinks(SITE, "PROJ-1", keys.iter().map(|k| ticket(k, Value::Null)).collect());
+    }
+
+    async fn graph(h: &H, raw: &str) -> JiraMapGraph {
+        h.app.wf.jira_map_graph(raw, None).await.unwrap()
+    }
+
+    fn children(g: &JiraMapGraph) -> Vec<&str> {
+        g.children.iter().map(|c| c.key.as_str()).collect()
+    }
+
+    fn edges(g: &JiraMapGraph) -> Vec<(&str, &str, Vec<EdgeVia>)> {
+        g.edges.iter().map(|e| (e.child.key.as_str(), e.blocker.key.as_str(), e.via.clone())).collect()
+    }
+
+    fn problems(g: &JiraMapGraph) -> Vec<(Problem, Option<&str>)> {
+        g.diagnostics.iter().map(|d| (d.kind, d.issue.as_ref().map(|i| i.key.as_str()))).collect()
+    }
+
+    fn adf(content: Value) -> Value {
+        json!({ "type": "doc", "version": 1, "content": content })
+    }
+
+    fn para(parts: Value) -> Value {
+        json!({ "type": "paragraph", "content": parts })
+    }
+
+    fn text(t: &str) -> Value {
+        json!({ "type": "text", "text": t })
+    }
+
+    fn code(t: &str) -> Value {
+        json!({ "type": "text", "text": t, "marks": [{ "type": "code" }] })
+    }
+
+    fn item(parts: Value) -> Value {
+        json!({ "type": "listItem", "content": [para(parts)] })
+    }
+
+    fn bullets(items: Value) -> Value {
+        json!({ "type": "bulletList", "content": items })
+    }
+
+    #[tokio::test]
+    async fn a_jira_map_graph_has_exactly_its_confirmed_children_edges_and_external_blockers() {
+        let h = jira_h();
+        let mut map = ticket(
+            "PROJ-1",
+            json!(
+                "Map: checkout rewrite. History lives in PROJ-90.
+
+h2. Children
+* [PROJ-2|https://jira.acme.example/jira/browse/PROJ-2] Cart API
+* PROJ-3 Checkout page
+* https://jira.acme.example/jira/browse/PROJ-2
+{code}
+* PROJ-30
+Blocked by: PROJ-31
+{code}
+
+h2. Related work
+* PROJ-20 shares the cart service
+* OPS-5 lives in another project
+"
+            ),
+        );
+        map["fields"]["issuelinks"] = json!([link("Relates", "relates to", "relates to", "outward", "PROJ-20")]);
+        h.jira.put(SITE, map);
+        let mut cart = ticket(
+            "PROJ-2",
+            json!(
+                "Part of [PROJ-1|https://jira.acme.example/jira/browse/PROJ-1]
+Blocked by: PROJ-3, OPS-9
+
+{noformat}
+## Flow
+- Parent: PROJ-1
+- Blocked by: PROJ-3, OPS-9
+- Track: checkout
+- Priority: high
+- Touches: `src/cart.rs`, `src/api.rs`
+{noformat}
+
+An example from the docs:
+```text
+Blocked by: PROJ-32
+```
+"
+            ),
+        );
+        cart["fields"]["issuelinks"] = json!([blocks("inward", "PROJ-3")]);
+        h.jira.put(SITE, cart);
+        let mut page = ticket("PROJ-3", json!("Part of PROJ-1\n{code:java}\nBlocked by: PROJ-33\n{code}"));
+        page["fields"]["issuelinks"] =
+            json!([blocks("outward", "PROJ-2"), link("Relates", "relates to", "relates to", "outward", "PROJ-20")]);
+        h.jira.put(SITE, page);
+        let pay = adf(json!([
+            para(json!([text("Part of "), { "type": "inlineCard", "attrs": { "url": format!("{BASE}/browse/PROJ-1") } }])),
+            { "type": "codeBlock", "content": [text("Blocked by: PROJ-36\nPart of PROJ-37")] },
+            para(json!([text("Mirrors "), code("PROJ-38"), text(" and "), code("Blocked by: PROJ-39")])),
+            { "type": "heading", "attrs": { "level": 2 }, "content": [text("Flow")] },
+            bullets(json!([
+                { "type": "listItem", "content": [para(json!([text("Blocked by:")])), bullets(json!([item(json!([text("PROJ-2")])), item(json!([text("OPS-9")]))]))] },
+                item(json!([text("Track: checkout")])),
+                item(json!([text("Touches: "), code("src/pay.rs")]))
+            ])),
+            { "type": "codeBlock", "attrs": { "language": "java" }, "content": [text("Blocked by: PROJ-34\n## Flow\n- Parent: PROJ-35")] }
+        ]));
+        h.jira.put(SITE, ticket("PROJ-4", pay));
+        put(&h, "PROJ-11", "Spun off from PROJ-1.\nPart of PROJ-200");
+        backlinks(&h, &["PROJ-2", "PROJ-3", "PROJ-4", "PROJ-11"]);
+
+        let g = graph(&h, "PROJ-1").await;
+        assert_eq!(
+            (g.verdict, g.read.verdict, g.search.as_ref().map(|s| s.verdict)),
+            (Verdict::Complete, Verdict::Complete, Some(Verdict::Complete)),
+            "{g:#?}"
+        );
+        assert!(g.complete());
+        assert_eq!(children(&g), ["PROJ-2", "PROJ-3", "PROJ-4"], "{g:#?}");
+        assert!(g.diagnostics.is_empty(), "{:#?}", g.diagnostics);
+        assert_eq!(
+            edges(&g),
+            [
+                ("PROJ-2", "PROJ-3", vec![EdgeVia::Description, EdgeVia::Link]),
+                ("PROJ-4", "PROJ-2", vec![EdgeVia::Description])
+            ]
+        );
+        assert_eq!(g.external.len(), 1, "{:#?}", g.external);
+        assert_eq!(
+            (g.external[0].key.as_str(), g.external[0].url.as_str()),
+            ("OPS-9", "https://jira.acme.example/jira/browse/OPS-9")
+        );
+        assert_eq!(g.external[0].blocks, [at("PROJ-2"), at("PROJ-4")]);
+
+        let [cart, page, pay] = &g.children[..] else { unreachable!() };
+        assert_eq!((&cart.found, &cart.confirmed), (&vec![Evidence::Listed, Evidence::Backlink], &vec![Claim::Named]));
+        assert_eq!((&page.found, &pay.found), (&vec![Evidence::Listed, Evidence::Backlink], &vec![Evidence::Backlink]));
+        assert_eq!(pay.confirmed, [Claim::Named]);
+        assert_eq!((pay.track.as_deref(), &pay.touches), (Some("checkout"), &vec!["src/pay.rs".to_string()]));
+        assert_eq!(
+            serde_json::to_value(cart).unwrap(),
+            json!({
+                "site": SITE, "key": "PROJ-2", "url": "https://jira.acme.example/jira/browse/PROJ-2",
+                "summary": "Ticket PROJ-2", "status": { "name": "To Do", "category": "new" },
+                "found": ["listed", "backlink"], "confirmed": ["named"],
+                "read": { "verdict": "complete", "fetchedAt": T0 },
+                "track": "checkout", "priority": "high", "touches": ["src/cart.rs", "src/api.rs"]
+            })
+        );
+        let json = serde_json::to_value(&g).unwrap();
+        assert_eq!(
+            json["edges"][0],
+            json!({ "child": { "site": SITE, "key": "PROJ-2" }, "blocker": { "site": SITE, "key": "PROJ-3" }, "via": ["description", "link"] })
+        );
+        let views: Vec<String> = h.jira.calls().into_iter().filter(|c| !c.contains(" search ")).collect();
+        for key in ["PROJ-20", "OPS-5", "PROJ-30", "PROJ-90"] {
+            assert!(!views.iter().any(|c| c.contains(&format!(" {key} "))), "{key} is not a candidate: {views:?}");
+        }
+
+        let by_url = graph(&h, &format!("{BASE}/browse/PROJ-1")).await;
+        assert_eq!((children(&by_url), by_url.edges.len()), (children(&g), 2), "a browse URL keeps its context path");
+        assert_eq!(by_url.url.as_deref(), Some("https://jira.acme.example/jira/browse/PROJ-1"));
+    }
+
+    #[tokio::test]
+    async fn a_jira_map_graph_reports_every_problem_it_finds() {
+        let h = jira_h();
+        put(
+            &h,
+            "PROJ-1",
+            "h2. Children
+* PROJ-1
+* PROJ-5
+* PROJ-6
+* PROJ-7
+* PROJ-8
+* [PROJ-9|https://jira.acme.example/jira/browse/PROJ-10]
+",
+        );
+        put(&h, "PROJ-5", "Part of PROJ-200");
+        put(&h, "PROJ-6", "Nothing names a parent here.");
+        let mut partial = ticket("PROJ-8", json!("Part of PROJ-1"));
+        partial["fields"].as_object_mut().unwrap().remove("status");
+        h.jira.put(SITE, partial);
+        put(&h, "PROJ-12", "Part of PROJ-1\nPart of PROJ-300");
+        put(&h, "PROJ-13", "Part of PROJ-1\nBlocked by: PROJ-13");
+        put(&h, "PROJ-14", "Part of PROJ-1\nBlocked by: PROJ-15");
+        put(&h, "PROJ-15", "Part of PROJ-1\nBlocked by: PROJ-14");
+        put(&h, "PROJ-16", "Part of PROJ-1\nBlocked by: [PROJ-17|https://jira.acme.example/jira/browse/PROJ-18]");
+        h.jira.answer(SITE, "PROJ-19", Fetched::Cut);
+        backlinks(&h, &["PROJ-12", "PROJ-13", "PROJ-14", "PROJ-15", "PROJ-16", "PROJ-19"]);
+
+        let g = graph(&h, "PROJ-1").await;
+        assert_eq!(g.verdict, Verdict::Partial, "unreadable children leave the graph partial: {g:#?}");
+        assert_eq!(children(&g), ["PROJ-8", "PROJ-12", "PROJ-13", "PROJ-14", "PROJ-15", "PROJ-16"], "{g:#?}");
+        assert_eq!(
+            edges(&g),
+            [("PROJ-14", "PROJ-15", vec![EdgeVia::Description]), ("PROJ-15", "PROJ-14", vec![EdgeVia::Description])]
+        );
+        assert!(g.external.is_empty(), "{:#?}", g.external);
+        assert_eq!(
+            problems(&g),
+            [
+                (Problem::Ambiguous, Some("PROJ-1")),
+                (Problem::SelfLink, Some("PROJ-1")),
+                (Problem::ContradictoryParents, Some("PROJ-5")),
+                (Problem::Unconfirmed, Some("PROJ-6")),
+                (Problem::Unreadable, Some("PROJ-7")),
+                (Problem::Unreadable, Some("PROJ-8")),
+                (Problem::ContradictoryParents, Some("PROJ-12")),
+                (Problem::Ambiguous, Some("PROJ-16")),
+                (Problem::Unreadable, Some("PROJ-19")),
+                (Problem::SelfLink, Some("PROJ-13")),
+                (Problem::Cycle, None),
+            ],
+            "{:#?}",
+            g.diagnostics
+        );
+        let d = |n: usize| &g.diagnostics[n];
+        assert_eq!(d(0).text.as_deref(), Some("[PROJ-9|https://jira.acme.example/jira/browse/PROJ-10]"));
+        assert_eq!(d(2).refs, [at("PROJ-200")]);
+        assert!(d(4).detail.contains("HTTP 404"), "{:?}", d(4));
+        assert!(d(5).detail.contains("status out"), "{:?}", d(5));
+        assert_eq!(d(6).refs, [at("PROJ-1"), at("PROJ-300")]);
+        assert!(d(8).detail.contains("cut short"), "{:?}", d(8));
+        assert_eq!(d(10).refs, [at("PROJ-14"), at("PROJ-15")]);
+        assert_eq!(d(10).detail, "dependency cycle: PROJ-14 -> PROJ-15 -> PROJ-14");
+        let json = serde_json::to_value(d(1)).unwrap();
+        assert_eq!(
+            json,
+            json!({ "kind": "selfLink", "issue": { "site": SITE, "key": "PROJ-1" }, "detail": "PROJ-1 names itself as its own child" })
+        );
+    }
+
+    #[tokio::test]
+    async fn native_subtasks_and_parent_links_join_a_jira_map() {
+        let h = jira_h();
+        let mut map = ticket("PROJ-1", Value::Null);
+        map["fields"]["subtasks"] = json!([related("PROJ-2")]);
+        map["fields"]["issuelinks"] = json!([
+            link("Hierarchy", "is child of", "is parent of", "outward", "PROJ-3"),
+            link("Relates", "relates to", "relates to", "outward", "PROJ-4")
+        ]);
+        h.jira.put(SITE, map);
+        let mut sub = ticket("PROJ-2", Value::Null);
+        sub["fields"]["parent"] = related("PROJ-1");
+        h.jira.put(SITE, sub);
+        let mut linked = ticket("PROJ-3", Value::Null);
+        linked["fields"]["issuelinks"] =
+            json!([link("Hierarchy", "is child of", "is parent of", "inward", "PROJ-1"), blocks("inward", "PROJ-2")]);
+        h.jira.put(SITE, linked);
+        let mut in_epic = ticket("PROJ-5", json!("Part of PROJ-1"));
+        in_epic["fields"]["parent"] = related("PROJ-50");
+        h.jira.put(SITE, in_epic);
+        backlinks(&h, &["PROJ-5"]);
+
+        let g = graph(&h, "PROJ-1").await;
+        assert_eq!((g.verdict, children(&g)), (Verdict::Complete, vec!["PROJ-2", "PROJ-3", "PROJ-5"]), "{g:#?}");
+        let found: Vec<_> = g.children.iter().map(|c| (c.found.clone(), c.confirmed.clone())).collect();
+        assert_eq!(
+            found,
+            [
+                (vec![Evidence::Subtask], vec![Claim::Parent]),
+                (vec![Evidence::Link], vec![Claim::Link]),
+                (vec![Evidence::Backlink], vec![Claim::Named])
+            ]
+        );
+        assert_eq!(edges(&g), [("PROJ-3", "PROJ-2", vec![EdgeVia::Link])]);
+        assert!(g.diagnostics.is_empty(), "an epic as native parent contradicts nothing: {:#?}", g.diagnostics);
+        assert!(!h.jira.calls().iter().any(|c| c.contains(" PROJ-4 ")), "a related link is never a candidate");
+    }
+
+    #[tokio::test]
+    async fn a_jira_map_graph_follows_every_search_page_and_carries_its_verdicts() {
+        let h = jira_h();
+        put(&h, "PROJ-1", "h2. Children\n* PROJ-2");
+        let keys = ["PROJ-2", "PROJ-3", "PROJ-4", "PROJ-5", "PROJ-6", "PROJ-7"];
+        for key in keys {
+            put(&h, key, "Part of PROJ-1");
+        }
+        backlinks(&h, &keys);
+        h.jira.serve_pages_of(SITE, 2);
+        let g = graph(&h, "PROJ-1").await;
+        assert_eq!((g.verdict, children(&g)), (Verdict::Complete, keys.to_vec()), "{g:#?}");
+        let searches = h.jira.calls().into_iter().filter(|c| c.contains(" search ")).count();
+        assert_eq!(searches, 4, "three pages of two, then the empty page that ends the search");
+
+        h.jira.answer_page(SITE, Some("PROJ-5"), Fetched::Status(500));
+        let broken = graph(&h, "PROJ-1").await;
+        let search = broken.search.as_ref().unwrap();
+        assert_eq!((search.verdict, search.reason), (Verdict::Partial, Some(Reason::Unreachable)), "{broken:#?}");
+        assert_eq!((broken.verdict, children(&broken)), (Verdict::Partial, keys[..4].to_vec()));
+        assert!(!broken.complete(), "a search that broke off is never read as no more children");
+
+        h.jira.answer_page(SITE, None, Fetched::Status(403));
+        let denied = graph(&h, "PROJ-1").await;
+        let search = denied.search.as_ref().unwrap();
+        assert_eq!((search.verdict, search.reason), (Verdict::Inaccessible, Some(Reason::Denied)), "{denied:#?}");
+        assert_eq!((denied.verdict, children(&denied)), (Verdict::Partial, vec!["PROJ-2"]));
+
+        h.jira.forget_page_answers(SITE);
+        h.jira.set_down(SITE, true);
+        let down = graph(&h, "PROJ-1").await;
+        assert_eq!((down.read.verdict, down.search.as_ref().unwrap().verdict), (Verdict::Stale, Verdict::Inaccessible));
+        assert_eq!((down.verdict, children(&down)), (Verdict::Partial, vec!["PROJ-2"]), "{down:#?}");
+        assert_eq!(down.children[0].read.verdict, Verdict::Stale);
+        h.jira.set_down(SITE, false);
+
+        let before = h.jira.calls().len();
+        let missing = graph(&h, "PROJ-99").await;
+        assert_eq!(
+            (missing.verdict, missing.read.reason, missing.search.is_none()),
+            (Verdict::Inaccessible, Some(Reason::Missing), true)
+        );
+        assert!(missing.children.is_empty() && missing.diagnostics.is_empty());
+        assert_eq!(h.jira.calls().len(), before + 1, "a map it can't read is not searched");
+    }
+}
