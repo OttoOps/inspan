@@ -47,6 +47,7 @@ const RUN_ISSUE: &str =
 const RUN_ENTRY: &str = "{ id: string; repo: string; number: number; label: string; url: string; title: string; node?: string; status: \"running\" | \"start\" | \"ready\" | \"waiting\" | \"stalled\" | \"skipped\" | \"done\"; reason?: \"closed\" | \"external\" | \"running\" | \"cycle\" | \"skipped\" | \"inRun\" | \"parentTicket\" | \"uncovered\" | \"unread\" | \"outside\" | \"epic\"; on?: string[]; why: string }";
 const RUN_STATE: &str = "\"active\" | \"paused\" | \"cancelled\" | \"done\"";
 const RUN_ARGS: &str = "{ lane?: string; epic?: string; slots?: number }";
+const MAP_PREVIEW: &str = "{ membership: string; start: object[] }";
 
 const THEME_FILE: &str = "{ version: 1; name: string; appearance: \"light\" | \"dark\"; canvas: string; accent: string; colors?: Record<string, string>; variants?: { light?: { canvas?: string; accent?: string; colors?: Record<string, string> }; dark?: { canvas?: string; accent?: string; colors?: Record<string, string> } }; source?: { kind: string; label?: string; pack?: { extension: string; version: string; palette: string } } }";
 const STORED_THEME: &str = "{ id: string; name: string; file: THEME_FILE; updatedAt: string; version: string; proposal?: { thread: string | null; basedOn: string | null; at: string } }";
@@ -71,13 +72,14 @@ fn obj(props: Value, required: &[&str]) -> Value {
     json!({"type": "object", "properties": props, "required": required, "additionalProperties": false})
 }
 
-fn run_args() -> Value {
-    obj(
-        json!({"lane": {"type": "string", "description": "a graph lane name (a node's track)"},
+fn run_args(start: bool) -> Value {
+    let mut props = json!({"lane": {"type": "string", "description": "a graph lane name (a node's track)"},
                "epic": {"type": "string", "description": "an epic, as owner/name#N or a GitHub issue URL"},
-               "slots": {"type": "integer", "minimum": 1, "description": "the run's own slot count; default flow.maxTickets, at most maxActiveWork"}}),
-        &[],
-    )
+               "slots": {"type": "integer", "minimum": 1, "description": "the run's own slot count; default flow.maxTickets, at most maxActiveWork"}});
+    if start {
+        props["membership"] = json!({"type": "string", "description": "a Jira map only: the membership its wf.flow.preview returned; the start throws once the map gains or loses a child"});
+    }
+    obj(props, &[])
 }
 
 fn run_id() -> Value {
@@ -581,20 +583,20 @@ pub fn builtins() -> Vec<Entry> {
         builtin(
             "wf.flow.preview",
             "wf",
-            "Preview, changing nothing, a flow run over a lane (a graph node's track) or an epic: its open sub-issues (owner/name#N or a GitHub issue URL), or a Jira map's children (a Jira key or browse URL; it returns the docs' jiraMap preview instead). optIn lists the issues the run would label with flow.optIn.label; start lists those it launches at once, in queue order, up to free (the run's slots, default flow.maxTickets and at most maxActiveWork, capped by maxTicketsTotal minus the open board tickets it counts, epic watchers out, and by the free execution slots); wait lists the rest with why and on (the open blockers each waits on, or a free slot); skipped lists those left out, with reason: closed, external, running (has a ticket), cycle, skipped (on a launch card), inRun (another open run holds it), parentTicket, uncovered, unread, outside (the flow.optIn milestone filter) or epic (a lane run leaves an epic to its sub-issues; an epic run takes a nested epic's open sub-issues instead). In an epic run, parentTicket comes only from another epic's ticket. wf.flow.start plans with the same code. codeDep edges never hold an issue; fileConflict edges only with flow.serializeFileConflicts. Throws when the flow is off, the lane or epic is not in the graph, or the epic has more sub-issues than one GitHub read returns (100).",
+            "Preview, changing nothing, a flow run over a lane (a graph node's track) or an epic: its open sub-issues (owner/name#N or a GitHub issue URL), or a Jira map's children (a Jira key or browse URL; returns a jiraMap preview). optIn lists the issues the run would label with flow.optIn.label; start lists those it launches at once, in queue order, up to free (the run's slots, default flow.maxTickets and at most maxActiveWork, capped by maxTicketsTotal minus the open board tickets it counts, epic watchers out, and by the free execution slots); wait lists the rest with why and on (the open blockers each waits on, or a free slot); skipped lists those left out, with reason: closed, external, running (has a ticket), cycle, skipped (on a launch card), inRun (another open run holds it), parentTicket, uncovered, unread, outside (the flow.optIn milestone filter) or epic (a lane run leaves an epic to its sub-issues; an epic run takes a nested epic's open sub-issues instead). In an epic run, parentTicket comes only from another epic's ticket. wf.flow.start plans with the same code. codeDep edges never hold an issue; fileConflict edges only with flow.serializeFileConflicts. Throws when the flow is off, the lane or epic is not in the graph, or the epic has more sub-issues than one GitHub read returns (100).",
             &format!(
-                "wf.flow.preview(input: {RUN_ARGS}): Promise<{{ target: {RUN_TARGET}; slots: number; free: number; optIn: {RUN_ISSUE}[]; start: {RUN_ENTRY}[]; wait: {RUN_ENTRY}[]; skipped: {RUN_ENTRY}[] }}>;"
+                "wf.flow.preview(input: {RUN_ARGS}): Promise<{{ target: {RUN_TARGET}; slots: number; free: number; optIn: {RUN_ISSUE}[]; start: {RUN_ENTRY}[]; wait: {RUN_ENTRY}[]; skipped: {RUN_ENTRY}[] }} | {MAP_PREVIEW}>;"
             ),
-            run_args(),
+            run_args(false),
         ),
         builtin(
             "wf.flow.start",
             "wf",
-            "Start a flow run over a lane or an epic's sub-issues: opt in each issue the preview lists in optIn (the board's per-issue opt-in), store the start and wait issues as the run's members (surviving a restart), and run a flow pick at once. While active, the flow pick launches members as their blockers close and slots free, even when flow.launch is ask, with no launch card; issues outside every run keep flow.launch. Every launch counts against maxTicketsTotal and waits for an execution slot under maxActiveWork; the run's watchers (open tickets on its epic or a nested epic) hold neither until it is done or cancelled. Returns the run, its starting preview, each opt-in's outcome and the pick. An epic run records the nested epics it runs through in nested, holds them out of global picks while open, and keeps its members queued while the epic or a nested epic has its own ticket. It tells each open board ticket on the epic (its watcher) with an [inspan reply] when it starts, finishes or is cancelled, resolves the epic's run card, and lists those tickets in watchers. Throws when flow.launch is off or nothing in the lane or epic can run.",
+            "Start a flow run over a lane or an epic's sub-issues: opt in the preview's optIn issues, store its start and wait issues as the run's members (surviving a restart), and run a flow pick at once. While active, the pick launches members as blockers close and slots free, even with flow.launch ask and no launch card; issues outside every run keep flow.launch. Launches count against maxTicketsTotal and wait for an execution slot under maxActiveWork; the run's watchers (open tickets on its epic or a nested epic) hold neither until it is done or cancelled. An epic run records its nested epics in nested, holds them out of global picks while open, and keeps members queued while the epic or a nested epic has its own ticket. It tells each open board ticket on the epic (its watcher) with an [inspan reply] when it starts, finishes or is cancelled, resolves the epic's run card, and lists those tickets in watchers. Throws when flow.launch is off or nothing can run. A Jira map needs its preview's membership, throws once that changes, and keeps one run (reused: true).",
             &format!(
-                "wf.flow.start(input: {RUN_ARGS}): Promise<{{ run: {{ id: string; target: {RUN_TARGET}; epicNode?: string; members: {RUN_ISSUE}[]; optedIn: string[]; nested?: {RUN_ISSUE}[]; slots: number; state: {RUN_STATE}; startedAt: string; updatedAt: string }}; preview: object; optIn: {{ issue: string; status: string; error: string | null }}[]; pick: object; watchers?: string[] }}>;"
+                "wf.flow.start(input: {RUN_ARGS} & {{ membership?: string }}): Promise<{{ run: {{ id: string; target: {RUN_TARGET} | {{ kind: \"map\"; site: string; key: string }}; jira?: object[]; epicNode?: string; members: {RUN_ISSUE}[]; optedIn: string[]; nested?: {RUN_ISSUE}[]; slots: number; state: {RUN_STATE}; startedAt: string; updatedAt: string }}; preview: object; optIn: {{ issue: string; status: string; error: string | null }}[]; pick: object; watchers?: string[]; reused?: true }}>;"
             ),
-            run_args(),
+            run_args(true),
         ),
         builtin(
             "wf.flow.runs",

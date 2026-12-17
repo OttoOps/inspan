@@ -181,6 +181,8 @@ pub struct JiraMapGraph {
     pub edges: Vec<MapEdge>,
     pub external: Vec<ExternalBlocker>,
     pub diagnostics: Vec<Diagnostic>,
+    #[serde(skip)]
+    pub unsure: Vec<JiraRef>,
 }
 
 impl JiraMapGraph {
@@ -203,6 +205,7 @@ impl JiraMapGraph {
             edges: Vec::new(),
             external: Vec::new(),
             diagnostics: Vec::new(),
+            unsure: Vec::new(),
         }
     }
 }
@@ -238,6 +241,39 @@ fn link_role(link: &IssueLink) -> Option<LinkRole> {
         Direction::Inward => LinkRole::BlockedBy,
         Direction::Outward => LinkRole::Blocks,
     })
+}
+
+pub(crate) fn names_only_parent(read: &JiraRead, map: &JiraRef, subtask: bool) -> bool {
+    let (Some(site), Some(ticket)) = (read.site.as_deref(), read.ticket.as_ref()) else { return false };
+    let on_site = |key: &str| JiraRef { site: site.to_string(), key: key.to_ascii_uppercase() };
+    let body = parse_jira_body(site, description(read, ticket));
+    if body.unresolved.iter().any(|u| u.role == RefRole::Parent) {
+        return false;
+    }
+    let named = body.parents.iter().map(|p| JiraRef { site: p.site.clone(), key: p.key.to_ascii_uppercase() });
+    let native = ticket.parent.as_ref().map(|p| on_site(&p.key)).filter(|p| subtask || p == map);
+    let linked = ticket.links.iter().filter(|l| link_role(l) == Some(LinkRole::ChildOf)).map(|l| on_site(&l.issue.key));
+    let itself = on_site(&read.key);
+    let parents: Vec<JiraRef> = named.chain(native).chain(linked).filter(|p| *p != itself).collect();
+    !parents.is_empty() && parents.iter().all(|p| p == map)
+}
+
+pub(crate) fn named_blockers(read: &JiraRead) -> Option<Vec<JiraRef>> {
+    let (Some(site), Some(ticket)) = (read.site.as_deref(), read.ticket.as_ref()) else { return None };
+    let on_site = |key: &str| JiraRef { site: site.to_string(), key: key.to_ascii_uppercase() };
+    let body = parse_jira_body(site, description(read, ticket));
+    if body.unresolved.iter().any(|u| u.role == RefRole::Blocker) {
+        return None;
+    }
+    let named = body.blockers.iter().map(|b| JiraRef { site: b.site.clone(), key: b.key.to_ascii_uppercase() });
+    let linked =
+        ticket.links.iter().filter(|l| link_role(l) == Some(LinkRole::BlockedBy)).map(|l| on_site(&l.issue.key));
+    let itself = on_site(&read.key);
+    let mut out = Vec::new();
+    for b in named.chain(linked).filter(|b| *b != itself) {
+        push(&mut out, b);
+    }
+    Some(out)
 }
 
 fn rank(v: Verdict) -> u8 {
@@ -336,11 +372,19 @@ struct Builder<'a> {
     candidates: Vec<Candidate>,
     index: BTreeMap<JiraRef, usize>,
     diagnostics: Vec<Diagnostic>,
+    unsure: Vec<JiraRef>,
 }
 
 impl<'a> Builder<'a> {
     fn new(map: &'a JiraRef, verdict: Verdict) -> Self {
-        Builder { map, verdict, candidates: Vec::new(), index: BTreeMap::new(), diagnostics: Vec::new() }
+        Builder {
+            map,
+            verdict,
+            candidates: Vec::new(),
+            index: BTreeMap::new(),
+            diagnostics: Vec::new(),
+            unsure: Vec::new(),
+        }
     }
 
     fn note(&mut self, kind: Problem, issue: &JiraRef, refs: Vec<JiraRef>, text: Option<String>, detail: String) {
@@ -416,6 +460,7 @@ impl<'a> Builder<'a> {
         };
         let (Some(site), Some(ticket)) = (read.site.as_deref(), read.ticket.as_ref()) else {
             self.note(Problem::Unreadable, &cand.id, Vec::new(), None, unreadable());
+            self.unsure.push(cand.id.clone());
             return None;
         };
         if read.verdict == Verdict::Partial || !read.gaps.is_empty() {
@@ -456,6 +501,9 @@ impl<'a> Builder<'a> {
             _ => {}
         }
         if !member {
+            if read.verdict != Verdict::Complete || !read.gaps.is_empty() {
+                self.unsure.push(cand.id.clone());
+            }
             return None;
         }
         let child = MapChild {
@@ -652,6 +700,7 @@ impl Wf {
             edges,
             external,
             diagnostics: b.diagnostics,
+            unsure: b.unsure,
         })
     }
 }

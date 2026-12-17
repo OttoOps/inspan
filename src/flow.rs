@@ -3714,10 +3714,14 @@ impl Wf {
     }
 
     fn stored_tickets(&self) -> Result<Vec<Ticket>> {
-        let mut out: Vec<Ticket> = self
-            .store
-            .children(BOARD, true)?
+        let links = self.store.children(BOARD, true)?;
+        Ok(self.stored_tickets_in(links, self.store.pending_all()?))
+    }
+
+    fn stored_tickets_in(&self, links: Vec<crate::store::Link>, pending: Vec<crate::store::Pending>) -> Vec<Ticket> {
+        let mut out: Vec<Ticket> = links
             .into_iter()
+            .filter(|l| l.parent == BOARD && !l.closed)
             .map(|l| {
                 let live = self.live_of(&l.child);
                 let link = l.link.clone().or_else(|| live.as_ref()?["link"].as_str().map(String::from));
@@ -3742,11 +3746,8 @@ impl Wf {
             .collect();
         let seen: HashSet<String> = out.iter().map(|t| t.label.to_ascii_lowercase()).collect();
         out.extend(
-            self.store
-                .pending_all()?
-                .into_iter()
-                .filter(|p| p.parent == BOARD && !seen.contains(&p.label.to_ascii_lowercase()))
-                .map(|p| {
+            pending.into_iter().filter(|p| p.parent == BOARD && !seen.contains(&p.label.to_ascii_lowercase())).map(
+                |p| {
                     let live = p.thread.as_deref().and_then(|t| self.live_of(t));
                     let status = if p.thread.is_none() { "launching" } else { chip(live.as_ref()) };
                     let project = p
@@ -3766,9 +3767,10 @@ impl Wf {
                         status: status.to_string(),
                         paused: false,
                     }
-                }),
+                },
+            ),
         );
-        Ok(out)
+        out
     }
 
     async fn flow_repo_page(
@@ -4281,22 +4283,31 @@ impl Wf {
     }
 
     pub async fn flow(&self, with_graph: bool) -> Result<Value> {
-        let mut view = self.flow_view_inner(with_graph, false, None, None, Fresh::Join).await?.view;
+        let mut view = self.flow_view_inner(with_graph, false, None, None, Fresh::Join, None).await?.view;
         self.explain_flow(&mut view)?;
         Ok(serde_json::to_value(view)?)
     }
 
     pub(crate) async fn flow_view(&self, with_graph: bool) -> Result<FlowView> {
-        Ok(self.flow_view_inner(with_graph, false, None, None, Fresh::New).await?.view)
+        Ok(self.flow_view_inner(with_graph, false, None, None, Fresh::New, None).await?.view)
     }
 
     pub(crate) async fn flow_view_at(&self, fresh: Fresh) -> Result<(FlowView, String, Option<u64>, u64)> {
-        let built = self.flow_view_inner(true, false, None, None, fresh).await?;
+        let built = self.flow_view_inner(true, false, None, None, fresh, None).await?;
         Ok((built.view, built.at, built.writes, built.scan))
     }
 
+    pub(crate) async fn flow_view_on(
+        &self,
+        links: &[crate::store::Link],
+        pending: &[crate::store::Pending],
+    ) -> Result<FlowView> {
+        let tickets = self.stored_tickets_in(links.to_vec(), pending.to_vec());
+        Ok(self.flow_view_inner(true, false, None, None, Fresh::Cached, Some(tickets)).await?.view)
+    }
+
     pub(crate) async fn flow_triage_snapshot(&self) -> Result<TriageSnapshot> {
-        let built = self.flow_view_inner(true, true, None, None, Fresh::Join).await?;
+        let built = self.flow_view_inner(true, true, None, None, Fresh::Join, None).await?;
         built.triage.ok_or_else(|| anyhow!("flow graph unavailable"))
     }
 
@@ -4306,7 +4317,7 @@ impl Wf {
         scope: Option<&ReadScope>,
         fresh: Fresh,
     ) -> Result<(FlowView, RunViews)> {
-        let built = self.flow_view_inner(true, false, Some(target), scope, fresh).await?;
+        let built = self.flow_view_inner(true, false, Some(target), scope, fresh, None).await?;
         let run = built.run.ok_or_else(|| anyhow!("the flow is off: the config sets no flow.maxTickets"))?;
         Ok((built.view, run))
     }
@@ -4318,6 +4329,7 @@ impl Wf {
         target: Option<&RunTarget>,
         scope: Option<&ReadScope>,
         fresh: Fresh,
+        on: Option<Vec<Ticket>>,
     ) -> Result<Built> {
         let mut config = self.config();
         let mut cfg = config.flow.clone();
@@ -4347,10 +4359,13 @@ impl Wf {
             Some((scan, tickets, used)) => {
                 config = used;
                 cfg = config.flow.clone();
-                (scan, tickets)
+                (scan, on.unwrap_or(tickets))
             }
             None => {
-                let tickets = self.stored_tickets()?;
+                let tickets = match on {
+                    Some(tickets) => tickets,
+                    None => self.stored_tickets()?,
+                };
                 (std::sync::Arc::new(self.flow_scan(cfg.as_ref(), with_graph, scope, &tickets).await?), tickets)
             }
         };
@@ -4962,16 +4977,26 @@ impl Wf {
     }
 
     async fn flow_pick_inline(&self, most: Option<usize>) -> Result<Value> {
-        self.flow_pass(most, None).await
+        self.flow_pass(most, None, None).await
     }
 
-    async fn flow_pass(&self, most: Option<usize>, carried: Option<NoticeReads>) -> Result<Value> {
+    async fn flow_pass(
+        &self,
+        most: Option<usize>,
+        carried: Option<NoticeReads>,
+        maps: Option<crate::map_run::MapReads>,
+    ) -> Result<Value> {
         let Some(cfg) = self.config().flow.clone().filter(FlowConfig::queue_enabled) else {
             let _pick = self.flow_lock.lock().await;
             let _g = self.lock.lock().await;
             self.retire_all_flow_cards("flow.launch is off")?;
             return Ok(json!({"launch": null, "free": 0, "picked": [], "offered": [],
                              "reason": "the flow is off: the config has no flow launch settings"}));
+        };
+        let map_reads = match (maps, cfg.launch) {
+            (Some(reads), _) => reads,
+            (None, Launch::Off) => Vec::new(),
+            (None, _) => self.read_map_runs().await,
         };
         let flow_held = self.flow_lock.lock().await;
         if cfg.launch == Launch::Off {
@@ -5017,7 +5042,7 @@ impl Wf {
                 if !due.is_empty() {
                     drop(flow_held);
                     let notices = self.notice_reads(&due).await?;
-                    return Box::pin(self.flow_pass(most, Some(notices))).await;
+                    return Box::pin(self.flow_pass(most, Some(notices), Some(map_reads))).await;
                 }
                 NoticeReads::new()
             }
@@ -5075,6 +5100,8 @@ impl Wf {
         Box::pin(self.close_spent_run_cards(&spent)).await?;
         let room = self.flow_room()?;
         run_picks.truncate(room);
+        let map_room = active.cap_free.min(room - run_picks.len()).min(active.most);
+        let (map_picks, mapped) = self.plan_map_runs(&map_reads, map_room, cfg.serialize_file_conflicts)?;
         let queue: Vec<FlowIssue> = view
             .queue
             .iter()
@@ -5084,8 +5111,12 @@ impl Wf {
             })
             .cloned()
             .collect();
-        let free = view.free.saturating_sub(run_picks.len()).min(active.cap_free).min(room - run_picks.len());
-        let most_left = active.most;
+        let free = view
+            .free
+            .saturating_sub(run_picks.len() + mapped)
+            .min(active.cap_free - mapped)
+            .min(room - run_picks.len() - mapped);
+        let most_left = active.most - mapped;
         let card_refs: Vec<(String, FlowPick)> = flow_cards.iter().map(|(c, p)| (c.id.clone(), p.clone())).collect();
         let PickPlan { mut offered, retire, picks } =
             plan_picks(cfg.launch, &queue, &card_refs, free, most.map(|_| most_left), conflict_adj.as_ref());
@@ -5102,7 +5133,7 @@ impl Wf {
         }
         let mut out = json!({"launch": cfg.launch, "free": free, "retired": retired,
             "offered": offered.iter().map(|(p, id)| json!({"label": p.label, "card": id})).collect::<Vec<_>>()});
-        if picks.is_empty() && run_picks.is_empty() {
+        if picks.is_empty() && run_picks.is_empty() && map_picks.is_empty() {
             out["picked"] = json!([]);
             out["reason"] = if has_room {
                 json!("no ready issue to launch")
@@ -5227,6 +5258,10 @@ impl Wf {
             Ok(())
         }
         .await;
+        let looped = match looped {
+            Ok(()) => Box::pin(self.dispatch_maps(&map_picks, &mut done, &mut moves)).await,
+            failed => failed,
+        };
         drop(flow_held);
         for (at, launched, moved) in moves {
             self.move_launched_status(&mut done[at]["launched"], moved).await;

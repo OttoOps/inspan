@@ -1,15 +1,16 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::board::{BOARD, Own, Tracker, jira_origin, parse_launch_issue};
-use crate::flow::{Fresh, OPT_IN_RUNNING};
+use crate::board::{BOARD, Tracker, jira_origin, parse_launch_issue};
+use crate::flow::OPT_IN_RUNNING;
 use crate::flow_git::{TargetPath, clean_exact_repo_path, normalize_repo_path, overlap_paths};
-use crate::flow_run::{RUN_CONFLICT_WHY, RUN_READY, RUN_SKIPPED, RUN_START, RUN_WAITING, RunState, plan_active_runs};
+use crate::flow_run::{RUN_CONFLICT_WHY, RUN_READY, RUN_SKIPPED, RUN_STALLED, RUN_START, RUN_WAITING, STALLED_WHY};
 use crate::jira::{JiraRef, Resolved, Verdict, browse_url, resolve};
 use crate::jira_map::{Diagnostic, JiraMapGraph, MapChild, Problem, Reading};
+use crate::map_run::MapMember;
 use crate::store::{Link, Pending};
 use crate::wf::Wf;
 
@@ -72,6 +73,8 @@ pub(crate) struct MapPlan {
 
 pub(crate) struct MapInputs<'a> {
     pub ticketed: &'a HashSet<JiraRef>,
+    pub in_run: &'a HashSet<JiraRef>,
+    pub members: Option<&'a [MapMember]>,
     pub room: usize,
     pub serialize: bool,
 }
@@ -80,11 +83,11 @@ fn id_of(c: &MapChild) -> JiraRef {
     JiraRef { site: c.site.clone(), key: c.key.clone() }
 }
 
-fn browse(id: &JiraRef) -> String {
+pub(crate) fn browse(id: &JiraRef) -> String {
     jira_origin(&id.site).map(|origin| browse_url(&origin, &id.key)).unwrap_or_default()
 }
 
-fn ticket_ref(id: &JiraRef) -> JiraRef {
+pub(crate) fn ticket_ref(id: &JiraRef) -> JiraRef {
     JiraRef { site: id.site.clone(), key: id.key.to_ascii_uppercase() }
 }
 
@@ -112,7 +115,7 @@ fn whole(c: &MapChild) -> bool {
     c.read.verdict == Verdict::Complete && c.read.gaps.is_empty()
 }
 
-fn done(c: &MapChild) -> bool {
+pub(crate) fn done(c: &MapChild) -> bool {
     whole(c) && c.status.as_ref().and_then(|s| s.category.as_deref()).is_some_and(|cat| cat.eq_ignore_ascii_case(DONE))
 }
 
@@ -174,13 +177,30 @@ impl<'a> Index<'a> {
         self.graph.site.as_deref() == Some(id.site.as_str()) && id.key == self.graph.key
     }
 
-    fn held(&self, c: &MapChild, ticketed: &HashSet<JiraRef>) -> Option<MapEntry> {
+    fn held(&self, c: &MapChild, inputs: &MapInputs<'_>) -> Option<MapEntry> {
         let id = id_of(c);
         let map = &self.map_for(&id);
         let skip = |reason, why: String| Some(entry(c, RUN_SKIPPED, Some(reason), Vec::new(), why));
-        if ticketed.contains(&ticket_ref(&id)) {
+        let own = ticket_ref(&id);
+        if inputs.ticketed.contains(&own) {
             return skip("running", OPT_IN_RUNNING.to_string());
         }
+        if inputs.in_run.contains(&own) {
+            return skip("inRun", "Already in another open run".to_string());
+        }
+        let member = match inputs.members {
+            Some(members) => match members.iter().find(|m| m.id() == own) {
+                Some(m) => Some(m),
+                None => {
+                    let why = format!(
+                        "Not among the children {map}'s run approved, so the run leaves it out; preview {map} \
+                         again and start it with that preview's membership to take it in"
+                    );
+                    return skip("unapproved", why);
+                }
+            },
+            None => None,
+        };
         if let Some(d) = self.problem(&id, Problem::Unreadable) {
             return skip("unread", format!("{}; preview again once Jira answers for it in full", d.detail));
         }
@@ -196,6 +216,12 @@ impl<'a> Index<'a> {
         }
         if done(c) {
             return skip("closed", "Done in Jira".to_string());
+        }
+        if let Some(failed) = member.and_then(|m| m.failed.as_deref()) {
+            return skip("launchFailed", format!("Its launch failed, so the run leaves it out: {failed}"));
+        }
+        if member.is_some_and(|m| m.launched) {
+            return Some(entry(c, RUN_STALLED, None, Vec::new(), STALLED_WHY.to_string()));
         }
         if let Some(d) = self.problem(&id, Problem::ContradictoryParents) {
             return skip("parents", format!("{}; leave {map} as its only parent, then preview again", d.detail));
@@ -306,16 +332,16 @@ fn touched(c: &MapChild) -> BTreeSet<TargetPath> {
 }
 
 pub(crate) fn plan_map(graph: &JiraMapGraph, inputs: MapInputs<'_>) -> MapPlan {
-    let MapInputs { ticketed, room, serialize } = inputs;
     let index = Index::new(graph);
     let (mut wait, mut skipped, mut ready) = (Vec::new(), Vec::new(), Vec::new());
     for c in &graph.children {
-        match index.held(c, ticketed) {
+        match index.held(c, &inputs) {
             Some(e) if e.status == RUN_WAITING => wait.push(e),
             Some(e) => skipped.push(e),
             None => ready.push(c),
         }
     }
+    let MapInputs { ticketed, room, serialize, .. } = inputs;
     ready.sort_by_key(|c| priority_rank(c));
     let mut start = Vec::new();
     let mut chosen: Vec<BTreeSet<TargetPath>> = if serialize {
@@ -342,12 +368,14 @@ pub(crate) fn plan_map(graph: &JiraMapGraph, inputs: MapInputs<'_>) -> MapPlan {
 }
 
 impl Wf {
-    fn ticketed_jira(&self, open_links: &[Link], pending: &[Pending]) -> HashSet<JiraRef> {
-        let trackers = self.config().trackers.clone();
-        let on = |raw: &str| match resolve(raw, &trackers) {
+    pub(crate) fn jira_ticket(&self, raw: &str) -> Option<JiraRef> {
+        match resolve(raw, &self.config().trackers) {
             Ok(Resolved::Found(t)) => Some(ticket_ref(&t.id)),
             _ => None,
-        };
+        }
+    }
+
+    pub(crate) fn ticketed_jira(&self, open_links: &[Link], pending: &[Pending]) -> HashSet<JiraRef> {
         let named = open_links
             .iter()
             .filter(|l| l.parent == BOARD)
@@ -355,54 +383,52 @@ impl Wf {
             .chain(
                 pending.iter().filter(|p| p.parent == BOARD).map(|p| (p.identity.issue.as_deref(), p.label.as_str())),
             );
-        named.filter_map(|(issue, label)| on(issue.unwrap_or(label))).collect()
+        named.filter_map(|(issue, label)| self.jira_ticket(issue.unwrap_or(label))).collect()
     }
 
     pub(crate) async fn map_preview(&self, raw: &str, slots: Option<usize>) -> Result<MapPreview> {
         let cfg = self.run_config()?;
-        let slots = slots.or(cfg.max_tickets).unwrap_or(1);
-        if slots == 0 {
-            bail!("a flow run needs at least 1 slot");
-        }
-        let active_cap = self.config().active_work_cap();
-        if slots > active_cap {
-            bail!("a flow run's slots ({slots}) must not exceed maxActiveWork ({active_cap})");
-        }
-        let graph = self.jira_map_graph(raw, None).await?;
-        let Some(site) = graph.site.clone().filter(|_| graph.verdict != Verdict::Inaccessible) else {
-            let why = graph.read.detail.as_deref().unwrap_or("Jira gave no answer");
-            bail!("the Jira map {raw:?} could not be read: {why}");
-        };
-        let map = JiraRef { site, key: graph.key.clone() };
+        let slots = self.run_slots(&cfg, slots)?;
+        let (graph, map) = self.read_map(raw).await?;
         let _pick = self.flow_lock.lock().await;
         let runs = self.flow_runs()?;
+        let own = runs.iter().find(|r| r.holds() && r.map().as_ref() == Some(&map));
+        let slots = own.map_or(slots, |r| r.slots);
         let (open_links, pending) = self.store.open_links_and_pending()?;
-        let counts = self.slot_counts_in(Own::default(), &self.run_watch()?, &open_links, &pending)?;
-        let mut cap_free = Self::room_left(&self.config(), &counts);
-        if runs.iter().any(|r| r.state == RunState::Active) {
-            let (view, ..) = self.flow_view_at(Fresh::Cached).await?;
-            let mut chosen = HashSet::new();
-            cap_free =
-                plan_active_runs(&runs, &view, cap_free, usize::MAX, view.conflicts.as_ref(), &mut chosen).cap_free;
-        }
-        let ticketed = self.ticketed_jira(&open_links, &pending);
-        let room = slots.min(cap_free);
-        let plan = plan_map(&graph, MapInputs { ticketed: &ticketed, room, serialize: cfg.serialize_file_conflicts });
-        let url = graph.url.clone().unwrap_or_else(|| browse(&map));
-        Ok(MapPreview {
-            membership: membership(&map, &graph.children),
-            target: MapTarget { site: map.site, key: map.key, url },
-            summary: graph.summary.clone(),
-            verdict: graph.verdict,
-            detail: graph.detail.clone(),
-            read: graph.read.clone(),
-            search: graph.search.clone(),
-            slots,
-            free: room,
-            start: plan.start,
-            wait: plan.wait,
-            skipped: plan.skipped,
-            problems: graph.diagnostics,
-        })
+        let cap_free = self.map_cap_free(&map, &runs, &open_links, &pending).await?;
+        let snapshot = Snapshot { runs: &runs, open_links: &open_links, pending: &pending };
+        let (plan, free) = self.plan_map_in(&graph, own, slots, cap_free, &snapshot, cfg.serialize_file_conflicts);
+        Ok(map_preview_of(graph, map, slots, free, plan))
+    }
+}
+
+pub(crate) struct Snapshot<'a> {
+    pub runs: &'a [crate::flow_run::FlowRun],
+    pub open_links: &'a [Link],
+    pub pending: &'a [Pending],
+}
+
+pub(crate) fn map_preview_of(
+    graph: JiraMapGraph,
+    map: JiraRef,
+    slots: usize,
+    free: usize,
+    plan: MapPlan,
+) -> MapPreview {
+    let url = graph.url.clone().unwrap_or_else(|| browse(&map));
+    MapPreview {
+        membership: membership(&map, &graph.children),
+        target: MapTarget { site: map.site, key: map.key, url },
+        summary: graph.summary.clone(),
+        verdict: graph.verdict,
+        detail: graph.detail.clone(),
+        read: graph.read.clone(),
+        search: graph.search.clone(),
+        slots,
+        free,
+        start: plan.start,
+        wait: plan.wait,
+        skipped: plan.skipped,
+        problems: graph.diagnostics,
     }
 }

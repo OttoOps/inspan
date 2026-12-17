@@ -1223,7 +1223,7 @@ fn effort_from_selection(selection: &Value) -> Option<String> {
 
 type ConfigSeen = tokio::sync::watch::Receiver<Arc<Config>>;
 
-const CONFIG_MOVED: &str = "the config changed while it launched; launch it again";
+pub(crate) const CONFIG_MOVED: &str = "the config changed while it launched; launch it again";
 
 fn config_moved(seen: &ConfigSeen) -> bool {
     seen.has_changed().unwrap_or(true)
@@ -1590,15 +1590,26 @@ pub(crate) struct Prelaunch<'a> {
     epic: Option<EpicLaunch>,
     flow: bool,
     swap: Option<&'a Swap>,
+    run_cap: Option<RunCap>,
+}
+
+pub(crate) struct RunCap {
+    pub(crate) run: String,
+    pub(crate) members: HashSet<crate::jira::JiraRef>,
+    pub(crate) slots: usize,
 }
 
 impl<'a> Prelaunch<'a> {
     pub(crate) fn new(claim: Option<LaunchClaim<'a>>, epic: Option<EpicLaunch>) -> Prelaunch<'a> {
-        Prelaunch { claim, epic, flow: false, swap: None, models: ModelOverrides::default() }
+        Prelaunch { claim, epic, flow: false, swap: None, models: ModelOverrides::default(), run_cap: None }
     }
 
     pub(crate) fn flow(claim: Option<LaunchClaim<'a>>, epic: Option<EpicLaunch>) -> Prelaunch<'a> {
         Prelaunch { flow: true, ..Self::new(claim, epic) }
+    }
+
+    pub(crate) fn within(self, cap: RunCap) -> Self {
+        Self { run_cap: Some(cap), ..self }
     }
 
     pub(crate) fn with_models(self, models: ModelOverrides) -> Self {
@@ -3272,7 +3283,7 @@ impl Wf {
             && text.eq_ignore_ascii_case(START_RUN)
         {
             drop(g);
-            let args = RunArgs { lane: None, epic: Some(rc.epic), slots: None };
+            let args = RunArgs { lane: None, epic: Some(rc.epic), slots: None, membership: None };
             let started = self.run_start_claiming(args, Some(card.seq)).await?;
             return Ok(json!({"card": card.id, "started": started}));
         }
@@ -4752,6 +4763,7 @@ impl Wf {
                 pre.models,
                 own,
                 pre.flow,
+                pre.run_cap.as_ref(),
             )
             .await?
         {
@@ -4904,6 +4916,7 @@ impl Wf {
                 ModelOverrides::default(),
                 Own::default(),
                 false,
+                None,
             )
             .await?
         {
@@ -5135,6 +5148,7 @@ impl Wf {
         model_overrides: ModelOverrides,
         own: Own<'_>,
         flow: bool,
+        run_cap: Option<&RunCap>,
     ) -> Result<std::result::Result<(String, String, Launching<'_>), Unreserved>> {
         let params = self.config().link_params("overseer", "ticket")?;
         if !flow {
@@ -5146,6 +5160,12 @@ impl Wf {
         }
         if flow && let Some(full) = self.active_work_full(own)? {
             return Ok(Err(Unreserved::Full(full)));
+        }
+        if let Some(cap) = run_cap {
+            let (links, pending) = self.store.open_links_and_pending()?;
+            if self.ticketed_jira(&links, &pending).intersection(&cap.members).count() >= cap.slots {
+                return Ok(Err(Unreserved::Launching(format!("every slot of flow run {} is in use", cap.run))));
+            }
         }
         let label = if suffix {
             let taken = self.board_labels()?;
@@ -9554,7 +9574,18 @@ mod tests {
             let _held = wf.hold_stuck(&swap).await.unwrap();
             let own = Own { claim: None, swap: Some(&swap) };
             let _reservation = wf
-                .reserve_label(label, false, None, None, &swap.stuck.identity, None, Default::default(), own, false)
+                .reserve_label(
+                    label,
+                    false,
+                    None,
+                    None,
+                    &swap.stuck.identity,
+                    None,
+                    Default::default(),
+                    own,
+                    false,
+                    None,
+                )
                 .await
                 .unwrap()
                 .ok()

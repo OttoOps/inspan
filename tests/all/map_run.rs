@@ -1,0 +1,619 @@
+use crate::common::*;
+use inspan::app::ToolOutput;
+use inspan::board::BOARD;
+use inspan::config::Config;
+use inspan::fake::{jira_issue, project};
+use serde_json::{Value, json};
+
+const SITE: &str = "jira.acme.example/jira";
+const BASE: &str = "https://jira.acme.example/jira";
+const MAP: &str = "PROJ-1";
+const EIGHT: [&str; 8] = ["PROJ-2", "PROJ-3", "PROJ-4", "PROJ-5", "PROJ-6", "PROJ-7", "PROJ-8", "PROJ-9"];
+
+fn mapping(total: usize, max_tickets: usize) -> H {
+    let cfg = Config::from_value(json!({
+        "maxTicketsTotal": total,
+        "flow": { "maxTickets": max_tickets, "launch": "ask" },
+        "trackers": {
+            "jira": { "PROJ": { "project": "p-widgets", "site": SITE } },
+            "sites": { SITE: { "cli": "jira-acme", "config": "~/.config/.jira/acme.yml" } }
+        }
+    }));
+    let h = H::build(Vec::new(), cfg.unwrap());
+    h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
+    h
+}
+
+fn put(h: &H, key: &str, description: &str, done: bool) {
+    let (status, category) = if done { ("Done", "done") } else { ("To Do", "new") };
+    let mut issue = jira_issue(BASE, key, &format!("Ticket {key}"), status, category);
+    issue["fields"]["description"] = json!(description);
+    h.jira.put(SITE, issue);
+}
+
+fn child_text(blockers: &[&str]) -> String {
+    let mut text = format!("Part of {MAP}");
+    if !blockers.is_empty() {
+        text.push_str(&format!("\nBlocked by: {}", blockers.join(", ")));
+    }
+    text
+}
+
+fn child(h: &H, key: &str, blockers: &[&str]) {
+    put(h, key, &child_text(blockers), false);
+}
+
+fn map(h: &H, children: &[&str]) {
+    let list: Vec<String> = children.iter().map(|k| format!("* {k}")).collect();
+    put(h, MAP, &format!("h2. Children\n{}\n", list.join("\n")), false);
+    h.jira.put_backlinks(SITE, MAP, Vec::new());
+}
+
+fn eight(h: &H) -> [&'static str; 8] {
+    let [a, b, c, d, e, f, g, last] = EIGHT;
+    map(h, &EIGHT);
+    child(h, a, &[]);
+    child(h, b, &[]);
+    child(h, c, &[a]);
+    for k in [d, e, f] {
+        child(h, k, &[b]);
+    }
+    child(h, g, &[d, e, f]);
+    child(h, last, &[g]);
+    EIGHT
+}
+
+fn blockers_of(key: &str) -> Vec<&'static str> {
+    let [a, b, _, d, e, f, g, _] = EIGHT;
+    match EIGHT.iter().position(|k| *k == key) {
+        Some(2) => vec![a],
+        Some(3..=5) => vec![b],
+        Some(6) => vec![d, e, f],
+        Some(7) => vec![g],
+        _ => Vec::new(),
+    }
+}
+
+async fn preview(h: &H, epic: &str) -> Value {
+    result(&h.exec(&format!("async () => wf.flow.preview({{ epic: {epic:?} }})")).await)
+}
+
+async fn start(h: &H, epic: &str, membership: &Value) -> ToolOutput {
+    h.exec(&format!("async () => wf.flow.start({{ epic: {epic:?}, membership: {membership} }})")).await
+}
+
+fn launched(h: &H) -> Vec<String> {
+    h.fake.launched().iter().map(|l| l["title"].as_str().unwrap().split(':').next().unwrap().to_string()).collect()
+}
+
+async fn join(h: &H, key: &str) -> String {
+    let all = h.fake.launched();
+    let at = all
+        .iter()
+        .position(|l| l["title"].as_str().unwrap().starts_with(&format!("{key}:")))
+        .unwrap_or_else(|| panic!("{key} never launched: {all:?}"));
+    let thread = format!("launch:{}", at + 1);
+    h.wf(&thread, "join", json!({ "parent": BOARD, "label": key, "role": "ticket", "issue": key })).await;
+    thread
+}
+
+async fn finish(h: &H, thread: &str, key: &str) {
+    put(h, key, &child_text(&blockers_of(key)), true);
+    h.wf(thread, "send", json!({ "kind": "handoff", "body": "merged" })).await;
+}
+
+async fn pick(h: &H) {
+    h.app.wf.reconcile().await.unwrap();
+}
+
+fn runs(h: &H) -> Vec<Value> {
+    h.app.store.flow_runs().unwrap().iter().map(|(_, data)| serde_json::from_str(data).unwrap()).collect()
+}
+
+fn keys(list: &Value) -> Vec<&str> {
+    list.as_array().unwrap().iter().map(|e| e["key"].as_str().unwrap()).collect()
+}
+
+fn assert_no_github_writes(h: &H) {
+    let writes: Vec<String> = h
+        .github
+        .calls()
+        .iter()
+        .filter(|c| c["query"].as_str().unwrap_or_default().trim_start().starts_with("mutation"))
+        .map(|c| c["operation"].as_str().unwrap_or_default().to_string())
+        .collect();
+    assert!(writes.is_empty(), "a Jira map run writes nothing to GitHub: {writes:?}");
+}
+
+#[tokio::test]
+async fn a_jira_map_run_frees_each_branch_as_its_blockers_finish_and_joins_wait_for_every_predecessor() {
+    let h = mapping(8, 3);
+    let [a, b, c, d, e, f, g, last] = eight(&h);
+    let p = preview(&h, MAP).await;
+    assert_eq!(keys(&p["start"]), [a, b], "{p:#}");
+
+    let r = result(&start(&h, MAP, &p["membership"]).await);
+
+    assert_eq!(r["run"]["target"], json!({ "kind": "map", "site": SITE, "key": MAP }), "{r:#}");
+    assert_eq!(r["run"]["membership"], p["membership"]);
+    assert_eq!(r["run"]["state"], "active");
+    assert_eq!(keys(&r["run"]["jira"]), EIGHT);
+    assert_eq!(launched(&h), [a, b]);
+    let brief = &h.fake.launched()[0];
+    assert_eq!(brief["projectId"], "p-widgets");
+    let message = brief["message"].as_str().unwrap();
+    assert!(message.contains(&format!("{BASE}/browse/{a}")), "{message}");
+    assert!(message.contains(&format!("parentIssue: \"{BASE}/browse/{MAP}\"")), "{message}");
+    let ta = join(&h, a).await;
+    let tb = join(&h, b).await;
+    pick(&h).await;
+    assert_eq!(launched(&h), [a, b], "C waits on A and D, E, F on B");
+
+    finish(&h, &tb, b).await;
+    pick(&h).await;
+    assert_eq!(launched(&h), [a, b, d, e], "B's dependents fill the two free run slots while A still runs");
+    let p = preview(&h, MAP).await;
+    let wait: Vec<(&str, &str)> = p["wait"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| (e["key"].as_str().unwrap(), e["why"].as_str().unwrap()))
+        .collect();
+    assert!(wait.contains(&(f, "Waits for a free run slot")), "{p:#}");
+    assert!(wait.contains(&(c, &*format!("Waits on {a}"))), "{p:#}");
+    assert!(wait.contains(&(g, &*format!("Waits on {d}, {e}, {f}"))), "{p:#}");
+
+    let td = join(&h, d).await;
+    let te = join(&h, e).await;
+    finish(&h, &td, d).await;
+    pick(&h).await;
+    assert_eq!(launched(&h), [a, b, d, e, f]);
+    let tf = join(&h, f).await;
+    finish(&h, &te, e).await;
+    pick(&h).await;
+    assert_eq!(launched(&h).len(), 5, "G still waits on F");
+    finish(&h, &tf, f).await;
+    pick(&h).await;
+    assert_eq!(launched(&h), [a, b, d, e, f, g], "G starts once D, E and F are all done");
+    finish(&h, &ta, a).await;
+    pick(&h).await;
+    assert_eq!(launched(&h), [a, b, d, e, f, g, c]);
+    let tg = join(&h, g).await;
+    finish(&h, &tg, g).await;
+    pick(&h).await;
+    assert_eq!(launched(&h), [a, b, d, e, f, g, c, last]);
+
+    let tc = join(&h, c).await;
+    let tl = join(&h, last).await;
+    finish(&h, &tc, c).await;
+    finish(&h, &tl, last).await;
+    pick(&h).await;
+    let runs = runs(&h);
+    assert_eq!(runs[0]["state"], "done", "{runs:#?}");
+    assert_eq!(launched(&h).len(), 8, "each child launched once");
+    assert_no_github_writes(&h);
+}
+
+#[tokio::test]
+async fn a_second_start_by_another_spelling_reuses_the_run_and_a_changed_membership_refuses_the_start() {
+    let h = mapping(8, 2);
+    let [a, b, ..] = eight(&h);
+    let p = preview(&h, MAP).await;
+    let first = result(&start(&h, MAP, &p["membership"]).await);
+    assert_eq!(launched(&h), [a, b]);
+
+    for spelling in [format!("{BASE}/browse/{MAP}"), format!(" {MAP} ")] {
+        let again = result(&start(&h, &spelling, &p["membership"]).await);
+        assert_eq!(again["reused"], true, "{spelling}: {again:#}");
+        assert_eq!(again["run"]["id"], first["run"]["id"]);
+    }
+    assert_eq!(runs(&h).len(), 1);
+    assert_eq!(launched(&h), [a, b], "a reused run launches nothing twice");
+
+    let mut grown = EIGHT.to_vec();
+    grown.push("PROJ-10");
+    map(&h, &grown);
+    child(&h, "PROJ-10", &[]);
+    let refused = start(&h, &format!("{BASE}/browse/{MAP}"), &p["membership"]).await;
+    assert!(err_text(&refused).contains("gained or lost children since its preview"), "{}", refused.text);
+    let live = preview(&h, MAP).await;
+    assert_ne!(live["membership"], p["membership"]);
+    let late = live["skipped"].as_array().unwrap().iter().find(|e| e["key"] == "PROJ-10").unwrap();
+    assert_eq!(late["reason"], "unapproved", "{live:#}");
+
+    let none = h.exec(&format!("async () => wf.flow.start({{ epic: {MAP:?} }})")).await;
+    assert!(err_text(&none).contains("starts only from its preview"), "{}", none.text);
+    let grown = result(&start(&h, MAP, &live["membership"]).await);
+    assert_eq!(grown["reused"], true);
+    assert_eq!(grown["run"]["membership"], live["membership"]);
+    assert_eq!(launched(&h), [a, b], "both run slots are still in use");
+    assert_no_github_writes(&h);
+
+    let s = crate::board::start(h).await;
+    let csrf = s.csrf();
+    let body = json!({ "epic": MAP, "membership": p["membership"] });
+    let refused = s.post("/api/flow/runs", body, Some(&csrf), Some(&s.base)).await;
+    assert_eq!(refused.status(), 400);
+    assert!(refused.text().await.unwrap().contains("wf.flow.start"));
+}
+
+#[tokio::test]
+async fn a_jira_map_runs_watcher_takes_no_slot_and_a_child_whose_ticket_closed_undone_never_launches_again() {
+    let h = mapping(2, 2);
+    let [a, b, ..] = eight(&h);
+    h.fake.put(inspan::fake::thread("mcp:map", "running", "2026-12-01T00:00:00Z"));
+    h.wf("mcp:map", "join", json!({ "parent": BOARD, "label": MAP, "role": "ticket", "issue": MAP })).await;
+
+    let p = preview(&h, MAP).await;
+    assert_eq!(p["free"], 2, "the map's own ticket is its watcher: {p:#}");
+    result(&start(&h, MAP, &p["membership"]).await);
+    assert_eq!(launched(&h), [a, b]);
+
+    let ta = join(&h, a).await;
+    h.wf(&ta, "send", json!({ "kind": "handoff", "body": "stopped" })).await;
+    pick(&h).await;
+    assert_eq!(launched(&h), [a, b], "A's ticket closed while A is open in Jira");
+    let p = preview(&h, MAP).await;
+    let stalled = p["skipped"].as_array().unwrap().iter().find(|e| e["key"] == a).unwrap();
+    assert_eq!(
+        (&stalled["status"], &stalled["why"]),
+        (&json!("stalled"), &json!("Its ticket closed while the issue is still open"))
+    );
+    assert_no_github_writes(&h);
+}
+
+#[tokio::test]
+async fn a_child_another_map_run_holds_is_skipped_as_in_run() {
+    let h = mapping(8, 2);
+    let [a, b, c, ..] = eight(&h);
+    let p = preview(&h, MAP).await;
+    result(&start(&h, MAP, &p["membership"]).await);
+    assert_eq!(launched(&h), [a, b]);
+
+    put(&h, c, "Part of PROJ-20", false);
+    put(&h, "PROJ-20", &format!("h2. Children\n* {c}\n"), false);
+    h.jira.put_backlinks(SITE, "PROJ-20", Vec::new());
+    let other = preview(&h, "PROJ-20").await;
+    let held = other["skipped"].as_array().unwrap().iter().find(|e| e["key"] == c).unwrap();
+    assert_eq!((&held["reason"], &held["why"]), (&json!("inRun"), &json!("Already in another open run")), "{other:#}");
+    let refused = start(&h, "PROJ-20", &other["membership"]).await;
+    assert!(err_text(&refused).contains("nothing to run"), "{}", refused.text);
+    assert_eq!(launched(&h), [a, b]);
+}
+
+#[tokio::test]
+async fn a_paused_map_run_launches_nothing_until_it_resumes_and_a_cancelled_one_releases_its_children() {
+    let h = mapping(8, 2);
+    let [a, b, c, ..] = eight(&h);
+    let p = preview(&h, MAP).await;
+    let r = result(&start(&h, MAP, &p["membership"]).await);
+    let id = r["run"]["id"].as_str().unwrap().to_string();
+    let ta = join(&h, a).await;
+    join(&h, b).await;
+
+    result(&h.exec(&format!("async () => wf.flow.pause({{ run: {id:?} }})")).await);
+    finish(&h, &ta, a).await;
+    pick(&h).await;
+    assert_eq!(launched(&h), [a, b], "a paused run launches nothing");
+    assert_eq!(result(&h.exec("async () => wf.flow.runs()").await), json!([]), "map runs stay off the run list");
+
+    let resumed = result(&h.exec(&format!("async () => wf.flow.resume({{ run: {id:?} }})")).await);
+    assert_eq!(resumed["run"]["state"], "active");
+    assert_eq!(launched(&h), [a, b, c], "resuming picks at once");
+
+    let cancelled = result(&h.exec(&format!("async () => wf.flow.cancel({{ run: {id:?} }})")).await);
+    assert_eq!(cancelled["run"]["state"], "cancelled");
+    let again = preview(&h, MAP).await;
+    assert!(again["skipped"].as_array().unwrap().iter().all(|e| e["reason"] != "inRun"), "{again:#}");
+    assert_no_github_writes(&h);
+}
+
+#[tokio::test]
+async fn a_new_membership_keeps_the_children_the_run_launched_so_none_launches_twice() {
+    let h = mapping(8, 2);
+    let [a, ..] = eight(&h);
+    let p = preview(&h, MAP).await;
+    result(&start(&h, MAP, &p["membership"]).await);
+    let ta = join(&h, a).await;
+    h.wf(&ta, "send", json!({ "kind": "handoff", "body": "stopped" })).await;
+
+    map(&h, &EIGHT[1..]);
+    let without = preview(&h, MAP).await;
+    let r = result(&start(&h, MAP, &without["membership"]).await);
+    assert_eq!(r["reused"], true, "{r:#}");
+    let kept = r["run"]["jira"].as_array().unwrap().iter().find(|m| m["key"] == a).cloned();
+    assert_eq!(kept.map(|m| m["launched"].clone()), Some(json!(true)), "{r:#}");
+
+    map(&h, &EIGHT);
+    result(&start(&h, MAP, &p["membership"]).await);
+    pick(&h).await;
+    assert_eq!(launched(&h).iter().filter(|k| *k == a).count(), 1, "{:?}", launched(&h));
+    let back = preview(&h, MAP).await;
+    let stalled = back["skipped"].as_array().unwrap().iter().find(|e| e["key"] == a).unwrap();
+    assert_eq!(stalled["status"], "stalled", "{back:#}");
+    assert_no_github_writes(&h);
+}
+
+#[tokio::test]
+async fn a_child_that_names_another_parent_before_its_launch_is_left_for_a_later_pick() {
+    use inspan::fake::{Gate, Rule};
+    let h = mapping(8, 2);
+    let [a, b, ..] = eight(&h);
+    let p = preview(&h, MAP).await;
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_launch").call(1).gate(&gate));
+    let (r, ()) = tokio::join!(start(&h, MAP, &p["membership"]), async {
+        gate.arrived().await;
+        put(&h, b, "Part of PROJ-20", false);
+        gate.release();
+    });
+    let r = result(&r);
+    assert_eq!(launched(&h), [a]);
+    let held = r["pick"]["picked"].as_array().unwrap().iter().find(|v| v["label"] == b).unwrap();
+    let why = format!("{b} no longer names {MAP} as its only parent, so a later pick plans it again");
+    assert_eq!(held["reason"], why, "{r:#}");
+    let run = &runs(&h)[0];
+    let member = run["jira"].as_array().unwrap().iter().find(|m| m["key"] == b).unwrap();
+    assert!(member.get("launched").is_none() && member.get("failed").is_none(), "{run:#}");
+    assert_no_github_writes(&h);
+}
+
+#[tokio::test]
+async fn a_launch_t3_does_not_confirm_counts_as_launched() {
+    use inspan::fake::{Failure, Rule};
+    let h = mapping(8, 2);
+    let [a, b, ..] = eight(&h);
+    h.fake.fault(Rule::on("t3_thread_launch").fail_after_effect(Failure::down("lost reply")));
+    let p = preview(&h, MAP).await;
+    let r = result(&start(&h, MAP, &p["membership"]).await);
+    let picked = r["pick"]["picked"].as_array().unwrap();
+    assert!(picked.iter().all(|v| v["launched"]["pending"] == true), "{r:#}");
+    let run = &runs(&h)[0];
+    let sent: Vec<&str> = run["jira"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["launched"] == true)
+        .map(|m| m["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(sent, [a, b], "{run:#}");
+}
+
+#[tokio::test]
+async fn a_map_whose_backlink_search_fails_starts_no_run() {
+    let h = mapping(8, 2);
+    eight(&h);
+    h.jira.answer_page(SITE, None, inspan::jira::Fetched::Status(500));
+    let p = preview(&h, MAP).await;
+    let refused = start(&h, MAP, &p["membership"]).await;
+    assert!(err_text(&refused).contains("was not read in full"), "{}", refused.text);
+    assert!(runs(&h).is_empty());
+    assert!(launched(&h).is_empty());
+}
+
+#[tokio::test]
+async fn a_child_with_an_open_ticket_fills_a_run_slot_in_the_preview_and_the_start() {
+    let h = mapping(8, 2);
+    let [a, b, ..] = eight(&h);
+    h.fake.put(inspan::fake::thread("mcp:a", "running", "2026-12-01T00:00:00Z"));
+    h.wf("mcp:a", "join", json!({ "parent": BOARD, "label": a, "role": "ticket", "issue": a })).await;
+    let p = preview(&h, MAP).await;
+    assert_eq!((&p["free"], keys(&p["start"])), (&json!(1), vec![b]), "{p:#}");
+    result(&start(&h, MAP, &p["membership"]).await);
+    assert_eq!(launched(&h), [b]);
+}
+
+#[tokio::test]
+async fn a_child_whose_blocker_reopens_before_its_launch_waits_for_a_later_pick() {
+    use inspan::fake::{Gate, Rule};
+    let h = mapping(8, 3);
+    let [a, b, _, d, ..] = eight(&h);
+    let p = preview(&h, MAP).await;
+    result(&start(&h, MAP, &p["membership"]).await);
+    join(&h, a).await;
+    let tb = join(&h, b).await;
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_launch").call(1).gate(&gate));
+    tokio::join!(
+        async {
+            finish(&h, &tb, b).await;
+            pick(&h).await
+        },
+        async {
+            gate.arrived().await;
+            child(&h, b, &[]);
+            gate.release();
+        }
+    );
+    assert_eq!(launched(&h), [a, b, d], "E and F wait once B reopens");
+    assert_no_github_writes(&h);
+}
+
+#[tokio::test]
+async fn a_run_whose_slots_fill_while_a_launch_resolves_its_project_launches_nothing_over_them() {
+    use inspan::fake::{Gate, Rule};
+    let h = mapping(8, 2);
+    let [_, _, c, d, ..] = eight(&h);
+    let p = preview(&h, MAP).await;
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("t3_project_list").call(1).gate(&gate));
+    let (r, ()) = tokio::join!(start(&h, MAP, &p["membership"]), async {
+        gate.arrived().await;
+        for key in [c, d] {
+            let thread = format!("mcp:{key}");
+            h.fake.put(inspan::fake::thread(&thread, "running", "2026-12-01T00:00:00Z"));
+            h.wf(&thread, "join", json!({ "parent": BOARD, "label": key, "role": "ticket", "issue": key })).await;
+        }
+        gate.release();
+    });
+    let r = result(&r);
+    assert!(launched(&h).is_empty(), "{r:#}");
+    let first = &r["pick"]["picked"][0]["launched"];
+    assert_eq!(first["retryable"], true, "{r:#}");
+    assert!(first["error"].as_str().unwrap().contains("every slot of flow run"), "{r:#}");
+}
+
+#[tokio::test]
+async fn a_start_that_read_the_map_before_another_start_approved_a_new_membership_starts_nothing() {
+    let h = mapping(8, 2);
+    let [_, _, c, ..] = eight(&h);
+    let old = preview(&h, MAP).await;
+    result(&start(&h, MAP, &old["membership"]).await);
+    let release = h.jira.hold_bind_after_next_view(SITE);
+    let (late, newer) = tokio::join!(start(&h, MAP, &old["membership"]), async {
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while !h.jira.bind_held() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the late start never read the map");
+        let without: Vec<&str> = EIGHT.iter().copied().filter(|k| *k != c).collect();
+        map(&h, &without);
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        release.notify_one();
+        p
+    });
+    assert!(err_text(&late).contains("another start approved a different membership"), "{}", late.text);
+    let runs = runs(&h);
+    assert_eq!(runs[0]["membership"], newer["membership"], "{runs:#?}");
+    assert!(runs[0]["jira"].as_array().unwrap().iter().all(|m| m["key"] != c), "{runs:#?}");
+}
+
+#[tokio::test]
+async fn a_child_that_gains_a_blocker_no_one_can_resolve_waits_and_picks_carry_their_title_and_why() {
+    use inspan::fake::{Gate, Rule};
+    let h = mapping(8, 3);
+    let [a, b, _, d, e, f, ..] = eight(&h);
+    let p = preview(&h, MAP).await;
+    result(&start(&h, MAP, &p["membership"]).await);
+    join(&h, a).await;
+    let tb = join(&h, b).await;
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_launch").call(1).gate(&gate));
+    tokio::join!(async { finish(&h, &tb, b).await }, async {
+        gate.arrived().await;
+        put(&h, e, &format!("Part of {MAP}\nBlocked by: {b}, pending design approval"), false);
+        gate.release();
+    });
+    assert_eq!(launched(&h), [a, b, d], "E waits on a blocker no one can resolve");
+    let r = result(&h.exec("async () => wf.flow.next()").await);
+    assert_eq!(launched(&h), [a, b, d, f], "{r:#}");
+    let pick = &r["picked"][0];
+    assert_eq!((&pick["label"], &pick["title"]), (&json!(f), &json!(format!("Ticket {f}"))), "{r:#}");
+    assert!(pick["why"].is_string() && pick.get("priority").is_some(), "{r:#}");
+}
+
+#[tokio::test]
+async fn a_start_that_read_the_map_before_others_approved_and_restored_its_membership_starts_nothing() {
+    let h = mapping(8, 2);
+    let [_, _, c, d, ..] = eight(&h);
+    let all = preview(&h, MAP).await;
+    result(&start(&h, MAP, &all["membership"]).await);
+    let without = |gone: &str| EIGHT.iter().copied().filter(|k| *k != gone).collect::<Vec<_>>();
+    map(&h, &without(c));
+    let smaller = preview(&h, MAP).await;
+    let release = h.jira.hold_bind_after_next_view(SITE);
+    let (late, ()) = tokio::join!(start(&h, MAP, &smaller["membership"]), async {
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while !h.jira.bind_held() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the late start never read the map");
+        map(&h, &without(d));
+        let other = preview(&h, MAP).await;
+        result(&start(&h, MAP, &other["membership"]).await);
+        map(&h, &EIGHT);
+        let back = preview(&h, MAP).await;
+        assert_eq!(back["membership"], all["membership"]);
+        result(&start(&h, MAP, &back["membership"]).await);
+        release.notify_one();
+    });
+    assert!(err_text(&late).contains("another start approved a different membership"), "{}", late.text);
+    let runs = runs(&h);
+    assert_eq!(runs[0]["membership"], all["membership"], "{runs:#?}");
+    assert!(runs[0]["jira"].as_array().unwrap().iter().any(|m| m["key"] == c), "{runs:#?}");
+}
+
+#[tokio::test]
+async fn a_run_finishes_once_a_child_whose_launch_failed_is_done_in_jira() {
+    use inspan::fake::{Failure, Rule};
+    let h = mapping(8, 2);
+    let [a, b] = ["PROJ-2", "PROJ-3"];
+    map(&h, &[a, b]);
+    child(&h, a, &[]);
+    child(&h, b, &[]);
+    h.fake.fault(Rule::on("t3_thread_launch").call(1).fail(Failure::refused("no such project")));
+    let p = preview(&h, MAP).await;
+    result(&start(&h, MAP, &p["membership"]).await);
+    assert_eq!(launched(&h), [b]);
+    let tb = join(&h, b).await;
+    put(&h, a, &child_text(&[]), true);
+    finish(&h, &tb, b).await;
+    pick(&h).await;
+    let runs = runs(&h);
+    assert_eq!(runs[0]["state"], "done", "{runs:#?}");
+}
+
+#[tokio::test]
+async fn a_child_that_gains_a_blocker_outside_the_map_before_its_launch_waits() {
+    use inspan::fake::{Gate, Rule};
+    let h = mapping(8, 2);
+    let [a, b, ..] = eight(&h);
+    put(&h, "PROJ-30", "Elsewhere", true);
+    let p = preview(&h, MAP).await;
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_launch").call(1).gate(&gate));
+    let (r, ()) = tokio::join!(start(&h, MAP, &p["membership"]), async {
+        gate.arrived().await;
+        put(&h, b, &format!("Part of {MAP}\nBlocked by: PROJ-30"), false);
+        gate.release();
+    });
+    let r = result(&r);
+    assert_eq!(launched(&h), [a], "{r:#}");
+    assert_no_github_writes(&h);
+}
+
+#[tokio::test]
+async fn a_run_whose_new_approval_leaves_the_map_empty_finishes() {
+    let h = mapping(8, 2);
+    let a = "PROJ-2";
+    map(&h, &[a]);
+    child(&h, a, &[]);
+    let p = preview(&h, MAP).await;
+    result(&start(&h, MAP, &p["membership"]).await);
+    put(&h, a, "Moved elsewhere", false);
+    map(&h, &[]);
+    let empty = preview(&h, MAP).await;
+    let r = result(&start(&h, MAP, &empty["membership"]).await);
+    assert_eq!(r["reused"], true, "{r:#}");
+    pick(&h).await;
+    let runs = runs(&h);
+    assert_eq!(runs[0]["state"], "done", "{runs:#?}");
+}
+
+#[tokio::test]
+async fn a_child_whose_done_blocker_leaves_the_map_before_its_launch_waits() {
+    use inspan::fake::{Gate, Rule};
+    let h = mapping(8, 2);
+    let [free, blocker, waiting] = ["PROJ-2", "PROJ-3", "PROJ-4"];
+    map(&h, &[free, blocker, waiting]);
+    child(&h, free, &[]);
+    put(&h, blocker, &child_text(&[]), true);
+    child(&h, waiting, &[blocker]);
+    let p = preview(&h, MAP).await;
+    assert_eq!(keys(&p["start"]), [free, waiting], "{p:#}");
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_launch").call(1).gate(&gate));
+    let (r, ()) = tokio::join!(start(&h, MAP, &p["membership"]), async {
+        gate.arrived().await;
+        put(&h, blocker, "Part of PROJ-99", true);
+        gate.release();
+    });
+    let r = result(&r);
+    assert_eq!(launched(&h), [free], "{r:#}");
+    assert_no_github_writes(&h);
+}
