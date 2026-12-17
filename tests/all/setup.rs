@@ -774,6 +774,20 @@ fn write_merges_repo_overrides_by_repository_and_unsets_one() {
 }
 
 #[test]
+fn write_merges_project_overrides_by_id_and_unsets_one() {
+    let s = SetupEnv::new();
+    let opus = json!({"models": {"worker": {"model": "claude-opus-5-5"}}});
+    s.write_config(&json!({"version": 1, "projects": {"proj:a": opus, "proj:b": opus}}));
+    s.write_ok(&json!({"projects": {"proj:c": {"models": {"ticket": {"model": "claude-opus-5-5"}}}}}), &["--no-t3"]);
+    let ids: Vec<String> = s.saved()["projects"].as_object().unwrap().keys().cloned().collect();
+    assert_eq!(ids, ["proj:a", "proj:b", "proj:c"], "another project's entry is kept");
+    s.write_ok(&json!({"projects": {"proj:c": null}}), &["--no-t3", "--unset", "projects.proj:a"]);
+    assert_eq!(s.saved()["projects"], json!({"proj:b": opus}));
+    s.write_ok(&json!({}), &["--no-t3", "--unset", "projects"]);
+    assert!(s.saved().get("projects").is_none());
+}
+
+#[test]
 fn write_unset_rejects_a_target_that_is_not_a_slot_or_model_role() {
     let s = SetupEnv::new();
     s.write_config(&json!({"version": 1, "passes": ["pr"]}));

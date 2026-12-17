@@ -145,10 +145,32 @@ fn parse<T: serde::de::DeserializeOwned>(method: &str, args: Value) -> Result<T>
     serde_json::from_value(args).map_err(|e| anyhow!("wf.{method}: {e}"))
 }
 
+#[cfg(unix)]
+pub type DirId = (u64, u64);
+#[cfg(not(unix))]
+pub type DirId = u64;
+
+#[cfg(unix)]
+fn dir_id(p: &Path) -> Option<DirId> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(p).ok().filter(|m| m.is_dir()).map(|m| (m.dev(), m.ino()))
+}
+
+#[cfg(not(unix))]
+fn dir_id(p: &Path) -> Option<DirId> {
+    use std::hash::{Hash, Hasher};
+    let real = std::fs::canonicalize(p).ok()?;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    real.hash(&mut h);
+    Some(h.finish())
+}
+
 pub struct Ctx {
     pub folders: Folders,
     pub root: PathBuf,
     pub key: String,
+    pub project: Option<String>,
+    pub root_id: Option<DirId>,
     pub instance: Option<String>,
     pub driver: Option<String>,
     pub model: Option<String>,
@@ -232,6 +254,25 @@ impl Wf {
         let projects = self.project_list().await.ok()?;
         let p = projects.into_iter().find(|p| p.id == project)?;
         p.workspace_root.filter(|r| !r.is_empty()).map(PathBuf::from)
+    }
+
+    async fn own_checkout_project(&self, thread: &Value, root: &Path) -> Option<(String, PathBuf, DirId)> {
+        let project = thread["projectId"].as_str().filter(|p| !p.is_empty())?.to_string();
+        let checkout = match thread["worktreePath"].as_str().filter(|p| !p.is_empty()) {
+            Some(p) => PathBuf::from(p),
+            None => self.project_root(&project).await?,
+        };
+        let root = root.to_path_buf();
+        let real = spawn_blocking_held(move || {
+            let root = std::fs::canonicalize(&root).ok().filter(|r| r.to_str().is_some())?;
+            std::fs::canonicalize(&checkout).ok().filter(|c| c.to_str().is_some())?;
+            let id = dir_id(&root)?;
+            let own = std::fs::canonicalize(slots::git_root(&checkout)).ok()?;
+            (own == root && dir_id(&own).as_ref() == Some(&id)).then_some((root, id))
+        })
+        .await
+        .ok()??;
+        Some((project, real.0, real.1))
     }
 
     pub async fn slot_ctx(
@@ -338,15 +379,23 @@ impl Wf {
         if let Some(v) = rep.gemini.as_ref().filter(|_| reports_apply) {
             folders.gemini = reported_path(&home, v, folders.gemini.clone());
         }
-        let (root, key) = match repo {
+        let (root, key, project, root_id) = match repo {
             Some(r) => {
                 if crate::sandbox::call_deadline().is_some_and(|d| Instant::now() >= d) {
                     return Err(slots::ScanTimedOut.into());
                 }
                 let start = expand(&home, r);
                 let root = spawn_blocking_held(move || slots::git_root(&start)).await?;
-                let key = format!("repo:{}", root.display());
-                (root, key)
+                match self.own_checkout_project(&thread, &root).await {
+                    Some((p, real, id)) => {
+                        let key = format!("repo:{}|project:{p}", real.display());
+                        (real, key, Some(p), Some(id))
+                    }
+                    None => {
+                        let key = format!("repo:{}", root.display());
+                        (root, key, None, None)
+                    }
+                }
             }
             None => {
                 let project = thread["projectId"].as_str().map(String::from);
@@ -356,10 +405,22 @@ impl Wf {
                 let Some(root) = self.project_root(&project).await else {
                     bail!("T3 has no workspace root for project {project}; pass {{ repo }}");
                 };
-                (root, format!("project:{project}"))
+                (root, format!("project:{project}"), Some(project), None)
             }
         };
-        Ok(Ctx { folders, root, key, instance, driver, model, caller_driver, folder_source, warnings })
+        Ok(Ctx {
+            folders,
+            root,
+            key,
+            project,
+            root_id,
+            instance,
+            driver,
+            model,
+            caller_driver,
+            folder_source,
+            warnings,
+        })
     }
 
     pub async fn resolve_slots(&self, ctx: &Ctx, listed: &[String]) -> Result<Resolved> {
@@ -389,10 +450,24 @@ impl Wf {
         let root = ctx.root.clone();
         let listed = listed.to_vec();
         let key = format!("{}|{}", ctx.key, ctx.instance.as_deref().unwrap_or("-"));
+        let project = ctx.project.clone();
+        let root_id = ctx.root_id;
         let store = self.store.clone();
         let at = self.now();
         let r = spawn_blocking_held(move || -> Result<Resolved> {
+            let moved = || root_id.is_some_and(|id| dir_id(&root) != Some(id));
+            if moved() {
+                bail!(
+                    "{} changed after it was matched to project {}; call again",
+                    root.display(),
+                    project.as_deref().unwrap_or("-")
+                );
+            }
             let snap = capture(&folders, &root, &listed, deadline)?;
+            if moved() {
+                bail!("{} changed while its slots were read; call again", root.display());
+            }
+            let snap = snap.for_project(project.as_deref());
             if !listed.is_empty() {
                 return Ok(snap.build());
             }
@@ -448,15 +523,24 @@ impl Wf {
         Ok((r, origin))
     }
 
-    pub(crate) async fn resolve_project_slots(&self, workspace_root: Option<&str>) -> Result<Resolved> {
+    pub(crate) async fn resolve_project_slots(
+        &self,
+        workspace_root: Option<&str>,
+        project: Option<&str>,
+    ) -> Result<Resolved> {
         match workspace_root.filter(|r| !r.trim().is_empty()) {
             Some(r) => {
-                let ctx = self.slot_ctx(None, &Reported::default(), Some(r), None).await?;
+                let mut ctx = self.slot_ctx(None, &Reported::default(), Some(r), None).await?;
+                if let Some(p) = project.filter(|p| !p.is_empty()) {
+                    ctx.key = format!("{}|project:{p}", ctx.key);
+                    ctx.project = Some(p.to_string());
+                }
                 self.resolve_slots(&ctx, &[]).await
             }
             None => {
                 let folders = self.base_folders()?;
-                Ok(spawn_blocking_held(move || Resolved::build_user_only(&folders)).await?)
+                let project = project.map(String::from);
+                Ok(spawn_blocking_held(move || Resolved::build_user_for_project(&folders, project.as_deref())).await?)
             }
         }
     }
@@ -1770,6 +1854,8 @@ mod tests {
             folders,
             root: repo,
             key: "project:proj:widgets".into(),
+            project: Some("proj:widgets".into()),
+            root_id: None,
             instance: Some("claudeAgent".into()),
             driver: Some("claudeAgent".into()),
             model: None,
@@ -1864,5 +1950,89 @@ mod tests {
             store.slot_resolution("project:proj:widgets|claudeAgent").unwrap().is_none(),
             "mid-scan worker cutoff must leave slot_resolution cache empty"
         );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_project_bound_read_refuses_a_checkout_replaced_before_or_during_capture() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let repo = dir.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let store = Arc::new(Store::open_memory().unwrap());
+        let wf = Wf::new(
+            store.clone(),
+            Arc::new(FakeT3::default()),
+            Arc::new(FakeClock::at("2026-04-12T10:00:00Z")),
+            Arc::new(Config::default()),
+            Arc::new(FakeRemotes::default()),
+            Arc::new(FakeGitHub::default()),
+            Arc::new(FakeGitLab::default()),
+            Arc::new(UpstreamManager::empty()),
+        );
+        let ctx = |root_id| Ctx {
+            folders: Folders::under(&home, None),
+            root: repo.clone(),
+            key: "repo:bound|project:proj:widgets".into(),
+            project: Some("proj:widgets".into()),
+            root_id,
+            instance: Some("claudeAgent".into()),
+            driver: Some("claudeAgent".into()),
+            model: None,
+            caller_driver: Some("claudeAgent".into()),
+            folder_source: "reported",
+            warnings: Vec::new(),
+        };
+        let id = dir_id(&repo).unwrap();
+
+        let ok = wf
+            .resolve_slots_with(&ctx(Some(id)), &[], |folders, root, listed, deadline| {
+                slots::Snapshot::capture_before(folders, root, listed, deadline)
+            })
+            .await;
+        assert!(ok.is_ok(), "an unchanged checkout resolves: {ok:?}");
+        let cached = || store.slot_resolution("repo:bound|project:proj:widgets|claudeAgent").unwrap().map(|(fp, _)| fp);
+        let first = cached();
+        assert!(first.is_some());
+
+        let moved = dir.path().join("moved");
+        let swap = {
+            let (repo, moved) = (repo.clone(), moved.clone());
+            move || {
+                std::fs::rename(&repo, &moved).unwrap();
+                std::fs::create_dir_all(&repo).unwrap();
+                std::fs::write(repo.join(".inspan.json"), r#"{"models":{"worker":"claude-other"}}"#).unwrap();
+            }
+        };
+        let during = wf
+            .resolve_slots_with(&ctx(Some(id)), &[], move |folders, root, listed, deadline| {
+                swap();
+                slots::Snapshot::capture_before(folders, root, listed, deadline)
+            })
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(during.contains("changed while its slots were read"), "{during}");
+
+        let called = Arc::new(Mutex::new(false));
+        let seen = called.clone();
+        let before = wf
+            .resolve_slots_with(&ctx(Some(id)), &[], move |folders, root, listed, deadline| {
+                *seen.lock().unwrap() = true;
+                slots::Snapshot::capture_before(folders, root, listed, deadline)
+            })
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(before.contains("changed after it was matched to project proj:widgets"), "{before}");
+        assert!(!*called.lock().unwrap(), "a replaced checkout is never read");
+        assert_eq!(cached(), first, "a refused read leaves the cache alone");
+
+        let unbound = wf
+            .resolve_slots_with(&ctx(None), &[], |folders, root, listed, deadline| {
+                slots::Snapshot::capture_before(folders, root, listed, deadline)
+            })
+            .await;
+        assert!(unbound.is_ok(), "a path-keyed read without a project binding is unchanged: {unbound:?}");
     }
 }

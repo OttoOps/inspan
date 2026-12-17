@@ -3924,7 +3924,7 @@ impl Wf {
             Err(e) => return Err(format!("{e:#}")),
         };
         let root = project["workspaceRoot"].as_str().filter(|s| !s.is_empty());
-        let resolved = self.resolve_project_slots(root).await.map_err(|e| format!("{e:#}"))?;
+        let resolved = self.resolve_project_slots(root, project["id"].as_str()).await.map_err(|e| format!("{e:#}"))?;
         resolved.profile_named(name)
     }
 
@@ -4154,12 +4154,13 @@ impl Wf {
     async fn resolve_ticket_model(
         &self,
         workspace_root: Option<&str>,
+        project: Option<&str>,
         model_arg: Option<&str>,
         effort_arg: Option<&str>,
         profile: Option<&str>,
         choice: &LaunchModel,
     ) -> Result<ResolvedLaunch> {
-        let resolved = self.resolve_project_slots(workspace_root).await?;
+        let resolved = self.resolve_project_slots(workspace_root, project).await?;
         let profile = profile.map(|p| resolved.profile_named(p)).transpose().map_err(|e| anyhow!("{e}"))?;
         let resolved = match &profile {
             Some(p) => resolved.with_profile(p).unwrap_or(resolved),
@@ -4705,6 +4706,7 @@ impl Wf {
         let resolved = match self
             .resolve_ticket_model(
                 workspace_root,
+                Some(&project_id),
                 model_arg.as_deref(),
                 effort_arg.as_deref(),
                 profile_arg.as_deref(),
@@ -4871,7 +4873,14 @@ impl Wf {
         }
         let profile = a.profile.map(|p| p.trim().to_string());
         let resolved = match self
-            .resolve_ticket_model(workspace_root, None, None, profile.as_deref(), &LaunchModel::Inherit)
+            .resolve_ticket_model(
+                workspace_root,
+                Some(&project_id),
+                None,
+                None,
+                profile.as_deref(),
+                &LaunchModel::Inherit,
+            )
             .await
         {
             Ok(r) => r,
@@ -8662,7 +8671,7 @@ impl Wf {
                 let _g = self.config_lock.lock().await;
                 let rev = self.models_rev.load(Ordering::Acquire);
                 let folders = self.base_folders()?;
-                let user_resolved = self.resolve_project_slots(None).await?;
+                let user_resolved = self.resolve_project_slots(None, None).await?;
                 (rev, self.config(), folders, user_resolved)
             };
             let ask_cfg = AskConfig::from_board(&config.board);
@@ -8719,7 +8728,7 @@ impl Wf {
                     let Some(root) = p["workspaceRoot"].as_str().filter(|s| !s.is_empty()) else { continue };
                     let pid = p["id"].as_str().unwrap_or_default().to_string();
                     let title = p["title"].as_str().filter(|s| !s.is_empty()).unwrap_or(&pid).to_string();
-                    let Ok(resolved) = self.resolve_project_slots(Some(root)).await else { continue };
+                    let Ok(resolved) = self.resolve_project_slots(Some(root), None).await else { continue };
                     let mut repo: Option<Option<String>> = None;
                     for (role, out) in [("ticket", &mut repo_overrides), ("worker", &mut worker_repo_overrides)] {
                         let Some(mut entry) = self
@@ -9109,6 +9118,13 @@ impl Wf {
                 for (key, entry) in repos.iter_mut() {
                     if let Value::Object(entry) = entry {
                         rename_layer(&format!("{}.{key}.", slots::USER_REPOS_KEY), entry);
+                    }
+                }
+            }
+            if let Some(Value::Object(projects)) = merged.get_mut(slots::USER_PROJECTS_KEY) {
+                for (key, entry) in projects.iter_mut() {
+                    if let Value::Object(entry) = entry {
+                        rename_layer(&format!("{}.{key}.", slots::USER_PROJECTS_KEY), entry);
                     }
                 }
             }

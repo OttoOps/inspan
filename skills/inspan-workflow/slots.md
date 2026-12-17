@@ -281,6 +281,15 @@ Like any other problem in `workflow.json`, a bad entry sets aside the whole
 user config until it is fixed. `repos` in a repository's own `.inspan.json`
 is a problem.
 
+6. A per-project model override in the user config: an entry under
+   `projects` in `workflow.json`, keyed by the T3 project id. It takes only
+   `models.ticket` and `models.worker`, each on its own, and applies when the
+   slots resolve for that project: a ticket launch into it, or `wf.slot` and
+   `wf.slots` from a thread in it, with no `repo` or with `repo` naming the
+   thread's own checkout. A value it sets reports
+   `source: "user project override"`, and `wf.slots` names the id as
+   `userProject`. A work profile still overlays it.
+
 Older installs keep the user config at `~/.config/t3-workflow/config.json`
 and a repository's settings in `.t3-workflow.json`. Each is read while its
 new file does not exist; once the new file exists, the old one is ignored,

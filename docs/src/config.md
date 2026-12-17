@@ -85,6 +85,59 @@ Workflow adds, edits and removes the `review`, `passes`, `credentials`,
 section's [Per-repo overrides](board.md#settings). [ADR 0054](https://github.com/OttoOps/inspan/blob/main/docs/adr/0054-keep-per-repository-overrides-in-the-user-config.md)
 records the design.
 
+### Per-project model overrides
+
+To pick the ticket or worker model for one T3 project, add an entry under
+`projects` in `workflow.json`. Its key is the project's T3 id, matched
+exactly, so the entry stays with that project when it has no `origin`
+remote or shares one with another project. An entry takes only `models`,
+with its `ticket` and `worker` roles:
+
+```json
+{
+  "version": 1,
+  "repos": {
+    "acme/widgets": { "models": { "ticket": { "model": "claude-opus-5-5" } } }
+  },
+  "projects": {
+    "<project id>": { "models": { "worker": { "pool": "opus" } } }
+  }
+}
+```
+
+Each role resolves on its own. For `models.ticket` and `models.worker`,
+precedence runs, highest first:
+
+1. A choice for one launch only: `wf.launchTicket`'s `model` or `effort`,
+   or a model or pool picked for that ticket on the board
+   (`source: "launch"`).
+2. A [work profile](#work-profiles) that sets the role, when one applies.
+3. The project's entry under `projects`.
+4. The repository's entry under `repos`.
+5. The repository's `.inspan.json`, then its `AGENTS.md` block.
+6. Your `workflow.json` defaults.
+7. The built-in default.
+
+A role the project's entry leaves out takes its value from the layers below
+it, so removing `worker` from the entry above brings back whatever the
+repository or your defaults set. A value the entry sets reports
+`source: "user project override"`, and `wf.slots` names the entry's id as
+`userProject`. The entry applies to ticket launches into the project and to
+`wf.slot` and `wf.slots` called with no `repo` from a thread in it, which is
+how a ticket picks its workers' model; those calls need the project's
+workspace root, as every slot lookup without `repo` does. A call that names `repo` takes the
+entry too when that repository is the calling thread's own checkout, such as
+`inspan slots --thread <id>` run in it; for any other repository it sees only
+the `repos` entry. If that checkout's directory is replaced while the call
+reads it, the call fails; call it again. A ticket launched into a project with no workspace root
+still takes the project's entry over your defaults. `inspan doctor` checks each
+entry's shape by path, such as `workflow.json.projects["<project id>"].models.worker`;
+`projects` in a repository's own `.inspan.json` is a problem. `inspan setup
+write` merges `projects` entry by entry; `null` for an entry, or
+`--unset projects.<project id>`, removes it.
+[ADR 0071](https://github.com/OttoOps/inspan/blob/main/docs/adr/0071-keep-per-project-model-overrides-in-the-user-config.md)
+records the design.
+
 Earlier releases read `~/.config/t3-workflow/config.json` (under
 `$XDG_CONFIG_HOME` when that is set) and `.t3-workflow.json`. Each new file
 takes over from its old one the same way `config.json` does: while the new
@@ -946,8 +999,8 @@ mark's reset time and the thread that set it. [ADR 0001](https://github.com/Otto
 records why Inspan reads limits this way.
 
 Board ticket launches and `wf.launchTicket` resolve their pool or model from
-the `models.ticket` slot first, checking the user's `repos` entry for the
-repository, then repo `.inspan.json` and `AGENTS.md`, before the user's
+the `models.ticket` slot first, checking the user's `projects` entry for the
+T3 project, then the user's `repos` entry for the repository, then repo `.inspan.json` and `AGENTS.md`, before the user's
 [`workflow.json`](#the-workflow-config) defaults, and fall back to
 legacy `board.pool` only when `models.ticket` is unset. `model` or `effort`
 passed to `wf.launchTicket` takes precedence over the slot and legacy board

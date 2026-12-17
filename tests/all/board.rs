@@ -3591,6 +3591,113 @@ async fn board_launch_resolves_user_config_repo_agents_md_and_precedence() {
     assert_eq!(res["modelSource"], ".t3-workflow.json");
 }
 
+fn git_origin(repo: &std::path::Path, url: &str) -> bool {
+    let git = |args: &[&str]| {
+        inspan::platform::git().arg("-C").arg(repo).args(args).output().is_ok_and(|o| o.status.success())
+    };
+    std::fs::create_dir_all(repo).unwrap();
+    git(&["init", "-q"]) && git(&["remote", "add", "origin", url])
+}
+
+async fn launch_in(h: &H, issue: &str, project: &str, extra: &str) -> inspan::app::ToolOutput {
+    h.exec(&format!("async () => wf.launchTicket({{ issue: '{issue}', project: '{project}'{extra} }})")).await
+}
+
+#[tokio::test]
+async fn board_launch_takes_a_project_ticket_override_over_the_repo_and_keeps_it_across_restart() {
+    use inspan::fake::provider;
+
+    let mut h = H::new();
+    let widgets = h.dir.path().join("widgets");
+    let second = h.dir.path().join("widgets-second");
+    let loose = h.dir.path().join("loose");
+    std::fs::create_dir_all(&loose).unwrap();
+    let url = "git@github.com:acme/widgets.git";
+    if !git_origin(&widgets, url) || !git_origin(&second, url) {
+        return;
+    }
+    for root in [&widgets, &second] {
+        h.remotes.set(&root.to_string_lossy(), url);
+    }
+    h.fake.set_projects(vec![
+        project("p-widgets", &widgets.to_string_lossy()),
+        project("p-second", &second.to_string_lossy()),
+        project("p-loose", &loose.to_string_lossy()),
+        {
+            let mut p = project("p-rootless", "");
+            p["workspaceRoot"] = Value::Null;
+            p
+        },
+    ]);
+    h.fake.set_providers(vec![
+        provider("claudeAgent", "claudeAgent", &["claude-opus-5-5", "claude-haiku-5-5"]),
+        provider("claude-2", "claudeAgent", &["claude-opus-5-5", "claude-haiku-5-5"]),
+    ]);
+    std::fs::write(
+        widgets.join(".inspan.json"),
+        json!({"models": {"ticket": {"provider": "claudeAgent", "model": "claude-opus-5-5"}}}).to_string(),
+    )
+    .unwrap();
+    write_workflow_config(
+        &h,
+        json!({
+            "repos": {"acme/widgets": {"models": {"ticket": {"provider": "claude-2", "model": "claude-opus-5-5"}}}},
+            "projects": {
+                "p-second": {"models": {"ticket": {"provider": "claudeAgent", "model": "claude-haiku-5-5"}}},
+                "p-loose": {"models": {"ticket": {"provider": "claude-2", "model": "claude-haiku-5-5"}}},
+                "p-rootless": {"models": {"ticket": {"provider": "claudeAgent", "model": "claude-haiku-5-5"}}}
+            }
+        }),
+    );
+
+    let res = result(&launch_in(&h, "acme/widgets#1", "p-widgets", "").await);
+    assert_eq!(
+        (res["instanceId"].as_str(), res["model"].as_str(), res["modelSource"].as_str()),
+        (Some("claude-2"), Some("claude-opus-5-5"), Some("user repo override")),
+        "the project with no entry of its own keeps the repo override: {res}"
+    );
+    let res = result(&launch_in(&h, "acme/widgets#2", "p-second", "").await);
+    assert_eq!(
+        (res["instanceId"].as_str(), res["model"].as_str(), res["modelSource"].as_str()),
+        (Some("claudeAgent"), Some("claude-haiku-5-5"), Some("user project override")),
+        "a project sharing the origin takes its own entry: {res}"
+    );
+    let res = result(&launch_in(&h, "acme/loose#1", "p-loose", "").await);
+    assert_eq!(
+        (res["instanceId"].as_str(), res["model"].as_str(), res["modelSource"].as_str()),
+        (Some("claude-2"), Some("claude-haiku-5-5"), Some("user project override")),
+        "a project with no origin still takes its entry: {res}"
+    );
+    let res = result(&launch_in(&h, "acme/rootless#1", "p-rootless", "").await);
+    assert_eq!(
+        (res["instanceId"].as_str(), res["model"].as_str(), res["modelSource"].as_str()),
+        (Some("claudeAgent"), Some("claude-haiku-5-5"), Some("user project override")),
+        "a project with no workspace root still takes its entry: {res}"
+    );
+    let res = result(&launch_in(&h, "acme/widgets#3", "p-second", ", model: 'claude-opus-5-5'").await);
+    assert_eq!((res["model"].as_str(), res["modelSource"].as_str()), (Some("claude-opus-5-5"), Some("argument")));
+
+    h.reopen();
+    let res = result(&launch_in(&h, "acme/widgets#4", "p-second", "").await);
+    assert_eq!(
+        (res["model"].as_str(), res["modelSource"].as_str()),
+        (Some("claude-haiku-5-5"), Some("user project override")),
+        "the override is read from the user config after a restart: {res}"
+    );
+
+    write_workflow_config(
+        &h,
+        json!({
+            "repos": {"acme/widgets": {"models": {"ticket": {"provider": "claude-2", "model": "claude-opus-5-5"}}}},
+            "projects": {"p-second": {"models": {"ticket": {"provider": "claude-2", "model": "claude-missing"}}}}
+        }),
+    );
+    let out = launch_in(&h, "acme/widgets#5", "p-second", "").await;
+    assert!(err_text(&out).contains("claude-missing"), "{}", out.text);
+    let res = result(&launch_in(&h, "acme/widgets#6", "p-widgets", "").await);
+    assert_eq!(res["modelSource"], "user repo override", "another project's bad model changes nothing here: {res}");
+}
+
 #[tokio::test]
 async fn legacy_board_ticket_keys_sit_below_user_slot_and_above_default() {
     use inspan::fake::provider;

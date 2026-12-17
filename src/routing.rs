@@ -288,7 +288,7 @@ impl Wf {
         let window = parse_window(window)?;
         let config = self.config();
         let running = self.running_by_instance().await;
-        let base = match self.resolve_project_slots(None).await {
+        let base = match self.resolve_project_slots(None, None).await {
             Ok(r) => self.user_ticket_base(&config, &r).await,
             Err(e) => Err(("user".into(), format!("{e:#}"))),
         };
