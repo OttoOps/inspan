@@ -1230,6 +1230,9 @@ mod tests {
         let closed = json!({"data": {"q0": {"issue": {"id": "I_4", "number": 4, "state": "CLOSED",
             "createdAt": "2026-11-17T11:59:00Z", "repository": {"id": "R_1", "nameWithOwner": "acme/widgets"}}}}});
         assert_eq!(issue_state(&closed, 0, &ask("acme/widgets", 4, None)), ReadOutcome::Failed, "no closedAt");
+        let mut odd = closed.clone();
+        odd["data"]["q0"]["issue"]["closedAt"] = json!(1_763_380_740);
+        assert_eq!(issue_state(&odd, 0, &ask("acme/widgets", 4, None)), ReadOutcome::Failed, "closedAt not a time");
     }
 
     #[tokio::test]

@@ -22,7 +22,9 @@ partial read close a report.
   each query runs as one owner, so `github::request_scope` can route it
   through the GitHub App (ADR 0037).
 - Owners with many reports must not hold back the others, and within an owner
-  the reports read longest ago go first.
+  the reports that have waited longest go first, so new reports can't starve
+  an old one.
+- The read must not hold back the reconcile's pull request reads for long.
 - A read that fails, comes back partial, or can't find the issue keeps the
   last known state. Only GitHub's answer about the issue moves it (ADR 0069).
 
@@ -45,8 +47,10 @@ while it reads `closed`. The last read is the newer of `checkedAt` and
 failing waits its turn like the others. A check groups the due reports by the
 owner each is asked under and reads one owner, the next one in name order on
 each check, so every owner gets a turn. It sends that owner's due reports,
-the longest unread first, as at most 100 asks in one GraphQL query, run in the
-scope of the repositories it names.
+the one that has waited longest first, from its last read or, before any
+read, from its filing time, as at most 100 asks in one GraphQL query, run in
+the scope of the repositories it names. A read that has no answer after 60
+seconds, choosing its credentials included, fails every ask in it.
 
 `CodeHost::issue_states` reads an issue by its node id once a read has
 verified one, and otherwise by the `owner/repo` and number from

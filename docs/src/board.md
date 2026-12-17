@@ -2761,7 +2761,7 @@ describes:
 
 | Field | Means |
 |---|---|
-| `state` | `open`, `closed` or `unknown`. An entry that no read has checked is `unknown`, and so is every entry filed before inspan kept this record |
+| `state` | `open`, `closed` or `unknown`. An entry that no read has checked is `unknown`, as every entry filed before inspan kept this record is until a read checks it |
 | `checkedAt` | the ISO time of the read that last checked the issue, or `null`. The entry's `checkedAtLocal` gives the same time on the local clock |
 | `stale` | `{since, last, reason}` while reads after `checkedAt` have not checked the issue, else `null`. `since` is when the earliest of those reads inspan still knows of was sent, and `last` when the newest was. inspan keeps only those two, so a checked read sent at or after `since` but before `last` moves `since` to `last`. `reason` is the kind of the newest: `failed` when the read failed or came back incomplete, `notFound` when GitHub could not find the issue, as when it was deleted or access to it was lost, or `identity` when GitHub answered about another issue. Of failed reads sent in the same second, the reason later in that list wins |
 | `nodeId`, `repoId` | GitHub's node ids for the issue and its repository, from GitHub's answer when `wf.fileIssues` filed the issue, else from the first read that checked it |
@@ -3603,14 +3603,15 @@ repository makes no such call.
 the reasoning.
 
 Each check with a [new issue](#new-issues) due for a read then runs one more
-query. It asks GitHub about the due entries of one repository owner, the
-longest unread first, up to 100 of them, taking the other owners and the rest
+query. It asks GitHub about the due entries of one repository owner, up to
+100 of them, the one that has waited longest first, from its last read or,
+before any read, from when it was reported, taking the other owners and the rest
 in turn on later checks. It asks by the issue's node id once a read has
 verified one, and otherwise by the `owner/repo` and number. Each entry's
 answer is read alone: an issue GitHub answered whole checks the entry, an
 answer that GitHub could not find the repository, issue or node is
-`notFound`, and anything else, a query that returns no data included, is
-`failed`. A check with no entry due makes no such call.
+`notFound`, and anything else, a query that returns no data or no answer
+within 60 seconds included, is `failed`. A check with no entry due makes no such call.
 `docs/adr/0070-read-reported-issue-state-on-the-reconcile.md` has the
 reasoning.
 

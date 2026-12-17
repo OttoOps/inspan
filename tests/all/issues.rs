@@ -572,6 +572,29 @@ async fn showing_the_board_reads_nothing_from_github() {
 }
 
 #[tokio::test]
+async fn a_read_github_leaves_unanswered_fails_and_the_reconcile_goes_on() {
+    let h = H::new();
+    on_github(&h, "Acme/widgets", 41);
+    report_issue(&h, "Acme/widgets", 41).await;
+    h.clock.set(&at(1));
+    let gate = Gate::new();
+    h.github.fault(Rule::on("reportStates").gate(&gate));
+    tokio::time::pause();
+    let (pass, ()) = tokio::join!(h.app.wf.reconcile(), async {
+        gate.arrived().await;
+        tokio::time::advance(std::time::Duration::from_secs(61)).await;
+    });
+    let err = format!("{:#}", pass.unwrap_err());
+    assert!(err.contains("reported issues: GitHub gave no answer in 60s"), "{err}");
+    let i = entry(&h, "Acme/widgets", 41);
+    assert_eq!(i["github"]["state"], "unknown", "{i}");
+    assert_eq!(
+        (i["github"]["stale"]["reason"].as_str(), i["github"]["stale"]["last"].as_str()),
+        (Some("failed"), Some(&*at(1)))
+    );
+}
+
+#[tokio::test]
 async fn with_the_reconcile_off_no_report_is_read() {
     let config = Config::from_value(json!({"board": {"reconcileIdleMinutes": 0}})).unwrap();
     let h = H::build(Vec::new(), config);
