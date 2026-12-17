@@ -2096,13 +2096,15 @@ button that copies it, and a link to the release notes. **Hide until the next
 release** hides the button until a later release comes out; the board
 remembers that per browser. After the service restarts on a new version, the
 page reconnects by itself. Once the service runs another version than the
-loaded page, and no update is still in flight, the board reloads itself to
-load the new board, whether the update ran from the board or in a terminal.
+loaded page, and the service reports no update in flight, the board reloads
+itself to load the new board, whether the update ran from the board or in a
+terminal.
 
 The board holds that reload while the page has work a reload would lose: a
 dialog or panel such as Settings or the launch box is open, a text field has
-focus, a card reply or the launch box keeps a draft, a send is still in
-flight, or dictation is live. Meanwhile the header button reads **Reload for
+focus or holds text (a search included), a card reply or the launch box keeps
+a draft, a send is still in flight, dictation is live, or a dictation note
+keeps a recording to retry. Meanwhile the header button reads **Reload for
 vX.Y.Z**, and a click reloads at once. The board checks again every two
 seconds and reloads once nothing is held.
 
@@ -2110,8 +2112,9 @@ The board reloads itself only once per version in a browser tab. When the
 reloaded page still comes from the old version, for example because a cache
 served it, **Reload for vX.Y.Z** stays in the header, its tooltip says the
 board already reloaded once, and only a click reloads again. The tab
-remembers that reload in `sessionStorage` under `t3board.update.reloaded`, and
-forgets it once the page matches the service. When the tab cannot store it,
+remembers each version it reloaded for in `sessionStorage` under
+`t3board.update.reloaded`, and forgets them once the page matches the
+service. When the tab cannot store it,
 the board does not reload itself and leaves the button to you.
 
 **Update now** asks first, because the update restarts the service: under
