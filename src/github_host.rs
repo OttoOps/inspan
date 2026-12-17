@@ -9,6 +9,7 @@ use crate::codehost::{
     Named, OpenChange, OpenRead, REQUESTED_CHANGES_CAP, Read, RequestedChange, RequestedChanges, Rollup, State, Viewed,
 };
 use crate::github::{GitHub, errors};
+use crate::report_state::{IssueAsk, IssueFacts, ReadOutcome};
 use crate::review_text::{EXCERPT_CHARS, clean, clip, summary};
 use crate::t3::BoxFut;
 
@@ -46,6 +47,7 @@ const CLOSING_PRS: &str = "includeClosedPrs: false) { pageInfo { hasNextPage end
 nodes { number url state repository { id nameWithOwner } } }";
 const OPEN_PRS: &str = "nameWithOwner pullRequests(states: OPEN, first: 100, \
 orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { number url title author { __typename login } } }";
+const ISSUE_FIELDS: &str = "fragment I on Issue { id number state closedAt createdAt repository { id nameWithOwner } }";
 const DELETE_REF: &str = "mutation($ref: ID!) { deleteRef(input: { refId: $ref }) { clientMutationId } }";
 
 pub struct GithubHost(Arc<dyn GitHub>);
@@ -434,6 +436,70 @@ fn closing_found<'a>(resp: &Value, chunk: &[ClosingAsk<'a>]) -> (Vec<ClosingPr>,
     (out, next)
 }
 
+/// One query for a batch of reported issues, each under its own alias: by node id once a read has
+/// verified one, else by `owner/repo` and number. No variable is named as an owner, so the call
+/// runs as the scope its caller set, which names the repositories behind the node ids too.
+fn issue_state_query(asks: &[&IssueAsk]) -> (String, Value) {
+    let mut params = Vec::new();
+    let mut fields = Vec::new();
+    let mut vars = serde_json::Map::new();
+    for (k, a) in asks.iter().enumerate() {
+        match &a.node {
+            Some(id) => {
+                params.push(format!("$id{k}: ID!"));
+                vars.insert(format!("id{k}"), json!(id));
+                fields.push(format!("q{k}: node(id: $id{k}) {{ ...I }}"));
+            }
+            None => {
+                let (owner, name) = a.repo.split_once('/').unwrap_or((&a.repo, ""));
+                params.push(format!("$ro{k}: String!, $rn{k}: String!, $in{k}: Int!"));
+                vars.insert(format!("ro{k}"), json!(owner));
+                vars.insert(format!("rn{k}"), json!(name));
+                vars.insert(format!("in{k}"), json!(a.number));
+                fields.push(format!(
+                    "q{k}: repository(owner: $ro{k}, name: $rn{k}) {{ issue(number: $in{k}) {{ ...I }} }}"
+                ));
+            }
+        }
+    }
+    let query = format!("query ReportStates({}) {{ {} }} {ISSUE_FIELDS}", params.join(", "), fields.join(" "));
+    (query, Value::Object(vars))
+}
+
+fn issue_facts(issue: &Value) -> Option<IssueFacts> {
+    let closed = match issue["state"].as_str()? {
+        "OPEN" => false,
+        "CLOSED" => true,
+        _ => return None,
+    };
+    Some(IssueFacts {
+        node_id: issue["id"].as_str()?.to_string(),
+        repo_id: issue["repository"]["id"].as_str()?.to_string(),
+        repo: issue["repository"]["nameWithOwner"].as_str()?.to_string(),
+        number: issue["number"].as_u64()?,
+        closed,
+        closed_at: issue["closedAt"].as_str().map(String::from),
+        created_at: issue["createdAt"].as_str()?.to_string(),
+    })
+}
+
+/// What one alias of the batch says: the issue when GitHub answered it whole, not found when
+/// GitHub said only that it could not find the repository, issue or node, and failed otherwise.
+fn issue_state(resp: &Value, k: usize, ask: &IssueAsk) -> ReadOutcome {
+    let alias = format!("q{k}");
+    let errs: Vec<&Value> =
+        resp["errors"].as_array().into_iter().flatten().filter(|e| e["path"][0] == alias.as_str()).collect();
+    let answer = &resp["data"][&alias];
+    let issue = if ask.node.is_some() { answer } else { &answer["issue"] };
+    match issue_facts(issue) {
+        Some(facts) if errs.is_empty() => ReadOutcome::Found(facts),
+        None if issue.is_null() && !errs.is_empty() && errs.iter().all(|e| e["type"] == "NOT_FOUND") => {
+            ReadOutcome::NotFound
+        }
+        _ => ReadOutcome::Failed,
+    }
+}
+
 fn open_query(repos: &[(&str, &str)], names: &[(&str, &str)]) -> (String, Value) {
     let mut params = Vec::new();
     let mut fields = Vec::new();
@@ -649,6 +715,30 @@ impl CodeHost for GithubHost {
     fn open_changes<'a>(&'a self, repos: &'a [String], names: &'a [String]) -> BoxFut<'a, Result<OpenRead>> {
         Box::pin(self.read_open(repos, names))
     }
+
+    fn issue_states<'a>(&'a self, asks: &'a [IssueAsk]) -> BoxFut<'a, Result<Vec<ReadOutcome>>> {
+        Box::pin(async move {
+            let mut out = Vec::with_capacity(asks.len());
+            let mut failed = Vec::new();
+            let batches = asks.chunks(BATCH).len();
+            for chunk in asks.chunks(BATCH) {
+                match self.issue_batch(chunk).await {
+                    Ok(read) => out.extend(read),
+                    Err(e) => {
+                        failed.push(e);
+                        out.extend(chunk.iter().map(|_| ReadOutcome::Failed));
+                    }
+                }
+            }
+            if batches > 0 && failed.len() == batches {
+                bail!("GitHub reported issue query failed: {}", failed.join("; "));
+            }
+            if !failed.is_empty() {
+                tracing::warn!("GitHub reported issue query failed for a batch: {}", failed.join("; "));
+            }
+            Ok(out)
+        })
+    }
 }
 
 fn open_names(resp: &Value, names: &[(&str, &str)]) -> std::collections::HashMap<String, Named> {
@@ -717,6 +807,40 @@ impl GithubHost {
             tracing::warn!("GitHub closing pull requests query read in part: {}", why.join("; "));
         }
         Ok(resp)
+    }
+
+    /// One batch of reported issues, read as the batch's owner, with a reason in place of a read
+    /// that returned no data. An ask GraphQL's `Int` can't hold fails without being sent.
+    async fn issue_batch(&self, chunk: &[IssueAsk]) -> std::result::Result<Vec<ReadOutcome>, String> {
+        let fits = |a: &&IssueAsk| a.node.is_some() || (1..=i32::MAX as u64).contains(&a.number);
+        let sent: Vec<&IssueAsk> = chunk.iter().filter(fits).collect();
+        let resp = if sent.is_empty() {
+            json!({"data": {}})
+        } else {
+            let (query, vars) = issue_state_query(&sent);
+            let repos: Vec<&str> = sent.iter().map(|a| a.repo.as_str()).collect();
+            match crate::github::as_repos(&repos, self.0.graphql(&query, vars)).await {
+                Ok(resp) if resp["data"].is_object() => resp,
+                Ok(resp) => return Err(errors(&resp).unwrap_or_else(|| "no data".into())),
+                Err(e) => return Err(format!("{e:#}")),
+            }
+        };
+        let other = resp["errors"].as_array().into_iter().flatten().filter(|e| e["type"] != "NOT_FOUND");
+        let why: Vec<&str> = other.filter_map(|e| e["message"].as_str()).collect();
+        if !why.is_empty() {
+            tracing::warn!("GitHub reported issue query read in part: {}", why.join("; "));
+        }
+        let mut k = 0;
+        Ok(chunk
+            .iter()
+            .map(|a| {
+                if !fits(&a) {
+                    return ReadOutcome::Failed;
+                }
+                k += 1;
+                issue_state(&resp, k - 1, a)
+            })
+            .collect())
     }
 
     async fn read_open(&self, repos: &[String], names: &[String]) -> Result<OpenRead> {
@@ -1019,6 +1143,86 @@ mod tests {
 
         assert_eq!(found.iter().map(|c| c.pr.number).collect::<Vec<_>>(), [7]);
         assert_eq!(gh.calls()[0]["variables"], json!({"o0": "acme", "r0": "widgets", "n0": 1}));
+    }
+
+    fn ask(repo: &str, number: u64, node: Option<&str>) -> IssueAsk {
+        IssueAsk { repo: repo.into(), number, node: node.map(String::from) }
+    }
+
+    #[tokio::test]
+    async fn issue_states_read_nodes_and_slugs_in_one_query_as_the_owner() {
+        let gh = Arc::new(FakeGitHub::default());
+        gh.set_identities(vec![Ok(Some("app".into()))]);
+        gh.set_issue("acme/widgets", crate::fake::github_issue(4, "Open", &[], "2026-11-17T11:59:00Z"));
+        gh.set_issue("acme/gadgets", crate::fake::github_issue(5, "Closed", &[], "2026-11-17T11:58:00Z"));
+        gh.update_issue("acme/gadgets", 5, json!({"state": "CLOSED", "closedAt": "2026-11-17T12:30:00Z"}));
+        gh.set_issue("acme/widgets", crate::fake::github_issue(6, "Broken", &[], "2026-11-17T11:59:00Z"));
+        gh.alias_repo("acme/old", "acme/widgets");
+        gh.forbid_repo("acme/secret");
+        gh.fault(
+            crate::fake::Rule::on("reportStates.issue")
+                .target("acme/widgets#6")
+                .fail(crate::fake::Failure::refused("timeout")),
+        );
+        let node = gh.issue("acme/gadgets", 5).unwrap()["id"].as_str().unwrap().to_string();
+        let asks = [
+            ask("acme/old", 4, None),
+            ask("acme/elsewhere", 5, Some(&node)),
+            ask("acme/widgets", 9, None),
+            ask("acme/gone", 1, None),
+            ask("acme/secret", 2, None),
+            ask("acme/widgets", 6, None),
+            ask("acme/widgets", 3_000_000_000, None),
+            ask("acme/widgets", 7, Some("I_deleted")),
+        ];
+
+        let reads = GithubHost::new(gh.clone()).issue_states(&asks).await.unwrap();
+
+        assert_eq!(gh.operations(), ["reportStates"]);
+        let call = &gh.calls()[0];
+        assert_eq!(call["scope"]["owner"], "acme");
+        assert!(call["scope"]["names"].as_array().unwrap().contains(&json!("elsewhere")), "{call}");
+        assert!(!call["variables"].to_string().contains("3000000000"), "{}", call["variables"]);
+        let ReadOutcome::Found(open) = &reads[0] else { panic!("{:?}", reads[0]) };
+        assert_eq!((open.repo.as_str(), open.number, open.closed), ("acme/widgets", 4, false));
+        assert_eq!(open.created_at, "2026-11-17T11:59:00Z");
+        assert_eq!(open.repo_id, "R_acme/widgets");
+        let ReadOutcome::Found(closed) = &reads[1] else { panic!("{:?}", reads[1]) };
+        assert_eq!((closed.node_id.as_str(), closed.closed), (node.as_str(), true));
+        assert_eq!(closed.closed_at.as_deref(), Some("2026-11-17T12:30:00Z"));
+        assert_eq!(
+            reads[2..],
+            [
+                ReadOutcome::NotFound,
+                ReadOutcome::NotFound,
+                ReadOutcome::Failed,
+                ReadOutcome::Failed,
+                ReadOutcome::Failed,
+                ReadOutcome::NotFound
+            ],
+            "a missing issue or repository is not found, and lost access or a broken read failed"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_issue_state_read_that_returns_no_data_fails_every_ask() {
+        let gh = Arc::new(FakeGitHub::default());
+        gh.fault(crate::fake::Rule::on("reportStates").fail(crate::fake::Failure::refused("rate limited")));
+        let asks = [ask("acme/widgets", 4, None)];
+
+        let e = GithubHost::new(gh.clone()).issue_states(&asks).await.unwrap_err();
+
+        assert!(format!("{e:#}").contains("rate limited"), "{e:#}");
+        assert_eq!(GithubHost::new(gh).issue_states(&[]).await.unwrap(), []);
+    }
+
+    #[test]
+    fn an_issue_answer_missing_a_field_is_a_failed_read() {
+        let resp = json!({"data": {"q0": {"issue": {"id": "I_4", "number": 4, "state": "OPEN",
+            "createdAt": "2026-11-17T11:59:00Z", "repository": {"nameWithOwner": "acme/widgets"}}},
+            "q1": {"issue": null}}});
+        assert_eq!(issue_state(&resp, 0, &ask("acme/widgets", 4, None)), ReadOutcome::Failed);
+        assert_eq!(issue_state(&resp, 1, &ask("acme/widgets", 5, None)), ReadOutcome::Failed, "no error says why");
     }
 
     #[tokio::test]

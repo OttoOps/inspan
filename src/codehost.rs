@@ -3,6 +3,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
+use crate::report_state::{IssueAsk, ReadOutcome};
 use crate::t3::BoxFut;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -265,6 +266,13 @@ pub trait CodeHost: Send + Sync {
     fn open_changes<'a>(&'a self, _repos: &'a [String], _names: &'a [String]) -> BoxFut<'a, Result<OpenRead>> {
         Box::pin(async { Ok(OpenRead::default()) })
     }
+
+    /// What the forge says about each of `asks`, one owner's issues, in order. A read the forge
+    /// answered only in part fails for the asks it left out, and an error means no ask was read.
+    /// A forge that cannot tell returns none.
+    fn issue_states<'a>(&'a self, _asks: &'a [IssueAsk]) -> BoxFut<'a, Result<Vec<ReadOutcome>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
 }
 
 pub struct Router {
@@ -342,5 +350,9 @@ impl CodeHost for Router {
 
     fn open_changes<'a>(&'a self, repos: &'a [String], names: &'a [String]) -> BoxFut<'a, Result<OpenRead>> {
         self.github.open_changes(repos, names)
+    }
+
+    fn issue_states<'a>(&'a self, asks: &'a [IssueAsk]) -> BoxFut<'a, Result<Vec<ReadOutcome>>> {
+        self.github.issue_states(asks)
     }
 }

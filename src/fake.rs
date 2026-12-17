@@ -1725,6 +1725,87 @@ fn batch_targets(st: &GhState, variables: &Value) -> Vec<(String, Vec<String>)> 
     out
 }
 
+/// Each alias of a reported issue read with the `repo#n` names it answers to, for faults aimed at
+/// one issue with `reportStates.issue`.
+fn report_targets(st: &GhState, variables: &Value) -> Vec<(String, Vec<String>)> {
+    let mut out = Vec::new();
+    for k in 0.. {
+        let alias = format!("q{k}");
+        if let Some(id) = variables[format!("id{k}")].as_str() {
+            let names = st
+                .issues
+                .iter()
+                .find(|(_, i)| i["id"] == id)
+                .map(|((repo, n), _)| node_repo_names(st, repo).into_iter().map(|r| format!("{r}#{n}")).collect())
+                .unwrap_or_default();
+            out.push((alias, names));
+        } else if let (Some(owner), Some(name), Some(n)) = (
+            variables[format!("ro{k}")].as_str(),
+            variables[format!("rn{k}")].as_str(),
+            variables[format!("in{k}")].as_u64(),
+        ) {
+            out.push((alias, pr_names(st, &format!("{owner}/{name}"), n)));
+        } else {
+            break;
+        }
+    }
+    out
+}
+
+fn report_issue(st: &GhState, repo: &str, i: &Value) -> Value {
+    json!({"id": i["id"], "number": i["number"], "state": i["state"], "closedAt": i.get("closedAt").cloned().unwrap_or(Value::Null),
+           "createdAt": i["createdAt"], "repository": {"id": st.repo_id(repo), "nameWithOwner": i["nameWithOwner"]}})
+}
+
+fn report_answer(st: &GhState, variables: &Value, k: &str) -> (Value, Option<Value>) {
+    let missing = |path: Value, message: &str| Some(json!({"type": "NOT_FOUND", "path": path, "message": message}));
+    let alias = format!("q{k}");
+    if let Some(id) = variables[format!("id{k}")].as_str() {
+        return match st.issues.iter().find(|(_, i)| i["id"] == id) {
+            Some(((repo, _), i)) if !st.forbidden_repos.contains(repo) => (report_issue(st, repo, i), None),
+            _ => (Value::Null, missing(json!([alias]), "Could not resolve to a node")),
+        };
+    }
+    let asked = format!(
+        "{}/{}",
+        variables[format!("ro{k}")].as_str().unwrap_or_default(),
+        variables[format!("rn{k}")].as_str().unwrap_or_default()
+    )
+    .to_ascii_lowercase();
+    let repo = st.repo_aliases.get(&asked).map_or(asked, |c| c.to_ascii_lowercase());
+    let number = variables[format!("in{k}")].as_u64().unwrap_or_default();
+    if st.forbidden_repos.contains(&repo) {
+        return (Value::Null, Some(json!({"type": "FORBIDDEN", "path": [alias], "message": "no access"})));
+    }
+    if !st.repos.contains_key(&repo) {
+        return (Value::Null, missing(json!([alias]), "Could not resolve to a Repository"));
+    }
+    match st.issues.get(&issue_key(&repo, number)) {
+        Some(i) => (json!({"issue": report_issue(st, &repo, i)}), None),
+        None => (json!({"issue": null}), missing(json!([alias, "issue"]), "Could not resolve to an Issue")),
+    }
+}
+
+fn report_states(st: &GhState, variables: &Value, failed: &BTreeMap<String, Failure>) -> Value {
+    let mut data = serde_json::Map::new();
+    let mut errors = Vec::new();
+    for (alias, _) in report_targets(st, variables) {
+        let (answer, error) = match failed.get(&alias) {
+            Some(f) => {
+                let mut err = json!({"path": [alias], "message": f.message()});
+                if let Failure::Typed { kind, .. } = f {
+                    err["type"] = json!(kind);
+                }
+                (Value::Null, Some(err))
+            }
+            None => report_answer(st, variables, &alias[1..]),
+        };
+        errors.extend(error);
+        data.insert(alias, answer);
+    }
+    if errors.is_empty() { json!({"data": data}) } else { json!({"data": data, "errors": errors}) }
+}
+
 fn closing_prs(st: &GhState, query: &str, variables: &Value) -> Value {
     let mut data = serde_json::Map::new();
     for j in 0.. {
@@ -1821,6 +1902,9 @@ fn operation(query: &str) -> &'static str {
     }
     if query.starts_with("query ClosingPrs(") {
         return "closingPrs";
+    }
+    if query.starts_with("query ReportStates(") {
+        return "reportStates";
     }
     if query.starts_with("query RepoCanonical(") {
         return "repoCanonical";
@@ -2615,13 +2699,17 @@ impl crate::github::GitHub for FakeGitHub {
                 st.calls.push(call);
                 let targets = gh_targets(&st, &variables);
                 let hit = st.faults.hit(&gh_ops(op, query, &variables), &targets);
-                let per_pr: Vec<(String, Hit)> = if op == "reconcile" && hit.before().is_none() {
-                    batch_targets(&st, &variables)
+                let per_pr: Vec<(String, Hit)> = match op {
+                    _ if hit.before().is_some() => Vec::new(),
+                    "reconcile" => batch_targets(&st, &variables)
                         .into_iter()
                         .map(|(alias, t)| (alias, st.faults.hit(&["reconcile.pr"], &t)))
-                        .collect()
-                } else {
-                    Vec::new()
+                        .collect(),
+                    "reportStates" => report_targets(&st, &variables)
+                        .into_iter()
+                        .map(|(alias, t)| (alias, st.faults.hit(&["reportStates.issue"], &t)))
+                        .collect(),
+                    _ => Vec::new(),
                 };
                 (st.faults.yields(), hit, per_pr)
             };
@@ -2745,6 +2833,9 @@ impl FakeGitHub {
         }
         if op == "closingPrs" {
             return Ok(closing_prs(&st, query, variables));
+        }
+        if op == "reportStates" {
+            return Ok(report_states(&st, variables, failed));
         }
         if op == "openPrs" {
             return Ok(open_prs(&st, variables));

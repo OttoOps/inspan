@@ -392,6 +392,9 @@ impl Wf {
             Ok(false) => {}
             Err(e) => failed.push(format!("standalone pull requests: {e:#}")),
         }
+        if let Err(e) = self.read_report_states().await {
+            failed.push(format!("reported issues: {e:#}"));
+        }
         let floor = self.store.meta_get(SINCE)?.unwrap_or_default();
         let tracked = self.tracked(&floor)?;
         let mut pass = Pass::default();
