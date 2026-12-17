@@ -276,6 +276,53 @@ test("keeps a line's pair through delayed resolution and its clarifying answer",
   expect(posts[1]).toEqual({ issues: [{ issue: "the login bug", answer: "web", modelOverrides: pair }] });
 });
 
+test("marks an instance that cannot launch, and refuses it until a fresh check clears it", async ({ page, isMobile }) => {
+  await serve(page);
+  let problem: string | null = "Provider is not authenticated.";
+  const models = () => ({ ...MODELS, providers: [MODELS.providers[0], { ...MODELS.providers[1], launchProblem: problem }] });
+  await page.route(/\/api\/models$/, (route) => route.fulfill({ status: 200, json: models() }));
+  const posts: unknown[] = [];
+  await page.route(/\/api\/launch$/, (route) => {
+    posts.push(route.request().postDataJSON());
+    return route.fulfill({ status: 200, json: { results: [{ issue: "acme/widgets#4", ok: true, label: "widgets#4", resolution: "ref" }] } });
+  });
+  await page.goto("");
+  await page.keyboard.press("l");
+  const d = drawer(page);
+  await d.getByRole("textbox", { name: "Issues to launch, one per line" }).fill("acme/widgets#4");
+  const toggle = d.getByRole("button", { name: "This launch only", exact: true });
+  await press(isMobile, toggle);
+  const ed = d.getByRole("group", { name: "This launch only", exact: true });
+  await press(isMobile, ed.getByRole("button", { name: "Specific model" }));
+  const instance = ed.getByLabel("Ticket instance");
+  await expect(instance).toHaveValue("claude-1");
+  await expect(instance.locator('option[value="codex-1"]')).toHaveText("Codex (unavailable)");
+  await expect(instance.locator('option[value="codex-1"]')).toBeDisabled();
+  await expect(instance).toHaveAccessibleDescription("Codex cannot launch now: Provider is not authenticated.");
+  await expect(ed.getByText("Codex cannot launch now: Provider is not authenticated.")).toBeVisible();
+  expect(await d.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+
+  problem = null;
+  await press(isMobile, ed.getByRole("button", { name: "Done" }));
+  await press(isMobile, toggle);
+  await expect(instance.locator('option[value="codex-1"]')).toBeEnabled();
+  await instance.selectOption("codex-1");
+  problem = "Provider is not authenticated.";
+  await press(isMobile, ed.getByRole("button", { name: "Done" }));
+  await press(isMobile, toggle);
+  await expect(d.getByRole("button", { name: /^Ticket model: / })).toHaveAccessibleName("Ticket model: unavailable, this launch only");
+  await press(isMobile, d.locator("#launch-btn"));
+  await expect(d.locator("#launch-once-err")).toHaveText(
+    "Ticket for this launch is unavailable: instance Codex cannot launch now: Provider is not authenticated. Pick another or reset it before launching.",
+  );
+  expect(posts).toEqual([]);
+
+  problem = null;
+  await press(isMobile, d.locator("#launch-btn"));
+  await expect.poll(() => posts.length).toBe(1);
+  expect(posts[0]).toEqual({ issues: ["acme/widgets#4"], modelOverrides: { ticket: { mode: "model", provider: "codex-1", model: "gpt-5" } } });
+});
+
 test("cancelling the drawer drops temporary choices, so the next launch uses saved settings", async ({ page, isMobile }) => {
   await serve(page);
   const writes = await settingsWrites(page);

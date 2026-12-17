@@ -772,6 +772,183 @@ describe("This launch only", () => {
     expect(launch).toHaveBeenCalledWith(["acme/widgets#4"]);
   });
 
+  const signedOut: ModelsData = {
+    ...MODELS,
+    modelsRev: 2,
+    providers: [MODELS.providers![0]!, { ...MODELS.providers![1]!, launchProblem: "Provider is not authenticated." }],
+  };
+
+  it("marks an instance that cannot launch, says why, and starts on one that can", async () => {
+    const user = userEvent.setup();
+    const saved = { mode: "model", instanceId: "codex-1", model: "gpt-5", effort: "medium", source: "user" };
+    await setup({ models: vi.fn(async () => ({ ...signedOut, ticket: saved })) });
+    await user.click(top("launch"));
+    await user.click(onceBtn());
+    await user.click(within(editor()).getByRole("button", { name: "Specific model" }));
+    const instance = within(editor()).getByLabelText("Ticket instance");
+    expect(instance).toHaveValue("claude-1");
+    expect(within(instance).getByRole("option", { name: "Codex (unavailable)" })).toBeDisabled();
+    expect(within(instance).getByRole("option", { name: "Claude" })).toBeEnabled();
+    expect(instance).toHaveAccessibleDescription("Codex cannot launch now: Provider is not authenticated.");
+    expect(badge("Ticket")).toHaveAccessibleName("Ticket model: opus, this launch only");
+  });
+
+  it("checks the models again before it refuses a choice that cannot launch, and launches once it can", async () => {
+    const user = userEvent.setup();
+    let current: ModelsData = MODELS;
+    const launch = launched([ok4]);
+    const { store } = await setup({ launch, models: vi.fn(async () => current) });
+    await user.click(top("launch"));
+    await user.type(issues(), "acme/widgets#4");
+    await user.click(onceBtn());
+    await user.click(within(editor()).getByRole("button", { name: "Specific model" }));
+    await user.selectOptions(within(editor()).getByLabelText("Ticket instance"), "codex-1");
+    current = signedOut;
+    await act(async () => store.refreshModels());
+    expect(badge("Ticket")).toHaveAccessibleName("Ticket model: unavailable, this launch only");
+    await user.click(go());
+    const refused = "Ticket for this launch is unavailable: instance Codex cannot launch now: Provider is not authenticated. Pick another or reset it before launching.";
+    expect(await within(drawer()).findByText(refused)).toBeInTheDocument();
+    expect(launch).not.toHaveBeenCalled();
+    expect(within(editor()).getByLabelText("Ticket instance")).toHaveValue("codex-1");
+    current = { ...MODELS, modelsRev: 3 };
+    await user.click(go());
+    await waitFor(() => expect(launch).toHaveBeenCalledWith(["acme/widgets#4"], { ticket: { mode: "model", provider: "codex-1", model: "gpt-5" } }));
+    expect(within(drawer()).queryByText(refused)).toBeNull();
+  });
+
+  it("waits for a refresh still running before it sends a choice, and refuses one it marks", async () => {
+    const user = userEvent.setup();
+    let answer: (d: ModelsData) => void = () => {};
+    let models: () => Promise<ModelsData> = async () => MODELS;
+    const launch = launched([ok4]);
+    await setup({ launch, models: vi.fn(() => models()) });
+    await user.click(top("launch"));
+    await user.type(issues(), "acme/widgets#4");
+    models = () => new Promise((r) => (answer = r));
+    await user.click(onceBtn());
+    await user.click(within(editor()).getByRole("button", { name: "Specific model" }));
+    await user.selectOptions(within(editor()).getByLabelText("Ticket instance"), "codex-1");
+    await user.click(go());
+    expect(go()).toHaveTextContent("Checking models...");
+    expect(launch).not.toHaveBeenCalled();
+    await act(async () => answer(signedOut));
+    expect(within(drawer()).getByText(/^Ticket for this launch is unavailable: instance Codex cannot launch now/)).toBeInTheDocument();
+    expect(launch).not.toHaveBeenCalled();
+  });
+
+  it("keeps refusing a choice when the check cannot read T3's lists", async () => {
+    const user = userEvent.setup();
+    let current: ModelsData = MODELS;
+    const launch = launched([ok4]);
+    const { store } = await setup({ launch, models: vi.fn(async () => current) });
+    await user.click(top("launch"));
+    await user.type(issues(), "acme/widgets#4");
+    await user.click(onceBtn());
+    await user.click(role("Worker"));
+    await user.click(within(editor()).getByRole("button", { name: "Specific model" }));
+    await user.selectOptions(within(editor()).getByLabelText("Worker instance"), "codex-1");
+    current = signedOut;
+    await act(async () => store.refreshModels());
+    current = { ...MODELS, modelsRev: 3, providers: [], capabilitiesError: "T3 down" };
+    const refused = /^Worker for this launch is unavailable: instance Codex cannot launch now: Provider is not authenticated\. Pick another/;
+    await user.click(go());
+    expect(await within(drawer()).findByText(refused)).toBeInTheDocument();
+    await user.click(go());
+    await waitFor(() => expect(go()).toHaveTextContent(/^Launch$/));
+    expect(within(drawer()).getByText(refused)).toBeInTheDocument();
+    expect(badge("Worker")).toHaveAccessibleName("Worker model: unavailable, this launch only");
+    expect(launch).not.toHaveBeenCalled();
+  });
+
+  it("leaves an untouched start on an instance a late refresh marks, and says why", async () => {
+    const user = userEvent.setup();
+    const saved = { ...MODELS, ticket: { mode: "model", instanceId: "codex-1", model: "gpt-5", effort: "medium", source: "user" } };
+    let answer: (d: ModelsData) => void = () => {};
+    let models: () => Promise<ModelsData> = async () => saved;
+    await setup({ models: vi.fn(() => models()) });
+    await user.click(top("launch"));
+    models = () => new Promise((r) => (answer = r));
+    await user.click(onceBtn());
+    await user.click(within(editor()).getByRole("button", { name: "Specific model" }));
+    const instance = within(editor()).getByLabelText("Ticket instance");
+    expect(instance).toHaveValue("codex-1");
+    await act(async () => answer({ ...signedOut, ticket: saved.ticket }));
+    expect(instance).toHaveValue("codex-1");
+    expect(within(instance).getByRole("option", { name: "Codex (unavailable)" })).toBeDisabled();
+    expect(within(editor()).getByText("Unavailable: instance Codex cannot launch now: Provider is not authenticated. Pick another or reset Ticket.")).toBeInTheDocument();
+    expect(badge("Ticket")).toHaveAccessibleName("Ticket model: unavailable, this launch only");
+  });
+
+  it("keeps the last readable instances in the picker while T3's lists cannot be read", async () => {
+    const user = userEvent.setup();
+    let current: ModelsData = MODELS;
+    const { store } = await setup({ models: vi.fn(async () => current) });
+    await user.click(top("launch"));
+    await user.click(onceBtn());
+    await user.click(role("Worker"));
+    await user.click(within(editor()).getByRole("button", { name: "Specific model" }));
+    await user.selectOptions(within(editor()).getByLabelText("Worker instance"), "codex-1");
+    current = { ...MODELS, modelsRev: 3, providers: [], capabilitiesError: "T3 down" };
+    await act(async () => store.refreshModels());
+    const instance = within(editor()).getByLabelText("Worker instance");
+    expect(instance).toHaveValue("codex-1");
+    expect(within(instance).getByRole("option", { name: "Codex" })).toBeEnabled();
+    expect(within(instance).getByRole("option", { name: "Claude" })).toBeEnabled();
+    expect(within(editor()).getByLabelText("Worker model")).toHaveValue("gpt-5");
+    expect(badge("Worker")).not.toHaveAccessibleName(/unavailable/);
+  });
+
+  it("launches nothing when the issues or the choices change while the models are checked", async () => {
+    const user = userEvent.setup();
+    let models: () => Promise<ModelsData> = async () => MODELS;
+    const launch = launched([ok4]);
+    const { store } = await setup({ launch, models: vi.fn(() => models()) });
+    await user.click(top("launch"));
+    await user.type(issues(), "acme/widgets#4");
+    await user.click(onceBtn());
+    await user.click(within(editor()).getByRole("button", { name: "Specific model" }));
+    await user.selectOptions(within(editor()).getByLabelText("Ticket instance"), "codex-1");
+    for (const change of [() => user.type(issues(), "2"), () => user.click(within(editor()).getByRole("button", { name: "Pool" }))]) {
+      models = async () => signedOut;
+      await act(async () => store.refreshModels());
+      let answer: (d: ModelsData) => void = () => {};
+      models = () => new Promise((r) => (answer = r));
+      await user.click(go());
+      expect(go()).toHaveTextContent("Checking models...");
+      await change();
+      await act(async () => answer(signedOut));
+      expect(within(drawer()).getByText("The launch changed while its models were checked, so nothing launched. Press Launch to send it.")).toBeInTheDocument();
+      expect(document.getElementById("launch-once-err")).toBeNull();
+      expect(launch).not.toHaveBeenCalled();
+    }
+    await user.click(go());
+    expect(launch).toHaveBeenCalledWith(["acme/widgets#42"], { ticket: { mode: "pool", pool: "claude" } });
+  });
+
+  it("checks the models again before it refuses a clarifying answer", async () => {
+    const user = userEvent.setup();
+    let current: ModelsData = MODELS;
+    const launch = launched([{ issue: "widgets issue 4", ok: false, resolution: "clarify", question: "Which project?", options: [{ issue: "acme/widgets#4", project: "p-widgets", title: "widgets" }] }]);
+    const { store } = await setup({ launch, models: vi.fn(async () => current) });
+    await user.click(top("launch"));
+    await user.type(issues(), "widgets issue 4");
+    await user.click(onceBtn());
+    await user.click(within(editor()).getByRole("button", { name: "Specific model" }));
+    await user.selectOptions(within(editor()).getByLabelText("Ticket instance"), "codex-1");
+    await user.click(go());
+    const pick = await screen.findByRole("button", { name: "Launch acme/widgets#4 in widgets" });
+    current = signedOut;
+    await act(async () => store.refreshModels());
+    await user.click(pick);
+    expect(await within(drawer()).findByText(/^Ticket for this launch is unavailable: instance Codex cannot launch now: Provider is not authenticated\. Send the line again/)).toBeInTheDocument();
+    expect(launch).toHaveBeenCalledTimes(1);
+    current = { ...MODELS, modelsRev: 3 };
+    await user.click(pick);
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(2));
+    expect(launch).toHaveBeenLastCalledWith([{ issue: "acme/widgets#4", project: "p-widgets", modelOverrides: { ticket: { mode: "model", provider: "codex-1", model: "gpt-5" } } }]);
+  });
+
   it("refuses a clarifying answer whose pair is no longer available", async () => {
     const user = userEvent.setup();
     let current: ModelsData = MODELS;

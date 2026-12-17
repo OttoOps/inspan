@@ -1,5 +1,5 @@
 import type { LaunchModel, ModelChoice, ModelOverrides, RepoOverride } from "../api/board";
-import { asModelsData, poolInfo, providerOf, type ModelsData } from "../settings/models";
+import { asModelsData, launchLists, launchProblem, poolInfo, providerOf, type ModelsData } from "../settings/models";
 import { formatModelChoice, instanceName, matchOverrides, projectOverrides, reserveNote, sourceLabel, type ModelState } from "./refs";
 
 export type LaunchRole = "ticket" | "worker";
@@ -180,13 +180,24 @@ export function onceWire(pair: OncePair): ModelOverrides | null {
 export function onceProblem(m: LaunchModel, d: ModelsData | null): string | null {
   if (m.mode === "inherit" || !d) return null;
   if (m.mode === "pool") return (d.pools ?? []).some((p) => p.name === m.pool) ? null : `pool ${m.pool} is not configured`;
-  if (d.capabilitiesError || !Array.isArray(d.providers)) return null;
-  const prov = providerOf(d, m.provider);
+  const lists = launchLists(d)!;
+  if ((lists === d && d.capabilitiesError) || !Array.isArray(lists.providers)) return null;
+  const prov = providerOf(lists, m.provider);
   const who = instanceName(m.provider, d, true);
   if (!prov) return `instance ${who} is not available`;
+  const blocked = launchProblem(lists, m.provider);
+  if (blocked) return `instance ${blocked}`;
   const model = (prov.models ?? []).find((x) => x.id === m.model);
   if (!model) return `${who} does not offer ${m.model}`;
   if (m.effort && !(model.efforts ?? []).includes(m.effort)) return `${m.model} on ${who} does not offer effort ${m.effort}`;
+  return null;
+}
+
+export function onceRefusal(pair: ModelOverrides, d: ModelsData | null): { role: LaunchRole; why: string } | null {
+  for (const role of LAUNCH_ROLES) {
+    const why = onceProblem(pair[role] ?? INHERIT, d);
+    if (why) return { role, why };
+  }
   return null;
 }
 

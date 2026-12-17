@@ -276,6 +276,7 @@ export interface BoardStore {
   refreshFlow(options?: FlowRefresh): Promise<void>;
   refreshUsage(window?: UsageWindow): Promise<void>;
   refreshModels(): Promise<void>;
+  modelsSettled(): Promise<void>;
   acceptModels(data: ModelsView): void;
   watchFlow(): () => void;
   runAction(id: string, act: RunAct): Promise<RunReply>;
@@ -799,11 +800,39 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
   }
 
 
-  async function refreshModels(): Promise<void> {
+  let modelsLatest = 0;
+  let modelsIdle: Promise<void> | null = null;
+  let modelsWake: () => void = () => {};
+
+  function refreshModels(): Promise<void> {
+    const mine = ++modelsLatest;
+    if (!modelsIdle) modelsIdle = new Promise((r) => (modelsWake = r));
+    const idle = modelsIdle;
+    void readModels().finally(() => {
+      if (mine !== modelsLatest) return;
+      modelsIdle = null;
+      modelsWake();
+    });
+    return idle;
+  }
+
+  function modelsSettled(): Promise<void> {
+    return modelsIdle ?? Promise.resolve();
+  }
+
+  function withKnown(data: ModelsView): ModelsView {
+    const cur = state.models.data;
+    if (!data.capabilitiesError || !cur) return data;
+    const lists = cur as ModelsView & { providers?: unknown; knownProviders?: unknown };
+    const known = lists.capabilitiesError ? lists.knownProviders : lists.providers;
+    return Array.isArray(known) ? ({ ...data, knownProviders: known } as ModelsView) : data;
+  }
+
+  async function readModels(): Promise<void> {
     modelsRetryAt = null;
     const kept = state.models.data?.instanceLabels;
     await load("models", () =>
-      options.api.models().then((m) => (m.capabilitiesError && !Object.keys(m.instanceLabels ?? {}).length && kept ? { ...m, instanceLabels: kept } : m)),
+      options.api.models().then((m) => withKnown(m.capabilitiesError && !Object.keys(m.instanceLabels ?? {}).length && kept ? { ...m, instanceLabels: kept } : m)),
     );
     const failed = state.models.error !== null || !!state.models.data?.capabilitiesError;
     modelsRetryAt = failed ? now() + MODELS_RETRY_MS : null;
@@ -812,7 +841,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
   function acceptModels(data: ModelsView): void {
     const cur = state.models.data;
     const older = cur && sessionOf(cur) === sessionOf(data) && typeof cur.modelsRev === "number" && typeof data.modelsRev === "number" && cur.modelsRev > data.modelsRev;
-    if (!older) set({ models: { data, at: now(), error: null, loading: false } });
+    if (!older) set({ models: { data: withKnown(data), at: now(), error: null, loading: false } });
   }
 
   function clearLayoutsRetry(): void {
@@ -978,6 +1007,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     refreshFlow,
     refreshUsage,
     refreshModels,
+    modelsSettled,
     acceptModels,
     watchFlow() {
       flowWatchers += 1;

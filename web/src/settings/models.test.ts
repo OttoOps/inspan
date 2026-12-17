@@ -6,6 +6,8 @@ import {
   effortChoice,
   formValid,
   latestModels,
+  launchProblems,
+  launchProviderChoice,
   modelChoice,
   modelsErrors,
   overrideLines,
@@ -15,6 +17,7 @@ import {
   providerChoice,
   savePayload,
   settle,
+  settleLaunch,
   syncForm,
   type ModelsData,
 } from "./models";
@@ -79,6 +82,44 @@ describe("settle", () => {
     expect(settle(D, { ...f, model: "sonnet" })).toMatchObject({ model: "sonnet", effort: "" });
     expect(settle(D, { ...f, provider: "bare-1" })).toMatchObject({ provider: "bare-1", model: "", effort: "" });
     expect(settle(D, { ...f, provider: "gone" })).toMatchObject({ provider: "claude-1" });
+  });
+});
+
+describe("launch eligibility", () => {
+  const blocked = (why: Record<string, string>): ModelsData => ({ ...D, providers: D.providers!.map((p) => ({ ...p, launchProblem: why[p.id] ?? null })) });
+  const d = blocked({ "claude-1": "Provider is not authenticated.", "bare-1": "" });
+
+  it("marks and disables the instances that cannot launch, for a launch only", () => {
+    expect(launchProviderChoice(d)).toEqual({
+      options: [
+        { value: "claude-1", label: "Claude (unavailable)", disabled: true },
+        { value: "codex-1", label: "Codex" },
+        { value: "bare-1", label: "bare-1 (unavailable)", disabled: true },
+      ],
+      disabled: false,
+    });
+    expect(providerChoice(d)).toEqual(providerChoice(D));
+    expect(launchProviderChoice(D)).toEqual(providerChoice(D));
+    expect(launchProviderChoice({})).toEqual(providerChoice({}));
+  });
+
+  it("gives each reason, and says so when T3 gives none", () => {
+    expect(launchProblems(d)).toEqual([
+      { id: "claude-1", text: "Claude cannot launch now: Provider is not authenticated" },
+      { id: "bare-1", text: "bare-1 cannot launch now" },
+    ]);
+    expect(launchProblems(D)).toEqual([]);
+    expect(launchProblems(null)).toEqual([]);
+  });
+
+  it("starts a launch on an instance that can launch, and keeps the saved one when none can", () => {
+    const saved = { ...BLANK_FORM, provider: "claude-1", model: "opus", effort: "high" };
+    expect(settleLaunch(d, saved)).toMatchObject({ provider: "codex-1", model: "gpt", effort: "" });
+    expect(settleLaunch(D, saved)).toEqual(settle(D, saved));
+    expect(settleLaunch(blocked({ "claude-1": "a", "codex-1": "b", "bare-1": "c" }), saved)).toMatchObject({ provider: "claude-1", model: "opus", effort: "high" });
+    expect(settle(d, saved)).toEqual(settle(D, saved));
+    const empty = { ...d, providers: [{ id: "empty-1", models: [] }, ...d.providers!] };
+    expect(settleLaunch(empty, saved)).toMatchObject({ provider: "codex-1", model: "gpt" });
   });
 });
 
