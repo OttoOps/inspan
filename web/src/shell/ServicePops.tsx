@@ -8,6 +8,8 @@ import { useOptionalComposer, type ComposerApi } from "../launch/ComposerProvide
 import { useBoard, useBoardStore } from "../store/react";
 import type { BoardStore } from "../store/store";
 import type { PrefStorage } from "../theme/prefs";
+import type { Dictation } from "../voice/dictation";
+import { useOptionalDictation } from "../voice/Voice";
 import { CopyButton, escapeCloses, useOutside } from "./popover";
 import {
   driftOf,
@@ -60,25 +62,39 @@ export const AUTO_RELOAD_RETRY_MS = 2000;
 
 const EDITING = "input, textarea, select, [contenteditable]";
 const OPEN_DIALOG = 'dialog[open], [role="dialog"]:not([hidden])';
+const TEXT_FIELD = ["textarea", ...["", "text", "search", "url", "email", "number", "tel", "password"].map((t) => (t ? `input[type="${t}"]` : "input:not([type])")), '[contenteditable]:not([contenteditable="false"])']
+  .map((f) => `${f}:not([readonly]):not([disabled])`)
+  .join(", ");
 
-function unsavedWork(store: BoardStore, composer: ComposerApi | null): boolean {
+interface Keepers {
+  reload: () => void;
+  composer: ComposerApi | null;
+  dictation: Dictation | null;
+}
+
+function typedText(): boolean {
+  return [...document.querySelectorAll(TEXT_FIELD)].some((f) => (f instanceof HTMLInputElement || f instanceof HTMLTextAreaElement ? f.value : (f.textContent ?? "")).trim() !== "");
+}
+
+function unsavedWork(store: BoardStore, { composer, dictation }: Keepers): boolean {
   const leave = new Event("beforeunload", { cancelable: true });
   window.dispatchEvent(leave);
   if (leave.defaultPrevented) return true;
   const at = document.activeElement;
   if (at instanceof Element && at.closest(EDITING)) return true;
-  if (document.querySelector(OPEN_DIALOG)) return true;
+  if (document.querySelector(OPEN_DIALOG) || typedText()) return true;
   if (store.hasDrafts()) return true;
+  if (dictation && Object.values(dictation.getSnapshot().notes).some((n) => n.retry !== null)) return true;
   return composer !== null && (composer.drafts.launch.trim() !== "" || composer.drafts.ask.trim() !== "");
 }
 
-function useAutoReload(target: string | null, session: SessionStore | null, reload: () => void, store: BoardStore, composer: ComposerApi | null): void {
-  const latest = useRef({ reload, composer });
-  latest.current = { reload, composer };
+function useAutoReload(target: string | null, session: SessionStore | null, store: BoardStore, keepers: Keepers): void {
+  const latest = useRef(keepers);
+  latest.current = keepers;
   useEffect(() => {
-    if (!target || reloadedFor(session) === target) return;
+    if (!target || reloadedFor(session).includes(target)) return;
     const attempt = () => {
-      if (unsavedWork(store, latest.current.composer)) return false;
+      if (unsavedWork(store, latest.current)) return false;
       if (markReloaded(session, target)) latest.current.reload();
       return true;
     };
@@ -150,6 +166,7 @@ export interface UpdateButtonProps {
 export function UpdateButton({ storage, session: sessionProp, reload = reloadPage }: UpdateButtonProps) {
   const store = useBoardStore();
   const composer = useOptionalComposer();
+  const dictation = useOptionalDictation();
   const [session] = useState(() => (sessionProp === undefined ? sessionStore() : sessionProp));
   const service = useBoard((s) => s.board?.service);
   const auth = useBoard((s) => s.auth);
@@ -249,9 +266,10 @@ export function UpdateButton({ storage, session: sessionProp, reload = reloadPag
   useEffect(() => {
     if (current) forgetReloaded(session);
   }, [current, session]);
-  const reloadTarget = view?.kind === "reload" && !inFlight && !offline ? view.version : null;
-  useAutoReload(reloadTarget, session, reload, store, composer);
-  const reloadedOnce = view?.kind === "reload" && reloadedFor(session) === view.version;
+  const updating = live !== null && !updateFinished(live);
+  const reloadTarget = view?.kind === "reload" && !updating && !offline ? view.version : null;
+  useAutoReload(reloadTarget, session, store, { reload, composer, dictation });
+  const reloadedOnce = view?.kind === "reload" && reloadedFor(session).includes(view.version);
 
   const fresh = found?.kind === "offer" ? found.latest : "";
   useEffect(() => {

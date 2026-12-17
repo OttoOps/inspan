@@ -19,19 +19,20 @@ export function sessionStore(): SessionStore | null {
   }
 }
 
-export function reloadedFor(session: SessionStore | null): string | null {
+export function reloadedFor(session: SessionStore | null): string[] {
   try {
-    return session?.getItem(UPDATE_RELOADED_KEY) ?? null;
+    return (session?.getItem(UPDATE_RELOADED_KEY) ?? "").split(" ").filter(Boolean);
   } catch {
-    return null;
+    return [];
   }
 }
 
 export function markReloaded(session: SessionStore | null, version: string): boolean {
   if (!session) return false;
+  const seen = [...new Set([...reloadedFor(session), version])].join(" ");
   try {
-    session.setItem(UPDATE_RELOADED_KEY, version);
-    return session.getItem(UPDATE_RELOADED_KEY) === version;
+    session.setItem(UPDATE_RELOADED_KEY, seen);
+    return session.getItem(UPDATE_RELOADED_KEY) === seen;
   } catch {
     return false;
   }
