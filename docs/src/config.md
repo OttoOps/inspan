@@ -1390,9 +1390,11 @@ leaves it `partial`, so no caller takes it as "no more children".
 A Jira Cloud description comes as Atlassian Document Format, which the read
 flattens to text with `#` headings, list markers, inline code in backticks
 and each block card on its own line. A code block adds nothing to the graph,
-except one with no language whose first line is a Flow heading. That is what
-Jira makes of a wiki Flow block kept in `{noformat}`, so the parser reads it as
-one.
+except one with no language whose first line is a Flow heading and whose text
+holds no `{noformat}`. That is what Jira makes of a wiki Flow block kept in
+`{noformat}`, so the parser reads it as one. A block that mentions `{noformat}`
+can't have come from wiki markup, since that word would have closed the block,
+so it stays code.
 An answer a Jira connector gave an earlier inspan was flattened the old way,
 so the first read after an upgrade drops it and asks the connector again.
 
