@@ -3,6 +3,47 @@ import type { UpdateProgress } from "../api/generated/UpdateProgress";
 import type { UpdateStage } from "../api/generated/UpdateStage";
 
 export const UPDATE_HIDDEN_KEY = "t3board.update.hidden";
+export const UPDATE_RELOADED_KEY = "t3board.update.reloaded";
+
+export interface SessionStore {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+export function sessionStore(): SessionStore | null {
+  try {
+    return window.sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
+export function reloadedFor(session: SessionStore | null): string | null {
+  try {
+    return session?.getItem(UPDATE_RELOADED_KEY) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function markReloaded(session: SessionStore | null, version: string): boolean {
+  if (!session) return false;
+  try {
+    session.setItem(UPDATE_RELOADED_KEY, version);
+    return session.getItem(UPDATE_RELOADED_KEY) === version;
+  } catch {
+    return false;
+  }
+}
+
+export function forgetReloaded(session: SessionStore | null): void {
+  try {
+    session?.removeItem(UPDATE_RELOADED_KEY);
+  } catch {
+    return;
+  }
+}
 
 type Obj = { [key: string]: JsonValue | undefined };
 

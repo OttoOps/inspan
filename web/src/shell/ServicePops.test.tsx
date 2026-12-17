@@ -1,29 +1,31 @@
-import { screen, within } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { BoardApi } from "../api/board";
 import { ApiError } from "../api/errors";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import type { UpdateProgress } from "../api/generated/UpdateProgress";
 import { boardState } from "../test/fixtures";
 import { memoryStorage, renderWithStore } from "./harness";
-import { driftOf, UPDATE_HIDDEN_KEY, updateProgress, updateRefusal } from "./service";
-import { DriftButton, UpdateButton } from "./ServicePops";
+import { driftOf, UPDATE_HIDDEN_KEY, UPDATE_RELOADED_KEY, updateProgress, updateRefusal } from "./service";
+import { AUTO_RELOAD_RETRY_MS, DriftButton, UpdateButton } from "./ServicePops";
 
 const service = boardState().service;
 const offer = { current: "0.35.0", latest: "0.36.0", available: true, notes: "https://example.test/releases/tag/v0.36.0", command: "inspan update" };
 
-function renderPops(storage = memoryStorage(), api: Partial<BoardApi> = {}) {
+function renderPops(storage = memoryStorage(), api: Partial<BoardApi> = {}, session = memoryStorage()) {
+  const reload = vi.fn();
   const out = renderWithStore(
     <>
-      <UpdateButton storage={storage} />
+      <UpdateButton storage={storage} session={session} reload={reload} />
       <DriftButton />
       <p>Elsewhere</p>
+      <input aria-label="Draft" />
     </>,
     { api },
   );
   const emit = (patch: Partial<typeof service>) => out.emit({ service: { ...service, ...patch } });
-  return { ...out, emit, storage };
+  return { ...out, emit, storage, session, reload };
 }
 
 describe("Update button", () => {
@@ -509,5 +511,116 @@ describe("driftOf", () => {
     expect(setup?.lines).toEqual(["The filed-issue rule is missing or out of date.", "Setup has a new slot to pick: models."]);
     expect(of({ problem: "bad json", fixes: ["inspan config edit"] })?.label).toBe("Workflow config ignored");
     expect(of({})).toBeNull();
+  });
+});
+
+describe("Auto-reload after an update", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const done = { current: "0.36.0", latest: "0.36.0", available: false, progress: progress({ stage: "done" }) };
+
+  it("reloads the board once the update is done and the service runs the new version", async () => {
+    const { emit, reload, session } = renderPops();
+    await emit({ update: { ...offer, progress: progress({ stage: "restarting" }) } });
+    await emit({ version: "0.36.0", update: { ...offer, progress: progress({ stage: "restarting" }) } });
+    expect(reload).not.toHaveBeenCalled();
+    await emit({ version: "0.36.0", update: done });
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(session.data.get(UPDATE_RELOADED_KEY)).toBe("0.36.0");
+    await emit({ version: "0.36.0", update: done });
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("reloads after an update run in a terminal, with no update record", async () => {
+    const { emit, reload } = renderPops();
+    await emit({ update: null });
+    await emit({ version: "0.36.0", update: null });
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not reload again when the reloaded page still came from the old version", async () => {
+    const meta = document.createElement("meta");
+    meta.name = "inspan-version";
+    meta.content = "0.35.0";
+    document.head.append(meta);
+    onTestFinished(() => meta.remove());
+    const { emit, reload, session } = renderPops(memoryStorage(), {}, memoryStorage({ [UPDATE_RELOADED_KEY]: "0.36.0" }));
+    await emit({ version: "0.36.0", update: done });
+    expect(reload).not.toHaveBeenCalled();
+    expect(session.data.get(UPDATE_RELOADED_KEY)).toBe("0.36.0");
+    const btn = screen.getByRole("button", { name: "Reload for 0.36.0" });
+    expect(btn).toHaveAttribute("title", expect.stringContaining("the board reloaded itself once and still got the page from 0.35.0"));
+    await userEvent.setup().click(btn);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("reloads for a later version after an earlier guard, and forgets the guard once the page matches", async () => {
+    const { emit, reload, session } = renderPops(memoryStorage(), {}, memoryStorage({ [UPDATE_RELOADED_KEY]: "0.34.0" }));
+    await emit({ update: null });
+    expect(session.data.has(UPDATE_RELOADED_KEY)).toBe(false);
+    await emit({ version: "0.36.0", update: done });
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not reload when it cannot record the reload", async () => {
+    const broken = { getItem: () => null, setItem: () => { throw new Error("quota"); }, removeItem: () => {} };
+    const reload = vi.fn();
+    const out = renderWithStore(<UpdateButton storage={memoryStorage()} session={broken} reload={reload} />);
+    await out.emit({ service: { ...service, update: null } });
+    await out.emit({ service: { ...service, version: "0.36.0", update: done } });
+    expect(reload).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Reload for 0.36.0" })).toBeInTheDocument();
+  });
+
+  it("waits while the board is offline", async () => {
+    const { emit, reload, sources } = renderPops();
+    await emit({ update: null });
+    await act(async () => {
+      sources.last().emit("state", boardState({ service: { ...service, version: "0.36.0", update: done } }));
+      sources.last().fail();
+    });
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("holds while a field has focus, and reloads once it loses it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { emit, reload } = renderPops();
+    await emit({ update: null });
+    const field = screen.getByRole("textbox", { name: "Draft" });
+    field.focus();
+    await emit({ version: "0.36.0", update: done });
+    await act(async () => vi.advanceTimersByTime(AUTO_RELOAD_RETRY_MS * 2));
+    expect(reload).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Reload for 0.36.0" })).toBeInTheDocument();
+    field.blur();
+    await act(async () => vi.advanceTimersByTime(AUTO_RELOAD_RETRY_MS));
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("holds while the page would warn before leaving, or keeps a reply draft", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { emit, reload, store } = renderPops();
+    let busy = true;
+    const veto = (e: Event) => {
+      if (busy) e.preventDefault();
+    };
+    window.addEventListener("beforeunload", veto);
+    try {
+      await emit({ update: null });
+      await emit({ version: "0.36.0", update: done });
+      await act(async () => vi.advanceTimersByTime(AUTO_RELOAD_RETRY_MS * 2));
+      expect(reload).not.toHaveBeenCalled();
+      busy = false;
+      store.setDraft("card\u0000k", "half a reply");
+      await act(async () => vi.advanceTimersByTime(AUTO_RELOAD_RETRY_MS * 2));
+      expect(reload).not.toHaveBeenCalled();
+      store.setDraft("card\u0000k", "");
+      await act(async () => vi.advanceTimersByTime(AUTO_RELOAD_RETRY_MS));
+      expect(reload).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener("beforeunload", veto);
+    }
   });
 });
