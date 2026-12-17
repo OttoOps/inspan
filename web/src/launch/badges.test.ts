@@ -3,7 +3,7 @@ import { choice, role, target } from "../test/launchOverrides";
 import type { RepoOverride } from "../api/board";
 import type { ModelsData } from "../settings/models";
 import { sourceLabel } from "./refs";
-import { badgeSummary, launchBadge, launchBadges, NO_ONCE, onceLine, onceProblem, onceRoles, onceSummary, onceWire, shortModel, type OncePair } from "./badges";
+import { badgeSummary, launchBadge, launchBadges, NO_ONCE, onceLine, onceProblem, onceRefusal, onceRoles, onceSummary, onceWire, shortModel, type OncePair } from "./badges";
 
 const models = (over: Partial<ModelsData> = {}): ModelsData => ({
   instanceLabels: { "claude-1": "Claude", "codex-1": "Codex" },
@@ -321,6 +321,30 @@ describe("this launch only", () => {
     expect(onceProblem({ mode: "model", provider: "lost-1", model: "gpt-5" }, withProviders({ capabilitiesError: "T3 down" }))).toBeNull();
     expect(onceProblem({ mode: "model", provider: "lost-1", model: "gpt-5" }, models())).toBeNull();
     expect(onceProblem(codex.worker, null)).toBeNull();
+  });
+
+  it("names why an instance cannot launch, ahead of its model and effort", () => {
+    const d = withProviders({
+      providers: [
+        { id: "claude-1", launchProblem: null, models: [{ id: "claude-opus-5-5", efforts: ["high"] }] },
+        { id: "codex-1", launchProblem: "Provider is not authenticated.", models: [{ id: "gpt-5", efforts: ["medium"] }] },
+      ],
+    });
+    const why = "instance Codex cannot launch now: Provider is not authenticated";
+    expect(onceProblem(codex.worker, d)).toBe(why);
+    expect(onceProblem({ mode: "model", provider: "codex-1", model: "gpt-9", effort: "max" }, d)).toBe(why);
+    expect(onceProblem({ mode: "model", provider: "claude-1", model: "claude-opus-5-5" }, d)).toBeNull();
+    expect(onceRefusal(codex, d)).toEqual({ role: "worker", why });
+    expect(onceRefusal(codex, withProviders())).toBeNull();
+    expect(onceRefusal({}, d)).toBeNull();
+    const down = withProviders({ providers: [], capabilitiesError: "T3 down" });
+    expect(onceProblem(codex.worker, { ...down, knownProviders: d.providers })).toBe(why);
+    expect(onceProblem(codex.worker, { ...down, knownProviders: withProviders().providers })).toBeNull();
+    expect(onceProblem(codex.worker, down)).toBeNull();
+    expect(onceProblem({ mode: "pool", pool: "gone" }, { ...down, knownProviders: d.providers })).toBe("pool gone is not configured");
+    const [, worker] = launchBadges([], none, ready(d), codex);
+    expect(worker).toMatchObject({ summary: "unavailable", status: "error", temp: true });
+    expect(worker!.tip).toContain(`Unavailable: ${why}`);
   });
 
   it("marks only the temporary role, with what it replaces and that settings stay", () => {

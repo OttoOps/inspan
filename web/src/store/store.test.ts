@@ -1472,6 +1472,43 @@ describe("new issue actions", () => {
     await expect(store.issueAction({ kind: "dismiss", id: "n1" })).rejects.toThrow("already dismissed");
   });
 
+  it("settles a models refresh only with the newest read, when reads overlap, even if an older one never answers", async () => {
+    const replies: ((v: ModelsView) => void)[] = [];
+    const models = vi.fn(() => new Promise<ModelsView>((r) => replies.push(r)));
+    const { store } = setup({ api: { models } });
+    let done = false;
+    const first = store.refreshModels().then(() => (done = true));
+    const second = store.refreshModels();
+    const third = store.refreshModels();
+    replies[0]!({ modelsRev: 1, instanceLabels: {} } as ModelsView);
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    expect(done).toBe(false);
+    replies[2]!({ modelsRev: 3, instanceLabels: {} } as ModelsView);
+    await Promise.all([first, second, third, store.modelsSettled()]);
+    expect(store.getState().models.data?.modelsRev).toBe(3);
+  });
+
+  it("keeps the last readable provider list beside a reply that could not read T3", async () => {
+    const providers = [{ id: "codex-1", launchProblem: "Provider is not authenticated.", models: [] }];
+    const replies: ModelsView[] = [
+      { modelsRev: 1, providers } as ModelsView,
+      { modelsRev: 2, providers: [], capabilitiesError: "T3 down" } as ModelsView,
+      { modelsRev: 3, providers: [], capabilitiesError: "still down" } as ModelsView,
+      { modelsRev: 4, providers: [] } as ModelsView,
+    ];
+    const { store } = setup({ api: { models: vi.fn(async () => replies.shift()!) } });
+    const known = () => (store.getState().models.data as { knownProviders?: unknown }).knownProviders;
+    await store.refreshModels();
+    expect(known()).toBeUndefined();
+    await store.refreshModels();
+    expect(known()).toEqual(providers);
+    store.acceptModels({ modelsRev: 3, providers: [], capabilitiesError: "still down" } as ModelsView);
+    expect(known()).toEqual(providers);
+    await store.refreshModels();
+    await store.refreshModels();
+    expect(known()).toBeUndefined();
+  });
+
   it("takes a saved models reply unless the snapshot holds a newer revision of the same session", async () => {
     const models = vi.fn(async () => ({ modelsRev: 3, modelsSession: "s1", instanceLabels: {} }) as ModelsView);
     const { store } = setup({ api: { models } });

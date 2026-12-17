@@ -12,6 +12,7 @@ export interface Provider {
   driver?: string | null;
   name?: string | null;
   models?: ProviderModel[] | null;
+  launchProblem?: string | null;
 }
 
 export interface PoolMember {
@@ -32,6 +33,7 @@ export interface Pool {
 
 export interface ModelsData extends ModelsView {
   providers?: Provider[] | null;
+  knownProviders?: Provider[] | null;
   pools?: Pool[] | null;
   modelsSession?: string | null;
 }
@@ -71,6 +73,7 @@ export const BLANK_FORM: PickerForm = { mode: "model", provider: "", model: "", 
 export interface Option {
   value: string;
   label: string;
+  disabled?: boolean;
 }
 
 export interface Choice {
@@ -100,6 +103,32 @@ export function providerChoice(d: ModelsData | null): Choice {
   return { options: providers.map((p) => ({ value: p.id, label: instanceName(p.id, d, true) })), disabled: false };
 }
 
+const canLaunch = (p: Provider) => typeof p.launchProblem !== "string";
+
+export function launchLists(d: ModelsData | null): ModelsData | null {
+  return d?.capabilitiesError && d.knownProviders ? { ...d, providers: d.knownProviders } : d;
+}
+
+export function launchProblem(d: ModelsData | null, provider: string): string | null {
+  const prov = providerOf(d, provider);
+  if (!prov || canLaunch(prov)) return null;
+  const why = (prov.launchProblem ?? "").trim().replace(/\.+$/, "");
+  return `${instanceName(prov.id, d, true)} cannot launch now${why ? `: ${why}` : ""}`;
+}
+
+export function launchProblems(d: ModelsData | null): { id: string; text: string }[] {
+  return list(d?.providers).flatMap((p) => {
+    const text = launchProblem(d, p.id);
+    return text === null ? [] : [{ id: p.id, text }];
+  });
+}
+
+export function launchProviderChoice(d: ModelsData | null): Choice {
+  const blocked = new Set(launchProblems(d).map((p) => p.id));
+  const all = providerChoice(d);
+  return { ...all, options: all.options.map((o) => (blocked.has(o.value) ? { ...o, label: `${o.label} (unavailable)`, disabled: true } : o)) };
+}
+
 export function modelChoice(d: ModelsData | null, provider: string): Choice {
   const prov = providerOf(d, provider);
   const models = list(prov?.models);
@@ -126,6 +155,11 @@ export function settle(d: ModelsData | null, want: PickerForm): PickerForm {
   const effort = pick(effortChoice(modelOf(d, provider, model)).options, want.effort);
   const pool = pick(poolChoice(d).options, want.pool);
   return { mode: want.mode, provider, model, effort, pool };
+}
+
+export function settleLaunch(d: ModelsData | null, want: PickerForm): PickerForm {
+  const ready = list(d?.providers).filter((p) => canLaunch(p) && list(p.models).length);
+  return settle(d && ready.length ? { ...d, providers: ready } : d, want);
 }
 
 export function configForm(cfg: ModelChoice | null | undefined): PickerForm {

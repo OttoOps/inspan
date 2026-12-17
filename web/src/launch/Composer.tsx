@@ -7,12 +7,12 @@ import { Markdown } from "../panes/Markdown";
 import { mdBlocks } from "../panes/markdown";
 import { plain, safeUrl } from "../panes/needs";
 import { ThreadLink } from "../panes/NeedsYou";
-import { asModelsData, BLANK_FORM, configForm, effortChoice, modelChoice, modelOf, pick, poolChoice, poolInfo, providerChoice, settle, type Choice, type ModelsData, type PickerForm } from "../settings/models";
+import { asModelsData, BLANK_FORM, configForm, effortChoice, launchLists, launchProblems, launchProviderChoice, modelChoice, modelOf, pick, poolChoice, poolInfo, settle, settleLaunch, type Choice, type ModelsData, type PickerForm } from "../settings/models";
 import { useOptionalSettings } from "../settings/SettingsProvider";
 import { useBoard, useBoardStore } from "../store/react";
 import { DictBox, MicButton, useDictation, useDictSlot } from "../voice/Voice";
 import { hasNonGithub, launchPayload, launchSaid, SLOTS, useComposer, type ComposerMode, type OutRow } from "./ComposerProvider";
-import { INHERIT, LAUNCH_ROLES, launchBadges, onceLine, onceProblem, onceRoles, onceWire, type Badge, type LaunchRole, type OncePair } from "./badges";
+import { INHERIT, LAUNCH_ROLES, launchBadges, onceLine, onceProblem, onceRefusal, onceRoles, onceWire, type Badge, type LaunchRole, type OncePair } from "./badges";
 import { askModelLine, instanceName, launchEntries, launchRef, projectOptions, sourceLabel, unresolvedRefs, type ModelPart, type ModelState } from "./refs";
 import "./composer.css";
 
@@ -185,6 +185,10 @@ function scopeText(pair: OncePair, count: number): string {
   return `This launch only${count > 1 ? `, for all ${count} issues` : ""}: ${roles.join(" and ")}. Saved settings stay as they are.`;
 }
 
+function refusalText(r: NonNullable<ReturnType<typeof onceRefusal>>, next = "Pick another or reset it before launching."): string {
+  return `${ROLE_NAME[r.role]} for this launch is unavailable: ${r.why}. ${next}`;
+}
+
 function onceForm(m: LaunchModel, base: ModelsData[LaunchRole] | null | undefined): PickerForm {
   if (m.mode === "model") return { ...BLANK_FORM, provider: m.provider, model: m.model, effort: m.effort ?? "" };
   return configForm(base);
@@ -205,13 +209,13 @@ function keep(choice: Choice, value: string, label: string, blank?: string): Cho
   return { options: [...rest, { value, label: `${label} (unavailable)` }], disabled: false };
 }
 
-function OnceField({ id, label, choice, value, onChange }: { id: string; label: string; choice: Choice; value: string; onChange: (v: string) => void }) {
+function OnceField({ id, label, choice, value, note, onChange }: { id: string; label: string; choice: Choice; value: string; note?: string; onChange: (v: string) => void }) {
   return (
     <div className="lo-field">
       <label htmlFor={id}>{label}</label>
-      <select id={id} value={value} disabled={choice.disabled} onChange={(e) => onChange(e.target.value)}>
+      <select id={id} value={value} disabled={choice.disabled} aria-describedby={note} onChange={(e) => onChange(e.target.value)}>
         {choice.options.map((o) => (
-          <option key={o.value} value={o.value}>
+          <option key={o.value} value={o.value} disabled={o.disabled}>
             {o.label}
           </option>
         ))}
@@ -222,13 +226,14 @@ function OnceField({ id, label, choice, value, onChange }: { id: string; label: 
 
 function OnceEditor({ badges, models, role, setRole, onDone }: { badges: Badge[]; models: ModelState; role: LaunchRole; setRole: (r: LaunchRole) => void; onDone: () => void }) {
   const c = useComposer();
-  const d = asModelsData(models.data);
+  const d = launchLists(asModelsData(models.data));
   const m = c.once[role];
   const name = ROLE_NAME[role];
   const base = d?.[role];
-  const providers = providerChoice(d);
+  const providers = launchProviderChoice(d);
   const pools = poolChoice(d);
   const problem = onceProblem(m, d);
+  const blocked = m.mode === "model" ? launchProblems(d).filter((p) => p.id !== m.provider) : [];
   const normal = badges.find((b) => b.role === role);
   const inherit = useRef<HTMLButtonElement>(null);
   const set = (next: LaunchModel) => c.setOnce(role, next);
@@ -236,7 +241,7 @@ function OnceEditor({ badges, models, role, setRole, onDone }: { badges: Badge[]
     if (mode === m.mode) return;
     if (mode === "inherit") return set(INHERIT);
     if (mode === "pool") return set({ mode: "pool", pool: pick(pools.options, base?.mode === "pool" ? (base.pool ?? "") : "") });
-    set(asModel(settle(d, onceForm(m, base))));
+    set(asModel(settleLaunch(d, onceForm(m, base))));
   };
   const mode = (value: LaunchModel["mode"], label: string, off: boolean) => (
     <button ref={value === "inherit" ? inherit : undefined} type="button" className="cmp-btn" aria-pressed={m.mode === value} disabled={off && m.mode !== value} onClick={() => toMode(value)}>
@@ -303,6 +308,7 @@ function OnceEditor({ badges, models, role, setRole, onDone }: { badges: Badge[]
             label={`${name} instance`}
             choice={keep(providers, m.provider, instanceName(m.provider, d, true))}
             value={m.provider}
+            note={blocked.length ? "launch-once-blocked" : undefined}
             onChange={(v) => set(asModel(settle(d, { ...BLANK_FORM, provider: v })))}
           />
           <OnceField
@@ -319,6 +325,13 @@ function OnceEditor({ badges, models, role, setRole, onDone }: { badges: Badge[]
             value={m.effort ?? ""}
             onChange={(v) => set({ mode: "model", provider: m.provider, model: m.model, ...(v ? { effort: v } : {}) })}
           />
+        </div>
+      ) : null}
+      {blocked.length ? (
+        <div className="lo-note" id="launch-once-blocked">
+          {blocked.map((p) => (
+            <p key={p.id}>{`${p.text}.`}</p>
+          ))}
         </div>
       ) : null}
       {problem ? <p className="lo-msg bad">{`Unavailable: ${problem}. Pick another or reset ${name}.`}</p> : null}
@@ -492,7 +505,7 @@ function LaunchForm({ hidden }: { hidden: boolean }) {
   const store = useBoardStore();
   const dict = useDictation();
   const models = useModels();
-  const [busy, setBusy] = useState<"" | "loading" | "launching">("");
+  const [busy, setBusy] = useState<"" | "loading" | "checking" | "launching">("");
   const [err, setErr] = useState("");
   const draft = c.drafts.launch;
   const field = useField(draft, (v) => c.setDraft("launch", v));
@@ -509,12 +522,15 @@ function LaunchForm({ hidden }: { hidden: boolean }) {
   }, [c.picks, refs, projects]);
   const [editing, setEditing] = useState(false);
   const [onceRole, setOnceRole] = useState<LaunchRole>("ticket");
-  const [onceErr, setOnceErr] = useState("");
+  const [refused, setRefused] = useState<OncePair | null>(null);
   const [held, setHeld] = useState("");
   const toggler = useRef<HTMLButtonElement>(null);
   const onceNow = useRef(c.once);
   onceNow.current = c.once;
+  const picksNow = useRef(c.picks);
+  picksNow.current = c.picks;
   const owed = useRef<{ once: OncePair; edited: boolean } | null>(null);
+
   const capture = (): Sent => {
     const o = owed.current;
     owed.current = null;
@@ -527,7 +543,6 @@ function LaunchForm({ hidden }: { hidden: boolean }) {
   useEffect(() => {
     if (owed.current) owed.current.edited = true;
   }, [draft, c.picks]);
-  useEffect(() => setOnceErr(""), [c.once, models.data]);
   useEffect(() => {
     if (c.open) return;
     setEditing(false);
@@ -559,18 +574,28 @@ function LaunchForm({ hidden }: { hidden: boolean }) {
       c.announce(text);
       return;
     }
-    const blocked = onceRoles(once)
-      .map((r) => [r, onceProblem(once[r], asModelsData(store.getState().models.data))] as const)
-      .find(([, why]) => why);
-    if (blocked) {
-      const text = `${ROLE_NAME[blocked[0]]} for this launch is unavailable: ${blocked[1]}. Pick another or reset it before launching.`;
-      c.announce(text, true);
-      if (onceNow.current === once) {
-        setOnceErr(text);
-        setOnceRole(blocked[0]);
-        setEditing(true);
+    const first = onceRefusal(once, asModelsData(store.getState().models.data));
+    if (first || (onceRoles(once).length && store.getState().models.loading)) {
+      setBusy("checking");
+      try {
+        await (first ? store.refreshModels() : store.modelsSettled());
+      } finally {
+        setBusy("");
       }
-      return;
+      if (onceNow.current !== once || picksNow.current !== c.picks || (field.el.current?.value ?? now) !== now) {
+        const text = "The launch changed while its models were checked, so nothing launched. Press Launch to send it.";
+        setHeld(text);
+        c.announce(text);
+        return;
+      }
+      const still = onceRefusal(once, asModelsData(store.getState().models.data));
+      if (still) {
+        c.announce(refusalText(still), true);
+        setRefused(once);
+        setOnceRole(still.role);
+        setEditing(true);
+        return;
+      }
     }
     const pair: ModelOverrides | null = onceWire(once);
     const other = hasNonGithub(issues);
@@ -630,6 +655,7 @@ function LaunchForm({ hidden }: { hidden: boolean }) {
 
   const badges = launchBadges(refs, picks, models, c.once);
   const scope = scopeText(c.once, refs.length);
+  const refusal = refused === c.once ? onceRefusal(c.once, asModelsData(models.data)) : null;
 
   const keys = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) {
@@ -664,7 +690,7 @@ function LaunchForm({ hidden }: { hidden: boolean }) {
         <div className="cmp-acts">
           <MicButton slot={SLOTS.launch} label="Dictate issues to launch" />
           <button ref={go} type="submit" className="cmp-go" id="launch-btn" disabled={!!busy} aria-describedby={scope ? "launch-once-scope" : undefined}>
-            {busy === "loading" ? "Loading projects..." : busy === "launching" ? "Launching..." : "Launch"}
+            {busy === "loading" ? "Loading projects..." : busy === "checking" ? "Checking models..." : busy === "launching" ? "Launching..." : "Launch"}
           </button>
         </div>
       </div>
@@ -688,7 +714,10 @@ function LaunchForm({ hidden }: { hidden: boolean }) {
         once={{
           editing,
           toggler,
-          toggle: () => setEditing((v) => !v),
+          toggle: () => {
+            if (!editing) void store.refreshModels();
+            setEditing(!editing);
+          },
         }}
       />
       {scope ? (
@@ -697,9 +726,9 @@ function LaunchForm({ hidden }: { hidden: boolean }) {
           {scope}
         </p>
       ) : null}
-      {onceErr ? (
+      {refusal ? (
         <p className="lp-msg bad" id="launch-once-err">
-          {onceErr}
+          {refusalText(refusal)}
         </p>
       ) : null}
       {editing ? (
@@ -864,16 +893,21 @@ function ClarifyRow({ row }: { row: Extract<OutRow, { k: "clarify" }> }) {
   const [err, setErr] = useState("");
   const [text, setText] = useState("");
   const answer = async (item: { issue: string; project?: string; answer?: string }) => {
-    const d = asModelsData(store.getState().models.data);
-    const gone = LAUNCH_ROLES.map((r) => [r, row.models?.[r] ? onceProblem(row.models[r], d) : null] as const).find(([, why]) => why);
+    const lists = () => asModelsData(store.getState().models.data);
+    const pair = row.models ?? {};
+    setBusy(true);
+    setErr("");
+    const first = onceRefusal(pair, lists());
+    if (first) await store.refreshModels();
+    else if (row.models && store.getState().models.loading) await store.modelsSettled();
+    const gone = onceRefusal(pair, lists());
     if (gone) {
-      const text = `${ROLE_NAME[gone[0]]} for this launch is unavailable: ${gone[1]}. Send the line again from the box with another choice.`;
+      const text = refusalText(gone, "Send the line again from the box with another choice.");
+      setBusy(false);
       setErr(text);
       c.announce(text, true);
       return;
     }
-    setBusy(true);
-    setErr("");
     try {
       const r = await store.launch([row.models ? { ...item, modelOverrides: row.models } : item]);
       const y: LaunchResult = { ...r.results[0]!, issue: x.issue };
