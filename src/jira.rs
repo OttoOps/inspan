@@ -1021,18 +1021,13 @@ fn new_line(out: &mut String) {
     }
 }
 
-fn opens_flow(code: &str) -> bool {
-    let Some(first) = code.lines().map(str::trim).find(|l| !l.is_empty()) else { return false };
-    let first = first.trim_end_matches(':').split_whitespace().collect::<Vec<_>>().join(" ").to_ascii_lowercase();
-    matches!(first.as_str(), "## flow" | "### flow" | "h2. flow" | "h3. flow")
-}
-
 fn adf_code_block(node: &Value, out: &mut String) {
     let code: String = adf_children(node).filter_map(|t| t["text"].as_str()).collect();
     let code = code.trim_end_matches('\n');
     let language = node["attrs"]["language"].as_str().map(str::trim).filter(|l| !l.is_empty() && *l != "none");
     new_line(out);
-    if language.is_none() && opens_flow(code) && !code.to_ascii_lowercase().contains("{noformat") {
+    if language.is_none() && crate::jira_flow_body::opens_flow(code) && !code.to_ascii_lowercase().contains("{noformat")
+    {
         out.push_str(&format!("{{noformat}}\n{code}\n{{noformat}}\n"));
         return;
     }
@@ -1247,11 +1242,14 @@ mod tests {
             {"type": "codeBlock", "attrs": {"language": "java"}, "content": [{"type": "text", "text": "Blocked by: DEMO-8\n```\nmore\n"}]},
             {"type": "codeBlock", "attrs": {"language": null}, "content": [{"type": "text", "text": "a {NOFORMAT} b"}]},
             {"type": "codeBlock", "attrs": {"language": "none"}, "content": [{"type": "text", "text": "Blocked by: DEMO-9"}]},
-            {"type": "codeBlock", "content": [{"type": "text", "text": "\n  ##  Flow:\n- Parent: DEMO-10"}]}
+            {"type": "codeBlock", "content": [{"type": "text", "text": "\n  ##  Flow:\n- Parent: DEMO-10"}]},
+            {"type": "codeBlock", "content": [{"type": "text", "text": "h3. Flow ##\n- Parent: DEMO-11"}]},
+            {"type": "codeBlock", "content": [{"type": "text", "text": "### Flow ###\n- Parent: DEMO-12"}]},
+            {"type": "codeBlock", "content": [{"type": "text", "text": "#### Flow\n- Parent: DEMO-13"}]}
         ]});
         assert_eq!(
             adf_text(&doc),
-            "# Children\n- DEMO-1\n- Blocked by:\n  3. DEMO-2\n  4. DEMO-3\n- [ ] DEMO-4\n- [x] DEMO-5\nsee `DEMO-6` and ``` `DEMO-7`` ```\n````\nBlocked by: DEMO-8\n```\nmore\n````\n```\na {NOFORMAT} b\n```\n```\nBlocked by: DEMO-9\n```\n{noformat}\n\n  ##  Flow:\n- Parent: DEMO-10\n{noformat}"
+            "# Children\n- DEMO-1\n- Blocked by:\n  3. DEMO-2\n  4. DEMO-3\n- [ ] DEMO-4\n- [x] DEMO-5\nsee `DEMO-6` and ``` `DEMO-7`` ```\n````\nBlocked by: DEMO-8\n```\nmore\n````\n```\na {NOFORMAT} b\n```\n```\nBlocked by: DEMO-9\n```\n{noformat}\n\n  ##  Flow:\n- Parent: DEMO-10\n{noformat}\n```\nh3. Flow ##\n- Parent: DEMO-11\n```\n{noformat}\n### Flow ###\n- Parent: DEMO-12\n{noformat}\n```\n#### Flow\n- Parent: DEMO-13\n```"
         );
     }
 

@@ -26,9 +26,13 @@ const TRUNCATABLE: [(&str, &str); 6] = [
     ("issuelinks", "links"),
 ];
 
+const ANSWER_SHAPE: u32 = 1;
+
 #[derive(Serialize, Deserialize)]
 #[serde(bound(serialize = "T: Serialize", deserialize = "T: DeserializeOwned"))]
 struct Answer<T> {
+    #[serde(default)]
+    shape: u32,
     read: T,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     good: Option<T>,
@@ -373,7 +377,12 @@ impl Wf {
 
     fn stored_answer<T: Kept>(&self, id: &JiraRef) -> Result<Option<(i64, Answer<T>)>> {
         let Some((at, raw)) = self.store.jira_answer_get(T::KIND, &id.site, &id.key)? else { return Ok(None) };
-        Ok(Some((at, serde_json::from_str(&raw)?)))
+        let answer: Answer<T> = serde_json::from_str(&raw)?;
+        if answer.shape != ANSWER_SHAPE {
+            self.store.jira_answer_drop(T::KIND, &id.site, &id.key)?;
+            return Ok(None);
+        }
+        Ok(Some((at, answer)))
     }
 
     fn open_binding(&self, thread: &str) -> Result<Option<i64>> {
@@ -674,7 +683,7 @@ impl Wf {
             _ if unreachable => prior,
             _ => None,
         };
-        let stored = serde_json::to_string(&Answer { read: read.clone(), good })?;
+        let stored = serde_json::to_string(&Answer { shape: ANSWER_SHAPE, read: read.clone(), good })?;
         match self.store.jira_answer_apply(id, now.as_millisecond(), &stored, MAX_CACHED)? {
             JiraApplied::Taken => {
                 let mut out = json!({"status": "accepted", "request": id});

@@ -1393,6 +1393,8 @@ flattens to text with `#` headings, list markers, inline code in backticks
 and each block card on its own line. A code block adds nothing to the graph,
 except one with no language whose first line is a Flow heading: that is what
 Jira makes of a wiki Flow block kept in `{noformat}`, and it is read as one.
+An answer a Jira connector gave an earlier inspan was flattened the old way,
+so the first read after an upgrade drops it and asks the connector again.
 
 ### Forges
 

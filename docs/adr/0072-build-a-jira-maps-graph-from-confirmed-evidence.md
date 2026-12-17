@@ -78,7 +78,9 @@ Chosen option 1, through `Wf::jira_map_graph(ref, asker)`.
   fenced block, which the parser skips, except one with no language whose
   first line is a Flow heading. That is what Jira makes of a wiki Flow block
   kept in `{noformat}`, so it becomes a `{noformat}` block again, which the
-  parser reads as it reads one in wiki markup.
+  parser reads as it reads one in wiki markup. An answer a Jira connector gave
+  an earlier build holds the old flattening, so it is dropped and asked again,
+  never served as fresh or stale.
 
 Option 2 lets a stale list or a mistyped key into the run, and option 3 also
 lets in every issue that merely mentions the map.
@@ -94,7 +96,10 @@ lets in every issue that merely mentions the map.
   `unconfirmed` diagnostics, not children, until each child says `Part of`.
 - Bad: a Flow block in a language-less code block counts only when its own
   heading is the block's first line. One under a heading outside the block is
-  skipped as code, as an example would be.
+  skipped as code, as an example would be. An example that opens with its own
+  Flow heading counts, as it does in a wiki `{noformat}` block, since Jira
+  gives both the same node. When the issue names a parent of its own, an
+  example that names another reaches preview as `contradictoryParents`.
 - Neutral: the read's flattened ADF description now shows these markers to
   every caller of the read.
 - Neutral: a Data Center Epic Link is no evidence, since it names an Epic and

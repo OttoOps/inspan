@@ -148,6 +148,12 @@ fn jira_heading(line: &str) -> Option<(usize, &str)> {
     (rest.is_empty() || rest.starts_with([' ', '\t'])).then(|| (usize::from(b[1] - b'0'), rest.trim()))
 }
 
+pub(crate) fn opens_flow(text: &str) -> bool {
+    let Some(first) = text.lines().find(|l| !l.trim().is_empty()) else { return false };
+    let heading = jira_heading(first).or_else(|| parse_heading(first));
+    heading.is_some_and(|(level, title)| section_kind(level, title) == Some(Kind::Flow))
+}
+
 fn plain_title(title: &str) -> String {
     let t = strip_wrappers(title).trim_end_matches(':').trim();
     let t = t.strip_prefix(['*', '_']).and_then(|x| x.strip_suffix(['*', '_'])).unwrap_or(t);

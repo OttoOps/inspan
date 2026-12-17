@@ -344,6 +344,25 @@ async fn an_answer_ages_out_and_the_next_read_asks_again_serving_it_as_stale() {
 }
 
 #[tokio::test]
+async fn an_answer_kept_in_an_older_shape_is_dropped_and_asked_again() {
+    let h = h_file();
+    on_board(&h).await;
+    read_for(&h, "PROJ-7", TICKET).await;
+    answer(&h, TICKET, "jr-1", json!({"issue": done_issue()})).await;
+    let db = rusqlite::Connection::open(h.app.store.path()).unwrap();
+    db.execute("UPDATE jira_answers SET data = json_remove(data, '$.shape')", []).unwrap();
+
+    let again = read_for(&h, "PROJ-7", TICKET).await;
+    assert_eq!(
+        (again.verdict, again.reason, again.request.as_deref()),
+        (Verdict::Inaccessible, Some(Reason::Requested), Some("jr-2")),
+        "an answer flattened by an older build is neither fresh nor a stale fallback"
+    );
+    assert_eq!(h.app.store.jira_answer_get(JiraKind::Read, SITE, "PROJ-7").unwrap(), None);
+    assert_eq!(asks(&h, TICKET).len(), 2);
+}
+
+#[tokio::test]
 async fn connector_answers_get_the_same_verdicts_as_cli_reads() {
     let h = h_file();
     on_board(&h).await;
