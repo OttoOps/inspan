@@ -264,10 +264,12 @@ impl Wf {
         };
         let to = signed.access(site);
         let mut gather = Gather::new(&scope, Via::Cli);
-        let (mut end, mut after) = (None, None);
+        let (mut end, mut after, mut moved) = (None, None, false);
         for page in 0..MAX_SEARCH_PAGES {
-            if page > 0 && seen.has_changed().unwrap_or(true) {
-                end = Some(End::Stopped(format!("the tracker config changed after page {page}, so it stopped there")));
+            if page > 0 && (moved || seen.has_changed().unwrap_or(true)) {
+                end = Some(End::Stopped(format!(
+                    "the tracker or Jira CLI config changed after page {page}, so it stopped there"
+                )));
                 break;
             }
             let fetched = jira.search(to, &scope.query, after.as_deref(), &signed.snapshot).await;
@@ -278,7 +280,8 @@ impl Wf {
                 }
                 let rebound = jira.bind(to).await;
                 let reloads = self.config_lock.lock().await;
-                if rebound == Bound::To(signed.snapshot.clone()) && !seen.has_changed().unwrap_or(true) {
+                moved = rebound != Bound::To(signed.snapshot.clone());
+                if !moved && !seen.has_changed().unwrap_or(true) {
                     self.forget_connector(JiraKind::Search, &scope.target.id)?;
                 }
                 drop(reloads);

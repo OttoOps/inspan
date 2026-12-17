@@ -55,8 +55,9 @@ Chosen option 1.
   moves no other past a page. It reads at most 5 pages, at most 16 MiB each,
   and keeps at most 200 candidates. Only an empty page is Jira's last, since
   a short one proves nothing. A page that adds no new issue means the CLI
-  ignored the key bound, and stops the search. A config reload between pages
-  stops it too, so no page runs on access the reload took away. Exit 1 with
+  ignored the key bound, and stops the search. A config reload, or a change
+  to the CLI's own config file, after the first page stops it too, so no
+  later page runs on access that was taken away. Exit 1 with
   `No result found for given query` and no HTTP status reads as an empty
   page. When the CLI answers, the service drops the map's connector search
   request and answer, as a read does. A search through the CLI keeps nothing
