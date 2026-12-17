@@ -1,7 +1,6 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, type FocusEvent, type ReactNode } from "react";
 import { useBoardFilter, useFilterController } from "../filter/FilterProvider";
 import { onForge } from "../forge";
-import { useOptionalComposer } from "../launch/ComposerProvider";
 import { useBoard, useBoardStore } from "../store/react";
 import { useAskJump } from "./AskLink";
 import { FLOW_OPEN, FLOW_OPEN_KEY } from "./FlowQueue";
@@ -11,6 +10,7 @@ import { Mark, type MarkState } from "./Mark";
 import { usePaneMemory } from "./memory";
 import { safeUrl } from "./needs";
 import { useNodeTarget } from "./nodeTarget";
+import { usePlan } from "./PlanWork";
 import { issueId, nodeOf } from "./queue";
 import { leadOf, type LeadKind } from "./queueLead";
 import { CardGo } from "./RefChip";
@@ -81,7 +81,7 @@ export function QueueLead() {
   useEffect(() => store.watchFlow(), [store]);
   const filter = useBoardFilter();
   const ctl = useFilterController();
-  const composer = useOptionalComposer();
+  const plan = usePlan();
   const goCard = useContext(CardGo);
   const { inspect } = useInspector();
   const targetOf = useNodeTarget();
@@ -271,8 +271,8 @@ export function QueueLead() {
         <Stat n={lead.openRuns} word={runWord} label={`${lead.openRuns} ${runWord}, go to Flow runs`} go={goRuns} />
       </ul>
       <div className="ql-plan">
-        {composer ? (
-          <button type="button" className="ni-btn ql-plan-btn" data-go="" data-act="plan" aria-label="Plan work: open Launch" onClick={(e) => composer.show("launch", e.currentTarget)}>
+        {plan ? (
+          <button type="button" className="ni-btn ql-plan-btn" data-go="" data-act="plan" aria-label="Plan work: queue or launch issues" onClick={(e) => plan.show(e.currentTarget)}>
             Plan work
           </button>
         ) : null}

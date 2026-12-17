@@ -5,7 +5,7 @@ import { useInspector } from "../panes/inspect";
 import { plain, untok } from "../panes/needs";
 import { useBoard, useBoardStore } from "../store/react";
 import { useDictation } from "../voice/Voice";
-import { launchEntries, LAUNCH_FORMS, launchRef, parseIssueRef } from "./refs";
+import { launchEntries, LAUNCH_FORMS, launchRef, parseIssueRef, refIdentity } from "./refs";
 
 export type ComposerMode = "launch" | "ask";
 
@@ -191,7 +191,7 @@ export function ComposerProvider({ children }: { children: ReactNode }) {
     (ref: string, el?: HTMLElement | null) => {
       show("launch", el);
       setDrafts((d) => {
-        if (launchEntries(d.launch).some((x) => x.toLowerCase() === ref.toLowerCase())) return d;
+        if (launchEntries(d.launch).some((x) => refIdentity(x) === refIdentity(ref))) return d;
         const kept = d.launch.replace(/\s+$/, "");
         return { ...d, launch: kept ? `${kept}\n${ref}` : ref };
       });

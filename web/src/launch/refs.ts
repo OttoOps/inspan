@@ -118,6 +118,13 @@ export function parseIssueRef(raw: string): IssueRef | null {
   return null;
 }
 
+export function refIdentity(raw: string): string {
+  const p = parseIssueRef(raw.trim());
+  if (!p) return raw.trim().toLowerCase();
+  if (p.tracker === "github") return `github:${p.scope.toLowerCase()}#${p.key}`;
+  return `${p.tracker}:${p.site ?? p.host ?? ""}:${p.port ?? ""}:${p.scope.toLowerCase()}:${p.key.toLowerCase()}`;
+}
+
 export function launchRef(raw: string): string {
   const p = parseIssueRef(raw);
   if (p?.tracker !== "jira" || /^https?:\/\//i.test(raw.trim())) return raw;
