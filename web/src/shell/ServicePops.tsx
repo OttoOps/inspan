@@ -66,23 +66,54 @@ const TEXT_FIELD = ["textarea", ...["", "text", "search", "url", "email", "numbe
   .map((f) => `${f}:not([readonly]):not([disabled])`)
   .join(", ");
 
+type Edits = Map<Element, string | null>;
+
 interface Keepers {
   reload: () => void;
   composer: ComposerApi | null;
   dictation: Dictation | null;
+  edits: Edits;
 }
 
-function typedText(): boolean {
-  return [...document.querySelectorAll(TEXT_FIELD)].some((f) => (f instanceof HTMLInputElement || f instanceof HTMLTextAreaElement ? f.value : (f.textContent ?? "")).trim() !== "");
+const textOf = (f: Element) => (f instanceof HTMLInputElement || f instanceof HTMLTextAreaElement ? f.value : (f.textContent ?? ""));
+
+function useEdits(): Edits {
+  const [edits] = useState<Edits>(() => new Map());
+  useEffect(() => {
+    const field = (e: Event) => (e.target instanceof Element && e.target.matches(TEXT_FIELD) ? e.target : null);
+    const before = (e: Event) => {
+      const f = field(e);
+      if (f && !edits.has(f)) edits.set(f, textOf(f));
+    };
+    const typed = (e: Event) => {
+      const f = field(e);
+      if (f && !edits.has(f)) edits.set(f, null);
+    };
+    document.addEventListener("beforeinput", before, true);
+    document.addEventListener("input", typed, true);
+    return () => {
+      document.removeEventListener("beforeinput", before, true);
+      document.removeEventListener("input", typed, true);
+    };
+  }, [edits]);
+  return edits;
 }
 
-function unsavedWork(store: BoardStore, { composer, dictation }: Keepers): boolean {
+function editedText(edits: Edits): boolean {
+  for (const [f, was] of edits) {
+    if (!f.isConnected) edits.delete(f);
+    else if (was === null || textOf(f) !== was) return true;
+  }
+  return false;
+}
+
+function unsavedWork(store: BoardStore, { composer, dictation, edits }: Keepers): boolean {
   const leave = new Event("beforeunload", { cancelable: true });
   window.dispatchEvent(leave);
   if (leave.defaultPrevented) return true;
   const at = document.activeElement;
   if (at instanceof Element && at.closest(EDITING)) return true;
-  if (document.querySelector(OPEN_DIALOG) || typedText()) return true;
+  if (document.querySelector(OPEN_DIALOG) || editedText(edits)) return true;
   if (store.hasDrafts()) return true;
   if (dictation && Object.values(dictation.getSnapshot().notes).some((n) => n.retry !== null)) return true;
   return composer !== null && (composer.drafts.launch.trim() !== "" || composer.drafts.ask.trim() !== "");
@@ -167,6 +198,7 @@ export function UpdateButton({ storage, session: sessionProp, reload = reloadPag
   const store = useBoardStore();
   const composer = useOptionalComposer();
   const dictation = useOptionalDictation();
+  const edits = useEdits();
   const [session] = useState(() => (sessionProp === undefined ? sessionStore() : sessionProp));
   const service = useBoard((s) => s.board?.service);
   const auth = useBoard((s) => s.auth);
@@ -268,7 +300,7 @@ export function UpdateButton({ storage, session: sessionProp, reload = reloadPag
   }, [current, session]);
   const updating = live !== null && !updateFinished(live);
   const reloadTarget = view?.kind === "reload" && !updating && !offline ? view.version : null;
-  useAutoReload(reloadTarget, session, store, { reload, composer, dictation });
+  useAutoReload(reloadTarget, session, store, { reload, composer, dictation, edits });
   const reloadedOnce = view?.kind === "reload" && reloadedFor(session).includes(view.version);
 
   const fresh = found?.kind === "offer" ? found.latest : "";

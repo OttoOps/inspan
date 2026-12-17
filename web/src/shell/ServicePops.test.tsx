@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, within } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { BoardApi } from "../api/board";
@@ -601,17 +601,31 @@ describe("Auto-reload after an update", () => {
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
-  it("holds while a field keeps typed text, even without focus", async () => {
+  it("holds while an edited field differs from its value before the edit, even emptied and unfocused", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime.bind(vi) });
     const { emit, reload } = renderPops();
     await emit({ update: null });
     const field = screen.getByRole<HTMLInputElement>("textbox", { name: "Draft" });
-    fireEvent.change(field, { target: { value: "release-notes preset" } });
+    field.value = "saved-track";
+    const settle = async (n = 2) => act(async () => vi.advanceTimersByTime(AUTO_RELOAD_RETRY_MS * n));
+    await user.type(field, "{Backspace>11/}");
+    expect(field.value).toBe("");
+    field.blur();
     await emit({ version: "0.36.0", update: done });
-    await act(async () => vi.advanceTimersByTime(AUTO_RELOAD_RETRY_MS * 2));
+    await settle();
     expect(reload).not.toHaveBeenCalled();
-    fireEvent.change(field, { target: { value: "" } });
-    await act(async () => vi.advanceTimersByTime(AUTO_RELOAD_RETRY_MS));
+    await user.type(field, "saved-track");
+    field.blur();
+    await settle(1);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("reloads past a field that only shows a saved value", async () => {
+    const { emit, reload } = renderPops();
+    await emit({ update: null });
+    screen.getByRole<HTMLInputElement>("textbox", { name: "Draft" }).value = "saved-track";
+    await emit({ version: "0.36.0", update: done });
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
