@@ -1415,6 +1415,16 @@ impl Wf {
                     && a.launch_id.as_ref().is_none_or(|id| Some(id) == o.launch_id.as_ref())
                     && crate::board::identities_compatible(&o.identity, &identity)
             });
+            let provisional = !clear
+                && continuing.is_some_and(|o| o.auto_init == Some(true) && o.launch_id.is_none())
+                && rows.iter().any(|p| {
+                    p.parent == BOARD
+                        && p.role == a.role
+                        && p.thread.is_none()
+                        && !p.launch.model_overrides.is_empty()
+                        && (p.label == a.label || p.launch.request.as_ref().is_some_and(|r| r["title"] == a.label))
+                        && crate::board::identities_compatible(&p.identity, &identity)
+                });
             let model_overrides = launch
                 .map(|p| p.launch.model_overrides.clone())
                 .or(reserved_models)
@@ -1472,7 +1482,7 @@ impl Wf {
                     .or_else(|| launch.and_then(|p| p.launch_id.clone()))
                     .or_else(|| old.as_ref().and_then(|o| o.launch_id.clone())),
                 model_overrides,
-                auto_init: Some(auto),
+                auto_init: Some(auto || provisional),
             })
         })?;
         drop(binding_guard);

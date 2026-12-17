@@ -969,19 +969,29 @@ impl Wf {
         {
             return Ok(());
         }
-        let matches = match &worker {
+        let selection = normalize_selection(selection);
+        self.check_launch_selection("worker", &worker, &selection).await
+    }
+
+    pub(crate) async fn check_launch_selection(
+        &self,
+        role: &str,
+        choice: &LaunchModel,
+        selection: &Value,
+    ) -> Result<()> {
+        let matches = match choice {
             LaunchModel::Inherit => true,
             LaunchModel::Pool { pool } => self.pool_accepts_selection(pool, selection).await?,
             LaunchModel::Model { .. } => {
-                let entry = self.launch_model_entry("worker", &worker).await;
+                let entry = self.launch_model_entry(role, choice).await;
                 if let Some(why) = entry["problem"].as_str() {
-                    bail!("Worker model unavailable: {why}");
+                    bail!("{role} model unavailable: {why}");
                 }
                 entry["modelSelection"] == *selection
             }
         };
         if !matches {
-            bail!("Worker modelSelection must match this ticket's launch override; check wf.slot(\"models\")");
+            bail!("{role} modelSelection must match this ticket's launch override");
         }
         Ok(())
     }
@@ -1416,6 +1426,37 @@ fn with_how(e: &Value) -> Value {
         e["how"] = json!(slots::skill_how(&e));
     }
     e
+}
+
+fn normalize_selection(raw: &Value) -> Value {
+    let id = raw.get("instanceId").unwrap_or(&raw["provider"]);
+    let mut selection =
+        json!({"instanceId": id.as_str().map(str::trim), "model": raw["model"].as_str().map(str::trim)});
+    let option = |key: &str, value: &Value| {
+        let value = match value.as_str() {
+            Some(s) => json!(s.trim()),
+            None => value.clone(),
+        };
+        json!({"id": key.trim(), "value": value})
+    };
+    let options: Vec<_> = match raw.get("options") {
+        None => return selection,
+        Some(Value::Object(map)) => map
+            .iter()
+            .filter(|(k, v)| {
+                !k.trim().is_empty() && (v.is_boolean() || v.as_str().is_some_and(|s| !s.trim().is_empty()))
+            })
+            .map(|(k, v)| option(k, v))
+            .collect(),
+        Some(Value::Array(list)) => {
+            list.iter().map(|o| option(o["id"].as_str().unwrap_or_default(), &o["value"])).collect()
+        }
+        Some(_) => return Value::Null,
+    };
+    if !options.is_empty() {
+        selection["options"] = Value::Array(options);
+    }
+    selection
 }
 
 pub(crate) fn model_selection(m: &Value, instance: Option<&str>, caps: &Caps) -> Value {
