@@ -327,8 +327,11 @@ describe("launch overrides", () => {
     const putRepoModel = vi.fn(async () => after);
     const { serve } = await setup({}, { clearRepoModel, putRepoModel }, before);
     await user.click(screen.getByText("Repository and project overrides (3)"));
-    await user.click(screen.getByRole("button", { name: /^Acme\/Widgets/ }));
-    expect(screen.getByText(/Preview for widgets · p2. Other worktrees can inherit different choices/)).toBeVisible();
+    const repo = screen.getByRole("button", { name: /^Acme\/Widgets/ });
+    expect(repo).toHaveTextContent("Repository · Preview for widgets · p2");
+    expect(screen.getByText(/Repository previews exclude project choices/)).toBeVisible();
+    await user.click(repo);
+    expect(screen.getByText(/Other worktrees can inherit different choices/)).toBeVisible();
     expect(ticket().getByText(/After clearing .*sonnet · .inspan.json/)).toBeVisible();
     const worker = () => within(screen.getByRole("group", { name: "Worker" }));
     await user.click(worker().getByRole("button", { name: "Pool" }));
@@ -339,6 +342,20 @@ describe("launch overrides", () => {
     expect(worker().getByLabelText("Pool")).toHaveValue("mix");
     await user.click(worker().getByText("Save worker"));
     expect(putRepoModel).toHaveBeenCalledExactlyOnceWith("worker", "acme/widgets", { mode: "pool", pool: "mix" }, 2, "s1");
+  });
+
+  it("folds ASCII case only so an invalid repository key cannot share a valid row's state", async () => {
+    const user = userEvent.setup();
+    const targets = [target("repo", "acme/Kite"), target("repo", "acme/\u212Aite", { editable: false })];
+    await setup({}, {}, models({ launchOverrides: { targets, problems: [] } }));
+    await user.click(screen.getByText("Repository and project overrides (2)"));
+    const valid = screen.getByRole("button", { name: /^acme\/Kite/ });
+    const invalid = screen.getByRole("button", { name: /^acme\/\u212Aite/ });
+    await user.click(valid);
+    expect(invalid).toHaveAttribute("aria-expanded", "false");
+    await user.click(invalid);
+    expect(valid).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText("This target is read-only.")).toBeVisible();
   });
 
   it("keeps a draft on its original revision through refresh and requires a retry after 409", async () => {

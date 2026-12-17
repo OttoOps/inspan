@@ -513,6 +513,7 @@ test("edits launch defaults by origin and project and updates both badges live",
   await badges("gpt-5 · low", "provider default");
   await edit();
   await expect(summary).toContainText("(7)");
+  await expect(row(/^acme\/widgets Repository/)).toContainText("Preview for Widgets (acme/widgets) · main");
   await expect(row(/^other\/widgets/)).toBeVisible();
   await expect(row(/^gitlab.example\/acme\/widgets/)).toBeVisible();
   await expect(ticket.getByText(/Checked in .*read-only/)).toBeVisible();
@@ -528,8 +529,8 @@ test("edits launch defaults by origin and project and updates both badges live",
     { project: "next", value: { mode: "model", provider: "codex-a", model: "gpt-5", effort: "high" }, rev: 1, session: "before" },
     { project: "next", value: { mode: "pool", pool: "fast" }, rev: 2, session: "before" },
   ]);
-  await expect(row(/· main/)).toContainText("gpt-5 · low");
-  await expect(row(/· main/)).toContainText("provider default");
+  await expect(row(/^Widgets .*· main/)).toContainText("gpt-5 · low");
+  await expect(row(/^Widgets .*· main/)).toContainText("provider default");
   await expect(row(/^Tools/)).toContainText("error");
   await page.keyboard.press("Escape");
   await badges("gpt-5 · high", "pool fast");
@@ -552,7 +553,7 @@ test("edits launch defaults by origin and project and updates both badges live",
   await row(/^acme\/widgets Repository/).click();
   await ticket.getByRole("button", { name: "Pool" }).click();
   await ticket.getByText("Save ticket").click();
-  await expect(row(/· main/)).toContainText("pool fast");
+  await expect(row(/^Widgets .*· main/)).toContainText("pool fast");
   await expect(row(/· next/)).toContainText("pool fast");
   await page.keyboard.press("Escape");
   await badges("pool fast", "pool fast");

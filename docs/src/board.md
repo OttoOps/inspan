@@ -1543,8 +1543,9 @@ a pool leaves its members alone. If that role already has a list, saving
 a single choice replaces that list. **Clear ticket** or **Clear worker**
 removes just that personal choice. The row shows what you'll inherit and
 where it comes from before you clear it. When worktrees share an origin,
-the repository row names the project it uses for the preview. Other
-worktrees can have different checked-in defaults. You can still clear a
+the compact repository row names the project it uses for the preview.
+The preview excludes project choices. Other worktrees can have different
+checked-in defaults. You can still clear a
 saved choice if T3 drops the model or the project.
 
 A project choice wins over a repository choice, which wins over the
