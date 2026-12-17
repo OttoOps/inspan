@@ -350,19 +350,31 @@ records these layouts at each reference size.
   a pane folded to a rail keeps the words as the icon's tooltip.
   While you use the pane, its cards hold still, so the card under your
   pointer or your focus stays where you aimed. The pane is in use while a
-  mouse or pen is over it, while focus is in it or in a menu or dialog it
-  opened, while an answer waits out its Undo, while a reply is being
-  dictated, for 5 seconds after a touch or a scroll in it, and while its list
-  is scrolled away from the top. Switching to another window or hiding the
-  tab lets go of the focus and the pointer left in the pane, so it takes new
-  cards while you work elsewhere. Moving the pointer over it holds it again,
-  even while another window has focus, and focus left in it, or in a menu or
-  dialog it opened, holds it again once you come back to the window. Focus
-  on the "All clear" line, on "No cards match the filter", or on the dashed
-  lines cards left behind when no card or kept draft remains in the pane
-  does not count as use. A card that arrives while the pane is empty, with
-  no card, dashed line, kept draft, Snoozed group or refused reply showing,
-  appears at once, even while the pane is in use, and focus on "All clear"
+  mouse or pen is over it, its title bar included, while focus is in it or
+  in a menu or dialog it opened, while an answer waits out its Undo, while a
+  reply is being dictated, for 5 seconds after a touch or a scroll in it,
+  and while its list is scrolled away from the top. A collapsed pane is
+  never in use, so it takes every change at once and shows them when you
+  expand it. Switching to another window or hiding the tab lets go of the
+  focus and the pointer left in the pane, so it takes new cards while you
+  work elsewhere. Moving the pointer over it holds it again, even while
+  another window has focus, and focus left in it, or in a menu or dialog it
+  opened, holds it again once you come back to the window. Focus on the "All
+  clear" line, on "No cards match the filter", or on the dashed lines cards
+  left behind when no card or kept draft remains in the pane does not count
+  as use. When the card that has focus leaves, focus moves to its dashed
+  line, and when the hold ends, to the card that takes that slot. If you
+  last clicked or tapped, focus moved this way does not count as use until
+  you press a key. A click on a tooltip takes no focus, so it does not count
+  as a click here. So after you answer or snooze a card with the mouse, the
+  held changes land one second after the pointer leaves the pane, with no
+  click elsewhere needed. A list scrolled away from the top, or any other
+  use listed above, still holds the pane. Moving the pointer back in within
+  that second keeps them held. If you last pressed a key, keyboard focus on
+  the dashed line holds the pane as any other focus in it does. A card that
+  arrives while the pane is empty, with no card, dashed line, kept draft,
+  Snoozed group or refused reply showing, appears at once, even while the
+  pane is in use, and focus on "All clear"
   moves to it. Otherwise a new card waits behind an "N new" button on a
   line of its own, in the pane's title bar when it has room or else above
   the cards, which also counts a held blocker. A card
