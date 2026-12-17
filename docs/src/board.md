@@ -684,16 +684,23 @@ dismissed, swaps the list for the dismissed issues, each with Restore.
 fits the first screen at every window size, phone included, however many
 issues, initiatives or runs the board holds:
 
-- **What comes next.** The first ready issue in queue order, its `repo#n`
-  linked to GitHub and its title opening it in [the inspector](#the-inspector),
-  with its slot: offered in Needs you, free, or waiting for one. With nothing
-  ready, the summary says why: every issue waits on other work (with the open
-  runs and a button for the top bottleneck), the flow skipped the rest, only
-  runs are open, the queue is empty (with how issues join it), the flow queue
-  is off or not enabled, or it could not be read (with Retry). When the
-  filter hides every ready issue, it says so and offers Clear filters, rather
-  than calling the queue empty. When the next issue's launch card is open,
-  **Answer in Needs you** goes to that card on Dispatch.
+- **What comes next.** The first ready issue in queue order that the flow
+  can start, its `repo#n` linked to GitHub and its title opening it in
+  [the inspector](#the-inspector), with its slot: offered in Needs you,
+  free, waiting for one, or its place in the flow run that holds it. An
+  issue held by a paused run is passed over, and with launch off the summary
+  says nothing starts on its own. With nothing ready, it says why: every
+  ready issue belongs to a paused run, every issue waits on other work (with
+  the open runs and a button for the top bottleneck), the flow skipped the
+  rest, only runs are open, the queue is empty (with how issues join it),
+  the flow queue is off or not enabled, or it could not be read (with
+  Retry). A last read kept after a failed refresh says so and offers Retry
+  too. When the filter hides every ready or skipped issue, it says so and
+  offers Clear filters, rather than calling the queue empty. When the next
+  issue's launch card is open, **Answer in Needs you** goes to that card on
+  Dispatch and works like the other links back to Needs you: Back returns
+  focus to it, and when the filter hides the card it says so and moves focus
+  to Clear filters.
 - **Waiting and open runs.** The issues waiting on other work, a button that
   opens the Blocked by dependency column and moves focus to its heading, and
   the open flow runs, a button that moves focus to Flow runs. While the filter
@@ -702,9 +709,9 @@ issues, initiatives or runs the board holds:
 - **Plan work,** which opens Launch, and **Dependencies** and **Routing**,
   which move focus to the Dependency graph and open Launch routing.
 
-Switching to Queue & Graph with its tab, `3`, `g` then `q`, or the telemetry
-line's Queue link puts focus on the summary at the top of the page. Plan work
-and the title open drawers, so Back or `Esc` closes them and puts focus back
+Switching to Queue & Graph with `3`, `g` then `q`, or the telemetry line's
+Queue link puts focus on the summary at the top of the page; its tab keeps
+focus on the tab. Plan work and the title open drawers, so Back or `Esc` closes them and puts focus back
 on the button that opened them.
 
 Under the summary, its panels, each the full width of the page, run top to
