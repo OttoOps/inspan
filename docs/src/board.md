@@ -5025,12 +5025,40 @@ or that inspan can't read and write, and 507 when the disk is too full, each
 before anything is downloaded. `POST /api/settings/unridden/cancel` stops the
 running install and waits for it to clean up. `PUT
 /api/settings/unridden/active` `{"model": "26b-a4b"}` makes an installed model
-the active one, or answers 404. `DELETE /api/settings/unridden/models/{model}`
+the active one and restarts a running worker on it, or answers 404. `DELETE /api/settings/unridden/models/{model}`
 deletes one model's weights, and `DELETE /api/settings/unridden` deletes
 everything inspan installed. Both answer 409 while an install runs, here or in
 another inspan process that shares the folder. An install, a switch or a model
 removal answers 500 when `install.json` can't be read, and leaves the folder
 alone. `DELETE /api/settings/unridden` still clears it.
+
+### Unridden worker
+
+`/api/settings/unridden/worker` [runs the installed model](config.md#running-unridden),
+with the same access rules and CSRF token as `/api/settings`. Each route
+answers with the worker's state:
+
+| Field | Holds |
+|---|---|
+| `state` | `installed` (not running), `starting`, `ready`, `unavailable` or `stopped` |
+| `reason` | Why it is `unavailable`, such as Unridden not being installed, a start that failed, or the worker exiting, or `null` |
+| `model`, `weights` | The model it runs, or would run, and that model's pinned sha256 |
+| `device` | Where it runs: `cpu`, or the GPU's index and name, or `null` when it isn't running |
+| `pid` | The worker process inspan started, or `null` |
+| `limits` | Once ready, the model's `{questions, options, scoreLevels, contextTokens, requestBytes}`, or `null` |
+
+`POST /api/settings/unridden/worker/start` answers 202 and loads the model in
+the background. Poll `GET` until `ready` or `unavailable`. `POST
+.../worker/unload` stops the worker and frees its memory, and the next board
+question starts it again. `POST .../worker/stop` stops it and keeps it
+stopped. `PUT .../worker/model` `{"model": "e4b"}` switches the active model
+as `PUT /api/settings/unridden/active` does, and answers with the worker's
+state, or 404.
+
+`POST /api/settings/unridden/test` asks the running worker a fixed made-up
+question set, whatever `decisions.provider` says, and answers `{ok, code,
+message, latencyMs, answers, worker}`. `ok` is `false` with an error `code`
+such as `unavailable` when the worker isn't ready. It never starts the worker.
 
 `GET /api/models` supplies the instance, model and effort choices. A client
 changes the ticket launch model with `PUT /api/models/ticket`, which writes
@@ -5247,9 +5275,15 @@ return the updated workflow view.
 | `GET /api/settings/unridden` | Loopback or the Tailscale owner: the Unridden install's status. See [Unridden install](#unridden-install) |
 | `POST /api/settings/unridden/install` `{model}` | Loopback or the Tailscale owner: start installing the runtime and that model; 202 with the job, 404, 409, 422 or 507 before anything is downloaded |
 | `POST /api/settings/unridden/cancel` | Loopback or the Tailscale owner: cancel the running install, keeping the last working one |
-| `PUT /api/settings/unridden/active` `{model}` | Loopback or the Tailscale owner: make an installed model the active one; 404 when it isn't installed |
+| `PUT /api/settings/unridden/active` `{model}` | Loopback or the Tailscale owner: make an installed model the active one, restarting a running worker on it; 404 when it isn't installed |
 | `DELETE /api/settings/unridden/models/{model}` | Loopback or the Tailscale owner: delete one installed model's weights; 409 while an install runs |
 | `DELETE /api/settings/unridden` | Loopback or the Tailscale owner: delete everything inspan installed for Unridden, and nothing else; 409 while an install runs |
+| `GET /api/settings/unridden/worker` | Loopback or the Tailscale owner: the Unridden worker's state. See [Unridden worker](#unridden-worker) |
+| `POST /api/settings/unridden/worker/start` | Loopback or the Tailscale owner: start the worker in the background; 202 with its state |
+| `POST /api/settings/unridden/worker/unload` | Loopback or the Tailscale owner: stop the worker to free its memory; the next board question starts it |
+| `POST /api/settings/unridden/worker/stop` | Loopback or the Tailscale owner: stop the worker and keep it stopped |
+| `PUT /api/settings/unridden/worker/model` `{model}` | Loopback or the Tailscale owner: make an installed model active and restart a running worker on it; 404 when it isn't installed |
+| `POST /api/settings/unridden/test` | Loopback or the Tailscale owner: ask the running worker a fixed made-up question set |
 | `POST /api/update` | Loopback or the Tailscale owner: start the same update `inspan update` runs, in a process outside the service. Returns 202 `{progress}` with the `started` record, 409 `{error: "already updating", progress}` while another update holds the update lock or a board update is still starting, 503 when the service was not started by `inspan serve` or was started with `--port 0`, and 500 `{error, progress}` when the update could not be started. See [Updates](#updates) |
 | `POST /api/pending/{label}/drop` `{launchId}` | Drop a board launch that has not joined yet, keyed by its URL-encoded label, such as `widgets%239`. The drop frees the launch's [ticket cap](config.md#the-ticket-cap) slot, so the issue can launch again. It resolves the launch's never-joined card and gives back the pool pick the launch holds until T3 confirms it. Answers `{ok, label, issue, thread, link, picks, cards, report}`, or 404 when no launch with that label and `launchId` is waiting. `report` is the id of the New issues report the drop put back, such as `n3`, or `null` when it put none back (see [Where each entry belongs](#where-each-entry-belongs)). `launchId` is the launch row's `launchId` from `/api/state`. Each launch gets its own, so a repeated or stale request never drops a launch that replaced it, even one opened in the same second. A launch with no thread yet answers 400 while its launch request to T3 is still in flight. Once that call ends, the drop also stops Inspan from resending the request |
 | `POST /api/pending/{label}/retry` `{launchId}` | Launch that launch's issue again through the same path as `POST /api/launch`, with its parent issue, part and project, and swap the stuck launch for the new one when the new one takes its label. Answers `{ok, dropped, launch}`; `dropped` is `null` when the new launch stopped before then, so the retry dropped nothing. Returns 404 when no such launch is waiting and 400 for a launch with no issue, such as a dispatch, which can only be dropped |
