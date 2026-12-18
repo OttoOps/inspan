@@ -278,6 +278,65 @@ describe("Issues in progress pane", () => {
     expect(target).toHaveFocus();
   });
 
+  it("keeps every folded group's ticket sequence while the list holds and releases", async () => {
+    const epic = (n: number, kids: number[]) => [
+      ...kids.map((k, i) => ticket(k, { parentIssue: `acme/widgets#${n}`, status: i === kids.length - 1 ? "running" : "idle" })),
+      ticket(n, { isEpicWatcher: true, status: "running", title: `Epic ${n}` }),
+    ];
+    const tree = [...epic(100, [13, 11, 12]), ...epic(200, [23, 21, 22]), ...epic(300, [33, 31, 32])];
+    const { user } = await mount({ tree });
+    const folded = ["epic:acme/widgets#100", "epic:acme/widgets#200"];
+    const seen = () => folded.map((id) => [head(id).querySelector(".ix-hd-keys")?.textContent, head(id).getAttribute("aria-label")]);
+    const was = seen();
+    expect(was).toEqual([
+      ["(widgets#12, widgets#100, widgets#13, widgets#11)", "Epic 100, 4 tickets · 1 running · 2 idle, collapsed (widgets#12, widgets#100, widgets#13, widgets#11)"],
+      ["(widgets#22, widgets#200, widgets#23, widgets#21)", "Epic 200, 4 tickets · 1 running · 2 idle, collapsed (widgets#22, widgets#200, widgets#23, widgets#21)"],
+    ]);
+    const list = screen.getByRole("list", { name: "Issues in progress" });
+    fireEvent.pointerEnter(list);
+    expect(seen()).toEqual(was);
+    fireEvent.pointerLeave(list);
+    expect(seen()).toEqual(was);
+    act(() => head("epic:acme/widgets#300").focus());
+    expect(seen()).toEqual(was);
+    act(() => head("epic:acme/widgets#300").blur());
+    expect(seen()).toEqual(was);
+    await user.click(head("epic:acme/widgets#300"));
+    expect(head("epic:acme/widgets#300")).toHaveAttribute("aria-expanded", "true");
+    expect(rowKeys(group("epic:acme/widgets#300"))).toEqual(["th-300", "th-32", "th-33", "th-31"]);
+    expect(seen()).toEqual(was);
+    await user.click(head("epic:acme/widgets#300"));
+    expect(head("epic:acme/widgets#300")).toHaveAttribute("aria-expanded", "false");
+    expect(seen()).toEqual(was);
+    act(() => head("epic:acme/widgets#300").blur());
+    fireEvent.pointerLeave(list);
+    expect(seen()).toEqual(was);
+  });
+
+  it("keeps a folded group's ticket sequence while a held arrival waits and after it is shown", async () => {
+    const tree = (later: boolean) => [
+      ticket(13, { parentIssue: "acme/widgets#100" }),
+      ticket(12, { parentIssue: "acme/widgets#100", status: "running" }),
+      ticket(100, { isEpicWatcher: true, status: "running", title: "Epic 100" }),
+      ...(later ? [ticket(14, { parentIssue: "acme/widgets#100" })] : []),
+      ticket(23, { parentIssue: "acme/widgets#200" }),
+      ticket(22, { parentIssue: "acme/widgets#200", status: "running" }),
+      ticket(200, { isEpicWatcher: true, status: "running", title: "Epic 200" }),
+    ];
+    const { emit } = await mount({ tree: tree(false) });
+    const keys = (id: string) => head(id).querySelector(".ix-hd-keys")?.textContent;
+    const list = screen.getByRole("list", { name: "Issues in progress" });
+    expect(keys(EPIC)).toBe("(widgets#12, widgets#100, widgets#13)");
+    fireEvent.pointerEnter(list);
+    await emit(boardState({ rev: 2, tree: tree(true) }));
+    expect(keys(EPIC)).toBe("(widgets#12, widgets#100, widgets#13)");
+    expect(keys("epic:acme/widgets#200")).toBe("(widgets#22, widgets#200, widgets#23)");
+    fireEvent.click(screen.getByRole("button", { name: "Show 1 new in Issues in progress" }));
+    expect(keys(EPIC)).toBe("(widgets#12, widgets#100, widgets#13, widgets#14)");
+    expect(head(EPIC)).toHaveAccessibleName("Epic 100, 4 tickets · 1 running · 2 idle, collapsed (widgets#12, widgets#100, widgets#13, widgets#14)");
+    expect(keys("epic:acme/widgets#200")).toBe("(widgets#22, widgets#200, widgets#23)");
+  });
+
   it("folds healthy groups on Fold healthy while the pointer rests in the list", async () => {
     const { user } = await mount({ tree: epicTree(), cards: [blocker] });
     await user.click(screen.getByRole("button", { name: "Expand every group in Issues in progress" }));

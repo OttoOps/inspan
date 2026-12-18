@@ -688,7 +688,7 @@ export function IssuesInProgress() {
     const fg = new Map(fresh.groups.map((g) => [g.id, g]));
     const groups = frame.groups.flatMap((pg) => {
       const items = pg.items.flatMap((x): IssueItem[] => (x.sub ? [x] : kept.has(x.r.key) ? [{ r: kept.get(x.r.key)! }] : []));
-      const rows = items.flatMap((x) => (x.r ? [x.r] : []));
+      const rows = pg.rows.flatMap((r) => kept.get(r.key) ?? []);
       if (!rows.length) return [];
       const quiet = pg.quiet.flatMap((r) => kept.get(r.key) ?? []);
       return [{ ...(fg.get(pg.id) ?? pg), items, rows, quiet }];
