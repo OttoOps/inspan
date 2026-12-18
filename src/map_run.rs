@@ -2286,6 +2286,36 @@ impl Wf {
                 }
             }
         }
+        if member.failed.is_none() {
+            let live_outcome = match self.read_jira_for(&member.url, None).await {
+                Ok(read) => self.jira_outcome(&read),
+                Err(_) => Outcome::Open,
+            };
+            let graph_outcome = if live_outcome == Outcome::Open {
+                self.refreshed_maps()
+                    .into_iter()
+                    .find(|r| r.seq == run.seq && r.control_epoch == run.control_epoch)
+                    .and_then(|r| {
+                        r.graph
+                            .children
+                            .iter()
+                            .find(|c| MapMember::of(c).id() == member_id)
+                            .map(|c| self.config().trackers.outcome(&c.site, &c.key, c.status.as_ref()))
+                    })
+                    .unwrap_or(Outcome::Open)
+            } else {
+                live_outcome
+            };
+            match graph_outcome {
+                Outcome::Delivered => {
+                    bail!("{} is already delivered in Jira, so it cannot be {word}", member.key);
+                }
+                Outcome::Dropped => {
+                    bail!("{} is already dropped in Jira, so it cannot be {word}", member.key);
+                }
+                Outcome::Open => {}
+            }
+        }
         let now = self.now();
         let mut updated: Option<FlowRun> = None;
         let forget_jira = (action == RunChildAction::Retry).then_some(&member_id);
