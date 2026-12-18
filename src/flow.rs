@@ -5114,7 +5114,7 @@ impl Wf {
         };
         let map_reads = match (maps, cfg.launch) {
             (Some(reads), _) => reads,
-            (None, Launch::Off) => Vec::new(),
+            (None, Launch::Off) => crate::map_run::MapReads::default(),
             (None, _) => self.read_map_runs().await,
         };
         let flow_held = self.flow_lock.lock().await;
@@ -5144,7 +5144,7 @@ impl Wf {
         self.note_read_titles(reads.reads.iter().chain(&extra));
         self.note_issue_nodes(reads.reads.iter().chain(&extra));
         self.refresh_run_nodes().await;
-        let spent = self.spent_run_cards(&cfg).await;
+        let spent = self.spent_run_cards(&cfg, &map_reads.offers, &map_reads.projects).await;
         let aliases = reads.aliases.clone();
         let conflict_adj = cfg.serialize_file_conflicts.then(|| sc.conflict_adj());
         let closed_tracked = self.closed_keys(&crate::flow_run::confirm_keys(&self.flow_runs()?)).await;

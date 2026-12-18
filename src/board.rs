@@ -1596,16 +1596,8 @@ impl LaunchClaim<'_> {
             }
             ClaimTarget::Jira { raw, project_id, .. } => {
                 let own = Own { claim: Some(self.id), swap: None };
-                match tokio::time::timeout(budget, Box::pin(self.wf.map_launch(raw, Some(project_id.as_str()), own)))
-                    .await
-                {
-                    Ok(epic) => epic,
-                    Err(_) => {
-                        let why = format!("reading {raw} from Jira took over {budget:?}");
-                        tracing::warn!("flow: {why}, so it launches as a plain ticket");
-                        Some(EpicLaunch::MapUnread(why))
-                    }
-                }
+                let deadline = tokio::time::Instant::now() + budget;
+                Box::pin(self.wf.map_launch(raw, Some(project_id.as_str()), own, Some(deadline))).await
             }
         }
     }
@@ -3369,6 +3361,12 @@ impl Wf {
         args: &RunArgs,
     ) -> Result<(i64, Option<String>)> {
         let target = args.target()?;
+        let req_project = match &target {
+            crate::flow_run::RunTarget::Epic { epic } if crate::map_preview::is_jira_map(epic) => {
+                self.resolve_map_project(args.project.as_deref()).await?.map(|(id, _)| id)
+            }
+            _ => None,
+        };
         let _g = self.lock.lock().await;
         let redact = self.redactor();
         let mut card = self
@@ -3392,6 +3390,11 @@ impl Wf {
         };
         if !matches {
             bail!("board card {id:?} is for a different flow run");
+        }
+        if let (Some(card_proj), Some(req_proj)) = (rc.project.as_deref(), req_project.as_deref())
+            && card_proj != req_proj
+        {
+            bail!("board card {id:?} is for T3 project {card_proj:?}, not {req_proj:?}");
         }
         Ok((card.seq, rc.project.clone()))
     }

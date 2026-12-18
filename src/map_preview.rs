@@ -410,15 +410,26 @@ impl Wf {
     ) -> Result<MapPreview> {
         let cfg = self.run_config()?;
         let slots = self.run_slots(&cfg, slots)?;
-        let selected_project = self.resolve_map_project(project).await?;
-        let (graph, map) = self.read_map(raw).await?;
-        let unrouted = match &selected_project {
-            Some((id, projects)) => self.map_unrouted_in(&graph, &map, Some(id.as_str()), projects),
-            None => self.map_unrouted(&graph, &map, None).await,
+        let (selected_project, projects) = match self.resolve_map_project(project).await? {
+            Some((id, projects)) => (Some(id), projects),
+            None => (None, self.projects().await.unwrap_or_default()),
         };
+        let (graph, map) = self.read_map(raw).await?;
         let _pick = self.flow_lock.lock().await;
         let runs = self.flow_runs()?;
         let own = runs.iter().find(|r| r.holds() && r.map().as_ref() == Some(&map));
+        if let (Some(run), Some(req_proj)) = (own, selected_project.as_deref())
+            && let Some(own_proj) = run.project.as_deref()
+            && own_proj != req_proj
+        {
+            anyhow::bail!(
+                "flow run {} for {} is already pinned to T3 project {own_proj:?}, not {req_proj:?}",
+                run.id(),
+                map.key
+            );
+        }
+        let effective_project = own.and_then(|r| r.project.as_deref()).or(selected_project.as_deref());
+        let unrouted = self.map_unrouted_in(&graph, &map, effective_project, &projects);
         let slots = own.map_or(slots, |r| r.slots);
         let (open_links, pending) = self.store.open_links_and_pending()?;
         let cap_free = self.map_cap_free(&map, &runs, &open_links, &pending, Own::default()).await?;

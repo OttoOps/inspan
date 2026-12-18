@@ -12,7 +12,7 @@ use crate::flow::{
 };
 use crate::jira::JiraRef;
 use crate::map_preview::{MapPreview, Snapshot, is_jira_map, ticket_ref};
-use crate::map_run::{MapMember, RunMap, map_incomplete_why, map_spent, map_started_body};
+use crate::map_run::{MapMember, MapOfferRead, RunMap, map_incomplete_why, map_spent, map_started_body};
 use crate::store::{Link, Tell};
 use crate::wf::Wf;
 
@@ -2153,9 +2153,18 @@ impl Wf {
         Ok(queued)
     }
 
-    pub(crate) async fn close_spent_run_card(&self, seq: i64, why: &str) -> Result<bool> {
+    pub(crate) async fn close_spent_run_card(&self, seq: i64, expected_at: Option<&str>, why: &str) -> Result<bool> {
         let Some(card) = self.cards()?.into_iter().find(|c| c.seq == seq && c.run.is_some()) else { return Ok(false) };
+        if expected_at.is_some_and(|at| card.at != at) {
+            return Ok(false);
+        }
         let rc = card.run.as_ref();
+        if let Some((site, key)) = rc.and_then(|r| r.site.as_ref().zip(r.key.as_ref())) {
+            let map = ticket_ref(&JiraRef { site: site.clone(), key: key.clone() });
+            if self.flow_runs()?.iter().any(|r| r.holds() && r.map().as_ref() == Some(&map)) {
+                return Ok(false);
+            }
+        }
         let target = match rc.and_then(|r| r.key.as_deref()) {
             Some(key) => format!("Jira map {key}"),
             None => format!("epic {}", rc.map(|r| r.epic.as_str()).unwrap_or_default()),
@@ -2183,7 +2192,12 @@ impl Wf {
         Ok(true)
     }
 
-    pub(crate) async fn spent_run_cards(&self, cfg: &FlowConfig) -> Vec<(i64, String)> {
+    pub(crate) async fn spent_run_cards(
+        &self,
+        cfg: &FlowConfig,
+        offers: &[MapOfferRead],
+        projects: &[Value],
+    ) -> Vec<(i64, Option<String>, String)> {
         let cards = match self.cards() {
             Ok(c) => c,
             Err(e) => {
@@ -2192,29 +2206,27 @@ impl Wf {
             }
         };
         let mut out = Vec::new();
+        let runs = self.flow_runs().unwrap_or_default();
+        let links_and_pending = self.store.open_links_and_pending().ok();
+        let slots = self.run_slots(cfg, None).unwrap_or(1);
+        for offer in offers {
+            if !cards.iter().any(|c| c.seq == offer.seq && c.at == offer.at && c.run.is_some()) {
+                continue;
+            }
+            if runs.iter().any(|r| r.holds() && r.map().as_ref() == Some(&offer.map)) {
+                continue;
+            }
+            let Some((open_links, pending)) = links_and_pending.as_ref() else { continue };
+            let unrouted = self.map_unrouted_in(&offer.graph, &offer.map, offer.project.as_deref(), projects);
+            let snapshot = Snapshot { runs: &runs, open_links, pending, unrouted: Some(&unrouted) };
+            let (plan, _) = self.plan_map_in(&offer.graph, None, slots, slots, &snapshot, cfg.serialize_file_conflicts);
+            if let Some(why) = map_spent(&offer.graph, &plan) {
+                out.push((offer.seq, Some(offer.at.clone()), why));
+            }
+        }
         for card in cards {
             let Some(rc) = card.run.clone() else { continue };
             if rc.site.is_some() && rc.key.is_some() {
-                let (graph, map) = match self.read_map(&rc.epic).await {
-                    Ok(read) => read,
-                    Err(e) => {
-                        tracing::warn!("flow: reading Jira map {} for its run card failed: {e:#}", rc.epic);
-                        continue;
-                    }
-                };
-                let runs = self.flow_runs().unwrap_or_default();
-                if runs.iter().any(|r| r.holds() && r.map().as_ref() == Some(&map)) {
-                    continue;
-                }
-                let Ok((open_links, pending)) = self.store.open_links_and_pending() else { continue };
-                let unrouted = self.map_unrouted(&graph, &map, rc.project.as_deref()).await;
-                let snapshot =
-                    Snapshot { runs: &runs, open_links: &open_links, pending: &pending, unrouted: Some(&unrouted) };
-                let slots = self.run_slots(cfg, None).unwrap_or(1);
-                let (plan, _) = self.plan_map_in(&graph, None, slots, slots, &snapshot, cfg.serialize_file_conflicts);
-                if let Some(why) = map_spent(&graph, &plan) {
-                    out.push((card.seq, why));
-                }
                 continue;
             }
             let Some((repo, n)) = rc.epic.rsplit_once('#').and_then(|(r, n)| Some((r.to_string(), n.parse().ok()?)))
@@ -2238,16 +2250,16 @@ impl Wf {
             let scope = ReadScope::epic(head, &self.flow_runs().unwrap_or_default()).uncached();
             let target = RunTarget::Epic { epic: rc.epic.clone() };
             match self.run_preview_locked(cfg, target, None, Some(&scope), Fresh::Join).await {
-                Ok((p, view)) => out.extend(spent(&p, &view).map(|why| (card.seq, why))),
+                Ok((p, view)) => out.extend(spent(&p, &view).map(|why| (card.seq, None, why))),
                 Err(e) => tracing::warn!("flow: previewing {}'s run for its run card failed: {e:#}", rc.epic),
             }
         }
         out
     }
 
-    pub(crate) async fn close_spent_run_cards(&self, spent: &[(i64, String)]) -> Result<()> {
-        for (seq, why) in spent {
-            self.close_spent_run_card(*seq, why).await?;
+    pub(crate) async fn close_spent_run_cards(&self, spent: &[(i64, Option<String>, String)]) -> Result<()> {
+        for (seq, expected_at, why) in spent {
+            self.close_spent_run_card(*seq, expected_at.as_deref(), why).await?;
         }
         Ok(())
     }
@@ -2651,7 +2663,7 @@ impl Wf {
             let mut closed = false;
             if let (Some(seq), Some(spent)) = (card, spent(&preview, &view)) {
                 let _g = self.lock.lock().await;
-                closed = self.close_spent_run_card(seq, &spent).await?;
+                closed = self.close_spent_run_card(seq, None, &spent).await?;
             }
             let tail = if closed { "; its run card is closed" } else { "" };
             bail!("nothing to run: every issue in {target} is skipped ({why}){tail}");

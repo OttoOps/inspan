@@ -643,7 +643,22 @@ impl<'a> Builder<'a> {
 
 impl Wf {
     pub async fn jira_map_graph(&self, raw: &str, asker: Option<&str>) -> Result<JiraMapGraph> {
-        let read = self.read_jira_for(raw, asker).await?;
+        self.jira_map_graph_until(raw, asker, None).await
+    }
+
+    pub async fn jira_map_graph_until(
+        &self,
+        raw: &str,
+        asker: Option<&str>,
+        deadline: Option<tokio::time::Instant>,
+    ) -> Result<JiraMapGraph> {
+        let read = match deadline {
+            Some(at) => match tokio::time::timeout_at(at, self.read_jira_for(raw, asker)).await {
+                Ok(res) => res?,
+                Err(_) => anyhow::bail!("reading {raw} from Jira timed out"),
+            },
+            None => self.read_jira_for(raw, asker).await?,
+        };
         let (Some(site), Some(ticket)) = (read.site.clone(), read.ticket.as_ref()) else {
             return Ok(JiraMapGraph::unread(&read));
         };
@@ -663,7 +678,38 @@ impl Wf {
         for link in ticket.links.iter().filter(|l| link_role(l) == Some(LinkRole::ParentOf)) {
             b.found(on_map(&link.issue.key), Evidence::Link);
         }
-        let search = self.search_jira_backlinks(&map, asker).await?;
+        let search = match deadline {
+            Some(at) => match tokio::time::timeout_at(at, self.search_jira_backlinks(&map, asker)).await {
+                Ok(res) => res?,
+                Err(_) => {
+                    return Ok(JiraMapGraph {
+                        site: Some(map.site.clone()),
+                        key: map.key.clone(),
+                        url: read.url.clone(),
+                        summary: ticket.summary.clone(),
+                        verdict: Verdict::Partial,
+                        detail: None,
+                        gaps: Vec::new(),
+                        read: Reading::of_read(&read),
+                        search: Some(Reading {
+                            verdict: Verdict::Inaccessible,
+                            reason: None,
+                            detail: Some("backlink search timed out; preview and retry".into()),
+                            gaps: Vec::new(),
+                            fetched_at: None,
+                            age_secs: None,
+                            request: None,
+                        }),
+                        children: Vec::new(),
+                        edges: Vec::new(),
+                        external: Vec::new(),
+                        diagnostics: b.diagnostics,
+                        unsure: b.unsure,
+                    });
+                }
+            },
+            None => self.search_jira_backlinks(&map, asker).await?,
+        };
         b.verdict = worse(b.verdict, soundness(search.verdict, &search.gaps));
         for c in &search.candidates {
             b.found(on_map(&c.key), Evidence::Backlink);
@@ -681,11 +727,35 @@ impl Wf {
             b.verdict = worse(b.verdict, Verdict::Partial);
         }
         let urls: Vec<String> = candidates.iter().map(|c| c.url.clone()).collect();
-        let reads: Vec<JiraRead> = stream::iter(urls)
+        let reads_fut = stream::iter(urls)
             .map(|url| async move { self.read_jira_for(&url, asker).await })
             .buffered(READS_AT_ONCE)
-            .try_collect()
-            .await?;
+            .try_collect::<Vec<JiraRead>>();
+        let reads = match deadline {
+            Some(at) => match tokio::time::timeout_at(at, reads_fut).await {
+                Ok(res) => res?,
+                Err(_) => {
+                    gaps.push(Gap::truncated("candidates"));
+                    return Ok(JiraMapGraph {
+                        site: Some(map.site.clone()),
+                        key: map.key.clone(),
+                        url: read.url.clone(),
+                        summary: ticket.summary.clone(),
+                        verdict: Verdict::Partial,
+                        detail: Some("reading candidate children timed out; preview and retry".into()),
+                        gaps,
+                        read: Reading::of_read(&read),
+                        search: Some(Reading::of_search(&search)),
+                        children: Vec::new(),
+                        edges: Vec::new(),
+                        external: Vec::new(),
+                        diagnostics: b.diagnostics,
+                        unsure: b.unsure,
+                    });
+                }
+            },
+            None => reads_fut.await?,
+        };
 
         let mut children = Vec::new();
         let mut members = Vec::new();
