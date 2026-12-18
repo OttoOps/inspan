@@ -117,6 +117,7 @@ impl DispatchHistory {
             }
         };
         for e in &mut self.events {
+            text(&mut e.id);
             e.repo = crate::wf::redact_board_json(std::mem::take(&mut e.repo), redact);
             e.project = crate::wf::redact_board_json(std::mem::take(&mut e.project), redact);
             if let Some(pr) = e.pr.as_mut() {
@@ -319,5 +320,44 @@ impl Wf {
             repo,
             project,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn redaction_reaches_every_event_string_including_its_id() {
+        let mut h = DispatchHistory::unavailable("f".into(), "t".into(), "cred-9 failed".into());
+        h.events.push(HistoryEvent {
+            id: "merge:github:acme/cred-9#7".into(),
+            kind: HistoryKind::Merge,
+            observed_at: "t".into(),
+            merged_at: None,
+            pr: Some(HistoryPr {
+                forge: "github".into(),
+                repo: "acme/cred-9".into(),
+                number: 7,
+                reference: "acme/cred-9#7".into(),
+                url: "https://github.com/acme/cred-9/pull/7".into(),
+            }),
+            tickets: vec![HistoryTicket {
+                thread: "mcp:cred-9".into(),
+                missing: false,
+                label: Some("cred-9".into()),
+                issue: Some("acme/cred-9#1".into()),
+                part: None,
+                initiative: Some("acme/cred-9#2".into()),
+                done: false,
+            }],
+            repo: Value::String("acme/cred-9".into()),
+            project: serde_json::json!({"title": "cred-9"}),
+        });
+
+        h.redact(&|s: String| s.replace("cred-9", "[redacted]"));
+
+        let text = serde_json::to_string(&h).unwrap();
+        assert!(!text.contains("cred-9"), "{text}");
     }
 }
