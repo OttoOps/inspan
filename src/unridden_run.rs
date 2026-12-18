@@ -1469,7 +1469,8 @@ pub(crate) fn clear_far_launch_dirs(root: &Path) {
 
 /// Whether a folder for launch folders, and every folder above it, keeps other users out: each is owned by root or
 /// this user, and either only its owner can write it or it has the sticky bit, where only an entry's owner or the
-/// folder's owner can rename or remove an entry.
+/// folder's owner can rename or remove an entry. On macOS each must also carry no ACL, which can grant what the
+/// mode bits don't show and pass access down to the launch folder.
 #[cfg(unix)]
 fn safe_parent(dir: &Path) -> bool {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -1480,8 +1481,31 @@ fn safe_parent(dir: &Path) -> bool {
             std::fs::symlink_metadata(d).is_ok_and(|m| {
                 let mode = m.permissions().mode();
                 m.file_type().is_dir() && (m.uid() == 0 || m.uid() == me) && (mode & 0o022 == 0 || mode & 0o1000 != 0)
-            })
+            }) && no_acl(d)
         })
+}
+
+#[cfg(target_os = "macos")]
+fn no_acl(dir: &Path) -> bool {
+    const ACL_TYPE_EXTENDED: libc::c_int = 0x100;
+    unsafe extern "C" {
+        fn acl_get_link_np(path: *const libc::c_char, kind: libc::c_int) -> *mut libc::c_void;
+        fn acl_free(acl: *mut libc::c_void) -> libc::c_int;
+    }
+    let Ok(path) = c_name(dir.as_os_str()) else { return false };
+    // SAFETY: path is a NUL-terminated string that outlives the call, which returns a new ACL or null.
+    let acl = unsafe { acl_get_link_np(path.as_ptr(), ACL_TYPE_EXTENDED) };
+    if acl.is_null() {
+        return std::io::Error::last_os_error().raw_os_error() == Some(libc::ENOENT);
+    }
+    // SAFETY: acl came from acl_get_link_np above and is freed once.
+    unsafe { acl_free(acl) };
+    false
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn no_acl(_: &Path) -> bool {
+    true
 }
 
 #[cfg(not(unix))]
@@ -1549,7 +1573,8 @@ fn launch_dir_in(root: &Path, launch_id: u64, far: &[PathBuf]) -> std::io::Resul
         let Some(parent) = short.into_iter().find(|p| safe_parent(p)) else {
             return Err(std::io::Error::other(format!(
                 "the Unridden folder's path is too long for a socket, and another user can rename entries in the \
-                 temporary folders {shown} or a folder above them; set TMPDIR to a private folder"
+                 temporary folders {shown} or a folder above them, or an ACL may let them; set TMPDIR to a private \
+                 folder"
             )));
         };
         LaunchDir::create(parent, &name)
@@ -1835,26 +1860,36 @@ fn group_has_others(group: u32) -> bool {
     })
 }
 
-/// A process's state and process group, from the kernel, or `None` once it is gone.
+/// A process's state and process group, from the kernel, `Ok(None)` once it is gone, or an error when the kernel
+/// would not say.
 #[cfg(target_os = "macos")]
-fn proc_state(pid: u32) -> Option<(u32, u32)> {
-    let pid = libc::c_int::try_from(pid).ok()?;
+fn proc_state(pid: u32) -> std::io::Result<Option<(u32, u32)>> {
+    let Ok(pid) = libc::c_int::try_from(pid) else { return Ok(None) };
     // SAFETY: an all-zero proc_bsdshortinfo is a valid value for proc_pidinfo to fill in.
     let mut info: libc::proc_bsdshortinfo = unsafe { std::mem::zeroed() };
     let size = std::mem::size_of::<libc::proc_bsdshortinfo>() as libc::c_int;
     // SAFETY: info is writable for size bytes, and proc_pidinfo writes at most that many.
     let got =
         unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDT_SHORTBSDINFO, 0, std::ptr::from_mut(&mut info).cast(), size) };
-    (got == size).then_some((info.pbsi_status, info.pbsi_pgid))
+    if got == size {
+        return Ok(Some((info.pbsi_status, info.pbsi_pgid)));
+    }
+    let e = std::io::Error::last_os_error();
+    match e.raw_os_error() {
+        Some(libc::ESRCH) if got == 0 => Ok(None),
+        _ => Err(e),
+    }
 }
 
-/// Whether the unreaped child `pid` has exited, read from the kernel without reaping it.
+/// Whether the unreaped child `pid` has exited, read from the kernel without reaping it. A state the kernel would not
+/// give counts as running, so the exit watch keeps waiting.
 #[cfg(target_os = "macos")]
 fn leader_gone(pid: u32) -> bool {
-    proc_state(pid).is_none_or(|(state, _)| state == libc::SZOMB)
+    proc_state(pid).is_ok_and(|s| s.is_none_or(|(state, _)| state == libc::SZOMB))
 }
 
-/// Whether a live process other than the group's leader is still in process group `group`.
+/// Whether a live process other than the group's leader is still in process group `group`. The unreaped leader is
+/// always listed, so an empty list, like a member whose state the kernel would not give, counts as one still there.
 #[cfg(target_os = "macos")]
 fn group_has_others(group: u32) -> bool {
     let Ok(pgrp) = libc::pid_t::try_from(group) else { return false };
@@ -1863,16 +1898,17 @@ fn group_has_others(group: u32) -> bool {
         let bytes = libc::c_int::try_from(pids.len() * std::mem::size_of::<libc::pid_t>()).unwrap_or(libc::c_int::MAX);
         // SAFETY: pids is writable for `bytes` bytes, and proc_listpgrppids writes at most that many.
         let n = unsafe { libc::proc_listpgrppids(pgrp, pids.as_mut_ptr().cast(), bytes) };
-        let Ok(n) = usize::try_from(n) else { return false };
+        let Some(n) = usize::try_from(n).ok().filter(|n| *n > 0) else { return true };
         if n < pids.len() {
             pids.truncate(n);
             break;
         }
         pids.resize(pids.len() * 2, 0);
     }
-    pids.into_iter()
-        .filter_map(|p| u32::try_from(p).ok())
-        .any(|pid| pid != group && proc_state(pid).is_some_and(|(state, pg)| state != libc::SZOMB && pg == group))
+    pids.into_iter().filter_map(|p| u32::try_from(p).ok()).any(|pid| {
+        pid != group
+            && proc_state(pid).map_or(true, |s| s.is_some_and(|(state, pg)| state != libc::SZOMB && pg == group))
+    })
 }
 
 enum Signal {
@@ -2287,6 +2323,13 @@ mod tests {
         std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o1777)).unwrap();
         assert!(safe_parent(&below));
         assert!(!safe_parent(Path::new("relative")));
+        #[cfg(target_os = "macos")]
+        {
+            let acl =
+                std::process::Command::new("chmod").args(["+a", "everyone allow delete_child"]).arg(&below).status();
+            assert!(acl.unwrap().success());
+            assert!(!safe_parent(&below), "an ACL can grant what the mode bits don't show");
+        }
         std::fs::remove_dir_all(&root).unwrap();
     }
 

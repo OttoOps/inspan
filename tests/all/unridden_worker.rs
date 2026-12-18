@@ -194,7 +194,7 @@ async fn a_local_decision_runs_on_the_worker_with_no_hosted_request_and_no_t3_tu
     assert_eq!(at("--model-sha256"), Some(weights.as_str()));
     assert!(!argv.contains(&"--gpu"), "the CPU worker runs without --gpu");
     let socket = PathBuf::from(at("--uds").unwrap());
-    assert!(socket.starts_with(f.root().join("run")), "{socket:?}");
+    assert!(socket.as_os_str().len() <= 100, "{socket:?}");
     let env = launched["env"].as_object().unwrap();
     assert_eq!(env["CUDA_VISIBLE_DEVICES"], "");
     assert!(env.keys().all(|k| !k.contains("TYPESAFE") && !k.contains("INSPAN")), "{env:?}");
@@ -424,9 +424,11 @@ async fn removal_stops_the_worker_and_a_process_inspan_did_not_start_is_left_alo
     let mut outsider = std::process::Command::new("sleep").arg("30").spawn().unwrap();
     std::fs::write(f.root().join("worker.log"), "not inspan's").unwrap();
     let view = ready(&l).await;
-    let dirs: Vec<PathBuf> = std::fs::read_dir(f.root().join("run")).unwrap().map(|e| e.unwrap().path()).collect();
-    assert_eq!(dirs.len(), 1);
-    let log = std::fs::metadata(dirs[0].join("worker.log")).unwrap();
+    let launched = &lines(f, "launches.jsonl")[0];
+    let argv = launched["argv"].as_array().unwrap();
+    let uds = argv.iter().position(|a| a == "--uds").unwrap();
+    let dir = PathBuf::from(argv[uds + 1].as_str().unwrap()).parent().unwrap().to_path_buf();
+    let log = std::fs::metadata(dir.join("worker.log")).unwrap();
     assert_eq!(std::os::unix::fs::PermissionsExt::mode(&log.permissions()) & 0o777, 0o600);
     f.manager.stop_worker().await;
     f.manager.unload_worker().await;
@@ -438,7 +440,7 @@ async fn removal_stops_the_worker_and_a_process_inspan_did_not_start_is_left_alo
     assert_eq!(gone.state, WorkerState::Unavailable);
     assert!(gone.reason.unwrap().contains("not installed"));
     f.manager.remove_all().await.unwrap();
-    assert!(!f.root().join("run").exists(), "the socket folders went with the worker");
+    assert!(!f.root().join("run").exists() && !dir.exists(), "the socket folders went with the worker");
     assert_eq!(std::fs::read_to_string(f.root().join("worker.log")).unwrap(), "not inspan's");
     assert!(alive(outsider.id()), "inspan never signals a process it did not start");
     outsider.kill().unwrap();

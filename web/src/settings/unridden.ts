@@ -79,7 +79,7 @@ const GIB = 2 ** 30;
 
 export function memoryLine(m: UnriddenModel, total: number | null): string | null {
   if (m.memory === null) return null;
-  const need = `Leave about ${Math.ceil(m.memory / GIB)} GiB free while it runs`;
+  const need = `Leave about ${Math.ceil(m.memory / GIB)} GiB free while it runs at the default context`;
   return total === null ? `${need}.` : `${need}. This machine has ${Math.floor(total / GIB)} GiB.`;
 }
 

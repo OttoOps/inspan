@@ -1658,7 +1658,8 @@ at least 26 GiB. Settings shows each model's figure beside the Mac's memory,
 and on a Mac short of memory it disables the model that won't fit and names
 the one that does: a 24 GB Mac gets E4B. Each figure is an estimate from one
 machine, not a tested minimum, and close other large apps while the worker
-runs if the Mac starts to swap.
+runs if the Mac starts to swap. A larger `contextTokens` needs more memory
+than these figures, and inspan doesn't check it on a Mac.
 
 - **Pinned and verified.** Each download has a URL, size and sha256 built
   into inspan, and inspan checks it before anything uses it. Python and its
@@ -1723,8 +1724,9 @@ to the other model the board shows only the labels that model gave.
   minutes. On a Mac the Metal worker passes `--gpu`, without which Unridden
   runs the Metal bundle on the CPU, and the first start on each Mac also
   compiles Metal's GPU kernels, which took about 14 seconds on an M4 Pro.
-  That time counts against `startupTimeoutSecs`, never against a question's
-  timeout. Before the worker answers anything, inspan checks that it answers
+  That time counts against `startupTimeoutSecs`, never against a feature's
+  question. The worker also applies `timeoutSecs` to inspan's first check,
+  so on a Mac keep `timeoutSecs` at its default of 30, or at least 20. Before the worker answers anything, inspan checks that it answers
   choice, score and yes-or-no questions without generating text, reads its
   limits, and asks it a fixed made-up question to confirm that the weights it
   loaded match the installed model's pinned sha256. Both models report the
@@ -1775,9 +1777,11 @@ to the other model the board shows only the labels that model gave.
   process group can't name anyone else's processes while inspan signals it.
   On Linux, the process inspan started is also sent SIGTERM if inspan dies.
   macOS has no such signal, so a worker whose inspan was killed keeps running
-  and holding its lock until it exits; stop it with
-  `kill -TERM -- -"$(lsof -t <state>/unridden/.worker.inspan-lock | head -n 1)"`,
-  where `<state>` is inspan's [state directory](#state), or restart the Mac.
+  and holding its lock until it exits. To stop it, list Unridden workers with
+  `ps -axo pid,pgid,command | grep '[u]nridden.api.cli'`, pick the one whose
+  `--model-path` is under `<state>/unridden`, where `<state>` is inspan's
+  [state directory](#state), and whose PID and PGID match, and run
+  `kill -TERM -- -<pid>` with that PID. Or restart the Mac.
   A start, stop, unload or switch runs to its end even if the request that
   asked for it is dropped.
 - **One worker per folder.** A running worker holds a lock on the `unridden`
@@ -1838,8 +1842,8 @@ its output, `worker.log` (mode 0600), or one under the temporary folder, then
 temporary folder sits deep under `/private/var/folders`, so a long state
 directory there falls through to `/tmp`. Inspan uses one of those folders
 only if it and every folder above it belong to root or your user and either
-have the sticky bit or only their owner can write them, and only if the
-socket path there is short enough; otherwise the start fails and names the
+have the sticky bit or only their owner can write them, on a Mac carry no
+ACL, and only if the socket path there is short enough; otherwise the start fails and names the
 folders, and `TMPDIR` can point at a shorter private one. Its folders there are named
 after the `unridden` folder's real path, so services on different folders
 never clear each other's. The next start removes the previous
