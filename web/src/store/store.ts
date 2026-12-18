@@ -11,6 +11,7 @@ import {
   type FlowReply,
   type IssueEdit,
   type IssueEditReply,
+  type IssueLaunchConfirm,
   type IssueStep,
   type LaunchItem,
   type LaunchReply,
@@ -247,6 +248,7 @@ export type ArchiveAction = { kind: "settleAsk" | "restoreAsk"; id: string } | {
 export interface IssueAction {
   kind: IssueStep;
   id: string;
+  confirm?: IssueLaunchConfirm;
 }
 
 export interface BoardStoreOptions {
@@ -1159,7 +1161,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       const landed = issueLanded(a, state.board);
       try {
         await read(async () => {
-          const r = await options.api.newIssue(a.id, a.kind);
+          const r = a.confirm ? await options.api.newIssue(a.id, a.kind, a.confirm) : await options.api.newIssue(a.id, a.kind);
           if (a.kind === "launch" && r?.ok === false) throw new Error(`${r.error || "The launch failed"}${r.card ? ` (card ${r.card})` : ""}`);
         });
       } catch (error) {

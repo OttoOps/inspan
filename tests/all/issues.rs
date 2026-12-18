@@ -3360,4 +3360,159 @@ async fn standalone_pr_evidence_stays_on_report_after_merge_and_after_issue_clos
     assert_eq!(open_entry["disposition"], "triage", "{open_entry}");
     assert_eq!(open_entry["coveredBy"][0]["kind"], "merged", "{open_entry}");
     assert_eq!(open_entry["coveredBy"][0]["pr"]["url"], "https://github.com/acme/widgets/pull/9", "{open_entry}");
+
+    // Standalone PR closed without merging still retains its URL in coveredBy even after issue closes.
+    const SOLO2: &str = "mcp:solo-closed-pr";
+    h.fake.put(thread(SOLO2, "idle", T0));
+    result(&h.exec_as(SOLO2, "async () => wf.issue({ url: 'Acme/widgets#45' })").await);
+    h.github.set_pr("acme/widgets", 10, github_pr(HEAD, "CLEAN", false));
+    h.wf(SOLO2, "pr", json!({"event": "opened", "repo": "acme/widgets", "pr": 10, "head": HEAD})).await;
+    h.clock.set(&at(35));
+    h.app.wf.reconcile().await.unwrap();
+    let mut closed_pr = github_pr(HEAD, "CLEAN", false);
+    closed_pr["state"] = json!("CLOSED");
+    h.github.set_pr("acme/widgets", 10, closed_pr);
+    h.clock.set(&at(40));
+    h.app.wf.reconcile().await.unwrap();
+    h.app.wf.apply_report_reads(&[read_of("acme/widgets#45", "Acme/widgets", &at(45), true)]).await.unwrap();
+    let closed_unmerged = entry(&h, "Acme/widgets", 45);
+    assert_eq!(closed_unmerged["disposition"], "closed", "{closed_unmerged}");
+    assert_eq!(closed_unmerged["coveredBy"][0]["kind"], "pr", "{closed_unmerged}");
+    assert_eq!(closed_unmerged["coveredBy"][0]["pr"]["state"], "closed", "{closed_unmerged}");
+    assert_eq!(
+        closed_unmerged["coveredBy"][0]["pr"]["url"], "https://github.com/acme/widgets/pull/10",
+        "{closed_unmerged}"
+    );
+}
+
+#[tokio::test]
+async fn confirmed_relaunch_rejects_target_or_node_mismatch_and_live_github_closure() {
+    use inspan::issues::LaunchNewIssueConfirm;
+
+    let h = H::new();
+    map_widgets(&h);
+    result(&h.exec_as(WORKER, REPORT).await);
+    h.app.wf.apply_report_reads(&[read_of("acme/widgets#41", "Acme/widgets", &at(30), false)]).await.unwrap();
+
+    // Target mismatch (S11) -> refused before touching GitHub or T3.
+    let bad_target = h
+        .app
+        .wf
+        .launch_new_issue_with(
+            "n1",
+            LaunchNewIssueConfirm {
+                target: Some("Acme/other#41".into()),
+                node_id: Some("I_Acme/widgets#41".into()),
+                relaunch: true,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_target["ok"], false, "{bad_target}");
+    assert!(bad_target["error"].as_str().unwrap().contains("no longer matches"), "{bad_target}");
+    assert!(h.fake.launched().is_empty());
+
+    // Node mismatch (S11) -> refused before touching GitHub or T3.
+    let bad_node = h
+        .app
+        .wf
+        .launch_new_issue_with(
+            "n1",
+            LaunchNewIssueConfirm {
+                target: Some("Acme/widgets#41".into()),
+                node_id: Some("I_other".into()),
+                relaunch: true,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_node["ok"], false, "{bad_node}");
+    assert!(bad_node["error"].as_str().unwrap().contains("identity changed"), "{bad_node}");
+    assert!(h.fake.launched().is_empty());
+
+    // Live GitHub preflight confirms issue closed between poll and submit (S12) -> refused.
+    let mut gh_closed = github_issue(41, "Closed right before submit", &[], T0);
+    gh_closed["id"] = json!("I_Acme/widgets#41");
+    gh_closed["state"] = json!("CLOSED");
+    h.github.set_issue("Acme/widgets", gh_closed);
+    let closed_live = h
+        .app
+        .wf
+        .launch_new_issue_with(
+            "n1",
+            LaunchNewIssueConfirm {
+                target: Some("Acme/widgets#41".into()),
+                node_id: Some("I_Acme/widgets#41".into()),
+                relaunch: true,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(closed_live["ok"], false, "{closed_live}");
+    assert!(closed_live["error"].as_str().unwrap().contains("confirmed closed on GitHub"), "{closed_live}");
+    assert!(h.fake.launched().is_empty());
+}
+
+#[tokio::test]
+async fn launching_a_transferred_report_archives_the_exact_source_row_and_keeps_unrelated_destination_rows() {
+    use inspan::report_state::{IssueFacts, ReadOutcome, ReportRead};
+
+    let h = H::new();
+    map_widgets(&h);
+    // Report n1 filed under old repo Acme/old#41, later transferred on GitHub to Acme/widgets#99.
+    result(&h.exec_as(WORKER, "async () => wf.issue({ url: 'Acme/old#41', title: 'Moved issue' })").await);
+    // Report n2 is a separate report stored at destination key acme/widgets#99.
+    result(
+        &h.exec_as(WORKER, "async () => wf.issue({ url: 'Acme/widgets#99', title: 'Other row at destination' })").await,
+    );
+
+    let first_read = ReportRead {
+        key: "acme/old#41".into(),
+        asked: "Acme/old".into(),
+        number: 41,
+        at: at(20),
+        outcome: ReadOutcome::Found(IssueFacts {
+            node_id: "I_moved_41".into(),
+            repo_id: "R_Acme/old".into(),
+            repo: "Acme/old".into(),
+            number: 41,
+            closed: false,
+            closed_at: None,
+            created_at: "2026-11-17T11:55:00Z".into(),
+        }),
+    };
+    let moved_read = ReportRead {
+        key: "acme/old#41".into(),
+        asked: "Acme/old".into(),
+        number: 41,
+        at: at(30),
+        outcome: ReadOutcome::Found(IssueFacts {
+            node_id: "I_moved_41".into(),
+            repo_id: "R_Acme/widgets".into(),
+            repo: "Acme/widgets".into(),
+            number: 99,
+            closed: false,
+            closed_at: None,
+            created_at: "2026-11-17T11:55:00Z".into(),
+        }),
+    };
+    h.app.wf.apply_report_reads(&[first_read, moved_read]).await.unwrap();
+
+    let mut gh99 = github_issue(99, "Moved issue", &[], T0);
+    gh99["id"] = json!("I_moved_41");
+    h.github.set_issue("Acme/widgets", gh99);
+
+    let out = h.app.wf.launch_new_issue("n1").await.unwrap();
+    assert_eq!(out["ok"], true, "{out}");
+    assert_eq!(out["label"], "widgets#99", "{out}");
+
+    // n1 (stored under acme/old#41) was archived by exact seq; n2 (stored under acme/widgets#99) was untouched.
+    let remaining: Vec<i64> = h.app.store.new_issues().unwrap().into_iter().map(|(seq, _)| seq).collect();
+    assert_eq!(remaining, vec![2], "exact source row n1 must archive and leave n2 intact");
+
+    // Dropping the unjoined launch returns n1 by node_id under its original seq without clobbering n2.
+    let back = h.app.store.new_issue_return_launched("acme/widgets#99", Some("I_moved_41")).unwrap();
+    assert_eq!(back.map(|(seq, _)| seq), Some(1), "dropped transferred launch must restore original report n1");
+    let after_return: Vec<i64> = h.app.store.new_issues().unwrap().into_iter().map(|(seq, _)| seq).collect();
+    assert_eq!(after_return, vec![1, 2]);
 }

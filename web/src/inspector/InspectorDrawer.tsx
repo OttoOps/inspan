@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { cardKey, launchAgainFailed, type IssueStep } from "../api/board";
+import { cardKey, launchAgainFailed, type IssueLaunchConfirm, type IssueStep } from "../api/board";
 import type { GraphNode } from "../api/generated/GraphNode";
 import type { NewIssueView } from "../api/generated/NewIssueView";
 import type { PlacedCard } from "../api/generated/PlacedCard";
@@ -122,7 +122,7 @@ interface Env {
   busy: ReadonlySet<string>;
   go(target: InspectTarget): void;
   act(action: TicketAction, said: string): void;
-  issue(i: NewIssueView, step: IssueStep, said: string): void;
+  issue(i: NewIssueView, step: IssueStep, said: string, confirm?: IssueLaunchConfirm): void;
   issueBusy: readonly string[];
   goCard(id: string): void;
   msg(handle: string): Msg | undefined;
@@ -736,6 +736,7 @@ interface PreparedRelaunch {
 }
 
 function NewBody({ i, env }: { i: NewIssueView; env: Env }) {
+  const gone = useContext(GoneContext);
   const L = newLabels(i);
   const st = statusOf(i);
   const covers = coversOf(i);
@@ -750,6 +751,7 @@ function NewBody({ i, env }: { i: NewIssueView; env: Env }) {
   const nodeId = i.github?.nodeId ?? null;
   const activePrep = prep && prep.id === i.id ? prep : null;
   const liveValid =
+    !gone &&
     activePrep !== null &&
     L.canRelaunch &&
     L.relaunchTarget === activePrep.target &&
@@ -757,17 +759,19 @@ function NewBody({ i, env }: { i: NewIssueView; env: Env }) {
   const liveStopWhy =
     activePrep === null || liveValid
       ? null
-      : disposition === "closed"
-        ? `${activePrep.target} was confirmed closed on GitHub.`
-        : disposition === "dismissed"
-          ? `${activePrep.target} was dismissed.`
-          : disposition === "routed"
-            ? `${activePrep.target} is already covered by active work.`
-            : nodeId !== activePrep.nodeId
-              ? `${activePrep.target} no longer matches the verified GitHub issue identity.`
-              : L.relaunchTarget !== activePrep.target
-                ? `The verified target changed from ${activePrep.target} to ${L.relaunchTarget ?? "unknown"}.`
-                : (L.relaunchBlocked ?? "GitHub no longer confirms a current open state.");
+      : gone
+        ? `${activePrep.target} is no longer in Triage.`
+        : disposition === "closed"
+          ? `${activePrep.target} was confirmed closed on GitHub.`
+          : disposition === "dismissed"
+            ? `${activePrep.target} was dismissed.`
+            : disposition === "routed"
+              ? `${activePrep.target} is already covered by active work.`
+              : nodeId !== activePrep.nodeId
+                ? `${activePrep.target} no longer matches the verified GitHub issue identity.`
+                : L.relaunchTarget !== activePrep.target
+                  ? `The verified target changed from ${activePrep.target} to ${L.relaunchTarget ?? "unknown"}.`
+                  : (L.relaunchBlocked ?? "GitHub no longer confirms a current open state.");
   const prepStopWhy = activePrep?.stoppedWhy ?? liveStopWhy;
   const prepValid = activePrep !== null && !prepStopWhy;
   const prepStopped = activePrep !== null && prepStopWhy !== null;
@@ -820,11 +824,12 @@ function NewBody({ i, env }: { i: NewIssueView; env: Env }) {
             ref={relaunchBtn}
             type="button"
             className="insp-btn"
+            aria-disabled={gone || undefined}
             aria-expanded={prepValid}
             aria-label={`Relaunch ${L.relaunchTarget}`}
             title={`Confirm relaunch for explicit target ${L.relaunchTarget}`}
             onClick={() => {
-              if (!L.canRelaunch || !L.relaunchTarget) return;
+              if (gone || !L.canRelaunch || !L.relaunchTarget) return;
               if (prepValid) {
                 setPrep(null);
               } else {
@@ -854,8 +859,12 @@ function NewBody({ i, env }: { i: NewIssueView; env: Env }) {
               aria-disabled={launching || undefined}
               aria-busy={launching || undefined}
               onClick={() => {
-                if (launching || !prepValid || !L.canRelaunch || L.relaunchTarget !== activePrep.target) return;
-                env.issue(i, "launch", `Relaunch ${activePrep.target}`);
+                if (gone || launching || !prepValid || !L.canRelaunch || L.relaunchTarget !== activePrep.target) return;
+                env.issue(i, "launch", `Relaunch ${activePrep.target}`, {
+                  target: activePrep.target,
+                  nodeId: activePrep.nodeId,
+                  relaunch: true,
+                });
               }}
             >
               {launching ? "Relaunching..." : `Confirm relaunch ${activePrep.target}`}
@@ -1311,10 +1320,10 @@ export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: Inspect
 
   const issueBusy = useBoard((s) => s.issueBusy);
   const issue = useCallback(
-    (i: NewIssueView, step: IssueStep, label: string) => {
+    (i: NewIssueView, step: IssueStep, label: string, confirm?: IssueLaunchConfirm) => {
       const mine = liveKey.current;
       setErr(null);
-      store.issueAction({ kind: step, id: i.id }).then(
+      store.issueAction(confirm ? { kind: step, id: i.id, confirm } : { kind: step, id: i.id }).then(
         () => setSaid(`${DONE_WORD[step]} ${i.label}.`),
         (e: unknown) => {
           const text = `${label}: ${errText(e) || "failed"}`;

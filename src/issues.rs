@@ -702,6 +702,14 @@ fn seq_of(id: &str) -> Result<i64> {
         .ok_or_else(|| anyhow!("no new issue {id:?}; new issue ids look like n3"))
 }
 
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct LaunchNewIssueConfirm {
+    pub target: Option<String>,
+    pub node_id: Option<String>,
+    pub relaunch: bool,
+}
+
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -3106,7 +3114,10 @@ impl Wf {
             let Some(key) = self.canon_ref(&row.issue_ref) else { continue };
             let key = At::new(key, reported_node(&row));
             match state {
-                None => work.ended.push((key, Ended::Gone(row.number))),
+                None => {
+                    work.covers.push((key.clone(), 4, loose_cover(&row, CoverKind::Pr, "ended")));
+                    work.ended.push((key, Ended::Gone(row.number)));
+                }
                 Some(State::Open) => {
                     let label = format!("PR #{}", row.number);
                     let why = format!("{label} is open from a thread inspan did not launch.");
@@ -3125,7 +3136,10 @@ impl Wf {
                     work.covers.push((key.clone(), 0, loose_cover(&row, CoverKind::Merged, "merged")));
                     work.ended.push((key, Ended::Merged(row.number)));
                 }
-                Some(State::Closed) => work.ended.push((key, Ended::Closed(row.number))),
+                Some(State::Closed) => {
+                    work.covers.push((key.clone(), 3, loose_cover(&row, CoverKind::Pr, "closed")));
+                    work.ended.push((key, Ended::Closed(row.number)));
+                }
             }
         }
         Ok(())
@@ -3268,7 +3282,11 @@ impl Wf {
     }
 
     pub async fn launch_new_issue(&self, id: &str) -> Result<Value> {
-        let (_, i) = self.new_issue_row(id)?;
+        self.launch_new_issue_with(id, LaunchNewIssueConfirm::default()).await
+    }
+
+    pub async fn launch_new_issue_with(&self, id: &str, confirm: LaunchNewIssueConfirm) -> Result<Value> {
+        let (seq, i) = self.new_issue_row(id)?;
         if i.dismissed_at.is_some() {
             return Ok(json!({
                 "ok": false,
@@ -3283,6 +3301,33 @@ impl Wf {
                 "error": format!("Cannot launch {}: GitHub confirmed the issue closed.", i.label),
             }));
         }
+        let current_target = match (&i.github.repo, i.github.number) {
+            (Some(repo), Some(number)) => format!("{repo}#{number}"),
+            _ => format!("{}#{}", i.repo, i.number),
+        };
+        if let Some(expected) = confirm.target.as_deref().map(str::trim).filter(|s| !s.is_empty())
+            && !expected.eq_ignore_ascii_case(&current_target)
+        {
+            return Ok(json!({
+                "ok": false,
+                "id": id,
+                "error": format!("Cannot launch {}: confirmed target {expected} no longer matches {current_target}.", i.label),
+            }));
+        }
+        if confirm.node_id.is_some() && confirm.node_id != i.github.node_id {
+            return Ok(json!({
+                "ok": false,
+                "id": id,
+                "error": format!("Cannot launch {}: verified GitHub issue identity changed.", i.label),
+            }));
+        }
+        if confirm.relaunch && confirm.node_id.is_none() && i.github.node_id.is_some() {
+            return Ok(json!({
+                "ok": false,
+                "id": id,
+                "error": format!("Cannot launch {}: verified GitHub issue identity changed.", i.label),
+            }));
+        }
         let keys = self.report_keys(&i);
         let work = self.report_work()?;
         let node = i.github.node_id.as_deref();
@@ -3294,7 +3339,8 @@ impl Wf {
                 "error": format!("Cannot launch {}: {}", i.label, triage.why),
             }));
         }
-        let needs_current_open = triage.reason == TriageReason::CoverageEnded
+        let needs_current_open = confirm.relaunch
+            || triage.reason == TriageReason::CoverageEnded
             || i.github.stale.is_some()
             || !work.covered_by(&keys, node).is_empty();
         if needs_current_open && (i.github.state != ReportState::Open || i.github.stale.is_some()) {
@@ -3310,6 +3356,7 @@ impl Wf {
             }
             _ => i.url,
         };
+        let require_open = needs_current_open || i.github.state == ReportState::Open;
         let args = LaunchArgs {
             node: i.github.node_id,
             issue,
@@ -3322,7 +3369,7 @@ impl Wf {
             profile: None,
             note: None,
         };
-        let mut r = self.launch_ticket(args).await?;
+        let mut r = self.launch_ticket_for_report(args, seq, require_open).await?;
         r["id"] = json!(id);
         Ok(r)
     }

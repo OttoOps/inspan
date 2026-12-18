@@ -911,3 +911,35 @@ test("prepared Relaunch stops immediately if the board confirms the issue closed
   await expect(dlg.getByText(/Relaunch stopped: acme\/widgets#22 was confirmed closed on GitHub\./)).toBeVisible();
   expect(seen).toEqual([]);
 });
+
+test("mixed live arrival and backlog update during a hold do not reflow the toolbar or shift Dismiss", async ({ page }) => {
+  const seen = await serveActions(page);
+  const routed = issue("n6", "acme/widgets", 31, {
+    title: "Routed backlog item",
+    disposition: "routed",
+    reason: "worker",
+    why: "Worker widgets#31 PR 1/1 is on it.",
+    route: { kind: "worker", label: "widgets#31 PR 1/1", url: null, thread: "w-31", link: "https://app.t3.codes/threads/p/w-31", id: null },
+  });
+  const s0 = state({ newIssues: [...state().newIssues, routed] });
+  const emit = await liveStream(page, s0);
+  await openIssues(page, s0);
+
+  const target = row(page, "n2").getByRole("button", { name: "Dismiss widgets#22" });
+  await target.scrollIntoViewIfNeeded();
+  const box = await target.boundingBox();
+  if (!box) throw new Error("no box");
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+
+  const brandNew = issue("n9", "acme/widgets", 99, { title: "Brand new live report", at: new Date().toISOString() });
+  const entered = { ...routed, disposition: "triage", reason: "coverageEnded", why: "Worker finished.", route: null };
+  await emit(counted({ ...s0, newIssues: [brandNew, ...state().newIssues, entered] }));
+
+  const more = pane(page, "newIssues").getByRole("button", { name: "Show 1 live arrival and 1 updated report in Triage" });
+  await expect(more).toHaveText("2 changes");
+  expect(await target.boundingBox()).toEqual(box);
+
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect.poll(() => seen.map((r) => new URL(r.url()).pathname)).toEqual(["/api/new-issues/n2/dismiss"]);
+});

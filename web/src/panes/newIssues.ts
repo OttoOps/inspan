@@ -247,7 +247,11 @@ export function coverOf(c: IssueCover): Cover | null {
   const n = pr?.number;
   const ref = n ? changeRef({ url: pr?.url, number: n }) : "";
   if (c.kind === "merged" && n) return { mark: "pr-merged", word: `Fixed by ${ref}`, said: `Fixed by ${ref}${from}` };
-  if (c.kind === "pr" && n) return { mark: "pr-review", word: `${ref} open`, said: `${ref} is open${from}` };
+  if (c.kind === "pr" && n) {
+    if (pr?.state === "closed") return { mark: "pr-closed", word: `${ref} closed`, said: `${ref} closed unmerged${from}` };
+    if (pr?.state === "ended") return { mark: "pr-closed", word: `${ref} ended`, said: `${ref} is no longer tracked as open${from}` };
+    return { mark: "pr-review", word: `${ref} open`, said: `${ref} is open${from}` };
+  }
   if (c.kind === "worker") {
     const who = c.worker || c.ticket;
     return { mark: "run", word: `Running in ${who}`, said: `A worker is on it: ${who}${c.ticket && c.worker ? ` under ${c.ticket}` : ""}` };

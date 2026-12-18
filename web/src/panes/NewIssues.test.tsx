@@ -1018,5 +1018,53 @@ describe("Triage pane", () => {
       expect(row("n6")).toBeInTheDocument();
       expect(row("n6")).not.toHaveAttribute("data-live");
     });
+
+    it("keeps an unrelated dismissal error visible when immediate Restore succeeds", async () => {
+      const { user } = await mount(issues(), async (id, step) => {
+        if (step === "dismiss" && id === "n2") throw new Error("store locked");
+        return { ok: true };
+      });
+      await user.click(within(row("n1")).getByRole("checkbox", { name: "Select widgets#21" }));
+      await user.click(within(row("n2")).getByRole("checkbox", { name: "Select widgets#22" }));
+      await user.click(screen.getByRole("button", { name: "Dismiss 2 selected reports locally" }));
+      await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("widgets#22: store locked"));
+      await user.click(screen.getByRole("button", { name: "Restore 1" }));
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Restore 1" })).toBeNull());
+      expect(screen.getByRole("alert")).toHaveTextContent("widgets#22: store locked");
+      expect(screen.getByRole("button", { name: "Retry failed (1)" })).toBeInTheDocument();
+    });
+
+    it("does not steal focus when the operator tabs outside Triage before a batch finishes", async () => {
+      let finish!: (v: IssueReply) => void;
+      const { user } = await mountPane(
+        <>
+          <button type="button">Outside control</button>
+          <NewIssues />
+        </>,
+        issues(),
+        {
+          api: {
+            newIssue: vi.fn(
+              () =>
+                new Promise<IssueReply>((resolve) => {
+                  finish = resolve;
+                }),
+            ),
+          },
+        },
+      );
+      await user.click(within(row("n1")).getByRole("checkbox", { name: "Select widgets#21" }));
+      const dismissBtn = screen.getByRole("button", { name: "Dismiss 1 selected report locally" });
+      dismissBtn.focus();
+      await user.keyboard("{Enter}");
+      const outside = screen.getByRole("button", { name: "Outside control" });
+      outside.focus();
+      expect(outside).toHaveFocus();
+      await act(async () => {
+        finish({ ok: true });
+      });
+      await waitFor(() => expect(screen.getByRole("button", { name: "Restore 1" })).toBeInTheDocument());
+      expect(outside).toHaveFocus();
+    });
   });
 });

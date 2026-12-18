@@ -704,9 +704,10 @@ default, shows only reports waiting for a decision, while Unverified, Routed,
 Closed and All keep unverified reports, active or queued work, and completed
 history one click away by each entry's
 [disposition](#where-each-entry-belongs). Each button shows its count (and
-`matched/total` when a board filter is active), and the heading counts the
-reports needing a decision globally, as the tab does, with a scope line
-explaining filtered versus global counts and live arrivals versus backlog.
+`matched/total` when a board filter is active), and the pane heading counts
+reports needing a decision (showing `matched/total` when filtered while the
+Triage tab keeps the global count), with a scope line explaining filtered
+versus global counts and live arrivals versus backlog.
 Repository, the default grouping, groups rows under each repository, the
 one with the most first; Filing thread groups them under the thread that
 filed them; Newest lists them in one run. Every grouping keeps every row,
