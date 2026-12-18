@@ -513,7 +513,8 @@ reads board questions, so inspan limits who can reach it and what it can see.
   of mode 0700, under `unridden/run` in the state directory or, when that
   path is too long for a socket, under the temporary folder or `/tmp`, used
   only when it and every folder above it belong to root or your user and no
-  other user can rename entries in them. On a Mac, `/tmp` is the sticky
+  other user can rename entries in them. On a Mac none of them may carry an
+  ACL, which can grant access the mode bits don't show. `/tmp` is the sticky
   `/private/tmp`. It opens no port. The socket goes when the
   worker stops; the folder and its `worker.log` stay until the next start or
   until Unridden is removed.

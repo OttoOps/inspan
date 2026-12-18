@@ -323,10 +323,10 @@ describe("Unridden settings", () => {
     expect(document.getElementById("unridden-refused")).toBeNull();
     const small = within(card("Gemma 4 E4B"));
     const large = within(card("Gemma 4 26B-A4B"));
-    expect(small.getByText("Leave about 6 GiB free while it runs. This machine has 24 GiB.")).toBeVisible();
+    expect(small.getByText("Leave about 6 GiB free while it runs at the default context. This machine has 24 GiB.")).toBeVisible();
     expect(small.getByText("Runs on the Apple GPU through Metal.")).toBeVisible();
     expect(small.queryByText(refused)).toBeNull();
-    expect(large.getByText("Leave about 18 GiB free while it runs. This machine has 24 GiB.")).toHaveClass("bad");
+    expect(large.getByText("Leave about 18 GiB free while it runs at the default context. This machine has 24 GiB.")).toHaveClass("bad");
     expect(large.getByText(refused)).toBeVisible();
     expect(screen.getByRole("button", { name: "Download and install Gemma 4 26B-A4B" })).toBeDisabled();
     const user = userEvent.setup();
