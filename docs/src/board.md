@@ -1631,7 +1631,7 @@ the sign-in, so Save stays blocked until you resolve it.
 | Workflow links | `link`, `wake`, the body and reply caps, `digestLines`, and a JSON editor for `roles` |
 | Runtime | Timeouts, run limits, the watcher interval, the hold limits and `updateCheck` |
 | Upstreams and deny list | `deny`, one tool per line, and a JSON editor for `upstreams` |
-| Decisions | The [`decisions.provider`](config.md#board-decisions) picker (Off, Hosted (TypeSafe Jev), Local (Unridden), or the default following TypeSafe's Enabled switch) and the default-off [`decisions.activity`](config.md#board-decisions) toggle for labeling current activity from progress notes |
+| Decisions | The [`decisions.provider`](config.md#board-decisions) picker (Off, Hosted (TypeSafe Jev), Local (Unridden), or the default following TypeSafe's Enabled switch), the default-off [`decisions.activity`](config.md#board-decisions) toggle for labeling current activity from progress notes, and the local model's install and worker, described [below](#local-model-unridden) |
 | TypeSafe (Jev) | The [`typesafe`](config.md#typesafe) switch, agent access (`typesafe.sandbox`), model, region and timeout, and the API key, described [below](#the-typesafe-key) |
 | All keys (JSON) | An editor for the whole file, and a read-only view of every key with its default |
 
@@ -1949,6 +1949,75 @@ back, so the field is always empty after a save.
 - A key that `typesafe.apiKey` reads from an environment variable or from
   any other file shows where it comes from, and Settings neither replaces nor
   removes it. Change the reference in the config file instead.
+
+### Local model (Unridden)
+
+Picking **Local (Unridden)** as the Decisions provider shows **Local model
+(Unridden)** under it, where you install, test and run the model with no
+terminal. It also shows whenever inspan has files to remove, such as an
+installed model or what a failed install left, so you can clean up after
+picking another provider. Nothing here asks TypeSafe or reads its key,
+and picking Local with nothing installed sends nothing anywhere: until a model
+is ready, each board question fails as unavailable and the feature uses its
+own rules, never Hosted.
+
+The section names the machine it installs on, which is the one this board's
+inspan runs on, its platform, the install folder and its free disk space. On a
+machine Unridden can't run on, such as a Mac until Unridden publishes a macOS
+bundle, or a Linux without OpenMP's `libgomp.so.1`, it says why and what to
+do, and its install buttons are off.
+
+- **Model cards.** One card for each model inspan pins: Gemma 4 E4B (about
+  5.13 GB) and Gemma 4 26B-A4B (about 17 GB). Each shows its download size,
+  the disk space an install needs now, the hardware it runs on, its license,
+  its source URL, and, under **Pinned files to download**, each pinned file
+  the install would download with its size and license, leaving out files
+  already downloaded. An interrupted install can also reuse a whole partial
+  download or model file it finds, so it may fetch less. Inspan checks every
+  file against its sha256 before use: a download that doesn't match is
+  deleted and the install fails, and **Retry** fetches it again. The first install also fetches the runtime, so its list is longer, and
+  while no runtime is installed the card says that building it also downloads
+  CPython and the Python packages Unridden's lock file pins. All of this comes from the
+  manifest built into inspan.
+- **Download and install** starts the install and shows its stage, a
+  progress bar and the bytes fetched. **Cancel** stops it and keeps whatever
+  already worked. A failed install shows the error with what to do next, such
+  as checking the network (a retry resumes the download) or that a file didn't
+  match its pinned checksum and was deleted, and **Retry** starts it again. A
+  card whose install doesn't fit the free disk space says so, and its button
+  is off. The runtime line shows the installed Unridden version and worker
+  flavor. When a model is installed but the next install would build the
+  runtime, because it is missing, damaged or built for another worker flavor
+  than this machine now needs, **Repair runtime** builds it again and keeps
+  the model's file.
+- **Make active** switches the active model, after you confirm, and restarts
+  a running worker on it. **Remove** deletes the model file inspan recorded,
+  after you confirm, as long as it is unchanged since inspan wrote it or still
+  matches its sha256. **Remove Unridden** deletes what inspan manages in the
+  folder: the runtime folders and everything in them, downloads finished or
+  not, staging folders, the record, each model file that is unchanged since
+  inspan wrote it or matches its pinned sha256, and, in each run folder
+  inspan made for the worker there or in the system's temporary folder, the
+  socket and the log, then the folder once empty, as
+  [Removing](config.md#installing-unridden) says. Both stop the
+  worker first when it runs those files. Other files in the folder stay.
+- **Worker.** Once a model is installed the worker line shows **Installed,
+  not running**, **Starting** (loading can take minutes), **Ready** with the
+  model and device, **Unavailable** with its reason, or **Stopped**.
+  **Start** loads the model, **Stop** keeps it stopped until the next Start,
+  and **Unload** frees its memory until the next board question starts it.
+- While it is open, the section rereads the install every second while one
+  runs and every few seconds otherwise, and the worker's state every few
+  seconds, so a worker that stops or a change made from another browser
+  shows soon after. When an action's request fails, it rereads both, so an
+  install the server started before its answer was lost still shows with
+  its progress and **Cancel**.
+- **Test** asks the ready worker a made-up question and shows how long it
+  took, or the error and its code. It never starts the worker, so it is off
+  until the worker is ready.
+
+Save the settings to make Local the provider. The install, the worker and the
+test don't wait for Save, and Save doesn't change them.
 
 ### This browser
 
@@ -5041,8 +5110,9 @@ that key, since JSON would keep only the last value.
 
 `/api/settings/unridden` [installs Unridden](config.md#installing-unridden)
 on the machine that runs inspan, with the same access rules and CSRF token as
-`/api/settings`. Settings shows it in a later release. Each route answers with
-the install's status:
+`/api/settings`. Settings shows it under
+[Local model (Unridden)](#local-model-unridden). Each route answers with the
+install's status:
 
 | Field | Holds |
 |---|---|
@@ -5053,8 +5123,10 @@ the install's status:
 | `free` | Free disk space in that folder, in bytes, or `null` |
 | `runtime` | The installed runtime's `{version, flavor}`, or `null` |
 | `active` | The active model's id, or `null` |
-| `models` | Each model's `id`, `name`, `file`, `size`, `required` (the disk space an install needs now), `license`, `source` URL, `sha256`, `hardware`, `installed` and `active` |
+| `models` | Each model's `id`, `name`, `file`, `size`, `required` (the disk space an install needs now), `license`, `source` URL, `sha256`, `hardware`, `downloads` (each pinned file an install of it would download now, as `{id, url, size, license}`: the runtime's files when the runtime isn't installed and the model's own file when it isn't, leaving out files already fully downloaded, and none on a machine that can't install; building the runtime also downloads CPython and the packages `uv.lock` pins, which this list doesn't name), `installed` and `active` |
 | `job` | The latest install: `{id, model, stage, artifact, done, total, error, note}`, with `stage` one of `downloading`, `verifying`, `unpacking`, `installing`, `done`, `failed` or `cancelled`, or `null` |
+| `removable` | Whether removing Unridden may delete anything: a record, a file of a pinned model's size at its name, a runtime or staging folder, or a download, such as the partial downloads a failed install leaves |
+| `buildsRuntime` | Whether the next install builds the runtime: none is installed, a part of it is missing, or it was built for another worker flavor or other pins than this machine now needs. `false` when the platform is refused |
 
 `POST /api/settings/unridden/install` `{"model": "e4b"}` starts an install in
 the background and answers 202 with its `job`. Poll `GET` for progress. It
@@ -5062,7 +5134,9 @@ answers 404 for an unknown model, 409 while another install runs, 422 for a
 platform Unridden doesn't support or a managed folder that is on another disk
 or that inspan can't read and write, and 507 when the disk is too full, each
 before anything is downloaded. `POST /api/settings/unridden/cancel` stops the
-running install and waits for it to clean up. `PUT
+running install and waits for it to clean up. With `{"job": "<id>"}` it
+cancels only that install, and answers 409 when that install is no longer
+running, so a page showing an old install can't stop a newer one. `PUT
 /api/settings/unridden/active` `{"model": "26b-a4b"}` makes an installed model
 the active one and restarts a running worker on it, or answers 404. `DELETE /api/settings/unridden/models/{model}`
 deletes one model's weights, and `DELETE /api/settings/unridden` deletes
@@ -5316,7 +5390,7 @@ return the updated workflow view.
 | `POST /api/settings/typesafe-key/test` | Loopback or the Tailscale owner: send TypeSafe one synthetic question and return `{ok, code, message, model, latencyMs}` |
 | `GET /api/settings/unridden` | Loopback or the Tailscale owner: the Unridden install's status. See [Unridden install](#unridden-install) |
 | `POST /api/settings/unridden/install` `{model}` | Loopback or the Tailscale owner: start installing the runtime and that model; 202 with the job, 404, 409, 422 or 507 before anything is downloaded |
-| `POST /api/settings/unridden/cancel` | Loopback or the Tailscale owner: cancel the running install, keeping the last working one |
+| `POST /api/settings/unridden/cancel` `{job?}` | Loopback or the Tailscale owner: cancel the running install, keeping the last working one; 409 when the named `job` is no longer running |
 | `PUT /api/settings/unridden/active` `{model}` | Loopback or the Tailscale owner: make an installed model the active one, restarting a running worker on it; 404 when it isn't installed |
 | `DELETE /api/settings/unridden/models/{model}` | Loopback or the Tailscale owner: delete one installed model's weights; 409 while an install runs |
 | `DELETE /api/settings/unridden` | Loopback or the Tailscale owner: delete everything inspan installed for Unridden, and nothing else; 409 while an install runs |
