@@ -226,6 +226,9 @@ impl Wf {
                 new
             }
         };
+        if new != *old && self.store.link_get(&new)?.is_some_and(|l| !l.closed) {
+            bail!("fork {new} already has an open workflow link; archive or move it before retrying");
+        }
         let model = ModelSelection::from_json(&picked.model_selection);
         let configured = match &model {
             Ok(m) => self.harness().configure(&new, m).await,
@@ -247,7 +250,13 @@ impl Wf {
         let link = f.link.clone();
         let summary = format!("moved {} from {} to {new} {}", o.title, o.instance_id, picked.summary());
         let resolution = format!("answered: move; {summary}");
-        let dispatch = self.store.lock_dispatch(old).await?;
+        let dispatch = if old.as_str() < new.as_str() {
+            (self.store.lock_dispatch(old).await?, Some(self.store.lock_dispatch(&new).await?))
+        } else if new.as_str() < old.as_str() {
+            (self.store.lock_dispatch(&new).await?, Some(self.store.lock_dispatch(old).await?))
+        } else {
+            (self.store.lock_dispatch(old).await?, None)
+        };
         let rebound = self
             .store
             .rebind_checked(

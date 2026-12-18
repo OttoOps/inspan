@@ -5122,4 +5122,196 @@ async fn a_map_watcher_survives_offers_adoptions_drops_migrations_and_restarts()
             "cancel with mismatched approvals must mark inventory unverified: {report}"
         );
     }
+
+    // V1: Legacy migration classifies truncated outbox wakes from full messages body and retires pruned truncated wakes.
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("store.db");
+        {
+            let conn = rusqlite::Connection::open(&db).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE links (child TEXT PRIMARY KEY, parent TEXT NOT NULL, closed INTEGER NOT NULL, data TEXT NOT NULL);
+                 CREATE TABLE messages (seq INTEGER PRIMARY KEY AUTOINCREMENT, from_id TEXT NOT NULL, to_id TEXT NOT NULL,
+                   kind TEXT NOT NULL, body TEXT NOT NULL, at TEXT NOT NULL);
+                 CREATE TABLE outbox (id INTEGER PRIMARY KEY AUTOINCREMENT, to_id TEXT NOT NULL, text TEXT NOT NULL,
+                   handle TEXT NOT NULL, queued TEXT NOT NULL, allow_closed INTEGER NOT NULL DEFAULT 0, adopted_from TEXT);
+                 CREATE TABLE flow_runs (seq INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL);",
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO flow_runs (seq, data) VALUES (1, ?1)",
+                rusqlite::params![
+                    json!({
+                        "target": {"kind": "map", "site": "acme.atlassian.net", "key": MAP},
+                        "slots": 1, "state": "active",
+                        "startedAt": "2026-12-18T00:00:00Z", "updatedAt": "2026-12-18T00:00:00Z"
+                    })
+                    .to_string()
+                ],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO links (child, parent, closed, data) VALUES (?1, ?2, 0, ?3)",
+                rusqlite::params![
+                    "t-v1",
+                    BOARD,
+                    json!({
+                        "child": "t-v1", "parent": BOARD, "label": MAP, "role": "ticket",
+                        "params": {"down": 45, "miss": 2, "stall": 240},
+                        "opened": "2026-12-18T00:00:00Z", "lastUp": "2026-12-18T00:00:00Z",
+                        "nudges": 0, "escalated": false, "reported": [], "unread": [],
+                        "closed": false, "binding": 7, "issue": "acme.atlassian.net/PROJ-1"
+                    })
+                    .to_string()
+                ],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO messages (seq, from_id, to_id, kind, body, at) VALUES (10, ?1, ?2, 'reply', ?3, ?4)",
+                rusqlite::params![
+                    BOARD,
+                    "t-v1",
+                    "Flow run run-1 started for Jira map PROJ-1 over 1 child: PROJ-2.",
+                    "2026-12-18T00:01:00Z"
+                ],
+            )
+            .unwrap();
+            // Truncated outbox text WITH full body in messages -> migrates to binding 7 + target_map.
+            conn.execute(
+                "INSERT INTO outbox (to_id, text, handle, queued, allow_closed) VALUES (?1, ?2, 'm10', ?3, 0)",
+                rusqlite::params![
+                    "t-v1",
+                    "[inspan reply from=board msg=m10]\nFlow run run-1\n... (50 more chars; full: wf.show(\"m10\"))",
+                    "2026-12-18T00:01:00Z"
+                ],
+            )
+            .unwrap();
+            // Truncated outbox text WITHOUT messages row -> retired (deleted).
+            conn.execute(
+                "INSERT INTO outbox (to_id, text, handle, queued, allow_closed) VALUES (?1, ?2, 'm11', ?3, 0)",
+                rusqlite::params![
+                    "t-v1",
+                    "[inspan reply from=board msg=m11]\nFlow run run-1\n... (50 more chars; full: wf.show(\"m11\"))",
+                    "2026-12-18T00:01:00Z"
+                ],
+            )
+            .unwrap();
+        }
+        let store = inspan::store::Store::open(dir.path()).unwrap();
+        let rows = store.outbox_all().unwrap();
+        assert_eq!(rows.len(), 1, "m10 must migrate via full messages body, pruned truncated m11 deleted: {rows:#?}");
+        assert_eq!(rows[0].handle, "m10");
+        assert_eq!(rows[0].target_binding, Some(7));
+        assert_eq!(rows[0].target_map.as_deref(), Some("acme.atlassian.net|PROJ-1"));
+        assert!(rows[0].client_request_id.is_some());
+    }
+
+    // V3: rebind_checked refuses to overwrite a destination thread that already holds an open link.
+    {
+        let h = mapping(8, 2);
+        open_ticket(&h, "t-v3-src", MAP).await;
+        open_ticket(&h, "t-v3-dst", "OTHER-9").await;
+        let rebind = inspan::store::Rebind {
+            old: "t-v3-src",
+            new: "t-v3-dst",
+            link: None,
+            board: BOARD,
+            pick: 0,
+            card: None,
+            summary: "moved",
+            at: "2026-12-18T00:05:00Z",
+        };
+        assert!(h.app.store.rebind_checked(&rebind, Some(Some(1))).is_err());
+        assert_eq!(h.app.store.link_get("t-v3-dst").unwrap().unwrap().label, "OTHER-9");
+        assert!(h.app.store.link_get("t-v3-src").unwrap().is_some());
+    }
+
+    // V4: Dropping a held decision wake on routing remap A -> B releases its mapNotices signature so B -> A replays it.
+    {
+        let mut h = mapping(8, 2);
+        map(&h, &["PROJ-2"]);
+        child(&h, "PROJ-2", &[]);
+        h.fake.put(inspan::fake::thread("t-v4-watch", "idle", "2026-12-01T00:00:00Z"));
+        h.wf("t-v4-watch", "join", json!({ "parent": BOARD, "label": MAP, "role": "ticket", "issue": MAP })).await;
+        h.tick(1).await;
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        let t2 = join(&h, "PROJ-2").await;
+        h.fake.update("t-v4-watch", json!({ "status": "running" }));
+        // Close PROJ-2 without marking Done -> stalled decision queues in outbox (held while running).
+        h.wf(&t2, "send", json!({ "kind": "handoff", "body": "stopped" })).await;
+        h.tick(1).await;
+        pick(&h).await;
+        assert!(h.app.store.outbox_all().unwrap().iter().any(|o| o.to == "t-v4-watch"));
+        // Remap bare PROJ to site B -> flush drops the site A decision wake AND releases its pending signature.
+        let orig_cfg = h.config.clone();
+        h.config = Config::from_value(json!({
+            "maxTicketsTotal": 8,
+            "flow": { "maxTickets": 2, "launch": "ask" },
+            "trackers": {
+                "jira": { "PROJ": { "project": "p-widgets", "site": "other.atlassian.net" } },
+                "sites": { "other.atlassian.net": { "cli": "jira-other", "config": "~/.config/.jira/other.yml" } }
+            }
+        }))
+        .unwrap();
+        h.reopen();
+        h.fake.update("t-v4-watch", json!({ "status": "idle" }));
+        h.tick(1).await;
+        assert!(h.app.store.outbox_all().unwrap().is_empty());
+        assert!(watcher_msgs(&h, "t-v4-watch").iter().all(|m| !m.contains("PROJ-2 (stalled)")));
+        // Restore site A routing -> next pick re-emits the stalled decision once!
+        h.config = orig_cfg;
+        h.reopen();
+        pick(&h).await;
+        h.tick(1).await;
+        assert_eq!(
+            watcher_msgs(&h, "t-v4-watch").iter().filter(|m| m.contains("PROJ-2 (stalled)")).count(),
+            1,
+            "dropped decision wake must release its signature so restoring routing delivers it once: {:#?}",
+            watcher_msgs(&h, "t-v4-watch")
+        );
+    }
+
+    // V5: Starting a map run retires any queued spent-card "No flow run" wake for that map.
+    {
+        let h = mapping(8, 2);
+        map(&h, &["PROJ-2"]);
+        child(&h, "PROJ-2", &[]);
+        let launch = h
+            .app
+            .wf
+            .launch_ticket(serde_json::from_value(json!({ "issue": format!("{BASE}/browse/{MAP}") })).unwrap())
+            .await
+            .unwrap();
+        let watcher = launch["thread"].as_str().unwrap().to_string();
+        h.wf(
+            &watcher,
+            "join",
+            json!({ "parent": BOARD, "label": MAP, "role": "ticket", "issue": format!("{BASE}/browse/{MAP}") }),
+        )
+        .await;
+        h.tick(1).await;
+        h.fake.update(&watcher, json!({ "status": "running" }));
+        put(&h, "PROJ-2", &child_text(&[]), true);
+        h.app.wf.flow_next().await.unwrap();
+        assert!(
+            h.app.store.outbox_all().unwrap().iter().any(|o| o.text.contains("No flow run for Jira map PROJ-1")),
+            "spent-card wake must be held in outbox while watcher is running"
+        );
+        // Reopen PROJ-2 and start a new run -> flow_run_add_map retires the queued spent-card wake.
+        put(&h, "PROJ-2", &child_text(&[]), false);
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        h.fake.update(&watcher, json!({ "status": "idle" }));
+        h.tick(1).await;
+        let msgs = watcher_msgs(&h, &watcher);
+        assert!(
+            msgs.iter().all(|m| !m.contains("No flow run for Jira map PROJ-1")),
+            "starting a new map run must retire held spent-card wakes: {msgs:#?}"
+        );
+        assert!(
+            msgs.iter().any(|m| m.contains("Flow run run-1 started for Jira map PROJ-1")),
+            "watcher must receive the new start notice instead: {msgs:#?}"
+        );
+    }
 }
