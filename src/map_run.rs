@@ -22,7 +22,7 @@ use crate::flow_run::{
 use crate::harness::{HarnessError, LaunchStatus, Launched, ListThreads};
 use crate::jira::{JiraRead, JiraRef, Reason, Resolved, Verdict};
 use crate::jira_connector::Asker;
-use crate::jira_map::{Evidence, JiraMapGraph, MapChild, Reading, named_blockers, names_only_parent};
+use crate::jira_map::{Evidence, JiraMapGraph, MapChild, Problem, Reading, named_blockers, names_only_parent};
 use crate::map_preview::{
     MapEntry, MapInputs, MapPlan, MapPreview, Snapshot, browse, map_preview_of, map_read_in_full, membership,
     outcome as map_child_outcome, plan_map, ticket_ref,
@@ -80,6 +80,8 @@ pub struct MapMember {
     pub thread: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dropped: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed_at: Option<String>,
 }
 
 impl MapMember {
@@ -94,6 +96,7 @@ impl MapMember {
             intent: None,
             thread: None,
             dropped: false,
+            closed_at: None,
         }
     }
 
@@ -116,6 +119,7 @@ impl FlowRun {
 
     fn approve(&mut self, graph: &JiraMapGraph, fingerprint: String, others: &HashSet<JiraRef>) -> bool {
         let before = std::mem::take(&mut self.jira);
+        let before_removed = self.map_removed.clone();
         let mut jira: Vec<MapMember> = graph
             .children
             .iter()
@@ -125,20 +129,37 @@ impl FlowRun {
                 None => (!others.contains(&fresh.id())).then_some(fresh),
             })
             .collect();
-        let gone: Vec<MapMember> = before
-            .iter()
-            .filter(|m| {
-                (m.launched || m.failed.is_some() || m.intent.is_some() || m.dropped)
-                    && !jira.iter().any(|j| j.id() == m.id())
-            })
-            .cloned()
-            .collect();
+        let mut removed = std::mem::take(&mut self.map_removed);
+        removed.retain(|r| {
+            let rid = ticket_ref(&JiraRef { site: r.site.clone(), key: r.key.clone() });
+            !jira.iter().any(|j| j.id() == rid)
+        });
+        let mut gone: Vec<MapMember> = Vec::new();
+        for m in &before {
+            if jira.iter().any(|j| j.id() == m.id()) {
+                continue;
+            }
+            if m.launched || m.failed.is_some() || m.intent.is_some() || m.dropped {
+                gone.push(m.clone());
+            } else {
+                let id = m.id();
+                if !removed.iter().any(|r| ticket_ref(&JiraRef { site: r.site.clone(), key: r.key.clone() }) == id) {
+                    removed.push(MapOutcome {
+                        site: id.site,
+                        key: id.key,
+                        outcome: "left the map in Jira before launch (removed on re-approval)".to_string(),
+                    });
+                }
+            }
+        }
         jira.extend(gone);
-        let changed = jira != before || self.membership.as_deref() != Some(fingerprint.as_str());
+        let changed =
+            jira != before || removed != before_removed || self.membership.as_deref() != Some(fingerprint.as_str());
         if changed {
             self.approvals += 1;
         }
         self.jira = jira;
+        self.map_removed = removed;
         self.membership = Some(fingerprint);
         changed
     }
@@ -386,6 +407,26 @@ fn child_status_name(c: Option<&MapChild>) -> Option<&str> {
     c.and_then(|c| c.status.as_ref()).map(|s| s.name.as_str()).filter(|s| !s.is_empty())
 }
 
+fn excluded_reason_label(reason: Option<&str>) -> &'static str {
+    match reason {
+        Some("unconfirmed") => "unconfirmed",
+        Some("parents") => "contradictory parents",
+        Some("inRun") => "in another run",
+        Some("unapproved") => "unapproved",
+        Some("running") => "running outside the run",
+        Some("closed") => "delivered in Jira",
+        Some("dropped") => "dropped in Jira",
+        Some("unread") => "unreadable",
+        Some("unresolved") => "unresolved",
+        Some("external") => "external blocker",
+        Some("blockerUnread") => "unreadable blocker",
+        Some("blockerDropped") => "blocker dropped",
+        Some("cycle") => "dependency cycle",
+        Some("unrouted") => "unrouted",
+        _ => "outside the run",
+    }
+}
+
 fn map_finish_outcomes(
     run: &FlowRun,
     map: &JiraRef,
@@ -394,7 +435,8 @@ fn map_finish_outcomes(
     trackers: &TrackersConfig,
 ) -> (Vec<MapOutcome>, Vec<String>) {
     let by_id: HashMap<JiraRef, &MapChild> = graph.children.iter().map(|c| (MapMember::of(c).id(), c)).collect();
-    let mut outcomes = Vec::with_capacity(run.jira.len());
+    let member_ids: HashSet<JiraRef> = run.jira.iter().map(MapMember::id).collect();
+    let mut outcomes = Vec::with_capacity(run.jira.len() + run.map_removed.len());
     for m in &run.jira {
         let id = m.id();
         let outcome = match by_id.get(&id).copied() {
@@ -414,23 +456,36 @@ fn map_finish_outcomes(
                 Outcome::Open => "still open in Jira".to_string(),
             },
             None if m.dropped => "dropped from the run by hand (no longer in the map)".to_string(),
+            None if m.failed.is_some() => {
+                format!("left the map in Jira after launch failed ({})", m.failed.as_deref().unwrap_or_default())
+            }
             None => "left the map in Jira".to_string(),
         };
         outcomes.push(MapOutcome { site: id.site, key: id.key, outcome });
     }
-    let excluded = plan
+    for removed in &run.map_removed {
+        let rid = ticket_ref(&JiraRef { site: removed.site.clone(), key: removed.key.clone() });
+        if !member_ids.contains(&rid) {
+            outcomes.push(removed.clone());
+        }
+    }
+    let mut excluded: Vec<String> = plan
         .skipped
         .iter()
         .filter_map(|e| {
-            let kind = match e.reason {
-                Some("unconfirmed") => "unconfirmed",
-                Some("parents") => "contradictory parents",
-                _ => return None,
-            };
             let id = entry_id(e);
+            if member_ids.contains(&id) {
+                return None;
+            }
+            let kind = excluded_reason_label(e.reason);
             Some(format!("{} ({kind}): {}", display_key(map, &id), e.why))
         })
         .collect();
+    for d in &graph.diagnostics {
+        if d.kind == Problem::Ambiguous && d.issue.as_ref().is_some_and(|i| ticket_ref(i) == *map) {
+            excluded.push(format!("{} (ambiguous reference): {}", map.key, d.detail));
+        }
+    }
     (outcomes, excluded)
 }
 
@@ -456,16 +511,32 @@ pub(crate) fn map_decisions_body(run: &FlowRun, key: &str, decisions: &[MapDecis
     lines.join("\n")
 }
 
-pub(crate) fn map_finished_body(run: &FlowRun, key: &str, outcomes: &[MapOutcome], excluded: &[String]) -> String {
+pub(crate) fn map_finished_body(
+    run: &FlowRun,
+    key: &str,
+    outcomes: &[MapOutcome],
+    excluded: &[String],
+    replaced_by: Option<&str>,
+) -> String {
     let map_site = match &run.target {
         RunTarget::Map { site, .. } => Some(site.as_str()),
         _ => None,
     };
     let mut lines = if outcomes.is_empty() {
         vec![format!("Flow run {} finished for Jira map {key}: no approved children remain in the map.", run.id())]
-    } else {
+    } else if excluded.is_empty() {
         let mut out =
             vec![format!("Flow run {} finished for Jira map {key}: every approved child has an outcome.", run.id())];
+        for o in outcomes {
+            out.push(format!("- {}: {}", outcome_key(map_site, o), o.outcome));
+        }
+        out
+    } else {
+        let mut out = vec![format!(
+            "Flow run {} finished for Jira map {key}: every approved child in the run has an outcome, and other map \
+             entries were left outside the run.",
+            run.id()
+        )];
         for o in outcomes {
             out.push(format!("- {}: {}", outcome_key(map_site, o), o.outcome));
         }
@@ -473,6 +544,12 @@ pub(crate) fn map_finished_body(run: &FlowRun, key: &str, outcomes: &[MapOutcome
     };
     if !excluded.is_empty() {
         lines.push(format!("Other candidates left outside the run: {}.", excluded.join("; ")));
+    }
+    if let Some(next) = replaced_by {
+        lines.push(format!(
+            "Note: a later flow run ({next}) has already started for Jira map {key}; keep watching {next} instead of \
+             closing the map from this earlier report."
+        ));
     }
     lines.push(
         "As the map's watcher, follow the inspan-ticket skill's \"Jira map runs\" section: keep the map open until \
@@ -483,7 +560,13 @@ pub(crate) fn map_finished_body(run: &FlowRun, key: &str, outcomes: &[MapOutcome
     lines.join("\n")
 }
 
-pub(crate) fn map_cancelled_body(run: &FlowRun, key: &str, outcomes: &[MapOutcome]) -> String {
+pub(crate) fn map_cancelled_body(
+    run: &FlowRun,
+    key: &str,
+    outcomes: &[MapOutcome],
+    excluded: &[String],
+    replaced_by: Option<&str>,
+) -> String {
     let map_site = match &run.target {
         RunTarget::Map { site, .. } => Some(site.as_str()),
         _ => None,
@@ -494,6 +577,15 @@ pub(crate) fn map_cancelled_body(run: &FlowRun, key: &str, outcomes: &[MapOutcom
     )];
     for o in outcomes {
         lines.push(format!("- {}: {}", outcome_key(map_site, o), o.outcome));
+    }
+    if !excluded.is_empty() {
+        lines.push(format!("Other candidates left outside the run: {}.", excluded.join("; ")));
+    }
+    if let Some(next) = replaced_by {
+        lines.push(format!(
+            "Note: a later flow run ({next}) has already started for Jira map {key}; keep watching {next} instead of \
+             closing the map from this earlier report."
+        ));
     }
     lines.push(
         "As the map's watcher, ask the user how to go on with the map's remaining children, as the inspan-ticket \
@@ -521,6 +613,20 @@ fn is_connector_request_pending(why: &str) -> bool {
     why.contains("through its approved Jira connector (request ")
 }
 
+fn member_fresh_for_stall(m: &MapMember, child: Option<&MapChild>) -> bool {
+    let Some(c) = child else { return false };
+    if c.read.verdict != Verdict::Complete || !c.read.gaps.is_empty() {
+        return false;
+    }
+    let Some(closed_at) = m.closed_at.as_deref() else {
+        return true;
+    };
+    let Some(closed_ts) = parse_ts(closed_at) else {
+        return true;
+    };
+    c.read.fetched_at.as_deref().and_then(parse_ts).is_some_and(|fetched| fetched >= closed_ts)
+}
+
 fn collect_map_decisions(
     run: &FlowRun,
     map: &JiraRef,
@@ -534,6 +640,7 @@ fn collect_map_decisions(
     let mut resolved = Vec::new();
     let mut active_keys = HashSet::new();
     let by_id: HashMap<JiraRef, &MapChild> = graph.children.iter().map(|c| (MapMember::of(c).id(), c)).collect();
+    let members_by_id: HashMap<JiraRef, &MapMember> = run.jira.iter().map(|m| (m.id(), m)).collect();
 
     for e in plan.start.iter().chain(&plan.wait) {
         let k = notice_key(&entry_id(e));
@@ -546,7 +653,9 @@ fn collect_map_decisions(
         let k = notice_key(&id);
         active_keys.insert(k.clone());
         if e.status == RUN_STALLED {
-            if !fresh_for_stall(&id) {
+            let member_fresh =
+                members_by_id.get(&id).is_some_and(|m| member_fresh_for_stall(m, by_id.get(&id).copied()));
+            if !fresh_for_stall(&id) || !member_fresh {
                 continue;
             }
             decisions.push(MapDecision {
@@ -709,6 +818,22 @@ fn collect_map_decisions(
         }
     }
 
+    for d in &graph.diagnostics {
+        if d.kind == Problem::Ambiguous && d.issue.as_ref().is_some_and(|i| ticket_ref(i) == *map) {
+            let tag = d.text.as_deref().unwrap_or(&d.detail);
+            let k = format!("{}|{}|ambiguous|{tag}", map.site, map.key);
+            active_keys.insert(k.clone());
+            decisions.push(MapDecision {
+                notice_key: k,
+                display_key: map.key.clone(),
+                signature: "mapAmbiguous".to_string(),
+                kind: "ambiguous reference",
+                why: d.detail.clone(),
+                hint: None,
+            });
+        }
+    }
+
     if map_read_in_full(graph) {
         for m in &run.jira {
             let id = m.id();
@@ -721,31 +846,28 @@ fn collect_map_decisions(
                 resolved.push(k);
                 continue;
             }
-            if let Some(failed) = &m.failed {
-                decisions.push(MapDecision {
-                    notice_key: k,
-                    display_key: display_key(map, &id),
-                    signature: "launchFailed".to_string(),
-                    kind: "launch failed",
-                    why: format!("Its launch failed, so the run leaves it out: {failed}"),
-                    hint: Some("Ask the user whether to retry (wf.flow.retry) or drop (wf.flow.drop) it."),
-                });
-                continue;
-            }
+            let why = match &m.failed {
+                Some(failed) => format!(
+                    "No longer a child of {} in Jira (its earlier launch failed: {failed}); preview {} again and start \
+                     with the new membership to confirm, drop it (wf.flow.drop), or restore it to {}",
+                    map.key, map.key, map.key
+                ),
+                None => format!(
+                    "No longer a child of {} in Jira; preview {} again and start with the new membership to confirm, \
+                     or restore it to {}",
+                    map.key, map.key, map.key
+                ),
+            };
             decisions.push(MapDecision {
                 notice_key: k,
                 display_key: display_key(map, &id),
                 signature: "left".to_string(),
                 kind: "left the map",
-                why: format!(
-                    "No longer a child of {} in Jira; preview {} again and start with the new membership to confirm, \
-                     or restore it to {}",
-                    map.key, map.key, map.key
-                ),
+                why,
                 hint: None,
             });
         }
-        for existing in run.map_notices.keys() {
+        for existing in run.map_notices.values().flat_map(|by_child| by_child.keys()) {
             if !active_keys.contains(existing) {
                 resolved.push(existing.clone());
             }
@@ -1318,56 +1440,137 @@ impl Wf {
         &self,
         run: &FlowRun,
         _map: &JiraRef,
-        graph: Option<&JiraMapGraph>,
+        fresh_read: Option<&MapRead>,
+        display_graph: Option<&JiraMapGraph>,
         ticketed: &HashSet<JiraRef>,
     ) -> Vec<MapOutcome> {
         let config = self.config();
         let trackers = &config.trackers;
-        let by_id: HashMap<JiraRef, &MapChild> =
-            graph.map(|g| g.children.iter().map(|c| (MapMember::of(c).id(), c)).collect()).unwrap_or_default();
-        run.jira
+        let fresh_by_id: HashMap<JiraRef, &MapChild> = fresh_read
+            .map(|r| r.graph.children.iter().map(|c| (MapMember::of(c).id(), c)).collect())
+            .unwrap_or_default();
+        let display_by_id: HashMap<JiraRef, &MapChild> =
+            display_graph.map(|g| g.children.iter().map(|c| (MapMember::of(c).id(), c)).collect()).unwrap_or_default();
+        let fresh_full = fresh_read.is_some_and(|r| map_read_in_full(&r.graph));
+        let last_obs = |c: Option<&MapChild>, graph: Option<&JiraMapGraph>| -> Option<String> {
+            let st = child_status_name(c)?;
+            let at = c
+                .and_then(|c| c.read.fetched_at.as_deref())
+                .or_else(|| graph.and_then(|g| g.read.fetched_at.as_deref()));
+            Some(match at {
+                Some(ts) => format!("{st} at {ts}"),
+                None => st.to_string(),
+            })
+        };
+        let mut out: Vec<MapOutcome> = run
+            .jira
             .iter()
             .map(|m| {
                 let id = m.id();
-                let child = by_id.get(&id).copied();
-                let st = child_status_name(child);
                 let live_open = ticketed.contains(&id) || m.intent.is_some();
-                let jira_state = child.map(|c| map_child_outcome(c, trackers)).unwrap_or(Outcome::Open);
-                let outcome = match jira_state {
-                    Outcome::Delivered => {
-                        let base = match st {
-                            Some(s) => format!("delivered in Jira ({s})"),
-                            None => "delivered in Jira".to_string(),
-                        };
-                        if live_open { format!("{base}; ticket still running (left open)") } else { base }
+                let fresh_child = fresh_by_id
+                    .get(&id)
+                    .copied()
+                    .filter(|c| c.read.verdict == Verdict::Complete && c.read.gaps.is_empty());
+                let outcome = if let (Some(read), Some(c)) = (fresh_read, fresh_child) {
+                    let obs = last_obs(Some(c), Some(&read.graph));
+                    match map_child_outcome(c, trackers) {
+                        Outcome::Delivered => {
+                            let base = match obs {
+                                Some(o) => format!("delivered in Jira (last observed: {o})"),
+                                None => "delivered in Jira".to_string(),
+                            };
+                            if live_open { format!("{base}; ticket still running (left open)") } else { base }
+                        }
+                        Outcome::Dropped => {
+                            let base = match obs {
+                                Some(o) => format!("dropped in Jira (last observed: {o})"),
+                                None => "dropped in Jira".to_string(),
+                            };
+                            if live_open { format!("{base}; ticket still running (left open)") } else { base }
+                        }
+                        Outcome::Open if live_open => match obs {
+                            Some(o) => format!("ticket still running (left open; Jira last observed: {o})"),
+                            None => "ticket still running (left open)".to_string(),
+                        },
+                        Outcome::Open if m.dropped => match obs {
+                            Some(o) => format!("dropped from the run by hand (Jira last observed: {o})"),
+                            None => "dropped from the run by hand".to_string(),
+                        },
+                        Outcome::Open if m.failed.is_some() => {
+                            format!("launch failed: {}", m.failed.as_deref().unwrap_or_default())
+                        }
+                        Outcome::Open if m.launched => {
+                            if read.fresh_for_stall(run, &id) && member_fresh_for_stall(m, Some(c)) {
+                                match obs {
+                                    Some(o) => format!("stalled (ticket closed; Jira last observed: {o})"),
+                                    None => "stalled (ticket closed while still open in Jira)".to_string(),
+                                }
+                            } else {
+                                match obs {
+                                    Some(o) => {
+                                        format!(
+                                            "ticket closed (Jira status unverified after close; last observed: {o})"
+                                        )
+                                    }
+                                    None => "ticket closed (Jira status unverified after close)".to_string(),
+                                }
+                            }
+                        }
+                        Outcome::Open => match obs {
+                            Some(o) => format!("not launched (left the flow; Jira last observed: {o})"),
+                            None => "not launched (left the flow)".to_string(),
+                        },
                     }
-                    Outcome::Dropped => {
-                        let base = match st {
-                            Some(s) => format!("dropped in Jira ({s})"),
-                            None => "dropped in Jira".to_string(),
-                        };
-                        if live_open { format!("{base}; ticket still running (left open)") } else { base }
+                } else if fresh_full && !fresh_by_id.contains_key(&id) {
+                    if live_open {
+                        "ticket still running (left open; no longer in the map in Jira)".to_string()
+                    } else if m.dropped {
+                        "dropped from the run by hand (no longer in the map in Jira)".to_string()
+                    } else if let Some(failed) = &m.failed {
+                        format!("left the map in Jira after launch failed ({failed})")
+                    } else {
+                        "left the map in Jira".to_string()
                     }
-                    Outcome::Open if live_open => "ticket still running (left open)".to_string(),
-                    Outcome::Open if m.dropped => match st {
-                        Some(s) => format!("dropped from the run by hand (still open in Jira: {s})"),
-                        None => "dropped from the run by hand".to_string(),
-                    },
-                    Outcome::Open if m.failed.is_some() => {
-                        format!("launch failed: {}", m.failed.as_deref().unwrap_or_default())
+                } else {
+                    let display_child = display_by_id.get(&id).copied();
+                    let obs = last_obs(display_child, display_graph);
+                    if live_open {
+                        match obs {
+                            Some(o) => {
+                                format!("ticket still running (left open; Jira unverified; last observed: {o})")
+                            }
+                            None => "ticket still running (left open; Jira status unknown)".to_string(),
+                        }
+                    } else if m.dropped {
+                        match obs {
+                            Some(o) => format!("dropped from the run by hand (Jira unverified; last observed: {o})"),
+                            None => "dropped from the run by hand (Jira status unknown)".to_string(),
+                        }
+                    } else if let Some(failed) = &m.failed {
+                        format!("launch failed: {failed}")
+                    } else if m.launched {
+                        match obs {
+                            Some(o) => format!("ticket closed (Jira status unverified; last observed: {o})"),
+                            None => "ticket closed (Jira status unknown)".to_string(),
+                        }
+                    } else {
+                        match obs {
+                            Some(o) => format!("not launched (left the flow; Jira unverified; last observed: {o})"),
+                            None => "not launched (left the flow; Jira status unknown)".to_string(),
+                        }
                     }
-                    Outcome::Open if m.launched => match st {
-                        Some(s) => format!("stalled (ticket closed while still open in Jira: {s})"),
-                        None => "stalled (ticket closed while still open in Jira)".to_string(),
-                    },
-                    Outcome::Open => match st {
-                        Some(s) => format!("not launched (left the flow; Jira: {s})"),
-                        None => "not launched (left the flow)".to_string(),
-                    },
                 };
                 MapOutcome { site: id.site, key: id.key, outcome }
             })
-            .collect()
+            .collect();
+        for removed in &run.map_removed {
+            let rid = ticket_ref(&JiraRef { site: removed.site.clone(), key: removed.key.clone() });
+            if !out.iter().any(|o| ticket_ref(&JiraRef { site: o.site.clone(), key: o.key.clone() }) == rid) {
+                out.push(removed.clone());
+            }
+        }
+        out
     }
 
     fn open_jira_read_requests(&self) -> HashSet<JiraRef> {
@@ -1380,6 +1583,23 @@ impl Wf {
             .collect()
     }
 
+    fn watcher_binding_key(l: &Link) -> String {
+        format!("{}#{}", l.child, l.binding)
+    }
+
+    fn live_map_watchers<'a>(&self, open_links: &'a [Link], map: &JiraRef) -> Vec<&'a Link> {
+        let mut out: Vec<&Link> = open_links
+            .iter()
+            .filter(|l| {
+                !l.closed
+                    && l.parent == BOARD
+                    && self.jira_ticket(l.identity.issue.as_deref().unwrap_or(&l.label)).as_ref() == Some(map)
+            })
+            .collect();
+        out.sort_by(|a, b| a.child.cmp(&b.child));
+        out
+    }
+
     async fn deliver_map_decisions(
         &self,
         run: &FlowRun,
@@ -1387,57 +1607,157 @@ impl Wf {
         decisions: &[MapDecision],
         resolved: &[String],
     ) -> Result<()> {
-        let new_decisions: Vec<MapDecision> = decisions
-            .iter()
-            .filter(|d| run.map_notices.get(&d.notice_key).is_none_or(|sigs| !sigs.contains(&d.signature)))
-            .cloned()
-            .collect();
-        let has_cleared = resolved.iter().any(|k| run.map_notices.contains_key(k));
-        if new_decisions.is_empty() && !has_cleared {
-            return Ok(());
-        }
-        let mut delivered = false;
-        if !new_decisions.is_empty() {
-            let body = map_decisions_body(run, &map.key, &new_decisions);
-            delivered = !self.tell_watchers(run, &HashMap::new(), &body, None).await?.is_empty();
-        }
-        if !delivered && !has_cleared {
-            return Ok(());
-        }
-        let added_keys: HashSet<&str> =
-            if delivered { new_decisions.iter().map(|d| d.notice_key.as_str()).collect() } else { HashSet::new() };
         let expected_control = run.control_epoch;
         let expected_ticket = run.ticket_epoch;
-        self.store.flow_run_edit(run.seq, false, |raw| {
-            let mut latest: FlowRun = serde_json::from_str(raw)?;
-            latest.seq = run.seq;
-            if latest.state != RunState::Active || latest.control_epoch != expected_control {
-                return Ok(None);
-            }
-            let mut changed = false;
-            for k in resolved {
-                if !added_keys.contains(k.as_str()) && latest.map_notices.remove(k).is_some() {
-                    changed = true;
+        let now = self.now();
+        let reply_cap = self.config().reply_cap;
+        let (queued, changed) = self.store.flow_run_tell_map(
+            run.seq,
+            (&[], None),
+            &now,
+            |body, handle| {
+                format!(
+                    "{}\n{}",
+                    crate::wf::header("reply", BOARD, handle, None),
+                    crate::wf::capped(body, handle, reply_cap)
+                )
+            },
+            |raw, open_links| {
+                let mut latest: FlowRun = serde_json::from_str(raw)?;
+                latest.seq = run.seq;
+                if latest.state != RunState::Active || latest.control_epoch != expected_control {
+                    return Ok(None);
                 }
-            }
-            if delivered {
-                for d in &new_decisions {
-                    if d.signature == "stalled" && latest.ticket_epoch != expected_ticket {
+                let watchers = self.live_map_watchers(open_links, map);
+                let live_keys: HashSet<String> = watchers.iter().map(|l| Self::watcher_binding_key(l)).collect();
+                let mut mutated = false;
+                let before_len = latest.map_notices.len();
+                latest.map_notices.retain(|wk, _| live_keys.contains(wk));
+                if latest.map_notices.len() != before_len {
+                    mutated = true;
+                }
+                for by_child in latest.map_notices.values_mut() {
+                    for k in resolved {
+                        if by_child.remove(k).is_some() {
+                            mutated = true;
+                        }
+                    }
+                }
+                let mut tells: Vec<(String, i64, String)> = Vec::new();
+                for l in &watchers {
+                    let wk = Self::watcher_binding_key(l);
+                    let mut per_watcher: Vec<MapDecision> = Vec::new();
+                    for d in decisions {
+                        if d.signature == "stalled" && latest.ticket_epoch != expected_ticket {
+                            continue;
+                        }
+                        let already = latest
+                            .map_notices
+                            .get(&wk)
+                            .and_then(|by_child| by_child.get(&d.notice_key))
+                            .is_some_and(|sigs| sigs.contains(&d.signature));
+                        if !already {
+                            per_watcher.push(d.clone());
+                        }
+                    }
+                    if per_watcher.is_empty() {
                         continue;
                     }
-                    let entry = latest.map_notices.entry(d.notice_key.clone()).or_default();
-                    if !entry.contains(&d.signature) {
-                        entry.push(d.signature.clone());
-                        changed = true;
+                    let body = map_decisions_body(&latest, &map.key, &per_watcher);
+                    tells.push((l.child.clone(), l.binding, body));
+                    let by_child = latest.map_notices.entry(wk).or_default();
+                    for d in &per_watcher {
+                        let sigs = by_child.entry(d.notice_key.clone()).or_default();
+                        if !sigs.contains(&d.signature) {
+                            sigs.push(d.signature.clone());
+                            mutated = true;
+                        }
                     }
                 }
+                latest.map_notices.retain(|_, by_child| !by_child.is_empty());
+                if !mutated && tells.is_empty() {
+                    return Ok(None);
+                }
+                let next_data = mutated.then(|| serde_json::to_string(&latest)).transpose()?;
+                Ok(Some((next_data, tells)))
+            },
+        )?;
+        if changed {
+            self.changed();
+        }
+        for (to, handle) in queued {
+            if let Err(e) = self.deliver_queued(&to, &handle).await {
+                tracing::warn!("flow: delivering map decision to {to} failed (kept in outbox): {e:#}");
             }
-            if !changed {
-                return Ok(None);
-            }
-            Ok(Some(serde_json::to_string(&latest)?))
-        })?;
+        }
         Ok(())
+    }
+
+    pub(crate) async fn deliver_map_unheard(
+        &self,
+        seq: i64,
+        map: &JiraRef,
+        card_note: Option<&str>,
+        replaced_by: Option<&str>,
+    ) -> Result<Vec<String>> {
+        let card_seqs: Vec<i64> = if card_note.is_some() {
+            self.cards()?
+                .into_iter()
+                .filter(|c| c.run.as_ref().is_some_and(|rc| self.run_card_is_map(rc, map)))
+                .map(|c| c.seq)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let now = self.now();
+        let reply_cap = self.config().reply_cap;
+        let (queued, changed) = self.store.flow_run_tell_map(
+            seq,
+            (&card_seqs, card_note),
+            &now,
+            |body, handle| {
+                format!(
+                    "{}\n{}",
+                    crate::wf::header("reply", BOARD, handle, None),
+                    crate::wf::capped(body, handle, reply_cap)
+                )
+            },
+            |raw, open_links| {
+                let mut latest: FlowRun = serde_json::from_str(raw)?;
+                latest.seq = seq;
+                if !latest.unheard || !matches!(latest.state, RunState::Done | RunState::Cancelled) {
+                    return Ok(None);
+                }
+                let watchers = self.live_map_watchers(open_links, map);
+                if watchers.is_empty() {
+                    return Ok(card_note.map(|_| (None, Vec::new())));
+                }
+                let body = match latest.state {
+                    RunState::Done => {
+                        map_finished_body(&latest, &map.key, &latest.map_outcomes, &latest.map_excluded, replaced_by)
+                    }
+                    RunState::Cancelled => {
+                        map_cancelled_body(&latest, &map.key, &latest.map_outcomes, &latest.map_excluded, replaced_by)
+                    }
+                    _ => return Ok(None),
+                };
+                let tells: Vec<(String, i64, String)> =
+                    watchers.into_iter().map(|l| (l.child.clone(), l.binding, body.clone())).collect();
+                latest.unheard = false;
+                Ok(Some((Some(serde_json::to_string(&latest)?), tells)))
+            },
+        )?;
+        if changed {
+            self.changed();
+        }
+        let mut told = Vec::new();
+        for (to, handle) in queued {
+            told.push(to.clone());
+            if let Err(e) = self.deliver_queued(&to, &handle).await {
+                tracing::warn!("flow: delivering map report to {to} failed (kept in outbox): {e:#}");
+            }
+        }
+        Ok(told)
     }
 
     pub(crate) async fn tell_map_launch_failures(&self, run_seqs: &[i64]) -> Result<()> {
@@ -1447,7 +1767,6 @@ impl Wf {
         let mut seqs: Vec<i64> = run_seqs.to_vec();
         seqs.sort_unstable();
         seqs.dedup();
-        let _g = self.lock.lock().await;
         for seq in seqs {
             let Ok(run) = self.find_run(&format!("run-{seq}")) else { continue };
             if run.state != RunState::Active {
@@ -1482,7 +1801,6 @@ impl Wf {
         unrouted: &HashMap<JiraRef, String>,
         serialize: bool,
     ) -> Result<()> {
-        let _g = self.lock.lock().await;
         let run = self.find_run(run_id)?;
         if run.state != RunState::Active {
             return Ok(());
@@ -1501,42 +1819,53 @@ impl Wf {
 
     async fn tell_map_started(&self, run: &FlowRun, reused: bool) -> Result<Vec<String>> {
         let Some(map) = run.map() else { return Ok(Vec::new()) };
-        let _g = self.lock.lock().await;
         let note = format!("answered: {START_RUN} ({})", run.id());
         let body = map_started_body(run, &map.key);
-        if !reused {
-            return self.tell_watchers(run, &HashMap::new(), &body, Some(&note)).await;
-        }
         let cards: Vec<_> = self
             .cards()?
             .into_iter()
             .filter(|c| c.run.as_ref().is_some_and(|rc| self.run_card_is_map(rc, &map)))
             .collect();
-        let mut tickets: Vec<String> = Vec::new();
-        for c in &cards {
-            self.store.waiting_resolve_seq(BOARD, c.seq, Some(&note), &self.now())?;
-            if let Some(t) = &c.ticket
-                && self.store.link_get(t)?.is_some_and(|l| !l.closed && l.parent == BOARD)
-                && !tickets.contains(t)
-            {
-                tickets.push(t.clone());
-            }
-        }
-        for t in &tickets {
-            let handle = self.store.msg_new(BOARD, t, "reply", &body, &self.now())?;
-            let msg = format!(
-                "{}\n{}",
-                crate::wf::header("reply", BOARD, &handle, None),
-                crate::wf::capped(&body, &handle, self.config().reply_cap)
-            );
-            if let Err(e) = self.send_wake(t, &msg, &handle).await {
-                tracing::warn!("flow: telling {t} about Jira map {}'s run failed: {e:#}", map.key);
-            }
-        }
-        if !cards.is_empty() || !tickets.is_empty() {
+        let card_seqs: Vec<i64> = cards.iter().map(|c| c.seq).collect();
+        let card_tickets: HashSet<String> = cards.iter().filter_map(|c| c.ticket.clone()).collect();
+        let now = self.now();
+        let reply_cap = self.config().reply_cap;
+        let (queued, changed) = self.store.flow_run_tell_map(
+            run.seq,
+            (&card_seqs, Some(note.as_str())),
+            &now,
+            |body, handle| {
+                format!(
+                    "{}\n{}",
+                    crate::wf::header("reply", BOARD, handle, None),
+                    crate::wf::capped(body, handle, reply_cap)
+                )
+            },
+            |raw, open_links| {
+                let latest: FlowRun = serde_json::from_str(raw)?;
+                if !latest.holds() {
+                    return Ok(None);
+                }
+                let watchers = self.live_map_watchers(open_links, &map);
+                let tells: Vec<(String, i64, String)> = watchers
+                    .into_iter()
+                    .filter(|l| !reused || card_tickets.contains(&l.child))
+                    .map(|l| (l.child.clone(), l.binding, body.clone()))
+                    .collect();
+                Ok(Some((None, tells)))
+            },
+        )?;
+        if changed {
             self.changed();
         }
-        Ok(tickets)
+        let mut told = Vec::new();
+        for (to, handle) in queued {
+            told.push(to.clone());
+            if let Err(e) = self.deliver_queued(&to, &handle).await {
+                tracing::warn!("flow: telling {to} about Jira map {}'s run failed: {e:#}", map.key);
+            }
+        }
+        Ok(told)
     }
 
     pub(crate) async fn map_start(
@@ -1568,10 +1897,10 @@ impl Wf {
         };
         let before_runs = self.flow_runs()?;
         let max_seq_before = before_runs.iter().map(|r| r.seq).max().unwrap_or(0);
-        let before: HashMap<JiraRef, (i64, RunState, u64, u32)> = before_runs
+        let before: HashMap<JiraRef, (i64, RunState, u64, u32, u64)> = before_runs
             .into_iter()
             .filter(FlowRun::holds)
-            .filter_map(|r| r.map().map(|m| (m, (r.seq, r.state, r.control_epoch, r.approvals))))
+            .filter_map(|r| r.map().map(|m| (m, (r.seq, r.state, r.control_epoch, r.approvals, r.ticket_epoch))))
             .collect();
         let epoch = self.map_refresh.epoch();
         let generation = self.store.next_map_refresh_gen().ok().filter(|g| *g > 0);
@@ -1593,7 +1922,7 @@ impl Wf {
         let target = RunTarget::Map { site: map.site.clone(), key: map.key.clone() };
         let existing = runs.iter().find(|r| r.holds() && r.map().as_ref() == Some(&map)).cloned();
         let prev = before.get(&map).copied();
-        if let Some((prev_seq, prev_state, prev_control, prev_approvals)) = prev {
+        if let Some((prev_seq, prev_state, prev_control, prev_approvals, _)) = prev {
             let Some(run) = &existing else {
                 bail!(
                     "flow run run-{prev_seq} for {target} was cancelled or finished while reading Jira; preview and \
@@ -1676,6 +2005,7 @@ impl Wf {
             map_notices: BTreeMap::new(),
             map_outcomes: Vec::new(),
             map_excluded: Vec::new(),
+            map_removed: Vec::new(),
             slots,
             state: RunState::Active,
             started_at: now.clone(),
@@ -1694,12 +2024,17 @@ impl Wf {
         for m in &mut run.jira {
             if m.intent.is_none()
                 && let Some(thread) = open_threads.get(&m.id())
-                && (!m.launched || m.thread.as_deref() != Some(thread.as_str()) || m.failed.is_some() || m.dropped)
+                && (!m.launched
+                    || m.thread.as_deref() != Some(thread.as_str())
+                    || m.failed.is_some()
+                    || m.dropped
+                    || m.closed_at.is_some())
             {
                 m.launched = true;
                 m.thread = Some(thread.clone());
                 m.failed = None;
                 m.dropped = false;
+                m.closed_at = None;
                 changed = true;
             }
         }
@@ -1795,12 +2130,17 @@ impl Wf {
                 for m in &mut latest.jira {
                     if m.intent.is_none()
                         && let Some(thread) = open_threads.get(&m.id())
-                        && (!m.launched || m.thread.as_deref() != Some(thread.as_str()) || m.failed.is_some() || m.dropped)
+                        && (!m.launched
+                            || m.thread.as_deref() != Some(thread.as_str())
+                            || m.failed.is_some()
+                            || m.dropped
+                            || m.closed_at.is_some())
                     {
                         m.launched = true;
                         m.thread = Some(thread.clone());
                         m.failed = None;
                         m.dropped = false;
+                        m.closed_at = None;
                         mutated = true;
                     }
                 }
@@ -1834,14 +2174,16 @@ impl Wf {
             }
         }
         self.remember_map(run.seq, &graph, read_at.into_std());
+        let pre_read_ticket_epoch = prev.map(|(_, _, _, _, te)| te).unwrap_or(0);
         if run.state == RunState::Active
+            && (!reused || run.ticket_epoch == pre_read_ticket_epoch)
             && let Some(generation) = generation
         {
             self.keep_map_read(
                 run.seq,
                 epoch,
                 run.control_epoch,
-                run.ticket_epoch,
+                pre_read_ticket_epoch,
                 generation,
                 read_at,
                 read_at_secs,
@@ -2015,14 +2357,7 @@ impl Wf {
                         done_run.id(),
                         done_run.target
                     ));
-                    let body = map_finished_body(&done_run, &map.key, &done_run.map_outcomes, &done_run.map_excluded);
-                    if !self
-                        .tell_watchers(&done_run, &HashMap::new(), &body, Some("the run finished"))
-                        .await?
-                        .is_empty()
-                    {
-                        self.save_heard(&done_run)?;
-                    }
+                    self.deliver_map_unheard(done_run.seq, &map, Some("the run finished"), None).await?;
                 }
                 continue;
             }
@@ -2547,7 +2882,11 @@ impl Wf {
                     }
                 } else if run.holds()
                     && let Some(t) = open_threads.get(&id)
-                    && (!m.launched || m.thread.as_deref() != Some(t.as_str()) || m.failed.is_some() || m.dropped)
+                    && (!m.launched
+                        || m.thread.as_deref() != Some(t.as_str())
+                        || m.failed.is_some()
+                        || m.dropped
+                        || m.closed_at.is_some())
                 {
                     adopt.push((id, t.clone()));
                 }
@@ -2588,12 +2927,14 @@ impl Wf {
                         && (!m.launched
                             || m.thread.as_deref() != Some(thread.as_str())
                             || m.failed.is_some()
-                            || m.dropped)
+                            || m.dropped
+                            || m.closed_at.is_some())
                     {
                         m.launched = true;
                         m.thread = Some(thread.clone());
                         m.failed = None;
                         m.dropped = false;
+                        m.closed_at = None;
                         changed = true;
                     }
                 }
@@ -2608,6 +2949,7 @@ impl Wf {
                             m.intent = None;
                             m.failed = None;
                             m.dropped = false;
+                            m.closed_at = None;
                             m.thread = Some(thread.clone());
                             changed = true;
                         }
@@ -2961,9 +3303,14 @@ impl Wf {
                     m.launched = false;
                     m.failed = None;
                     m.dropped = false;
+                    m.closed_at = None;
                     m.thread = None;
                     latest.ticket_epoch = latest.ticket_epoch.saturating_add(1);
-                    latest.map_notices.remove(&notice_key(&member_id));
+                    let nk = notice_key(&member_id);
+                    for by_child in latest.map_notices.values_mut() {
+                        by_child.remove(&nk);
+                    }
+                    latest.map_notices.retain(|_, by_child| !by_child.is_empty());
                 }
                 RunChildAction::Drop => {
                     if m.dropped {
@@ -2974,7 +3321,11 @@ impl Wf {
                     }
                     m.dropped = true;
                     m.failed = None;
-                    latest.map_notices.remove(&notice_key(&member_id));
+                    let nk = notice_key(&member_id);
+                    for by_child in latest.map_notices.values_mut() {
+                        by_child.remove(&nk);
+                    }
+                    latest.map_notices.retain(|_, by_child| !by_child.is_empty());
                 }
             }
             latest.updated_at = now.clone();
@@ -2982,6 +3333,9 @@ impl Wf {
             updated = Some(latest);
             Ok(Some(serialized))
         })?;
+        if action == RunChildAction::Retry {
+            self.drop_cached(&member_id);
+        }
         drop(held);
         let run = updated.unwrap_or(run);
         self.changed();

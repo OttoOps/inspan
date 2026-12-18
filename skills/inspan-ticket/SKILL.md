@@ -513,12 +513,18 @@ edit`, or `wf.issueStatus` for a Jira comment, transition or close.
    `Jira read request` or `Jira search request` wakes while the run is open,
    leaving the watcher gate open.
 4. **Child decisions.** When inspan sends `Flow run <id> for Jira map ... has
-   ... that needs a decision`, each unresolved child decision arrives once
-   (not on every refresh). Read the notice and `await wf.flow.runs()`, bring
-   each unresolved child to the user as a gate (`wf.send({ kind: "gate", gate:
-   "map_decision", body, options })`) naming the child, its status/reason and
-   the choices, act on the user's ruling, then reopen
-   `await wf.gate({ open: "map run <id>" })`:
+   ... that needs a decision`, each unresolved child decision arrives once per
+   watcher binding (not on every refresh). Read the notice and
+   `await wf.flow.runs()`. Because a ticket holds only one non-PR gate card at
+   a time (opening another supersedes the earlier unanswered card, and
+   `wf.gate({ clear: true })` clears open non-PR gate cards), keep only **one**
+   `map_decision` gate open at a time: when a notice names several children or
+   another decision arrives while a `map_decision` gate is open, either ask for
+   their rulings together in one gate or hold the remaining decisions across
+   turns and open the next `map_decision` gate only after the current one is
+   answered. For each child, name the child, its status/reason and the choices,
+   act on the user's ruling, and reopen
+   `await wf.gate({ open: "map run <id>" })` once no pending decisions remain:
    - **Launch failed** or **stalled** (ticket closed while Jira is still open):
      offer `"retry"` and `"drop"` (or settling the ticket directly in Jira).
      - `"retry"`: call
@@ -539,16 +545,21 @@ edit`, or `wf.issueStatus` for a Jira comment, transition or close.
      browse URL>" })`) and approve the new membership (`await wf.flow.start({
      epic: "<key or browse URL>", membership })`), or leave it out / update
      Jira.
-   - **Skipped** for any other reason (`unresolved`, `unconfirmed`,
-     `contradictory parents`, `dependency cycle`, `external blocker`,
-     `unreadable`, `unreadable blocker`, `unrouted`, `in another run`): show
-     the reason so the user can fix the Jira reference, permissions, or
-     `trackers.jira` routing, or settle the child in Jira.
+   - **Skipped** or **ambiguous** for any other reason (`ambiguous reference`
+     on the map itself, `unresolved`, `unconfirmed`, `contradictory parents`,
+     `dependency cycle`, `external blocker`, `unreadable`,
+     `unreadable blocker`, `unrouted`, `in another run`): show the reason so
+     the user can fix the Jira reference, permissions, or `trackers.jira`
+     routing, or settle the child in Jira.
 5. **The end.** On `Flow run <id> finished for Jira map ...`, the report names
    every approved child's outcome (`delivered in Jira`, `dropped in Jira`,
-   `dropped from the run by hand`, or `left the map`) and any candidates left
-   outside the run. **Keep the map open until every child has an outcome
-   someone accounted for:**
+   `dropped from the run by hand`, or `left the map`, including children
+   removed on re-approval) and any candidates left outside the run (including
+   children held by another run or ambiguous references on the map). If the
+   report notes that a later flow run has already started for the map, keep
+   watching that newer run instead of closing the map from the earlier report.
+   **Keep the map open until every child has an outcome someone accounted
+   for:**
    - If any child is still open in Jira (for example, dropped from the run by
      hand without a terminal Jira status) or an outside candidate has no
      ruling yet, show the user an action line naming each child and its
@@ -561,15 +572,23 @@ edit`, or `wf.issueStatus` for a Jira comment, transition or close.
      declines Jira writes), clear the watcher gate and finish with step 5
      items 6 and 7, carrying every child's outcome in the `handoff` body.
 6. **A cancelled run.** On `Flow run <id> for Jira map ... was cancelled`, the
-   notice lists each child's outcome at cancel time; waiting children left the
-   flow and running tickets go on. Show the user an action line naming the
-   remaining children: `reply "split serially" to work the map's open children
-   in this thread, "start run" to preview and start a new run, or "close" to
-   stop here`, with `options: ["split serially", "start run", "close"]`.
-   `"split serially"` writes the split below; `"start run"` previews and
-   starts with the fresh `membership` (items 1 and 2); `"close"` leaves the
-   Jira map open unless the user approves a Jira transition or comment under
-   the tracker's approvals, then runs step 5 items 6 and 7.
+   notice lists each child's outcome at cancel time (marking Jira status as
+   unverified or unknown when no fresh post-close read was available); waiting
+   children left the flow and running tickets go on. If the report notes that a
+   later flow run has already started for the map, keep watching that newer run
+   instead of closing the map from the earlier report. Otherwise show the user
+   an action line naming the remaining children: `reply "split serially" to
+   work the map's open children in this thread, "start run" to preview and
+   start a new run, or "close" to stop here`, with
+   `options: ["split serially", "start run", "close"]`. `"split serially"`
+   writes the split below; `"start run"` previews and starts with the fresh
+   `membership` (items 1 and 2). On `"close"`, **keep the map open until every
+   child (including still-running tickets, unlaunched children, and children
+   whose Jira status was unverified) has an accounted-for disposition**: do not
+   request approval for a terminal Jira transition on the map while any child's
+   outcome is still unresolved, follow the tracker's approvals for any Jira
+   comment or transition, and carry every child's disposition into step 5
+   items 6 and 7 (`handoff` / closed).
 
 ## 3. Launch a worker
 
