@@ -116,5 +116,9 @@ describe("historyMatches", () => {
     const issues = { ...both, tickets: [{ ...ticket("mcp:open", false), issue: "acme/widgets#50" }, { ...ticket("mcp:shipped", true), issue: "acme/widgets#51" }] };
     expect(historyMatches(issues, { ...done, q: "widgets#51" }, ctx)).toBe(true);
     expect(historyMatches(issues, { ...done, q: "widgets#50" }, ctx)).toBe(false);
+    const project = { ...issues, project: { id: "p-a", title: "Alpha" } };
+    expect(historyMatches(project, { ...done, q: "Alpha" }, ctx)).toBe(false);
+    const gone = { ...both, tickets: [both.tickets[0]!, { ...ticket("mcp:gone", false), missing: true }] };
+    expect(historyMatches(gone, { ...NO_FILTER, q: "mcp:gone" }, ctx)).toBe(true);
   });
 });

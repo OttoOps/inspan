@@ -116,8 +116,11 @@ impl DispatchHistory {
                 *v = redact(std::mem::take(v));
             }
         };
-        for e in &mut self.events {
-            text(&mut e.id);
+        for (i, e) in self.events.iter_mut().enumerate() {
+            let raw = std::mem::take(&mut e.id);
+            let shown = redact(raw.clone());
+            e.id =
+                if shown == raw { raw } else { format!("{}:redacted:{i}", shown.split(':').next().unwrap_or("event")) };
             e.repo = crate::wf::redact_board_json(std::mem::take(&mut e.repo), redact);
             e.project = crate::wf::redact_board_json(std::mem::take(&mut e.project), redact);
             if let Some(pr) = e.pr.as_mut() {
@@ -359,5 +362,27 @@ mod tests {
 
         let text = serde_json::to_string(&h).unwrap();
         assert!(!text.contains("cred-9"), "{text}");
+    }
+
+    #[test]
+    fn two_merges_whose_ids_redact_alike_keep_distinct_ids() {
+        let mut h = DispatchHistory::unavailable("f".into(), "t".into(), String::new());
+        for repo in ["acme/cred-1", "acme/cred-2"] {
+            h.events.push(HistoryEvent {
+                id: format!("merge:github:{repo}#7"),
+                kind: HistoryKind::Merge,
+                observed_at: "t".into(),
+                merged_at: None,
+                pr: None,
+                tickets: vec![],
+                repo: Value::String(repo.into()),
+                project: Value::Null,
+            });
+        }
+
+        h.redact(&|s: String| s.replace("cred-1", "[redacted]").replace("cred-2", "[redacted]"));
+
+        assert_ne!(h.events[0].id, h.events[1].id);
+        assert!(h.events.iter().all(|e| e.id.starts_with("merge:") && !e.id.contains("cred")), "{:?}", h.events);
     }
 }
