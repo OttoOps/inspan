@@ -348,8 +348,11 @@ fn fence_closes(line: &str, ch: u8, open_len: usize) -> bool {
 }
 
 fn parse_single_issue_token(default_repo: &str, raw: &str) -> Option<(String, u64)> {
-    let t = raw.trim().trim_matches(|c| matches!(c, '(' | ')' | '[' | ']' | '<' | '>' | '*' | '_'));
-    let t = t.trim_end_matches([',', ';', ':', '.', '!', '?']);
+    let t = raw
+        .trim()
+        .trim_end_matches([',', ';', ':', '.', '!', '?'])
+        .trim_matches(|c| matches!(c, '(' | ')' | '[' | ']' | '<' | '>' | '*' | '_'))
+        .trim_end_matches([',', ';', ':', '.', '!', '?']);
     if t.is_empty() {
         return None;
     }
@@ -394,6 +397,61 @@ fn match_pr_ref_keyword(s: &str) -> Option<usize> {
         }
     }
     None
+}
+
+pub(crate) fn extract_pr_explicit_issue_refs(default_repo: &str, text: &str) -> Vec<(String, u64)> {
+    let mut out: Vec<(String, u64)> = Vec::new();
+    let mut fence: Option<(u8, usize)> = None;
+    let mut in_comment = false;
+
+    for raw_line in text.lines() {
+        if let Some((ch, len)) = fence {
+            if fence_closes(raw_line, ch, len) {
+                fence = None;
+            }
+            continue;
+        }
+        let line = strip_html_comments(raw_line, &mut in_comment);
+        if !in_comment && let Some(f) = fence_marker(&line) {
+            fence = Some(f);
+            continue;
+        }
+        let clean = strip_inline_code(&line);
+        let mut push_tok = |tok: &str| {
+            if let Some((r, n)) = parse_single_issue_token(default_repo, tok)
+                && !out.iter().any(|(er, en)| *en == n && er.eq_ignore_ascii_case(&r))
+            {
+                out.push((r, n));
+            }
+        };
+        let mut i = 0;
+        let bytes = clean.as_bytes();
+        while i < bytes.len() {
+            let rest = &clean[i..];
+            if rest.starts_with('[')
+                && let Some(cb) = rest[1..].find(']')
+                && rest[1 + cb + 1..].starts_with('(')
+                && let Some(cp) = rest[1 + cb + 2..].find(')')
+            {
+                let label = &rest[1..1 + cb];
+                let url = &rest[1 + cb + 2..1 + cb + 2 + cp];
+                push_tok(url);
+                for tok in label.split(|c: char| c.is_ascii_whitespace() || matches!(c, ',' | ';')) {
+                    push_tok(tok);
+                }
+                i += 1 + cb + 2 + cp + 1;
+                continue;
+            }
+            if bytes[i].is_ascii_whitespace() || matches!(bytes[i], b',' | b';') {
+                i += 1;
+                continue;
+            }
+            let end = rest.find(|c: char| c.is_ascii_whitespace() || matches!(c, ',' | ';')).unwrap_or(rest.len());
+            push_tok(&rest[..end]);
+            i += end;
+        }
+    }
+    out
 }
 
 pub(crate) fn extract_pr_body_issue_refs(default_repo: &str, body: &str) -> Vec<(String, u64)> {
@@ -1284,10 +1342,10 @@ pub(crate) fn resolve_pr_hold_issues(pr: &OpenPr, aliases: &HashMap<String, Stri
     for (r, n) in &pr.closing_issues {
         push_resolved_issue(&mut out, aliases, r.clone(), *n);
     }
-    for (r, n) in extract_pr_body_issue_refs(&pr_repo, &pr.body) {
+    for (r, n) in extract_pr_explicit_issue_refs(&pr_repo, &pr.body) {
         push_resolved_issue(&mut out, aliases, r, n);
     }
-    for (r, n) in extract_pr_body_issue_refs(&pr_repo, &pr.title) {
+    for (r, n) in extract_pr_explicit_issue_refs(&pr_repo, &pr.title) {
         push_resolved_issue(&mut out, aliases, r, n);
     }
     out
@@ -2240,5 +2298,24 @@ let ignored = \"src/ignored.rs\";
         assert!(resolve_pr_hold_issues(&branch_only, &aliases).is_empty());
         // Existing dependency semantics still resolve branch-only PRs via resolve_pr_issues.
         assert_eq!(resolve_pr_issues(&branch_only, &aliases, &[], &parent_of), vec![("acme/widgets".into(), 99)]);
+
+        // Explicit issue references without a closing keyword (title or body) still trigger the PR hold,
+        // while inline code, HTML comments, fenced blocks, and PR URLs/anchors stay excluded.
+        let non_kw = OpenPr {
+            title: "#42 Improve authentication".into(),
+            body: "Related to #43 and (acme/tools#44).\nSee [work](https://github.com/acme/tools/issues/45).\nIgnore `#46`, <!-- #47 -->, https://github.com/acme/widgets/pull/49#issuecomment-1, foo#50.\n```\n#48\n```".into(),
+            closing_issues: Vec::new(),
+            ..branch_only
+        };
+        let non_kw_held = resolve_pr_hold_issues(&non_kw, &aliases);
+        assert_eq!(
+            non_kw_held,
+            vec![
+                ("acme/widgets".into(), 43),
+                ("acme/tools".into(), 44),
+                ("acme/tools".into(), 45),
+                ("acme/widgets".into(), 42),
+            ]
+        );
     }
 }

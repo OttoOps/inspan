@@ -619,6 +619,12 @@ impl LaunchBlock {
     }
 }
 
+pub(crate) enum ManualOpenPrCheck {
+    Clear,
+    OpenPr,
+    Closed,
+}
+
 pub(crate) enum OpenPrReserveBlock {
     Held(String),
     Retryable(String),
@@ -4195,23 +4201,25 @@ impl Wf {
         loop {
             for n in r["issues"]["nodes"].as_array().into_iter().flatten() {
                 let mut read = parse_node(full, n).map_err(RepoReadError::Graphql)?;
-                let (open_prs, tails) = parse_issue_open_prs_with_tails(full, n).map_err(RepoReadError::Graphql)?;
-                read.issue_open_prs = open_prs;
-                if tails.has_more() {
-                    self.read_issue_pr_ref_tails(
-                        full,
-                        read.issue.number,
-                        first_repo_id,
-                        read.issue.node.as_deref(),
-                        false,
-                        tails,
-                        &mut read.issue_open_prs,
-                    )
-                    .await
-                    .map_err(|e| match e {
-                        IssueOpenPrReadError::TargetChanged { why, .. } => RepoReadError::Graphql(anyhow!("{why}")),
-                        IssueOpenPrReadError::Retryable(err) => RepoReadError::Graphql(err),
-                    })?;
+                if !matches!(filter, IssueFilter::Closed) {
+                    let (open_prs, tails) = parse_issue_open_prs_with_tails(full, n).map_err(RepoReadError::Graphql)?;
+                    read.issue_open_prs = open_prs;
+                    if tails.has_more() {
+                        self.read_issue_pr_ref_tails(
+                            full,
+                            read.issue.number,
+                            first_repo_id,
+                            read.issue.node.as_deref(),
+                            false,
+                            tails,
+                            &mut read.issue_open_prs,
+                        )
+                        .await
+                        .map_err(|e| match e {
+                            IssueOpenPrReadError::TargetChanged { why, .. } => RepoReadError::Graphql(anyhow!("{why}")),
+                            IssueOpenPrReadError::Retryable(err) => RepoReadError::Graphql(err),
+                        })?;
+                    }
                 }
                 out.push(read);
             }
@@ -5329,12 +5337,12 @@ impl Wf {
         issue_slug: &str,
         expected_repo_id: Option<&str>,
         expected_issue_node: Option<&str>,
-    ) -> Result<bool> {
+    ) -> Result<ManualOpenPrCheck> {
         let Some(parsed) = crate::board::parse_github_issue_only(issue_slug) else {
-            return Ok(false);
+            return Ok(ManualOpenPrCheck::Clear);
         };
         let Some((owner, name, number)) = parsed.github_parts() else {
-            return Ok(false);
+            return Ok(ManualOpenPrCheck::Clear);
         };
         let aliases = self.repo_aliases_snapshot();
         let cand_repo = canonicalize_repo(&aliases, &format!("{owner}/{name}"));
@@ -5352,6 +5360,9 @@ impl Wf {
                 IssueOpenPrReadError::TargetChanged { why, .. } => anyhow!("{why}"),
                 IssueOpenPrReadError::Retryable(err) => err,
             })?;
+        if issue_live.closed {
+            return Ok(ManualOpenPrCheck::Closed);
+        }
         let aliases = self.repo_aliases_snapshot();
         let cand_repo = canonicalize_repo(&aliases, &cand_repo);
         let open = self.open_tickets()?;
@@ -5367,7 +5378,7 @@ impl Wf {
             &owned,
             &aliases,
         );
-        Ok(!blocking.is_empty())
+        Ok(if blocking.is_empty() { ManualOpenPrCheck::Clear } else { ManualOpenPrCheck::OpenPr })
     }
 
     async fn launch_blocked(
@@ -6504,7 +6515,12 @@ impl Wf {
                 self.flow_event(&format!("Flow did not launch {} from its card: {why}", i.label));
                 bail!("card {} is resolved and nothing launched: {why}", card.id);
             }
-            let (mut launched, moved) = Box::pin(self.launch_unlocked(args, Prelaunch::flow(claim, epic))).await?;
+            let prelaunch = if recheck {
+                Prelaunch::flow(claim, epic).for_flow_card(card.seq, note.clone())
+            } else {
+                Prelaunch::flow(claim, epic)
+            };
+            let (mut launched, moved) = Box::pin(self.launch_unlocked(args, prelaunch)).await?;
             if recheck {
                 if launched["cardGone"] == true {
                     bail!("no open board card {:?}; it was already resolved", card.id);
@@ -6522,7 +6538,9 @@ impl Wf {
                         .to_string();
                     bail!("card {} is still open: {why}", card.id);
                 }
-                resolve(&note)?;
+                if launched["ok"] != true {
+                    resolve(&note)?;
+                }
             }
             drop(held);
             self.move_launched_status(&mut launched, moved).await;

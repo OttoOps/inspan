@@ -2549,14 +2549,24 @@ impl Wf {
             mv,
             |repo_id, issue_id| async move {
                 match self.issue_has_unowned_open_prs_pinned(slug_ref, repo_id.as_deref(), Some(&issue_id)).await {
-                    Ok(false) => true,
-                    Ok(true) => {
+                    Ok(crate::flow::ManualOpenPrCheck::Clear) => true,
+                    Ok(crate::flow::ManualOpenPrCheck::OpenPr) => {
                         *deferred_ref.lock().unwrap_or_else(|e| e.into_inner()) = Some(json!({
                             "set": false,
                             "reason": "openPr",
                             "issue": slug_ref,
                             "status": status,
                             "message": format!("deferred Status move to {status:?}: an unowned open PR targets {slug_ref}"),
+                        }));
+                        false
+                    }
+                    Ok(crate::flow::ManualOpenPrCheck::Closed) => {
+                        *deferred_ref.lock().unwrap_or_else(|e| e.into_inner()) = Some(json!({
+                            "set": false,
+                            "reason": "closed",
+                            "issue": slug_ref,
+                            "status": status,
+                            "message": format!("{slug_ref} was confirmed closed on GitHub"),
                         }));
                         false
                     }
