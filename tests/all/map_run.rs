@@ -1389,27 +1389,28 @@ async fn jira_map_backlink_timeout_preserves_parent_read_as_partial_offer() {
 
 #[tokio::test]
 async fn jira_map_child_timeout_retains_completed_children_and_card_uses_exact_project_id() {
-    // 1. S16: child-read timeout retains completed child PROJ-2 while naming missing PROJ-3
+    use inspan::fake::{Failure, Gate, Rule};
+    // 1. S16: child-read timeout on the FIRST candidate retains later completed child PROJ-3 while naming PROJ-2
     let h = mapping(8, 2);
     map(&h, &["PROJ-2", "PROJ-3"]);
     child(&h, "PROJ-2", &[]);
     child(&h, "PROJ-3", &[]);
     h.app.wf.set_epic_preview_budget(std::time::Duration::from_millis(80));
-    let release = h.jira.hold_bind_after_key(SITE, "PROJ-3");
+    let release = h.jira.hold_bind_after_key(SITE, "PROJ-2");
     let out = h.exec("async () => wf.launchTicket({ issue: 'PROJ-1' })").await;
     release.notify_waiters();
     let res = result(&out);
     assert_eq!(res["ok"], true, "{res:#}");
     let prev = &res["epicRun"]["preview"];
-    assert_eq!(prev["children"], json!(1), "completed child must be retained: {prev:#}");
-    assert_eq!(keys(&prev["start"]), ["PROJ-2"], "{prev:#}");
+    assert_eq!(prev["children"], json!(1), "later completed child must be retained when first times out: {prev:#}");
+    assert_eq!(keys(&prev["start"]), ["PROJ-3"], "{prev:#}");
     assert_eq!(prev["membershipConfirmed"], json!(false), "{prev:#}");
     assert!(
-        prev["missing"].as_array().is_some_and(|m| m.iter().any(|s| s.as_str().is_some_and(|t| t.contains("PROJ-3")))),
-        "timed-out candidate must be named in missing: {prev:#}"
+        prev["missing"].as_array().is_some_and(|m| m.iter().any(|s| s.as_str().is_some_and(|t| t.contains("PROJ-2")))),
+        "timed-out first candidate must be named in missing: {prev:#}"
     );
 
-    // 2. S12: card's stored project ID never falls back to another project with that ID as its title
+    // 2. S12 & S18: card's stored project ID never falls back to another project with that ID as its title on preview or start
     let h2 = mapping(8, 2);
     map(&h2, &["PROJ-2"]);
     child(&h2, "PROJ-2", &[]);
@@ -1428,6 +1429,38 @@ async fn jira_map_child_timeout_retains_completed_children_and_card_uses_exact_p
     let mut imposter = project("p-imposter", "/src/imposter");
     imposter["title"] = json!("p-widgets");
     s.h.fake.set_projects(vec![imposter]);
+
+    let preview_card = s
+        .post(
+            "/api/flow/runs/preview",
+            json!({
+                "epic": "PROJ-1",
+                "slots": 2,
+                "card": card.id,
+                "at": card.at,
+            }),
+            Some(&csrf),
+            Some(&s.base),
+        )
+        .await;
+    assert_eq!(preview_card.status(), 400);
+    assert!(preview_card.text().await.unwrap().contains("no T3 project with id"));
+
+    let preview_card_with_proj = s
+        .post(
+            "/api/flow/runs/preview",
+            json!({
+                "epic": "PROJ-1",
+                "slots": 2,
+                "project": "p-widgets",
+                "card": card.id,
+                "at": card.at,
+            }),
+            Some(&csrf),
+            Some(&s.base),
+        )
+        .await;
+    assert_eq!(preview_card_with_proj.status(), 400);
 
     let start = s
         .post(
@@ -1448,7 +1481,7 @@ async fn jira_map_child_timeout_retains_completed_children_and_card_uses_exact_p
     assert_eq!(s.h.app.wf.cards().unwrap().len(), 1, "card stays open when exact project id is gone");
     assert_eq!(s.h.fake.launched().len(), 1, "must not launch children into imposter project");
 
-    // 3. S2: reload making routing ambiguous mid-preview clarifies instead of returning an error card
+    // 3. S2 & S17: reload making routing ambiguous mid-preview clarifies without creating or dismissing any board card
     let h3 = mapping(8, 2);
     let mut wa = project("p-widgets-a", "/src/widgets-a");
     wa["title"] = json!("Widgets");
@@ -1487,4 +1520,34 @@ async fn jira_map_child_timeout_retains_completed_children_and_card_uses_exact_p
     let body3: Value = resp3.json().await.unwrap();
     assert_eq!(body3["results"][0]["resolution"], "clarify", "{body3:#}");
     assert!(s3.h.app.wf.cards().unwrap().is_empty(), "clarified reload must leave no stray error card");
+
+    // 4. S1: if a pinned T3 project disappears between find_project and t3_thread_launch, defer instead of launchFailed
+    let h4 = mapping(8, 2);
+    map(&h4, &["PROJ-2"]);
+    child(&h4, "PROJ-2", &[]);
+    let p4 = preview(&h4, MAP).await;
+    let gate = Gate::new();
+    h4.fake.fault(Rule::on("t3_thread_launch").call(1).gate(&gate));
+    h4.fake.fault(Rule::on("t3_thread_launch").call(1).fail(Failure::refused("project deleted")));
+    let start_code = format!(
+        "async () => wf.flow.start({{ epic: '{MAP}', membership: {}, project: 'p-widgets' }})",
+        p4["membership"]
+    );
+    let (start4, ()) = tokio::join!(h4.exec(&start_code), async {
+        gate.arrived().await;
+        h4.fake.set_projects(Vec::new());
+        gate.release();
+    });
+    let _ = result(&start4);
+    let runs4 = runs(&h4);
+    assert_eq!(runs4.len(), 1, "{runs4:#?}");
+    assert!(
+        runs4[0]["jira"][0].get("failed").is_none(),
+        "vanished pinned project must defer retryably instead of persisting launchFailed: {runs4:#?}"
+    );
+    // Restoring p-widgets lets the next pick launch PROJ-2.
+    h4.fake.clear_faults();
+    h4.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
+    pick(&h4).await;
+    assert_eq!(launched(&h4), ["PROJ-2"]);
 }

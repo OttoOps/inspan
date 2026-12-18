@@ -266,7 +266,9 @@ function RunDialog({ ask, stuck, onClose, onSaid, onLand }: { ask: Ask; stuck: s
       }
       setLoading(true);
       setErr("");
-      store.runPreview(askOf(t, n, ask.project ? { project: ask.project } : undefined)).then(
+      const previewExtra =
+        ask.project || ask.card ? { project: ask.project ?? undefined, card: ask.card ?? undefined } : undefined;
+      store.runPreview(askOf(t, n, previewExtra)).then(
         (p) => {
           if (mine !== seq.current || !live.current) return;
           setPreview({ p, slots: n });
@@ -280,7 +282,7 @@ function RunDialog({ ask, stuck, onClose, onSaid, onLand }: { ask: Ask; stuck: s
         },
       );
     },
-    [ask.project, cap, lim, store, t],
+    [ask.card, ask.project, cap, lim, store, t],
   );
 
   useEffect(() => {

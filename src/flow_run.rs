@@ -452,10 +452,17 @@ pub(crate) fn map_run_offer(label: &str, p: &MapPreview, complete: bool, project
         (body, Some(p.membership.clone()), None)
     } else {
         let why = map_incomplete_why(p);
-        let body = format!(
-            "**ACTION NEEDED:** Jira map {label} was read only in part ({why}); preview and retry the run once Jira \
-             answers in full, or split it into serial PRs, here: {url}"
-        );
+        let body = if p.missing.len() == 1 && p.missing[0].contains("live board capacity") {
+            format!(
+                "**ACTION NEEDED:** {label}'s preview timed out before checking live board capacity ({why}); \
+                 preview and retry the run, or split it into serial PRs, here: {url}"
+            )
+        } else {
+            format!(
+                "**ACTION NEEDED:** Jira map {label} was read only in part ({why}); preview and retry the run once Jira \
+                 answers in full, or split it into serial PRs, here: {url}"
+            )
+        };
         (body, None, Some(vec![SPLIT_SERIALLY.to_string()]))
     };
     Ok(serde_json::to_value(EpicOffer {
@@ -2617,6 +2624,14 @@ impl Wf {
     }
 
     pub async fn run_preview(&self, args: RunArgs) -> Result<Preview> {
+        self.run_preview_with_project(args, None).await
+    }
+
+    pub(crate) async fn run_preview_with_project(
+        &self,
+        args: RunArgs,
+        exact_project_id: Option<&str>,
+    ) -> Result<Preview> {
         let cfg = self.run_config()?;
         let target = args.target()?;
         if args.membership.is_some() {
@@ -2625,7 +2640,11 @@ impl Wf {
         if let RunTarget::Epic { epic } = &target
             && is_jira_map(epic)
         {
-            return Ok(Preview::Map(Box::new(self.map_preview(epic, args.slots, args.project.as_deref()).await?)));
+            let (project, exact) = match exact_project_id {
+                Some(id) => (Some(id), true),
+                None => (args.project.as_deref(), false),
+            };
+            return Ok(Preview::Map(Box::new(self.map_preview(epic, args.slots, project, exact).await?)));
         }
         if args.project.is_some() {
             bail!("project applies only to a Jira map run");

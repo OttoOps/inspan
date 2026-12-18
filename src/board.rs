@@ -1624,6 +1624,7 @@ pub(crate) struct Prelaunch<'a> {
     epic: Option<EpicLaunch>,
     flow: bool,
     retry_on_config_move: bool,
+    clarify_routing: bool,
     exact_project_id: bool,
     swap: Option<&'a Swap>,
     run_cap: Option<RunCap>,
@@ -1645,6 +1646,7 @@ impl<'a> Prelaunch<'a> {
             epic,
             flow: false,
             retry_on_config_move: false,
+            clarify_routing: false,
             exact_project_id: false,
             swap: None,
             models: ModelOverrides::default(),
@@ -1670,6 +1672,10 @@ impl<'a> Prelaunch<'a> {
 
     pub(crate) fn retry_config_move(self, retry: bool) -> Self {
         Self { retry_on_config_move: retry, ..self }
+    }
+
+    pub(crate) fn clarify_routing(self, clarify: bool) -> Self {
+        Self { clarify_routing: clarify, ..self }
     }
 
     pub(crate) fn exact_project_id(self, exact: bool) -> Self {
@@ -4744,10 +4750,20 @@ impl Wf {
     }
 
     pub(crate) async fn launch_ticket_with_models(&self, a: LaunchArgs, models: ModelOverrides) -> Result<Value> {
+        self.launch_ticket_for_board(a, models, false).await
+    }
+
+    pub(crate) async fn launch_ticket_for_board(
+        &self,
+        a: LaunchArgs,
+        models: ModelOverrides,
+        clarify_routing: bool,
+    ) -> Result<Value> {
         self.detached("launchTicket", move |me| async move {
             for attempt in 0..2 {
                 let claim = me.claim_launch_for(&a.issue, a.project.as_deref(), a.node.as_deref()).await?;
-                let (mut out, moved) = me.launch_previewed(a.clone(), claim, models.clone(), attempt == 0).await?;
+                let (mut out, moved) =
+                    me.launch_previewed(a.clone(), claim, models.clone(), attempt == 0, clarify_routing).await?;
                 if attempt == 0 && out["retryConfigMove"] == true {
                     continue;
                 }
@@ -4968,6 +4984,7 @@ impl Wf {
         claim: Option<LaunchClaim<'_>>,
         models: ModelOverrides,
         retry_config_move: bool,
+        clarify_routing: bool,
     ) -> Result<(Value, Option<LaunchSteps<'_>>)> {
         let epic = match &claim {
             Some(c) => Box::pin(c.preview()).await,
@@ -4977,7 +4994,10 @@ impl Wf {
         Box::pin(
             self.launch_unlocked(
                 a,
-                Prelaunch::new(claim, epic).with_models(models).retry_config_move(retry_config_move),
+                Prelaunch::new(claim, epic)
+                    .with_models(models)
+                    .retry_config_move(retry_config_move)
+                    .clarify_routing(clarify_routing),
             ),
         )
         .await
@@ -5077,15 +5097,24 @@ impl Wf {
             ProjectMatch::Found(p) => p,
             ProjectMatch::Ambiguous { wanted, source, projects } => {
                 let text = ambiguous_project_error(&err_label, &wanted, source.as_deref(), &projects);
+                if pre.clarify_routing {
+                    return Ok((json!({"ok": false, "needsClarify": true, "label": err_label, "error": text}), None));
+                }
                 return self.launch_failed(&err_label, &text).map(|v| (v, None));
             }
             ProjectMatch::MappedMissing { source, wanted } => {
                 let text =
                     format!("Cannot launch {err_label}: {source} maps to T3 project {wanted:?}, which was not found");
+                if pre.clarify_routing {
+                    return Ok((json!({"ok": false, "needsClarify": true, "label": err_label, "error": text}), None));
+                }
                 return self.launch_failed(&err_label, &text).map(|v| (v, None));
             }
             ProjectMatch::Missing => {
                 let text = unmapped_project_error(&err_label, &routing);
+                if pre.clarify_routing {
+                    return Ok((json!({"ok": false, "needsClarify": true, "label": err_label, "error": text}), None));
+                }
                 return self.launch_failed(&err_label, &text).map(|v| (v, None));
             }
             ProjectMatch::OriginUnavailable => {

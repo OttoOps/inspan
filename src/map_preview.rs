@@ -407,12 +407,20 @@ impl Wf {
         raw: &str,
         slots: Option<usize>,
         project: Option<&str>,
+        exact_project_id: bool,
     ) -> Result<MapPreview> {
         let cfg = self.run_config()?;
         let slots = self.run_slots(&cfg, slots)?;
-        let (selected_project, projects) = match self.resolve_map_project(project).await? {
-            Some((id, projects)) => (Some(id), projects),
-            None => (None, self.projects().await.unwrap_or_default()),
+        let (selected_project, projects) = match (project, exact_project_id) {
+            (Some(id), true) => {
+                let (id, projects) = self.resolve_map_project_id(id).await?;
+                (Some(id), projects)
+            }
+            (p, false) => match self.resolve_map_project(p).await? {
+                Some((id, projects)) => (Some(id), projects),
+                None => (None, self.projects().await.unwrap_or_default()),
+            },
+            (None, true) => (None, self.projects().await.unwrap_or_default()),
         };
         let (graph, map) = self.read_map(raw).await?;
         let _pick = self.flow_lock.lock().await;

@@ -737,16 +737,22 @@ impl Wf {
                 Err(_) => {
                     tracing::warn!("flow: planning Jira map {} ran past the preview budget", map.key);
                     let slots = self.run_slots(&cfg, None).unwrap_or(1);
-                    let snapshot = Snapshot { runs: &[], open_links: &[], pending: &[], unrouted: Some(&unrouted) };
-                    let (plan, free) =
-                        self.plan_map_in(&graph, None, slots, slots, &snapshot, cfg.serialize_file_conflicts);
-                    let complete = read_in_full(&graph, &map).is_ok();
-                    let preview = map_preview_of(graph, map, slots, free, plan);
-                    if !preview.start.is_empty() || !preview.wait.is_empty() || !complete {
-                        Some(EpicLaunch::MapOffer { preview: Box::new(preview), complete: false })
-                    } else {
-                        None
+                    let mut preview = map_preview_of(
+                        graph,
+                        map,
+                        slots,
+                        0,
+                        MapPlan { start: Vec::new(), wait: Vec::new(), skipped: Vec::new() },
+                    );
+                    preview.membership_confirmed = false;
+                    if preview.verdict == Verdict::Complete {
+                        preview.verdict = Verdict::Partial;
                     }
+                    let msg = "Checking live board capacity timed out; preview and retry before starting.".to_string();
+                    if !preview.missing.contains(&msg) {
+                        preview.missing.push(msg);
+                    }
+                    Some(EpicLaunch::MapOffer { preview: Box::new(preview), complete: false })
                 }
             },
             None => plan_work.await,
@@ -1041,39 +1047,6 @@ impl Wf {
         if maps.is_empty() && offer_cards.is_empty() {
             return MapReads::default();
         }
-        enum ReadItem {
-            Run { idx: usize, run: Box<FlowRun>, map: JiraRef },
-            Offer { idx: usize, seq: i64, at: String, epic: String, project: Option<String> },
-        }
-        enum ReadOut {
-            Run(
-                usize,
-                Box<FlowRun>,
-                JiraRef,
-                Instant,
-                std::result::Result<Result<(JiraMapGraph, JiraRef)>, tokio::time::error::Elapsed>,
-            ),
-            Offer(
-                usize,
-                i64,
-                String,
-                String,
-                Option<String>,
-                std::result::Result<Result<(JiraMapGraph, JiraRef)>, tokio::time::error::Elapsed>,
-            ),
-        }
-        let items: Vec<ReadItem> = maps
-            .into_iter()
-            .enumerate()
-            .map(|(idx, (run, map))| ReadItem::Run { idx, run: Box::new(run), map })
-            .chain(offer_cards.into_iter().enumerate().map(|(idx, (seq, at, epic, project))| ReadItem::Offer {
-                idx,
-                seq,
-                at,
-                epic,
-                project,
-            }))
-            .collect();
         let projects_fut = async {
             match tokio::time::timeout_at(deadline, self.projects()).await {
                 Ok(Ok(projects)) => projects,
@@ -1087,33 +1060,22 @@ impl Wf {
                 }
             }
         };
-        let reads_fut = stream::iter(items)
-            .map(|item| async move {
-                match item {
-                    ReadItem::Run { idx, run, map } => {
-                        let started = Instant::now();
-                        let read = tokio::time::timeout_at(deadline, self.read_map(&browse(&map))).await;
-                        ReadOut::Run(idx, run, map, started, read)
-                    }
-                    ReadItem::Offer { idx, seq, at, epic, project } => {
-                        let read = tokio::time::timeout_at(deadline, self.read_map(&epic)).await;
-                        ReadOut::Offer(idx, seq, at, epic, project, read)
-                    }
-                }
+        let run_reads_fut = stream::iter(maps.into_iter().enumerate())
+            .map(|(idx, (run, map))| async move {
+                let started = Instant::now();
+                let read = tokio::time::timeout_at(deadline, self.read_map(&browse(&map))).await;
+                (idx, run, map, started, read)
             })
             .buffer_unordered(MAPS_AT_ONCE)
             .collect::<Vec<_>>();
-        let (projects, done) = tokio::join!(projects_fut, reads_fut);
-        let mut run_done = Vec::new();
-        let mut offer_done = Vec::new();
-        for item in done {
-            match item {
-                ReadOut::Run(idx, run, map, started, read) => run_done.push((idx, run, map, started, read)),
-                ReadOut::Offer(idx, seq, at, epic, project, read) => {
-                    offer_done.push((idx, seq, at, epic, project, read));
-                }
-            }
-        }
+        let offer_reads_fut = stream::iter(offer_cards.into_iter().enumerate())
+            .map(|(idx, (seq, at, epic, project))| async move {
+                let read = tokio::time::timeout_at(deadline, self.read_map(&epic)).await;
+                (idx, seq, at, epic, project, read)
+            })
+            .buffer_unordered(MAPS_AT_ONCE)
+            .collect::<Vec<_>>();
+        let (projects, mut run_done, mut offer_done) = tokio::join!(projects_fut, run_reads_fut, offer_reads_fut);
         run_done.sort_by_key(|(idx, ..)| *idx);
         offer_done.sort_by_key(|(idx, ..)| *idx);
         let mut run_reads = Vec::new();
@@ -1328,6 +1290,7 @@ impl Wf {
             }
             let cap = RunCap { run: run.id(), members: run.jira.iter().map(MapMember::id).collect(), slots: run.slots };
             let child_project = run.project.as_ref().filter(|_| same_jira_project(&map, &e.site, &e.key)).cloned();
+            let pinned_project = child_project.clone();
             let exact_project = child_project.is_some();
             let args = LaunchArgs {
                 issue: e.url.clone(),
@@ -1388,11 +1351,22 @@ impl Wf {
                 Ok((r, _)) => {
                     let why = r["error"].as_str().unwrap_or("launch failed").to_string();
                     v["launched"] = r;
-                    Some(why)
+                    if self.map_child_project_gone(&e.url, pinned_project.as_deref()).await {
+                        self.flow_event(&format!("{by} deferred {} until its project routing resolves: {why}", e.key));
+                        None
+                    } else {
+                        Some(why)
+                    }
                 }
                 Err(err) => {
-                    v["error"] = json!(format!("{err:#}"));
-                    Some(format!("{err:#}"))
+                    let why = format!("{err:#}");
+                    v["error"] = json!(why);
+                    if self.map_child_project_gone(&e.url, pinned_project.as_deref()).await {
+                        self.flow_event(&format!("{by} deferred {} until its project routing resolves: {why}", e.key));
+                        None
+                    } else {
+                        Some(why)
+                    }
                 }
             };
             if let Some(why) = failed {
@@ -1404,5 +1378,18 @@ impl Wf {
             picked.push(v);
         }
         Ok(())
+    }
+
+    async fn map_child_project_gone(&self, child_url: &str, pinned_project: Option<&str>) -> bool {
+        let Ok(ps) = self.projects().await else { return false };
+        match pinned_project {
+            Some(id) => pick_project_id(&ps, id).is_none(),
+            None => parse_issue(child_url).is_some_and(|issue| {
+                matches!(
+                    self.find_jira_project_in(&issue, None, false, &ps),
+                    Ok(ProjectMatch::Ambiguous { .. } | ProjectMatch::MappedMissing { .. } | ProjectMatch::Missing)
+                )
+            }),
+        }
     }
 }

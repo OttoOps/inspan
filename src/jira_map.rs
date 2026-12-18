@@ -726,12 +726,14 @@ impl Wf {
             gaps.push(Gap::truncated("candidates"));
             b.verdict = worse(b.verdict, Verdict::Partial);
         }
-        let urls: Vec<String> = candidates.iter().map(|c| c.url.clone()).collect();
-        let mut s =
-            stream::iter(urls).map(|url| async move { self.read_jira_for(&url, asker).await }).buffered(READS_AT_ONCE);
-        let mut reads: Vec<JiraRead> = Vec::with_capacity(candidates.len());
+        let urls: Vec<(usize, String)> = candidates.iter().enumerate().map(|(i, c)| (i, c.url.clone())).collect();
+        let mut s = stream::iter(urls)
+            .map(|(i, url)| async move { (i, self.read_jira_for(&url, asker).await) })
+            .buffer_unordered(READS_AT_ONCE);
+        let mut slots: Vec<Option<JiraRead>> = (0..candidates.len()).map(|_| None).collect();
+        let mut received = 0usize;
         let mut timed_out = false;
-        while reads.len() < candidates.len() {
+        while received < candidates.len() {
             let next = match deadline {
                 Some(at) => match tokio::time::timeout_at(at, s.next()).await {
                     Ok(item) => item,
@@ -743,23 +745,26 @@ impl Wf {
                 None => s.next().await,
             };
             match next {
-                Some(Ok(r)) => reads.push(r),
-                Some(Err(e)) => return Err(e),
+                Some((i, Ok(r))) => {
+                    slots[i] = Some(r);
+                    received += 1;
+                }
+                Some((_, Err(e))) => return Err(e),
                 None => break,
             }
         }
 
         let mut children = Vec::new();
         let mut members = Vec::new();
-        for (cand, child_read) in candidates.iter().zip(&reads) {
-            if let Some((child, member)) = b.judge(cand, child_read) {
-                children.push(child);
-                members.push(member);
-            }
-        }
-        if timed_out && reads.len() < candidates.len() {
-            let missing_cands = &candidates[reads.len()..];
-            for cand in missing_cands {
+        let mut missing_count = 0usize;
+        for (cand, slot) in candidates.iter().zip(slots) {
+            if let Some(child_read) = slot {
+                if let Some((child, member)) = b.judge(cand, &child_read) {
+                    children.push(child);
+                    members.push(member);
+                }
+            } else if timed_out {
+                missing_count += 1;
                 b.unsure.push(cand.id.clone());
                 b.note(
                     Problem::Unreadable,
@@ -769,13 +774,15 @@ impl Wf {
                     format!("reading {} from Jira timed out", cand.id.key),
                 );
             }
+        }
+        if missing_count > 0 {
             gaps.push(Gap::truncated("candidates"));
             b.verdict = worse(b.verdict, Verdict::Partial);
             if detail.is_none() {
                 detail = Some(format!(
                     "reading {} candidate {} timed out; preview and retry",
-                    missing_cands.len(),
-                    if missing_cands.len() == 1 { "child" } else { "children" }
+                    missing_count,
+                    if missing_count == 1 { "child" } else { "children" }
                 ));
             }
         }

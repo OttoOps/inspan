@@ -112,7 +112,16 @@ describe("RunDialog for Jira maps and GitHub epics", () => {
 
     await user.click(screen.getByRole("button", { name: /Preview the run over/ }));
     const dlg = await screen.findByRole("dialog", { name: "Launch Jira map PROJ-1" });
-    await waitFor(() => expect(runPreview).toHaveBeenCalledWith({ epic: `${BASE}/PROJ-1`, slots: 2, project: "p-widgets-b" }));
+    await waitFor(() =>
+      expect(runPreview).toHaveBeenCalledWith({
+        epic: `${BASE}/PROJ-1`,
+        slots: 2,
+        project: "p-widgets-b",
+        card: "c1",
+        at: "2026-12-17T10:00:00Z",
+        token: "1.tok",
+      }),
+    );
 
     expect(dlg).toHaveTextContent("Checkout rewrite (3 children).");
     expect(dlg).toHaveTextContent("2 slots are free now.");
@@ -286,7 +295,15 @@ describe("RunDialog for Jira maps and GitHub epics", () => {
 
     await user.click(screen.getByRole("button", { name: /Preview the run over/ }));
     const dlg = await screen.findByRole("dialog", { name: "Launch epic acme/widgets#10" });
-    await waitFor(() => expect(runPreview).toHaveBeenCalledWith({ epic: "acme/widgets#10", slots: 2 }));
+    await waitFor(() =>
+      expect(runPreview).toHaveBeenCalledWith({
+        epic: "acme/widgets#10",
+        slots: 2,
+        card: "c4",
+        at: "2026-12-17T10:04:00Z",
+        token: "4.tok",
+      }),
+    );
     expect(dlg.querySelector('[data-part="optin"]')).toHaveTextContent("Sub 1");
     expect(dlg.querySelector('[data-part="wait"]')).toHaveTextContent("Waits on widgets#11");
 
