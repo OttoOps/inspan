@@ -297,8 +297,25 @@ fn read_text(req: &JiraRequest, lead: &str) -> String {
     )
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct Asker<'a> {
+    pub thread: &'a str,
+    pub binding: Option<i64>,
+}
+
+impl<'a> From<&'a str> for Asker<'a> {
+    fn from(thread: &'a str) -> Self {
+        Asker { thread, binding: None }
+    }
+}
+
 impl Wf {
-    pub(crate) async fn no_jira_access(&self, target: &Target, why: String, asker: Option<&str>) -> Result<JiraRead> {
+    pub(crate) async fn no_jira_access(
+        &self,
+        target: &Target,
+        why: String,
+        asker: Option<Asker<'_>>,
+    ) -> Result<JiraRead> {
         self.forget_jira_unless(&target.id, CONNECTOR);
         self.ask_connector(&target.id, &target.url, why, asker, |reason, detail| target.inaccessible(reason, detail))
             .await
@@ -308,7 +325,7 @@ impl Wf {
         &self,
         scope: &Scope,
         why: String,
-        asker: Option<&str>,
+        asker: Option<Asker<'_>>,
     ) -> Result<JiraSearch> {
         let (id, url) = (&scope.target.id, &scope.target.url);
         self.ask_connector(id, url, why, asker, |reason, detail| scope.inaccessible(reason, detail)).await
@@ -319,7 +336,7 @@ impl Wf {
         id: &JiraRef,
         url: &str,
         why: String,
-        asker: Option<&str>,
+        asker: Option<Asker<'_>>,
         inaccessible: impl Fn(Reason, String) -> T,
     ) -> Result<T> {
         let now = self.clock.now();
@@ -331,11 +348,15 @@ impl Wf {
             return Ok(served(answer.read.clone(), now));
         }
         let noun = T::KIND.noun();
-        let Some(thread) = asker else { return Ok(inaccessible(Reason::NoAccess, why)) };
+        let Some(Asker { thread, binding: wanted }) = asker else { return Ok(inaccessible(Reason::NoAccess, why)) };
         let Some(binding) = self.open_binding(thread)? else {
             let detail = format!("{why}; {thread} has no open link, so no agent was asked to {noun} it");
             return Ok(inaccessible(Reason::NoAccess, detail));
         };
+        if wanted.is_some_and(|wanted| wanted != binding) {
+            let detail = format!("{why}; {thread} rejoined as other work, so no agent was asked to {noun} it");
+            return Ok(inaccessible(Reason::NoAccess, detail));
+        }
         let at = self.now();
         let ask = JiraAsk {
             kind: T::KIND,
@@ -401,6 +422,15 @@ impl Wf {
 
     fn still_asked(&self, req: &JiraRequest) -> Result<bool> {
         Ok(self.open_binding(&req.thread)? == Some(req.binding))
+    }
+
+    pub(crate) fn drop_unasked_jira_requests(&self, thread: &str) -> Result<()> {
+        for req in self.store.jira_requests()?.into_iter().filter(|r| r.thread == thread) {
+            if !self.still_asked(&req)? {
+                self.store.jira_request_drop(&req.id)?;
+            }
+        }
+        Ok(())
     }
 
     fn queue_jira_wake(&self, req: &JiraRequest, again: bool) -> Result<Option<String>> {

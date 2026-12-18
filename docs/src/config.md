@@ -1250,7 +1250,11 @@ while it launched; launch it again".
   "trackers": {
     "jira": {
       "PROJ": "my-service",
-      "OPS": { "project": "my-service", "site": "jira.acme.example/jira" }
+      "OPS": {
+        "project": "my-service",
+        "site": "jira.acme.example/jira",
+        "terminal": { "delivered": ["Done", "Released"], "dropped": ["Won't Do"] }
+      }
     },
     "hosts": {
       "jira.acme.example": "my-service",
@@ -1266,6 +1270,7 @@ while it launched; launch it again".
 | Key | Default | Does |
 |---|---|---|
 | `jira` | `{}` | Maps a Jira project key such as `PROJ`, matched ignoring case, to a T3 project id or title, or to an object with `project`, `site` or both. `site` is the Jira site that holds the key's tickets, so a bare key can be read, and limits the `project` to bare keys and browse URLs on that site. A bare key with a `site` launches as that site's browse URL, so it and the URL are one ticket. A key with only a `site` launches through an explicit project. |
+| `jira.<KEY>.terminal` | Jira's done category | The statuses that end a ticket of the key, for [Jira map runs](#terminal-statuses): `delivered`, a list of at least one status name, and `dropped`, an optional list. Names match ignoring case and surrounding spaces, and no name may be in both lists or in one twice. On an entry with a `site`, it covers that site's tickets only. |
 | `hosts` | `{}` | Maps a tracker hostname without scheme, port or path, matched ignoring case, to a T3 project id or title. |
 | `sites` | `{}` | Names each Jira site the service reads, as `[http://]<host>[:port][/context path]`. With no scheme the site is HTTPS, on 443 unless it names a port. Start it with `http://` for a Jira served over plain HTTP, on 80 unless it names a port; the same goes for a `trackers.jira` entry's `site`, which also sets the scheme of a bare key's browse URL. HTTP and HTTPS on one host and port are two sites. Host case and trailing slashes are ignored. Context path case counts. |
 | `sites.<site>.cli` | `jira` | The [jira-cli](https://github.com/ankitpokhrel/jira-cli) command the service runs as `<cli> issue view <KEY> --raw`, and as `<cli> issue list ... --raw` to [search for a map's children](#searching-for-a-maps-children). Its sign-in decides what the service can read. Inspan holds no Jira token. |
@@ -1300,7 +1305,34 @@ A read comes back with one of four verdicts:
   reloads during its call, and changing them back doesn't bring it back. An
   `unmapped` read names no site, so it leaves the answer in place.
 
-Only a `complete` read whose status category is `done` counts as done.
+Only a `complete` read with no gaps can count as done, and then only when its
+status is terminal, as the next section says.
+
+#### Terminal statuses
+
+A Jira map run
+([ADR 0079](https://github.com/OttoOps/inspan/blob/main/docs/adr/0079-refresh-jira-map-runs-in-the-background-and-release-on-delivery.md))
+needs to know when a child's work is over, and whether the team delivered it
+or dropped it. Without `terminal` on the key's `trackers.jira` entry, a status
+in Jira's done category means delivered, and no status means dropped. With
+it, only the statuses it names end a ticket: one in `delivered` means the work
+was delivered, one in `dropped` means it was dropped, and any other status,
+even one in the done category, leaves the ticket open. Name every status your
+workflow ends in. For example, a project whose "Done" status still waits on a
+release names only "Released" as delivered, and one that closes cancelled
+work as "Won't Do" names it as dropped:
+
+```json
+{ "trackers": { "jira": { "OPS": { "site": "jira.acme.example/jira",
+  "terminal": { "delivered": ["Released"], "dropped": ["Won't Do", "Duplicate"] } } } } }
+```
+
+A read that is `partial`, `stale` or `inaccessible`, including one an agent
+was asked for and hasn't answered, is never terminal. A delivered child frees
+the children it blocks only once it also has no open board ticket or pending
+launch. A dropped child never frees them. How a run treats each case, and how
+a person settles a child it holds, is in
+[the run's docs](globals.md#resolving-a-map-runs-children).
 
 #### Reading through an agent's Jira connector
 

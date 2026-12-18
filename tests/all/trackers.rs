@@ -195,6 +195,43 @@ fn trackers_config_validates_keys_hosts_and_targets() {
     }
 }
 
+#[test]
+fn terminal_statuses_validate_and_decide_a_tickets_outcome() {
+    use inspan::config::Outcome;
+    use inspan::jira::Status;
+    let site = "jira.acme.example/jira";
+    let ok = Config::from_value(json!({ "trackers": { "jira": {
+        "PROJ": { "site": site, "terminal": { "delivered": ["Released", "Terminé"], "dropped": [" won't do ", "Straße"] } },
+        "OPS": "p-ops"
+    } } }))
+    .unwrap();
+    let status = |name: &str, category: &str| Status { name: name.into(), category: Some(category.into()) };
+    let of = |key: &str, s: &Status| ok.trackers.outcome(site, key, Some(s));
+    assert_eq!(of("PROJ-1", &status("released", "done")), Outcome::Delivered);
+    assert_eq!(of("PROJ-1", &status("Won't Do", "done")), Outcome::Dropped);
+    assert_eq!(of("PROJ-1", &status("TERMINÉ", "done")), Outcome::Delivered, "case folds past ASCII");
+    assert_eq!(of("PROJ-1", &status("STRASSE", "done")), Outcome::Dropped, "full Unicode case folding");
+    assert_eq!(of("PROJ-1", &status("Done", "done")), Outcome::Open, "only the named statuses end a ticket");
+    assert_eq!(of("OPS-1", &status("Done", "done")), Outcome::Delivered, "without terminal, the done category");
+    assert_eq!(of("OPS-1", &status("In Review", "indeterminate")), Outcome::Open);
+    assert_eq!(ok.trackers.outcome("jira.other.example", "PROJ-1", Some(&status("Done", "done"))), Outcome::Delivered);
+    assert_eq!(ok.trackers.outcome(site, "PROJ-1", None), Outcome::Open);
+
+    for (terminal, needle) in [
+        (json!({ "delivered": [] }), "at least one Jira status"),
+        (json!({ "dropped": ["Won't Do"] }), "at least one Jira status"),
+        (json!({ "delivered": ["Done", " "] }), "names an empty status"),
+        (json!({ "delivered": ["Done"], "dropped": ["done"] }), "twice, in delivered and dropped"),
+        (json!({ "delivered": ["Done", "Done"] }), "twice, in delivered and delivered"),
+        (json!({ "delivered": ["Straße"], "dropped": ["STRASSE"] }), "twice, in delivered and dropped"),
+        (json!({ "delivered": ["Done"], "closed": ["Gone"] }), "an object with project, site and terminal"),
+    ] {
+        let bad = json!({ "trackers": { "jira": { "PROJ": { "site": site, "terminal": terminal } } } });
+        let err = format!("{:#}", Config::from_value(bad).unwrap_err());
+        assert!(err.contains(needle), "expected {needle:?} in {err:?}");
+    }
+}
+
 #[tokio::test]
 async fn launches_jira_ref_via_trackers_config_and_dedupes_browse_url() {
     let h = with_trackers(json!({

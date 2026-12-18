@@ -475,6 +475,7 @@ pub struct Wf {
     pub(crate) host: Arc<dyn CodeHost>,
     pub(crate) jira: Mutex<Arc<dyn crate::jira::Jira>>,
     pub(crate) jira_reads: Mutex<HashMap<crate::jira::JiraRef, crate::jira::Cached>>,
+    pub(crate) map_refresh: crate::map_refresh::MapRefresh,
     pub(crate) started: jiff::Timestamp,
     harness: std::sync::RwLock<Arc<dyn crate::harness::Harness>>,
     pub(crate) live: Mutex<HashMap<String, (u64, Value)>>,
@@ -686,6 +687,7 @@ impl Wf {
             host: Arc::new(host),
             jira: Mutex::new(Arc::new(crate::jira::JiraCli)),
             jira_reads: Mutex::new(HashMap::new()),
+            map_refresh: Default::default(),
             started,
             harness: std::sync::RwLock::new(harness),
             github,
@@ -2686,6 +2688,7 @@ impl Wf {
                     items.retain(|i| !watcher_wake(i));
                 }
             }
+            self.drop_unasked_jira_requests(&to)?;
             let pending = self.store.outbox_ids_to(&to)?;
             items.retain(|item| pending.contains(&item.id));
             if all_held(&mut items)? {

@@ -550,7 +550,7 @@ fn validate_forges(forges: &Forges) -> Result<()> {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged, expecting = "a T3 project id or title, or an object with project and site")]
+#[serde(untagged, expecting = "a T3 project id or title, or an object with project, site and terminal")]
 pub enum JiraKey {
     Project(String),
     Mapped(JiraKeyMap),
@@ -563,6 +563,62 @@ pub struct JiraKeyMap {
     pub project: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub site: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal: Option<TerminalStatuses>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TerminalStatuses {
+    #[serde(default)]
+    pub delivered: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dropped: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Open,
+    Delivered,
+    Dropped,
+}
+
+impl TerminalStatuses {
+    pub fn outcome(&self, status: &str) -> Outcome {
+        let named = |list: &[String]| list.iter().any(|s| unicase::eq(s.trim(), status.trim()));
+        if named(&self.delivered) {
+            Outcome::Delivered
+        } else if named(&self.dropped) {
+            Outcome::Dropped
+        } else {
+            Outcome::Open
+        }
+    }
+
+    fn validate(&self, key: &str) -> Result<()> {
+        let at = |list: &str| field::display(&["jira", key, "terminal", list]);
+        if self.delivered.is_empty() {
+            return Err(invalid(
+                at("delivered"),
+                format!("jira.{key}.terminal.delivered must name at least one Jira status, such as \"Done\""),
+            ));
+        }
+        let mut seen: BTreeMap<unicase::UniCase<&str>, &str> = BTreeMap::new();
+        for (list, names) in [("delivered", &self.delivered), ("dropped", &self.dropped)] {
+            for name in names {
+                if name.trim().is_empty() {
+                    return Err(invalid(at(list), format!("jira.{key}.terminal.{list} names an empty status")));
+                }
+                if let Some(other) = seen.insert(unicase::UniCase::new(name.trim()), list) {
+                    return Err(invalid(
+                        at(list),
+                        format!("jira.{key}.terminal names the status {name:?} twice, in {other} and {list}"),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 impl JiraKey {
@@ -584,6 +640,13 @@ impl JiraKey {
         match self {
             JiraKey::Project(_) => None,
             JiraKey::Mapped(m) => m.site.as_deref().and_then(jira_origin),
+        }
+    }
+
+    pub fn terminal(&self) -> Option<&TerminalStatuses> {
+        match self {
+            JiraKey::Project(_) => None,
+            JiraKey::Mapped(m) => m.terminal.as_ref(),
         }
     }
 }
@@ -669,6 +732,9 @@ impl TrackersConfig {
                             ),
                         ));
                     }
+                    if let Some(terminal) = &m.terminal {
+                        terminal.validate(key)?;
+                    }
                 }
             }
         }
@@ -744,6 +810,20 @@ impl TrackersConfig {
             _ => true,
         };
         on_site.then_some((k, v.project()?))
+    }
+
+    pub fn outcome(&self, site: &str, key: &str, status: Option<&crate::jira::Status>) -> Outcome {
+        let Some(status) = status else { return Outcome::Open };
+        let terminal = key
+            .rsplit_once('-')
+            .and_then(|(project, _)| self.jira_key(project))
+            .filter(|(_, v)| v.site().is_none_or(|own| own == site))
+            .and_then(|(_, v)| v.terminal());
+        match terminal {
+            Some(terminal) => terminal.outcome(&status.name),
+            None if status.category.as_deref().is_some_and(|c| c.eq_ignore_ascii_case("done")) => Outcome::Delivered,
+            None => Outcome::Open,
+        }
     }
 
     pub fn jira_projects(&self) -> impl Iterator<Item = (&str, &str)> {

@@ -9,6 +9,7 @@ use crate::flow_body::{RefRole, find_cycles};
 use crate::jira::{
     Direction, Gap, IssueLink, JiraRead, JiraRef, MAX_RELATED, Reason, Status, Ticket, Verdict, browse_url,
 };
+use crate::jira_connector::Asker;
 use crate::jira_flow_body::{JiraFlowBody, parse_jira_body};
 use crate::jira_search::JiraSearch;
 use crate::wf::Wf;
@@ -642,14 +643,14 @@ impl<'a> Builder<'a> {
 }
 
 impl Wf {
-    pub async fn jira_map_graph(&self, raw: &str, asker: Option<&str>) -> Result<JiraMapGraph> {
+    pub async fn jira_map_graph(&self, raw: &str, asker: Option<Asker<'_>>) -> Result<JiraMapGraph> {
         self.jira_map_graph_until(raw, asker, None).await
     }
 
     pub async fn jira_map_graph_until(
         &self,
         raw: &str,
-        asker: Option<&str>,
+        asker: Option<Asker<'_>>,
         deadline: Option<tokio::time::Instant>,
     ) -> Result<JiraMapGraph> {
         let read = match deadline {

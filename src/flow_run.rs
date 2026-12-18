@@ -2883,6 +2883,9 @@ impl Wf {
         };
         run.state = to;
         run.updated_at = self.now();
+        if run.map().is_some() {
+            self.map_refresh.forget(run.seq);
+        }
         self.save_run_keeping_notice(&mut run, notice.is_some() && !retry).await?;
         let mut opt_out = None;
         if action == RunAction::Cancel && !run.opted_in.is_empty() {
@@ -2907,6 +2910,9 @@ impl Wf {
             }
         }
         if action == RunAction::Resume {
+            if run.map().is_some() {
+                self.refresh_map_run(run.seq).await;
+            }
             out["pick"] = match Box::pin(self.flow_pick(None)).await {
                 Ok(v) => v,
                 Err(e) => json!({"error": format!("{e:#}")}),
