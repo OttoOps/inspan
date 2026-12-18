@@ -169,7 +169,14 @@ fn drop_pending_in(
         .optional()?;
     let Some(raw) = raw else { return Ok(None) };
     let pending: Pending = serde_json::from_str(&raw)?;
-    if pending.at != seen.at || pending.launch_id != seen.launch_id || pending.thread != seen.thread {
+    if pending.at != seen.at
+        || pending.launch_id != seen.launch_id
+        || pending.thread != seen.thread
+        || pending.launch.stage != seen.launch.stage
+        || pending.launch.awaiting_post != seen.launch.awaiting_post
+        || pending.launch.launch_namespace != seen.launch.launch_namespace
+        || pending.launch.expected_thread != seen.launch.expected_thread
+    {
         return Ok(None);
     }
     ensure_not_joined(tx, parent, label)?;
@@ -671,6 +678,7 @@ pub(crate) struct PendingExpect<'a> {
     pub launch_id: Option<&'a str>,
     pub stage: Option<LaunchStage>,
     pub thread: Option<Option<&'a str>>,
+    pub require_board_card_slot: Option<&'a str>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -2351,6 +2359,7 @@ impl Store {
         request: &str,
         namespace: Option<&str>,
         expected: Option<&str>,
+        prev_target: Option<(Option<&str>, Option<&str>)>,
         now: &str,
     ) -> Result<LaunchTargetCommit> {
         let mut conn = self.lock();
@@ -2367,49 +2376,105 @@ impl Store {
         };
         if p.launch.client_request_id.as_deref() != Some(request)
             || p.launch.stage != Some(LaunchStage::Dispatching)
-            || !p.launch.awaiting_post
+            || p.thread.is_some()
         {
             return Ok(LaunchTargetCommit::Gone);
         }
+        let reauth_retry = match prev_target {
+            None => {
+                if !p.launch.awaiting_post {
+                    return Ok(LaunchTargetCommit::Gone);
+                }
+                false
+            }
+            Some((prev_ns, prev_exp)) => {
+                if p.launch.awaiting_post
+                    || p.launch.launch_namespace.as_deref() != prev_ns
+                    || p.launch.expected_thread.as_deref() != prev_exp
+                {
+                    return Ok(LaunchTargetCommit::Gone);
+                }
+                namespace.is_some() && prev_ns.is_some() && namespace != prev_ns
+            }
+        };
         let mut flow_changed = false;
         if let Some(guard) = p.launch.map_run.as_ref() {
             let run_raw: Option<String> =
                 tx.query_row("SELECT data FROM flow_runs WHERE seq = ?1", [guard.run_seq], |r| r.get(0)).optional()?;
-            let Some(run_raw) = run_raw else {
-                return Ok(LaunchTargetCommit::Refused(format!("flow run run-{} is gone", guard.run_seq)));
-            };
-            let mut run: crate::flow_run::FlowRun = serde_json::from_str(&run_raw)?;
-            run.seq = guard.run_seq;
-            if run.state != crate::flow_run::RunState::Active || run.control_epoch != guard.control_epoch {
-                return Ok(LaunchTargetCommit::Refused(format!(
-                    "flow run {} was paused, cancelled, or changed before launch",
-                    run.id()
-                )));
+            let mut refusal: Option<String> = None;
+            let mut parsed_run: Option<crate::flow_run::FlowRun> = None;
+            match run_raw {
+                None => refusal = Some(format!("flow run run-{} is gone", guard.run_seq)),
+                Some(run_raw) => {
+                    let mut run: crate::flow_run::FlowRun = serde_json::from_str(&run_raw)?;
+                    run.seq = guard.run_seq;
+                    let wanted = crate::jira::JiraRef { site: guard.child_site.clone(), key: guard.child_key.clone() };
+                    if run.state != crate::flow_run::RunState::Active || run.control_epoch != guard.control_epoch {
+                        refusal =
+                            Some(format!("flow run {} was paused, cancelled, or changed before launch", run.id()));
+                    } else if let Some(m) = run.jira.iter().find(|m| m.id() == wanted) {
+                        if !m.intent.as_ref().is_some_and(|i| i.launch_id == guard.intent_launch_id) {
+                            refusal = Some(format!("{}'s launch intent changed before launch", guard.child_key));
+                        }
+                    } else {
+                        refusal = Some(format!("{} is no longer in flow run {}", guard.child_key, run.id()));
+                    }
+                    if refusal.is_some() {
+                        if reauth_retry
+                            && let Some(m) = run.jira.iter_mut().find(|m| m.id() == wanted)
+                            && let Some(intent) = m.intent.as_mut().filter(|i| i.launch_id == guard.intent_launch_id)
+                        {
+                            // Previous POST got HTTP 401 before T3 executed it, so roll back awaiting_post
+                            // to let the caller refund this unsent reservation cleanly.
+                            intent.dispatched = false;
+                            intent.launch_namespace = None;
+                            intent.expected_thread = None;
+                            run.updated_at = now.to_string();
+                            tx.execute(
+                                "UPDATE flow_runs SET data = ?2 WHERE seq = ?1",
+                                params![guard.run_seq, serde_json::to_string(&run)?],
+                            )?;
+                            tx.execute(BUMP_FLOW_REV, [FLOW_REV])?;
+                            flow_changed = true;
+                        }
+                    } else {
+                        parsed_run = Some(run);
+                    }
+                }
             }
-            let wanted = crate::jira::JiraRef { site: guard.child_site.clone(), key: guard.child_key.clone() };
-            let Some(member) = run.jira.iter_mut().find(|m| m.id() == wanted) else {
-                return Ok(LaunchTargetCommit::Refused(format!(
-                    "{} is no longer in flow run {}",
-                    guard.child_key,
-                    run.id()
-                )));
-            };
-            let Some(intent) = member.intent.as_mut().filter(|i| i.launch_id == guard.intent_launch_id) else {
-                return Ok(LaunchTargetCommit::Refused(format!(
-                    "{}'s launch intent changed before launch",
-                    guard.child_key
-                )));
-            };
-            intent.dispatched = true;
-            intent.launch_namespace = namespace.map(String::from);
-            intent.expected_thread = expected.map(String::from);
-            run.updated_at = now.to_string();
-            tx.execute(
-                "UPDATE flow_runs SET data = ?2 WHERE seq = ?1",
-                params![guard.run_seq, serde_json::to_string(&run)?],
-            )?;
-            tx.execute(BUMP_FLOW_REV, [FLOW_REV])?;
-            flow_changed = true;
+            if let Some(why) = refusal {
+                if reauth_retry {
+                    p.launch.awaiting_post = true;
+                    p.launch.launch_namespace = None;
+                    p.launch.expected_thread = None;
+                    tx.execute(
+                        "UPDATE pending SET data = ?3 WHERE parent = ?1 AND label = ?2",
+                        params![crate::board::BOARD, label, serde_json::to_string(&p)?],
+                    )?;
+                    self.commit(tx)?;
+                    if flow_changed {
+                        self.flow_rev_lost.store(false, std::sync::atomic::Ordering::SeqCst);
+                    }
+                }
+                return Ok(LaunchTargetCommit::Refused(why));
+            }
+            if let Some(mut run) = parsed_run {
+                let wanted = crate::jira::JiraRef { site: guard.child_site.clone(), key: guard.child_key.clone() };
+                if let Some(member) = run.jira.iter_mut().find(|m| m.id() == wanted)
+                    && let Some(intent) = member.intent.as_mut().filter(|i| i.launch_id == guard.intent_launch_id)
+                {
+                    intent.dispatched = true;
+                    intent.launch_namespace = namespace.map(String::from);
+                    intent.expected_thread = expected.map(String::from);
+                    run.updated_at = now.to_string();
+                    tx.execute(
+                        "UPDATE flow_runs SET data = ?2 WHERE seq = ?1",
+                        params![guard.run_seq, serde_json::to_string(&run)?],
+                    )?;
+                    tx.execute(BUMP_FLOW_REV, [FLOW_REV])?;
+                    flow_changed = true;
+                }
+            }
         }
         p.launch.launch_namespace = namespace.map(String::from);
         p.launch.expected_thread = expected.map(String::from);
@@ -2499,6 +2564,19 @@ impl Store {
             && p.thread.as_deref() != thread
         {
             return Ok(false);
+        }
+        if let Some(ticket) = expect.require_board_card_slot {
+            let ids = crate::wf::waiting_ids();
+            let mut st = tx.prepare(
+                "SELECT id FROM waiting
+                 WHERE owner = ?1 AND resolved_at IS NULL
+                   AND (json_extract(data, '$.ticket') IS NULL OR json_extract(data, '$.ticket') != ?2)",
+            )?;
+            let open: Vec<String> =
+                st.query_map(params![crate::board::BOARD, ticket], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+            if !ids.iter().any(|id| !open.contains(id)) {
+                anyhow::bail!("the waiting list is full ({} open items); resolve some first", ids.len());
+            }
         }
         let deleted = tx.execute("DELETE FROM pending WHERE parent = ?1 AND label = ?2", params![parent, label])? > 0;
         let mut flow_changed = false;
@@ -5310,6 +5388,34 @@ impl Store {
         Ok(seq)
     }
 
+    pub(crate) fn flow_run_add_map(
+        &self,
+        data: &str,
+        map: &crate::jira::JiraRef,
+        max_seq_before: i64,
+    ) -> Result<Option<i64>> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let rows: Vec<(i64, String)> = {
+            let mut st = tx.prepare("SELECT seq, data FROM flow_runs ORDER BY seq")?;
+            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
+        };
+        for (seq, raw) in rows {
+            if let Ok(mut r) = serde_json::from_str::<crate::flow_run::FlowRun>(&raw) {
+                r.seq = seq;
+                if r.map().as_ref() == Some(map) && (r.holds() || seq > max_seq_before) {
+                    return Ok(None);
+                }
+            }
+        }
+        tx.execute("INSERT INTO flow_runs (data) VALUES (?1)", [data])?;
+        let seq = tx.last_insert_rowid();
+        tx.execute(BUMP_FLOW_REV, [FLOW_REV])?;
+        tx.commit()?;
+        self.flow_rev_lost.store(false, std::sync::atomic::Ordering::SeqCst);
+        Ok(Some(seq))
+    }
+
     pub fn flow_run_update(&self, seq: i64, data: &str) -> Result<bool> {
         Ok(self.flow_change(|c| {
             c.execute("UPDATE flow_runs SET data = ?2 WHERE seq = ?1 AND data IS NOT ?2", params![seq, data])
@@ -5371,14 +5477,19 @@ impl Store {
         };
         let refresh_raw: Option<String> =
             tx.query_row("SELECT data FROM map_refresh WHERE run_seq = ?1", [seq], |r| r.get(0)).optional()?;
-        if let Some(raw) = refresh_raw
-            && let Ok(v) = serde_json::from_str::<Value>(&raw)
-            && v["controlEpoch"].as_u64() == Some(read_control_epoch)
+        let Some(raw) = refresh_raw else {
+            return Ok(false);
+        };
+        let Ok(v) = serde_json::from_str::<Value>(&raw) else {
+            return Ok(false);
+        };
+        if read_generation == 0
+            || v["controlEpoch"].as_u64() != Some(read_control_epoch)
+            || v["generation"].as_u64() != Some(read_generation)
+            || v.get("graph").is_none()
+            || v["graph"].is_null()
         {
-            let stored_gen = v["generation"].as_u64().unwrap_or(0);
-            if stored_gen > read_generation || v.get("graph").is_none() || v["graph"].is_null() {
-                return Ok(false);
-            }
+            return Ok(false);
         }
         let next = edit(&current)?;
         let mut changed = false;
@@ -5649,15 +5760,26 @@ impl Store {
         })
     }
 
-    pub fn map_refresh_retain(&self, keep: &[i64]) -> Result<()> {
+    pub fn map_refresh_prune_inactive(&self) -> Result<()> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let runs: Vec<(i64, String)> = {
+            let mut st = tx.prepare("SELECT seq, data FROM flow_runs")?;
+            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
+        };
+        let active: std::collections::HashSet<i64> = runs
+            .into_iter()
+            .filter_map(|(seq, raw)| {
+                let r: crate::flow_run::FlowRun = serde_json::from_str(&raw).ok()?;
+                (r.state == crate::flow_run::RunState::Active && r.map().is_some()).then_some(seq)
+            })
+            .collect();
         let existing: Vec<i64> = {
             let mut st = tx.prepare("SELECT run_seq FROM map_refresh")?;
             st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
         };
         for seq in existing {
-            if !keep.contains(&seq) {
+            if !active.contains(&seq) {
                 tx.execute("DELETE FROM map_refresh WHERE run_seq = ?1", [seq])?;
             }
         }
@@ -8081,7 +8203,12 @@ mod tests {
                     crate::board::BOARD,
                     "PROJ-2",
                     None,
-                    PendingExpect { launch_id: Some("lid-1"), stage: Some(LaunchStage::Preparing), thread: Some(None) },
+                    PendingExpect {
+                        launch_id: Some("lid-1"),
+                        stage: Some(LaunchStage::Preparing),
+                        thread: Some(None),
+                        ..Default::default()
+                    },
                     |_| None,
                     Some("2026-12-17T00:00:03Z"),
                 )
@@ -8089,20 +8216,72 @@ mod tests {
         );
         assert!(store.pending_exists(crate::board::BOARD, "PROJ-2").unwrap());
 
-        // S1: First pending_launch_target succeeds and freezes target; second attempt returns Gone.
+        // S1: First pending_launch_target succeeds and freezes target; a concurrent caller (prev=None) returns Gone.
+        let unsent_snapshot = store.pending_all().unwrap().into_iter().find(|p| p.label == "PROJ-2").unwrap();
         assert_eq!(
             store
-                .pending_launch_target("PROJ-2", "req-1", Some("ns-1"), Some("mcp:launch:1"), "2026-12-17T00:00:04Z")
+                .pending_launch_target(
+                    "PROJ-2",
+                    "req-1",
+                    Some("ns-1"),
+                    Some("mcp:launch:1"),
+                    None,
+                    "2026-12-17T00:00:04Z",
+                )
                 .unwrap(),
             LaunchTargetCommit::Ready
         );
         assert_eq!(
             store
-                .pending_launch_target("PROJ-2", "req-1", Some("ns-2"), Some("mcp:launch:2"), "2026-12-17T00:00:05Z")
+                .pending_launch_target(
+                    "PROJ-2",
+                    "req-1",
+                    Some("ns-2"),
+                    Some("mcp:launch:2"),
+                    None,
+                    "2026-12-17T00:00:05Z",
+                )
                 .unwrap(),
             LaunchTargetCommit::Gone,
-            "second pre-POST commit must not overwrite frozen target"
+            "second independent pre-POST commit must not overwrite frozen target"
         );
+
+        // S21: Board Retry snapshot taken before target commit must be rejected by pending_swap_jira.
+        let mut replacement = unsent_snapshot.clone();
+        replacement.launch_id = Some("lid-retry-swap".into());
+        assert!(
+            store
+                .pending_swap_jira(
+                    crate::board::BOARD,
+                    &unsent_snapshot,
+                    &replacement,
+                    "retry",
+                    "2026-12-17T00:00:05Z",
+                    None,
+                )
+                .unwrap()
+                .is_none(),
+            "stale unsent snapshot must not swap a row that committed its target"
+        );
+
+        // S22: Reauthentication retry inside the same invocation updates the target when prev_target matches.
+        assert_eq!(
+            store
+                .pending_launch_target(
+                    "PROJ-2",
+                    "req-1",
+                    Some("ns-2"),
+                    Some("mcp:launch:2"),
+                    Some((Some("ns-1"), Some("mcp:launch:1"))),
+                    "2026-12-17T00:00:05Z",
+                )
+                .unwrap(),
+            LaunchTargetCommit::Ready,
+            "same-invocation 401 reauth retry must update the target"
+        );
+        let after_reauth = store.pending_all().unwrap().into_iter().find(|p| p.label == "PROJ-2").unwrap();
+        assert_eq!(after_reauth.launch.launch_namespace.as_deref(), Some("ns-2"));
+        assert_eq!(after_reauth.launch.expected_thread.as_deref(), Some("mcp:launch:2"));
 
         // S2: require_unsent refund must refuse to delete a row whose awaiting_post is already false.
         assert!(
@@ -8120,12 +8299,22 @@ mod tests {
         );
         assert!(store.pending_exists(crate::board::BOARD, "PROJ-2").unwrap());
 
-        // S17: flow_run_finish_map rejects completion when a newer refresh generation or cleared graph exists.
+        // S17: flow_run_finish_map rejects completion when refresh row is missing or superseded by a newer generation.
+        let finished_missing = store
+            .flow_run_finish_map(seq, 0, 1, |raw| {
+                let mut v: Value = serde_json::from_str(raw)?;
+                v["state"] = json!("done");
+                Ok(Some(v.to_string()))
+            })
+            .unwrap();
+        assert!(!finished_missing, "missing map_refresh row must not allow completion");
         store
             .map_refresh_edit_checked(seq, |_, _| {
                 Ok(Some(Some(json!({"controlEpoch": 0, "generation": 2}).to_string())))
             })
             .unwrap();
+        store.map_refresh_prune_inactive().unwrap();
+        assert_eq!(store.map_refresh_all().unwrap().len(), 1, "prune must keep active map run's refresh row");
         let finished = store
             .flow_run_finish_map(seq, 0, 1, |raw| {
                 let mut v: Value = serde_json::from_str(raw)?;

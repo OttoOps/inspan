@@ -1545,6 +1545,13 @@ impl Wf {
                         .filter(|_| auto)
                         .map(|p| p.label.clone())
                         .or_else(|| pending_label.clone())
+                        .or_else(|| {
+                            continuing
+                                .filter(|o| {
+                                    o.auto_init != Some(true) && a.launch_id.is_some() && o.launch_id == a.launch_id
+                                })
+                                .map(|o| o.label.clone())
+                        })
                         .unwrap_or_else(|| a.label.clone()),
                     role: a.role.clone(),
                     parent_role,

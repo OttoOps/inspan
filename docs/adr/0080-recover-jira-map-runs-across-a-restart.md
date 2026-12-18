@@ -77,9 +77,13 @@ Chosen option 1.
     cursor-resuming `list_threads` scan checking opening messages for
     `launchId`). When T3 finds an orphaned thread whose board `Pending` row is
     gone, recovery restores an `AwaitingJoin` `Pending` row before clearing
-    `intent` so the worker's `wf.join` succeeds. An inconclusive or unavailable
-    T3 check holds the intent fail-closed; only a clean negative check clears
-    `intent` so the next pick launches the child once.
+    `intent` so the worker's `wf.join` succeeds. The paginated thread-list scan
+    is positive-match only: it never clears an intent as absent. Only
+    `dispatched: false` with no `Pending` row or a same-namespace `NotFound`/
+    `Rejected` from `t3_thread_launch_status` clears an intent automatically;
+    an unverified miss (for example, a crash after the pre-POST target commit
+    followed by T3 OAuth session renewal before recovery) holds the reservation
+    fail-closed until the thread appears or an operator drops the stuck launch.
   - While `intent` is set, planning treats the child as running (holds its run
     slot and file conflicts, and never launches a duplicate or finishes the
     run).

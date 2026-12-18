@@ -2320,6 +2320,7 @@ async fn a_restart_at_every_point_of_a_map_launch_ends_with_one_launch_per_child
                 "launchId": "lid-before-pending",
                 "clientRequestId": "inspan-board-before-pending",
                 "at": "2026-12-01T00:00:00Z",
+                "dispatched": false,
             }
         }));
         h.app.store.flow_run_update(seq, &run.to_string()).unwrap();
@@ -2365,6 +2366,7 @@ async fn a_restart_at_every_point_of_a_map_launch_ends_with_one_launch_per_child
             "launchId": "lid-preparing",
             "clientRequestId": "inspan-board-preparing",
             "at": "2026-12-01T00:00:00Z",
+            "dispatched": false,
         });
         h.app.store.flow_run_update(seq, &run.to_string()).unwrap();
         h.app
@@ -3052,6 +3054,7 @@ async fn recovery_handles_session_renewal_unsent_cancel_same_second_retry_and_mu
             "launchId": "lid-retry-same-sec",
             "clientRequestId": "inspan-board-retry-same-sec",
             "at": closed_at,
+            "launchNamespace": "fake-session-1",
             "dispatched": true,
         });
         h.app.store.flow_run_update(seq, &run_json.to_string()).unwrap();
@@ -3288,5 +3291,182 @@ async fn round2_guards_cover_suffixed_orphan_join_declined_edit_and_crash_before
         assert!(runs(&h)[0]["jira"][0].get("intent").is_none());
         pick(&h).await;
         assert_eq!(launched(&h), [a], "after dropping stuck launch, pick launches once cleanly");
+    }
+}
+
+#[tokio::test]
+async fn round3_guards_hold_unverified_scans_block_cancel_race_and_preserve_recovered_joins() {
+    use inspan::board::BOARD;
+    use inspan::config::LinkParams;
+    use inspan::store::{Identity, LaunchStage, Pending, PendingLaunch};
+
+    // S15: Paginated thread-list scan returning no match under a different/missing namespace holds intent fail-closed.
+    {
+        let mut h = mapping(8, 2);
+        let a = "PROJ-2";
+        map(&h, &[a]);
+        child(&h, a, &[]);
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        h.app.store.pending_remove(BOARD, a).unwrap();
+        let (seq, raw) = h.app.store.flow_runs().unwrap().remove(0);
+        let mut run_json: Value = serde_json::from_str(&raw).unwrap();
+        let ma = &mut run_json["jira"].as_array_mut().unwrap()[0];
+        ma.as_object_mut().unwrap().remove("launched");
+        ma.as_object_mut().unwrap().remove("thread");
+        ma["intent"] = json!({
+            "launchId": "lid-unverified-scan",
+            "clientRequestId": "inspan-board-unverified-scan",
+            "at": "2026-12-17T00:00:00Z",
+            "launchNamespace": "old-expired-session",
+            "dispatched": true,
+        });
+        h.app.store.flow_run_update(seq, &run_json.to_string()).unwrap();
+
+        h.reopen();
+        h.app.wf.board_tick().await.unwrap();
+        h.app.wf.refresh_map_runs().await;
+        pick(&h).await;
+        assert_eq!(launched(&h), [a], "unverified paginated scan miss must not clear intent and launch a duplicate");
+        assert!(runs(&h)[0]["jira"][0].get("intent").is_some(), "intent must remain held fail-closed");
+    }
+
+    // S19: Cancelling an active run while map_start is reading Jira rejects the stale start instead of creating a new run.
+    {
+        let h = mapping(8, 2);
+        let [a, b] = ["PROJ-2", "PROJ-3"];
+        map(&h, &[a, b]);
+        child(&h, a, &[]);
+        child(&h, b, &[]);
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        let release = h.jira.hold_bind_after_next_view(SITE);
+        let peer = h.peer();
+        let (late, ()) = tokio::join!(start(&h, MAP, &p["membership"]), async {
+            tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                while !h.jira.bind_held() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("late start never paused on Jira bind");
+            peer.wf.dispatch("flow.cancel", None, json!({"run": "run-1"})).await.unwrap();
+            release.notify_one();
+        });
+        assert!(late.is_error, "start racing with cancel must fail: {}", late.text);
+        assert!(err_text(&late).contains("cancelled or finished"), "{}", late.text);
+        let all = runs(&h);
+        assert_eq!(all.len(), 1, "cancelled run must not be replaced by a new run from the pre-cancel read: {all:#?}");
+        assert_eq!(all[0]["state"], "cancelled");
+    }
+
+    // S23: Repeating a recovered wf.join preserves the suffixed label and does not reclaim an occupied original label.
+    {
+        let mut h = mapping(8, 2);
+        let [a, b] = ["PROJ-2", "PROJ-3"];
+        map(&h, &[a, b]);
+        child(&h, a, &[]);
+        child(&h, b, &[]);
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        let orig_pending = h.app.store.pending_all().unwrap().into_iter().find(|p| p.label == a).unwrap();
+        let orig_lid = orig_pending.launch_id.clone().unwrap();
+        let orig_req = orig_pending.launch.client_request_id.clone().unwrap();
+        let orig_thread = orig_pending.thread.clone().unwrap();
+        let other_pending = Pending {
+            parent: BOARD.into(),
+            label: a.into(),
+            role: "ticket".into(),
+            params: LinkParams { down: 45, miss: 2, stall: 240 },
+            at: "2026-12-17T00:05:00Z".into(),
+            reported: false,
+            thread: None,
+            link: None,
+            project: Some("p-widgets".into()),
+            identity: Identity { issue: Some("o/widgets#99".into()), ..Default::default() },
+            brief: None,
+            nudged: None,
+            unlinked: false,
+            launch: PendingLaunch { stage: Some(LaunchStage::Dispatching), ..Default::default() },
+            launch_id: Some("lid-other".into()),
+            profile: None,
+        };
+        h.app.store.pending_put(&other_pending).unwrap();
+        let (seq, raw) = h.app.store.flow_runs().unwrap().remove(0);
+        let mut run_json: Value = serde_json::from_str(&raw).unwrap();
+        let ma = &mut run_json["jira"].as_array_mut().unwrap()[0];
+        ma.as_object_mut().unwrap().remove("launched");
+        ma.as_object_mut().unwrap().remove("thread");
+        ma["intent"] = json!({
+            "launchId": orig_lid,
+            "clientRequestId": orig_req,
+            "at": "2026-12-17T00:00:00Z",
+            "label": a,
+            "dispatched": true,
+        });
+        h.app.store.flow_run_update(seq, &run_json.to_string()).unwrap();
+
+        h.reopen();
+        h.app.wf.board_tick().await.unwrap();
+        let join_js = format!(
+            "async () => wf.join({{ parent: {BOARD:?}, label: {a:?}, role: 'ticket', issue: {url:?}, launchId: {orig_lid:?} }})",
+            url = format!("{BASE}/browse/{a}"),
+        );
+        let first = h.exec_as(&orig_thread, &join_js).await;
+        assert!(!first.is_error, "first join failed: {}", first.text);
+        let suffixed = h.app.store.link_get(&orig_thread).unwrap().unwrap().label;
+        assert_ne!(suffixed, a, "first join must bind under suffixed pending label");
+
+        let second = h.exec_as(&orig_thread, &join_js).await;
+        assert!(!second.is_error, "repeated join failed: {}", second.text);
+        assert_eq!(
+            h.app.store.link_get(&orig_thread).unwrap().unwrap().label,
+            suffixed,
+            "repeated join must preserve the suffixed label instead of reclaiming {a}"
+        );
+        h.app.wf.drop_launch(a, "lid-other").await.unwrap();
+    }
+
+    // S24: A pending ticket that joins while reconcile_pending is reading T3 must leave zero failure cards on the live ticket.
+    {
+        use inspan::fake::{Gate, Rule};
+        let h = mapping(8, 2);
+        let a = "PROJ-2";
+        map(&h, &[a]);
+        child(&h, a, &[]);
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        let row = h.app.store.pending_all().unwrap().into_iter().find(|p| p.label == a).unwrap();
+        let thread = row.thread.clone().unwrap();
+        let lid = row.launch_id.clone().unwrap();
+        // Mark thread failed so reconcile_pending would enter fail_pending once t3_thread_read finishes,
+        // and gate t3_thread_read so the ticket joins in between snapshot and fail_pending.
+        h.fake.update(&thread, json!({"status": "failed", "updatedAt": "2026-12-17T00:00:00Z"}));
+        h.clock.advance_minutes(10);
+        let gate = Gate::new();
+        h.fake.fault(Rule::on("t3_thread_read").target(&thread).call(1).gate(&gate));
+        let peer = h.peer();
+        let url = format!("{BASE}/browse/{a}");
+        let cards_before = h.app.wf.cards().unwrap().len();
+        let (tick_res, joined) = tokio::join!(h.app.wf.tick(), async {
+            gate.arrived().await;
+            let res = peer
+                .wf
+                .dispatch(
+                    "join",
+                    Some(&thread),
+                    json!({ "parent": BOARD, "label": a, "role": "ticket", "issue": url, "launchId": lid }),
+                )
+                .await;
+            gate.release();
+            res
+        });
+        tick_res.unwrap();
+        joined.unwrap();
+        assert_eq!(
+            h.app.wf.cards().unwrap().len(),
+            cards_before,
+            "ticket that joined during reconcile_pending must not get a false dropped-launch failure card"
+        );
     }
 }
