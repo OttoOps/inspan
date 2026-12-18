@@ -682,6 +682,9 @@ impl Manager {
                 "the Unridden runtime has no Python environment; reinstall Unridden from Settings".into(),
             );
         }
+        if let Some(why) = self.platform_refusal(spec.installed.flavor).await {
+            return Spawned::Refused(why);
+        }
         let cuda = matches!(spec.installed.flavor, Flavor::Cuda12 | Flavor::Cuda13);
         let gpus = if cuda && cfg.device != "cpu" { self.gpus().await } else { None };
         let device = match pick_device(spec.installed.flavor, &cfg.device, gpus.as_deref(), self.cuda_archs()) {
@@ -1338,7 +1341,9 @@ impl LaunchDir {
         let made = unsafe { libc::mkdirat(up.as_raw_fd(), cname.as_ptr(), 0o700) } == 0;
         last_error(made, ())?;
         let dir = open_dir(Some(&up), &cname)?;
-        Ok(LaunchDir { path: parent.join(name), parent: up, name: cname, dir })
+        let made = LaunchDir { path: parent.join(name), parent: up, name: cname, dir };
+        drop_acl(&made.dir)?;
+        Ok(made)
     }
 
     /// Opens an earlier launch's folder: a real folder, not a link, that this user owns and nobody else can open,
@@ -1506,6 +1511,32 @@ fn no_acl(dir: &Path) -> bool {
 #[cfg(all(unix, not(target_os = "macos")))]
 fn no_acl(_: &Path) -> bool {
     true
+}
+
+/// Clears any ACL a new launch folder inherited, which on macOS can grant other users what its mode 0700 doesn't.
+#[cfg(target_os = "macos")]
+fn drop_acl(dir: &std::os::fd::OwnedFd) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd;
+    const ACL_TYPE_EXTENDED: libc::c_int = 0x100;
+    unsafe extern "C" {
+        fn acl_init(count: libc::c_int) -> *mut libc::c_void;
+        fn acl_set_fd_np(fd: libc::c_int, acl: *mut libc::c_void, kind: libc::c_int) -> libc::c_int;
+        fn acl_free(acl: *mut libc::c_void) -> libc::c_int;
+    }
+    // SAFETY: acl_init returns a new empty ACL or null.
+    let empty = unsafe { acl_init(0) };
+    last_error(!empty.is_null(), ())?;
+    // SAFETY: the folder is open, and `empty` is a valid ACL that is freed once below.
+    let set = unsafe { acl_set_fd_np(dir.as_raw_fd(), empty, ACL_TYPE_EXTENDED) } == 0;
+    let result = last_error(set, ());
+    // SAFETY: `empty` came from acl_init above.
+    unsafe { acl_free(empty) };
+    result
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn drop_acl(_: &std::os::fd::OwnedFd) -> std::io::Result<()> {
+    Ok(())
 }
 
 #[cfg(not(unix))]
@@ -2329,6 +2360,13 @@ mod tests {
                 std::process::Command::new("chmod").args(["+a", "everyone allow delete_child"]).arg(&below).status();
             assert!(acl.unwrap().success());
             assert!(!safe_parent(&below), "an ACL can grant what the mode bits don't show");
+            let inherit = std::process::Command::new("chmod")
+                .args(["+a", "everyone allow list,search,add_file,add_subdirectory,directory_inherit"])
+                .arg(&root)
+                .status();
+            assert!(inherit.unwrap().success());
+            let made = LaunchDir::create(&root, "launch").unwrap();
+            assert!(no_acl(&made.path), "a launch folder keeps no ACL it inherited");
         }
         std::fs::remove_dir_all(&root).unwrap();
     }

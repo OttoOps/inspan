@@ -223,9 +223,7 @@ impl Manifest {
                     hardware: "The smaller, faster option. Runs on an NVIDIA GPU or, slowly, on the CPU; Unridden has \
                                not qualified a minimum GPU memory size."
                         .into(),
-                    metal_hardware: "The smaller, faster option. Runs on the Apple GPU through Metal; leave about \
-                                     6 GiB of memory free for it."
-                        .into(),
+                    metal_hardware: "The smaller, faster option. Runs on the Apple GPU through Metal.".into(),
                     metal_memory: 6 * GIB,
                     artifact: Artifact::new(
                         "model-e4b",
@@ -246,9 +244,7 @@ impl Manifest {
                     hardware: "The more accurate option. Needs about 18 GiB of free GPU memory at the default \
                                2048-token context, or runs slowly on the CPU."
                         .into(),
-                    metal_hardware: "The more accurate option. Runs on the Apple GPU through Metal; leave about \
-                                     18 GiB of memory free for it."
-                        .into(),
+                    metal_hardware: "The more accurate option. Runs on the Apple GPU through Metal.".into(),
                     metal_memory: 18 * GIB,
                     artifact: Artifact::new(
                         "model-26b-a4b",
