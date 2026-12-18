@@ -111,7 +111,7 @@ impl FlowRun {
     }
 
     fn held_jira(&self) -> impl Iterator<Item = JiraRef> + '_ {
-        self.jira.iter().filter(|_| self.holds()).map(MapMember::id)
+        self.jira.iter().filter(|m| self.holds() || m.intent.is_some()).map(MapMember::id)
     }
 
     fn approve(&mut self, graph: &JiraMapGraph, fingerprint: String, others: &HashSet<JiraRef>) -> bool {
@@ -1132,21 +1132,32 @@ impl Wf {
             let tail = if closed { "; its run card is closed" } else { "" };
             bail!("nothing to run: every child of {target} is skipped ({why}){tail}");
         }
-        if let Some(seq) = card_seq {
-            let _g = self.lock.lock().await;
-            if !self.store.waiting_resolve_seq(BOARD, seq, Some(&format!("answered: {START_RUN}")), &self.now())? {
-                bail!("the run card was already answered, so no run started");
-            }
-            self.changed();
-        }
+        let card_answer_note = format!("answered: {START_RUN}");
+        let card_answer_now = self.now();
+        let card_arg = card_seq.map(|cseq| (cseq, card_answer_note.as_str(), card_answer_now.as_str()));
         if !reused {
-            let Some(seq) = self.store.flow_run_add_map(&serde_json::to_string(&run)?, &map, max_seq_before)? else {
-                bail!(
-                    "flow run for {target} was started, cancelled, or changed while starting; preview and start it again"
-                );
-            };
-            run.seq = seq;
-            self.flow_event(&format!("Flow run {} started for {target}: {} children", run.id(), run.jira.len()));
+            match self.store.flow_run_add_map(&serde_json::to_string(&run)?, &map, max_seq_before, card_arg)? {
+                crate::store::MapStartSave::Saved(seq) => {
+                    run.seq = seq;
+                    if card_seq.is_some() {
+                        self.changed();
+                    }
+                    self.flow_event(&format!(
+                        "Flow run {} started for {target}: {} children",
+                        run.id(),
+                        run.jira.len()
+                    ));
+                }
+                crate::store::MapStartSave::CardAnswered => {
+                    bail!("the run card was already answered, so no run started");
+                }
+                crate::store::MapStartSave::Stale => {
+                    bail!(
+                        "flow run for {target} was started, cancelled, or changed while starting; preview and start it \
+                         again"
+                    );
+                }
+            }
         } else {
             let Some((obs_state, obs_control, obs_approvals, obs_membership)) = observed else {
                 unreachable!("reused implies observed")
@@ -1154,7 +1165,7 @@ impl Wf {
             let edit_now = self.now();
             let mut updated: Option<FlowRun> = None;
             let mut skipped_by_peer: Option<String> = None;
-            self.store.flow_run_edit(run.seq, false, |raw| {
+            let saved = self.store.flow_run_edit_map_with_card(run.seq, card_arg, |raw| {
                 let mut latest: FlowRun = serde_json::from_str(raw)?;
                 latest.seq = run.seq;
                 if !latest.holds() {
@@ -1162,20 +1173,20 @@ impl Wf {
                         "flow run {} for {target} was cancelled or finished while starting",
                         latest.id()
                     ));
-                    return Ok(None);
+                    return Ok(crate::store::MapEditDecision::Reject);
                 }
                 if latest.control_epoch != obs_control || latest.state != obs_state {
                     skipped_by_peer = Some(format!(
                         "flow run {} for {target} was paused, resumed, or changed while starting",
                         latest.id()
                     ));
-                    return Ok(None);
+                    return Ok(crate::store::MapEditDecision::Reject);
                 }
                 if latest.approvals != obs_approvals && latest.membership != obs_membership {
                     skipped_by_peer = Some(format!(
                         "another start approved a different membership for {target} while this one started; preview it again"
                     ));
-                    return Ok(None);
+                    return Ok(crate::store::MapEditDecision::Reject);
                 }
                 if let (Some(run_proj), Some(req_proj)) = (latest.project.as_deref(), selected_project.as_deref())
                     && run_proj != req_proj
@@ -1185,7 +1196,7 @@ impl Wf {
                         latest.id(),
                         map.key
                     ));
-                    return Ok(None);
+                    return Ok(crate::store::MapEditDecision::Reject);
                 }
                 let mut mutated = false;
                 if latest.project.is_none() && selected_project.is_some() {
@@ -1207,18 +1218,31 @@ impl Wf {
                 }
                 if !mutated {
                     updated = Some(latest);
-                    return Ok(None);
+                    return Ok(crate::store::MapEditDecision::Keep);
                 }
                 latest.updated_at = edit_now.clone();
                 let serialized = serde_json::to_string(&latest)?;
                 updated = Some(latest);
-                Ok(Some(serialized))
+                Ok(crate::store::MapEditDecision::Update(serialized))
             })?;
-            if let Some(why) = skipped_by_peer {
-                bail!("{why}");
-            }
-            if let Some(latest) = updated {
-                run = latest;
+            match saved {
+                crate::store::MapEditSave::CardAnswered => {
+                    bail!("the run card was already answered, so no run started");
+                }
+                crate::store::MapEditSave::Rejected => {
+                    if let Some(why) = skipped_by_peer {
+                        bail!("{why}");
+                    }
+                    bail!("flow run {} for {target} changed while starting; preview and start it again", run.id());
+                }
+                crate::store::MapEditSave::Updated | crate::store::MapEditSave::Kept => {
+                    if card_seq.is_some() {
+                        self.changed();
+                    }
+                    if let Some(latest) = updated {
+                        run = latest;
+                    }
+                }
             }
         }
         self.remember_map(run.seq, &graph, read_at.into_std());
@@ -1922,7 +1946,7 @@ impl Wf {
                         resolved_intents.push((id, intent.launch_id, Some(thread)));
                     }
                     Resolution::MatchedOrphan(found) => {
-                        self.restore_orphan_board_pending(&member, &intent, &found).await?;
+                        self.restore_orphan_board_pending(run.seq, &member, &intent, &found).await?;
                         self.intent_scans.lock().unwrap_or_else(|e| e.into_inner()).remove(&intent.launch_id);
                         resolved_intents.push((id, intent.launch_id, Some(found.thread_id)));
                     }
@@ -2005,33 +2029,17 @@ impl Wf {
 
     async fn restore_orphan_board_pending(
         &self,
+        run_seq: i64,
         member: &MapMember,
         intent: &MapIntent,
         found: &Launched,
     ) -> Result<()> {
         let _g = self.lock.lock().await;
-        if self.store.link_get(&found.thread_id)?.is_some() {
-            return Ok(());
-        }
-        let all = self.store.pending_all()?;
-        if all.iter().any(|p| {
-            p.parent == BOARD
-                && (p.thread.as_deref() == Some(found.thread_id.as_str())
-                    || p.launch_id.as_deref() == Some(intent.launch_id.as_str()))
-        }) {
-            return Ok(());
-        }
         let params = self.config().link_params("overseer", "ticket")?;
         let wanted = intent.label.clone().unwrap_or_else(|| member.key.clone());
-        let taken: HashSet<String> = all.iter().filter(|p| p.parent == BOARD).map(|p| p.label.clone()).collect();
-        let label = if !taken.contains(&wanted) {
-            wanted
-        } else {
-            (2..).map(|n| format!("{wanted} ({n})")).find(|l| !taken.contains(l)).unwrap_or(wanted)
-        };
         let row = Pending {
             parent: BOARD.into(),
-            label,
+            label: wanted,
             role: "ticket".into(),
             params,
             at: intent.at.clone(),
@@ -2053,7 +2061,7 @@ impl Wf {
             launch_id: Some(intent.launch_id.clone()),
             profile: None,
         };
-        self.store.pending_put(&row)?;
+        self.store.pending_restore_orphan(run_seq, &member.id(), &intent.launch_id, row)?;
         Ok(())
     }
 
