@@ -667,11 +667,13 @@ test("goes from Off to a tested, ready local model without a terminal", async ({
     source: "https://models.example/e4b.gguf",
     sha256: "a".repeat(64),
     hardware: "The smaller, faster option.",
+    memory: null,
+    refused: null,
     downloads: [{ id: "model-e4b", url: "https://models.example/e4b.gguf", size: 5_126_306_944, license: "Apache-2.0" }],
     installed: false,
     active: false,
   };
-  const base = { machine: "acme-desktop", platform: "linux-x64", supported: true, refused: null, folder: "/srv/inspan/unridden", version: "0.4.0", flavor: "cpu", free: 100_000_000_000, runtime: null, active: null, models: [small], job: null, removable: false, buildsRuntime: true };
+  const base = { machine: "acme-desktop", platform: "linux-x64", supported: true, refused: null, folder: "/srv/inspan/unridden", version: "0.4.0", flavor: "cpu", free: 100_000_000_000, memory: null, runtime: null, active: null, models: [small], job: null, removable: false, buildsRuntime: true };
   const done = { ...base, removable: true, buildsRuntime: false, runtime: { version: "0.4.0", flavor: "cpu" }, active: "e4b", models: [{ ...small, downloads: [], installed: true, active: true }] };
   const job = { id: "j1", model: "e4b", stage: "downloading", artifact: "model-e4b", done: 2_565_000_000, total: 5_130_000_000, error: null, note: null };
   let polls = -1;

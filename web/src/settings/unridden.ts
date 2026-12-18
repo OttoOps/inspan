@@ -70,7 +70,22 @@ export function failureHint(error: string | null): string {
 export function refusalHint(refused: string): string {
   if (/libgomp/.test(refused)) return "Install OpenMP with the system's package manager, then reopen Settings.";
   if (/glibc/.test(refused)) return "Run inspan on a newer Linux to use a local model, or pick Hosted or Off.";
-  return "Pick Hosted or Off, or run inspan on a Linux x86-64 machine to use a local model.";
+  if (/Rosetta/.test(refused)) return "On an Apple Silicon Mac, install the Apple Silicon build of inspan. On an Intel Mac, pick Hosted or Off.";
+  if (/needs macOS/.test(refused)) return "Update macOS in System Settings, or pick Hosted or Off.";
+  return "Pick Hosted or Off, or run inspan on Linux x86-64 or an Apple Silicon Mac to use a local model.";
+}
+
+const GIB = 2 ** 30;
+
+export function memoryLine(m: UnriddenModel, total: number | null): string | null {
+  if (m.memory === null) return null;
+  const need = `Leave about ${Math.ceil(m.memory / GIB)} GiB free while it runs`;
+  return total === null ? `${need}.` : `${need}. This machine has ${Math.floor(total / GIB)} GiB.`;
+}
+
+export function flavorName(flavor: string): string {
+  const names: Record<string, string> = { cpu: "CPU", cuda12: "CUDA 12", cuda13: "CUDA 13", metal: "Metal (Apple GPU)" };
+  return names[flavor] ?? flavor;
 }
 
 export function refusedLine(e: unknown, folder: string): Line {

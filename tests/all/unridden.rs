@@ -12,7 +12,9 @@ use inspan::decide::{Decide, DecisionProvider, DecisionsConfig, Query};
 use inspan::server;
 use inspan::t3::BoxFut;
 use inspan::unridden::{Host, JobStage, Manager, Probe, Refused};
-use inspan::unridden_pins::{Artifact, Flavor, LINUX_X64, MACOS_ARM64, Manifest, Model, Runtime, Worker};
+use inspan::unridden_pins::{
+    Artifact, Flavor, GIB, LINUX_X64, MACOS_ARM64, MACOS_X64, Manifest, Model, Runtime, Worker,
+};
 use reqwest::Method;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -159,7 +161,7 @@ printf '%s\\n' \"$@\" > \"$UV_PROJECT_ENVIRONMENT/args\"
 env > \"$UV_PROJECT_ENVIRONMENT/env\"
 ";
 
-const MACOS: &str = "no macOS arm64 worker bundle yet (potto007/unridden#49)";
+const INTEL_MAC: &str = "Apple Silicon (macos-arm64) only";
 
 pub(crate) struct Fixture {
     pub(crate) h: H,
@@ -181,6 +183,7 @@ impl Fixture {
         let (release, base) = release_host().await;
         let source = tarball(&[("unridden-c/uv.lock", b"lock", false)], &["unridden-c"]);
         let uv = tarball(&[("uv-x/uv", UV, true)], &["uv-x"]);
+        let mac_uv = tarball(&[("uv-aarch64-apple-darwin/uv", UV, true)], &["uv-aarch64-apple-darwin"]);
         let worker = |exe: bool| {
             let mut files: Vec<(&str, &[u8], bool)> =
                 vec![("build.json", b"{}", false), ("runtime/libggml.so", b"so", false)];
@@ -189,7 +192,7 @@ impl Fixture {
             }
             tarball(&files, &if exe { vec!["build.json", "build", "runtime"] } else { vec!["build.json", "runtime"] })
         };
-        let (cpu, cuda) = (worker(true), worker(false));
+        let (cpu, cuda, metal) = (worker(true), worker(false), worker(true));
         let small: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
         let large: Vec<u8> = (0..300_000u32).map(|i| (i % 241) as u8).collect();
         let art = |id: &str, path: &str, bytes: &[u8]| {
@@ -208,9 +211,13 @@ impl Fixture {
                 commit: "c".into(),
                 python: "3.12".into(),
                 glibc: Some((2, 39)),
+                macos: Some((14, 0)),
                 cuda_archs: vec![(8, 9)],
                 source: art("source", "/source.tar.gz", &source),
-                uv: vec![(LINUX_X64.into(), art("uv", "/uv.tar.gz", &uv))],
+                uv: vec![
+                    (LINUX_X64.into(), art("uv", "/uv.tar.gz", &uv)),
+                    (MACOS_ARM64.into(), art("uv", "/uv-macos.tar.gz", &mac_uv)),
+                ],
                 workers: vec![
                     Worker {
                         platform: LINUX_X64.into(),
@@ -222,6 +229,11 @@ impl Fixture {
                         flavor: Flavor::Cuda13,
                         artifact: art("worker-cuda13", "/worker-cuda13.tar.gz", &cuda),
                     },
+                    Worker {
+                        platform: MACOS_ARM64.into(),
+                        flavor: Flavor::Metal,
+                        artifact: art("worker-metal", "/worker-metal.tar.gz", &metal),
+                    },
                 ],
             },
             models: vec![
@@ -230,6 +242,8 @@ impl Fixture {
                     name: "Small".into(),
                     file: "small.gguf".into(),
                     hardware: "any".into(),
+                    metal_hardware: "metal small".into(),
+                    metal_memory: 6 * GIB,
                     artifact: art("model-small", "/small.gguf", &small),
                 },
                 Model {
@@ -237,10 +251,12 @@ impl Fixture {
                     name: "Large".into(),
                     file: "large.gguf".into(),
                     hardware: "any".into(),
+                    metal_hardware: "metal large".into(),
+                    metal_memory: 18 * GIB,
                     artifact: art("model-large", "/large.gguf", &large),
                 },
             ],
-            refused: vec![(MACOS_ARM64.into(), format!("Unridden publishes {MACOS}"))],
+            refused: vec![(MACOS_X64.into(), format!("Unridden publishes its macOS worker for {INTEL_MAC}; Rosetta"))],
         };
         let host = Arc::new(FakeHost {
             probe: Mutex::new(Probe {
@@ -251,6 +267,8 @@ impl Fixture {
                 driver: None,
                 compute: None,
                 free: Some(u64::MAX),
+                macos: None,
+                memory: None,
             }),
             gpus: Mutex::new(None),
         });
@@ -293,6 +311,20 @@ impl Fixture {
 
     pub(crate) fn downloads(&self) -> usize {
         self.release.seen().len()
+    }
+
+    pub(crate) fn fetched(&self) -> Vec<String> {
+        self.release.seen().into_iter().map(|(path, _)| path).collect()
+    }
+
+    pub(crate) fn on_a_mac(&self, memory: u64) {
+        self.host.set(|p| {
+            p.platform = MACOS_ARM64.into();
+            p.glibc = None;
+            p.libgomp = None;
+            p.macos = Some((15, 4));
+            p.memory = Some(memory);
+        });
     }
 }
 
@@ -446,7 +478,7 @@ async fn a_failed_runtime_upgrade_keeps_the_runtime_that_worked() {
 #[tokio::test]
 async fn an_unsupported_platform_is_refused_before_any_download() {
     let f = Fixture::new().await;
-    for (platform, says) in [(MACOS_ARM64, MACOS), ("windows-x64", "publishes no worker bundle for windows-x64")] {
+    for (platform, says) in [(MACOS_X64, INTEL_MAC), ("windows-x64", "publishes no worker bundle for windows-x64")] {
         f.host.set(|p| p.platform = platform.into());
         let refused = f.manager.install("large").await.unwrap_err();
         assert!(matches!(&refused, Refused::Unsupported(why) if why.contains(says)), "{refused}");
@@ -686,10 +718,14 @@ async fn the_routes_install_switch_and_remove_through_the_settings_checks() {
     assert_eq!(view["active"], Value::Null);
     assert_eq!(view["removable"], false);
 
-    b.f.host.set(|p| p.platform = MACOS_ARM64.into());
+    b.f.host.set(|p| p.platform = MACOS_X64.into());
     let (status, refused) = b.send("POST", "/api/settings/unridden/install", Some(json!({ "model": "small" }))).await;
     assert_eq!(status, 422);
-    assert!(refused["error"].as_str().unwrap().contains("#49"), "{refused}");
+    assert!(refused["error"].as_str().unwrap().contains("Rosetta"), "{refused}");
+    b.f.on_a_mac(24 * GIB);
+    let (status, refused) = b.send("POST", "/api/settings/unridden/install", Some(json!({ "model": "large" }))).await;
+    assert_eq!(status, 422);
+    assert!(refused["error"].as_str().unwrap().contains("Install Small instead"), "{refused}");
 }
 
 #[cfg(unix)]
@@ -796,6 +832,71 @@ async fn a_second_service_on_the_same_folder_waits_for_the_install() {
     other.install("large").await.unwrap();
     assert!(matches!(f.manager.install("small").await, Err(Refused::Busy)), "one lock, not two");
     assert_eq!(other.cancel(None).await.unwrap().job.unwrap().stage, JobStage::Cancelled);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_apple_silicon_mac_installs_the_metal_worker_with_the_arm64_uv() {
+    let f = Fixture::new().await;
+    f.on_a_mac(48 * GIB);
+    let status = f.manager.status().await;
+    assert!(status.supported && status.refused.is_none(), "{:?}", status.refused);
+    assert_eq!((status.flavor, status.memory), (Some(Flavor::Metal), Some(48 * GIB)));
+    let small = &status.models[0];
+    assert_eq!((small.hardware.as_str(), small.memory, small.refused.as_deref()), ("metal small", Some(6 * GIB), None));
+    let ids: Vec<&str> = small.downloads.iter().map(|d| d.id.as_str()).collect();
+    assert_eq!(ids, ["source", "uv", "worker-metal", "model-small"]);
+    assert!(small.downloads[1].url.ends_with("/uv-macos.tar.gz"));
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    assert_eq!(f.h.app.wf.unridden_installed().unwrap().flavor, Flavor::Metal);
+    let fetched = f.fetched();
+    assert!(fetched.contains(&"/worker-metal.tar.gz".to_string()) && fetched.contains(&"/uv-macos.tar.gz".to_string()));
+    assert!(!fetched.iter().any(|p| p == "/uv.tar.gz" || p.starts_with("/worker-c")), "{fetched:?}");
+    let args = std::fs::read_to_string(f.root().join("runtime").join(&f.runtimes()[0]).join("venv/args")).unwrap();
+    assert!(args.lines().any(|a| a == "--frozen") && args.lines().any(|a| a == "--no-build"), "{args}");
+    let status = f.manager.status().await;
+    assert_eq!(status.runtime.unwrap().flavor, Flavor::Metal);
+    assert!(status.models[0].installed && status.models[0].active);
+}
+
+#[tokio::test]
+async fn a_mac_short_on_memory_is_steered_to_the_model_that_fits() {
+    let f = Fixture::new().await;
+    f.on_a_mac(24 * GIB);
+    let status = f.manager.status().await;
+    assert!(status.supported);
+    let (small, large) = (&status.models[0], &status.models[1]);
+    assert_eq!(small.refused, None, "a 24 GiB Mac runs the smaller model");
+    let why = large.refused.as_deref().unwrap();
+    assert!(why.contains("18 GiB") && why.contains("at least 26 GiB") && why.contains("has 24 GiB"), "{why}");
+    assert!(why.contains("Install Small instead"), "{why}");
+    let refused = f.manager.install("large").await.unwrap_err();
+    assert!(matches!(&refused, Refused::Unsupported(w) if w == why), "{refused}");
+
+    f.on_a_mac(8 * GIB);
+    let status = f.manager.status().await;
+    assert!(status.models.iter().all(|m| m.refused.as_deref().is_some_and(|w| w.contains("Neither local model"))));
+    f.host.set(|p| p.memory = None);
+    let refused = f.manager.install("small").await.unwrap_err();
+    assert!(refused.to_string().contains("could not read this machine's memory size"), "{refused}");
+
+    f.on_a_mac(32 * GIB);
+    assert!(f.manager.status().await.models.iter().all(|m| m.refused.is_none()), "32 GiB fits both");
+    f.host.set(|p| p.macos = Some((13, 6)));
+    let refused = f.manager.install("small").await.unwrap_err();
+    assert!(refused.to_string().contains("needs macOS 14.0 or newer, and this Mac runs 13.6"), "{refused}");
+    f.host.set(|p| p.macos = None);
+    assert!(f.manager.install("small").await.unwrap_err().to_string().contains("could not read this Mac's macOS"));
+    assert_eq!(f.downloads(), 0, "nothing was fetched");
+
+    f.host.set(|p| {
+        p.platform = LINUX_X64.into();
+        p.glibc = Some((2, 39));
+        p.libgomp = Some(true);
+        p.memory = Some(GIB);
+    });
+    let status = f.manager.status().await;
+    assert!(status.models.iter().all(|m| m.refused.is_none() && m.memory.is_none() && m.hardware == "any"));
 }
 
 #[tokio::test]

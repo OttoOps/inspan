@@ -52,8 +52,19 @@ impl Local {
     }
 
     async fn build(run: UnriddenRunConfig, activity: bool) -> Local {
+        Local::on(run, activity, None).await
+    }
+
+    async fn mac(run: UnriddenRunConfig) -> Local {
+        Local::on(run, false, Some(48 << 30)).await
+    }
+
+    async fn on(run: UnriddenRunConfig, activity: bool, mac_memory: Option<u64>) -> Local {
         let keys = tempfile::tempdir().unwrap();
         let f = Fixture::with(local(keys.path(), run, activity)).await;
+        if let Some(memory) = mac_memory {
+            f.on_a_mac(memory);
+        }
         let (mock, base) = start(vec![ok(noul_answer())]).await;
         let client = f.h.app.wf.set_typesafe_client(Client::with_endpoint(&base));
         assert_eq!(f.install("small").await.stage, JobStage::Done);
@@ -102,6 +113,16 @@ fn running(pid: u32) -> bool {
         .ok()
         .and_then(|stat| stat.rsplit_once(')').map(|(_, rest)| rest.split_whitespace().next() != Some("Z")))
         .unwrap_or(false)
+}
+
+#[cfg(target_os = "macos")]
+fn running(pid: u32) -> bool {
+    std::process::Command::new("ps")
+        .args(["-o", "stat=", "-p", &pid.to_string()])
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .is_some_and(|stat| !stat.is_empty() && !stat.starts_with('Z'))
 }
 
 async fn until(f: &Fixture, state: WorkerState) -> UnriddenWorker {
@@ -183,6 +204,35 @@ async fn a_local_decision_runs_on_the_worker_with_no_hosted_request_and_no_t3_tu
     use std::os::unix::fs::PermissionsExt;
     let mode = std::fs::metadata(socket.parent().unwrap()).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o700, "only this user can reach the socket");
+}
+
+#[tokio::test]
+async fn the_metal_worker_runs_on_the_gpu_and_its_first_start_compile_stays_outside_requests() {
+    let quick = UnriddenRunConfig { timeout_secs: 1, ..Default::default() };
+    let l = Local::mac(quick).await;
+    let f = &l.f;
+    control(f, json!({ "startupMs": 2500 }));
+    let first = f.h.app.wf.decide(ask()).await.unwrap_err();
+    assert_eq!(first.code(), "unavailable", "the start never runs inside a decision");
+    let view = until(f, WorkerState::Ready).await;
+    assert_eq!(view.device.as_deref(), Some("Apple GPU (Metal)"));
+    let launched = &lines(f, "launches.jsonl")[0];
+    let argv: Vec<&str> = launched["argv"].as_array().unwrap().iter().map(|a| a.as_str().unwrap()).collect();
+    assert!(argv.contains(&"--gpu"), "the Metal bundle runs on the CPU without --gpu");
+    let at = |flag: &str| argv.iter().position(|a| *a == flag).map(|i| argv[i + 1]);
+    assert_eq!(at("--request-timeout"), Some("1"));
+    assert_eq!(at("--startup-timeout"), Some("600"), "a start, Metal's kernel compile included, has its own budget");
+    assert!(launched["env"].as_object().unwrap().keys().all(|k| !k.starts_with("CUDA_")));
+    assert!(f.h.app.wf.decide(ask()).await.is_ok());
+    f.manager.unload_worker().await;
+    l.no_hosted_request();
+
+    let nvidia = UnriddenRunConfig { device: "GPU-aaaa-1111".into(), ..Default::default() };
+    let l = Local::mac(nvidia).await;
+    l.f.manager.start_worker(&l.f.h.app.wf.unridden_run_config()).await;
+    let view = until(&l.f, WorkerState::Unavailable).await;
+    assert!(view.reason.unwrap().contains("only Linux"));
+    assert!(lines(&l.f, "launches.jsonl").is_empty());
 }
 
 #[tokio::test]
@@ -395,7 +445,7 @@ async fn removal_stops_the_worker_and_a_process_inspan_did_not_start_is_left_alo
     outsider.wait().unwrap();
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[tokio::test]
 async fn a_stop_waits_for_every_process_in_the_workers_group() {
     let l = Local::new(UnriddenRunConfig::default()).await;

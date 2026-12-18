@@ -4,4 +4,4 @@ import type { UnriddenJob } from "./UnriddenJob";
 import type { UnriddenModel } from "./UnriddenModel";
 import type { UnriddenRuntime } from "./UnriddenRuntime";
 
-export type UnriddenStatus = { machine: string, platform: string, supported: boolean, refused: string | null, folder: string, version: string, flavor: Flavor | null, free: number | null, runtime: UnriddenRuntime | null, active: string | null, models: Array<UnriddenModel>, job: UnriddenJob | null, removable: boolean, buildsRuntime: boolean, };
+export type UnriddenStatus = { machine: string, platform: string, supported: boolean, refused: string | null, folder: string, version: string, flavor: Flavor | null, free: number | null, memory: number | null, runtime: UnriddenRuntime | null, active: string | null, models: Array<UnriddenModel>, job: UnriddenJob | null, removable: boolean, buildsRuntime: boolean, };
