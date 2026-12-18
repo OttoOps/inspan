@@ -61,6 +61,8 @@ const ACTION_WORDS: &[&str] = &[
     "reopen",
     "requeue",
     "rerun",
+    "queue",
+    "enqueue",
     "run",
     "again",
     "redo",
@@ -120,6 +122,9 @@ const READ_STARTS: &[&str] = &[
     "summarize",
     "summarise",
 ];
+
+const ASKS_TO: &[&str] = &["can", "could", "would", "will"];
+const READ_VERBS: &[&str] = &["show", "list", "tell", "give", "count", "summarize", "summarise", "say"];
 
 const FILLERS: &[&str] =
     &["please", "pls", "so", "ok", "okay", "hey", "hi", "oh", "and", "then", "also", "now", "just"];
@@ -289,8 +294,12 @@ fn sentences(text: &str) -> Vec<(String, bool)> {
 }
 
 fn starts_a_read(clause: &[String]) -> bool {
-    let Some(first) = clause.iter().find(|w| !FILLERS.contains(&w.as_str())) else { return true };
-    [READ_STARTS, GENERIC, DETERMINERS].iter().any(|list| list.contains(&first.as_str()))
+    let mut said = clause.iter().map(String::as_str).filter(|w| !FILLERS.contains(w));
+    let Some(first) = said.next() else { return true };
+    if ASKS_TO.contains(&first) && said.next() == Some("you") {
+        return said.next().is_some_and(|verb| READ_VERBS.contains(&verb));
+    }
+    [READ_STARTS, GENERIC, DETERMINERS].iter().any(|list| list.contains(&first))
 }
 
 /// A request that names an action never counts as a read, whatever the classification says. That covers a known
@@ -460,7 +469,7 @@ pub fn resolve_scope(question: &str, reach: Reach, places: &[Place]) -> Option<S
     let known = |w: &str| {
         places.iter().any(|p| {
             let names = [p.repo.as_deref(), p.repo.as_deref().and_then(|r| r.rsplit('/').next()), p.title.as_deref()];
-            names.into_iter().flatten().any(|n| words(n).any(|x| x == w) || n.eq_ignore_ascii_case(w))
+            names.into_iter().flatten().any(|n| words(n).next().is_some_and(|x| x == w) || n.eq_ignore_ascii_case(w))
         })
     };
     if names_another_filter(question, &known) {
@@ -496,7 +505,7 @@ pub fn resolve_scope(question: &str, reach: Reach, places: &[Place]) -> Option<S
                             Some(Scope { repo: None, project: Some((*id).clone()), name: titles.get(*id).cloned() })
                         }
                         (false, true, _) => repo_scope(r),
-                        (false, false, _) if !shared => repo_scope(r),
+                        (false, false, [_]) if !shared => repo_scope(r),
                         _ => None,
                     }
                 }
@@ -616,7 +625,11 @@ fn needs_me(scope: &Scope, f: &Facts) -> Vec<String> {
 
 fn failing_checks(scope: &Scope, f: &Facts) -> Vec<String> {
     let mut listed = BTreeSet::new();
-    let prs: Vec<&PrFact> = f.prs.iter().filter(|p| scope.holds(&p.place) && listed.insert(p.pr.as_str())).collect();
+    let prs: Vec<&PrFact> = f
+        .prs
+        .iter()
+        .filter(|p| scope.holds(&p.place) && listed.insert((p.place.repo.as_deref(), p.pr.as_str())))
+        .collect();
     let at = scope.suffix();
     if prs.is_empty() {
         return vec![format!("No open pull requests on the board{at}.")];
@@ -669,7 +682,7 @@ fn failing_checks(scope: &Scope, f: &Facts) -> Vec<String> {
             plural(pending, "pull request has checks", "pull requests have checks")
         ));
     }
-    lines.push("Only required checks count where the base branch requires some.".into());
+    lines.push("This follows the board's check state, which can leave out optional checks.".into());
     let oldest = prs.iter().filter_map(|p| p.read_mins).reduce(f64::max);
     if let Some(oldest) = oldest {
         lines.push(if oldest > mins {
@@ -787,10 +800,8 @@ impl Wf {
                 Some(s) if s.merge_state.is_some() => (Checks::of_seen(s.checks.as_deref()), self.mins(Some(&s.at))),
                 _ => (Checks::Unknown, None),
             };
-            let repo =
-                if r.repo.matches('/').count() > 1 { r.repo.rsplit('/').next().unwrap_or(&r.repo) } else { &r.repo };
             prs.push(PrFact {
-                pr: format!("{repo}#{}", r.number),
+                pr: format!("{}#{}", r.repo, r.number),
                 checks,
                 ticket: ticket.map(String::from),
                 place,
@@ -984,6 +995,8 @@ mod tests {
             "Show failing PRs and run them again",
             "Show failing PRs and retry/re-run them",
             "Which PRs have failing checks? Can you run them again?",
+            "Which PRs have failing checks? Could you queue them?",
+            "Which PRs have failing checks? Could you look into them?",
             "re-run the failing checks",
             "merge whatever is ready",
             "close the stale tickets",
@@ -997,6 +1010,7 @@ mod tests {
             "Which PRs in acme/widgets fail?",
             "failing checks?",
             "Please tell me what needs me.",
+            "Can you show me what needs me?",
             "What needs me in acme/widgets.io?",
             "Which PRs have failing check runs?",
         ] {
@@ -1036,6 +1050,14 @@ mod tests {
             "a project titled like its repository, alone on it, names the repository"
         );
         assert_eq!(resolve_scope("What needs me in widgets or sprockets?", Reach::Named, &places), None);
+        let twins = [place("acme/widgets", Some(("p-a", "Widgets"))), place("acme/widgets", Some(("p-b", "Widgets")))];
+        assert_eq!(resolve_scope("what needs me in widgets", Reach::Named, &twins), None, "two projects, one title");
+        let nightly = [place("acme/widgets", None), place("acme/nightly", Some(("p-n", "Nightly Console")))];
+        assert_eq!(
+            resolve_scope("What needs me in widgets or console plus?", Reach::Named, &nightly),
+            None,
+            "a word from inside another title is no name"
+        );
         assert_eq!(resolve_scope("what needs me in Widgets or Tools", Reach::Named, &same), None, "two projects");
         assert_eq!(resolve_scope("What needs me outside widgets?", Reach::Named, &places), None, "a negated name");
         assert_eq!(resolve_scope("What needs me in widgets but not gizmo?", Reach::Named, &places), None);
@@ -1159,14 +1181,14 @@ mod tests {
              1. [[pr:acme/widgets#81]], on [[ticket:acme/widgets#12]]\n\
              Check results are unknown for [[pr:acme/widgets#82]]: Inspan can't say whether it has failing checks.\n\
              1 pull request has checks still running.\n\
-             Only required checks count where the base branch requires some.\n\
+             This follows the board's check state, which can leave out optional checks.\n\
              Checks were last read 4m ago."
         );
         assert_eq!(
             answer(Intent::FailingChecks, &scoped("acme/gizmo"), &f).unwrap(),
             "No open pull request in acme/gizmo has failing checks.\n\
              1 pull request has checks still running.\n\
-             Only required checks count where the base branch requires some.\n\
+             This follows the board's check state, which can leave out optional checks.\n\
              Checks were last read 4m ago."
         );
         let mut unread = fixture();
@@ -1175,7 +1197,7 @@ mod tests {
             answer(Intent::FailingChecks, &Scope::default(), &unread).unwrap(),
             "No failing checks were seen.\n\
              Check results are unknown for [[pr:acme/widgets#82]]: Inspan can't say whether it has failing checks.\n\
-             Only required checks count where the base branch requires some."
+             This follows the board's check state, which can leave out optional checks."
         );
         let none = Facts { prs: Vec::new(), ..fixture() };
         assert_eq!(

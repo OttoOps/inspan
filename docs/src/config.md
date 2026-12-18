@@ -1657,9 +1657,9 @@ board's own data, with no T3 thread:
   while its run goes on.
 - which pull requests have failing checks: the open pull requests of open
   tickets, their workers and standalone pull requests whose checks failed at
-  the last successful read. Checks means the board's check state: when the
-  base branch requires checks, only required ones count, and the answer says
-  so. A pull request inspan
+  the last successful read. Checks means the board's check state, which can
+  leave out optional checks when the base branch requires others, and the
+  answer says so. A pull request inspan
   has never read checks for is listed as unknown, never as passing. The answer
   gives the age of the oldest successful read among the pull requests it
   covers, so a read that keeps failing, such as one without permission, shows

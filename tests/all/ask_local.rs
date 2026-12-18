@@ -180,7 +180,7 @@ async fn failing_checks_come_from_the_forge_read_and_keep_their_own_age_when_a_r
     assert_eq!(
         fresh["answer"],
         "1 pull request has failing checks:\n1. [[pr:acme/widgets#7]]\n\
-         Only required checks count where the base branch requires some.\n\
+         This follows the board's check state, which can leave out optional checks.\n\
          Checks were last read less than a minute ago."
     );
 
@@ -193,7 +193,7 @@ async fn failing_checks_come_from_the_forge_read_and_keep_their_own_age_when_a_r
     assert_eq!(
         stale["answer"],
         "1 pull request has failing checks:\n1. [[pr:acme/widgets#7]]\n\
-         Only required checks count where the base branch requires some.\n\
+         This follows the board's check state, which can leave out optional checks.\n\
          Checks were last read 1h 29m ago, so this may be out of date."
     );
     assert_eq!(launches(&h), 0);
