@@ -8540,6 +8540,7 @@ async fn a_fork_ticket_with_an_upstream_pr_leaves_conflicting_placement_unresolv
         waiting_since: None,
         no_ci: false,
         followups: vec![(REPO.into(), 9)],
+        primary_refused: false,
     });
     h.app.store.link_save(&ln2).unwrap();
     h.wf("mcp:t-fork-followup", "send", json!({"kind": "handoff", "body": "follow-up upstream pr"})).await;
@@ -8947,6 +8948,7 @@ async fn a_conflicting_pr_added_during_close_verification_drops_inferred_identit
                     waiting_since: None,
                     no_ci: false,
                     followups: Vec::new(),
+                    primary_refused: false,
                 });
                 h.app.store.link_save(&ln).unwrap();
                 gate.release();

@@ -169,15 +169,19 @@ host is not GitHub; on GitLab, `glab auth status --hostname <host>` names
 the account instead). The idents must be the user's own (`git config
 user.name`, `user.email`) unless the repo names a bot, and the remote must
 be the repo the brief names. When `inspan github-app setup` routes this
-session's `gh` through the agent GitHub App, `gh api user` fails with
-`Resource not accessible by integration`. That failure is the identity
-check passing: `gh` runs on an installation token, and pull requests you open show its
-bot as their author. Run every `gh` command as it is, with no
-`INSPAN_GITHUB_APP` prefix; in an agent session that variable has no
-effect. Where the App is not wired and the repo names no bot, the `gh`
-login must be the user's account on a GitHub repo. When anything differs, stop: send the
-orchestrator the outputs and what was expected, then end the turn. Nothing
-is committed or pushed under the wrong identity.
+session's `gh` through the agent GitHub App for this repository (which you
+can check with `inspan github-app token --repo <owner>/<name> --read-only
+>/dev/null` or from the launch brief's `Identity:` line), `gh api user`
+names no repository so it may either return the user's account or fail with
+`Resource not accessible by integration`: either passes the identity check,
+while repository commands such as `gh pr create` run on the App's
+installation token and open pull requests as its bot. Run every `gh`
+command as it is, with no `INSPAN_GITHUB_APP` prefix; in an agent session
+that variable has no effect. Where the App is not wired for this repository
+and the repo names no bot, the `gh` login must be the user's account on a
+GitHub repo. When anything differs, stop: send the orchestrator the outputs
+and what was expected, then end the turn. Nothing is committed or pushed
+under the wrong identity.
 
 ### Independent review
 
@@ -294,11 +298,50 @@ does not.
      would let inspan follow its merge requests.
 
    On GitHub or a tracked GitLab host, push the branch and open the PR
-   against `main` with that description: `gh pr create --base main --head
-   <branch> --title <title> --body-file <file>` on GitHub, or
-   `glab mr create --source-branch <branch> --target-branch main --title
-   <title> --description "$(cat <file>)" --yes` on GitLab. The title follows
-   Conventional Commits.
+   against `main` with that description: `gh pr create --repo <owner>/<name>
+   --base main --head <branch> --title <title> --body-file <file>` on
+   GitHub, or `glab mr create --source-branch <branch> --target-branch main
+   --title <title> --description "$(cat <file>)" --yes` on GitLab. The title
+   follows Conventional Commits.
+
+   On a GitHub repository routed through Inspan's configured `githubApp`
+   (as the launch brief's `Identity:` line authorizes, or when `inspan
+   github-app token --repo <owner>/<name> --read-only >/dev/null` exits 0),
+   **always** open the PR with App-routed `gh pr create` through Inspan's
+   `gh` shim with `--repo <owner>/<name>` and `INSPAN_REQUIRE_GITHUB_APP=1`
+   (`INSPAN_REQUIRE_GITHUB_APP=1 gh pr create --repo <owner>/<name> --base
+   main --head <branch> --title <title> --body-file <file>`) and then call
+   `link_pull_request` below. Pinning `--repo <owner>/<name>` prevents
+   `GH_REPO` or ambiguous checkout remotes from redirecting the command, and
+   `INSPAN_REQUIRE_GITHUB_APP=1` makes Inspan's `gh` shim fail closed
+   instead of falling back to your personal GitHub login if App routing
+   cannot run. Treat any transient or unexpected probe failure as
+   inconclusive rather than relaxing a launch brief's App requirement.
+   Before running `gh pr create` on a routed repository, verify that
+   `gh pr create` itself will run under an App installation token: confirm
+   `GH_TOKEN`, `GITHUB_TOKEN`, and `GH_REPO` are unset (the `gh` shim passes
+   `GH_TOKEN`/`GITHUB_TOKEN` straight through without minting an App token),
+   confirm `command -v gh` resolves to Inspan's `gh` shim with
+   `T3CODE_THREAD_ID` set, and check `gh api repos/<owner>/<name> -i` to
+   confirm the response carries no `X-OAuth-Scopes` header. **Never use T3's
+   `pull_request_create` tool** on an App-routed GitHub repository: the
+   user's split approval and launch brief explicitly request App-routed
+   `gh pr create` over T3's `pull_request_*` tools because
+   `pull_request_create` uses T3 Code's own GitHub login instead of
+   Inspan's `gh` shim, attributing the PR to the maintainer's personal
+   account and blocking Approve / Request changes reviews on GitHub. If any
+   pre-create check fails, or a tool-preference conflict or broken shim
+   prevents App-routed `gh pr create` on a routed repository, stop before
+   creating the PR and send a `blocker` to the orchestrator rather than
+   falling back to `pull_request_create` or a personal login. After
+   `gh pr create`, confirm the forge recorded the configured App bot as the
+   PR's author (`gh pr view <number> --json author`); if it did not, do not
+   continue toward merge - stop and report the mismatch as a `blocker`
+   below. On non-routed GitHub repositories (no `githubApp` configured or
+   confirmed outside the installation, where an installed `gh` shim stops
+   instead of falling back to your personal login) and on other forges, keep
+   the existing PR-creation path (T3's PR tool when listed, or the unshimmed
+   CLI / documented repo workflow).
 3. `link_pull_request` with the PR or MR URL.
 4. `watch_pull_request` on it. When T3 refuses the watch for a GitLab MR,
    carry on: the link watcher's nudge runs your resume step, which reads
@@ -313,7 +356,22 @@ does not.
      <file>`, or `glab mr update <iid> --description "$(cat <file>)"` on
      GitLab, through Publishing again), then call the same `wf.pr` opened
      again with the new Publishing line.
+   - `refused`: on a GitHub repository routed through the configured GitHub
+     App, `wf.pr` verifies the PR's forge author against that App's bot.
+     When the author does not match (`expectedAuthor` vs `actualAuthor`),
+     inspan refuses `opened` (and `ready`) before merge and leaves the
+     worker link without that misattributed PR so a replacement PR can open
+     cleanly. Do not continue toward merge: send a `blocker` to the
+     orchestrator naming the PR, `actualAuthor`, `expectedAuthor`, why `gh`
+     did not route (or that `pull_request_create` was used), and the
+     remediation choices (close `#<number>` and reopen it via App-routed
+     `gh pr create`, or have a maintainer review and merge `#<number>`
+     manually), with `options: ["reopen with gh", "review manually"]`, and
+     end the turn.
    - `ticket`: inspan sent it to the orchestrator, for the reason in `why`.
+   - `superseded`: the worker or ticket link binding changed while the call
+     was in flight (for example, a rejoin or reassignment). Stop acting on
+     the old report and follow the current link assignment.
 
    On a GitHub issue in a repo with planning statuses, the opened call also
    moves the worker link's issue to the In review Status and returns that
@@ -474,9 +532,16 @@ through `gh`, `glab`, `wf.merge`, or T3's merge button or PR action.
     the base requires resolved, resolve each bot thread a pushed fix
     answered, and send the user each thread a person opened as the `review`
     gate. Call `wf.pr` ready again at the same SHA once every one is
-    resolved: resolving a thread moves no head.
+    resolved: resolving a thread moves no head. For an author mismatch on a
+    GitHub App-routed repository (`expectedAuthor` vs `actualAuthor`), do
+    not retry `ready` on the misattributed PR: send a `blocker` to the
+    orchestrator with the mismatch details and remediation choices
+    (`options: ["reopen with gh", "review manually"]`), and end the turn.
   - `ticket`: inspan sent the orchestrator your "ready to merge" as its
     `merge` gate, for the reason in `why`.
+  - `superseded`: the worker or ticket link binding changed (or a newer
+    head was recorded) while the call was in flight. Stop acting on the old
+    report and follow the current link assignment.
 - **After any push:** when you already called `wf.pr` opened or ready for
   an older head, call
   `await wf.pr({ event: "updated", repo: "<repo>", pr: <number>, head: "<new sha>", body: "<what changed>" })`.

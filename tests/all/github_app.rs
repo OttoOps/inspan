@@ -3429,3 +3429,80 @@ async fn remove_takes_inspan_out_of_a_gist_chain_it_cannot_read() {
     assert!(after.windows(2).any(|w| w == [0xff, 0xfe]), "the other helper's bytes are kept");
     assert!(!String::from_utf8_lossy(&after).contains("github-app credential"), "{}", String::from_utf8_lossy(&after));
 }
+
+#[tokio::test]
+async fn routes_repo_tracks_selected_repos_without_poisoning_siblings() {
+    let fake = Fake::new();
+    fake.select(11, &["widgets"]);
+    let s = Setup::with(fake).await;
+    let app = s.app();
+
+    assert!(!app.routes_repo("acme", "gadgets", now()).await.unwrap(), "unselected repo is not routed");
+    assert!(app.routes_repo("acme", "widgets", now()).await.unwrap(), "selected sibling is still routed");
+    assert!(!app.routes_repo("other", "widgets", now()).await.unwrap(), "uninstalled owner is not routed");
+    assert_eq!(s.fake.repo_lookups.load(Ordering::SeqCst), 3);
+
+    assert!(app.routes_repo("acme", "widgets", now()).await.unwrap(), "cached reachable repo needs no network");
+    assert_eq!(s.fake.repo_lookups.load(Ordering::SeqCst), 3);
+}
+
+#[tokio::test]
+async fn routes_repo_honors_configured_installation_pin_and_errors_on_api_failure() {
+    let s = Setup::new().await;
+    let mut cfg = s.config();
+    cfg.installations.insert("acme".into(), 99);
+    let pinned = GithubApp::new(&cfg, s.cache()).unwrap();
+    assert!(!pinned.routes_repo("acme", "widgets", now()).await.unwrap(), "installation 11 != pinned 99");
+
+    *s.fake.repo_answer.lock().unwrap() = Some((500, json!({"message": "internal error"})));
+    let err = s.app().routes_repo("acme", "other", now()).await.unwrap_err();
+    assert!(err.to_string().contains("500"), "{err:#}");
+}
+
+#[tokio::test]
+async fn require_github_app_env_fails_closed_on_bypass_and_passes_with_explicit_repo() {
+    let cli = Cli::new().await;
+    let gh = GhLink::new();
+
+    // 1. Explicit --repo in an agent session routes through the configured App.
+    let (ok, out, err) = gh
+        .run(
+            &cli,
+            &["pr", "create", "--repo", "acme/widgets", "--base", "main", "--head", "fix/a"],
+            &[(THREAD, "thread-1"), ("INSPAN_REQUIRE_GITHUB_APP", "1")],
+        )
+        .await;
+    assert!(ok, "{err}");
+    assert!(out.starts_with(&format!("token={} ", Fake::token(1))), "{out}");
+
+    // 2. Pre-set GH_TOKEN fails closed instead of passing through with the personal token.
+    let (ok, out, err) = gh
+        .run(
+            &cli,
+            &["pr", "create", "--repo", "acme/widgets"],
+            &[(THREAD, "thread-1"), ("INSPAN_REQUIRE_GITHUB_APP", "1"), ("GH_TOKEN", "ghp_personal")],
+        )
+        .await;
+    assert!(!ok, "expected fail-closed with GH_TOKEN set: out={out} err={err}");
+    assert!(out.is_empty(), "real gh must not run: {out}");
+    assert!(err.contains("INSPAN_REQUIRE_GITHUB_APP"), "{err}");
+
+    // 3. Outside an agent session (no T3CODE_THREAD_ID), fails closed.
+    let (ok, out, err) =
+        gh.run(&cli, &["pr", "create", "--repo", "acme/widgets"], &[("INSPAN_REQUIRE_GITHUB_APP", "1")]).await;
+    assert!(!ok, "expected fail-closed outside agent session: out={out} err={err}");
+    assert!(out.is_empty(), "real gh must not run: {out}");
+    assert!(err.contains("INSPAN_REQUIRE_GITHUB_APP"), "{err}");
+
+    // 4. Unroutable command (e.g., host elsewhere) fails closed instead of running ordinary gh.
+    let (ok, out, err) = gh
+        .run(
+            &cli,
+            &["pr", "create", "--repo", "ghe.example/acme/widgets"],
+            &[(THREAD, "thread-1"), ("INSPAN_REQUIRE_GITHUB_APP", "1")],
+        )
+        .await;
+    assert!(!ok, "expected fail-closed for non-github host: out={out} err={err}");
+    assert!(out.is_empty(), "real gh must not run: {out}");
+    assert!(err.contains("INSPAN_REQUIRE_GITHUB_APP"), "{err}");
+}

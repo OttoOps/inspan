@@ -770,6 +770,7 @@ async fn a_closing_pr_only_a_reported_link_names_still_shows() {
         waiting_since: None,
         no_ci: false,
         followups: vec![],
+        primary_refused: false,
     });
     h.app.store.link_save(&ln).unwrap();
     h.github.set_pr(REPO, 7, github_pr(HEAD, "CLEAN", false));

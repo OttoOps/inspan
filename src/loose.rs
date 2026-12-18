@@ -551,20 +551,13 @@ impl Wf {
         let bot = match (&app, kept) {
             (None, _) => None,
             (Some(_), Some(bot)) => Some(bot),
-            (Some(cfg), None) => {
-                let read =
-                    match crate::github_app::GithubApp::new(cfg, crate::github_app::GithubApp::default_cache_path()) {
-                        Ok(gh) => gh.slug(jiff::Timestamp::now()).await,
-                        Err(e) => Err(e),
-                    };
-                match read {
-                    Ok(slug) => Some(slug),
-                    Err(e) => {
-                        tracing::warn!("standalone pull requests: the GitHub App's bot login not read: {e:#}");
-                        None
-                    }
+            (Some(cfg), None) => match self.github_app_slug(cfg).await {
+                Ok(slug) => Some(slug),
+                Err(e) => {
+                    tracing::warn!("standalone pull requests: the GitHub App's bot login not read: {e:#}");
+                    None
                 }
-            }
+            },
         };
         let authors = BoardAuthors { viewer, app: app_key, bot };
         *self.board_authors.lock().unwrap_or_else(|e| e.into_inner()) = Some(authors.clone());

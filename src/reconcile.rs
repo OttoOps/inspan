@@ -461,7 +461,7 @@ impl Wf {
                 continue;
             }
             self.reach.hit(ReachPoint::ReadyWaitingRetried);
-            match self.retry_ready(&worker, &p).await {
+            match Box::pin(self.retry_ready(&worker, &p)).await {
                 Ok((action, told)) => {
                     pass.actions.push(action);
                     if told {
@@ -666,7 +666,7 @@ impl Wf {
         }
         for wl in self.store.links_open()?.into_iter().filter(|l| l.role == "worker") {
             let pr_matches = wl.pr.as_ref().is_some_and(|p| {
-                (p.repo == t.repo && p.number == t.number)
+                (!p.primary_refused && p.repo == t.repo && p.number == t.number)
                     || p.followups.iter().any(|(r, n)| r == &t.repo && *n == t.number)
             });
             let live_matches = !pr_matches
@@ -885,7 +885,7 @@ impl Wf {
             pass.woken.extend(self.after_merge(&rec, o.commit()).await?);
         }
         match advance {
-            Some(w) => self.advance(t, &o, w, read_at, pass).await,
+            Some(w) => Box::pin(self.advance(t, &o, w, read_at, pass)).await,
             None => Ok(()),
         }
     }
@@ -969,7 +969,7 @@ impl Wf {
         }
         let mut rec = rec.clone();
         rec.ticket = self.answer_ticket(&rec)?;
-        Ok(Some(self.resume_answer(&rec, o)?))
+        self.resume_answer(&rec, o)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1423,6 +1423,96 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
     }
 
     async fn advance(&self, t: &Tracked, o: &Change, w: MergeWait, read_at: &str, pass: &mut Pass) -> Result<()> {
+        let change = t.change();
+        let app_before = self.config().github_app.clone();
+        let refused_before = self.store.meta_get(&crate::wf_pr::refused_author_key(&t.repo, t.number))?;
+        let tracked_before = t.answer.is_some() || self.is_tracked_worker_pr(&t.repo, t.number)?;
+        let checked_author = change.forge == Forge::Github && app_before.is_some() && tracked_before;
+        let author_err = if checked_author {
+            match self.expected_pr_author_for(&change).await {
+                crate::wf_pr::AuthorExpectation::None => None,
+                crate::wf_pr::AuthorExpectation::Unverified(why) => Some(why),
+                crate::wf_pr::AuthorExpectation::AppBot(expected) => match self.host.view(&change).await {
+                    Ok(Viewed::Found(d)) => {
+                        let id_matches =
+                            !w.pull_request_id.is_empty() && d.change.id.as_deref() == Some(w.pull_request_id.as_str());
+                        let head_matches = d.change.head == w.head;
+                        let answer_matches = t.answer.as_ref().is_none_or(|rec| rec.matches(&d.change));
+                        if !id_matches || !answer_matches {
+                            Some(format!(
+                                "{} is no longer the pull request that was approved (expected node {:?}, saw {:?})",
+                                t.label(),
+                                w.pull_request_id,
+                                d.change.id.as_deref().unwrap_or_default()
+                            ))
+                        } else if !head_matches {
+                            Some(format!(
+                                "{} moved from approved head {} to {} while verifying its author",
+                                t.label(),
+                                short(&w.head),
+                                short(&d.change.head)
+                            ))
+                        } else if !crate::wf_pr::author_matches(d.author.as_ref(), &expected) {
+                            Some(crate::wf_pr::mismatch_reason_for(&change, &expected, d.author.as_ref()))
+                        } else {
+                            None
+                        }
+                    }
+                    Ok(Viewed::NotFound) => Some(format!("{} is not a pull request", t.label())),
+                    Ok(Viewed::Refused(e)) => {
+                        Some(format!("inspan could not verify {}'s author on {} ({e})", t.label(), t.forge()))
+                    }
+                    Err(e) => Some(format!("inspan could not verify {}'s author on {} ({e:#})", t.label(), t.forge())),
+                },
+            }
+        } else {
+            None
+        };
+        {
+            let _g = self.lock.lock().await;
+            let _cfg = self.config_publish_lock.lock().await;
+            if !self
+                .store
+                .merge_wait_get(&t.repo, t.number)?
+                .is_some_and(|cur| cur.approval == w.approval && cur.head == w.head)
+            {
+                return Ok(());
+            }
+            let live_answer = match &t.answer {
+                Some(rec) => {
+                    let Some(live) = self.answered_get(&t.repo, t.number)?.filter(|cur| {
+                        cur.card == rec.card
+                            && cur.head == w.head
+                            && cur.approval.as_deref() == Some(w.approval.as_str())
+                    }) else {
+                        return Ok(());
+                    };
+                    Some(live)
+                }
+                None => None,
+            };
+            if change.forge == Forge::Github {
+                if self.store.meta_get(&crate::wf_pr::refused_author_key(&t.repo, t.number))? != refused_before {
+                    return Ok(());
+                }
+                let app_now = self.config().github_app.clone();
+                let tracked_now = t.answer.is_some() || self.is_tracked_worker_pr(&t.repo, t.number)?;
+                let app_changed = app_now != app_before && (checked_author || tracked_now);
+                let newly_tracked = !checked_author && app_now.is_some() && tracked_now;
+                if app_changed || newly_tracked {
+                    let mut reset = w;
+                    reset.advancing = None;
+                    self.store.merge_wait_swap(&reset)?;
+                    return Ok(());
+                }
+            }
+            if let Some(why) = author_err {
+                if let Some(live) = live_answer {
+                    return self.revoke_answer(t, &live, &why, pass);
+                }
+                return self.report_failure(t, &w, &why, None, String::new(), pass);
+            }
+        }
         let method = w.method.clone().or_else(|| o.method.clone()).unwrap_or_else(|| "MERGE".into());
         let how = if o.queue { Landing::Queue { method: &method } } else { Landing::Merge { method: &method } };
         let resp = self.host.merge(&t.change(), o.id.as_deref().unwrap_or_default(), &w.head, how).await;
@@ -1438,8 +1528,29 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
             None
         };
         let _g = self.lock.lock().await;
+        let approval_still_live = || -> Result<bool> {
+            if change.forge == Forge::Github
+                && self.store.meta_get(&crate::wf_pr::refused_author_key(&t.repo, t.number))? != refused_before
+            {
+                return Ok(false);
+            }
+            if self.store.merge_wait_get(&t.repo, t.number)?.is_none() {
+                return Ok(false);
+            }
+            if let Some(rec) = &t.answer
+                && !self.answered_get(&t.repo, t.number)?.is_some_and(|cur| {
+                    cur.card == rec.card && cur.head == w.head && cur.approval.as_deref() == Some(w.approval.as_str())
+                })
+            {
+                return Ok(false);
+            }
+            Ok(true)
+        };
         let queued = match &resp {
             Err(e) => {
+                if !approval_still_live()? {
+                    return Ok(());
+                }
                 let mut attempted = w;
                 if (o.queue || matches!(t.change().forge, Forge::Gitlab { .. })) && t.answer.is_some() {
                     attempted.status = WaitStatus::Sent;
@@ -1447,8 +1558,16 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
                 return self.failed(t, attempted, &format!("{e:#}"), None, pass);
             }
             Ok(Landed::Changed(e)) => {
+                if !approval_still_live()? {
+                    return Ok(());
+                }
                 if let Some(rec) = &t.answer {
-                    return self.revoke_answer(t, rec, e, pass);
+                    let Some(live) =
+                        self.answered_get(&t.repo, t.number)?.filter(|cur| cur.card == rec.card && cur.head == w.head)
+                    else {
+                        return Ok(());
+                    };
+                    return self.revoke_answer(t, &live, e, pass);
                 }
                 if self.wait(t)?.is_none() {
                     return self.failed(t, w, e, None, pass);
@@ -1466,13 +1585,24 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
                 return self.report_failure(t, &w, e, None, context, pass);
             }
             Ok(Landed::Unconfirmed(e)) => {
+                if !approval_still_live()? {
+                    return Ok(());
+                }
                 let sent = MergeWait { status: WaitStatus::Sent, last_error: Some(e.clone()), ..w };
                 self.store.merge_wait_swap(&sent)?;
                 self.feed_note(t, sent.thread.as_deref(), e)?;
                 return Ok(());
             }
-            Ok(Landed::Refused(e)) => return self.failed(t, w, e, None, pass),
+            Ok(Landed::Refused(e)) => {
+                if !approval_still_live()? {
+                    return Ok(());
+                }
+                return self.failed(t, w, e, None, pass);
+            }
             Ok(Landed::Waiting(e)) => {
+                if !approval_still_live()? {
+                    return Ok(());
+                }
                 let mut next = w.clone();
                 next.last_error = Some(e.clone());
                 self.store.merge_wait_swap(&next)?;

@@ -679,12 +679,12 @@ itself. Each step lands in the ticket's digest as a "handled for you" line.
 
 | `event` | What the service does | `status` |
 |---|---|---|
-| `opened`, with `publishing` | Checks that the Publishing line names the format and each pass, and that the description on the forge has every heading, element and `Refs #<n>` line the format sets. An `opened` that inspan checks itself and that repeats an earlier one from the same worker word for word, since it joined its ticket, checks again but records no second event. An `opened` that inspan hands to the ticket, with no CI, no PR format, or a failed read and no earlier `open` answer, goes as a new event each time, as before. If that repeat follows an `open` answer and inspan cannot read the pull request or the passes slot, the earlier check stands: it answers `open` with the earlier handle and does not go to the ticket | `open`, or `rewrite` with the rewrite request in `message` and the gaps in `missing` |
+| `opened`, with `publishing` | Checks that the Publishing line names the format and each pass, and that the description on the forge has every heading, element and `Refs #<n>` line the format sets. On a GitHub repository routed through [`githubApp`](config.md#github-app), first verifies that the PR's forge author is the configured App bot and refuses mismatches before recording the PR or moving the issue to In review. An `opened` that inspan checks itself and that repeats an earlier one from the same worker word for word, since it joined its ticket, checks again but records no second event. An `opened` that inspan hands to the ticket, with no CI, no PR format, or a failed read and no earlier `open` answer, goes as a new event each time, as before. If that repeat follows an `open` answer and inspan cannot read the pull request, the App routing/slug, or the passes slot, the earlier check stands: it answers `open` with the earlier handle and does not go to the ticket | `open`, `rewrite` with the rewrite request in `message` and the gaps in `missing`, or `refused` with `reason`, `expectedAuthor` and `actualAuthor` on an App-bot author mismatch |
 | `updated` | Records the new head and drops any merge card for an older head | `recorded`, with the `dropped` card ids |
-| `ready` | Reads the PR on its forge, resolves the [delivery slot](config.md#workflow-layer) for its changed files, and opens the ticket's merge card with the answers the slot calls for | `gated` with the `card` and its `options` |
+| `ready` | Reads the PR on its forge, verifies the PR author against the configured App bot on routed GitHub repositories, resolves the [delivery slot](config.md#workflow-layer) for its changed files, and opens the ticket's merge card with the answers the slot calls for | `gated` with the `card` and its `options` |
 | `ready`, a check that counts still running | Marks the PR; PR reconcile opens the card once every check that counts finishes | `waiting` |
 | `ready`, a check that counts failed | Nothing on the board; a failure reconcile finds later comes back as a reply | `failing` with the `checks` |
-| `ready`, draft, moved head, merge conflict, or unresolved review threads the base requires resolved | Nothing | `refused` with a `reason` |
+| `ready`, draft, moved head, merge conflict, unresolved review threads the base requires resolved, or an App-bot author mismatch (or unverified App check) | Nothing | `refused` with a `reason` (plus `expectedAuthor` and `actualAuthor` on a mismatch) |
 
 A check counts when the PR's base branch requires it, through a ruleset or
 branch protection. When the base requires no checks, every check on the head
@@ -730,6 +730,44 @@ changed files, the event goes to the ticket, as it does on GitHub. It also
 goes to the ticket when the diff list holds fewer files than the merge
 request's `changes_count`, or when the head moves while the service reads it. An
 answer to its merge card merges it through [wf.merge](#wfmerge), as on GitHub.
+
+On a GitHub repository routed through [`githubApp`](config.md#github-app),
+`opened` and `ready` (including reconcile rechecks and fallback routes such
+as `gate: "never"`, `no_ci`, `mergeOnly`, follow-up PRs, and `relay: false`)
+verify that the PR's forge author is the configured App's bot (`Bot` whose
+login matches the App's slug, case-insensitively). When the author does not
+match - for example, a personal account because T3's `pull_request_create`
+bypassed Inspan's `gh` shim - `wf.pr` returns `status: "refused"` with
+`expectedAuthor`, `actualAuthor`, `reason` and `detail`, telling the worker
+and operator to close and reopen the PR via App-routed `gh pr create` or
+review and merge it manually. A refused `opened` does not record the
+misattributed PR on the worker link or move the issue to In review, and a
+refusal on `opened` or `ready` also releases any matching primary PR slot
+(preserving recorded follow-up PRs), retires open merge gate and retry
+report cards and pending merge approvals for that PR, clears that PR's
+worker merge gate without disturbing another PR's gate, refuses later
+`updated` reports for that refused PR until authorship passes, and
+remembers the refused worker PR provenance so a reopened replacement PR is
+tracked as the worker's primary PR rather than a follow-up and stale
+approvals or standalone `wf.merge` retries cannot land the refused PR. A
+refused `ready` opens no merge card and does not hand off to the ticket's
+`gate: "never"` autonomous merge path. `wf.merge` and reconcile's merge
+advancement also recheck authorship (verifying the approved PR node ID and
+head) and revalidate approval and App policy for tracked worker PRs and
+board merge answers before submitting a merge or recording a queue wait.
+When `githubApp` is configured and Inspan cannot verify routing, read the
+App's slug, or read the PR's author on a routed repository, `opened` stays
+provisional (recording worker provenance without claiming the primary PR
+slot) and falls back to `ticket` (unless an earlier identical `opened` was
+already checked), while `ready` fails closed with `status: "refused"`.
+If the worker or ticket link binding changes while an App or forge read is
+in flight, `wf.pr` returns `status: "superseded"` before writing state,
+notifying the new ticket, or moving issue status; the worker should stop
+acting on the stale report and follow its current assignment. Repositories
+without `githubApp`, GitHub repositories outside the App's installation,
+GitLab merge requests, and unlinked loose PR reports keep their existing
+behavior.
+See [Pull request authorship](github-app.md#pull-request-authorship).
 
 Where the service cannot decide, it sends the ticket the message a worker
 sent before `wf.pr`, with a line saying why, and returns `status: "ticket"`

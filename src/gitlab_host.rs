@@ -473,6 +473,7 @@ impl CodeHost for GitlabHost {
             Ok(Viewed::Found(Box::new(Detail {
                 change,
                 body: mr["description"].as_str().unwrap_or_default().to_string(),
+                author: None,
                 files: changed_files(&diffs),
                 more_files: more || !all_listed(&after, diffs.len()),
                 change_requests: Vec::new(),

@@ -140,6 +140,7 @@ impl Wf {
             let _g = self.config_lock.lock().await;
             refuse(self.current(&Document::read(&path)?.value()?))?;
             let _keys = lock_keys(&managed).await?;
+            let pub_g = self.config_publish_lock.lock().await;
             let file = Document::read(&path)?;
             let value = file.value()?;
             match self.current(&value) {
@@ -148,7 +149,7 @@ impl Wf {
                 Current::Managed => {
                     let saved = file.config()?;
                     write_key(&managed, key)?;
-                    self.use_typesafe(saved.typesafe);
+                    self.use_typesafe(&pub_g, saved.typesafe);
                 }
                 Current::Absent => {
                     let reference = reference_for(&managed).ok_or(KeyRefused::Unmanageable)?;
@@ -164,7 +165,7 @@ impl Wf {
                         }
                         return Err(e);
                     }
-                    self.use_typesafe(section);
+                    self.use_typesafe(&pub_g, section);
                     discard(aside.as_deref());
                 }
             }
@@ -181,6 +182,7 @@ impl Wf {
             let _g = self.config_lock.lock().await;
             refuse(self.current(&Document::read(&path)?.value()?))?;
             let _keys = lock_keys(&managed).await?;
+            let pub_g = self.config_publish_lock.lock().await;
             let file = Document::read(&path)?;
             let value = file.value()?;
             match self.current(&value) {
@@ -192,7 +194,7 @@ impl Wf {
                     let draft = file.edit(&[Edit::Unset { path: api_key_path() }])?;
                     let section = draft.config().typesafe.clone();
                     draft.save()?;
-                    self.use_typesafe(section);
+                    self.use_typesafe(&pub_g, section);
                     remove_key(&managed).context(
                         "typesafe.apiKey no longer names the key file, but it is still on disk; Remove key deletes it",
                     )?;
@@ -270,7 +272,7 @@ impl Wf {
         Document::read(path).ok().and_then(|d| d.value().ok()).is_some_and(|v| self.current(&v) == Current::Managed)
     }
 
-    fn use_typesafe(&self, section: typesafe::TypesafeConfig) {
+    fn use_typesafe(&self, pub_g: &tokio::sync::MutexGuard<'_, ()>, section: typesafe::TypesafeConfig) {
         let prev = self.config();
         if prev.typesafe == section {
             return;
@@ -279,7 +281,7 @@ impl Wf {
         next.typesafe = section;
         let next = Arc::new(next);
         self.activity.apply_config_change(&prev, &next, || {
-            self.config.send_replace(next.clone());
+            self.publish_config_locked(pub_g, next.clone());
         });
         self.changed();
     }

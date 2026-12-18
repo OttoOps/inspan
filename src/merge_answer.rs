@@ -211,11 +211,10 @@ impl Wf {
         })
     }
 
-    pub(crate) fn resume_answer(&self, rec: &Answered, change: &Change) -> Result<MergeWait> {
+    pub(crate) fn resume_answer(&self, rec: &Answered, change: &Change) -> Result<Option<MergeWait>> {
         let status = if change.queued || rec.enqueuing { WaitStatus::Sent } else { WaitStatus::Waiting };
         let wait = self.answer_wait(rec, status, change.merge_state.clone())?;
-        self.store.bind_merge_wait(rec, &wait)?;
-        Ok(wait)
+        Ok(self.store.bind_merge_wait(rec, &wait)?.then_some(wait))
     }
 
     pub(crate) fn return_answer(
@@ -431,8 +430,10 @@ impl Wf {
                     rec.head
                 );
                 let _g = self.lock.lock().await;
-                let (ticket, handle) = self.return_answer(&rec, &body, None)?;
-                result["ticket"] = self.deliver_queued(&ticket, &handle).await?;
+                if self.answered_get(&rec.repo, rec.pr)?.is_some_and(|cur| cur.card == rec.card) {
+                    let (ticket, handle) = self.return_answer(&rec, &body, None)?;
+                    result["ticket"] = self.deliver_queued(&ticket, &handle).await?;
+                }
             }
         }
         Ok(result)
@@ -543,6 +544,7 @@ impl Wf {
                 if wl.gate.as_deref() == Some("merge") {
                     wl.gate = None;
                     wl.gate_since = None;
+                    wl.worker_gate_pr = None;
                     self.store.link_save(&wl)?;
                 }
                 flush.push(rec.worker.clone());

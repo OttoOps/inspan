@@ -240,8 +240,10 @@ for it. With a non-GitHub tracker, skip every Status write, as with
    For a non-GitHub tracker (`jira`, `gitlab-issues`, or another tracker the
    repo names), also note any CLI, MCP tool, or skill the repo documents for
    reading its tickets. Note the identity too: the bot the repo names, or the
-   user's own. And whether the repo runs CI on PRs (`ls .github/workflows`,
-   triggers on `pull_request`).
+   user's own, and on GitHub check whether Inspan's configured `githubApp`
+   routes this repository (`inspan github-app token --repo <owner>/<name>
+   --read-only >/dev/null`). And whether the repo runs CI on PRs (`ls
+   .github/workflows`, triggers on `pull_request`).
 
 ## 2. Read the work and split it
 
@@ -359,8 +361,12 @@ what approval also does to the issue: any new sub-issues the split proposes to
 create, the split posted as a comment, the
 issue assigned to the user when it has no assignee, the in-progress label
 added when the repo has one, and the issue's Status moved to In progress
-([Issue Status](#issue-status)). The approval is the user's confirmation of
-those writes. Then, with tracker `github-issues`:
+([Issue Status](#issue-status)). On a GitHub repository routed through
+Inspan's configured `githubApp`, also state under the split that approval
+explicitly authorizes workers to open PRs with App-routed `gh pr create`
+through Inspan's `gh` shim instead of T3's `pull_request_create`. The
+approval is the user's confirmation of those writes and that PR-creation
+path. Then, with tracker `github-issues`:
 
 1. When the split proposes new sub-issues for an epic, file the batch in one
    `wf.fileIssues` call with `parent` set to the epic, `blockedBy` linking
@@ -565,7 +571,11 @@ Follow AGENTS.md, CLAUDE.md, CONTRIBUTING.md, README.md and docs/agents/ in
 this repo. They set the identity, commit trailers, tests, version bump, and
 done-checks, and they outrank this brief.
 Identity: <the bot the repo names, or "the user's own: <name> <email>,
-gh login <login>">.
+gh login <login>">. <On a GitHub repository routed through Inspan's
+configured githubApp, append: "The user explicitly requests App-routed
+`gh pr create` through Inspan's `gh` shim for PR creation, followed by
+`link_pull_request`; do not use T3 `pull_request_create`." Omit this
+sentence on non-routed GitHub repositories and other forges.>
 Checks: <the commands from step 1>.
 PR format: <the format from step 1, for example "the `pr` skill">. Write
 the description with it, through the Publishing section of the procedure.
@@ -670,7 +680,18 @@ to the worker, then end the turn.
 
 ### PR opened
 
-This runs when an opened PR reaches this thread (above). First check two
+This runs when an opened PR reaches this thread (above). On a GitHub
+repository routed through Inspan's configured `githubApp`, `wf.pr` checks
+the PR's forge author against the configured App bot and refuses mismatches
+before merge; if an opened PR still reaches this thread (for example on a
+fallback route or an unreadable App check), first verify `author` on GitHub
+(`gh pr view <number> -R <repo> --json author,body`) matches the configured
+App bot before doing anything else (including before advancing to "Ready to
+merge" when the worker reported "Checks: none in this repo"). If `author`
+does not match the configured App bot or cannot be verified, stop and
+report the mismatch and remediation choices (close and reopen via
+App-routed `gh pr create`, or review and merge manually) to the user before
+merge. First check two
 things. (a) The worker's message carries a `Publishing:` line that names the
 brief's format and each pass. (b) The published description (`gh pr view
 <number> -R <repo> --json body` on GitHub, or `glab mr view <iid> -R
@@ -711,9 +732,15 @@ A worker's "ready to merge" message that reaches this thread (above), or
 a merge card inspan opened arrives only when inspan could not merge on it
 ("On the user's word"); go straight there. Verify on the forge first.
 
-- **GitHub:** `gh pr view <number> -R <repo> --json state,isDraft,headRefOid,mergeStateStatus,statusCheckRollup,files`,
+- **GitHub:** `gh pr view <number> -R <repo> --json author,state,isDraft,headRefOid,mergeStateStatus,statusCheckRollup,files`,
   and `gh pr checks <number> -R <repo> --required` for the checks the base
-  branch requires. The PR is open and not a draft, `headRefOid` matches the
+  branch requires. On a GitHub repository routed through Inspan's configured
+  `githubApp`, verify `author` is the configured App bot before opening any
+  merge gate or invoking `inspan-merger`; if it does not match or cannot be
+  verified, do not open a merge gate or auto-merge - stop and report the
+  mismatch and remediation choices (close and reopen via App-routed `gh pr
+  create`, or review and merge manually) to the user. The PR is open and
+  not a draft, `headRefOid` matches the
   head the worker named (or starts with it when abbreviated), every check
   that counts (below) passed, and `mergeStateStatus` is `CLEAN`, `UNSTABLE`
   only from checks that do not count, or `BLOCKED` by a forge rule (such as

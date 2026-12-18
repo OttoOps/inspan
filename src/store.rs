@@ -304,6 +304,8 @@ pub struct Link {
     pub gate_since: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gate_pr: Option<(String, u64)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker_gate_pr: Option<(String, u64)>,
     pub closed: bool,
     pub closed_at: Option<String>,
     pub closed_how: Option<String>,
@@ -506,6 +508,8 @@ pub struct LinkPr {
     pub no_ci: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub followups: Vec<(String, u64)>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub primary_refused: bool,
 }
 
 impl LinkPr {
@@ -2400,14 +2404,22 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn bind_merge_wait(&self, rec: &Answered, wait: &MergeWait) -> Result<()> {
+    pub(crate) fn bind_merge_wait(&self, rec: &Answered, wait: &MergeWait) -> Result<bool> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let mut bound = rec.clone();
         bound.approval = Some(wait.approval.clone());
-        Self::put_answer(&tx, &bound)?;
+        let encoded = serde_json::to_string(&bound)?;
+        if tx.execute(
+            "UPDATE meta SET value = ?2 WHERE key = ?1 AND json_extract(value, '$.card') = ?3",
+            params![bound.key(), encoded, bound.card],
+        )? == 0
+        {
+            return Ok(false);
+        }
         Self::put_merge_wait(&tx, wait, &serde_json::to_string(wait)?)?;
-        self.commit(tx)
+        self.commit(tx)?;
+        Ok(true)
     }
 
     pub(crate) fn return_merge_answer(
@@ -6319,6 +6331,7 @@ mod tests {
             gate: None,
             gate_since: None,
             gate_pr: None,
+            worker_gate_pr: None,
             closed: false,
             closed_at: None,
             closed_how: None,

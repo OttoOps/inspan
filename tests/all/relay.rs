@@ -91,6 +91,7 @@ async fn a_relayed_gate_names_the_pr_its_body_names_and_no_other() {
         waiting_since: None,
         no_ci: false,
         followups: vec![],
+        primary_refused: false,
     });
     h.app.store.link_save(&ln).unwrap();
     let ask = "**ACTION NEEDED:** settle the open High finding on PR #152: reply \"fix it\" or \"ship as is\"";

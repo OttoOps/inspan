@@ -2111,3 +2111,1548 @@ async fn reconcile_retry_routes_to_ticket_when_merge_gate_is_never() {
     assert!(woke[0].contains("inspan left this to the ticket: the merge stage has gate \"never\""), "{}", woke[0]);
     assert!(!h.app.store.link_get(WORKER).unwrap().unwrap().pr.unwrap().waiting);
 }
+
+mod app_author {
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex, OnceLock};
+
+    use axum::extract::{Path as UrlPath, State};
+    use axum::http::StatusCode;
+    use axum::response::{IntoResponse, Response};
+    use axum::routing::get;
+    use axum::{Json, Router};
+    use inspan::config::{AppId, GithubAppConfig};
+    use inspan::fake::{gitlab_mr, pull_request};
+
+    use super::*;
+
+    fn test_rsa_key() -> &'static str {
+        static KEY: OnceLock<String> = OnceLock::new();
+        KEY.get_or_init(|| {
+            let out = std::process::Command::new("openssl")
+                .args(["genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048"])
+                .output()
+                .expect("openssl genpkey");
+            assert!(out.status.success(), "openssl genpkey failed");
+            String::from_utf8(out.stdout).unwrap()
+        })
+    }
+
+    struct FakeAppState {
+        slug: String,
+        routed_repos: Mutex<BTreeSet<String>>,
+        app_calls: AtomicUsize,
+        repo_calls: AtomicUsize,
+        fail_repo: Mutex<Option<u16>>,
+        fail_app: Mutex<Option<u16>>,
+    }
+
+    impl FakeAppState {
+        fn new(slug: &str, routed: &[&str]) -> Arc<FakeAppState> {
+            Arc::new(FakeAppState {
+                slug: slug.into(),
+                routed_repos: Mutex::new(routed.iter().map(|r| r.to_ascii_lowercase()).collect()),
+                app_calls: AtomicUsize::new(0),
+                repo_calls: AtomicUsize::new(0),
+                fail_repo: Mutex::new(None),
+                fail_app: Mutex::new(None),
+            })
+        }
+    }
+
+    async fn get_app(State(st): State<Arc<FakeAppState>>) -> Response {
+        st.app_calls.fetch_add(1, Ordering::SeqCst);
+        if let Some(code) = *st.fail_app.lock().unwrap() {
+            return (StatusCode::from_u16(code).unwrap(), Json(json!({"message": "app unavailable"}))).into_response();
+        }
+        Json(json!({"id": 12345, "slug": st.slug, "name": "Test Agent App"})).into_response()
+    }
+
+    async fn get_repo_installation(
+        State(st): State<Arc<FakeAppState>>,
+        UrlPath((owner, name)): UrlPath<(String, String)>,
+    ) -> Response {
+        st.repo_calls.fetch_add(1, Ordering::SeqCst);
+        if let Some(code) = *st.fail_repo.lock().unwrap() {
+            return (StatusCode::from_u16(code).unwrap(), Json(json!({"message": "installation error"})))
+                .into_response();
+        }
+        let key = format!("{owner}/{name}").to_ascii_lowercase();
+        if st.routed_repos.lock().unwrap().contains(&key) {
+            Json(json!({"id": 11, "account": {"login": owner}})).into_response()
+        } else {
+            (StatusCode::NOT_FOUND, Json(json!({"message": "Not Found"}))).into_response()
+        }
+    }
+
+    async fn start_app(slug: &str, routed: &[&str]) -> (Arc<FakeAppState>, String) {
+        let state = FakeAppState::new(slug, routed);
+        let router = Router::new()
+            .route("/app", get(get_app))
+            .route("/repos/{owner}/{name}/installation", get(get_repo_installation))
+            .with_state(state.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        (state, format!("http://{addr}"))
+    }
+
+    async fn setup_with_app(workflow_cfg: Value, api_url: &str, extra_inspan_cfg: Value) -> H {
+        let h = H::build(Vec::new(), Config::default());
+        let key_path = h.dir.path().join("agent-app.pem");
+        std::fs::write(&key_path, test_rsa_key()).unwrap();
+        let mut raw = extra_inspan_cfg;
+        raw["githubApp"] = serde_json::to_value(GithubAppConfig {
+            app_id: AppId::Number(12345),
+            private_key_path: key_path,
+            installations: BTreeMap::new(),
+            api_url: Some(api_url.to_string()),
+        })
+        .unwrap();
+        std::fs::write(h.dir.path().join("inspan-config.json"), raw.to_string()).unwrap();
+        h.app.wf.reload_config().await.unwrap();
+        let home = h.dir.path().join("home");
+        let repo = h.dir.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        for skill in ["deploy", "verify", "publish"] {
+            let d = home.join(".claude/skills").join(skill);
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("SKILL.md"), format!("---\nname: {skill}\ndescription: test\n---\n\nBody.\n"))
+                .unwrap();
+        }
+        let p = home.join(".config/t3-workflow/config.json");
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, workflow_cfg.to_string()).unwrap();
+        h.fake.set_projects(vec![project("proj:widgets", &repo.to_string_lossy())]);
+        let mut th = thread(WORKER, "idle", T0);
+        th["projectId"] = json!("proj:widgets");
+        h.fake.put(th);
+        h
+    }
+
+    fn set_authored_pr(h: &H, repo: &str, number: u64, head: &str, author: Value) {
+        let mut pr = github_pr(head, "CLEAN", false);
+        pr["body"] = json!(GOOD);
+        pr["author"] = author;
+        pr["files"] = json!({"pageInfo": {"hasNextPage": false}, "nodes": [{"path": "src/lib.rs"}]});
+        h.github.set_pr(repo, number, pr);
+        h.github.set_checks(repo, number, json!([check_run("test", "SUCCESS")]));
+    }
+
+    #[tokio::test]
+    async fn opened_and_ready_accept_pr_authored_by_configured_app_bot() {
+        let (app, api) = start_app("acme-agents", &[REPO]).await;
+        let h = setup_with_app(merge_and_deploy(), &api, json!({})).await;
+        ticket_and_worker(&h, "1/1", Some(pr_format())).await;
+        set_authored_pr(&h, REPO, 7, HEAD, json!({"__typename": "Bot", "login": "Acme-Agents"}));
+
+        let open = pr_event(&h, opened(HEAD)).await;
+        assert_eq!(open["status"], "open", "{open}");
+        assert_eq!(h.app.store.link_get(WORKER).unwrap().unwrap().pr.unwrap().number, 7);
+
+        let rdy = pr_event(&h, ready(HEAD)).await;
+        assert_eq!(rdy["status"], "gated", "{rdy}");
+        assert_eq!(cards(&h).len(), 1);
+        assert_eq!(app.app_calls.load(Ordering::SeqCst), 1, "App slug is cached across calls");
+    }
+
+    #[tokio::test]
+    async fn opened_and_ready_refuse_human_author_on_routed_repo_and_allow_clean_reopen() {
+        let (_app, api) = start_app("acme-agents", &[REPO]).await;
+        let h = setup_with_app(merge_and_deploy(), &api, json!({})).await;
+        ticket_and_worker(&h, "1/1", Some(pr_format())).await;
+        set_authored_pr(&h, REPO, 7, HEAD, json!({"__typename": "User", "login": "alice"}));
+
+        let open = pr_event(&h, opened(HEAD)).await;
+        assert_eq!(open["status"], "refused", "{open}");
+        assert_eq!(open["expectedAuthor"], "acme-agents[bot]", "{open}");
+        assert_eq!(open["actualAuthor"], "alice", "{open}");
+        let reason = open["reason"].as_str().unwrap();
+        assert!(reason.contains("acme/widgets#7"), "{reason}");
+        assert!(reason.contains("alice"), "{reason}");
+        assert!(reason.contains("acme-agents[bot]"), "{reason}");
+        assert!(reason.contains("gh pr create") && reason.contains("pull_request_create"), "{reason}");
+        assert!(h.app.store.link_get(WORKER).unwrap().unwrap().pr.is_none(), "refused PR must not claim ln.pr");
+        assert!(to(&h, TICKET).is_empty(), "refused opened must not wake ticket");
+
+        let rdy = pr_event(&h, ready(HEAD)).await;
+        assert_eq!(rdy["status"], "refused", "{rdy}");
+        assert_eq!(rdy["expectedAuthor"], "acme-agents[bot]", "{rdy}");
+        assert_eq!(rdy["actualAuthor"], "alice", "{rdy}");
+        assert!(cards(&h).is_empty(), "mismatched author must never open a merge card");
+        assert!(to(&h, TICKET).is_empty(), "mismatched author must never wake ticket");
+
+        // Reopen as #8 under the configured App bot: tracked as the primary PR, not a follow-up.
+        set_authored_pr(&h, REPO, 8, HEAD, json!({"__typename": "Bot", "login": "acme-agents"}));
+        let reopened = pr_event(
+            &h,
+            json!({"event": "opened", "repo": REPO, "pr": 8, "head": HEAD, "publishing": PUBLISHING, "checks": "pending"}),
+        )
+        .await;
+        assert_eq!(reopened["status"], "open", "{reopened}");
+        assert_eq!(h.app.store.link_get(WORKER).unwrap().unwrap().pr.unwrap().number, 8);
+
+        let rdy8 = pr_event(&h, json!({"event": "ready", "repo": REPO, "pr": 8, "head": HEAD})).await;
+        assert_eq!(rdy8["status"], "gated", "{rdy8}");
+        assert_eq!(cards(&h).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn human_sharing_app_slug_and_missing_author_are_both_refused() {
+        let (_app, api) = start_app("acme-agents", &[REPO]).await;
+        let h = setup_with_app(merge_and_deploy(), &api, json!({})).await;
+        ticket_and_worker(&h, "1/1", Some(pr_format())).await;
+
+        set_authored_pr(&h, REPO, 7, HEAD, json!({"__typename": "User", "login": "acme-agents"}));
+        let user_same_name = pr_event(&h, opened(HEAD)).await;
+        assert_eq!(user_same_name["status"], "refused", "{user_same_name}");
+        assert_eq!(user_same_name["expectedAuthor"], "acme-agents[bot]");
+        assert_eq!(user_same_name["actualAuthor"], "acme-agents");
+
+        set_authored_pr(&h, REPO, 8, HEAD, Value::Null);
+        let null_author = pr_event(
+            &h,
+            json!({"event": "opened", "repo": REPO, "pr": 8, "head": HEAD, "publishing": PUBLISHING, "checks": "pending"}),
+        )
+        .await;
+        assert_eq!(null_author["status"], "refused", "{null_author}");
+        assert_eq!(null_author["expectedAuthor"], "acme-agents[bot]");
+        assert_eq!(null_author["actualAuthor"], Value::Null);
+    }
+
+    #[tokio::test]
+    async fn ready_with_merge_gate_never_refuses_author_mismatch_before_autonomous_merge() {
+        let (_app, api) = start_app("acme-agents", &[REPO]).await;
+        let gate_never =
+            json!({"delivery": {"steps": [{"id": "merge", "kind": "builtin", "gate": "never", "scope": "pr"}]}});
+        let h = setup_with_app(gate_never, &api, json!({})).await;
+        ticket_and_worker(&h, "1/1", Some(pr_format())).await;
+        set_authored_pr(&h, REPO, 7, HEAD, json!({"__typename": "User", "login": "alice"}));
+
+        let r = pr_event(&h, ready(HEAD)).await;
+        assert_eq!(r["status"], "refused", "{r}");
+        assert_eq!(r["expectedAuthor"], "acme-agents[bot]");
+        assert_eq!(r["actualAuthor"], "alice");
+        assert!(cards(&h).is_empty());
+        assert!(to(&h, TICKET).is_empty(), "gate never must not hand a mismatched PR to inspan-merger");
+
+        set_authored_pr(&h, REPO, 8, HEAD, json!({"__typename": "Bot", "login": "acme-agents"}));
+        let r8 = pr_event(&h, json!({"event": "ready", "repo": REPO, "pr": 8, "head": HEAD})).await;
+        assert_eq!(r8["status"], "ticket", "{r8}");
+        assert!(r8["why"].as_str().unwrap().contains("the merge stage has gate \"never\""), "{r8}");
+    }
+
+    #[tokio::test]
+    async fn reconcile_retry_refuses_author_mismatch_and_notifies_worker() {
+        let (_app, api) = start_app("acme-agents", &[REPO]).await;
+        let h = setup(merge_and_deploy());
+        ticket_and_worker(&h, "1/1", Some(pr_format())).await;
+        set_authored_pr(&h, REPO, 7, HEAD, json!({"__typename": "User", "login": "alice"}));
+        h.github.set_checks(REPO, 7, json!([pending_check("test")]));
+
+        // Before githubApp is configured, ready enters waiting.
+        assert_eq!(pr_event(&h, ready(HEAD)).await["status"], "waiting");
+
+        // Enable githubApp routing on live config reload, then checks pass and reconcile retries ready.
+        let key_path = h.dir.path().join("agent-app.pem");
+        std::fs::write(&key_path, test_rsa_key()).unwrap();
+        let raw = json!({
+            "githubApp": GithubAppConfig {
+                app_id: AppId::Number(12345),
+                private_key_path: key_path,
+                installations: BTreeMap::new(),
+                api_url: Some(api),
+            }
+        });
+        std::fs::write(h.dir.path().join("inspan-config.json"), raw.to_string()).unwrap();
+        h.app.wf.reload_config().await.unwrap();
+        h.github.set_checks(REPO, 7, json!([check_run("test", "SUCCESS")]));
+
+        h.app.wf.reconcile().await.unwrap();
+
+        assert!(cards(&h).is_empty(), "reconcile must not open a merge card on mismatch");
+        assert!(to(&h, TICKET).is_empty(), "reconcile must not wake ticket on mismatch");
+        assert!(h.app.store.link_get(WORKER).unwrap().unwrap().pr.is_none(), "refused mismatch releases ln.pr");
+        let worker_msgs = to(&h, WORKER);
+        assert_eq!(worker_msgs.len(), 1, "{worker_msgs:?}");
+        assert!(worker_msgs[0].contains("acme-agents[bot]"), "{}", worker_msgs[0]);
+        assert!(worker_msgs[0].contains("alice"), "{}", worker_msgs[0]);
+    }
+
+    #[tokio::test]
+    async fn fallback_ready_paths_refuse_author_mismatch_on_routed_repo() {
+        let (_app, api) = start_app("acme-agents", &[REPO]).await;
+        let h = setup_with_app(merge_and_deploy(), &api, json!({})).await;
+        ticket_and_worker(&h, "1/1", Some(json!({"mergeOnly": true}))).await;
+        set_authored_pr(&h, REPO, 7, HEAD, json!({"__typename": "User", "login": "alice"}));
+
+        let r = pr_event(&h, ready(HEAD)).await;
+        assert_eq!(r["status"], "refused", "{r}");
+        assert_eq!(r["expectedAuthor"], "acme-agents[bot]");
+        assert_eq!(r["actualAuthor"], "alice");
+        assert!(to(&h, TICKET).is_empty(), "mergeOnly fallback must not wake ticket on author mismatch");
+    }
+
+    #[tokio::test]
+    async fn unverified_github_app_falls_back_on_opened_and_fails_closed_on_ready() {
+        let (app, api) = start_app("acme-agents", &[REPO]).await;
+        *app.fail_repo.lock().unwrap() = Some(500);
+        let gate_never =
+            json!({"delivery": {"steps": [{"id": "merge", "kind": "builtin", "gate": "never", "scope": "pr"}]}});
+        let h = setup_with_app(gate_never, &api, json!({})).await;
+        ticket_and_worker(&h, "1/1", Some(pr_format())).await;
+        set_authored_pr(&h, REPO, 7, HEAD, json!({"__typename": "User", "login": "alice"}));
+
+        let open = pr_event(&h, opened(HEAD)).await;
+        assert_eq!(open["status"], "ticket", "{open}");
+        assert!(
+            open["why"].as_str().unwrap().contains("could not verify whether the configured GitHub App routes"),
+            "{open}"
+        );
+
+        let rdy = pr_event(&h, ready(HEAD)).await;
+        assert_eq!(rdy["status"], "refused", "{rdy}");
+        assert!(
+            rdy["reason"].as_str().unwrap().contains("could not verify whether the configured GitHub App routes"),
+            "{rdy}"
+        );
+        assert!(cards(&h).is_empty());
+        assert_eq!(to(&h, TICKET).len(), 1, "ready refusal must not send a second wake to trigger inspan-merger");
+    }
+
+    #[tokio::test]
+    async fn non_routed_github_repo_gitlab_mr_and_loose_pr_are_unaffected() {
+        let (app, api) = start_app("acme-agents", &[REPO]).await;
+        let gl_host = "gitlab.acme.example";
+        let gl_path = "acme/platform/widgets";
+        let gl_key = format!("{gl_host}/{gl_path}");
+        let h = setup_with_app(merge_and_deploy(), &api, json!({"forges": {gl_host: {"kind": "gitlab"}}})).await;
+        ticket_and_worker(&h, "1/1", Some(pr_format())).await;
+
+        // 1. Non-routed GitHub repository (not in the App's installation).
+        let other_repo = "acme/gadgets";
+        set_authored_pr(&h, other_repo, 9, HEAD, json!({"__typename": "User", "login": "alice"}));
+        h.github.update_pr(other_repo, 9, json!({"body": GOOD.replace("Refs #41", "Refs acme/widgets#41")}));
+        let open_gh = pr_event(
+            &h,
+            json!({"event": "opened", "repo": other_repo, "pr": 9, "head": HEAD, "publishing": PUBLISHING, "checks": "pending"}),
+        )
+        .await;
+        assert_eq!(open_gh["status"], "open", "{open_gh}");
+        let rdy_gh = pr_event(&h, json!({"event": "ready", "repo": other_repo, "pr": 9, "head": HEAD})).await;
+        assert_eq!(rdy_gh["status"], "gated", "{rdy_gh}");
+        assert_eq!(app.app_calls.load(Ordering::SeqCst), 0, "non-routed repo should not query /app");
+
+        // 2. Tracked GitLab merge request on a fresh worker: never touches the GitHub App server.
+        let gl_worker = "mcp:gl-worker";
+        let mut th = thread(gl_worker, "idle", T0);
+        th["projectId"] = json!("proj:widgets");
+        h.fake.put(th);
+        h.wf(
+            TICKET,
+            "openChild",
+            json!({"role": "worker", "label": "#41 GL 1/1", "issue": "acme/widgets#41", "part": "1/1", "pr": pr_format()}),
+        )
+        .await;
+        h.wf(gl_worker, "join", json!({"parent": TICKET, "label": "#41 GL 1/1", "role": "worker"})).await;
+        let mut mr = gitlab_mr(HEAD, "mergeable");
+        mr["description"] = json!(GOOD.replace("Refs #41", "Refs acme/widgets#41"));
+        h.gitlab.set_mr(gl_host, gl_path, 5, mr);
+        h.gitlab.set_files(gl_host, gl_path, 5, &["src/lib.rs"]);
+        h.gitlab.set_pipeline(gl_host, gl_path, 5, "success");
+        let calls_before = app.repo_calls.load(Ordering::SeqCst);
+        let open_gl = h
+            .wf(
+                gl_worker,
+                "pr",
+                json!({"event": "opened", "repo": gl_key, "pr": 5, "head": HEAD, "publishing": PUBLISHING, "checks": "pending"}),
+            )
+            .await;
+        assert_eq!(open_gl["status"], "open", "{open_gl}");
+        let rdy_gl = h.wf(gl_worker, "pr", json!({"event": "ready", "repo": gl_key, "pr": 5, "head": HEAD})).await;
+        assert_eq!(rdy_gl["status"], "gated", "{rdy_gl}");
+        assert_eq!(app.repo_calls.load(Ordering::SeqCst), calls_before, "GitLab must not query GitHub App");
+
+        // 3. Unlinked loose PR report on a routed GitHub repository stays loose.
+        let solo = "mcp:solo";
+        h.fake.put(thread(solo, "idle", T0));
+        let issue_url = "https://github.com/acme/widgets/issues/99";
+        let code = format!("async () => wf.issue({{ url: '{issue_url}', title: 'Standalone fix' }})");
+        assert_eq!(result(&h.exec_as(solo, &code).await)["added"], true);
+        h.fake.set_prs(solo, vec![pull_request(REPO, 12, "open")]);
+        let loose = h.wf(solo, "pr", json!({"event": "opened", "repo": REPO, "pr": 12, "head": HEAD})).await;
+        assert_eq!(loose["status"], "loose", "{loose}");
+    }
+
+    #[tokio::test]
+    async fn rebind_during_opened_author_read_returns_superseded_without_polluting_new_ticket() {
+        let (_app, api) = start_app("acme-agents", &[REPO]).await;
+        let h = setup_with_app(merge_and_deploy(), &api, json!({})).await;
+        ticket_and_worker(&h, "1/1", Some(pr_format())).await;
+        let ticket2 = "mcp:ticket-2";
+        h.fake.put(thread(ticket2, "idle", T0));
+        h.wf(ticket2, "join", json!({"parent": BOARD, "label": "widgets#99", "role": "ticket"})).await;
+        h.wf(
+            ticket2,
+            "openChild",
+            json!({"role": "worker", "label": "#99 PR 1/1", "issue": "acme/widgets#99", "part": "1/1", "pr": pr_format()}),
+        )
+        .await;
+        set_authored_pr(&h, REPO, 7, HEAD, json!({"__typename": "Bot", "login": "acme-agents"}));
+        h.github.set_delay(std::time::Duration::from_millis(120));
+
+        let open_fut = pr_event(&h, opened(HEAD));
+        let rebind_fut = async {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            h.wf(WORKER, "join", json!({"parent": ticket2, "label": "#99 PR 1/1", "role": "worker"})).await;
+        };
+        let (open, ()) = tokio::join!(open_fut, rebind_fut);
+
+        assert_eq!(open["status"], "superseded", "{open}");
+        let ln = h.app.store.link_get(WORKER).unwrap().unwrap();
+        assert_eq!(ln.parent, ticket2);
+        assert!(ln.pr.is_none(), "stale opened must not attach PR #7 to the new ticket: {:?}", ln.pr);
+        assert!(to(&h, ticket2).is_empty());
+    }
+
+    #[tokio::test]
+    async fn ready_refuses_when_forge_read_fails_on_app_routed_repo() {
+        let (_app, api) = start_app("acme-agents", &[REPO]).await;
+        let gate_never =
+            json!({"delivery": {"steps": [{"id": "merge", "kind": "builtin", "gate": "never", "scope": "pr"}]}});
+        let h = setup_with_app(gate_never, &api, json!({})).await;
+        ticket_and_worker(&h, "1/1", Some(pr_format())).await;
+        set_authored_pr(&h, REPO, 7, HEAD, json!({"__typename": "User", "login": "alice"}));
+        h.github.fault(Rule::on("read").fail(Failure::refused("transient graphql error")));
+
+        let r = pr_event(&h, ready(HEAD)).await;
+
+        assert_eq!(r["status"], "refused", "{r}");
+        assert!(r["reason"].as_str().unwrap().contains("could not verify acme/widgets#7's author"), "{r}");
+        assert!(cards(&h).is_empty());
+        assert!(to(&h, TICKET).is_empty(), "unreadable author on routed repo must never send a merge gate to ticket");
+    }
+
+    #[tokio::test]
+    async fn mismatch_refusal_retires_existing_merge_card_and_blocks_wf_merge_and_advance() {
+        let (_app, api) = start_app("acme-agents", &[REPO]).await;
+        let h = setup(merge_and_deploy());
+        ticket_and_worker(&h, "1/1", Some(pr_format())).await;
+        set_authored_pr(&h, REPO, 7, HEAD, json!({"__typename": "User", "login": "alice"}));
+        assert_eq!(pr_event(&h, opened(HEAD)).await["status"], "open");
+        let gated = pr_event(&h, ready(HEAD)).await;
+        assert_eq!(gated["status"], "gated", "{gated}");
+        assert_eq!(cards(&h).len(), 1);
+
+        // Enable githubApp routing on live config reload while card + worker tracking exist.
+        let key_path = h.dir.path().join("agent-app.pem");
+        std::fs::write(&key_path, test_rsa_key()).unwrap();
+        let raw = json!({
+            "githubApp": GithubAppConfig {
+                app_id: AppId::Number(12345),
+                private_key_path: key_path,
+                installations: BTreeMap::new(),
+                api_url: Some(api),
+            }
+        });
+        std::fs::write(h.dir.path().join("inspan-config.json"), raw.to_string()).unwrap();
+        h.app.wf.reload_config().await.unwrap();
+
+        let merge_calls = || {
+            h.github.operations().into_iter().filter(|o| o == "mergePullRequest" || o == "enqueuePullRequest").count()
+        };
+
+        // 1. wf.merge refuses the tracked human-authored worker PR.
+        let merged = h.wf(TICKET, "merge", json!({"repo": REPO, "pr": 7, "head": HEAD, "method": "rebase"})).await;
+        assert_eq!(merged["status"], "refused", "{merged}");
+        assert!(merged["reason"].as_str().unwrap().contains("acme-agents[bot]"), "{merged}");
+        assert_eq!(merge_calls(), 0);
+
+        // 2. A pending MergeWait on that tracked worker PR is refused and retired by reconcile::advance.
+        h.app
+            .store
+            .merge_wait_put(&inspan::store::MergeWait {
+                repo: REPO.into(),
+                pr: 7,
+                head: HEAD.into(),
+                pull_request_id: h.github.pr(REPO, 7)["id"].as_str().unwrap_or("PR_7").into(),
+                method: Some("REBASE".into()),
+                thread: Some(TICKET.into()),
+                label: Some("widgets#41".into()),
+                merge_state: "CLEAN".into(),
+                at: T0.into(),
+                status: inspan::store::WaitStatus::Waiting,
+                approval: "ap1".into(),
+                failures: 0,
+                last_error: None,
+                advancing: None,
+            })
+            .unwrap();
+        h.app.wf.reconcile().await.unwrap();
+        assert_eq!(merge_calls(), 0, "reconcile::advance must not merge a misattributed worker PR");
+        assert!(h.app.store.merge_wait_get(REPO, 7).unwrap().is_none(), "stale MergeWait must be retired");
+
+        // 3. wf.pr ready refuses #7, retires its existing open merge card, and releases ln.pr.
+        let rdy = pr_event(&h, ready(HEAD)).await;
+        assert_eq!(rdy["status"], "refused", "{rdy}");
+        assert!(
+            cards(&h).iter().all(|c| c["kind"] != "gate"),
+            "existing merge gate card must be retired on mismatch refusal: {:?}",
+            cards(&h)
+        );
+        assert!(h.app.store.link_get(WORKER).unwrap().unwrap().pr.is_none());
+    }
+
+    #[tokio::test]
+    async fn unverified_opened_stays_provisional_and_allows_clean_primary_reopen() {
+        let (app, api) = start_app("acme-agents", &[REPO]).await;
+        *app.fail_repo.lock().unwrap() = Some(500);
+        let h = setup_with_app(merge_and_deploy(), &api, json!({})).await;
+        ticket_and_worker(&h, "1/1", Some(pr_format())).await;
+        set_authored_pr(&h, REPO, 7, HEAD, json!({"__typename": "User", "login": "alice"}));
+
+        // First opened hits 500: falls back to ticket without claiming ln.pr.
+        let first = pr_event(&h, opened(HEAD)).await;
+        assert_eq!(first["status"], "ticket", "{first}");
+        assert!(h.app.store.link_get(WORKER).unwrap().unwrap().pr.is_none(), "unverified opened must not claim ln.pr");
+
+        // App API recovers; checking #7 refuses it, and reopening #8 registers as primary PR.
+        *app.fail_repo.lock().unwrap() = None;
+        let refused = pr_event(&h, opened(HEAD)).await;
+        assert_eq!(refused["status"], "refused", "{refused}");
+        assert!(h.app.store.link_get(WORKER).unwrap().unwrap().pr.is_none());
+
+        set_authored_pr(&h, REPO, 8, HEAD, json!({"__typename": "Bot", "login": "acme-agents"}));
+        let reopened = pr_event(
+            &h,
+            json!({"event": "opened", "repo": REPO, "pr": 8, "head": HEAD, "publishing": PUBLISHING, "checks": "pending"}),
+        )
+        .await;
+        assert_eq!(reopened["status"], "open", "{reopened}");
+        assert_eq!(h.app.store.link_get(WORKER).unwrap().unwrap().pr.unwrap().number, 8);
+    }
+
+    #[tokio::test]
+    async fn same_parent_rejoin_during_opened_returns_superseded_without_attaching_pr() {
+        let (_app, api) = start_app("acme-agents", &[REPO]).await;
+        let h = setup_with_app(merge_and_deploy(), &api, json!({})).await;
+        ticket_and_worker(&h, "1/1", Some(pr_format())).await;
+        set_authored_pr(&h, REPO, 7, HEAD, json!({"__typename": "Bot", "login": "acme-agents"}));
+        let before = h.app.store.link_get(WORKER).unwrap().unwrap();
+        h.github.set_delay(std::time::Duration::from_millis(120));
+
+        let open_fut = pr_event(&h, opened(HEAD));
+        let rejoin_fut = async {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            h.wf(
+                WORKER,
+                "join",
+                json!({"parent": TICKET, "label": "#99 PR 1/1", "role": "worker", "issue": "acme/widgets#99"}),
+            )
+            .await;
+        };
+        let (open, ()) = tokio::join!(open_fut, rejoin_fut);
+
+        assert_eq!(open["status"], "superseded", "{open}");
+        let after = h.app.store.link_get(WORKER).unwrap().unwrap();
+        assert_eq!(after.parent, TICKET);
+        assert_eq!(after.opened_seq, before.opened_seq, "same-parent rejoin keeps opened_seq");
+        assert!(after.binding > before.binding, "same-parent rejoin increments binding");
+        assert!(after.pr.is_none(), "stale opened must not attach PR #7 to the new binding: {:?}", after.pr);
+    }
+
+    #[tokio::test]
+    async fn refusal_retires_retry_report_card_and_blocks_standalone_wf_merge_after_primary_cleared() {
+        let (_app, api) = start_app("acme-agents", &[REPO]).await;
+        let h = setup(merge_and_deploy());
+        ticket_and_worker(&h, "1/1", Some(pr_format())).await;
+        set_authored_pr(&h, REPO, 7, HEAD, json!({"__typename": "User", "login": "alice"}));
+        assert_eq!(pr_event(&h, opened(HEAD)).await["status"], "open");
+
+        // Enable githubApp routing, then let reconcile raise a merge-retry report card for a pending wait.
+        let key_path = h.dir.path().join("agent-app.pem");
+        std::fs::write(&key_path, test_rsa_key()).unwrap();
+        let raw = json!({
+            "githubApp": GithubAppConfig {
+                app_id: AppId::Number(12345),
+                private_key_path: key_path,
+                installations: BTreeMap::new(),
+                api_url: Some(api),
+            }
+        });
+        std::fs::write(h.dir.path().join("inspan-config.json"), raw.to_string()).unwrap();
+        h.app.wf.reload_config().await.unwrap();
+
+        h.app
+            .store
+            .merge_wait_put(&inspan::store::MergeWait {
+                repo: REPO.into(),
+                pr: 7,
+                head: HEAD.into(),
+                pull_request_id: h.github.pr(REPO, 7)["id"].as_str().unwrap_or("PR_7").into(),
+                method: Some("REBASE".into()),
+                thread: Some(TICKET.into()),
+                label: Some("widgets#41".into()),
+                merge_state: "CLEAN".into(),
+                at: T0.into(),
+                status: inspan::store::WaitStatus::Waiting,
+                approval: "ap1".into(),
+                failures: 0,
+                last_error: None,
+                advancing: None,
+            })
+            .unwrap();
+        h.app.wf.reconcile().await.unwrap();
+        assert!(
+            cards(&h).iter().any(|c| c["kind"] == "report"),
+            "reconcile failure creates a retry report card: {:?}",
+            cards(&h)
+        );
+
+        // wf.pr ready refuses #7: retires the retry report card, clears ln.pr, and retains refused provenance.
+        let rdy = pr_event(&h, ready(HEAD)).await;
+        assert_eq!(rdy["status"], "refused", "{rdy}");
+        assert!(cards(&h).is_empty(), "retry report card must be retired on mismatch refusal: {:?}", cards(&h));
+        assert!(h.app.store.link_get(WORKER).unwrap().unwrap().pr.is_none());
+
+        // Standalone wf.merge is STILL refused even after ln.pr was cleared.
+        let merged = h.wf(TICKET, "merge", json!({"repo": REPO, "pr": 7, "head": HEAD, "method": "rebase"})).await;
+        assert_eq!(merged["status"], "refused", "{merged}");
+        assert!(merged["reason"].as_str().unwrap().contains("acme-agents[bot]"), "{merged}");
+        let merge_calls =
+            h.github.operations().into_iter().filter(|o| o == "mergePullRequest" || o == "enqueuePullRequest").count();
+        assert_eq!(merge_calls, 0);
+    }
+
+    #[tokio::test]
+    async fn refusing_followup_mismatch_preserves_primary_worker_merge_gate() {
+        let (_app, api) = start_app("acme-agents", &[REPO]).await;
+        let h = setup_with_app(merge_and_deploy(), &api, json!({})).await;
+        ticket_and_worker(&h, "1/1", Some(pr_format())).await;
+        set_authored_pr(&h, REPO, 7, HEAD, json!({"__typename": "Bot", "login": "acme-agents"}));
+        assert_eq!(pr_event(&h, opened(HEAD)).await["status"], "open");
+        let gated = pr_event(&h, ready(HEAD)).await;
+        assert_eq!(gated["status"], "gated", "{gated}");
+        assert_eq!(gate_of(&h, WORKER).as_deref(), Some("merge"));
+        assert_eq!(cards(&h).len(), 1);
+
+        // Worker reports a human-authored follow-up PR #8 while #7 is waiting for merge approval.
+        set_authored_pr(&h, REPO, 8, HEAD, json!({"__typename": "User", "login": "alice"}));
+        let followup = pr_event(&h, json!({"event": "ready", "repo": REPO, "pr": 8, "head": HEAD})).await;
+        assert_eq!(followup["status"], "refused", "{followup}");
+
+        assert_eq!(gate_of(&h, WORKER).as_deref(), Some("merge"), "primary PR's worker merge gate must stay intact");
+        assert_eq!(cards(&h).len(), 1, "primary PR's merge card must stay open: {:?}", cards(&h));
+        let ln = h.app.store.link_get(WORKER).unwrap().unwrap();
+        assert_eq!(ln.pr.unwrap().number, 7);
+    }
+
+    #[tokio::test]
+    async fn refused_primary_with_followups_frees_primary_slot_and_preserves_followups() {
+        let (_app, api) = start_app("acme-agents", &[REPO]).await;
+        let h = setup(merge_and_deploy());
+        ticket_and_worker(&h, "1/1", Some(pr_format())).await;
+        set_authored_pr(&h, REPO, 7, HEAD, json!({"__typename": "User", "login": "alice"}));
+        set_authored_pr(&h, REPO, 8, HEAD, json!({"__typename": "Bot", "login": "acme-agents"}));
+
+        // Before githubApp is enabled, worker tracks primary #7 and follow-up #8.
+        assert_eq!(pr_event(&h, opened(HEAD)).await["status"], "open");
+        let mut ln = h.app.store.link_get(WORKER).unwrap().unwrap();
+        ln.pr.as_mut().unwrap().followups.push((REPO.into(), 8));
+        h.app.store.link_save(&ln).unwrap();
+
+        // Enable githubApp routing and refuse primary #7.
+        let key_path = h.dir.path().join("agent-app.pem");
+        std::fs::write(&key_path, test_rsa_key()).unwrap();
+        let raw = json!({
+            "githubApp": GithubAppConfig {
+                app_id: AppId::Number(12345),
+                private_key_path: key_path,
+                installations: BTreeMap::new(),
+                api_url: Some(api),
+            }
+        });
+        std::fs::write(h.dir.path().join("inspan-config.json"), raw.to_string()).unwrap();
+        h.app.wf.reload_config().await.unwrap();
+
+        let refused = pr_event(&h, ready(HEAD)).await;
+        assert_eq!(refused["status"], "refused", "{refused}");
+        let mid = h.app.store.link_get(WORKER).unwrap().unwrap().pr.unwrap();
+        assert!(mid.primary_refused, "primary slot must be released while keeping followups: {mid:?}");
+        assert_eq!(mid.followups, vec![(REPO.to_string(), 8)]);
+
+        // Reopen App-authored #9: claims the primary slot cleanly (not as a follow-up) and preserves #8.
+        set_authored_pr(&h, REPO, 9, HEAD, json!({"__typename": "Bot", "login": "acme-agents"}));
+        let reopened = pr_event(
+            &h,
+            json!({"event": "opened", "repo": REPO, "pr": 9, "head": HEAD, "publishing": PUBLISHING, "checks": "pending"}),
+        )
+        .await;
+        assert_eq!(reopened["status"], "open", "{reopened}");
+        let after = h.app.store.link_get(WORKER).unwrap().unwrap().pr.unwrap();
+        assert_eq!(after.number, 9);
+        assert!(!after.primary_refused);
+        assert_eq!(after.followups, vec![(REPO.to_string(), 8)]);
+    }
+
+    #[tokio::test]
+    async fn reconcile_advance_aborts_when_app_switches_and_ready_refuses_mid_read() {
+        let (_app_a, api_a) = start_app("acme-app-a", &[REPO]).await;
+        let (_app_b, api_b) = start_app("acme-app-b", &[REPO]).await;
+        let h = setup_with_app(merge_and_deploy(), &api_a, json!({})).await;
+        ticket_and_worker(&h, "1/1", Some(pr_format())).await;
+        set_authored_pr(&h, REPO, 7, HEAD, json!({"__typename": "Bot", "login": "acme-app-a"}));
+        assert_eq!(pr_event(&h, opened(HEAD)).await["status"], "open");
+
+        h.app
+            .store
+            .merge_wait_put(&inspan::store::MergeWait {
+                repo: REPO.into(),
+                pr: 7,
+                head: HEAD.into(),
+                pull_request_id: h.github.pr(REPO, 7)["id"].as_str().unwrap_or("PR_7").into(),
+                method: Some("REBASE".into()),
+                thread: Some(TICKET.into()),
+                label: Some("widgets#41".into()),
+                merge_state: "CLEAN".into(),
+                at: T0.into(),
+                status: inspan::store::WaitStatus::Waiting,
+                approval: "ap1".into(),
+                failures: 0,
+                last_error: None,
+                advancing: None,
+            })
+            .unwrap();
+
+        // Delay GitHub reads so reconcile::advance is in flight on its author view while we switch to App B
+        // and refuse PR #7 via wf.pr ready.
+        h.github.set_delay(std::time::Duration::from_millis(120));
+        let key_path = h.dir.path().join("agent-app.pem");
+        let rec_fut = h.app.wf.reconcile();
+        let switch_and_refuse = async {
+            // Let reconcile finish its initial view (~120ms) and enter advance's author view.
+            tokio::time::sleep(std::time::Duration::from_millis(160)).await;
+            let raw = json!({
+                "githubApp": GithubAppConfig {
+                    app_id: AppId::Number(67890),
+                    private_key_path: key_path,
+                    installations: BTreeMap::new(),
+                    api_url: Some(api_b),
+                }
+            });
+            std::fs::write(h.dir.path().join("inspan-config.json"), raw.to_string()).unwrap();
+            h.app.wf.reload_config().await.unwrap();
+            h.github.set_delay(std::time::Duration::ZERO);
+            pr_event(&h, ready(HEAD)).await
+        };
+        let (rec, rdy) = tokio::join!(rec_fut, switch_and_refuse);
+        rec.unwrap();
+        assert_eq!(rdy["status"], "refused", "{rdy}");
+        assert_eq!(rdy["expectedAuthor"], "acme-app-b[bot]", "{rdy}");
+        let merge_calls =
+            h.github.operations().into_iter().filter(|o| o == "mergePullRequest" || o == "enqueuePullRequest").count();
+        assert_eq!(merge_calls, 0, "reconcile::advance must abort merge after concurrent App switch and refusal");
+    }
+
+    #[tokio::test]
+    async fn ticket_rejoin_during_ready_returns_superseded_without_opening_gate() {
+        let (_app, api) = start_app("acme-agents", &[REPO]).await;
+        let h = setup_with_app(merge_and_deploy(), &api, json!({})).await;
+        ticket_and_worker(&h, "1/1", Some(pr_format())).await;
+        set_authored_pr(&h, REPO, 7, HEAD, json!({"__typename": "Bot", "login": "acme-agents"}));
+        assert_eq!(pr_event(&h, opened(HEAD)).await["status"], "open");
+
+        h.github.set_delay(std::time::Duration::from_millis(120));
+        let ready_fut = pr_event(&h, ready(HEAD));
+        let rejoin_ticket = async {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            h.wf(
+                TICKET,
+                "join",
+                json!({"parent": BOARD, "label": "widgets#99", "role": "ticket", "issue": "acme/widgets#99"}),
+            )
+            .await;
+        };
+        let (rdy, ()) = tokio::join!(ready_fut, rejoin_ticket);
+
+        assert_eq!(rdy["status"], "superseded", "{rdy}");
+        assert!(
+            cards(&h).is_empty(),
+            "superseded ready must not open a merge card under the new ticket: {:?}",
+            cards(&h)
+        );
+        assert_eq!(gate_of(&h, TICKET), None);
+        assert_eq!(gate_of(&h, WORKER), None);
+    }
+
+    #[tokio::test]
+    async fn updated_on_refused_primary_is_refused_and_does_not_reclaim_primary_slot() {
+        let (_app, api) = start_app("acme-agents", &[REPO]).await;
+        let h = setup(merge_and_deploy());
+        ticket_and_worker(&h, "1/1", Some(pr_format())).await;
+        set_authored_pr(&h, REPO, 7, HEAD, json!({"__typename": "User", "login": "alice"}));
+        assert_eq!(pr_event(&h, opened(HEAD)).await["status"], "open");
+        let mut ln = h.app.store.link_get(WORKER).unwrap().unwrap();
+        ln.pr.as_mut().unwrap().followups.push((REPO.into(), 8));
+        h.app.store.link_save(&ln).unwrap();
+
+        let key_path = h.dir.path().join("agent-app.pem");
+        std::fs::write(&key_path, test_rsa_key()).unwrap();
+        let raw = json!({
+            "githubApp": GithubAppConfig {
+                app_id: AppId::Number(12345),
+                private_key_path: key_path,
+                installations: BTreeMap::new(),
+                api_url: Some(api),
+            }
+        });
+        std::fs::write(h.dir.path().join("inspan-config.json"), raw.to_string()).unwrap();
+        h.app.wf.reload_config().await.unwrap();
+
+        assert_eq!(pr_event(&h, ready(HEAD)).await["status"], "refused");
+        assert!(h.app.store.link_get(WORKER).unwrap().unwrap().pr.unwrap().primary_refused);
+
+        // Sending wf.pr updated for the refused human PR #7 must be refused and keep primary_refused = true.
+        set_authored_pr(&h, REPO, 7, MOVED, json!({"__typename": "User", "login": "alice"}));
+        let upd = pr_event(&h, json!({"event": "updated", "repo": REPO, "pr": 7, "head": MOVED})).await;
+        assert_eq!(upd["status"], "refused", "{upd}");
+        let mid = h.app.store.link_get(WORKER).unwrap().unwrap().pr.unwrap();
+        assert!(mid.primary_refused, "updated on refused primary must not reclaim primary slot: {mid:?}");
+        assert_eq!(mid.followups, vec![(REPO.to_string(), 8)]);
+
+        // Reopening App-authored #9 still claims the primary slot cleanly.
+        set_authored_pr(&h, REPO, 9, MOVED, json!({"__typename": "Bot", "login": "acme-agents"}));
+        let reopened = pr_event(
+            &h,
+            json!({"event": "opened", "repo": REPO, "pr": 9, "head": MOVED, "publishing": PUBLISHING, "checks": "pending"}),
+        )
+        .await;
+        assert_eq!(reopened["status"], "open", "{reopened}");
+        let after = h.app.store.link_get(WORKER).unwrap().unwrap().pr.unwrap();
+        assert_eq!(after.number, 9);
+        assert!(!after.primary_refused);
+    }
+
+    #[tokio::test]
+    async fn refusal_during_unconfirmed_queue_request_cannot_resurrect_dropped_answer() {
+        let (_app_a, api_a) = start_app("acme-app-a", &[REPO]).await;
+        let (_app_b, api_b) = start_app("acme-app-b", &[REPO]).await;
+        let h = setup_with_app(merge_and_deploy(), &api_a, json!({})).await;
+        let mut fmt = pr_format();
+        fmt["method"] = json!("rebase");
+        ticket_and_worker(&h, "1/1", Some(fmt)).await;
+        set_authored_pr(&h, REPO, 7, HEAD, json!({"__typename": "Bot", "login": "acme-app-a"}));
+        h.github.update_pr(REPO, 7, json!({"isMergeQueueEnabled": true, "mergeStateStatus": "CLEAN"}));
+        assert_eq!(pr_event(&h, opened(HEAD)).await["status"], "open");
+        let card = pr_event(&h, ready(HEAD)).await["card"].as_str().unwrap().to_string();
+
+        // Pause enqueuePullRequest with a deterministic gate and fail with Failure::down so merge_read hits Landed::Unconfirmed -> hold.
+        let gate = inspan::fake::Gate::new();
+        h.github.fault(Rule::on("enqueuePullRequest").gate(&gate));
+        h.github.fault(Rule::on("enqueuePullRequest").fail(Failure::down("connection reset")));
+        let key_path = h.dir.path().join("agent-app.pem");
+        let answer_fut = h.app.wf.answer(&card, "merge");
+        let refuse_mid_enqueue = async {
+            gate.arrived().await;
+            let raw = json!({
+                "githubApp": GithubAppConfig {
+                    app_id: AppId::Number(67890),
+                    private_key_path: key_path,
+                    installations: BTreeMap::new(),
+                    api_url: Some(api_b),
+                }
+            });
+            std::fs::write(h.dir.path().join("inspan-config.json"), raw.to_string()).unwrap();
+            h.app.wf.reload_config().await.unwrap();
+            let rdy = pr_event(&h, ready(HEAD)).await;
+            gate.release();
+            rdy
+        };
+        let (ans, rdy) = tokio::join!(answer_fut, refuse_mid_enqueue);
+        let ans = ans.unwrap();
+        assert_eq!(rdy["status"], "refused", "{rdy}");
+        assert_eq!(ans["merge"]["status"], "refused", "unconfirmed queue after refusal must refuse: {ans}");
+        assert_eq!(
+            h.app.store.meta_get("merge_answer:acme/widgets#7").unwrap(),
+            None,
+            "dropped answer must not be resurrected"
+        );
+        assert!(h.app.store.merge_wait_get(REPO, 7).unwrap().is_none(), "no MergeWait may be recorded after refusal");
+    }
+
+    #[tokio::test]
+    async fn worker_gate_tracks_owning_pr_across_followup_fallback_and_primary_refusal() {
+        let (_app, api) = start_app("acme-agents", &[REPO]).await;
+        let h = setup(merge_and_deploy());
+        ticket_and_worker(&h, "1/1", Some(pr_format())).await;
+        set_authored_pr(&h, REPO, 7, HEAD, json!({"__typename": "User", "login": "alice"}));
+        set_authored_pr(&h, REPO, 8, HEAD, json!({"__typename": "User", "login": "alice"}));
+
+        // Open primary #7, then send ready for follow-up #8 on ticket fallback -> sets worker merge gate for #8.
+        assert_eq!(pr_event(&h, opened(HEAD)).await["status"], "open");
+        let fu_ready = pr_event(&h, json!({"event": "ready", "repo": REPO, "pr": 8, "head": HEAD})).await;
+        assert_eq!(fu_ready["status"], "ticket", "{fu_ready}");
+        let wl = h.app.store.link_get(WORKER).unwrap().unwrap();
+        assert_eq!(wl.gate.as_deref(), Some("merge"));
+        assert_eq!(wl.worker_gate_pr, Some((REPO.to_string(), 8)));
+
+        // Enable githubApp routing. Refusing primary #7 must NOT clear #8's worker merge gate.
+        let key_path = h.dir.path().join("agent-app.pem");
+        std::fs::write(&key_path, test_rsa_key()).unwrap();
+        let raw = json!({
+            "githubApp": GithubAppConfig {
+                app_id: AppId::Number(12345),
+                private_key_path: key_path,
+                installations: BTreeMap::new(),
+                api_url: Some(api),
+            }
+        });
+        std::fs::write(h.dir.path().join("inspan-config.json"), raw.to_string()).unwrap();
+        h.app.wf.reload_config().await.unwrap();
+
+        assert_eq!(pr_event(&h, ready(HEAD)).await["status"], "refused");
+        let after_primary = h.app.store.link_get(WORKER).unwrap().unwrap();
+        assert_eq!(after_primary.gate.as_deref(), Some("merge"), "refusing #7 must keep #8's merge gate");
+        assert_eq!(after_primary.worker_gate_pr, Some((REPO.to_string(), 8)));
+
+        // Refusing follow-up #8 DOES clear #8's worker merge gate.
+        assert_eq!(
+            pr_event(&h, json!({"event": "ready", "repo": REPO, "pr": 8, "head": HEAD})).await["status"],
+            "refused"
+        );
+        let after_followup = h.app.store.link_get(WORKER).unwrap().unwrap();
+        assert_eq!(after_followup.gate, None, "refusing #8 must clear its merge gate");
+        assert_eq!(after_followup.worker_gate_pr, None);
+    }
+
+    #[tokio::test]
+    async fn provisional_opened_persists_worker_provenance_for_standalone_wf_merge() {
+        let (app, api) = start_app("acme-agents", &[REPO]).await;
+        *app.fail_repo.lock().unwrap() = Some(500);
+        let h = setup_with_app(merge_and_deploy(), &api, json!({})).await;
+        ticket_and_worker(&h, "1/1", Some(pr_format())).await;
+        set_authored_pr(&h, REPO, 7, HEAD, json!({"__typename": "User", "login": "alice"}));
+
+        let open = pr_event(&h, opened(HEAD)).await;
+        assert_eq!(open["status"], "ticket", "{open}");
+        assert!(h.app.store.link_get(WORKER).unwrap().unwrap().pr.is_none(), "provisional opened leaves ln.pr unset");
+
+        // App API recovers; standalone wf.merge from the ticket must STILL enforce authorship.
+        *app.fail_repo.lock().unwrap() = None;
+        let merged = h.wf(TICKET, "merge", json!({"repo": REPO, "pr": 7, "head": HEAD, "method": "rebase"})).await;
+        assert_eq!(merged["status"], "refused", "{merged}");
+        assert!(merged["reason"].as_str().unwrap().contains("acme-agents[bot]"), "{merged}");
+        let merge_calls =
+            h.github.operations().into_iter().filter(|o| o == "mergePullRequest" || o == "enqueuePullRequest").count();
+        assert_eq!(merge_calls, 0);
+    }
+
+    #[tokio::test]
+    async fn reconcile_advance_refuses_when_author_read_returns_different_pr_node_id() {
+        let (_app, api) = start_app("acme-agents", &[REPO]).await;
+        let h = setup_with_app(merge_and_deploy(), &api, json!({})).await;
+        ticket_and_worker(&h, "1/1", Some(pr_format())).await;
+        set_authored_pr(&h, REPO, 7, HEAD, json!({"__typename": "Bot", "login": "acme-agents"}));
+        assert_eq!(pr_event(&h, opened(HEAD)).await["status"], "open");
+        let orig_id = h.github.pr(REPO, 7)["id"].as_str().unwrap().to_string();
+
+        h.app
+            .store
+            .merge_wait_put(&inspan::store::MergeWait {
+                repo: REPO.into(),
+                pr: 7,
+                head: HEAD.into(),
+                pull_request_id: orig_id,
+                method: Some("REBASE".into()),
+                thread: Some(TICKET.into()),
+                label: Some("widgets#41".into()),
+                merge_state: "CLEAN".into(),
+                at: T0.into(),
+                status: inspan::store::WaitStatus::Waiting,
+                approval: "ap1".into(),
+                failures: 0,
+                last_error: None,
+                advancing: None,
+            })
+            .unwrap();
+
+        // After reconcile's initial view succeeds with orig_id, swap the PR node ID before advance's author read.
+        h.github.set_delay(std::time::Duration::from_millis(120));
+        let rec_fut = h.app.wf.reconcile();
+        let swap_node = async {
+            tokio::time::sleep(std::time::Duration::from_millis(130)).await;
+            h.github.update_pr(REPO, 7, json!({"id": "PR_DIFFERENT_REPO_NODE"}));
+        };
+        let (rec, ()) = tokio::join!(rec_fut, swap_node);
+        rec.unwrap();
+
+        let merge_calls =
+            h.github.operations().into_iter().filter(|o| o == "mergePullRequest" || o == "enqueuePullRequest").count();
+        assert_eq!(merge_calls, 0, "reconcile::advance must refuse when author read returns a different PR node ID");
+        assert!(h.app.store.merge_wait_get(REPO, 7).unwrap().is_none(), "mismatched node ID wait must be retired");
+    }
+
+    #[tokio::test]
+    async fn relay_false_ready_fallback_returns_superseded_when_ticket_rejoins_mid_read() {
+        let (_app, api) = start_app("acme-agents", &[REPO]).await;
+        let h = setup_with_app(
+            merge_and_deploy(),
+            &api,
+            json!({"roles": {"ticket": {"children": {"worker": {"relay": false}}}}}),
+        )
+        .await;
+        ticket_and_worker(&h, "1/1", Some(pr_format())).await;
+        set_authored_pr(&h, REPO, 7, HEAD, json!({"__typename": "Bot", "login": "acme-agents"}));
+
+        let gate = inspan::fake::Gate::new();
+        h.github.fault(Rule::on("read").call(1).gate(&gate));
+        let ready_fut = pr_event(&h, ready(HEAD));
+        let rejoin_ticket = async {
+            gate.arrived().await;
+            h.wf(
+                TICKET,
+                "join",
+                json!({"parent": BOARD, "label": "widgets#99", "role": "ticket", "issue": "acme/widgets#99"}),
+            )
+            .await;
+            gate.release();
+        };
+        let (rdy, ()) = tokio::join!(ready_fut, rejoin_ticket);
+
+        assert_eq!(rdy["status"], "superseded", "{rdy}");
+        assert!(to(&h, TICKET).is_empty(), "superseded relay:false fallback must not deliver to rejoined ticket");
+        assert_eq!(gate_of(&h, WORKER), None);
+    }
+
+    #[tokio::test]
+    async fn followup_ready_body_naming_primary_pr_still_tracks_followup_gate_ownership() {
+        let (_app, api) = start_app("acme-agents", &[REPO]).await;
+        let h = setup(merge_and_deploy());
+        ticket_and_worker(&h, "1/1", Some(pr_format())).await;
+        set_authored_pr(&h, REPO, 7, HEAD, json!({"__typename": "User", "login": "alice"}));
+        set_authored_pr(&h, REPO, 8, HEAD, json!({"__typename": "User", "login": "alice"}));
+
+        assert_eq!(pr_event(&h, opened(HEAD)).await["status"], "open");
+        // Follow-up #8's body explicitly links primary #7 too, so card_pr() would see two PRs and return None.
+        let fu_ready = pr_event(
+            &h,
+            json!({
+                "event": "ready",
+                "repo": REPO,
+                "pr": 8,
+                "head": HEAD,
+                "body": "Follows up on https://github.com/acme/widgets/pull/7"
+            }),
+        )
+        .await;
+        assert_eq!(fu_ready["status"], "ticket", "{fu_ready}");
+        let wl = h.app.store.link_get(WORKER).unwrap().unwrap();
+        assert_eq!(wl.gate.as_deref(), Some("merge"));
+        assert_eq!(wl.worker_gate_pr, Some((REPO.to_string(), 8)));
+
+        // Enable githubApp: refusing primary #7 keeps #8's gate; refusing #8 clears it.
+        let key_path = h.dir.path().join("agent-app.pem");
+        std::fs::write(&key_path, test_rsa_key()).unwrap();
+        let raw = json!({
+            "githubApp": GithubAppConfig {
+                app_id: AppId::Number(12345),
+                private_key_path: key_path,
+                installations: BTreeMap::new(),
+                api_url: Some(api),
+            }
+        });
+        std::fs::write(h.dir.path().join("inspan-config.json"), raw.to_string()).unwrap();
+        h.app.wf.reload_config().await.unwrap();
+
+        assert_eq!(pr_event(&h, ready(HEAD)).await["status"], "refused");
+        assert_eq!(gate_of(&h, WORKER).as_deref(), Some("merge"));
+        assert_eq!(
+            pr_event(&h, json!({"event": "ready", "repo": REPO, "pr": 8, "head": HEAD})).await["status"],
+            "refused"
+        );
+        assert_eq!(gate_of(&h, WORKER), None);
+    }
+
+    #[tokio::test]
+    async fn ready_returns_superseded_when_github_app_reloads_mid_read() {
+        let (_app_a, api_a) = start_app("acme-app-a", &[REPO]).await;
+        let (_app_b, api_b) = start_app("acme-app-b", &[REPO]).await;
+        let h = setup_with_app(merge_and_deploy(), &api_a, json!({})).await;
+        ticket_and_worker(&h, "1/1", Some(pr_format())).await;
+        set_authored_pr(&h, REPO, 7, HEAD, json!({"__typename": "Bot", "login": "acme-app-a"}));
+        assert_eq!(pr_event(&h, opened(HEAD)).await["status"], "open");
+
+        let gate = inspan::fake::Gate::new();
+        h.github.fault(Rule::on("read").call(1).gate(&gate));
+        let key_path = h.dir.path().join("agent-app.pem");
+        let ready_fut = pr_event(&h, ready(HEAD));
+        let reload_app = async {
+            gate.arrived().await;
+            let raw = json!({
+                "githubApp": GithubAppConfig {
+                    app_id: AppId::Number(67890),
+                    private_key_path: key_path,
+                    installations: BTreeMap::new(),
+                    api_url: Some(api_b),
+                }
+            });
+            std::fs::write(h.dir.path().join("inspan-config.json"), raw.to_string()).unwrap();
+            h.app.wf.reload_config().await.unwrap();
+            gate.release();
+        };
+        let (rdy, ()) = tokio::join!(ready_fut, reload_app);
+
+        assert_eq!(rdy["status"], "superseded", "{rdy}");
+        assert!(cards(&h).is_empty(), "stale App A read must not open a merge card after reload to App B");
+        assert_eq!(gate_of(&h, TICKET), None);
+    }
+
+    #[tokio::test]
+    async fn app_reload_during_in_flight_enqueue_preserves_unconfirmed_observation() {
+        let (_app_a, api_a) = start_app("acme-app-a", &[REPO]).await;
+        let (_app_b, api_b) = start_app("acme-app-b", &[REPO]).await;
+        let h = setup_with_app(merge_and_deploy(), &api_a, json!({})).await;
+        let mut fmt = pr_format();
+        fmt["method"] = json!("rebase");
+        ticket_and_worker(&h, "1/1", Some(fmt)).await;
+        set_authored_pr(&h, REPO, 7, HEAD, json!({"__typename": "Bot", "login": "acme-app-a"}));
+        h.github.update_pr(REPO, 7, json!({"isMergeQueueEnabled": true, "mergeStateStatus": "CLEAN"}));
+        assert_eq!(pr_event(&h, opened(HEAD)).await["status"], "open");
+        let card = pr_event(&h, ready(HEAD)).await["card"].as_str().unwrap().to_string();
+
+        let gate = inspan::fake::Gate::new();
+        h.github.fault(Rule::on("enqueuePullRequest").gate(&gate));
+        h.github.fault(Rule::on("enqueuePullRequest").fail(Failure::down("connection reset")));
+        let key_path = h.dir.path().join("agent-app.pem");
+        let answer_fut = h.app.wf.answer(&card, "merge");
+        let reload_only = async {
+            gate.arrived().await;
+            let raw = json!({
+                "githubApp": GithubAppConfig {
+                    app_id: AppId::Number(67890),
+                    private_key_path: key_path,
+                    installations: BTreeMap::new(),
+                    api_url: Some(api_b),
+                }
+            });
+            std::fs::write(h.dir.path().join("inspan-config.json"), raw.to_string()).unwrap();
+            h.app.wf.reload_config().await.unwrap();
+            gate.release();
+        };
+        let (ans, ()) = tokio::join!(answer_fut, reload_only);
+        let ans = ans.unwrap();
+        assert_eq!(
+            ans["merge"]["status"], "waiting",
+            "unconfirmed submitted queue request must preserve observation: {ans}"
+        );
+        assert_eq!(ans["merge"]["unconfirmed"], true, "{ans}");
+        let wait = h.app.store.merge_wait_get(REPO, 7).unwrap().expect("WaitStatus::Sent must stay recorded");
+        assert_eq!(wait.status, inspan::store::WaitStatus::Sent);
+    }
+
+    #[tokio::test]
+    async fn reconcile_advance_after_in_flight_refusal_does_not_recreate_retry_report() {
+        let (_app_a, api_a) = start_app("acme-app-a", &[REPO]).await;
+        let (_app_b, api_b) = start_app("acme-app-b", &[REPO]).await;
+        let h = setup_with_app(merge_and_deploy(), &api_a, json!({})).await;
+        ticket_and_worker(&h, "1/1", Some(pr_format())).await;
+        set_authored_pr(&h, REPO, 7, HEAD, json!({"__typename": "Bot", "login": "acme-app-a"}));
+        assert_eq!(pr_event(&h, opened(HEAD)).await["status"], "open");
+        let orig_id = h.github.pr(REPO, 7)["id"].as_str().unwrap().to_string();
+
+        h.app
+            .store
+            .merge_wait_put(&inspan::store::MergeWait {
+                repo: REPO.into(),
+                pr: 7,
+                head: HEAD.into(),
+                pull_request_id: orig_id,
+                method: Some("REBASE".into()),
+                thread: Some(TICKET.into()),
+                label: Some("widgets#41".into()),
+                merge_state: "CLEAN".into(),
+                at: T0.into(),
+                status: inspan::store::WaitStatus::Waiting,
+                approval: "ap1".into(),
+                failures: 2,
+                last_error: None,
+                advancing: None,
+            })
+            .unwrap();
+
+        let gate = inspan::fake::Gate::new();
+        h.github.fault(Rule::on("mergePullRequest").gate(&gate));
+        h.github.fault(Rule::on("mergePullRequest").fail(Failure::refused("branch protection failed")));
+        let key_path = h.dir.path().join("agent-app.pem");
+        let rec_fut = h.app.wf.reconcile();
+        let refuse_in_flight = async {
+            gate.arrived().await;
+            let raw = json!({
+                "githubApp": GithubAppConfig {
+                    app_id: AppId::Number(67890),
+                    private_key_path: key_path,
+                    installations: BTreeMap::new(),
+                    api_url: Some(api_b),
+                }
+            });
+            std::fs::write(h.dir.path().join("inspan-config.json"), raw.to_string()).unwrap();
+            h.app.wf.reload_config().await.unwrap();
+            let rdy = pr_event(&h, ready(HEAD)).await;
+            gate.release();
+            rdy
+        };
+        let (rec, rdy) = tokio::join!(rec_fut, refuse_in_flight);
+        rec.unwrap();
+        assert_eq!(rdy["status"], "refused", "{rdy}");
+        assert!(
+            cards(&h).is_empty(),
+            "in-flight merge failure after refusal must not recreate a retry report card: {:?}",
+            cards(&h)
+        );
+        assert!(h.app.store.merge_wait_get(REPO, 7).unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn relay_false_ready_fallback_returns_superseded_on_mid_read_adoption() {
+        let (_app, api) = start_app("acme-agents", &[REPO]).await;
+        let h = setup_with_app(
+            merge_and_deploy(),
+            &api,
+            json!({"roles": {"ticket": {"children": {"worker": {"relay": false}}}}}),
+        )
+        .await;
+        ticket_and_worker(&h, "1/1", Some(pr_format())).await;
+        let heir = "mcp:heir";
+        h.fake.put(thread(heir, "idle", T0));
+        h.wf(heir, "join", json!({"parent": BOARD, "label": "widgets#41 heir", "role": "ticket"})).await;
+        set_authored_pr(&h, REPO, 7, HEAD, json!({"__typename": "Bot", "login": "acme-agents"}));
+
+        let gate = inspan::fake::Gate::new();
+        h.github.fault(Rule::on("read").call(1).gate(&gate));
+        let ready_fut = pr_event(&h, ready(HEAD));
+        let adopt_fut = async {
+            gate.arrived().await;
+            h.wf(heir, "adopt", json!({"from": TICKET})).await;
+            gate.release();
+        };
+        let (rdy, ()) = tokio::join!(ready_fut, adopt_fut);
+
+        assert_eq!(rdy["status"], "superseded", "{rdy}");
+        assert!(to(&h, heir).is_empty(), "superseded fallback ready must not wake adopting ticket");
+        assert_eq!(gate_of(&h, WORKER), None);
+    }
+
+    #[tokio::test]
+    async fn opened_superseded_by_app_enable_mid_read_leaves_primary_slot_unset() {
+        let (_app, api) = start_app("acme-agents", &[REPO]).await;
+        let h = setup(merge_and_deploy());
+        ticket_and_worker(&h, "1/1", Some(pr_format())).await;
+        set_authored_pr(&h, REPO, 7, HEAD, json!({"__typename": "User", "login": "alice"}));
+
+        let gate = inspan::fake::Gate::new();
+        h.github.fault(Rule::on("read").call(1).gate(&gate));
+        let key_path = h.dir.path().join("agent-app.pem");
+        std::fs::write(&key_path, test_rsa_key()).unwrap();
+        let open_fut = pr_event(&h, opened(HEAD));
+        let enable_app = async {
+            gate.arrived().await;
+            let raw = json!({
+                "githubApp": GithubAppConfig {
+                    app_id: AppId::Number(12345),
+                    private_key_path: key_path,
+                    installations: BTreeMap::new(),
+                    api_url: Some(api),
+                }
+            });
+            std::fs::write(h.dir.path().join("inspan-config.json"), raw.to_string()).unwrap();
+            h.app.wf.reload_config().await.unwrap();
+            gate.release();
+        };
+        let (open, ()) = tokio::join!(open_fut, enable_app);
+
+        assert_eq!(open["status"], "superseded", "{open}");
+        assert!(
+            h.app.store.link_get(WORKER).unwrap().unwrap().pr.is_none(),
+            "superseded opened must not occupy ln.pr before policy check"
+        );
+
+        // Replacement App-authored #8 opens cleanly as primary PR.
+        set_authored_pr(&h, REPO, 8, HEAD, json!({"__typename": "Bot", "login": "acme-agents"}));
+        let open8 = pr_event(
+            &h,
+            json!({"event": "opened", "repo": REPO, "pr": 8, "head": HEAD, "publishing": PUBLISHING, "checks": "pending"}),
+        )
+        .await;
+        assert_eq!(open8["status"], "open", "{open8}");
+        assert_eq!(h.app.store.link_get(WORKER).unwrap().unwrap().pr.unwrap().number, 8);
+    }
+
+    #[tokio::test]
+    async fn reconcile_advance_policy_switch_mid_read_resets_advancing_without_revoking_live_approval() {
+        let (_app_a, api_a) = start_app("acme-app-a", &[REPO]).await;
+        let (_app_b, api_b) = start_app("acme-app-b", &[REPO]).await;
+        let h = setup_with_app(merge_and_deploy(), &api_a, json!({})).await;
+        ticket_and_worker(&h, "1/1", Some(pr_format())).await;
+        // Authored by App B, so App A's author read returns a mismatch, while operator switches to App B mid-read.
+        set_authored_pr(&h, REPO, 7, HEAD, json!({"__typename": "Bot", "login": "acme-app-b"}));
+        let orig_id = h.github.pr(REPO, 7)["id"].as_str().unwrap().to_string();
+        h.app.store.meta_set("worker_pr_provenance:acme/widgets#7", T0).unwrap();
+        h.app
+            .store
+            .merge_wait_put(&inspan::store::MergeWait {
+                repo: REPO.into(),
+                pr: 7,
+                head: HEAD.into(),
+                pull_request_id: orig_id,
+                method: Some("REBASE".into()),
+                thread: Some(TICKET.into()),
+                label: Some("widgets#41".into()),
+                merge_state: "CLEAN".into(),
+                at: T0.into(),
+                status: inspan::store::WaitStatus::Waiting,
+                approval: "ap1".into(),
+                failures: 0,
+                last_error: None,
+                advancing: None,
+            })
+            .unwrap();
+
+        // Gate the 1st `read` call (advance's author view; reconcile's initial batch read is op `reconcile`).
+        let gate = inspan::fake::Gate::new();
+        h.github.fault(Rule::on("read").call(1).gate(&gate));
+        let key_path = h.dir.path().join("agent-app.pem");
+        let rec_fut = h.app.wf.reconcile();
+        let switch_to_b = async {
+            gate.arrived().await;
+            let raw = json!({
+                "githubApp": GithubAppConfig {
+                    app_id: AppId::Number(67890),
+                    private_key_path: key_path,
+                    installations: BTreeMap::new(),
+                    api_url: Some(api_b),
+                }
+            });
+            std::fs::write(h.dir.path().join("inspan-config.json"), raw.to_string()).unwrap();
+            h.app.wf.reload_config().await.unwrap();
+            gate.release();
+        };
+        let (rec, ()) = tokio::join!(rec_fut, switch_to_b);
+        rec.unwrap();
+
+        // Stale App A mismatch must NOT revoke or retire the live wait; advancing is reset for the next pass.
+        let wait = h.app.store.merge_wait_get(REPO, 7).unwrap().expect("live wait must survive stale-policy error");
+        assert_eq!(wait.advancing, None, "advancing must reset so next reconcile checks under App B");
+        assert!(cards(&h).is_empty(), "stale App A mismatch must not raise a failure report card: {:?}", cards(&h));
+    }
+
+    #[tokio::test]
+    async fn wf_merge_reports_merged_after_manual_maintainer_merge_at_requested_head() {
+        let (_app, api) = start_app("acme-agents", &[REPO]).await;
+        let h = setup_with_app(merge_and_deploy(), &api, json!({})).await;
+        ticket_and_worker(&h, "1/1", Some(pr_format())).await;
+        set_authored_pr(&h, REPO, 7, HEAD, json!({"__typename": "User", "login": "alice"}));
+        h.app.store.meta_set("worker_pr_provenance:acme/widgets#7", T0).unwrap();
+        h.github.update_pr(REPO, 7, json!({"state": "MERGED", "mergeCommit": {"oid": MOVED}}));
+
+        let merged = h.wf(TICKET, "merge", json!({"repo": REPO, "pr": 7, "head": HEAD, "method": "rebase"})).await;
+        assert_eq!(merged["status"], "merged", "completed manual merge must report merged, not refused: {merged}");
+        assert_eq!(merged["commit"], MOVED, "{merged}");
+    }
+
+    #[tokio::test]
+    async fn fallback_ready_refuses_closed_pr_instead_of_opening_merge_gate() {
+        let (_app, api) = start_app("acme-agents", &[REPO]).await;
+        let h = setup_with_app(
+            merge_and_deploy(),
+            &api,
+            json!({"roles": {"ticket": {"children": {"worker": {"relay": false}}}}}),
+        )
+        .await;
+        ticket_and_worker(&h, "1/1", Some(pr_format())).await;
+        set_authored_pr(&h, REPO, 7, HEAD, json!({"__typename": "User", "login": "alice"}));
+        h.github.update_pr(REPO, 7, json!({"state": "CLOSED"}));
+
+        let rdy = pr_event(&h, ready(HEAD)).await;
+        assert_eq!(rdy["status"], "refused", "{rdy}");
+        assert!(rdy["reason"].as_str().unwrap().contains("closed"), "{rdy}");
+        assert!(to(&h, TICKET).is_empty(), "closed PR on fallback ready must not open a merge gate on ticket");
+        assert_eq!(gate_of(&h, WORKER), None);
+    }
+
+    #[tokio::test]
+    async fn opened_fallback_superseded_by_app_enable_leaves_primary_slot_unset() {
+        let (_app, api) = start_app("acme-agents", &[REPO]).await;
+        let h = setup(merge_and_deploy());
+        ticket_and_worker(&h, "1/1", Some(pr_format())).await;
+        set_authored_pr(&h, REPO, 7, HEAD, json!({"__typename": "User", "login": "alice"}));
+
+        // no_ci opened hits opened_fallback -> Wf::send; enable githubApp mid-read so Wf::send supersedes atomically.
+        let gate = inspan::fake::Gate::new();
+        h.github.fault(Rule::on("read").call(1).gate(&gate));
+        let key_path = h.dir.path().join("agent-app.pem");
+        std::fs::write(&key_path, test_rsa_key()).unwrap();
+        let mut op = opened(HEAD);
+        op["checks"] = json!("none");
+        let open_fut = pr_event(&h, op);
+        let enable_app = async {
+            gate.arrived().await;
+            let raw = json!({
+                "githubApp": GithubAppConfig {
+                    app_id: AppId::Number(12345),
+                    private_key_path: key_path,
+                    installations: BTreeMap::new(),
+                    api_url: Some(api),
+                }
+            });
+            std::fs::write(h.dir.path().join("inspan-config.json"), raw.to_string()).unwrap();
+            h.app.wf.reload_config().await.unwrap();
+            gate.release();
+        };
+        let (open, ()) = tokio::join!(open_fut, enable_app);
+
+        assert_eq!(open["status"], "superseded", "{open}");
+        assert!(
+            h.app.store.link_get(WORKER).unwrap().unwrap().pr.is_none(),
+            "superseded opened_fallback must never leave PR #7 in ln.pr"
+        );
+        assert!(to(&h, TICKET).is_empty());
+    }
+
+    #[tokio::test]
+    async fn opened_fallback_adopted_by_closed_ticket_supersedes_without_claiming_slot() {
+        let h = setup(merge_and_deploy());
+        ticket_and_worker(&h, "1/1", Some(pr_format())).await;
+        set_authored_pr(&h, REPO, 7, HEAD, json!({"__typename": "User", "login": "alice"}));
+
+        let heir = "mcp:heir-closed";
+        h.fake.put(thread(heir, "idle", T0));
+        let gate = inspan::fake::Gate::new();
+        h.github.fault(Rule::on("read").call(1).gate(&gate));
+        let mut op = opened(HEAD);
+        op["checks"] = json!("none");
+        let open_fut = pr_event(&h, op);
+        let adopt_and_close = async {
+            gate.arrived().await;
+            h.wf(heir, "join", json!({"parent": BOARD, "label": "widgets#41 heir", "role": "ticket"})).await;
+            h.wf(heir, "adopt", json!({"from": TICKET})).await;
+            h.wf(heir, "send", json!({"kind": "handoff", "body": "ticket closed before fallback finished"})).await;
+            gate.release();
+        };
+        let (open, ()) = tokio::join!(open_fut, adopt_and_close);
+
+        assert_eq!(open["status"], "superseded", "{open}");
+        assert!(
+            h.app.store.link_get(WORKER).unwrap().unwrap().pr.is_none(),
+            "adopted-by-closed-ticket opened_fallback must not claim the primary PR slot"
+        );
+        assert!(to(&h, heir).is_empty(), "closed adopting ticket must not be woken");
+    }
+
+    #[tokio::test]
+    async fn opened_fallback_releases_config_lock_before_t3_wake() {
+        let h = setup(merge_and_deploy());
+        ticket_and_worker(&h, "1/1", Some(pr_format())).await;
+        let worker2 = "mcp:worker-2";
+        let mut th2 = thread(worker2, "idle", T0);
+        th2["projectId"] = json!("proj:widgets");
+        h.fake.put(th2);
+        h.wf(
+            worker2,
+            "join",
+            json!({"parent": TICKET, "label": "#41 PR 2/2", "role": "worker", "issue": "acme/widgets#41", "part": "2/2"}),
+        )
+        .await;
+        let brief = h.app.store.link_get(WORKER).unwrap().unwrap().brief;
+        h.app
+            .store
+            .link_edit(worker2, |l| {
+                l.brief = brief.clone();
+                true
+            })
+            .unwrap();
+        set_authored_pr(&h, REPO, 7, HEAD, json!({"__typename": "User", "login": "alice"}));
+        set_authored_pr(&h, REPO, 8, HEAD, json!({"__typename": "User", "login": "alice"}));
+
+        let read1_gate = inspan::fake::Gate::new();
+        let read2_gate = inspan::fake::Gate::new();
+        let send_gate = inspan::fake::Gate::new();
+        h.github.fault(Rule::on("read").pr(REPO, 7).gate(&read1_gate));
+        h.github.fault(Rule::on("read").pr(REPO, 8).gate(&read2_gate));
+        h.fake.fault(Rule::on("t3_thread_send").call(1).gate(&send_gate));
+
+        let mut op1 = opened(HEAD);
+        op1["checks"] = json!("none");
+        let mut op2 = opened(HEAD);
+        op2["pr"] = json!(8);
+
+        let open1_fut = pr_event(&h, op1);
+        let open2_fut = h.wf(worker2, "pr", op2);
+        let reload_during_wake = async {
+            tokio::join!(read1_gate.arrived(), read2_gate.arrived());
+            read1_gate.release();
+            send_gate.arrived().await;
+            read2_gate.release();
+            for _ in 0..32 {
+                tokio::task::yield_now().await;
+            }
+            tokio::time::timeout(std::time::Duration::from_secs(5), h.app.wf.reload_config())
+                .await
+                .expect("reload_config must not block behind a second PR report waiting on self.lock during a T3 wake")
+                .unwrap();
+            send_gate.release();
+        };
+        let (open1, open2, ()) = tokio::join!(open1_fut, open2_fut, reload_during_wake);
+
+        assert_eq!(open1["status"], "ticket", "{open1}");
+        assert_eq!(open2["status"], "open", "{open2}");
+        assert_eq!(h.app.store.link_get(WORKER).unwrap().unwrap().pr.as_ref().map(|p| p.number), Some(7));
+        assert_eq!(h.app.store.link_get(worker2).unwrap().unwrap().pr.as_ref().map(|p| p.number), Some(8));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn contended_typesafe_key_save_does_not_block_pr_opened_or_workflow_calls() {
+        let h = setup(merge_and_deploy());
+        ticket_and_worker(&h, "1/1", Some(pr_format())).await;
+        set_authored_pr(&h, REPO, 7, HEAD, json!({"__typename": "User", "login": "alice"}));
+
+        let managed = h.app.wf.managed_key_path();
+        std::fs::create_dir_all(managed.parent().unwrap()).unwrap();
+        let lock_path = managed.with_file_name(".typesafe-api-key.inspan-lock");
+        let held = std::fs::File::create(&lock_path).unwrap();
+        held.lock().unwrap();
+
+        let wf = h.app.wf.clone();
+        let save = tokio::spawn(async move {
+            wf.set_typesafe_key(inspan::typesafe_key::TypesafeKeyBody { key: "tsk-TEST-SYNTHETIC-LOCK".into() }).await
+        });
+
+        // Wait until set_typesafe_key is holding config_lock on the blocking file lock.
+        let mut config_lock_held = false;
+        for _ in 0..40 {
+            if tokio::time::timeout(std::time::Duration::from_millis(50), h.app.wf.reload_config()).await.is_err() {
+                config_lock_held = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(config_lock_held, "set_typesafe_key should hold config_lock while waiting on the key lock");
+
+        let open = tokio::time::timeout(std::time::Duration::from_secs(5), pr_event(&h, opened(HEAD)))
+            .await
+            .expect("wf.pr opened must not block while config_lock is held by a TypeSafe key save");
+        assert_eq!(open["status"], "open", "{open}");
+
+        let note = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            h.wf(WORKER, "send", json!({"kind": "note", "body": "still responsive"})),
+        )
+        .await
+        .expect("workflow calls must not stall behind a contended TypeSafe key save");
+        assert_eq!(note["delivery"], "noted", "{note}");
+
+        held.unlock().unwrap();
+        save.await.unwrap().unwrap();
+    }
+}

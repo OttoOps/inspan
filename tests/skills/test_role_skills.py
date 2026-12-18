@@ -857,6 +857,42 @@ class WorkProfileTests(unittest.TestCase):
         self.assertIn("filing a tracked follow-up issue", worker)
         self.assertIn("credit restrictions", worker)
 
+    def test_agent_pr_authorship_is_enforced_across_skills_and_docs(self):
+        worker = self.flat((SKILLS / "inspan-worker" / "procedure.md").read_text())
+        merger = self.flat((SKILLS / "inspan-merger" / "SKILL.md").read_text())
+        ticket = self.flat((SKILLS / "inspan-ticket" / "SKILL.md").read_text())
+        globals_doc = self.flat(self.globals_md)
+        app_doc = self.flat((ROOT / "docs" / "src" / "github-app.md").read_text())
+
+        for token in ("App-routed `gh pr create`", "Never use T3's `pull_request_create` tool",
+                      "`expectedAuthor` vs `actualAuthor`", "On non-routed GitHub repositories",
+                      "inspan github-app token --repo <owner>/<name> --read-only >/dev/null",
+                      "INSPAN_REQUIRE_GITHUB_APP=1 gh pr create --repo <owner>/<name>",
+                      "`GH_TOKEN`, `GITHUB_TOKEN`, and `GH_REPO` are unset", "X-OAuth-Scopes", "inconclusive",
+                      "`superseded`:", "stop before creating the PR and send a `blocker`"):
+            self.assertIn(token, worker)
+        self.assertGreaterEqual(worker.count("`superseded`:"), 2, "both opened and ready must document superseded")
+        self.assertIn("App-routed `gh pr create`", merger)
+        self.assertIn("configured GitHub App's bot", merger)
+        for token in ("--json author,state,isDraft,headRefOid",
+                      "explicitly authorizes workers to open PRs with App-routed `gh pr create`",
+                      "The user explicitly requests App-routed `gh pr create`",
+                      "verify `author` is the configured App bot before opening any merge gate"):
+            self.assertIn(token, ticket)
+        self.assertIn("expectedAuthor", self.catalog_rs)
+        self.assertIn("actualAuthor", self.catalog_rs)
+        self.assertIn('| \\"superseded\\"', self.catalog_rs)
+        self.assertIn("expectedAuthor", globals_doc)
+        self.assertIn("## Pull request authorship", (ROOT / "docs" / "src" / "github-app.md").read_text())
+        self.assertIn("pull_request_create", app_doc)
+
+        checked_src = [ROOT / "src" / name for name in
+                       ("wf_pr.rs", "github_app.rs", "github_host.rs", "codehost.rs", "catalog.rs")]
+        for path in [*ROLE_FILES, *checked_src]:
+            text = path.read_text()
+            for identity in ("ottoops-agents", "potto007"):
+                self.assertNotIn(identity, text, f"{path.relative_to(ROOT)} hardcodes {identity}")
+
 
 if __name__ == "__main__":
     unittest.main()

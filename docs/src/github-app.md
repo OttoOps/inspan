@@ -864,3 +864,59 @@ its `gh` refuses the commands that would print your token, and the commands
 the link does not route run with your own login, as
 [Route agents through the App](#route-agents-through-the-app) describes, the
 same as a worker's.
+
+## Pull request authorship
+
+GitHub does not allow a pull request's author to submit an Approve or
+Request changes review on their own pull request. When an agent opens a
+worker PR on a repository routed through `githubApp`, the PR must be
+authored by the configured App's bot (`<slug>[bot]`), not by the
+maintainer's personal GitHub account.
+
+Two PR-creation paths exist inside T3 Code:
+
+- **App-routed `gh pr create` (required for routed GitHub repositories).**
+  Running `INSPAN_REQUIRE_GITHUB_APP=1 gh pr create --repo <owner>/<name> ...`
+  in an agent session pins the target repository, forces Inspan's `gh` shim
+  to fail closed if App routing cannot run (instead of passing through to
+  ordinary `gh`), mints an installation token for the configured App, and
+  opens the PR as `<slug>[bot]`. The worker then calls `link_pull_request`
+  so T3 Code tracks the PR.
+- **T3's `pull_request_create` tool (bypasses the shim).** T3 Code's own
+  `pull_request_create` tool uses T3's personal GitHub credentials rather
+  than Inspan's `gh` shim, attributing the PR to the maintainer's account.
+  For App-routed GitHub repositories, the `inspan-ticket` split approval
+  and launch brief carry the user's explicit authorization to open worker
+  PRs with App-routed `gh pr create`, and `inspan-worker` forbids
+  `pull_request_create` on those repositories. Non-routed GitHub
+  repositories and other forges preserve their existing PR-creation path.
+
+As a backstop before merge, [`wf.pr`](globals.md#wfpr) checks the PR's
+recorded forge author against the configured App's slug (from `GET /app`)
+on every GitHub repository the App's installation reaches:
+
+- On `opened`, a mismatch returns `status: "refused"` with `expectedAuthor`,
+  `actualAuthor`, and `reason`, skips recording the misattributed PR on the
+  worker link (and releases any matching primary PR slot, open merge cards,
+  or pending merge approvals), skips moving the issue to In review, and
+  records a handled note in the ticket digest.
+- On `ready` (including reconcile retries and fallback paths such as
+  `gate: "never"`, `no_ci`, `mergeOnly`, follow-up PRs, and `relay: false`),
+  Inspan resolves the App policy before reading the PR, retires any open
+  merge cards and pending merge approvals on mismatch, and returns
+  `status: "refused"` before opening a human merge card or handing off to
+  `inspan-merger`'s autonomous merge path. `wf.merge` and reconcile's merge
+  advancement also recheck authorship for tracked worker PRs and board
+  merge answers before submitting a merge or queue entry.
+- If `githubApp` is configured and Inspan cannot verify whether the
+  repository is routed, cannot read the App's slug, or cannot read the PR's
+  author on a routed repository, `opened` stays provisional (without
+  claiming the worker link's primary PR slot) and falls back to `ticket`,
+  while `ready` fails closed with `status: "refused"`.
+- Non-routed GitHub repositories (no `githubApp` configured, or an
+  installation that does not include the repository), GitLab merge requests,
+  and unlinked loose PR reports keep their existing behavior.
+
+When a mismatch occurs, either close the misattributed PR and reopen it
+from the worker with App-routed `gh pr create` (after confirming `gh`
+routes through the App), or have a maintainer review and merge it manually.

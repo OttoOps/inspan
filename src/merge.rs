@@ -243,7 +243,9 @@ impl Wf {
             advancing: None,
         };
         if let Some(rec) = at.answer {
-            self.store.bind_merge_wait(rec, &wait)?;
+            if !self.store.bind_merge_wait(rec, &wait)? {
+                return Ok(None);
+            }
         } else if !self.store.put_standalone_wait(&wait)? {
             return Ok(None);
         }
@@ -272,23 +274,41 @@ impl Wf {
 
     async fn merge_once(&self, at: &Attempt<'_>, prior: &Seen) -> Result<Option<Value>> {
         let (out, kind) = (at.out, at.kind);
-        let pr = match self.view_settled(at.r, at.answer).await? {
+        let app_before = self.config().github_app.clone();
+        let refused_before = self.store.meta_get(&crate::wf_pr::refused_author_key(&out.repo, out.pr))?;
+        let detail = match self.view_settled(at.r, at.answer).await? {
             Viewed::Refused(e) => return Ok(Some(out.refused(e))),
             Viewed::NotFound => return Ok(Some(out.refused(format!("{}#{} is not a {kind}", out.repo, out.pr)))),
-            Viewed::Found(d) => d.change,
+            Viewed::Found(d) => d,
         };
+        let checked_author = detail.change.state == State::Open
+            && at.r.forge == Forge::Github
+            && app_before.is_some()
+            && (at.answer.is_some() || self.is_tracked_worker_pr(&out.repo, out.pr)?);
+        if checked_author && let Err(why) = self.verify_pr_author_for(at.r, detail.author.as_ref()).await {
+            return Ok(Some(out.refused(why)));
+        }
+        let pr = detail.change;
         let advisory = match pr.head == out.head {
             true => pr.checks.as_ref().map(|c| c.advisory.clone()).unwrap_or_default(),
             false => Vec::new(),
         };
-        let mut v = self.merge_read(at, prior, pr).await?;
+        let mut v = self.merge_read(at, prior, pr, app_before, refused_before, checked_author).await?;
         if let Some(v) = v.as_mut().filter(|_| !advisory.is_empty()) {
             v["advisory"] = json!(advisory);
         }
         Ok(v)
     }
 
-    async fn merge_read(&self, at: &Attempt<'_>, prior: &Seen, pr: Change) -> Result<Option<Value>> {
+    async fn merge_read(
+        &self,
+        at: &Attempt<'_>,
+        prior: &Seen,
+        pr: Change,
+        app_before: Option<crate::config::GithubAppConfig>,
+        refused_before: Option<String>,
+        checked_author: bool,
+    ) -> Result<Option<Value>> {
         let (r, out, kind) = (at.r, at.out, at.kind);
         let forge = r.forge.name();
         let head = out.head.as_str();
@@ -333,12 +353,62 @@ impl Wf {
         if let Some(reason) = initial_refusal(&pr, &ready, kind) {
             return Ok(Some(out.refused(reason)));
         }
-        let hold = async |status: WaitStatus, done: &(dyn Fn(String) -> Value + Sync)| {
+        let check_live = |check_app: bool| -> Result<Result<(), Option<&'static str>>> {
+            if let Some(rec) = at.answer
+                && !self
+                    .answered_get(&out.repo, out.pr)?
+                    .is_some_and(|cur| cur.card == rec.card && cur.head == rec.head)
+            {
+                return Ok(Err(Some("the merge approval was withdrawn before merge")));
+            }
+            if r.forge == Forge::Github {
+                if self.store.meta_get(&crate::wf_pr::refused_author_key(&out.repo, out.pr))? != refused_before {
+                    return Ok(Err(Some("the pull request author was refused before merge")));
+                }
+                if check_app {
+                    let app_now = self.config().github_app.clone();
+                    let tracked_now = at.answer.is_some() || self.is_tracked_worker_pr(&out.repo, out.pr)?;
+                    let app_changed = app_now != app_before && (checked_author || tracked_now);
+                    let newly_tracked = !checked_author && app_now.is_some() && tracked_now;
+                    if app_changed || newly_tracked {
+                        return Ok(Err(None));
+                    }
+                }
+            }
+            Ok(Ok(()))
+        };
+        {
             let _g = self.lock.lock().await;
+            match check_live(true)? {
+                Ok(()) => {}
+                Err(Some(why)) => return Ok(Some(out.refused(why))),
+                Err(None) => return Ok(None),
+            }
+        }
+        let hold = async |status: WaitStatus, after_submit: bool, done: &(dyn Fn(String) -> Value + Sync)| {
+            let _g = self.lock.lock().await;
+            // Once a queue/merge request has been submitted (`WaitStatus::Sent`), keep observing it even
+            // if `githubApp` config reloaded mid-flight; only an explicit withdrawal/refusal stops tracking.
+            let check_app = !(after_submit && status == WaitStatus::Sent);
+            match check_live(check_app)? {
+                Ok(()) => {}
+                Err(Some(why)) => return Ok::<_, anyhow::Error>(Some(out.refused(why))),
+                Err(None) if after_submit => {
+                    return Ok(Some(out.refused(
+                        "the GitHub App configuration changed while submitting the merge; check authorship and retry",
+                    )));
+                }
+                Err(None) => return Ok(None),
+            }
             Ok::<_, anyhow::Error>(self.record(at, prior, id, state, status)?.map(done))
         };
         let sent = async |position: &Option<u64>| {
             let _g = self.lock.lock().await;
+            match check_live(false)? {
+                Ok(()) => {}
+                Err(Some(why)) => return Ok::<_, anyhow::Error>(Some(out.refused(why))),
+                Err(None) => {}
+            }
             let approval = match self.record(at, prior, id, state, WaitStatus::Sent)? {
                 Some(a) => Some(a),
                 None => self
@@ -351,15 +421,25 @@ impl Wf {
         };
 
         if pr.queue && pr.queued {
-            return hold(WaitStatus::Sent, &|a| out.with("queued", json!({"position": pr.position, "approval": a})))
-                .await;
+            return hold(WaitStatus::Sent, false, &|a| {
+                out.with("queued", json!({"position": pr.position, "approval": a}))
+            })
+            .await;
         }
         if ready != Ready::Yes {
-            return hold(WaitStatus::Waiting, &|a| out.with("waiting", json!({"mergeState": state, "approval": a})))
-                .await;
+            return hold(WaitStatus::Waiting, false, &|a| {
+                out.with("waiting", json!({"mergeState": state, "approval": a}))
+            })
+            .await;
         }
         let may_schedule = pr.queue || matches!(r.forge, Forge::Gitlab { .. });
         if may_schedule && let Some(rec) = at.answer {
+            let _g = self.lock.lock().await;
+            match check_live(true)? {
+                Ok(()) => {}
+                Err(Some(why)) => return Ok(Some(out.refused(why))),
+                Err(None) => return Ok(None),
+            }
             self.answered_put(&Answered { enqueuing: true, ..rec.clone() })?;
         }
         let method = at.method.clone().or_else(|| pr.method.clone()).unwrap_or_else(|| "MERGE".into());
@@ -373,13 +453,13 @@ impl Wf {
         match self.landed(at, landed).await? {
             Landed::Changed(e) | Landed::Refused(e) => Ok(Some(out.refused(e))),
             Landed::Unconfirmed(e) => {
-                hold(WaitStatus::Sent, &|a| {
+                hold(WaitStatus::Sent, true, &|a| {
                     out.with("waiting", json!({"mergeState": state, "approval": a, "unconfirmed": true, "reason": e}))
                 })
                 .await
             }
             Landed::Waiting(e) if pr.queue || can_wait(&pr) => {
-                hold(WaitStatus::Waiting, &|a| {
+                hold(WaitStatus::Waiting, true, &|a| {
                     out.with("waiting", json!({"mergeState": state, "approval": a, "reason": e}))
                 })
                 .await

@@ -16,7 +16,8 @@ pub struct Reloaded {
 impl Wf {
     pub async fn reload_config(&self) -> Result<Reloaded> {
         let _g = self.config_lock.lock().await;
-        self.reload_locked()
+        let pub_g = self.config_publish_lock.lock().await;
+        self.reload_locked(&pub_g)
     }
 
     pub async fn reload_workflow(&self) -> Reloaded {
@@ -28,7 +29,7 @@ impl Wf {
         Reloaded { restart: Vec::new() }
     }
 
-    pub(crate) fn reload_locked(&self) -> Result<Reloaded> {
+    pub(crate) fn reload_locked(&self, pub_g: &tokio::sync::MutexGuard<'_, ()>) -> Result<Reloaded> {
         let path = self.config_path();
         let mut next: Config = Document::read(&path)
             .and_then(|file| Ok(file.config()?))
@@ -38,7 +39,7 @@ impl Wf {
         let flow_changed = flow_inputs(&prev) != flow_inputs(&next);
         let next = Arc::new(next);
         self.activity.apply_config_change(&prev, &next, || {
-            self.config.send_replace(next.clone());
+            self.publish_config_locked(pub_g, next.clone());
         });
         if flow_changed {
             self.store.flow_written_or_retry();
