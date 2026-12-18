@@ -9,7 +9,7 @@ import { doneTickets } from "../panes/activity";
 import { activityHash, tabFromHash } from "../panes/Finished";
 import { readyCount } from "../panes/queue";
 import { QueueLead } from "../panes/QueueLead";
-import { useSnoozeSplit } from "../panes/snooze";
+import { useDueCount } from "../panes/attention";
 import type { BoardStoreState } from "../store/store";
 import type { PrefStorage } from "../theme/prefs";
 
@@ -151,7 +151,7 @@ export function saveView(id: ViewId, storage: PrefStorage | null): void {
 }
 
 function ViewTab({ v, selected, onPick }: { v: ViewSpec; selected: boolean; onPick: (e: MouseEvent<HTMLButtonElement>) => void }) {
-  const awake = useSnoozeSplit().awake?.length ?? 0;
+  const awake = useDueCount();
   const n = useBoard((s) => (s.board ? v.count(s.board, s, awake) : 0));
   return (
     <button

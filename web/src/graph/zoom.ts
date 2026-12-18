@@ -367,7 +367,7 @@ function zoomWord(n: GraphNode, g: ZGroup, c: Ctx): string {
   if (t && !t.done) {
     if (isWatcher(t) && g.live) return inherited(g.live.rows);
     const cards = (t.thread && c.d.needs.get(t.thread)) || [];
-    return ticketPill(t, cards, ticketState(t, cards))[1];
+    return ticketPill(t, cards, ticketState(t, cards), (t.thread && c.d.waits.get(t.thread)) || [])[1];
   }
   const w = graphState(n, c)[1];
   return w.charAt(0).toUpperCase() + w.slice(1);

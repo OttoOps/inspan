@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { hmAt, ymdhm } from "../shell/time";
-import { useBoard } from "../store/react";
+import { useAttention } from "./attention";
+
+export { isSnoozed, wakeAt } from "./attention";
 
 const MIN_MS = 60000;
 const HOUR_MS = 60 * MIN_MS;
-const MAX_TIMER_MS = 2 ** 31 - 1;
 const MORNING = 9;
 export const READY_WHEN_MAX = 500;
 
@@ -20,36 +21,9 @@ export interface SnoozePreset {
   until: (now: number) => number;
 }
 
-export function wakeAt(card: Pick<PlacedCard, "snoozedUntil">): number | null {
-  const t = Date.parse(card.snoozedUntil ?? "");
-  return Number.isFinite(t) ? t : null;
-}
-
-export function isSnoozed(card: Pick<PlacedCard, "snoozedUntil">, now: number): boolean {
-  const t = wakeAt(card);
-  return t !== null && t > now;
-}
-
-export function splitSnoozed(cards: readonly PlacedCard[], now: number): { awake: readonly PlacedCard[]; snoozed: PlacedCard[] } {
-  if (!cards.some((c) => isSnoozed(c, now))) return { awake: cards, snoozed: [] };
-  const awake: PlacedCard[] = [];
-  const snoozed: PlacedCard[] = [];
-  for (const c of cards) (isSnoozed(c, now) ? snoozed : awake).push(c);
-  snoozed.sort((a, b) => (wakeAt(a) ?? 0) - (wakeAt(b) ?? 0));
-  return { awake, snoozed };
-}
-
 export function useSnoozeSplit(): SnoozeSplit {
-  const cards = useBoard((s) => s.board?.cards);
-  const [tick, setTick] = useState(0);
-  const split = useMemo<SnoozeSplit>(() => (cards ? splitSnoozed(cards, Date.now()) : { awake: undefined, snoozed: [] }), [cards, tick]);
-  const next = split.snoozed.length ? Math.min(...split.snoozed.map((c) => wakeAt(c) ?? Infinity)) : Infinity;
-  useEffect(() => {
-    if (next === Infinity) return;
-    const t = window.setTimeout(() => setTick((n) => n + 1), Math.min(MAX_TIMER_MS, Math.max(0, next - Date.now()) + 1));
-    return () => window.clearTimeout(t);
-  }, [next, tick]);
-  return split;
+  const a = useAttention();
+  return useMemo(() => (a ? { awake: a.awake, snoozed: a.snoozed } : { awake: undefined, snoozed: [] }), [a]);
 }
 
 export function tomorrowAt(now: number, hour = MORNING): number {

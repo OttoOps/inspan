@@ -306,7 +306,7 @@ export function stateWord(t: Ticket, st: TicketState): string {
   return st === "fail" && t.status === "stuck" ? "stuck" : WORDS[st];
 }
 
-export function ticketPill(t: Ticket, cards: readonly PlacedCard[], st: TicketState): [MarkState, string] {
+export function ticketPill(t: Ticket, cards: readonly PlacedCard[], st: TicketState, snoozed: readonly PlacedCard[] = []): [MarkState, string] {
   if (st === "need") return cards.some((c) => FAIL_KINDS.has(c.kind)) ? ["fail", "Blocked"] : ["need", "Needs you"];
   if (st === "pause" || t.paused) return ["pause", "Paused"];
   if (st === "fail") return ["fail", t.status === "stuck" ? "Stuck" : "Failed"];
@@ -320,6 +320,7 @@ export function ticketPill(t: Ticket, cards: readonly PlacedCard[], st: TicketSt
   if (live.some((v) => v === "ready" || v === "queued")) return ["pr-green", "Ready"];
   if (live.some((v) => kind(v) === "blocked")) return ["alert", "Attention"];
   if (live.some((v) => kind(v) === "review")) return ["pr-review", "In review"];
+  if (snoozed.length) return ["wait", "Snoozed"];
   if (st === "wait") return ["wait", "Waiting"];
   return ["idle", "Idle"];
 }

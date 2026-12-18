@@ -35,6 +35,7 @@ import { focusStop } from "../layout/rowNav";
 import { ROOM_EVENT, layoutTop } from "../layout/stackedDispatch";
 import { usePaneSlot } from "../layout/paneSlot";
 import { singleKey } from "../shell/keys";
+import { useAttention } from "./attention";
 import { fromLocalInput, localInput, READY_WHEN_MAX, snoozePresets, tomorrowAt, tooLong, useSnoozeSplit, wakeAt, wakeText } from "./snooze";
 import { DictBox, MicButton, useDictSlot, useDictSlots, useOptionalDictation, useOptionalDictSnapshot } from "../voice/Voice";
 
@@ -2309,18 +2310,20 @@ export function useNeedsYouHold(): boolean {
 }
 
 export function useNeedsYouSummary(): PaneSummary {
-  const all = useSnoozeSplit().awake;
+  const a = useAttention();
   const refused = useBoard((s) => s.notices.filter((n) => n.tone === "fail").length);
   const filter = useBoardFilter();
   return useMemo(() => {
-    if (!all) return { count: null, text: "Loading", urgency: null };
-    const cards = all.filter(filter.card);
-    const count = filter.count(cards.length, all.length);
+    if (!a) return { count: null, text: "Loading", urgency: null };
+    const cards = a.due.filter(filter.card);
+    const count = filter.count(cards.length, a.due.length);
     if (refused > 0) return { count, text: `${refused} to check`, urgency: "blocker" };
     const blockers = cards.filter(isFail).length;
     if (blockers > 0) return { count, text: blockers === 1 ? "1 blocker" : `${blockers} blockers`, urgency: "blocker" };
     if (cards.length > 0) return { count, text: "Waiting", urgency: "gate" };
-    if (all.length > 0) return { count, text: "None match", urgency: null };
+    if (a.due.length > 0) return { count, text: "None match", urgency: null };
+    const pending = a.pending.filter(filter.card).length;
+    if (pending > 0) return { count, text: pending === 1 ? "1 reply pending" : `${pending} replies pending`, urgency: null };
     return { count, text: "All clear", urgency: "clear" };
-  }, [all, filter, refused]);
+  }, [a, filter, refused]);
 }

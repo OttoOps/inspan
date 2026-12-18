@@ -13,7 +13,7 @@ import { FullProvider } from "../panes/FullMessage";
 import { InspectProvider, subjectElement, useInspector } from "../panes/inspect";
 import { FOCUS_KEY, TriageFocusContext, type TriageFocus } from "../layout/triageFocus";
 import { useShowFinished } from "../panes/Finished";
-import { useSnoozeSplit } from "../panes/snooze";
+import { useDueCount } from "../panes/attention";
 import { TICKET_SHOW_KEY, useTixBy } from "../panes/IssuesInProgress";
 import { REPLY_SLOT, restoreJumpFocus, showAllFor, snoozedHeadFor } from "../panes/NeedsYou";
 import { TIX_BY_WORD, type TixBy } from "../panes/issues";
@@ -302,7 +302,7 @@ function Shell({ initialPrefs, storage, themes, openVsx, themeSessions, reveal, 
   );
   const [alarm, setAlarm] = useState("");
   const offline = useBoard((s) => s.board !== null && s.connection !== "live");
-  const cardCount = useSnoozeSplit().awake?.length ?? 0;
+  const cardCount = useDueCount();
   useEffect(() => setAlarm(offline ? "Disconnected from the board. Reconnecting." : ""), [offline]);
   useEffect(() => {
     if (!auth) document.title = `${cardCount ? `(${cardCount}) ` : ""}Inspan`;

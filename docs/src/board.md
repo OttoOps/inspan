@@ -4806,6 +4806,24 @@ shows the card's ticket, its ask, its ready-when note and when it wakes, with
 a **Wake now** button. At its wake time the card returns to Needs you on its
 own, even before the next board update.
 
+Every Dispatch count reads the same projection of the open cards, at the
+same moment. A card counts once, by its id and instance, however many
+tickets list it. A card is due when it is awake and no answer or dismissal
+of yours is waiting out its undo or on its way. A reply that was refused,
+and a question you asked on the card, leave it due. Needs you, the page
+title, the view tab, initiative health, the Issues in progress pills and the
+pane counts count only due cards. A filter hides due cards from those
+counts without changing them for the cards it shows. A snoozed card stops
+asking for attention and nothing else. An initiative whose only open cards
+are snoozed reads `Snoozed` instead of Needs you, and its attention line
+says how many, such as `2 snoozed`. A ticket whose only open cards are
+snoozed shows a `Snoozed` pill. A blocker on another ticket still turns the
+initiative red. A ticket waiting on its own snoozed card is never listed as
+silent or stalled, but other quiet tickets in the same initiative still are,
+and a quiet ticket with no card still shows under Needs investigation. At a
+card's wake time every pane counts it again at once, also while the board is
+offline.
+
 ### An ask that starts snoozed
 
 A thread can ask a question that starts snoozed: a `gate` or `blocker` sent
