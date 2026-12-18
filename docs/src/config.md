@@ -1506,6 +1506,7 @@ the next call with no restart.
   "typesafe": {
     "enabled": true,
     "sandbox": false,
+    "reviewDuplicates": [],
     "apiKey": "${file:~/.config/inspan/secrets/typesafe-api-key}",
     "model": "jev-1.16.0",
     "baseUrl": "https://api.typesafe.ai",
@@ -1518,6 +1519,7 @@ the next call with no restart.
 |---|---|---|
 | `enabled` | `false` | Lets inspan call TypeSafe. While it is `false`, a call fails at once with `disabled`. |
 | `sandbox` | `false` | Lets `execute` code call [`typesafe.ask`](globals.md#typesafe), billed to this key. It works only while `enabled` is `true` too. While either is `false`, `execute` has no `typesafe` global and `search` doesn't list it. While both are `true`, the `search` and `execute` tool descriptions name it too, from a client's next session. It can't be on while an enabled upstream is named `typesafe`. |
+| `reviewDuplicates` | `[]` | The `owner/name` repositories whose review findings [`wf.reviewDuplicates`](globals.md#wfreviewduplicates) may send to TypeSafe, to suggest findings that report the same failure. Empty, the default, keeps it off: the call sends nothing and returns `status: "off"`. It works only while `enabled` is `true` too, and doesn't need `sandbox`. See [Duplicate review findings](#duplicate-review-findings). |
 | `apiKey` | `null` | Where the API key lives: exactly one `${file:path}` or `${env:NAME}` reference, with no text around it. Inspan refuses a key written into the config, and a value that mixes text and references, when it loads the file, on `inspan config set` and on a Settings save, and the error names the key without showing its value. A file reference must be absolute or start with `~/`, and the file must be a regular file of at most 64 KiB, which inspan reads on every call. |
 | `model` | `jev-1.16.0` | The Jev model to ask: a versioned ID such as `jev-1.16.0` or an alias such as `jev-latest`. A versioned ID pins the model, so a move of the `jev-latest` alias can't change an answer, and inspan refuses an answer from any other model. With an alias, the answer must name a versioned model of the same family. |
 | `baseUrl` | `https://api.typesafe.ai` | `https://api.typesafe.ai`, which TypeSafe may serve from any region, or `https://api.us.typesafe.ai`, which keeps processing in the United States and costs 1.1 times the model rate. Inspan refuses any other value. |
@@ -1554,6 +1556,50 @@ With `enabled` and `sandbox` both on, `execute` code can call TypeSafe through
 key and host above, and the code passes only the question set. The run's
 `timeout_ms` bounds the call, as do `timeoutSecs` and any shorter `timeoutMs`
 the code passes. Each call is counted like any other TypeSafe call.
+
+#### Duplicate review findings
+
+Two reviewers, or two rounds of one, often report the same failure in
+different words. With `typesafe.enabled` on and the repository listed in
+`typesafe.reviewDuplicates`, the [review loop](https://github.com/OttoOps/inspan/blob/main/skills/review-loop/SKILL.md)
+asks [`wf.reviewDuplicates`](globals.md#wfreviewduplicates) which findings
+may be one failure, and shows each likely pair for the worker to confirm.
+
+- **Shortlist first.** Inspan pairs findings locally and asks TypeSafe only
+  about a pair from a different reviewer or round, on the same path, within 30
+  lines, on the same line or sharing words. It never sends every pair of a
+  review history, and it asks at most 12 new pairs in one call.
+- **What leaves the machine.** For each pair, the path, the two line numbers
+  and each finding's claim and trigger, with whitespace collapsed and known
+  secrets, URL queries, credentials and key-value secrets redacted. It sends
+  no severity, reviewer, reference or other field. A pair is held, and sent
+  nowhere, when a finding's path looks like a secrets file (such as `.env*`,
+  `*.pem`, `*.key`, `secrets/` or `credentials`), its text needed redacting,
+  its excerpt is clipped (marked `clipped`, ending in `...`, over 800
+  characters, or a trigger over 400), or its claim has fewer than 4 words.
+- **Conservative.** Each pair gets two noul questions: the same failure under
+  the same conditions, and whether the two reports contradict each other. A
+  pair becomes a suggestion only at 0.8 or more with no contradiction. A
+  contradiction, an answer from 0.5 to 0.8, a different content revision of
+  the path (the finding's `blob`, so a report that recurs after a fix stays
+  separate), and any TypeSafe failure hold the pair instead.
+- **Cache.** An answer is reused only for the same repository, pull request
+  (or branch before it opens), both content revisions and both excerpts, for
+  the life of the service. A reread asks nothing again, and a new revision or
+  another pull request asks again.
+- **Fallback.** Off, out of scope, or with TypeSafe failing, the call returns
+  no suggestions and the worker reconciles every finding by hand, as before.
+- **Never more than a suggestion.** It never drops, merges, re-rates or
+  resolves a finding or a thread, a suggestion is not evidence that a fix
+  shipped, and the review verdict and the merge checks don't read it.
+
+Each call that reaches TypeSafe is counted under the rubric
+`review-duplicates-1` and is billed. The labeled comparison in
+`tests/all/review_duplicates.rs` checks the shortlist and holds against the
+review loop's current hand merge; see the pull request that added it for the
+numbers and what each measures.
+[ADR 0082](https://github.com/OttoOps/inspan/blob/main/docs/adr/0082-suggest-duplicate-review-findings-per-repository.md)
+records the choice.
 
 [Settings, TypeSafe (Jev)](board.md#the-typesafe-key) edits the section and
 manages the key for you. It writes the key to `secrets/typesafe-api-key` in

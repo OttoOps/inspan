@@ -500,6 +500,7 @@ function typesafe(): Item[] {
     grid(
       toggle(sec, at("enabled"), { label: "Enabled", preset: false, help: "Off: inspan sends nothing to TypeSafe." }),
       toggle(sec, at("sandbox"), { label: "Agent access", preset: false, help: "Lets agents' execute code call typesafe.ask, billed to this key. Works only while TypeSafe is enabled." }),
+      lines(sec, at("reviewDuplicates"), { label: "Duplicate review findings", preset: [], placeholder: "owner/repo", help: "One owner/name per line. For these repositories only, the review loop sends redacted pairs of review findings to suggest repeats for the worker to confirm. Empty: nothing is sent. Works only while TypeSafe is enabled." }),
       text(sec, at("model"), { label: "Model", placeholder: "jev-1.16.0", help: "A versioned ID such as jev-1.16.0 pins the model. An alias such as jev-latest follows it." }),
       select(sec, at("baseUrl"), { label: "Region", options: TYPESAFE_REGIONS, help: "The US-only endpoint keeps processing in the United States." }),
       num(sec, at("timeoutSecs"), { label: "Timeout", unit: "seconds", min: 1, max: 300, help: "The longest a whole call may take, retries included. From 1 to 300." }),

@@ -436,14 +436,24 @@ board asks no model.
 - **Who can call it.** Service code calls the client in process, and the
   board refresh, reconcile and flow polling paths never do. `execute` code
   reaches it only through [`typesafe.ask`](globals.md#typesafe), and only
-  while `typesafe.sandbox` is on as well as `typesafe.enabled`. Turning on the
-  client alone gives agents no paid API access. The host function reads the
+  while `typesafe.sandbox` is on as well as `typesafe.enabled`, or through
+  `wf.reviewDuplicates` for a repository `typesafe.reviewDuplicates` lists
+  (below). Turning on the client alone gives agents no paid API access. The host function reads the
   key and builds the request itself. The code passes only the state, the
   questions, a model ID, images, the two flags and a shorter timeout, and any
   other field is refused before anything is sent, so it cannot choose a URL, a header or a
   key reference. The code never sees the key or gets a general network call.
   A call ends inside the run's `timeout_ms`, and its result goes through the
   same output cap as any other result.
+- **Duplicate review findings.** [`wf.reviewDuplicates`](globals.md#wfreviewduplicates)
+  is the one `wf` call that sends `execute` content to TypeSafe, and only for
+  a repository listed in `typesafe.reviewDuplicates`, a separate opt-in that
+  is empty by default. It asks fixed questions about a pair of findings: the
+  code passes findings, never a question, a URL, a header or a model. Inspan
+  sends only each finding's path, line, claim and trigger, after redaction,
+  and holds a pair unsent when a path looks like a secrets file or the text
+  needed redacting. Its cache keys hold digests, never the text, and its log
+  lines and usage records hold no finding text.
 
 ## Unridden install
 

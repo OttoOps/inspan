@@ -1412,6 +1412,22 @@ mod tests {
     }
 
     #[test]
+    fn review_duplicates_takes_a_list_of_repositories() {
+        assert_eq!(
+            load(json!({ "reviewDuplicates": ["acme/widgets"] })).unwrap().typesafe.review_duplicates,
+            ["acme/widgets"]
+        );
+        assert!(Config::default().typesafe.review_duplicates.is_empty());
+        assert_eq!(rejected(json!({ "reviewDuplicates": "acme/widgets" })).0, "typesafe.reviewDuplicates");
+        assert_eq!(rejected(json!({ "reviewDuplicates": [MARKER] })).0, "typesafe.reviewDuplicates.0");
+        assert_eq!(rejected(json!({ "reviewDuplicates": ["a/b", "A/B"] })).0, "typesafe.reviewDuplicates.1");
+        let masked = mask_key(json!({ "typesafe": { "reviewDuplicates": ["a/b"] } }));
+        assert_eq!(masked["typesafe"]["reviewDuplicates"], json!(["a/b"]));
+        let masked = mask_key(json!({ "typesafe": { "reviewDuplicates": [MARKER] } }));
+        assert_eq!(masked["typesafe"]["reviewDuplicates"], json!(REDACTED));
+    }
+
+    #[test]
     fn model_and_timeout_are_bounded() {
         assert_eq!(rejected(json!({ "model": "" })).0, "typesafe.model");
         assert_eq!(rejected(json!({ "model": "jev 1" })).0, "typesafe.model");

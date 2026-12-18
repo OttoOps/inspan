@@ -302,6 +302,33 @@ failure, keeping the higher severity and `[reproduced]` over `[read]`, and
 renumber them S1, S2, ... The round's verdict is CHANGES when either says
 CHANGES.
 
+**Duplicate suggestions.** Before that merge, and in a later round when a
+new finding may repeat an older one, you may ask inspan which findings report
+one failure, through `execute`:
+
+```js
+async () => wf.reviewDuplicates({ repo: "<owner/name>", pr: <n>, findings: [/* every finding */] })
+```
+
+Pass `branch` in place of `pr` before the PR opens. Pass every finding from
+every reviewer and every round in the ledger, each with `reviewer`, `round`,
+`id`, `severity`, `evidence` (`reproduced` or `read`), `path`, `line`,
+`blob` (`git rev-parse <reviewed commit>:<path>`), `claim`, `trigger` (its
+"When it shows") and `ref`, and `clipped: true` for any text you cut. It is
+off unless the user turned it on for the repository. `status: "off"` or
+`"unavailable"`, a throw, or no `execute` tool means you merge by hand, as
+above.
+
+- A suggestion is a pair to check, not a merge. Read both findings whole and
+  merge them only when they describe the same failure under the same
+  conditions. The merged finding keeps the higher severity and
+  `[reproduced]`, and the ledger keeps both original ids, severities and
+  refs, and each `disagreements` line.
+- A `held` pair stays two findings unless you show they are one. A
+  `revision` pair is a recurrence after a fix: report it again.
+- A suggestion never drops a finding, lowers a severity, resolves a thread or
+  counts as a fix, and the verdict rule above is unchanged.
+
 Check each finding and severity yourself, by the brief's severity rules. A
 never-a-nit class stays at least should. Lower a label only with cited
 evidence, and record both labels in the ledger.
