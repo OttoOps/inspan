@@ -106,6 +106,10 @@ pub struct Change {
     /// Unresolved review threads the base branch requires resolved before a merge: `Some(0)` when
     /// none hold the merge, `None` when the read cannot tell.
     pub blocking_threads: Option<u64>,
+    pub head_branch: Option<String>,
+    pub base_branch: Option<String>,
+    pub is_fork: Option<bool>,
+    pub author: Option<Author>,
 }
 
 impl Change {

@@ -85,6 +85,10 @@ pub trait Remotes: Send + Sync {
             }
         })
     }
+
+    fn worktree_branches<'a>(&'a self, _root: &'a str) -> BoxFut<'a, Vec<String>> {
+        Box::pin(async { Vec::new() })
+    }
 }
 
 pub struct GitRemotes;
@@ -123,6 +127,30 @@ impl Remotes for GitRemotes {
             } else {
                 Origin::Unavailable
             }
+        })
+    }
+
+    fn worktree_branches<'a>(&'a self, root: &'a str) -> BoxFut<'a, Vec<String>> {
+        Box::pin(async move {
+            let run = tokio::process::Command::from(crate::platform::git())
+                .args(["-C", root, "worktree", "list", "--porcelain"])
+                .env("GIT_TERMINAL_PROMPT", "0")
+                .env("LC_ALL", "C")
+                .stdin(Stdio::null())
+                .kill_on_drop(true)
+                .output();
+            let Ok(Ok(out)) = tokio::time::timeout(Duration::from_secs(5), run).await else {
+                return Vec::new();
+            };
+            if !out.status.success() {
+                return Vec::new();
+            }
+            String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .filter_map(|line| line.strip_prefix("branch refs/heads/"))
+                .map(|b| b.trim().to_string())
+                .filter(|b| !b.is_empty())
+                .collect()
         })
     }
 }
@@ -1006,6 +1034,8 @@ pub struct Card {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open_issue: Option<crate::open_issue::OpenIssue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loose_pr: Option<crate::loose_action::CardLoose>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snoozed_until: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ready_when: Option<String>,
@@ -1423,7 +1453,7 @@ pub(crate) struct Launching<'a> {
 }
 
 impl<'a> Launching<'a> {
-    fn claim(wf: &'a Wf, key: String) -> Option<Launching<'a>> {
+    pub(crate) fn claim(wf: &'a Wf, key: String) -> Option<Launching<'a>> {
         let fresh = wf.launching_set().insert(key.clone());
         fresh.then(|| Launching { wf, key })
     }
@@ -3191,6 +3221,7 @@ impl Wf {
                     cause: s("cause"),
                     watch: serde_json::from_value(d["watch"].clone()).ok().flatten(),
                     open_issue: serde_json::from_value(d["openIssue"].clone()).ok().flatten(),
+                    loose_pr: serde_json::from_value(d["loosePr"].clone()).ok().flatten(),
                     snoozed_until,
                     ready_when,
                 }
@@ -3227,8 +3258,15 @@ impl Wf {
             .into_iter()
             .map(|mut c| {
                 let home = c.home().map(str::to_string);
+                let loose_repo = c.loose_pr.as_ref().map(|l| l.repo.clone());
                 bind_card_token(&mut c, &redact);
-                self.placed(json!(c), home.as_deref())
+                let mut placed = self.placed(json!(c), home.as_deref());
+                if placed["repo"].is_null()
+                    && let Some(repo) = loose_repo
+                {
+                    placed["repo"] = json!(repo);
+                }
+                placed
             })
             .collect();
         Ok(kept(cards, filter))
@@ -3249,11 +3287,15 @@ impl Wf {
     }
 
     pub(crate) fn card_add_replacing(&self, c: NewCard, replaces: Option<(&str, u64)>) -> Result<String> {
-        self.card_insert(c, replaces, None)
+        self.card_insert(c, replaces, None, None)
     }
 
     pub(crate) fn card_add_about_issue(&self, c: NewCard, open: &crate::open_issue::OpenIssue) -> Result<String> {
-        self.card_insert(c, None, Some(open))
+        self.card_insert(c, None, Some(open), None)
+    }
+
+    pub(crate) fn card_add_loose(&self, c: NewCard, loose: &crate::loose_action::CardLoose) -> Result<String> {
+        self.card_insert(c, None, None, Some(loose))
     }
 
     fn card_insert(
@@ -3261,9 +3303,13 @@ impl Wf {
         c: NewCard,
         replaces: Option<(&str, u64)>,
         open_issue: Option<&crate::open_issue::OpenIssue>,
+        loose_pr: Option<&crate::loose_action::CardLoose>,
     ) -> Result<String> {
         let (body, label, link) = (c.body, c.label, c.link);
-        let data = self.card_data(c, open_issue);
+        let mut data = self.card_data(c, open_issue);
+        if let Some(loose) = loose_pr {
+            data["loosePr"] = json!(loose);
+        }
         let id = self.alloc_waiting_replacing(
             BOARD,
             &card_text(&self.redact(body.to_string())),
@@ -3509,6 +3555,12 @@ impl Wf {
         if let Some(open) = card.open_issue.clone() {
             drop(g);
             return self.answer_open_issue(&card, &open, text).await;
+        }
+        if card.ticket.is_none()
+            && let Some(loose) = card.loose_pr.clone()
+        {
+            drop(g);
+            return self.answer_loose_card(&card, &loose, text).await;
         }
         let ticket = card
             .ticket
@@ -4455,7 +4507,7 @@ impl Wf {
         Ok(ResolvedLaunch { selection, instance_id, model, effort: effort_out, source, picked: None, profile: None })
     }
 
-    async fn resolve_ticket_model(
+    pub(crate) async fn resolve_ticket_model(
         &self,
         workspace_root: Option<&str>,
         project: Option<&str>,
@@ -5891,6 +5943,7 @@ impl Wf {
             message: Some(message),
             runtime_mode: self.config().board.runtime_mode.clone(),
             interaction_mode: None,
+            workspace_strategy: None,
             client_request_id: None,
         });
         let DispatchMark { request_id, namespace: dispatch_namespace, held, map_moved, checked: checked_dispatch } =
@@ -7695,6 +7748,7 @@ impl Wf {
             message: Some(brief),
             runtime_mode: self.config().board.runtime_mode.clone(),
             interaction_mode: None,
+            workspace_strategy: None,
             client_request_id: Some(request_id.clone()),
         });
         let _busy = Launching::claim(self, ask_launch_key(&request_id));
@@ -9154,7 +9208,12 @@ impl Wf {
         let cards: Vec<PlacedCard> = raw_cards
             .iter()
             .map(|c| {
-                let (repo, project) = c.home().map_or((Value::Null, Value::Null), |t| self.place_of(t));
+                let (mut repo, project) = c.home().map_or((Value::Null, Value::Null), |t| self.place_of(t));
+                if repo.is_null()
+                    && let Some(loose) = &c.loose_pr
+                {
+                    repo = json!(loose.repo);
+                }
                 let mut card = c.clone();
                 if let Some(h) = card.handle.as_deref()
                     && let Ok(Some(m)) = self.store.msg_get(h)
@@ -10398,6 +10457,7 @@ fn is_command_card(card: &Card) -> bool {
         || card.run.is_some()
         || card.escalation.is_some()
         || card.open_issue.is_some()
+        || card.loose_pr.is_some()
         || card.approval.is_some()
         || card.pr.as_ref().is_some_and(|p| p.ready)
 }
@@ -10486,6 +10546,12 @@ fn redact_card(card: &mut Card, redact: &dyn Fn(String) -> String) {
     if let Some(w) = card.worker.as_mut() {
         w.label = redact(std::mem::take(&mut w.label));
         w.gate = redact(std::mem::take(&mut w.gate));
+    }
+    if let Some(l) = card.loose_pr.as_mut() {
+        l.repo = redact(std::mem::take(&mut l.repo));
+        redact_opt(&mut l.branch, redact);
+        redact_opt(&mut l.base_branch, redact);
+        redact_opt(&mut l.reason, redact);
     }
 }
 

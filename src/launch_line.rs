@@ -767,6 +767,7 @@ impl Wf {
             message: None,
             runtime_mode: Some("approval-required".into()),
             interaction_mode: Some("plan".into()),
+            workspace_strategy: None,
             client_request_id: Some(request_id.clone()),
         };
         let listed: Vec<Value> = projects.iter().map(|p| json!({"id": p["id"], "title": p["title"]})).collect();

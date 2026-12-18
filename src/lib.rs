@@ -59,6 +59,7 @@ pub mod js;
 mod json_patch;
 pub mod launch_line;
 mod loose;
+pub mod loose_action;
 pub mod map_preview;
 pub mod map_refresh;
 pub mod map_run;

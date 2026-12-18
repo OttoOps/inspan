@@ -296,7 +296,31 @@ export function cardOptions(card: Pick<PlacedCard, "options" | "escalation" | "l
   return card.options.filter((o) => (o === DISMISS ? e.recovered : o !== OPEN_THREAD || !!safeUrl(card.link)));
 }
 
-export const answerable = (card: Pick<PlacedCard, "ticket" | "flow" | "openIssue">) => !!(card.ticket || card.flow || card.openIssue);
+export const answerable = (card: Pick<PlacedCard, "ticket" | "flow" | "openIssue" | "loosePr">) =>
+  !!(card.ticket || card.flow || card.openIssue || card.loosePr?.action);
+
+export function looseTileSummary(card: Pick<PlacedCard, "loosePr">): { lead: string; rest: string } | null {
+  const l = card.loosePr;
+  if (!l) return null;
+  const sha = l.head ? l.head.slice(0, 7) : "";
+  const at = sha ? ` at ${sha}` : "";
+  const lead =
+    l.cause === "conflict"
+      ? `Conflicts with base branch${at}`
+      : l.cause === "checks"
+        ? `Failing required check${at}`
+        : `Unresolved review threads${at}`;
+  const rest = l.reason
+    ? l.reason
+    : l.cause === "conflict"
+      ? l.baseBranch
+        ? `Rebase on ${l.baseBranch}, or dismiss.`
+        : "Rebase on base branch, or dismiss."
+      : l.cause === "checks"
+        ? "Fix failing check, or dismiss."
+        : "Resolve review threads, or dismiss.";
+  return { lead, rest };
+}
 
 export const replyable = (card: Pick<PlacedCard, "ticket" | "openIssue">) => !!(card.ticket || card.openIssue);
 
@@ -894,7 +918,7 @@ function repoChange(repo: string, n: number, mr: boolean): Change {
 }
 
 export function decisionOf(
-  card: Pick<PlacedCard, "kind" | "text" | "label" | "flow" | "ticket" | "worker"> & Partial<Pick<PlacedCard, "prUrl" | "repo" | "options">>,
+  card: Pick<PlacedCard, "kind" | "text" | "label" | "flow" | "ticket" | "worker"> & Partial<Pick<PlacedCard, "prUrl" | "repo" | "options" | "loosePr">>,
   pill: TilePr | null,
   tree: readonly JsonValue[],
   boardUrl: string | null = null,
@@ -908,6 +932,12 @@ export function decisionOf(
     const [pre, post] = merge ? ["Merge ", "?"] : card.flow ? ["Launch ", "?"] : card.kind === "report" ? ["About ", ""] : ["Your call on ", ""];
     return { text: pre + target + post, pre, post, sure: true, target, url, change, step };
   };
+  if (card.loosePr) {
+    const url = safeUrl(card.prUrl);
+    const mr = !!url && /\/-\/merge_requests\/\d+/.test(url);
+    const f = mr ? GITLAB : GITHUB;
+    return said(`${f.change} ${card.loosePr.repo}${f.sigil}${card.loosePr.number}`, url);
+  }
   const either = (all: string[]) => {
     const names = [...new Set(all)];
     return names.length > 1 ? unclear(`Which one: ${names.slice(0, -1).join(", ")} or ${names.at(-1)}?`) : unclear(`Which ${names[0] ?? "change"}? More than one has that name.`);

@@ -1,7 +1,10 @@
 use crate::common::*;
-use inspan::board::{BOARD, Card};
-use inspan::fake::{base_ref, check_run, github_pr, pull_request, review_threads, thread as thread_json};
-use serde_json::json;
+use inspan::board::{BOARD, Card, CardRef};
+use inspan::fake::{
+    base_ref, check_run, github_pr, project as project_json, pull_request, review_threads, thread as thread_json,
+};
+use inspan::loose_action::LooseCause;
+use serde_json::{Value, json};
 
 const SOLO: &str = "mcp:solo";
 const REPO: &str = "acme/widgets";
@@ -483,7 +486,10 @@ async fn a_card_keeps_its_pr_link_when_a_long_repository_name_cuts_its_text() {
     let url = format!("https://github.com/{repo}/pull/7");
     report_issue(&h, SOLO).await;
     h.fake.set_prs(SOLO, vec![pull_request(&repo, 7, "open")]);
-    h.github.set_pr(&repo, 7, github_pr(HEAD, "DIRTY", false));
+    let mut pr = github_pr(HEAD, "BLOCKED", false);
+    pr["baseRef"] = base_ref(true, false);
+    pr["reviewThreads"] = review_threads(&[false]);
+    h.github.set_pr(&repo, 7, pr);
 
     board_pass(&h, 1).await;
     let cards: Vec<Card> = h.app.wf.cards().unwrap().into_iter().filter(|c| c.kind == "report").collect();
@@ -707,4 +713,412 @@ async fn a_closed_loose_pr_a_worker_tracks_reopens_its_row_when_the_pr_reopens()
 
     let row = h.app.store.loose_pr_get(REPO, 7).unwrap().unwrap();
     assert_eq!(row.ended_at, None, "{row:?}");
+}
+
+fn authored_pr(head: &str, merge_state: &str, branch: &str, author: Value) -> Value {
+    let mut pr = github_pr(head, merge_state, false);
+    pr["headRefName"] = json!(branch);
+    pr["baseRefName"] = json!("main");
+    pr["isCrossRepository"] = json!(false);
+    pr["author"] = author;
+    pr
+}
+
+fn board_user_author() -> Value {
+    json!({"__typename": "User", "login": "board-user"})
+}
+
+fn bind_project(h: &H, id: &str, root: &str, repo: &str) {
+    h.fake.set_projects(vec![project_json(id, root)]);
+    h.remotes.set(root, &format!("https://github.com/{repo}.git"));
+}
+
+#[tokio::test]
+async fn unticketed_loose_pr_cards_show_cause_specific_actions_without_merge_boilerplate() {
+    let h = H::new();
+    bind_project(&h, "proj-widgets", "/repos/widgets", REPO);
+    report_issue(&h, SOLO).await;
+    h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
+
+    let mut pr = authored_pr(HEAD, "DIRTY", "feat/fix-7", board_user_author());
+    let mut failed_check = check_run("cargo-test", "FAILURE");
+    failed_check["isRequired"] = json!(true);
+    pr["commits"] = json!({"nodes": [{"commit": {"oid": HEAD, "statusCheckRollup": {"contexts": {
+        "pageInfo": {"hasNextPage": false},
+        "nodes": [failed_check]
+    }}}}]});
+    pr["baseRef"] = base_ref(true, false);
+    pr["reviewThreads"] = review_threads(&[false]);
+    h.github.set_pr(REPO, 7, pr);
+
+    board_pass(&h, 1).await;
+    let cards = pr_cards(&h);
+    assert_eq!(cards.len(), 3, "{cards:?}");
+
+    for c in &cards {
+        assert_eq!(c.ticket, None);
+        assert!(!c.text.contains("no ticket tracks it"), "unexpected boilerplate: {}", c.text);
+        assert!(!c.text.contains("wf.merge"), "loose card must not mention wf.merge: {}", c.text);
+        let loose = c.loose_pr.as_ref().expect("loose_pr metadata present");
+        assert_eq!(loose.repo, REPO);
+        assert_eq!(loose.number, 7);
+        assert_eq!(loose.branch.as_deref(), Some("feat/fix-7"));
+        assert_eq!(loose.base_branch.as_deref(), Some("main"));
+        assert_eq!(loose.reason, None);
+        let want_action = match loose.cause {
+            LooseCause::Conflict => "Rebase & resolve",
+            LooseCause::Checks => "Fix checks",
+            LooseCause::Threads => "Address review",
+        };
+        assert_eq!(loose.action.as_deref(), Some(want_action));
+        assert_eq!(c.options, vec![want_action.to_string()]);
+    }
+
+    let snap = h.app.wf.snapshot().unwrap();
+    let placed = snap["cards"].as_array().unwrap();
+    assert_eq!(placed.len(), 3);
+    for p in placed {
+        assert_eq!(p["repo"], json!(REPO));
+        assert!(p["loosePr"]["action"].is_string());
+    }
+}
+
+#[tokio::test]
+async fn clicking_loose_pr_action_launches_worktree_thread_links_pr_and_resolves_card() {
+    let h = H::new();
+    bind_project(&h, "proj-widgets", "/repos/widgets", REPO);
+    report_issue(&h, SOLO).await;
+    h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
+    h.github.set_pr(REPO, 7, authored_pr(HEAD, "DIRTY", "feat/fix-7", board_user_author()));
+
+    board_pass(&h, 1).await;
+    let cards = pr_cards(&h);
+    assert_eq!(cards.len(), 1);
+    let c = &cards[0];
+
+    let out = h.app.wf.answer_at(&c.id, "Rebase & resolve", &CardRef::default()).await.unwrap();
+    assert_eq!(out["launched"], true);
+    let thread_id = out["threadId"].as_str().unwrap().to_string();
+    assert_eq!(out["branch"], json!("feat/fix-7"));
+
+    let launched = h.fake.launched();
+    assert_eq!(launched.len(), 1);
+    assert_eq!(launched[0]["projectId"], json!("proj-widgets"));
+    assert_eq!(
+        launched[0]["workspaceStrategy"],
+        json!({
+            "type": "worktree",
+            "branch": "feat/fix-7",
+            "baseRef": "origin/feat/fix-7",
+            "startFromOrigin": true,
+        })
+    );
+    assert!(launched[0]["message"].as_str().unwrap().contains(URL));
+
+    let linked = h.fake.linked_prs();
+    assert_eq!(linked, vec![json!({"threadId": thread_id, "url": URL})]);
+
+    let link = h.app.store.link_get(&thread_id).unwrap().expect("board link saved");
+    assert_eq!(link.parent, BOARD);
+    assert_eq!(link.project.as_deref(), Some("proj-widgets"));
+    assert_eq!(link.pr.as_ref().map(|p| (p.repo.as_str(), p.number)), Some((REPO, 7)));
+
+    assert!(pr_cards(&h).is_empty(), "loose card resolved after tracking");
+    let done = resolved_pr_cards(&h);
+    assert_eq!(done.len(), 1);
+    assert!(done[0].resolution.as_deref().unwrap_or_default().contains("fix thread launched"));
+
+    // Subsequent reconcile must not re-raise the loose card now that the PR is tracked.
+    board_pass(&h, 10).await;
+    assert!(pr_cards(&h).is_empty());
+    assert_eq!(h.fake.launched().len(), 1);
+}
+
+#[tokio::test]
+async fn loose_pr_action_routes_to_existing_open_ticket_without_spawning_duplicate() {
+    let h = H::new();
+    bind_project(&h, "proj-widgets", "/repos/widgets", REPO);
+    // Standalone loose PR whose closingIssuesReferences matches an open board ticket.
+    let mut pr = authored_pr(HEAD, "DIRTY", "feat/fix-7", board_user_author());
+    pr["title"] = json!("Fix 41");
+    pr["closingIssuesReferences"] = json!({"nodes": [{"number": 41, "repository": {"nameWithOwner": REPO}}]});
+    h.github.set_pr(REPO, 7, pr);
+
+    // First pass discovers standalone loose PR and raises an unticketed loose card.
+    board_pass(&h, 1).await;
+    let cards = pr_cards(&h);
+    assert_eq!(cards.len(), 1);
+    let c = &cards[0];
+    assert_eq!(c.ticket, None);
+
+    // An open board ticket for issue #41 joins before the user clicks the fix button.
+    let ticket = json!({"parent": BOARD, "label": "widgets#41", "role": "ticket", "issue": "acme/widgets#41"});
+    h.wf(TICKET, "join", ticket).await;
+
+    let out = h.app.wf.answer_at(&c.id, "Rebase & resolve", &CardRef::default()).await.unwrap();
+    assert_eq!(out["routed"], true);
+    assert_eq!(out["ticket"], json!(TICKET));
+    assert!(h.fake.launched().is_empty(), "must not launch duplicate thread when open ticket exists");
+    assert!(h.fake.sent().iter().any(|m| m["threadId"] == TICKET && m["message"].as_str().unwrap_or("").contains(URL)));
+    assert!(pr_cards(&h).is_empty());
+}
+
+#[tokio::test]
+async fn loose_pr_action_avoids_worktree_branch_collisions() {
+    let h = H::new();
+    bind_project(&h, "proj-widgets", "/repos/widgets", REPO);
+    report_issue(&h, SOLO).await;
+    h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
+    h.github.set_pr(REPO, 7, authored_pr(HEAD, "DIRTY", "feat/fix-7", board_user_author()));
+
+    // Another active T3 thread in the same project already uses feat/fix-7,
+    // and a local git worktree already uses fix/pr-7-conflict.
+    let mut existing = thread_json("t-other", "idle", T0);
+    existing["projectId"] = json!("proj-widgets");
+    existing["branch"] = json!("feat/fix-7");
+    h.fake.put(existing);
+    h.remotes.set_worktree_branches("/repos/widgets", vec!["fix/pr-7-conflict".into()]);
+
+    board_pass(&h, 1).await;
+    let c = pr_cards(&h).pop().unwrap();
+
+    let out = h.app.wf.answer_at(&c.id, "Rebase & resolve", &CardRef::default()).await.unwrap();
+    assert_eq!(out["launched"], true);
+    assert_eq!(out["branch"], json!("fix/pr-7-conflict-2"));
+
+    let launched = h.fake.launched();
+    assert_eq!(launched.len(), 1);
+    assert_eq!(
+        launched[0]["workspaceStrategy"],
+        json!({
+            "type": "worktree",
+            "branch": "fix/pr-7-conflict-2",
+            "baseRef": "origin/feat/fix-7",
+            "startFromOrigin": true,
+        })
+    );
+    let msg = launched[0]["message"].as_str().unwrap();
+    assert!(msg.contains("HEAD:refs/heads/feat/fix-7"), "prompt must give push refspec: {msg}");
+}
+
+#[tokio::test]
+async fn loose_pr_action_recovers_cleanly_after_failed_launch_and_failed_linking() {
+    let h = H::new();
+    bind_project(&h, "proj-widgets", "/repos/widgets", REPO);
+    report_issue(&h, SOLO).await;
+    h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
+    h.github.set_pr(REPO, 7, authored_pr(HEAD, "DIRTY", "feat/fix-7", board_user_author()));
+
+    board_pass(&h, 1).await;
+    let c = pr_cards(&h).pop().unwrap();
+
+    // 1. Launch failure keeps card open and records no board link.
+    h.fake.fail_tool("t3_thread_launch");
+    let err = h.app.wf.answer_at(&c.id, "Rebase & resolve", &CardRef::default()).await.unwrap_err();
+    assert!(!err.to_string().is_empty());
+    assert_eq!(pr_cards(&h).len(), 1, "card stays open after failed launch");
+    assert!(h.fake.launched().is_empty());
+
+    // 2. Launch succeeds, then link_pull_request fails -> card stays open, pending thread saved.
+    h.fake.clear_faults_on("t3_thread_launch");
+    h.fake.fail_tool("link_pull_request");
+    let err = h.app.wf.answer_at(&c.id, "Rebase & resolve", &CardRef::default()).await.unwrap_err();
+    assert!(err.to_string().contains("retry to link it without launching a duplicate"), "{err}");
+    assert_eq!(h.fake.launched().len(), 1);
+    assert_eq!(pr_cards(&h).len(), 1, "card must stay open until PR is linked");
+    assert!(h.app.store.link_get("launch:1").unwrap().is_none(), "board link waits for PR link");
+
+    // 3. Retry links the SAME thread without launching a second thread, then resolves the card.
+    h.fake.clear_faults_on("link_pull_request");
+    let out = h.app.wf.answer_at(&c.id, "Rebase & resolve", &CardRef::default()).await.unwrap();
+    assert_eq!(out["launched"], true);
+    assert_eq!(out["threadId"], json!("launch:1"));
+    assert_eq!(h.fake.launched().len(), 1, "retry must not launch a duplicate thread");
+    assert_eq!(h.fake.linked_prs().len(), 1);
+    assert!(h.app.store.link_get("launch:1").unwrap().is_some());
+    assert!(pr_cards(&h).is_empty());
+}
+
+#[tokio::test]
+async fn loose_pr_action_rejects_stale_and_claimed_cards() {
+    let h = H::new();
+    bind_project(&h, "proj-widgets", "/repos/widgets", REPO);
+    report_issue(&h, SOLO).await;
+    h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
+    h.github.set_pr(REPO, 7, authored_pr(HEAD, "DIRTY", "feat/fix-7", board_user_author()));
+
+    board_pass(&h, 1).await;
+    let c = pr_cards(&h).pop().unwrap();
+
+    // Head moved on GitHub before user clicked -> refused without launching.
+    h.github.update_pr(REPO, 7, json!({"headRefOid": REBASED}));
+    let err = h.app.wf.answer_at(&c.id, "Rebase & resolve", &CardRef::default()).await.unwrap_err();
+    assert!(err.to_string().contains("newer commit"), "{err}");
+    assert!(h.fake.launched().is_empty());
+
+    // Restore head, then have another worker claim the PR before click -> refused as stale.
+    h.github.update_pr(REPO, 7, json!({"headRefOid": HEAD}));
+    h.wf(TICKET, "join", json!({"parent": BOARD, "label": "widgets#99", "role": "ticket"})).await;
+    h.wf(WORKER, "join", json!({"parent": TICKET, "label": "#99 PR 1/1", "role": "worker"})).await;
+    h.fake.set_prs(WORKER, vec![pull_request(REPO, 7, "open")]);
+    h.tick(2).await;
+
+    let err = h.app.wf.answer_at(&c.id, "Rebase & resolve", &CardRef::default()).await.unwrap_err();
+    assert!(err.to_string().contains("tracks acme/widgets#7 now"), "{err}");
+    assert!(h.fake.launched().is_empty());
+}
+
+#[tokio::test]
+async fn ineligible_loose_pr_cards_omit_fix_button_keep_dismiss_and_refuse_launch() {
+    // 1. Fork PR
+    {
+        let h = H::new();
+        bind_project(&h, "proj-widgets", "/repos/widgets", REPO);
+        report_issue(&h, SOLO).await;
+        h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
+        let mut pr = authored_pr(HEAD, "DIRTY", "feat/fix-7", board_user_author());
+        pr["isCrossRepository"] = json!(true);
+        h.github.set_pr(REPO, 7, pr);
+
+        board_pass(&h, 1).await;
+        let c = pr_cards(&h).pop().unwrap();
+        assert!(c.options.is_empty());
+        assert_eq!(c.pr_url.as_deref(), Some(URL));
+        let loose = c.loose_pr.as_ref().unwrap();
+        assert_eq!(loose.action, None);
+        assert!(loose.reason.as_deref().unwrap_or_default().contains("Fork PR"), "{loose:?}");
+        assert!(h.app.wf.answer_at(&c.id, "Rebase & resolve", &CardRef::default()).await.is_err());
+        assert!(h.fake.launched().is_empty());
+        h.app.wf.dismiss(&c.id).await.unwrap();
+        assert!(pr_cards(&h).is_empty());
+    }
+
+    // 2. External human author & external bot author
+    for author in [
+        json!({"__typename": "User", "login": "outside-contributor"}),
+        json!({"__typename": "Bot", "login": "dependabot[bot]"}),
+    ] {
+        let h = H::new();
+        bind_project(&h, "proj-widgets", "/repos/widgets", REPO);
+        report_issue(&h, SOLO).await;
+        h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
+        h.github.set_pr(REPO, 7, authored_pr(HEAD, "DIRTY", "feat/fix-7", author));
+
+        board_pass(&h, 1).await;
+        let c = pr_cards(&h).pop().unwrap();
+        assert!(c.options.is_empty());
+        let loose = c.loose_pr.as_ref().unwrap();
+        assert_eq!(loose.action, None);
+        assert!(loose.reason.as_deref().unwrap_or_default().contains("External author PR"), "{loose:?}");
+        assert!(h.app.wf.answer_at(&c.id, "Rebase & resolve", &CardRef::default()).await.is_err());
+    }
+
+    // 3. Missing matching T3 project
+    {
+        let h = H::new();
+        report_issue(&h, SOLO).await;
+        h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
+        h.github.set_pr(REPO, 7, authored_pr(HEAD, "DIRTY", "feat/fix-7", board_user_author()));
+
+        board_pass(&h, 1).await;
+        let c = pr_cards(&h).pop().unwrap();
+        assert!(c.options.is_empty());
+        let loose = c.loose_pr.as_ref().unwrap();
+        assert_eq!(loose.action, None);
+        assert!(loose.reason.as_deref().unwrap_or_default().contains("No matching T3 project"), "{loose:?}");
+
+        // Registering the matching project refreshes the existing card in place on next reconcile.
+        bind_project(&h, "proj-widgets", "/repos/widgets", REPO);
+        board_pass(&h, 10).await;
+        let refreshed = pr_cards(&h).pop().unwrap();
+        assert_eq!(refreshed.id, c.id);
+        assert_eq!(refreshed.options, vec!["Rebase & resolve"]);
+        assert_eq!(refreshed.loose_pr.as_ref().unwrap().action.as_deref(), Some("Rebase & resolve"));
+        assert_eq!(refreshed.loose_pr.as_ref().unwrap().reason, None);
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn loose_pr_without_github_app_coverage_degrades_gracefully() {
+    use axum::extract::{Path as UrlPath, State};
+    use axum::http::StatusCode;
+    use axum::response::{IntoResponse, Response};
+    use axum::routing::get;
+    use axum::{Json, Router};
+    use inspan::config::{AppId, Config, GithubAppConfig};
+    use std::sync::Arc;
+
+    let key = {
+        let out = std::process::Command::new("openssl")
+            .args(["genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048"])
+            .output()
+            .expect("openssl genpkey");
+        assert!(out.status.success());
+        String::from_utf8(out.stdout).unwrap()
+    };
+
+    #[derive(Clone)]
+    struct AppMock {
+        covered: Arc<std::sync::Mutex<bool>>,
+    }
+
+    async fn get_app() -> Response {
+        Json(json!({"id": 12345, "slug": "acme-agent", "name": "Acme Agent"})).into_response()
+    }
+    async fn get_inst(State(st): State<AppMock>, UrlPath((owner, _name)): UrlPath<(String, String)>) -> Response {
+        if *st.covered.lock().unwrap() {
+            Json(json!({"id": 11, "account": {"login": owner}})).into_response()
+        } else {
+            (StatusCode::NOT_FOUND, Json(json!({"message": "Not Found"}))).into_response()
+        }
+    }
+
+    let covered = Arc::new(std::sync::Mutex::new(false));
+    let app = Router::new()
+        .route("/app", get(get_app))
+        .route("/repos/{owner}/{name}/installation", get(get_inst))
+        .with_state(AppMock { covered: covered.clone() });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let api_url = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let pem = dir.path().join("app.pem");
+    std::fs::write(&pem, key).unwrap();
+
+    let cfg = Config::from_value(json!({
+        "githubApp": GithubAppConfig {
+            app_id: AppId::Number(12345),
+            private_key_path: pem,
+            installations: Default::default(),
+            api_url: Some(api_url),
+        }
+    }))
+    .unwrap();
+    let h = H::build(Vec::new(), cfg);
+    bind_project(&h, "proj-widgets", "/repos/widgets", REPO);
+    report_issue(&h, SOLO).await;
+    h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
+    h.github.set_pr(REPO, 7, authored_pr(HEAD, "DIRTY", "feat/fix-7", board_user_author()));
+
+    board_pass(&h, 1).await;
+    let c = pr_cards(&h).pop().unwrap();
+    assert!(c.options.is_empty());
+    let loose = c.loose_pr.as_ref().unwrap();
+    assert_eq!(loose.action, None);
+    assert!(loose.reason.as_deref().unwrap_or_default().contains("GitHub App does not cover"), "{loose:?}");
+    assert!(h.app.wf.answer_at(&c.id, "Rebase & resolve", &CardRef::default()).await.is_err());
+
+    // Once the App covers the repo and cache is cleared/refreshed, App bot PR becomes eligible.
+    *covered.lock().unwrap() = true;
+    let _ = std::fs::remove_file(inspan::github_app::GithubApp::cache_path(h.dir.path()));
+    h.github.update_pr(REPO, 7, json!({"author": {"__typename": "Bot", "login": "acme-agent[bot]"}}));
+    board_pass(&h, 10).await;
+    let refreshed = pr_cards(&h).pop().unwrap();
+    assert_eq!(refreshed.options, vec!["Rebase & resolve"]);
+    assert_eq!(refreshed.loose_pr.as_ref().unwrap().action.as_deref(), Some("Rebase & resolve"));
+    server.abort();
 }

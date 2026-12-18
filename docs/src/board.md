@@ -663,9 +663,9 @@ records these layouts at each reference size.
   review thread blocks the merge only when the base branch's protection or
   ruleset requires conversations resolved before merging, so a thread on a
   base that does not require it raises no card. The card names the pull
-  request, the cause and its head, and its action line points at the pull
-  request. Its message names the failing checks, and the thread that opened
-  the pull request, or for one found by
+  request, the cause, its head, and a short cause-specific instruction, and
+  its action line points at the pull request. Its message names the failing
+  checks, and the thread that opened the pull request, or for one found by
   its closing reference the issue and the thread that reported it, when the
   board knows the link. It goes on the open ticket the row is grouped under,
   else on the board with no ticket, and moves when the row does: the card it
@@ -684,6 +684,23 @@ records these layouts at each reference size.
   pull requests get report cards only: no merge gate and no merge card. The
   cards come from the reconcile's batched read with no further GitHub call,
   so with `reconcileIdleMinutes` at `0` none is raised.
+
+  An unticketed loose pull request card on **Needs you** shows a compact cause
+  summary, a direct **Dismiss** button, and - when the pull request is
+  eligible - a cause-specific fix button (**Rebase & resolve**, **Fix checks**,
+  or **Address review**). Clicking the fix button first checks whether an open
+  board ticket already covers the pull request's issue and routes the fix
+  there if so. Otherwise it launches a focused T3 worktree thread in the
+  matching project for the pull request's branch (choosing a non-colliding
+  local branch starting from `origin/<branch>` if another worktree already
+  holds that branch), links the pull request to the new thread, tracks it on
+  the board, and resolves the loose card only once tracked. If launch or
+  pull request linking fails, the card stays open and a retry reuses any
+  already-launched thread instead of launching a duplicate. Fork pull
+  requests, external-author pull requests, and repositories without a matching
+  T3 project or required `githubApp` installation omit the fix button, show a
+  short reason, and keep the pull request link and **Dismiss** button directly
+  accessible.
 
   Rows group under the same initiatives, in the same order, as Issues in
   progress, whatever that pane is grouped by. Inside a group, gates sort
