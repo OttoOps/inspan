@@ -6918,6 +6918,7 @@ impl Wf {
                     };
                     if v["controlEpoch"].as_u64() != Some(guard.control_epoch)
                         || !crate::store::saved_graph_plannable(&v)
+                        || v["graph"]["cloudChecked"].as_bool() != Some(true)
                         || (awaiting_post && v["generation"].as_u64() != Some(gen_id))
                     {
                         return Some(format!("flow run {}'s map refresh changed or failed before launch", run.id()));

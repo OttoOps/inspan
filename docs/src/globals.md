@@ -1923,7 +1923,7 @@ the thread has rejoined since it was asked:
 | `unknownRequest` | No open request has that id: it was answered or dropped, or never made. |
 | `notAsked` | The request asked another thread, and only that thread can answer it; or the thread's link closed or it rejoined since it was asked, which drops the request. |
 | `wrongSite` | `site` isn't the request's site, or the issue's `self` URL is on another site or names no Jira REST issue. Atlassian's API gateway (`https://api.atlassian.com/ex/jira/<cloud id>/...`) counts as the site only for a Jira Cloud site, `<name>.atlassian.net`, and only when its cloud id is the site's, on the issue and on its parent, subtasks and linked issues. A related issue's `self` URL on another site, a `cloudId` that isn't the site's cloud id or URL, and any `cloudId` for a site that is not Jira Cloud are refused too. |
-| `unverifiedSite` | The answer names a cloud id, and the service couldn't learn the Cloud site's cloud id from its `tenant_info`, so it can't tell whether the answer came from that site. Answer again later, or with `self` URLs on the site itself. |
+| `unverifiedSite` | The answer names a cloud id, and the service couldn't learn the Cloud site's cloud id from its `tenant_info`, so it can't tell whether the answer came from that site. Answer again later, or with `self` URLs on the site itself and without a cloud id as `cloudId` (leave it out, or pass the site's URL if the connector call used it). |
 | `wrongRef` | `ref` doesn't name the request's ticket on its site, or the issue's `self` URL names another issue than its `key` or `id`. A `self` URL that names the issue by number needs the answer's `id`. |
 
 An argument the call doesn't know throws, so an answer can't carry anything

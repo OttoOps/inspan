@@ -3355,6 +3355,32 @@ async fn round2_guards_cover_suffixed_orphan_join_declined_edit_and_crash_before
         assert!(run["jira"][0].get("intent").is_none(), "{run:#}");
     }
 
+    // (a2) A graph kept before cloud ids were checked never backs a resend until a refresh trusts it.
+    {
+        let mut h = mapping(8, 2);
+        let a = "PROJ-2";
+        map(&h, &[a]);
+        child(&h, a, &[]);
+        h.fake.fault(Rule::on("t3_thread_launch").call(1).fail(Failure::down("lost before POST")));
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        assert!(launched(&h).is_empty(), "POST failed before reaching T3");
+        let raw = h.app.store.map_refresh_get(1).unwrap().unwrap();
+        let mut saved: Value = serde_json::from_str(&raw).unwrap();
+        saved["graph"].as_object_mut().unwrap().remove("cloudChecked");
+        let conn = rusqlite::Connection::open(h.app.store.path()).unwrap();
+        conn.execute("UPDATE map_refresh SET data = ?1 WHERE run_seq = 1", [saved.to_string()]).unwrap();
+        drop(conn);
+
+        h.fake.clear_faults();
+        h.reopen();
+        h.app.wf.board_tick().await.unwrap();
+        assert!(launched(&h).is_empty(), "an untrusted graph must not back a resend");
+        h.app.wf.refresh_map_runs().await;
+        h.app.wf.board_tick().await.unwrap();
+        assert_eq!(launched(&h), [a], "after a trusted refresh the launch goes out once");
+    }
+
     // (b) Renewed session after crash-before-POST stays fail-closed (no duplicate in new session),
     // and operator drop_launch clears the stuck reservation + intent so the next pick launches once.
     {
