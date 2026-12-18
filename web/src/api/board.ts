@@ -1,6 +1,7 @@
 import type { BoardState } from "./generated/BoardState";
 import type { BulkFlowArgs } from "./generated/BulkFlowArgs";
 import type { BulkFlowResponse } from "./generated/BulkFlowResponse";
+import type { SplitPlan } from "./generated/SplitPlan";
 import type { ContextBody } from "./generated/ContextBody";
 import type { ContextDeleted } from "./generated/ContextDeleted";
 import type { ContextSaved } from "./generated/ContextSaved";
@@ -376,6 +377,7 @@ export interface BoardApi {
   wakeCard(card: PlacedCard): Promise<{ woke?: boolean }>;
   message(handle: string, options?: RequestOptions): Promise<CardMessage>;
   cardContext(id: string, options?: RequestOptions): Promise<CardContext>;
+  plan(id: string, options?: RequestOptions): Promise<SplitPlan>;
   openLink(link: string): Promise<{ opened?: boolean }>;
   pauseLink(thread: string, paused: boolean): Promise<unknown>;
   closeTicket(thread: string): Promise<unknown>;
@@ -457,6 +459,7 @@ export function createBoardApi(http: HttpClient): BoardApi {
     wakeCard: (card) => http.request<{ woke?: boolean }>("POST", cardPath(card.id, "wake"), { body: { at: card.at, token: card.token }, signal: AbortSignal.timeout(SNOOZE_TIMEOUT_MS) }),
     message: (handle, options) => http.get<CardMessage>(`/api/msg/${encodeURIComponent(handle)}`, options),
     cardContext: (id, options) => http.get<CardContext>(`/api/cards/${encodeURIComponent(id)}/context`, options),
+    plan: (id, options) => http.get<SplitPlan>(`/api/plans/${encodeURIComponent(id)}`, options),
     openLink: (link) => http.request("POST", "/api/open", { body: { link }, signal: AbortSignal.timeout(OPEN_TIMEOUT_MS) }),
     pauseLink: (thread, paused) => http.request("POST", `/api/links/${encodeURIComponent(thread)}/${paused ? "pause" : "resume"}`, { body: {} }),
     closeTicket: (thread) => http.request("POST", `/api/tickets/${encodeURIComponent(thread)}/close`, { body: {} }),

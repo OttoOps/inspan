@@ -55,6 +55,7 @@ import type { UnriddenStatus } from "../api/generated/UnriddenStatus";
 import type { UnriddenTest } from "../api/generated/UnriddenTest";
 import type { UnriddenWorker } from "../api/generated/UnriddenWorker";
 import type { PlacedCard } from "../api/generated/PlacedCard";
+import type { SplitPlan } from "../api/generated/SplitPlan";
 import type { UpdateStarted } from "../api/generated/UpdateStarted";
 import type { UsageStats } from "../api/generated/UsageStats";
 import type { VoiceStatus } from "../api/generated/VoiceStatus";
@@ -329,6 +330,7 @@ export interface BoardStore {
   openThread(href: string): boolean;
   readMessage(handle: string): Promise<CardMessage>;
   readCardContext(id: string): Promise<CardContext | null>;
+  readPlan(id: string): Promise<SplitPlan>;
   ticketAction(action: TicketAction): Promise<LaunchReply | null>;
   issueAction(action: IssueAction): Promise<void>;
   archiveAction(action: ArchiveAction): Promise<unknown>;
@@ -1234,6 +1236,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       return true;
     },
     readMessage: (handle) => read(() => options.api.message(handle)),
+    readPlan: (id) => read(() => options.api.plan(id)),
     putContext: (id, body) => read(() => options.api.putContext(id, body)),
     deleteContext: (id) => read(() => options.api.deleteContext(id)),
     ticketAction: (a) =>

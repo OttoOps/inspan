@@ -1,0 +1,7 @@
+.sp { gap: 8px; font-size: 13.5px; }
+.sp .sp-head { font-weight: 600; }
+.sp .sp-src { color: var(--fg-3); }
+.sp .sp-flag { color: var(--red-text); }
+.sp .sp-how { margin-left: 6px; padding: 0 5px; border: 1px solid var(--ochre-bd); border-radius: 3px; background: var(--ochre-bg); color: var(--ochre-text); font: 600 11px/16px var(--mono); }
+.sp .sp-prs > li > strong { display: block; }
+.sp .sp-warn li { color: var(--red-text); }

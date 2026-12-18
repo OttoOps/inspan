@@ -8,7 +8,7 @@ import { BoardStoreProvider } from "../store/react";
 import { createBoardStore } from "../store/store";
 import { stubShowModal } from "../test/dialog";
 import { fakeEventSources } from "../test/fakeEventSource";
-import { boardLayouts, boardState, card } from "../test/fixtures";
+import { boardLayouts, boardState, card, splitPlan } from "../test/fixtures";
 import { ticket } from "../test/tickets";
 
 describe("Full message from the drawer", () => {
@@ -76,5 +76,41 @@ describe("Full message from the drawer", () => {
     await vi.waitFor(() => expect(full).toHaveFocus());
     await act(async () => window.history.back());
     await vi.waitFor(() => expect(document.querySelector(".insp")).toBeNull());
+  });
+
+  it("keeps the gate's split plan after the thread moves on, from the drawer too", async () => {
+    const user = userEvent.setup();
+    const sources = fakeEventSources();
+    const plan = splitPlan();
+    const cardContext = vi.fn(async () => ({ thread: "th-12", handle: "m1", message: "Now rebasing onto main after a newer commit." }));
+    const api = fakeApi({ state: vi.fn(() => new Promise<never>(() => {})), cardContext, message: vi.fn(async () => ({ body: "**ACTION NEEDED:** reply \"approve\" to start PR 1 of 2", from: "th-12" })) });
+    const layouts: LayoutClient = { list: vi.fn(async () => boardLayouts()), saveBucket: vi.fn(), savePreset: vi.fn(), remove: vi.fn() };
+    const store = createBoardStore({ api, layouts, eventSource: sources.factory, loopback: true });
+    store.start();
+    render(
+      <BoardStoreProvider store={store}>
+        <App initialPrefs={{ theme: "dark", density: "comfortable", skin: "dispatch", layout: null, labels: false }} storage={null} />
+      </BoardStoreProvider>,
+    );
+    const gate = card({ ticket: "th-12", text: "Approve the split?", options: ["approve", "hold"], plan });
+    await act(async () => sources.last().emit("state", boardState({ tree: [ticket(12, { status: "waiting", plan: { id: "p7", at: plan.at, prs: 2, launches: 0 } })], cards: [gate] })));
+    const tile = screen.getAllByRole("article").find((a) => a.textContent?.includes("Approve the split?"));
+    expect(tile).toBeDefined();
+    expect(tile).not.toHaveTextContent("Store the plan");
+    await user.click(await screen.findByRole("button", { name: "Inspect widgets#12: Ticket 12" }));
+    const drawer = screen.getByRole("dialog", { name: "Ticket 12" });
+    const sec = within(drawer).getByRole("region", { name: /Split plan/ });
+    expect(within(sec).getAllByRole("listitem").map((li) => li.querySelector("strong")?.textContent).slice(0, 2)).toEqual(["Store the plan", "Show the plan"]);
+    expect(api.plan).not.toHaveBeenCalled();
+    await user.click(within(sec).getByRole("button", { name: "Full message for card c1 widgets#12" }));
+    const msg = await screen.findByRole("dialog", { name: "widgets#12 Ticket 12" });
+    const shown = within(msg).getByRole("region", { name: "Split plan" });
+    const prs = within(shown).getByRole("list", { name: "PRs in merge order" });
+    expect([...prs.children].map((li) => li.querySelector("strong")?.textContent)).toEqual(["Store the plan", "Show the plan"]);
+    expect(shown).toHaveTextContent("Ticket lead (running)opus, effort xhigh on claude · selected by user setting");
+    expect(shown).toHaveTextContent("pool fleet; mixed pool: one member picked at launch · selected by repo setting (.inspan.json)");
+    expect(shown).toHaveTextContent("Merge methodrebaseinferred");
+    await vi.waitFor(() => expect(msg).toHaveTextContent("Now rebasing onto main after a newer commit."));
+    expect(within(shown).getByRole("list", { name: "PRs in merge order" }).children).toHaveLength(2);
   });
 });

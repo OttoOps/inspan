@@ -3,6 +3,7 @@ import { cardKey, launchAgainFailed, type IssueLaunchConfirm, type IssueStep } f
 import type { GraphNode } from "../api/generated/GraphNode";
 import type { NewIssueView } from "../api/generated/NewIssueView";
 import type { PlacedCard } from "../api/generated/PlacedCard";
+import type { SplitPlan } from "../api/generated/SplitPlan";
 import { changeNum, changeRef, forgeTag, isForgeUrl, onForge } from "../forge";
 import { useNeedsTally } from "../filter/useNeedsYouCount";
 import { canShowModal, useOpenFull } from "../panes/FullMessage";
@@ -13,13 +14,14 @@ import { Mark, type MarkState } from "../panes/Mark";
 import { Markdown } from "../panes/Markdown";
 import { RefTime } from "../panes/RefChip";
 import { useAttention } from "../panes/attention";
+import { SplitSummary } from "../panes/SplitSummary";
 import { mdBlocks } from "../panes/markdown";
 import { actKey, coverOf, coverPr, coversOf, DONE_WORD, newLabels, statusOf } from "../panes/newIssues";
 import { CoverBadge, RouteAct } from "../panes/NewIssues";
 import { age, FlowIndex, safeUrl, shortRef } from "../panes/needs";
 import { livePr, prKey, prTitle, shortLabel } from "../panes/prs";
 import { openPrMeta, prLinkLabel } from "../panes/queue";
-import { ticketState, titleOf, workerState, type Ticket } from "../panes/tickets";
+import { ticketState, titleOf, workerState, type PlanBrief, type Ticket } from "../panes/tickets";
 import { useDispatch } from "../panes/useDispatch";
 import { useBoard, useBoardStore } from "../store/react";
 import type { TicketAction } from "../store/store";
@@ -279,6 +281,42 @@ function CardItem({ c, inspected, env }: { c: PlacedCard; inspected: boolean; en
         </Btn>
       </span>
     </li>
+  );
+}
+
+type PlanRead = { key: string; plan: SplitPlan } | { key: string; error: string } | null;
+
+function PlanSec({ brief, cards, label, env }: { brief: PlanBrief; cards: readonly PlacedCard[]; label: string; env: Env }) {
+  const store = useBoardStore();
+  const held = cards.find((c) => c.plan?.id === brief.id) ?? null;
+  const key = `${brief.id}:${brief.launches ?? 0}`;
+  const [read, setRead] = useState<PlanRead>(null);
+  useEffect(() => {
+    if (held) return;
+    let live = true;
+    store.readPlan(brief.id).then(
+      (plan) => live && setRead({ key, plan }),
+      (e: unknown) => live && setRead({ key, error: errText(e) }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [store, brief.id, key, held]);
+  const got = read?.key === key ? read : null;
+  const plan = held?.plan ?? (got && "plan" in got ? got.plan : null);
+  return (
+    <Sec uid={env.uid} name="plan" title="Split plan" n={brief.prs ? `${brief.prs} PR${brief.prs === 1 ? "" : "s"}` : undefined}>
+      {held ? (
+        <span className="insp-cacts">
+          <FullBtn c={held} />
+        </span>
+      ) : null}
+      {plan ? (
+        <SplitSummary plan={plan} />
+      ) : (
+        <p className="insp-meta">{got && "error" in got ? `The split plan for ${label} did not load: ${got.error}` : "Loading the split plan."}</p>
+      )}
+    </Sec>
   );
 }
 
@@ -572,6 +610,7 @@ function TicketBody({ t, settled, sub, left, env }: { t: Ticket; settled: boolea
           </ul>
         </Sec>
       ) : null}
+      {t.plan?.id ? <PlanSec brief={t.plan} cards={cards} label={t.label} env={env} /> : null}
       <DownSec n={nodeOfHit({ kind: "ticket", t, settled }, ctx)} env={env} />
       {last ? (
         <Sec uid={env.uid} name="latest" title={lastWord}>
