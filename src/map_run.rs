@@ -19,7 +19,7 @@ use crate::flow_run::{
     EpicLaunch, FlowRun, KEEP_FINISHED, RUN_CONFLICT_WHY, RUN_DONE, RUN_READY, RUN_RUNNING, RUN_SKIPPED, RUN_START,
     RunCard, RunCardClaim, RunChildAction, RunState, RunTarget, RunView, START_RUN, plan_active_runs, tally,
 };
-use crate::harness::{HarnessError, LaunchStatus, ListThreads};
+use crate::harness::{HarnessError, LaunchStatus, Launched, ListThreads};
 use crate::jira::{JiraRead, JiraRef, Resolved, Verdict};
 use crate::jira_connector::Asker;
 use crate::jira_map::{Evidence, JiraMapGraph, MapChild, Reading, named_blockers, names_only_parent};
@@ -28,8 +28,20 @@ use crate::map_preview::{
     ticket_ref,
 };
 use crate::map_refresh::MapRead;
-use crate::store::{JiraKind, LaunchStage, Link, Pending};
+use crate::store::{Identity, JiraKind, LaunchStage, Link, MapLaunchGuard, Pending, PendingLaunch};
 use crate::wf::Wf;
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct IntentScan {
+    cursor: Option<String>,
+    seen_cursors: HashSet<String>,
+    checked_threads: HashSet<String>,
+    inconclusive: Option<String>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -39,6 +51,16 @@ pub struct MapIntent {
     pub at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control_epoch: Option<u64>,
+    #[serde(default = "default_true")]
+    pub dispatched: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch_namespace: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_thread: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -195,7 +217,7 @@ impl MapBoard<'_> {
 }
 
 enum IntentCheck {
-    Found(String),
+    Found(Launched),
     Absent,
     Pending,
 }
@@ -269,6 +291,7 @@ fn steady(g: &JiraMapGraph) -> JiraMapGraph {
 
 pub(crate) struct MapPass {
     seq: i64,
+    control_epoch: u64,
     map_url: String,
     start: Vec<MapEntry>,
     graph: JiraMapGraph,
@@ -962,6 +985,7 @@ impl Wf {
         let before: Vec<(i64, u32)> =
             self.flow_runs()?.into_iter().filter(FlowRun::holds).map(|r| (r.seq, r.approvals)).collect();
         let epoch = self.map_refresh.epoch();
+        let generation = self.store.next_map_refresh_gen().unwrap_or(0);
         let read_at = tokio::time::Instant::now();
         let read_at_secs = self.clock.now().as_second();
         let open = self.ticketed_now()?;
@@ -998,6 +1022,7 @@ impl Wf {
             }
         }
         let reused = existing.is_some();
+        let observed = existing.as_ref().map(|r| (r.state, r.control_epoch, r.approvals, r.membership.clone()));
         let now = self.now();
         let mut run = existing.unwrap_or_else(|| FlowRun {
             seq: 0,
@@ -1034,7 +1059,7 @@ impl Wf {
             changed = true;
         }
         let others: HashSet<JiraRef> = runs.iter().filter(|r| r.seq != run.seq).flat_map(FlowRun::held_jira).collect();
-        changed |= run.approve(&graph, fingerprint, &others);
+        changed |= run.approve(&graph, fingerprint.clone(), &others);
         let unrouted = self.map_unrouted_in(&graph, &map, run.project.as_deref(), &projects);
         let (open_links, pending) = self.store.open_links_and_pending()?;
         let open_threads = self.open_board_jira_threads(&open_links, &pending);
@@ -1077,8 +1102,79 @@ impl Wf {
         if !reused {
             run.seq = self.store.flow_run_add(&serde_json::to_string(&run)?)?;
             self.flow_event(&format!("Flow run {} started for {target}: {} children", run.id(), run.jira.len()));
-        } else if changed {
-            self.save_run(&run)?;
+        } else {
+            let Some((obs_state, obs_control, obs_approvals, obs_membership)) = observed else {
+                unreachable!("reused implies observed")
+            };
+            let edit_now = self.now();
+            let mut updated: Option<FlowRun> = None;
+            let mut skipped_by_peer: Option<String> = None;
+            self.store.flow_run_edit(run.seq, false, |raw| {
+                let mut latest: FlowRun = serde_json::from_str(raw)?;
+                latest.seq = run.seq;
+                if !latest.holds() {
+                    skipped_by_peer = Some(format!(
+                        "flow run {} for {target} was cancelled or finished while starting",
+                        latest.id()
+                    ));
+                    return Ok(None);
+                }
+                if latest.control_epoch != obs_control || latest.state != obs_state {
+                    skipped_by_peer = Some(format!(
+                        "flow run {} for {target} was paused, resumed, or changed while starting",
+                        latest.id()
+                    ));
+                    return Ok(None);
+                }
+                if latest.approvals != obs_approvals && latest.membership != obs_membership {
+                    skipped_by_peer = Some(format!(
+                        "another start approved a different membership for {target} while this one started; preview it again"
+                    ));
+                    return Ok(None);
+                }
+                if let (Some(run_proj), Some(req_proj)) = (latest.project.as_deref(), selected_project.as_deref())
+                    && run_proj != req_proj
+                {
+                    skipped_by_peer = Some(format!(
+                        "flow run {} for {} is already pinned to T3 project {run_proj:?}, not {req_proj:?}",
+                        latest.id(),
+                        map.key
+                    ));
+                    return Ok(None);
+                }
+                let mut mutated = false;
+                if latest.project.is_none() && selected_project.is_some() {
+                    latest.project = selected_project.clone();
+                    mutated = true;
+                }
+                mutated |= latest.approve(&graph, fingerprint.clone(), &others);
+                for m in &mut latest.jira {
+                    if m.intent.is_none()
+                        && let Some(thread) = open_threads.get(&m.id())
+                        && (!m.launched || m.thread.as_deref() != Some(thread.as_str()) || m.failed.is_some() || m.dropped)
+                    {
+                        m.launched = true;
+                        m.thread = Some(thread.clone());
+                        m.failed = None;
+                        m.dropped = false;
+                        mutated = true;
+                    }
+                }
+                if !mutated {
+                    updated = Some(latest);
+                    return Ok(None);
+                }
+                latest.updated_at = edit_now.clone();
+                let serialized = serde_json::to_string(&latest)?;
+                updated = Some(latest);
+                Ok(Some(serialized))
+            })?;
+            if let Some(why) = skipped_by_peer {
+                bail!("{why}");
+            }
+            if let Some(latest) = updated {
+                run = latest;
+            }
         }
         self.remember_map(run.seq, &graph, read_at.into_std());
         if run.state == RunState::Active {
@@ -1087,6 +1183,7 @@ impl Wf {
                 epoch,
                 run.control_epoch,
                 run.ticket_epoch,
+                generation,
                 read_at,
                 read_at_secs,
                 Some((graph.clone(), open)),
@@ -1095,6 +1192,7 @@ impl Wf {
         let map_url = graph.url.clone().unwrap_or_else(|| browse(&map));
         let pass = MapPass {
             seq: run.seq,
+            control_epoch: run.control_epoch,
             map_url,
             start: plan.start.clone(),
             graph: graph.clone(),
@@ -1209,16 +1307,29 @@ impl Wf {
             let (plan, _) = self.plan_map_in(graph, Some(run), run.slots, room, &snapshot, serialize);
             let approved = run.membership.as_deref() == Some(membership(&map, &graph.children).as_str());
             if read.last(run) && approved && read_in_full(graph, &map).is_ok() && settled(run, &plan, graph) {
+                let jira_finished: HashSet<JiraRef> = plan
+                    .skipped
+                    .iter()
+                    .filter(|e| finished(e) && e.why != "dropped from the run")
+                    .map(|e| ticket_ref(&JiraRef { site: e.site.clone(), key: e.key.clone() }))
+                    .collect();
+                let graph_children: HashSet<JiraRef> = graph.children.iter().map(|c| MapMember::of(c).id()).collect();
                 let now = self.now();
                 let mut finished = false;
                 self.store.flow_run_edit(run.seq, true, |raw| {
                     let mut latest: FlowRun = serde_json::from_str(raw)?;
                     latest.seq = run.seq;
+                    let latest_settled = latest
+                        .jira
+                        .iter()
+                        .filter(|m| graph_children.contains(&m.id()))
+                        .all(|m| m.intent.is_none() && (m.dropped || jira_finished.contains(&m.id())));
                     if latest.state != RunState::Active
                         || latest.control_epoch != read.control_epoch
                         || latest.ticket_epoch != read.ticket_epoch
                         || latest.membership != run.membership
                         || latest.jira.iter().any(|m| m.intent.is_some())
+                        || !latest_settled
                     {
                         return Ok(None);
                     }
@@ -1242,7 +1353,15 @@ impl Wf {
             used += plan.start.len();
             if !plan.start.is_empty() {
                 let map_url = graph.url.clone().unwrap_or_else(|| browse(&map));
-                out.push(MapPass { seq: *seq, map_url, start: plan.start, graph: graph.clone(), serialize, unrouted });
+                out.push(MapPass {
+                    seq: *seq,
+                    control_epoch: run.control_epoch,
+                    map_url,
+                    start: plan.start,
+                    graph: graph.clone(),
+                    serialize,
+                    unrouted,
+                });
             }
         }
         Ok((out, used))
@@ -1355,7 +1474,7 @@ impl Wf {
                 .filter(|p| matches!(p.as_str(), "high" | "medium" | "low"));
             let mut v = json!({"label": e.key, "site": e.site, "url": e.url, "run": run.id(),
                                "title": e.title.clone().unwrap_or_default(), "priority": priority, "why": e.why});
-            if run.state != RunState::Active {
+            if run.state != RunState::Active || run.control_epoch != pass.control_epoch {
                 v["reason"] = json!(format!("flow run {} is no longer active", run.id()));
                 picked.push(v);
                 return Ok(());
@@ -1421,46 +1540,15 @@ impl Wf {
             let child_project = run.project.as_ref().filter(|_| same_jira_project(&map, &e.site, &e.key)).cloned();
             let pinned_project = child_project.clone();
             let exact_project = child_project.is_some();
-            let intent = MapIntent {
-                launch_id: random_id(),
-                client_request_id: format!("inspan-board-{}", random_id()),
-                at: self.now(),
-                project: child_project.clone(),
+            let launch_id = random_id();
+            let client_request_id = format!("inspan-board-{}", random_id());
+            let guard = MapLaunchGuard {
+                run_seq: run.seq,
+                control_epoch: pass.control_epoch,
+                child_site: id.site.clone(),
+                child_key: id.key.clone(),
+                intent_launch_id: launch_id.clone(),
             };
-            let mut reserved_intent = false;
-            let mut stopped_reason: Option<String> = None;
-            let now_ts = self.now();
-            self.store.flow_run_edit(run.seq, false, |raw| {
-                let mut latest: FlowRun = serde_json::from_str(raw)?;
-                latest.seq = run.seq;
-                if latest.state != RunState::Active {
-                    stopped_reason = Some(format!("flow run {} is no longer active", latest.id()));
-                    return Ok(None);
-                }
-                let Some(m) = latest.jira.iter_mut().find(|m| m.id() == id) else {
-                    stopped_reason = Some(format!("{} is no longer in the run", e.key));
-                    return Ok(None);
-                };
-                if m.launched || m.failed.is_some() || m.intent.is_some() || m.dropped {
-                    stopped_reason = Some("the run launched it already".to_string());
-                    return Ok(None);
-                }
-                m.intent = Some(intent.clone());
-                latest.updated_at = now_ts.clone();
-                reserved_intent = true;
-                Ok(Some(serde_json::to_string(&latest)?))
-            })?;
-            if !reserved_intent {
-                let reason = stopped_reason.unwrap_or_else(|| "the run changed before launch".to_string());
-                let stopped = reason.contains("no longer active");
-                v["reason"] = json!(reason);
-                picked.push(v);
-                if stopped {
-                    return Ok(());
-                }
-                continue;
-            }
-            self.changed();
             let args = LaunchArgs {
                 issue: e.url.clone(),
                 parent_issue: Some(pass.map_url.clone()),
@@ -1476,21 +1564,20 @@ impl Wf {
             let prelaunch = Prelaunch::flow(None, None)
                 .within(cap)
                 .exact_project_id(exact_project)
-                .with_launch_ids(intent.launch_id.clone(), intent.client_request_id.clone());
+                .with_map_guard(guard, client_request_id);
             enum OutcomeAfter {
-                Launched(Option<String>),
-                ClearIntent,
+                None,
+                PendingUnconfirmed,
                 Failed(String),
-                KeepIntent,
             }
+            let mut stop_pass = false;
             let outcome = match Box::pin(self.launch_unlocked(args, prelaunch)).await {
                 Ok((r, moved)) if r["ok"] == true => {
-                    let thread = r["thread"].as_str().map(String::from);
                     let launched = format!("{by} launched {}", e.key);
                     self.flow_event(&launched);
                     v["launched"] = r;
                     steps.push((picked.len(), launched, moved));
-                    OutcomeAfter::Launched(thread)
+                    OutcomeAfter::None
                 }
                 Ok((r, _)) if r["pending"] == true => {
                     self.flow_event(&format!(
@@ -1498,35 +1585,42 @@ impl Wf {
                         e.key
                     ));
                     v["launched"] = r;
-                    OutcomeAfter::Launched(None)
+                    OutcomeAfter::PendingUnconfirmed
+                }
+                Ok((r, _)) if r["mapRunMoved"] == true => {
+                    let why = r["error"].as_str().unwrap_or("flow run changed before launch");
+                    v["reason"] = json!(why);
+                    v["launched"] = r;
+                    stop_pass = true;
+                    OutcomeAfter::None
                 }
                 Ok((r, _)) if r["retryable"] == true || r["atCap"] == true => {
                     let why = r["error"].as_str().unwrap_or("transient launch failure").to_string();
                     self.flow_event(&format!("{by} deferred {} for retry: {why}", e.key));
                     v["launched"] = r;
-                    OutcomeAfter::ClearIntent
+                    OutcomeAfter::None
                 }
                 _ if self.launch_taken(&e.url, None) => {
                     v["reason"] = json!("another launch of it is under way");
-                    OutcomeAfter::ClearIntent
+                    OutcomeAfter::None
                 }
                 Ok((r, _)) if r["error"].as_str().is_some_and(|m| m.contains(CONFIG_MOVED)) => {
                     self.flow_event(&format!("{by} deferred {}: the config changed while it launched", e.key));
                     v["launched"] = r;
-                    OutcomeAfter::ClearIntent
+                    OutcomeAfter::None
                 }
                 Ok((r, _)) if r["error"].as_str().is_some_and(is_routing_error) => {
                     let why = r["error"].as_str().unwrap_or("project routing failed");
                     self.flow_event(&format!("{by} deferred {} until its project routing resolves: {why}", e.key));
                     v["launched"] = r;
-                    OutcomeAfter::ClearIntent
+                    OutcomeAfter::None
                 }
                 Ok((r, _)) => {
                     let why = r["error"].as_str().unwrap_or("launch failed").to_string();
                     v["launched"] = r;
                     if self.map_child_project_gone(&e.url, pinned_project.as_deref()).await {
                         self.flow_event(&format!("{by} deferred {} until its project routing resolves: {why}", e.key));
-                        OutcomeAfter::ClearIntent
+                        OutcomeAfter::None
                     } else {
                         OutcomeAfter::Failed(why)
                     }
@@ -1534,42 +1628,25 @@ impl Wf {
                 Err(err) => {
                     let why = format!("{err:#}");
                     v["error"] = json!(why);
-                    let in_store = self.intent_recorded_in_store(&intent);
-                    if in_store {
-                        OutcomeAfter::KeepIntent
-                    } else if self.map_child_project_gone(&e.url, pinned_project.as_deref()).await {
+                    if self.map_child_project_gone(&e.url, pinned_project.as_deref()).await {
                         self.flow_event(&format!("{by} deferred {} until its project routing resolves: {why}", e.key));
-                        OutcomeAfter::ClearIntent
+                        OutcomeAfter::None
                     } else {
                         OutcomeAfter::Failed(why)
                     }
                 }
             };
             match outcome {
-                OutcomeAfter::Launched(thread) => {
+                OutcomeAfter::None => {}
+                OutcomeAfter::PendingUnconfirmed => {
                     let now_ts = self.now();
                     self.store.flow_run_edit(run.seq, false, |raw| {
                         let mut latest: FlowRun = serde_json::from_str(raw)?;
                         let Some(m) = latest.jira.iter_mut().find(|m| m.id() == id) else { return Ok(None) };
-                        m.launched = true;
-                        m.intent = None;
-                        m.failed = None;
-                        m.dropped = false;
-                        if thread.is_some() {
-                            m.thread = thread.clone();
-                        }
-                        latest.updated_at = now_ts.clone();
-                        Ok(Some(serde_json::to_string(&latest)?))
-                    })?;
-                    self.changed();
-                }
-                OutcomeAfter::ClearIntent => {
-                    let now_ts = self.now();
-                    self.store.flow_run_edit(run.seq, false, |raw| {
-                        let mut latest: FlowRun = serde_json::from_str(raw)?;
-                        let Some(m) = latest.jira.iter_mut().find(|m| m.id() == id) else { return Ok(None) };
-                        if m.intent.as_ref().is_some_and(|i| i.launch_id == intent.launch_id) {
-                            m.intent = None;
+                        if m.intent.as_ref().is_some_and(|i| i.launch_id == launch_id) {
+                            m.launched = true;
+                            m.failed = None;
+                            m.dropped = false;
                             latest.updated_at = now_ts.clone();
                             return Ok(Some(serde_json::to_string(&latest)?));
                         }
@@ -1579,40 +1656,44 @@ impl Wf {
                 }
                 OutcomeAfter::Failed(why) => {
                     let now_ts = self.now();
+                    let mut recorded = false;
                     self.store.flow_run_edit(run.seq, false, |raw| {
                         let mut latest: FlowRun = serde_json::from_str(raw)?;
-                        let Some(m) = latest.jira.iter_mut().find(|m| m.id() == id) else { return Ok(None) };
-                        if m.intent.as_ref().is_some_and(|i| i.launch_id == intent.launch_id) {
-                            m.intent = None;
+                        latest.seq = run.seq;
+                        if latest.state != RunState::Active || latest.control_epoch != pass.control_epoch {
+                            return Ok(None);
                         }
-                        m.failed = Some(why.clone());
-                        latest.updated_at = now_ts.clone();
-                        Ok(Some(serde_json::to_string(&latest)?))
+                        let Some(m) = latest.jira.iter_mut().find(|m| m.id() == id) else { return Ok(None) };
+                        if m.launched {
+                            return Ok(None);
+                        }
+                        if m.intent.as_ref().is_some_and(|i| i.launch_id != launch_id) {
+                            return Ok(None);
+                        }
+                        if m.intent.as_ref().is_some_and(|i| i.launch_id == launch_id && i.dispatched) {
+                            return Ok(None);
+                        }
+                        m.intent = None;
+                        if m.failed.as_deref() != Some(why.as_str()) {
+                            m.failed = Some(why.clone());
+                            latest.updated_at = now_ts.clone();
+                            recorded = true;
+                            return Ok(Some(serde_json::to_string(&latest)?));
+                        }
+                        Ok(None)
                     })?;
-                    self.changed();
+                    if recorded {
+                        self.changed();
+                    }
                     self.flow_event(&format!("{by} could not launch {}, so the run leaves it out: {why}", e.key));
                 }
-                OutcomeAfter::KeepIntent => {}
             }
             picked.push(v);
+            if stop_pass {
+                return Ok(());
+            }
         }
         Ok(())
-    }
-
-    fn intent_recorded_in_store(&self, intent: &MapIntent) -> bool {
-        let has_pending = self.store.pending_all().ok().is_some_and(|rows| {
-            rows.iter().any(|p| {
-                p.parent == BOARD
-                    && (p.launch_id.as_deref() == Some(intent.launch_id.as_str())
-                        || p.launch.client_request_id.as_deref() == Some(intent.client_request_id.as_str()))
-            })
-        });
-        if has_pending {
-            return true;
-        }
-        self.store.links_all().ok().is_some_and(|links| {
-            links.iter().any(|l| l.parent == BOARD && l.launch_id.as_deref() == Some(intent.launch_id.as_str()))
-        })
     }
 
     fn open_board_jira_threads(&self, open_links: &[Link], pending: &[Pending]) -> HashMap<JiraRef, String> {
@@ -1632,111 +1713,6 @@ impl Wf {
         out
     }
 
-    pub(crate) fn note_jira_ticket_opened(&self, ln: &Link) {
-        if ln.parent != BOARD || ln.closed {
-            return;
-        }
-        let Some(id) = self.jira_ticket(ln.identity.issue.as_deref().unwrap_or(&ln.label)) else { return };
-        let now = self.now();
-        let changed = self.store.flow_runs_edit(|seq, raw| {
-            let mut run: FlowRun = match serde_json::from_str(raw) {
-                Ok(r) => r,
-                Err(_) => return Ok(None),
-            };
-            run.seq = seq;
-            if !run.holds() || run.map().is_none() {
-                return Ok(None);
-            }
-            let Some(m) = run.jira.iter_mut().find(|m| m.id() == id) else { return Ok(None) };
-            m.launched = true;
-            m.thread = Some(ln.child.clone());
-            m.failed = None;
-            m.dropped = false;
-            m.intent = None;
-            run.ticket_epoch = run.ticket_epoch.saturating_add(1);
-            run.updated_at = now.clone();
-            Ok(Some(serde_json::to_string(&run)?))
-        });
-        match changed {
-            Ok(n) if n > 0 => {
-                self.changed();
-            }
-            Ok(_) => {}
-            Err(e) => tracing::warn!("flow: noting opened Jira ticket {} on map runs failed: {e:#}", id.key),
-        }
-    }
-
-    pub(crate) fn note_jira_ticket_closed(&self, ln: &Link) {
-        if ln.parent != BOARD {
-            return;
-        }
-        let Some(id) = self.jira_ticket(ln.identity.issue.as_deref().unwrap_or(&ln.label)) else { return };
-        if let Err(e) = self.forget_connector(JiraKind::Read, &id) {
-            tracing::warn!("flow: dropping stored Jira answer for closed ticket {} failed: {e:#}", id.key);
-        }
-        let now = self.now();
-        let changed = self.store.flow_runs_edit(|seq, raw| {
-            let mut run: FlowRun = match serde_json::from_str(raw) {
-                Ok(r) => r,
-                Err(_) => return Ok(None),
-            };
-            run.seq = seq;
-            if !run.holds() || run.map().is_none() {
-                return Ok(None);
-            }
-            let Some(m) = run.jira.iter_mut().find(|m| m.id() == id) else { return Ok(None) };
-            if m.intent.as_ref().is_some_and(|i| ln.launch_id.as_deref() == Some(i.launch_id.as_str())) {
-                m.launched = true;
-                m.intent = None;
-                m.thread = Some(ln.child.clone());
-            }
-            run.ticket_epoch = run.ticket_epoch.saturating_add(1);
-            run.updated_at = now.clone();
-            Ok(Some(serde_json::to_string(&run)?))
-        });
-        match changed {
-            Ok(n) if n > 0 => {
-                self.changed();
-            }
-            Ok(_) => {}
-            Err(e) => tracing::warn!("flow: noting closed Jira ticket {} on map runs failed: {e:#}", id.key),
-        }
-    }
-
-    pub(crate) fn note_jira_pending_closed(&self, p: &Pending) {
-        if p.parent != BOARD {
-            return;
-        }
-        let Some(id) = self.jira_ticket(p.identity.issue.as_deref().unwrap_or(&p.label)) else { return };
-        if let Err(e) = self.forget_connector(JiraKind::Read, &id) {
-            tracing::warn!("flow: dropping stored Jira answer for dropped pending {} failed: {e:#}", id.key);
-        }
-        let now = self.now();
-        let changed = self.store.flow_runs_edit(|seq, raw| {
-            let mut run: FlowRun = match serde_json::from_str(raw) {
-                Ok(r) => r,
-                Err(_) => return Ok(None),
-            };
-            run.seq = seq;
-            if !run.holds() || run.map().is_none() {
-                return Ok(None);
-            }
-            if !run.jira.iter().any(|m| m.id() == id) {
-                return Ok(None);
-            }
-            run.ticket_epoch = run.ticket_epoch.saturating_add(1);
-            run.updated_at = now.clone();
-            Ok(Some(serde_json::to_string(&run)?))
-        });
-        match changed {
-            Ok(n) if n > 0 => {
-                self.changed();
-            }
-            Ok(_) => {}
-            Err(e) => tracing::warn!("flow: noting dropped pending {} on map runs failed: {e:#}", id.key),
-        }
-    }
-
     pub async fn reconcile_map_runs(&self) -> Result<()> {
         let _held = self.flow_lock.lock().await;
         self.reconcile_map_runs_locked().await
@@ -1749,6 +1725,7 @@ impl Wf {
             .filter(|r| r.map().is_some() && (r.holds() || r.jira.iter().any(|m| m.intent.is_some())))
             .collect();
         if relevant.is_empty() {
+            self.intent_scans.lock().unwrap_or_else(|e| e.into_inner()).clear();
             return Ok(());
         }
         let has_intents = relevant.iter().any(|r| r.jira.iter().any(|m| m.intent.is_some()));
@@ -1762,20 +1739,34 @@ impl Wf {
                 tracing::warn!("flow: resuming pending launches before map recovery failed: {e:#}");
             }
         }
+        let relevant: Vec<FlowRun> = self
+            .flow_runs()?
+            .into_iter()
+            .filter(|r| r.map().is_some() && (r.holds() || r.jira.iter().any(|m| m.intent.is_some())))
+            .collect();
+        let live_intent_ids: HashSet<String> = relevant
+            .iter()
+            .flat_map(|r| r.jira.iter())
+            .filter_map(|m| m.intent.as_ref().map(|i| i.launch_id.clone()))
+            .collect();
+        self.intent_scans.lock().unwrap_or_else(|e| e.into_inner()).retain(|k, _| live_intent_ids.contains(k));
         let links = self.store.links_all()?;
         let pending = self.store.pending_all()?;
         let open_links: Vec<Link> = links.iter().filter(|l| l.parent == BOARD && !l.closed).cloned().collect();
         let open_threads = self.open_board_jira_threads(&open_links, &pending);
         let mut link_by_launch_id: HashMap<String, &Link> = HashMap::new();
-        let mut closed_by_jira: HashMap<JiraRef, Vec<&Link>> = HashMap::new();
+        let mut link_by_child: HashMap<String, &Link> = HashMap::new();
+        let mut closed_unlabeled_by_jira: HashMap<JiraRef, Vec<&Link>> = HashMap::new();
         for l in links.iter().filter(|l| l.parent == BOARD) {
             if let Some(lid) = &l.launch_id {
                 link_by_launch_id.insert(lid.clone(), l);
             }
+            link_by_child.insert(l.child.clone(), l);
             if l.closed
+                && l.launch_id.is_none()
                 && let Some(id) = self.jira_ticket(l.identity.issue.as_deref().unwrap_or(&l.label))
             {
-                closed_by_jira.entry(id).or_default().push(l);
+                closed_unlabeled_by_jira.entry(id).or_default().push(l);
             }
         }
         let mut pending_by_launch_id: HashMap<String, &Pending> = HashMap::new();
@@ -1791,6 +1782,7 @@ impl Wf {
 
         enum Resolution {
             Matched(String),
+            MatchedOrphan(Launched),
             Cleared,
             Keep,
         }
@@ -1799,7 +1791,7 @@ impl Wf {
         let mut kick_flow = false;
         for run in &relevant {
             let mut adopt: Vec<(JiraRef, String)> = Vec::new();
-            let mut intents: Vec<(JiraRef, String, Resolution)> = Vec::new();
+            let mut intents: Vec<(MapMember, MapIntent, Resolution)> = Vec::new();
             for m in &run.jira {
                 let id = m.id();
                 if let Some(intent) = &m.intent {
@@ -1815,19 +1807,54 @@ impl Wf {
                         }
                     } else if let Some(t) = open_threads.get(&id) {
                         Resolution::Matched(t.clone())
-                    } else if let Some(ln) =
-                        closed_by_jira.get(&id).and_then(|ls| ls.iter().find(|l| l.opened >= intent.at))
+                    } else if let Some(expected) = intent.expected_thread.as_deref()
+                        && let Some(ln) = link_by_child.get(expected)
                     {
                         Resolution::Matched(ln.child.clone())
+                    } else if !intent.dispatched {
+                        Resolution::Cleared
                     } else {
-                        match self.find_map_intent_in_t3(m, intent, &links, &pending).await {
-                            IntentCheck::Found(thread) => Resolution::Matched(thread),
-                            IntentCheck::Absent => Resolution::Cleared,
-                            IntentCheck::Pending => Resolution::Keep,
+                        let mut proven_closed: Option<String> = None;
+                        let mut check_inconclusive = false;
+                        if let Some(ls) = closed_unlabeled_by_jira.get(&id) {
+                            for ln in ls {
+                                if m.thread.as_deref() == Some(ln.child.as_str()) {
+                                    continue;
+                                }
+                                match self.thread_has_launch_id(&ln.child, &intent.launch_id).await {
+                                    Ok(Some(found)) => {
+                                        proven_closed = Some(found.thread_id);
+                                        break;
+                                    }
+                                    Ok(None) => {}
+                                    Err(e) if e.is_not_found() => {}
+                                    Err(_) => {
+                                        check_inconclusive = true;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        if let Some(thread) = proven_closed {
+                            Resolution::Matched(thread)
+                        } else if check_inconclusive {
+                            Resolution::Keep
+                        } else {
+                            match self.find_map_intent_in_t3(m, intent, &links, &pending).await {
+                                IntentCheck::Found(found) => {
+                                    if link_by_child.contains_key(&found.thread_id) {
+                                        Resolution::Matched(found.thread_id)
+                                    } else {
+                                        Resolution::MatchedOrphan(found)
+                                    }
+                                }
+                                IntentCheck::Absent => Resolution::Cleared,
+                                IntentCheck::Pending => Resolution::Keep,
+                            }
                         }
                     };
                     if !matches!(res, Resolution::Keep) {
-                        intents.push((id, intent.launch_id.clone(), res));
+                        intents.push((m.clone(), intent.clone(), res));
                     }
                 } else if run.holds()
                     && let Some(t) = open_threads.get(&id)
@@ -1838,6 +1865,26 @@ impl Wf {
             }
             if adopt.is_empty() && intents.is_empty() {
                 continue;
+            }
+            let mut resolved_intents: Vec<(JiraRef, String, Option<String>)> = Vec::new();
+            for (member, intent, res) in intents {
+                let id = member.id();
+                match res {
+                    Resolution::Matched(thread) => {
+                        self.intent_scans.lock().unwrap_or_else(|e| e.into_inner()).remove(&intent.launch_id);
+                        resolved_intents.push((id, intent.launch_id, Some(thread)));
+                    }
+                    Resolution::MatchedOrphan(found) => {
+                        self.restore_orphan_board_pending(&member, &intent, &found).await?;
+                        self.intent_scans.lock().unwrap_or_else(|e| e.into_inner()).remove(&intent.launch_id);
+                        resolved_intents.push((id, intent.launch_id, Some(found.thread_id)));
+                    }
+                    Resolution::Cleared => {
+                        self.intent_scans.lock().unwrap_or_else(|e| e.into_inner()).remove(&intent.launch_id);
+                        resolved_intents.push((id, intent.launch_id, None));
+                    }
+                    Resolution::Keep => {}
+                }
             }
             let now = self.now();
             let mut cleared_active = false;
@@ -1861,13 +1908,13 @@ impl Wf {
                         changed = true;
                     }
                 }
-                for (id, launch_id, res) in &intents {
+                for (id, launch_id, matched_thread) in &resolved_intents {
                     let Some(m) = latest.jira.iter_mut().find(|m| m.id() == *id) else { continue };
                     if !m.intent.as_ref().is_some_and(|i| i.launch_id == *launch_id) {
                         continue;
                     }
-                    match res {
-                        Resolution::Matched(thread) => {
+                    match matched_thread {
+                        Some(thread) => {
                             m.launched = true;
                             m.intent = None;
                             m.failed = None;
@@ -1875,14 +1922,16 @@ impl Wf {
                             m.thread = Some(thread.clone());
                             changed = true;
                         }
-                        Resolution::Cleared => {
+                        None => {
                             m.intent = None;
+                            if m.thread.is_none() {
+                                m.launched = false;
+                            }
                             if latest.state == RunState::Active {
                                 cleared_active = true;
                             }
                             changed = true;
                         }
-                        Resolution::Keep => {}
                     }
                 }
                 if !changed {
@@ -1907,6 +1956,60 @@ impl Wf {
         Ok(())
     }
 
+    async fn restore_orphan_board_pending(
+        &self,
+        member: &MapMember,
+        intent: &MapIntent,
+        found: &Launched,
+    ) -> Result<()> {
+        let _g = self.lock.lock().await;
+        if self.store.link_get(&found.thread_id)?.is_some() {
+            return Ok(());
+        }
+        let all = self.store.pending_all()?;
+        if all.iter().any(|p| {
+            p.parent == BOARD
+                && (p.thread.as_deref() == Some(found.thread_id.as_str())
+                    || p.launch_id.as_deref() == Some(intent.launch_id.as_str()))
+        }) {
+            return Ok(());
+        }
+        let params = self.config().link_params("overseer", "ticket")?;
+        let wanted = intent.label.clone().unwrap_or_else(|| member.key.clone());
+        let taken: HashSet<String> = all.iter().filter(|p| p.parent == BOARD).map(|p| p.label.clone()).collect();
+        let label = if !taken.contains(&wanted) {
+            wanted
+        } else {
+            (2..).map(|n| format!("{wanted} ({n})")).find(|l| !taken.contains(l)).unwrap_or(wanted)
+        };
+        let row = Pending {
+            parent: BOARD.into(),
+            label,
+            role: "ticket".into(),
+            params,
+            at: intent.at.clone(),
+            reported: false,
+            thread: Some(found.thread_id.clone()),
+            link: found.link.clone(),
+            project: intent.project.clone(),
+            identity: Identity { issue: Some(member.url.clone()), ..Default::default() },
+            brief: None,
+            nudged: None,
+            unlinked: false,
+            launch: PendingLaunch {
+                stage: Some(LaunchStage::AwaitingJoin),
+                client_request_id: Some(intent.client_request_id.clone()),
+                launch_namespace: intent.launch_namespace.clone(),
+                expected_thread: intent.expected_thread.clone(),
+                ..Default::default()
+            },
+            launch_id: Some(intent.launch_id.clone()),
+            profile: None,
+        };
+        self.store.pending_put(&row)?;
+        Ok(())
+    }
+
     async fn find_map_intent_in_t3(
         &self,
         member: &MapMember,
@@ -1914,10 +2017,37 @@ impl Wf {
         links: &[Link],
         pending: &[Pending],
     ) -> IntentCheck {
+        if let Some(expected) = intent.expected_thread.as_deref() {
+            match self.thread_has_launch_id(expected, &intent.launch_id).await {
+                Ok(Some(found)) => return IntentCheck::Found(found),
+                Ok(None) => {}
+                Err(e) if e.is_not_found() => {}
+                Err(e) => {
+                    tracing::warn!(
+                        key = %member.key,
+                        thread = %expected,
+                        "flow: reading expected thread {expected} while recovering {} failed, holding intent: {e}",
+                        member.key
+                    );
+                    return IntentCheck::Pending;
+                }
+            }
+        }
         match self.harness().launch_status_with_namespace(&intent.client_request_id).await {
-            Ok((LaunchStatus::Found(found), _)) => return IntentCheck::Found(found.thread_id),
+            Ok((LaunchStatus::Found(found), _)) => return IntentCheck::Found(found),
             Ok((LaunchStatus::InFlight, _)) => return IntentCheck::Pending,
-            Ok((LaunchStatus::NotFound | LaunchStatus::Rejected(_), _)) | Err(HarnessError::Unsupported(_)) => {}
+            Ok((LaunchStatus::NotFound | LaunchStatus::Rejected(_), req_ns)) => {
+                let same_namespace = intent
+                    .launch_namespace
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .is_some_and(|orig| req_ns.as_deref() == Some(orig));
+                if same_namespace {
+                    self.intent_scans.lock().unwrap_or_else(|e| e.into_inner()).remove(&intent.launch_id);
+                    return IntentCheck::Absent;
+                }
+            }
+            Err(HarnessError::Unsupported(_)) => {}
             Err(e) => {
                 tracing::warn!(
                     key = %member.key,
@@ -1940,14 +2070,14 @@ impl Wf {
             .collect();
         let since = parse_ts(&intent.at).map(|t| plus_minutes(t, -1.0));
         let key_upper = member.key.to_ascii_uppercase();
-        let mut cursor: Option<String> = None;
-        let mut seen_cursors: HashSet<String> = HashSet::new();
+        let mut scan =
+            self.intent_scans.lock().unwrap_or_else(|e| e.into_inner()).remove(&intent.launch_id).unwrap_or_default();
         for _ in 0..10 {
             let query = ListThreads {
                 project_id: intent.project.clone(),
                 statuses: Vec::new(),
                 limit: Some(100),
-                cursor: cursor.clone(),
+                cursor: scan.cursor.clone(),
                 include_subagents: false,
             };
             let page = match self.harness().list_threads(&query).await {
@@ -1958,11 +2088,17 @@ impl Wf {
                         "flow: listing T3 threads while recovering {} failed, holding intent: {e}",
                         member.key
                     );
+                    if scan.cursor.is_some() || !scan.checked_threads.is_empty() {
+                        self.intent_scans
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .insert(intent.launch_id.clone(), scan);
+                    }
                     return IntentCheck::Pending;
                 }
             };
             for th in &page.items {
-                if known_other.contains(&th.id) {
+                if known_other.contains(&th.id) || scan.checked_threads.contains(&th.id) {
                     continue;
                 }
                 if let Some(pid) = intent.project.as_deref()
@@ -1985,9 +2121,13 @@ impl Wf {
                     continue;
                 }
                 match self.thread_has_launch_id(&th.id, &intent.launch_id).await {
-                    Ok(Some(found)) => return IntentCheck::Found(found.thread_id),
-                    Ok(None) => {}
-                    Err(e) if e.is_not_found() => {}
+                    Ok(Some(found)) => return IntentCheck::Found(found),
+                    Ok(None) => {
+                        scan.checked_threads.insert(th.id.clone());
+                    }
+                    Err(e) if e.is_not_found() => {
+                        scan.checked_threads.insert(th.id.clone());
+                    }
                     Err(e) => {
                         tracing::warn!(
                             key = %member.key,
@@ -1996,16 +2136,21 @@ impl Wf {
                             th.id,
                             member.key
                         );
-                        return IntentCheck::Pending;
+                        scan.inconclusive.get_or_insert_with(|| e.to_string());
                     }
                 }
             }
             match page.next_cursor {
-                Some(next) if seen_cursors.insert(next.clone()) => cursor = Some(next),
-                Some(_) => return IntentCheck::Pending,
-                None => return IntentCheck::Absent,
+                Some(next) if scan.seen_cursors.insert(next.clone()) => scan.cursor = Some(next),
+                Some(_) => {
+                    return IntentCheck::Pending;
+                }
+                None => {
+                    return if scan.inconclusive.is_some() { IntentCheck::Pending } else { IntentCheck::Absent };
+                }
             }
         }
+        self.intent_scans.lock().unwrap_or_else(|e| e.into_inner()).insert(intent.launch_id.clone(), scan);
         IntentCheck::Pending
     }
 
@@ -2031,9 +2176,12 @@ impl Wf {
                 json!(run.state).as_str().unwrap_or("?")
             );
         }
-        let resolved = self.jira_ticket(raw);
-        let matches: Vec<&MapMember> = if let Some(ref wanted) = resolved {
-            run.jira.iter().filter(|m| m.id() == *wanted).collect()
+        let qualified = raw.contains("://") || raw.contains('/');
+        let matches: Vec<&MapMember> = if qualified {
+            match self.jira_ticket(raw) {
+                Some(wanted) => run.jira.iter().filter(|m| m.id() == wanted).collect(),
+                None => Vec::new(),
+            }
         } else {
             run.jira.iter().filter(|m| m.key.eq_ignore_ascii_case(raw)).collect()
         };
@@ -2090,6 +2238,7 @@ impl Wf {
                     m.failed = None;
                     m.dropped = false;
                     m.thread = None;
+                    latest.ticket_epoch = latest.ticket_epoch.saturating_add(1);
                 }
                 RunChildAction::Drop => {
                     if m.dropped {
@@ -2107,6 +2256,9 @@ impl Wf {
             updated = Some(latest);
             Ok(Some(serialized))
         })?;
+        if action == RunChildAction::Retry {
+            let _ = self.forget_connector(JiraKind::Read, &member_id);
+        }
         drop(held);
         let run = updated.unwrap_or(run);
         self.changed();

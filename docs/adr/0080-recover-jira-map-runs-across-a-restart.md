@@ -45,55 +45,82 @@ across restarts and multiple processes:
 
 Chosen option 1.
 
-- **Launch intent and crash recovery.** Before `dispatch_map` calls
-  `launch_unlocked`, it mints the launch's `launchId` and `clientRequestId`
-  and atomically saves `intent: { launchId, clientRequestId, at, project? }`
-  on that `MapMember` in `flow_runs`, then passes both ids into `Prelaunch`
-  so the board `pending` row, ticket brief and T3 request use those exact ids.
+- **Launch intent and crash recovery.** `dispatch_map` passes a
+  `MapLaunchGuard` (run seq, `controlEpoch`, child site/key, `launchId`) and
+  `clientRequestId` into `board::launch_unlocked`. Inside `reserve_label`, one
+  `IMMEDIATE` SQLite transaction verifies the run is still `Active` at that
+  `controlEpoch` and no open ticket or pending launch holds the child, inserts
+  the `Pending` row (`stage: Preparing`, `mapRun: guard`), and writes
+  `intent: { launchId, clientRequestId, at, project?, label?, controlEpoch?,
+  dispatched: false }` onto the `MapMember` in `flow_runs`. Right before the
+  first HTTP POST to T3 (`pending_launch_target`), another `IMMEDIATE`
+  transaction re-checks `Active` and `controlEpoch`, clears `awaitingPost`,
+  flips `intent.dispatched = true`, and records the actual T3 session
+  `launchNamespace` and `expectedThread` on both `pending` and `flow_runs`.
   On `board_tick` (after `resume_launches`) and before planning in `flow_pass`,
   `reconcile_map_runs` resolves every pending `intent`:
-  - A matching board `Link` (open or closed) by `launchId`, a `Pending` row
-    with a bound `thread`, an open board ticket on that Jira issue, or a
-    closed board link opened at or after `intent.at` promotes the member to
-    `launched: true` and records `thread`.
+  - `resend_launch` routes guarded map launches through `find_existing_launch_thread`
+    first, binds any existing thread (even across T3 session renewal or a
+    subsequent pause/cancel), refuses unsent `awaitingPost` rows when the run
+    moved, and only resends when the T3 session namespace and expected thread
+    still match the original launch.
+  - A matching board `Link` (open or closed) by `launchId` or `expectedThread`,
+    a `Pending` row with a bound `thread`, an open board ticket on that Jira
+    issue, or an unlabeled closed board link verified by `launchId` in its
+    opening message promotes the member to `launched: true` and records
+    `thread`.
   - An unbound `Pending` row keeps the intent while `resume_launches` finishes
-    it.
-  - Otherwise recovery checks T3 (`launch_status_with_namespace`, then a
-    bounded `list_threads` scan checking opening messages for `launchId`). A
-    match promotes the member to `launched: true`; an inconclusive or
-    unavailable T3 check holds the intent fail-closed; only a clean negative
-    scan clears `intent` so the next pick launches the child once.
+    it; a provably unsent intent (`dispatched: false`) with no `Pending` row
+    clears immediately without calling T3.
+  - Otherwise recovery checks T3 (`expectedThread`, `launch_status_with_namespace`
+    confirming `NotFound`/`Rejected` only in the original namespace, then a
+    cursor-resuming `list_threads` scan checking opening messages for
+    `launchId`). When T3 finds an orphaned thread whose board `Pending` row is
+    gone, recovery restores an `AwaitingJoin` `Pending` row before clearing
+    `intent` so the worker's `wf.join` succeeds. An inconclusive or unavailable
+    T3 check holds the intent fail-closed; only a clean negative check clears
+    `intent` so the next pick launches the child once.
   - While `intent` is set, planning treats the child as running (holds its run
     slot and file conflicts, and never launches a duplicate or finishes the
     run).
-- **External tickets and manual completions.** When a board ticket opens for an
-  approved child of an open map run (on `join`, `map_start` or
-  `reconcile_map_runs`), the run adopts it (`launched: true`, `thread`,
-  clearing `failed` and `dropped`). Manual completions in Jira continue to
-  take precedence over `failed`, `stalled` and `dropped`, freeing dependents
-  once delivered with no open ticket.
+- **External tickets and manual completions.** Board ticket bind (`join` /
+  `init`), pending thread bind (`bind_launched`), board ticket close
+  (`save_ticket_close_jira`), and pending drop/fail atomically adopt the
+  child's thread onto holding map runs and bump `ticketEpoch` inside the same
+  SQLite transaction (`map_start` and `reconcile_map_runs` also adopt already
+  open tickets). Manual completions in Jira continue to take precedence over
+  `failed`, `stalled` and `dropped`, freeing dependents once delivered with no
+  open ticket.
 - **Retry and drop.** `wf.flow.retry({ run, child })` and
   `POST /api/flow/runs/{id}/retry` clear `launched`, `failed`, `dropped` and
   `thread` on a failed, stalled or dropped child with no open ticket or
-  in-flight launch, and run a flow pick when the run is active.
+  in-flight launch, bump `ticketEpoch`, drop any stored connector answer for
+  that child, and run a flow pick when the run is active.
   `wf.flow.drop({ run, child })` and `POST /api/flow/runs/{id}/drop` mark a
   failed or stalled child `dropped: true` without mutating Jira, hold
   dependents blocked by it as `blockerDropped`, and let the run finish once no
-  unsettled work remains.
+  unsettled work remains (re-validating settlement against the live member
+  states inside the finish transaction). Unqualified child keys match across
+  all approved members and require a browse URL when two sites share a key.
 - **Persisted refresh state and cross-process epochs.** A `map_refresh` table
-  in `store.db` persists each active map run's `controlEpoch`, latest graph
-  (preserving `unsure` candidates separately since `JiraMapGraph.unsure` is
-  skipped in public JSON), `startedAt`, `open`, `covered` and `closed`
-  coverage. `FlowRun` stores two monotonic counters (omitted from public
-  summaries):
+  in `store.db` persists each active map run's `controlEpoch`, store-backed
+  monotonic `generation` (updated on both successful and failed refreshes so
+  older reads from another process can never restore a cleared or older graph),
+  latest graph (preserving `unsure` candidates separately since
+  `JiraMapGraph.unsure` is skipped in public JSON), `startedAt`, `open`,
+  `covered` and `closed` coverage. `FlowRun` stores two monotonic counters
+  (omitted from public summaries):
   - `controlEpoch`, bumped atomically with deleting the run's `map_refresh`
-    row on every `pause`, `resume` or `cancel`. Every refresh write, hydration
-    and pick checks `controlEpoch`, so a pause/resume/cancel from another
-    process between watcher passes immediately invalidates the service's
-    in-memory graph, in-flight reads and `closed` coverage (#1314).
-  - `ticketEpoch`, bumped whenever an approved child's board ticket opens or
-    closes (and closing also drops that child's stored Jira connector answer
-    and open read requests). `MapRead::last` requires both `controlEpoch` and
+    row on every `pause`, `resume` or `cancel`. Every refresh write, hydration,
+    launch reservation, pre-POST target commit and pick checks `controlEpoch`,
+    so a pause/resume/cancel from another process between watcher passes
+    immediately invalidates the service's in-memory graph, in-flight reads,
+    pending unsent dispatches and `closed` coverage (#1314).
+  - `ticketEpoch`, bumped atomically whenever an approved child's board ticket
+    opens, closes, binds a thread, is dropped/failed pending, or is retried
+    (and closing or dropping a pending ticket atomically deletes that child's
+    stored Jira connector answer and open read requests in the same SQLite
+    transaction). `MapRead::last` requires both `controlEpoch` and
     `ticketEpoch` to match the live run, preventing a connector answer or
     in-flight read from before a ticket closed from finishing the run (#1313).
   Active runs hydrate their fresh (`<= 30 min`) persisted refresh state after a

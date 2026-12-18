@@ -214,7 +214,8 @@ impl Wf {
                 "{label} is still launching: T3 has not answered its launch request yet, or a Retry is launching it again, so drop it once that ends"
             );
         }
-        self.store.pending_drop(BOARD, &seen, DROPPED_BY_HAND, &self.now())?.ok_or_else(missing)
+        let jira = self.jira_ticket(seen.identity.issue.as_deref().unwrap_or(&seen.label));
+        self.store.pending_drop_jira(BOARD, &seen, DROPPED_BY_HAND, &self.now(), jira.as_ref())?.ok_or_else(missing)
     }
 
     async fn stuck_launch(&self, label: &str, launch_id: &str) -> Result<Pending> {
@@ -245,7 +246,6 @@ impl Wf {
             }
         }
         tracing::info!(label, "dropped pending launch {label} by hand");
-        self.note_jira_pending_closed(&d.pending);
         let report = self.return_unjoined(&d.pending);
         self.changed();
         self.flow_soon();
@@ -370,8 +370,16 @@ impl Wf {
         } else {
             self.report_up(p, &format!("{body} Launch it again if the work still needs it."))?;
         }
-        self.store.pending_remove(&p.parent, &p.label)?;
-        self.note_jira_pending_closed(p);
+        let now = self.now();
+        let jira =
+            (p.parent == BOARD).then(|| self.jira_ticket(p.identity.issue.as_deref().unwrap_or(&p.label))).flatten();
+        self.store.pending_remove_with_map(
+            &p.parent,
+            &p.label,
+            None,
+            jira.as_ref().map(|id| (id, now.as_str())),
+            Some(&now),
+        )?;
         actions.push(format!("dropped pending {}: thread {why}", p.label));
         Ok(())
     }
@@ -414,8 +422,16 @@ impl Wf {
             let link = p.link.as_deref().map(|l| format!(" Its thread: {l}.")).unwrap_or_default();
             self.report_up(p, &format!("{body}{link} Launch it again if the work still needs it."))?;
         }
-        self.store.pending_remove(&p.parent, &p.label)?;
-        self.note_jira_pending_closed(p);
+        let now = self.now();
+        let jira =
+            (p.parent == BOARD).then(|| self.jira_ticket(p.identity.issue.as_deref().unwrap_or(&p.label))).flatten();
+        self.store.pending_remove_with_map(
+            &p.parent,
+            &p.label,
+            None,
+            jira.as_ref().map(|id| (id, now.as_str())),
+            Some(&now),
+        )?;
         actions.push(format!("dropped pending {}: ended {status}", p.label));
         Ok(())
     }

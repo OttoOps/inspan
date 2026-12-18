@@ -2538,6 +2538,19 @@ async fn a_restart_at_every_point_of_a_map_launch_ends_with_one_launch_per_child
         let run = &runs(&h)[0];
         assert_eq!(run["jira"][0]["launched"], true, "{run:#}");
         assert_eq!(run["jira"][0]["thread"], json!(expected_thread), "{run:#}");
+        // S11: restored board pending row lets the recovered worker thread complete its wf.join with launchId.
+        h.app
+            .wf
+            .dispatch(
+                "join",
+                Some(&expected_thread),
+                json!({ "parent": BOARD, "label": a, "role": "ticket", "issue": a, "launchId": lid }),
+            )
+            .await
+            .expect("recovered orphan thread must be able to join");
+        let joined = h.app.store.link_get(&expected_thread).unwrap().expect("link bound");
+        assert_eq!(joined.parent, BOARD);
+        assert!(!joined.closed);
     }
 
     // 7. T3 unavailable during recovery holds the intent without launching a duplicate, then recovers once T3 is back.
@@ -2904,4 +2917,237 @@ async fn a_ticket_that_opens_and_closes_between_refreshes_drops_its_connector_an
     answer_reads(&h, &issues).await;
     pick(&h).await;
     assert_eq!(runs(&h)[0]["state"], "done");
+}
+
+#[tokio::test]
+async fn recovery_handles_session_renewal_unsent_cancel_same_second_retry_and_multisite_keys() {
+    use inspan::fake::{Failure, Rule};
+
+    // S1: Lost launch reply followed by T3 session renewal must bind the original thread without relaunching.
+    {
+        let mut h = mapping(8, 2);
+        let a = "PROJ-2";
+        map(&h, &[a]);
+        child(&h, a, &[]);
+        h.fake.fault(Rule::on("t3_thread_launch").call(1).fail_after_effect(Failure::down("lost reply")));
+        let p = preview(&h, MAP).await;
+        let r = result(&start(&h, MAP, &p["membership"]).await);
+        assert_eq!(r["pick"]["picked"][0]["launched"]["pending"], true, "{r:#}");
+        assert_eq!(launched(&h), [a]);
+
+        h.fake.clear_faults();
+        h.fake.renew_session();
+        h.reopen();
+        h.app.wf.board_tick().await.unwrap();
+        pick(&h).await;
+        assert_eq!(launched(&h), [a], "session renewal during recovery must not launch a second thread");
+        let run = &runs(&h)[0];
+        assert_eq!(run["jira"][0]["launched"], true, "{run:#}");
+        assert!(run["jira"][0]["thread"].as_str().is_some(), "{run:#}");
+        assert!(run["jira"][0].get("intent").is_none(), "{run:#}");
+    }
+
+    // S2: Crash after Dispatching (awaiting_post: true) + peer cancel before restart must never POST to T3.
+    {
+        let mut h = mapping(8, 2);
+        let a = "PROJ-2";
+        map(&h, &[a]);
+        child(&h, a, &[]);
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        // Pause and cancel after setting up a synthetic unsent Dispatching row + intent.
+        let (seq, raw) = h.app.store.flow_runs().unwrap().remove(0);
+        let mut run_json: Value = serde_json::from_str(&raw).unwrap();
+        let control_epoch = run_json["controlEpoch"].as_u64().unwrap_or(0);
+        let ma = &mut run_json["jira"].as_array_mut().unwrap()[0];
+        let old_pending = h.app.store.pending_all().unwrap().into_iter().find(|p| p.parent == BOARD).unwrap();
+        h.app.store.pending_remove(BOARD, &old_pending.label).unwrap();
+        let before_count = launched(&h).len();
+        ma.as_object_mut().unwrap().remove("launched");
+        ma.as_object_mut().unwrap().remove("thread");
+        ma["intent"] = json!({
+            "launchId": "lid-unsent",
+            "clientRequestId": "inspan-board-unsent",
+            "at": "2026-12-01T00:00:00Z",
+            "controlEpoch": control_epoch,
+            "dispatched": false,
+        });
+        h.app.store.flow_run_update(seq, &run_json.to_string()).unwrap();
+        let unsent = inspan::store::Pending {
+            parent: BOARD.into(),
+            label: a.into(),
+            role: "ticket".into(),
+            params: inspan::config::LinkParams { down: 45, miss: 2, stall: 240 },
+            at: "2026-12-01T00:00:00Z".into(),
+            reported: false,
+            thread: None,
+            link: None,
+            project: Some("p-widgets".into()),
+            identity: inspan::store::Identity {
+                issue: Some(format!("https://{SITE}/browse/{a}")),
+                ..Default::default()
+            },
+            brief: None,
+            nudged: None,
+            unlinked: false,
+            launch: inspan::store::PendingLaunch {
+                awaiting_post: true,
+                stage: Some(inspan::store::LaunchStage::Dispatching),
+                client_request_id: Some("inspan-board-unsent".into()),
+                request: Some(json!({
+                    "projectId": "p-widgets",
+                    "title": format!("{a}: Ticket {a}"),
+                    "model": {"provider": "codex", "model": "gpt-6.2-sol"},
+                    "message": "unsent",
+                    "clientRequestId": "inspan-board-unsent"
+                })),
+                map_run: Some(inspan::store::MapLaunchGuard {
+                    run_seq: seq,
+                    control_epoch,
+                    child_site: SITE.into(),
+                    child_key: a.into(),
+                    intent_launch_id: "lid-unsent".into(),
+                }),
+                ..Default::default()
+            },
+            launch_id: Some("lid-unsent".into()),
+            profile: None,
+        };
+        h.app.store.pending_put(&unsent).unwrap();
+
+        // Peer cancels the run before restart.
+        let peer = h.peer();
+        peer.wf.dispatch("flow.cancel", None, json!({"run": "run-1"})).await.unwrap();
+
+        h.reopen();
+        h.app.wf.board_tick().await.unwrap();
+        assert_eq!(launched(&h).len(), before_count, "cancelled run must not POST an unsent Dispatching row");
+        assert!(h.app.store.pending_all().unwrap().is_empty(), "unsent pending row must be rolled back");
+        assert!(runs(&h)[0]["jira"][0].get("intent").is_none());
+    }
+
+    // S6: Retry within the same second followed by crash before Pending must not attach to the previously closed link.
+    {
+        let mut h = mapping(8, 2);
+        let a = "PROJ-2";
+        map(&h, &[a]);
+        child(&h, a, &[]);
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        let ta = join(&h, a).await;
+        hand_off(&h, &ta).await;
+        // Same wall-clock second (no clock advance!): retry A, then simulate crash after saving new intent before Pending.
+        let peer = h.peer();
+        peer.wf.dispatch("flow.pause", None, json!({"run": "run-1"})).await.unwrap();
+        peer.wf.dispatch("flow.retry", None, json!({"run": "run-1", "child": a})).await.unwrap();
+        peer.wf.dispatch("flow.resume", None, json!({"run": "run-1"})).await.unwrap();
+        // Force an intent at the exact same second as the closed link (dispatched: true to exercise fallback path).
+        let (seq, raw) = h.app.store.flow_runs().unwrap().remove(0);
+        let mut run_json: Value = serde_json::from_str(&raw).unwrap();
+        let closed_at = h.app.store.link_get(&ta).unwrap().unwrap().opened;
+        let ma = &mut run_json["jira"].as_array_mut().unwrap()[0];
+        ma.as_object_mut().unwrap().remove("launched");
+        ma.as_object_mut().unwrap().remove("thread");
+        ma["intent"] = json!({
+            "launchId": "lid-retry-same-sec",
+            "clientRequestId": "inspan-board-retry-same-sec",
+            "at": closed_at,
+            "dispatched": true,
+        });
+        h.app.store.flow_run_update(seq, &run_json.to_string()).unwrap();
+
+        h.reopen();
+        h.app.wf.board_tick().await.unwrap();
+        h.app.wf.refresh_map_runs().await;
+        pick(&h).await;
+        assert_eq!(launched(&h), [a, a], "same-second retry must not attach to previously closed ticket");
+    }
+
+    // S5: Bare key in wf.flow.retry is rejected as ambiguous when a multi-site map has two PROJ-2 children.
+    {
+        let site_b = "jira-b.acme.example/jira";
+        let base_b = "https://jira-b.acme.example/jira";
+        let cfg = Config::from_value(json!({
+            "maxTicketsTotal": 8,
+            "flow": { "maxTickets": 2, "launch": "ask" },
+            "trackers": {
+                "jira": { "PROJ": { "project": "p-widgets", "site": SITE } },
+                "sites": {
+                    SITE: { "cli": "jira-acme", "config": "~/.config/.jira/acme.yml" },
+                    site_b: { "cli": "jira-acme-b", "config": "~/.config/.jira/acme-b.yml" },
+                }
+            }
+        }))
+        .unwrap();
+        let h = H::build(Vec::new(), cfg);
+        h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
+        let url_a = format!("{BASE}/browse/PROJ-2");
+        let url_b = format!("{base_b}/browse/PROJ-2");
+        put(&h, MAP, &format!("h2. Children\n* {url_a}\n* {url_b}\n"), false);
+        h.jira.put_backlinks(SITE, MAP, Vec::new());
+        child(&h, "PROJ-2", &[]);
+        let mut issue_b = jira_issue(base_b, "PROJ-2", "Other site PROJ-2", "To Do", "new");
+        issue_b["fields"]["description"] = json!(format!("Part of {BASE}/browse/{MAP}"));
+        h.jira.put(site_b, issue_b);
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        // Mark both children failed so both are eligible for retry, and pause the run so retry only mutates state.
+        h.app.wf.dispatch("flow.pause", None, json!({"run": "run-1"})).await.unwrap();
+        let (seq, raw) = h.app.store.flow_runs().unwrap().remove(0);
+        let mut run_json: Value = serde_json::from_str(&raw).unwrap();
+        for m in run_json["jira"].as_array_mut().unwrap() {
+            m.as_object_mut().unwrap().remove("launched");
+            m.as_object_mut().unwrap().remove("thread");
+            m["failed"] = json!("boom");
+        }
+        h.app.store.flow_run_update(seq, &run_json.to_string()).unwrap();
+        // Also close/remove any open pending rows from initial start.
+        for row in h.app.store.pending_all().unwrap() {
+            h.app.store.pending_remove(&row.parent, &row.label).unwrap();
+        }
+
+        let err = h
+            .app
+            .wf
+            .dispatch("flow.retry", None, json!({"run": "run-1", "child": "PROJ-2"}))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("more than one child"), "bare key must be rejected as ambiguous: {err}");
+
+        h.app
+            .wf
+            .dispatch("flow.retry", None, json!({"run": "run-1", "child": url_b}))
+            .await
+            .expect("browse URL must disambiguate site-b PROJ-2");
+        let run = &runs(&h)[0];
+        let a_member = run["jira"].as_array().unwrap().iter().find(|m| m["site"] == SITE).unwrap();
+        let b_member = run["jira"].as_array().unwrap().iter().find(|m| m["site"] == site_b).unwrap();
+        assert_eq!(a_member["failed"], "boom", "site-a member must stay untouched");
+        assert!(b_member.get("failed").is_none(), "site-b member must be retried");
+    }
+
+    // S12: A newer failed refresh clears the persisted graph and blocks an older refresh from restoring it.
+    {
+        let mut h = mapping(8, 2);
+        let [a, b] = ["PROJ-2", "PROJ-3"];
+        map(&h, &[a, b]);
+        child(&h, a, &[]);
+        child(&h, b, &[a]);
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        // Simulate a newer peer refresh failing (bumps generation and saves graph: None).
+        let peer = h.peer();
+        h.jira.answer(SITE, MAP, inspan::jira::Fetched::Status(500));
+        peer.wf.refresh_map_runs().await;
+        let persisted_raw = h.app.store.map_refresh_get(1).unwrap().expect("row persists failed generation");
+        let persisted: Value = serde_json::from_str(&persisted_raw).unwrap();
+        assert!(persisted["generation"].as_u64().unwrap_or(0) >= 2, "{persisted:#}");
+        assert!(persisted.get("graph").is_none(), "failed refresh must clear persisted graph: {persisted:#}");
+
+        // After restart, the service hydrates the cleared state and waits for a fresh read rather than using a stale graph.
+        h.reopen();
+        let shown = listed(&h).await;
+        assert_eq!(child_of(&shown, b)["reason"], "unread", "cleared graph must show unread: {shown:#}");
+    }
 }
