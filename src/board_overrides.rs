@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow, bail};
+use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
-use serde_json::value::RawValue;
 use serde_json::{Map, Value, json};
 
 use crate::board::{ModelSettingBody, ValidatedModelSetting, model_error, repo_model_problem};
@@ -107,10 +107,10 @@ pub struct LaunchOverrides {
 #[derive(Debug, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
-pub struct RepoModelBody {
+#[cfg_attr(test, ts(concrete(V = ModelSettingBody)))]
+pub struct RepoModelBody<V = ModelSettingBody> {
     pub repo: String,
-    #[cfg_attr(test, ts(as = "ModelSettingBody"))]
-    pub value: Box<RawValue>,
+    pub value: V,
     pub rev: u64,
     #[serde(default)]
     #[cfg_attr(test, ts(optional))]
@@ -131,10 +131,10 @@ pub struct RepoModelClearBody {
 #[derive(Debug, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
-pub struct ProjectModelBody {
+#[cfg_attr(test, ts(concrete(V = ModelSettingBody)))]
+pub struct ProjectModelBody<V = ModelSettingBody> {
     pub project: String,
-    #[cfg_attr(test, ts(as = "ModelSettingBody"))]
-    pub value: Box<RawValue>,
+    pub value: V,
     pub rev: u64,
     #[serde(default)]
     #[cfg_attr(test, ts(optional))]
@@ -684,10 +684,15 @@ impl Wf {
         LaunchOverrides { targets: out, problems }
     }
 
-    async fn checked_model_value(&self, value: &RawValue, rev: (u64, Option<&str>)) -> Result<Value> {
+    async fn checked_model_value<T: serde::de::DeserializeOwned>(
+        &self,
+        raw: &[u8],
+        rev: (u64, Option<&str>),
+        value: impl FnOnce(T) -> ModelSettingBody,
+    ) -> Result<Value> {
         self.check_models_rev(rev).await?;
-        let checked = match serde_json::from_str::<ModelSettingBody>(value.get()) {
-            Ok(body) => match self.validate_model_setting(body).await {
+        let checked = match serde_json::from_slice::<T>(raw) {
+            Ok(edit) => match self.validate_model_setting(value(edit)).await {
                 Ok(v) => self.own_effort(v).await,
                 Err(e) => Err(e),
             },
@@ -797,13 +802,15 @@ impl Wf {
         Ok(())
     }
 
-    pub async fn set_repo_model(&self, role: &str, body: RepoModelBody) -> Result<Value> {
+    pub async fn set_repo_model(&self, role: &str, raw: &[u8]) -> Result<(String, Value)> {
+        let body: RepoModelBody<IgnoredAny> =
+            serde_json::from_slice(raw).map_err(|e| anyhow!("bad request body: {e}"))?;
         let role = launch_role(role)?;
         let repo = repo_key(&body.repo)?;
         let rev = (body.rev, body.session.as_deref());
-        let spec = self.checked_model_value(&body.value, rev).await?;
+        let spec = self.checked_model_value(raw, rev, |edit: RepoModelBody| edit.value).await?;
         self.edit_launch_override(Target::Repo(repo), role, Some(spec), rev).await?;
-        self.models_view().await
+        Ok((body.repo, self.models_view().await?))
     }
 
     pub async fn clear_repo_model(&self, role: &str, body: RepoModelClearBody) -> Result<Value> {
@@ -813,7 +820,9 @@ impl Wf {
         self.models_view().await
     }
 
-    pub async fn set_project_model(&self, role: &str, body: ProjectModelBody) -> Result<Value> {
+    pub async fn set_project_model(&self, role: &str, raw: &[u8]) -> Result<(String, Value)> {
+        let body: ProjectModelBody<IgnoredAny> =
+            serde_json::from_slice(raw).map_err(|e| anyhow!("bad request body: {e}"))?;
         let role = launch_role(role)?;
         let project = project_key(&body.project)?;
         let rev = (body.rev, body.session.as_deref());
@@ -822,9 +831,9 @@ impl Wf {
             self.check_models_rev(rev).await?;
             return Err(e);
         }
-        let spec = self.checked_model_value(&body.value, rev).await?;
+        let spec = self.checked_model_value(raw, rev, |edit: ProjectModelBody| edit.value).await?;
         self.edit_launch_override(Target::Project(project), role, Some(spec), rev).await?;
-        self.models_view().await
+        Ok((body.project, self.models_view().await?))
     }
 
     pub async fn clear_project_model(&self, role: &str, body: ProjectModelClearBody) -> Result<Value> {
