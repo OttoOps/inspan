@@ -3009,6 +3009,7 @@ async fn recovery_handles_session_renewal_unsent_cancel_same_second_retry_and_mu
                     child_site: SITE.into(),
                     child_key: a.into(),
                     intent_launch_id: "lid-unsent".into(),
+                    refresh_generation: None,
                 }),
                 ..Default::default()
             },
@@ -3546,6 +3547,48 @@ async fn round4_guards_prevent_inflight_refund_cancelled_intent_relaunch_and_car
             launched(&h),
             [a],
             "replacement run must not relaunch a child whose orphan intent is unresolved in a cancelled run"
+        );
+    }
+
+    // S31: Pause arriving AFTER resend_launch sees NotFound and BEFORE resend_launch's same_target callback
+    // must still defer instead of refunding while the original POST is in flight.
+    {
+        let h = mapping(8, 2);
+        let a = "PROJ-2";
+        map(&h, &[a]);
+        child(&h, a, &[]);
+        let p = preview(&h, MAP).await;
+        let orig_gate = Gate::new();
+        let status_gate = Gate::new();
+        h.fake.fault(Rule::on("t3_thread_launch").call(1).gate(&orig_gate));
+        h.fake.fault(Rule::on("t3_thread_launch_status").call(1).gate(&status_gate));
+        let peer = h.peer();
+        let peer2 = h.peer();
+        let (started, (), ()) = tokio::join!(
+            start(&h, MAP, &p["membership"]),
+            async {
+                orig_gate.arrived().await;
+                // Peer starts recovery while run is STILL Active so launch_status returns NotFound.
+                peer.wf.board_tick().await.unwrap();
+            },
+            async {
+                status_gate.arrived().await;
+                // Release status check (returns NotFound), pause the run right after so same_target sees MapMoved,
+                // then release the original in-flight POST.
+                peer2.wf.dispatch("flow.pause", None, json!({"run": "run-1"})).await.unwrap();
+                status_gate.release();
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                orig_gate.release();
+            }
+        );
+        result(&started);
+        peer2.wf.dispatch("flow.resume", None, json!({"run": "run-1"})).await.unwrap();
+        h.app.wf.refresh_map_runs().await;
+        pick(&h).await;
+        assert_eq!(
+            launched(&h),
+            [a],
+            "pause inside resend pre-POST callback after NotFound must not refund in-flight POST and launch twice (S31)"
         );
     }
 }

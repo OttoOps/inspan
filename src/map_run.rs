@@ -291,6 +291,7 @@ fn steady(g: &JiraMapGraph) -> JiraMapGraph {
 pub(crate) struct MapPass {
     seq: i64,
     control_epoch: u64,
+    refresh_generation: Option<u64>,
     map_url: String,
     start: Vec<MapEntry>,
     graph: JiraMapGraph,
@@ -1264,6 +1265,7 @@ impl Wf {
         let pass = MapPass {
             seq: run.seq,
             control_epoch: run.control_epoch,
+            refresh_generation: generation,
             map_url,
             start: plan.start.clone(),
             graph: graph.clone(),
@@ -1427,6 +1429,7 @@ impl Wf {
                 out.push(MapPass {
                     seq: *seq,
                     control_epoch: run.control_epoch,
+                    refresh_generation: (read.generation > 0).then_some(read.generation),
                     map_url,
                     start: plan.start,
                     graph: graph.clone(),
@@ -1619,6 +1622,7 @@ impl Wf {
                 child_site: id.site.clone(),
                 child_key: id.key.clone(),
                 intent_launch_id: launch_id.clone(),
+                refresh_generation: pass.refresh_generation,
             };
             let args = LaunchArgs {
                 issue: e.url.clone(),
