@@ -1896,13 +1896,16 @@ site. The answer carries exactly one of these:
   failed, which reads as `unreachable`.
 
 For a Jira Cloud site, `<name>.atlassian.net`, the answer may also carry
-`cloudId`: the Atlassian cloud id the connector used for the site. The wake
-for a Cloud site asks for it. Every cloud id an answer names, through
-`cloudId` or through a `self` URL on Atlassian's API gateway
-(`https://api.atlassian.com/ex/jira/<cloud id>/...`), must be the site's own.
-The service learns a site's cloud id from `https://<site>/_edge/tenant_info`
-the first time an answer names one, keeps it in its database, and looks the
-site up again only when an answer names a different one
+`cloudId`: the value the connector call took for the site, its Atlassian
+cloud id or its URL. The wake for a Cloud site asks for it. Every cloud id an
+answer names, through `cloudId` or through a `self` URL on Atlassian's API
+gateway (`https://api.atlassian.com/ex/jira/<cloud id>/...`) on the issue or
+on its parent, subtasks or linked issues, must be the site's own, and a
+`cloudId` given as a URL must be the site's. The service learns a site's cloud
+id from `https://<site>/_edge/tenant_info` the first time an answer names one
+and keeps it in its database. It looks the site up again when that is over a
+day old, or over a minute old and an answer names a different cloud id; a new
+cloud id replaces the binding and drops what the service kept for the site
 ([ADR 0082](https://github.com/OttoOps/inspan/blob/main/docs/adr/0082-bind-a-jira-cloud-site-to-its-cloud-id.md)).
 
 An accepted answer returns `{ status: "accepted", request, read }`, where
@@ -1917,11 +1920,11 @@ the thread has rejoined since it was asked:
 
 | `reason` | Why |
 |---|---|
-| `malformed` | Not exactly one of `issue`, `httpStatus` and `error`, an `issue` with no `key`, a `httpStatus` outside 100 to 599, a `truncated` without `issue` or naming another field, a `cloudId` that is not at most 64 letters, digits and dashes, or `issues` or `isLast`, which answer a [search request](#answering-a-search-request). |
+| `malformed` | Not exactly one of `issue`, `httpStatus` and `error`, an `issue` with no `key`, a `httpStatus` outside 100 to 599, a `truncated` without `issue` or naming another field, a `cloudId` that is neither a cloud id (at most 64 letters, digits and dashes) nor a site URL, or `issues` or `isLast`, which answer a [search request](#answering-a-search-request). |
 | `tooLarge` | `issue` is over 1 MiB as JSON. |
 | `unknownRequest` | No open request has that id: it was answered or dropped, or never made. |
 | `notAsked` | The request asked another thread, and only that thread can answer it; or the thread's link closed or it rejoined since it was asked, which drops the request. |
-| `wrongSite` | `site` isn't the request's site, or the issue's `self` URL is on another site or names no Jira REST issue. Atlassian's API gateway (`https://api.atlassian.com/ex/jira/<cloud id>/...`) counts as the site only for a Jira Cloud site, `<name>.atlassian.net`, and only when its cloud id is the site's. A `cloudId` that isn't the site's, or any `cloudId` for a site that is not Jira Cloud, is refused too. |
+| `wrongSite` | `site` isn't the request's site, or the issue's `self` URL is on another site or names no Jira REST issue. Atlassian's API gateway (`https://api.atlassian.com/ex/jira/<cloud id>/...`) counts as the site only for a Jira Cloud site, `<name>.atlassian.net`, and only when its cloud id is the site's, on the issue and on its parent, subtasks and linked issues. A `cloudId` that isn't the site's cloud id or URL, any `cloudId` for a site that is not Jira Cloud, and an answer the site's cloud id changed under while it was checked are refused too. |
 | `unverifiedSite` | The answer names a cloud id, and the service couldn't learn the Cloud site's cloud id from its `tenant_info`, so it can't tell whether the answer came from that site. Answer again later, or with `self` URLs on the site itself. |
 | `wrongRef` | `ref` doesn't name the request's ticket on its site, or the issue's `self` URL names another issue than its `key` or `id`. A `self` URL that names the issue by number needs the answer's `id`. |
 
@@ -1971,11 +1974,11 @@ answer carries one of these:
 
 On a Jira Cloud site the answer may carry `cloudId`, checked as for a read
 request, and every gateway `self` URL among the issues must name the site's
-cloud id. An empty search names no issue, so nothing else in it shows which
-Cloud tenant ran it: on a Cloud site, an empty answer with `isLast: true` is
-`complete` only with a `cloudId` that matches the site's, and `partial` with a
-`candidates` gap without one. On other sites an empty search with `isLast:
-true` is `complete`.
+cloud id. A search that keeps no candidate shows nothing else about which
+Cloud tenant ran it, even when Jira found only the map: on a Cloud site, such
+an answer with `isLast: true` is `complete` only with site evidence, a
+`cloudId` that matches the site or any issue with a `self` URL, and `partial`
+with a `candidates` gap without it. On other sites it is `complete`.
 
 An accepted answer returns `{ status: "accepted", request, search }`.
 `search` is the service's result: the map's `site`, `key`, `url`, `project`
@@ -1983,7 +1986,7 @@ and `jql`, a `verdict` with its `reason`, `detail` and `gaps` as a read has
 them, and `candidates`, each issue once by key (`key`, `url`, `summary`,
 `status`), without the map itself. A search is `complete` only when the
 answer says `isLast` and the service kept every candidate it
-found, and, for an empty search on a Cloud site, names the site's cloud id; it keeps at most 200, and past that the search is `partial` with a
+found, and, for a Cloud search with no candidates, carries site evidence; it keeps at most 200, and past that the search is `partial` with a
 `candidates` gap. A candidate only names the map somewhere in its
 description: whoever reads the search reads each candidate to confirm its
 parent. The request closes, and searches for that map serve the answer for 5
@@ -1996,7 +1999,7 @@ is refused for, read for a search as follows:
 
 | `reason` | Why |
 |---|---|
-| `malformed` | None of `issues`, `httpStatus` and `error`, or both `httpStatus` and `error`; `isLast` missing with `issues` or given without them; `isLast: true` or `error: "noConnector"` beside `issues` with a failure; an issue with no `key`; a `cloudId` that is not at most 64 letters, digits and dashes; or `issue` or `truncated`, which answer a read request. |
+| `malformed` | None of `issues`, `httpStatus` and `error`, or both `httpStatus` and `error`; `isLast` missing with `issues` or given without them; `isLast: true` or `error: "noConnector"` beside `issues` with a failure; an issue with no `key`; a `cloudId` that is neither a cloud id nor a site URL; or `issue` or `truncated`, which answer a read request. |
 | `tooLarge` | `issues` is over 1 MiB as JSON. |
 | `wrongSite` | An issue's `self` URL is on another site or names no Jira REST issue, or a cloud id the answer names isn't the Cloud site's. |
 | `unverifiedSite` | The answer names a cloud id, and the service couldn't learn the Cloud site's own. |

@@ -47,9 +47,15 @@ struct PersistedGraph {
     ticket_epoch: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     approvals: Option<u32>,
+    #[serde(default)]
+    cloud_checked: bool,
 }
 
 impl PersistedGraph {
+    fn trusted(&self) -> bool {
+        self.cloud_checked || !self.graph.site.as_deref().is_some_and(crate::jira_connector::cloud_site)
+    }
+
     fn from_refreshed(r: &Refreshed) -> Self {
         let mut graph = r.graph.clone();
         let unsure = std::mem::take(&mut graph.unsure);
@@ -61,6 +67,7 @@ impl PersistedGraph {
             covered: r.covered.as_ref().map(sorted_refs),
             ticket_epoch: r.ticket_epoch,
             approvals: r.approvals,
+            cloud_checked: true,
         }
     }
 
@@ -335,7 +342,7 @@ impl MapRefresh {
                     st.generation.insert(run.seq, saved.generation);
                 }
                 match &saved.graph {
-                    Some(g) if fresh_secs(now_secs, g.started_at) && !root_stale(&g.graph) => {
+                    Some(g) if fresh_secs(now_secs, g.started_at) && !root_stale(&g.graph) && g.trusted() => {
                         st.floor.remove(&run.seq);
                         st.graphs.insert(
                             run.seq,
@@ -1045,5 +1052,54 @@ mod tests {
         let hydrated = restored.into_graph();
         assert_eq!(hydrated.unsure, graph.unsure);
         assert!(!map_read_in_full(&hydrated));
+    }
+
+    #[test]
+    fn a_cloud_graph_kept_before_cloud_ids_were_checked_is_not_trusted() {
+        let reading = Reading {
+            verdict: Verdict::Complete,
+            reason: None,
+            detail: None,
+            gaps: Vec::new(),
+            fetched_at: None,
+            age_secs: None,
+            request: None,
+        };
+        let graph = |site: &str| JiraMapGraph {
+            site: Some(site.into()),
+            key: "PROJ-1".into(),
+            url: None,
+            summary: None,
+            verdict: Verdict::Complete,
+            detail: None,
+            gaps: Vec::<Gap>::new(),
+            read: reading.clone(),
+            search: None,
+            children: Vec::new(),
+            edges: Vec::new(),
+            external: Vec::new(),
+            diagnostics: Vec::new(),
+            unsure: Vec::new(),
+        };
+        let saved = |site: &str| {
+            let refreshed = Refreshed {
+                graph: graph(site),
+                started: Instant::now(),
+                started_at: 1_700_000_000,
+                control_epoch: 1,
+                ticket_epoch: 1,
+                approvals: None,
+                generation: 1,
+                open: HashSet::new(),
+                covered: None,
+            };
+            let mut wire = serde_json::to_value(PersistedGraph::from_refreshed(&refreshed)).unwrap();
+            let fresh: PersistedGraph = serde_json::from_value(wire.clone()).unwrap();
+            wire.as_object_mut().unwrap().remove("cloudChecked");
+            let old: PersistedGraph = serde_json::from_value(wire).unwrap();
+            (fresh.trusted(), old.trusted())
+        };
+        assert_eq!(saved("acme.atlassian.net"), (true, false));
+        assert_eq!(saved("jira.acme.example/jira"), (true, true));
     }
 }

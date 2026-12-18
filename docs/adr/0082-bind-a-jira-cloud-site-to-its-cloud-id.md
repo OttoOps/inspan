@@ -50,38 +50,53 @@ Chosen option 1.
   deadline, at most 4 KiB) the first time an answer for that site names a
   cloud id. A Cloud site is one ADR 0068 already names: an `*.atlassian.net`
   host with no port and no path.
+- **Checking it again.** Atlassian can move a site URL to another tenant.
+  The service looks the site up again when its binding is over a day old, and
+  when an answer names a different cloud id and the binding is over a minute
+  old, so an agent can't make it look the site up more than once a minute.
+  When the site names a new cloud id, the service replaces the binding and
+  drops every read and search it kept for that site, in one transaction.
+  When the lookup fails, the binding it has stands.
 - **What an answer names.** An answer names a cloud id through a gateway
-  `self` URL on its issue, or on any issue of a search, or through a new
-  `cloudId` argument to `wf.jira.answer`. The service accepts the answer only
-  when every cloud id it names is the site's bound cloud id. A cloud id that
-  differs from the binding makes the service look the site up once more, so a
-  site that Atlassian moved to a new cloud id rebinds. The answer is then
-  checked against the binding the site gave.
+  `self` URL on its issue, on any issue of a search, or on a related issue
+  whose fields the read uses (its parent, subtasks and linked issues), or
+  through a new `cloudId` argument to `wf.jira.answer`. The `cloudId` is
+  whatever the connector call took: Atlassian's connector takes the site's
+  cloud id or its URL there. A `cloudId` that is the request's site URL counts
+  as the site with no lookup; any other site's URL is refused. The service
+  accepts the answer only when every cloud id it names is the site's bound
+  cloud id, and checks again, in the transaction that takes the answer, that
+  the binding hasn't changed since. An answer that a rebind overtakes is
+  refused and its request stays open.
 - **Refusals.** A cloud id that isn't the site's is refused as `wrongSite`. A
   cloud id on a site that is not a Cloud site is refused as `wrongSite`, as a
   gateway `self` URL already was. When the service can't learn the site's
   cloud id at all, the answer is refused as the new reason `unverifiedSite`.
   A refusal applies nothing and leaves the request open, so the ticket stays
-  `requested` and never counts as done. The agent can answer again later, or
-  with `self` URLs on the site itself.
-- **An empty search.** An empty search names no issue, so nothing in it shows
-  which tenant ran it. On a Cloud site, an empty search with `isLast: true`
-  is `complete` only when its answer carries a `cloudId` that matches the
-  binding. Without one, the service takes the answer as `partial` with a
-  `candidates` gap. A search with issues needs no `cloudId`: each candidate
-  is read again before it counts as a child (ADR 0072), and that read is
-  checked here too.
+  `requested` and never counts as done. For a read or a search that found
+  issues, the agent can answer again later, or with `self` URLs on the site
+  itself.
+- **A search with no candidates.** A search that keeps no candidate shows
+  nothing about which tenant ran it, even when Jira found the map itself. On
+  a Cloud site, such a search with `isLast: true` is `complete` only when the
+  answer carries site evidence: a `cloudId` that matches the site, or any
+  issue with a `self` URL, which the checks above have passed. Without it the
+  service takes the answer as `partial` with a `candidates` gap. A search
+  with candidates needs no evidence: each candidate is read again before it
+  counts as a child (ADR 0072), and that read is checked here too.
 - **Unchanged.** An answer whose `self` URLs are on the site itself, or that
   carries no `self` URL and no `cloudId`, is checked as ADR 0068 says, with no
   lookup. Sites that are not Jira Cloud never look anything up, and an empty
   search there stays `complete`.
 - **The wake.** A request for a Cloud site asks the agent to add `cloudId`,
-  the cloud id its connector used. Atlassian's connector takes the cloud id
-  as an argument to its Jira calls, so the agent already has it.
-- **Kept answers.** Answers kept for a Cloud site before this check ran are
-  dropped on the next read or search, which asks again. The kept answer's
-  shape rises to 2, and a Cloud site needs that shape; other sites keep the
-  shapes they had, so their kept answers stand.
+  the value its connector call took for the site.
+- **Kept answers and graphs.** Answers kept for a Cloud site before this
+  check ran are dropped on the next read or search, which asks again. The
+  kept answer's shape rises to 2, and a Cloud site needs that shape; other
+  sites keep the shapes they had, so their kept answers stand. A map run's
+  graph saved for a Cloud map before this change is not restored after a
+  restart, so the run waits for a fresh read before it launches or finishes
+  anything from it.
 
 Option 2 adds a setting most users would never fill in, and a connector-only
 site has no `trackers.sites` entry to put it on. Option 3 is trust on first
@@ -96,14 +111,22 @@ later answer to that wrong tenant, which is the failure this ADR closes.
   children.
 - Good: the binding comes from the site's own host, not from the agent, and
   one lookup per site serves every process and survives a restart.
-- Bad: the service now makes one unauthenticated https request to each Cloud
-  site whose answers name a cloud id, and once more whenever an answer names a
-  different one. That reveals to Atlassian that this machine looked the site
-  up.
-- Bad: where the service can't reach `*.atlassian.net`, gateway answers and
-  answers with a `cloudId` are refused until it can, and an empty Cloud search
-  can't be `complete` unless the agent answers with `self` URLs on the site.
-- Bad: answers kept for Cloud sites before this change are asked again once.
+- Bad: the service now makes an unauthenticated https request to each Cloud
+  site whose answers name a cloud id: once, then at most daily, and at most
+  once a minute while answers name a different cloud id. That tells Atlassian
+  this machine looked the site up.
+- Bad: where the service has never reached `*.atlassian.net`, answers that
+  name a cloud id are refused until it can. A search with no candidates there
+  is `complete` only with the site's URL as `cloudId`, or a `self` URL on
+  the site itself.
+- Bad: answers kept for Cloud sites before this change are asked again once,
+  and so is everything kept for a site whose cloud id changes.
+- Bad: for up to a day after Atlassian moves a site URL, an answer that names
+  the old tenant's cloud id is still taken as the site's.
+- Neutral: a thread's stdio process still on the older build after an upgrade
+  takes answers without `cloudId` and refuses it as an unknown field; the
+  service asks again for what that process kept for a Cloud site, and the
+  thread's next connection runs the new build.
 - Neutral: `cloudId` and `unverifiedSite` are additions to the `wf.jira.answer`
   protocol. An answer without `cloudId` still works as before, except for an
   empty Cloud search.

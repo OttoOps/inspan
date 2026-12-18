@@ -196,6 +196,10 @@ impl<'a> Gather<'a> {
         Ok(fresh)
     }
 
+    pub(crate) fn found(&self) -> usize {
+        self.candidates.len()
+    }
+
     pub(crate) fn over(&self) -> bool {
         self.candidates.len() > MAX_CANDIDATES
     }
