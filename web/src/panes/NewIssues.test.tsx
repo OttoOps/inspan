@@ -416,7 +416,7 @@ describe("Triage pane", () => {
 
       expect(api.newIssue).toHaveBeenCalledTimes(3);
       const alert = screen.getByRole("alert");
-      expect(alert).toHaveTextContent("Dismissed 2 of 3 locally. 1 report failed and stayed actionable:");
+      expect(alert).toHaveTextContent("1 report could not be dismissed locally and stayed actionable:");
       expect(alert).toHaveTextContent("widgets#22: disk busy");
       expect(row("n2")).toHaveAttribute("data-failed");
       expect(within(row("n2")).getByRole("checkbox", { name: "Select widgets#22" })).toBeChecked();
@@ -1099,6 +1099,26 @@ describe("Triage pane", () => {
       restoreBtn.focus();
       await user.keyboard("{Enter}");
       await waitFor(() => expect(document.querySelector('.ni-batch-err[data-step="restore"] button')).toHaveFocus());
+    });
+
+    it("shows only the unresolved failure count in the persistent alert across multiple batches", async () => {
+      const { user } = await mount(issues(), async (id, step) => {
+        if (step === "dismiss" && (id === "n1" || id === "n3")) throw new Error("store locked");
+        return { ok: true };
+      });
+      // Batch 1: n1 fails.
+      await user.click(within(row("n1")).getByRole("checkbox", { name: "Select widgets#21" }));
+      await user.click(screen.getByRole("button", { name: "Dismiss 1 selected report locally" }));
+      await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("1 report could not be dismissed locally and stayed actionable:"));
+
+      // Batch 2: clear selection, then attempt n2 (succeeds) and n3 (fails).
+      await user.click(screen.getByRole("button", { name: "Clear selection" }));
+      await user.click(within(row("n2")).getByRole("checkbox", { name: "Select widgets#22" }));
+      await user.click(within(row("n3")).getByRole("checkbox", { name: "Select gizmo#7" }));
+      await user.click(screen.getByRole("button", { name: "Dismiss 2 selected reports locally" }));
+      await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("2 reports could not be dismissed locally and stayed actionable:"));
+      expect(screen.getByRole("alert")).not.toHaveTextContent(/Dismissed \d+ of \d+/);
+      expect(screen.getByRole("button", { name: "Restore 1" })).toBeInTheDocument();
     });
   });
 });

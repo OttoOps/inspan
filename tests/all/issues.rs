@@ -3610,3 +3610,187 @@ async fn launching_a_transferred_report_archives_the_exact_source_row_and_keeps_
     let after_return: Vec<i64> = h.app.store.new_issues().unwrap().into_iter().map(|(seq, _)| seq).collect();
     assert_eq!(after_return, vec![1, 2]);
 }
+
+#[tokio::test]
+async fn report_retry_preserves_saved_node_and_refuses_open_replacement_issue() {
+    let h = H::new();
+    map_widgets(&h);
+    result(&h.exec_as(WORKER, REPORT).await);
+    h.app.wf.apply_report_reads(&[read_of("acme/widgets#41", "Acme/widgets", &at(30), false)]).await.unwrap();
+
+    let mut gh_open = github_issue(41, "Original issue", &[], T0);
+    gh_open["id"] = json!("I_Acme/widgets#41");
+    h.github.set_issue("Acme/widgets", gh_open);
+
+    let out = h.app.wf.launch_new_issue("n1").await.unwrap();
+    assert_eq!(out["ok"], true, "{out}");
+    let stuck = h.app.store.pending_all().unwrap().into_iter().find(|p| p.label == "widgets#41").unwrap();
+    let launch_id = stuck.launch_id.clone().unwrap();
+    h.fake.put(thread(stuck.thread.as_deref().unwrap(), "error", T0));
+
+    // Another open issue occupies the same owner/repo#number before Retry starts (S26).
+    let mut replacement = github_issue(41, "Replacement open issue", &[], T0);
+    replacement["id"] = json!("I_replacement_41");
+    h.github.set_issue("Acme/widgets", replacement);
+
+    let err = h.app.wf.retry_launch("widgets#41", &launch_id).await.unwrap_err();
+    assert!(err.to_string().contains("now points at another issue"), "{err}");
+    assert_eq!(h.fake.launched().len(), 1, "retry must not launch a replacement issue at the old address");
+    assert!(
+        h.app.store.pending_all().unwrap().iter().any(|p| p.launch_id.as_deref() == Some(launch_id.as_str())),
+        "stuck launch must stay in place when node verification fails"
+    );
+}
+
+#[tokio::test]
+async fn refused_resend_and_preparing_recovery_after_retry_restore_the_source_report() {
+    let h = H::new();
+    map_widgets(&h);
+    result(&h.exec_as(WORKER, REPORT).await);
+    h.app.wf.apply_report_reads(&[read_of("acme/widgets#41", "Acme/widgets", &at(30), false)]).await.unwrap();
+
+    let mut gh_open = github_issue(41, "Original issue", &[], T0);
+    gh_open["id"] = json!("I_Acme/widgets#41");
+    h.github.set_issue("Acme/widgets", gh_open);
+
+    // Initial launch succeeds and archives n1; thread then gets stuck unjoined.
+    let out = h.app.wf.launch_new_issue("n1").await.unwrap();
+    assert_eq!(out["ok"], true, "{out}");
+    assert!(h.app.store.new_issues().unwrap().is_empty());
+    let stuck = h.app.store.pending_all().unwrap().into_iter().find(|p| p.label == "widgets#41").unwrap();
+    let launch_id = stuck.launch_id.clone().unwrap();
+    h.fake.put(thread(stuck.thread.as_deref().unwrap(), "error", T0));
+
+    // Retry swaps the stuck launch, T3 fails to confirm dispatch, then GitHub closes the issue before resend (S27).
+    h.fake.fault(Rule::on("t3_thread_launch").call(1).fail(Failure::down("T3 restarting")));
+    let retried = h.app.wf.retry_launch("widgets#41", &launch_id).await.unwrap();
+    assert_eq!(retried["launch"]["pending"], true, "{retried}");
+    assert!(h.app.store.new_issues().unwrap().is_empty());
+
+    let mut gh_closed = github_issue(41, "Closed before resend", &[], T0);
+    gh_closed["id"] = json!("I_Acme/widgets#41");
+    gh_closed["state"] = json!("CLOSED");
+    h.github.set_issue("Acme/widgets", gh_closed);
+    h.app.wf.resume_launches().await.unwrap();
+
+    assert!(h.app.store.pending_all().unwrap().is_empty());
+    let restored: Vec<i64> = h.app.store.new_issues().unwrap().into_iter().map(|(seq, _)| seq).collect();
+    assert_eq!(restored, vec![1], "refused resend after retry must restore source report n1");
+
+    // Restart while a retry replacement is still in Preparing must also restore the archived report (S27).
+    let mut gh_open2 = github_issue(41, "Reopened", &[], T0);
+    gh_open2["id"] = json!("I_Acme/widgets#41");
+    h.github.set_issue("Acme/widgets", gh_open2);
+    h.fake.clear_faults();
+    let out2 = h.app.wf.launch_new_issue("n1").await.unwrap();
+    assert_eq!(out2["ok"], true, "{out2}");
+    let mut pending = h.app.store.pending_all().unwrap().into_iter().find(|p| p.label == "widgets#41").unwrap();
+    assert_eq!(pending.launch.new_issue_seq, Some(1));
+    pending.thread = None;
+    pending.link = None;
+    pending.launch.stage = Some(inspan::store::LaunchStage::Preparing);
+    h.app.store.pending_put(&pending).unwrap();
+    assert!(h.app.store.new_issues().unwrap().is_empty());
+    h.app.wf.resume_launches().await.unwrap();
+    assert!(h.app.store.pending_all().unwrap().is_empty());
+    let restored2: Vec<i64> = h.app.store.new_issues().unwrap().into_iter().map(|(seq, _)| seq).collect();
+    assert_eq!(restored2, vec![1], "stale Preparing retirement must restore source report n1");
+}
+
+#[tokio::test]
+async fn launch_stops_when_issue_closes_during_epic_lookup_before_dispatch() {
+    use inspan::issues::LaunchNewIssueConfirm;
+
+    let h = crate::flow::capped(8, 2, "ask");
+    // Start an epic run with a node id so epic_run_verified queries GitHub issueNode before dispatch (S28).
+    crate::flow::issue(&h, "acme/widgets", 10, &[], 1);
+    crate::flow::issue(&h, "acme/widgets", 11, &[], 2);
+    h.github.set_parent("acme/widgets", 11, ("acme/widgets", 10));
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10', slots: 1 })").await);
+    let initial_launched = h.fake.launched().len();
+
+    result(&h.exec_as(WORKER, REPORT).await);
+    h.app.wf.apply_report_reads(&[read_of("acme/widgets#41", "acme/widgets", &at(30), false)]).await.unwrap();
+
+    let mut gh_open = github_issue(41, "Open during epic lookup", &[], T0);
+    gh_open["id"] = json!("I_acme/widgets#41");
+    h.github.set_issue("acme/widgets", gh_open);
+
+    // Gate epic_run_verified's issueNode read on #41; close the issue while that lookup is blocked.
+    let gate = Gate::new();
+    h.github.fault(Rule::on("issueNode").target("acme/widgets#41").call(1).gate_after_effect(&gate));
+    let (res, ()) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(
+            h.app.wf.launch_new_issue_with(
+                "n1",
+                LaunchNewIssueConfirm {
+                    target: Some("acme/widgets#41".into()),
+                    node_id: Some("I_acme/widgets#41".into()),
+                    relaunch: true,
+                },
+            ),
+            async {
+                gate.arrived().await;
+                let mut gh_closed = github_issue(41, "Closed during epic lookup", &[], T0);
+                gh_closed["id"] = json!("I_acme/widgets#41");
+                gh_closed["state"] = json!("CLOSED");
+                h.github.set_issue("acme/widgets", gh_closed);
+                gate.release();
+            }
+        )
+    })
+    .await
+    .expect("close during epic lookup timed out");
+    let out = res.unwrap();
+    assert_eq!(out["ok"], false, "{out}");
+    assert!(out["error"].as_str().unwrap().contains("confirmed closed on GitHub"), "{out}");
+    assert_eq!(
+        h.fake.launched().len(),
+        initial_launched,
+        "must not dispatch to T3 when issue closes during epic_run_verified"
+    );
+    assert!(
+        h.app.store.pending_all().unwrap().iter().all(|p| p.identity.issue.as_deref() != Some("acme/widgets#41")),
+        "no reservation should be created for a closed issue"
+    );
+}
+
+#[tokio::test]
+async fn resend_recovers_already_created_thread_even_when_github_is_down() {
+    use inspan::issues::LaunchNewIssueConfirm;
+
+    let h = H::new();
+    map_widgets(&h);
+    result(&h.exec_as(WORKER, REPORT).await);
+    h.app.wf.apply_report_reads(&[read_of("acme/widgets#41", "Acme/widgets", &at(30), false)]).await.unwrap();
+
+    let mut gh_open = github_issue(41, "Open at submit", &[], T0);
+    gh_open["id"] = json!("I_Acme/widgets#41");
+    h.github.set_issue("Acme/widgets", gh_open);
+
+    // T3 creates the thread but the reply is lost, leaving the launch pending for resend.
+    h.fake.fault(Rule::on("t3_thread_launch").call(1).fail_after_effect(Failure::down("the reply was lost")));
+    let first = h
+        .app
+        .wf
+        .launch_new_issue_with(
+            "n1",
+            LaunchNewIssueConfirm {
+                target: Some("Acme/widgets#41".into()),
+                node_id: Some("I_Acme/widgets#41".into()),
+                relaunch: true,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(first["pending"], true, "{first}");
+    assert_eq!(h.fake.launched().len(), 1);
+
+    // GitHub fails before resend runs (S29) -> resend must still recover and bind the already-created thread.
+    h.github.fault(Rule::on("issueNode").fail(Failure::down("GitHub is down")));
+    h.app.wf.resume_launches().await.unwrap();
+
+    assert_eq!(h.fake.launched().len(), 1, "must bind existing thread without launching a duplicate");
+    let bound = h.app.store.pending_all().unwrap().into_iter().find(|p| p.label == "widgets#41").unwrap();
+    assert!(bound.thread.is_some(), "already-created thread must be bound even while GitHub is down: {bound:?}");
+}

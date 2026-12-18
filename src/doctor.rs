@@ -899,6 +899,11 @@ fn report_back(store: &Store, dropped: &Pending) -> Result<Option<i64>> {
     if held {
         return Ok(None);
     }
+    if let Some(seq) = dropped.launch.new_issue_seq
+        && let Some((restored, _)) = store.new_issue_return_launched_seq(seq)?
+    {
+        return Ok(Some(restored));
+    }
     Ok(store.new_issue_return_launched(&key, dropped.identity.issue_node.as_deref())?.map(|(seq, _)| seq))
 }
 

@@ -5424,6 +5424,26 @@ impl Store {
         self.restore_launched(key, node, Launched::LastOf)
     }
 
+    /// Put back the exact launched report `seq` onto `new_issues`, if it is still archived in
+    /// `launched_reports` and no open report already occupies its original key.
+    pub fn new_issue_return_launched_seq(&self, seq: i64) -> Result<Option<(i64, NewIssue)>> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let row: Option<(i64, String)> = tx
+            .query_row(
+                "SELECT rowid, key FROM launched_reports WHERE seq = ?1 ORDER BY rowid DESC LIMIT 1",
+                [seq],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let Some((rowid, stored_key)) = row else { return Ok(None) };
+        let base_key = stored_key.split(" n").next().unwrap_or(&stored_key);
+        let Some(restored_seq) = restore_launched_row(&tx, base_key, rowid)? else { return Ok(None) };
+        let data: String = tx.query_row("SELECT data FROM new_issues WHERE seq = ?1", [restored_seq], |r| r.get(0))?;
+        self.commit(tx)?;
+        Ok(Some((restored_seq, serde_json::from_str(&data)?)))
+    }
+
     fn restore_launched(&self, key: &str, node: Option<&str>, which: Launched) -> Result<Option<(i64, NewIssue)>> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;

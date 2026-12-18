@@ -553,8 +553,6 @@ interface BatchFailureItem {
 
 interface BatchFailState {
   step: "dismiss" | "restore";
-  ok: number;
-  total: number;
   failed: BatchFailureItem[];
 }
 
@@ -867,8 +865,6 @@ export function NewIssues() {
           ...prev,
           [step]: {
             step,
-            ok: failed.length ? succeeded.length : (existing?.ok ?? 0),
-            total: failed.length ? runnable.length : (existing?.total ?? mergedFailed.length),
             failed: mergedFailed,
           },
         };
@@ -1292,9 +1288,9 @@ export function NewIssues() {
             <div key={fail.step} className="ni-err ni-batch-err" data-step={fail.step} role="alert">
               <div className="ni-err-body">
                 <span className="ni-err-text">
-                  {fail.ok
-                    ? `${fail.step === "dismiss" ? "Dismissed" : "Restored"} ${fail.ok} of ${fail.total} locally. ${plural(fail.failed.length, "report")} failed and stayed actionable:`
-                    : `Could not ${fail.step} ${plural(fail.failed.length, "report")}. Failed items remain actionable:`}
+                  {fail.step === "dismiss"
+                    ? `${plural(fail.failed.length, "report")} could not be dismissed locally and stayed actionable:`
+                    : `${plural(fail.failed.length, "report")} could not be restored and stayed actionable:`}
                 </span>
                 <ul className="ni-err-list">
                   {fail.failed.map((f) => (

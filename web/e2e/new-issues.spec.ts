@@ -326,7 +326,7 @@ test("selects reviewed items, handles partial dismissal failure and recovers via
 
   await selbar.getByRole("button", { name: "Dismiss 2 selected reports locally" }).click();
   const alert = p.getByRole("alert");
-  await expect(alert).toContainText("Dismissed 1 of 2 locally. 1 report failed and stayed actionable:");
+  await expect(alert).toContainText("1 report could not be dismissed locally and stayed actionable:");
   await expect(alert).toContainText("widgets#22: store locked");
   await expect(row(page, "n2")).toHaveAttribute("data-failed", "");
   await expect(row(page, "n2").getByRole("checkbox", { name: "Select widgets#22" })).toBeChecked();
