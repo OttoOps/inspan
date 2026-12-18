@@ -64,6 +64,20 @@ fn config_get_shows_the_board_decision_provider_in_effect() {
     assert_eq!(get(serde_json::json!({ "decisions": { "provider": "unridden" } })), "\"unridden\"");
 }
 
+/// Runs a freshly copied binary. A process another test is starting at that moment can still hold the copy open
+/// for writing until it runs its own program, which makes the exec fail with "text file busy" for a moment.
+fn output_of_copy(cmd: &mut Command) -> std::process::Output {
+    for _ in 0..50 {
+        match cmd.output() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            r => return r.unwrap(),
+        }
+    }
+    cmd.output().unwrap()
+}
+
 #[test]
 fn the_t3cm_name_prints_a_notice_and_runs_inspan() {
     let home = tempfile::tempdir().unwrap();
@@ -71,13 +85,13 @@ fn the_t3cm_name_prints_a_notice_and_runs_inspan() {
     std::fs::copy(env!("CARGO_BIN_EXE_inspan"), &shim).unwrap();
     let version = env!("CARGO_PKG_VERSION");
     for (bin, name) in [(shim.as_path(), "t3cm"), (std::path::Path::new(env!("CARGO_BIN_EXE_inspan")), "inspan")] {
-        let out = Command::new(bin).arg("--version").env("HOME", home.path()).output().unwrap();
+        let out = output_of_copy(Command::new(bin).arg("--version").env("HOME", home.path()));
         let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
         assert!(out.status.success(), "{stderr}");
         assert_eq!(stdout.trim(), format!("{name} {version}"));
         assert_eq!(stderr.contains("t3cm is now inspan"), name == "t3cm", "{name}: {stderr}");
     }
-    let out = Command::new(&shim).arg("nope").env("HOME", home.path()).output().unwrap();
+    let out = output_of_copy(Command::new(&shim).arg("nope").env("HOME", home.path()));
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success() && stderr.contains("Usage: t3cm"), "{stderr}");
 }
