@@ -15,6 +15,8 @@ use crate::report_state::{ReportGithub, ReportRead, ReportState};
 use crate::tokens::RunTokens;
 use crate::usage::ApiCall;
 
+const KEEP_SPLIT_PLANS: i64 = 2000;
+
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS kv (
   ns TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, updated_at TEXT NOT NULL,
@@ -146,6 +148,9 @@ CREATE TABLE IF NOT EXISTS jira_search_answers (
   site TEXT NOT NULL, key TEXT NOT NULL, at INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (site, key));
 CREATE TABLE IF NOT EXISTS jira_cloud_ids (site TEXT PRIMARY KEY, cloud_id TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS map_refresh (run_seq INTEGER PRIMARY KEY, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS split_plans (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT, ticket TEXT NOT NULL, at TEXT NOT NULL, data TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS split_plans_ticket ON split_plans (ticket, seq);
 "#;
 
 fn ensure_not_joined(c: &Connection, parent: &str, label: &str) -> Result<()> {
@@ -6316,6 +6321,49 @@ impl Store {
         )?;
         self.commit(tx)?;
         Ok(JiraApplied::Taken)
+    }
+
+    pub fn split_plan_add(&self, ticket: &str, at: &str, data: &Value) -> Result<i64> {
+        let data = serde_json::to_string(data)?;
+        self.with(|c| {
+            c.execute("INSERT INTO split_plans (ticket, at, data) VALUES (?1, ?2, ?3)", params![ticket, at, data])?;
+            let seq = c.last_insert_rowid();
+            c.execute("DELETE FROM split_plans WHERE seq <= ?1", [seq - KEEP_SPLIT_PLANS])?;
+            Ok(seq)
+        })
+    }
+
+    pub fn split_plan_get(&self, seq: i64) -> Result<Option<(String, Value)>> {
+        let row: Option<(String, String)> = self.with(|c| {
+            c.query_row("SELECT ticket, data FROM split_plans WHERE seq = ?1", [seq], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()
+        })?;
+        row.map(|(t, d)| Ok((t, serde_json::from_str(&d)?))).transpose()
+    }
+
+    pub fn split_plan_latest(&self, ticket: &str) -> Result<Option<(i64, Value)>> {
+        let row: Option<(i64, String)> = self.with(|c| {
+            c.query_row(
+                "SELECT seq, data FROM split_plans WHERE ticket = ?1 ORDER BY seq DESC LIMIT 1",
+                [ticket],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+        })?;
+        row.map(|(s, d)| Ok((s, serde_json::from_str(&d)?))).transpose()
+    }
+
+    pub fn split_plan_update(&self, seq: i64, change: impl FnOnce(&mut Value) -> Result<()>) -> Result<Value> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let raw: Option<String> =
+            tx.query_row("SELECT data FROM split_plans WHERE seq = ?1", [seq], |r| r.get(0)).optional()?;
+        let Some(raw) = raw else { bail!("no split plan p{seq}") };
+        let mut data: Value = serde_json::from_str(&raw)?;
+        change(&mut data)?;
+        tx.execute("UPDATE split_plans SET data = ?2 WHERE seq = ?1", params![seq, serde_json::to_string(&data)?])?;
+        self.commit(tx)?;
+        Ok(data)
     }
 
     pub fn launch_after_remove(&self, thread: &str) -> Result<bool> {

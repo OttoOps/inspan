@@ -811,6 +811,13 @@ async fn message(State(web): State<Web>, Path(handle): Path<String>) -> Response
     }
 }
 
+async fn split_plan(State(web): State<Web>, Path(id): Path<String>) -> Response {
+    match web.app.wf.split_plan_view(&id) {
+        Some(plan) => json_ok(StatusCode::OK, web.app.redact_board_value(json!(plan))),
+        None => error(StatusCode::NOT_FOUND, format!("no split plan {:?}", web.app.redact(id))),
+    }
+}
+
 async fn pair_page() -> Response {
     (
         StatusCode::OK,
@@ -2807,6 +2814,7 @@ pub fn routes(app: Arc<App>, port: u16) -> Router {
         .route("/api/state", get(state))
         .route("/api/events", get(events))
         .route("/api/msg/{handle}", get(message))
+        .route("/api/plans/{id}", get(split_plan))
         .route("/api/cards/{id}/context", get(card_context))
         .route("/api/cards/{id}/answer", post(answer))
         .route("/api/cards/{id}/discuss", post(discuss))

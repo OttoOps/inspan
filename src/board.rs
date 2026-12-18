@@ -735,6 +735,7 @@ pub struct Blocker<'a> {
     pub ask: Option<&'a str>,
     pub cause: Option<&'a str>,
     pub ready: Option<&'a Ready>,
+    pub plan: Option<&'a str>,
 }
 
 pub struct Ready {
@@ -1102,6 +1103,10 @@ pub struct Card {
     pub snoozed_until: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ready_when: Option<String>,
+    #[serde(skip)]
+    pub plan_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<crate::split_plan::SplitPlan>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -3304,6 +3309,8 @@ impl Wf {
                     loose_pr: serde_json::from_value(d["loosePr"].clone()).ok().flatten(),
                     snoozed_until,
                     ready_when,
+                    plan_id: s("plan"),
+                    plan: None,
                 }
             })
             .map(|c| self.live_escalation(self.live_link(c)))
@@ -3432,6 +3439,9 @@ impl Wf {
         }
         if let Some(w) = c.watch {
             data["watch"] = json!(w);
+        }
+        if let Some(p) = c.blocker.plan {
+            data["plan"] = json!(p);
         }
         if let Some(i) = open_issue {
             data["openIssue"] = json!(i);
@@ -9865,6 +9875,10 @@ impl Wf {
             v["workers"] = json!(workers);
             v["ticket"] = json!(t.child);
             v["joined"] = json!(true);
+            let plan = self.split_plan_brief(&t.child);
+            if !plan.is_null() {
+                v["plan"] = plan;
+            }
             let own = self.store.msg_last_from(&t.child)?;
             v["last"] = match &own {
                 Some(m) => self.last_view(m, &mut gates)?,
@@ -9996,6 +10010,7 @@ impl Wf {
                 {
                     card.text = card_text(&redact(m.body));
                 }
+                card.plan = card.plan_id.as_deref().and_then(|id| self.split_plan_view(id));
                 PlacedCard { card, repo, project }
             })
             .collect();
@@ -11338,6 +11353,9 @@ fn redact_card(card: &mut Card, redact: &dyn Fn(String) -> String) {
         redact_opt(&mut l.branch, redact);
         redact_opt(&mut l.base_branch, redact);
         redact_opt(&mut l.reason, redact);
+    }
+    if let Some(p) = card.plan.take() {
+        card.plan = Some(crate::split_plan::redacted(p, redact));
     }
 }
 

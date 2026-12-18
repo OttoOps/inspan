@@ -67,6 +67,7 @@ mod setup_steps;
 mod shutdown;
 mod skills_install;
 mod slots;
+mod split_plan;
 mod standalone_prs;
 mod t3_http;
 mod trackers;

@@ -292,6 +292,10 @@ pub trait Harness: Send + Sync {
         Box::pin(async { Err(HarnessError::Unsupported("changing a thread's model")) })
     }
 
+    fn thread_model<'a>(&'a self, _thread_id: &'a str) -> BoxFut<'a, Result<Option<ModelSelection>>> {
+        Box::pin(async { Err(HarnessError::Unsupported("reading a thread's model")) })
+    }
+
     fn transfer<'a>(&'a self, _thread_id: &'a str, _title: &'a str) -> BoxFut<'a, Result<String>> {
         Box::pin(async { Err(HarnessError::Unsupported("moving a thread to a new thread")) })
     }

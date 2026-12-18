@@ -122,6 +122,8 @@ pub(crate) struct SendArgs {
     pub(crate) ready_at: Option<String>,
     #[serde(default, rename = "readyWhen")]
     pub(crate) ready_when: Option<String>,
+    #[serde(default)]
+    pub(crate) plan: Option<String>,
     #[serde(skip)]
     pub(crate) expect_pr: Option<Option<crate::store::LinkPr>>,
     #[serde(skip)]
@@ -1022,6 +1024,8 @@ impl Wf {
         let out = match method {
             "pr" => Box::pin(self.pr_call(caller, reported, args)).await,
             "pickPanel" => Box::pin(self.pick_panel(caller.filter(|c| !c.is_empty()), reported, args)).await,
+            "split" => Box::pin(self.split_call(caller, reported, args)).await,
+            "split.launched" => Box::pin(self.split_launched(caller, args)).await,
             _ => self.dispatch_inner(method, caller, args).await,
         };
         if matches!(method, "send" | "close" | "pause") {
@@ -1728,7 +1732,16 @@ impl Wf {
             ),
             (Some(t), w) => Some(crate::board::ready("wf.send: ", "readyAt", t, w.as_deref())?),
         };
-        let blocker = Blocker { ask: ask.as_deref(), cause: cause.as_deref(), ready: ready.as_ref() };
+        let plan = match &a.plan {
+            Some(id) => Some(self.split_plan_checked(me, &a.kind, id)?),
+            None => None,
+        };
+        let blocker = Blocker {
+            ask: ask.as_deref(),
+            cause: cause.as_deref(),
+            ready: ready.as_ref(),
+            plan: plan.as_ref().map(|p| p.id.as_str()),
+        };
         if a.kind == "blocker" && ask.is_none() && !has_action_line(&a.body) {
             bail!(
                 "wf.send: a blocker needs an ask: pass ask, the decision as one short question with the choices named \
@@ -1929,9 +1942,14 @@ impl Wf {
             self.store.waiting_unrevive(BOARD, me, &self.revive_since())?;
         }
         let ready_lines = ready.as_ref().filter(|_| ln.parent != BOARD).map(|r| r.lines()).unwrap_or_default();
+        let plan_text = plan
+            .as_ref()
+            .filter(|_| ln.parent != BOARD)
+            .map(|p| format!("\n\n{}", crate::split_plan::render(p)))
+            .unwrap_or_default();
         let stored = match &cause {
-            Some(c) if ln.parent != BOARD => format!("{body}{ready_lines}\n\nCause: {c}"),
-            _ if ln.parent != BOARD => format!("{body}{ready_lines}"),
+            Some(c) if ln.parent != BOARD => format!("{body}{plan_text}{ready_lines}\n\nCause: {c}"),
+            _ if ln.parent != BOARD => format!("{body}{plan_text}{ready_lines}"),
             _ => body.clone(),
         };
         ln.last_up = now.clone();

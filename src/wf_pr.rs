@@ -1527,6 +1527,7 @@ impl Wf {
             options: None,
             ready_at: None,
             ready_when: None,
+            plan: None,
             expect_pr,
             expect_binding: Some(ExpectedBinding {
                 parent: ln.parent.clone(),

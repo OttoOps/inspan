@@ -1347,6 +1347,8 @@ mod tests {
             loose_pr: None,
             snoozed_until: None,
             ready_when: None,
+            plan_id: None,
+            plan: None,
         }
     }
 

@@ -93,6 +93,7 @@ pub mod settings;
 pub mod setup;
 pub mod skills;
 pub mod slots;
+pub mod split_plan;
 pub mod steps;
 pub mod store;
 pub mod t3;
