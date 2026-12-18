@@ -1637,12 +1637,15 @@ the machine that runs inspan. It starts one worker process for the active
 model, talks to it over a Unix socket that only your user can open, and stops
 only that process. The worker serves Unridden's v1 decision API, never its
 experimental snapshot routes. Settings shows the worker in a later release;
-until then the [worker routes](board.md#unridden-worker) drive it.
+until then the [worker routes](board.md#unridden-worker) drive it. No board
+feature asks a decision yet: features start using the decision provider in
+later releases, so for now `POST /api/settings/unridden/worker/start` starts
+the worker and the test route asks it.
 
-- **Starting.** The first board question after inspan starts, or after an
-  unload, starts the worker in the background and fails with `unavailable`
-  at once, so no question waits for the model to load. `POST
-  /api/settings/unridden/worker/start` starts it on purpose. Loading can take
+- **Starting.** Once features ask decisions, the first one after inspan
+  starts, or after an unload, starts the worker in the background and fails
+  with `unavailable` at once, so no question waits for the model to load.
+  `POST /api/settings/unridden/worker/start` starts it on purpose. Loading can take
   minutes. Before the worker answers anything, inspan checks that it answers
   choice, score and yes-or-no questions without generating text, reads its
   limits, and asks it a fixed made-up question to confirm that the weights it
@@ -1688,7 +1691,10 @@ until then the [worker routes](board.md#unridden-worker) drive it.
   dropped.
 - **One worker per folder.** A running worker holds a lock on the `unridden`
   folder, `.worker.inspan-lock`. The worker process holds it too, so the lock
-  lasts until the worker exits even if inspan dies first. While it is held, a
+  lasts until the worker exits even if inspan dies first. Unridden starts its
+  model backend without that descriptor, so while inspan runs it keeps the
+  lock until every process in the worker's group has exited; if inspan dies
+  first, only the worker's own process holds it. While it is held, a
   second inspan service on the same folder starts no worker, its removals
   answer `busy`, and no install deletes an old runtime, so nothing deletes
   files a worker uses.
@@ -1727,7 +1733,7 @@ the worker's next start:
 | `launcher` | `[]` | Words put in front of the worker's command, such as a wrapper that queues GPU jobs on a shared machine: `["gpu-queue", "run", "--"]`. Inspan stops the wrapper and everything it starts together. |
 | `contextTokens` | Unridden's 2048 | The model's context, 256 to 131072 tokens. A longer one fits a longer state and uses more memory. |
 | `threads` | Unridden's 8 | CPU threads, 1 to 256. |
-| `timeoutSecs` | 30 | How long one question set may take, 1 to 600 seconds. A feature's own deadline can only shorten it. |
+| `timeoutSecs` | 30 | How long one question set may take, 1 to 600 seconds. A feature's own deadline can only shorten it. Like every key here it applies at the next start: until then inspan and the worker both keep the value the worker started with. |
 | `startupTimeoutSecs` | 600 | How long loading and the first check may take, 10 to 3600 seconds. |
 
 The worker gets a cleared environment that keeps only `PATH`, `HOME`, `USER`,
@@ -1735,7 +1741,10 @@ The worker gets a cleared environment that keeps only `PATH`, `HOME`, `USER`,
 variables that point Python at the runtime and CUDA at the device. Each start
 makes a new private folder under `unridden/run/` for the worker's socket and
 its output, `worker.log` (mode 0600), or one under the temporary folder when
-that path is too long for a socket. The next start removes the previous
+that path is too long for a socket. Inspan uses the temporary folder only if
+it has the sticky bit or only your user can write it, and names its folders
+there after the `unridden` folder, so services on different folders never
+clear each other's. The next start removes the previous
 folder, and removing Unridden removes them all. Inspan clears only a real
 folder this user owns with mode 0700, never a link.
 [ADR 0077](https://github.com/OttoOps/inspan/blob/main/docs/adr/0077-supervise-one-unridden-worker-over-a-private-unix-socket.md)
