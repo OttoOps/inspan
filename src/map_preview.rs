@@ -217,6 +217,9 @@ impl<'a> Index<'a> {
             },
             None => None,
         };
+        if member.is_some_and(|m| m.intent.is_some()) {
+            return skip("running", "Its launch is under way".to_string());
+        }
         if let Some(d) = self.problem(&id, Problem::Unreadable) {
             return skip("unread", format!("{}; preview again once Jira answers for it in full", d.detail));
         }
@@ -237,6 +240,9 @@ impl<'a> Index<'a> {
                 return skip("dropped", format!("Dropped in Jira ({status})"));
             }
             Outcome::Open => {}
+        }
+        if member.is_some_and(|m| m.dropped) {
+            return skip("dropped", "Dropped from the run by hand".to_string());
         }
         if let Some(failed) = member.and_then(|m| m.failed.as_deref()) {
             return skip("launchFailed", format!("Its launch failed, so the run leaves it out: {failed}"));
@@ -279,11 +285,16 @@ impl<'a> Index<'a> {
             return Some(entry(c, RUN_SKIPPED, Some(reason), self.names(outside), why));
         }
         let (mut open, mut closing, mut dropped) = (Vec::new(), Vec::new(), Vec::new());
+        let member_dropped = |b: &JiraRef| {
+            let own = ticket_ref(b);
+            inputs.members.is_some_and(|ms| ms.iter().any(|m| m.id() == own && m.dropped))
+        };
         for b in self.blockers.get(&id).map(Vec::as_slice).unwrap_or_default() {
             match self.members.get(b).map(|m| outcome(m, inputs.trackers)) {
                 Some(Outcome::Delivered) if !inputs.ticketed.contains(&ticket_ref(b)) => {}
                 Some(Outcome::Delivered) => closing.push(b),
                 Some(Outcome::Dropped) => dropped.push(b),
+                _ if member_dropped(b) => dropped.push(b),
                 _ => open.push(b),
             }
         }
@@ -379,11 +390,14 @@ pub(crate) fn plan_map(graph: &JiraMapGraph, inputs: MapInputs<'_>) -> MapPlan {
             None => ready.push(c),
         }
     }
-    let MapInputs { ticketed, room, serialize, .. } = inputs;
+    let MapInputs { ticketed, members, room, serialize, .. } = inputs;
     ready.sort_by_key(|c| priority_rank(c));
     let mut start = Vec::new();
     let mut chosen: Vec<BTreeSet<TargetPath>> = if serialize {
-        let busy = |c: &&MapChild| ticketed.contains(&ticket_ref(&id_of(c)));
+        let busy = |c: &&MapChild| {
+            let id = ticket_ref(&id_of(c));
+            ticketed.contains(&id) || members.is_some_and(|ms| ms.iter().any(|m| m.id() == id && m.intent.is_some()))
+        };
         graph.children.iter().filter(busy).map(touched).collect()
     } else {
         Vec::new()

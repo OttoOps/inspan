@@ -1361,3 +1361,499 @@ async fn flow_auto_launch_isolation_holds_pr_and_gate_invariants() {
     assert!(counters.ready_cards_answered > 0, "expected ready merge cards answered: {counters:?}");
     assert!(counters.concurrent_races > 0, "expected concurrent race rounds: {counters:?}");
 }
+
+#[derive(Default, Debug)]
+struct MapChaosCounters {
+    restarts: usize,
+    crash_intents_recovered: usize,
+    external_tickets: usize,
+    manual_completions: usize,
+    retries: usize,
+    drops: usize,
+    pauses: usize,
+    resumes: usize,
+    peer_pause_resumes: usize,
+    cancels: usize,
+    runs_finished: usize,
+}
+
+#[tokio::test]
+async fn map_run_chaos_preserves_single_launch_and_recovery_invariants() {
+    use inspan::flow_run::{RunAction, RunChildAction};
+
+    const SITE: &str = "acme.atlassian.net";
+    const MAP: &str = "PROJ-1";
+    // 6-child DAG:
+    //   PROJ-2, PROJ-3 (roots)
+    //   PROJ-4 blocked by PROJ-2
+    //   PROJ-5 blocked by PROJ-3
+    //   PROJ-6 blocked by PROJ-4 and PROJ-5 (join)
+    //   PROJ-7 blocked by PROJ-6
+    const CHILDREN: &[(&str, &[&str])] = &[
+        ("PROJ-2", &[]),
+        ("PROJ-3", &[]),
+        ("PROJ-4", &["PROJ-2"]),
+        ("PROJ-5", &["PROJ-3"]),
+        ("PROJ-6", &["PROJ-4", "PROJ-5"]),
+        ("PROJ-7", &["PROJ-6"]),
+    ];
+
+    fn make_issue(key: &str, desc: &str, status: &str, category: &str) -> Value {
+        json!({
+            "id": key,
+            "key": key,
+            "self": format!("https://{SITE}/rest/api/3/issue/{key}"),
+            "fields": {
+                "summary": format!("Summary {key}"),
+                "description": desc,
+                "status": { "name": status, "statusCategory": { "key": category } },
+                "issuelinks": [],
+                "subtasks": [],
+            }
+        })
+    }
+
+    fn set_child_status(h: &H, key: &str, blockers: &[&str], status: &str, category: &str) {
+        let mut desc = format!("Part of {MAP}");
+        if !blockers.is_empty() {
+            desc.push_str(&format!("\nBlocked by {}", blockers.join(", ")));
+        }
+        h.jira.put(SITE, make_issue(key, &desc, status, category));
+    }
+
+    fn launched_keys(h: &H) -> Vec<String> {
+        h.fake
+            .launched()
+            .into_iter()
+            .filter_map(|v| v["title"].as_str()?.split(':').next().map(|s| s.trim().to_string()))
+            .collect()
+    }
+
+    fn run_value(h: &H) -> Value {
+        let (_, raw) = h.app.store.flow_runs().unwrap().remove(0);
+        serde_json::from_str(&raw).unwrap()
+    }
+
+    let mut counters = MapChaosCounters::default();
+    let seeds = flow_chaos_seeds(6);
+    for seed in 0..seeds as u64 {
+        let mut rng = Rng::new(seed ^ 0x6a09_e667_f3bc_c909);
+        let slots = 1 + (seed as usize % 3);
+        let cfg = Config::from_value(json!({
+            "maxTicketsTotal": 8,
+            "flow": { "maxTickets": slots, "launch": "auto" },
+            "trackers": {
+                "sites": {
+                    SITE: { "cli": "jira-acme", "config": "~/.config/.jira/acme.yml" }
+                },
+                "jira": {
+                    "PROJ": {
+                        "site": SITE,
+                        "project": "p-widgets",
+                        "terminal": { "delivered": ["Done"], "dropped": ["Won't Do"] }
+                    }
+                }
+            }
+        }))
+        .unwrap();
+        let mut h = H::build(Vec::new(), cfg);
+        h.fake.set_projects(vec![project("p-widgets", "/tmp/widgets")]);
+        h.jira.put_backlinks(SITE, MAP, Vec::new());
+        let list: String = CHILDREN.iter().map(|(k, _)| format!("* {k}\n")).collect();
+        h.jira.put(SITE, make_issue(MAP, &format!("h2. Children\n{list}"), "To Do", "new"));
+
+        let mut jira_state: BTreeMap<&str, &str> = BTreeMap::new();
+        for &(k, bs) in CHILDREN {
+            set_child_status(&h, k, bs, "To Do", "new");
+            jira_state.insert(k, "open");
+        }
+        let p = h
+            .app
+            .wf
+            .run_preview(inspan::flow_run::RunArgs {
+                lane: None,
+                epic: Some(MAP.into()),
+                slots: Some(slots),
+                membership: None,
+                project: None,
+            })
+            .await
+            .unwrap();
+        let membership = serde_json::to_value(&p).unwrap()["membership"].as_str().unwrap().to_string();
+        let started = h
+            .app
+            .wf
+            .run_start(inspan::flow_run::RunArgs {
+                lane: None,
+                epic: Some(MAP.into()),
+                slots: Some(slots),
+                membership: Some(membership),
+                project: None,
+            })
+            .await
+            .unwrap();
+        let run_id = started["run"]["id"].as_str().unwrap().to_string();
+
+        let mut trace = vec![format!("seed={seed} slots={slots} start={run_id}")];
+        let mut user_retries: BTreeMap<String, usize> = BTreeMap::new();
+        let mut ext_seq = 0usize;
+        let mut cancelled = false;
+        let gh_ops_start = h.github.operations().len();
+
+        let check_invariants = |h: &H,
+                                jira_state: &BTreeMap<&str, &str>,
+                                user_retries: &BTreeMap<String, usize>,
+                                launched_before: usize,
+                                state_before: &str,
+                                trace: &[String]| {
+            let ctx = || format!("seed={seed}\n{}", trace.join("\n"));
+            // 1. No GitHub writes at all.
+            assert_eq!(h.github.operations().len(), gh_ops_start, "map run touched GitHub!\n{}", ctx());
+            // 2. Single launch per child unless explicitly retried by user.
+            let all_launched = launched_keys(h);
+            for &(k, _) in CHILDREN {
+                let count = all_launched.iter().filter(|x| x.as_str() == k).count();
+                let allowed = 1 + user_retries.get(k).copied().unwrap_or(0);
+                assert!(
+                    count <= allowed,
+                    "duplicate launch of {k}: count={count} > allowed={allowed}, launched={all_launched:?}\n{}",
+                    ctx()
+                );
+            }
+            // 3. No new launches while paused or cancelled.
+            if matches!(state_before, "paused" | "cancelled") {
+                assert_eq!(
+                    all_launched.len(),
+                    launched_before,
+                    "launched child while run was {state_before}!\n{}",
+                    ctx()
+                );
+            }
+            // 4. Active board tickets and pending launches never duplicate a Jira issue.
+            let mut active: BTreeSet<String> = BTreeSet::new();
+            for tl in h.app.store.children(BOARD, true).unwrap() {
+                if let Some(iss) = tl.identity.issue.as_deref() {
+                    assert!(active.insert(iss.to_ascii_lowercase()), "dup open link {iss}\n{}", ctx());
+                }
+            }
+            for p in h.app.store.pending_all().unwrap().into_iter().filter(|p| p.parent == BOARD) {
+                if let Some(iss) = p.identity.issue.as_deref() {
+                    assert!(active.insert(iss.to_ascii_lowercase()), "dup pending {iss}\n{}", ctx());
+                }
+            }
+            // 5. Dependency invariant: any child newly launched by the run must have all blockers delivered in Jira
+            //    and no blocker with an open ticket!
+            if all_launched.len() > launched_before {
+                let open_now: BTreeSet<String> = h
+                    .app
+                    .store
+                    .children(BOARD, true)
+                    .unwrap()
+                    .into_iter()
+                    .map(|l| l.label)
+                    .chain(h.app.store.pending_all().unwrap().into_iter().map(|p| p.label))
+                    .collect();
+                for newly in &all_launched[launched_before..] {
+                    if let Some(&(_, bs)) = CHILDREN.iter().find(|&&(ck, _)| ck == newly.as_str()) {
+                        for &b in bs {
+                            assert_eq!(
+                                jira_state.get(b),
+                                Some(&"done"),
+                                "launched {newly} while blocker {b} was {:?}!\n{}",
+                                jira_state.get(b),
+                                ctx()
+                            );
+                            assert!(
+                                !open_now.contains(b),
+                                "launched {newly} while blocker {b} still had an open ticket!\n{}",
+                                ctx()
+                            );
+                        }
+                    }
+                }
+            }
+        };
+
+        for step in 0..24 {
+            let cur = run_value(&h);
+            let cur_state = cur["state"].as_str().unwrap().to_string();
+            if cur_state == "done" {
+                break;
+            }
+            let launched_before = launched_keys(&h).len();
+            h.clock.advance_minutes(1);
+
+            // Deterministic coverage hooks so every seed exercises recovery, pause/resume, external tickets, and retry/drop.
+            let op = if seed + 1 == seeds as u64 && step == 14 && !cancelled {
+                10 // deterministic cancel across restart on the last seed
+            } else {
+                match step {
+                    2 => 0,  // restart + recover
+                    4 => 1,  // pause across restart + resume
+                    6 => 2,  // peer pause+resume
+                    8 => 3,  // simulate mid-launch crash intent + restart
+                    10 => 4, // external manual ticket
+                    12 => 5, // stall a ticket + retry or drop
+                    _ => rng.pick(10),
+                }
+            };
+
+            match op {
+                0 => {
+                    h.reopen();
+                    counters.restarts += 1;
+                    h.app.wf.board_tick().await.unwrap();
+                    trace.push(format!("#{step} reopen + board_tick"));
+                }
+                1 => {
+                    if cur_state == "active" {
+                        h.app.wf.run_set(&run_id, RunAction::Pause).await.unwrap();
+                        counters.pauses += 1;
+                        h.reopen();
+                        counters.restarts += 1;
+                        let before_paused_tick = launched_keys(&h).len();
+                        h.app.wf.refresh_map_runs().await;
+                        h.app.wf.board_tick().await.unwrap();
+                        assert_eq!(launched_keys(&h).len(), before_paused_tick, "paused run launched after restart");
+                        h.app.wf.run_set(&run_id, RunAction::Resume).await.unwrap();
+                        counters.resumes += 1;
+                        trace.push(format!("#{step} pause -> reopen -> tick -> resume"));
+                    }
+                }
+                2 => {
+                    if cur_state == "active" {
+                        let peer = h.peer();
+                        peer.wf.run_set(&run_id, RunAction::Pause).await.unwrap();
+                        peer.wf.run_set(&run_id, RunAction::Resume).await.unwrap();
+                        counters.peer_pause_resumes += 1;
+                        h.app.wf.refresh_map_runs().await;
+                        h.app.wf.flow_next().await.unwrap();
+                        trace.push(format!("#{step} peer pause+resume -> refresh -> next"));
+                    }
+                }
+                3 => {
+                    // Simulate a crash between T3 launch (Pending exists) and saving FlowRun.launched=true.
+                    let pending = h
+                        .app
+                        .store
+                        .pending_all()
+                        .unwrap()
+                        .into_iter()
+                        .find(|p| p.parent == BOARD && p.thread.is_some() && p.launch_id.is_some());
+                    if let Some(p) = pending {
+                        let (seq, raw) = h.app.store.flow_runs().unwrap().remove(0);
+                        let mut rv: Value = serde_json::from_str(&raw).unwrap();
+                        if let Some(m) = rv["jira"].as_array_mut().unwrap().iter_mut().find(|m| m["key"] == p.label) {
+                            m.as_object_mut().unwrap().remove("launched");
+                            m.as_object_mut().unwrap().remove("thread");
+                            m["intent"] = json!({
+                                "launchId": p.launch_id.unwrap(),
+                                "clientRequestId": p.launch.client_request_id.unwrap_or_else(|| "inspan-board-chaos".into()),
+                                "at": "2026-12-01T00:00:00Z",
+                            });
+                            h.app.store.flow_run_update(seq, &rv.to_string()).unwrap();
+                            h.reopen();
+                            counters.restarts += 1;
+                            counters.crash_intents_recovered += 1;
+                            h.app.wf.board_tick().await.unwrap();
+                            trace.push(format!("#{step} simulated crash intent on {} -> reopen -> recover", p.label));
+                        }
+                    }
+                }
+                4 => {
+                    // Launch an external ticket on an unstarted open child outside the run.
+                    let open_keys: BTreeSet<String> = h
+                        .app
+                        .store
+                        .children(BOARD, true)
+                        .unwrap()
+                        .into_iter()
+                        .map(|l| l.label)
+                        .chain(h.app.store.pending_all().unwrap().into_iter().map(|p| p.label))
+                        .collect();
+                    let candidate = cur["jira"].as_array().unwrap().iter().find(|m| {
+                        let k = m["key"].as_str().unwrap();
+                        m.get("launched").is_none()
+                            && m.get("intent").is_none()
+                            && m.get("dropped").is_none()
+                            && !open_keys.contains(k)
+                            && jira_state.get(k) == Some(&"open")
+                    });
+                    if let Some(m) = candidate {
+                        let k = m["key"].as_str().unwrap().to_string();
+                        ext_seq += 1;
+                        let tid = format!("mcp:ext-{seed}-{ext_seq}");
+                        h.fake.put(thread(&tid, "running", T0));
+                        h.wf(&tid, "join", json!({ "parent": BOARD, "label": k, "role": "ticket", "issue": k })).await;
+                        counters.external_tickets += 1;
+                        trace.push(format!("#{step} external ticket {tid} joined for {k}"));
+                    }
+                }
+                5 => {
+                    // Join a pending ticket, close it undone (-> stalled), then retry or drop it!
+                    let pending = h
+                        .app
+                        .store
+                        .pending_all()
+                        .unwrap()
+                        .into_iter()
+                        .find(|p| p.parent == BOARD && p.thread.is_some());
+                    if let Some(p) = pending {
+                        let tid = p.thread.clone().unwrap();
+                        let k = p.label.clone();
+                        h.wf(
+                            &tid,
+                            "join",
+                            json!({ "parent": BOARD, "label": k, "role": "ticket", "issue": k, "launchId": p.launch_id }),
+                        )
+                        .await;
+                        h.wf(&tid, "send", json!({ "kind": "handoff", "body": "stalled" })).await;
+                        if cur_state == "active" {
+                            // Prefer retry on non-leaf children so DAG can progress; drop on leaf occasionally.
+                            if k == "PROJ-7" && rng.coin() {
+                                if h.app.wf.run_child_action(&run_id, &k, RunChildAction::Drop).await.is_ok() {
+                                    counters.drops += 1;
+                                    trace.push(format!("#{step} stalled {k} -> drop"));
+                                }
+                            } else if h.app.wf.run_child_action(&run_id, &k, RunChildAction::Retry).await.is_ok() {
+                                *user_retries.entry(k.clone()).or_default() += 1;
+                                counters.retries += 1;
+                                trace.push(format!("#{step} stalled {k} -> retry"));
+                            }
+                        }
+                    }
+                }
+                6 | 7 => {
+                    // Join a pending ticket and finish it in Jira (or finish an already-open ticket).
+                    if let Some(p) =
+                        h.app.store.pending_all().unwrap().into_iter().find(|p| p.parent == BOARD && p.thread.is_some())
+                    {
+                        let tid = p.thread.clone().unwrap();
+                        let k = p.label.clone();
+                        h.wf(
+                            &tid,
+                            "join",
+                            json!({ "parent": BOARD, "label": k, "role": "ticket", "issue": k, "launchId": p.launch_id }),
+                        )
+                        .await;
+                        if let Some(&(_, bs)) = CHILDREN.iter().find(|&&(ck, _)| ck == k) {
+                            set_child_status(&h, &k, bs, "Done", "done");
+                            jira_state.insert(CHILDREN.iter().find(|&&(ck, _)| ck == k).unwrap().0, "done");
+                        }
+                        h.wf(&tid, "send", json!({ "kind": "handoff", "body": "done" })).await;
+                        trace.push(format!("#{step} join+finish {k} ({tid})"));
+                    } else if let Some(ln) = h.app.store.children(BOARD, true).unwrap().into_iter().next() {
+                        let k = ln.label.clone();
+                        if let Some(&(ck, bs)) = CHILDREN.iter().find(|&&(ck, _)| ck == k) {
+                            set_child_status(&h, ck, bs, "Done", "done");
+                            jira_state.insert(ck, "done");
+                        }
+                        h.wf(&ln.child, "send", json!({ "kind": "handoff", "body": "done" })).await;
+                        trace.push(format!("#{step} finish open {k} ({})", ln.child));
+                    }
+                }
+                8 => {
+                    // Manual Jira completion of a ready/unlaunched child!
+                    let candidate = CHILDREN.iter().find(|&&(k, bs)| {
+                        jira_state.get(k) == Some(&"open") && bs.iter().all(|b| jira_state.get(b) == Some(&"done"))
+                    });
+                    if let Some(&(k, bs)) = candidate {
+                        set_child_status(&h, k, bs, "Done", "done");
+                        jira_state.insert(k, "done");
+                        counters.manual_completions += 1;
+                        trace.push(format!("#{step} manual Jira completion of {k}"));
+                    }
+                }
+                9 => {
+                    // Refresh + pick.
+                    h.app.wf.refresh_map_runs().await;
+                    h.app.wf.flow_next().await.unwrap();
+                    trace.push(format!("#{step} refresh + flow_next"));
+                }
+                _ => {
+                    // Cancel on the last seed mid-way to test cancel across restart!
+                    if seed + 1 == seeds as u64 && !cancelled && cur_state == "active" {
+                        h.app.wf.run_set(&run_id, RunAction::Cancel).await.unwrap();
+                        cancelled = true;
+                        counters.cancels += 1;
+                        h.reopen();
+                        counters.restarts += 1;
+                        let before_cancel_tick = launched_keys(&h).len();
+                        h.app.wf.refresh_map_runs().await;
+                        h.app.wf.board_tick().await.unwrap();
+                        assert_eq!(launched_keys(&h).len(), before_cancel_tick, "cancelled run launched after restart");
+                        trace.push(format!("#{step} cancel -> reopen -> tick"));
+                    } else {
+                        h.app.wf.refresh_map_runs().await;
+                        h.app.wf.board_tick().await.unwrap();
+                        trace.push(format!("#{step} refresh + board_tick"));
+                    }
+                }
+            }
+
+            check_invariants(&h, &jira_state, &user_retries, launched_before, &cur_state, &trace);
+        }
+
+        // For non-cancelled seeds, finish every remaining open ticket/child and verify clean convergence to Done.
+        if !cancelled {
+            for &(k, bs) in CHILDREN {
+                set_child_status(&h, k, bs, "Done", "done");
+                jira_state.insert(k, "done");
+            }
+            for _ in 0..8 {
+                let pendings: Vec<_> = h
+                    .app
+                    .store
+                    .pending_all()
+                    .unwrap()
+                    .into_iter()
+                    .filter(|p| p.parent == BOARD && p.thread.is_some())
+                    .collect();
+                for p in &pendings {
+                    let tid = p.thread.clone().unwrap();
+                    h.wf(
+                        &tid,
+                        "join",
+                        json!({ "parent": BOARD, "label": p.label, "role": "ticket", "issue": p.label, "launchId": p.launch_id }),
+                    )
+                    .await;
+                }
+                let open = h.app.store.children(BOARD, true).unwrap();
+                if pendings.is_empty() && open.is_empty() {
+                    break;
+                }
+                for ln in open {
+                    h.wf(&ln.child, "send", json!({ "kind": "handoff", "body": "finish" })).await;
+                }
+            }
+            h.reopen();
+            counters.restarts += 1;
+            h.app.wf.refresh_map_runs().await;
+            h.app.wf.board_tick().await.unwrap();
+            let final_run = run_value(&h);
+            assert_eq!(
+                final_run["state"],
+                "done",
+                "seed={seed} did not converge to done: {final_run:#}\nopen={:?}\npending={:?}\nrefresh={:?}\n{}",
+                h.app.store.children(BOARD, true).unwrap(),
+                h.app.store.pending_all().unwrap(),
+                h.app.store.map_refresh_all().unwrap(),
+                trace.join("\n")
+            );
+            assert!(
+                final_run["jira"].as_array().unwrap().iter().all(|m| m.get("intent").is_none()),
+                "seed={seed} left unresolved intent: {final_run:#}"
+            );
+            counters.runs_finished += 1;
+        }
+    }
+
+    assert!(counters.restarts > 0, "{counters:?}");
+    assert!(counters.crash_intents_recovered > 0, "{counters:?}");
+    assert!(counters.external_tickets > 0, "{counters:?}");
+    assert!(counters.pauses > 0 && counters.resumes > 0, "{counters:?}");
+    assert!(counters.peer_pause_resumes > 0, "{counters:?}");
+    assert!(counters.retries > 0 || counters.drops > 0, "{counters:?}");
+    assert!(counters.cancels > 0, "{counters:?}");
+    assert!(counters.runs_finished > 0, "{counters:?}");
+}

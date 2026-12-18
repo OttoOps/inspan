@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: "superseded by ADR 0080 for keeping refresh graphs and coverage in memory only; the rest stands"
 date: 2026-12-17
 ---
 

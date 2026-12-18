@@ -1374,6 +1374,7 @@ fn is_legacy_auto_init_link(ln: &Link, label: &str, expected_identity: &Identity
 enum Opening<'a> {
     Exact(&'a str),
     Digest(&'a [u8]),
+    Contains(&'a str),
 }
 
 enum ThemeLookup {
@@ -1631,6 +1632,8 @@ pub(crate) struct Prelaunch<'a> {
     new_issue_seq: Option<i64>,
     report_check: Option<crate::issues::ReportLaunchCheck>,
     require_open: bool,
+    launch_id: Option<String>,
+    client_request_id: Option<String>,
 }
 
 pub(crate) struct RunCap {
@@ -1655,7 +1658,13 @@ impl<'a> Prelaunch<'a> {
             new_issue_seq: None,
             report_check: None,
             require_open: false,
+            launch_id: None,
+            client_request_id: None,
         }
+    }
+
+    pub(crate) fn with_launch_ids(self, launch_id: String, client_request_id: String) -> Self {
+        Self { launch_id: Some(launch_id), client_request_id: Some(client_request_id), ..self }
     }
 
     pub(crate) fn for_report(self, seq: i64, require_open: bool) -> Self {
@@ -5239,6 +5248,8 @@ impl Wf {
                 pre.new_issue_seq,
                 pre.report_check.as_ref(),
                 pre.require_open,
+                pre.launch_id,
+                pre.client_request_id,
             )
             .await?
         {
@@ -5457,6 +5468,8 @@ impl Wf {
                 None,
                 None,
                 false,
+                None,
+                None,
             )
             .await?
         {
@@ -5705,6 +5718,8 @@ impl Wf {
         new_issue_seq: Option<i64>,
         report_check: Option<&crate::issues::ReportLaunchCheck>,
         require_open: bool,
+        preset_launch_id: Option<String>,
+        preset_request_id: Option<String>,
     ) -> Result<std::result::Result<(tokio::sync::MutexGuard<'a, ()>, String, String, Launching<'a>), Unreserved>> {
         let params = self.config().link_params("overseer", "ticket")?;
         let lock_guard = self.lock.lock().await;
@@ -5782,7 +5797,8 @@ impl Wf {
         {
             return Ok(Err(Unreserved::TargetChanged { why, node_moved }));
         }
-        let launch_id = random_id();
+        let launch_id = preset_launch_id.unwrap_or_else(random_id);
+        let client_request_id = preset_request_id.unwrap_or_else(|| format!("inspan-board-{}", random_id()));
         let row = Pending {
             parent: BOARD.into(),
             label: label.clone(),
@@ -5800,7 +5816,7 @@ impl Wf {
             launch: PendingLaunch {
                 model_overrides,
                 stage: Some(LaunchStage::Preparing),
-                client_request_id: Some(format!("inspan-board-{}", random_id())),
+                client_request_id: Some(client_request_id),
                 new_issue_seq,
                 require_open,
                 ..Default::default()
@@ -6981,6 +6997,15 @@ impl Wf {
         self.check_opening(thread_id, Opening::Exact(expected_message)).await
     }
 
+    pub(crate) async fn thread_has_launch_id(
+        &self,
+        thread_id: &str,
+        launch_id: &str,
+    ) -> std::result::Result<Option<Launched>, HarnessError> {
+        let needle = format!("launchId: {}", json!(launch_id));
+        self.check_opening(thread_id, Opening::Contains(&needle)).await
+    }
+
     async fn check_opening(
         &self,
         thread_id: &str,
@@ -7050,6 +7075,7 @@ impl Wf {
                 use sha2::{Digest, Sha256};
                 Sha256::digest(text.trim()).as_slice() == digest
             }
+            Opening::Contains(needle) => text.contains(needle),
         };
         let can_match_prefix = |buf: &str| {
             let Opening::Exact(expected_message) = expected else { return true };
@@ -8139,6 +8165,9 @@ impl Wf {
     pub async fn board_tick(&self) -> Result<()> {
         if let Err(e) = self.resume_launches().await {
             tracing::warn!("resuming unconfirmed launches failed: {e:#}");
+        }
+        if let Err(e) = self.reconcile_map_runs().await {
+            tracing::warn!("reconciling Jira map runs failed: {e:#}");
         }
         self.refresh_run_nodes().await;
         self.fill_ticket_nodes().await;
@@ -10332,6 +10361,8 @@ mod tests {
                     None,
                     None,
                     false,
+                    None,
+                    None,
                 )
                 .await
                 .unwrap()

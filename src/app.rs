@@ -90,6 +90,7 @@ const EXEC_PRELUDE: &str = r#"
     flow: Object.freeze(Object.assign(m("flow"), {
       next: m("flow.next"), preview: m("flow.preview"), start: m("flow.start"), runs: m("flow.runs"),
       pause: m("flow.pause"), resume: m("flow.resume"), cancel: m("flow.cancel"),
+      retry: m("flow.retry"), drop: m("flow.drop"),
     })),
     slot: (name, x) => call("wf.slot", Object.assign({}, input(x) || {}, { name })),
     slots: m("slots"), renewal: m("renewal"), skill: m("skill"),
