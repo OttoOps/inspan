@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use crate::board::{
     BOARD, Card, CardRef, Issue, Launching, Own, ProjectMatch, PushOrigins, Tracker, bind_card_token,
-    parse_github_issue_only, parse_remote, random_id, same_card,
+    parse_github_issue_only, parse_remote, random_id, same_card, web_port,
 };
 use crate::codehost::{Change, ChangeRef, Forge, State, Viewed};
 use crate::github_app::{Level, Need, Route, route_needing};
@@ -116,10 +116,20 @@ enum TargetTicket {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct PendingExtraSend {
+    cause: String,
+    prompt: String,
+    client_request_id: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct PendingLooseFix {
     client_request_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     namespace: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    expected_thread_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     thread_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -132,10 +142,18 @@ struct PendingLooseFix {
     head: String,
     cause: String,
     title: String,
+    #[serde(default)]
+    prompt: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     status: Option<String>,
+    #[serde(default = "default_true")]
+    slot_held: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    extra_cause_req: Option<(String, String)>,
+    pending_extra_send: Option<PendingExtraSend>,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 fn short_sha(head: &str) -> &str {
@@ -216,10 +234,6 @@ fn is_preparing_status(status: Option<&str>) -> bool {
     matches!(status, Some("preparing" | "queued" | "pending"))
 }
 
-fn is_ready_status(status: Option<&str>) -> bool {
-    matches!(status, Some("running" | "idle" | "completed"))
-}
-
 fn build_fix_prompt(
     loose: &CardLoose,
     live: &Change,
@@ -287,16 +301,59 @@ impl Wf {
         format!("{PENDING_LOOSE_PREFIX}{canon}#{number}")
     }
 
-    pub(crate) fn pending_loose_fix_count(&self, open_threads: &HashSet<String>) -> Result<usize> {
+    pub(crate) fn pending_loose_fix_count(
+        &self,
+        open_threads: &HashSet<String>,
+        exclude_key: Option<&str>,
+    ) -> Result<usize> {
         let mut count = 0;
-        for (_, raw) in self.store.meta_prefixed(PENDING_LOOSE_PREFIX)? {
+        for (key, raw) in self.store.meta_prefixed(PENDING_LOOSE_PREFIX)? {
+            if exclude_key == Some(key.as_str()) {
+                continue;
+            }
             if let Ok(p) = serde_json::from_str::<PendingLooseFix>(&raw)
+                && p.slot_held
                 && !p.thread_id.as_ref().is_some_and(|t| open_threads.contains(t))
             {
                 count += 1;
             }
         }
         Ok(count)
+    }
+
+    /// Release the board ticket slot held by a loose-PR fix reservation while keeping its
+    /// `thread_id` / `client_request_id` intact so any later recovery still reuses the same thread.
+    pub(crate) fn release_loose_fix_slot(&self, repo: &str, number: u64) -> Result<()> {
+        let key = self.pending_loose_key(repo, number);
+        if let Some(raw) = self.store.meta_get(&key)?
+            && let Ok(mut rec) = serde_json::from_str::<PendingLooseFix>(&raw)
+            && rec.slot_held
+        {
+            rec.slot_held = false;
+            self.store.meta_set(&key, &serde_json::to_string(&rec)?)?;
+        }
+        Ok(())
+    }
+
+    /// Conditionally update or delete a `PendingLooseFix` only if the stored `client_request_id`
+    /// still matches `expected_req_id`, preventing stale background snapshots from clobbering newer clicks.
+    fn cas_pending_loose(&self, key: &str, expected_req_id: &str, next: Option<&PendingLooseFix>) -> Result<bool> {
+        let Some(raw) = self.store.meta_get(key)? else {
+            return Ok(false);
+        };
+        let Ok(cur) = serde_json::from_str::<PendingLooseFix>(&raw) else {
+            return Ok(false);
+        };
+        if cur.client_request_id != expected_req_id {
+            return Ok(false);
+        }
+        match next {
+            Some(rec) => self.store.meta_set(key, &serde_json::to_string(rec)?)?,
+            None => {
+                let _ = self.store.meta_del(key);
+            }
+        }
+        Ok(true)
     }
 
     fn link_tracks_pr(&self, ln: &Link, canon_repo: &str, number: u64) -> bool {
@@ -423,7 +480,7 @@ impl Wf {
         Ok(TargetTicket::None)
     }
 
-    async fn verify_project_push_target(&self, project: &Value, cr: &ChangeRef) -> Result<(), String> {
+    async fn verify_project_push_target(&self, project: &Value, cr: &ChangeRef, pr_url: &str) -> Result<(), String> {
         let Some(root) = project["workspaceRoot"].as_str().filter(|s| !s.is_empty()) else {
             return Ok(());
         };
@@ -432,11 +489,16 @@ impl Wf {
             Forge::Github => "github.com",
             Forge::Gitlab { host } => host.as_str(),
         };
+        let expected_port = web_port(pr_url);
         match self.remotes.origin_push_urls(root).await {
             PushOrigins::Urls(urls) if !urls.is_empty() => {
                 for url in urls {
                     let Some(remote) = parse_remote(&url) else {
                         return Err(format!("Project push URL could not be verified; act on {forge} or dismiss."));
+                    };
+                    let port_ok = match (expected_port, web_port(&url)) {
+                        (Some(a), Some(b)) => a == b,
+                        _ => true,
                     };
                     let host_ok = remote.host.eq_ignore_ascii_case(expected_host);
                     let path_ok = match cr.forge {
@@ -448,7 +510,7 @@ impl Wf {
                         }
                         Forge::Gitlab { .. } => remote.path.eq_ignore_ascii_case(&cr.repo),
                     };
-                    if !(host_ok && path_ok) {
+                    if !(port_ok && host_ok && path_ok) {
                         return Err(format!(
                             "Project push URL points to a different repository; act on {forge} or dismiss."
                         ));
@@ -472,7 +534,9 @@ impl Wf {
             return Ok(());
         };
         let shadow = format!("origin/{head_branch}");
-        let local_refs = self.remotes.worktree_branches(root).await;
+        let Some(local_refs) = self.remotes.worktree_branches(root).await else {
+            return Err(format!("Could not inspect local git branches; act on {forge} or dismiss."));
+        };
         if local_refs.iter().any(|b| b == &shadow) {
             return Err(format!("Local branch {shadow} shadows remote branch; act on {forge} or dismiss."));
         }
@@ -538,7 +602,7 @@ impl Wf {
                 ));
             }
         };
-        if let Err(reason) = self.verify_project_push_target(&project, &cr).await {
+        if let Err(reason) = self.verify_project_push_target(&project, &cr, &url).await {
             return LooseEligibility::Ineligible(reason);
         }
         if let Err(reason) = self.verify_origin_base_ref_unshadowed(&project, head_branch, forge).await {
@@ -630,7 +694,10 @@ impl Wf {
             }
         }
         if let Some(root) = workspace_root {
-            for b in self.remotes.worktree_branches(root).await {
+            let Some(local_refs) = self.remotes.worktree_branches(root).await else {
+                bail!("could not inspect local git branches in {root}");
+            };
+            for b in local_refs {
                 if !b.is_empty() {
                     occupied.insert(b);
                 }
@@ -639,24 +706,16 @@ impl Wf {
         Ok(occupied)
     }
 
-    async fn find_pending_thread_in_project(&self, saved: &PendingLooseFix) -> Option<(String, Option<String>)> {
-        let page = self
-            .harness()
-            .list_threads(&ListThreads {
-                project_id: Some(saved.project_id.clone()),
-                statuses: Vec::new(),
-                limit: Some(100),
-                cursor: None,
-                include_subagents: false,
-            })
-            .await
-            .ok()?;
-        let found = page.items.into_iter().find(|t| {
-            t.archived != Some(true)
-                && t.title.as_deref() == Some(saved.title.as_str())
-                && t.branch.as_deref() == Some(saved.branch.as_str())
-        })?;
-        Some((found.id, found.link))
+    async fn verify_expected_thread(&self, saved: &PendingLooseFix) -> Option<(String, Option<String>)> {
+        let exp = saved.expected_thread_id.as_deref().filter(|s| !s.is_empty())?;
+        let read = self.harness().read_thread(&ReadThread::latest(exp)).await.ok()?;
+        if read.thread.archived == Some(true) {
+            return None;
+        }
+        if read.thread.project_id.as_deref() != Some(saved.project_id.as_str()) {
+            return None;
+        }
+        Some((read.thread.id, read.thread.link))
     }
 
     async fn verify_thread_ready(&self, thread_id: &str) -> Result<ThreadState> {
@@ -672,9 +731,8 @@ impl Wf {
                 if is_preparing_status(Some(st)) || st.is_empty() {
                     return Ok(ThreadState::Preparing);
                 }
-                if !is_ready_status(Some(st)) {
-                    return Ok(ThreadState::Preparing);
-                }
+                // Any non-preparing, non-terminal status (running, idle, completed, waiting, awaiting_approval)
+                // with an attached worktree is ready to link and track.
                 if read.thread.worktree_path.as_deref().is_none_or(|w| w.trim().is_empty()) {
                     return Ok(ThreadState::Failed("worktree missing".into()));
                 }
@@ -711,10 +769,72 @@ impl Wf {
         Ok(())
     }
 
+    async fn dispatch_loose_checked(
+        &self,
+        pending_key: &str,
+        req_id: &str,
+        require_ns: Option<&str>,
+        launch: &Launch,
+    ) -> Result<crate::harness::Launched, HarnessError> {
+        let key = pending_key.to_string();
+        let rid = req_id.to_string();
+        let want_ns = require_ns.map(str::to_string);
+        let mut before = |ns: Option<String>, expected: Option<String>| -> bool {
+            if let Some(ref req_ns) = want_ns
+                && ns.as_deref() != Some(req_ns.as_str())
+            {
+                return false;
+            }
+            let Ok(Some(raw)) = self.store.meta_get(&key) else { return false };
+            let Ok(mut rec) = serde_json::from_str::<PendingLooseFix>(&raw) else { return false };
+            if rec.client_request_id != rid {
+                return false;
+            }
+            if ns.is_some() {
+                rec.namespace = ns;
+            }
+            if expected.is_some() {
+                rec.expected_thread_id = expected;
+            }
+            serde_json::to_string(&rec).ok().and_then(|s| self.store.meta_set(&key, &s).ok()).is_some()
+        };
+        self.harness().launch_checked(launch, &mut before).await
+    }
+
+    async fn refresh_for_collision_retry(
+        &self,
+        cr: &ChangeRef,
+        loose: &CardLoose,
+        pending_key: &str,
+    ) -> Result<Change> {
+        match self.host.view(cr).await? {
+            Viewed::Found(d)
+                if d.change.state == State::Open
+                    && crate::wf_pr::same_head(&d.change.head, &loose.head)
+                    && loose.cause.active_on(&d.change) == Some(true) =>
+            {
+                Ok(d.change)
+            }
+            Viewed::Found(_) => {
+                let _ = self.store.meta_del(pending_key);
+                bail!("{}#{} changed while retrying branch collision; wait for refresh", loose.repo, loose.number);
+            }
+            Viewed::NotFound => {
+                let _ = self.store.meta_del(pending_key);
+                bail!("{}#{} is no longer accessible; dismiss the card", loose.repo, loose.number);
+            }
+            Viewed::Refused(why) => {
+                let _ = self.store.meta_del(pending_key);
+                bail!("could not verify {}#{} on {}: {why}", loose.repo, loose.number, cr.forge.name());
+            }
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn finalize_loose_fix_locked(
         &self,
         pending_key: &str,
+        expected_req_id: &str,
         thread_id: &str,
         thread_link: Option<&str>,
         project_id: &str,
@@ -812,51 +932,61 @@ impl Wf {
             let _ = self.store.msg_new(BOARD, BOARD, "event", &feed, &now);
             label
         };
-        let _ = self.store.meta_del(pending_key);
+        let _ = self.cas_pending_loose(pending_key, expected_req_id, None);
         let _ = self.store.loose_pr_drop_standalone(repo, number);
         self.resolve_loose_cards(repo, number, &format!("fix thread launched: {label}"))?;
         self.changed();
         Ok(label)
     }
 
-    /// Reconcile any persisted loose PR fix launches independently of whether their card is still open,
-    /// so a thread that finishes preparing in the background is still linked and tracked on the board.
+    /// Reconcile persisted loose PR fix launches independently of card lifetime.
+    /// Rereads each record after acquiring its per-PR claim and uses CAS on `client_request_id`
+    /// so a stale snapshot can never overwrite or delete a newer reservation.
     pub(crate) async fn reconcile_pending_loose_fixes(&self) -> Result<()> {
-        let entries = self.store.meta_prefixed(PENDING_LOOSE_PREFIX)?;
-        for (key, raw) in entries {
+        let keys: Vec<String> = self.store.meta_prefixed(PENDING_LOOSE_PREFIX)?.into_iter().map(|(k, _)| k).collect();
+        for key in keys {
+            let Some(peek_raw) = self.store.meta_get(&key)? else { continue };
+            let Ok(peek) = serde_json::from_str::<PendingLooseFix>(&peek_raw) else {
+                let _ = self.store.meta_del(&key);
+                continue;
+            };
+            let canon = self.canonical_github_repo(&peek.repo).to_ascii_lowercase();
+            let Some(_busy) = Launching::claim(self, format!("loose:{canon}#{}", peek.number)) else {
+                continue;
+            };
+            // Re-read fresh record AFTER holding the per-PR claim.
+            let Some(raw) = self.store.meta_get(&key)? else { continue };
             let Ok(mut saved) = serde_json::from_str::<PendingLooseFix>(&raw) else {
                 let _ = self.store.meta_del(&key);
                 continue;
             };
-            let canon = self.canonical_github_repo(&saved.repo).to_ascii_lowercase();
-            let Some(_busy) = Launching::claim(self, format!("loose:{canon}#{}", saved.number)) else {
-                continue;
-            };
+            let req_id = saved.client_request_id.clone();
+
             if saved.thread_id.is_none() {
-                match self.harness().launch_status_with_namespace(&saved.client_request_id).await {
+                match self.harness().launch_status_with_namespace(&req_id).await {
                     Ok((LaunchStatus::Found(launched), _)) => {
                         if is_terminal_launch_failure(launched.status.as_deref()) {
-                            let _ = self.store.meta_del(&key);
+                            let _ = self.cas_pending_loose(&key, &req_id, None);
                             continue;
                         }
                         saved.thread_id = Some(launched.thread_id);
                         saved.link = launched.link;
                         saved.status = launched.status;
-                        let _ = self.store.meta_set(&key, &serde_json::to_string(&saved)?);
+                        let _ = self.cas_pending_loose(&key, &req_id, Some(&saved));
                     }
                     Ok((LaunchStatus::Rejected(_), _)) => {
-                        let _ = self.store.meta_del(&key);
+                        let _ = self.cas_pending_loose(&key, &req_id, None);
                         continue;
                     }
                     Ok((LaunchStatus::NotFound, ns)) if saved.namespace.is_some() && saved.namespace == ns => {
-                        let _ = self.store.meta_del(&key);
+                        let _ = self.cas_pending_loose(&key, &req_id, None);
                         continue;
                     }
-                    Ok((LaunchStatus::NotFound, _)) => {
-                        if let Some((tid, link)) = self.find_pending_thread_in_project(&saved).await {
+                    Ok((LaunchStatus::NotFound, _)) | Err(HarnessError::Unsupported(_)) => {
+                        if let Some((tid, link)) = self.verify_expected_thread(&saved).await {
                             saved.thread_id = Some(tid);
                             saved.link = link;
-                            let _ = self.store.meta_set(&key, &serde_json::to_string(&saved)?);
+                            let _ = self.cas_pending_loose(&key, &req_id, Some(&saved));
                         } else {
                             continue;
                         }
@@ -867,13 +997,29 @@ impl Wf {
             let Some(tid) = saved.thread_id.clone() else { continue };
             match self.verify_thread_ready(&tid).await {
                 Ok(ThreadState::Ready { status, link }) => {
-                    if self.harness().link_pull_request(&tid, &saved.pr_url).await.is_err() {
+                    if let Err(e) = self.harness().link_pull_request(&tid, &saved.pr_url).await {
+                        if matches!(e, HarnessError::Tool(_) | HarnessError::Unsupported(_)) && saved.slot_held {
+                            saved.slot_held = false;
+                            let _ = self.cas_pending_loose(&key, &req_id, Some(&saved));
+                        }
                         continue;
+                    }
+                    if let Some(extra) = &saved.pending_extra_send {
+                        let send = Message {
+                            thread_id: tid.clone(),
+                            message: extra.prompt.clone(),
+                            delivery: Delivery::Queue,
+                            client_request_id: Some(extra.client_request_id.clone()),
+                        };
+                        if self.harness().send(&send).await.is_err() {
+                            continue;
+                        }
                     }
                     let action_label = LooseCause::parse(&saved.cause).map(|c| c.action_label()).unwrap_or("fix");
                     let _g = self.lock.lock().await;
                     let _ = self.finalize_loose_fix_locked(
                         &key,
+                        &req_id,
                         &tid,
                         link.as_deref().or(saved.link.as_deref()),
                         &saved.project_id,
@@ -888,7 +1034,7 @@ impl Wf {
                     );
                 }
                 Ok(ThreadState::Failed(_)) => {
-                    let _ = self.store.meta_del(&key);
+                    let _ = self.cas_pending_loose(&key, &req_id, None);
                 }
                 Ok(ThreadState::Preparing) | Err(_) => {}
             }
@@ -918,7 +1064,6 @@ impl Wf {
             bail!("a fix thread for {}#{} is already launching", loose.repo, loose.number);
         };
 
-        // Re-check card state right away.
         {
             let _g = self.lock.lock().await;
             self.check_card_still_open(card, want)?;
@@ -1077,7 +1222,9 @@ impl Wf {
             .filter(|p| p.pr_url == pr_url && crate::wf_pr::same_head(&p.head, &live.head));
 
         let mut replay_saved: Option<PendingLooseFix> = None;
+        let mut failed_branch: Option<String> = None;
         if let Some(saved) = pending.clone() {
+            let saved_req_id = saved.client_request_id.clone();
             match saved.thread_id {
                 Some(ref tid) => match self.verify_thread_ready(tid).await {
                     Ok(ThreadState::Ready { status, link }) => {
@@ -1086,24 +1233,25 @@ impl Wf {
                         if updated.link.is_none() {
                             updated.link = link;
                         }
-                        let _ = self.store.meta_set(&pending_key, &serde_json::to_string(&updated)?);
+                        let _ = self.cas_pending_loose(&pending_key, &saved_req_id, Some(&updated));
                         pending = Some(updated);
                     }
                     Ok(ThreadState::Preparing) => {
                         bail!("fix thread {tid} is still preparing its worktree; retry once ready");
                     }
                     Ok(ThreadState::Failed(_)) => {
-                        let _ = self.store.meta_del(&pending_key);
+                        failed_branch = Some(saved.branch.clone());
+                        let _ = self.cas_pending_loose(&pending_key, &saved_req_id, None);
                         pending = None;
                     }
                     Err(e) => {
                         bail!("could not verify previously launched fix thread {tid} before retrying PR link: {e}");
                     }
                 },
-                None => match self.harness().launch_status_with_namespace(&saved.client_request_id).await {
+                None => match self.harness().launch_status_with_namespace(&saved_req_id).await {
                     Ok((LaunchStatus::Found(launched), _)) => {
                         if is_terminal_launch_failure(launched.status.as_deref()) {
-                            let _ = self.store.meta_del(&pending_key);
+                            let _ = self.cas_pending_loose(&pending_key, &saved_req_id, None);
                             bail!(
                                 "previous fix thread launch {} failed (status: {}); retry to launch again",
                                 launched.thread_id,
@@ -1114,14 +1262,14 @@ impl Wf {
                         updated.thread_id = Some(launched.thread_id.clone());
                         updated.link = launched.link;
                         updated.status = launched.status;
-                        self.store.meta_set(&pending_key, &serde_json::to_string(&updated)?)?;
+                        let _ = self.cas_pending_loose(&pending_key, &saved_req_id, Some(&updated));
                         match self.verify_thread_ready(&launched.thread_id).await {
                             Ok(ThreadState::Ready { status, link }) => {
                                 updated.status = Some(status);
                                 if updated.link.is_none() {
                                     updated.link = link;
                                 }
-                                let _ = self.store.meta_set(&pending_key, &serde_json::to_string(&updated)?);
+                                let _ = self.cas_pending_loose(&pending_key, &saved_req_id, Some(&updated));
                                 pending = Some(updated);
                             }
                             Ok(ThreadState::Preparing) => {
@@ -1131,7 +1279,7 @@ impl Wf {
                                 );
                             }
                             Ok(ThreadState::Failed(why)) => {
-                                let _ = self.store.meta_del(&pending_key);
+                                let _ = self.cas_pending_loose(&pending_key, &saved_req_id, None);
                                 bail!(
                                     "previous fix thread launch {} failed ({why}); retry to launch again",
                                     launched.thread_id
@@ -1150,7 +1298,7 @@ impl Wf {
                         );
                     }
                     Ok((LaunchStatus::Rejected(why), _)) => {
-                        let _ = self.store.meta_del(&pending_key);
+                        let _ = self.cas_pending_loose(&pending_key, &saved_req_id, None);
                         bail!(
                             "previous fix thread launch was rejected ({}); retry to launch again",
                             why.as_deref().unwrap_or("rejected")
@@ -1158,13 +1306,13 @@ impl Wf {
                     }
                     Ok((LaunchStatus::NotFound, current_ns)) => {
                         if saved.namespace.is_some() && saved.namespace == current_ns {
-                            let _ = self.store.meta_del(&pending_key);
+                            let _ = self.cas_pending_loose(&pending_key, &saved_req_id, None);
                             pending = None;
-                        } else if let Some((tid, link)) = self.find_pending_thread_in_project(&saved).await {
+                        } else if let Some((tid, link)) = self.verify_expected_thread(&saved).await {
                             let mut updated = saved;
                             updated.thread_id = Some(tid.clone());
                             updated.link = link;
-                            self.store.meta_set(&pending_key, &serde_json::to_string(&updated)?)?;
+                            let _ = self.cas_pending_loose(&pending_key, &saved_req_id, Some(&updated));
                             match self.verify_thread_ready(&tid).await {
                                 Ok(ThreadState::Ready { status, link }) => {
                                     updated.status = Some(status);
@@ -1177,7 +1325,7 @@ impl Wf {
                                     bail!("fix thread {tid} is still preparing its worktree; retry once ready");
                                 }
                                 Ok(ThreadState::Failed(why)) => {
-                                    let _ = self.store.meta_del(&pending_key);
+                                    let _ = self.cas_pending_loose(&pending_key, &saved_req_id, None);
                                     bail!("previous fix thread {tid} failed ({why}); retry to launch again");
                                 }
                                 Err(e) => bail!("could not verify fix thread {tid}: {e}"),
@@ -1191,18 +1339,41 @@ impl Wf {
                         }
                     }
                     Err(HarnessError::Unsupported(_)) => {
-                        // Replay with the exact same clientRequestId ONLY within the same session namespace,
-                        // preserving the original saved cause so cross-cause clicks still deliver their task.
-                        let current_ns = self.harness().launch_namespace();
-                        if saved.namespace.is_some() && saved.namespace != current_ns {
-                            bail!(
-                                "T3 session changed before previous launch for {}#{} could be confirmed; check T3 threads or dismiss",
-                                loose.repo,
-                                loose.number
-                            );
+                        if let Some((tid, link)) = self.verify_expected_thread(&saved).await {
+                            let mut updated = saved;
+                            updated.thread_id = Some(tid.clone());
+                            updated.link = link;
+                            let _ = self.cas_pending_loose(&pending_key, &saved_req_id, Some(&updated));
+                            match self.verify_thread_ready(&tid).await {
+                                Ok(ThreadState::Ready { status, link }) => {
+                                    updated.status = Some(status);
+                                    if updated.link.is_none() {
+                                        updated.link = link;
+                                    }
+                                    pending = Some(updated);
+                                }
+                                Ok(ThreadState::Preparing) => {
+                                    bail!("fix thread {tid} is still preparing its worktree; retry once ready");
+                                }
+                                Ok(ThreadState::Failed(why)) => {
+                                    let _ = self.cas_pending_loose(&pending_key, &saved_req_id, None);
+                                    bail!("previous fix thread {tid} failed ({why}); retry to launch again");
+                                }
+                                Err(e) => bail!("could not verify fix thread {tid}: {e}"),
+                            }
+                        } else {
+                            // Only replay the exact saved payload when we positively know we are in the same session.
+                            let current_ns = self.harness().launch_namespace();
+                            if saved.namespace.is_none() || saved.namespace != current_ns {
+                                bail!(
+                                    "T3 session cannot confirm previous launch for {}#{}; check T3 threads or dismiss",
+                                    loose.repo,
+                                    loose.number
+                                );
+                            }
+                            replay_saved = Some(saved);
+                            pending = None;
                         }
-                        replay_saved = Some(saved);
-                        pending = None;
                     }
                     Err(e) => {
                         bail!("could not check previous fix thread launch status: {e}");
@@ -1211,253 +1382,326 @@ impl Wf {
             }
         }
 
-        let (thread_id, thread_link, project_id, local_branch, title, live_status, recovered_cause) = match pending {
-            Some(saved) => (
-                saved.thread_id.expect("verified thread_id"),
-                saved.link,
-                saved.project_id,
-                saved.branch,
-                saved.title,
-                saved.status.unwrap_or_else(|| "running".into()),
-                Some(saved.cause),
-            ),
-            None => {
-                let head_branch = live
-                    .head_branch
-                    .clone()
-                    .or_else(|| loose.branch.clone())
-                    .filter(|b| !b.trim().is_empty())
-                    .ok_or_else(|| anyhow!("{}#{} has no head branch to check out", loose.repo, loose.number))?;
-                let issue = repo_issue(&cr, &pr_url);
-                let project = match self.find_project(&issue, None).await? {
-                    ProjectMatch::Found(p) => p,
-                    ProjectMatch::Ambiguous { .. } => {
-                        bail!("multiple T3 projects match {}; act on {} or dismiss", loose.repo, cr.forge.name())
-                    }
-                    ProjectMatch::Missing | ProjectMatch::MappedMissing { .. } => {
-                        bail!("no T3 project matches {}; act on {} or dismiss", loose.repo, cr.forge.name())
-                    }
-                    ProjectMatch::OriginUnavailable => {
-                        bail!("could not match a T3 project for {}; act on {} or dismiss", loose.repo, cr.forge.name())
-                    }
-                };
-                if let Err(reason) = self.verify_project_push_target(&project, &cr).await {
-                    bail!("{reason}");
-                }
-                if let Err(reason) =
-                    self.verify_origin_base_ref_unshadowed(&project, &head_branch, cr.forge.name()).await
-                {
-                    bail!("{reason}");
-                }
-                if let Some(reason) = self.loose_app_coverage_error(&cr).await {
-                    bail!("{reason}");
-                }
-                let project_id = project["id"]
-                    .as_str()
-                    .filter(|s| !s.is_empty())
-                    .ok_or_else(|| anyhow!("matched T3 project has no id"))?
-                    .to_string();
-                let workspace_root = project["workspaceRoot"].as_str();
-                let mut occupied = self.project_occupied_branches(&project_id, workspace_root).await?;
-                let (mut req_id, mut local_branch, orig_cause) = match &replay_saved {
-                    Some(prev) => (prev.client_request_id.clone(), prev.branch.clone(), Some(prev.cause.clone())),
-                    None => (
-                        format!("inspan-loose-{}", random_id()),
-                        pick_local_branch(&head_branch, loose.number, loose.cause, &occupied),
-                        None,
-                    ),
-                };
-                let resolved = self
-                    .resolve_ticket_model(workspace_root, Some(&project_id), None, None, None, &LaunchModel::Inherit)
-                    .await?;
-                let failing_summary = live.checks.as_ref().and_then(|c| {
-                    (!c.failing.is_empty()).then(|| c.failing.iter().take(3).cloned().collect::<Vec<_>>().join(", "))
-                });
-                let title = replay_saved
-                    .as_ref()
-                    .map(|s| s.title.clone())
-                    .unwrap_or_else(|| format!("PR #{}: {}", loose.number, want_action));
-                let saved_cause = orig_cause.clone().unwrap_or_else(|| loose.cause.as_str().to_string());
-                let is_replay = replay_saved.is_some();
-
-                let reserve = |branch: &str, client_request_id: &str, count_self_as_new: bool| -> Result<()> {
-                    self.check_card_still_open(card, want)?;
-                    match self.loose_target_ticket(
-                        &loose.repo,
-                        loose.number,
-                        &live.closing_issues,
-                        live.closing_issues_truncated,
-                    )? {
-                        TargetTicket::One(ln) => {
-                            bail!(
-                                "an open ticket ({}) now covers {}#{}; retry to route to it",
-                                ln.label,
-                                loose.repo,
-                                loose.number
-                            );
+        let (req_id, thread_id, thread_link, project_id, local_branch, title, live_status, recovered_cause) =
+            match pending {
+                Some(saved) => (
+                    saved.client_request_id,
+                    saved.thread_id.expect("verified thread_id"),
+                    saved.link,
+                    saved.project_id,
+                    saved.branch,
+                    saved.title,
+                    saved.status.unwrap_or_else(|| "running".into()),
+                    Some(saved.cause),
+                ),
+                None => {
+                    let head_branch = live
+                        .head_branch
+                        .clone()
+                        .or_else(|| loose.branch.clone())
+                        .filter(|b| !b.trim().is_empty())
+                        .ok_or_else(|| anyhow!("{}#{} has no head branch to check out", loose.repo, loose.number))?;
+                    let issue = repo_issue(&cr, &pr_url);
+                    let project = match self.find_project(&issue, None).await? {
+                        ProjectMatch::Found(p) => p,
+                        ProjectMatch::Ambiguous { .. } => {
+                            bail!("multiple T3 projects match {}; act on {} or dismiss", loose.repo, cr.forge.name())
                         }
-                        TargetTicket::Ambiguous => {
+                        ProjectMatch::Missing | ProjectMatch::MappedMissing { .. } => {
+                            bail!("no T3 project matches {}; act on {} or dismiss", loose.repo, cr.forge.name())
+                        }
+                        ProjectMatch::OriginUnavailable => {
                             bail!(
-                                "multiple open tickets match {}#{}; act on {} or dismiss",
+                                "could not match a T3 project for {}; act on {} or dismiss",
                                 loose.repo,
-                                loose.number,
                                 cr.forge.name()
-                            );
+                            )
                         }
-                        TargetTicket::None => {}
-                    }
-                    if self.loose_pr_claimed(&loose.repo, loose.number)? {
-                        bail!(
-                            "a ticket or worker tracks {}#{} now, so card {} is stale; dismiss it instead",
-                            loose.repo,
-                            loose.number,
-                            card.id
-                        );
-                    }
-                    if count_self_as_new && let Some(full) = self.ticket_cap_full(Own::default())? {
-                        bail!("cannot launch fix thread: {full}");
-                    }
-                    let pre_record = PendingLooseFix {
-                        client_request_id: client_request_id.to_string(),
-                        namespace: self.harness().launch_namespace(),
-                        thread_id: None,
-                        link: None,
-                        project_id: project_id.clone(),
-                        repo: loose.repo.clone(),
-                        number: loose.number,
-                        pr_url: pr_url.clone(),
-                        branch: branch.to_string(),
-                        head: live.head.clone(),
-                        cause: saved_cause.clone(),
-                        title: title.clone(),
-                        status: None,
-                        extra_cause_req: None,
                     };
-                    self.store.meta_set(&pending_key, &serde_json::to_string(&pre_record)?)?;
-                    Ok(())
-                };
-
-                {
-                    let _g = self.lock.lock().await;
-                    reserve(&local_branch, &req_id, !is_replay)?;
-                }
-
-                let model = ModelSelection::from_json(&resolved.selection)?;
-                let make_launch = |branch: &str, client_request_id: &str| {
-                    let prompt =
-                        build_fix_prompt(loose, &live, &pr_url, &head_branch, branch, failing_summary.as_deref());
-                    Launch {
-                        place: Place::Project(project_id.clone()),
-                        title: title.clone(),
-                        model: model.clone(),
-                        message: Some(prompt),
-                        runtime_mode: self.config().board.runtime_mode.clone(),
-                        interaction_mode: None,
-                        workspace_strategy: Some(WorkspaceStrategy::Worktree {
-                            branch: Some(branch.to_string()),
-                            base_ref: Some(format!("origin/{head_branch}")),
-                            start_from_origin: Some(true),
-                        }),
-                        client_request_id: Some(client_request_id.to_string()),
+                    if let Err(reason) = self.verify_project_push_target(&project, &cr, &pr_url).await {
+                        bail!("{reason}");
                     }
-                };
+                    if let Err(reason) =
+                        self.verify_origin_base_ref_unshadowed(&project, &head_branch, cr.forge.name()).await
+                    {
+                        bail!("{reason}");
+                    }
+                    if let Some(reason) = self.loose_app_coverage_error(&cr).await {
+                        bail!("{reason}");
+                    }
+                    let project_id = project["id"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .ok_or_else(|| anyhow!("matched T3 project has no id"))?
+                        .to_string();
+                    let workspace_root = project["workspaceRoot"].as_str();
+                    let mut occupied = self.project_occupied_branches(&project_id, workspace_root).await?;
+                    if let Some(b) = failed_branch {
+                        occupied.insert(b);
+                    }
+                    let resolved = self
+                        .resolve_ticket_model(
+                            workspace_root,
+                            Some(&project_id),
+                            None,
+                            None,
+                            None,
+                            &LaunchModel::Inherit,
+                        )
+                        .await?;
+                    let failing_summary = live.checks.as_ref().and_then(|c| {
+                        (!c.failing.is_empty())
+                            .then(|| c.failing.iter().take(3).cloned().collect::<Vec<_>>().join(", "))
+                    });
+                    let (mut req_id, mut local_branch, orig_cause, replay_prompt) = match &replay_saved {
+                        Some(prev) => (
+                            prev.client_request_id.clone(),
+                            prev.branch.clone(),
+                            Some(prev.cause.clone()),
+                            (!prev.prompt.is_empty()).then(|| prev.prompt.clone()),
+                        ),
+                        None => (
+                            format!("inspan-loose-{}", random_id()),
+                            pick_local_branch(&head_branch, loose.number, loose.cause, &occupied),
+                            None,
+                            None,
+                        ),
+                    };
+                    let title = replay_saved
+                        .as_ref()
+                        .map(|s| s.title.clone())
+                        .unwrap_or_else(|| format!("PR #{}: {}", loose.number, want_action));
+                    let saved_cause = orig_cause.clone().unwrap_or_else(|| loose.cause.as_str().to_string());
+                    let model = ModelSelection::from_json(&resolved.selection)?;
 
-                let launched = match self.harness().launch_thread(&make_launch(&local_branch, &req_id)).await {
-                    Ok(l) => l,
-                    Err(e) if is_branch_collision_error(&e) => {
-                        occupied.insert(local_branch.clone());
-                        local_branch = pick_local_branch(&head_branch, loose.number, loose.cause, &occupied);
-                        req_id = format!("inspan-loose-{}", random_id());
+                    let mut attempt = 0u8;
+                    let mut cur_live = live.clone();
+                    let (final_req, launched_tid, final_link, final_status) = loop {
+                        let prompt = if attempt == 0
+                            && let Some(rp) = replay_prompt.clone()
+                        {
+                            rp
+                        } else {
+                            build_fix_prompt(
+                                loose,
+                                &cur_live,
+                                &pr_url,
+                                &head_branch,
+                                &local_branch,
+                                failing_summary.as_deref(),
+                            )
+                        };
                         {
                             let _g = self.lock.lock().await;
-                            // Revalidate card token, closing-issue routing, and claims before collision retry!
-                            if let Err(err) = reserve(&local_branch, &req_id, false) {
-                                let _ = self.store.meta_del(&pending_key);
-                                return Err(err);
-                            }
-                        }
-                        match self.harness().launch_thread(&make_launch(&local_branch, &req_id)).await {
-                            Ok(l) => l,
-                            Err(e2) => {
-                                if matches!(e2, HarnessError::Tool(_) | HarnessError::Unsupported(_)) {
-                                    let _ = self.store.meta_del(&pending_key);
+                            self.check_card_still_open(card, want)?;
+                            match self.loose_target_ticket(
+                                &loose.repo,
+                                loose.number,
+                                &cur_live.closing_issues,
+                                cur_live.closing_issues_truncated,
+                            )? {
+                                TargetTicket::One(ln) => {
+                                    bail!(
+                                        "an open ticket ({}) now covers {}#{}; retry to route to it",
+                                        ln.label,
+                                        loose.repo,
+                                        loose.number
+                                    );
                                 }
-                                return Err(e2.into());
+                                TargetTicket::Ambiguous => {
+                                    bail!(
+                                        "multiple open tickets match {}#{}; act on {} or dismiss",
+                                        loose.repo,
+                                        loose.number,
+                                        cr.forge.name()
+                                    );
+                                }
+                                TargetTicket::None => {}
+                            }
+                            if self.loose_pr_claimed(&loose.repo, loose.number)? {
+                                bail!(
+                                    "a ticket or worker tracks {}#{} now, so card {} is stale; dismiss it instead",
+                                    loose.repo,
+                                    loose.number,
+                                    card.id
+                                );
+                            }
+                            if let Some(full) = self.ticket_cap_full_excluding(Own::default(), Some(&pending_key))? {
+                                bail!("cannot launch fix thread: {full}");
+                            }
+                            let pre_record = PendingLooseFix {
+                                client_request_id: req_id.clone(),
+                                namespace: replay_saved
+                                    .as_ref()
+                                    .filter(|_| attempt == 0)
+                                    .and_then(|p| p.namespace.clone())
+                                    .or_else(|| self.harness().launch_namespace()),
+                                expected_thread_id: replay_saved
+                                    .as_ref()
+                                    .filter(|_| attempt == 0)
+                                    .and_then(|p| p.expected_thread_id.clone())
+                                    .or_else(|| self.harness().expected_launch_id(&req_id)),
+                                thread_id: None,
+                                link: None,
+                                project_id: project_id.clone(),
+                                repo: loose.repo.clone(),
+                                number: loose.number,
+                                pr_url: pr_url.clone(),
+                                branch: local_branch.clone(),
+                                head: cur_live.head.clone(),
+                                cause: saved_cause.clone(),
+                                title: title.clone(),
+                                prompt: prompt.clone(),
+                                status: None,
+                                slot_held: true,
+                                pending_extra_send: replay_saved
+                                    .as_ref()
+                                    .filter(|_| attempt == 0)
+                                    .and_then(|p| p.pending_extra_send.clone()),
+                            };
+                            self.store.meta_set(&pending_key, &serde_json::to_string(&pre_record)?)?;
+                        }
+
+                        let launch = Launch {
+                            place: Place::Project(project_id.clone()),
+                            title: title.clone(),
+                            model: model.clone(),
+                            message: Some(prompt.clone()),
+                            runtime_mode: self.config().board.runtime_mode.clone(),
+                            interaction_mode: None,
+                            workspace_strategy: Some(WorkspaceStrategy::Worktree {
+                                branch: Some(local_branch.clone()),
+                                base_ref: Some(format!("origin/{head_branch}")),
+                                start_from_origin: Some(true),
+                            }),
+                            client_request_id: Some(req_id.clone()),
+                        };
+
+                        let require_ns =
+                            replay_saved.as_ref().filter(|_| attempt == 0).and_then(|p| p.namespace.as_deref());
+                        let launched =
+                            match self.dispatch_loose_checked(&pending_key, &req_id, require_ns, &launch).await {
+                                Ok(l) => l,
+                                Err(e) if attempt == 0 && is_branch_collision_error(&e) => {
+                                    let _ = self.cas_pending_loose(&pending_key, &req_id, None);
+                                    attempt += 1;
+                                    occupied.insert(local_branch.clone());
+                                    local_branch =
+                                        pick_local_branch(&head_branch, loose.number, loose.cause, &occupied);
+                                    req_id = format!("inspan-loose-{}", random_id());
+                                    cur_live = self.refresh_for_collision_retry(&cr, loose, &pending_key).await?;
+                                    continue;
+                                }
+                                Err(e) => {
+                                    if matches!(e, HarnessError::Tool(_) | HarnessError::Unsupported(_)) {
+                                        let _ = self.cas_pending_loose(&pending_key, &req_id, None);
+                                    }
+                                    return Err(e.into());
+                                }
+                            };
+
+                        if is_terminal_launch_failure(launched.status.as_deref()) {
+                            let _ = self.cas_pending_loose(&pending_key, &req_id, None);
+                            if attempt == 0 {
+                                attempt += 1;
+                                occupied.insert(local_branch.clone());
+                                local_branch = pick_local_branch(&head_branch, loose.number, loose.cause, &occupied);
+                                req_id = format!("inspan-loose-{}", random_id());
+                                cur_live = self.refresh_for_collision_retry(&cr, loose, &pending_key).await?;
+                                continue;
+                            }
+                            bail!(
+                                "T3 failed to prepare fix thread {} (status: {}); retry to launch again",
+                                launched.thread_id,
+                                launched.status.as_deref().unwrap_or("failed")
+                            );
+                        }
+
+                        resolved.keep_pick();
+                        let mut final_link = launched.link.clone();
+                        let mut record = self
+                            .store
+                            .meta_get(&pending_key)?
+                            .and_then(|r| serde_json::from_str::<PendingLooseFix>(&r).ok())
+                            .unwrap_or(PendingLooseFix {
+                                client_request_id: req_id.clone(),
+                                namespace: self.harness().launch_namespace(),
+                                expected_thread_id: self.harness().expected_launch_id(&req_id),
+                                thread_id: None,
+                                link: None,
+                                project_id: project_id.clone(),
+                                repo: loose.repo.clone(),
+                                number: loose.number,
+                                pr_url: pr_url.clone(),
+                                branch: local_branch.clone(),
+                                head: cur_live.head.clone(),
+                                cause: saved_cause.clone(),
+                                title: title.clone(),
+                                prompt: prompt.clone(),
+                                status: None,
+                                slot_held: true,
+                                pending_extra_send: None,
+                            });
+                        record.thread_id = Some(launched.thread_id.clone());
+                        record.link = final_link.clone();
+                        record.status = launched.status.clone();
+                        let _ = self.cas_pending_loose(&pending_key, &req_id, Some(&record));
+
+                        match self.verify_thread_ready(&launched.thread_id).await {
+                            Ok(ThreadState::Ready { status, link }) => {
+                                if final_link.is_none() {
+                                    final_link = link;
+                                }
+                                record.status = Some(status.clone());
+                                record.link = final_link.clone();
+                                let _ = self.cas_pending_loose(&pending_key, &req_id, Some(&record));
+                                break (req_id, launched.thread_id, final_link, status);
+                            }
+                            Ok(ThreadState::Preparing) => {
+                                bail!(
+                                    "fix thread {} is still preparing its worktree; retry once ready",
+                                    launched.thread_id
+                                );
+                            }
+                            Ok(ThreadState::Failed(why)) => {
+                                let _ = self.cas_pending_loose(&pending_key, &req_id, None);
+                                if attempt == 0 {
+                                    attempt += 1;
+                                    occupied.insert(local_branch.clone());
+                                    local_branch =
+                                        pick_local_branch(&head_branch, loose.number, loose.cause, &occupied);
+                                    req_id = format!("inspan-loose-{}", random_id());
+                                    cur_live = self.refresh_for_collision_retry(&cr, loose, &pending_key).await?;
+                                    continue;
+                                }
+                                bail!("T3 failed to prepare worktree for fix thread {} ({why})", launched.thread_id);
+                            }
+                            Err(_) => {
+                                bail!(
+                                    "fix thread {} is still preparing its worktree; retry once ready",
+                                    launched.thread_id
+                                );
                             }
                         }
-                    }
-                    Err(e) => {
-                        if matches!(e, HarnessError::Tool(_) | HarnessError::Unsupported(_)) {
-                            let _ = self.store.meta_del(&pending_key);
-                        }
-                        return Err(e.into());
-                    }
-                };
-                resolved.keep_pick();
+                    };
 
-                if is_terminal_launch_failure(launched.status.as_deref()) {
-                    let _ = self.store.meta_del(&pending_key);
-                    bail!(
-                        "T3 failed to prepare fix thread {} (status: {}); retry to launch again",
-                        launched.thread_id,
-                        launched.status.as_deref().unwrap_or("failed")
-                    );
+                    (final_req, launched_tid, final_link, project_id, local_branch, title, final_status, orig_cause)
                 }
+            };
 
-                let mut final_link = launched.link.clone();
-                let mut record = PendingLooseFix {
-                    client_request_id: req_id,
-                    namespace: self.harness().launch_namespace(),
-                    thread_id: Some(launched.thread_id.clone()),
-                    link: final_link.clone(),
-                    project_id: project_id.clone(),
-                    repo: loose.repo.clone(),
-                    number: loose.number,
-                    pr_url: pr_url.clone(),
-                    branch: local_branch.clone(),
-                    head: live.head.clone(),
-                    cause: saved_cause,
-                    title: title.clone(),
-                    status: launched.status.clone(),
-                    extra_cause_req: None,
-                };
-                self.store.meta_set(&pending_key, &serde_json::to_string(&record)?)?;
-
-                let final_status = match self.verify_thread_ready(&launched.thread_id).await {
-                    Ok(ThreadState::Ready { status, link }) => {
-                        if final_link.is_none() {
-                            final_link = link;
-                        }
-                        record.status = Some(status.clone());
-                        record.link = final_link.clone();
-                        let _ = self.store.meta_set(&pending_key, &serde_json::to_string(&record)?);
-                        status
-                    }
-                    Ok(ThreadState::Preparing) => {
-                        bail!("fix thread {} is still preparing its worktree; retry once ready", launched.thread_id);
-                    }
-                    Ok(ThreadState::Failed(why)) => {
-                        let _ = self.store.meta_del(&pending_key);
-                        bail!("T3 failed to prepare worktree for fix thread {} ({why})", launched.thread_id);
-                    }
-                    Err(_) => {
-                        bail!("fix thread {} is still preparing its worktree; retry once ready", launched.thread_id);
-                    }
-                };
-
-                (launched.thread_id, final_link, project_id, local_branch, title, final_status, orig_cause)
-            }
-        };
-
-        // Link the PR to the launched thread; keep PendingLooseFix and leave the card open on failure.
+        // Link the PR to the launched thread; on permanent refusal release the ticket slot while preserving
+        // thread_id for safe retry so unrelated launches are never wedged at maxTicketsTotal.
         if let Err(e) = self.harness().link_pull_request(&thread_id, &pr_url).await {
+            if matches!(e, HarnessError::Tool(_) | HarnessError::Unsupported(_)) {
+                let _ = self.release_loose_fix_slot(&loose.repo, loose.number);
+            }
             bail!(
                 "launched fix thread {thread_id}, but linking {pr_url} failed ({e}); retry to link it without launching a duplicate"
             );
         }
 
-        // If recovery/replay resumed a thread launched for a different cause at the same head, send this
-        // cause's task with a stable persisted clientRequestId so retries never send duplicate instructions.
+        // If recovery/replay resumed a thread launched for a different cause at the same head, persist
+        // the pending extra send first (so background finalization finishes it too) and send with a stable ID.
         if let Some(prev_cause) = recovered_cause.as_deref()
             && prev_cause != loose.cause.as_str()
         {
@@ -1465,33 +1709,41 @@ impl Wf {
             let failing_summary = live.checks.as_ref().and_then(|c| {
                 (!c.failing.is_empty()).then(|| c.failing.iter().take(3).cloned().collect::<Vec<_>>().join(", "))
             });
-            let extra_msg =
+            let extra_prompt =
                 build_fix_prompt(loose, &live, &pr_url, head_branch, &local_branch, failing_summary.as_deref());
-            let send_req_id = {
+            let extra = {
                 let mut cur = self
                     .store
                     .meta_get(&pending_key)?
                     .and_then(|raw| serde_json::from_str::<PendingLooseFix>(&raw).ok());
                 if let Some(ref mut rec) = cur {
-                    if let Some((ref c, ref id)) = rec.extra_cause_req
-                        && c == loose.cause.as_str()
+                    if let Some(existing) = &rec.pending_extra_send
+                        && existing.cause == loose.cause.as_str()
                     {
-                        id.clone()
+                        existing.clone()
                     } else {
-                        let id = format!("inspan-loose-add-{}", random_id());
-                        rec.extra_cause_req = Some((loose.cause.as_str().to_string(), id.clone()));
-                        let _ = self.store.meta_set(&pending_key, &serde_json::to_string(rec)?);
-                        id
+                        let next = PendingExtraSend {
+                            cause: loose.cause.as_str().to_string(),
+                            prompt: extra_prompt.clone(),
+                            client_request_id: format!("inspan-loose-add-{}", random_id()),
+                        };
+                        rec.pending_extra_send = Some(next.clone());
+                        let _ = self.cas_pending_loose(&pending_key, &req_id, Some(rec));
+                        next
                     }
                 } else {
-                    format!("inspan-loose-add-{}", random_id())
+                    PendingExtraSend {
+                        cause: loose.cause.as_str().to_string(),
+                        prompt: extra_prompt,
+                        client_request_id: format!("inspan-loose-add-{}", random_id()),
+                    }
                 }
             };
             let send = Message {
                 thread_id: thread_id.clone(),
-                message: extra_msg,
+                message: extra.prompt,
                 delivery: Delivery::Queue,
-                client_request_id: Some(send_req_id),
+                client_request_id: Some(extra.client_request_id),
             };
             self.harness().send(&send).await.map_err(|e| {
                 anyhow!(
@@ -1505,6 +1757,7 @@ impl Wf {
             let _g = self.lock.lock().await;
             self.finalize_loose_fix_locked(
                 &pending_key,
+                &req_id,
                 &thread_id,
                 thread_link.as_deref(),
                 &project_id,

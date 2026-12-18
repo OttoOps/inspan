@@ -103,8 +103,8 @@ pub trait Remotes: Send + Sync {
         })
     }
 
-    fn worktree_branches<'a>(&'a self, _root: &'a str) -> BoxFut<'a, Vec<String>> {
-        Box::pin(async { Vec::new() })
+    fn worktree_branches<'a>(&'a self, _root: &'a str) -> BoxFut<'a, Option<Vec<String>>> {
+        Box::pin(async { Some(Vec::new()) })
     }
 }
 
@@ -171,24 +171,25 @@ impl Remotes for GitRemotes {
         Box::pin(async move { Self::git_remote_urls(root, true).await })
     }
 
-    fn worktree_branches<'a>(&'a self, root: &'a str) -> BoxFut<'a, Vec<String>> {
+    fn worktree_branches<'a>(&'a self, root: &'a str) -> BoxFut<'a, Option<Vec<String>>> {
         Box::pin(async move {
             let mut out_branches = Vec::new();
             let refs = tokio::process::Command::from(crate::platform::git())
-                .args(["-C", root, "for-each-ref", "--format=%(refname:short)", "refs/heads"])
+                .args(["-C", root, "for-each-ref", "--format=%(refname)", "refs/heads"])
                 .env("GIT_TERMINAL_PROMPT", "0")
                 .env("LC_ALL", "C")
                 .stdin(Stdio::null())
                 .kill_on_drop(true)
                 .output();
-            if let Ok(Ok(out)) = tokio::time::timeout(Duration::from_secs(5), refs).await
-                && out.status.success()
-            {
-                for line in String::from_utf8_lossy(&out.stdout).lines() {
-                    let b = line.trim();
-                    if !b.is_empty() {
-                        out_branches.push(b.to_string());
-                    }
+            let Ok(Ok(out)) = tokio::time::timeout(Duration::from_secs(5), refs).await else {
+                return None;
+            };
+            if !out.status.success() {
+                return None;
+            }
+            for line in String::from_utf8_lossy(&out.stdout).lines() {
+                if let Some(b) = line.trim().strip_prefix("refs/heads/").filter(|s| !s.is_empty()) {
+                    out_branches.push(b.to_string());
                 }
             }
             let wt = tokio::process::Command::from(crate::platform::git())
@@ -209,7 +210,7 @@ impl Remotes for GitRemotes {
                     }
                 }
             }
-            out_branches
+            Some(out_branches)
         })
     }
 }
@@ -2601,7 +2602,7 @@ fn same_issue_slug(a: &str, b: &str) -> bool {
     }
 }
 
-fn web_port(url: &str) -> Option<u16> {
+pub(crate) fn web_port(url: &str) -> Option<u16> {
     let parsed = reqwest::Url::parse(url).ok()?;
     matches!(parsed.scheme(), "http" | "https").then(|| parsed.port_or_known_default()).flatten()
 }
@@ -3684,6 +3685,9 @@ impl Wf {
             self.store.link_save(&tl)?;
         }
         self.release_relayed(&card)?;
+        if let Some(loose) = &card.loose_pr {
+            self.release_loose_fix_slot(&loose.repo, loose.number)?;
+        }
         self.changed();
         out["card"] = json!(id);
         Ok(out)
@@ -4050,6 +4054,9 @@ impl Wf {
             self.sync_merge_gate_pr(ticket)?;
         }
         self.release_relayed(&card)?;
+        if let Some(loose) = &card.loose_pr {
+            self.release_loose_fix_slot(&loose.repo, loose.number)?;
+        }
         self.changed();
         Ok(json!({"card": id, "dismissed": true}))
     }
@@ -5698,10 +5705,6 @@ impl Wf {
         Ok(open)
     }
 
-    fn open_ticket_count_but(&self, own: Own<'_>) -> Result<usize> {
-        Ok(self.slot_counts_with(own, &self.run_watch()?)?.open)
-    }
-
     pub(crate) fn slot_counts_with(&self, own: Own<'_>, watch: &RunWatch) -> Result<SlotCounts> {
         let (open_links, all_pending) = self.store.open_links_and_pending()?;
         self.slot_counts_in(own, watch, &open_links, &all_pending)
@@ -5736,7 +5739,7 @@ impl Wf {
             tickets += 1;
             active += self.ticket_slots(l, watch, open_links, all_pending)?;
         }
-        let pending_loose = self.pending_loose_fix_count(&open)?;
+        let pending_loose = self.pending_loose_fix_count(&open, None)?;
         let launching = pending.len() + claimed + pending_loose;
         Ok(SlotCounts { open: tickets + launching, active: active + launching, launching, watchers })
     }
@@ -5802,8 +5805,25 @@ impl Wf {
     }
 
     pub(crate) fn ticket_cap_full(&self, own: Own<'_>) -> Result<Option<String>> {
+        self.ticket_cap_full_excluding(own, None)
+    }
+
+    pub(crate) fn ticket_cap_full_excluding(
+        &self,
+        own: Own<'_>,
+        exclude_loose_key: Option<&str>,
+    ) -> Result<Option<String>> {
         let cap = self.config().max_tickets_total;
-        let running = self.open_ticket_count_but(own)?;
+        let (open_links, all_pending) = self.store.open_links_and_pending()?;
+        let mut counts = self.slot_counts_in(own, &self.run_watch()?, &open_links, &all_pending)?;
+        if let Some(excl) = exclude_loose_key {
+            let open: std::collections::HashSet<String> =
+                open_links.iter().filter(|l| l.parent == BOARD).map(|l| l.child.clone()).collect();
+            let all = self.pending_loose_fix_count(&open, None)?;
+            let without = self.pending_loose_fix_count(&open, Some(excl))?;
+            counts.open = counts.open.saturating_sub(all.saturating_sub(without));
+        }
+        let running = counts.open;
         Ok((running >= cap).then(|| {
             let tickets = if running == 1 { "ticket is" } else { "tickets are" };
             format!("{running} {tickets} running, at the maxTicketsTotal cap of {cap}")
