@@ -246,6 +246,22 @@ describe("Launch and Ask drawer", () => {
     expect(within(answers).queryByRole("button", { name: 'Settle the question "Cut a release"' })).toBeNull();
   });
 
+  it("shows a local answer as answered from the board, with no thread, and settles it", async () => {
+    const user = userEvent.setup();
+    const asks: BoardState["asks"] = [
+      { id: "a3", question: "What needs me?", status: "answered", thread: "", link: null, answer: "Nothing waits on you.", local: { intent: "needsMe", provider: "typesafe" } },
+    ];
+    const { api } = await setup({}, { asks });
+    await user.click(top("ask"));
+    const first = within(screen.getByRole("list", { name: "Answers" })).getAllByRole("listitem")[0]!;
+    expect(first).toHaveTextContent("Nothing waits on you.");
+    expect(first).toHaveTextContent("answered");
+    expect(within(first).getByText("from the board")).toHaveAttribute("title", "Answered from the board's data, with no thread");
+    expect(within(first).queryByRole("link", { name: /Open thread for the question/ })).toBeNull();
+    await user.click(within(first).getByRole("button", { name: 'Settle the question "What needs me?"' }));
+    expect(api.settleAsk).toHaveBeenCalledWith("a3", true);
+  });
+
   it("draws board reference tokens in an answer and leaves the drawer for the ticket's row", async () => {
     vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => window.setTimeout(() => cb(performance.now()), 16));
     const user = userEvent.setup();

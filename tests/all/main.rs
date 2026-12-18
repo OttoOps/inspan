@@ -3,6 +3,7 @@ mod common;
 #[path = "../support/http_server.rs"]
 mod http_server;
 
+mod ask_local;
 mod board;
 mod board_api;
 mod board_layouts;

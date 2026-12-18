@@ -990,7 +990,7 @@ fn retry_after(headers: &HeaderMap) -> Option<Duration> {
     Some(Duration::try_from(at.duration_since(jiff::Timestamp::now())).unwrap_or(Duration::ZERO))
 }
 
-fn build(ask: &Ask, model: &str) -> Result<SystemOneRequest, TypesafeError> {
+pub(crate) fn build(ask: &Ask, model: &str) -> Result<SystemOneRequest, TypesafeError> {
     check_model(model).map_err(|why| invalid_request(format!("model {why}")))?;
     if ask.questions.is_empty() {
         return Err(invalid_request("a request needs at least one question"));

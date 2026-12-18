@@ -8072,6 +8072,9 @@ impl Wf {
         let started = std::time::Instant::now();
         tracing::info!("board question starting");
         let q = asked_text(question, "question")?;
+        if let Some(answered) = self.local_ask(q).await {
+            return Ok(answered);
+        }
         let projects = self.ask_projects().await;
         self.launch_ask(q, ask_brief(q, projects.as_deref()), started).await
     }
@@ -9665,10 +9668,14 @@ impl Wf {
     }
 
     pub fn snapshot(&self) -> Result<Value> {
+        Ok(serde_json::to_value(self.redacted_state()?)?)
+    }
+
+    pub(crate) fn redacted_state(&self) -> Result<BoardState> {
         let redact = self.redactor();
         let mut state = self.board_state(&redact)?;
         redact_board_state(&mut state, &redact);
-        Ok(serde_json::to_value(state)?)
+        Ok(state)
     }
 
     fn board_state(&self, redact: &dyn Fn(String) -> String) -> Result<BoardState> {

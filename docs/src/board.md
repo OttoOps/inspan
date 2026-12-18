@@ -1025,7 +1025,12 @@ model still works on it and may launch it.
   and shows in Dispatch under Issues in progress, and the answer names it and its project. When no
   project fits, or more than one could, the answer asks which one and nothing
   is launched. The scratch thread writes its answer under Ask, and then gets
-archived.
+archived. With [`decisions.ask`](config.md#local-ask-answers) on, Ask answers
+what needs you, which pull requests have failing checks, and how much room
+you have from the board's own data, with no scratch thread: the answer shows
+under Ask at once, marked **from the board** where a thread link would be,
+and settles the same way. Any other question, and any request to do
+something, starts a scratch thread as above.
 
 Times show as ages (`36m`, `1h 32m`); hover one for the local time.
 

@@ -52,6 +52,7 @@ export interface Ask {
   at?: string | null;
   answeredAt?: string | null;
   request?: string | null;
+  local?: { intent?: string | null; provider?: string | null } | null;
 }
 
 export interface SettledTicket extends Ticket {

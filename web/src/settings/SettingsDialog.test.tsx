@@ -110,7 +110,7 @@ afterEach(() => {
 });
 
 describe("SettingsDialog Decisions section", () => {
-  const DEC_DEFAULTS: JsonObj = { ...DEFAULTS, typesafe: { enabled: false, sandbox: false }, decisions: { activity: false } };
+  const DEC_DEFAULTS: JsonObj = { ...DEFAULTS, typesafe: { enabled: false, sandbox: false }, decisions: { activity: false, ask: false } };
 
   async function provider(user: ReturnType<typeof userEvent.setup>, file: JsonObj) {
     const { saveSettings } = renderDialog({ settings: vi.fn(async () => view(file, { defaults: DEC_DEFAULTS })) });
@@ -161,7 +161,7 @@ describe("SettingsDialog Decisions section", () => {
     await user.click(screen.getByRole("tab", { name: /^All keys/ }));
     await user.click(screen.getByText("Every key, with defaults"));
     const shown = JSON.parse(screen.getByLabelText("Every key, with defaults").textContent ?? "") as JsonObj;
-    expect(shown.decisions).toEqual({ provider: "typesafe", activity: false });
+    expect(shown.decisions).toEqual({ provider: "typesafe", activity: false, ask: false });
   });
 
   it("returns a set provider to following TypeSafe", async () => {
@@ -216,6 +216,16 @@ describe("SettingsDialog Decisions section", () => {
     expect(screen.getByText(/Hosted can bill for each eligible note without a saved decision for the selected model version and rubric/)).toBeVisible();
     await user.click(toggle);
     expect((await sent(user, saveSettings)).decisions).toEqual({ activity: true });
+  });
+
+  it("saves the default-off local Ask answers opt-in", async () => {
+    const user = userEvent.setup();
+    const { saveSettings } = await provider(user, {});
+    const toggle = screen.getByLabelText("Answer common Ask questions on the board") as HTMLInputElement;
+    expect(toggle.checked).toBe(false);
+    expect(screen.getByText(/Only the question goes to the provider/)).toBeVisible();
+    await user.click(toggle);
+    expect((await sent(user, saveSettings)).decisions).toEqual({ ask: true });
   });
 });
 

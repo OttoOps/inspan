@@ -716,7 +716,9 @@ impl App {
         self.wf
             .detached("ask", move |_| async move {
                 let v = app.wf.ask_inline(&question).await?;
-                app.spawn_ask_poll(v["seq"].as_i64().unwrap_or_default());
+                if v["local"].is_null() {
+                    app.spawn_ask_poll(v["seq"].as_i64().unwrap_or_default());
+                }
                 Ok(v)
             })
             .await
