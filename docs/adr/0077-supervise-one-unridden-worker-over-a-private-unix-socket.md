@@ -40,9 +40,10 @@ Chosen option 1.
   or in the background when a board question finds it idle. The question that
   started it fails with `unavailable` at once, so loading never runs inside a
   decision's deadline. The child runs in a process group of its own. A stop
-  sends that group SIGTERM, then SIGKILL after 10 seconds. On Linux a pidfd
-  tells inspan when the child exits without reaping it, and inspan reaps it
-  only once the rest of its group has exited, so the group id can't name
+  sends that group SIGTERM, then SIGKILL after 10 seconds. On Linux a pidfd,
+  or polling `/proc` where no pidfd opens, tells inspan when the child exits
+  without reaping it, and inspan reaps it only once the rest of its group has
+  exited, holding the worker lock until then, so the group id can't name
   anyone else's process and a stop returns only when a wrapper's children or
   Unridden's native backend are gone too. Inspan never looks for a worker by
   name, port or pid file, and on Linux the child is also sent SIGTERM when
