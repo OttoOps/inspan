@@ -51,9 +51,15 @@ export function isSnoozed(card: Pick<PlacedCard, "snoozedUntil">, now: number): 
   return t !== null && t > now;
 }
 
+const heldBySends = new WeakMap<readonly CardSend[], ReadonlySet<string>>();
+
 export function heldReplies(sends: readonly CardSend[]): ReadonlySet<string> {
-  const held = sends.filter((s) => s.kind !== "discuss" && s.phase !== "failed").map((s) => s.key);
-  return held.length ? new Set(held) : NONE;
+  const cached = heldBySends.get(sends);
+  if (cached) return cached;
+  const keys = sends.filter((s) => s.kind !== "discuss" && s.phase !== "failed").map((s) => s.key);
+  const held = keys.length ? new Set(keys) : NONE;
+  heldBySends.set(sends, held);
+  return held;
 }
 
 export function targetOf(card: PlacedCard): string {
@@ -102,8 +108,9 @@ export function attentionOf(cards: readonly PlacedCard[], at: number, held: Read
 }
 
 export function visibleAttention(a: Attention, keep: (c: PlacedCard) => boolean): Attention {
-  const open = a.open.filter(keep);
-  return open.length === a.open.length ? a : attentionOf(open, a.at, a.held);
+  const due = a.due.filter(keep);
+  if (due.length === a.due.length) return a;
+  return { ...a, due, awake: a.awake.filter((c) => a.standing.get(cardKey(c)) !== "due" || keep(c)) };
 }
 
 export function tallyOf(a: Attention, keep: (c: PlacedCard) => boolean = () => true, opts: { notices?: number; live?: boolean } = {}): Tally {

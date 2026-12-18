@@ -309,12 +309,14 @@ export function healthCtx(d: Pick<Dispatch, "attention">, fx: FlowIndex, stallTh
   return { fx, cards: d.attention.due, snoozed: d.attention.snoozed, stallThresholdMins, now };
 }
 
-function running(t: Ticket): boolean {
-  return [t.status, ...(t.workers ?? []).filter((w) => !w.done).map((w) => w.status)].map(ownState).some((s) => s === "run" || s === "launch");
-}
-
 export function liveRow(r: TicketRow): boolean {
-  return ticketLive(r.t) && (running(r.t) || !(r.cards.length || r.pending.length || r.snoozed.length));
+  const workers = (r.t.workers ?? []).filter((w) => !w.done);
+  const owner = (c: PlacedCard) => workers.find((w) => !!w.thread && w.thread === c.worker?.thread)?.thread ?? r.t.thread;
+  const owners = new Set([...r.cards, ...r.pending, ...r.snoozed].map(owner));
+  return [{ status: r.t.status, thread: r.t.thread }, ...workers].some(({ status, thread }) => {
+    const s = ownState(status);
+    return s === "run" || s === "launch" || (s === "wait" && !owners.has(thread));
+  });
 }
 
 export interface Health {
@@ -322,14 +324,9 @@ export interface Health {
   mins: number | null;
 }
 
-function offerOf(g: TicketGroup, ctx: HealthContext): PlacedCard | null {
-  if (!ctx.fx.enabled) return null;
-  return (
-    ctx.cards.find((c) => {
-      if (!c.flow?.repo) return false;
-      return ctx.fx.nodes.get(refKey(`${c.flow.repo}#${c.flow.number}`))?.initiativeId === g.id;
-    }) ?? null
-  );
+export function offersOf(g: TicketGroup, ctx: HealthContext, cards: readonly PlacedCard[] = ctx.cards): PlacedCard[] {
+  if (!ctx.fx.enabled) return [];
+  return cards.filter((c) => !!c.flow?.repo && ctx.fx.nodes.get(refKey(`${c.flow.repo}#${c.flow.number}`))?.initiativeId === g.id);
 }
 
 export function looseReports(t: Ticket, cards: readonly PlacedCard[]): PlacedCard[] {
@@ -340,14 +337,14 @@ export function healthOf(g: TicketGroup, ctx: HealthContext): Health {
   const held = g.rows.map((r) => (r.cards.length ? r.cards : looseReports(r.t, ctx.cards)));
   if (held.some((cs) => cs.some((c) => FAIL_KINDS.has(c.kind)))) return { state: "blocked_on_operator", mins: null };
   if (held.some((cs) => cs.length)) return { state: "needs_you", mins: null };
-  if (offerOf(g, ctx)) return { state: "needs_you", mins: null };
+  if (offersOf(g, ctx).length) return { state: "needs_you", mins: null };
   const work = g.rows.filter((r) => !r.watcher);
   if (work.some(liveRow)) return { state: "advancing", mins: null };
   const lim = ctx.stallThresholdMins || 120;
-  const ms = work.filter((r) => !r.snoozed.length).map((r) => sinceMins(r.t, ctx.now)).filter((m): m is number => m !== null);
+  const ms = work.filter((r) => !r.snoozed.length && !r.pending.length).map((r) => sinceMins(r.t, ctx.now)).filter((m): m is number => m !== null);
   const m = ms.length ? Math.min(...ms) : null;
   if (m !== null && m >= lim) return { state: "stalled", mins: m };
-  const waits = g.rows.some((r) => r.snoozed.length) || (!!ctx.snoozed?.length && !!offerOf(g, { ...ctx, cards: ctx.snoozed }));
+  const waits = g.rows.some((r) => r.snoozed.length) || offersOf(g, ctx, ctx.snoozed ?? []).length > 0;
   return waits ? { state: "snoozed", mins: null } : { state: "idle", mins: null };
 }
 

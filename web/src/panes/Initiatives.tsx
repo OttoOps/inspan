@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type FocusEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
+import { cardKey } from "../api/board";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { useBoardFilter, type BoardFilter } from "../filter/FilterProvider";
 import { FLOW_FORGE } from "../forge";
@@ -54,7 +55,8 @@ function useInitRows(now: number): InitView | null {
       return !!g && filter.group(g);
     };
     const seen = dispatchOf(board.tree, board.cards, fx, { stallThresholdMins: board.stallThresholdMins, now: view.now, attention: visibleAttention(d.attention, filter.card) });
-    const rows = initRows(seen, healthCtx(seen, fx, board.stallThresholdMins, view.now));
+    const nth = new Map(all.flatMap((x) => x.asks.map((a) => [cardKey(a.card), a.nth] as const)));
+    const rows = initRows(seen, healthCtx(seen, fx, board.stallThresholdMins, view.now)).map((x) => ({ ...x, asks: x.asks.map((a) => ({ ...a, nth: nth.get(cardKey(a.card)) ?? a.nth })) }));
     return { rows: rows.filter((x) => hit(x.id)), all, inv: inv.filter((x) => hit(x.init)), asOf, t3Down, filter };
   }, [view, now, offline, graph, graphStale, filter]);
 }

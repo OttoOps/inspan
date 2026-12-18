@@ -9,6 +9,7 @@ import {
   healthOf,
   looseReports,
   liveRow,
+  offersOf,
   minsText,
   ownState,
   sinceMins,
@@ -187,7 +188,7 @@ function attentionOf(g: TicketGroup, health: Health, ctx: InitContext, asks: rea
     if (carded.some((r) => r.st === "blocked")) tone = "a-blk";
   }
   if (health.state === "stalled") {
-    const quiet = g.rows.filter((r) => !r.watcher && !r.snoozed.length && (r.st === "idle" || r.st === "pause")).map((r) => r.t.issue || r.t.label);
+    const quiet = g.rows.filter((r) => !r.watcher && !r.snoozed.length && !r.pending.length && (r.st === "idle" || r.st === "pause")).map((r) => r.t.issue || r.t.label);
     facts.push(`Silent ${minsText(health.mins ?? 0)}${quiet.length ? ` (${joinRefs(quiet)})` : ""} · no card`);
     tone = tone || "a-stall";
   }
@@ -195,11 +196,12 @@ function attentionOf(g: TicketGroup, health: Health, ctx: InitContext, asks: rea
     if (i.id === g.id) continue;
     for (const e of i.crossGroupEdgesOut ?? []) if (e.toInitiativeId === g.id) facts.push(`${shortRef(e.toIssue)} held by ${shortRef(e.fromIssue)}`);
   }
-  const waits = snoozedOf(g).length;
+  const listed = new Set(snoozedOf(g).map(cardKey));
+  const waits = listed.size + offersOf(g, ctx, ctx.snoozed ?? []).filter((c) => !listed.has(cardKey(c))).length;
   if (waits) facts.push(`${waits} snoozed`);
   if (health.state !== "stalled") {
     for (const r of g.rows) {
-      if (r.watcher || (r.st !== "idle" && r.st !== "pause") || r.cards.length || r.snoozed.length) continue;
+      if (r.watcher || (r.st !== "idle" && r.st !== "pause") || r.cards.length || r.pending.length || r.snoozed.length) continue;
       const m = sinceMins(r.t, ctx.now);
       facts.push(`${r.t.label} ${TALLY[r.st] ?? r.st}${m !== null ? ` ${minsText(m)}` : ""}`);
     }
