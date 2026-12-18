@@ -337,7 +337,6 @@ impl MapRefresh {
                     }
                     None if saved.generation > cur_gen => {
                         st.graphs.remove(&run.seq);
-                        st.floor.insert(run.seq, now);
                     }
                     None => {}
                 }
@@ -369,13 +368,11 @@ impl MapRefresh {
         if generation == 0 {
             return None;
         }
-        let older = |at: Option<&Instant>| at.is_some_and(|at| *at > started);
-        let older_gen = st.generation.get(&seq).is_some_and(|prev| *prev > generation);
-        if st.superseded(seq, epoch)
-            || older_gen
-            || older(st.graphs.get(&seq).map(|old| &old.started))
-            || older(st.floor.get(&seq))
-        {
+        let prev_gen = st.generation.get(&seq).copied().unwrap_or(0);
+        let older_gen = prev_gen > 0 && prev_gen > generation;
+        let older_unversioned = prev_gen == 0 && st.graphs.get(&seq).is_some_and(|old| old.started > started);
+        let older_floor = prev_gen == 0 && st.floor.get(&seq).is_some_and(|at| *at > started);
+        if st.superseded(seq, epoch) || older_gen || older_unversioned || older_floor {
             return None;
         }
         st.generation.insert(seq, generation);

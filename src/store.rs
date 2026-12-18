@@ -2905,12 +2905,17 @@ impl Store {
         )?;
         let (idx, card_id) = Self::waiting_slot(&tx, crate::board::BOARD)?;
         let restored = if let Some((gh_key, node)) = github_restore {
+            let same_github = |other_issue: Option<&str>, other_node: Option<&str>| -> bool {
+                let same_slug = other_issue.is_some_and(|s| s.eq_ignore_ascii_case(gh_key));
+                let same_node = node.is_some() && other_node == node;
+                let different_node = node.zip(other_node).is_some_and(|(a, b)| a != b);
+                (same_slug || same_node) && !different_node
+            };
             let held_link: bool = {
                 let rows = Self::link_rows(&tx, "WHERE parent = ?1 AND closed = 0", [crate::board::BOARD])?;
-                Self::decode_links(rows)?.iter().any(|l| {
-                    l.identity.issue.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(gh_key))
-                        || (node.is_some() && l.identity.issue_node.as_deref() == node)
-                })
+                Self::decode_links(rows)?
+                    .iter()
+                    .any(|l| same_github(l.identity.issue.as_deref(), l.identity.issue_node.as_deref()))
             };
             let held_pending: bool = if held_link {
                 true
@@ -2918,10 +2923,9 @@ impl Store {
                 let mut st = tx.prepare("SELECT data FROM pending WHERE parent = ?1")?;
                 let raws: Vec<String> =
                     st.query_map([crate::board::BOARD], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
-                raws.into_iter().filter_map(|s| serde_json::from_str::<Pending>(&s).ok()).any(|other| {
-                    other.identity.issue.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(gh_key))
-                        || (node.is_some() && other.identity.issue_node.as_deref() == node)
-                })
+                raws.into_iter()
+                    .filter_map(|s| serde_json::from_str::<Pending>(&s).ok())
+                    .any(|other| same_github(other.identity.issue.as_deref(), other.identity.issue_node.as_deref()))
             };
             if held_pending {
                 None
@@ -9052,6 +9056,87 @@ mod tests {
                 MapReserve::Stale(_)
             ),
             "member with launchFailed must block automatic reservation (S36)"
+        );
+
+        // HeyDeer #4: pending_fail_board restores the failed launch's GitHub report when another ticket
+        // holds the same slug for a DIFFERENT GitHub node ID.
+        let store_gh = Store::open_memory().unwrap();
+        let ni = NewIssue {
+            url: "https://github.com/acme/widgets/issues/9".into(),
+            repo: "acme/widgets".into(),
+            number: 9,
+            label: "widgets#9".into(),
+            title: Some("Replacement issue".into()),
+            note: None,
+            thread: "th-reporter".into(),
+            thread_link: None,
+            thread_title: None,
+            at: "2026-12-17T00:03:00Z".into(),
+            dismissed_at: None,
+            restored_at: None,
+            github: ReportGithub { node_id: Some("I_NEW_NODE".into()), ..Default::default() },
+        };
+        let ni_seq = store_gh.new_issue_add("acme/widgets#9", &ni).unwrap().unwrap();
+        assert!(store_gh.new_issue_launch_seq(ni_seq).unwrap());
+        let mut old_node_link = worker_link();
+        old_node_link.child = "th-old-node".into();
+        old_node_link.parent = crate::board::BOARD.into();
+        old_node_link.label = "widgets#9".into();
+        old_node_link.identity = Identity {
+            issue: Some("acme/widgets#9".into()),
+            issue_node: Some("I_OLD_NODE".into()),
+            ..Default::default()
+        };
+        store_gh.link_save(&old_node_link).unwrap();
+        let fail_new = Pending {
+            parent: crate::board::BOARD.into(),
+            label: "widgets#9 (2)".into(),
+            role: "ticket".into(),
+            params: LinkParams { down: 45, miss: 2, stall: 240 },
+            at: "2026-12-17T00:03:01Z".into(),
+            reported: false,
+            thread: Some("th-new-node".into()),
+            link: None,
+            project: None,
+            identity: Identity {
+                issue: Some("acme/widgets#9".into()),
+                issue_node: Some("I_NEW_NODE".into()),
+                ..Default::default()
+            },
+            brief: None,
+            nudged: None,
+            unlinked: false,
+            launch: PendingLaunch {
+                stage: Some(LaunchStage::AwaitingJoin),
+                new_issue_seq: Some(ni_seq),
+                ..Default::default()
+            },
+            launch_id: Some("lid-new-node".into()),
+            profile: None,
+        };
+        store_gh.pending_put(&fail_new).unwrap();
+        let mut saw_restored = None;
+        assert!(
+            store_gh
+                .pending_fail_board(
+                    "widgets#9 (2)",
+                    Some("lid-new-node"),
+                    "th-new-node",
+                    "dropped",
+                    "2026-12-17T00:03:02Z",
+                    Some(("acme/widgets#9", Some("I_NEW_NODE"))),
+                    |_| None,
+                    |_, restored| {
+                        saw_restored = restored.map(String::from);
+                        ("failed".into(), "failed".into(), json!({"kind": "report"}))
+                    },
+                )
+                .unwrap()
+        );
+        assert_eq!(
+            saw_restored.as_deref(),
+            Some(format!("n{ni_seq}").as_str()),
+            "different GitHub node on the same slug must not block restoring the failed launch's report"
         );
     }
 }

@@ -5913,10 +5913,15 @@ impl Wf {
             "launch of {label}: pre-launch work done, launching its thread"
         );
         let dispatched = std::time::Instant::now();
+        let mut committed_target: Option<(Option<String>, Option<String>)> = None;
         let dispatch = match &launch {
             _ if !held => Dispatch::Refused(CONFIG_MOVED.into()),
             _ if map_moved.is_some() => Dispatch::MapMoved(map_moved.unwrap_or_default()),
-            Some(launch) if checked_dispatch => self.dispatch_override(label, &request_id, launch).await,
+            Some(launch) if checked_dispatch => {
+                let (d, committed) = self.dispatch_override(label, &request_id, launch).await;
+                committed_target = committed;
+                d
+            }
             Some(launch) => Dispatch::of(self.harness().launch_thread(launch).await),
             None => Dispatch::Refused(model.err().map(|e| e.to_string()).unwrap_or_default()),
         };
@@ -5972,8 +5977,14 @@ impl Wf {
                         &self.now(),
                     )
                 };
-                if let Err(e) = retired {
-                    tracing::warn!(label, "launch of {label}: rolling back its pending reservation failed: {e:#}");
+                match retired {
+                    Ok(true) => {
+                        self.flow_soon();
+                    }
+                    Ok(false) => {}
+                    Err(e) => {
+                        tracing::warn!(label, "launch of {label}: rolling back its pending reservation failed: {e:#}");
+                    }
                 }
                 self.changed();
                 return Ok(Err(json!({
@@ -6000,14 +6011,15 @@ impl Wf {
                         })
                     });
                     let restore_seq = row.as_ref().and_then(|p| self.report_seq_to_restore(p));
+                    let expected_target = committed_target.as_ref().map(|(ns, exp)| (ns.as_deref(), exp.as_deref()));
                     self.store.pending_refund_with_map(
                         BOARD,
                         label,
                         Some(&request_id),
                         restore_seq,
                         None,
-                        false,
-                        None,
+                        checked_dispatch && expected_target.is_none(),
+                        expected_target,
                         &self.now(),
                     )
                 };
@@ -6081,7 +6093,12 @@ impl Wf {
         )))
     }
 
-    async fn dispatch_override(&self, label: &str, request_id: &str, launch: &Launch) -> Dispatch {
+    async fn dispatch_override(
+        &self,
+        label: &str,
+        request_id: &str,
+        launch: &Launch,
+    ) -> (Dispatch, Option<(Option<String>, Option<String>)>) {
         let mut map_moved: Option<String> = None;
         let mut committed: Option<(Option<String>, Option<String>)> = None;
         let now = self.now();
@@ -6105,9 +6122,9 @@ impl Wf {
         };
         let res = self.harness().launch_checked(launch, &mut before).await;
         if let Some(why) = map_moved {
-            return Dispatch::MapMoved(why);
+            return (Dispatch::MapMoved(why), committed);
         }
-        Dispatch::of(res)
+        (Dispatch::of(res), committed)
     }
 
     fn map_run_guard_refusal(&self, guard: &crate::store::MapLaunchGuard, awaiting_post: bool) -> Option<String> {
@@ -6669,8 +6686,9 @@ impl Wf {
         }
     }
 
-    async fn resend_launch(&self, p: Pending, busy: Launching<'_>) {
-        let label = p.label.as_str();
+    async fn resend_launch(&self, mut p: Pending, busy: Launching<'_>) {
+        let label = p.label.clone();
+        let label = label.as_str();
         let request_id = p.launch.client_request_id.clone().unwrap_or_default();
         tracing::info!(label, request = %request_id, "launch of {label}: resending launch request {request_id}");
         let launch = stored_launch(p.launch.request.as_ref().unwrap_or(&Value::Null));
@@ -6769,8 +6787,22 @@ impl Wf {
                                     return;
                                 }
                                 (None, Some(why), _) => Dispatch::Refused(why),
+                                (None, None, _) if p.launch.awaiting_post && p.launch.map_run.is_some() => {
+                                    // Unsent map launch: retire and let normal planning recheck Jira readiness
+                                    // (child status, blockers, open blocker tickets, and graph freshness).
+                                    Dispatch::MapMoved(
+                                        "unsent map launch retired on recovery so the next pick rechecks Jira readiness"
+                                            .into(),
+                                    )
+                                }
                                 (None, None, _) if p.launch.awaiting_post => {
-                                    self.dispatch_override(label, &request_id, launch).await
+                                    let (d, committed) = self.dispatch_override(label, &request_id, launch).await;
+                                    if let Some((ns, exp)) = committed {
+                                        p.launch.awaiting_post = false;
+                                        p.launch.launch_namespace = ns;
+                                        p.launch.expected_thread = exp;
+                                    }
+                                    d
                                 }
                                 (None, None, miss) => {
                                     let mut guard_moved: Option<String> = None;
@@ -6881,8 +6913,14 @@ impl Wf {
                         &self.now(),
                     )
                 };
-                if let Err(e) = retired {
-                    tracing::warn!(label, "launch of {label}: rolling back its pending reservation failed: {e:#}");
+                match retired {
+                    Ok(true) => {
+                        self.flow_soon();
+                    }
+                    Ok(false) => {}
+                    Err(e) => {
+                        tracing::warn!(label, "launch of {label}: rolling back its pending reservation failed: {e:#}");
+                    }
                 }
                 self.changed();
             }

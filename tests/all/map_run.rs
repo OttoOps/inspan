@@ -3591,4 +3591,198 @@ async fn round4_guards_prevent_inflight_refund_cancelled_intent_relaunch_and_car
             "pause inside resend pre-POST callback after NotFound must not refund in-flight POST and launch twice (S31)"
         );
     }
+
+    // HeyDeer #1: Recovered unsent (awaiting_post: true) map launch whose blocker reopened during downtime
+    // retires on recovery and rechecks Jira readiness instead of launching blindly.
+    {
+        use inspan::config::LinkParams;
+        use inspan::store::{Identity, LaunchStage, MapLaunchGuard, Pending, PendingLaunch};
+        let mut h = mapping(8, 2);
+        let [a, b] = ["PROJ-2", "PROJ-3"];
+        map(&h, &[a, b]);
+        child(&h, a, &[]);
+        child(&h, b, &[a]);
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        let ta = join(&h, a).await;
+        finish(&h, &ta, a).await;
+        h.app.wf.refresh_map_runs().await;
+
+        // Simulate crash with B reserved at Dispatching(awaiting_post: true), then reopen A in Jira during downtime.
+        let (seq, raw) = h.app.store.flow_runs().unwrap().remove(0);
+        let mut run_json: Value = serde_json::from_str(&raw).unwrap();
+        let control_epoch = run_json["controlEpoch"].as_u64().unwrap_or(0);
+        let mb = &mut run_json["jira"].as_array_mut().unwrap()[1];
+        mb["intent"] = json!({
+            "launchId": "lid-unsent-recheck",
+            "clientRequestId": "inspan-board-unsent-recheck",
+            "at": "2026-12-17T00:05:00Z",
+            "controlEpoch": control_epoch,
+            "dispatched": false,
+        });
+        h.app.store.flow_run_update(seq, &run_json.to_string()).unwrap();
+        let unsent = Pending {
+            parent: BOARD.into(),
+            label: b.into(),
+            role: "ticket".into(),
+            params: LinkParams { down: 45, miss: 2, stall: 240 },
+            at: "2026-12-17T00:05:00Z".into(),
+            reported: false,
+            thread: None,
+            link: None,
+            project: Some("p-widgets".into()),
+            identity: Identity { issue: Some(format!("{BASE}/browse/{b}")), ..Default::default() },
+            brief: None,
+            nudged: None,
+            unlinked: false,
+            launch: PendingLaunch {
+                stage: Some(LaunchStage::Dispatching),
+                awaiting_post: true,
+                client_request_id: Some("inspan-board-unsent-recheck".into()),
+                request: Some(json!({
+                    "projectId": "p-widgets",
+                    "title": format!("{b}: Ticket {b}"),
+                    "model": {"instanceId": "claudeAgent", "model": "claude-opus-5-5"},
+                    "message": "unsent",
+                    "clientRequestId": "inspan-board-unsent-recheck"
+                })),
+                map_run: Some(MapLaunchGuard {
+                    run_seq: seq,
+                    control_epoch,
+                    child_site: SITE.into(),
+                    child_key: b.into(),
+                    intent_launch_id: "lid-unsent-recheck".into(),
+                    refresh_generation: None,
+                }),
+                ..Default::default()
+            },
+            launch_id: Some("lid-unsent-recheck".into()),
+            profile: None,
+        };
+        h.app.store.pending_put(&unsent).unwrap();
+
+        // Reopen blocker A in Jira during downtime before restart.
+        child(&h, a, &[]);
+        h.reopen();
+        h.app.wf.board_tick().await.unwrap();
+        assert_eq!(
+            launched(&h),
+            [a],
+            "recovered unsent map launch must retire and recheck Jira instead of launching B while blocker A reopened"
+        );
+        assert!(runs(&h)[0]["jira"][1].get("intent").is_none());
+    }
+
+    // HeyDeer #2: Hydrating an older peer refresh generation while a newer local read is in flight
+    // must not discard the newer local read.
+    {
+        let h = mapping(8, 2);
+        let [a, b] = ["PROJ-2", "PROJ-3"];
+        map(&h, &[a, b]);
+        child(&h, a, &[]);
+        child(&h, b, &[]);
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        // Mint older generation 11 for peer before local starts generation 12.
+        let older_gen = h.app.store.next_map_refresh_gen().unwrap();
+        let release = h.jira.hold_bind_after_next_view(SITE);
+        let ((), ()) = tokio::join!(h.app.wf.refresh_map_runs(), async {
+            tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                while !h.jira.bind_held() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("local refresh never paused on Jira read");
+            // While local newer generation is in flight, persist older failure tombstone and hydrate it locally.
+            h.app
+                .store
+                .map_refresh_edit_checked(1, |_, _| {
+                    Ok(Some(Some(json!({"controlEpoch": 0, "generation": older_gen}).to_string())))
+                })
+                .unwrap();
+            h.app.wf.spawn_map_refreshes();
+            release.notify_one();
+        });
+        let stored: Value = serde_json::from_str(&h.app.store.map_refresh_get(1).unwrap().unwrap()).unwrap();
+        assert!(
+            stored["generation"].as_u64().unwrap() > older_gen && !stored["graph"].is_null(),
+            "newer local refresh must not be discarded by hydrating an older peer generation: {stored:#}"
+        );
+    }
+
+    // HeyDeer #3: Reject retry and drop for a child already delivered in Jira.
+    {
+        let h = mapping(8, 2);
+        let [a, b] = ["PROJ-2", "PROJ-3"];
+        map(&h, &[a, b]);
+        child(&h, a, &[]);
+        child(&h, b, &[]);
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        let ta = join(&h, a).await;
+        finish(&h, &ta, a).await;
+        h.app.wf.refresh_map_runs().await;
+
+        let retry_err = h.app.wf.dispatch("flow.retry", None, json!({"run": "run-1", "child": a})).await.unwrap_err();
+        assert!(retry_err.to_string().contains("already delivered in Jira"), "{retry_err:#}");
+        let drop_err = h.app.wf.dispatch("flow.drop", None, json!({"run": "run-1", "child": a})).await.unwrap_err();
+        assert!(drop_err.to_string().contains("already delivered in Jira"), "{drop_err:#}");
+        assert_eq!(runs(&h)[0]["jira"][0]["launched"], true);
+        assert!(runs(&h)[0]["jira"][0].get("dropped").is_none());
+    }
+
+    // HeyDeer #5: When resend_launch sends an awaiting_post guarded model-override launch and T3 definitively
+    // refuses it, rollback_resend uses the committed target and cleans up the pending row on the first pass.
+    {
+        use inspan::config::LinkParams;
+        use inspan::fake::Failure;
+        use inspan::store::{Identity, LaunchModel, LaunchStage, ModelOverrides, Pending, PendingLaunch};
+        let h = mapping(8, 2);
+        let row = Pending {
+            parent: BOARD.into(),
+            label: "o/widgets#77".into(),
+            role: "ticket".into(),
+            params: LinkParams { down: 45, miss: 2, stall: 240 },
+            at: "2026-12-17T00:05:00Z".into(),
+            reported: false,
+            thread: None,
+            link: None,
+            project: Some("p-widgets".into()),
+            identity: Identity { issue: Some("o/widgets#77".into()), ..Default::default() },
+            brief: None,
+            nudged: None,
+            unlinked: false,
+            launch: PendingLaunch {
+                stage: Some(LaunchStage::Dispatching),
+                awaiting_post: true,
+                client_request_id: Some("inspan-board-refuse-resend".into()),
+                model_overrides: ModelOverrides {
+                    ticket: LaunchModel::Model {
+                        provider: "claudeAgent".into(),
+                        model: "claude-opus-5-5".into(),
+                        effort: None,
+                    },
+                    ..Default::default()
+                },
+                request: Some(json!({
+                    "projectId": "p-widgets",
+                    "title": "o/widgets#77",
+                    "model": {"instanceId": "claudeAgent", "model": "claude-opus-5-5"},
+                    "message": "hi",
+                    "clientRequestId": "inspan-board-refuse-resend"
+                })),
+                ..Default::default()
+            },
+            launch_id: Some("lid-refuse-resend".into()),
+            profile: None,
+        };
+        h.app.store.pending_put(&row).unwrap();
+        h.fake.fault(Rule::on("t3_thread_launch").call(1).fail(Failure::refused("project deleted")));
+        h.app.wf.resume_launches().await.unwrap();
+        assert!(
+            h.app.store.pending_all().unwrap().is_empty(),
+            "definitively refused first resend must roll back on the first pass using its committed target"
+        );
+    }
 }
