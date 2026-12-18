@@ -3343,12 +3343,32 @@ impl Wf {
             || triage.reason == TriageReason::CoverageEnded
             || i.github.stale.is_some()
             || !work.covered_by(&keys, node).is_empty();
-        if needs_current_open && (i.github.state != ReportState::Open || i.github.stale.is_some()) {
-            return Ok(json!({
-                "ok": false,
-                "id": id,
-                "error": format!("Cannot relaunch {}: GitHub has not confirmed a current open state.", i.label),
-            }));
+        if needs_current_open {
+            if i.github.state != ReportState::Open || i.github.stale.is_some() {
+                return Ok(json!({
+                    "ok": false,
+                    "id": id,
+                    "error": format!("Cannot relaunch {}: GitHub has not confirmed a current open state.", i.label),
+                }));
+            }
+            let confirmed_target = confirm.target.as_deref().map(str::trim).filter(|s| !s.is_empty());
+            if !confirm.relaunch || confirmed_target.is_none() {
+                return Ok(json!({
+                    "ok": false,
+                    "id": id,
+                    "error": format!(
+                        "Cannot relaunch {}: explicit confirmation of {current_target} is required.",
+                        i.label
+                    ),
+                }));
+            }
+            if confirm.node_id != i.github.node_id {
+                return Ok(json!({
+                    "ok": false,
+                    "id": id,
+                    "error": format!("Cannot relaunch {}: verified GitHub issue identity changed.", i.label),
+                }));
+            }
         }
         let issue = match (&i.github.repo, i.github.number) {
             (Some(repo), Some(number)) if !repo.eq_ignore_ascii_case(&i.repo) || number != i.number => {

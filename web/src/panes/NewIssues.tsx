@@ -610,7 +610,7 @@ export function NewIssues() {
   const toward = useRef<Element | null>(null);
   const flipFocus = useRef(false);
   const arrivedFocus = useRef(false);
-  const batchFocus = useRef<"done" | "fail" | "list" | null>(null);
+  const batchFocus = useRef<"done" | "fail:dismiss" | "fail:restore" | "list" | null>(null);
   const barsRef = useRef<HTMLDivElement>(null);
   const lastBarsH = useRef(0);
   const heldBarsH = useRef(0);
@@ -855,16 +855,32 @@ export function NewIssues() {
       const focusLostToBody = !activeNow || activeNow === document.body;
       const focusStillInPane = !!pane.current?.contains(activeNow);
       const keepFocus = focusStillInPane || (fromPane && focusLostToBody);
+      const attemptedIds = new Set(runnable.map((t) => t.id));
+      setBatchFails((prev) => {
+        const existing = prev[step];
+        const kept = existing ? existing.failed.filter((f) => !attemptedIds.has(f.id)) : [];
+        const mergedFailed = [...kept, ...failed];
+        if (!mergedFailed.length) {
+          return existing ? { ...prev, [step]: null } : prev;
+        }
+        return {
+          ...prev,
+          [step]: {
+            step,
+            ok: failed.length ? succeeded.length : (existing?.ok ?? 0),
+            total: failed.length ? runnable.length : (existing?.total ?? mergedFailed.length),
+            failed: mergedFailed,
+          },
+        };
+      });
       if (failed.length) {
-        setBatchFails((prev) => ({ ...prev, [step]: { step, ok: succeeded.length, total: runnable.length, failed } }));
-        if (keepFocus) batchFocus.current = "fail";
+        if (keepFocus) batchFocus.current = step === "restore" ? "fail:restore" : "fail:dismiss";
         const verb = step === "dismiss" ? "Dismissed" : "Restored";
         const msg = succeeded.length
           ? `${verb} ${succeeded.length} of ${runnable.length}. ${plural(failed.length, "report")} failed and stayed actionable to retry.`
           : `Could not ${step} ${plural(failed.length, "report")}. Failed items remain actionable.`;
         setSaid(msg);
       } else {
-        setBatchFails((prev) => (prev[step] ? { ...prev, [step]: null } : prev));
         if (step === "dismiss") {
           if (keepFocus) batchFocus.current = "done";
           setSaid(`Dismissed ${plural(succeeded.length, "report")} locally. GitHub issues were not changed.`);
@@ -949,11 +965,13 @@ export function NewIssues() {
       const mode = batchFocus.current;
       batchFocus.current = null;
       const target =
-        mode === "fail"
-          ? root.querySelector<HTMLElement>(".ni-batch-err button:not([disabled])")
-          : mode === "done"
-            ? root.querySelector<HTMLElement>(".ni-done button:not([disabled])")
-            : null;
+        mode === "fail:dismiss"
+          ? root.querySelector<HTMLElement>('.ni-batch-err[data-step="dismiss"] button:not([disabled])')
+          : mode === "fail:restore"
+            ? root.querySelector<HTMLElement>('.ni-batch-err[data-step="restore"] button:not([disabled])')
+            : mode === "done"
+              ? root.querySelector<HTMLElement>(".ni-done button:not([disabled])")
+              : null;
       const fallback =
         target ??
         root.querySelector<HTMLElement>(".ni-row:not([data-gone]) .ni-t") ??
@@ -1271,7 +1289,7 @@ export function NewIssues() {
             </div>
           ) : null}
           {activeFails.map((fail) => (
-            <div key={fail.step} className="ni-err ni-batch-err" role="alert">
+            <div key={fail.step} className="ni-err ni-batch-err" data-step={fail.step} role="alert">
               <div className="ni-err-body">
                 <span className="ni-err-text">
                   {fail.ok

@@ -656,6 +656,10 @@ pub struct PendingLaunch {
     pub pick: Option<PickHold>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<AfterLaunch>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_issue_seq: Option<i64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub require_open: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]

@@ -3026,8 +3026,8 @@ worker or standalone pull request whose `issue` is that issue, best first:
 
 | `kind` | Means |
 |---|---|
-| `merged` | the worker's pull request merged |
-| `pr` | the worker has an open or queued pull request |
+| `merged` | the worker's or standalone thread's pull request merged (`Fixed by PR #N`) |
+| `pr` | the worker's or standalone thread's pull request (`PR #N open` while open or queued, `PR #N closed` when a standalone pull request closed unmerged, or `PR #N ended` when it is no longer tracked as open, according to `pr.state`) |
 | `worker` | the worker is still open and has no pull request yet |
 
 Each entry also gives the `ticket` and `worker` labels, their threads as

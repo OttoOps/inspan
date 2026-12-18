@@ -108,12 +108,13 @@ impl Wf {
             profile: p.profile,
             note: None,
         };
-        let launched =
-            Box::pin(self.launch_unlocked(
-                args,
-                Prelaunch::new(claim, epic).with_models(p.launch.model_overrides).swapping(&swap),
-            ))
-            .await;
+        let mut pre = Prelaunch::new(claim, epic).with_models(p.launch.model_overrides).swapping(&swap);
+        if let Some(seq) = p.launch.new_issue_seq {
+            pre = pre.for_report(seq, p.launch.require_open);
+        } else if p.launch.require_open {
+            pre = pre.requiring_open();
+        }
+        let launched = Box::pin(self.launch_unlocked(args, pre)).await;
         drop(flow);
         drop(held);
         let dropped = swap.into_dropped().map(|d| self.finish_drop(d));
