@@ -185,10 +185,10 @@ describe("panes under the board filter", () => {
     await user.click(screen.getByRole("button", { name: "Card kind filter" }));
     await user.click(screen.getByRole("checkbox", { name: "gate" }));
     expect(sum("needs")).toBe("1/2 Waiting");
-    expect(sum("issues")).toBe("3/3 2 need you");
+    expect(sum("issues")).toBe("3/3 1 needs you");
     await user.click(screen.getByRole("button", { name: "Status filter" }));
     await user.click(screen.getByRole("checkbox", { name: "blocked" }));
-    expect(sum("issues")).toBe("1/3 1 needs you");
+    expect(sum("issues")).toBe("1/3");
     expect(sum("needs")).toBe("0/2 None match");
   });
 });

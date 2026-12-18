@@ -56,7 +56,7 @@ const plural = (n: number) => `${n} pull ${n === 1 ? "request" : "requests"}`;
 function shownPrs(view: ShownDispatch, mode: PrFilter): PrView {
   const { d, shown, board, filter } = view;
   const loose = loosePrs(board.loosePrs);
-  return prView(d, board.cards, mode, filter.on ? { keep: filter.pr, order: shown, loose } : { loose });
+  return prView(d, shown.attention.due, mode, filter.on ? { keep: filter.pr, order: shown, loose } : { loose });
 }
 
 export function prMenu(row: HTMLElement): MenuSpec | null {

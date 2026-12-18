@@ -6,7 +6,7 @@ import { countsOf, HEALTH, initRows, type InitRow } from "../panes/initiatives";
 import { ticketPill } from "../panes/issues";
 import type { MarkState } from "../panes/Mark";
 import { refKey, rootTail, shortRef } from "../panes/needs";
-import { AD_HOC, groupInfo, isWatcher, ownState, ticketState, titleOf, type TicketGroup, type TicketRow } from "../panes/tickets";
+import { AD_HOC, groupInfo, healthCtx, isWatcher, ownState, ticketState, titleOf, type TicketGroup, type TicketRow } from "../panes/tickets";
 import { graphCmp } from "./layout";
 import type { GraphData } from "./model";
 
@@ -97,7 +97,7 @@ export function zoomModel(d: GraphData, c: Ctx): ZoomModel | null {
   for (const e of d.edges) if (e.kind === "prStack") hold(idx.get(refKey(e.to)), idx.get(refKey(e.from)), !!e.basePr);
   const groups = order.map((id) => byId.get(id)).filter((g): g is ZGroup => !!g && (g.nodes.length > 0 || !!g.live));
   const edges = d.edges.filter((e) => e.kind === "blockedBy" || e.kind === "prStack" || e.kind === "parent").length;
-  const rows = new Map(initRows(c.d, { fx: c.fx, cards: c.board.cards, stallThresholdMins: c.board.stallThresholdMins, now: c.now }).map((x) => [x.id, x]));
+  const rows = new Map(initRows(c.d, healthCtx(c.d, c.fx, c.board.stallThresholdMins, c.now)).map((x) => [x.id, x]));
   const finished = (n: GraphNode) => n.state === "closed" && !!byId.get(owner.get(refKey(n.id)) ?? AD_HOC)?.init?.completed;
   const open = d.nodes.filter((n) => !finished(n as GraphNode)).length;
   return { groups, owner, idx, up, rows, edges, nodes: d.nodes.length, open, active: groups.filter((g) => g.id !== AD_HOC && g.live).length };

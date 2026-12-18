@@ -6,14 +6,14 @@ import { FilterProvider } from "../filter/FilterProvider";
 import { useNeedsTally } from "../filter/useNeedsYouCount";
 import type { CardSend } from "../store/store";
 import { boardState, card } from "../test/fixtures";
-import { flowWith, minsAgo, mountPane, node, NOW, ticket } from "../test/tickets";
-import { attentionOf, heldReplies, tallyOf } from "./attention";
+import { flowWith, minsAgo, mountPane, node, NOW, rollup, ticket } from "../test/tickets";
+import { attentionOf, heldReplies, tallyOf, useAttention, type Attention } from "./attention";
 import { Initiatives, useInitiativesSummary } from "./Initiatives";
 import { initRows, investigations, type InvContext } from "./initiatives";
 import { IssuesInProgress } from "./IssuesInProgress";
 import { FlowIndex } from "./needs";
 import { NeedsYou, useNeedsYouSummary } from "./NeedsYou";
-import { dispatchOf, healthOf } from "./tickets";
+import { dispatchOf, healthCtx, healthOf } from "./tickets";
 
 const HOUR = 3600_000;
 const at = (t: number) => new Date(t).toISOString();
@@ -100,8 +100,8 @@ describe("the shared attention projection", () => {
   it("separates due, snoozed, pending and filtered counts", () => {
     const gate = card({ id: "g1", token: "tok-g1", ticket: "th-12" });
     const a = attentionOf([eu, us, urgent, gate], NOW, heldReplies([send(gate, "answer", "waiting")]));
-    expect(tallyOf(a, () => true, { refused: 2, live: false })).toEqual({ due: 1, snoozed: 2, pending: 1, hidden: 0, refused: 2, nextWake: NOW + HOUR, live: false });
-    expect(tallyOf(a, (c) => c.ticket === "th-12")).toEqual({ due: 0, snoozed: 1, pending: 1, hidden: 1, refused: 0, nextWake: NOW + HOUR, live: true });
+    expect(tallyOf(a, () => true, { notices: 2, live: false })).toEqual({ due: 1, snoozed: 2, pending: 1, hidden: 0, notices: 2, nextWake: NOW + HOUR, live: false });
+    expect(tallyOf(a, (c) => c.ticket === "th-12")).toEqual({ due: 0, snoozed: 1, pending: 1, hidden: 1, notices: 0, nextWake: NOW + HOUR, live: true });
   });
 
   it("holds an answer or dismissal on its way, keeps a question or a refused reply due", () => {
@@ -191,6 +191,36 @@ describe("Dispatch on the shared projection", () => {
   });
 });
 
+describe("investigation evidence beside snoozes and held replies", () => {
+  it("keeps a snoozed escalation as investigation evidence while it asks for nothing", () => {
+    const esc = card({ id: "e13", token: "tok-e13", kind: "escalate", label: "widgets#13", ticket: "th-13", text: "widgets#13 sat idle", snoozedUntil: at(NOW + HOUR), escalation: { reason: "idle", idleSince: minsAgo(400), nudges: 2, thread: null, recovered: false } });
+    const d = dispatch([esc], NOW);
+    expect(d.attention.due).toEqual([]);
+    expect(investigations(d, invCtx(d, NOW)).map((x) => [x.key, x.ask])).toContainEqual(["escalated:th-13", "e13"]);
+  });
+
+  it("never calls a ticket silent while its old card waits out a reply's undo", () => {
+    const report = card({ id: "r40", token: "tok-r40", kind: "report", label: "ledger#40", ticket: "th-40", at: minsAgo(200) });
+    const d = dispatch([report], NOW, new FlowIndex(null), heldReplies([send(report, "dismiss", "waiting")]));
+    expect(group(d, LEDGER).rows[0]!.pending.map((c) => c.id)).toEqual(["r40"]);
+    expect(investigations(d, invCtx(d, NOW)).map((x) => x.key)).not.toContain("silent:repo:acme/ledger");
+  });
+
+  it("judges a quiet sibling on its own when the other ticket waits on its snoozed ask", () => {
+    const quiet = [ticket(100, { isEpicWatcher: true, lastProgressAt: minsAgo(20) }), ticket(12, { parentIssue: "acme/widgets#100", status: "waiting", lastProgressAt: minsAgo(20) }), ticket(13, { parentIssue: "acme/widgets#100", lastProgressAt: minsAgo(300) })];
+    const d = dispatchOf(quiet, [eu], new FlowIndex(null), { stallThresholdMins: 120, now: NOW });
+    expect(investigations(d, invCtx(d, NOW)).map((x) => [x.key, x.work])).toEqual([[`silent:${RELEASE}`, "widgets#13"]]);
+  });
+
+  it("reads an initiative whose only launch offer is snoozed as Snoozed, not Needs you", () => {
+    const offer = card({ id: "c9", ticket: null, label: null, text: "Launch widgets#14?", options: ["launch"], snoozedUntil: at(NOW + HOUR), flow: { repo: "acme/widgets", number: 14, label: "widgets#14", url: "", title: "", key: "acme/widgets#14" } });
+    const fx = new FlowIndex(flowWith([rollup("run-1")], [node(12, "run-1", { ticket: { thread: "th-12", link: null, status: "idle" } }), node(14, "run-1", { ticket: null })]));
+    const d = dispatchOf([ticket(12)], [offer], fx, { stallThresholdMins: 120, now: NOW });
+    expect(healthOf(group(d, "run-1"), healthCtx(d, fx, 120, NOW)).state).toBe("snoozed");
+    expect(healthOf(group(d, "run-1"), healthCtx(dispatchOf([ticket(12)], [offer], fx, { stallThresholdMins: 120, now: NOW + HOUR }), fx, 120, NOW + HOUR)).state).toBe("needs_you");
+  });
+});
+
 function Probe() {
   const t = useNeedsTally();
   const n = useNeedsYouSummary();
@@ -244,6 +274,28 @@ describe("Dispatch panes on one clock", () => {
     expect(releaseWord()).toBe("Needs you");
     expect(out("initiatives")).toBe("2 1 needs you");
     expect(pill("13")).toBe("Snoozed");
+  });
+
+  it("hands every consumer the same projection from one wake timer", async () => {
+    const seen: (Attention | undefined)[] = [];
+    function Grab() {
+      seen.push(useAttention());
+      return null;
+    }
+    await mountPane(
+      <>
+        <Grab />
+        <Grab />
+      </>,
+      boardState({ tree, cards: [eu, us] }),
+    );
+    const last = seen.slice(-2);
+    expect(last[0]).toBeDefined();
+    expect(last[0]).toBe(last[1]);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(HOUR)));
+    const woke = seen.slice(-2);
+    expect(woke[0]).toBe(woke[1]);
+    expect(woke[0]!.due.map((c) => c.id)).toEqual(["a1"]);
   });
 
   it("still wakes it on time while the board is offline, and says the facts are not live", async () => {

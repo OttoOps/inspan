@@ -150,6 +150,16 @@ describe("Snoozing Needs you cards", () => {
     expect(api.snoozeCard).not.toHaveBeenCalled();
   });
 
+  it("names each snoozed worker approval by its own worker, so two alike asks on one ticket stay apart", async () => {
+    const ask = (id: string, w: string, hours: number) =>
+      card({ id, token: `tok-${id}`, ticket: "th-12", text: "Approve the rollout?", worker: { thread: `w-${w}`, label: `widgets#12 ${w}`, link: null, gate: "approval" }, snoozedUntil: new Date(NOW + hours * HOUR).toISOString() });
+    const { user } = await mountPane(<Pane />, boardState({ cards: [ask("a1", "PR 1/2", 1), ask("a2", "PR 2/2", 3)] }));
+    await user.click(screen.getByRole("button", { name: "Snoozed (2)" }));
+    const rows = within(screen.getByRole("list", { name: "Snoozed" })).getAllByRole("listitem");
+    expect(rows.map((r) => r.querySelector(".nc-snz-key")?.textContent)).toEqual(["widgets#12 PR 1/2", "widgets#12 PR 2/2"]);
+    expect(within(rows[1]!).getByRole("button", { name: "Wake a2 widgets#12 now, for widgets#12 PR 2/2" })).toBeInTheDocument();
+  });
+
   it("shows the ready-when condition and wakes a card early", async () => {
     const { user, api, emit } = await mountPane(<Pane />, boardState({ cards: [snoozedTill(NOW + 4 * HOUR, "the canary finishes"), c2] }));
     await user.click(screen.getByRole("button", { name: "Snoozed (1)" }));

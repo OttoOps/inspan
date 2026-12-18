@@ -5,7 +5,7 @@ import { useNeedsYouCount } from "../filter/useNeedsYouCount";
 import { Icon } from "../layout/icons";
 import { AGE_TICK_MS, useNow } from "../panes/hooks";
 import { useInspector } from "../panes/inspect";
-import { useSnoozeSplit } from "../panes/snooze";
+import { useAttention } from "../panes/attention";
 import { prRows } from "../panes/prs";
 import { CAP_NOTE, capacityRows } from "../panes/queue";
 import { isWatcher, ticketsOf } from "../panes/tickets";
@@ -19,8 +19,8 @@ import type { FlowView } from "../api/generated/FlowView";
 
 function useWaiting(board: BoardState) {
   const flow = useBoard((s) => s.flow.data);
-  const snoozed = useSnoozeSplit().snoozed.length;
-  return waitingOf(board, flow, snoozed);
+  const a = useAttention();
+  return waitingOf(board, flow, a ? a.snoozed.length + a.pending.length : 0);
 }
 
 function Row({ term, full, children, note, k }: { term: string; full?: boolean; children: ReactNode; note?: string; k?: string }) {

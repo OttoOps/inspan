@@ -4,7 +4,7 @@ import type { GraphNode } from "../api/generated/GraphNode";
 import type { NewIssueView } from "../api/generated/NewIssueView";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { changeNum, changeRef, forgeTag, isForgeUrl, onForge } from "../forge";
-import { useNeedsYouCount } from "../filter/useNeedsYouCount";
+import { useNeedsTally } from "../filter/useNeedsYouCount";
 import { canShowModal, useOpenFull } from "../panes/FullMessage";
 import { AGE_TICK_MS, useNow } from "../panes/hooks";
 import { sameTarget, useInspector, type InspectTarget } from "../panes/inspect";
@@ -526,7 +526,7 @@ function TicketBody({ t, settled, sub, left, env }: { t: Ticket; settled: boolea
   const last = t.last as Last | null | undefined;
   const cut = isCut(last);
   const handle = cut ? (last?.handle ?? null) : null;
-  const lastWord = last ? (LAST_WORD[last.kind ?? ""] ?? "Latest message") + (last.kind === "gate" && !cards.length ? (last.dismissed ? ", dismissed" : ", answered") : "") : "";
+  const lastWord = last ? (LAST_WORD[last.kind ?? ""] ?? "Latest message") + (last.kind === "gate" && (last.dismissed || last.answered) ? (last.dismissed ? ", dismissed" : ", answered") : "") : "";
   return (
     <>
       <Pills
@@ -1174,7 +1174,9 @@ export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: Inspect
   const store = useBoardStore();
   const now = useNow(AGE_TICK_MS);
   const view = useDispatch(now);
-  const needs = useNeedsYouCount();
+  const tally = useNeedsTally();
+  const needs = tally?.due ?? 0;
+  const listed = needs + (tally?.pending ?? 0);
   const attention = useAttention();
   const awake = attention?.awake;
   const waiting = attention?.due.length ?? 0;
@@ -1404,7 +1406,7 @@ export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: Inspect
     </button>
   );
 
-  if (!current || !sub || !shownHit || !shownCtx || (docked && needs === 0 && !gone && hidden)) {
+  if (!current || !sub || !shownHit || !shownCtx || (docked && listed === 0 && !gone && hidden)) {
     if (!docked) return region;
     return (
       <>

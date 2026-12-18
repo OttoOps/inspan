@@ -17,6 +17,7 @@ import { openPrMeta, prLinkLabel } from "../panes/queue";
 import {
   AD_HOC,
   ownState,
+  healthCtx,
   ticketsOf,
   ticketState,
   titleOf,
@@ -712,7 +713,7 @@ export function hitLabel(h: Hit): string {
 }
 
 export function initRowOf(g: TicketGroup, c: Ctx): InitRow | null {
-  return initRows(c.d, { fx: c.fx, cards: c.d.attention.due, stallThresholdMins: c.board.stallThresholdMins, now: c.now }).find((x) => x.id === g.id) ?? null;
+  return initRows(c.d, healthCtx(c.d, c.fx, c.board.stallThresholdMins, c.now)).find((x) => x.id === g.id) ?? null;
 }
 
 export const slotsText = (x: InitRow) => `${x.slots} ${x.slots === 1 ? "slot" : "slots"}${x.watchers ? " + watcher" : ""}`;
