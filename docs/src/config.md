@@ -1370,8 +1370,8 @@ no one, so a mistake in it stays visible.
    for a Jira Cloud site, `<name>.atlassian.net`, and only when its cloud id
    is the site's. The service learns that from the site's public
    `https://<site>/_edge/tenant_info` the first time an answer names a cloud
-   id, keeps it in its database, and refuses a gateway answer while it can't
-   learn it
+   id, keeps it in its database, checks it again daily, and refuses a gateway
+   answer while it has never learned it
    ([ADR 0082](https://github.com/OttoOps/inspan/blob/main/docs/adr/0082-bind-a-jira-cloud-site-to-its-cloud-id.md)).
 4. An accepted answer closes the request. The service keeps it in its
    database, for up to 256 tickets, and reads of that ticket serve it to any
@@ -1412,9 +1412,9 @@ search there as `partial`. A search through the CLI
 keeps nothing, so a Jira it can't reach makes it `inaccessible`, never
 `stale`.
 
-An empty search answered through a connector for a Jira Cloud site is
-`complete` only when the answer names the site's cloud id, since an empty
-answer has no issue to show which Cloud tenant it came from.
+A search answered through a connector for a Jira Cloud site that keeps no
+candidate is `complete` only when the answer shows which tenant ran it: a
+`cloudId` that is the site's, or an issue with a `self` URL.
 
 #### A map's children and dependencies
 

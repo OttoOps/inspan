@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::board::{Tracker, jira_site, parse_launch_issue};
+use crate::jira::cloud_id;
 use crate::jira::{Fetched, Gap, JiraRead, JiraRef, MAX_CACHED, Reason, Target, Verdict, Via, answered_site, jira_key};
 use crate::jira_search::{Backlinks, End, Gather, JiraSearch, MAX_CANDIDATES, MAX_SEARCH_PAGES, Scope};
 use crate::store::{JiraApplied, JiraAsk, JiraKind, JiraOpened, JiraRequest, OutboxItem, Stamp};
@@ -17,6 +18,8 @@ pub const ATLASSIAN_GATEWAY: &str = "api.atlassian.com/ex/jira/";
 pub const MAX_ANSWER: usize = 1 << 20;
 pub const MAX_PENDING: usize = MAX_CACHED;
 pub const ANSWER_FRESH: Duration = Duration::from_secs(5 * 60);
+pub const CLOUD_RECHECK: Duration = Duration::from_secs(24 * 60 * 60);
+pub const CLOUD_RETRY: Duration = Duration::from_secs(60);
 const TRUNCATABLE: [(&str, &str); 6] = [
     ("summary", "summary"),
     ("description", "description"),
@@ -163,7 +166,7 @@ fn names_ticket(reference: &str, req: &JiraRequest) -> bool {
     }
 }
 
-fn cloud_site(site: &str) -> bool {
+pub(crate) fn cloud_site(site: &str) -> bool {
     site.ends_with(".atlassian.net") && !site.contains(['/', ':'])
 }
 
@@ -188,11 +191,33 @@ fn gateway_id(issue: &Value) -> Option<String> {
     answered_site(issue)?.strip_prefix(ATLASSIAN_GATEWAY).map(String::from)
 }
 
+fn gateway_ids(issue: &Value, whose: &str) -> Vec<(String, String)> {
+    let fields = &issue["fields"];
+    let links = fields["issuelinks"].as_array().into_iter().flatten();
+    let related = std::iter::once(&fields["parent"])
+        .chain(fields["subtasks"].as_array().into_iter().flatten())
+        .chain(links.flat_map(|l| [&l["inwardIssue"], &l["outwardIssue"]]));
+    let mut named: Vec<(String, String)> =
+        gateway_id(issue).map(|c| (c, format!("{whose} self link"))).into_iter().collect();
+    for rel in related {
+        if let Some(c) = gateway_id(rel) {
+            let key = rel["key"].as_str().unwrap_or("a related issue");
+            named.push((c, format!("{key}'s self link in {whose} fields")));
+        }
+    }
+    named
+}
+
+fn cloud_arg_ok(raw: &str) -> bool {
+    raw.len() <= 256 && (cloud_id(raw).is_some() || jira_site(raw).is_some())
+}
+
 fn cloud_text(req: &JiraRequest, more: &str) -> String {
     match cloud_site(&req.site) {
         true => format!(
-            " {site} is a Jira Cloud site: add cloudId, the Atlassian cloud id your connector used for it, so the \
-             service can check the answer came from {site}.{more}",
+            " {site} is a Jira Cloud site: add cloudId, the cloudId your connector call used for it (the site's \
+             Atlassian cloud id, or the site URL if you passed that), so the service can check the answer came from \
+             {site}.{more}",
             site = req.site
         ),
         false => String::new(),
@@ -564,8 +589,10 @@ impl Wf {
         {
             return Ok(refused(id, "malformed", format!("httpStatus {code} is not an HTTP status")));
         }
-        if a.cloud_id.as_deref().is_some_and(|c| crate::jira::cloud_id(c).is_none()) {
-            let detail = "cloudId is not an Atlassian cloud id: at most 64 letters, digits and dashes".into();
+        if a.cloud_id.as_deref().is_some_and(|c| !cloud_arg_ok(c)) {
+            let detail =
+                "cloudId is neither an Atlassian cloud id (at most 64 letters, digits and dashes) nor a site URL"
+                    .into();
             return Ok(refused(id, "malformed", detail));
         }
         let req = match self.asked_request(me, id, JiraKind::Read, &a.site, &a.reference)? {
@@ -579,10 +606,11 @@ impl Wf {
             return Ok(refused(id, "wrongRef", format!("request {id} is for {}, and {why}", req.key)));
         }
         let mut named: Vec<(String, String)> = a.cloud_id.iter().map(|c| (c.clone(), "cloudId".into())).collect();
-        named.extend(a.issue.as_ref().and_then(gateway_id).map(|c| (c, "the issue's self link".into())));
-        if let Some(refusal) = self.cloud_refusal(&req, named).await? {
-            return Ok(refusal);
-        }
+        named.extend(a.issue.as_ref().map(|issue| gateway_ids(issue, "the issue's")).unwrap_or_default());
+        let cloud = match self.cloud_refusal(&req, named).await? {
+            Ok(cloud) => cloud,
+            Err(refusal) => return Ok(refusal),
+        };
         let target = Target { id: JiraRef { site: req.site.clone(), key: req.key.clone() }, url: req.url.clone() };
         let prior = self.stored_answer::<JiraRead>(&target.id)?.and_then(|(_, answer)| answer.good);
         let fetched = match (a.issue, a.http_status, a.error) {
@@ -595,7 +623,7 @@ impl Wf {
             Some(fetched) => mark_truncated(self.judge_jira(&target, Via::Connector, None, fetched), cut),
             None => target.inaccessible(Reason::NoAccess, self.no_connector(me, &req.site)?),
         };
-        self.keep_answer(id, read, prior)
+        self.keep_answer(id, read, prior, cloud.as_deref())
     }
 
     async fn answer_jira_search(&self, me: &str, a: AnswerArgs) -> Result<Value> {
@@ -647,8 +675,10 @@ impl Wf {
         {
             return Ok(refused(id, "malformed", format!("httpStatus {code} is not an HTTP status")));
         }
-        if a.cloud_id.as_deref().is_some_and(|c| crate::jira::cloud_id(c).is_none()) {
-            let detail = "cloudId is not an Atlassian cloud id: at most 64 letters, digits and dashes".into();
+        if a.cloud_id.as_deref().is_some_and(|c| !cloud_arg_ok(c)) {
+            let detail =
+                "cloudId is neither an Atlassian cloud id (at most 64 letters, digits and dashes) nor a site URL"
+                    .into();
             return Ok(refused(id, "malformed", detail));
         }
         let req = match self.asked_request(me, id, JiraKind::Search, &a.site, &a.reference)? {
@@ -677,12 +707,14 @@ impl Wf {
         let mut named: Vec<(String, String)> = a.cloud_id.iter().map(|c| (c.clone(), "cloudId".into())).collect();
         for issue in a.issues.iter().flatten() {
             let key = issue["key"].as_str().unwrap_or_default();
-            named.extend(gateway_id(issue).map(|c| (c, format!("{key}'s self link"))));
+            named.extend(gateway_ids(issue, &format!("{key}'s")));
         }
-        if let Some(refusal) = self.cloud_refusal(&req, named).await? {
-            return Ok(refusal);
-        }
-        let unshown = cloud_site(&req.site) && a.cloud_id.is_none();
+        let cloud = match self.cloud_refusal(&req, named).await? {
+            Ok(cloud) => cloud,
+            Err(refusal) => return Ok(refusal),
+        };
+        let selfless = a.issues.iter().flatten().all(|issue| issue.get("self").is_none_or(Value::is_null));
+        let unshown = cloud_site(&req.site) && a.cloud_id.is_none() && selfless;
         let prior = self.stored_answer::<JiraSearch>(&map)?.and_then(|(_, answer)| answer.good);
         let now = self.clock.now();
         let failure = match (a.http_status, a.error) {
@@ -702,8 +734,8 @@ impl Wf {
                 }
                 let end = match (failure, a.is_last) {
                     (Some((why, detail)), _) => End::Broke(why, detail),
-                    (None, Some(true)) if issues.is_empty() && unshown => End::Stopped(format!(
-                        "the agent's Jira connector found no issues and gave no cloudId, so nothing shows it searched {}",
+                    (None, Some(true)) if gather.found() == 0 && unshown => End::Stopped(format!(
+                        "the agent's Jira connector found no candidates and gave no cloudId or self link, so nothing shows it searched {}",
                         req.site
                     )),
                     (None, Some(true)) => End::Last,
@@ -714,7 +746,7 @@ impl Wf {
             (None, Some((reason, detail))) => scope.inaccessible(reason, detail),
             (None, None) => scope.inaccessible(Reason::NoAccess, self.no_connector(me, &req.site)?),
         };
-        self.keep_answer(id, search, prior)
+        self.keep_answer(id, search, prior, cloud.as_deref())
     }
 
     fn asked_request(
@@ -756,41 +788,69 @@ impl Wf {
         Ok(Ok(req))
     }
 
-    async fn cloud_refusal(&self, req: &JiraRequest, named: Vec<(String, String)>) -> Result<Option<Value>> {
+    async fn cloud_refusal(
+        &self,
+        req: &JiraRequest,
+        named: Vec<(String, String)>,
+    ) -> Result<Result<Option<String>, Value>> {
         let (id, site) = (req.id.as_str(), req.site.as_str());
-        let Some((first, by)) = named.first() else { return Ok(None) };
+        let Some((first, by)) = named.first() else { return Ok(Ok(None)) };
         if !cloud_site(site) {
             let detail =
                 format!("request {id} is for {site}, which is not a Jira Cloud site, and {by} names cloud id {first}");
-            return Ok(Some(refused(id, "wrongSite", detail)));
+            return Ok(Err(refused(id, "wrongSite", detail)));
         }
-        let mut bound = self.store.jira_cloud_id(site)?;
-        let matches =
-            |bound: &Option<String>| named.iter().all(|(c, _)| bound.is_some() && crate::jira::cloud_id(c) == *bound);
-        if !matches(&bound) {
-            let jira = self.jira.lock().unwrap().clone();
-            if let Some(fresh) = jira.tenant(site).await.as_deref().and_then(crate::jira::cloud_id) {
-                self.store.jira_cloud_id_bind(site, &fresh, self.clock.now().as_millisecond())?;
-                bound = Some(fresh);
+        let mut ids = Vec::new();
+        for (raw, by) in &named {
+            match (cloud_id(raw), jira_site(raw)) {
+                (Some(cloud), _) => ids.push((cloud, raw, by)),
+                (None, Some(named_site)) if named_site == site => {}
+                _ => {
+                    let detail = format!("request {id} is for {site}, and {by} names {raw:?}, which is not {site}");
+                    return Ok(Err(refused(id, "wrongSite", detail)));
+                }
             }
         }
+        let Some((_, first, _)) = ids.first() else { return Ok(Ok(None)) };
+        let now = self.clock.now().as_millisecond();
+        let stored = self.store.jira_cloud_id(site)?;
+        let look = match &stored {
+            None => true,
+            Some((cloud, at)) => {
+                let age = now - at;
+                age > CLOUD_RECHECK.as_millis() as i64
+                    || (age > CLOUD_RETRY.as_millis() as i64 && ids.iter().any(|(c, _, _)| c != cloud))
+            }
+        };
+        let fresh = match look {
+            true => {
+                let jira = self.jira.lock().unwrap().clone();
+                jira.tenant(site).await.as_deref().and_then(cloud_id)
+            }
+            false => None,
+        };
+        let bound = match fresh {
+            Some(fresh) => {
+                self.store.jira_cloud_id_bind(site, &fresh, now)?;
+                Some(fresh)
+            }
+            None => stored.map(|(cloud, _)| cloud),
+        };
         let Some(cloud) = bound else {
             let detail = format!(
                 "request {id} is for {site}, and the service couldn't learn {site}'s cloud id from {}, so it can't \
                  tell whether cloud id {first} is {site}'s; answer again later, or with self links on {site}",
                 crate::jira::tenant_url(site)
             );
-            return Ok(Some(refused(id, "unverifiedSite", detail)));
+            return Ok(Err(refused(id, "unverifiedSite", detail)));
         };
-        if let Some((other, by)) =
-            named.iter().find(|(c, _)| crate::jira::cloud_id(c).as_deref() != Some(cloud.as_str()))
-        {
+        if let Some((_, other, by)) = ids.iter().find(|(c, _, _)| *c != cloud) {
             let detail = format!(
                 "request {id} is for {site}, whose cloud id is {cloud}, and {by} names cloud id {other}; answer from {site}"
             );
-            return Ok(Some(refused(id, "wrongSite", detail)));
+            return Ok(Err(refused(id, "wrongSite", detail)));
         }
-        Ok(None)
+        Ok(Ok(Some(cloud)))
     }
 
     fn no_connector(&self, me: &str, site: &str) -> Result<String> {
@@ -798,7 +858,7 @@ impl Wf {
         Ok(format!("{label} has no approved Jira connector for {site}"))
     }
 
-    fn keep_answer<T: Kept>(&self, id: &str, read: T, prior: Option<T>) -> Result<Value> {
+    fn keep_answer<T: Kept>(&self, id: &str, read: T, prior: Option<T>, cloud: Option<&str>) -> Result<Value> {
         let now = self.clock.now();
         let unreachable = read.verdict() == Verdict::Inaccessible && read.reason() == Some(Reason::Unreachable);
         let read = match (&prior, unreachable) {
@@ -814,7 +874,7 @@ impl Wf {
             _ => None,
         };
         let stored = serde_json::to_string(&Answer { shape: ANSWER_SHAPE, read: read.clone(), good })?;
-        match self.store.jira_answer_apply(id, now.as_millisecond(), &stored, MAX_CACHED)? {
+        match self.store.jira_answer_apply(id, now.as_millisecond(), &stored, MAX_CACHED, cloud)? {
             JiraApplied::Taken => {
                 let mut out = json!({"status": "accepted", "request": id});
                 out[T::FIELD] = serde_json::to_value(&read)?;
@@ -823,6 +883,12 @@ impl Wf {
             JiraApplied::Gone => {
                 let detail = format!("request {id} was answered or dropped while this answer was checked");
                 Ok(refused(id, "unknownRequest", detail))
+            }
+            JiraApplied::Rebound => {
+                let detail = format!(
+                    "request {id}'s site changed its cloud id while this answer was checked, so the answer isn't the site's; answer again"
+                );
+                Ok(refused(id, "wrongSite", detail))
             }
             JiraApplied::Unbound => {
                 let detail = format!(
