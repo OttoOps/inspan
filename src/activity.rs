@@ -253,7 +253,8 @@ impl ActivityRunner {
         self.inner.lock().unwrap_or_else(|e| e.into_inner()).metrics.dedup_hits += 1;
     }
 
-    fn resolved_cache_key(&self, spec: &ActivitySpec) -> Option<String> {
+    fn resolved_cache_key(&self, spec: &ActivitySpec, unridden_weights: Option<String>) -> Option<String> {
+        let mut weights = None;
         let model = match spec.provider {
             DecisionProvider::Off => return None,
             DecisionProvider::Typesafe => {
@@ -272,10 +273,13 @@ impl ActivityRunner {
                         .clone()
                 }
             }
-            DecisionProvider::Unridden => spec.configured_model.clone(),
+            DecisionProvider::Unridden => {
+                weights = Some(unridden_weights?);
+                crate::unridden_run::API_MODEL.to_string()
+            }
         };
         Some(
-            DecisionKey { provider: spec.provider.as_str().into(), model, weights: None, rubric: spec.rubric.clone() }
+            DecisionKey { provider: spec.provider.as_str().into(), model, weights, rubric: spec.rubric.clone() }
                 .cache_key(),
         )
     }
@@ -916,7 +920,11 @@ impl Wf {
     pub(crate) fn active_activity_cache_key(&self) -> Option<String> {
         let cfg = self.config();
         let spec = configured_spec(&cfg, RUBRIC)?;
-        self.activity.resolved_cache_key(&spec)
+        self.activity.resolved_cache_key(&spec, self.unridden_weights(&spec))
+    }
+
+    fn unridden_weights(&self, spec: &ActivitySpec) -> Option<String> {
+        (spec.provider == DecisionProvider::Unridden).then(|| self.unridden_installed()).flatten().map(|i| i.weights)
     }
 
     pub(crate) fn maybe_classify_activity(&self, candidate: ActivityCandidate) {
@@ -1035,7 +1043,7 @@ impl Wf {
             self.activity.inner.lock().unwrap_or_else(|e| e.into_inner()).metrics.stale_discarded += 1;
             return;
         }
-        if let Some(cache_key) = self.activity.resolved_cache_key(&job.spec)
+        if let Some(cache_key) = self.activity.resolved_cache_key(&job.spec, self.unridden_weights(&job.spec))
             && self.store.activity_label_has(&job.handle, &cache_key).unwrap_or(false)
         {
             self.activity.note_dedup();
@@ -1141,7 +1149,7 @@ impl Wf {
                     self.changed();
                 }
             }
-            Err(DecideError::Typesafe(TypesafeError::Timeout)) => {
+            Err(DecideError::Typesafe(TypesafeError::Timeout) | DecideError::Timeout) => {
                 self.activity.inner.lock().unwrap_or_else(|e| e.into_inner()).metrics.timeouts += 1;
                 tracing::debug!(handle = %job.handle, outcome = "timeout", "activity classification timed out");
             }

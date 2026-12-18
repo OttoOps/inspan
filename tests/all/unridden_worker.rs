@@ -17,10 +17,10 @@ use crate::unridden::{Board, Fixture};
 
 const SECRET: &str = "private state text";
 
-fn local(keys: &std::path::Path, run: UnriddenRunConfig) -> Config {
+fn local(keys: &std::path::Path, run: UnriddenRunConfig, activity: bool) -> Config {
     Config {
         typesafe: enabled(keys),
-        decisions: DecisionsConfig { provider: Some(DecisionProvider::Unridden), activity: false, unridden: run },
+        decisions: DecisionsConfig { provider: Some(DecisionProvider::Unridden), activity, unridden: run },
         ..Config::default()
     }
 }
@@ -47,8 +47,12 @@ struct Local {
 
 impl Local {
     async fn new(run: UnriddenRunConfig) -> Local {
+        Local::build(run, false).await
+    }
+
+    async fn build(run: UnriddenRunConfig, activity: bool) -> Local {
         let keys = tempfile::tempdir().unwrap();
-        let f = Fixture::with(local(keys.path(), run)).await;
+        let f = Fixture::with(local(keys.path(), run, activity)).await;
         let (mock, base) = start(vec![ok(noul_answer())]).await;
         let client = f.h.app.wf.set_typesafe_client(Client::with_endpoint(&base));
         assert_eq!(f.install("small").await.stage, JobStage::Done);
@@ -479,4 +483,29 @@ async fn after_shutdown_nothing_starts_the_worker_and_test_never_restarts_it() {
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(f.manager.worker().state, WorkerState::Stopped);
     assert_eq!(lines(f, "launches.jsonl").len(), 1, "no launch after shutdown");
+}
+
+#[tokio::test]
+async fn an_activity_label_from_the_local_model_shows_on_the_board() {
+    let l = Local::build(UnriddenRunConfig::default(), true).await;
+    ready(&l).await;
+    let (mock, client) = (l.mock, l.client);
+    let b = Board::on(l.f).await;
+    b.f.h
+        .exec_as(
+            "t1",
+            r#"async () => {
+                await wf.join({ parent: "board", label: "widgets#12", role: "ticket" });
+                return wf.send({ kind: "note", body: "Implementing the new parser module" });
+            }"#,
+        )
+        .await;
+    b.f.h.app.wf.wait_activity_idle().await;
+    let (status, state) = b.send("GET", "/api/state", None).await;
+    assert_eq!(status, 200);
+    assert!(state["feed"][0]["activity"].is_string(), "the label is read under the key it was stored with: {state}");
+    assert_eq!(state["feed"][0]["activity"], state["tree"][0]["latest"]["activity"]);
+    assert_eq!(lines(&b.f, "requests.jsonl").len(), 2, "one warmup and one label");
+    assert_eq!(client.asked(), 0);
+    assert_eq!(mock.requests(), 0);
 }
