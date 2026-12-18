@@ -54,7 +54,7 @@ CREATE TABLE IF NOT EXISTS outbox (
   id INTEGER PRIMARY KEY AUTOINCREMENT, to_id TEXT NOT NULL, text TEXT NOT NULL,
   handle TEXT NOT NULL, queued TEXT NOT NULL, allow_closed INTEGER NOT NULL DEFAULT 0, adopted_from TEXT,
   target_binding INTEGER, target_map TEXT, client_request_id TEXT, map_terminal_seq INTEGER,
-  map_decision_meta TEXT);
+  map_decision_meta TEXT, to_binding INTEGER);
 CREATE TABLE IF NOT EXISTS waiting (
   seq INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, id TEXT NOT NULL, text TEXT NOT NULL,
   from_label TEXT, link TEXT, opened_at TEXT NOT NULL, resolved_at TEXT, note TEXT);
@@ -214,6 +214,13 @@ fn drop_pending_in(
         }
     }
     Ok(Some(DroppedLaunch { pending, picks, cards }))
+}
+
+fn continues_task(old: &Link, new: &Link) -> bool {
+    old.parent == new.parent
+        && old.role == new.role
+        && old.launch_id == new.launch_id
+        && crate::board::identities_compatible(&old.identity, &new.identity)
 }
 
 fn retire_pending(
@@ -1580,6 +1587,15 @@ const KEEP_BRIEF_OPEN: &str =
 const BUMP_FLOW_REV: &str = "INSERT INTO meta (key, value) VALUES (?1, '1')
      ON CONFLICT (key) DO UPDATE SET value = CAST(value AS INTEGER) + 1";
 
+const LINK_BINDING: &str = "SELECT coalesce(json_extract(data, '$.binding'), 0) FROM links WHERE child =";
+
+const STAMP_OUTBOX_BINDING: &str = "CREATE TRIGGER IF NOT EXISTS stamp_outbox_binding AFTER INSERT ON outbox
+WHEN NEW.to_binding IS NULL
+BEGIN
+  UPDATE outbox SET to_binding = (SELECT coalesce(json_extract(data, '$.binding'), 0) FROM links WHERE child = NEW.to_id)
+   WHERE id = NEW.id;
+END;";
+
 fn is_flow_meta(key: &str) -> bool {
     [FLOW_SKIP, FLOW_DONE].iter().any(|p| key.starts_with(p))
 }
@@ -1697,6 +1713,14 @@ impl Store {
             }
             tx.commit()?;
         }
+        if !conn.column_exists(None, "outbox", "to_binding")? {
+            let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+            if !tx.column_exists(None, "outbox", "to_binding")? {
+                tx.execute_batch("ALTER TABLE outbox ADD COLUMN to_binding INTEGER")?;
+            }
+            tx.commit()?;
+        }
+        conn.execute_batch(STAMP_OUTBOX_BINDING)?;
         if !conn.column_exists(None, "launched_reports", "seq")? {
             let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
             if !tx.column_exists(None, "launched_reports", "seq")? {
@@ -2477,6 +2501,7 @@ impl Store {
             bail!("wf.join: the label or launch ID does not match the pending launch of {}", p.label);
         }
         let prior = current.as_ref().map(|c| (c.parent.clone(), c.opened_seq));
+        let was = current.clone();
         let mut bind = build(current, launch.as_ref());
         let mut flow_changed = false;
         if let Bind::Saved(ln) = &mut bind {
@@ -2522,6 +2547,12 @@ impl Store {
                  ON CONFLICT (child) DO UPDATE SET parent = excluded.parent, closed = excluded.closed, data = excluded.data",
                 params![ln.child, ln.parent, ln.closed as i64, serde_json::to_string(ln)?],
             )?;
+            if let Some(old) = was.filter(|o| o.binding != ln.binding && continues_task(o, ln)) {
+                tx.execute(
+                    "UPDATE outbox SET to_binding = ?3 WHERE to_id = ?1 AND to_binding = ?2",
+                    params![ln.child, old.binding, ln.binding],
+                )?;
+            }
             tx.execute(
                 "INSERT INTO nodes (thread, role, at) VALUES (?1, ?2, ?3)
                  ON CONFLICT (thread) DO UPDATE SET role = excluded.role, at = excluded.at",
@@ -4541,6 +4572,16 @@ impl Store {
         Ok(dropped)
     }
 
+    pub(crate) fn outbox_stale_ids_to(&self, to: &str) -> Result<std::collections::HashSet<i64>> {
+        self.with(|c| {
+            let mut st = c.prepare(&format!(
+                "SELECT id FROM outbox WHERE to_id = ?1 AND to_binding IS NOT ({LINK_BINDING} ?1)
+                 AND to_binding IS NOT NULL AND EXISTS (SELECT 1 FROM links WHERE child = ?1)"
+            ))?;
+            st.query_map([to], |r| r.get(0))?.collect()
+        })
+    }
+
     pub fn outbox_drop_to(&self, to: &str) -> Result<usize> {
         self.with(|c| c.execute("DELETE FROM outbox WHERE to_id = ?1", [to]))
     }
@@ -4931,10 +4972,17 @@ impl Store {
                 params![seq, d.to_string(), link, relink, was_ticket, d["worker"]["link"].as_str()],
             )?;
         }
-        tx.execute(
-            "UPDATE outbox SET to_id = ?2 WHERE to_id = ?1 AND (?3 OR target_binding IS NULL)",
-            params![old, new, moved_binding.is_some()],
-        )?;
+        if moved_binding.is_some() {
+            tx.execute("UPDATE outbox SET to_id = ?2 WHERE to_id = ?1", params![old, new])?;
+        } else {
+            tx.execute(
+                &format!(
+                    "UPDATE outbox SET to_id = ?2, to_binding = ({LINK_BINDING} ?2)
+                     WHERE to_id = ?1 AND target_binding IS NULL AND (to_binding IS NULL OR to_binding = ({LINK_BINDING} ?1))"
+                ),
+                params![old, new],
+            )?;
+        }
         let mut flow_changed = false;
         if let Some(b) = moved_binding {
             let old_wk = format!("{old}#{b}");
@@ -5082,7 +5130,10 @@ impl Store {
                 )?;
             }
             tx.execute(
-                "UPDATE outbox SET to_id = ?2, adopted_from = ?1 WHERE to_id = ?1 AND target_binding IS NULL",
+                &format!(
+                    "UPDATE outbox SET to_id = ?2, adopted_from = ?1, to_binding = ({LINK_BINDING} ?2)
+                     WHERE to_id = ?1 AND target_binding IS NULL AND (to_binding IS NULL OR to_binding = ({LINK_BINDING} ?1))"
+                ),
                 params![from, to],
             )?;
         }

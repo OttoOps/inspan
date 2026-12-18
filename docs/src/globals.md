@@ -585,7 +585,10 @@ turns messages into cards and feed entries. A wake is one compact
 `wf.show(handle)` returns the rest.
 
 Wakes to a busy thread wait in an outbox and go out as one combined message
-when it is idle, held at most `maxHoldMinutes` (30). A watcher task runs every
+when it is idle, held at most `maxHoldMinutes` (30). When a thread rejoins
+for another task (a new parent, role, launch or issue), the wakes still
+waiting for it are dropped, not sent. A rejoin that carries on with the same
+task keeps them. A watcher task runs every
 `watcherIntervalSecs` (60 s): it nudges idle children, reports stalls and
 pending requests once, escalates after repeated misses, closes links whose
 thread was deleted or archived, and marks [pool](config.md#limits) members
