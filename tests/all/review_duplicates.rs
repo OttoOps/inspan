@@ -173,18 +173,20 @@ async fn call(h: &H, input: &Value) -> Value {
 
 async fn every_page(h: &H, fixture: &Value) -> Vec<Value> {
     let mut seen = Vec::new();
-    let mut offset = 0;
+    let mut body = input(fixture, &sent(fixture));
     loop {
-        let mut body = input(fixture, &sent(fixture));
-        body["offset"] = json!(offset);
         let out = h.exec_as(CALLER, &format!("async () => wf.reviewDuplicates({body})")).await;
         assert!(!out.text.contains("TRUNCATED") && out.text.len() < 24_000, "a page fits the tool output");
         let page = result(&out);
         for s in page["suggestions"].as_array().unwrap() {
             seen.push(s["ids"].clone());
         }
+        assert!(page["reason"].as_str().is_none_or(|r| !r.contains("changed")), "{page:#}");
         match page["next"].as_u64() {
-            Some(n) => offset = n,
+            Some(n) => {
+                body["offset"] = json!(n);
+                body["cursor"] = page["cursor"].clone();
+            }
             None => return seen,
         }
     }
@@ -379,6 +381,11 @@ async fn the_input_is_checked_without_echoing_it() {
     let out =
         h.exec(&format!("async () => wf.reviewDuplicates({{ repo: 'a/b', pr: 1, findings: [{dup}, {dup}] }})")).await;
     assert!(err_text(&out).contains("unique"));
+    let mut long = dup.clone();
+    long["ref"] = json!(format!("https://example.com/{MARKER}{}", "x".repeat(2100)));
+    let out = h.exec(&format!("async () => wf.reviewDuplicates({{ repo: 'a/b', pr: 1, findings: [{long}] }})")).await;
+    let text = err_text(&out);
+    assert!(text.contains("over its limit") && !text.contains(MARKER), "{text}");
 }
 
 #[tokio::test]
@@ -648,6 +655,20 @@ async fn a_large_result_comes_in_pages_that_fit_the_output() {
         assert_eq!(seen.len(), answered, "following next shows every suggestion answered so far");
         assert_eq!(seen.iter().map(Value::to_string).collect::<BTreeSet<_>>().len(), answered, "each once");
     }
+
+    let mut stale = input(&fixture, &sent(&fixture));
+    stale["offset"] = json!(30);
+    stale["cursor"] = json!("0000000000000000");
+    let out = call(&h, &stale).await;
+    assert!(out["reason"].as_str().unwrap().contains("changed"), "{out:#}");
+    assert_eq!(
+        (out["suggestions"].clone(), out["held"].clone(), out["next"].clone()),
+        (json!([]), json!([]), Value::Null)
+    );
+    stale["cursor"] = Value::Null;
+    let refused = h.exec_as(CALLER, &format!("async () => wf.reviewDuplicates({stale})")).await;
+    assert!(err_text(&refused).contains("cursor"), "{}", refused.text);
+    assert_eq!(o.requests(), 40, "neither asks anything");
 }
 
 #[tokio::test]

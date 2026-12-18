@@ -16,6 +16,9 @@ pub const MAX_SHORTLIST: usize = 512;
 pub const MAX_ASKED: usize = 12;
 pub const PAGE: usize = 30;
 pub const PAGE_BYTES: usize = 12_000;
+pub const MAX_LABEL_CHARS: usize = 128;
+pub const MAX_PATH_CHARS: usize = 512;
+pub const MAX_REF_CHARS: usize = 2048;
 pub const MAX_CLAIM_CHARS: usize = 800;
 pub const MAX_TRIGGER_CHARS: usize = 400;
 pub const SAME_AT: f64 = 0.8;
@@ -75,6 +78,8 @@ pub struct Input {
     pub timeout_ms: Option<u64>,
     #[serde(default)]
     pub offset: Option<usize>,
+    #[serde(default)]
+    pub cursor: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -132,6 +137,8 @@ pub struct Outcome {
     pub suggestions: Vec<Suggestion>,
     pub held: Vec<HeldPair>,
     pub next: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<String>,
     pub note: &'static str,
 }
 
@@ -152,6 +159,7 @@ impl Outcome {
             suggestions: Vec::new(),
             held: Vec::new(),
             next: None,
+            cursor: None,
             note: NOTE,
         }
     }
@@ -220,10 +228,30 @@ fn check(input: &Input) -> Result<()> {
     if input.findings.len() > MAX_FINDINGS {
         bail!("wf.reviewDuplicates: at most {MAX_FINDINGS} findings in one call");
     }
+    if input.offset.is_some() && input.cursor.as_deref().is_none_or(str::is_empty) {
+        bail!("wf.reviewDuplicates: pass the cursor from the first page with offset");
+    }
     let mut ids = BTreeSet::new();
     for (i, f) in input.findings.iter().enumerate() {
         if f.id.is_empty() || !ids.insert((f.reviewer.as_str(), f.round, f.id.as_str())) {
             bail!("wf.reviewDuplicates: finding {i} needs an id unique within its reviewer and round");
+        }
+        let long = |v: Option<&str>, max: usize| v.is_some_and(|v| v.chars().count() > max);
+        if [
+            Some(f.id.as_str()),
+            Some(f.reviewer.as_str()),
+            Some(f.severity.as_str()),
+            f.evidence.as_deref(),
+            f.blob.as_deref(),
+        ]
+        .into_iter()
+        .any(|v| long(v, MAX_LABEL_CHARS))
+            || long(f.path.as_deref(), MAX_PATH_CHARS)
+            || long(f.reference.as_deref(), MAX_REF_CHARS)
+        {
+            bail!(
+                "wf.reviewDuplicates: finding {i} has a field over its limit ({MAX_LABEL_CHARS} characters, path {MAX_PATH_CHARS}, ref {MAX_REF_CHARS})"
+            );
         }
     }
     Ok(())
@@ -543,7 +571,7 @@ impl Wf {
         let mut held = Vec::new();
         let repo = input.repo.clone();
         let still_allowed = || in_scope(&self.config(), &repo);
-        let may_ask = input.offset.unwrap_or(0) == 0;
+        let may_ask = input.offset.is_none();
         for (i, j, _, _) in pairs {
             let (a, b) = (&findings[i], &findings[j]);
             let hold = |why| HeldPair { ids: ids(i, j), why };
@@ -611,7 +639,9 @@ impl Wf {
                         judged
                     }
                     Err(e) => {
-                        if !may_have_reached(&e) {
+                        if may_have_reached(&e) {
+                            cache.unanswered.insert(key, Instant::now());
+                        } else {
                             cache.unanswered.remove(&key);
                         }
                         failure = Some(e.code().into());
@@ -664,6 +694,22 @@ impl Wf {
         out.held_total = held.len();
         let split = suggestions.len();
         let records = split + held.len();
+        let mut digest = Sha256::new();
+        for s in &suggestions {
+            digest.update(format!("s\u{0}{}\u{0}{}\u{0}", s.ids[0], s.ids[1]));
+        }
+        for h in &held {
+            digest.update(format!("h\u{0}{}\u{0}{}\u{0}{:?}\u{0}", h.ids[0], h.ids[1], h.why));
+        }
+        let cursor: String = digest.finalize().iter().take(8).map(|b| format!("{b:02x}")).collect();
+        if input.cursor.as_deref().is_some_and(|c| c != cursor) {
+            out.status = Status::Partial;
+            out.reason =
+                Some("the list changed since the first page; read again from the first page, without offset".into());
+            out.cursor = Some(cursor);
+            return Ok(out);
+        }
+        out.cursor = Some(cursor);
         let size = |k: usize| {
             let text = if k < split {
                 serde_json::to_string(&suggestions[k])
@@ -788,6 +834,7 @@ mod tests {
             findings: Vec::new(),
             timeout_ms: None,
             offset: None,
+            cursor: None,
         };
         let a = f("S1", "r1", Some(1), "the loop drops the last page");
         let b = f("S2", "r2", Some(2), "the last page is dropped by the loop");
