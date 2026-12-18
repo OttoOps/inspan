@@ -201,6 +201,7 @@ impl Wf {
         if th.status != "failed" || th.latest_run_id.as_ref() != Some(&o.run) || th.active_run_id.is_some() {
             bail!("{} ran again after its usage limit, so nothing was moved", o.title);
         }
+        let old_binding = self.store.link_get(old)?.filter(|l| !l.closed).map(|l| l.binding);
         let why = "is the member the thread stopped on";
         let held = self.store.pick_by_thread(old)?.and_then(|p| p.tags);
         let avoid = Avoid {
@@ -246,18 +247,22 @@ impl Wf {
         let link = f.link.clone();
         let summary = format!("moved {} from {} to {new} {}", o.title, o.instance_id, picked.summary());
         let resolution = format!("answered: move; {summary}");
+        let dispatch = self.store.lock_dispatch(old).await?;
         let rebound = self
             .store
-            .rebind(&Rebind {
-                old,
-                new: &new,
-                link: link.as_deref(),
-                board: BOARD,
-                card: card.map(|c| (c, resolution.as_str())),
-                pick: picked.seq,
-                summary: &summary,
-                at: &self.now(),
-            })
+            .rebind_checked(
+                &Rebind {
+                    old,
+                    new: &new,
+                    link: link.as_deref(),
+                    board: BOARD,
+                    card: card.map(|c| (c, resolution.as_str())),
+                    pick: picked.seq,
+                    summary: &summary,
+                    at: &self.now(),
+                },
+                Some(old_binding),
+            )
             .map_err(|e| {
                 anyhow!(
                     "forked {} as {new}, but moving its workflow links to the fork failed, \
@@ -265,6 +270,7 @@ impl Wf {
                     o.title
                 )
             })?;
+        drop(dispatch);
         let mut warnings = Vec::new();
         let resume = format!(
             "This thread is a fork of {}, which stopped on a usage limit on {}. It now runs on {}{}. \

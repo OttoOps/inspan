@@ -45,6 +45,8 @@ struct PersistedGraph {
     covered: Option<Vec<JiraRef>>,
     #[serde(default)]
     ticket_epoch: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    approvals: Option<u32>,
 }
 
 impl PersistedGraph {
@@ -58,6 +60,7 @@ impl PersistedGraph {
             open: sorted_refs(&r.open),
             covered: r.covered.as_ref().map(sorted_refs),
             ticket_epoch: r.ticket_epoch,
+            approvals: r.approvals,
         }
     }
 
@@ -90,6 +93,7 @@ struct Refreshed {
     started_at: i64,
     control_epoch: u64,
     ticket_epoch: u64,
+    approvals: Option<u32>,
     generation: u64,
     open: HashSet<JiraRef>,
     covered: Option<HashSet<JiraRef>>,
@@ -108,6 +112,7 @@ pub(crate) struct MapRead {
     pub(crate) graph: JiraMapGraph,
     pub(crate) control_epoch: u64,
     pub(crate) ticket_epoch: u64,
+    pub(crate) approvals: Option<u32>,
     pub(crate) generation: u64,
     open: HashSet<JiraRef>,
     covered: Option<HashSet<JiraRef>>,
@@ -115,7 +120,10 @@ pub(crate) struct MapRead {
 
 impl MapRead {
     pub(crate) fn last(&self, run: &FlowRun) -> bool {
-        if self.control_epoch != run.control_epoch || self.ticket_epoch != run.ticket_epoch {
+        if self.control_epoch != run.control_epoch
+            || self.ticket_epoch != run.ticket_epoch
+            || self.approvals != Some(run.approvals)
+        {
             return false;
         }
         let Some(covered) = &self.covered else { return false };
@@ -127,7 +135,10 @@ impl MapRead {
     }
 
     pub(crate) fn fresh_for_stall(&self, run: &FlowRun, id: &JiraRef) -> bool {
-        self.control_epoch == run.control_epoch && self.ticket_epoch == run.ticket_epoch && !self.open.contains(id)
+        self.control_epoch == run.control_epoch
+            && self.ticket_epoch == run.ticket_epoch
+            && self.approvals == Some(run.approvals)
+            && !self.open.contains(id)
     }
 }
 
@@ -330,6 +341,7 @@ impl MapRefresh {
                                 started_at: g.started_at,
                                 control_epoch: run.control_epoch,
                                 ticket_epoch: g.ticket_epoch,
+                                approvals: g.approvals,
                                 generation: saved.generation,
                                 open: g.open.iter().cloned().collect(),
                                 covered: g.covered.as_ref().map(|v| v.iter().cloned().collect()),
@@ -360,6 +372,7 @@ impl MapRefresh {
         epoch: u64,
         control_epoch: u64,
         ticket_epoch: u64,
+        approvals: Option<u32>,
         generation: u64,
         started: Instant,
         started_at: i64,
@@ -406,13 +419,14 @@ impl MapRefresh {
         let changed = st.graphs.get(&seq).is_none_or(|old| {
             old.control_epoch != control_epoch
                 || old.ticket_epoch != ticket_epoch
+                || old.approvals != approvals
                 || old.open != open
                 || old.covered != covered
                 || plan_view(&old.graph) != plan_view(&graph)
         });
         st.graphs.insert(
             seq,
-            Refreshed { graph, started, started_at, control_epoch, ticket_epoch, generation, open, covered },
+            Refreshed { graph, started, started_at, control_epoch, ticket_epoch, approvals, generation, open, covered },
         );
         Some((changed, st.persisted(seq, control_epoch)))
     }
@@ -502,6 +516,7 @@ impl MapRefresh {
                 graph: r.graph.clone(),
                 control_epoch: r.control_epoch,
                 ticket_epoch: r.ticket_epoch,
+                approvals: r.approvals,
                 generation: r.generation,
                 open: r.open.clone(),
                 covered: r.covered.clone(),
@@ -606,6 +621,7 @@ impl Wf {
         epoch: u64,
         control_epoch: u64,
         ticket_epoch: u64,
+        approvals: Option<u32>,
         generation: u64,
         started: Instant,
         started_at: i64,
@@ -647,6 +663,7 @@ impl Wf {
             epoch,
             control_epoch,
             ticket_epoch,
+            approvals,
             generation,
             started,
             started_at,
@@ -831,7 +848,7 @@ impl Wf {
                 return;
             }
         };
-        let (ticket_epoch, members, ticket_epoch_moved) =
+        let (ticket_epoch, approvals, members, ticket_epoch_moved) =
             match self.flow_runs().ok().and_then(|rs| rs.into_iter().find(|r| r.seq == seq)) {
                 Some(run) if run.state == RunState::Active && run.control_epoch == control_epoch => {
                     let st = self.map_refresh.state.lock().unwrap();
@@ -848,7 +865,7 @@ impl Wf {
                         .filter(|id| kept.as_ref().is_none_or(|k| k.contains(id)))
                         .collect();
                     let members = if current.is_empty() { members } else { current };
-                    (run.ticket_epoch, members, ticket_epoch_moved)
+                    (run.ticket_epoch, run.approvals, members, ticket_epoch_moved)
                 }
                 Some(run) => {
                     let next = (run.state == RunState::Active).then_some(run.control_epoch);
@@ -867,7 +884,17 @@ impl Wf {
                     "flow: listing open tickets before reading run-{seq}'s Jira map {} failed: {e:#}",
                     map.key
                 );
-                self.keep_map_read(seq, epoch, control_epoch, ticket_epoch, generation, started, started_at, None);
+                self.keep_map_read(
+                    seq,
+                    epoch,
+                    control_epoch,
+                    ticket_epoch,
+                    Some(approvals),
+                    generation,
+                    started,
+                    started_at,
+                    None,
+                );
                 return;
             }
         };
@@ -914,7 +941,17 @@ impl Wf {
                 None
             }
         };
-        if self.keep_map_read(seq, epoch, control_epoch, ticket_epoch, generation, started, started_at, graph) {
+        if self.keep_map_read(
+            seq,
+            epoch,
+            control_epoch,
+            ticket_epoch,
+            Some(approvals),
+            generation,
+            started,
+            started_at,
+            graph,
+        ) {
             self.flow_soon();
             self.kick_watcher();
         }
@@ -961,12 +998,14 @@ mod tests {
             started_at: 1_700_000_000,
             control_epoch: 1,
             ticket_epoch: 2,
+            approvals: Some(1),
             generation: 1,
             open: HashSet::new(),
             covered: None,
         };
         let wire = serde_json::to_string(&PersistedGraph::from_refreshed(&refreshed)).unwrap();
         let restored: PersistedGraph = serde_json::from_str(&wire).unwrap();
+        assert_eq!(restored.approvals, Some(1));
         let hydrated = restored.into_graph();
         assert_eq!(hydrated.unsure, graph.unsure);
         assert!(!map_read_in_full(&hydrated));

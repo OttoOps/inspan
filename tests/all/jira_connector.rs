@@ -585,6 +585,7 @@ async fn an_answered_or_dropped_request_takes_its_queued_wake_with_it() {
         queued: T0.into(),
         allow_closed: false,
         target_binding: None,
+        target_map: None,
         client_request_id: None,
         map_terminal_seq: None,
     };

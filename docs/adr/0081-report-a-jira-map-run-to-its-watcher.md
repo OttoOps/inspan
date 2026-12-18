@@ -41,15 +41,24 @@ Chosen option 1.
   `epic_offer_on_join` also verifies live map identity inside one transaction
   that consumes the offer and either enqueues a bound start wake or raises the
   offer card and sets the gate, and `close_spent_run_card` uses
-  `waiting_resolve_telling_bound` to verify identity and bind spent-card
-  wakes). Queued map wakes carry `outbox.target_binding` and a persisted
-  `outbox.client_request_id` (known legacy board-sent map wakes in pre-upgrade
-  databases are migrated with verified site+key and a persisted request ID, or
-  deleted if mismatched), `wf::bind`, `offer_epic_run`, board `close_ticket`,
-  watcher self-handoff, and `flush_outbox` serialize on the cross-process
-  recipient dispatch lock, `flush_outbox` re-checks `target_binding` right
-  before sending and sends idempotent bound wakes individually with their
-  persisted `clientRequestId`, and `wf.adopt` never retargets bound wakes.
+  `waiting_resolve_telling_bound` to read the live card target, reject if an
+  open run holds the map, verify identity, and bind spent-card wakes inside one
+  transaction). Queued map wakes carry `outbox.target_binding`,
+  `outbox.target_map`, and a persisted `outbox.client_request_id` (known legacy
+  board-sent start wakes in pre-upgrade databases are migrated via
+  `parse_issue` with verified site+key and a persisted request ID, while
+  mismatched, bare-key, or site-less spent-card wakes are deleted). Start wakes
+  and offer-card resolution commit inside `flow_run_add_map` and
+  `flow_run_edit_map_with_card`, and terminal offer-card resolution commits
+  inside `flow_run_finish_map` and `flow_run_cancel_map` so late reports never
+  close a newer offer card. `wf::bind`, `offer_epic_run`, `move_thread`, board
+  `close_ticket`, watcher self-handoff, and `flush_outbox` serialize on the
+  cross-process recipient dispatch lock, `flush_outbox` re-checks both
+  `target_binding` and `target_map` against live tracker routing right before
+  sending and sends idempotent bound wakes individually with their persisted
+  `clientRequestId`, `rebind_checked` validates the moved link's binding and
+  migrates `FlowRun.mapNotices` to the fork in the same transaction, and
+  `wf.adopt` never retargets bound wakes.
   `tell_late_watchers`, `late_notice_on_join`, and durable `board_tick`
   recovery (`deliver_unheard_map_runs`) ensure an unheard finish, cancel, or
   pending active decision reaches a watcher across restarts and late joins,
@@ -64,9 +73,11 @@ Chosen option 1.
   - `Store::flow_run_tell_map` runs in one `IMMEDIATE` SQLite transaction that
     reads live open board links, validates the run's `control_epoch`,
     `approvals`, the read's `ticket_epoch`, and the `map_refresh` generation,
-    resolves matching offer cards when requested, records notice signatures,
-    and inserts `msgs` and bound `outbox` rows together; the caller flushes the
-    outbox afterward. Both `wf.flow.retry` and `wf.flow.drop` bump
+    records notice signatures, and inserts `msgs` and bound `outbox` rows
+    together; the caller flushes the outbox afterward. `map_refresh` persists
+    `approvals` alongside `ticket_epoch` on each graph so stale graphs from an
+    earlier approval never pair with a newly approved run at start, during
+    planning, or on cancel. Both `wf.flow.retry` and `wf.flow.drop` bump
     `ticket_epoch` to fence stale concurrent planners.
   - Terminal reports keep `unheard = true` until `outbox_ack_delivered` commits
     T3 acceptance, deduplicating live pending terminal rows directly from
@@ -100,12 +111,12 @@ Chosen option 1.
   persists `unheard = true`, `mapOutcomes` (every approved child plus
   `mapRemoved`), and `mapExcluded` (unconfirmed, contradictory-parent, `inRun`,
   other outside children, and map-level ambiguous references). On cancel,
-  `flow_run_cancel_map` validates `control_epoch`, `ticket_epoch`, and refresh
-  generation inside the cancel transaction, requires post-close child evidence
-  before confirming a terminal or stalled status, otherwise labels Jira status
-  explicitly as unverified or unknown (with last-observed time when known), and
-  includes known outside candidates plus an incomplete-inventory notice when
-  no fresh full read was available.
+  `flow_run_cancel_map` validates `control_epoch`, `ticket_epoch`, `approvals`,
+  and refresh generation inside the cancel transaction, requires post-close
+  child evidence before confirming a terminal or stalled status, otherwise
+  labels Jira status explicitly as unverified or unknown (with last-observed
+  time when known), and includes known outside candidates plus an
+  incomplete-inventory notice when no fresh full read was available.
 - **`inspan-ticket` watcher procedure.** `skills/inspan-ticket/SKILL.md` adds
   `### Jira map runs` beside `### Epic runs`, covering offer/answer, watching
   and answering connector read requests, keeping one `map_decision` gate open
@@ -132,7 +143,7 @@ repeats already-seen decisions.
   issue's thread.
 - Bad: `FlowRun` JSON rows carry four additional internal fields
   (`mapNotices`, `mapOutcomes`, `mapExcluded`, `mapRemoved`) stripped from
-  public summaries, and `outbox` carries three optional columns
-  (`target_binding`, `client_request_id`, `map_terminal_seq`).
+  public summaries, and `outbox` carries four optional columns
+  (`target_binding`, `target_map`, `client_request_id`, `map_terminal_seq`).
 - Neutral: `inspan-ticket` launch briefs and spent-card notices for Jira maps
   now point directly to `"Jira map runs"` while GitHub epics keep `"Epic runs"`.
