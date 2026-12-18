@@ -539,6 +539,7 @@ pub struct Wf {
     pub(crate) launching: Mutex<std::collections::HashSet<String>>,
     pub(crate) pending_theme_archives: Mutex<std::collections::HashSet<String>>,
     pub(crate) resend_scans: Mutex<HashMap<String, crate::board::ResendScan>>,
+    pub(crate) intent_scans: Mutex<HashMap<String, crate::map_run::IntentScan>>,
     pub(crate) claim_seq: AtomicU64,
     pub(crate) epic_preview_ms: AtomicU64,
     pub(crate) triage_lock: tokio::sync::Mutex<()>,
@@ -754,6 +755,7 @@ impl Wf {
             launching: Mutex::new(std::collections::HashSet::new()),
             pending_theme_archives: Mutex::new(std::collections::HashSet::new()),
             resend_scans: Mutex::new(HashMap::new()),
+            intent_scans: Mutex::new(HashMap::new()),
             claim_seq: AtomicU64::new(0),
             epic_preview_ms: AtomicU64::new(crate::board::EPIC_PREVIEW.as_millis() as u64),
             triage_lock: tokio::sync::Mutex::new(()),
@@ -1486,97 +1488,105 @@ impl Wf {
         let launch_id = launch_id.as_deref();
         let live_project = self.live_of(me).and_then(|v| v["project"].as_str().map(String::from));
         let requested_id = launch_id.or(a.launch_id.as_deref());
-        let bound = self.store.link_bind_launched(me, clear, requested_id, launched_by, |current, launch| {
-            if auto && let Some(l) = current.as_ref().filter(|l| !l.closed) {
-                return Bind::Kept(l.clone());
-            }
-            let binding = current.as_ref().map_or(1, |l| l.binding.wrapping_add(1));
-            let old = current.filter(|l| l.parent == a.parent);
-            let identity = given.clone().or(launch.map(|p| p.identity.clone()).unwrap_or_default()).or(match &old {
-                Some(o) => o.identity.clone(),
-                None => reserved.clone(),
-            });
-            let brief = launch
-                .and_then(|p| p.brief.clone())
-                .or_else(|| reserved_brief.clone())
-                .or_else(|| old.as_ref().and_then(|o| o.brief.clone()));
-            let profile =
-                given_profile.clone().or_else(|| launch.and_then(|p| p.profile.clone())).or_else(|| match &old {
-                    Some(o) => o.profile.clone(),
-                    None => reserved_profile.clone(),
+        let bound = self.store.link_bind_launched_jira(
+            me,
+            clear,
+            requested_id,
+            launched_by,
+            |ln| self.jira_ticket(ln.identity.issue.as_deref().unwrap_or(&ln.label)).map(|id| (id, now.clone())),
+            |current, launch| {
+                if auto && let Some(l) = current.as_ref().filter(|l| !l.closed) {
+                    return Bind::Kept(l.clone());
+                }
+                let binding = current.as_ref().map_or(1, |l| l.binding.wrapping_add(1));
+                let old = current.filter(|l| l.parent == a.parent);
+                let identity =
+                    given.clone().or(launch.map(|p| p.identity.clone()).unwrap_or_default()).or(match &old {
+                        Some(o) => o.identity.clone(),
+                        None => reserved.clone(),
+                    });
+                let brief = launch
+                    .and_then(|p| p.brief.clone())
+                    .or_else(|| reserved_brief.clone())
+                    .or_else(|| old.as_ref().and_then(|o| o.brief.clone()));
+                let profile =
+                    given_profile.clone().or_else(|| launch.and_then(|p| p.profile.clone())).or_else(|| match &old {
+                        Some(o) => o.profile.clone(),
+                        None => reserved_profile.clone(),
+                    });
+                let continuing = old.as_ref().filter(|o| {
+                    !auto
+                        && o.role == a.role
+                        && a.launch_id.as_ref().is_none_or(|id| Some(id) == o.launch_id.as_ref())
+                        && crate::board::identities_compatible(&o.identity, &identity)
                 });
-            let continuing = old.as_ref().filter(|o| {
-                !auto
-                    && o.role == a.role
-                    && a.launch_id.as_ref().is_none_or(|id| Some(id) == o.launch_id.as_ref())
-                    && crate::board::identities_compatible(&o.identity, &identity)
-            });
-            let provisional = !clear && continuing.is_some_and(|o| o.auto_init == Some(true));
-            let model_overrides = launch
-                .map(|p| p.launch.model_overrides.clone())
-                .or(reserved_models)
-                .or_else(|| continuing.map(|o| o.model_overrides.clone()))
-                .unwrap_or_default();
-            let mut link = Link {
-                child: me.into(),
-                parent: a.parent.clone(),
-                label: launch.filter(|_| auto).map(|p| p.label.clone()).unwrap_or_else(|| a.label.clone()),
-                role: a.role.clone(),
-                parent_role,
-                params,
-                link: link_url.or_else(|| old.as_ref().and_then(|o| o.link.clone())),
-                opened: old.as_ref().map(|o| o.opened.clone()).unwrap_or_else(|| now.clone()),
-                opened_seq: None,
-                pr_checked: old.as_ref().and_then(|o| o.pr_checked.clone()),
-                adopted_from: old.as_ref().map(|o| o.adopted_from.clone()).unwrap_or_default(),
-                last_up: now.clone(),
-                last_seen: None,
-                last_nudge: None,
-                nudges: 0,
-                escalated: false,
-                escalation: None,
-                reported: old.as_ref().filter(|_| !auto).map(|o| o.reported.clone()).unwrap_or_default(),
-                gate: old.as_ref().filter(|_| !auto).and_then(|o| o.gate.clone()),
-                gate_since: old.as_ref().filter(|_| !auto).and_then(|o| o.gate_since.clone()),
-                gate_pr: old.as_ref().filter(|_| !auto).and_then(|o| o.gate_pr.clone()),
-                worker_gate_pr: old.as_ref().filter(|_| !auto).and_then(|o| o.worker_gate_pr.clone()),
-                closed: false,
-                closed_at: None,
-                closed_how: None,
-                closed_repo: None,
-                issue_missing: false,
-                close_order: 0,
-                binding,
-                parent_binding: None,
-                unread: old.as_ref().map(|o| o.unread.clone()).unwrap_or_default(),
-                bad_run: None,
-                failed_runs: 0,
-                busy_since: None,
-                busy_run: None,
-                settled_at: None,
-                restored_at: None,
-                base: Default::default(),
-                project: project
-                    .or_else(|| launch.and_then(|p| p.project.clone()))
-                    .or_else(|| old.as_ref().and_then(|o| o.project.clone()))
-                    .or(live_project),
-                paused_at: old.as_ref().filter(|_| !auto).and_then(|o| o.paused_at.clone()),
-                identity,
-                brief,
-                pr: old.as_ref().and_then(|o| o.pr.clone()),
-                profile,
-                launch_id: launch_id
-                    .map(String::from)
-                    .or_else(|| launch.and_then(|p| p.launch_id.clone()))
-                    .or_else(|| old.as_ref().and_then(|o| o.launch_id.clone())),
-                model_overrides,
-                auto_init: Some(auto || provisional),
-            };
-            if provisional && !rows.iter().any(|p| crate::board::provisional_models(&link, p)) {
-                link.auto_init = Some(false);
-            }
-            Bind::Saved(link)
-        })?;
+                let provisional = !clear && continuing.is_some_and(|o| o.auto_init == Some(true));
+                let model_overrides = launch
+                    .map(|p| p.launch.model_overrides.clone())
+                    .or(reserved_models)
+                    .or_else(|| continuing.map(|o| o.model_overrides.clone()))
+                    .unwrap_or_default();
+                let mut link = Link {
+                    child: me.into(),
+                    parent: a.parent.clone(),
+                    label: launch.filter(|_| auto).map(|p| p.label.clone()).unwrap_or_else(|| a.label.clone()),
+                    role: a.role.clone(),
+                    parent_role,
+                    params,
+                    link: link_url.or_else(|| old.as_ref().and_then(|o| o.link.clone())),
+                    opened: old.as_ref().map(|o| o.opened.clone()).unwrap_or_else(|| now.clone()),
+                    opened_seq: None,
+                    pr_checked: old.as_ref().and_then(|o| o.pr_checked.clone()),
+                    adopted_from: old.as_ref().map(|o| o.adopted_from.clone()).unwrap_or_default(),
+                    last_up: now.clone(),
+                    last_seen: None,
+                    last_nudge: None,
+                    nudges: 0,
+                    escalated: false,
+                    escalation: None,
+                    reported: old.as_ref().filter(|_| !auto).map(|o| o.reported.clone()).unwrap_or_default(),
+                    gate: old.as_ref().filter(|_| !auto).and_then(|o| o.gate.clone()),
+                    gate_since: old.as_ref().filter(|_| !auto).and_then(|o| o.gate_since.clone()),
+                    gate_pr: old.as_ref().filter(|_| !auto).and_then(|o| o.gate_pr.clone()),
+                    worker_gate_pr: old.as_ref().filter(|_| !auto).and_then(|o| o.worker_gate_pr.clone()),
+                    closed: false,
+                    closed_at: None,
+                    closed_how: None,
+                    closed_repo: None,
+                    issue_missing: false,
+                    close_order: 0,
+                    binding,
+                    parent_binding: None,
+                    unread: old.as_ref().map(|o| o.unread.clone()).unwrap_or_default(),
+                    bad_run: None,
+                    failed_runs: 0,
+                    busy_since: None,
+                    busy_run: None,
+                    settled_at: None,
+                    restored_at: None,
+                    base: Default::default(),
+                    project: project
+                        .or_else(|| launch.and_then(|p| p.project.clone()))
+                        .or_else(|| old.as_ref().and_then(|o| o.project.clone()))
+                        .or(live_project),
+                    paused_at: old.as_ref().filter(|_| !auto).and_then(|o| o.paused_at.clone()),
+                    identity,
+                    brief,
+                    pr: old.as_ref().and_then(|o| o.pr.clone()),
+                    profile,
+                    launch_id: launch_id
+                        .map(String::from)
+                        .or_else(|| launch.and_then(|p| p.launch_id.clone()))
+                        .or_else(|| old.as_ref().and_then(|o| o.launch_id.clone())),
+                    model_overrides,
+                    auto_init: Some(auto || provisional),
+                };
+                if provisional && !rows.iter().any(|p| crate::board::provisional_models(&link, p)) {
+                    link.auto_init = Some(false);
+                }
+                Bind::Saved(link)
+            },
+        )?;
         drop(binding_guard);
         self.store.pending_mark_linked(me)?;
         let ln = match bound {
@@ -1604,7 +1614,6 @@ impl Wf {
             );
         }
         self.note_run_watcher(&ln).await;
-        self.note_jira_ticket_opened(&ln);
         if let Err(e) = self.late_notice_on_join(&ln) {
             tracing::warn!("{} joined, but checking for a finished run's notice failed: {e:#}", ln.label);
         }
@@ -2024,27 +2033,34 @@ impl Wf {
             }
         }
         let purge = !self.sentinel(Sentinel::OutboxNoPurge);
-        let (close, dropped) = self.store.save_ticket_close(ln, purge, |ln, current, children| {
-            if current.identity.issue != resolved.original_issue || ln.identity.issue != current.identity.issue {
-                return None;
-            }
-            if current.identity.issue.is_none() {
-                if Some(CloseEvidence::new(current, view, &children)) != resolved.evidence {
+        let jira_id =
+            (ln.parent == BOARD).then(|| self.jira_ticket(ln.identity.issue.as_deref().unwrap_or(&ln.label))).flatten();
+        let close_now = self.now();
+        let (close, dropped) = self.store.save_ticket_close_jira(
+            ln,
+            purge,
+            jira_id.as_ref().map(|id| (id, close_now.as_str())),
+            |ln, current, children| {
+                if current.identity.issue != resolved.original_issue || ln.identity.issue != current.identity.issue {
                     return None;
                 }
-                ln.identity.issue = resolved.issue;
-                ln.closed_repo = resolved.closed_repo;
-                ln.issue_missing = resolved.issue_missing;
-            }
-            if ln.identity.issue.is_some() {
-                ln.identity.issue_node = current.identity.issue_node.clone().or(resolved.node);
-            }
-            TicketClose::new(ln, resolved.worker_issue)
-        })?;
+                if current.identity.issue.is_none() {
+                    if Some(CloseEvidence::new(current, view, &children)) != resolved.evidence {
+                        return None;
+                    }
+                    ln.identity.issue = resolved.issue;
+                    ln.closed_repo = resolved.closed_repo;
+                    ln.issue_missing = resolved.issue_missing;
+                }
+                if ln.identity.issue.is_some() {
+                    ln.identity.issue_node = current.identity.issue_node.clone().or(resolved.node);
+                }
+                TicketClose::new(ln, resolved.worker_issue)
+            },
+        )?;
         if dropped > 0 {
             self.reach.hit(ReachPoint::OutboxHeldThenClosed);
         }
-        self.note_jira_ticket_closed(ln);
         Ok(close)
     }
 

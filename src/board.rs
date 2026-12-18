@@ -1233,7 +1233,16 @@ fn config_moved(seen: &ConfigSeen) -> bool {
 enum Dispatch {
     Launched(Launched),
     Refused(String),
+    MapMoved(String),
     Unconfirmed(String),
+}
+
+struct DispatchMark {
+    request_id: String,
+    namespace: Option<String>,
+    held: bool,
+    map_moved: Option<String>,
+    checked: bool,
 }
 
 impl Dispatch {
@@ -1632,7 +1641,7 @@ pub(crate) struct Prelaunch<'a> {
     new_issue_seq: Option<i64>,
     report_check: Option<crate::issues::ReportLaunchCheck>,
     require_open: bool,
-    launch_id: Option<String>,
+    map_guard: Option<crate::store::MapLaunchGuard>,
     client_request_id: Option<String>,
 }
 
@@ -1658,13 +1667,13 @@ impl<'a> Prelaunch<'a> {
             new_issue_seq: None,
             report_check: None,
             require_open: false,
-            launch_id: None,
+            map_guard: None,
             client_request_id: None,
         }
     }
 
-    pub(crate) fn with_launch_ids(self, launch_id: String, client_request_id: String) -> Self {
-        Self { launch_id: Some(launch_id), client_request_id: Some(client_request_id), ..self }
+    pub(crate) fn with_map_guard(self, guard: crate::store::MapLaunchGuard, client_request_id: String) -> Self {
+        Self { map_guard: Some(guard), client_request_id: Some(client_request_id), ..self }
     }
 
     pub(crate) fn for_report(self, seq: i64, require_open: bool) -> Self {
@@ -5248,7 +5257,7 @@ impl Wf {
                 pre.new_issue_seq,
                 pre.report_check.as_ref(),
                 pre.require_open,
-                pre.launch_id,
+                pre.map_guard,
                 pre.client_request_id,
             )
             .await?
@@ -5718,7 +5727,7 @@ impl Wf {
         new_issue_seq: Option<i64>,
         report_check: Option<&crate::issues::ReportLaunchCheck>,
         require_open: bool,
-        preset_launch_id: Option<String>,
+        map_guard: Option<crate::store::MapLaunchGuard>,
         preset_request_id: Option<String>,
     ) -> Result<std::result::Result<(tokio::sync::MutexGuard<'a, ()>, String, String, Launching<'a>), Unreserved>> {
         let params = self.config().link_params("overseer", "ticket")?;
@@ -5797,7 +5806,7 @@ impl Wf {
         {
             return Ok(Err(Unreserved::TargetChanged { why, node_moved }));
         }
-        let launch_id = preset_launch_id.unwrap_or_else(random_id);
+        let launch_id = map_guard.as_ref().map(|g| g.intent_launch_id.clone()).unwrap_or_else(random_id);
         let client_request_id = preset_request_id.unwrap_or_else(|| format!("inspan-board-{}", random_id()));
         let row = Pending {
             parent: BOARD.into(),
@@ -5819,6 +5828,7 @@ impl Wf {
                 client_request_id: Some(client_request_id),
                 new_issue_seq,
                 require_open,
+                map_run: map_guard.clone(),
                 ..Default::default()
             },
             launch_id: Some(launch_id.clone()),
@@ -5832,7 +5842,13 @@ impl Wf {
                 }
                 let _ = swap.dropped.set(dropped);
             }
-            None => self.store.pending_put(&row)?,
+            None => match &map_guard {
+                Some(guard) => match self.store.pending_put_map_guard(&row, guard, &self.now())? {
+                    crate::store::MapReserve::Reserved => {}
+                    crate::store::MapReserve::Stale(why) => return Ok(Err(Unreserved::Launching(why))),
+                },
+                None => self.store.pending_put(&row)?,
+            },
         }
         let busy = Launching::adopt(self, board_launch_key(&label));
         if let Some(id) = own.claim {
@@ -5866,15 +5882,16 @@ impl Wf {
             interaction_mode: None,
             client_request_id: None,
         });
-        let (request_id, dispatch_namespace, held, overridden) = self.mark_dispatching_locked(
-            &lock_guard,
-            label,
-            launch.as_mut(),
-            resolved.pick_hold(),
-            after,
-            seen,
-            require_open,
-        )?;
+        let DispatchMark { request_id, namespace: dispatch_namespace, held, map_moved, checked: checked_dispatch } =
+            self.mark_dispatching_locked(
+                &lock_guard,
+                label,
+                launch.as_mut(),
+                resolved.pick_hold(),
+                after,
+                seen,
+                require_open,
+            )?;
         drop(lock_guard);
         self.changed();
         tracing::info!(
@@ -5886,7 +5903,8 @@ impl Wf {
         let dispatched = std::time::Instant::now();
         let dispatch = match &launch {
             _ if !held => Dispatch::Refused(CONFIG_MOVED.into()),
-            Some(launch) if overridden => self.dispatch_override(label, &request_id, launch).await,
+            _ if map_moved.is_some() => Dispatch::MapMoved(map_moved.unwrap_or_default()),
+            Some(launch) if checked_dispatch => self.dispatch_override(label, &request_id, launch).await,
             Some(launch) => Dispatch::of(self.harness().launch_thread(launch).await),
             None => Dispatch::Refused(model.err().map(|e| e.to_string()).unwrap_or_default()),
         };
@@ -5897,7 +5915,7 @@ impl Wf {
             }
             Dispatch::Unconfirmed(why) => {
                 resolved.keep_pick();
-                if !overridden && self.harness().launch_namespace() != dispatch_namespace {
+                if !checked_dispatch && self.harness().launch_namespace() != dispatch_namespace {
                     self.clear_launch_namespace(label, Some(&request_id)).await;
                 }
                 tracing::warn!(
@@ -5913,6 +5931,36 @@ impl Wf {
                     "label": label,
                     "clientRequestId": request_id,
                     "error": unconfirmed_text(label, &why),
+                })));
+            }
+            Dispatch::MapMoved(why) => {
+                tracing::info!(
+                    label,
+                    t3_ms = dispatched.elapsed().as_millis() as u64,
+                    "launch of {label}: map run moved before dispatch, rolling back its pending reservation: {why}"
+                );
+                let retired = {
+                    let _g = self.lock.lock().await;
+                    let row = self.store.pending_all().ok().and_then(|all| {
+                        all.into_iter().find(|p| {
+                            p.parent == BOARD
+                                && p.label == label
+                                && p.launch.client_request_id.as_deref() == Some(request_id.as_str())
+                        })
+                    });
+                    let restore_seq = row.as_ref().and_then(|p| self.report_seq_to_restore(p));
+                    self.store.pending_refund_with_map(BOARD, label, Some(&request_id), restore_seq, None, &self.now())
+                };
+                if let Err(e) = retired {
+                    tracing::warn!(label, "launch of {label}: rolling back its pending reservation failed: {e:#}");
+                }
+                self.changed();
+                return Ok(Err(json!({
+                    "ok": false,
+                    "retryable": true,
+                    "mapRunMoved": true,
+                    "label": label,
+                    "error": why,
                 })));
             }
             Dispatch::Refused(why) => {
@@ -5931,7 +5979,7 @@ impl Wf {
                         })
                     });
                     let restore_seq = row.as_ref().and_then(|p| self.report_seq_to_restore(p));
-                    self.store.pending_refund_with_report(BOARD, label, Some(&request_id), restore_seq)
+                    self.store.pending_refund_with_map(BOARD, label, Some(&request_id), restore_seq, None, &self.now())
                 };
                 match retired {
                     Ok(true) => {
@@ -6004,15 +6052,57 @@ impl Wf {
     }
 
     async fn dispatch_override(&self, label: &str, request_id: &str, launch: &Launch) -> Dispatch {
-        let mut before = |ns: Option<String>, expected: Option<String>| {
-            self.store.pending_launch_target(label, request_id, ns.as_deref(), expected.as_deref()).unwrap_or_else(
-                |e| {
-                    tracing::warn!(label, "recording the launch target failed: {e:#}");
-                    false
-                },
-            )
+        let mut map_moved: Option<String> = None;
+        let now = self.now();
+        let mut before = |ns: Option<String>, expected: Option<String>| match self.store.pending_launch_target(
+            label,
+            request_id,
+            ns.as_deref(),
+            expected.as_deref(),
+            &now,
+        ) {
+            Ok(crate::store::LaunchTargetCommit::Ready) => true,
+            Ok(crate::store::LaunchTargetCommit::Refused(why)) => {
+                map_moved = Some(why);
+                false
+            }
+            Ok(crate::store::LaunchTargetCommit::Gone) => false,
+            Err(e) => {
+                tracing::warn!(label, "recording the launch target failed: {e:#}");
+                false
+            }
         };
-        Dispatch::of(self.harness().launch_checked(launch, &mut before).await)
+        let res = self.harness().launch_checked(launch, &mut before).await;
+        if let Some(why) = map_moved {
+            return Dispatch::MapMoved(why);
+        }
+        Dispatch::of(res)
+    }
+
+    fn map_run_guard_refusal(&self, guard: &crate::store::MapLaunchGuard) -> Option<String> {
+        let raw = match self.store.flow_run_get(guard.run_seq) {
+            Ok(Some(raw)) => raw,
+            Ok(None) => return Some(format!("flow run run-{} is gone", guard.run_seq)),
+            Err(e) => {
+                tracing::warn!("flow: checking run-{} before dispatch failed: {e:#}", guard.run_seq);
+                return None;
+            }
+        };
+        let Ok(mut run) = serde_json::from_str::<crate::flow_run::FlowRun>(&raw) else {
+            return Some(format!("flow run run-{} is unreadable", guard.run_seq));
+        };
+        run.seq = guard.run_seq;
+        if run.state != crate::flow_run::RunState::Active || run.control_epoch != guard.control_epoch {
+            return Some(format!("flow run {} was paused, cancelled, or changed before launch", run.id()));
+        }
+        let wanted = crate::jira::JiraRef { site: guard.child_site.clone(), key: guard.child_key.clone() };
+        let Some(member) = run.jira.iter().find(|m| m.id() == wanted) else {
+            return Some(format!("{} is no longer in flow run {}", guard.child_key, run.id()));
+        };
+        if !member.intent.as_ref().is_some_and(|i| i.launch_id == guard.intent_launch_id) {
+            return Some(format!("{}'s launch intent changed before launch", guard.child_key));
+        }
+        None
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -6025,7 +6115,7 @@ impl Wf {
         after: &AfterLaunch,
         seen: Option<&ConfigSeen>,
         require_open: bool,
-    ) -> Result<(String, Option<String>, bool, bool)> {
+    ) -> Result<DispatchMark> {
         let mut p = self
             .store
             .pending_all()?
@@ -6033,13 +6123,33 @@ impl Wf {
             .find(|p| p.parent == BOARD && p.label == label)
             .ok_or_else(|| anyhow!("launch of {label}: its reservation is gone, so nothing was launched"))?;
         let request_id = p.launch.client_request_id.clone().unwrap_or_else(|| format!("inspan-board-{}", random_id()));
+        let checked_dispatch = !p.launch.model_overrides.is_empty() || p.launch.map_run.is_some();
         let _config = match seen {
             Some(seen) => match self.config_lock.try_lock() {
                 Ok(held) if !config_moved(seen) => Some(held),
-                _ => return Ok((request_id, None, false, false)),
+                _ => {
+                    return Ok(DispatchMark {
+                        request_id,
+                        namespace: None,
+                        held: false,
+                        map_moved: None,
+                        checked: checked_dispatch,
+                    });
+                }
             },
             None => None,
         };
+        if let Some(guard) = p.launch.map_run.as_ref()
+            && let Some(why) = self.map_run_guard_refusal(guard)
+        {
+            return Ok(DispatchMark {
+                request_id,
+                namespace: None,
+                held: true,
+                map_moved: Some(why),
+                checked: checked_dispatch,
+            });
+        }
         let launch_namespace = self.harness().launch_namespace();
         let request = match launch {
             Some(launch) => {
@@ -6053,7 +6163,7 @@ impl Wf {
             client_request_id: Some(request_id.clone()),
             launch_namespace: launch_namespace.clone(),
             expected_thread: None,
-            awaiting_post: !p.launch.model_overrides.is_empty(),
+            awaiting_post: checked_dispatch,
             worker_parent_binding: None,
             model_overrides: p.launch.model_overrides,
             request,
@@ -6061,9 +6171,16 @@ impl Wf {
             after: (!after.is_empty()).then(|| after.clone()),
             new_issue_seq: after.new_issue_seq,
             require_open,
+            map_run: p.launch.map_run,
         };
         self.store.pending_put(&p)?;
-        Ok((request_id, launch_namespace, true, !p.launch.model_overrides.is_empty()))
+        Ok(DispatchMark {
+            request_id,
+            namespace: launch_namespace,
+            held: true,
+            map_moved: None,
+            checked: checked_dispatch,
+        })
     }
 
     async fn clear_launch_namespace(&self, label: &str, request_id: Option<&str>) {
@@ -6206,6 +6323,8 @@ impl Wf {
                 LaunchAfter { label: label.to_string(), project: reserved.project.clone(), after, attempts: 0 };
             self.store.launch_after_put(thread, &queued)?;
         }
+        let jira = self.jira_ticket(reserved.identity.issue.as_deref().unwrap_or(&reserved.label));
+        let now = self.now();
         if let Some(mut ln) = early {
             ln.model_overrides = reserved.launch.model_overrides;
             ln.label = label.to_string();
@@ -6220,7 +6339,7 @@ impl Wf {
             if ln.profile.is_none() {
                 ln.profile = reserved.profile;
             }
-            return self.store.adopt_launch(&ln, request_id);
+            return self.store.adopt_launch_jira(&ln, request_id, jira.as_ref().map(|id| (id, now.as_str())));
         }
         let mut p = reserved;
         p.thread = Some(thread.to_string());
@@ -6233,7 +6352,7 @@ impl Wf {
             require_open: p.launch.require_open,
             ..Default::default()
         };
-        self.store.pending_put(&p)?;
+        self.store.pending_bind_thread(&p, jira.as_ref().map(|id| (id, now.as_str())))?;
         Ok(true)
     }
 
@@ -6271,7 +6390,8 @@ impl Wf {
                 match p.launch.stage {
                     Some(LaunchStage::Preparing) if !self.launching_set().contains(&key) => {
                         let restore_seq = self.report_seq_to_restore(&p);
-                        self.store.pending_remove_with_report(BOARD, &p.label, restore_seq)?;
+                        let now = self.now();
+                        self.store.pending_remove_with_map(BOARD, &p.label, restore_seq, None, Some(&now))?;
                         stale.push(p);
                     }
                     Some(LaunchStage::Dispatching) if p.launch.request.is_some() => {
@@ -6505,7 +6625,8 @@ impl Wf {
                     }
                     _ => None,
                 };
-                if matches!(github_check, None | Some(NodeAtSlug::Same)) && p.launch.model_overrides.is_empty() {
+                let guarded = !p.launch.model_overrides.is_empty() || p.launch.map_run.is_some();
+                if matches!(github_check, None | Some(NodeAtSlug::Same)) && !guarded {
                     Dispatch::of(self.harness().launch_thread(launch).await)
                 } else {
                     let existing = if p.launch.awaiting_post {
@@ -6528,6 +6649,7 @@ impl Wf {
                                 Some(NodeAtSlug::Moved(why)) => Some(why),
                                 Some(NodeAtSlug::Same) | None => None,
                             };
+                            let map_moved = p.launch.map_run.as_ref().and_then(|g| self.map_run_guard_refusal(g));
                             let refusal = if let Some(why) = moved {
                                 Some(why)
                             } else if p.launch.model_overrides.is_empty() {
@@ -6543,17 +6665,29 @@ impl Wf {
                                     }
                                 }
                             };
-                            match (refusal, miss) {
-                                (Some(why), ExistingLaunch::UnverifiedMiss(reason)) => {
+                            match (map_moved, refusal, miss) {
+                                (Some(why), _, ExistingLaunch::UnverifiedMiss(reason)) => {
+                                    tracing::warn!(label, request = %request_id, "deferring map rollback of {label}: {why}, {reason}");
+                                    return;
+                                }
+                                (Some(why), _, _) => Dispatch::MapMoved(why),
+                                (None, Some(why), ExistingLaunch::UnverifiedMiss(reason)) => {
                                     tracing::warn!(label, request = %request_id, "deferring refund of {label}: {why}, {reason}");
                                     return;
                                 }
-                                (Some(why), _) => Dispatch::Refused(why),
-                                (None, _) if p.launch.awaiting_post => {
+                                (None, Some(why), _) => Dispatch::Refused(why),
+                                (None, None, _) if p.launch.awaiting_post => {
                                     self.dispatch_override(label, &request_id, launch).await
                                 }
-                                (None, _) => {
+                                (None, None, _) => {
+                                    let mut guard_moved: Option<String> = None;
                                     let mut same_target = |ns: Option<String>, expected: Option<String>| {
+                                        if let Some(guard) = p.launch.map_run.as_ref()
+                                            && let Some(why) = self.map_run_guard_refusal(guard)
+                                        {
+                                            guard_moved = Some(why);
+                                            return false;
+                                        }
                                         ns.is_some()
                                             && ns == p.launch.launch_namespace
                                             && p.launch
@@ -6561,7 +6695,12 @@ impl Wf {
                                                 .as_ref()
                                                 .is_none_or(|id| Some(id) == expected.as_ref())
                                     };
-                                    Dispatch::of(self.harness().launch_checked(launch, &mut same_target).await)
+                                    let res = self.harness().launch_checked(launch, &mut same_target).await;
+                                    if let Some(why) = guard_moved {
+                                        Dispatch::MapMoved(why)
+                                    } else {
+                                        Dispatch::of(res)
+                                    }
                                 }
                             }
                         }
@@ -6621,14 +6760,34 @@ impl Wf {
                 );
                 self.changed();
             }
+            Dispatch::MapMoved(why) => {
+                self.clear_resend_scan(&p);
+                tracing::info!(label, request = %request_id, "launch of {label}: map run moved before resend, rolling back: {why}");
+                let retired = {
+                    let _g = self.lock.lock().await;
+                    let restore_seq = self.report_seq_to_restore(&p);
+                    self.store.pending_refund_with_map(
+                        BOARD,
+                        label,
+                        p.launch.client_request_id.as_deref(),
+                        restore_seq,
+                        None,
+                        &self.now(),
+                    )
+                };
+                if let Err(e) = retired {
+                    tracing::warn!(label, "launch of {label}: rolling back its pending reservation failed: {e:#}");
+                }
+                self.changed();
+            }
             Dispatch::Refused(why) => {
                 self.clear_resend_scan(&p);
                 tracing::warn!(label, request = %request_id, "launch of {label}: T3 refused request {request_id}, rolling back: {why}");
                 self.rollback_resend(&p, &why).await;
             }
             Dispatch::Unconfirmed(why) => {
-                if p.launch.model_overrides.is_empty() && self.harness().launch_namespace() != p.launch.launch_namespace
-                {
+                let guarded = !p.launch.model_overrides.is_empty() || p.launch.map_run.is_some();
+                if !guarded && self.harness().launch_namespace() != p.launch.launch_namespace {
                     self.clear_launch_namespace(label, p.launch.client_request_id.as_deref()).await;
                 }
                 tracing::warn!(label, request = %request_id, "launch of {label}: T3 still did not confirm request {request_id}: {why}");
@@ -7171,7 +7330,7 @@ impl Wf {
         let retired = {
             let _g = self.lock.lock().await;
             let restore_seq = self.report_seq_to_restore(p);
-            self.store.pending_refund_with_report(BOARD, label, request_id, restore_seq)
+            self.store.pending_refund_with_map(BOARD, label, request_id, restore_seq, Some(why), &self.now())
         };
         match retired {
             Ok(true) => {}
@@ -7444,7 +7603,7 @@ impl Wf {
                 }
                 .into());
             }
-            Dispatch::Refused(why) => {
+            Dispatch::Refused(why) | Dispatch::MapMoved(why) => {
                 tracing::warn!(
                     t3_ms = dispatched.elapsed().as_millis() as u64,
                     "board question: the launch failed: {why}"
@@ -7651,7 +7810,7 @@ impl Wf {
                 }
                 self.changed();
             }
-            Dispatch::Refused(why) => {
+            Dispatch::Refused(why) | Dispatch::MapMoved(why) => {
                 tracing::warn!(request = %id, "board question: T3 refused request {id}, rolling back: {why}");
                 match self.store.ask_launch_refund(id) {
                     Ok(true) => {}
@@ -7701,7 +7860,7 @@ impl Wf {
                 self.changed();
                 return Ok(Err(unconfirmed_text(what, &why)));
             }
-            Dispatch::Refused(why) => {
+            Dispatch::Refused(why) | Dispatch::MapMoved(why) => {
                 let settled = self.refused_scratch(&request_id, scratch, &why);
                 match self.store.ask_launch_refund_settling(&request_id, settled.as_ref()) {
                     Ok(true) => resolved.keep_pick(),
@@ -7791,7 +7950,7 @@ impl Wf {
                 }
                 self.changed();
             }
-            Dispatch::Refused(why) => {
+            Dispatch::Refused(why) | Dispatch::MapMoved(why) => {
                 tracing::warn!(request = %id, "{what}: T3 refused request {id}, rolling back: {why}");
                 let settled = self.refused_scratch(id, &scratch, &why);
                 match self.store.ask_launch_refund_settling(id, settled.as_ref()) {

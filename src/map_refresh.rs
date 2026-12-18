@@ -24,6 +24,8 @@ const MAPS_AT_ONCE: usize = 4;
 #[serde(rename_all = "camelCase")]
 struct PersistedRefresh {
     control_epoch: u64,
+    #[serde(default)]
+    generation: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     graph: Option<PersistedGraph>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -132,6 +134,7 @@ struct State {
     epoch: u64,
     reset: HashMap<i64, u64>,
     seen_control: HashMap<i64, u64>,
+    generation: HashMap<i64, u64>,
     closed: HashMap<i64, ClosedCoverage>,
     showing: HashSet<i64>,
     shown: HashMap<i64, Instant>,
@@ -152,6 +155,7 @@ impl State {
         self.closed.remove(&seq);
         self.finished.remove(&seq);
         self.floor.remove(&seq);
+        self.generation.remove(&seq);
         self.stop(seq);
         if let Some(control) = control_epoch {
             self.seen_control.insert(seq, control);
@@ -182,7 +186,8 @@ impl State {
             covered: sorted_refs(&c.covered),
             ticket_epoch: c.ticket_epoch,
         });
-        PersistedRefresh { control_epoch, graph, closed }
+        let generation = self.generation.get(&seq).copied().unwrap_or(0);
+        PersistedRefresh { control_epoch, generation, graph, closed }
     }
 }
 
@@ -295,27 +300,43 @@ impl MapRefresh {
                     );
                 }
             }
-            if let Some(g) = &saved.graph
-                && fresh_secs(now_secs, g.started_at)
-                && !st.floor.contains_key(&run.seq)
-            {
-                let replace = st
-                    .graphs
-                    .get(&run.seq)
-                    .is_none_or(|cur| cur.control_epoch != run.control_epoch || g.started_at > cur.started_at);
-                if replace {
-                    st.graphs.insert(
-                        run.seq,
-                        Refreshed {
-                            graph: g.clone().into_graph(),
-                            started: now,
-                            started_at: g.started_at,
-                            control_epoch: run.control_epoch,
-                            ticket_epoch: g.ticket_epoch,
-                            open: g.open.iter().cloned().collect(),
-                            covered: g.covered.as_ref().map(|v| v.iter().cloned().collect()),
-                        },
-                    );
+            let cur_gen = st.generation.get(&run.seq).copied().unwrap_or(0);
+            let newer = saved.generation > cur_gen
+                || (saved.generation == 0
+                    && cur_gen == 0
+                    && saved.graph.as_ref().is_some_and(|g| {
+                        st.graphs
+                            .get(&run.seq)
+                            .is_none_or(|cur| cur.control_epoch != run.control_epoch || g.started_at > cur.started_at)
+                    }));
+            if newer {
+                if saved.generation > cur_gen {
+                    st.generation.insert(run.seq, saved.generation);
+                }
+                match &saved.graph {
+                    Some(g) if fresh_secs(now_secs, g.started_at) => {
+                        st.floor.remove(&run.seq);
+                        st.graphs.insert(
+                            run.seq,
+                            Refreshed {
+                                graph: g.clone().into_graph(),
+                                started: now,
+                                started_at: g.started_at,
+                                control_epoch: run.control_epoch,
+                                ticket_epoch: g.ticket_epoch,
+                                open: g.open.iter().cloned().collect(),
+                                covered: g.covered.as_ref().map(|v| v.iter().cloned().collect()),
+                            },
+                        );
+                    }
+                    Some(_) => {
+                        st.graphs.remove(&run.seq);
+                    }
+                    None if saved.generation > cur_gen => {
+                        st.graphs.remove(&run.seq);
+                        st.floor.insert(run.seq, now);
+                    }
+                    None => {}
                 }
             }
         }
@@ -333,6 +354,7 @@ impl MapRefresh {
         epoch: u64,
         control_epoch: u64,
         ticket_epoch: u64,
+        generation: u64,
         started: Instant,
         started_at: i64,
         read: Option<(JiraMapGraph, HashSet<JiraRef>)>,
@@ -342,9 +364,16 @@ impl MapRefresh {
             return None;
         }
         let older = |at: Option<&Instant>| at.is_some_and(|at| *at > started);
-        if st.superseded(seq, epoch) || older(st.graphs.get(&seq).map(|old| &old.started)) || older(st.floor.get(&seq))
+        let older_gen = generation > 0 && st.generation.get(&seq).is_some_and(|prev| *prev > generation);
+        if st.superseded(seq, epoch)
+            || older_gen
+            || older(st.graphs.get(&seq).map(|old| &old.started))
+            || older(st.floor.get(&seq))
         {
             return None;
+        }
+        if generation > 0 {
+            st.generation.insert(seq, generation);
         }
         let Some((graph, mut open)) = read else {
             st.graphs.remove(&seq);
@@ -568,6 +597,7 @@ impl Wf {
         epoch: u64,
         control_epoch: u64,
         ticket_epoch: u64,
+        generation: u64,
         started: Instant,
         started_at: i64,
         read: Option<(JiraMapGraph, HashSet<JiraRef>)>,
@@ -583,7 +613,8 @@ impl Wf {
             if let Some(raw) = existing_raw
                 && let Ok(existing) = serde_json::from_str::<PersistedRefresh>(raw)
                 && existing.control_epoch == control_epoch
-                && existing.graph.as_ref().is_some_and(|g| g.started_at > started_at)
+                && ((generation > 0 && existing.generation > generation)
+                    || (generation == 0 && existing.graph.as_ref().is_some_and(|g| g.started_at > started_at)))
             {
                 newer_in_store = true;
                 return Ok(None);
@@ -600,9 +631,16 @@ impl Wf {
         if newer_in_store {
             return false;
         }
-        let Some((changed, persisted)) =
-            self.map_refresh.keep_memory(seq, epoch, control_epoch, ticket_epoch, started, started_at, read)
-        else {
+        let Some((changed, persisted)) = self.map_refresh.keep_memory(
+            seq,
+            epoch,
+            control_epoch,
+            ticket_epoch,
+            generation,
+            started,
+            started_at,
+            read,
+        ) else {
             return false;
         };
         let mut rejected_control: Option<Option<u64>> = None;
@@ -615,11 +653,13 @@ impl Wf {
             if let Some(raw) = existing_raw
                 && let Ok(existing) = serde_json::from_str::<PersistedRefresh>(raw)
                 && existing.control_epoch == control_epoch
-                && existing.graph.as_ref().is_some_and(|g| g.started_at > started_at)
+                && ((generation > 0 && existing.generation > generation)
+                    || (generation == 0 && existing.graph.as_ref().is_some_and(|g| g.started_at > started_at)))
             {
                 return Ok(None);
             }
             let mut next = persisted.clone();
+            next.generation = next.generation.max(generation);
             if next.closed.as_ref().is_some_and(|c| c.ticket_epoch != latest.ticket_epoch) {
                 next.closed = None;
             }
@@ -652,7 +692,13 @@ impl Wf {
             let mut next = existing_raw
                 .and_then(|raw| serde_json::from_str::<PersistedRefresh>(raw).ok())
                 .filter(|e| e.control_epoch == control_epoch)
-                .unwrap_or(PersistedRefresh { control_epoch, graph: None, closed: None });
+                .unwrap_or(PersistedRefresh {
+                    control_epoch,
+                    generation: persisted.generation,
+                    graph: None,
+                    closed: None,
+                });
+            next.generation = next.generation.max(persisted.generation);
             next.closed = persisted.closed.clone();
             Ok(Some(Some(serde_json::to_string(&next)?)))
         });
@@ -769,6 +815,7 @@ impl Wf {
         }
         let started = Instant::now();
         let started_at = self.clock.now().as_second();
+        let generation = self.store.next_map_refresh_gen().unwrap_or(0);
         let (ticket_epoch, members) = match self.flow_runs().ok().and_then(|rs| rs.into_iter().find(|r| r.seq == seq)) {
             Some(run) if run.state == RunState::Active && run.control_epoch == control_epoch => {
                 let kept: Option<HashSet<JiraRef>> = self
@@ -806,7 +853,7 @@ impl Wf {
                     "flow: listing open tickets before reading run-{seq}'s Jira map {} failed: {e:#}",
                     map.key
                 );
-                self.keep_map_read(seq, epoch, control_epoch, ticket_epoch, started, started_at, None);
+                self.keep_map_read(seq, epoch, control_epoch, ticket_epoch, generation, started, started_at, None);
                 return;
             }
         };
@@ -848,7 +895,7 @@ impl Wf {
                 None
             }
         };
-        if self.keep_map_read(seq, epoch, control_epoch, ticket_epoch, started, started_at, graph) {
+        if self.keep_map_read(seq, epoch, control_epoch, ticket_epoch, generation, started, started_at, graph) {
             self.flow_soon();
             self.kick_watcher();
         }

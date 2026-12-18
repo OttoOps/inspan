@@ -643,6 +643,29 @@ pub struct Pending {
     pub profile: Option<String>,
 }
 
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct MapLaunchGuard {
+    pub run_seq: i64,
+    pub control_epoch: u64,
+    pub child_site: String,
+    pub child_key: String,
+    pub intent_launch_id: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum MapReserve {
+    Reserved,
+    Stale(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum LaunchTargetCommit {
+    Ready,
+    Gone,
+    Refused(String),
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PendingLaunch {
@@ -670,6 +693,8 @@ pub struct PendingLaunch {
     pub new_issue_seq: Option<i64>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub require_open: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub map_run: Option<MapLaunchGuard>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -1938,10 +1963,11 @@ impl Store {
         Ok(Some(dropped))
     }
 
-    pub(crate) fn save_ticket_close<T>(
+    pub(crate) fn save_ticket_close_jira<T>(
         &self,
         ln: &mut Link,
         purge: bool,
+        jira: Option<(&crate::jira::JiraRef, &str)>,
         apply: impl FnOnce(&mut Link, &Link, Vec<Link>) -> T,
     ) -> Result<(T, usize)> {
         let mut conn = self.lock();
@@ -1965,7 +1991,16 @@ impl Store {
         )?;
         let saved = Self::save_link(&tx, ln)?.expect("ticket exists in this transaction");
         let dropped = if purge { tx.execute("DELETE FROM outbox WHERE to_id = ?1", [&ln.child])? } else { 0 };
+        let mut flow_changed = false;
+        if let Some((id, now)) = jira {
+            Self::forget_jira_read_in_tx(&tx, &id.site, &id.key)?;
+            flow_changed =
+                Self::bump_jira_map_runs_in_tx(&tx, id, now, Some(&ln.child), ln.launch_id.as_deref(), false)? > 0;
+        }
         self.commit(tx)?;
+        if flow_changed {
+            self.flow_rev_lost.store(false, std::sync::atomic::Ordering::SeqCst);
+        }
         self.saved(ln, saved);
         Ok((result, dropped))
     }
@@ -2082,6 +2117,18 @@ impl Store {
         launched_by: Option<&str>,
         build: impl FnOnce(Option<Link>, Option<&Pending>) -> Bind,
     ) -> Result<Bind> {
+        self.link_bind_launched_jira(child, clear_pending, launch_id, launched_by, |_| None, build)
+    }
+
+    pub(crate) fn link_bind_launched_jira(
+        &self,
+        child: &str,
+        clear_pending: bool,
+        launch_id: Option<&str>,
+        launched_by: Option<&str>,
+        jira_of: impl FnOnce(&Link) -> Option<(crate::jira::JiraRef, String)>,
+        build: impl FnOnce(Option<Link>, Option<&Pending>) -> Bind,
+    ) -> Result<Bind> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let raw: Option<String> =
@@ -2109,6 +2156,7 @@ impl Store {
         }
         let prior = current.as_ref().map(|c| (c.parent.clone(), c.opened_seq));
         let mut bind = build(current, launch.as_ref());
+        let mut flow_changed = false;
         if let Bind::Saved(ln) = &mut bind {
             ln.opened_seq = match prior {
                 Some((parent, kept)) if parent == ln.parent => kept,
@@ -2140,9 +2188,112 @@ impl Store {
             } else if clear_pending {
                 retire_pending(&tx, &ln.parent, &ln.label, ln, launch_id)?;
             }
+            if ln.parent == crate::board::BOARD
+                && !ln.closed
+                && let Some((id, now)) = jira_of(ln)
+            {
+                flow_changed =
+                    Self::bump_jira_map_runs_in_tx(&tx, &id, &now, Some(&ln.child), ln.launch_id.as_deref(), true)? > 0;
+            }
         }
         self.commit(tx)?;
+        if flow_changed {
+            self.flow_rev_lost.store(false, std::sync::atomic::Ordering::SeqCst);
+        }
         Ok(bind)
+    }
+
+    pub(crate) fn pending_put_map_guard(&self, row: &Pending, guard: &MapLaunchGuard, now: &str) -> Result<MapReserve> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let exists: Option<i64> = tx
+            .query_row("SELECT 1 FROM pending WHERE parent = ?1 AND label = ?2", params![row.parent, row.label], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        if exists.is_some() {
+            return Ok(MapReserve::Stale(format!("{} is already launching on the board", row.label)));
+        }
+        if let Some(issue) = row.identity.issue.as_deref() {
+            let open_or_pending: Option<i64> = tx
+                .query_row(
+                    "SELECT 1 FROM pending WHERE parent = ?1 AND lower(json_extract(data, '$.identity.issue')) = lower(?2)
+                     UNION ALL
+                     SELECT 1 FROM links WHERE parent = ?1 AND closed = 0 AND lower(json_extract(data, '$.identity.issue')) = lower(?2)
+                     LIMIT 1",
+                    params![row.parent, issue],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if open_or_pending.is_some() {
+                return Ok(MapReserve::Stale(format!(
+                    "{} already has an open or launching ticket on the board",
+                    guard.child_key
+                )));
+            }
+        }
+        let run_raw: Option<String> =
+            tx.query_row("SELECT data FROM flow_runs WHERE seq = ?1", [guard.run_seq], |r| r.get(0)).optional()?;
+        let Some(run_raw) = run_raw else {
+            return Ok(MapReserve::Stale(format!("flow run run-{} is gone", guard.run_seq)));
+        };
+        let mut run: crate::flow_run::FlowRun = serde_json::from_str(&run_raw)?;
+        run.seq = guard.run_seq;
+        if run.state != crate::flow_run::RunState::Active || run.control_epoch != guard.control_epoch {
+            return Ok(MapReserve::Stale(format!("flow run {} changed before launch", run.id())));
+        }
+        let wanted = crate::jira::JiraRef { site: guard.child_site.clone(), key: guard.child_key.clone() };
+        let Some(member) = run.jira.iter_mut().find(|m| m.id() == wanted) else {
+            return Ok(MapReserve::Stale(format!("{} is no longer in flow run {}", guard.child_key, run.id())));
+        };
+        if member.intent.is_some() || member.launched || member.dropped {
+            return Ok(MapReserve::Stale(format!("{} is already held in flow run {}", guard.child_key, run.id())));
+        }
+        member.intent = Some(crate::map_run::MapIntent {
+            launch_id: guard.intent_launch_id.clone(),
+            client_request_id: row.launch.client_request_id.clone().unwrap_or_default(),
+            at: row.at.clone(),
+            project: row.project.clone(),
+            label: Some(row.label.clone()),
+            control_epoch: Some(guard.control_epoch),
+            dispatched: false,
+            launch_namespace: None,
+            expected_thread: None,
+        });
+        member.failed = None;
+        run.updated_at = now.to_string();
+        tx.execute(
+            "INSERT INTO pending (parent, label, data) VALUES (?1, ?2, ?3)",
+            params![row.parent, row.label, serde_json::to_string(row)?],
+        )?;
+        tx.execute(
+            "UPDATE flow_runs SET data = ?2 WHERE seq = ?1",
+            params![guard.run_seq, serde_json::to_string(&run)?],
+        )?;
+        tx.execute(BUMP_FLOW_REV, [FLOW_REV])?;
+        self.commit(tx)?;
+        self.flow_rev_lost.store(false, std::sync::atomic::Ordering::SeqCst);
+        Ok(MapReserve::Reserved)
+    }
+
+    pub(crate) fn pending_bind_thread(&self, p: &Pending, jira: Option<(&crate::jira::JiraRef, &str)>) -> Result<()> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        tx.execute(
+            "INSERT INTO pending (parent, label, data) VALUES (?1, ?2, ?3)
+             ON CONFLICT (parent, label) DO UPDATE SET data = excluded.data",
+            params![p.parent, p.label, serde_json::to_string(p)?],
+        )?;
+        let mut flow_changed = false;
+        if let (Some((id, now)), Some(thread)) = (jira, p.thread.as_deref()) {
+            flow_changed =
+                Self::bump_jira_map_runs_in_tx(&tx, id, now, Some(thread), p.launch_id.as_deref(), true)? > 0;
+        }
+        self.commit(tx)?;
+        if flow_changed {
+            self.flow_rev_lost.store(false, std::sync::atomic::Ordering::SeqCst);
+        }
+        Ok(())
     }
 
     pub fn pending_put(&self, p: &Pending) -> Result<()> {
@@ -2163,15 +2314,75 @@ impl Store {
         request: &str,
         namespace: Option<&str>,
         expected: Option<&str>,
-    ) -> Result<bool> {
-        Ok(self.with(|c| {
-            c.execute(
-                "UPDATE pending SET data = json_remove(json_set(data, '$.launchNamespace', ?4, '$.expectedThread', ?5), '$.awaitingPost')
-             WHERE parent = ?1 AND label = ?2 AND json_extract(data, '$.clientRequestId') = ?3
-             AND json_extract(data, '$.stage') = 'dispatching'",
-                params![crate::board::BOARD, label, request, namespace, expected],
+        now: &str,
+    ) -> Result<LaunchTargetCommit> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let raw: Option<String> = tx
+            .query_row(
+                "SELECT data FROM pending WHERE parent = ?1 AND label = ?2",
+                params![crate::board::BOARD, label],
+                |r| r.get(0),
             )
-        })? == 1)
+            .optional()?;
+        let Some(mut p) = raw.map(|s| serde_json::from_str::<Pending>(&s)).transpose()? else {
+            return Ok(LaunchTargetCommit::Gone);
+        };
+        if p.launch.client_request_id.as_deref() != Some(request) || p.launch.stage != Some(LaunchStage::Dispatching) {
+            return Ok(LaunchTargetCommit::Gone);
+        }
+        let mut flow_changed = false;
+        if let Some(guard) = p.launch.map_run.as_ref() {
+            let run_raw: Option<String> =
+                tx.query_row("SELECT data FROM flow_runs WHERE seq = ?1", [guard.run_seq], |r| r.get(0)).optional()?;
+            let Some(run_raw) = run_raw else {
+                return Ok(LaunchTargetCommit::Refused(format!("flow run run-{} is gone", guard.run_seq)));
+            };
+            let mut run: crate::flow_run::FlowRun = serde_json::from_str(&run_raw)?;
+            run.seq = guard.run_seq;
+            if run.state != crate::flow_run::RunState::Active || run.control_epoch != guard.control_epoch {
+                return Ok(LaunchTargetCommit::Refused(format!(
+                    "flow run {} was paused, cancelled, or changed before launch",
+                    run.id()
+                )));
+            }
+            let wanted = crate::jira::JiraRef { site: guard.child_site.clone(), key: guard.child_key.clone() };
+            let Some(member) = run.jira.iter_mut().find(|m| m.id() == wanted) else {
+                return Ok(LaunchTargetCommit::Refused(format!(
+                    "{} is no longer in flow run {}",
+                    guard.child_key,
+                    run.id()
+                )));
+            };
+            let Some(intent) = member.intent.as_mut().filter(|i| i.launch_id == guard.intent_launch_id) else {
+                return Ok(LaunchTargetCommit::Refused(format!(
+                    "{}'s launch intent changed before launch",
+                    guard.child_key
+                )));
+            };
+            intent.dispatched = true;
+            intent.launch_namespace = namespace.map(String::from);
+            intent.expected_thread = expected.map(String::from);
+            run.updated_at = now.to_string();
+            tx.execute(
+                "UPDATE flow_runs SET data = ?2 WHERE seq = ?1",
+                params![guard.run_seq, serde_json::to_string(&run)?],
+            )?;
+            tx.execute(BUMP_FLOW_REV, [FLOW_REV])?;
+            flow_changed = true;
+        }
+        p.launch.launch_namespace = namespace.map(String::from);
+        p.launch.expected_thread = expected.map(String::from);
+        p.launch.awaiting_post = false;
+        tx.execute(
+            "UPDATE pending SET data = ?3 WHERE parent = ?1 AND label = ?2",
+            params![crate::board::BOARD, label, serde_json::to_string(&p)?],
+        )?;
+        self.commit(tx)?;
+        if flow_changed {
+            self.flow_rev_lost.store(false, std::sync::atomic::Ordering::SeqCst);
+        }
+        Ok(LaunchTargetCommit::Ready)
     }
 
     pub fn pending_mark_nudged(&self, parent: &str, label: &str, at: &str) -> Result<bool> {
@@ -2210,17 +2421,65 @@ impl Store {
     }
 
     pub fn pending_remove_with_report(&self, parent: &str, label: &str, restore_seq: Option<i64>) -> Result<bool> {
+        self.pending_remove_with_map(parent, label, restore_seq, None, None)
+    }
+
+    pub(crate) fn pending_remove_with_map(
+        &self,
+        parent: &str,
+        label: &str,
+        restore_seq: Option<i64>,
+        jira: Option<(&crate::jira::JiraRef, &str)>,
+        now: Option<&str>,
+    ) -> Result<bool> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let existing: Option<Pending> = tx
+            .query_row("SELECT data FROM pending WHERE parent = ?1 AND label = ?2", params![parent, label], |r| {
+                r.get::<_, String>(0)
+            })
+            .optional()?
+            .map(|s| serde_json::from_str(&s))
+            .transpose()?;
         let deleted = tx.execute("DELETE FROM pending WHERE parent = ?1 AND label = ?2", params![parent, label])? > 0;
-        if deleted && let Some(seq) = restore_seq {
-            let _ = return_launched_seq_in(&tx, seq)?;
+        let mut flow_changed = false;
+        if deleted {
+            if let Some(seq) = restore_seq {
+                let _ = return_launched_seq_in(&tx, seq)?;
+            }
+            if let Some(p) = existing.as_ref() {
+                if let Some((id, ts)) = jira {
+                    Self::forget_jira_read_in_tx(&tx, &id.site, &id.key)?;
+                    flow_changed |= Self::bump_jira_map_runs_in_tx(
+                        &tx,
+                        id,
+                        ts,
+                        p.thread.as_deref(),
+                        p.launch_id.as_deref(),
+                        false,
+                    )? > 0;
+                }
+                if p.thread.is_none()
+                    && let Some(guard) = p.launch.map_run.as_ref()
+                {
+                    let ts = now.or_else(|| jira.map(|(_, t)| t)).unwrap_or(&p.at);
+                    flow_changed |= Self::clear_map_intent_in_tx(&tx, guard, None, ts)?;
+                }
+            }
         }
         self.commit(tx)?;
+        if flow_changed {
+            self.flow_rev_lost.store(false, std::sync::atomic::Ordering::SeqCst);
+        }
         Ok(deleted)
     }
 
-    pub(crate) fn adopt_launch(&self, ln: &Link, request_id: Option<&str>) -> Result<bool> {
+    pub(crate) fn adopt_launch_jira(
+        &self,
+        ln: &Link,
+        request_id: Option<&str>,
+        jira: Option<(&crate::jira::JiraRef, &str)>,
+    ) -> Result<bool> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         if tx.execute(
@@ -2234,7 +2493,18 @@ impl Store {
         if saved.parent != ln.parent || saved.binding != ln.binding {
             return Ok(false);
         }
+        let mut flow_changed = false;
+        if let Some((id, now)) = jira
+            && ln.parent == crate::board::BOARD
+            && !ln.closed
+        {
+            flow_changed =
+                Self::bump_jira_map_runs_in_tx(&tx, id, now, Some(&ln.child), ln.launch_id.as_deref(), true)? > 0;
+        }
         self.commit(tx)?;
+        if flow_changed {
+            self.flow_rev_lost.store(false, std::sync::atomic::Ordering::SeqCst);
+        }
         self.saved(ln, saved);
         Ok(true)
     }
@@ -2249,6 +2519,18 @@ impl Store {
         label: &str,
         request_id: Option<&str>,
         restore_seq: Option<i64>,
+    ) -> Result<bool> {
+        self.pending_refund_with_map(parent, label, request_id, restore_seq, None, "")
+    }
+
+    pub(crate) fn pending_refund_with_map(
+        &self,
+        parent: &str,
+        label: &str,
+        request_id: Option<&str>,
+        restore_seq: Option<i64>,
+        map_failed: Option<&str>,
+        now: &str,
     ) -> Result<bool> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -2268,16 +2550,55 @@ impl Store {
         if let Some(seq) = restore_seq {
             let _ = return_launched_seq_in(&tx, seq)?;
         }
+        let mut flow_changed = false;
+        if let Some(guard) = row.launch.map_run.as_ref() {
+            let ts = if now.is_empty() { &row.at } else { now };
+            flow_changed = Self::clear_map_intent_in_tx(&tx, guard, map_failed, ts)?;
+        }
         self.commit(tx)?;
+        if flow_changed {
+            self.flow_rev_lost.store(false, std::sync::atomic::Ordering::SeqCst);
+        }
         Ok(true)
     }
 
     pub fn pending_drop(&self, board: &str, seen: &Pending, note: &str, at: &str) -> Result<Option<DroppedLaunch>> {
+        self.pending_drop_jira(board, seen, note, at, None)
+    }
+
+    pub(crate) fn pending_drop_jira(
+        &self,
+        board: &str,
+        seen: &Pending,
+        note: &str,
+        at: &str,
+        jira: Option<&crate::jira::JiraRef>,
+    ) -> Result<Option<DroppedLaunch>> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let dropped = drop_pending_in(&tx, board, seen, note, at)?;
-        if dropped.is_some() {
+        let mut flow_changed = false;
+        if let Some(d) = dropped.as_ref() {
+            if let Some(id) = jira {
+                Self::forget_jira_read_in_tx(&tx, &id.site, &id.key)?;
+                flow_changed |= Self::bump_jira_map_runs_in_tx(
+                    &tx,
+                    id,
+                    at,
+                    d.pending.thread.as_deref(),
+                    d.pending.launch_id.as_deref(),
+                    false,
+                )? > 0;
+            }
+            if d.pending.thread.is_none()
+                && let Some(guard) = d.pending.launch.map_run.as_ref()
+            {
+                flow_changed |= Self::clear_map_intent_in_tx(&tx, guard, None, at)?;
+            }
             self.commit(tx)?;
+            if flow_changed {
+                self.flow_rev_lost.store(false, std::sync::atomic::Ordering::SeqCst);
+            }
         }
         Ok(dropped)
     }
@@ -4968,6 +5289,137 @@ impl Store {
             self.flow_rev_lost.store(false, std::sync::atomic::Ordering::SeqCst);
         }
         Ok(changed)
+    }
+
+    fn forget_jira_read_in_tx(tx: &rusqlite::Transaction, site: &str, key: &str) -> Result<()> {
+        let raw: Option<String> = tx
+            .query_row("DELETE FROM jira_requests WHERE site = ?1 AND key = ?2 RETURNING data", [site, key], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        if let Some(raw) = raw
+            && let Some(handle) = serde_json::from_str::<JiraRequest>(&raw)?.handle
+        {
+            tx.execute("DELETE FROM outbox WHERE handle = ?1", [handle])?;
+        }
+        tx.execute("DELETE FROM jira_answers WHERE site = ?1 AND key = ?2", [site, key])?;
+        Ok(())
+    }
+
+    fn bump_jira_map_runs_in_tx(
+        tx: &rusqlite::Transaction,
+        id: &crate::jira::JiraRef,
+        now: &str,
+        thread: Option<&str>,
+        match_intent: Option<&str>,
+        force_adopt: bool,
+    ) -> Result<usize> {
+        let rows: Vec<(i64, String)> = {
+            let mut st = tx.prepare("SELECT seq, data FROM flow_runs ORDER BY seq")?;
+            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
+        };
+        let mut changed = 0usize;
+        for (seq, raw) in rows {
+            let Ok(mut run) = serde_json::from_str::<crate::flow_run::FlowRun>(&raw) else { continue };
+            run.seq = seq;
+            if !run.holds() || run.map().is_none() {
+                continue;
+            }
+            let Some(m) = run.jira.iter_mut().find(|m| m.id() == *id) else { continue };
+            if force_adopt {
+                if let Some(t) = thread {
+                    m.launched = true;
+                    m.thread = Some(t.to_string());
+                    m.failed = None;
+                    m.dropped = false;
+                    if match_intent.is_none()
+                        || m.intent
+                            .as_ref()
+                            .is_some_and(|i| !i.dispatched || match_intent == Some(i.launch_id.as_str()))
+                    {
+                        m.intent = None;
+                    }
+                }
+            } else if let Some(t) = thread {
+                if m.intent.as_ref().is_some_and(|i| match_intent == Some(i.launch_id.as_str())) {
+                    m.launched = true;
+                    m.intent = None;
+                    m.failed = None;
+                    m.dropped = false;
+                    m.thread = Some(t.to_string());
+                } else if !m.launched && m.intent.is_none() {
+                    m.launched = true;
+                    m.failed = None;
+                    m.dropped = false;
+                    m.thread = Some(t.to_string());
+                }
+            } else if m.intent.as_ref().is_some_and(|i| match_intent == Some(i.launch_id.as_str())) {
+                m.intent = None;
+            }
+            run.ticket_epoch = run.ticket_epoch.saturating_add(1);
+            run.updated_at = now.to_string();
+            tx.execute("UPDATE flow_runs SET data = ?2 WHERE seq = ?1", params![seq, serde_json::to_string(&run)?])?;
+            changed += 1;
+        }
+        if changed > 0 {
+            tx.execute(BUMP_FLOW_REV, [FLOW_REV])?;
+        }
+        Ok(changed)
+    }
+
+    fn clear_map_intent_in_tx(
+        tx: &rusqlite::Transaction,
+        guard: &MapLaunchGuard,
+        failed: Option<&str>,
+        now: &str,
+    ) -> Result<bool> {
+        let raw: Option<String> =
+            tx.query_row("SELECT data FROM flow_runs WHERE seq = ?1", [guard.run_seq], |r| r.get(0)).optional()?;
+        let Some(raw) = raw else { return Ok(false) };
+        let Ok(mut run) = serde_json::from_str::<crate::flow_run::FlowRun>(&raw) else { return Ok(false) };
+        run.seq = guard.run_seq;
+        let wanted = crate::jira::JiraRef { site: guard.child_site.clone(), key: guard.child_key.clone() };
+        let Some(m) = run.jira.iter_mut().find(|m| m.id() == wanted) else { return Ok(false) };
+        let matches = m.intent.as_ref().is_some_and(|i| i.launch_id == guard.intent_launch_id);
+        if !matches {
+            return Ok(false);
+        }
+        m.intent = None;
+        if m.thread.is_none() {
+            m.launched = false;
+        }
+        if let Some(why) = failed
+            && run.state == crate::flow_run::RunState::Active
+            && run.control_epoch == guard.control_epoch
+            && !m.launched
+        {
+            m.failed = Some(why.to_string());
+        }
+        run.updated_at = now.to_string();
+        tx.execute(
+            "UPDATE flow_runs SET data = ?2 WHERE seq = ?1",
+            params![guard.run_seq, serde_json::to_string(&run)?],
+        )?;
+        tx.execute(BUMP_FLOW_REV, [FLOW_REV])?;
+        Ok(true)
+    }
+
+    pub fn flow_run_get(&self, seq: i64) -> Result<Option<String>> {
+        self.with(|c| c.query_row("SELECT data FROM flow_runs WHERE seq = ?1", [seq], |r| r.get(0)).optional())
+    }
+
+    pub fn next_map_refresh_gen(&self) -> Result<u64> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let next_gen: i64 = tx.query_row(
+            "INSERT INTO meta (key, value) VALUES ('map_refresh_gen', 1)
+             ON CONFLICT (key) DO UPDATE SET value = CAST(value AS INTEGER) + 1
+             RETURNING CAST(value AS INTEGER)",
+            [],
+            |r| r.get(0),
+        )?;
+        tx.commit()?;
+        Ok(next_gen.max(0) as u64)
     }
 
     pub fn map_refresh_get(&self, seq: i64) -> Result<Option<String>> {
