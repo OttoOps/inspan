@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.106.0](https://github.com/OttoOps/inspan/compare/v0.105.0...v0.106.0) - 2026-12-18
+
+### Added
+
+- *(board)* label ticket activity with Jev
+
 ## [0.105.0](https://github.com/OttoOps/inspan/compare/v0.104.0...v0.105.0) - 2026-12-18
 
 ### Added
