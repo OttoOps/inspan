@@ -45,6 +45,7 @@ enum Mode {
     Oracle,
     Fail(u16),
     FailAfter(usize),
+    Stall,
 }
 
 struct Oracle {
@@ -73,6 +74,7 @@ async fn answer(State(o): State<Arc<Oracle>>, body: Bytes) -> Response {
     };
     let mode = *o.mode.lock().unwrap();
     let fail = match mode {
+        Mode::Stall => std::future::pending().await,
         Mode::Oracle => None,
         Mode::Fail(code) => Some(code),
         Mode::FailAfter(k) => (n > k).then_some(529),
@@ -491,4 +493,28 @@ async fn more_new_pairs_than_the_cap_are_held_for_the_next_call() {
         (Some("ok"), Some(3), Some(12))
     );
     assert_eq!(o.requests(), 15);
+}
+
+#[tokio::test]
+async fn a_caller_waiting_behind_another_call_returns_within_its_own_deadline() {
+    let fixture = labeled();
+    let dir = tempfile::tempdir().unwrap();
+    let (h, o) = harness(scoped(dir.path(), &["acme/widgets"]), &fixture).await;
+    o.set(Mode::Stall);
+    let mut slow = input(&fixture, &sent(&fixture));
+    slow["timeoutMs"] = json!(3000);
+    let mut quick = slow.clone();
+    quick["timeoutMs"] = json!(300);
+    let first = call(&h, &slow);
+    let second = async {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let started = Instant::now();
+        let out = call(&h, &quick).await;
+        (out, started.elapsed())
+    };
+    let (_, (out, waited)) = tokio::join!(first, second);
+    assert_eq!(out["status"], "unavailable", "{out:#}");
+    assert_eq!(out["reason"], "timeout");
+    assert_eq!(out["asked"], 0);
+    assert!(waited < std::time::Duration::from_millis(1500), "{waited:?}");
 }
