@@ -3955,6 +3955,7 @@ async fn a_map_watcher_hears_cancel_with_outcomes_and_late_watchers_receive_unhe
         let p = preview(&h, MAP).await;
         result(&start(&h, MAP, &p["membership"]).await);
         let _t2 = join(&h, "PROJ-2").await;
+        h.app.wf.refresh_map_runs().await;
 
         h.app.wf.run_set("run-1", RunAction::Cancel).await.unwrap();
         // Subsequent picks do not duplicate the cancel notice.
@@ -4136,6 +4137,7 @@ async fn a_map_watcher_handles_rejoins_reapprovals_ambiguity_pauses_and_replacem
             .await;
         let p = preview(&h, MAP).await;
         result(&start(&h, MAP, &p["membership"]).await);
+        h.app.wf.refresh_map_runs().await;
         h.app.wf.run_set("run-1", RunAction::Cancel).await.unwrap();
         h.app.wf.flow_next().await.unwrap();
         let msgs = watcher_msgs(&h, &watcher);
@@ -4405,6 +4407,7 @@ async fn a_map_watcher_handles_rejoins_reapprovals_ambiguity_pauses_and_replacem
         child(&h, "PROJ-3", &["PROJ-2"]);
         let p = preview(&h, MAP).await;
         result(&start(&h, MAP, &p["membership"]).await);
+        h.app.wf.refresh_map_runs().await;
         h.app.wf.run_set("run-1", RunAction::Cancel).await.unwrap();
 
         // Start replacement run-2 while still no watcher exists.
@@ -4421,8 +4424,295 @@ async fn a_map_watcher_handles_rejoins_reapprovals_ambiguity_pauses_and_replacem
             .find(|m| m.contains("Flow run run-1 for Jira map PROJ-1 was cancelled"))
             .expect("earlier unheard cancel report must still be delivered after replacement run");
         assert!(
-            report.contains("a later flow run (run-2) has already started"),
-            "earlier report must identify the replacement run: {report}"
+            report.contains("a later flow run (run-2) is currently open"),
+            "earlier report must identify the open replacement run: {report}"
         );
+    }
+}
+
+#[tokio::test]
+async fn a_map_watcher_survives_offers_adoptions_drops_migrations_and_restarts() {
+    use inspan::fake::{Failure, Rule};
+    use inspan::flow_run::RunAction;
+
+    // R1: Stale launch offer meta for PROJ-1 is discarded when the thread joins OTHER-9 instead.
+    {
+        let h = mapping(8, 2);
+        map(&h, &["PROJ-2"]);
+        child(&h, "PROJ-2", &[]);
+        let launch = h
+            .app
+            .wf
+            .launch_ticket(serde_json::from_value(json!({ "issue": format!("{BASE}/browse/{MAP}") })).unwrap())
+            .await
+            .unwrap();
+        let watcher = launch["thread"].as_str().unwrap().to_string();
+        // Start PROJ-1's run BEFORE the thread joins, then join that thread on OTHER-9 instead of PROJ-1.
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        h.wf(&watcher, "join", json!({ "parent": BOARD, "label": "OTHER-9", "role": "ticket", "issue": "OTHER-9" }))
+            .await;
+        let msgs = watcher_msgs(&h, &watcher);
+        assert!(
+            msgs.iter().all(|m| !m.contains("for Jira map PROJ-1")),
+            "stale launch offer must never bind a PROJ-1 wake to a thread joined on OTHER-9: {msgs:#?}"
+        );
+        assert!(
+            h.app.store.meta_get(&format!("epic_offer:{watcher}")).unwrap().is_none(),
+            "stale epic_offer meta must be cleaned up"
+        );
+    }
+
+    // R3: wf.adopt must not retarget bound map wakes onto another thread that also happens to have binding 1.
+    {
+        let h = mapping(8, 2);
+        map(&h, &["PROJ-2"]);
+        child(&h, "PROJ-2", &[]);
+        open_ticket(&h, "t-r3-old", MAP).await;
+        open_ticket(&h, "t-r3-new", "OTHER-9").await;
+        h.tick(1).await;
+        h.fake.update("t-r3-old", json!({ "status": "running" }));
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        assert!(
+            h.app.store.outbox_all().unwrap().iter().any(|o| o.to == "t-r3-old" && o.target_binding == Some(1)),
+            "expected bound PROJ-1 wake held on t-r3-old"
+        );
+        h.wf("t-r3-new", "adopt", json!({ "from": "t-r3-old" })).await;
+        h.tick(1).await;
+        assert!(
+            watcher_msgs(&h, "t-r3-new").iter().all(|m| !m.contains("for Jira map PROJ-1")),
+            "wf.adopt must never retarget bound map wakes to another ticket: {:#?}",
+            watcher_msgs(&h, "t-r3-new")
+        );
+        assert!(
+            h.app.store.outbox_all().unwrap().iter().all(|o| o.to != "t-r3-new"),
+            "adopted thread must not hold t-r3-old's bound map wake"
+        );
+    }
+
+    // R4: If the sole watcher closes before a held terminal report is sent, a replacement watcher still receives it.
+    {
+        let h = mapping(8, 2);
+        map(&h, &["PROJ-2"]);
+        child(&h, "PROJ-2", &[]);
+        open_ticket(&h, "t-r4-sole", MAP).await;
+        h.tick(1).await;
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        // Hold the sole watcher while cancelling so the terminal cancel report stays queued in outbox.
+        h.fake.update("t-r4-sole", json!({ "status": "running" }));
+        h.app.wf.run_set("run-1", RunAction::Cancel).await.unwrap();
+        assert!(
+            watcher_msgs(&h, "t-r4-sole").iter().all(|m| !m.contains("was cancelled")),
+            "running sole watcher must hold cancel report before close"
+        );
+        assert!(
+            h.app.store.outbox_all().unwrap().iter().any(|o| o.to == "t-r4-sole" && o.map_terminal_seq == Some(1)),
+            "terminal report must stay queued with map_terminal_seq=1"
+        );
+        // Sole watcher closes before delivery -> its outbox wake is purged, unheard remains true.
+        hand_off(&h, "t-r4-sole").await;
+        assert!(h.app.store.outbox_all().unwrap().is_empty());
+        // Replacement watcher joins and finishes its turn -> board_tick delivers the terminal report once.
+        open_ticket(&h, "t-r4-repl", MAP).await;
+        h.fake.update("t-r4-repl", json!({ "status": "idle" }));
+        h.app.wf.board_tick().await.unwrap();
+        h.app.wf.board_tick().await.unwrap();
+        let msgs = watcher_msgs(&h, "t-r4-repl");
+        assert_eq!(
+            msgs.iter().filter(|m| m.contains("Flow run run-1 for Jira map PROJ-1 was cancelled")).count(),
+            1,
+            "replacement watcher must receive terminal report when sole watcher closed before delivery: {msgs:#?}"
+        );
+        // After delivery succeeds, unheard is cleared and no duplicate arrives on further ticks.
+        assert!(h.app.store.outbox_all().unwrap().is_empty());
+    }
+
+    // R5: Pre-upgrade legacy map wakes in outbox migrate to verified binding or get deleted on mismatch.
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("store.db");
+        {
+            let conn = rusqlite::Connection::open(&db).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE links (child TEXT PRIMARY KEY, parent TEXT NOT NULL, closed INTEGER NOT NULL, data TEXT NOT NULL);
+                 CREATE TABLE outbox (id INTEGER PRIMARY KEY AUTOINCREMENT, to_id TEXT NOT NULL, text TEXT NOT NULL,
+                   handle TEXT NOT NULL, queued TEXT NOT NULL, allow_closed INTEGER NOT NULL DEFAULT 0, adopted_from TEXT);
+                 CREATE TABLE flow_runs (seq INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL);",
+            )
+            .unwrap();
+            let link_json = |child: &str, label: &str, issue: &str, binding: i64| {
+                json!({
+                    "child": child, "parent": BOARD, "label": label, "role": "ticket",
+                    "params": {"down": 45, "miss": 2, "stall": 240},
+                    "opened": "2026-12-18T00:00:00Z", "lastUp": "2026-12-18T00:00:00Z",
+                    "nudges": 0, "escalated": false, "reported": [], "unread": [],
+                    "closed": false, "binding": binding,
+                    "identity": {"issue": issue}
+                })
+                .to_string()
+            };
+            conn.execute(
+                "INSERT INTO links (child, parent, closed, data) VALUES (?1, ?2, 0, ?3)",
+                rusqlite::params!["t-match", BOARD, link_json("t-match", MAP, &format!("{BASE}/browse/{MAP}"), 3)],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO links (child, parent, closed, data) VALUES (?1, ?2, 0, ?3)",
+                rusqlite::params!["t-moved", BOARD, link_json("t-moved", "OTHER-9", "OTHER-9", 2)],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO outbox (to_id, text, handle, queued, allow_closed) VALUES (?1, ?2, ?3, ?4, 0)",
+                rusqlite::params![
+                    "t-match",
+                    "[inspan reply from=board msg=m1]\nFlow run run-1 started for Jira map PROJ-1 over 1 child: PROJ-2.",
+                    "m1",
+                    "2026-12-18T00:01:00Z"
+                ],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO outbox (to_id, text, handle, queued, allow_closed) VALUES (?1, ?2, ?3, ?4, 0)",
+                rusqlite::params![
+                    "t-moved",
+                    "[inspan reply from=board msg=m2]\nFlow run run-1 started for Jira map PROJ-1 over 1 child: PROJ-2.",
+                    "m2",
+                    "2026-12-18T00:01:00Z"
+                ],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO outbox (to_id, text, handle, queued, allow_closed) VALUES (?1, ?2, ?3, ?4, 0)",
+                rusqlite::params![
+                    "t-moved",
+                    "[inspan reply from=board msg=m3]\nNormal non-map reply.",
+                    "m3",
+                    "2026-12-18T00:01:00Z"
+                ],
+            )
+            .unwrap();
+        }
+        let store = inspan::store::Store::open(dir.path()).unwrap();
+        let rows = store.outbox_all().unwrap();
+        assert_eq!(rows.len(), 2, "mismatched legacy map wake must be deleted: {rows:#?}");
+        assert_eq!(rows[0].handle, "m1");
+        assert_eq!(rows[0].target_binding, Some(3));
+        assert_eq!(rows[1].handle, "m3");
+        assert_eq!(rows[1].target_binding, None);
+    }
+
+    // R6 + R7: Cancel with fresh full read keeps outside ambiguous references; cancel with stale ticket_epoch
+    // does not confirm terminal Jira status and includes an incomplete-inventory notice.
+    {
+        let h = mapping(8, 2);
+        put(&h, MAP, &format!("h2. Children\n* PROJ-2\n* [PROJ-88|{BASE}/browse/PROJ-99]\n"), false);
+        child(&h, "PROJ-2", &[]);
+        open_ticket(&h, "t-r7-watch", MAP).await;
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        h.app.wf.refresh_map_runs().await;
+        h.app.wf.run_set("run-1", RunAction::Cancel).await.unwrap();
+        let msgs = watcher_msgs(&h, "t-r7-watch");
+        let report = msgs.iter().find(|m| m.contains("was cancelled")).expect("cancel report");
+        assert!(
+            report.contains("PROJ-1 (ambiguous reference)"),
+            "cancel report with fresh full read must preserve map-level ambiguity: {report}"
+        );
+    }
+    {
+        let h = mapping(8, 2);
+        map(&h, &["PROJ-2", "PROJ-3"]);
+        child(&h, "PROJ-2", &[]);
+        child(&h, "PROJ-3", &["PROJ-2"]);
+        open_ticket(&h, "t-r6-watch", MAP).await;
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        let t2 = join(&h, "PROJ-2").await;
+        // Finish PROJ-2 (advances ticket_epoch) and cancel BEFORE any post-close refresh runs.
+        finish(&h, &t2, "PROJ-2").await;
+        h.app.wf.run_set("run-1", RunAction::Cancel).await.unwrap();
+        let msgs = watcher_msgs(&h, "t-r6-watch");
+        let report = msgs.iter().find(|m| m.contains("was cancelled")).expect("cancel report");
+        assert!(
+            report.contains("PROJ-2: ticket closed (Jira status unverified")
+                || report.contains("PROJ-2: ticket closed (Jira status unknown)"),
+            "cancel with obsolete ticket_epoch must not confirm delivered/stalled: {report}"
+        );
+        assert!(
+            report.contains("was not freshly read in full at cancel time"),
+            "cancel without fresh full read must warn watcher to preview inventory: {report}"
+        );
+    }
+
+    // R9: Durable board_tick recovery delivers an unheard terminal map report after restart with no active runs.
+    {
+        let mut h = mapping(8, 2);
+        map(&h, &["PROJ-2"]);
+        child(&h, "PROJ-2", &[]);
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        let t2 = join(&h, "PROJ-2").await;
+        finish(&h, &t2, "PROJ-2").await;
+        pick(&h).await;
+        assert_eq!(runs(&h)[0]["state"], "done");
+        // Open watcher and immediately restart before any pick runs -> board_tick recovers the unheard report.
+        open_ticket(&h, "t-r9-watch", MAP).await;
+        h.reopen();
+        h.app.wf.board_tick().await.unwrap();
+        let msgs = watcher_msgs(&h, "t-r9-watch");
+        assert_eq!(
+            msgs.iter().filter(|m| m.contains("Flow run run-1 finished for Jira map PROJ-1")).count(),
+            1,
+            "board_tick must durably recover unheard terminal map report after restart: {msgs:#?}"
+        );
+    }
+
+    // R10: When a later replacement run has already ended, the earlier run's late report says it ended.
+    {
+        let h = mapping(8, 2);
+        map(&h, &["PROJ-2", "PROJ-3"]);
+        child(&h, "PROJ-2", &[]);
+        child(&h, "PROJ-3", &["PROJ-2"]);
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        h.app.wf.refresh_map_runs().await;
+        h.app.wf.run_set("run-1", RunAction::Cancel).await.unwrap();
+        let p2 = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p2["membership"]).await);
+        h.app.wf.run_set("run-2", RunAction::Cancel).await.unwrap();
+        open_ticket(&h, "t-r10-watch", MAP).await;
+        h.app.wf.board_tick().await.unwrap();
+        let msgs = watcher_msgs(&h, "t-r10-watch");
+        let report1 = msgs
+            .iter()
+            .find(|m| m.contains("Flow run run-1 for Jira map PROJ-1 was cancelled"))
+            .expect("run-1 cancel report");
+        assert!(
+            report1.contains("a later flow run (run-2) for Jira map PROJ-1 has already ended (cancelled)"),
+            "earlier report must distinguish an already-ended replacement run: {report1}"
+        );
+    }
+
+    // R11: Bound map wakes send a persisted clientRequestId and reuse it identically on retry.
+    {
+        let h = mapping(8, 2);
+        map(&h, &["PROJ-2"]);
+        child(&h, "PROJ-2", &[]);
+        open_ticket(&h, "t-r11-watch", MAP).await;
+        h.fake.fault(Rule::on("t3_thread_send").call(1).fail(Failure::down("temporary T3 disconnect")));
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        let pending = h.app.store.outbox_all().unwrap();
+        assert_eq!(pending.len(), 1, "failed first send must stay queued: {pending:#?}");
+        let crid = pending[0].client_request_id.clone().expect("bound map wake must persist client_request_id");
+        // Retry delivery via tick once thread is idle -> succeeds on call 2 with the exact persisted clientRequestId.
+        h.fake.update("t-r11-watch", json!({ "status": "idle" }));
+        h.tick(1).await;
+        assert!(h.app.store.outbox_all().unwrap().is_empty());
+        let sends: Vec<Value> = h.fake.sent().into_iter().filter(|a| a["threadId"] == "t-r11-watch").collect();
+        assert_eq!(sends.len(), 1, "expected delivered retry send: {sends:#?}");
+        assert_eq!(sends[0]["clientRequestId"], json!(crid), "{sends:#?}");
     }
 }

@@ -53,7 +53,7 @@ CREATE INDEX IF NOT EXISTS messages_from ON messages (from_id, seq);
 CREATE TABLE IF NOT EXISTS outbox (
   id INTEGER PRIMARY KEY AUTOINCREMENT, to_id TEXT NOT NULL, text TEXT NOT NULL,
   handle TEXT NOT NULL, queued TEXT NOT NULL, allow_closed INTEGER NOT NULL DEFAULT 0, adopted_from TEXT,
-  target_binding INTEGER);
+  target_binding INTEGER, client_request_id TEXT, map_terminal_seq INTEGER);
 CREATE TABLE IF NOT EXISTS waiting (
   seq INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, id TEXT NOT NULL, text TEXT NOT NULL,
   from_label TEXT, link TEXT, opened_at TEXT NOT NULL, resolved_at TEXT, note TEXT);
@@ -1285,6 +1285,31 @@ pub struct OutboxItem {
     pub queued: String,
     pub allow_closed: bool,
     pub target_binding: Option<i64>,
+    pub client_request_id: Option<String>,
+    pub map_terminal_seq: Option<i64>,
+}
+
+pub(crate) struct MapTellContext<'a> {
+    pub run_raw: &'a str,
+    pub open_links: &'a [Link],
+    pub refresh_gen: Option<u64>,
+    pub pending_terminal: &'a [(String, Option<i64>)],
+    pub later_runs: &'a [(i64, String)],
+}
+
+pub(crate) struct MapTell {
+    pub to: String,
+    pub binding: i64,
+    pub body: String,
+    pub map_terminal_seq: Option<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum MapOfferConsume {
+    Missing,
+    Stale,
+    Queued(String),
+    NoOpenRun,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -1530,6 +1555,21 @@ impl Store {
             let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
             if !tx.column_exists(None, "outbox", "target_binding")? {
                 tx.execute_batch("ALTER TABLE outbox ADD COLUMN target_binding INTEGER")?;
+                Self::migrate_legacy_map_outbox(&tx)?;
+            }
+            tx.commit()?;
+        }
+        if !conn.column_exists(None, "outbox", "client_request_id")? {
+            let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+            if !tx.column_exists(None, "outbox", "client_request_id")? {
+                tx.execute_batch("ALTER TABLE outbox ADD COLUMN client_request_id TEXT")?;
+            }
+            tx.commit()?;
+        }
+        if !conn.column_exists(None, "outbox", "map_terminal_seq")? {
+            let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+            if !tx.column_exists(None, "outbox", "map_terminal_seq")? {
+                tx.execute_batch("ALTER TABLE outbox ADD COLUMN map_terminal_seq INTEGER")?;
             }
             tx.commit()?;
         }
@@ -3991,10 +4031,12 @@ impl Store {
     }
 
     pub fn outbox_push_bound(&self, to: &str, binding: i64, text: &str, handle: &str, queued: &str) -> Result<()> {
+        let crid = format!("inspan-outbox-{handle}-{}", crate::board::random_id());
         self.with(|c| {
             c.execute(
-                "INSERT INTO outbox (to_id, text, handle, queued, allow_closed, target_binding) VALUES (?1, ?2, ?3, ?4, 0, ?5)",
-                params![to, text, handle, queued, binding],
+                "INSERT INTO outbox (to_id, text, handle, queued, allow_closed, target_binding, client_request_id) \
+                 VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6)",
+                params![to, text, handle, queued, binding, crid],
             )
         })?;
         Ok(())
@@ -4013,7 +4055,8 @@ impl Store {
     pub fn outbox_all(&self) -> Result<Vec<OutboxItem>> {
         self.with(|c| {
             let mut st = c.prepare(
-                "SELECT id, to_id, text, handle, queued, allow_closed, target_binding FROM outbox ORDER BY id",
+                "SELECT id, to_id, text, handle, queued, allow_closed, target_binding, client_request_id, \
+                 map_terminal_seq FROM outbox ORDER BY id",
             )?;
             st.query_map([], |r| {
                 Ok(OutboxItem {
@@ -4024,6 +4067,8 @@ impl Store {
                     queued: r.get(4)?,
                     allow_closed: r.get::<_, i64>(5)? != 0,
                     target_binding: r.get(6)?,
+                    client_request_id: r.get(7)?,
+                    map_terminal_seq: r.get(8)?,
                 })
             })?
             .collect()
@@ -4071,6 +4116,115 @@ impl Store {
             }
             Ok(removed)
         })
+    }
+
+    pub(crate) fn outbox_ack_delivered(&self, to: &str, items: &[OutboxItem]) -> Result<Vec<String>> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let mut removed = Vec::new();
+        let mut terminal_seqs: Vec<i64> = Vec::new();
+        {
+            let mut st =
+                tx.prepare("DELETE FROM outbox WHERE id = ?1 AND to_id = ?2 RETURNING handle, map_terminal_seq")?;
+            for item in items {
+                if let Some((handle, term_seq)) = st
+                    .query_row(params![item.id, to], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?)))
+                    .optional()?
+                {
+                    removed.push(handle);
+                    if let Some(seq) = term_seq {
+                        terminal_seqs.push(seq);
+                    }
+                }
+            }
+        }
+        terminal_seqs.sort_unstable();
+        terminal_seqs.dedup();
+        let mut flow_changed = false;
+        for seq in terminal_seqs {
+            let current: Option<String> =
+                tx.query_row("SELECT data FROM flow_runs WHERE seq = ?1", [seq], |r| r.get(0)).optional()?;
+            let Some(current) = current else { continue };
+            let mut run: crate::flow_run::FlowRun = serde_json::from_str(&current)?;
+            if run.unheard || !run.map_terminal_enqueued.is_empty() {
+                run.unheard = false;
+                run.map_terminal_enqueued.clear();
+                let next = serde_json::to_string(&run)?;
+                tx.execute("UPDATE flow_runs SET data = ?2 WHERE seq = ?1", params![seq, next])?;
+                tx.execute(BUMP_FLOW_REV, [FLOW_REV])?;
+                flow_changed = true;
+            }
+        }
+        self.commit(tx)?;
+        if flow_changed {
+            self.flow_rev_lost.store(false, std::sync::atomic::Ordering::SeqCst);
+        }
+        Ok(removed)
+    }
+
+    fn migrate_legacy_map_outbox(tx: &rusqlite::Transaction) -> Result<()> {
+        let rows: Vec<(i64, String, String)> = {
+            let mut st = tx.prepare("SELECT id, to_id, text FROM outbox WHERE target_binding IS NULL")?;
+            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?
+        };
+        for (id, to_id, text) in rows {
+            let Some(after) = text.split_once("for Jira map ").map(|(_, rest)| rest) else {
+                continue;
+            };
+            let key: String =
+                after.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
+            if key.is_empty() {
+                continue;
+            }
+            let expected_site: Option<String> = text
+                .split_once("Flow run run-")
+                .and_then(|(_, rest)| {
+                    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+                    digits.parse::<i64>().ok()
+                })
+                .and_then(|seq| {
+                    tx.query_row("SELECT data FROM flow_runs WHERE seq = ?1", [seq], |r| r.get::<_, String>(0))
+                        .optional()
+                        .ok()
+                        .flatten()
+                })
+                .and_then(|raw| serde_json::from_str::<crate::flow_run::FlowRun>(&raw).ok())
+                .and_then(|run| run.map())
+                .filter(|m| m.key.eq_ignore_ascii_case(&key))
+                .map(|m| m.site);
+            let live = Self::decode_links(Self::link_rows(
+                tx,
+                "WHERE child = ?1 AND parent = ?2 AND closed = 0",
+                params![to_id, crate::board::BOARD],
+            )?)?
+            .pop();
+            let matched = live.as_ref().is_some_and(|ln| {
+                let raw = ln.identity.issue.as_deref().unwrap_or(&ln.label).trim();
+                if let Some((before_browse, after_browse)) = raw.split_once("/browse/") {
+                    let link_key = after_browse.split(['?', '#', '/']).next().unwrap_or_default();
+                    if !link_key.eq_ignore_ascii_case(&key) {
+                        return false;
+                    }
+                    if let Some(want_site) = expected_site.as_deref() {
+                        let host_and_ctx = before_browse
+                            .split_once("://")
+                            .map(|(_, r)| r)
+                            .unwrap_or(before_browse)
+                            .trim_end_matches('/');
+                        return host_and_ctx.eq_ignore_ascii_case(want_site);
+                    }
+                    true
+                } else {
+                    !raw.contains('/') && !raw.contains('#') && raw.eq_ignore_ascii_case(&key)
+                }
+            });
+            if let (true, Some(ln)) = (matched, live) {
+                tx.execute("UPDATE outbox SET target_binding = ?2 WHERE id = ?1", params![id, ln.binding])?;
+            } else {
+                tx.execute("DELETE FROM outbox WHERE id = ?1", [id])?;
+            }
+        }
+        Ok(())
     }
 
     pub fn rebind(&self, m: &Rebind) -> Result<bool> {
@@ -4279,7 +4433,10 @@ impl Store {
                     [to],
                 )?;
             }
-            tx.execute("UPDATE outbox SET to_id = ?2, adopted_from = ?1 WHERE to_id = ?1", params![from, to])?;
+            tx.execute(
+                "UPDATE outbox SET to_id = ?2, adopted_from = ?1 WHERE to_id = ?1 AND target_binding IS NULL",
+                params![from, to],
+            )?;
         }
         self.commit(tx)?;
         Ok(closing.into_iter().map(|(_, handle, _)| handle).collect())
@@ -5989,6 +6146,44 @@ impl Store {
         Ok(changed)
     }
 
+    pub(crate) fn flow_run_cancel_map(
+        &self,
+        seq: i64,
+        edit: impl FnOnce(&str, Option<&str>, &[Link], &[Pending]) -> Result<Option<String>>,
+    ) -> Result<bool> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let current: Option<String> =
+            tx.query_row("SELECT data FROM flow_runs WHERE seq = ?1", [seq], |r| r.get(0)).optional()?;
+        let Some(current) = current else {
+            return Ok(false);
+        };
+        let refresh_raw: Option<String> =
+            tx.query_row("SELECT data FROM map_refresh WHERE run_seq = ?1", [seq], |r| r.get(0)).optional()?;
+        let open_links =
+            Self::decode_links(Self::link_rows(&tx, "WHERE parent = ?1 AND closed = 0", [crate::board::BOARD])?)?;
+        let pending_raw: Vec<String> = {
+            let mut st = tx.prepare("SELECT data FROM pending WHERE parent = ?1")?;
+            st.query_map([crate::board::BOARD], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
+        };
+        let pending: Vec<Pending> = pending_raw.iter().map(|s| Ok(serde_json::from_str(s)?)).collect::<Result<_>>()?;
+        let next = edit(&current, refresh_raw.as_deref(), &open_links, &pending)?;
+        let mut changed = false;
+        if let Some(data) = next
+            && data != current
+        {
+            tx.execute("UPDATE flow_runs SET data = ?2 WHERE seq = ?1", params![seq, data])?;
+            tx.execute("DELETE FROM map_refresh WHERE run_seq = ?1", [seq])?;
+            tx.execute(BUMP_FLOW_REV, [FLOW_REV])?;
+            changed = true;
+        }
+        self.commit(tx)?;
+        if changed {
+            self.flow_rev_lost.store(false, std::sync::atomic::Ordering::SeqCst);
+        }
+        Ok(changed)
+    }
+
     pub(crate) fn flow_run_tell_map<F>(
         &self,
         seq: i64,
@@ -5998,7 +6193,7 @@ impl Store {
         plan_tells: F,
     ) -> Result<(Vec<(String, String)>, bool)>
     where
-        F: FnOnce(&str, &[Link]) -> Result<Option<(Option<String>, Vec<(String, i64, String)>)>>,
+        F: FnOnce(&MapTellContext<'_>) -> Result<Option<(Option<String>, Vec<MapTell>)>>,
     {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -6009,7 +6204,31 @@ impl Store {
         };
         let open_links =
             Self::decode_links(Self::link_rows(&tx, "WHERE parent = ?1 AND closed = 0", [crate::board::BOARD])?)?;
-        let planned = plan_tells(&current, &open_links)?;
+        let refresh_gen: Option<u64> = tx
+            .query_row(
+                "SELECT CAST(json_extract(data, '$.generation') AS INTEGER) FROM map_refresh WHERE run_seq = ?1",
+                [seq],
+                |r| r.get::<_, Option<i64>>(0),
+            )
+            .optional()?
+            .flatten()
+            .and_then(|g| u64::try_from(g).ok());
+        let pending_terminal: Vec<(String, Option<i64>)> = {
+            let mut st = tx.prepare("SELECT to_id, target_binding FROM outbox WHERE map_terminal_seq = ?1")?;
+            st.query_map([seq], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
+        };
+        let later_runs: Vec<(i64, String)> = {
+            let mut st = tx.prepare("SELECT seq, data FROM flow_runs WHERE seq > ?1 ORDER BY seq DESC")?;
+            st.query_map([seq], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
+        };
+        let ctx = MapTellContext {
+            run_raw: &current,
+            open_links: &open_links,
+            refresh_gen,
+            pending_terminal: &pending_terminal,
+            later_runs: &later_runs,
+        };
+        let planned = plan_tells(&ctx)?;
         let mut cards_resolved = false;
         let mut queued = Vec::new();
         let mut run_changed = false;
@@ -6021,14 +6240,16 @@ impl Store {
                     }
                 }
             }
-            for (to, binding, body) in tells {
-                let handle = Self::msg_insert(&tx, crate::board::BOARD, &to, "reply", &body, at)?;
-                let text = format_wake(&body, &handle);
+            for tell in tells {
+                let handle = Self::msg_insert(&tx, crate::board::BOARD, &tell.to, "reply", &tell.body, at)?;
+                let crid = format!("inspan-outbox-{handle}-{}", crate::board::random_id());
+                let text = format_wake(&tell.body, &handle);
                 tx.execute(
-                    "INSERT INTO outbox (to_id, text, handle, queued, allow_closed, target_binding) VALUES (?1, ?2, ?3, ?4, 0, ?5)",
-                    params![to, text, handle, at, binding],
+                    "INSERT INTO outbox (to_id, text, handle, queued, allow_closed, target_binding, \
+                     client_request_id, map_terminal_seq) VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7)",
+                    params![tell.to, text, handle, at, tell.binding, crid, tell.map_terminal_seq],
                 )?;
-                queued.push((to, handle));
+                queued.push((tell.to, handle));
             }
             if let Some(data) = next_data
                 && data != current
@@ -6038,12 +6259,68 @@ impl Store {
                 run_changed = true;
             }
         }
-        tx.commit()?;
+        self.commit(tx)?;
         if run_changed {
             self.flow_rev_lost.store(false, std::sync::atomic::Ordering::SeqCst);
         }
         let changed = run_changed || cards_resolved || !queued.is_empty();
         Ok((queued, changed))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn consume_map_offer_and_tell(
+        &self,
+        child: &str,
+        expected_binding: i64,
+        meta_key: &str,
+        map: &crate::jira::JiraRef,
+        at: &str,
+        matches_link: impl FnOnce(&Link) -> bool,
+        format_body: impl FnOnce(&crate::flow_run::FlowRun) -> String,
+        format_wake: impl FnOnce(&str, &str) -> String,
+    ) -> Result<MapOfferConsume> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let exists: Option<String> =
+            tx.query_row("SELECT value FROM meta WHERE key = ?1", [meta_key], |r| r.get(0)).optional()?;
+        if exists.is_none() {
+            return Ok(MapOfferConsume::Missing);
+        }
+        let live = Self::decode_links(Self::link_rows(
+            &tx,
+            "WHERE child = ?1 AND parent = ?2 AND closed = 0",
+            params![child, crate::board::BOARD],
+        )?)?
+        .pop();
+        let Some(live) = live.filter(|l| l.binding == expected_binding && matches_link(l)) else {
+            tx.execute("DELETE FROM meta WHERE key = ?1", [meta_key])?;
+            self.commit(tx)?;
+            return Ok(MapOfferConsume::Stale);
+        };
+        let runs: Vec<(i64, String)> = {
+            let mut st = tx.prepare("SELECT seq, data FROM flow_runs ORDER BY seq")?;
+            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
+        };
+        let open_run = runs.into_iter().find_map(|(seq, raw)| {
+            let mut r: crate::flow_run::FlowRun = serde_json::from_str(&raw).ok()?;
+            r.seq = seq;
+            (r.holds() && r.map().as_ref() == Some(map)).then_some(r)
+        });
+        let Some(run) = open_run else {
+            return Ok(MapOfferConsume::NoOpenRun);
+        };
+        let body = format_body(&run);
+        let handle = Self::msg_insert(&tx, crate::board::BOARD, child, "reply", &body, at)?;
+        let crid = format!("inspan-outbox-{handle}-{}", crate::board::random_id());
+        let text = format_wake(&body, &handle);
+        tx.execute(
+            "INSERT INTO outbox (to_id, text, handle, queued, allow_closed, target_binding, client_request_id) \
+             VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6)",
+            params![child, text, handle, at, live.binding, crid],
+        )?;
+        tx.execute("DELETE FROM meta WHERE key = ?1", [meta_key])?;
+        self.commit(tx)?;
+        Ok(MapOfferConsume::Queued(handle))
     }
 
     pub fn flow_runs_edit(&self, mut edit: impl FnMut(i64, &str) -> Result<Option<String>>) -> Result<usize> {

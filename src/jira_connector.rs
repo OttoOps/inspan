@@ -445,6 +445,8 @@ impl Wf {
             queued: self.now(),
             allow_closed: false,
             target_binding: None,
+            client_request_id: None,
+            map_terminal_seq: None,
         };
         let at = self.clock.now().as_millisecond();
         let queued = self.store.jira_request_queue(&req.id, req.handle.as_deref(), &wake, at)?;

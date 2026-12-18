@@ -8483,6 +8483,9 @@ impl Wf {
         if let Err(e) = self.reconcile_map_runs().await {
             tracing::warn!("reconciling Jira map runs failed: {e:#}");
         }
+        if let Err(e) = self.deliver_unheard_map_runs().await {
+            tracing::warn!("delivering unheard Jira map reports failed: {e:#}");
+        }
         self.refresh_run_nodes().await;
         self.fill_ticket_nodes().await;
         if !self.flow_if_due().await {

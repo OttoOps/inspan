@@ -34,31 +34,38 @@ approvals.
 
 Chosen option 1.
 
-- **Unified, link-bound watcher routing.** `epic_watchers` handles
+- **Unified, link-bound, idempotent watcher routing.** `epic_watchers` handles
   `RunTarget::Map` alongside `RunTarget::Epic`, selecting only open board
   links whose live `jira_ticket(issue.unwrap_or(label))` matches the map (never
-  relying on a stale run offer card whose thread rejoined on another issue).
-  Queued map wakes carry `outbox.target_binding`, and `flush_outbox` drops any
-  held wake whose binding no longer matches the open link.
-  `tell_late_watchers` and `late_notice_on_join` cover Jira map runs so an
-  unheard finish, cancel, or pending active decision reaches a watcher that
-  joins late or after a restart, while skipping GitHub node lookups
-  (`late_skipped_reads` / `late_notices_due`) for map runs. An unheard finish
-  or cancel report is still delivered (naming the later run) even if a
-  replacement run started before a watcher joined.
-- **Atomic, per-watcher-binding once-per-decision reporting.** `FlowRun`
-  persists `mapNotices` (omitted from public summaries) keyed by watcher
-  binding (`thread#binding` -> child key -> signatures): `stalled`,
-  `launchFailed`, `blockerDropped:<on>`, `unapproved`, `unresolved`,
+  relying on a stale run offer card whose thread rejoined on another issue;
+  `epic_offer_on_join` also verifies live map identity inside the transaction
+  that consumes the offer). Queued map wakes carry `outbox.target_binding` and
+  a persisted `outbox.client_request_id` (legacy map wakes in pre-upgrade
+  databases are migrated to their verified live link binding or deleted if
+  mismatched), `wf::bind` and `flush_outbox` serialize on the cross-process
+  recipient dispatch lock, `flush_outbox` re-checks `target_binding` right
+  before sending and sends idempotent bound wakes individually with their
+  persisted `clientRequestId`, and `wf.adopt` never retargets bound wakes.
+  `tell_late_watchers`, `late_notice_on_join`, and durable `board_tick`
+  recovery (`deliver_unheard_map_runs`) ensure an unheard finish, cancel, or
+  pending active decision reaches a watcher across restarts and late joins,
+  distinguishing open replacement runs from already-ended successors.
+- **Atomic, generation-checked, per-watcher-binding once-per-decision
+  reporting.** `FlowRun` persists `mapNotices` (omitted from public summaries)
+  keyed by watcher binding (`thread#binding` -> child key -> signatures):
+  `stalled`, `launchFailed`, `blockerDropped:<on>`, `unapproved`, `unresolved`,
   `unconfirmed`, `parents`, `cycle`, `external:<on>`, `blockerUnread:<on>`,
   `unread`, `unrouted`, `inRun`, `left`, and `mapAmbiguous` (for ambiguous
   child links on the map itself).
   - `Store::flow_run_tell_map` runs in one `IMMEDIATE` SQLite transaction that
-    reads live open board links, resolves matching offer cards when requested,
-    records the notice signatures or clears `unheard`, and inserts `msgs` and
-    bound `outbox` rows together; the caller flushes the outbox afterward.
-    This prevents duplicate sends across processes or restarts and ensures a
-    failed enqueue is never counted as delivered.
+    reads live open board links, validates the run's `control_epoch`,
+    `approvals`, `ticket_epoch`, and `map_refresh` generation, resolves
+    matching offer cards when requested, records notice signatures or
+    `mapTerminalEnqueued`, and inserts `msgs` and bound `outbox` rows together;
+    the caller flushes the outbox afterward.
+  - Terminal reports keep `unheard = true` until `outbox_ack_delivered` commits
+    T3 acceptance, so if the sole watcher closes or rejoins while its wake is
+    held, the report replays to a replacement watcher.
   - Because signatures are tracked per watcher binding, a replacement watcher
     that joins while a decision is still unresolved receives it once, and
     closed watcher bindings are pruned.
@@ -82,21 +89,25 @@ Chosen option 1.
 - **Final and cancel reports.** `FlowRun::approve` records departed unlaunched
   members in `mapRemoved` (omitted from public summaries) so re-approval never
   silently drops an approved child from the final accounting. Inside
-  `flow_run_finish_map` and `run_set(Cancel)`, `FlowRun` atomically persists
-  `unheard = true`, `mapOutcomes` (every approved child plus `mapRemoved`),
-  and `mapExcluded` (unconfirmed, contradictory-parent, `inRun`, other outside
-  children, and map-level ambiguous references). On cancel, outcomes are
-  confirmed from a verified fresh refresh when available and otherwise report
-  Jira status explicitly as unverified or unknown (with last-observed time when
-  known), never labelling an unverified closed ticket as `stalled`.
+  `flow_run_finish_map` and `flow_run_cancel_map`, `FlowRun` atomically
+  persists `unheard = true`, `mapOutcomes` (every approved child plus
+  `mapRemoved`), and `mapExcluded` (unconfirmed, contradictory-parent, `inRun`,
+  other outside children, and map-level ambiguous references). On cancel,
+  `flow_run_cancel_map` validates `control_epoch`, `ticket_epoch`, and refresh
+  generation inside the cancel transaction, requires post-close child evidence
+  before confirming a terminal or stalled status, otherwise labels Jira status
+  explicitly as unverified or unknown (with last-observed time when known), and
+  includes known outside candidates plus an incomplete-inventory notice when
+  no fresh full read was available.
 - **`inspan-ticket` watcher procedure.** `skills/inspan-ticket/SKILL.md` adds
   `### Jira map runs` beside `### Epic runs`, covering offer/answer, watching
   and answering connector read requests, keeping one `map_decision` gate open
   at a time so concurrent decisions do not supersede earlier cards, acting via
   `wf.flow.retry` / `wf.flow.drop` or membership re-approval, keeping the map
   open until every child has an accounted-for disposition on both finish and
-  cancel, and enforcing tracker approvals for every Jira comment, transition or
-  close (never substituting `gh issue close` or `wf.issueStatus` for a Jira
+  cancel (checking `wf.flow.runs()` when a report notes a later run), and
+  enforcing tracker approvals for every Jira comment, transition or close
+  (never substituting `gh issue close` or `wf.issueStatus` for a Jira
   transition).
 
 Option 2 loses deduplication and unheard final/cancel reports across service
@@ -109,10 +120,13 @@ repeats already-seen decisions.
   watcher binding, and a final or cancel report accounting for every child,
   surviving restarts, multi-process races, replacement watchers, and late joins.
 - Good: normal child handoffs, parallel handoffs, and pending connector read
-  requests never emit spurious stall or unread notices, and stale offer cards
-  or held outbox wakes never cross into a different issue's thread.
-- Bad: `FlowRun` JSON rows carry four additional internal fields
-  (`mapNotices`, `mapOutcomes`, `mapExcluded`, `mapRemoved`) stripped from
-  public summaries, and `outbox` carries an optional `target_binding` column.
+  requests never emit spurious stall or unread notices, and stale offer cards,
+  legacy outbox rows, adoption, or held wakes never cross into a different
+  issue's thread.
+- Bad: `FlowRun` JSON rows carry five additional internal fields
+  (`mapNotices`, `mapOutcomes`, `mapExcluded`, `mapRemoved`,
+  `mapTerminalEnqueued`) stripped from public summaries, and `outbox` carries
+  three optional columns (`target_binding`, `client_request_id`,
+  `map_terminal_seq`).
 - Neutral: `inspan-ticket` launch briefs and spent-card notices for Jira maps
   now point directly to `"Jira map runs"` while GitHub epics keep `"Epic runs"`.
