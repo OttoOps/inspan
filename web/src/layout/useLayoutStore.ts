@@ -64,6 +64,10 @@ function customPresets(data: unknown): LayoutPreset[] {
   return Array.isArray(presets) ? (presets as LayoutPreset[]).filter((p) => !p.builtin) : [];
 }
 
+function groupSizes(dock: DockviewApi): string {
+  return dock.groups.map((group) => `${group.id}:${group.width}x${group.height}`).join(" ");
+}
+
 export function useLayoutStore({ panes, base = panes, builtins, bucket, storage, controller }: Options): LayoutStore {
   const store = useBoardStore();
   const queue = saveQueueFor(store.layoutClient);
@@ -73,7 +77,7 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
   const api = useRef<DockviewApi | null>(null);
   const ready = useRef<DockviewApi | null>(null);
   const applied = useRef<string | null>(null);
-  const gesture = useRef<string | null>(null);
+  const gesture = useRef<{ layout: string; sizes: string } | null>(null);
   const dirty = useRef(false);
   const loading = useRef(false);
   const pendingSize = useRef<BuiltinPreset["arrangement"] | null>(null);
@@ -200,7 +204,7 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
 
   const begin = useCallback(() => {
     const dock = api.current;
-    gesture.current = dock ? stableKey(current(dock)) : null;
+    gesture.current = dock ? { layout: stableKey(current(dock)), sizes: groupSizes(dock) } : null;
   }, [current]);
 
   const changed = useCallback(
@@ -210,7 +214,7 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
       gesture.current = null;
       if (!dock || loading.current || !moved) return;
       const layout = current(dock);
-      if (before !== null && stableKey(layout) === before && stableKey({ preset: activeRef.current, layout }) === applied.current) return;
+      if (before !== null && stableKey(layout) === before.layout && (groupSizes(dock) === before.sizes || stableKey({ preset: activeRef.current, layout }) === applied.current)) return;
       persist(dock);
     },
     [current, persist],
