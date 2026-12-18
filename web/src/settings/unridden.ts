@@ -1,0 +1,115 @@
+import { isApiError } from "../api/errors";
+import type { JobStage } from "../api/generated/JobStage";
+import type { UnriddenJob } from "../api/generated/UnriddenJob";
+import type { UnriddenModel } from "../api/generated/UnriddenModel";
+import type { UnriddenStatus } from "../api/generated/UnriddenStatus";
+import type { UnriddenTest } from "../api/generated/UnriddenTest";
+import type { UnriddenWorker } from "../api/generated/UnriddenWorker";
+
+export interface Line {
+  text: string;
+  tone: "" | "good" | "bad";
+}
+
+const STAGES: Record<JobStage, string> = {
+  downloading: "Downloading",
+  verifying: "Checking the download against its pinned sha256",
+  unpacking: "Unpacking",
+  installing: "Installing",
+  done: "Installed",
+  failed: "Failed",
+  cancelled: "Cancelled",
+};
+
+export function sentence(t: string): string {
+  return /[.!?]$/.test(t) ? t : `${t}.`;
+}
+
+export function size(bytes: number): string {
+  if (bytes === 0) return "0 B";
+  if (bytes >= 1e9) return `${(bytes / 1e9).toPrecision(3)} GB`;
+  if (bytes >= 1e6) return `${Math.round(bytes / 1e6)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1e3))} KB`;
+}
+
+export function running(job: UnriddenJob | null): job is UnriddenJob {
+  return !!job && !["done", "failed", "cancelled"].includes(job.stage);
+}
+
+export function modelName(s: UnriddenStatus | null, id: string | null): string {
+  if (!id) return "the model";
+  return s?.models.find((m) => m.id === id)?.name ?? id;
+}
+
+export function installedAny(s: UnriddenStatus): boolean {
+  return !!s.runtime || s.models.some((m) => m.installed);
+}
+
+export function percent(job: UnriddenJob): number {
+  return job.total > 0 ? Math.min(100, Math.floor((job.done / job.total) * 100)) : 0;
+}
+
+export function jobLine(s: UnriddenStatus, job: UnriddenJob): Line {
+  const name = modelName(s, job.model);
+  if (job.stage === "done") return { text: job.note ? `${job.note}.` : `${name} is installed.`, tone: "good" };
+  if (job.stage === "cancelled") return { text: `Installing ${name} was cancelled. Nothing that already worked was changed.`, tone: "" };
+  if (job.stage === "failed") return { text: sentence(`Installing ${name} failed: ${job.error ?? "no reason given"}`), tone: "bad" };
+  const what = job.artifact ? ` ${job.artifact}` : "";
+  const bytes = job.total > 0 ? `, ${size(job.done)} of ${size(job.total)} (${percent(job)}%)` : "";
+  return { text: `${STAGES[job.stage]}${what} for ${name}${bytes}.`, tone: "" };
+}
+
+export function failureHint(error: string | null): string {
+  const e = error ?? "";
+  if (/sha256/.test(e)) return "The file didn't match its pinned checksum and was deleted. Retry downloads it again; if it fails again, tell the inspan maintainers the pin may be out of date.";
+  if (/could not download|downloading .* failed|stopped at|ended at|wrong offset/.test(e)) return "Check this machine's network connection, then Retry. A retry resumes the download where it stopped.";
+  if (/disk|space/i.test(e)) return "Free up disk space in the install folder, then Retry.";
+  return "Retry the install, or remove Unridden and install again.";
+}
+
+export function refusalHint(refused: string): string {
+  if (/libgomp/.test(refused)) return "Install OpenMP with the system's package manager, then reopen Settings.";
+  if (/glibc/.test(refused)) return "Run inspan on a newer Linux to use a local model, or pick Hosted or Off.";
+  return "Pick Hosted or Off, or run inspan on a Linux x86-64 machine to use a local model.";
+}
+
+export function refusedLine(e: unknown, folder: string): Line {
+  const text = sentence(e instanceof Error ? e.message : String(e));
+  if (!isApiError(e)) return { text, tone: "bad" };
+  if (e.status === 507) return { text: `${text} Free up disk space in ${folder}, then try again.`, tone: "bad" };
+  if (e.status === 422 && /libgomp/.test(text)) return { text: `${text} ${refusalHint(text)}`, tone: "bad" };
+  return { text, tone: "bad" };
+}
+
+export function room(m: UnriddenModel, free: number | null): string {
+  if (m.installed && m.required === 0) return "None: it is installed.";
+  if (free !== null && m.required > free) return `${size(m.required)}, and ${size(free)} is free.`;
+  return size(m.required);
+}
+
+export function short(m: UnriddenModel, free: number | null): boolean {
+  return free !== null && m.required > free;
+}
+
+export function workerLine(w: UnriddenWorker, s: UnriddenStatus | null): Line {
+  const name = modelName(s, w.model);
+  switch (w.state) {
+    case "installed":
+      return { text: `Installed, not running. Start loads ${name}; so does the first board question.`, tone: "" };
+    case "starting":
+      return { text: `Starting: loading ${name}. This can take minutes.`, tone: "" };
+    case "ready":
+      return { text: `Ready, running ${name}${w.device ? ` on ${w.device}` : ""}.`, tone: "good" };
+    case "unavailable":
+      return { text: sentence(`Unavailable: ${w.reason ?? "no reason given"}`), tone: "bad" };
+    case "stopped":
+      return { text: "Stopped. It stays stopped until you start it, and board questions fail as unavailable until then.", tone: "" };
+  }
+}
+
+export function testLine(t: UnriddenTest): Line {
+  const ms = t.latencyMs === null ? "" : ` in ${t.latencyMs} ms`;
+  if (t.ok) return { text: `The local model answered the made-up test question${ms}. Nothing left this machine.`, tone: "good" };
+  const why = t.message ?? "the test failed";
+  return { text: t.code ? `${why} (${t.code})` : why, tone: "bad" };
+}

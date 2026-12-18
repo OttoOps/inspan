@@ -643,3 +643,90 @@ test("clears a missing project and retries a stale edit without replacing the dr
   await expect(ticket.getByText(/Personal .*high/)).toBeVisible();
   expect(api.sent.at(-1)?.body).toMatchObject({ session: "after", rev: 1, project: "next" });
 });
+
+test("goes from Off to a tested, ready local model without a terminal", async ({ page, isMobile }) => {
+  const sent = await serve(page);
+  const decisions = { ...DEFAULTS, typesafe: { enabled: false, sandbox: false }, decisions: { activity: false } };
+  await page.route(/\/api\/settings$/, (route) => {
+    if (route.request().method() === "GET") return route.fulfill({ status: 200, json: { ...SETTINGS, defaults: decisions } });
+    record(sent, route.request());
+    return route.fulfill({ status: 200, json: { revision: "r2", restart: [], warnings: [] } });
+  });
+  const hosted: string[] = [];
+  await page.route(/\/api\/settings\/typesafe-key/, (route) => {
+    hosted.push(route.request().url());
+    return route.fulfill({ status: 500, json: { error: "unexpected" } });
+  });
+  const small = {
+    id: "e4b",
+    name: "Gemma 4 E4B",
+    file: "e4b.gguf",
+    size: 5_126_306_944,
+    required: 6_000_000_000,
+    license: "Apache-2.0",
+    source: "https://models.example/e4b.gguf",
+    sha256: "a".repeat(64),
+    hardware: "The smaller, faster option.",
+    downloads: [{ id: "model-e4b", url: "https://models.example/e4b.gguf", size: 5_126_306_944, license: "Apache-2.0" }],
+    installed: false,
+    active: false,
+  };
+  const base = { machine: "acme-desktop", platform: "linux-x64", supported: true, refused: null, folder: "/srv/inspan/unridden", version: "0.4.0", flavor: "cpu", free: 100_000_000_000, runtime: null, active: null, models: [small], job: null, removable: false, buildsRuntime: true };
+  const done = { ...base, removable: true, buildsRuntime: false, runtime: { version: "0.4.0", flavor: "cpu" }, active: "e4b", models: [{ ...small, downloads: [], installed: true, active: true }] };
+  const job = { id: "j1", model: "e4b", stage: "downloading", artifact: "model-e4b", done: 2_565_000_000, total: 5_130_000_000, error: null, note: null };
+  let polls = -1;
+  let starts = -1;
+  const worker = (state: string) => ({ state, reason: state === "unavailable" ? "Unridden is not installed" : null, model: "e4b", weights: "a".repeat(64), device: state === "ready" ? "cpu" : null, pid: state === "ready" ? 4242 : null, limits: null });
+  await page.route(/\/api\/settings\/unridden(\/.*)?$/, (route) => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname;
+    if (req.method() !== "GET") record(sent, req);
+    if (path === "/api/settings/unridden/install") {
+      polls = 0;
+      return route.fulfill({ status: 202, json: { ...base, job } });
+    }
+    if (path === "/api/settings/unridden") {
+      if (polls < 0) return route.fulfill({ status: 200, json: base });
+      polls += 1;
+      return route.fulfill({ status: 200, json: polls < 3 ? { ...base, job } : { ...done, job: { ...job, stage: "done", artifact: null, done: job.total } } });
+    }
+    if (path === "/api/settings/unridden/worker/start") {
+      starts = 0;
+      return route.fulfill({ status: 202, json: worker("starting") });
+    }
+    if (path === "/api/settings/unridden/worker") {
+      if (polls < 3) return route.fulfill({ status: 200, json: worker("unavailable") });
+      if (starts < 0) return route.fulfill({ status: 200, json: worker("installed") });
+      starts += 1;
+      return route.fulfill({ status: 200, json: worker(starts < 2 ? "starting" : "ready") });
+    }
+    if (path === "/api/settings/unridden/test") {
+      return route.fulfill({ status: 200, json: { ok: true, code: null, message: null, latencyMs: 120, answers: {}, worker: worker("ready") } });
+    }
+    return route.fulfill({ status: 404, json: { error: "not found" } });
+  });
+
+  await page.goto("./");
+  await fromMenu(page, "Settings");
+  const dlg = page.getByRole("dialog", { name: "Settings" });
+  await section(page, isMobile, "Decisions", "decisions");
+  await dlg.getByRole("combobox", { name: "Provider" }).selectOption("unridden");
+  const local = dlg.getByRole("region", { name: "Local model (Unridden)" });
+  await expect(local.getByRole("status")).toHaveText("No model installed.");
+  await expect(local.getByText(/acme-desktop \(linux-x64\)/)).toBeVisible();
+  await local.getByRole("button", { name: "Download and install Gemma 4 E4B" }).click();
+  await expect(local.getByRole("progressbar", { name: "Install progress for Gemma 4 E4B" })).toBeVisible();
+  await expect(local.getByText("Gemma 4 E4B is installed.")).toBeVisible();
+  await local.getByRole("button", { name: "Start" }).click();
+  await expect(local.getByText("Ready, running Gemma 4 E4B on cpu.").first()).toBeVisible();
+  await local.getByRole("button", { name: "Test" }).click();
+  await expect(local.getByText("The local model answered the made-up test question in 120 ms. Nothing left this machine.")).toBeVisible();
+  await dlg.getByRole("button", { name: "Save settings" }).click();
+  await expect.poll(() => sent.find((s) => s.path === "/api/settings")?.body).toMatchObject({ file: { decisions: { provider: "unridden" } } });
+  expect(sent.filter((s) => s.path.startsWith("/api/settings/unridden")).map((s) => s.path)).toEqual([
+    "/api/settings/unridden/install",
+    "/api/settings/unridden/worker/start",
+    "/api/settings/unridden/test",
+  ]);
+  expect(hosted).toEqual([]);
+});

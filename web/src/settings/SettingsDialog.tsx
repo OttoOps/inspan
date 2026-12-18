@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import type { ModelSlot } from "../api/board";
 import { useBoard, useBoardStore } from "../store/react";
 import { collectFields } from "./sections";
-import { CONF_POOL_POLL_MS, CONF_SECTIONS, errorWords, paintProblems, problemLine, SECTION_IDS, type Section } from "./conf";
+import { CONF_POOL_POLL_MS, CONF_SECTIONS, errorWords, getAt, paintProblems, problemLine, SECTION_IDS, type Section } from "./conf";
 import { FieldErrors } from "./fields";
 import { useOptionalPrefs } from "../theme/PrefsContext";
 import { ThemeImport } from "../theme/ThemeImport";
@@ -15,6 +15,7 @@ import { ModelPickers } from "./ModelPickers";
 import { useSettings } from "./SettingsProvider";
 import { stashPut, stashTake, useAuthStash, type ConfStash } from "./stash";
 import { TypesafeKey } from "./TypesafeKey";
+import { Unridden } from "./Unridden";
 import { WorkflowSlots } from "./WorkflowSlots";
 import "./settings.css";
 
@@ -453,6 +454,7 @@ export function SettingsDialog() {
                     <p className="meta">{m.data ? "This file can't be edited here." : "Loading settings..."}</p>
                   )}
                 </div>
+                {sec === "decisions" && sec === tab ? <Unridden active={open} local={getAt(m.draft ?? undefined, ["decisions", "provider"]) === "unridden"} /> : null}
                 {sec === "typesafe" && sec === tab ? (
                   <TypesafeKey active={open} held={askHeld} revision={m.revision} onSaving={() => m.askSaving("Saving the TypeSafe key.")} onSaved={() => m.askSaved()} />
                 ) : null}

@@ -37,6 +37,15 @@ export function settingsFakes(): Pick<
   | "putTypesafeKey"
   | "clearTypesafeKey"
   | "testTypesafeKey"
+  | "unridden"
+  | "installUnridden"
+  | "cancelUnridden"
+  | "activateUnridden"
+  | "removeUnriddenModel"
+  | "removeUnridden"
+  | "unriddenWorker"
+  | "unriddenWorkerAct"
+  | "testUnridden"
   | "startUpdate"
 > {
   return {
@@ -63,5 +72,14 @@ export function settingsFakes(): Pick<
     putTypesafeKey: vi.fn(async () => ({ state: "set" as const, source: "managed" as const, editable: true, enabled: false, problem: null })),
     clearTypesafeKey: vi.fn(async () => ({ state: "notSet" as const, source: null, editable: true, enabled: false, problem: null })),
     testTypesafeKey: vi.fn(async () => ({ ok: false, code: "disabled", message: "TypeSafe is not enabled (typesafe.enabled is false)", model: null, latencyMs: 0 })),
+    unridden: vi.fn(() => new Promise<never>(() => {})),
+    installUnridden: vi.fn(() => new Promise<never>(() => {})),
+    cancelUnridden: vi.fn(() => new Promise<never>(() => {})),
+    activateUnridden: vi.fn(() => new Promise<never>(() => {})),
+    removeUnriddenModel: vi.fn(() => new Promise<never>(() => {})),
+    removeUnridden: vi.fn(() => new Promise<never>(() => {})),
+    unriddenWorker: vi.fn(() => new Promise<never>(() => {})),
+    unriddenWorkerAct: vi.fn(() => new Promise<never>(() => {})),
+    testUnridden: vi.fn(() => new Promise<never>(() => {})),
   };
 }

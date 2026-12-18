@@ -13,6 +13,9 @@ import type { SettingsBody } from "./generated/SettingsBody";
 import type { SettingsView } from "./generated/SettingsView";
 import type { TypesafeKeyStatus } from "./generated/TypesafeKeyStatus";
 import type { TypesafeKeyTest } from "./generated/TypesafeKeyTest";
+import type { UnriddenStatus } from "./generated/UnriddenStatus";
+import type { UnriddenTest } from "./generated/UnriddenTest";
+import type { UnriddenWorker } from "./generated/UnriddenWorker";
 import type { RunEntry } from "./generated/RunEntry";
 import type { RunIssue } from "./generated/RunIssue";
 import type { RunTarget } from "./generated/RunTarget";
@@ -408,6 +411,15 @@ export interface BoardApi {
   putTypesafeKey(key: string): Promise<TypesafeKeyStatus>;
   clearTypesafeKey(): Promise<TypesafeKeyStatus>;
   testTypesafeKey(): Promise<TypesafeKeyTest>;
+  unridden(options?: RequestOptions): Promise<UnriddenStatus>;
+  installUnridden(model: string): Promise<UnriddenStatus>;
+  cancelUnridden(job: string): Promise<UnriddenStatus>;
+  activateUnridden(model: string): Promise<UnriddenStatus>;
+  removeUnriddenModel(model: string): Promise<UnriddenStatus>;
+  removeUnridden(): Promise<UnriddenStatus>;
+  unriddenWorker(options?: RequestOptions): Promise<UnriddenWorker>;
+  unriddenWorkerAct(act: "start" | "stop" | "unload"): Promise<UnriddenWorker>;
+  testUnridden(): Promise<UnriddenTest>;
 }
 
 export function createBoardApi(http: HttpClient): BoardApi {
@@ -481,5 +493,14 @@ export function createBoardApi(http: HttpClient): BoardApi {
     putTypesafeKey: (key) => http.request<TypesafeKeyStatus>("PUT", "/api/settings/typesafe-key", { body: { key } }),
     clearTypesafeKey: () => http.request<TypesafeKeyStatus>("DELETE", "/api/settings/typesafe-key"),
     testTypesafeKey: () => http.request<TypesafeKeyTest>("POST", "/api/settings/typesafe-key/test"),
+    unridden: (options) => http.get<UnriddenStatus>("/api/settings/unridden", options),
+    installUnridden: (model) => http.request<UnriddenStatus>("POST", "/api/settings/unridden/install", { body: { model } }),
+    cancelUnridden: (job) => http.request<UnriddenStatus>("POST", "/api/settings/unridden/cancel", { body: { job } }),
+    activateUnridden: (model) => http.request<UnriddenStatus>("PUT", "/api/settings/unridden/active", { body: { model } }),
+    removeUnriddenModel: (model) => http.request<UnriddenStatus>("DELETE", `/api/settings/unridden/models/${encodeURIComponent(model)}`),
+    removeUnridden: () => http.request<UnriddenStatus>("DELETE", "/api/settings/unridden"),
+    unriddenWorker: (options) => http.get<UnriddenWorker>("/api/settings/unridden/worker", options),
+    unriddenWorkerAct: (act) => http.request<UnriddenWorker>("POST", `/api/settings/unridden/worker/${act}`, { body: {} }),
+    testUnridden: () => http.request<UnriddenTest>("POST", "/api/settings/unridden/test", { body: {} }),
   };
 }
