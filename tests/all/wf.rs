@@ -664,30 +664,34 @@ async fn a_busy_parent_gets_held_wakes_after_the_max_hold() {
     assert_eq!(h.tick(31).await, vec!["delivered m1 to mcp:ticket"]);
 }
 
-async fn hold_a_wake_then_rejoin(h: &H, rejoin_issue: &str) {
+async fn hold_a_wake_then_rejoin(h: &H, first: Value, rejoin: Value) {
     h.wf(TICKET, "init", json!({"role": "ticket", "root": true})).await;
-    let join = |issue: &str| json!({"parent": TICKET, "label": "w", "role": "worker", "issue": issue});
-    h.wf(WORKER, "join", join("acme/widgets#41")).await;
+    let join = |extra: Value| {
+        let mut args = json!({"parent": TICKET, "role": "worker"});
+        args.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        args
+    };
+    h.wf(WORKER, "join", join(first)).await;
     h.app.store.meta_set(LAST_PASS, T0).unwrap();
     h.fake.update(WORKER, json!({"status": "running"}));
-    let r = h.wf(TICKET, "reply", json!({"to": "w", "body": "stale: merge #41"})).await;
+    let r = h.wf(TICKET, "reply", json!({"to": WORKER, "body": "stale: merge #41"})).await;
     assert_eq!(r["delivery"], "queued");
-    h.wf(WORKER, "join", join(rejoin_issue)).await;
+    h.wf(WORKER, "join", join(rejoin)).await;
     h.fake.update(WORKER, json!({"status": "idle", "updatedAt": at(1)}));
+}
+
+fn sent_to_worker(h: &H) -> Vec<String> {
+    h.sent().iter().filter(|s| s["threadId"] == WORKER).map(|s| s["message"].as_str().unwrap().to_string()).collect()
 }
 
 #[tokio::test]
 async fn a_rejoin_for_a_new_task_drops_the_wake_held_for_the_old_one() {
     let h = H::new();
-    hold_a_wake_then_rejoin(&h, "acme/widgets#42").await;
-    let r = h.wf(TICKET, "reply", json!({"to": "w", "body": "fresh: start #42"})).await;
+    let issue = |n: u32| json!({"label": "w", "issue": format!("acme/widgets#{n}")});
+    hold_a_wake_then_rejoin(&h, issue(41), issue(42)).await;
+    let r = h.wf(TICKET, "reply", json!({"to": WORKER, "body": "fresh: start #42"})).await;
     assert_eq!(r["delivery"], "sent");
-    let to_worker: Vec<String> = h
-        .sent()
-        .iter()
-        .filter(|s| s["threadId"] == WORKER)
-        .map(|s| s["message"].as_str().unwrap().to_string())
-        .collect();
+    let to_worker = sent_to_worker(&h);
     assert_eq!(to_worker.len(), 1, "{to_worker:?}");
     assert!(to_worker[0].contains("fresh: start #42"), "{to_worker:?}");
     assert!(!to_worker[0].contains("stale"), "{to_worker:?}");
@@ -695,10 +699,21 @@ async fn a_rejoin_for_a_new_task_drops_the_wake_held_for_the_old_one() {
 }
 
 #[tokio::test]
+async fn a_rejoin_under_another_label_without_an_issue_drops_the_held_wake() {
+    let h = H::new();
+    hold_a_wake_then_rejoin(&h, json!({"label": "PROJ-41"}), json!({"label": "PROJ-42"})).await;
+    h.wf(TICKET, "reply", json!({"to": WORKER, "body": "fresh: start PROJ-42"})).await;
+    let to_worker = sent_to_worker(&h);
+    assert_eq!(to_worker.len(), 1, "{to_worker:?}");
+    assert!(!to_worker[0].contains("stale"), "{to_worker:?}");
+}
+
+#[tokio::test]
 async fn a_rejoin_that_continues_the_task_keeps_its_held_wake() {
     let h = H::new();
-    hold_a_wake_then_rejoin(&h, "acme/widgets#41").await;
-    let r = h.wf(TICKET, "reply", json!({"to": "w", "body": "fresh: and #41 again"})).await;
+    let issue = json!({"label": "w", "issue": "acme/widgets#41"});
+    hold_a_wake_then_rejoin(&h, issue.clone(), issue).await;
+    let r = h.wf(TICKET, "reply", json!({"to": WORKER, "body": "fresh: and #41 again"})).await;
     assert_eq!(r["delivery"], "sent");
     let msg = h.last_message();
     assert!(msg.contains("stale: merge #41") && msg.contains("fresh: and #41 again"), "{msg}");
