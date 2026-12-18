@@ -1680,19 +1680,24 @@ until then the [worker routes](board.md#unridden-worker) drive it.
   inspan down stops the worker, and nothing starts it again until inspan
   restarts. A stop sends SIGTERM to the
   worker's process group, then SIGKILL after 10 seconds, and on Linux it
-  returns only once every process in that group has exited. If one outlives
-  SIGKILL, inspan starts no other worker until it exits. On Linux, the
+  returns only once every process in that group has exited. If the worker
+  outlives SIGKILL by 10 seconds, the stop reports it gone, and inspan starts
+  no other worker until it exits. On Linux, the
   process inspan started is also sent SIGTERM if inspan dies. A start, stop,
   unload or switch runs to its end even if the request that asked for it is
   dropped.
 - **One worker per folder.** A running worker holds a lock on the `unridden`
-  folder. A second inspan service on the same folder starts no worker of its
-  own while it is held, and its removals answer `busy`, so neither deletes
-  files the other's worker uses.
+  folder, `.worker.inspan-lock`. The worker process holds it too, so the lock
+  lasts until the worker exits even if inspan dies first. While it is held, a
+  second inspan service on the same folder starts no worker, its removals
+  answer `busy`, and no install deletes an old runtime, so nothing deletes
+  files a worker uses.
 - **Memory.** On Linux the worker runs in inspan's service cgroup and shares
   its memory limit. The CPU worker keeps the weights in memory, so inspan
   refuses to start it on the CPU when the model file plus 1 GiB is over the
   lowest `memory.high` or `memory.max` of that cgroup and the ones above it.
+  It counts the context too, at 256 KiB a token, so a `contextTokens` of
+  131072 adds 32 GiB.
   The shipped systemd unit sets `MemoryHigh=1G` and `MemoryMax=1536M`, so
   running on the CPU needs a drop-in from `systemctl --user edit
   inspan.service` that raises both, such as `MemoryHigh=20G` and

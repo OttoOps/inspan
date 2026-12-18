@@ -51,12 +51,16 @@ Chosen option 1.
   another starts. A worker that exits on its own, fails its checks, or
   reports that its model backend stopped stays down until Settings starts it,
   so a broken install can't loop. A running worker holds a lock on the
-  folder, so a second inspan service sharing it neither starts a worker nor
-  removes files in use, and after shutdown nothing starts one.
+  folder, and the worker process inherits it, so the lock lasts as long as
+  the worker even if inspan dies. A second inspan service sharing the folder
+  neither starts a worker nor removes files in use, and after shutdown
+  nothing starts one.
 - **Private transport.** The socket and the worker's log live in a new
   folder of mode 0700 under `unridden/run/`, or under the temporary folder
-  when that path would be too long for a socket. The socket is removed with
-  the worker, and the folder at the next start. No port is opened.
+  when that path would be too long for a socket. Inspan keeps that folder and
+  its parent open and removes files through them, so a path swapped for a
+  link later can't redirect a removal. The socket is removed with the worker,
+  and the folder at the next start. No port is opened.
 - **Check before use.** Startup passes the pinned sha256 as
   `--model-sha256`. Before answering anything, inspan reads `/v1/models` and
   requires choice, score and noul primitives with generation off, keeps its
