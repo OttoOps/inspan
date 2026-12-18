@@ -50,7 +50,9 @@ Chosen option 1.
   of its own, so a dropped request can't leave the old worker running while
   another starts. A worker that exits on its own, fails its checks, or
   reports that its model backend stopped stays down until Settings starts it,
-  so a broken install can't loop.
+  so a broken install can't loop. A running worker holds a lock on the
+  folder, so a second inspan service sharing it neither starts a worker nor
+  removes files in use, and after shutdown nothing starts one.
 - **Private transport.** The socket and the worker's log live in a new
   folder of mode 0700 under `unridden/run/`, or under the temporary folder
   when that path would be too long for a socket. The socket is removed with
@@ -96,5 +98,7 @@ stays held until an unload, a stop or inspan's shutdown. A machine with more
 than one GPU runs on the first one unless `device` names another. The worker
 keeps its own warnings in `worker.log` in its launch folder, which the next
 start removes.
-Tests run a fake worker binary that speaks the same routes, so no test loads a
-model or touches a GPU.
+On Linux the worker shares inspan's service cgroup and its memory limit, so the
+CPU worker needs the shipped unit's `MemoryHigh` and `MemoryMax` raised, and
+inspan refuses a CPU start that can't fit. Tests run a fake worker binary that
+speaks the same routes, so no test loads a model or touches a GPU.

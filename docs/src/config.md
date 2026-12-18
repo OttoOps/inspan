@@ -1649,17 +1649,20 @@ until then the [worker routes](board.md#unridden-worker) drive it.
   loaded match the installed model's pinned sha256. Both models report the
   same model ID, `local-gemma-unridden-v1`, so the digest tells them apart,
   and inspan checks it on every answer. A worker that exits on its own, fails
-  a check, or reports that its model backend stopped (Unridden ends the
-  backend when a question outlasts its own timeout) is stopped and stays down
-  with its reason until you start it again.
+  a check, or reports that its model backend stopped is stopped and stays
+  down with its reason until you start it again. Unridden ends the backend
+  when a question outlasts the worker's own timeout, which can be after the
+  feature gave up, so after a timeout inspan watches the worker's health
+  until that timeout has passed. A start from Settings also checks the
+  health of a worker that says it is ready, and restarts one whose backend
+  stopped.
 - **Answering.** The worker answers one question set at a time. A set the
   model can't take, such as a choice or score with more options than the
   model has labels, fails with `unsupported` before anything is sent. The
   token count depends on the model's tokenizer, so the worker checks the
   context itself, and a state too long for it fails with `unsupported` from
   the worker. An answer must cover exactly the questions asked, each with its
-  own kind. While another
-  answer runs, a question fails at once with `busy`, and one that takes longer
+  own kind. While another answer runs, a question fails at once with `busy`, and one that takes longer
   than `timeoutSecs`, or the feature's own shorter deadline, fails with
   `timeout`. An answer that arrives after the model was switched or restarted
   is dropped as `stale`. Nothing is retried, and the board feature falls back
@@ -1672,12 +1675,29 @@ until then the [worker routes](board.md#unridden-worker) drive it.
   An unload stops the worker to free its memory, and the next question starts
   it again. A stop keeps it stopped until a start. Removing the running model,
   or Unridden, stops the worker first, and no worker starts until the files
-  are gone. Shutting inspan down stops it too. A stop sends SIGTERM to the
+  are gone. Installing a new runtime stops a worker on the old one before
+  deleting it, and the next question starts one on the new runtime. Shutting
+  inspan down stops the worker, and nothing starts it again until inspan
+  restarts. A stop sends SIGTERM to the
   worker's process group, then SIGKILL after 10 seconds, and on Linux it
-  returns only once every process in that group has exited. On Linux, the
+  returns only once every process in that group has exited. If one outlives
+  SIGKILL, inspan starts no other worker until it exits. On Linux, the
   process inspan started is also sent SIGTERM if inspan dies. A start, stop,
   unload or switch runs to its end even if the request that asked for it is
   dropped.
+- **One worker per folder.** A running worker holds a lock on the `unridden`
+  folder. A second inspan service on the same folder starts no worker of its
+  own while it is held, and its removals answer `busy`, so neither deletes
+  files the other's worker uses.
+- **Memory.** On Linux the worker runs in inspan's service cgroup and shares
+  its memory limit. The CPU worker keeps the weights in memory, so inspan
+  refuses to start it on the CPU when the model file plus 1 GiB is over the
+  lowest `memory.high` or `memory.max` of that cgroup and the ones above it.
+  The shipped systemd unit sets `MemoryHigh=1G` and `MemoryMax=1536M`, so
+  running on the CPU needs a drop-in from `systemctl --user edit
+  inspan.service` that raises both, such as `MemoryHigh=20G` and
+  `MemoryMax=24G` for the 26B model. A GPU worker keeps the weights on the
+  GPU.
 
 `decisions.unridden` sets how inspan starts the worker. Each key applies at
 the worker's next start:
@@ -1709,8 +1729,10 @@ The worker gets a cleared environment that keeps only `PATH`, `HOME`, `USER`,
 `LOGNAME`, `LANG`, `LC_ALL`, `TMPDIR` and `XDG_RUNTIME_DIR`, plus the
 variables that point Python at the runtime and CUDA at the device. Each start
 makes a new private folder under `unridden/run/` for the worker's socket and
-its output, `worker.log` (mode 0600). The next start removes the previous
-folder, and removing Unridden removes them all.
+its output, `worker.log` (mode 0600), or one under the temporary folder when
+that path is too long for a socket. The next start removes the previous
+folder, and removing Unridden removes them all. Inspan clears only a real
+folder this user owns with mode 0700, never a link.
 [ADR 0077](https://github.com/OttoOps/inspan/blob/main/docs/adr/0077-supervise-one-unridden-worker-over-a-private-unix-socket.md)
 records how inspan runs it.
 
