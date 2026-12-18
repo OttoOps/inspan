@@ -1539,20 +1539,19 @@ impl Manager {
         Ok(())
     }
 
-    async fn clear_way(&self, job: &Job, rec: &Record, name: &str, a: &Artifact) -> Result<(), Stop> {
+    /// Checks that `name` in the models folder is empty, holds a file inspan wrote, or holds `a`. Answers true when
+    /// it is empty, so the move into it must not replace a file that appears there afterwards.
+    async fn clear_way(&self, job: &Job, rec: &Record, name: &str, a: &Artifact) -> Result<bool, Stop> {
         let to = self.model_path(name);
         match std::fs::symlink_metadata(&to) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(true),
             Err(e) => return Err(anyhow::Error::from(e).context(format!("reading {}", to.display())).into()),
             Ok(_) => {}
         }
         if self.written(rec, &to) || holds(job, &to, a.size, &a.sha256).await? {
-            return Ok(());
+            return Ok(false);
         }
-        Err(Stop::Failed(anyhow!(
-            "{} is in the way, and inspan did not put it there. Move it elsewhere and install again.",
-            to.display()
-        )))
+        Err(in_the_way(&to))
     }
 
     fn written(&self, rec: &Record, path: &Path) -> bool {
@@ -1634,8 +1633,14 @@ impl Manager {
             if job.cancelled() {
                 return Err(Stop::Cancelled);
             }
-            self.clear_way(job, rec, &f.name, a).await?;
-            std::fs::rename(from, &to).with_context(|| format!("moving {} to {}", a.id, to.display()))?;
+            if self.clear_way(job, rec, &f.name, a).await? {
+                rename_new(from, &to).map_err(|e| match e.kind() {
+                    std::io::ErrorKind::AlreadyExists => in_the_way(&to),
+                    _ => anyhow::Error::from(e).context(format!("moving {} to {}", a.id, to.display())).into(),
+                })?;
+            } else {
+                std::fs::rename(from, &to).with_context(|| format!("moving {} to {}", a.id, to.display()))?;
+            }
             let placed_stamp = stamp(&to);
             moved.push(Moved { to: to.clone(), from: from.clone(), stamp: placed_stamp.clone() });
             placed.push(FileRecord {
@@ -1827,9 +1832,52 @@ struct Moved {
 fn undo(moved: &[Moved]) {
     for m in moved.iter().rev() {
         if m.stamp.is_some() && stamp(&m.to) == m.stamp {
-            let _ = std::fs::rename(&m.to, &m.from);
+            let _ = rename_new(&m.to, &m.from);
         }
     }
+}
+
+fn in_the_way(to: &Path) -> Stop {
+    Stop::Failed(anyhow!(
+        "{} is in the way, and inspan did not put it there. Move it elsewhere and install again.",
+        to.display()
+    ))
+}
+
+/// Moves `from` to `to` in one step that fails with `AlreadyExists` when anything is at `to`, so a file that
+/// appears there is never replaced. A filesystem without a no-replace rename gets a hard link and an unlink, which
+/// fail the same way.
+fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let f = std::ffi::CString::new(from.as_os_str().as_bytes())?;
+        let t = std::ffi::CString::new(to.as_os_str().as_bytes())?;
+        #[cfg(target_os = "linux")]
+        // SAFETY: both paths are NUL-terminated and outlive the call.
+        let rc = unsafe {
+            libc::syscall(
+                libc::SYS_renameat2,
+                libc::AT_FDCWD,
+                f.as_ptr(),
+                libc::AT_FDCWD,
+                t.as_ptr(),
+                libc::RENAME_NOREPLACE,
+            )
+        };
+        #[cfg(target_os = "macos")]
+        // SAFETY: both paths are NUL-terminated and outlive the call.
+        let rc = unsafe { libc::renamex_np(f.as_ptr(), t.as_ptr(), libc::RENAME_EXCL) };
+        if rc == 0 {
+            return Ok(());
+        }
+        let e = std::io::Error::last_os_error();
+        if !matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS | libc::ENOTSUP)) {
+            return Err(e);
+        }
+    }
+    std::fs::hard_link(from, to)?;
+    std::fs::remove_file(from)
 }
 
 fn hexish(s: &str) -> bool {
@@ -2070,6 +2118,32 @@ fn gigabytes(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_move_into_an_empty_name_never_replaces_a_file_that_appeared_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let (from, to) = (dir.path().join("cached"), dir.path().join("model"));
+        std::fs::write(&from, b"pinned").unwrap();
+        std::fs::write(&to, b"the user's own file").unwrap();
+        assert_eq!(rename_new(&from, &to).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&to).unwrap(), b"the user's own file");
+        assert_eq!(std::fs::read(&from).unwrap(), b"pinned");
+        std::fs::remove_file(&to).unwrap();
+        rename_new(&from, &to).unwrap();
+        assert!(!from.exists() && std::fs::read(&to).unwrap() == b"pinned");
+    }
+
+    #[test]
+    fn undo_leaves_a_moved_file_in_place_when_something_now_holds_its_cache_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let to = dir.path().join("model");
+        std::fs::write(&to, b"pinned").unwrap();
+        let from = dir.path().join("cached");
+        std::fs::write(&from, b"something else").unwrap();
+        undo(&[Moved { stamp: stamp(&to), to: to.clone(), from: from.clone() }]);
+        assert_eq!(std::fs::read(&to).unwrap(), b"pinned");
+        assert_eq!(std::fs::read(&from).unwrap(), b"something else");
+    }
 
     #[test]
     fn undo_puts_back_only_the_files_inspan_moved_and_leaves_a_replacement_in_place() {

@@ -54,7 +54,11 @@ Chosen option 1.
   `downloads/` after a failed commit, with its bytes kept for the retry. A file in the way
   of any of the model's files stops the install before anything downloads.
   If a file appears in the way during the download, the commit stops there
-  and moves back what it had already moved. ADR 0076's rules for overwriting,
+  and moves back what it had already moved. A move into an empty name uses a
+  rename that refuses to replace anything, `renameat2` with `RENAME_NOREPLACE`
+  on Linux and `renamex_np` with `RENAME_EXCL` on macOS, so a file that
+  appears there in the last moment stops the commit the same way. Moving a
+  file back to `downloads/` refuses to replace anything too. ADR 0076's rules for overwriting,
   moving and deleting a file apply to each shard as they do to the primary.
 - **A record that reads as before.** A model's record keeps the primary's
   `file`, `sha256`, `size` and `stamp` where they were and adds `shards`, a
