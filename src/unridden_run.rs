@@ -469,9 +469,12 @@ impl Runtime {
         self.ops.lock().await
     }
 
-    /// Whether this runtime has a worker, which then holds the folder's worker lease.
-    pub(crate) fn running(&self) -> bool {
-        self.snapshot().1.is_some()
+    /// A second descriptor for the running worker's lease, which keeps the folder locked for as long as the caller
+    /// holds it, even if the worker exits meanwhile.
+    pub(crate) fn lease(&self) -> Option<std::fs::File> {
+        let (_, current) = self.snapshot();
+        current
+            .and_then(|p| p.lease.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|f| f.try_clone().ok()))
     }
 
     /// Stops the worker when it runs on the runtime at `path`. The caller holds [`Runtime::hold`].
@@ -529,8 +532,16 @@ impl Manager {
             pid: current.as_ref().and_then(|p| p.pid),
             limits: current.as_ref().and_then(|p| p.limits()),
         };
+        let stale = match (&spec, &current) {
+            (Some(spec), Some(p)) => !runs(spec, p),
+            _ => false,
+        };
         match phase {
             Phase::Starting => view(WorkerState::Starting, None),
+            Phase::Ready if stale => view(
+                WorkerState::Unavailable,
+                Some("the worker runs a model that is no longer active; the next start replaces it".into()),
+            ),
             Phase::Ready => view(WorkerState::Ready, None),
             Phase::Failed(why) => view(WorkerState::Unavailable, Some(why)),
             _ if spec.is_none() => view(WorkerState::Unavailable, Some(not_installed())),
@@ -668,7 +679,7 @@ impl Manager {
         {
             return Spawned::Refused(why);
         }
-        let lease = match self.worker_lease() {
+        let lease = match self.take_worker_lease().await {
             Ok(Some(lease)) => lease,
             Ok(None) => {
                 return Spawned::Refused(
@@ -726,6 +737,9 @@ impl Manager {
             return;
         }
         match checked {
+            Ok(_) if self.launch_spec().is_none_or(|spec| !runs(&spec, &p)) => {
+                self.runtime().stop_current(Phase::Idle).await;
+            }
             Ok(limits) => {
                 *p.limits.lock().unwrap_or_else(|e| e.into_inner()) = Some(limits);
                 self.runtime().set(|s| {
@@ -1038,8 +1052,12 @@ fn request_body(
             }
         }
     }
-    let questions: BTreeMap<String, Question> = questions.into_iter().map(|(n, q)| (n, Question::from(q))).collect();
     let cap = usize::try_from(limits.request_bytes).unwrap_or(usize::MAX);
+    let least = questions.iter().fold(least_bytes(state), |n, (name, q)| n.saturating_add(name.len() + query_bytes(q)));
+    if least > cap {
+        return Err(unsupported(format!("the request is over the worker's limit of {} bytes", limits.request_bytes)));
+    }
+    let questions: BTreeMap<String, Question> = questions.into_iter().map(|(n, q)| (n, Question::from(q))).collect();
     let mut body = Capped { bytes: Vec::new(), cap, over: false };
     let request = Request { model: API_MODEL, state, questions: &questions };
     match serde_json::to_writer(&mut body, &request) {
@@ -1048,6 +1066,31 @@ fn request_body(
             Err(unsupported(format!("the request is over the worker's limit of {} bytes", limits.request_bytes)))
         }
         Err(_) => Err(unsupported("the request could not be written as JSON")),
+    }
+}
+
+/// The fewest bytes `value` can take as JSON, counted from string lengths alone so no string is scanned.
+fn least_bytes(value: &Value) -> usize {
+    match value {
+        Value::String(t) => t.len().saturating_add(2),
+        Value::Array(items) => items.iter().fold(2, |n, v| n.saturating_add(least_bytes(v))),
+        Value::Object(map) => {
+            map.iter().fold(2, |n, (k, v)| n.saturating_add(k.len() + 3).saturating_add(least_bytes(v)))
+        }
+        _ => 1,
+    }
+}
+
+fn query_bytes(q: &Query) -> usize {
+    let some = |v: &Option<Value>| v.as_ref().map_or(0, least_bytes);
+    match q {
+        Query::Noul { instructions, yes, no } => some(instructions) + some(yes) + some(no),
+        Query::Choice { instructions, criteria } => criteria
+            .iter()
+            .fold(some(instructions), |n, (k, v)| n.saturating_add(k.len()).saturating_add(least_bytes(v))),
+        Query::Score { instructions, criteria } => {
+            criteria.iter().fold(some(instructions), |n, v| n.saturating_add(least_bytes(v)))
+        }
     }
 }
 
@@ -1375,13 +1418,15 @@ pub(crate) fn clear_launch_dir(parent: &Path, name: &str) {
 /// never touch each other's.
 fn far_prefix(root: &Path) -> String {
     use sha2::Digest;
+    let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let digest = sha2::Sha256::digest(root.as_os_str().as_encoded_bytes());
-    format!("{FAR}{}-", digest[..4].iter().map(|b| format!("{b:02x}")).collect::<String>())
+    format!("{FAR}{}-", digest[..12].iter().map(|b| format!("{b:02x}")).collect::<String>())
 }
 
 /// Clears this folder's launch folders under the temporary folder. The caller holds the worker lease.
 pub(crate) fn clear_far_launch_dirs(root: &Path) {
     let (parent, prefix) = (std::env::temp_dir(), far_prefix(root));
+    let Ok(parent) = std::fs::canonicalize(parent) else { return };
     let Ok(all) = std::fs::read_dir(&parent) else { return };
     for entry in all.flatten() {
         let Some(name) = entry.file_name().to_str().map(str::to_string) else { continue };
@@ -1391,17 +1436,21 @@ pub(crate) fn clear_far_launch_dirs(root: &Path) {
     }
 }
 
-/// Whether a folder for launch folders keeps other users out: one this user owns that only this user can write,
-/// or one with the sticky bit, where only a folder's owner can rename or remove it.
+/// Whether a folder for launch folders, and every folder above it, keeps other users out: each is owned by root or
+/// this user, and either only its owner can write it or it has the sticky bit, where only an entry's owner or the
+/// folder's owner can rename or remove an entry.
 #[cfg(unix)]
 fn safe_parent(dir: &Path) -> bool {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    std::fs::symlink_metadata(dir).is_ok_and(|m| {
-        let mode = m.permissions().mode();
-        // SAFETY: geteuid takes nothing and can't fail.
-        let mine = m.uid() == unsafe { libc::geteuid() } && mode & 0o022 == 0;
-        m.file_type().is_dir() && (mine || mode & 0o1000 != 0)
-    })
+    // SAFETY: geteuid takes nothing and can't fail.
+    let me = unsafe { libc::geteuid() };
+    dir.is_absolute()
+        && dir.ancestors().all(|d| {
+            std::fs::symlink_metadata(d).is_ok_and(|m| {
+                let mode = m.permissions().mode();
+                m.file_type().is_dir() && (m.uid() == 0 || m.uid() == me) && (mode & 0o022 == 0 || mode & 0o1000 != 0)
+            })
+        })
 }
 
 #[cfg(not(unix))]
@@ -1451,15 +1500,23 @@ fn launch_dir(root: &Path, launch_id: u64) -> std::io::Result<LaunchDir> {
         std::fs::create_dir_all(&run)?;
         LaunchDir::create(&run, &name)
     } else {
-        let temp = std::env::temp_dir();
+        let temp = std::fs::canonicalize(std::env::temp_dir())?;
         if !safe_parent(&temp) {
             return Err(std::io::Error::other(format!(
-                "the Unridden folder's path is too long for a socket, and the temporary folder {} is open to other \
-                 users without the sticky bit; set TMPDIR to a private folder",
+                "the Unridden folder's path is too long for a socket, and another user can rename entries in the \
+                 temporary folder {} or a folder above it; set TMPDIR to a private folder",
                 temp.display()
             )));
         }
-        LaunchDir::create(&temp, &format!("{}{name}", far_prefix(root)))
+        let name = format!("{}{name}", far_prefix(root));
+        if temp.join(&name).join(SOCKET).as_os_str().len() > MAX_SOCKET_PATH {
+            return Err(std::io::Error::other(format!(
+                "the Unridden folder's path and the temporary folder {} are both too long for a socket; set TMPDIR \
+                 to a shorter private folder",
+                temp.display()
+            )));
+        }
+        LaunchDir::create(&temp, &name)
     }
 }
 
@@ -1541,11 +1598,25 @@ async fn supervise(m: Arc<Manager>, p: Arc<Process>, mut child: tokio::process::
         leader.exited(&mut child).await;
     }
     let drained = leader.drain(&child).await;
-    let group = child.id();
-    let status = child.wait().await;
     p.dir.remove(SOCKET);
     let lease = p.lease.lock().unwrap_or_else(|e| e.into_inner()).take();
-    keep_lease(drained, group, lease);
+    if !drained {
+        hold_group(child, lease);
+        if !stuck {
+            finish(
+                &m,
+                &p,
+                format!(
+                    "the worker exited, but a process in its group did not exit after SIGKILL, and inspan starts no \
+                     other worker until it does; its log is {}",
+                    log.display()
+                ),
+            );
+        }
+        return;
+    }
+    let status = child.wait().await;
+    drop(lease);
     if !stuck {
         finish(
             &m,
@@ -1558,20 +1629,19 @@ async fn supervise(m: Arc<Manager>, p: Arc<Process>, mut child: tokio::process::
     }
 }
 
-/// Keeps the worker lease while a process from the worker's group still runs, so no other worker starts and no
-/// removal deletes files it may use; the lease goes once the group is gone.
-fn keep_lease(drained: bool, group: Option<u32>, lease: Option<std::fs::File>) {
-    #[cfg(target_os = "linux")]
-    if let (false, Some(group), Some(lease)) = (drained, group, lease) {
-        tokio::spawn(async move {
+/// Keeps the worker lease, and the exited leader unreaped so its group id can't be reused, while a process from the
+/// worker's group still runs, so no other worker starts and no removal deletes files it may use.
+fn hold_group(mut child: tokio::process::Child, lease: Option<std::fs::File>) {
+    tokio::spawn(async move {
+        #[cfg(target_os = "linux")]
+        if let Some(group) = child.id() {
             while group_has_others(group) {
                 tokio::time::sleep(Duration::from_secs(1)).await;
             }
-            drop(lease);
-        });
-    }
-    #[cfg(not(target_os = "linux"))]
-    let _ = (drained, group, lease);
+        }
+        let _ = child.wait().await;
+        drop(lease);
+    });
 }
 
 /// Reports a launch gone: an exit nobody asked for marks it failed, and anyone waiting on the stop is released.
@@ -1588,8 +1658,8 @@ fn finish(m: &Manager, p: &Process, why: String) {
     p.exit.send_replace(Some(why));
 }
 
-/// Tells when the child exits without reaping it. On Linux a pidfd does that; elsewhere the child is reaped as
-/// it exits and the group is not drained.
+/// Tells when the child exits without reaping it. On Linux a pidfd does that, or polling /proc when no pidfd can be
+/// opened; elsewhere the child is reaped as it exits and the group is not drained.
 struct Leader {
     #[cfg(target_os = "linux")]
     fd: Option<tokio::io::unix::AsyncFd<std::os::fd::OwnedFd>>,
@@ -1609,9 +1679,7 @@ impl Leader {
             unsafe { tokio::io::unix::AsyncFd::register_with_interest(owned, tokio::io::Interest::READABLE) }.ok()
         });
         if fd.is_none() {
-            tracing::warn!(
-                "no pidfd for the Unridden worker, so a stop waits only for the process inspan started, not its group"
-            );
+            tracing::warn!("no pidfd for the Unridden worker, so inspan polls /proc to see it exit");
         }
         Leader { fd }
     }
@@ -1623,9 +1691,17 @@ impl Leader {
 
     async fn exited(&self, child: &mut tokio::process::Child) {
         #[cfg(target_os = "linux")]
-        if let Some(fd) = &self.fd {
-            let _ = fd.readable().await;
-            return;
+        {
+            if let Some(fd) = &self.fd {
+                let _ = fd.readable().await;
+                return;
+            }
+            if let Some(pid) = child.id() {
+                while !leader_gone(pid) {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+                return;
+            }
         }
         let _ = child.wait().await;
     }
@@ -1634,7 +1710,7 @@ impl Leader {
     /// grace period. Answers false when a process in the group outlived both.
     async fn drain(&self, child: &tokio::process::Child) -> bool {
         #[cfg(target_os = "linux")]
-        if self.fd.is_some() {
+        {
             let Some(group) = child.id() else { return true };
             if !group_has_others(group) {
                 return true;
@@ -1657,6 +1733,15 @@ impl Leader {
         let _ = child;
         true
     }
+}
+
+/// Whether the unreaped child `pid` has exited, read from /proc without reaping it.
+#[cfg(target_os = "linux")]
+fn leader_gone(pid: u32) -> bool {
+    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else { return true };
+    stat.rsplit_once(')')
+        .and_then(|(_, rest)| rest.split_whitespace().next())
+        .is_none_or(|state| state == "Z" || state == "X")
 }
 
 /// Whether a live process other than the group's leader is still in process group `group`.
@@ -2014,6 +2099,49 @@ mod tests {
         assert_eq!(memory_refusal(Some(8 << 30), &model, 2048), None);
         assert!(memory_refusal(Some(8 << 30), &model, 131_072).is_some(), "a long context needs its own memory");
         assert_eq!(memory_refusal(None, &model, 2048), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_temporary_parent_is_trusted_only_when_no_other_user_can_rename_in_it_or_above_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::fs::canonicalize(tempfile::tempdir().unwrap().keep()).unwrap();
+        assert!(safe_parent(&root));
+        let open = root.join("open");
+        std::fs::create_dir(&open).unwrap();
+        std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(!safe_parent(&open));
+        let below = open.join("below");
+        std::fs::create_dir(&below).unwrap();
+        std::fs::set_permissions(&below, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(!safe_parent(&below));
+        std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o1777)).unwrap();
+        assert!(safe_parent(&below));
+        assert!(!safe_parent(Path::new("relative")));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_reached_through_a_link_has_the_same_temporary_prefix() {
+        let root = tempfile::tempdir().unwrap();
+        let real = root.path().join("unridden");
+        std::fs::create_dir(&real).unwrap();
+        std::os::unix::fs::symlink(&real, root.path().join("alias")).unwrap();
+        let prefix = far_prefix(&real);
+        assert_eq!(prefix, far_prefix(&root.path().join("alias")));
+        assert_eq!(prefix.len(), FAR.len() + 25);
+        assert_ne!(prefix, far_prefix(&root.path().join("other")));
+    }
+
+    #[test]
+    fn an_oversized_request_is_refused_before_it_is_written() {
+        let choice =
+            Query::Choice { instructions: None, criteria: (0..2).map(|i| (format!("o{i}"), json!("c"))).collect() };
+        let e = request_body(&json!("x".repeat(1 << 20)), BTreeMap::from([("q".to_string(), choice)]), &limits())
+            .unwrap_err();
+        assert!(e.to_string().contains("over the worker's limit of 400 bytes"), "{e}");
+        assert!(least_bytes(&json!({"ab": ["c", 1]})) <= serde_json::to_vec(&json!({"ab": ["c", 1]})).unwrap().len());
     }
 
     #[cfg(unix)]
