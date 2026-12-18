@@ -70,7 +70,8 @@ Chosen option 1.
   A refusal applies nothing and leaves the request open, so the ticket stays
   `requested` and never counts as done. For a read or a search that found
   issues, the agent can answer again later, or with `self` URLs on the site
-  itself.
+  itself and no cloud id as `cloudId`: it leaves `cloudId` out, or passes the
+  site's URL if its connector call used that.
 - **A search with no candidates.** A search that keeps no candidate shows
   nothing about which tenant ran it, even when Jira found the map itself. On
   a Cloud site, such a search with `isLast: true` is `complete` only when the

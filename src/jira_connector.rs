@@ -836,8 +836,9 @@ impl Wf {
         let Some(cloud) = bound else {
             let detail = format!(
                 "request {id} is for {site}, and the service couldn't learn {site}'s cloud id from {}, so it can't \
-                 tell whether cloud id {first} is {site}'s; answer again later, or with no gateway self links: \
-                 with self links on {site}, or with cloudId set to the site's URL if your connector call used it",
+                 tell whether cloud id {first} is {site}'s; answer again later, or answer with self links on {site} \
+                 and no gateway self links, leaving out cloudId (or setting it to the site's URL if your connector \
+                 call used that) since a cloud id can't be checked either",
                 crate::jira::tenant_url(site)
             );
             return Ok(Some(refused(id, "unverifiedSite", detail)));
