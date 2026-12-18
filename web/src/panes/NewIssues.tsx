@@ -852,7 +852,11 @@ export function NewIssues() {
       });
       if (step === "dismiss") {
         if (succeeded.length) {
-          for (const s of succeeded) landedDismissed.current.delete(s.id);
+          const goneNow = new Set((store.getState().board?.dismissedIssues ?? []).map((x) => x.id));
+          for (const s of succeeded) {
+            if (goneNow.has(s.id)) landedDismissed.current.add(s.id);
+            else landedDismissed.current.delete(s.id);
+          }
           setBatchDone((prev) => ({
             step: "dismiss",
             items: opts?.mergeDone && prev ? mergeBatchItems(prev.items, succeeded) : succeeded,

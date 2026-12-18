@@ -1257,5 +1257,61 @@ describe("Triage pane", () => {
       await user.click(screen.getByRole("button", { name: "Restore 1" }));
       await waitFor(() => expect(calls.filter((c) => c.step === "restore")).toEqual([{ id: "n2", step: "restore" }]));
     });
+
+    it("prunes externally restored items even when the dismissal SSE arrives before Promise.allSettled resolves", async () => {
+      const resolvers: Array<() => void> = [];
+      const calls: Array<{ id: string; step: string }> = [];
+      const base = issues({ rev: 1 });
+      const { user, push } = await mount(base, (id, step) => {
+        calls.push({ id, step });
+        if (step === "dismiss") {
+          return new Promise<IssueReply>((resolve) => {
+            resolvers.push(() => resolve({ ok: true }));
+          });
+        }
+        return Promise.resolve({ ok: true });
+      });
+
+      await user.click(within(row("n1")).getByRole("checkbox", { name: "Select widgets#21" }));
+      await user.click(within(row("n2")).getByRole("checkbox", { name: "Select widgets#22" }));
+      await user.click(screen.getByRole("button", { name: "Dismiss 2 selected reports locally" }));
+
+      // SSE lands with both items already in dismissedIssues BEFORE the HTTP promises settle.
+      const n1 = base.newIssues[0]!;
+      const n2 = base.newIssues[1]!;
+      const n3 = base.newIssues[2]!;
+      push(
+        issues({
+          rev: 2,
+          newIssues: [n3],
+          dismissedIssues: [
+            { ...n1, dismissed: true, dismissedAt: "2026-12-01T10:50:00Z", disposition: "dismissed", reason: "dismissed" },
+            { ...n2, dismissed: true, dismissedAt: "2026-12-01T10:50:00Z", disposition: "dismissed", reason: "dismissed" },
+            ...base.dismissedIssues,
+          ],
+        }),
+      );
+      await settle();
+
+      // Now HTTP promises resolve and batchDone is created after SSE already landed.
+      for (const resolve of resolvers) resolve();
+      await waitFor(() => expect(screen.getByRole("button", { name: "Restore 2" })).toBeInTheDocument());
+
+      // External restore of n1 must still prune n1 from batchDone.
+      push(
+        issues({
+          rev: 3,
+          newIssues: [n1, n3],
+          dismissedIssues: [
+            { ...n2, dismissed: true, dismissedAt: "2026-12-01T10:50:00Z", disposition: "dismissed", reason: "dismissed" },
+            ...base.dismissedIssues,
+          ],
+        }),
+      );
+      await waitFor(() => expect(screen.getByRole("button", { name: "Restore 1" })).toBeInTheDocument());
+
+      await user.click(screen.getByRole("button", { name: "Restore 1" }));
+      await waitFor(() => expect(calls.filter((c) => c.step === "restore")).toEqual([{ id: "n2", step: "restore" }]));
+    });
   });
 });
