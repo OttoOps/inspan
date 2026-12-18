@@ -211,7 +211,7 @@ async fn busy_timeout_and_unsupported_answers_return_to_the_caller_with_no_hoste
     assert_eq!(f.h.app.wf.decide(short).await.unwrap_err(), DecideError::Timeout);
     assert!(began.elapsed() < Duration::from_secs(2), "the call kept its budget: {:?}", began.elapsed());
 
-    control(f, json!({ "delayMs": 600 }));
+    control(f, json!({ "delayMs": 3000 }));
     let app = f.h.app.clone();
     let slow = tokio::spawn(async move { app.wf.decide(ask()).await });
     until_requests(f, lines(f, "requests.jsonl").len() + 1).await;
