@@ -32,7 +32,7 @@ pub const LONG_CONTEXT_HEADER: &str = "TypeSafe-Danger-Zone-Long-Context";
 
 const PATH: &str = "/v1/systemone";
 const MAX_NAME_CHARS: usize = 16;
-const FIELDS: &[&str] = &["enabled", "sandbox", "apiKey", "model", "baseUrl", "timeoutSecs"];
+const FIELDS: &[&str] = &["enabled", "sandbox", "reviewDuplicates", "apiKey", "model", "baseUrl", "timeoutSecs"];
 const SCHEMA_WORDS: &[&str] = &[
     "body",
     "model",
@@ -95,6 +95,8 @@ pub struct TypesafeConfig {
     pub enabled: bool,
     #[serde(default)]
     pub sandbox: bool,
+    #[serde(default)]
+    pub review_duplicates: Vec<String>,
     #[serde(default, deserialize_with = "key_reference")]
     pub api_key: Option<String>,
     #[serde(default = "default_model")]
@@ -110,6 +112,7 @@ impl Default for TypesafeConfig {
         TypesafeConfig {
             enabled: false,
             sandbox: false,
+            review_duplicates: Vec::new(),
             api_key: None,
             model: default_model(),
             base_url: default_base_url(),
@@ -154,6 +157,7 @@ impl TypesafeConfig {
             ));
         }
         check_model(&self.model).map_err(|why| invalid("typesafe.model", format!("typesafe.model {why}")))?;
+        crate::config::check_repo_list("typesafe.reviewDuplicates", &self.review_duplicates, false)?;
         if !(1..=MAX_TIMEOUT_SECS).contains(&self.timeout_secs) {
             return Err(invalid(
                 "typesafe.timeoutSecs",
@@ -195,6 +199,9 @@ pub fn check_section(section: &Map<String, Value>) -> Result<()> {
     for (name, value) in section {
         let (fits, expected) = match name.as_str() {
             "enabled" | "sandbox" => (value.is_boolean(), "true or false"),
+            "reviewDuplicates" => {
+                (value.as_array().is_some_and(|a| a.iter().all(Value::is_string)), "a list of owner/name repositories")
+            }
             "apiKey" => (value.is_null() || value.is_string(), KEY_RULE),
             "model" => (value.is_string(), "a TypeSafe model ID"),
             "baseUrl" => (value.is_string(), "a TypeSafe API URL"),
@@ -239,6 +246,10 @@ pub fn mask_key(mut file: Value) -> Value {
 fn shown(name: &str, value: &Value) -> bool {
     match name {
         "enabled" | "sandbox" => value.is_boolean(),
+        "reviewDuplicates" => value.as_array().is_some_and(|a| {
+            let repos: Option<Vec<String>> = a.iter().map(|r| r.as_str().map(str::to_string)).collect();
+            repos.is_some_and(|r| crate::config::check_repo_list("typesafe.reviewDuplicates", &r, false).is_ok())
+        }),
         "apiKey" => value.as_str().is_some_and(|k| sole_reference(k).is_some()),
         "model" => value.as_str().is_some_and(|m| check_model(m).is_ok()),
         "baseUrl" => value.as_str().is_some_and(|u| BASE_URLS.contains(&u)),
