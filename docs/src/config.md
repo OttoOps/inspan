@@ -1561,32 +1561,41 @@ the code passes. Each call is counted like any other TypeSafe call.
 
 Two reviewers, or two rounds of one, often report the same failure in
 different words. With `typesafe.enabled` on and the repository listed in
-`typesafe.reviewDuplicates`, the [review loop](https://github.com/OttoOps/inspan/blob/main/skills/review-loop/SKILL.md)
+`typesafe.reviewDuplicates`, and only from a thread whose T3 project is that
+GitHub repository, the [review loop](https://github.com/OttoOps/inspan/blob/main/skills/review-loop/SKILL.md)
 asks [`wf.reviewDuplicates`](globals.md#wfreviewduplicates) which findings
 may be one failure, and shows each likely pair for the worker to confirm.
 
 - **Shortlist first.** Inspan pairs findings locally and asks TypeSafe only
   about a pair from a different reviewer or round, on the same path, within 30
   lines, on the same line or sharing words. It never sends every pair of a
-  review history, and it asks at most 12 new pairs in one call.
-- **What leaves the machine.** For each pair, the path, the two line numbers
-  and each finding's claim and trigger, with whitespace collapsed and known
-  secrets, URL queries, credentials and key-value secrets redacted. It sends
-  no severity, reviewer, reference or other field. A pair is held, and sent
-  nowhere, when a finding's path looks like a secrets file (such as `.env*`,
-  `*.pem`, `*.key`, `secrets/` or `credentials`), its text needed redacting,
-  its excerpt is clipped (marked `clipped`, ending in `...`, over 800
-  characters, or a trigger over 400), or its claim has fewer than 4 words.
+  review history: it considers the closest 512 pairs and asks at most 12 new
+  ones in one call. A finding with no file, line or content revision is
+  never compared.
+- **What leaves the machine.** For each pair, the repository-relative path,
+  the two line numbers and each finding's claim and trigger, with whitespace
+  collapsed. It sends no severity, reviewer, reference or other field. Each of
+  those strings goes through the service's redaction of known secrets, URL
+  credentials and queries, headers and key-value secrets first, and a pair is
+  held, and sent nowhere, when that changes anything. It is held as well
+  when a finding's path looks like a secrets file (such as `.env*`, `*.pem`,
+  `*.key`, `secrets/` or `credentials`), its excerpt is clipped (marked
+  `clipped`, ending in `...`, over 800 characters, or a trigger over 400), or
+  its claim has fewer than 4 words.
 - **Conservative.** Each pair gets two noul questions: the same failure under
   the same conditions, and whether the two reports contradict each other. A
   pair becomes a suggestion only at 0.8 or more with no contradiction. A
   contradiction, an answer from 0.5 to 0.8, a different content revision of
   the path (the finding's `blob`, so a report that recurs after a fix stays
-  separate), and any TypeSafe failure hold the pair instead.
+  separate), and any TypeSafe failure hold the pair instead. The opt-in is
+  checked again before each request and each retry, so removing the
+  repository or turning TypeSafe off stops the next send.
 - **Cache.** An answer is reused only for the same repository, pull request
   (or branch before it opens), both content revisions and both excerpts, for
   the life of the service. A reread asks nothing again, and a new revision or
-  another pull request asks again.
+  another pull request asks again. A request that ended without an answer
+  (a timeout or a broken connection) may still have reached TypeSafe, so
+  that pair isn't sent again for 10 minutes.
 - **Fallback.** Off, out of scope, or with TypeSafe failing, the call returns
   no suggestions and the worker reconciles every finding by hand, as before.
 - **Never more than a suggestion.** It never drops, merges, re-rates or

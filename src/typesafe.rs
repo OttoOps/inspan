@@ -85,6 +85,7 @@ const FIRST_BACKOFF: Duration = Duration::from_millis(250);
 const MAX_BACKOFF: Duration = Duration::from_secs(2);
 const MIN_ATTEMPT: Duration = Duration::from_millis(100);
 const DETAIL_CHARS: usize = 500;
+pub(crate) type Gate<'a> = &'a (dyn Fn() -> bool + Sync);
 pub(crate) const KEY_RULE: &str =
     "must be exactly one ${file:...} or ${env:...} reference, never the key itself or text around a reference";
 
@@ -157,7 +158,10 @@ impl TypesafeConfig {
             ));
         }
         check_model(&self.model).map_err(|why| invalid("typesafe.model", format!("typesafe.model {why}")))?;
-        crate::config::check_repo_list("typesafe.reviewDuplicates", &self.review_duplicates, false)?;
+        if let Err(e) = crate::config::check_repo_list("typesafe.reviewDuplicates", &self.review_duplicates, false) {
+            let field = crate::field::of(&e).to_string();
+            return Err(invalid(field.clone(), format!("{field} must be an owner/name repository, listed once")));
+        }
         if !(1..=MAX_TIMEOUT_SECS).contains(&self.timeout_secs) {
             return Err(invalid(
                 "typesafe.timeoutSecs",
@@ -707,17 +711,23 @@ impl Client {
     }
 
     pub async fn ask(&self, config: &TypesafeConfig, ask: &Ask) -> Call {
-        self.ask_with(config, ask, None).await
+        self.ask_with(config, ask, None, None).await
     }
 
-    async fn ask_with(&self, config: &TypesafeConfig, ask: &Ask, activity: Option<&Wf>) -> Call {
+    async fn ask_with(
+        &self,
+        config: &TypesafeConfig,
+        ask: &Ask,
+        activity: Option<&Wf>,
+        gate: Option<Gate<'_>>,
+    ) -> Call {
         #[cfg(any(test, feature = "test-faults"))]
         self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let started = Instant::now();
         let model = ask.model.clone().unwrap_or_else(|| config.model.clone());
         let mut progress = Progress::default();
         let result = if config.enabled {
-            self.send(config, ask, &model, started, &mut progress, activity).await
+            self.send(config, ask, &model, started, &mut progress, activity, gate).await
         } else {
             Err(TypesafeError::Disabled)
         };
@@ -751,6 +761,7 @@ impl Client {
         call
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn send(
         &self,
         config: &TypesafeConfig,
@@ -759,6 +770,7 @@ impl Client {
         started: Instant,
         progress: &mut Progress,
         activity: Option<&Wf>,
+        gate: Option<Gate<'_>>,
     ) -> Result<SystemOneResponse, TypesafeError> {
         let deadline = started + budget(config, ask);
         let url = self.url(config)?;
@@ -787,6 +799,9 @@ impl Client {
                 }
                 None => (0, None),
             };
+            if gate.is_some_and(|still_allowed| !still_allowed()) {
+                return Err(TypesafeError::Disabled);
+            }
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
                 return Err(TypesafeError::Timeout);
@@ -1309,8 +1324,20 @@ impl Wf {
         rubric: Option<&str>,
         activity: bool,
     ) -> Result<SystemOneResponse, TypesafeError> {
+        self.typesafe_call_gated(config, ask, rubric, activity, None).await
+    }
+
+    /// `gate` runs before every attempt, retries included, so a caller can stop a send its opt-in no longer allows.
+    pub(crate) async fn typesafe_call_gated(
+        &self,
+        config: TypesafeConfig,
+        ask: Ask,
+        rubric: Option<&str>,
+        activity: bool,
+        gate: Option<Gate<'_>>,
+    ) -> Result<SystemOneResponse, TypesafeError> {
         let deadline = Instant::now() + budget(&config, &ask);
-        let call = self.typesafe_client().ask_with(&config, &ask, activity.then_some(self)).await;
+        let call = self.typesafe_client().ask_with(&config, &ask, activity.then_some(self), gate).await;
         if call.sent() {
             let usage = call.usage.unwrap_or_default();
             let record = ApiCall {
@@ -1419,7 +1446,9 @@ mod tests {
         );
         assert!(Config::default().typesafe.review_duplicates.is_empty());
         assert_eq!(rejected(json!({ "reviewDuplicates": "acme/widgets" })).0, "typesafe.reviewDuplicates");
-        assert_eq!(rejected(json!({ "reviewDuplicates": [MARKER] })).0, "typesafe.reviewDuplicates.0");
+        let (field, message) = rejected(json!({ "reviewDuplicates": [MARKER] }));
+        assert_eq!(field, "typesafe.reviewDuplicates.0");
+        assert!(!message.contains(MARKER), "the error quotes the entry: {message}");
         assert_eq!(rejected(json!({ "reviewDuplicates": ["a/b", "A/B"] })).0, "typesafe.reviewDuplicates.1");
         let masked = mask_key(json!({ "typesafe": { "reviewDuplicates": ["a/b"] } }));
         assert_eq!(masked["typesafe"]["reviewDuplicates"], json!(["a/b"]));

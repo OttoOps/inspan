@@ -824,19 +824,26 @@ async () => wf.reviewDuplicates({
 
 Suggests pairs of review findings that may report one failure, across
 reviewers and rounds, for the caller to confirm. It is off unless
-[`typesafe.enabled`](config.md#typesafe) is on and `typesafe.reviewDuplicates`
-lists `repo`; then it returns `{ status: "off", reason }`, sends nothing and
-reads no key. Pass `pr`, or `branch` before the pull request opens, and each
-finding's `blob`, the content revision of its path
-(`git rev-parse <commit>:<path>`). At most 500 findings; ids are unique within
-a reviewer and round. `timeoutMs` shortens the call's deadline, which is
+[`typesafe.enabled`](config.md#typesafe) is on, `typesafe.reviewDuplicates`
+lists `repo`, and the calling thread's T3 project is that GitHub repository;
+otherwise it returns `{ status: "off", reason }` and sends nothing. Pass `pr`,
+or `branch` before the pull request opens. A finding is compared only when it
+has a repository-relative `path`, a `line` and a `blob`, the content revision
+of the file the reviewer read (`git hash-object <path>`); one without them is
+counted in `unlocated`. At most 500 findings; ids are unique within a
+reviewer and round. `timeoutMs` shortens the call's deadline, which is
 otherwise `typesafe.timeoutSecs` and the run's own `timeout_ms`.
 
-It returns `{ status, reason?, findings, shortlisted, asked, cached, distinct, suggestions, held, note }`:
+It returns `{ status, reason?, findings, unlocated, shortlisted, capped, asked, cached, distinct, suggestionsTotal, heldTotal, suggestions, held, next, note }`:
 
-- `status` is `ok`, `partial` (some pairs answered, then TypeSafe failed or
-  the 12-pair cap was reached; call again for the rest) or `unavailable`
-  (nothing answered), with `reason` the [error code](config.md#typesafe).
+- `status` is `ok`, `partial` (some pairs answered, then TypeSafe failed, the
+  12-pair cap was reached, more than 512 pairs were shortlisted (`capped`
+  counts the rest), or a pair whose earlier request ended without an answer
+  waits 10 minutes before it is sent again; call again for the rest) or
+  `unavailable` (nothing answered), with `reason` the
+  [error code](config.md#typesafe) or why.
+- The pairs come in pages of 30, suggestions first, then held pairs. `next`
+  is the `offset` to pass for the next page, or `null`.
 - `suggestions` lists each likely pair as `ids` (`reviewer:round:id`), `same`
   (the noul answer), both `findings` as passed with their severity, evidence,
   line, blob and `ref` but without their text, and `disagreements`, one line
@@ -844,7 +851,8 @@ It returns `{ status, reason?, findings, shortlisted, asked, cached, distinct, s
 - `held` lists each shortlisted pair that is neither suggested nor distinct,
   with `why`: `revision`, `clipped`, `insufficient`, `sensitive`,
   `conflicting`, `uncertain`, `unavailable` or `cap`. Only `conflicting`,
-  `uncertain` and `unavailable` pairs reached TypeSafe or the cache.
+  `uncertain` and `unavailable` pairs reached TypeSafe or the cache. A
+  contradiction holds a pair as `conflicting` whatever its `same` score.
 - `distinct` counts pairs TypeSafe answered as different failures.
 
 It never changes the findings: `findings` is the count passed, every finding

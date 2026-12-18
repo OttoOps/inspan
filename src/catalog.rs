@@ -487,7 +487,7 @@ pub fn builtins() -> Vec<Entry> {
             "wf.reviewDuplicates(input: { repo: string; pr?: number; branch?: string; findings: object[] }): Promise<object>;",
             obj(
                 json!({"repo": {"type": "string"}, "pr": {"type": "integer"}, "branch": {"type": "string"},
-                       "findings": {"type": "array", "items": {"type": "object"}}, "timeoutMs": {"type": "integer"}}),
+                       "findings": {"type": "array", "items": {"type": "object"}}, "timeoutMs": {"type": "integer"}, "offset": {"type": "integer"}}),
                 &["repo", "findings"],
             ),
         ),

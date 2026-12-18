@@ -32,25 +32,33 @@ Chosen option 1.
 
 - **Opt-in by repository.** `typesafe.reviewDuplicates` lists `owner/name`
   repositories and is empty by default. The call sends nothing unless
-  `typesafe.enabled` is on and the list names the repository, and it checks
-  again before each pair, so a reload that turns it off stops the next pair.
+  `typesafe.enabled` is on, the list names the repository, and the calling
+  thread's T3 project is that GitHub repository, so a label the caller
+  chooses can't bring another repository's findings into scope. It checks
+  the opt-in again before each request and each retry, so a reload that
+  turns it off stops the next send.
   It doesn't need `typesafe.sandbox`: the code passes findings, never a
   question, a model, a URL or a header.
 - **Local shortlist.** Only a pair from a different reviewer or round, on the
   same path, within 30 lines, on the same line or sharing words is asked, at
-  most 12 new pairs a call. It never asks every pair of a review history.
-- **Fixed, redacted excerpts.** A request holds the path, the two lines, and
-  each claim and trigger after the service's redaction. A pair is held when
-  a path looks like a secrets file, redaction had to remove something, an
-  excerpt is clipped or too short to judge, or the two findings come from
-  different content revisions of the path.
+  most 12 new pairs of the closest 512 a call. It never asks every pair of a
+  review history. A finding with no path, line or content revision is
+  counted and never compared.
+- **Fixed, checked excerpts.** A request holds the repository-relative
+  path, the two lines, and each claim and trigger. A pair is held when a
+  path looks like a secrets file, the service's redaction would change any
+  of those strings, an excerpt is clipped or too short to judge, or the two
+  findings come from different content revisions of the path.
 - **Two noul questions.** The same failure under the same conditions, and
-  whether the reports contradict each other. A suggestion needs 0.8 or more
-  and no contradiction; anything else is held or counted distinct.
+  whether the reports contradict each other. A contradiction holds the pair
+  whatever the first score; a suggestion needs 0.8 or more and no
+  contradiction; anything else is held or counted distinct.
 - **Cache by PR and revision.** Answers are cached in memory under a digest of
   the rubric, model, repository, pull request (or branch), path, both content
   revisions and both excerpts, and the lock is held for the whole call, so a
-  reread or a concurrent reread asks nothing again.
+  reread or a concurrent reread asks nothing again. A request that ended
+  without an answer isn't resent for 10 minutes, since it may have been
+  billed.
 - **Suggestions only.** The result carries both findings' references,
   severities, evidence and disagreements, and the review loop keeps every
   finding. Nothing reads a suggestion to resolve a thread, change a severity
