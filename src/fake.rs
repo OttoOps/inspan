@@ -251,7 +251,7 @@ impl crate::harness::Harness for LimitedHarness {
 #[derive(Default)]
 pub struct FakeRemotes {
     origins: Mutex<BTreeMap<String, crate::board::Origin>>,
-    push_origins: Mutex<BTreeMap<String, crate::board::Origin>>,
+    push_origins: Mutex<BTreeMap<String, crate::board::PushOrigins>>,
     worktrees: Mutex<BTreeMap<String, Vec<String>>>,
 }
 
@@ -265,11 +265,15 @@ impl FakeRemotes {
     }
 
     pub fn set_push(&self, root: &str, url: &str) {
-        self.push_origins.lock().unwrap().insert(root.into(), crate::board::Origin::Url(url.into()));
+        self.push_origins.lock().unwrap().insert(root.into(), crate::board::PushOrigins::Urls(vec![url.into()]));
+    }
+
+    pub fn set_push_urls(&self, root: &str, urls: Vec<String>) {
+        self.push_origins.lock().unwrap().insert(root.into(), crate::board::PushOrigins::Urls(urls));
     }
 
     pub fn set_push_unavailable(&self, root: &str) {
-        self.push_origins.lock().unwrap().insert(root.into(), crate::board::Origin::Unavailable);
+        self.push_origins.lock().unwrap().insert(root.into(), crate::board::PushOrigins::Unavailable);
     }
 
     pub fn set_worktree_branches(&self, root: &str, branches: Vec<String>) {
@@ -291,12 +295,16 @@ impl crate::board::Remotes for FakeRemotes {
         Box::pin(async move { self.origins.lock().unwrap().get(root).cloned().unwrap_or(crate::board::Origin::Absent) })
     }
 
-    fn origin_push<'a>(&'a self, root: &'a str) -> BoxFut<'a, crate::board::Origin> {
+    fn origin_push_urls<'a>(&'a self, root: &'a str) -> BoxFut<'a, crate::board::PushOrigins> {
         Box::pin(async move {
             if let Some(push) = self.push_origins.lock().unwrap().get(root).cloned() {
                 return push;
             }
-            self.origins.lock().unwrap().get(root).cloned().unwrap_or(crate::board::Origin::Absent)
+            match self.origins.lock().unwrap().get(root).cloned() {
+                Some(crate::board::Origin::Url(url)) => crate::board::PushOrigins::Urls(vec![url]),
+                Some(crate::board::Origin::Absent) | None => crate::board::PushOrigins::Absent,
+                Some(crate::board::Origin::Unavailable) => crate::board::PushOrigins::Unavailable,
+            }
         })
     }
 

@@ -1898,6 +1898,63 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
             if now == Some(false) {
                 self.resolve_cards(&mine, &format!("cleared at {}", short(&o.head)))?;
             }
+            if now.is_none() {
+                // Even on an inconclusive read (e.g. UNKNOWN merge state), upgrade any pre-existing
+                // unticketed card that still carries the old wf.merge / no_ticket boilerplate.
+                let open = self.cards()?;
+                if let Some(c) = open.iter().find(|c| mine(c) && at_head(c) && c.ticket.is_none())
+                    && (c.text.contains("no ticket tracks it") || c.text.contains("wf.merge"))
+                    && let Some(cause_kind) = crate::loose_action::LooseCause::parse(key)
+                {
+                    let (cause_text, reply) = match key {
+                        "conflict" => (
+                            format!("conflicts with its base branch at {}", short(&o.head)),
+                            "rebase it on its base branch",
+                        ),
+                        "checks" => {
+                            (format!("fails a check that counts at {}", short(&o.head)), "fix the failing check")
+                        }
+                        _ => (
+                            format!("has unresolved review threads that block its merge at {}", short(&o.head)),
+                            "resolve the review threads",
+                        ),
+                    };
+                    let url = t.url(&*self.host);
+                    let action = action_line(&format!("{} {cause_text}", t.label()), reply, &url);
+                    let context =
+                        "No worker tracks this pull request, so the board only reports it and holds no merge for it.";
+                    let body = format!("{action}\n\n{context}");
+                    let new_text = crate::board::card_text(&self.redact(body.clone()));
+                    let kept_loose = c.loose_pr.clone().unwrap_or_else(|| crate::loose_action::CardLoose {
+                        cause: cause_kind,
+                        repo: t.repo.clone(),
+                        number: t.number,
+                        head: o.head.clone(),
+                        branch: o.head_branch.clone(),
+                        base_branch: o.base_branch.clone(),
+                        action: None,
+                        reason: Some(format!(
+                            "Waiting for a fresh {} read; act on {} or dismiss.",
+                            t.forge(),
+                            t.forge()
+                        )),
+                    });
+                    let opts: Vec<String> = kept_loose.action.clone().into_iter().collect();
+                    if self.store.waiting_update_loose_pr(
+                        BOARD,
+                        c.seq,
+                        &json!(kept_loose),
+                        &opts,
+                        Some(context),
+                        Some(&new_text),
+                        c.handle.as_deref(),
+                        Some(&body),
+                    )? {
+                        self.changed();
+                    }
+                }
+                continue;
+            }
             if now != Some(true) {
                 continue;
             }
