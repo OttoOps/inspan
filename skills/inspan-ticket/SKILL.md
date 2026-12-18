@@ -99,9 +99,10 @@ For example:
 `inspan-workflow` asks each role for one thing. This role's is:
 
 - **Resume step:** check `wf.board()` for this work's worker threads, and
-  re-show any action line the user has not acted on. As an epic's watcher,
-  find its run in `wf.flow.runs()`: when it is `done` or `cancelled`, act
-  on it as [Epic runs](#epic-runs) items 6 and 7 say. While a watched
+  re-show any action line the user has not acted on. As an epic's or Jira
+  map's watcher, find its run in `wf.flow.runs()`: when it is `done` or
+  `cancelled`, act on it as [Epic runs](#epic-runs) items 6 and 7 or
+  [Jira map runs](#jira-map-runs) items 5 and 6 say. While a watched
   delivery stage (`watch: true`, such as a deploy) runs, check
   `list_scheduled_tasks` for its deploy watch; when it is missing, create
   it again as "The deploy watch" says, with the original `Started` time.
@@ -265,6 +266,10 @@ for it. With a non-GitHub tracker, skip every Status write, as with
 An **epic** is a GitHub issue with open sub-issues. When the brief says the
 issue is an epic, or this thread's parent is the board and the issue has an
 open sub-issue, follow [Epic runs](#epic-runs) in place of the split below.
+
+A **Jira map** is a Jira ticket with child issues linked under it. When the
+brief says the ticket is a Jira map or its children run as a flow run, follow
+[Jira map runs](#jira-map-runs) in place of the split below.
 
 Look up the delivery slot with `await wf.slot("delivery")` as
 [Looking up slots in a role](../inspan-workflow/slots.md#looking-up-slots-in-a-role)
@@ -457,6 +462,114 @@ takes none of the sub-issues and launches no workers.
    sub-issues in this thread, "start run" to run them again, or "close" to
    stop here`. "split serially" writes the split below, "start run" goes as
    item 2 says, and "close" runs step 5 items 6 and 7.
+
+### Jira map runs
+
+A Jira map's children run as a flow run: each one launches as its own board
+ticket once its blockers are delivered in Jira and their tickets have closed.
+This thread is the map's **watcher**. It takes none of the children and
+launches no workers. On a connector-only Jira site, this thread also answers
+the service's `Jira read request` and `Jira search request` wakes with
+`wf.jira.answer` (as `inspan-workflow` says) so background refreshes keep
+advancing.
+
+**Tracker approvals.** Comments, status transitions and closes on Jira follow
+the tracker's approvals: never write to Jira without the user's explicit
+approval (and any approval gate required by the Jira connector or repo
+conventions). Never substitute `gh issue close`, `gh issue comment`, `gh issue
+edit`, or `wf.issueStatus` for a Jira comment, transition or close.
+
+1. **The offer.** When the brief says the map's children already run as flow
+   run `<id>`, go to item 3. When the brief says inspan put a run card on the
+   board, the link already holds the `epic_run` gate: end the turn. Otherwise,
+   when `(await wf.flow()).launch` is `off`, write the split below as for any
+   Jira ticket. Otherwise preview the run with
+   `await wf.flow.preview({ epic: "<key or browse URL>" })`. When it throws,
+   or its `start` and `wait` are both empty on a complete read, write the
+   split below. When `membershipConfirmed` is `false`, tell the user what
+   `missing` names and ask whether to retry the preview once Jira answers in
+   full or split serially. Otherwise send the `epic_run` gate with the action
+   line `reply "start run" to run the <N> children of <label> as a flow run
+   (<a> start now, <b> wait, <c> skipped), or "split serially", here: <browse
+   URL>`, with `options: ["start run", "split serially"]`, keeping the
+   preview's `membership` for start, and end the turn.
+2. **The answer.** `await wf.gate({ clear: true })`, then act on it:
+   - `Flow run <id> started for Jira map ...`, inspan's own message: go to
+     item 3.
+   - `"start run"` on this thread's own gate:
+     `await wf.flow.start({ epic: "<key or browse URL>", membership: "<membership>" })`.
+     Its start message follows; go to item 3 when it arrives.
+   - `"split serially"`: write the split below.
+   - `No flow run for Jira map ...`, inspan's own message: nothing is left for
+     a run to start, for the reasons it gives. Show the user an action line
+     with those reasons: `reply "split serially" to work the map's open
+     children in this thread, or "close" to stop here`, with
+     `options: ["split serially", "close"]`. `"close"` runs step 5 items 6 and
+     7 without mutating Jira unless the user approves a Jira write.
+3. **Watch the run.** Read the run from `await wf.flow.runs()`. If the user or
+   repo conventions ask for a run summary comment on the Jira map, get
+   approval under the tracker's approvals first (never `gh issue comment`).
+   Then `await wf.gate({ open: "map run <id>" })` and end the turn. Answer any
+   `Jira read request` or `Jira search request` wakes while the run is open,
+   leaving the watcher gate open.
+4. **Child decisions.** When inspan sends `Flow run <id> for Jira map ... has
+   ... that needs a decision`, each unresolved child decision arrives once
+   (not on every refresh). Read the notice and `await wf.flow.runs()`, bring
+   each unresolved child to the user as a gate (`wf.send({ kind: "gate", gate:
+   "map_decision", body, options })`) naming the child, its status/reason and
+   the choices, act on the user's ruling, then reopen
+   `await wf.gate({ open: "map run <id>" })`:
+   - **Launch failed** or **stalled** (ticket closed while Jira is still open):
+     offer `"retry"` and `"drop"` (or settling the ticket directly in Jira).
+     - `"retry"`: call
+       `await wf.flow.retry({ run: "<id>", child: "<key or browse URL>" })`
+       (pass the browse URL when two Jira sites share a key).
+     - `"drop"`: call
+       `await wf.flow.drop({ run: "<id>", child: "<key or browse URL>" })`.
+       This drops the child from the run without changing Jira; dependents
+       blocked by it become `blockerDropped`. Only comment on or transition
+       the child in Jira if the user approves that write under the tracker's
+       approvals.
+   - **Blocker dropped** (`blockerDropped`): ask whether to drop the blocker
+     link in Jira, retry a hand-dropped blocker with `wf.flow.retry`, or move
+     the held child to a dropped status in Jira (each Jira write through the
+     tracker's approvals).
+   - **Unapproved** (a new child joined the map) or **left the map** (`left`):
+     ask whether to preview again (`await wf.flow.preview({ epic: "<key or
+     browse URL>" })`) and approve the new membership (`await wf.flow.start({
+     epic: "<key or browse URL>", membership })`), or leave it out / update
+     Jira.
+   - **Skipped** for any other reason (`unresolved`, `unconfirmed`,
+     `contradictory parents`, `dependency cycle`, `external blocker`,
+     `unreadable`, `unreadable blocker`, `unrouted`, `in another run`): show
+     the reason so the user can fix the Jira reference, permissions, or
+     `trackers.jira` routing, or settle the child in Jira.
+5. **The end.** On `Flow run <id> finished for Jira map ...`, the report names
+   every approved child's outcome (`delivered in Jira`, `dropped in Jira`,
+   `dropped from the run by hand`, or `left the map`) and any candidates left
+   outside the run. **Keep the map open until every child has an outcome
+   someone accounted for:**
+   - If any child is still open in Jira (for example, dropped from the run by
+     hand without a terminal Jira status) or an outside candidate has no
+     ruling yet, show the user an action line naming each child and its
+     outcome and wait for their ruling before closing the map.
+   - Once every child's outcome is accounted for, ask for approval before
+     writing any closing comment or terminal status transition on the Jira
+     map, following the tracker's approvals (never use `gh issue close` or
+     `wf.issueStatus` for a Jira transition).
+   - Once any approved Jira comment or transition finishes (or the user
+     declines Jira writes), clear the watcher gate and finish with step 5
+     items 6 and 7, carrying every child's outcome in the `handoff` body.
+6. **A cancelled run.** On `Flow run <id> for Jira map ... was cancelled`, the
+   notice lists each child's outcome at cancel time; waiting children left the
+   flow and running tickets go on. Show the user an action line naming the
+   remaining children: `reply "split serially" to work the map's open children
+   in this thread, "start run" to preview and start a new run, or "close" to
+   stop here`, with `options: ["split serially", "start run", "close"]`.
+   `"split serially"` writes the split below; `"start run"` previews and
+   starts with the fresh `membership` (items 1 and 2); `"close"` leaves the
+   Jira map open unless the user approves a Jira transition or comment under
+   the tracker's approvals, then runs step 5 items 6 and 7.
 
 ## 3. Launch a worker
 

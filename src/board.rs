@@ -1537,12 +1537,12 @@ fn epic_ticket_brief(
         ),
         EpicLaunch::MapOffer { .. } => format!(
             "{label} is a Jira map with child issues. In place of a serial split, inspan put a card on the board \
-             that previews a flow run over them. Follow the inspan-ticket skill's \"Epic runs\" section: wait for \
-             the user's answer on that card before you split anything."
+             that previews a flow run over them. Follow the inspan-ticket skill's \"Jira map runs\" section: wait \
+             for the user's answer on that card before you split anything."
         ),
         EpicLaunch::Running(run) if is_jira => format!(
             "{label} is a Jira map whose children already run as flow run {run}. Follow the inspan-ticket skill's \
-             \"Epic runs\" section: take the map's watcher role and split nothing."
+             \"Jira map runs\" section: take the map's watcher role and split nothing."
         ),
         EpicLaunch::Running(run) => format!(
             "{label} is an epic whose sub-issues already run as flow run {run}. Follow the inspan-ticket skill's \

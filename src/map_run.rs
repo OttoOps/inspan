@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Instant;
 
 use anyhow::{Result, bail};
@@ -13,22 +13,22 @@ use crate::board::{
     unmapped_project_error,
 };
 use crate::clock::{parse_ts, plus_minutes};
-use crate::config::{FlowConfig, Launch, Outcome};
+use crate::config::{FlowConfig, Launch, Outcome, TrackersConfig};
 use crate::flow::FlowView;
 use crate::flow_run::{
-    EpicLaunch, FlowRun, KEEP_FINISHED, RUN_CONFLICT_WHY, RUN_DONE, RUN_READY, RUN_RUNNING, RUN_SKIPPED, RUN_START,
-    RunCard, RunCardClaim, RunChildAction, RunState, RunTarget, RunView, START_RUN, plan_active_runs, tally,
+    EpicLaunch, FlowRun, KEEP_FINISHED, RUN_CONFLICT_WHY, RUN_DONE, RUN_READY, RUN_RUNNING, RUN_SKIPPED, RUN_STALLED,
+    RUN_START, RunCard, RunCardClaim, RunChildAction, RunState, RunTarget, RunView, START_RUN, plan_active_runs, tally,
 };
 use crate::harness::{HarnessError, LaunchStatus, Launched, ListThreads};
-use crate::jira::{JiraRead, JiraRef, Resolved, Verdict};
+use crate::jira::{JiraRead, JiraRef, Reason, Resolved, Verdict};
 use crate::jira_connector::Asker;
 use crate::jira_map::{Evidence, JiraMapGraph, MapChild, Reading, named_blockers, names_only_parent};
 use crate::map_preview::{
-    MapEntry, MapInputs, MapPlan, MapPreview, Snapshot, browse, map_preview_of, map_read_in_full, membership, plan_map,
-    ticket_ref,
+    MapEntry, MapInputs, MapPlan, MapPreview, Snapshot, browse, map_preview_of, map_read_in_full, membership,
+    outcome as map_child_outcome, plan_map, ticket_ref,
 };
 use crate::map_refresh::MapRead;
-use crate::store::{Identity, LaunchStage, Link, MapLaunchGuard, Pending, PendingLaunch};
+use crate::store::{Identity, JiraKind, LaunchStage, Link, MapLaunchGuard, Pending, PendingLaunch};
 use crate::wf::Wf;
 
 fn default_true() -> bool {
@@ -348,16 +348,413 @@ pub(crate) fn map_incomplete_why(p: &MapPreview) -> String {
     )
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MapOutcome {
+    pub site: String,
+    pub key: String,
+    pub outcome: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct MapDecision {
+    pub notice_key: String,
+    pub display_key: String,
+    pub signature: String,
+    pub kind: &'static str,
+    pub why: String,
+    pub hint: Option<&'static str>,
+}
+
+fn notice_key(id: &JiraRef) -> String {
+    format!("{}|{}", id.site, id.key)
+}
+
+fn display_key(map: &JiraRef, id: &JiraRef) -> String {
+    if id.site == map.site { id.key.clone() } else { browse(id) }
+}
+
+fn outcome_key(map_site: Option<&str>, o: &MapOutcome) -> String {
+    if map_site == Some(o.site.as_str()) {
+        o.key.clone()
+    } else {
+        browse(&JiraRef { site: o.site.clone(), key: o.key.clone() })
+    }
+}
+
+fn child_status_name(c: Option<&MapChild>) -> Option<&str> {
+    c.and_then(|c| c.status.as_ref()).map(|s| s.name.as_str()).filter(|s| !s.is_empty())
+}
+
+fn map_finish_outcomes(
+    run: &FlowRun,
+    map: &JiraRef,
+    graph: &JiraMapGraph,
+    plan: &MapPlan,
+    trackers: &TrackersConfig,
+) -> (Vec<MapOutcome>, Vec<String>) {
+    let by_id: HashMap<JiraRef, &MapChild> = graph.children.iter().map(|c| (MapMember::of(c).id(), c)).collect();
+    let mut outcomes = Vec::with_capacity(run.jira.len());
+    for m in &run.jira {
+        let id = m.id();
+        let outcome = match by_id.get(&id).copied() {
+            Some(c) => match map_child_outcome(c, trackers) {
+                Outcome::Delivered => match child_status_name(Some(c)) {
+                    Some(st) => format!("delivered in Jira ({st})"),
+                    None => "delivered in Jira".to_string(),
+                },
+                Outcome::Dropped => match child_status_name(Some(c)) {
+                    Some(st) => format!("dropped in Jira ({st})"),
+                    None => "dropped in Jira".to_string(),
+                },
+                Outcome::Open if m.dropped => match child_status_name(Some(c)) {
+                    Some(st) => format!("dropped from the run by hand (still open in Jira: {st})"),
+                    None => "dropped from the run by hand (still open in Jira)".to_string(),
+                },
+                Outcome::Open => "still open in Jira".to_string(),
+            },
+            None if m.dropped => "dropped from the run by hand (no longer in the map)".to_string(),
+            None => "left the map in Jira".to_string(),
+        };
+        outcomes.push(MapOutcome { site: id.site, key: id.key, outcome });
+    }
+    let excluded = plan
+        .skipped
+        .iter()
+        .filter_map(|e| {
+            let kind = match e.reason {
+                Some("unconfirmed") => "unconfirmed",
+                Some("parents") => "contradictory parents",
+                _ => return None,
+            };
+            let id = entry_id(e);
+            Some(format!("{} ({kind}): {}", display_key(map, &id), e.why))
+        })
+        .collect();
+    (outcomes, excluded)
+}
+
+pub(crate) fn map_decisions_body(run: &FlowRun, key: &str, decisions: &[MapDecision]) -> String {
+    let heading = match decisions.len() {
+        1 => format!("Flow run {} for Jira map {key} has 1 child that needs a decision:", run.id()),
+        n => format!("Flow run {} for Jira map {key} has {n} children that need a decision:", run.id()),
+    };
+    let mut lines = vec![heading];
+    for d in decisions {
+        match d.hint {
+            Some(hint) => {
+                lines.push(format!("- {} ({}): {}. {hint}", d.display_key, d.kind, d.why.trim_end_matches('.')))
+            }
+            None => lines.push(format!("- {} ({}): {}", d.display_key, d.kind, d.why)),
+        }
+    }
+    lines.push(
+        "As the map's watcher, bring each decision to the user as the inspan-ticket skill's \"Jira map runs\" section \
+         says. Keep the map open until every child has an accounted-for outcome."
+            .to_string(),
+    );
+    lines.join("\n")
+}
+
+pub(crate) fn map_finished_body(run: &FlowRun, key: &str, outcomes: &[MapOutcome], excluded: &[String]) -> String {
+    let map_site = match &run.target {
+        RunTarget::Map { site, .. } => Some(site.as_str()),
+        _ => None,
+    };
+    let mut lines = if outcomes.is_empty() {
+        vec![format!("Flow run {} finished for Jira map {key}: no approved children remain in the map.", run.id())]
+    } else {
+        let mut out =
+            vec![format!("Flow run {} finished for Jira map {key}: every approved child has an outcome.", run.id())];
+        for o in outcomes {
+            out.push(format!("- {}: {}", outcome_key(map_site, o), o.outcome));
+        }
+        out
+    };
+    if !excluded.is_empty() {
+        lines.push(format!("Other candidates left outside the run: {}.", excluded.join("; ")));
+    }
+    lines.push(
+        "As the map's watcher, follow the inspan-ticket skill's \"Jira map runs\" section: keep the map open until \
+         every child has an outcome someone accounted for, follow the tracker's approvals for any Jira comment, \
+         transition or close (never substitute a GitHub close for a Jira transition), and hand off once done."
+            .to_string(),
+    );
+    lines.join("\n")
+}
+
+pub(crate) fn map_cancelled_body(run: &FlowRun, key: &str, outcomes: &[MapOutcome]) -> String {
+    let map_site = match &run.target {
+        RunTarget::Map { site, .. } => Some(site.as_str()),
+        _ => None,
+    };
+    let mut lines = vec![format!(
+        "Flow run {} for Jira map {key} was cancelled: waiting children left the flow, and running tickets go on.",
+        run.id()
+    )];
+    for o in outcomes {
+        lines.push(format!("- {}: {}", outcome_key(map_site, o), o.outcome));
+    }
+    lines.push(
+        "As the map's watcher, ask the user how to go on with the map's remaining children, as the inspan-ticket \
+         skill's \"Jira map runs\" section says. Keep the map open until every child has an accounted-for outcome, \
+         and follow the tracker's approvals for any Jira writes."
+            .to_string(),
+    );
+    lines.join("\n")
+}
+
 pub(crate) fn map_started_body(run: &FlowRun, key: &str) -> String {
     let keys: Vec<&str> = run.jira.iter().map(|m| m.key.as_str()).collect();
     let word = if run.jira.len() == 1 { "child" } else { "children" };
     format!(
         "Flow run {} started for Jira map {key} over {} {word}: {}. Each one launches as its own board ticket once \
-         its blockers are done in Jira, so take none of them yourself. Stay on as the map's watcher.",
+         its blockers are done in Jira, so take none of them yourself. Stay on as the map's watcher, as the \
+         inspan-ticket skill's \"Jira map runs\" section says.",
         run.id(),
         run.jira.len(),
         keys.join(", ")
     )
+}
+
+fn is_connector_request_pending(why: &str) -> bool {
+    why.contains("through its approved Jira connector (request ")
+}
+
+fn collect_map_decisions(
+    run: &FlowRun,
+    map: &JiraRef,
+    graph: &JiraMapGraph,
+    plan: &MapPlan,
+    ticketed: &HashSet<JiraRef>,
+    open_jira_reqs: &HashSet<JiraRef>,
+    fresh_for_stall: impl Fn(&JiraRef) -> bool,
+) -> (Vec<MapDecision>, Vec<String>) {
+    let mut decisions = Vec::new();
+    let mut resolved = Vec::new();
+    let mut active_keys = HashSet::new();
+    let by_id: HashMap<JiraRef, &MapChild> = graph.children.iter().map(|c| (MapMember::of(c).id(), c)).collect();
+
+    for e in plan.start.iter().chain(&plan.wait) {
+        let k = notice_key(&entry_id(e));
+        active_keys.insert(k.clone());
+        resolved.push(k);
+    }
+
+    for e in &plan.skipped {
+        let id = entry_id(e);
+        let k = notice_key(&id);
+        active_keys.insert(k.clone());
+        if e.status == RUN_STALLED {
+            if !fresh_for_stall(&id) {
+                continue;
+            }
+            decisions.push(MapDecision {
+                notice_key: k,
+                display_key: display_key(map, &id),
+                signature: "stalled".to_string(),
+                kind: "stalled",
+                why: e.why.clone(),
+                hint: Some(
+                    "Ask the user whether to retry (wf.flow.retry) or drop (wf.flow.drop) it, or settle it in Jira.",
+                ),
+            });
+            continue;
+        }
+        match e.reason {
+            Some("running" | "closed" | "dropped") => {
+                resolved.push(k);
+            }
+            Some("launchFailed") => {
+                decisions.push(MapDecision {
+                    notice_key: k,
+                    display_key: display_key(map, &id),
+                    signature: "launchFailed".to_string(),
+                    kind: "launch failed",
+                    why: e.why.clone(),
+                    hint: Some("Ask the user whether to retry (wf.flow.retry) or drop (wf.flow.drop) it."),
+                });
+            }
+            Some("blockerDropped") => {
+                let mut on = e.on.clone();
+                on.sort();
+                decisions.push(MapDecision {
+                    notice_key: k,
+                    display_key: display_key(map, &id),
+                    signature: format!("blockerDropped:{}", on.join(",")),
+                    kind: "blocker dropped",
+                    why: e.why.clone(),
+                    hint: None,
+                });
+            }
+            Some("unapproved") => {
+                decisions.push(MapDecision {
+                    notice_key: k,
+                    display_key: display_key(map, &id),
+                    signature: "unapproved".to_string(),
+                    kind: "unapproved",
+                    why: e.why.clone(),
+                    hint: None,
+                });
+            }
+            Some("unresolved") => {
+                decisions.push(MapDecision {
+                    notice_key: k,
+                    display_key: display_key(map, &id),
+                    signature: "unresolved".to_string(),
+                    kind: "unresolved",
+                    why: e.why.clone(),
+                    hint: None,
+                });
+            }
+            Some("unconfirmed") => {
+                decisions.push(MapDecision {
+                    notice_key: k,
+                    display_key: display_key(map, &id),
+                    signature: "unconfirmed".to_string(),
+                    kind: "unconfirmed",
+                    why: e.why.clone(),
+                    hint: None,
+                });
+            }
+            Some("parents") => {
+                decisions.push(MapDecision {
+                    notice_key: k,
+                    display_key: display_key(map, &id),
+                    signature: "parents".to_string(),
+                    kind: "contradictory parents",
+                    why: e.why.clone(),
+                    hint: None,
+                });
+            }
+            Some("cycle") => {
+                decisions.push(MapDecision {
+                    notice_key: k,
+                    display_key: display_key(map, &id),
+                    signature: "cycle".to_string(),
+                    kind: "dependency cycle",
+                    why: e.why.clone(),
+                    hint: None,
+                });
+            }
+            Some("external") => {
+                let mut on = e.on.clone();
+                on.sort();
+                decisions.push(MapDecision {
+                    notice_key: k,
+                    display_key: display_key(map, &id),
+                    signature: format!("external:{}", on.join(",")),
+                    kind: "external blocker",
+                    why: e.why.clone(),
+                    hint: None,
+                });
+            }
+            Some("blockerUnread") => {
+                let waiting_req = is_connector_request_pending(&e.why)
+                    || graph.external.iter().any(|x| {
+                        let bid = ticket_ref(&JiraRef { site: x.site.clone(), key: x.key.clone() });
+                        x.blocks.iter().any(|b| ticket_ref(&b.child) == id) && open_jira_reqs.contains(&bid)
+                    });
+                if waiting_req {
+                    continue;
+                }
+                let mut on = e.on.clone();
+                on.sort();
+                decisions.push(MapDecision {
+                    notice_key: k,
+                    display_key: display_key(map, &id),
+                    signature: format!("blockerUnread:{}", on.join(",")),
+                    kind: "unreadable blocker",
+                    why: e.why.clone(),
+                    hint: None,
+                });
+            }
+            Some("unread") => {
+                let waiting_req = by_id.get(&id).is_some_and(|c| c.read.reason == Some(Reason::Requested))
+                    || open_jira_reqs.contains(&id)
+                    || is_connector_request_pending(&e.why);
+                if waiting_req {
+                    continue;
+                }
+                decisions.push(MapDecision {
+                    notice_key: k,
+                    display_key: display_key(map, &id),
+                    signature: "unread".to_string(),
+                    kind: "unreadable",
+                    why: e.why.clone(),
+                    hint: None,
+                });
+            }
+            Some("unrouted") => {
+                decisions.push(MapDecision {
+                    notice_key: k,
+                    display_key: display_key(map, &id),
+                    signature: "unrouted".to_string(),
+                    kind: "unrouted",
+                    why: e.why.clone(),
+                    hint: None,
+                });
+            }
+            Some("inRun") => {
+                decisions.push(MapDecision {
+                    notice_key: k,
+                    display_key: display_key(map, &id),
+                    signature: "inRun".to_string(),
+                    kind: "in another run",
+                    why: e.why.clone(),
+                    hint: None,
+                });
+            }
+            _ => {}
+        }
+    }
+
+    if map_read_in_full(graph) {
+        for m in &run.jira {
+            let id = m.id();
+            if by_id.contains_key(&id) {
+                continue;
+            }
+            let k = notice_key(&id);
+            active_keys.insert(k.clone());
+            if ticketed.contains(&id) || m.intent.is_some() || m.dropped {
+                resolved.push(k);
+                continue;
+            }
+            if let Some(failed) = &m.failed {
+                decisions.push(MapDecision {
+                    notice_key: k,
+                    display_key: display_key(map, &id),
+                    signature: "launchFailed".to_string(),
+                    kind: "launch failed",
+                    why: format!("Its launch failed, so the run leaves it out: {failed}"),
+                    hint: Some("Ask the user whether to retry (wf.flow.retry) or drop (wf.flow.drop) it."),
+                });
+                continue;
+            }
+            decisions.push(MapDecision {
+                notice_key: k,
+                display_key: display_key(map, &id),
+                signature: "left".to_string(),
+                kind: "left the map",
+                why: format!(
+                    "No longer a child of {} in Jira; preview {} again and start with the new membership to confirm, \
+                     or restore it to {}",
+                    map.key, map.key, map.key
+                ),
+                hint: None,
+            });
+        }
+        for existing in run.map_notices.keys() {
+            if !active_keys.contains(existing) {
+                resolved.push(existing.clone());
+            }
+        }
+    }
+
+    resolved.sort();
+    resolved.dedup();
+    (decisions, resolved)
 }
 
 fn jira_project_key(key: &str) -> Option<&str> {
@@ -908,10 +1305,208 @@ impl Wf {
         }
     }
 
+    pub(crate) fn last_map_graph(&self, run: &FlowRun) -> Option<JiraMapGraph> {
+        self.map_reads
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&run.seq)
+            .map(|(_, g)| g.clone())
+            .or_else(|| self.persisted_map_graph(run))
+    }
+
+    pub(crate) fn map_cancel_outcomes(
+        &self,
+        run: &FlowRun,
+        _map: &JiraRef,
+        graph: Option<&JiraMapGraph>,
+        ticketed: &HashSet<JiraRef>,
+    ) -> Vec<MapOutcome> {
+        let config = self.config();
+        let trackers = &config.trackers;
+        let by_id: HashMap<JiraRef, &MapChild> =
+            graph.map(|g| g.children.iter().map(|c| (MapMember::of(c).id(), c)).collect()).unwrap_or_default();
+        run.jira
+            .iter()
+            .map(|m| {
+                let id = m.id();
+                let child = by_id.get(&id).copied();
+                let st = child_status_name(child);
+                let live_open = ticketed.contains(&id) || m.intent.is_some();
+                let jira_state = child.map(|c| map_child_outcome(c, trackers)).unwrap_or(Outcome::Open);
+                let outcome = match jira_state {
+                    Outcome::Delivered => {
+                        let base = match st {
+                            Some(s) => format!("delivered in Jira ({s})"),
+                            None => "delivered in Jira".to_string(),
+                        };
+                        if live_open { format!("{base}; ticket still running (left open)") } else { base }
+                    }
+                    Outcome::Dropped => {
+                        let base = match st {
+                            Some(s) => format!("dropped in Jira ({s})"),
+                            None => "dropped in Jira".to_string(),
+                        };
+                        if live_open { format!("{base}; ticket still running (left open)") } else { base }
+                    }
+                    Outcome::Open if live_open => "ticket still running (left open)".to_string(),
+                    Outcome::Open if m.dropped => match st {
+                        Some(s) => format!("dropped from the run by hand (still open in Jira: {s})"),
+                        None => "dropped from the run by hand".to_string(),
+                    },
+                    Outcome::Open if m.failed.is_some() => {
+                        format!("launch failed: {}", m.failed.as_deref().unwrap_or_default())
+                    }
+                    Outcome::Open if m.launched => match st {
+                        Some(s) => format!("stalled (ticket closed while still open in Jira: {s})"),
+                        None => "stalled (ticket closed while still open in Jira)".to_string(),
+                    },
+                    Outcome::Open => match st {
+                        Some(s) => format!("not launched (left the flow; Jira: {s})"),
+                        None => "not launched (left the flow)".to_string(),
+                    },
+                };
+                MapOutcome { site: id.site, key: id.key, outcome }
+            })
+            .collect()
+    }
+
+    fn open_jira_read_requests(&self) -> HashSet<JiraRef> {
+        self.store
+            .jira_requests()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|r| r.kind() == JiraKind::Read)
+            .map(|r| ticket_ref(&JiraRef { site: r.site, key: r.key }))
+            .collect()
+    }
+
+    async fn deliver_map_decisions(
+        &self,
+        run: &FlowRun,
+        map: &JiraRef,
+        decisions: &[MapDecision],
+        resolved: &[String],
+    ) -> Result<()> {
+        let new_decisions: Vec<MapDecision> = decisions
+            .iter()
+            .filter(|d| run.map_notices.get(&d.notice_key).is_none_or(|sigs| !sigs.contains(&d.signature)))
+            .cloned()
+            .collect();
+        let has_cleared = resolved.iter().any(|k| run.map_notices.contains_key(k));
+        if new_decisions.is_empty() && !has_cleared {
+            return Ok(());
+        }
+        let mut delivered = false;
+        if !new_decisions.is_empty() {
+            let body = map_decisions_body(run, &map.key, &new_decisions);
+            delivered = !self.tell_watchers(run, &HashMap::new(), &body, None).await?.is_empty();
+        }
+        if !delivered && !has_cleared {
+            return Ok(());
+        }
+        let added_keys: HashSet<&str> =
+            if delivered { new_decisions.iter().map(|d| d.notice_key.as_str()).collect() } else { HashSet::new() };
+        let expected_control = run.control_epoch;
+        let expected_ticket = run.ticket_epoch;
+        self.store.flow_run_edit(run.seq, false, |raw| {
+            let mut latest: FlowRun = serde_json::from_str(raw)?;
+            latest.seq = run.seq;
+            if latest.state != RunState::Active || latest.control_epoch != expected_control {
+                return Ok(None);
+            }
+            let mut changed = false;
+            for k in resolved {
+                if !added_keys.contains(k.as_str()) && latest.map_notices.remove(k).is_some() {
+                    changed = true;
+                }
+            }
+            if delivered {
+                for d in &new_decisions {
+                    if d.signature == "stalled" && latest.ticket_epoch != expected_ticket {
+                        continue;
+                    }
+                    let entry = latest.map_notices.entry(d.notice_key.clone()).or_default();
+                    if !entry.contains(&d.signature) {
+                        entry.push(d.signature.clone());
+                        changed = true;
+                    }
+                }
+            }
+            if !changed {
+                return Ok(None);
+            }
+            Ok(Some(serde_json::to_string(&latest)?))
+        })?;
+        Ok(())
+    }
+
+    pub(crate) async fn tell_map_launch_failures(&self, run_seqs: &[i64]) -> Result<()> {
+        if run_seqs.is_empty() {
+            return Ok(());
+        }
+        let mut seqs: Vec<i64> = run_seqs.to_vec();
+        seqs.sort_unstable();
+        seqs.dedup();
+        let _g = self.lock.lock().await;
+        for seq in seqs {
+            let Ok(run) = self.find_run(&format!("run-{seq}")) else { continue };
+            if run.state != RunState::Active {
+                continue;
+            }
+            let Some(map) = run.map() else { continue };
+            let decisions: Vec<MapDecision> = run
+                .jira
+                .iter()
+                .filter_map(|m| {
+                    let failed = m.failed.as_deref()?;
+                    let id = m.id();
+                    Some(MapDecision {
+                        notice_key: notice_key(&id),
+                        display_key: display_key(&map, &id),
+                        signature: "launchFailed".to_string(),
+                        kind: "launch failed",
+                        why: format!("Its launch failed, so the run leaves it out: {failed}"),
+                        hint: Some("Ask the user whether to retry (wf.flow.retry) or drop (wf.flow.drop) it."),
+                    })
+                })
+                .collect();
+            self.deliver_map_decisions(&run, &map, &decisions, &[]).await?;
+        }
+        Ok(())
+    }
+
+    async fn tell_map_start_decisions(
+        &self,
+        run_id: &str,
+        graph: &JiraMapGraph,
+        unrouted: &HashMap<JiraRef, String>,
+        serialize: bool,
+    ) -> Result<()> {
+        let _g = self.lock.lock().await;
+        let run = self.find_run(run_id)?;
+        if run.state != RunState::Active {
+            return Ok(());
+        }
+        let Some(map) = run.map() else { return Ok(()) };
+        let runs = self.flow_runs()?;
+        let (open_links, pending) = self.store.open_links_and_pending()?;
+        let ticketed = self.ticketed_jira(&open_links, &pending);
+        let open_jira_reqs = self.open_jira_read_requests();
+        let snapshot = Snapshot { runs: &runs, open_links: &open_links, pending: &pending, unrouted: Some(unrouted) };
+        let (plan, _) = self.plan_map_in(graph, Some(&run), run.slots, 0, &snapshot, serialize);
+        let (decisions, resolved) =
+            collect_map_decisions(&run, &map, graph, &plan, &ticketed, &open_jira_reqs, |_| false);
+        self.deliver_map_decisions(&run, &map, &decisions, &resolved).await
+    }
+
     async fn tell_map_started(&self, run: &FlowRun, reused: bool) -> Result<Vec<String>> {
         let Some(map) = run.map() else { return Ok(Vec::new()) };
         let _g = self.lock.lock().await;
         let note = format!("answered: {START_RUN} ({})", run.id());
+        let body = map_started_body(run, &map.key);
+        if !reused {
+            return self.tell_watchers(run, &HashMap::new(), &body, Some(&note)).await;
+        }
         let cards: Vec<_> = self
             .cards()?
             .into_iter()
@@ -927,17 +1522,6 @@ impl Wf {
                 tickets.push(t.clone());
             }
         }
-        if !reused {
-            for l in self.store.children(BOARD, true)? {
-                if !l.closed
-                    && self.jira_ticket(l.identity.issue.as_deref().unwrap_or(&l.label)).as_ref() == Some(&map)
-                    && !tickets.contains(&l.child)
-                {
-                    tickets.push(l.child);
-                }
-            }
-        }
-        let body = map_started_body(run, &map.key);
         for t in &tickets {
             let handle = self.store.msg_new(BOARD, t, "reply", &body, &self.now())?;
             let msg = format!(
@@ -1089,6 +1673,9 @@ impl Wf {
             approvals: 0,
             control_epoch: 0,
             ticket_epoch: 0,
+            map_notices: BTreeMap::new(),
+            map_outcomes: Vec::new(),
+            map_excluded: Vec::new(),
             slots,
             state: RunState::Active,
             started_at: now.clone(),
@@ -1288,6 +1875,7 @@ impl Wf {
         }
         let run = self.find_run(&run.id())?;
         let told = self.tell_map_started(&run, reused).await?;
+        self.tell_map_start_decisions(&run.id(), &pass.graph, &pass.unrouted, pass.serialize).await?;
         let mut out = json!({"run": run.summary(), "preview": preview, "optIn": [], "pick": {"picked": picked}});
         if !told.is_empty() {
             out["watchers"] = json!(told);
@@ -1353,7 +1941,7 @@ impl Wf {
         MapReads { reads: Vec::new(), projects, offers }
     }
 
-    pub(crate) fn plan_map_runs(
+    pub(crate) async fn plan_map_runs(
         &self,
         reads: &MapReads,
         mut room: usize,
@@ -1364,6 +1952,9 @@ impl Wf {
         }
         let runs = self.flow_runs()?;
         let (open_links, pending) = self.store.open_links_and_pending()?;
+        let ticketed = self.ticketed_jira(&open_links, &pending);
+        let open_jira_reqs = self.open_jira_read_requests();
+        let trackers = self.config().trackers.clone();
         let (mut out, mut used) = (Vec::new(), 0);
         for read in &reads.reads {
             let (seq, graph) = (&read.seq, &read.graph);
@@ -1380,15 +1971,15 @@ impl Wf {
             let (plan, _) = self.plan_map_in(graph, Some(run), run.slots, room, &snapshot, serialize);
             let approved = run.membership.as_deref() == Some(membership(&map, &graph.children).as_str());
             if read.last(run) && approved && read_in_full(graph, &map).is_ok() && settled(run, &plan, graph) {
-                let jira_finished: HashSet<JiraRef> = plan
-                    .skipped
+                let jira_finished: HashSet<JiraRef> = graph
+                    .children
                     .iter()
-                    .filter(|e| finished(e) && e.why != "dropped from the run")
-                    .map(|e| ticket_ref(&JiraRef { site: e.site.clone(), key: e.key.clone() }))
+                    .filter(|c| map_child_outcome(c, &trackers) != Outcome::Open)
+                    .map(|c| MapMember::of(c).id())
                     .collect();
                 let graph_children: HashSet<JiraRef> = graph.children.iter().map(|c| MapMember::of(c).id()).collect();
                 let now = self.now();
-                let mut finished = false;
+                let mut finished_run: Option<FlowRun> = None;
                 self.store.flow_run_finish_map(run.seq, read.control_epoch, read.generation, |raw| {
                     let mut latest: FlowRun = serde_json::from_str(raw)?;
                     latest.seq = run.seq;
@@ -1406,22 +1997,40 @@ impl Wf {
                     {
                         return Ok(None);
                     }
+                    let (outcomes, excluded) = map_finish_outcomes(&latest, &map, graph, &plan, &trackers);
                     latest.state = RunState::Done;
+                    latest.unheard = true;
+                    latest.map_outcomes = outcomes;
+                    latest.map_excluded = excluded;
                     latest.updated_at = now.clone();
-                    finished = true;
-                    Ok(Some(serde_json::to_string(&latest)?))
+                    let serialized = serde_json::to_string(&latest)?;
+                    finished_run = Some(latest);
+                    Ok(Some(serialized))
                 })?;
-                if finished {
+                if let Some(done_run) = finished_run {
                     self.map_refresh.forget(run.seq);
                     self.changed();
                     self.flow_event(&format!(
                         "Flow run {} for {} is done: every child is delivered or dropped in Jira",
-                        run.id(),
-                        run.target
+                        done_run.id(),
+                        done_run.target
                     ));
+                    let body = map_finished_body(&done_run, &map.key, &done_run.map_outcomes, &done_run.map_excluded);
+                    if !self
+                        .tell_watchers(&done_run, &HashMap::new(), &body, Some("the run finished"))
+                        .await?
+                        .is_empty()
+                    {
+                        self.save_heard(&done_run)?;
+                    }
                 }
                 continue;
             }
+            let (decisions, resolved) =
+                collect_map_decisions(run, &map, graph, &plan, &ticketed, &open_jira_reqs, |id| {
+                    read.fresh_for_stall(run, id)
+                });
+            self.deliver_map_decisions(run, &map, &decisions, &resolved).await?;
             room = room.saturating_sub(plan.start.len());
             used += plan.start.len();
             if !plan.start.is_empty() {
@@ -1522,11 +2131,14 @@ impl Wf {
         passes: &[MapPass],
         picked: &mut Vec<Value>,
         steps: &mut Vec<(usize, String, Option<LaunchSteps<'a>>)>,
-    ) -> Result<()> {
+    ) -> Result<Vec<i64>> {
+        let mut failed_runs = Vec::new();
         for pass in passes {
-            Box::pin(self.dispatch_map(pass, picked, steps)).await?;
+            if Box::pin(self.dispatch_map(pass, picked, steps)).await? {
+                failed_runs.push(pass.seq);
+            }
         }
-        Ok(())
+        Ok(failed_runs)
     }
 
     async fn dispatch_map<'a>(
@@ -1534,9 +2146,10 @@ impl Wf {
         pass: &MapPass,
         picked: &mut Vec<Value>,
         steps: &mut Vec<(usize, String, Option<LaunchSteps<'a>>)>,
-    ) -> Result<()> {
+    ) -> Result<bool> {
+        let mut any_failed = false;
         for e in &pass.start {
-            let Some(run) = self.flow_runs()?.into_iter().find(|r| r.seq == pass.seq) else { return Ok(()) };
+            let Some(run) = self.flow_runs()?.into_iter().find(|r| r.seq == pass.seq) else { return Ok(any_failed) };
             let by = format!("Flow run {}", run.id());
             let priority = pass
                 .graph
@@ -1551,9 +2164,9 @@ impl Wf {
             if run.state != RunState::Active || run.control_epoch != pass.control_epoch {
                 v["reason"] = json!(format!("flow run {} is no longer active", run.id()));
                 picked.push(v);
-                return Ok(());
+                return Ok(any_failed);
             }
-            let Some(map) = run.map() else { return Ok(()) };
+            let Some(map) = run.map() else { return Ok(any_failed) };
             let id = ticket_ref(&JiraRef { site: e.site.clone(), key: e.key.clone() });
             let Some(at) = run.jira.iter().position(|m| m.id() == id) else {
                 v["reason"] = json!(format!("{} is no longer in the run", e.key));
@@ -1597,17 +2210,17 @@ impl Wf {
             if run.jira.iter().filter(|m| ticketed.contains(&m.id()) || m.intent.is_some()).count() >= run.slots {
                 v["reason"] = json!("every slot of the run is in use");
                 picked.push(v);
-                return Ok(());
+                return Ok(any_failed);
             }
             if let Some(full) = self.flow_cap_full()? {
                 v["reason"] = json!(format!("no free ticket slot: {full}"));
                 picked.push(v);
-                return Ok(());
+                return Ok(any_failed);
             }
             if !launching(self.config().flow.as_ref()) {
                 v["reason"] = json!("flow.launch is off, so nothing launches");
                 picked.push(v);
-                return Ok(());
+                return Ok(any_failed);
             }
             let members = run.jira.iter().map(MapMember::id).collect();
             let cap = RunCap { run: run.id(), members, slots: run.slots, blockers };
@@ -1758,6 +2371,7 @@ impl Wf {
                         Ok(None)
                     })?;
                     if recorded {
+                        any_failed = true;
                         self.changed();
                     }
                     self.flow_event(&format!("{by} could not launch {}, so the run leaves it out: {why}", e.key));
@@ -1765,10 +2379,10 @@ impl Wf {
             }
             picked.push(v);
             if stop_pass {
-                return Ok(());
+                return Ok(any_failed);
             }
         }
-        Ok(())
+        Ok(any_failed)
     }
 
     fn open_board_jira_threads(&self, open_links: &[Link], pending: &[Pending]) -> HashMap<JiraRef, String> {
@@ -2349,6 +2963,7 @@ impl Wf {
                     m.dropped = false;
                     m.thread = None;
                     latest.ticket_epoch = latest.ticket_epoch.saturating_add(1);
+                    latest.map_notices.remove(&notice_key(&member_id));
                 }
                 RunChildAction::Drop => {
                     if m.dropped {
@@ -2359,6 +2974,7 @@ impl Wf {
                     }
                     m.dropped = true;
                     m.failed = None;
+                    latest.map_notices.remove(&notice_key(&member_id));
                 }
             }
             latest.updated_at = now.clone();

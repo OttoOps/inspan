@@ -125,6 +125,10 @@ impl MapRead {
             .filter(|m| children.contains(&m.id()))
             .all(|m| m.intent.is_none() && !self.open.contains(&m.id()) && covered.contains(&m.id()))
     }
+
+    pub(crate) fn fresh_for_stall(&self, run: &FlowRun, id: &JiraRef) -> bool {
+        self.control_epoch == run.control_epoch && self.ticket_epoch == run.ticket_epoch && !self.open.contains(id)
+    }
 }
 
 #[derive(Default)]

@@ -3786,3 +3786,316 @@ async fn round4_guards_prevent_inflight_refund_cancelled_intent_relaunch_and_car
         );
     }
 }
+
+fn watcher_msgs(h: &H, watcher: &str) -> Vec<String> {
+    h.fake
+        .sent()
+        .into_iter()
+        .filter(|m| m["threadId"] == watcher)
+        .filter_map(|m| m["message"].as_str().map(String::from))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_map_watcher_hears_start_each_unresolved_decision_once_and_final_outcomes() {
+    use inspan::fake::{Failure, Rule};
+    let mut h = mapped(
+        8,
+        3,
+        json!({
+            "project": "p-widgets",
+            "site": SITE,
+            "terminal": { "delivered": ["Done"], "dropped": ["Won't Do"] }
+        }),
+        true,
+    );
+    map(&h, &["PROJ-2", "PROJ-3", "PROJ-4", "PROJ-5"]);
+    child(&h, "PROJ-2", &[]);
+    child(&h, "PROJ-3", &["PROJ-2"]);
+    // PROJ-4 has an ambiguous/unresolved blocker reference (#42 in Jira description).
+    put(&h, "PROJ-4", &format!("Part of {MAP}\nBlocked by: #42"), false);
+    child(&h, "PROJ-5", &[]);
+
+    open_ticket(&h, "t-map-watcher", MAP).await;
+
+    // Make PROJ-5's initial launch fail definitively (PROJ-2 is call 1, PROJ-5 is call 2).
+    h.fake.fault(Rule::on("t3_thread_launch").call(2).fail(Failure::refused("branch policy refused")));
+
+    let p = preview(&h, MAP).await;
+    let started = result(&start(&h, MAP, &p["membership"]).await);
+    assert_eq!(started["watchers"], json!(["t-map-watcher"]), "{started:#}");
+    // Internal notice tracking stays hidden from public summaries.
+    assert!(started["run"].get("mapNotices").is_none(), "{started:#}");
+    assert!(started["run"].get("mapOutcomes").is_none(), "{started:#}");
+    assert!(started["run"].get("mapExcluded").is_none(), "{started:#}");
+
+    let msgs = watcher_msgs(&h, "t-map-watcher");
+    assert!(
+        msgs.iter()
+            .any(|m| m.contains("Flow run run-1 started for Jira map PROJ-1") && m.contains("\"Jira map runs\"")),
+        "watcher must receive start notice pointing to Jira map runs: {msgs:#?}"
+    );
+    assert_eq!(
+        msgs.iter().filter(|m| m.contains("PROJ-4 (unresolved)")).count(),
+        1,
+        "unresolved child must be reported once right after start: {msgs:#?}"
+    );
+    assert_eq!(
+        msgs.iter().filter(|m| m.contains("PROJ-5 (launch failed)") && m.contains("wf.flow.retry")).count(),
+        1,
+        "launch failure must be reported once right after start: {msgs:#?}"
+    );
+
+    // Repeated refreshes, picks, and a service restart must not re-send unresolved or launchFailed.
+    pick(&h).await;
+    pick(&h).await;
+    h.reopen();
+    pick(&h).await;
+    let msgs = watcher_msgs(&h, "t-map-watcher");
+    assert_eq!(msgs.iter().filter(|m| m.contains("PROJ-4 (unresolved)")).count(), 1, "{msgs:#?}");
+    assert_eq!(msgs.iter().filter(|m| m.contains("PROJ-5 (launch failed)")).count(), 1, "{msgs:#?}");
+
+    // PROJ-2 closes WITHOUT completing in Jira -> stalls.
+    let t2 = join(&h, "PROJ-2").await;
+    hand_off(&h, &t2).await;
+
+    // A pick BEFORE a fresh refresh after ticket close must not emit a premature stalled notice.
+    h.app.wf.flow_next().await.unwrap();
+    let msgs = watcher_msgs(&h, "t-map-watcher");
+    assert_eq!(
+        msgs.iter().filter(|m| m.contains("PROJ-2 (stalled)")).count(),
+        0,
+        "stale graph from before ticket close must not emit stalled: {msgs:#?}"
+    );
+
+    // Fresh refresh after ticket close emits stalled ONCE, and not again on subsequent refreshes/restart.
+    pick(&h).await;
+    pick(&h).await;
+    h.reopen();
+    pick(&h).await;
+    let msgs = watcher_msgs(&h, "t-map-watcher");
+    assert_eq!(
+        msgs.iter().filter(|m| m.contains("PROJ-2 (stalled)") && m.contains("wf.flow.drop")).count(),
+        1,
+        "stalled child must be reported once across refreshes and restart: {msgs:#?}"
+    );
+
+    // Retrying PROJ-2 clears its notice signature so a second stall reports once again.
+    h.app.wf.dispatch("flow.retry", None, json!({"run": "run-1", "child": "PROJ-2"})).await.unwrap();
+    let t2_retry = join(&h, "PROJ-2").await;
+    hand_off(&h, &t2_retry).await;
+    pick(&h).await;
+    pick(&h).await;
+    let msgs = watcher_msgs(&h, "t-map-watcher");
+    assert_eq!(
+        msgs.iter().filter(|m| m.contains("PROJ-2 (stalled)")).count(),
+        2,
+        "a new stall after retry must notify once more: {msgs:#?}"
+    );
+
+    // Dropping PROJ-2 by hand causes PROJ-3 (blocked by PROJ-2) to report blockerDropped ONCE.
+    h.app.wf.dispatch("flow.drop", None, json!({"run": "run-1", "child": "PROJ-2"})).await.unwrap();
+    pick(&h).await;
+    pick(&h).await;
+    let msgs = watcher_msgs(&h, "t-map-watcher");
+    assert_eq!(
+        msgs.iter().filter(|m| m.contains("PROJ-3 (blocker dropped)")).count(),
+        1,
+        "blockerDropped child must be reported once: {msgs:#?}"
+    );
+
+    // Adding an unapproved child PROJ-6 reports unapproved ONCE.
+    map(&h, &["PROJ-2", "PROJ-3", "PROJ-4", "PROJ-5", "PROJ-6"]);
+    child(&h, "PROJ-6", &[]);
+    pick(&h).await;
+    pick(&h).await;
+    let msgs = watcher_msgs(&h, "t-map-watcher");
+    assert_eq!(
+        msgs.iter().filter(|m| m.contains("PROJ-6 (unapproved)")).count(),
+        1,
+        "unapproved child must be reported once: {msgs:#?}"
+    );
+
+    // Account for every child: remove unapproved PROJ-6, drop PROJ-3 in Jira (Won't Do),
+    // deliver PROJ-4 and PROJ-5 in Jira (Done), while PROJ-2 remains dropped from the run by hand.
+    map(&h, &["PROJ-2", "PROJ-3", "PROJ-4", "PROJ-5"]);
+    put_status(&h, "PROJ-3", &child_text(&["PROJ-2"]), "Won't Do", "done");
+    put_status(&h, "PROJ-4", &child_text(&[]), "Done", "done");
+    put_status(&h, "PROJ-5", &child_text(&[]), "Done", "done");
+    pick(&h).await;
+    pick(&h).await;
+
+    assert_eq!(runs(&h)[0]["state"], "done", "{:#?}", runs(&h));
+    let msgs = watcher_msgs(&h, "t-map-watcher");
+    let finished: Vec<&String> =
+        msgs.iter().filter(|m| m.contains("Flow run run-1 finished for Jira map PROJ-1")).collect();
+    assert_eq!(finished.len(), 1, "final report must be sent exactly once: {msgs:#?}");
+    let report = finished[0];
+    assert!(report.contains("- PROJ-2: dropped from the run by hand (still open in Jira: To Do)"), "{report}");
+    assert!(report.contains("- PROJ-3: dropped in Jira (Won't Do)"), "{report}");
+    assert!(report.contains("- PROJ-4: delivered in Jira (Done)"), "{report}");
+    assert!(report.contains("- PROJ-5: delivered in Jira (Done)"), "{report}");
+    assert!(report.contains("tracker's approvals"), "{report}");
+    assert!(report.contains("never substitute a GitHub close for a Jira transition"), "{report}");
+    assert_no_github_writes(&h);
+}
+
+#[tokio::test]
+async fn a_map_watcher_hears_cancel_with_outcomes_and_late_watchers_receive_unheard_notices() {
+    use inspan::flow_run::RunAction;
+
+    // Part A: Active watcher receives cancel report with every child's outcome.
+    {
+        let h = mapping(8, 2);
+        map(&h, &["PROJ-2", "PROJ-3"]);
+        child(&h, "PROJ-2", &[]);
+        child(&h, "PROJ-3", &["PROJ-2"]);
+        open_ticket(&h, "t-watch-a", MAP).await;
+
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        let _t2 = join(&h, "PROJ-2").await;
+
+        h.app.wf.run_set("run-1", RunAction::Cancel).await.unwrap();
+        // Subsequent picks do not duplicate the cancel notice.
+        h.app.wf.flow_next().await.unwrap();
+
+        let msgs = watcher_msgs(&h, "t-watch-a");
+        let cancelled: Vec<&String> =
+            msgs.iter().filter(|m| m.contains("Flow run run-1 for Jira map PROJ-1 was cancelled")).collect();
+        assert_eq!(cancelled.len(), 1, "cancel notice must be sent once: {msgs:#?}");
+        assert!(cancelled[0].contains("- PROJ-2: ticket still running (left open)"), "{}", cancelled[0]);
+        assert!(cancelled[0].contains("- PROJ-3: not launched (left the flow; Jira: To Do)"), "{}", cancelled[0]);
+        assert_no_github_writes(&h);
+    }
+
+    // Part B: No watcher open during stall/finish -> late-joining watcher receives pending decision and unheard finish.
+    {
+        let mut h = mapping(8, 2);
+        map(&h, &["PROJ-2", "PROJ-3"]);
+        child(&h, "PROJ-2", &[]);
+        child(&h, "PROJ-3", &["PROJ-2"]);
+
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        let t2 = join(&h, "PROJ-2").await;
+        hand_off(&h, &t2).await;
+        pick(&h).await;
+
+        // No watcher existed yet, so mapNotices stays empty until a watcher joins.
+        open_ticket(&h, "t-late-watcher", MAP).await;
+        h.app.wf.flow_next().await.unwrap();
+        let msgs = watcher_msgs(&h, "t-late-watcher");
+        assert_eq!(
+            msgs.iter().filter(|m| m.contains("PROJ-2 (stalled)")).count(),
+            1,
+            "late-joining watcher must receive pending unresolved decision once: {msgs:#?}"
+        );
+
+        // Rejoin t-late-watcher as a different ticket so it stops watching PROJ-1.
+        h.wf(
+            "t-late-watcher",
+            "join",
+            json!({ "parent": BOARD, "label": "OTHER-9", "role": "ticket", "issue": "OTHER-9" }),
+        )
+        .await;
+
+        // Complete all children while NO watcher is on PROJ-1 -> run finishes with unheard=true.
+        put(&h, "PROJ-2", &child_text(&[]), true);
+        put(&h, "PROJ-3", &child_text(&["PROJ-2"]), true);
+        pick(&h).await;
+        assert_eq!(runs(&h)[0]["state"], "done");
+        assert!(
+            watcher_msgs(&h, "t-late-watcher").iter().all(|m| !m.contains("finished for Jira map PROJ-1")),
+            "rejoined thread on another issue must never receive PROJ-1 finish notice"
+        );
+
+        // Restart and join a new watcher on PROJ-1 -> late finish report arrives once with outcomes.
+        h.reopen();
+        open_ticket(&h, "t-final-watcher", MAP).await;
+        h.app.wf.flow_next().await.unwrap();
+        h.app.wf.flow_next().await.unwrap();
+        let final_msgs = watcher_msgs(&h, "t-final-watcher");
+        let done_msgs: Vec<&String> =
+            final_msgs.iter().filter(|m| m.contains("Flow run run-1 finished for Jira map PROJ-1")).collect();
+        assert_eq!(done_msgs.len(), 1, "late watcher must receive unheard final report once: {final_msgs:#?}");
+        assert!(done_msgs[0].contains("- PROJ-2: delivered in Jira (Done)"), "{}", done_msgs[0]);
+        assert!(done_msgs[0].contains("- PROJ-3: delivered in Jira (Done)"), "{}", done_msgs[0]);
+    }
+}
+
+#[tokio::test]
+async fn a_connector_map_run_holds_unread_notices_while_requests_are_open_and_reports_left_and_normal_handoff_silently()
+{
+    // Connector-only site (no CLI).
+    let h = mapped(8, 2, json!({ "project": "p-widgets", "site": SITE }), false);
+    let mut issues = std::collections::HashMap::new();
+    issues.insert(MAP, issue(MAP, "h2. Children\n* PROJ-2\n* PROJ-3\n", "To Do", "new"));
+    issues.insert("PROJ-2", issue("PROJ-2", &child_text(&[]), "To Do", "new"));
+    issues.insert("PROJ-3", issue("PROJ-3", &child_text(&["PROJ-2"]), "To Do", "new"));
+    connector_map(&h, &issues).await;
+
+    open_ticket(&h, "t-conn-watch", MAP).await;
+    let p = preview(&h, MAP).await;
+    result(&start(&h, MAP, &p["membership"]).await);
+    let t2 = join(&h, "PROJ-2").await;
+
+    // Normal completion of PROJ-2: mark Done, hand off ticket -> connector answer is dropped and a
+    // refresh opens a Jira read request (Reason::Requested). Neither stalled nor unread may fire!
+    issues.insert("PROJ-2", issue("PROJ-2", &child_text(&[]), "Done", "done"));
+    hand_off(&h, &t2).await;
+    h.app.wf.refresh_map_runs().await;
+    h.app.wf.flow_next().await.unwrap();
+    let msgs = watcher_msgs(&h, "t-conn-watch");
+    assert!(
+        msgs.iter().all(|m| !m.contains("PROJ-2 (stalled)") && !m.contains("PROJ-2 (unreadable)")),
+        "pending connector read request and normal completion must not emit spurious notices: {msgs:#?}"
+    );
+
+    // Answer the open read request for PROJ-2 as Done, and answer PROJ-3 with 403 Denied.
+    assert!(answer_reads(&h, &issues).await > 0);
+    h.clock.advance_minutes(6);
+    h.app.wf.refresh_map_runs().await;
+    let reqs = h.app.store.jira_requests().unwrap();
+    for req in reqs {
+        if req.key == "PROJ-3" {
+            h.wf(
+                &req.thread,
+                "jira.answer",
+                json!({ "request": req.id, "ref": req.url, "site": req.site, "httpStatus": 403 }),
+            )
+            .await;
+        } else if let Some(val) = issues.get(req.key.as_str()) {
+            let body = if req.id.starts_with("js-") {
+                json!({ "request": req.id, "ref": req.url, "site": req.site, "issues": [], "isLast": true })
+            } else {
+                json!({ "request": req.id, "ref": req.url, "site": req.site, "issue": val })
+            };
+            h.wf(&req.thread, "jira.answer", body).await;
+        }
+    }
+    h.app.wf.refresh_map_runs().await;
+    h.app.wf.flow_next().await.unwrap();
+    h.app.wf.flow_next().await.unwrap();
+    let msgs = watcher_msgs(&h, "t-conn-watch");
+    assert_eq!(
+        msgs.iter().filter(|m| m.contains("PROJ-3 (unreadable)")).count(),
+        1,
+        "denied child read must report unreadable once: {msgs:#?}"
+    );
+
+    // Now remove PROJ-3 from PROJ-1 completely and answer cleanly -> PROJ-3 reports `left the map` once.
+    issues.insert(MAP, issue(MAP, "h2. Children\n* PROJ-2\n", "To Do", "new"));
+    h.clock.advance_minutes(6);
+    h.app.wf.refresh_map_runs().await;
+    assert!(answer_reads(&h, &issues).await > 0);
+    h.app.wf.refresh_map_runs().await;
+    h.app.wf.flow_next().await.unwrap();
+    h.app.wf.flow_next().await.unwrap();
+    let msgs = watcher_msgs(&h, "t-conn-watch");
+    assert_eq!(
+        msgs.iter().filter(|m| m.contains("PROJ-3 (left the map)")).count(),
+        1,
+        "approved child that left the map must be reported once: {msgs:#?}"
+    );
+}
