@@ -709,6 +709,31 @@ async fn a_rejoin_under_another_label_without_an_issue_drops_the_held_wake() {
 }
 
 #[tokio::test]
+async fn a_rejoin_that_names_another_issue_under_the_same_label_drops_the_held_wake() {
+    let h = H::new();
+    hold_a_wake_then_rejoin(&h, json!({"label": "PROJ-41"}), json!({"label": "PROJ-41", "issue": "PROJ-42"})).await;
+    h.wf(TICKET, "reply", json!({"to": WORKER, "body": "fresh: start PROJ-42"})).await;
+    let to_worker = sent_to_worker(&h);
+    assert_eq!(to_worker.len(), 1, "{to_worker:?}");
+    assert!(!to_worker[0].contains("stale"), "{to_worker:?}");
+}
+
+#[tokio::test]
+async fn a_reply_routed_before_a_rejoin_but_queued_after_it_is_dropped() {
+    let h = H::new();
+    let issue = |n: u32| json!({"label": "w", "issue": format!("acme/widgets#{n}")});
+    hold_a_wake_then_rejoin(&h, issue(41), issue(42)).await;
+    let routed = link(&h, WORKER).binding - 1;
+    let late = "[inspan reply from=parent msg=m90]\nlate: merge #41";
+    h.app.store.outbox_push_routed(WORKER, Some(routed), late, "m90", T0, false).unwrap();
+    h.wf(TICKET, "reply", json!({"to": WORKER, "body": "fresh: start #42"})).await;
+    let to_worker = sent_to_worker(&h);
+    assert_eq!(to_worker.len(), 1, "{to_worker:?}");
+    assert!(!to_worker[0].contains("late") && !to_worker[0].contains("stale"), "{to_worker:?}");
+    assert!(h.app.store.outbox_all().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn a_rejoin_that_continues_the_task_keeps_its_held_wake() {
     let h = H::new();
     let issue = json!({"label": "w", "issue": "acme/widgets#41"});
