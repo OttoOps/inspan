@@ -13,7 +13,7 @@ use tokio::sync::watch;
 
 use crate::t3::BoxFut;
 use crate::unridden_pins::{Artifact, Flavor, Manifest, Model, host_platform};
-use crate::unridden_run::{Gpu, LaunchSpec, Runtime, clear_launch_dir, detach, launch_dir_pid};
+use crate::unridden_run::{Gpu, LaunchSpec, Runtime, clear_far_launch_dirs, clear_launch_dir, detach, launch_dir_pid};
 
 pub const LOCK_TRIES: u32 = 20;
 const LOCK_PAUSE: std::time::Duration = std::time::Duration::from_millis(10);
@@ -866,17 +866,16 @@ impl Manager {
         self.status().await
     }
 
-    /// Deletes runtimes no record names. A worker may still run on one, so this runs only when this service's own
-    /// worker runs, or the worker lease shows no worker anywhere, and never deletes the runtime a worker here uses.
+    /// Deletes runtimes no record names. A worker may still run on one, so this deletes only while it holds the
+    /// worker lease, which no running worker anywhere then holds; a runtime an install replaces under a running
+    /// worker is retired when that worker stops instead.
     fn sweep(&self, rec: &Record) {
         let keep = rec.runtime.as_ref().map(|r| r.dir.clone());
         let current = self.current().map(|j| j.view().id);
-        let running = self.runtime.running();
-        let lease = if running { None } else { self.worker_lease().ok().flatten() };
-        let free = running || lease.is_some();
+        let free = self.worker_lease().ok().flatten();
         for name in managed(&self.root.join(RUNTIME), runtime_name).unwrap_or_default() {
-            let unused = Some(&name) != keep.as_ref() && !self.runtime.runs_on(&self.runtime_dir(&name));
-            if free && unused && current.as_ref().is_none_or(|id| !name.ends_with(id.as_str())) {
+            let unused = Some(&name) != keep.as_ref();
+            if free.is_some() && unused && current.as_ref().is_none_or(|id| !name.ends_with(id.as_str())) {
                 let _ = std::fs::remove_dir_all(self.runtime_dir(&name));
             }
         }
@@ -1368,6 +1367,7 @@ impl Manager {
                 return Err(Refused::Busy);
             };
             self.runtime.forget_last_dir();
+            clear_far_launch_dirs(&self.root);
             for m in self.read_record().models.values() {
                 self.remove_written(m).await?;
             }
