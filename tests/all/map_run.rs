@@ -2785,6 +2785,10 @@ async fn a_stale_read_of_the_map_plans_nothing_even_across_a_restart_until_a_fre
     let seq = h.app.store.flow_runs().unwrap()[0].0;
     let saved: Value = serde_json::from_str(&h.app.store.map_refresh_get(seq).unwrap().unwrap()).unwrap();
     assert!(saved["graph"].is_null(), "the stale read leaves no graph saved: {saved:#}");
+    let shown = listed(&h).await;
+    let ready = child_of(&shown, b);
+    assert_eq!(ready["status"], "ready", "the board promises no launch from a stale read of the map: {shown:#}");
+    assert!(ready["why"].as_str().unwrap().contains("fresh read"), "{shown:#}");
     h.reopen();
     h.app.wf.flow_next().await.unwrap();
     assert_eq!(launched(&h), [a], "a restart brings back no graph from the stale read");

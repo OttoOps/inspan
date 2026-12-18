@@ -27,7 +27,7 @@ use crate::map_preview::{
     MapEntry, MapInputs, MapPlan, MapPreview, Snapshot, browse, map_preview_of, map_read_in_full, membership,
     outcome as map_child_outcome, plan_map, ticket_ref,
 };
-use crate::map_refresh::MapRead;
+use crate::map_refresh::{MapRead, root_stale};
 use crate::store::{Identity, JiraKind, LaunchStage, Link, MapLaunchGuard, MapTell, Pending, PendingLaunch};
 use crate::wf::Wf;
 
@@ -246,6 +246,7 @@ enum IntentCheck {
 struct Pick {
     starts: bool,
     now: bool,
+    stale: bool,
 }
 
 const NOT_READ: &str = "Not read from Jira since inspan started";
@@ -268,6 +269,10 @@ fn queued(run: &FlowRun, pick: Pick, why: String, at: &MapBoard<'_>) -> (&'stati
         RunState::Active if pick.starts && !at.launching => {
             (RUN_READY, "Ready, but flow.launch is off, so nothing launches until it is on again".into())
         }
+        RunState::Active if pick.starts && pick.stale => (
+            RUN_READY,
+            "Ready, but Jira answered the map from its cache, so the run waits for a fresh read of it".into(),
+        ),
         RunState::Active if pick.now => (RUN_START, "Launches at the next pick".into()),
         RunState::Active if pick.starts => match &at.cap_full {
             Some(full) => (RUN_READY, format!("Ready, but no ticket slot is free: {full}")),
@@ -1166,7 +1171,8 @@ impl Wf {
 
     fn map_children(&self, run: &FlowRun, map: &JiraRef, graph: &JiraMapGraph, at: &MapBoard<'_>) -> Vec<RunChild> {
         let snapshot = Snapshot { runs: at.runs, open_links: at.open_links, pending: at.pending, unrouted: None };
-        let shared = run.state == RunState::Active && at.launching;
+        let stale = root_stale(graph);
+        let shared = run.state == RunState::Active && at.launching && !stale;
         let room = if shared { at.room.get() } else { 0 };
         let (plan, _) = self.plan_map_in(graph, Some(run), run.slots, room, &snapshot, at.serialize);
         let now: HashSet<JiraRef> = plan.start.iter().map(entry_id).collect();
@@ -1196,7 +1202,7 @@ impl Wf {
                     RunChild { title: e.and_then(|e| e.title).or_else(|| m.title.clone()), ..running_child(m, t) }
                 }
                 (_, ticket, Some(e)) => {
-                    let pick = Pick { starts: starts.contains(&id), now: now.contains(&id) };
+                    let pick = Pick { starts: starts.contains(&id), now: now.contains(&id), stale };
                     planned_child(run, e, pick, ticket, at)
                 }
                 (Some(m), ticket, None) => left_child(m, map, whole, ticket),
