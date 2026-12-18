@@ -1261,19 +1261,25 @@ async fn launch_line(web: &Web, e: &LaunchEntry) -> Option<Value> {
         profile: None,
         note: None,
     };
-    let mut r = match wf.launch_ticket_with_models(args, e.models.clone()).await {
+    let mut r = match wf.launch_ticket_for_board(args, e.models.clone(), jira_auto.is_some()).await {
         Ok(v) => v,
         Err(e) => json!({"ok": false, "error": web.app.t3.redact(format!("{e:#}"))}),
     };
-    if r["ok"] == false
+    if r["needsClarify"] == true
         && let Some(jira) = jira_auto
-        && r["error"].as_str().is_some_and(crate::map_run::is_routing_error)
-        && let Ok(LaunchLine::Clarify { question, options }) = wf.resolve_jira_launch(&jira, None, None).await
     {
-        if let Some(card_id) = r["card"].as_str() {
-            let _ = wf.dismiss(card_id).await;
+        match wf.resolve_jira_launch(&jira, None, None).await {
+            Ok(LaunchLine::Clarify { question, options }) => return Some(launch_line::clarify(&question, &options)),
+            Ok(LaunchLine::Unresolved(reason)) => {
+                return Some(json!({"ok": false, "resolution": "unresolved", "error": reason}));
+            }
+            _ => {
+                if let Some(m) = r.as_object_mut() {
+                    m.remove("needsClarify");
+                    m.remove("label");
+                }
+            }
         }
-        return Some(launch_line::clarify(&question, &options));
     }
     r["resolution"] = json!(resolution);
     if resolution == "shorthand" {
@@ -1621,11 +1627,30 @@ async fn get_flow_runs(State(web): State<Web>) -> Response {
 }
 
 async fn post_flow_run_preview(State(web): State<Web>, raw: Bytes) -> Response {
-    let b: RunArgs = match body(&raw) {
+    let b: BoardRunStart = match body(&raw) {
         Ok(b) => b,
         Err(e) => return error(StatusCode::BAD_REQUEST, e),
     };
-    match web.app.wf.run_preview(b).await {
+    let card_id = b.card.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    if card_id.is_none() && (b.at.is_some() || b.token.is_some()) {
+        return error(StatusCode::BAD_REQUEST, "at and token require card");
+    }
+    let mut args = RunArgs { lane: b.lane, epic: b.epic, slots: b.slots, membership: b.membership, project: b.project };
+    let exact_project = if let Some(id) = card_id {
+        let want = CardRef { at: b.at.as_deref(), token: b.token.as_deref() };
+        match web.app.wf.resolve_run_card(id, &want, &args).await {
+            Ok(claim) => {
+                if claim.project_id.is_some() {
+                    args.project = None;
+                }
+                claim.project_id
+            }
+            Err(e) => return failed(&web.app, e),
+        }
+    } else {
+        None
+    };
+    match web.app.wf.run_preview_with_project(args, exact_project.as_deref()).await {
         Ok(res) => match serde_json::to_value(res) {
             Ok(v) => json_ok(StatusCode::OK, web.app.redact_value(v)),
             Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, web.app.t3.redact(format!("{e:#}"))),
