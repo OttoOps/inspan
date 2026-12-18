@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.110.1](https://github.com/OttoOps/inspan/compare/v0.110.0...v0.110.1) - 2026-12-18
+
+### Fixed
+
+- *(flow)* hold issues with open PRs
+
+### Other
+
+- record Unridden clean-install checks
+
 ## [0.110.0](https://github.com/OttoOps/inspan/compare/v0.109.0...v0.110.0) - 2026-12-18
 
 ### Added
