@@ -1437,7 +1437,7 @@ impl Wf {
         let given = checked_identity("join", a.issue.as_deref(), a.parent_issue.as_deref(), a.part.as_deref())?;
         let given_profile = crate::slots::checked_profile("join", a.profile.as_deref())?;
         let binding_guard = self.binding_guard(me).await;
-        let _g = self.lock.lock().await;
+        let (_g, _dispatch) = self.lock_recipient(me).await?;
         let parent_role = self.store.node_role(&a.parent)?;
         let config = self.config();
         let base = parent_role.as_deref().and_then(|r| config.link_params(r, &a.role).ok()).unwrap_or(config.link);
@@ -1628,6 +1628,7 @@ impl Wf {
             }
         };
         drop(_g);
+        drop(_dispatch);
         if let Some(handle) = queued_run_notice
             && let Err(e) = self.deliver_queued(&ln.child, &handle).await
         {
@@ -2914,27 +2915,67 @@ impl Wf {
                 self.reach.hit(ReachPoint::OutboxHeld);
                 continue;
             }
-            let handles: Vec<String> = items.iter().map(|i| i.handle.clone()).collect();
-            let mut text = items.iter().map(|i| i.text.as_str()).collect::<Vec<_>>().join("\n\n");
-            let (digest, consumed) = self.digest_for(&to, &handles)?;
-            text.push_str(&digest);
-            let send =
-                Message { thread_id: to.clone(), message: text, delivery: Delivery::Queue, client_request_id: None };
-            match self.harness().send(&send).await {
-                Err(e) => {
-                    self.reach.hit(ReachPoint::OutboxSendFailed);
-                    f.errors.push(format!("{to}: {e}"));
-                }
-                Ok(_) => {
-                    for (child, done) in consumed {
-                        if let Some(mut l) = self.store.link_get(&child)? {
-                            l.unread.retain(|h| !done.contains(h));
-                            self.store.link_save(&l)?;
-                        }
+            if !self.sentinel(Sentinel::OutboxNoPurge) && items.iter().any(|i| i.target_binding.is_some()) {
+                let current_binding = self.store.link_get(&to)?.filter(|l| !l.closed).map(|l| l.binding);
+                let (keep, drop): (Vec<_>, Vec<_>) =
+                    items.into_iter().partition(|i| i.target_binding.is_none_or(|want| current_binding == Some(want)));
+                if !drop.is_empty() {
+                    let removed = self.store.outbox_ack(&to, &drop)?;
+                    if !removed.is_empty() {
+                        f.dropped.push((to.clone(), removed));
                     }
-                    let sent = self.store.outbox_ack(&to, &items)?;
-                    f.sent.push((to, sent));
                 }
+                if keep.is_empty() {
+                    continue;
+                }
+                items = keep;
+            }
+            // Send idempotent bound wakes (those carrying client_request_id) individually so retries
+            // reuse the exact persisted clientRequestId even if later wakes enqueue for the same thread.
+            let mut batches: Vec<Vec<crate::store::OutboxItem>> = Vec::new();
+            for item in items {
+                if item.client_request_id.is_some() {
+                    batches.push(vec![item]);
+                } else if let Some(last) = batches.last_mut().filter(|b| b[0].client_request_id.is_none()) {
+                    last.push(item);
+                } else {
+                    batches.push(vec![item]);
+                }
+            }
+            let mut delivered_all: Vec<String> = Vec::new();
+            for batch in batches {
+                let crid = batch.first().and_then(|i| i.client_request_id.clone());
+                let handles: Vec<String> = batch.iter().map(|i| i.handle.clone()).collect();
+                let mut text = batch.iter().map(|i| i.text.as_str()).collect::<Vec<_>>().join("\n\n");
+                let (digest, consumed) =
+                    if crid.is_none() { self.digest_for(&to, &handles)? } else { (String::new(), Vec::new()) };
+                text.push_str(&digest);
+                let send = Message {
+                    thread_id: to.clone(),
+                    message: text,
+                    delivery: Delivery::Queue,
+                    client_request_id: crid,
+                };
+                match self.harness().send(&send).await {
+                    Err(e) => {
+                        self.reach.hit(ReachPoint::OutboxSendFailed);
+                        f.errors.push(format!("{to}: {e}"));
+                        break;
+                    }
+                    Ok(_) => {
+                        for (child, done) in consumed {
+                            if let Some(mut l) = self.store.link_get(&child)? {
+                                l.unread.retain(|h| !done.contains(h));
+                                self.store.link_save(&l)?;
+                            }
+                        }
+                        let sent = self.store.outbox_ack_delivered(&to, &batch)?;
+                        delivered_all.extend(sent);
+                    }
+                }
+            }
+            if !delivered_all.is_empty() {
+                f.sent.push((to, delivered_all));
             }
         }
         Ok(f)

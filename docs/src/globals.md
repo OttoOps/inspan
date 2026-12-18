@@ -1552,25 +1552,28 @@ its stuck launch.
 When an epic run starts, finishes or is cancelled, Inspan sends a `[inspan reply]`
 to each open board ticket on the epic, its watcher, and the start resolves the
 epic's run card. A Jira map run reports to each open board ticket whose current issue identity
-matches the map (binding each queued wake to that link binding so a thread that
-rejoins on another issue never receives it): on start, when any child newly
-needs a decision (`stalled`, `launchFailed`, `blockerDropped`, `unapproved`,
-`unresolved`, `unconfirmed`, `parents`, `cycle`, `external`, `unread`,
-`blockerUnread`, `unrouted`, `inRun`, `left`, or an `ambiguous reference` on
-the map itself), on finish with every approved child's outcome (`delivered in
-Jira`, `dropped in Jira`, `dropped from the run by hand`, or `left the map`,
-including children removed on re-approval and any outside candidates), and on
-cancel with each child's outcome at cancel time (marking Jira status as
-unverified or unknown when no fresh post-close read is available). Each
-unresolved decision is claimed and enqueued atomically per watcher binding
-(not on every refresh), replaying once to a replacement watcher and clearing
-when the child moves back to running, ready, waiting, delivered or dropped (or
-when `wf.flow.retry` / `wf.flow.drop` acts on it); `stalled` waits for a
-complete Jira read fetched after the child's ticket closed, and `unread` /
-`blockerUnread` wait while a connector read request is still open. With no
-watcher open yet, a finish, cancel or active decision notice waits for the
-first pick after one joins (and an unheard finish or cancel report is still
-delivered with a note if a later run started in the meantime). A ticket with no issue identity counts when its label is the
+matches the map (binding each queued wake to that link binding and a stable
+`clientRequestId` so a thread that rejoins on another issue never receives it
+and retries do not duplicate): on start, when any child newly needs a decision
+(`stalled`, `launchFailed`, `blockerDropped`, `unapproved`, `unresolved`,
+`unconfirmed`, `parents`, `cycle`, `external`, `unread`, `blockerUnread`,
+`unrouted`, `inRun`, `left`, or an `ambiguous reference` on the map itself), on
+finish with every approved child's outcome (`delivered in Jira`, `dropped in
+Jira`, `dropped from the run by hand`, or `left the map`, including children
+removed on re-approval and any outside candidates), and on cancel with each
+child's outcome at cancel time (marking Jira status as unverified or unknown
+when no fresh post-close read is available, and naming outside candidates or an
+incomplete-inventory notice). Each unresolved decision is claimed and enqueued
+atomically per watcher binding (validated against the run's refresh generation
+and epochs, not on every refresh), replaying once to a replacement watcher and
+clearing when the child moves back to running, ready, waiting, delivered or
+dropped (or when `wf.flow.retry` / `wf.flow.drop` acts on it); `stalled` waits
+for a complete Jira read fetched after the child's ticket closed, and `unread`
+/ `blockerUnread` wait while a connector read request is still open. Terminal
+finish and cancel reports stay `unheard` until T3 accepts delivery (replaying
+to a replacement watcher if the sole watcher closes while its wake is held, and
+recovering across restarts on `board_tick`), and still deliver with a note
+naming whether a later run is open or already ended. A ticket with no issue identity counts when its label is the
 epic's, such as `widgets#10`, and its repository is the epic's or no other
 known repository shares its name. The finish message names each member the
 run skipped, as `owner/name#N`, which is still open, so the watcher brings it

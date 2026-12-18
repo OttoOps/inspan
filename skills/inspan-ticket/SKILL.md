@@ -556,8 +556,9 @@ edit`, or `wf.issueStatus` for a Jira comment, transition or close.
    `dropped from the run by hand`, or `left the map`, including children
    removed on re-approval) and any candidates left outside the run (including
    children held by another run or ambiguous references on the map). If the
-   report notes that a later flow run has already started for the map, keep
-   watching that newer run instead of closing the map from the earlier report.
+   report notes a later flow run for the map, check `await wf.flow.runs()`
+   first: keep watching if that later run is still `active` or `paused`, or
+   account for its outcomes if it has already ended before closing.
    **Keep the map open until every child has an outcome someone accounted
    for:**
    - If any child is still open in Jira (for example, dropped from the run by
@@ -573,22 +574,24 @@ edit`, or `wf.issueStatus` for a Jira comment, transition or close.
      items 6 and 7, carrying every child's outcome in the `handoff` body.
 6. **A cancelled run.** On `Flow run <id> for Jira map ... was cancelled`, the
    notice lists each child's outcome at cancel time (marking Jira status as
-   unverified or unknown when no fresh post-close read was available); waiting
-   children left the flow and running tickets go on. If the report notes that a
-   later flow run has already started for the map, keep watching that newer run
-   instead of closing the map from the earlier report. Otherwise show the user
-   an action line naming the remaining children: `reply "split serially" to
-   work the map's open children in this thread, "start run" to preview and
-   start a new run, or "close" to stop here`, with
-   `options: ["split serially", "start run", "close"]`. `"split serially"`
-   writes the split below; `"start run"` previews and starts with the fresh
-   `membership` (items 1 and 2). On `"close"`, **keep the map open until every
-   child (including still-running tickets, unlaunched children, and children
-   whose Jira status was unverified) has an accounted-for disposition**: do not
-   request approval for a terminal Jira transition on the map while any child's
-   outcome is still unresolved, follow the tracker's approvals for any Jira
-   comment or transition, and carry every child's disposition into step 5
-   items 6 and 7 (`handoff` / closed).
+   unverified or unknown when no fresh post-close read was available) along
+   with any outside candidates or incomplete-inventory notice; waiting children
+   left the flow and running tickets go on. If the report notes a later flow
+   run for the map, check `await wf.flow.runs()` first: keep watching if that
+   later run is still `active` or `paused`, or account for its outcomes if it
+   has already ended before closing. Otherwise show the user an action line
+   naming the remaining children: `reply "split serially" to work the map's
+   open children in this thread, "start run" to preview and start a new run, or
+   "close" to stop here`, with `options: ["split serially", "start run",
+   "close"]`. `"split serially"` writes the split below; `"start run"` previews
+   and starts with the fresh `membership` (items 1 and 2). On `"close"`,
+   **keep the map open until every child (including still-running tickets,
+   unlaunched children, outside candidates, and children whose Jira status was
+   unverified) has an accounted-for disposition**: preview the map if cancel
+   did not have a fresh full read, do not request approval for a terminal Jira
+   transition on the map while any child's outcome is still unresolved, follow
+   the tracker's approvals for any Jira comment or transition, and carry every
+   child's disposition into step 5 items 6 and 7 (`handoff` / closed).
 
 ## 3. Launch a worker
 

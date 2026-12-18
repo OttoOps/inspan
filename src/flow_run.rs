@@ -164,6 +164,8 @@ pub struct FlowRun {
     pub map_excluded: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub map_removed: Vec<MapOutcome>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub map_terminal_enqueued: Vec<String>,
     pub slots: usize,
     pub state: RunState,
     pub started_at: String,
@@ -263,6 +265,7 @@ impl FlowRun {
             o.remove("mapOutcomes");
             o.remove("mapExcluded");
             o.remove("mapRemoved");
+            o.remove("mapTerminalEnqueued");
         }
         v["id"] = json!(self.id());
         v
@@ -1212,7 +1215,7 @@ enum Late {
     Heard,
     Wait,
     Tell(String),
-    TellMap { map: JiraRef, replaced_by: Option<String> },
+    TellMap(JiraRef),
 }
 
 #[derive(Clone, Debug)]
@@ -1466,9 +1469,7 @@ impl Wf {
             if self.epic_watchers(run, &HashMap::new())?.0.is_empty() {
                 return Ok(Late::Wait);
             }
-            let replaced_by =
-                runs.iter().rev().find(|r| r.seq > run.seq && r.map().as_ref() == Some(&map)).map(FlowRun::id);
-            return Ok(Late::TellMap { map, replaced_by });
+            return Ok(Late::TellMap(map));
         }
         let rerun =
             |e: &String| runs.iter().any(|r| r.seq > run.seq && !r.members.is_empty() && self.run_on_epic(r, e));
@@ -1492,8 +1493,8 @@ impl Wf {
         let epic = match self.late(run, runs, reads)? {
             Late::Heard => return self.save_heard(run),
             Late::Wait => return Ok(()),
-            Late::TellMap { map, replaced_by } => {
-                self.deliver_map_unheard(run.seq, &map, None, replaced_by.as_deref()).await?;
+            Late::TellMap(map) => {
+                self.deliver_map_unheard(run.seq, &map, None).await?;
                 return Ok(());
             }
             Late::Tell(epic) => epic,
@@ -2227,33 +2228,53 @@ impl Wf {
             return Ok(None);
         }
         let offer: EpicOffer = serde_json::from_str(&raw)?;
-        let (open_run, map_key) = match (&offer.site, &offer.key) {
-            (Some(site), Some(k)) => {
-                let map = ticket_ref(&JiraRef { site: site.clone(), key: k.clone() });
-                let run = self.flow_runs()?.into_iter().find(|r| r.holds() && r.map().as_ref() == Some(&map));
-                (run, Some(map.key))
-            }
-            _ => {
-                let want = self.epic_canon_key(&offer.epic)?;
-                let run = self.flow_runs()?.into_iter().find(|r| r.holds() && self.run_on_epic(r, &want));
-                (run, None)
-            }
-        };
-        let raised = self.cards()?.iter().any(|c| c.run.is_some() && c.ticket.as_deref() == Some(ln.child.as_str()));
-        let mut queued = None;
-        if let (Some(run), Some(mk)) = (&open_run, map_key.as_deref()) {
-            let body = map_started_body(run, mk);
+        if let (Some(site), Some(k)) = (&offer.site, &offer.key) {
+            let map = ticket_ref(&JiraRef { site: site.clone(), key: k.clone() });
             let now = self.now();
-            let handle = self.store.msg_new(BOARD, &ln.child, "reply", &body, &now)?;
-            let text = format!(
-                "{}\n{}",
-                crate::wf::header("reply", BOARD, &handle, None),
-                crate::wf::capped(&body, &handle, self.config().reply_cap)
-            );
-            self.store.outbox_push_bound(&ln.child, ln.binding, &text, &handle, &now)?;
-            self.changed();
-            queued = Some(handle);
-        } else if open_run.is_none() && !raised {
+            let reply_cap = self.config().reply_cap;
+            match self.store.consume_map_offer_and_tell(
+                &ln.child,
+                ln.binding,
+                &key,
+                &map,
+                &now,
+                |live| self.jira_ticket(live.identity.issue.as_deref().unwrap_or(&live.label)).as_ref() == Some(&map),
+                |run| map_started_body(run, &map.key),
+                |body, handle| {
+                    format!(
+                        "{}\n{}",
+                        crate::wf::header("reply", BOARD, handle, None),
+                        crate::wf::capped(body, handle, reply_cap)
+                    )
+                },
+            )? {
+                crate::store::MapOfferConsume::Queued(handle) => {
+                    self.changed();
+                    return Ok(Some(handle));
+                }
+                crate::store::MapOfferConsume::Missing | crate::store::MapOfferConsume::Stale => {
+                    return Ok(None);
+                }
+                crate::store::MapOfferConsume::NoOpenRun => {
+                    let raised =
+                        self.cards()?.iter().any(|c| c.run.is_some() && c.ticket.as_deref() == Some(ln.child.as_str()));
+                    if !raised {
+                        self.raise_epic_card(ln.clone(), &offer)?;
+                    } else if ln.gate.is_none() {
+                        let mut gated = ln.clone();
+                        gated.gate = Some(EPIC_GATE.to_string());
+                        gated.gate_since = Some(self.now());
+                        self.store.link_save(&gated)?;
+                    }
+                    self.store.meta_del(&key)?;
+                    return Ok(None);
+                }
+            }
+        }
+        let want = self.epic_canon_key(&offer.epic)?;
+        let open_run = self.flow_runs()?.into_iter().find(|r| r.holds() && self.run_on_epic(r, &want));
+        let raised = self.cards()?.iter().any(|c| c.run.is_some() && c.ticket.as_deref() == Some(ln.child.as_str()));
+        if open_run.is_none() && !raised {
             self.raise_epic_card(ln.clone(), &offer)?;
         } else if open_run.is_none() && ln.gate.is_none() {
             let mut gated = ln.clone();
@@ -2262,7 +2283,7 @@ impl Wf {
             self.store.link_save(&gated)?;
         }
         self.store.meta_del(&key)?;
-        Ok(queued)
+        Ok(None)
     }
 
     pub(crate) async fn close_spent_run_card(&self, seq: i64, expected_at: Option<&str>, why: &str) -> Result<bool> {
@@ -2271,11 +2292,13 @@ impl Wf {
             return Ok(false);
         }
         let rc = card.run.as_ref();
-        if let Some((site, key)) = rc.and_then(|r| r.site.as_ref().zip(r.key.as_ref())) {
-            let map = ticket_ref(&JiraRef { site: site.clone(), key: key.clone() });
-            if self.flow_runs()?.iter().any(|r| r.holds() && r.map().as_ref() == Some(&map)) {
-                return Ok(false);
-            }
+        let card_map = rc
+            .and_then(|r| r.site.as_ref().zip(r.key.as_ref()))
+            .map(|(site, key)| ticket_ref(&JiraRef { site: site.clone(), key: key.clone() }));
+        if let Some(map) = &card_map
+            && self.flow_runs()?.iter().any(|r| r.holds() && r.map().as_ref() == Some(map))
+        {
+            return Ok(false);
         }
         let (target, section) = match rc.and_then(|r| r.key.as_deref()) {
             Some(key) => (format!("Jira map {key}"), "Jira map runs"),
@@ -2283,7 +2306,17 @@ impl Wf {
         };
         let note = format!("closed: nothing to run ({why})");
         let ticket = match card.ticket.as_deref() {
-            Some(t) if self.store.link_get(t)?.is_some_and(|l| !l.closed && l.parent == BOARD) => Some(t),
+            Some(t)
+                if self.store.link_get(t)?.is_some_and(|l| {
+                    !l.closed
+                        && l.parent == BOARD
+                        && card_map.as_ref().is_none_or(|map| {
+                            self.jira_ticket(l.identity.issue.as_deref().unwrap_or(&l.label)).as_ref() == Some(map)
+                        })
+                }) =>
+            {
+                Some(t)
+            }
             _ => None,
         };
         let body = no_run_body(&target, section, why);
@@ -2863,6 +2896,7 @@ impl Wf {
             map_outcomes: Vec::new(),
             map_excluded: Vec::new(),
             map_removed: Vec::new(),
+            map_terminal_enqueued: Vec::new(),
             slots: preview.slots,
             state: RunState::Paused,
             started_at: now.clone(),
@@ -2988,40 +3022,71 @@ impl Wf {
         let map_cancel = (action == RunAction::Cancel).then(|| run.map()).flatten();
         if let Some(map) = run.map() {
             let now = self.now();
-            let cancel_fresh = if action == RunAction::Cancel {
-                self.refreshed_maps().into_iter().find(|r| r.seq == run.seq && r.control_epoch == run.control_epoch)
-            } else {
-                None
-            };
-            let cancel_display = (action == RunAction::Cancel).then(|| self.last_map_graph(&run)).flatten();
-            let cancel_ticketed =
-                if action == RunAction::Cancel { self.ticketed_now().unwrap_or_default() } else { HashSet::new() };
             let mut saved = None;
-            self.store.flow_run_edit(run.seq, true, |raw| {
-                let mut latest: FlowRun = serde_json::from_str(raw)?;
-                latest.seq = run.seq;
-                allowed(&latest)?;
-                let verified_fresh = cancel_fresh
-                    .as_ref()
-                    .filter(|r| latest.state == RunState::Active && r.control_epoch == latest.control_epoch);
-                if action == RunAction::Cancel {
+            if action == RunAction::Cancel {
+                let cancel_fresh = self
+                    .refreshed_maps()
+                    .into_iter()
+                    .find(|r| r.seq == run.seq && r.control_epoch == run.control_epoch);
+                let cancel_display = self.last_map_graph(&run);
+                let all_runs = self.flow_runs().unwrap_or_default();
+                self.store.flow_run_cancel_map(run.seq, |raw, refresh_raw, open_links, pending| {
+                    let mut latest: FlowRun = serde_json::from_str(raw)?;
+                    latest.seq = run.seq;
+                    allowed(&latest)?;
+                    let refresh_matches = |r: &crate::map_refresh::MapRead| {
+                        let Some(raw) = refresh_raw else { return false };
+                        let Ok(v) = serde_json::from_str::<Value>(raw) else { return false };
+                        r.generation > 0
+                            && v["controlEpoch"].as_u64() == Some(latest.control_epoch)
+                            && v["generation"].as_u64() == Some(r.generation)
+                            && v.get("graph").is_some_and(|g| !g.is_null())
+                    };
+                    let verified_fresh = cancel_fresh.as_ref().filter(|r| {
+                        latest.state == RunState::Active
+                            && r.control_epoch == latest.control_epoch
+                            && r.ticket_epoch == latest.ticket_epoch
+                            && refresh_matches(r)
+                    });
+                    let live_ticketed = self.ticketed_jira(open_links, pending);
                     latest.unheard = true;
+                    latest.map_terminal_enqueued.clear();
                     latest.map_outcomes = self.map_cancel_outcomes(
                         &latest,
                         &map,
                         verified_fresh,
                         cancel_display.as_ref(),
-                        &cancel_ticketed,
+                        &live_ticketed,
                     );
-                    latest.map_excluded.clear();
-                }
-                latest.state = to;
-                latest.control_epoch = latest.control_epoch.saturating_add(1);
-                latest.updated_at = now.clone();
-                let data = serde_json::to_string(&latest)?;
-                saved = Some(latest);
-                Ok(Some(data))
-            })?;
+                    latest.map_excluded = self.map_cancel_exclusions(
+                        &latest,
+                        &map,
+                        verified_fresh,
+                        cancel_display.as_ref(),
+                        &all_runs,
+                        open_links,
+                        pending,
+                    );
+                    latest.state = to;
+                    latest.control_epoch = latest.control_epoch.saturating_add(1);
+                    latest.updated_at = now.clone();
+                    let data = serde_json::to_string(&latest)?;
+                    saved = Some(latest);
+                    Ok(Some(data))
+                })?;
+            } else {
+                self.store.flow_run_edit(run.seq, true, |raw| {
+                    let mut latest: FlowRun = serde_json::from_str(raw)?;
+                    latest.seq = run.seq;
+                    allowed(&latest)?;
+                    latest.state = to;
+                    latest.control_epoch = latest.control_epoch.saturating_add(1);
+                    latest.updated_at = now.clone();
+                    let data = serde_json::to_string(&latest)?;
+                    saved = Some(latest);
+                    Ok(Some(data))
+                })?;
+            }
             if let Some(latest) = saved {
                 run = latest;
             }
@@ -3054,8 +3119,7 @@ impl Wf {
                 }
             }
         } else if let Some(map) = map_cancel {
-            let _g = self.lock.lock().await;
-            self.deliver_map_unheard(run.seq, &map, Some("the run was cancelled"), None).await?;
+            self.deliver_map_unheard(run.seq, &map, Some("the run was cancelled")).await?;
         }
         if action == RunAction::Resume {
             if run.map().is_some() {
