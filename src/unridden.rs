@@ -1822,11 +1822,11 @@ struct Moved {
     stamp: Option<String>,
 }
 
-/// Puts back every file an install moved, newest first, so a failed commit leaves the models folder as it found it.
-/// A file someone replaced since the move is no longer the one inspan put there, so it stays where it is.
+/// Puts back every file an install moved, newest first. A file someone replaced or changed since the move is no
+/// longer the one inspan put there, so it stays where it is.
 fn undo(moved: &[Moved]) {
     for m in moved.iter().rev() {
-        if identity(&m.stamp).is_some() && identity(&stamp(&m.to)) == identity(&m.stamp) {
+        if m.stamp.is_some() && stamp(&m.to) == m.stamp {
             let _ = std::fs::rename(&m.to, &m.from);
         }
     }
@@ -2074,7 +2074,7 @@ mod tests {
     #[test]
     fn undo_puts_back_only_the_files_inspan_moved_and_leaves_a_replacement_in_place() {
         let dir = tempfile::tempdir().unwrap();
-        let moved: Vec<Moved> = ["primary", "shard"]
+        let moved: Vec<Moved> = ["primary", "shard", "edited"]
             .iter()
             .map(|name| {
                 let to = dir.path().join(name);
@@ -2085,10 +2085,14 @@ mod tests {
         let replacement = dir.path().join("replacement");
         std::fs::write(&replacement, b"the user's own file").unwrap();
         std::fs::rename(&replacement, &moved[0].to).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        std::fs::write(&moved[2].to, b"edited in place").unwrap();
         undo(&moved);
         assert_eq!(std::fs::read(&moved[0].to).unwrap(), b"the user's own file");
         assert!(!moved[0].from.exists(), "a replaced file never goes to the cache, where a retry could delete it");
         assert!(!moved[1].to.exists() && std::fs::read(&moved[1].from).unwrap() == b"pinned");
+        assert_eq!(std::fs::read(&moved[2].to).unwrap(), b"edited in place", "a file changed in place stays too");
+        assert!(!moved[2].from.exists());
     }
 
     #[test]
