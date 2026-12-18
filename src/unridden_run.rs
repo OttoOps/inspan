@@ -178,6 +178,8 @@ pub(crate) struct LaunchSpec {
     pub installed: Installed,
     pub runtime: PathBuf,
     pub model_path: PathBuf,
+    pub uv: String,
+    pub worker: String,
 }
 
 impl LaunchSpec {
@@ -682,7 +684,7 @@ impl Manager {
                 "the Unridden runtime has no Python environment; reinstall Unridden from Settings".into(),
             );
         }
-        if let Some(why) = self.platform_refusal().await {
+        if let Some(why) = self.platform_refusal(&spec).await {
             return Spawned::Refused(why);
         }
         let cuda = matches!(spec.installed.flavor, Flavor::Cuda12 | Flavor::Cuda13);
@@ -1527,7 +1529,7 @@ fn no_acl(dir: &Path) -> bool {
     !grants
 }
 
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(not(target_os = "macos"))]
 fn no_acl(_: &Path) -> bool {
     true
 }
@@ -1608,7 +1610,7 @@ fn launch_dir_in(root: &Path, launch_id: u64, far: &[PathBuf]) -> std::io::Resul
     let run = root.join(RUN);
     if run.join(&name).join(SOCKET).as_os_str().len() <= MAX_SOCKET_PATH {
         std::fs::create_dir_all(&run)?;
-        if run.ancestors().all(no_acl) {
+        if run.ancestors().all(no_acl) && std::fs::canonicalize(&run).is_ok_and(|real| real.ancestors().all(no_acl)) {
             return LaunchDir::create(&run, &name);
         }
     }
@@ -2162,6 +2164,8 @@ mod tests {
             },
             runtime: PathBuf::from("/srv/u/runtime/r1"),
             model_path: PathBuf::from("/srv/u/models/ab-small.gguf"),
+            uv: "cd".repeat(32),
+            worker: "ef".repeat(32),
         };
         let cfg = UnriddenRunConfig {
             launcher: vec!["lane".into(), "--".into()],
@@ -2391,6 +2395,10 @@ mod tests {
             let far = std::fs::canonicalize(tempfile::Builder::new().tempdir_in("/tmp").unwrap().keep()).unwrap();
             let moved = launch_dir_in(&root, 1, std::slice::from_ref(&far)).unwrap();
             assert!(moved.path.starts_with(&far), "an ACL on the Unridden folder moves the socket to a private one");
+            let link = far.join("state");
+            std::os::unix::fs::symlink(&root, &link).unwrap();
+            let moved = launch_dir_in(&link, 2, std::slice::from_ref(&far)).unwrap();
+            assert!(!moved.path.starts_with(&link), "an ACL behind a link to the Unridden folder counts too");
             std::fs::remove_dir_all(&far).unwrap();
         }
         std::fs::remove_dir_all(&root).unwrap();

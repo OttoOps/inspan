@@ -719,22 +719,30 @@ impl Manager {
             },
             runtime: self.runtime_dir(&rt.dir),
             model_path: self.model_path(file),
+            uv: rt.uv,
+            worker: rt.worker,
         })
     }
 
-    /// Why the installed runtime can't start on this machine: inspan refuses the platform, or the runtime's `uv` and
-    /// worker are not the ones pinned for it, as when a state folder moves between machines.
-    pub(crate) async fn platform_refusal(&self) -> Option<String> {
+    /// Why the runtime `spec` launches can't start on this machine: inspan refuses the platform, Unridden publishes
+    /// nothing for it, or the runtime's `uv` and worker are not the ones pinned for it, as when a state folder moves
+    /// between machines.
+    pub(crate) async fn platform_refusal(&self, spec: &LaunchSpec) -> Option<String> {
         let platform = self.host.probe(&self.root).await.platform;
         if let Some((_, why)) = self.manifest.refused.iter().find(|(p, _)| *p == platform) {
             return Some(why.clone());
         }
         let pins = &self.manifest.runtime;
+        if !pins.publishes(&platform) {
+            return Some(format!(
+                "Unridden {} publishes no worker bundle for {platform}, so the installed runtime can't run on this \
+                 machine, and no hosted model is used in its place",
+                pins.version
+            ));
+        }
         let flavors = [Flavor::Cpu, Flavor::Cuda12, Flavor::Cuda13, Flavor::Metal];
-        let built_here = self.runtime_ready(&self.read_record()).is_some_and(|rt| {
-            pins.uv(&platform).is_some_and(|uv| uv.sha256 == rt.uv)
-                && flavors.iter().any(|f| pins.worker(&platform, *f).is_some_and(|w| w.sha256 == rt.worker))
-        });
+        let built_here = pins.uv(&platform).is_some_and(|uv| uv.sha256 == spec.uv)
+            && flavors.iter().any(|f| pins.worker(&platform, *f).is_some_and(|w| w.sha256 == spec.worker));
         (!built_here).then(|| {
             format!(
                 "the installed Unridden runtime was not built for {platform}; use Repair runtime in Settings to \
