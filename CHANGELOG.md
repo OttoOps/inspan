@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.108.0](https://github.com/OttoOps/inspan/compare/v0.107.0...v0.108.0) - 2026-12-18
+
+### Added
+
+- refresh Jira map runs in the background
+
+### Fixed
+
+- check rev before parsing model overrides
+- enforce agent PR authorship
+
+### Other
+
+- isolate worker contention from timeout
+- *(deps)* consolidate six Dependabot updates
+
 ## [0.107.0](https://github.com/OttoOps/inspan/compare/v0.106.0...v0.107.0) - 2026-12-18
 
 ### Added
