@@ -1946,6 +1946,33 @@ impl Store {
         Ok(())
     }
 
+    /// Atomically read, inspect, and update or delete a non-flow `meta` row under the store lock.
+    /// `f` returns `None` to leave the row untouched, `Some(Some(next))` to upsert, or `Some(None)` to delete.
+    pub fn meta_update<F>(&self, key: &str, f: F) -> Result<bool>
+    where
+        F: FnOnce(Option<&str>) -> Option<Option<String>>,
+    {
+        self.with(|c| {
+            let current: Option<String> =
+                c.query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0)).optional()?;
+            match f(current.as_deref()) {
+                None => Ok(false),
+                Some(Some(next)) => {
+                    c.execute(
+                        "INSERT INTO meta (key, value) VALUES (?1, ?2)
+                         ON CONFLICT (key) DO UPDATE SET value = excluded.value WHERE value IS NOT excluded.value",
+                        params![key, next],
+                    )?;
+                    Ok(true)
+                }
+                Some(None) => {
+                    c.execute("DELETE FROM meta WHERE key = ?1", [key])?;
+                    Ok(true)
+                }
+            }
+        })
+    }
+
     pub fn instance_folder(&self, instance: &str) -> Result<Option<InstanceFolder>> {
         self.with(|c| {
             c.query_row(

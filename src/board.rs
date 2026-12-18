@@ -199,15 +199,17 @@ impl Remotes for GitRemotes {
                 .stdin(Stdio::null())
                 .kill_on_drop(true)
                 .output();
-            if let Ok(Ok(out)) = tokio::time::timeout(Duration::from_secs(5), wt).await
-                && out.status.success()
-            {
-                for line in String::from_utf8_lossy(&out.stdout).lines() {
-                    if let Some(b) = line.strip_prefix("branch refs/heads/").map(str::trim).filter(|s| !s.is_empty())
-                        && !out_branches.iter().any(|existing| existing == b)
-                    {
-                        out_branches.push(b.to_string());
-                    }
+            let Ok(Ok(out)) = tokio::time::timeout(Duration::from_secs(5), wt).await else {
+                return None;
+            };
+            if !out.status.success() {
+                return None;
+            }
+            for line in String::from_utf8_lossy(&out.stdout).lines() {
+                if let Some(b) = line.strip_prefix("branch refs/heads/").map(str::trim).filter(|s| !s.is_empty())
+                    && !out_branches.iter().any(|existing| existing == b)
+                {
+                    out_branches.push(b.to_string());
                 }
             }
             Some(out_branches)
