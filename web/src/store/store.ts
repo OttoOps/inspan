@@ -51,6 +51,9 @@ import type { SettingsBody } from "../api/generated/SettingsBody";
 import type { SettingsView } from "../api/generated/SettingsView";
 import type { TypesafeKeyStatus } from "../api/generated/TypesafeKeyStatus";
 import type { TypesafeKeyTest } from "../api/generated/TypesafeKeyTest";
+import type { UnriddenStatus } from "../api/generated/UnriddenStatus";
+import type { UnriddenTest } from "../api/generated/UnriddenTest";
+import type { UnriddenWorker } from "../api/generated/UnriddenWorker";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { UpdateStarted } from "../api/generated/UpdateStarted";
 import type { UsageStats } from "../api/generated/UsageStats";
@@ -345,6 +348,15 @@ export interface SettingsApi extends Pick<BoardApi, "putRepoModel" | "clearRepoM
   putTypesafeKey(key: string): Promise<TypesafeKeyStatus>;
   clearTypesafeKey(): Promise<TypesafeKeyStatus>;
   testTypesafeKey(): Promise<TypesafeKeyTest>;
+  unridden(signal?: AbortSignal): Promise<UnriddenStatus>;
+  installUnridden(model: string): Promise<UnriddenStatus>;
+  cancelUnridden(job: string): Promise<UnriddenStatus>;
+  activateUnridden(model: string): Promise<UnriddenStatus>;
+  removeUnriddenModel(model: string): Promise<UnriddenStatus>;
+  removeUnridden(): Promise<UnriddenStatus>;
+  unriddenWorker(signal?: AbortSignal): Promise<UnriddenWorker>;
+  unriddenWorkerAct(act: "start" | "stop" | "unload"): Promise<UnriddenWorker>;
+  testUnridden(): Promise<UnriddenTest>;
 }
 
 export interface VoiceApi {
@@ -1227,6 +1239,15 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       putTypesafeKey: (key) => owner(() => options.api.putTypesafeKey(key)),
       clearTypesafeKey: () => owner(() => options.api.clearTypesafeKey()),
       testTypesafeKey: () => owner(() => options.api.testTypesafeKey()),
+      unridden: (signal) => owner(() => options.api.unridden(signalOf(signal))),
+      installUnridden: (model) => owner(() => options.api.installUnridden(model)),
+      cancelUnridden: (job) => owner(() => options.api.cancelUnridden(job)),
+      activateUnridden: (model) => owner(() => options.api.activateUnridden(model)),
+      removeUnriddenModel: (model) => owner(() => options.api.removeUnriddenModel(model)),
+      removeUnridden: () => owner(() => options.api.removeUnridden()),
+      unriddenWorker: (signal) => owner(() => options.api.unriddenWorker(signalOf(signal))),
+      unriddenWorkerAct: (act) => owner(() => options.api.unriddenWorkerAct(act)),
+      testUnridden: () => owner(() => options.api.testUnridden()),
     },
     layoutClient: options.layouts,
   };

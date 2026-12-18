@@ -172,6 +172,41 @@ describe("SettingsDialog Decisions section", () => {
     expect((await sent(user, saveSettings)).decisions).toEqual({ provider: null });
   });
 
+  it("shows the local install when Local is picked with nothing installed, and touches nothing hosted", async () => {
+    const user = userEvent.setup();
+    const typesafeKey = vi.fn();
+    const putTypesafeKey = vi.fn();
+    const clearTypesafeKey = vi.fn();
+    const testTypesafeKey = vi.fn();
+    const unridden = vi.fn(async () => ({
+      machine: "acme-desktop",
+      platform: "linux-x64",
+      supported: true,
+      refused: null,
+      folder: "/srv/inspan/unridden",
+      version: "0.4.0",
+      flavor: "cpu" as const,
+      free: null,
+      runtime: null,
+      active: null,
+      models: [],
+      job: null,
+      removable: false,
+      buildsRuntime: true,
+    }));
+    const unriddenWorker = vi.fn(async () => ({ state: "unavailable" as const, reason: "Unridden is not installed", model: null, weights: null, device: null, pid: null, limits: null }));
+    renderDialog({ settings: vi.fn(async () => view({}, { defaults: DEC_DEFAULTS })), typesafeKey, putTypesafeKey, clearTypesafeKey, testTypesafeKey, unridden, unriddenWorker });
+    await openDialog(user);
+    await loaded();
+    await user.click(screen.getByRole("tab", { name: /^Decisions/ }));
+    expect(screen.queryByRole("heading", { name: "Local model (Unridden)" })).toBeNull();
+    await user.selectOptions(screen.getByLabelText("Provider"), "unridden");
+    expect(await screen.findByRole("heading", { name: "Local model (Unridden)" })).toBeVisible();
+    await waitFor(() => expect(document.getElementById("unridden-state")?.textContent).toBe("No model installed."));
+    expect(document.getElementById("unridden-machine")?.textContent).toMatch(/acme-desktop/);
+    for (const hosted of [typesafeKey, putTypesafeKey, clearTypesafeKey, testTypesafeKey]) expect(hosted).not.toHaveBeenCalled();
+  });
+
   it("saves the default-off activity labeling opt-in", async () => {
     const user = userEvent.setup();
     const { saveSettings } = await provider(user, {});
