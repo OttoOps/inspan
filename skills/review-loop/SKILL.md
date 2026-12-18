@@ -326,12 +326,14 @@ unless the user turned it on for the repository. `status: "off"` or
 above.
 
 The result comes in pages of up to 30 pairs. While `next` is a number, call
-again with `offset: next` and the same findings: a call with `offset` asks
-nothing new, so the pages hold still. Return only the fields you need from
-`execute`, so the output stays under its limit. `status: "partial"` means
-some pairs are still unasked: once you have the last page, call again
-without `offset` for more. A `capped` count is pairs it will never compare:
-reconcile those by hand.
+again with the same findings, `offset: next` and the first page's `cursor`:
+a call with `offset` asks nothing new. A page whose `reason` says the list
+changed has no pairs: start again from the first page, without `offset`.
+Return only the fields you need from `execute`, so the output stays under
+its limit. When `reason` says to call again, some pairs are still unasked:
+once you have the last page, call again without `offset` for more. A
+`capped` count is pairs it will never compare, and another call won't ask
+them: reconcile those by hand.
 
 - A suggestion is a pair to check, not a merge. Read both findings whole and
   merge them only when they describe the same failure under the same

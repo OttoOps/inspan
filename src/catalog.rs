@@ -483,11 +483,11 @@ pub fn builtins() -> Vec<Entry> {
         builtin(
             "wf.reviewDuplicates",
             "wf",
-            "Suggests likely duplicate review findings; off unless typesafe.reviewDuplicates lists repo.",
-            "wf.reviewDuplicates(input: { repo: string; pr?: number; branch?: string; findings: object[]; offset?: number }): Promise<object>;",
+            "Suggests likely duplicate review findings to confirm; opt-in per repo.",
+            "wf.reviewDuplicates(input: { repo: string; pr?: number; branch?: string; findings: object[]; offset?: number; cursor?: string }): Promise<object>;",
             obj(
                 json!({"repo": {"type": "string"}, "pr": {"type": "integer"}, "branch": {"type": "string"},
-                       "findings": {"type": "array", "items": {"type": "object"}}, "timeoutMs": {"type": "integer"}, "offset": {"type": "integer"}}),
+                       "findings": {"type": "array", "items": {"type": "object"}}, "timeoutMs": {"type": "integer"}, "offset": {"type": "integer"}, "cursor": {"type": "string"}}),
                 &["repo", "findings"],
             ),
         ),

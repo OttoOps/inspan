@@ -814,7 +814,7 @@ async () => wf.reviewDuplicates({
   pr: 81,
   findings: [
     { id: "S1", reviewer: "r1", round: 1, severity: "blocker", evidence: "reproduced",
-      path: "src/github_host.rs", line: 204, blob: "<git rev-parse HEAD:src/github_host.rs>",
+      path: "src/github_host.rs", line: 204, blob: "<git hash-object --no-filters src/github_host.rs>",
       claim: "The thread read stops after 100 threads.", trigger: "A PR with over 100 threads.",
       ref: "<link to the finding>" },
     // ...every finding from every reviewer and round
@@ -832,7 +832,8 @@ or `branch` before the pull request opens. A finding is compared only when it
 has a repository-relative `path`, a `line` and a `blob`, the content revision
 of the file the reviewer read (`git hash-object --no-filters <path>`); one without them is
 counted in `unlocated`. At most 500 findings; ids are unique within a
-reviewer and round. `timeoutMs` shortens the call's deadline, which is
+reviewer and round. `id`, `reviewer`, `severity`, `evidence` and `blob` hold
+at most 128 characters, `path` 512 and `ref` 2,048. `timeoutMs` shortens the call's deadline, which is
 otherwise `typesafe.timeoutSecs` and the run's own `timeout_ms`.
 
 It returns `{ status, reason?, findings, unlocated, shortlisted, capped, asked, cached, distinct, suggestionsTotal, heldTotal, suggestions, held, next, note }`:
@@ -840,14 +841,16 @@ It returns `{ status, reason?, findings, unlocated, shortlisted, capped, asked, 
 - `status` is `ok`, `partial` or `unavailable` (nothing answered), with
   `reason` the [error code](config.md#typesafe) or why. `partial` means some
   pairs were answered and then TypeSafe failed, the 12-pair cap was reached
-  (call again without `offset` for the rest), a pair whose earlier request
+  (call again without `offset` and `cursor` for the rest), a pair whose earlier request
   may have reached TypeSafe without an answer waits 10 minutes before it is
   sent again, or more than 512 pairs were shortlisted: `capped` counts the
   rest, which are never compared.
 - The pairs come in pages of up to 30, and of about 12,000 bytes, suggestions
   first, then held pairs. `next` is the `offset` to pass for the next page,
-  or `null`. A call with `offset` asks nothing new, so following `next`
-  pages one fixed list.
+  or `null`, and `cursor` names the list. A call with `offset`, even 0, asks
+  nothing new and must pass the first page's `cursor`. If the list has
+  changed since, because another call answered more pairs, it returns no
+  pairs and a `reason` to read again from the first page.
 - `suggestions` lists each likely pair as `ids` (`reviewer:round:id`), `same`
   (the noul answer), both `findings` as passed with their severity, evidence,
   line, blob and `ref` but without their text, and `disagreements`, one line
