@@ -1026,6 +1026,14 @@ interface LiveAsk extends Ask {
 
 const ASK_ROLE: Record<string, [MarkState, string]> = { answered: ["done", "answered"], running: ["run", "running"], waiting: ["wait", "waiting"] };
 
+const SAME_SECOND_MS = 1000;
+
+function refAt(a: Ask): string | null | undefined {
+  const at = a.answeredAt ?? a.at;
+  if (!a.local || !at || Number.isNaN(Date.parse(at))) return at;
+  return new Date(Date.parse(at) + SAME_SECOND_MS - 1).toISOString();
+}
+
 function AskItem({ a }: { a: LiveAsk }) {
   const store = useBoardStore();
   const [all, setAll] = useState(false);
@@ -1095,7 +1103,7 @@ function AskItem({ a }: { a: LiveAsk }) {
       </div>
       <div ref={box} className={answer ? "aa md" : "aa wait"} title={said || undefined}>
         {answer ? (
-          <RefTime at={a.answeredAt ?? a.at}>
+          <RefTime at={refAt(a)}>
             <Markdown blocks={mdBlocks(answer, !!a.answerCut)} className="md" />
           </RefTime>
         ) : (

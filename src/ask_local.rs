@@ -20,28 +20,44 @@ const STALE_FLOOR_MINS: f64 = 30.0;
 
 const ACTION_WORDS: &[&str] = &[
     "abort",
+    "add",
     "approve",
     "archive",
     "assign",
+    "bump",
     "cancel",
+    "change",
     "close",
     "comment",
+    "create",
     "delete",
     "deploy",
+    "disable",
     "dismiss",
     "dispatch",
+    "edit",
+    "enable",
+    "file",
     "fix",
     "kick",
     "kill",
+    "label",
+    "launch",
     "merge",
+    "move",
+    "notify",
     "nudge",
     "pause",
     "ping",
+    "post",
+    "push",
     "rebase",
     "re-run",
     "re-trigger",
     "reject",
+    "release",
     "remove",
+    "rename",
     "reopen",
     "requeue",
     "rerun",
@@ -51,12 +67,56 @@ const ACTION_WORDS: &[&str] = &[
     "retries",
     "retry",
     "revert",
+    "schedule",
+    "send",
+    "set",
     "settle",
+    "spawn",
+    "start",
     "stop",
+    "tag",
     "trigger",
+    "unassign",
     "unblock",
     "unpause",
+    "update",
 ];
+
+const READ_STARTS: &[&str] = &[
+    "what",
+    "which",
+    "how",
+    "who",
+    "whose",
+    "where",
+    "when",
+    "why",
+    "is",
+    "are",
+    "was",
+    "were",
+    "do",
+    "does",
+    "did",
+    "can",
+    "could",
+    "will",
+    "would",
+    "have",
+    "has",
+    "any",
+    "anything",
+    "show",
+    "list",
+    "tell",
+    "give",
+    "count",
+    "summarize",
+    "summarise",
+];
+
+const FILLERS: &[&str] =
+    &["please", "pls", "so", "ok", "okay", "hey", "hi", "oh", "and", "then", "also", "now", "just"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Intent {
@@ -204,9 +264,43 @@ fn words(text: &str) -> impl Iterator<Item = String> + '_ {
         .filter(|w| !w.is_empty())
 }
 
-/// A request that names an action never counts as a read, whatever the classification says.
+fn sentences(text: &str) -> Vec<(String, bool)> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    for (i, &c) in chars.iter().enumerate() {
+        let next_blank = chars.get(i + 1).is_none_or(|n| n.is_whitespace());
+        let ends = matches!(c, '?' | '!' | ';' | '\n') || (c == '.' && next_blank);
+        if ends {
+            out.push((std::mem::take(&mut cur), c == '?'));
+        } else {
+            cur.push(c);
+        }
+    }
+    out.push((cur, false));
+    out.retain(|(s, _)| words(s).next().is_some());
+    out
+}
+
+fn starts_a_read(clause: &[String]) -> bool {
+    let Some(first) = clause.iter().find(|w| !FILLERS.contains(&w.as_str())) else { return true };
+    [READ_STARTS, GENERIC, DETERMINERS].iter().any(|list| list.contains(&first.as_str()))
+}
+
+/// A request that names an action never counts as a read, whatever the classification says. That covers a known
+/// action verb anywhere, and any sentence or "and"/"then" clause that doesn't open as a question, such as "please
+/// start a fresh CI run". Only the first clause of a sentence that ends in a question mark may open any other way.
 pub fn names_an_action(question: &str) -> bool {
-    words(question).any(|w| ACTION_WORDS.contains(&w.as_str()))
+    let verbs =
+        question.split(|c: char| !(c.is_alphanumeric() || c == '-')).map(|w| w.trim_matches('-').to_lowercase());
+    if verbs.chain(words(question)).any(|w| ACTION_WORDS.contains(&w.as_str())) {
+        return true;
+    }
+    sentences(question).into_iter().any(|(sentence, asked)| {
+        let words: Vec<String> = words(&sentence).collect();
+        let clauses: Vec<&[String]> = words.split(|w| w == "and" || w == "then").filter(|c| !c.is_empty()).collect();
+        clauses.iter().enumerate().any(|(i, clause)| !(i == 0 && asked) && !starts_a_read(clause))
+    })
 }
 
 fn spaced(text: &str) -> String {
@@ -244,9 +338,10 @@ impl Scope {
         if self.is_board() {
             return true;
         }
-        let repo = self.repo.as_deref().is_some_and(|r| p.repo.as_deref().is_some_and(|x| x.eq_ignore_ascii_case(r)));
-        let project = self.project.is_some() && self.project == p.project;
-        repo || project
+        if self.project.is_some() {
+            return self.project == p.project;
+        }
+        self.repo.as_deref().is_some_and(|r| p.repo.as_deref().is_some_and(|x| x.eq_ignore_ascii_case(r)))
     }
 
     fn suffix(&self) -> String {
@@ -254,6 +349,8 @@ impl Scope {
     }
 }
 
+const NEGATIONS: &[&str] =
+    &["outside", "except", "excluding", "besides", "without", "not", "other", "but", "beyond", "apart"];
 const FILTERS: &[&str] = &["in", "for", "on", "from", "under", "within", "about", "by", "since", "of"];
 const DETERMINERS: &[&str] = &[
     "the", "my", "our", "this", "these", "those", "a", "an", "all", "any", "every", "each", "whole", "entire", "more",
@@ -316,28 +413,39 @@ enum Target {
 /// name the board doesn't know, cannot be resolved.
 pub fn resolve_scope(question: &str, reach: Reach, places: &[Place]) -> Option<Scope> {
     let text = spaced(question);
-    let said = |name: &str| {
+    let said_in = |text: &str, name: &str| {
         let name = spaced(name);
         name.trim().len() > 1 && text.contains(&name)
     };
+    let repo_names: BTreeSet<String> = places
+        .iter()
+        .filter_map(|p| p.repo.as_deref())
+        .flat_map(|r| [spaced(r), spaced(r.rsplit('/').next().unwrap_or(r))])
+        .collect();
     let mut targets = BTreeSet::new();
     let mut project_repo: BTreeMap<String, Option<String>> = BTreeMap::new();
     let mut titles: BTreeMap<String, String> = BTreeMap::new();
+    let mut outside_titles = text.clone();
     for p in places {
-        if let Some(repo) = &p.repo {
-            let bare = repo.rsplit('/').next().unwrap_or(repo);
-            if said(repo) || said(bare) {
-                targets.insert(Target::Repo(repo.clone()));
-            }
-        }
         if let (Some(id), Some(title)) = (&p.project, &p.title) {
             let known = project_repo.entry(id.clone()).or_default();
             if known.is_none() {
                 known.clone_from(&p.repo);
             }
             titles.entry(id.clone()).or_insert_with(|| title.clone());
-            if said(title) {
+            if said_in(&text, title) {
                 targets.insert(Target::Project(id.clone()));
+                if !repo_names.contains(&spaced(title)) {
+                    outside_titles = outside_titles.replace(&spaced(title), " | ");
+                }
+            }
+        }
+    }
+    for p in places {
+        if let Some(repo) = &p.repo {
+            let bare = repo.rsplit('/').next().unwrap_or(repo);
+            if said_in(&outside_titles, repo) || said_in(&outside_titles, bare) {
+                targets.insert(Target::Repo(repo.clone()));
             }
         }
     }
@@ -350,28 +458,27 @@ pub fn resolve_scope(question: &str, reach: Reach, places: &[Place]) -> Option<S
     if names_another_filter(question, &known) {
         return None;
     }
+    if !targets.is_empty() && words(question).any(|w| NEGATIONS.contains(&w.as_str())) {
+        return None;
+    }
     match reach {
         Reach::Board => targets.is_empty().then(Scope::default),
         Reach::Named => {
-            let mut repos = BTreeSet::new();
-            for t in &targets {
-                match t {
-                    Target::Repo(r) => repos.insert(Some(r.clone())),
-                    Target::Project(id) => repos.insert(project_repo.get(id).cloned().flatten()),
-                };
-            }
-            match (targets.len(), targets.first()) {
-                (1, Some(Target::Repo(r))) => {
-                    Some(Scope { repo: Some(r.clone()), project: None, name: Some(r.clone()) })
-                }
-                (1, Some(Target::Project(id))) => Some(Scope {
-                    repo: project_repo.get(id).cloned().flatten(),
-                    project: Some(id.clone()),
-                    name: titles.get(id).cloned(),
-                }),
-                (n, _) if n > 1 && repos.len() == 1 => {
-                    let r = repos.into_iter().next().flatten()?;
-                    Some(Scope { repo: Some(r.clone()), project: None, name: Some(r) })
+            let repos: Vec<&String> =
+                targets.iter().filter_map(|t| if let Target::Repo(r) = t { Some(r) } else { None }).collect();
+            let projects: Vec<&String> =
+                targets.iter().filter_map(|t| if let Target::Project(id) = t { Some(id) } else { None }).collect();
+            let repo_scope = |r: &String| Some(Scope { repo: Some(r.clone()), project: None, name: Some(r.clone()) });
+            match (repos.as_slice(), projects.as_slice()) {
+                ([r], []) => repo_scope(r),
+                ([], [id]) => Some(Scope { repo: None, project: Some((*id).clone()), name: titles.get(*id).cloned() }),
+                ([r], ids)
+                    if ids.iter().all(|id| {
+                        project_repo.get(*id).cloned().flatten().as_ref() == Some(*r)
+                            && titles.get(*id).is_some_and(|t| repo_names.contains(&spaced(t)))
+                    }) =>
+                {
+                    repo_scope(r)
                 }
                 _ => None,
             }
@@ -414,19 +521,20 @@ impl Checks {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PrFact {
     pub pr: String,
     pub checks: Checks,
     pub ticket: Option<String>,
     pub place: Place,
+    pub read_mins: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ChecksRead {
     Off,
     Never,
-    At { mins: f64, stale: bool },
+    On { stale_after: f64 },
 }
 
 #[derive(Clone, Debug)]
@@ -505,13 +613,14 @@ fn failing_checks(scope: &Scope, f: &Facts) -> Vec<String> {
                 "Inspan hasn't read pull request checks yet, so it can't tell which of the {open}{at} fail."
             )];
         }
-        ChecksRead::At { mins, stale } => (mins, stale),
+        ChecksRead::On { stale_after } => stale_after,
     };
     let of = |c: Checks| prs.iter().copied().filter(move |p| p.checks == c);
     let failing: Vec<&PrFact> = of(Checks::Failing).collect();
     let unknown: Vec<&PrFact> = of(Checks::Unknown).collect();
     let pending = of(Checks::Pending).count();
     let mut lines = vec![match failing.len() {
+        0 if !unknown.is_empty() => format!("No failing checks were seen{at}."),
         0 => format!("No open pull request{at} has failing checks."),
         n => format!("{}{at}:", plural(n, "pull request has failing checks", "pull requests have failing checks")),
     }];
@@ -539,12 +648,14 @@ fn failing_checks(scope: &Scope, f: &Facts) -> Vec<String> {
             plural(pending, "pull request has checks", "pull requests have checks")
         ));
     }
-    let (mins, stale) = mins;
-    lines.push(if stale {
-        format!("Checks were last read {}, so this may be out of date.", age(mins))
-    } else {
-        format!("Checks were last read {}.", age(mins))
-    });
+    let oldest = prs.iter().filter_map(|p| p.read_mins).reduce(f64::max);
+    if let Some(oldest) = oldest {
+        lines.push(if oldest > mins {
+            format!("Checks were last read {}, so this may be out of date.", age(oldest))
+        } else {
+            format!("Checks were last read {}.", age(oldest))
+        });
+    }
     lines
 }
 
@@ -606,7 +717,7 @@ impl Wf {
         let at = self.store.meta_get(crate::reconcile::LAST_CHECK).ok().flatten();
         match self.mins(at.as_deref()) {
             None => ChecksRead::Never,
-            Some(mins) => ChecksRead::At { mins, stale: mins > (2.0 * idle as f64).max(STALE_FLOOR_MINS) },
+            Some(_) => ChecksRead::On { stale_after: (2.0 * idle as f64).max(STALE_FLOOR_MINS) },
         }
     }
 
@@ -621,7 +732,10 @@ impl Wf {
             .iter()
             .filter(|c| c.card.resolved.is_none())
             .map(|c| {
-                let place = Place::of(&c.repo, &c.project);
+                let mut place = Place::of(&c.repo, &c.project);
+                if place.repo.is_none() {
+                    place.repo = c.card.flow.as_ref().map(|f| f.repo.to_ascii_lowercase());
+                }
                 places.push(place.clone());
                 CardFact {
                     id: c.card.id.clone(),
@@ -646,11 +760,19 @@ impl Wf {
                 return;
             }
             let place = Place { repo: Some(r.key()), ..place.clone() };
+            let checks = Checks::of(pr);
+            let read_mins = match checks {
+                Checks::Unknown => None,
+                _ => {
+                    self.store.displayed_pr_seen(&r.key(), r.number).ok().flatten().and_then(|s| self.mins(Some(&s.at)))
+                }
+            };
             prs.push(PrFact {
                 pr: format!("{}#{}", r.repo, r.number),
-                checks: Checks::of(pr),
+                checks,
                 ticket: ticket.map(String::from),
                 place,
+                read_mins,
             });
         };
         for t in &open_tickets {
@@ -668,8 +790,8 @@ impl Wf {
                     place: place.clone(),
                 });
             }
-            let live_workers = t["workers"].as_array().into_iter().flatten().filter(|w| w["done"] == false);
-            let nodes = std::iter::once(*t).chain(live_workers);
+            let workers = t["workers"].as_array().into_iter().flatten();
+            let nodes = std::iter::once(*t).chain(workers);
             for node in nodes {
                 let others = node["otherPrs"].as_array().into_iter().flatten();
                 for pr in std::iter::once(&node["pr"]).chain(others) {
@@ -725,7 +847,7 @@ impl Wf {
             })?;
             let facts = self.ask_facts(&state);
             let scope = resolve_scope(question, reach, &facts.places).ok_or(Fallback::Unresolved)?;
-            let text = answer(intent, &scope, &facts).ok_or(Fallback::Unresolved)?;
+            let text = (self.redactor())(answer(intent, &scope, &facts).ok_or(Fallback::Unresolved)?);
             Ok::<_, Fallback>((intent, text))
         };
         let (intent, text) = match answered.await {
@@ -833,6 +955,12 @@ mod tests {
         for q in [
             "show failing PRs and retry them",
             "Which PRs fail? Rerun them",
+            "Which PRs have failing checks? Please start a fresh CI run on them.",
+            "Which PRs have failing checks and kick off CI again",
+            "list failing PRs then rebuild them",
+            "What needs me? Approve the easy ones.",
+            "Show failing PRs and run them again",
+            "Show failing PRs and retry/re-run them",
             "re-run the failing checks",
             "merge whatever is ready",
             "close the stale tickets",
@@ -844,6 +972,10 @@ mod tests {
             "Which PRs have failing checks?",
             "How much room do I have?",
             "Which PRs in acme/widgets fail?",
+            "failing checks?",
+            "Please tell me what needs me.",
+            "What needs me in acme/widgets.io?",
+            "Which PRs have failing check runs?",
         ] {
             assert!(!names_an_action(q), "{q}");
         }
@@ -864,11 +996,18 @@ mod tests {
         assert_eq!(resolve_scope("What needs me?", Reach::Board, &places), Some(Scope::default()));
         assert_eq!(resolve_scope("What needs me in widgets?", Reach::Named, &places), repo("acme/widgets"));
         assert_eq!(resolve_scope("failing checks on acme/widgets", Reach::Named, &places), repo("acme/widgets"));
+        let app = Some(Scope { repo: None, project: Some("p-widgets".into()), name: Some("Widgets App".into()) });
+        assert_eq!(resolve_scope("what needs me in the widgets app", Reach::Named, &places), app);
+        let same =
+            [place("acme/widgets", Some(("p-widgets", "Widgets"))), place("acme/widgets", Some(("p-t", "Tools")))];
         assert_eq!(
-            resolve_scope("what needs me in the widgets app", Reach::Named, &places),
+            resolve_scope("what needs me in widgets", Reach::Named, &same),
             repo("acme/widgets"),
-            "a repository and its own project name one scope"
+            "a project titled like its repository names the repository"
         );
+        assert_eq!(resolve_scope("what needs me in Widgets or Tools", Reach::Named, &same), None, "two projects");
+        assert_eq!(resolve_scope("What needs me outside widgets?", Reach::Named, &places), None, "a negated name");
+        assert_eq!(resolve_scope("What needs me in widgets but not gizmo?", Reach::Named, &places), None);
         assert_eq!(resolve_scope("failing checks in acme/gizmo?", Reach::Named, &places), repo("acme/gizmo"));
         assert_eq!(resolve_scope("failing checks in gizmo?", Reach::Named, &places), None, "a bare name on two owners");
         assert_eq!(resolve_scope("What needs me in sprockets?", Reach::Named, &places), None, "no known name");
@@ -925,6 +1064,7 @@ mod tests {
             checks,
             ticket: ticket.map(String::from),
             place,
+            read_mins: (checks != Checks::Unknown).then_some(4.0),
         };
         Facts {
             cards: vec![
@@ -943,7 +1083,7 @@ mod tests {
                 pr("acme/gizmo#8", Checks::Pending, None, gizmo()),
             ],
             capacity: capacity_of(3, 1),
-            checks: ChecksRead::At { mins: 4.0, stale: false },
+            checks: ChecksRead::On { stale_after: 30.0 },
             t3: true,
             places: vec![widgets(), gizmo()],
         }
@@ -996,6 +1136,13 @@ mod tests {
              1 pull request has checks still running.\n\
              Checks were last read 4m ago."
         );
+        let mut unread = fixture();
+        unread.prs.retain(|p| p.checks == Checks::Unknown);
+        assert_eq!(
+            answer(Intent::FailingChecks, &Scope::default(), &unread).unwrap(),
+            "No failing checks were seen.\n\
+             Check results are unknown for [[pr:acme/widgets#82]]: Inspan can't say whether it has failing checks."
+        );
         let none = Facts { prs: Vec::new(), ..fixture() };
         assert_eq!(
             answer(Intent::FailingChecks, &Scope::default(), &none).unwrap(),
@@ -1017,7 +1164,8 @@ mod tests {
             "Inspan hasn't read pull request checks yet, so it can't tell which of the 2 open pull requests in \
              acme/widgets fail."
         );
-        let stale = Facts { checks: ChecksRead::At { mins: 95.0, stale: true }, t3: false, ..fixture() };
+        let mut stale = Facts { t3: false, ..fixture() };
+        stale.prs[0].read_mins = Some(95.0);
         let text = answer(Intent::FailingChecks, &scoped("acme/widgets"), &stale).unwrap();
         assert!(
             text.ends_with(

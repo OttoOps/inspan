@@ -161,6 +161,42 @@ async fn a_request_to_act_takes_the_thread_path_even_when_classified_as_a_read()
 }
 
 #[tokio::test]
+async fn failing_checks_come_from_the_forge_read_and_keep_their_own_age_when_a_read_fails() {
+    use inspan::fake::{Failure, Rule, check_run, github_pr};
+    const HEAD: &str = "1111111111111111111111111111111111111111";
+    let replies = vec![classified("failing_checks", "board", 0.97), classified("failing_checks", "board", 0.97)];
+    let (h, _mock) = board(true, None, replies).await;
+    h.fake.put(inspan::fake::thread("mcp:solo", "idle", &crate::common::at(0)));
+    let code = "async () => wf.issue({ url: 'https://github.com/acme/widgets/issues/41', title: 'Fix the grader' })";
+    h.exec_as("mcp:solo", code).await;
+    h.github.set_pr("acme/widgets", 7, github_pr(HEAD, "UNSTABLE", false));
+    h.github.set_checks("acme/widgets", 7, json!([check_run("test", "FAILURE")]));
+    h.wf("mcp:solo", "pr", json!({"event": "opened", "repo": "acme/widgets", "pr": 7, "head": HEAD})).await;
+    h.clock.set(&crate::common::at(1));
+    h.app.wf.board_tick().await.unwrap();
+    h.app.wf.reconcile().await.unwrap();
+
+    let fresh = h.app.wf.ask("Which PRs have failing checks?").await.unwrap();
+    assert_eq!(
+        fresh["answer"],
+        "1 pull request has failing checks:\n1. [[pr:acme/widgets#7]]\nChecks were last read less than a minute ago."
+    );
+
+    h.github.set_checks("acme/widgets", 7, json!([check_run("test", "SUCCESS")]));
+    h.github.fault(Rule::on("reconcile.pr").pr("acme/widgets", 7).fail(Failure::refused("Resource not accessible")));
+    h.clock.set(&crate::common::at(90));
+    assert!(h.app.wf.reconcile().await.is_err(), "the forge read fails");
+
+    let stale = h.app.wf.ask("Which PRs have failing checks?").await.unwrap();
+    assert_eq!(
+        stale["answer"],
+        "1 pull request has failing checks:\n1. [[pr:acme/widgets#7]]\n\
+         Checks were last read 1h 29m ago, so this may be out of date."
+    );
+    assert_eq!(launches(&h), 0);
+}
+
+#[tokio::test]
 async fn unsupported_uncertain_failed_or_unresolved_asks_fall_back_once() {
     let cases: Vec<(&str, Reply, usize)> = vec![
         ("Who opened the most PRs this week?", classified("other", "board", 0.99), 1),
@@ -172,6 +208,13 @@ async fn unsupported_uncertain_failed_or_unresolved_asks_fall_back_once() {
         ("How much room is left in widgets?", classified("capacity", "named", 0.95), 1),
         (QUESTION, status(401, json!({ "detail": "bad key" })), 1),
         (QUESTION, status(400, json!({ "detail": "nope" })), 1),
+        (
+            "Which PRs have failing checks? Please start a fresh CI run on them.",
+            classified("failing_checks", "board", 0.99),
+            0,
+        ),
+        ("Show failing PRs and run them again", classified("failing_checks", "board", 0.99), 0),
+        ("What needs me outside widgets?", classified("needs_me", "named", 0.95), 1),
     ];
     for (question, reply, requests) in cases {
         let (h, mock) = board(true, None, vec![reply]).await;

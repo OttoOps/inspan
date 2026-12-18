@@ -9,7 +9,7 @@ import { App } from "../shell/App";
 import { fakeApi } from "../shell/harness";
 import { BoardStoreProvider } from "../store/react";
 import { createBoardStore } from "../store/store";
-import { boardLayouts, boardState } from "../test/fixtures";
+import { boardLayouts, boardState, card } from "../test/fixtures";
 import { choice, role as overrideRole, target } from "../test/launchOverrides";
 import { watchReserves } from "./ComposerProvider";
 import { pr, ticket } from "../test/tickets";
@@ -260,6 +260,22 @@ describe("Launch and Ask drawer", () => {
     expect(within(first).queryByRole("link", { name: /Open thread for the question/ })).toBeNull();
     await user.click(within(first).getByRole("button", { name: 'Settle the question "What needs me?"' }));
     expect(api.settleAsk).toHaveBeenCalledWith("a3", true);
+  });
+
+  it("draws a card raised in the same second as a local answer as a live chip", async () => {
+    const user = userEvent.setup();
+    const at = "2026-12-01T10:00:00Z";
+    const asks: BoardState["asks"] = [
+      { id: "a4", question: "What needs me?", status: "answered", thread: "", link: null, at, answeredAt: at, answer: "1. [[card:b7]] widgets#12", local: { intent: "needsMe", provider: "typesafe" } },
+      { id: "a5", question: "What is open?", status: "answered", at, answeredAt: at, answer: "Thread says [[card:b7]]" },
+    ];
+    await setup({}, { asks, cards: [card({ id: "b7", at })] });
+    await user.click(top("ask"));
+    const items = within(screen.getByRole("list", { name: "Answers" })).getAllByRole("listitem");
+    const local = items.find((li) => li.textContent?.includes("What needs me?"))!;
+    const thread = items.find((li) => li.textContent?.includes("What is open?"))!;
+    expect(within(local).getByRole("button", { name: "Go to card b7 for widgets#12" })).toBeInTheDocument();
+    expect(within(thread).queryByRole("button", { name: /Go to card b7/ })).toBeNull();
   });
 
   it("draws board reference tokens in an answer and leaves the drawer for the ticket's row", async () => {
