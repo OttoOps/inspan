@@ -116,11 +116,9 @@ impl DispatchHistory {
                 *v = redact(std::mem::take(v));
             }
         };
-        for (i, e) in self.events.iter_mut().enumerate() {
+        for e in &mut self.events {
             let raw = std::mem::take(&mut e.id);
-            let shown = redact(raw.clone());
-            e.id =
-                if shown == raw { raw } else { format!("{}:redacted:{i}", shown.split(':').next().unwrap_or("event")) };
+            e.id = if redact(raw.clone()) == raw { raw } else { redacted_id(&raw) };
             e.repo = crate::wf::redact_board_json(std::mem::take(&mut e.repo), redact);
             e.project = crate::wf::redact_board_json(std::mem::take(&mut e.project), redact);
             if let Some(pr) = e.pr.as_mut() {
@@ -326,6 +324,17 @@ impl Wf {
     }
 }
 
+fn redacted_id(raw: &str) -> String {
+    static KEY: std::sync::OnceLock<ring::hmac::Key> = std::sync::OnceLock::new();
+    let key = KEY.get_or_init(|| {
+        ring::hmac::Key::generate(ring::hmac::HMAC_SHA256, &ring::rand::SystemRandom::new())
+            .expect("the system random source is available")
+    });
+    let tag = ring::hmac::sign(key, raw.as_bytes());
+    let kind = raw.split(':').next().unwrap_or("event");
+    format!("redacted:{kind}:{}", tag.as_ref()[..12].iter().map(|b| format!("{b:02x}")).collect::<String>())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -383,6 +392,11 @@ mod tests {
         h.redact(&|s: String| s.replace("cred-1", "[redacted]").replace("cred-2", "[redacted]"));
 
         assert_ne!(h.events[0].id, h.events[1].id);
-        assert!(h.events.iter().all(|e| e.id.starts_with("merge:") && !e.id.contains("cred")), "{:?}", h.events);
+        assert!(
+            h.events.iter().all(|e| e.id.starts_with("redacted:merge:") && !e.id.contains("cred")),
+            "{:?}",
+            h.events
+        );
+        assert_eq!(h.events[0].id, redacted_id("merge:github:acme/cred-1#7"), "stable across snapshots");
     }
 }

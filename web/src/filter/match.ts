@@ -234,10 +234,11 @@ export function historyDescs(e: HistoryEvent, ctx: FilterCtx): Desc[] {
     if (r.missing) return { place: own, phase: null, text: [...base, ...refs] };
     const t = ctx.tix.get(r.thread) ?? ctx.settled.get(r.thread);
     const first = r === lead;
+    const at = placeOf(t);
     return {
-      place: placeOf(t) ?? (first ? placeOf(e) : own),
+      place: at ?? (first ? placeOf(e) : own),
       phase: ticketPhase(r.thread, ctx) ?? (r.done ? "done" : null),
-      text: [...base, first ? project : null, ...refs, t?.title, t?.humanTitle, t?.issueTitle],
+      text: [...base, first ? project : null, at?.title, at?.repo, ...refs, t?.title, t?.humanTitle, t?.issueTitle],
     };
   });
 }
