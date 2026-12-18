@@ -56,6 +56,7 @@ mod pr_events;
 mod reconcile;
 mod relay;
 mod reply_check;
+mod review_duplicates;
 mod reviewer_chain;
 mod routing;
 mod sandbox;

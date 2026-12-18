@@ -902,7 +902,7 @@ impl Launch {
     }
 }
 
-fn check_repo_list(field: &str, repos: &[String], forbid_shared_short: bool) -> Result<()> {
+pub(crate) fn check_repo_list(field: &str, repos: &[String], forbid_shared_short: bool) -> Result<()> {
     let mut seen: BTreeMap<String, &str> = BTreeMap::new();
     let mut names: BTreeMap<String, &str> = BTreeMap::new();
     for (i, repo) in repos.iter().enumerate() {
@@ -1019,6 +1019,7 @@ pub fn builtin_defaults() -> Value {
         "typesafe": {
             "enabled": false,
             "sandbox": false,
+            "reviewDuplicates": [],
             "apiKey": null,
             "model": crate::typesafe::DEFAULT_MODEL,
             "baseUrl": crate::typesafe::DEFAULT_BASE_URL,

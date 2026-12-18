@@ -558,6 +558,7 @@ pub struct Wf {
     pub(crate) tokens: Mutex<Arc<dyn TokenSource>>,
     pub(crate) typesafe: Mutex<Option<Arc<crate::typesafe::Client>>>,
     pub(crate) typesafe_asks: Arc<tokio::sync::Semaphore>,
+    pub(crate) review_dups: crate::review_duplicates::Cache,
     pub(crate) activity: crate::activity::ActivityRunner,
     pub(crate) reply_checks: Mutex<crate::reply_check::ReplyCheckMetrics>,
     pub(crate) ids: Mutex<Arc<dyn crate::board::IdSource>>,
@@ -775,6 +776,7 @@ impl Wf {
             tokens: Mutex::new(Arc::new(T3Tokens)),
             typesafe: Mutex::new(None),
             typesafe_asks: Arc::new(tokio::sync::Semaphore::new(crate::typesafe_sandbox::IN_FLIGHT)),
+            review_dups: Default::default(),
             activity: crate::activity::ActivityRunner::default(),
             reply_checks: Mutex::default(),
             ids: Mutex::new(Arc::new(crate::board::RandomIds)),
@@ -1047,6 +1049,7 @@ impl Wf {
                     | "waiting.list"
                     | "pools"
                     | "usageStats"
+                    | "reviewDuplicates"
                     | "status"
                     | "flow"
                     | "flow.preview"
@@ -1088,6 +1091,7 @@ impl Wf {
                 }
                 return Ok(serde_json::to_value(self.pick_with(&a.pool, &drivers, &families, &needs).await?)?);
             }
+            "reviewDuplicates" => return Ok(serde_json::to_value(self.review_duplicates(args).await?)?),
             "picked" => {
                 let a: PickedArgs = parse(method, args)?;
                 return self.picked(a.pick, &a.thread);
