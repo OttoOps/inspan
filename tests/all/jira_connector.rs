@@ -6,6 +6,7 @@ use inspan::jira::{Bound, Fetched, JiraRead, JiraRef, NO_TOKEN, Reason, Verdict}
 use inspan::jira_connector::MAX_ANSWER;
 use inspan::jira_search::{JiraSearch, MAX_CANDIDATES};
 use inspan::store::{JiraApplied, JiraAsk, JiraKind, JiraOpened};
+use inspan::wf::LAST_PASS;
 use serde_json::{Value, json};
 
 const SITE: &str = "jira.acme.example/jira";
@@ -26,7 +27,7 @@ async fn on_board(h: &H) {
 }
 
 async fn read_for(h: &H, raw: &str, asker: &str) -> JiraRead {
-    h.app.wf.read_jira_for(raw, Some(asker)).await.unwrap()
+    h.app.wf.read_jira_for(raw, Some(asker.into())).await.unwrap()
 }
 
 fn asks(h: &H, thread: &str) -> Vec<String> {
@@ -295,6 +296,23 @@ async fn a_request_ends_when_the_asked_thread_rejoins() {
     assert_eq!(applied, JiraApplied::Unbound, "the answer's own transaction checks the binding");
     assert_eq!(pending(&h), ["jr-2"]);
     assert!(h.app.store.jira_answer_get(JiraKind::Read, SITE, "PROJ-10").unwrap().is_none());
+}
+
+#[tokio::test]
+async fn a_request_held_for_a_busy_thread_never_reaches_it_once_it_rejoins() {
+    let h = h_file();
+    on_board(&h).await;
+    h.app.store.meta_set(LAST_PASS, T0).unwrap();
+    h.fake.update(WORKER, json!({"status": "running"}));
+    read_for(&h, "PROJ-7", WORKER).await;
+    assert!(asks(&h, WORKER).is_empty(), "held while the thread is mid-turn");
+
+    h.wf(WORKER, "join", json!({"parent": TICKET, "label": "PROJ-1 PR 1/1", "role": "worker"})).await;
+    h.fake.update(WORKER, json!({"status": "idle"}));
+    h.wf(TICKET, "reply", json!({"to": WORKER, "body": "carry on"})).await;
+    assert!(h.sent().iter().any(|s| s["threadId"] == WORKER), "the reply is delivered");
+    assert!(asks(&h, WORKER).is_empty(), "{:?}", asks(&h, WORKER));
+    assert!(pending(&h).is_empty(), "{:?}", pending(&h));
 }
 
 #[tokio::test]
@@ -607,7 +625,7 @@ async fn a_cli_read_that_a_reload_overtakes_leaves_the_new_request_open() {
     h.jira.put(SITE, done_issue());
     let release = h.jira.hold_bind_after_next_view(SITE);
     let wf = h.app.wf.clone();
-    let reading = tokio::spawn(async move { wf.read_jira_for("PROJ-7", Some(TICKET)).await.unwrap() });
+    let reading = tokio::spawn(async move { wf.read_jira_for("PROJ-7", Some(TICKET.into())).await.unwrap() });
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         while !h.jira.bind_held() {
             tokio::task::yield_now().await;
@@ -633,7 +651,7 @@ fn map() -> JiraRef {
 }
 
 async fn search_for(h: &H, asker: &str) -> JiraSearch {
-    h.app.wf.search_jira_backlinks(&map(), Some(asker)).await.unwrap()
+    h.app.wf.search_jira_backlinks(&map(), Some(asker.into())).await.unwrap()
 }
 
 fn search_asks(h: &H, thread: &str) -> Vec<String> {

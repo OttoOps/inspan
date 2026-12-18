@@ -15,6 +15,7 @@ use crate::agent_github::{Yaml, yaml_tree};
 use crate::board::{Tracker, jira_site, parse_issue, parse_launch_issue, site_of_url};
 use crate::clock::iso;
 use crate::config::TrackersConfig;
+use crate::jira_connector::Asker;
 use crate::jira_search::{Backlinks, SEARCH_PAGE};
 use crate::store::JiraKind;
 use crate::t3::BoxFut;
@@ -687,7 +688,7 @@ impl Wf {
         self.read_jira_for(raw, None).await
     }
 
-    pub async fn read_jira_for(&self, raw: &str, asker: Option<&str>) -> Result<JiraRead> {
+    pub async fn read_jira_for(&self, raw: &str, asker: Option<Asker<'_>>) -> Result<JiraRead> {
         let seq = READS.fetch_add(1, Ordering::Relaxed);
         let mut seen = self.config.subscribe();
         let config = seen.borrow_and_update().clone();

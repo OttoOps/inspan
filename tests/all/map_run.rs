@@ -10,25 +10,38 @@ const BASE: &str = "https://jira.acme.example/jira";
 const MAP: &str = "PROJ-1";
 const EIGHT: [&str; 8] = ["PROJ-2", "PROJ-3", "PROJ-4", "PROJ-5", "PROJ-6", "PROJ-7", "PROJ-8", "PROJ-9"];
 
-fn mapping(total: usize, max_tickets: usize) -> H {
+fn mapped(total: usize, max_tickets: usize, proj: Value, sites: bool) -> H {
+    let mut trackers = json!({ "jira": { "PROJ": proj } });
+    if sites {
+        trackers["sites"] = json!({ SITE: { "cli": "jira-acme", "config": "~/.config/.jira/acme.yml" } });
+    }
     let cfg = Config::from_value(json!({
         "maxTicketsTotal": total,
         "flow": { "maxTickets": max_tickets, "launch": "ask" },
-        "trackers": {
-            "jira": { "PROJ": { "project": "p-widgets", "site": SITE } },
-            "sites": { SITE: { "cli": "jira-acme", "config": "~/.config/.jira/acme.yml" } }
-        }
+        "trackers": trackers
     }));
     let h = H::build(Vec::new(), cfg.unwrap());
     h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
     h
 }
 
-fn put(h: &H, key: &str, description: &str, done: bool) {
-    let (status, category) = if done { ("Done", "done") } else { ("To Do", "new") };
+fn mapping(total: usize, max_tickets: usize) -> H {
+    mapped(total, max_tickets, json!({ "project": "p-widgets", "site": SITE }), true)
+}
+
+fn issue(key: &str, description: &str, status: &str, category: &str) -> Value {
     let mut issue = jira_issue(BASE, key, &format!("Ticket {key}"), status, category);
     issue["fields"]["description"] = json!(description);
-    h.jira.put(SITE, issue);
+    issue
+}
+
+fn put_status(h: &H, key: &str, description: &str, status: &str, category: &str) {
+    h.jira.put(SITE, issue(key, description, status, category));
+}
+
+fn put(h: &H, key: &str, description: &str, done: bool) {
+    let (status, category) = if done { ("Done", "done") } else { ("To Do", "new") };
+    put_status(h, key, description, status, category);
 }
 
 fn child_text(blockers: &[&str]) -> String {
@@ -103,6 +116,7 @@ async fn finish(h: &H, thread: &str, key: &str) {
 }
 
 async fn pick(h: &H) {
+    h.app.wf.refresh_map_runs().await;
     h.app.wf.reconcile().await.unwrap();
 }
 
@@ -657,12 +671,19 @@ async fn a_child_that_gains_a_blocker_no_one_can_resolve_waits_and_picks_carry_t
     let tb = join(&h, b).await;
     let gate = Gate::new();
     h.fake.fault(Rule::on("t3_thread_launch").call(1).gate(&gate));
-    tokio::join!(async { finish(&h, &tb, b).await }, async {
-        gate.arrived().await;
-        put(&h, e, &format!("Part of {MAP}\nBlocked by: {b}, pending design approval"), false);
-        gate.release();
-    });
+    tokio::join!(
+        async {
+            finish(&h, &tb, b).await;
+            pick(&h).await
+        },
+        async {
+            gate.arrived().await;
+            put(&h, e, &format!("Part of {MAP}\nBlocked by: {b}, pending design approval"), false);
+            gate.release();
+        }
+    );
     assert_eq!(launched(&h), [a, b, d], "E waits on a blocker no one can resolve");
+    h.app.wf.refresh_map_runs().await;
     let r = result(&h.exec("async () => wf.flow.next()").await);
     assert_eq!(launched(&h), [a, b, d, f], "{r:#}");
     let pick = &r["picked"][0];
@@ -1713,4 +1734,556 @@ async fn jira_map_start_applies_routing_conflicts_and_transient_project_lookup_r
         "lower-case site child must not inherit upper-case site project: {p3:#}"
     );
     assert_eq!(p3["skipped"][0]["reason"], "unrouted", "{p3:#}");
+}
+
+fn entry<'a>(preview: &'a Value, list: &str, key: &str) -> &'a Value {
+    preview[list].as_array().unwrap().iter().find(|e| e["key"] == key).unwrap_or_else(|| panic!("{key}: {preview:#}"))
+}
+
+async fn hand_off(h: &H, thread: &str) {
+    h.wf(thread, "send", json!({ "kind": "handoff", "body": "merged" })).await;
+}
+
+#[tokio::test]
+async fn a_blocker_frees_its_dependents_only_once_a_complete_read_says_done_and_its_ticket_closed() {
+    let h = mapping(8, 3);
+    let [a, b, _, d, e, ..] = eight(&h);
+    let p = preview(&h, MAP).await;
+    result(&start(&h, MAP, &p["membership"]).await);
+    join(&h, a).await;
+    let tb = join(&h, b).await;
+
+    put(&h, b, &child_text(&[]), true);
+    pick(&h).await;
+    assert_eq!(launched(&h), [a, b], "B is done in Jira while its ticket still delivers it");
+    let p = preview(&h, MAP).await;
+    assert_eq!(entry(&p, "wait", d)["why"], format!("Waits on {b} (done in Jira, its ticket still open)"));
+
+    h.jira.answer(SITE, b, inspan::jira::Fetched::Status(403));
+    hand_off(&h, &tb).await;
+    pick(&h).await;
+    assert_eq!(launched(&h), [a, b], "a denied read of B frees nothing");
+
+    let mut cut = issue(b, &child_text(&[]), "Done", "done");
+    cut["fields"].as_object_mut().unwrap().remove("issuelinks");
+    h.jira.put(SITE, cut);
+    pick(&h).await;
+    assert_eq!(launched(&h), [a, b], "a partial read of B frees nothing");
+
+    put(&h, b, &child_text(&[]), true);
+    assert!(h.app.wf.read_jira(b).await.unwrap().done());
+    h.jira.set_down(SITE, true);
+    pick(&h).await;
+    assert_eq!(launched(&h), [a, b], "a stale read of B frees nothing");
+
+    h.jira.set_down(SITE, false);
+    pick(&h).await;
+    assert_eq!(launched(&h), [a, b, d, e], "a complete read of B, done, with its ticket closed frees D and E");
+    assert_no_github_writes(&h);
+}
+
+#[tokio::test]
+async fn a_map_whose_read_outlasts_twenty_seconds_still_advances_and_picks_never_wait_on_it() {
+    let h = mapping(8, 3);
+    let [a, b, _, d, e, ..] = eight(&h);
+    let p = preview(&h, MAP).await;
+    result(&start(&h, MAP, &p["membership"]).await);
+    join(&h, a).await;
+    let tb = join(&h, b).await;
+    finish(&h, &tb, b).await;
+
+    let release = h.jira.hold_bind_after_next_view(SITE);
+    let wf = h.app.wf.clone();
+    let refresh = tokio::spawn(async move { wf.refresh_map_runs().await });
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while !h.jira.bind_held() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the refresh never read the map");
+    tokio::time::pause();
+    tokio::time::advance(std::time::Duration::from_secs(25)).await;
+    tokio::time::resume();
+
+    h.app.wf.reconcile().await.unwrap();
+    assert_eq!(launched(&h), [a, b], "a pick plans from the last graph while the map's read is under way");
+    release.notify_one();
+    refresh.await.unwrap();
+    h.app.wf.reconcile().await.unwrap();
+    assert_eq!(launched(&h), [a, b, d, e], "the read that took over 20 seconds frees D and E");
+}
+
+#[tokio::test]
+async fn a_projects_terminal_statuses_decide_delivery_and_a_dropped_blocker_holds_its_dependents() {
+    let terminal = json!({ "delivered": ["Released"], "dropped": ["Won't Do"] });
+    let h = mapped(8, 3, json!({ "project": "p-widgets", "site": SITE, "terminal": terminal }), true);
+    let [a, b, c, d] = ["PROJ-2", "PROJ-3", "PROJ-4", "PROJ-5"];
+    map(&h, &[a, b, c, d]);
+    child(&h, a, &[]);
+    child(&h, b, &[]);
+    child(&h, c, &[a]);
+    child(&h, d, &[b]);
+    let p = preview(&h, MAP).await;
+    result(&start(&h, MAP, &p["membership"]).await);
+    assert_eq!(launched(&h), [a, b]);
+    let ta = join(&h, a).await;
+    let tb = join(&h, b).await;
+
+    put_status(&h, a, &child_text(&[]), "Done", "done");
+    hand_off(&h, &ta).await;
+    pick(&h).await;
+    assert_eq!(launched(&h), [a, b], "Done is not among the project's delivered statuses");
+    assert_eq!(entry(&preview(&h, MAP).await, "wait", c)["why"], format!("Waits on {a}"));
+
+    put_status(&h, a, &child_text(&[]), "Released", "done");
+    pick(&h).await;
+    assert_eq!(launched(&h), [a, b, c]);
+
+    put_status(&h, b, &child_text(&[]), "Won't Do", "done");
+    hand_off(&h, &tb).await;
+    pick(&h).await;
+    assert_eq!(launched(&h), [a, b, c], "a dropped blocker frees nothing");
+    let p = preview(&h, MAP).await;
+    let held = entry(&p, "skipped", d);
+    assert_eq!((&held["reason"], &held["on"]), (&json!("blockerDropped"), &json!([b])), "{p:#}");
+    let dropped = entry(&p, "skipped", b);
+    assert_eq!((&dropped["reason"], &dropped["why"]), (&json!("dropped"), &json!("Dropped in Jira (Won't Do)")));
+    assert_eq!(runs(&h)[0]["state"], "active", "D has no outcome yet");
+
+    let tc = join(&h, c).await;
+    put_status(&h, c, &child_text(&[a]), "Released", "done");
+    hand_off(&h, &tc).await;
+    put_status(&h, d, &child_text(&[b]), "Won't Do", "done");
+    pick(&h).await;
+    assert_eq!(runs(&h)[0]["state"], "done", "every child is delivered or dropped");
+    assert_eq!(launched(&h), [a, b, c]);
+}
+
+async fn answer_reads(h: &H, issues: &std::collections::HashMap<&str, Value>) -> usize {
+    answer_found(h, issues, None, &[], true).await
+}
+
+async fn answer_found(
+    h: &H,
+    issues: &std::collections::HashMap<&str, Value>,
+    reads: Option<&[&str]>,
+    found: &[&str],
+    whole: bool,
+) -> usize {
+    let mut open = h.app.store.jira_requests().unwrap();
+    open.retain(|r| r.id.starts_with("js-") || reads.is_none_or(|keys| keys.contains(&r.key.as_str())));
+    for r in &open {
+        assert_eq!(r.thread, "mcp:map", "a map run's reads ask the map's own ticket: {r:?}");
+        let mut args = json!({ "request": r.id, "ref": r.url, "site": r.site });
+        if r.id.starts_with("js-") {
+            let hit = |i: &Value| {
+                let f = &i["fields"];
+                json!({ "id": i["id"], "key": i["key"], "self": i["self"], "fields": { "summary": f["summary"], "status": f["status"] } })
+            };
+            args["issues"] = found.iter().map(|k| hit(&issues[k])).collect();
+            args["isLast"] = json!(whole);
+        } else {
+            args["issue"] = issues[r.key.as_str()].clone();
+        }
+        let out = h.wf("mcp:map", "jira.answer", args).await;
+        assert_eq!(out["status"], "accepted", "{out}");
+    }
+    open.len()
+}
+
+#[tokio::test]
+async fn a_map_run_on_a_connector_only_site_asks_the_maps_ticket_and_advances_on_its_answers() {
+    let h = mapped(8, 2, json!({ "project": "p-widgets", "site": SITE }), false);
+    let [a, b] = ["PROJ-2", "PROJ-3"];
+    let mut issues = std::collections::HashMap::from([
+        (MAP, issue(MAP, &format!("h2. Children\n* {a}\n* {b}\n"), "To Do", "new")),
+        (a, issue(a, &child_text(&[]), "To Do", "new")),
+        (b, issue(b, &child_text(&[a]), "To Do", "new")),
+    ]);
+    h.fake.put(inspan::fake::thread("mcp:map", "running", "2026-12-01T00:00:00Z"));
+    h.wf("mcp:map", "join", json!({ "parent": BOARD, "label": MAP, "role": "ticket", "issue": MAP })).await;
+    let binding = h.app.store.link_get("mcp:map").unwrap().unwrap().binding;
+    let rejoined = inspan::jira_connector::Asker { thread: "mcp:map", binding: Some(binding + 1) };
+    h.app.wf.jira_map_graph(MAP, Some(rejoined)).await.unwrap();
+    assert!(h.app.store.jira_requests().unwrap().is_empty(), "a thread that rejoined as other work is never asked");
+    for _ in 0..3 {
+        h.app.wf.jira_map_graph(MAP, Some("mcp:map".into())).await.unwrap();
+        answer_reads(&h, &issues).await;
+    }
+    let p = preview(&h, MAP).await;
+    assert_eq!(keys(&p["start"]), [a], "{p:#}");
+    result(&start(&h, MAP, &p["membership"]).await);
+    assert_eq!(launched(&h), [a]);
+
+    let ta = join(&h, a).await;
+    issues.insert(a, issue(a, &child_text(&[]), "Done", "done"));
+    hand_off(&h, &ta).await;
+    h.clock.advance_minutes(6);
+    pick(&h).await;
+    assert_eq!(launched(&h), [a], "a requested read never counts as done");
+    assert_eq!(answer_reads(&h, &issues).await, 4, "the refresh asked for the map, its search and each child");
+    pick(&h).await;
+    assert_eq!(launched(&h), [a, b], "the answered reads free B");
+    assert_no_github_writes(&h);
+}
+
+#[tokio::test]
+async fn a_blocker_a_child_gains_after_the_last_refresh_frees_it_only_once_its_ticket_closed() {
+    let h = mapping(8, 2);
+    let [a, b, c] = ["PROJ-2", "PROJ-3", "PROJ-4"];
+    map(&h, &[a, b, c]);
+    for k in [a, b, c] {
+        child(&h, k, &[]);
+    }
+    let p = preview(&h, MAP).await;
+    result(&start(&h, MAP, &p["membership"]).await);
+    assert_eq!(launched(&h), [a, b]);
+    let ta = join(&h, a).await;
+    let tb = join(&h, b).await;
+    put(&h, b, &child_text(&[]), true);
+    pick(&h).await;
+
+    child(&h, c, &[b]);
+    finish(&h, &ta, a).await;
+    h.app.wf.reconcile().await.unwrap();
+    assert_eq!(launched(&h), [a, b], "C's live read names B, done in Jira with its ticket still open");
+
+    hand_off(&h, &tb).await;
+    pick(&h).await;
+    assert_eq!(launched(&h), [a, b, c]);
+}
+
+#[tokio::test]
+async fn a_run_is_done_only_from_a_read_that_began_after_its_last_ticket_closed() {
+    let h = mapping(8, 2);
+    let a = "PROJ-2";
+    map(&h, &[a]);
+    child(&h, a, &[]);
+    let p = preview(&h, MAP).await;
+    result(&start(&h, MAP, &p["membership"]).await);
+    let ta = join(&h, a).await;
+    put(&h, a, &child_text(&[]), true);
+    pick(&h).await;
+
+    child(&h, a, &[]);
+    hand_off(&h, &ta).await;
+    h.app.wf.reconcile().await.unwrap();
+    assert_eq!(runs(&h)[0]["state"], "active", "A was read as done while its ticket was open, then reopened");
+    pick(&h).await;
+    assert_eq!(runs(&h)[0]["state"], "active", "the next read finds A open again");
+
+    put(&h, a, &child_text(&[]), true);
+    pick(&h).await;
+    assert_eq!(runs(&h)[0]["state"], "done");
+}
+
+#[tokio::test]
+async fn a_ticket_another_process_closes_reaches_a_pick_through_the_next_refresh() {
+    let h = mapping(8, 3);
+    let [a, b, _, d, e, ..] = eight(&h);
+    let p = preview(&h, MAP).await;
+    result(&start(&h, MAP, &p["membership"]).await);
+    join(&h, a).await;
+    let tb = join(&h, b).await;
+    put(&h, b, &child_text(&[]), true);
+    pick(&h).await;
+    assert_eq!(launched(&h), [a, b]);
+
+    let mut ln = h.app.store.link_get(&tb).unwrap().unwrap();
+    ln.closed = true;
+    h.app.store.link_save(&ln).unwrap();
+    h.app.wf.refresh_map_runs().await;
+    h.app.wf.board_tick().await.unwrap();
+    assert_eq!(launched(&h), [a, b, d, e], "the refresh saw B's ticket close and made a pick due");
+}
+
+#[tokio::test]
+async fn a_connector_answer_to_a_request_from_before_a_childs_ticket_closed_never_finishes_its_run() {
+    let h = mapped(8, 2, json!({ "project": "p-widgets", "site": SITE }), false);
+    let a = "PROJ-2";
+    let mut issues = std::collections::HashMap::from([
+        (MAP, issue(MAP, &format!("h2. Children\n* {a}\n"), "To Do", "new")),
+        (a, issue(a, &child_text(&[]), "To Do", "new")),
+    ]);
+    h.fake.put(inspan::fake::thread("mcp:map", "running", "2026-12-01T00:00:00Z"));
+    h.wf("mcp:map", "join", json!({ "parent": BOARD, "label": MAP, "role": "ticket", "issue": MAP })).await;
+    for _ in 0..3 {
+        h.app.wf.jira_map_graph(MAP, Some("mcp:map".into())).await.unwrap();
+        answer_reads(&h, &issues).await;
+    }
+    let p = preview(&h, MAP).await;
+    result(&start(&h, MAP, &p["membership"]).await);
+    let ta = join(&h, a).await;
+
+    issues.insert(a, issue(a, &child_text(&[]), "Done", "done"));
+    h.clock.advance_minutes(5);
+    pick(&h).await;
+    let early = h.app.store.jira_requests().unwrap().into_iter().find(|r| r.key == a).expect("the refresh asked for A");
+    hand_off(&h, &ta).await;
+    pick(&h).await;
+    let args = json!({ "request": early.id, "ref": early.url, "site": early.site, "issue": issues[a] });
+    let late = h.wf("mcp:map", "jira.answer", args).await;
+    assert_ne!(late["status"], "accepted", "A was read for a request made while its ticket was open: {late}");
+    assert_eq!(runs(&h)[0]["state"], "active");
+
+    answer_reads(&h, &issues).await;
+    h.app.wf.refresh_map_runs().await;
+    h.app.wf.board_tick().await.unwrap();
+    assert_eq!(runs(&h)[0]["state"], "done", "a read asked for after the ticket closed finishes the run");
+}
+
+#[tokio::test]
+async fn a_refresh_after_a_partial_map_read_still_waits_for_a_child_whose_ticket_is_open() {
+    let h = mapped(8, 2, json!({ "project": "p-widgets", "site": SITE }), false);
+    let [a, b] = ["PROJ-2", "PROJ-3"];
+    let mut issues = std::collections::HashMap::from([
+        (MAP, issue(MAP, &format!("h2. Children\n* {a}\n"), "To Do", "new")),
+        (a, issue(a, &child_text(&[]), "To Do", "new")),
+        (b, issue(b, &child_text(&[]), "To Do", "new")),
+    ]);
+    h.fake.put(inspan::fake::thread("mcp:map", "running", "2026-12-01T00:00:00Z"));
+    h.wf("mcp:map", "join", json!({ "parent": BOARD, "label": MAP, "role": "ticket", "issue": MAP })).await;
+    for _ in 0..3 {
+        h.app.wf.jira_map_graph(MAP, Some("mcp:map".into())).await.unwrap();
+        answer_found(&h, &issues, None, &[b], true).await;
+    }
+    let p = preview(&h, MAP).await;
+    result(&start(&h, MAP, &p["membership"]).await);
+    assert_eq!(launched(&h), [a, b]);
+    let ta = join(&h, a).await;
+    let tb = join(&h, b).await;
+
+    h.clock.advance_minutes(6);
+    pick(&h).await;
+    answer_found(&h, &issues, Some(&[MAP, a]), &[], false).await;
+    pick(&h).await;
+    issues.insert(a, issue(a, &child_text(&[]), "Done", "done"));
+    hand_off(&h, &ta).await;
+    pick(&h).await;
+
+    h.clock.advance_minutes(3);
+    issues.insert(b, issue(b, &child_text(&[]), "Done", "done"));
+    answer_found(&h, &issues, None, &[], false).await;
+    hand_off(&h, &tb).await;
+
+    h.clock.advance_minutes(3);
+    pick(&h).await;
+    answer_found(&h, &issues, Some(&[MAP]), &[b], true).await;
+    pick(&h).await;
+    assert_eq!(runs(&h)[0]["state"], "active", "B was read while its ticket was open, so its read is asked again");
+    answer_found(&h, &issues, None, &[b], true).await;
+    pick(&h).await;
+    assert_eq!(runs(&h)[0]["state"], "done");
+}
+
+async fn run_action(h: &H, action: &str, id: &str) -> Value {
+    result(&h.exec(&format!("async () => wf.flow.{action}({{ run: {id:?} }})")).await)
+}
+
+async fn open_ticket(h: &H, thread: &str, key: &str) {
+    h.fake.put(inspan::fake::thread(thread, "running", "2026-12-01T00:00:00Z"));
+    h.wf(thread, "join", json!({ "parent": BOARD, "label": key, "role": "ticket", "issue": key })).await;
+}
+
+async fn connector_map(h: &H, issues: &std::collections::HashMap<&str, Value>) {
+    open_ticket(h, "mcp:map", MAP).await;
+    for _ in 0..3 {
+        h.app.wf.jira_map_graph(MAP, Some("mcp:map".into())).await.unwrap();
+        answer_reads(h, issues).await;
+    }
+}
+
+#[tokio::test]
+async fn a_resumed_run_asks_again_for_a_child_worked_by_hand_while_it_was_paused() {
+    let h = mapped(8, 2, json!({ "project": "p-widgets", "site": SITE }), false);
+    let a = "PROJ-2";
+    let mut issues = std::collections::HashMap::from([
+        (MAP, issue(MAP, &format!("h2. Children\n* {a}\n"), "To Do", "new")),
+        (a, issue(a, &child_text(&[]), "To Do", "new")),
+    ]);
+    connector_map(&h, &issues).await;
+    let p = preview(&h, MAP).await;
+    let id = result(&start(&h, MAP, &p["membership"]).await)["run"]["id"].as_str().unwrap().to_string();
+    let ta = join(&h, a).await;
+    hand_off(&h, &ta).await;
+    h.clock.advance_minutes(6);
+    pick(&h).await;
+    answer_reads(&h, &issues).await;
+    pick(&h).await;
+    assert_eq!(runs(&h)[0]["state"], "active", "A's ticket closed with A still to do");
+
+    run_action(&h, "pause", &id).await;
+    open_ticket(&h, "mcp:a", a).await;
+    issues.insert(a, issue(a, &child_text(&[]), "Done", "done"));
+    h.clock.advance_minutes(6);
+    for _ in 0..3 {
+        h.app.wf.jira_map_graph(MAP, Some("mcp:map".into())).await.unwrap();
+        answer_reads(&h, &issues).await;
+    }
+    hand_off(&h, "mcp:a").await;
+    run_action(&h, "resume", &id).await;
+    assert_eq!(runs(&h)[0]["state"], "active", "A was read while its hand-made ticket was open");
+    answer_reads(&h, &issues).await;
+    pick(&h).await;
+    assert_eq!(runs(&h)[0]["state"], "done");
+}
+
+#[tokio::test]
+async fn a_child_approved_with_an_open_ticket_after_a_run_closed_is_asked_again_once_it_closes() {
+    let h = mapped(8, 2, json!({ "project": "p-widgets", "site": SITE }), false);
+    let [a, b] = ["PROJ-2", "PROJ-3"];
+    let mut issues = std::collections::HashMap::from([
+        (MAP, issue(MAP, &format!("h2. Children\n* {a}\n"), "To Do", "new")),
+        (a, issue(a, &child_text(&[]), "To Do", "new")),
+        (b, issue(b, &child_text(&[]), "To Do", "new")),
+    ]);
+    connector_map(&h, &issues).await;
+    let p = preview(&h, MAP).await;
+    result(&start(&h, MAP, &p["membership"]).await);
+    let ta = join(&h, a).await;
+    hand_off(&h, &ta).await;
+    h.clock.advance_minutes(6);
+    pick(&h).await;
+    answer_reads(&h, &issues).await;
+    pick(&h).await;
+
+    issues.insert(MAP, issue(MAP, &format!("h2. Children\n* {a}\n* {b}\n"), "To Do", "new"));
+    issues.insert(a, issue(a, &child_text(&[]), "Done", "done"));
+    issues.insert(b, issue(b, &child_text(&[]), "Done", "done"));
+    open_ticket(&h, "mcp:b", b).await;
+    h.clock.advance_minutes(6);
+    pick(&h).await;
+    answer_reads(&h, &issues).await;
+    pick(&h).await;
+    answer_reads(&h, &issues).await;
+    pick(&h).await;
+    let p = preview(&h, MAP).await;
+    result(&start(&h, MAP, &p["membership"]).await);
+    hand_off(&h, "mcp:b").await;
+    assert_eq!(runs(&h)[0]["state"], "active", "B was approved and read while its ticket was open");
+    pick(&h).await;
+    assert_eq!(runs(&h)[0]["state"], "active", "B's read is asked again now that its ticket closed");
+    answer_reads(&h, &issues).await;
+    pick(&h).await;
+    assert_eq!(runs(&h)[0]["state"], "done");
+}
+
+#[tokio::test]
+async fn a_run_resumed_while_an_earlier_refresh_still_reads_its_map_reads_it_again_at_once() {
+    let h = mapping(8, 3);
+    let [a, b, _, d, e, ..] = eight(&h);
+    let p = preview(&h, MAP).await;
+    let id = result(&start(&h, MAP, &p["membership"]).await)["run"]["id"].as_str().unwrap().to_string();
+    join(&h, a).await;
+    let tb = join(&h, b).await;
+    finish(&h, &tb, b).await;
+
+    let release = h.jira.hold_bind_after_next_view(SITE);
+    let wf = h.app.wf.clone();
+    let refresh = tokio::spawn(async move { wf.refresh_map_runs().await });
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while !h.jira.bind_held() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the refresh never read the map");
+    run_action(&h, "pause", &id).await;
+    run_action(&h, "resume", &id).await;
+    assert_eq!(launched(&h), [a, b, d, e], "the resume read the map while the earlier read was held");
+    let before = h.jira.calls().len();
+    h.app.wf.refresh_map_runs().await;
+    assert!(h.jira.calls().len() > before, "the read held from before the pause holds off no later refresh");
+    release.notify_one();
+    refresh.await.unwrap();
+    h.app.wf.reconcile().await.unwrap();
+    assert_eq!(launched(&h), [a, b, d, e]);
+}
+
+#[tokio::test]
+async fn a_run_whose_map_shares_a_child_with_another_run_finishes_once_its_own_children_do() {
+    let h = mapping(8, 3);
+    let [a, b, c, ..] = eight(&h);
+    let p = preview(&h, MAP).await;
+    result(&start(&h, MAP, &p["membership"]).await);
+    assert_eq!(launched(&h), [a, b]);
+
+    let [other, y] = ["PROJ-20", "PROJ-21"];
+    put(&h, c, &format!("Part of {other}"), false);
+    put(&h, y, &format!("Part of {other}"), false);
+    put(&h, other, &format!("h2. Children\n* {y}\n* {c}\n"), false);
+    h.jira.put_backlinks(SITE, other, Vec::new());
+    let p = preview(&h, other).await;
+    result(&start(&h, other, &p["membership"]).await);
+    assert_eq!(launched(&h), [a, b, y]);
+    let ty = join(&h, y).await;
+    put(&h, y, &format!("Part of {other}"), true);
+    hand_off(&h, &ty).await;
+    pick(&h).await;
+    let states: Vec<Value> = runs(&h).iter().map(|r| r["state"].clone()).collect();
+    assert_eq!(states, ["active", "done"], "{c} belongs to the first run, so the second finishes with {y}");
+}
+
+#[tokio::test]
+async fn a_child_another_process_approves_while_its_ticket_is_open_never_finishes_the_run_from_an_earlier_read() {
+    let h = mapping(8, 2);
+    let [a, b] = ["PROJ-2", "PROJ-3"];
+    map(&h, &[a]);
+    child(&h, a, &[]);
+    let p = preview(&h, MAP).await;
+    result(&start(&h, MAP, &p["membership"]).await);
+    let ta = join(&h, a).await;
+
+    map(&h, &[a, b]);
+    put(&h, b, &child_text(&[]), true);
+    open_ticket(&h, "mcp:b", b).await;
+    put(&h, a, &child_text(&[]), true);
+    hand_off(&h, &ta).await;
+    pick(&h).await;
+    assert_eq!(runs(&h)[0]["state"], "active", "B is on the map but not approved");
+
+    let p = preview(&h, MAP).await;
+    let (seq, data) = h.app.store.flow_runs().unwrap().remove(0);
+    let mut run: Value = serde_json::from_str(&data).unwrap();
+    let mut added = run["jira"][0].clone();
+    added["key"] = json!(b);
+    added["url"] = json!(added["url"].as_str().unwrap().replace(a, b));
+    added.as_object_mut().unwrap().retain(|k, _| ["site", "key", "url"].contains(&k.as_str()));
+    run["jira"].as_array_mut().unwrap().push(added);
+    run["membership"] = p["membership"].clone();
+    h.app.store.flow_run_update(seq, &run.to_string()).unwrap();
+    hand_off(&h, "mcp:b").await;
+    assert_eq!(runs(&h)[0]["state"], "active", "the kept read found B's ticket open");
+    pick(&h).await;
+    assert_eq!(runs(&h)[0]["state"], "done");
+}
+
+#[tokio::test]
+async fn a_blocker_whose_ticket_opens_while_its_dependent_launches_holds_the_dependent() {
+    use inspan::fake::{Gate, Rule};
+    let h = mapping(8, 2);
+    let [b, c] = ["PROJ-2", "PROJ-3"];
+    map(&h, &[b, c]);
+    child(&h, b, &[]);
+    child(&h, c, &[b]);
+    let p = preview(&h, MAP).await;
+    result(&start(&h, MAP, &p["membership"]).await);
+    assert_eq!(launched(&h), [b]);
+    let tb = join(&h, b).await;
+    finish(&h, &tb, b).await;
+    h.app.wf.refresh_map_runs().await;
+
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("t3_project_list").call(2).gate(&gate));
+    let (r, ()) = tokio::join!(h.exec("async () => wf.flow.next()"), async {
+        gate.arrived().await;
+        open_ticket(&h, "mcp:again", b).await;
+        gate.release();
+    });
+    let r = result(&r);
+    assert_eq!(launched(&h), [b], "B's ticket opened before C's reservation: {r:#}");
+    hand_off(&h, "mcp:again").await;
+    pick(&h).await;
+    assert_eq!(launched(&h), [b, c]);
 }

@@ -5112,10 +5112,10 @@ impl Wf {
             return Ok(json!({"launch": null, "free": 0, "picked": [], "offered": [],
                              "reason": "the flow is off: the config has no flow launch settings"}));
         };
-        let map_reads = match (maps, cfg.launch) {
+        let mut map_reads = match (maps, cfg.launch) {
             (Some(reads), _) => reads,
             (None, Launch::Off) => crate::map_run::MapReads::default(),
-            (None, _) => self.read_map_runs().await,
+            (None, _) => self.read_map_offers().await,
         };
         let flow_held = self.flow_lock.lock().await;
         if cfg.launch == Launch::Off {
@@ -5222,6 +5222,7 @@ impl Wf {
         let room = self.flow_room()?;
         run_picks.truncate(room);
         let map_room = active.cap_free.min(room - run_picks.len()).min(active.most);
+        map_reads.reads = self.refreshed_maps();
         let (map_picks, mapped) = self.plan_map_runs(&map_reads, map_room, cfg.serialize_file_conflicts)?;
         let queue: Vec<FlowIssue> = view
             .queue

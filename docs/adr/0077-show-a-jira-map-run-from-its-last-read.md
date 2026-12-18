@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: "superseded by ADR 0079 for which reads keep a map run's last read; the rest stands"
 date: 2026-12-17
 ---
 

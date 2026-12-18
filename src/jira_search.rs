@@ -11,6 +11,7 @@ use crate::jira::{
     Bound, Fetched, Gap, JiraRef, MAX_RELATED, NO_TOKEN, Reason, Related, Signing, Target, Verdict, Via, answered_site,
     browse_url, jira_key, related, sign_in,
 };
+use crate::jira_connector::Asker;
 use crate::store::JiraKind;
 use crate::wf::Wf;
 
@@ -255,7 +256,7 @@ impl<'a> Gather<'a> {
 }
 
 impl Wf {
-    pub async fn search_jira_backlinks(&self, map: &JiraRef, asker: Option<&str>) -> Result<JiraSearch> {
+    pub async fn search_jira_backlinks(&self, map: &JiraRef, asker: Option<Asker<'_>>) -> Result<JiraSearch> {
         let scope = Scope::of(map)?;
         let mut seen = self.config.subscribe();
         let config = seen.borrow_and_update().clone();

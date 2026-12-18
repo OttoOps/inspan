@@ -1154,7 +1154,7 @@ It returns:
 | `verdict`, `read`, `search`, `detail` | How complete the graph's reads were. `partial` means a child or a link may be missing. |
 | `slots`, `free` | As for an epic. |
 | `start` | The children it would launch at once. |
-| `wait` | The rest of the run: a child `waiting` on the children that block it and are not done in Jira, named in `on`, or `ready` for a free slot or for a child that touches the same files to finish. |
+| `wait` | The rest of the run: a child `waiting` on the children that block it and are not yet delivered in Jira with their tickets closed, named in `on`, or `ready` for a free slot or for a child that touches the same files to finish. |
 | `skipped` | The children it leaves out, each with `reason` and `why`. |
 | `problems` | The graph's diagnostics: `contradictoryParents`, `unconfirmed`, `unreadable`, `ambiguous`, `selfLink` and `cycle`. |
 
@@ -1165,7 +1165,8 @@ what to do next. A skipped child's `reason` is one of:
 
 | `reason` | The child |
 |---|---|
-| `closed` | Is done in Jira. |
+| `closed` | Is delivered in Jira: its status is one `trackers.jira.<KEY>.terminal.delivered` names, or without `terminal`, one in Jira's done category ([terminal statuses](config.md#terminal-statuses)). |
+| `dropped` | Is dropped in Jira: its status is one `trackers.jira.<KEY>.terminal.dropped` names. |
 | `running` | Has a board ticket or a pending launch, matched by site and key. |
 | `inRun` | Is a child of another open map run. |
 | `unapproved` | Not among the children the map's run approved: it joined the map later, or another run held it when the run started. A later start from a fresh preview takes it in. |
@@ -1176,12 +1177,16 @@ what to do next. A skipped child's `reason` is one of:
 | `cycle` | Is in a dependency cycle with other children. |
 | `external` | Is blocked by an issue outside the map. A run never settles that blocker, so it holds the child until the link is dropped or the blocker joins the map. |
 | `blockerUnread` | Is blocked by an issue the preview could not read. |
+| `blockerDropped` | Is blocked by a child that is dropped in Jira, so the run never starts it until a person [settles it](#resolving-a-map-runs-children). |
 | `unconfirmed` | Is claimed by the map (listed, a subtask, or linked as its child) but names no parent. |
 
 The plan counts slots, `maxTicketsTotal`, `maxActiveWork` and older active
 runs as an epic preview does. With `flow.serializeFileConflicts`, a child
 whose Flow `Touches` overlap a child with a ticket, or a child it starts, waits
-as `ready`. A blocking child counts as done only when its read is `complete`.
+as `ready`. A blocking child frees the children it blocks only when its read
+is `complete`, its status means delivered, and it has no open board ticket or
+pending launch; until then they wait on it, and `why` marks a blocker whose
+ticket is all that is left.
 A child depends only on children and blockers its own read names, so a held
 child holds the children that wait on it. While the map has an open run, the
 preview plans as that run: with its slots, its approved children and the
@@ -1225,31 +1230,64 @@ and launches each child in `start` through
 `wf.launchTicket` with the child's browse URL, the map's browse URL as
 `parentIssue` and the T3 project `trackers.jira` maps the key to. Before each
 launch it reads the child from Jira again, and it skips the child when the
-read is not `complete` or Jira says it is done, when the child no longer
+read is not `complete` or Jira says it is delivered or dropped, when the child no longer
 names the map as its only parent, when it names a blocker it can't resolve, a
 blocker outside the map, or
-one that is not done in Jira or no longer names the map as its only parent, when the run launched it already, when another ticket or launch holds
+one that is not delivered in Jira or no longer names the map as its only parent, when the run launched it already, when another ticket or launch holds
 it, when a plan from the current board would hold it (a file conflict
 included), when the run's children with tickets fill its slots, when
 `maxTicketsTotal` or `maxActiveWork` has no room, or when `flow.launch` has
 turned `off`. The launch's reservation checks the run's slots again. A launch
-T3 did not confirm counts as launched. While `flow.launch` is on, each flow
-pick reads every active or paused map run's map again, up to four at once and
-within 20 seconds for all of them (a map not read by then waits a pass), and
-launches the children an active run frees, after the GitHub runs, with the
-room they leave. A child waits until every child
-that blocks it is done in Jira, so one branch of the map moves while another
-waits. A map run turns `done` once a read in full shows the map's membership
-matching the run's approval and every approved child still in the map is done
-in Jira and has no open ticket.
+T3 did not confirm counts as launched.
+
+The service refreshes each active map run's map in the background
+([ADR 0079](https://github.com/OttoOps/inspan/blob/main/docs/adr/0079-refresh-jira-map-runs-in-the-background-and-release-on-delivery.md)).
+On each watcher pass it starts a read of every active run's map that has no
+read under way and was last read at least a minute ago, up to four maps at
+once, each with up to 10 minutes to finish. The run keeps the graph the read
+returns, and drops it when the read fails, so a run whose map Jira won't
+answer for launches nothing. When a refresh changes what the run's plan reads,
+or which of its children had an open ticket when the read began, the service
+picks at once. Each flow pick plans every active map run from the graph its
+last refresh kept, if that is at most 30 minutes old, and reads no run's map,
+so a map that takes minutes to read still advances and GitHub picks don't
+wait for it. A pick reads Jira only for a child it is about to launch, the
+blockers that child names, and, within 20 seconds, the map of each open run
+card that offers a map run. It launches the children a run frees after
+the GitHub runs, with the room they leave. A start keeps the graph it read.
+A pause or a cancel drops the run's graph, a read under way while it is
+paused never lands, and a resume reads the map again at once, even while an
+earlier read is still under way, so picks plan nothing for the run until that
+read lands. The service also reads each paused run's map on the same schedule,
+only for the [run list](#a-jira-map-run-in-wfflowruns) and without asking an
+agent. After a restart, a run waits
+for its first refresh, and an inspan process that runs no watcher leaves map
+runs to the service. A child waits until every child that blocks it is
+delivered in Jira and has no open ticket, so one branch of the map moves
+while another waits. A map run turns `done` once a read in full, begun after
+every approved child's ticket closed, shows the map's membership matching the
+run's approval and every approved child still in the map delivered or dropped
+in Jira. The first refresh that finds no approved child with an open ticket
+drops the answers agents stored for those children and the read requests
+still open for them, and drops them again once a child that drop left out
+joins or a child a read in full left off the map comes back, so the run turns `done` only on reads made after the last ticket
+closed. A read that finds an approved child's ticket open never finishes the
+run, and a pause, resume or cancel starts the rule over.
 
 A map run writes nothing to GitHub: it opts nothing in and moves no Status.
 Its children each launch once: a child whose ticket closed while Jira still
 has it open stays `stalled`, and one whose launch failed stays
 `launchFailed`. The map's own board ticket is the run's watcher and holds no
-slot. The start asks no agent to read through a Jira connector, so on a site
-the service reaches only that way, a run advances only from answers an agent
-stored in the last five minutes. `wf.flow.pause`, `wf.flow.resume` and
+slot. The start asks no agent to read through a Jira connector. A refresh
+reads on behalf of the map's open board ticket, so on a site the service
+reaches only through a connector, that ticket's agent gets a
+[read request](#wfjiraanswer) for each ticket whose stored answer is over five
+minutes old, and the run advances as it answers. A refresh asks no
+thread that has rejoined as other work since it found the ticket, and the
+service refuses an answer from a thread that has rejoined since it was asked,
+and drops a request still queued for it. A map with no open board
+ticket asks no one, so its run advances only from answers an agent stored in
+the last five minutes. `wf.flow.pause`, `wf.flow.resume` and
 `wf.flow.cancel` take its `id`, and a cancel adds or removes no label and
 writes nothing to Jira. The board API's `POST /api/flow/runs/preview` and
 `POST /api/flow/runs` accept a Jira map in `epic` too
@@ -1290,17 +1328,48 @@ changes the same files as a running child or one the next pick launches has
 `running` child under `blocked` while its ticket holds an open blocker or
 gate card.
 
-The run list plans each child from the map's last read, by a flow pick or a
+The run list plans each child from the map's last read, by a refresh or a
 start, against the board as it is now. A child's ticket closing or a new gate
 card on it shows at once, while its Jira state is as old as that read. An
 approved child missing from a read that was not complete is `skipped` as
-`unread`, since the run can't tell whether it is still in the map. A pick
-reads active map runs before paused ones, and the cache drops a read that
-started before the one it already keeps. The cache keeps reads in memory for
-the open map runs and the finished ones the run list shows. After a restart,
-until a pick reads the map again, a child with an open ticket shows
+`unread`, since the run can't tell whether it is still in the map. The
+refresh reads paused runs' maps for the run list too, and the cache drops a
+read that started before the one it already keeps. The cache keeps reads in
+memory for the open map runs and the finished ones the run list shows. After a
+restart, until a refresh reads the map again, a child with an open ticket shows
 `running`, one whose launch failed `launchFailed`, a done run's children
 `done`, and every other child `skipped` with `reason: "unread"`.
+
+#### Resolving a map run's children
+
+A run finishes only when every approved child has an outcome, so a child it
+holds keeps the run open until someone settles it. What to do depends on why
+it is held:
+
+- **Skipped for something in Jira** (`unread`, `parents`, `unresolved`,
+  `cycle`, `external`, `blockerUnread`, `unconfirmed`): fix what `why` names
+  in Jira. The next refresh plans the child again.
+- **Not approved** (`unapproved`): preview the map again and start it with
+  the new `membership`.
+- **Cancelled work:** move the child to a status `terminal.dropped` names. It
+  then counts as finished without freeing the children it blocks, which hold
+  as `blockerDropped`. Drop the link to start them without that work, or
+  move them to a dropped status too. Without `terminal`, Jira's done category
+  is the only end, so a cancelled ticket in that category counts as
+  delivered and frees the children it blocks; name your dropped statuses to
+  stop that.
+- **Done in Jira, ticket still open:** the children it blocks wait for the
+  ticket. Hand off or settle the ticket once its work is in.
+- **Ticket closed, Jira still open** (`stalled`), or a failed launch
+  (`launchFailed`): the run never launches it again. Finish the work by hand,
+  for example with `wf.launchTicket` on the child's browse URL, and move it to
+  a delivered status, or move it to a dropped status.
+- **Reopened work:** a child that leaves a terminal status is open again at
+  the next refresh. A reopened blocker holds the children it blocks that have
+  not launched, and leaves a launched one running. A reopened child the run
+  never launched starts once it is ready; one it launched before is
+  `stalled`. A run that is already `done` stays done: start the map again
+  from a fresh preview to run what reopened.
 
 #### An epic's own ticket
 

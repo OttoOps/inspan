@@ -5,6 +5,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use crate::board::{BOARD, Own, Tracker, jira_origin, parse_launch_issue};
+use crate::config::{Outcome, TrackersConfig};
 use crate::flow::OPT_IN_RUNNING;
 use crate::flow_git::{TargetPath, clean_exact_repo_path, normalize_repo_path, overlap_paths};
 use crate::flow_run::{RUN_CONFLICT_WHY, RUN_READY, RUN_SKIPPED, RUN_STALLED, RUN_START, RUN_WAITING, STALLED_WHY};
@@ -13,8 +14,6 @@ use crate::jira_map::{Diagnostic, JiraMapGraph, MapChild, Problem, Reading};
 use crate::map_run::MapMember;
 use crate::store::{Link, Pending};
 use crate::wf::Wf;
-
-const DONE: &str = "done";
 
 pub fn is_jira_map(raw: &str) -> bool {
     parse_launch_issue(raw.trim()).is_some_and(|i| i.tracker == Tracker::Jira)
@@ -90,6 +89,7 @@ pub(crate) struct MapInputs<'a> {
     pub unrouted: Option<&'a HashMap<JiraRef, String>>,
     pub room: usize,
     pub serialize: bool,
+    pub trackers: &'a TrackersConfig,
 }
 
 fn id_of(c: &MapChild) -> JiraRef {
@@ -128,8 +128,11 @@ fn whole(c: &MapChild) -> bool {
     c.read.verdict == Verdict::Complete && c.read.gaps.is_empty()
 }
 
-pub(crate) fn done(c: &MapChild) -> bool {
-    whole(c) && c.status.as_ref().and_then(|s| s.category.as_deref()).is_some_and(|cat| cat.eq_ignore_ascii_case(DONE))
+pub(crate) fn outcome(c: &MapChild, trackers: &TrackersConfig) -> Outcome {
+    if !whole(c) {
+        return Outcome::Open;
+    }
+    trackers.outcome(&c.site, &c.key, c.status.as_ref())
 }
 
 struct Index<'a> {
@@ -227,8 +230,13 @@ impl<'a> Index<'a> {
             );
             return skip("unread", why);
         }
-        if done(c) {
-            return skip("closed", "Done in Jira".to_string());
+        match outcome(c, inputs.trackers) {
+            Outcome::Delivered => return skip("closed", "Done in Jira".to_string()),
+            Outcome::Dropped => {
+                let status = c.status.as_ref().map_or("", |s| s.name.as_str());
+                return skip("dropped", format!("Dropped in Jira ({status})"));
+            }
+            Outcome::Open => {}
         }
         if let Some(failed) = member.and_then(|m| m.failed.as_deref()) {
             return skip("launchFailed", format!("Its launch failed, so the run leaves it out: {failed}"));
@@ -270,20 +278,34 @@ impl<'a> Index<'a> {
             let why = format!("Held by its blockers: {}", parts.join("; "));
             return Some(entry(c, RUN_SKIPPED, Some(reason), self.names(outside), why));
         }
-        let open: Vec<&JiraRef> = self
-            .blockers
-            .get(&id)
-            .map(Vec::as_slice)
-            .unwrap_or_default()
-            .iter()
-            .filter(|b| !self.members.get(*b).is_some_and(|m| done(m)))
-            .collect();
-        if !open.is_empty() {
-            let on = self.names(open.iter().copied());
-            let why = format!("Waits on {}", on.join(", "));
-            return Some(entry(c, RUN_WAITING, None, on, why));
+        let (mut open, mut closing, mut dropped) = (Vec::new(), Vec::new(), Vec::new());
+        for b in self.blockers.get(&id).map(Vec::as_slice).unwrap_or_default() {
+            match self.members.get(b).map(|m| outcome(m, inputs.trackers)) {
+                Some(Outcome::Delivered) if !inputs.ticketed.contains(&ticket_ref(b)) => {}
+                Some(Outcome::Delivered) => closing.push(b),
+                Some(Outcome::Dropped) => dropped.push(b),
+                _ => open.push(b),
+            }
         }
-        None
+        if !dropped.is_empty() {
+            let on = self.names(dropped.iter().copied());
+            let why = format!(
+                "Held by {}, dropped in Jira, so its run never starts it; drop the link to start it without that \
+                 work, or move it to a dropped status too",
+                on.join(", ")
+            );
+            return Some(entry(c, RUN_SKIPPED, Some("blockerDropped"), on, why));
+        }
+        if open.is_empty() && closing.is_empty() {
+            return None;
+        }
+        let waits: Vec<String> = open
+            .iter()
+            .map(|b| self.named(b))
+            .chain(closing.iter().map(|b| format!("{} (done in Jira, its ticket still open)", self.named(b))))
+            .collect();
+        let on = self.names(open.iter().chain(&closing).copied());
+        Some(entry(c, RUN_WAITING, None, on, format!("Waits on {}", waits.join(", "))))
     }
 
     fn excluded(&self) -> Vec<MapEntry> {

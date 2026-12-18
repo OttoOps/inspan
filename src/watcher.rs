@@ -49,6 +49,7 @@ pub fn spawn(app: Arc<App>) -> tokio::task::JoinHandle<()> {
             if let Err(e) = app.wf.board_tick().await {
                 tracing::warn!("board pass failed: {}", app.t3.redact(format!("{e:#}")));
             }
+            app.wf.spawn_map_refreshes();
             let wf = app.wf.clone();
             if let Err(e) = tokio::task::spawn_blocking(move || wf.refresh_skills()).await {
                 tracing::warn!("skills check failed: {e}");

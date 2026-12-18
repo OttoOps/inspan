@@ -1637,6 +1637,7 @@ pub(crate) struct RunCap {
     pub(crate) run: String,
     pub(crate) members: HashSet<crate::jira::JiraRef>,
     pub(crate) slots: usize,
+    pub(crate) blockers: Vec<crate::jira::JiraRef>,
 }
 
 impl<'a> Prelaunch<'a> {
@@ -5713,7 +5714,14 @@ impl Wf {
         }
         if let Some(cap) = run_cap {
             let (links, pending) = self.store.open_links_and_pending()?;
-            if self.ticketed_jira(&links, &pending).intersection(&cap.members).count() >= cap.slots {
+            let ticketed = self.ticketed_jira(&links, &pending);
+            if let Some(b) = cap.blockers.iter().find(|b| ticketed.contains(b)) {
+                return Ok(Err(Unreserved::Launching(format!(
+                    "it waits on {} (done in Jira, its ticket still open)",
+                    b.key
+                ))));
+            }
+            if ticketed.intersection(&cap.members).count() >= cap.slots {
                 return Ok(Err(Unreserved::Launching(format!("every slot of flow run {} is in use", cap.run))));
             }
         }
