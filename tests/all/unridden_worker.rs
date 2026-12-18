@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use futures_util::FutureExt;
 use inspan::config::Config;
 use inspan::decide::{Decide, DecideError, DecisionProvider, DecisionsConfig, Query, Verdict};
 use inspan::typesafe::Client;
@@ -205,22 +206,28 @@ async fn busy_timeout_and_unsupported_answers_return_to_the_caller_with_no_hoste
     assert!(e.to_string().contains("2 to 200 options"), "{e}");
     assert_eq!(lines(f, "requests.jsonl").len(), sent, "a request the model can't take is never sent");
 
+    let first = f.h.app.wf.decide(ask());
+    tokio::pin!(first);
+    assert!(first.as_mut().now_or_never().is_none());
+    let busy = f.h.app.wf.decide(ask()).now_or_never().expect("a busy worker answers at once");
+    assert_eq!(busy.unwrap_err(), DecideError::Busy, "one decision at a time");
+    first.await.unwrap();
+    assert_eq!(lines(f, "requests.jsonl").len(), sent + 1, "the busy call never reached the worker");
+
     control(f, json!({ "delayMs": 3000 }));
     let began = Instant::now();
     let short = Decide { deadline: Some(Duration::from_millis(300)), ..ask() };
     assert_eq!(f.h.app.wf.decide(short).await.unwrap_err(), DecideError::Timeout);
     assert!(began.elapsed() < Duration::from_secs(2), "the call kept its budget: {:?}", began.elapsed());
 
-    control(f, json!({ "delayMs": 3000 }));
-    let app = f.h.app.clone();
-    let slow = tokio::spawn(async move { app.wf.decide(ask()).await });
-    until_requests(f, lines(f, "requests.jsonl").len() + 1).await;
-    let began = Instant::now();
-    assert_eq!(f.h.app.wf.decide(ask()).await.unwrap_err(), DecideError::Busy, "one decision at a time");
-    assert!(began.elapsed() < Duration::from_millis(300), "a busy worker answers at once");
-    slow.await.unwrap().unwrap();
-
-    let usage = f.h.app.wf.api_usage("unridden", None).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let usage = loop {
+        let usage = f.h.app.wf.api_usage("unridden", None).unwrap();
+        if usage.outcomes.contains_key("timeout") || Instant::now() >= deadline {
+            break usage;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
     for (outcome, n) in [("busy", 1), ("unsupported", 1), ("timeout", 1), ("ok", 1)] {
         assert_eq!(usage.outcomes.get(outcome), Some(&n), "{outcome}: {:?}", usage.outcomes);
     }
