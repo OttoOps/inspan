@@ -3656,3 +3656,206 @@ mod app_author {
         save.await.unwrap().unwrap();
     }
 }
+
+const HISTORY_FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/web/src/api/fixtures/dispatch-history.json");
+
+fn history(h: &H) -> Value {
+    h.app.wf.snapshot().unwrap()["history"].clone()
+}
+
+async fn board_ticket(h: &H, thread_id: &str, minute: i64, args: Value) {
+    h.clock.set(&at(minute));
+    h.fake.put(thread(thread_id, "idle", T0));
+    let mut join = json!({"parent": BOARD, "role": "ticket"});
+    join.as_object_mut().unwrap().extend(args.as_object().unwrap().clone());
+    h.wf(thread_id, "join", join).await;
+}
+
+fn ids(history: &Value) -> Vec<String> {
+    history["events"].as_array().unwrap().iter().map(|e| e["id"].as_str().unwrap().to_string()).collect()
+}
+
+async fn merged_then_two_started() -> H {
+    let h = setup(merge_and_deploy());
+    ticket_and_worker(&h, "1/2", Some(pr_format())).await;
+    open_pr(&h, HEAD, GOOD, &["src/lib.rs"]);
+    assert_eq!(pr_event(&h, ready(HEAD)).await["status"], "gated");
+    h.app.wf.reconcile().await.unwrap();
+    h.clock.set(&at(70));
+    h.github.update_pr(REPO, 7, json!({"state": "MERGED", "mergeCommit": {"oid": MOVED}, "mergedAt": at(66)}));
+    h.app.wf.reconcile().await.unwrap();
+    h.clock.set(&at(72));
+    h.app.wf.reconcile().await.unwrap();
+    board_ticket(
+        &h,
+        "mcp:t2",
+        75,
+        json!({"label": "widgets#42", "issue": "acme/widgets#42", "parentIssue": "acme/widgets#40"}),
+    )
+    .await;
+    board_ticket(&h, "mcp:t3", 80, json!({"label": "widgets#43", "issue": "acme/widgets#43"})).await;
+    h.clock.set(&at(85));
+    h.wf("mcp:t3", "send", json!({"kind": "handoff", "body": "done"})).await;
+    h
+}
+
+#[tokio::test]
+async fn history_counts_one_observed_merge_then_two_ticket_starts() {
+    let h = merged_then_two_started().await;
+
+    let got = history(&h);
+
+    assert_eq!(got["status"], "complete", "{got:#}");
+    assert_eq!(got["merges"], json!({"total": 1, "shown": 1}));
+    assert_eq!(got["starts"], json!({"total": 2, "shown": 2}));
+    assert_eq!(got["truncated"], false);
+    assert_eq!(ids(&got), ["start:mcp:t3", "start:mcp:t2", "merge:github:acme/widgets#7"]);
+    let merge = &got["events"][2];
+    assert_eq!(merge["observedAt"], at(70), "the first observation, not the repeated delivery at :72");
+    assert_eq!(merge["mergedAt"], at(66), "the forge's merge time stays separate");
+    assert_eq!(merge["pr"]["reference"], "acme/widgets#7");
+    assert_eq!(merge["tickets"][0]["thread"], TICKET);
+    assert_eq!(merge["tickets"][0]["label"], "widgets#41");
+    assert_eq!(merge["tickets"][0]["initiative"], Value::Null, "no parent was recorded, so none is guessed");
+    let finished = &got["events"][0];
+    assert_eq!(finished["tickets"][0]["done"], true, "a finished ticket still started in the hour");
+    assert_eq!(got["events"][1]["tickets"][0]["initiative"], "acme/widgets#40");
+
+    let mut text = serde_json::to_string_pretty(&got).unwrap();
+    text.push('\n');
+    if std::env::var_os("INSPAN_WRITE_BINDINGS").is_some() {
+        std::fs::create_dir_all(std::path::Path::new(HISTORY_FIXTURE).parent().unwrap()).unwrap();
+        std::fs::write(HISTORY_FIXTURE, &text).unwrap();
+    } else {
+        let want = std::fs::read_to_string(HISTORY_FIXTURE).unwrap_or_default();
+        assert!(
+            want == text,
+            "web/src/api/fixtures/dispatch-history.json no longer matches the Rust history; regenerate it with \
+             `INSPAN_WRITE_BINDINGS=1 cargo test --test all history_counts`"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_merge_replayed_after_the_hour_stays_expired() {
+    let h = merged_then_two_started().await;
+    h.clock.set(&at(131));
+    h.app.wf.reconcile().await.unwrap();
+    h.app.store.merge_seen(REPO, 7, &at(131), Some(&at(66)), &[TICKET]).unwrap();
+    h.app.store.merge_seen("Acme/Widgets", 7, &at(131), None, &["mcp:t2"]).unwrap();
+
+    let got = history(&h);
+
+    assert_eq!(got["merges"], json!({"total": 0, "shown": 0}), "{got:#}");
+    assert_eq!(got["starts"], json!({"total": 2, "shown": 2}));
+    h.clock.set(&at(141));
+    assert_eq!(history(&h)["starts"]["total"], 0);
+}
+
+#[tokio::test]
+async fn history_keys_merges_by_forge_repo_and_number() {
+    let h = setup(merge_and_deploy());
+    h.app.wf.reconcile().await.unwrap();
+    h.clock.set(&at(61));
+    h.app.wf.reconcile().await.unwrap();
+    let store = &h.app.store;
+    store.merge_seen("acme/widgets", 7, &at(50), None, &[]).unwrap();
+    store.merge_seen("acme/gadgets", 7, &at(51), None, &[]).unwrap();
+    store.merge_seen("gitlab.example/acme/widgets", 7, &at(52), None, &[]).unwrap();
+    store.merge_seen("ACME/Widgets", 7, &at(53), None, &[]).unwrap();
+
+    let got = history(&h);
+
+    assert_eq!(got["merges"]["total"], 3, "{got:#}");
+    assert_eq!(
+        ids(&got),
+        ["merge:gitlab:gitlab.example/acme/widgets#7", "merge:github:acme/gadgets#7", "merge:github:acme/widgets#7"]
+    );
+    assert_eq!(got["events"][0]["pr"]["forge"], "gitlab");
+    assert_eq!(got["events"][2]["observedAt"], at(50));
+}
+
+#[tokio::test]
+async fn history_keeps_standalone_merges_and_marks_missing_tickets() {
+    let h = setup(merge_and_deploy());
+    h.app.wf.reconcile().await.unwrap();
+    h.clock.set(&at(61));
+    h.app.wf.reconcile().await.unwrap();
+    h.app.store.merge_seen(REPO, 8, &at(55), Some(&at(54)), &[]).unwrap();
+    h.app.store.merge_seen(REPO, 9, &at(56), None, &["mcp:gone", BOARD]).unwrap();
+
+    let got = history(&h);
+
+    let events = got["events"].as_array().unwrap();
+    assert_eq!(events.len(), 2, "{got:#}");
+    assert_eq!(
+        events[0]["tickets"],
+        json!([{"thread": "mcp:gone", "missing": true, "label": null, "issue": null,
+        "part": null, "initiative": null, "done": false}])
+    );
+    assert_eq!(events[1]["tickets"], json!([]), "a merge with no ticket stays as a standalone event");
+}
+
+#[tokio::test]
+async fn history_bounds_details_but_keeps_totals_honest() {
+    let h = setup(merge_and_deploy());
+    h.app.wf.reconcile().await.unwrap();
+    h.clock.set(&at(61));
+    h.app.wf.reconcile().await.unwrap();
+    for n in 0..55 {
+        h.app.store.merge_seen(REPO, 100 + n, &at(5 + n as i64), None, &[]).unwrap();
+    }
+
+    let got = history(&h);
+
+    assert_eq!(got["merges"], json!({"total": 55, "shown": 50}), "{}", got["merges"]);
+    assert_eq!(got["truncated"], true);
+    assert_eq!(got["events"].as_array().unwrap().len(), 50);
+    assert_eq!(got["events"][0]["pr"]["number"], 154, "the newest are shown");
+}
+
+#[tokio::test]
+async fn history_tells_empty_partial_and_unavailable_apart() {
+    let h = setup(merge_and_deploy());
+    let fresh = history(&h);
+    assert_eq!(fresh["status"], "partial", "{fresh:#}");
+    assert_eq!(fresh["gaps"], json!([{"kind": "recording", "since": null}, {"kind": "watcher", "since": null}]));
+
+    h.app.wf.reconcile().await.unwrap();
+    let young = history(&h);
+    assert_eq!(young["status"], "partial");
+    assert_eq!(young["gaps"], json!([{"kind": "recording", "since": T0}]));
+
+    h.clock.set(&at(61));
+    h.app.wf.reconcile().await.unwrap();
+    let empty = history(&h);
+    assert_eq!(empty["status"], "complete", "{empty:#}");
+    assert_eq!((empty["merges"]["total"].clone(), empty["starts"]["total"].clone()), (json!(0), json!(0)));
+
+    h.clock.set(&at(120));
+    let stale = history(&h);
+    assert_eq!(stale["status"], "partial", "no merge check for an hour");
+    assert_eq!(stale["gaps"], json!([{"kind": "watcher", "since": at(61)}]));
+
+    let conn = rusqlite::Connection::open(h.app.store.path()).unwrap();
+    conn.execute_batch("DROP TABLE merges_seen").unwrap();
+    let state = h.app.wf.snapshot().unwrap();
+    assert_eq!(state["history"]["status"], "unavailable", "{:#}", state["history"]);
+    assert!(state["history"]["error"].as_str().unwrap().contains("merges_seen"));
+    assert_eq!(state["history"]["events"], json!([]));
+    assert!(state["cards"].is_array(), "the rest of the board still loads");
+}
+
+#[tokio::test]
+async fn a_merge_that_predates_tracking_is_not_recent_movement() {
+    let h = setup(merge_and_deploy());
+    h.clock.set(&at(30));
+    ticket_and_worker(&h, "1/2", Some(pr_format())).await;
+    open_pr(&h, HEAD, GOOD, &["src/lib.rs"]);
+    pr_event(&h, opened(HEAD)).await;
+    h.github.update_pr(REPO, 7, json!({"state": "MERGED", "mergeCommit": {"oid": HEAD}, "mergedAt": at(-600)}));
+
+    h.app.wf.reconcile().await.unwrap();
+
+    assert_eq!(history(&h)["merges"]["total"], 0, "{:#}", history(&h));
+}

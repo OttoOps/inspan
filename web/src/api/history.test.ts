@@ -1,0 +1,87 @@
+import { describe, expect, it } from "vitest";
+import { filterCtx, matches, NO_FILTER, historyDesc } from "../filter/match";
+import { boardState, dispatchHistory } from "../test/fixtures";
+import fixture from "./fixtures/dispatch-history.json";
+import type { DispatchHistory } from "./generated/DispatchHistory";
+import type { HistoryEvent } from "./generated/HistoryEvent";
+import { liveHistory } from "./history";
+
+const RUST = fixture as DispatchHistory;
+const AS_OF = Date.parse(RUST.asOf);
+const min = (n: number) => n * 60_000;
+
+function merge(n: number, observedAt: string): HistoryEvent {
+  return {
+    id: `merge:github:acme/widgets#${n}`,
+    kind: "merge",
+    observedAt,
+    mergedAt: null,
+    pr: { forge: "github", repo: "acme/widgets", number: n, reference: `acme/widgets#${n}`, url: `https://github.com/acme/widgets/pull/${n}` },
+    tickets: [],
+    repo: "acme/widgets",
+    project: null,
+  };
+}
+
+describe("the Rust dispatch history contract", () => {
+  it("reads one observed merge followed by two ticket starts", () => {
+    const live = liveHistory(RUST, AS_OF);
+
+    expect(live.status).toBe("complete");
+    expect(live.merges).toEqual({ count: 1, exact: true });
+    expect(live.starts).toEqual({ count: 2, exact: true });
+    expect(live.events.map((e) => e.kind)).toEqual(["start", "start", "merge"]);
+    const m = live.events[2];
+    expect(m?.observedAt).not.toBe(m?.mergedAt);
+    expect(m?.pr?.reference).toBe("acme/widgets#7");
+    expect(live.events[0]?.tickets[0]?.done).toBe(true);
+  });
+
+  it("expires each event an hour after inspan observed it, without another push", () => {
+    const merged = Date.parse(RUST.events[2]!.observedAt);
+
+    const after = liveHistory(RUST, merged + min(60) + 1000);
+
+    expect(after.merges).toEqual({ count: 0, exact: true });
+    expect(after.starts).toEqual({ count: 2, exact: true });
+    expect(liveHistory(RUST, AS_OF + min(60) + 1000).events).toEqual([]);
+  });
+});
+
+describe("liveHistory", () => {
+  it("tells an empty hour, partial history and an unavailable read apart", () => {
+    expect(liveHistory(dispatchHistory(), Date.parse("2026-12-01T10:00:00Z"))).toMatchObject({ status: "complete", merges: { count: 0, exact: true } });
+    const young = dispatchHistory({ status: "partial", gaps: [{ kind: "recording", since: "2026-12-01T09:30:00Z" }] });
+    expect(liveHistory(young, Date.parse("2026-12-01T10:00:00Z")).status).toBe("partial");
+    expect(liveHistory(young, Date.parse("2026-12-01T10:31:00Z")).status).toBe("complete");
+    const watcher = dispatchHistory({ status: "partial", gaps: [{ kind: "watcher", since: null }] });
+    expect(liveHistory(watcher, Date.parse("2026-12-01T11:00:00Z")).status).toBe("partial");
+    const down = liveHistory(dispatchHistory({ status: "unavailable", error: "store read failed" }), Date.parse("2026-12-01T10:00:00Z"));
+    expect(down).toMatchObject({ status: "unavailable", merges: { count: 0, exact: false }, error: "store read failed" });
+    expect(liveHistory(undefined, 0).status).toBe("unavailable");
+  });
+
+  it("keeps totals honest while details are truncated", () => {
+    const shown = Array.from({ length: 50 }, (_, i) => merge(200 - i, `2026-12-01T09:${String(59 - i).padStart(2, "0")}:00Z`));
+    const h = dispatchHistory({ merges: { total: 55, shown: 50 }, truncated: true, events: shown });
+    const t0 = Date.parse(h.asOf);
+
+    expect(liveHistory(h, t0).merges).toEqual({ count: 55, exact: true });
+    expect(liveHistory(h, t0 + min(5)).merges).toEqual({ count: 55, exact: false });
+    expect(liveHistory(h, t0 + min(10) + 1000).merges).toEqual({ count: 49, exact: true });
+    expect(liveHistory(h, t0).truncated).toBe(true);
+  });
+});
+
+describe("historyDesc", () => {
+  it("applies the board's project and text filters", () => {
+    const ctx = filterCtx(boardState(), new Set());
+    const e = RUST.events[2]!;
+    const other = merge(9, RUST.events[2]!.observedAt);
+
+    expect(matches(historyDesc(e, ctx), { ...NO_FILTER, projects: new Set(["acme/widgets"]) }, ctx.known)).toBe(true);
+    expect(matches(historyDesc({ ...other, repo: "acme/gadgets" }, ctx), { ...NO_FILTER, projects: new Set(["acme/widgets"]) }, ctx.known)).toBe(false);
+    expect(matches(historyDesc(e, ctx), { ...NO_FILTER, q: "widgets#41" }, ctx.known)).toBe(true);
+    expect(matches(historyDesc(other, ctx), { ...NO_FILTER, q: "widgets#41" }, ctx.known)).toBe(false);
+  });
+});

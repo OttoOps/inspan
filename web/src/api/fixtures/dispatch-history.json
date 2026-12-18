@@ -1,0 +1,87 @@
+{
+  "status": "complete",
+  "windowMins": 60,
+  "from": "2026-11-17T12:25:00Z",
+  "asOf": "2026-11-17T13:25:00Z",
+  "recordedSince": "2026-11-17T12:00:00Z",
+  "observedThrough": "2026-11-17T13:12:00Z",
+  "gaps": [],
+  "merges": {
+    "total": 1,
+    "shown": 1
+  },
+  "starts": {
+    "total": 2,
+    "shown": 2
+  },
+  "truncated": false,
+  "events": [
+    {
+      "id": "start:mcp:t3",
+      "kind": "start",
+      "observedAt": "2026-11-17T13:20:00Z",
+      "mergedAt": null,
+      "pr": null,
+      "tickets": [
+        {
+          "thread": "mcp:t3",
+          "missing": false,
+          "label": "widgets#43",
+          "issue": "acme/widgets#43",
+          "part": null,
+          "initiative": null,
+          "done": true
+        }
+      ],
+      "repo": null,
+      "project": null
+    },
+    {
+      "id": "start:mcp:t2",
+      "kind": "start",
+      "observedAt": "2026-11-17T13:15:00Z",
+      "mergedAt": null,
+      "pr": null,
+      "tickets": [
+        {
+          "thread": "mcp:t2",
+          "missing": false,
+          "label": "widgets#42",
+          "issue": "acme/widgets#42",
+          "part": null,
+          "initiative": "acme/widgets#40",
+          "done": false
+        }
+      ],
+      "repo": null,
+      "project": null
+    },
+    {
+      "id": "merge:github:acme/widgets#7",
+      "kind": "merge",
+      "observedAt": "2026-11-17T13:10:00Z",
+      "mergedAt": "2026-11-17T13:06:00Z",
+      "pr": {
+        "forge": "github",
+        "repo": "acme/widgets",
+        "number": 7,
+        "reference": "acme/widgets#7",
+        "url": "https://github.com/acme/widgets/pull/7"
+      },
+      "tickets": [
+        {
+          "thread": "mcp:ticket",
+          "missing": false,
+          "label": "widgets#41",
+          "issue": null,
+          "part": null,
+          "initiative": null,
+          "done": false
+        }
+      ],
+      "repo": "acme/widgets",
+      "project": null
+    }
+  ],
+  "error": null
+}

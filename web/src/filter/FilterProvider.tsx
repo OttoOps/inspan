@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { cardInstance } from "../api/board";
+import type { HistoryEvent } from "../api/generated/HistoryEvent";
 import type { NewIssueView } from "../api/generated/NewIssueView";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { FeedEntry, SettledItem } from "../panes/activity";
@@ -16,6 +17,7 @@ import {
   extOf,
   feedDesc,
   filterCtx,
+  historyDesc,
   filtering,
   groupMatches,
   matches,
@@ -83,6 +85,7 @@ export interface BoardFilter {
   newIssue(i: NewIssueView): boolean;
   flowIssue(i: FlowIssueLike, phase: readonly string[]): boolean;
   feed(f: FeedEntry): boolean;
+  history(e: HistoryEvent): boolean;
   settled(it: SettledItem): boolean;
   count(n: number, total: number): number | string;
 }
@@ -101,7 +104,7 @@ export function flowIssueDesc(i: FlowIssueLike, phase: readonly string[]): Desc 
 }
 
 function everything(on: boolean, filter: Filter): BoardFilter {
-  return { on, filter, sig: "", card: yes, ticket: yes, ticketWith: yes, pr: yes, group: yes, newIssue: yes, flowIssue: yes, feed: yes, settled: yes, count: (n, total) => shownCount(n, total, on) };
+  return { on, filter, sig: "", card: yes, ticket: yes, ticketWith: yes, pr: yes, group: yes, newIssue: yes, flowIssue: yes, feed: yes, history: yes, settled: yes, count: (n, total) => shownCount(n, total, on) };
 }
 
 export function useBoardFilter(): BoardFilter {
@@ -130,6 +133,7 @@ export function useBoardFilter(): BoardFilter {
       newIssue: (i) => matches(newDesc(i), filter, ctx.known),
       flowIssue: (i, phase) => matches(flowIssueDesc(i, phase), filter, ctx.known),
       feed: (f) => matches(feedDesc(f, ctx), filter, ctx.known),
+      history: (e) => matches(historyDesc(e, ctx), filter, ctx.known),
       settled: (it) => matches(settledDesc(it), filter, ctx.known),
       count: (n, total) => shownCount(n, total, true),
     };

@@ -1,5 +1,6 @@
 import type { BoardState } from "../api/generated/BoardState";
 import type { FlowView } from "../api/generated/FlowView";
+import type { HistoryEvent } from "../api/generated/HistoryEvent";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import type { FeedEntry, SettledItem } from "../panes/activity";
@@ -219,6 +220,17 @@ export function feedDesc(f: FeedEntry, ctx: FilterCtx): Desc {
     place: placeOf(f) ?? placeOf(t),
     phase: ticketPhase(f.ticket, ctx) ?? known,
     text: [f.label, f.kind, f.head, f.repo, record(f.project)?.title, f.ticketLabel, f.ticketTitle, t?.label, t?.title, t?.humanTitle, t?.issueTitle],
+  };
+}
+
+export function historyDesc(e: HistoryEvent, ctx: FilterCtx): Desc {
+  const known = e.tickets.find((t) => !t.missing);
+  const t = known ? (ctx.tix.get(known.thread) ?? ctx.settled.get(known.thread)) : undefined;
+  const refs = e.tickets.flatMap((r) => [r.label, r.issue, r.initiative]);
+  return {
+    place: placeOf(e) ?? placeOf(t),
+    phase: ticketPhase(known?.thread, ctx) ?? (known?.done ? "done" : null),
+    text: [e.kind, e.pr?.reference, e.pr ? `#${e.pr.number}` : null, e.repo, record(e.project)?.title, ...refs, t?.title, t?.humanTitle, t?.issueTitle],
   };
 }
 

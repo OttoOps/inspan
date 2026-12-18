@@ -27,6 +27,7 @@ pub mod contexts;
 pub mod decide;
 pub mod desktop;
 mod detach;
+pub mod dispatch_history;
 pub mod doctor;
 pub mod drain;
 pub mod drift;
