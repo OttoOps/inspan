@@ -3633,7 +3633,7 @@ impl Wf {
             && let Some(loose) = card.loose_pr.clone()
         {
             drop(g);
-            return self.answer_loose_card(&card, &loose, text, want).await;
+            return Box::pin(self.answer_loose_card(&card, &loose, text, want)).await;
         }
         let ticket = card
             .ticket
@@ -4502,6 +4502,198 @@ impl Wf {
         };
         if let Some((source, target)) = mapped {
             return match pick_project_strict(projects, &target) {
+                ProjectPick::One(p) => Ok(ProjectMatch::Found(p)),
+                ProjectPick::Ambiguous(projects) => {
+                    Ok(ProjectMatch::Ambiguous { wanted: target, source: Some(source), projects })
+                }
+                ProjectPick::Missing => Ok(ProjectMatch::MappedMissing { source, wanted: target }),
+            };
+        }
+        if had_unavailable { Ok(ProjectMatch::OriginUnavailable) } else { Ok(ProjectMatch::Missing) }
+    }
+
+    /// Match a single T3 project for an issue/PR, rejecting ambiguity whenever multiple active
+    /// projects match at the winning precedence level (exact origin, canonical GitHub origin,
+    /// repository identity fallback, or configured host mapping).
+    pub(crate) async fn find_unique_project(&self, issue: &Issue) -> Result<ProjectMatch> {
+        let projects = self.projects().await?;
+        let mut origins = std::collections::HashMap::new();
+        self.find_unique_project_cached(issue, &projects, &mut origins).await
+    }
+
+    pub(crate) async fn find_unique_project_cached(
+        &self,
+        issue: &Issue,
+        projects: &[Value],
+        origins: &mut std::collections::HashMap<String, Origin>,
+    ) -> Result<ProjectMatch> {
+        let mut had_unavailable = false;
+        if matches!(issue.tracker, Tracker::Github | Tracker::Gitlab)
+            && let Some(host) = issue.host.as_deref()
+        {
+            let issue_web_port = issue.url().and_then(web_port);
+            let mut exact_matches: Vec<Value> = Vec::new();
+            let mut origin_states: Vec<(Option<String>, bool)> = Vec::with_capacity(projects.len());
+            for p in projects {
+                let lookup = match p["workspaceRoot"].as_str().filter(|s| !s.is_empty()) {
+                    Some(root) => {
+                        if let Some(cached) = origins.get(root) {
+                            cached.clone()
+                        } else {
+                            let fresh = self.remotes.origin_lookup(root).await;
+                            origins.insert(root.to_string(), fresh.clone());
+                            fresh
+                        }
+                    }
+                    None => Origin::Absent,
+                };
+                match lookup {
+                    Origin::Url(url) => {
+                        let parsed = parse_remote(&url);
+                        let port_ok = match (issue_web_port, web_port(&url)) {
+                            (Some(a), Some(b)) => a == b,
+                            _ => true,
+                        };
+                        if let Some(remote) = parsed.as_ref()
+                            && port_ok
+                            && remote.host.eq_ignore_ascii_case(host)
+                            && remote.path.eq_ignore_ascii_case(&issue.scope)
+                        {
+                            exact_matches.push(p.clone());
+                        }
+                        let block_fallback = parsed.is_some() || remote_authority_host(&url).is_some();
+                        let gh_origin = (port_ok
+                            && parsed.as_ref().is_some_and(|r| r.host.eq_ignore_ascii_case("github.com")))
+                        .then(|| parsed.unwrap().path);
+                        origin_states.push((gh_origin, block_fallback));
+                    }
+                    Origin::Unavailable => {
+                        had_unavailable = true;
+                        origin_states.push((None, true));
+                    }
+                    Origin::Absent => origin_states.push((None, false)),
+                }
+            }
+            if exact_matches.len() > 1 {
+                return Ok(ProjectMatch::Ambiguous {
+                    wanted: issue.scope.clone(),
+                    source: None,
+                    projects: exact_matches,
+                });
+            }
+            if let Some(p) = exact_matches.into_iter().next() {
+                return Ok(ProjectMatch::Found(p));
+            }
+            if issue.tracker == Tracker::Github
+                && host.eq_ignore_ascii_case("github.com")
+                && issue_web_port.is_none_or(|p| p == 443)
+            {
+                let mut verified_target: Option<Option<String>> = None;
+                let cached_target = self.canonical_github_repo(&issue.scope);
+                let mut canon_matches: Vec<Value> = Vec::new();
+                for (p, (gh_origin, _)) in projects.iter().zip(&origin_states) {
+                    if let Some(path) = gh_origin.as_deref()
+                        && self.canonical_github_repo(path).eq_ignore_ascii_case(&cached_target)
+                    {
+                        let target = if self.has_github_repo_alias(&issue.scope) {
+                            match &verified_target {
+                                Some(t) => t.clone(),
+                                None => match self.verify_github_repo_canonical(&issue.scope).await {
+                                    Ok(t) => {
+                                        verified_target = Some(t.clone());
+                                        t
+                                    }
+                                    Err(_) => {
+                                        had_unavailable = true;
+                                        continue;
+                                    }
+                                },
+                            }
+                        } else {
+                            Some(issue.scope.clone())
+                        };
+                        let Some(target) = target else { continue };
+                        match self.verify_github_repo_canonical(path).await {
+                            Ok(Some(fresh)) if fresh.eq_ignore_ascii_case(&target) => {
+                                canon_matches.push(p.clone());
+                            }
+                            Ok(_) => {}
+                            Err(_) => had_unavailable = true,
+                        }
+                    }
+                }
+                if canon_matches.len() > 1 {
+                    return Ok(ProjectMatch::Ambiguous {
+                        wanted: issue.scope.clone(),
+                        source: None,
+                        projects: canon_matches,
+                    });
+                }
+                if let Some(p) = canon_matches.into_iter().next() {
+                    return Ok(ProjectMatch::Found(p));
+                }
+                let mut id_matches: Vec<Value> = Vec::new();
+                for (p, (_, block_fallback)) in projects.iter().zip(origin_states) {
+                    if block_fallback {
+                        continue;
+                    }
+                    if let ProjectGithubRepo::Github(repo) = project_identity_github_repo(p) {
+                        if repo.eq_ignore_ascii_case(&issue.scope) {
+                            id_matches.push(p.clone());
+                            continue;
+                        }
+                        if self.canonical_github_repo(&repo).eq_ignore_ascii_case(&cached_target) {
+                            let target = if self.has_github_repo_alias(&issue.scope) {
+                                match &verified_target {
+                                    Some(t) => t.clone(),
+                                    None => match self.verify_github_repo_canonical(&issue.scope).await {
+                                        Ok(t) => {
+                                            verified_target = Some(t.clone());
+                                            t
+                                        }
+                                        Err(_) => {
+                                            had_unavailable = true;
+                                            continue;
+                                        }
+                                    },
+                                }
+                            } else {
+                                Some(issue.scope.clone())
+                            };
+                            let Some(target) = target else { continue };
+                            match self.verify_github_repo_canonical(&repo).await {
+                                Ok(Some(fresh)) if fresh.eq_ignore_ascii_case(&target) => {
+                                    id_matches.push(p.clone());
+                                }
+                                Ok(_) => {}
+                                Err(_) => had_unavailable = true,
+                            }
+                        }
+                    }
+                }
+                if id_matches.len() > 1 {
+                    return Ok(ProjectMatch::Ambiguous {
+                        wanted: issue.scope.clone(),
+                        source: None,
+                        projects: id_matches,
+                    });
+                }
+                if let Some(p) = id_matches.into_iter().next() {
+                    return Ok(ProjectMatch::Found(p));
+                }
+            }
+        }
+        let cfg = self.config();
+        let mapped = match issue.tracker {
+            Tracker::Gitlab => issue.host.as_deref().and_then(|h| {
+                cfg.trackers
+                    .host_project(h)
+                    .map(|(k, target)| (format!("trackers.hosts.{}", field::segment(k)), target.to_string()))
+            }),
+            _ => None,
+        };
+        if let Some((source, target)) = mapped {
+            return match pick_project_strict(projects.to_vec(), &target) {
                 ProjectPick::One(p) => Ok(ProjectMatch::Found(p)),
                 ProjectPick::Ambiguous(projects) => {
                     Ok(ProjectMatch::Ambiguous { wanted: target, source: Some(source), projects })
@@ -8823,7 +9015,7 @@ impl Wf {
         if let Err(e) = self.resume_launches().await {
             tracing::warn!("resuming unconfirmed launches failed: {e:#}");
         }
-        if let Err(e) = self.reconcile_pending_loose_fixes().await {
+        if let Err(e) = Box::pin(self.reconcile_pending_loose_fixes()).await {
             tracing::warn!("reconciling pending loose PR fix launches failed: {e:#}");
         }
         if let Err(e) = self.reconcile_map_runs().await {
