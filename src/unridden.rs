@@ -1539,20 +1539,15 @@ impl Manager {
         Ok(())
     }
 
-    /// Checks that `name` in the models folder is free for `a`: empty, a file inspan wrote, or a file that already
-    /// holds `a`. Answers true for the last, which stays where it is.
-    async fn clear_way(&self, job: &Job, rec: &Record, name: &str, a: &Artifact) -> Result<bool, Stop> {
+    async fn clear_way(&self, job: &Job, rec: &Record, name: &str, a: &Artifact) -> Result<(), Stop> {
         let to = self.model_path(name);
         match std::fs::symlink_metadata(&to) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(e) => return Err(anyhow::Error::from(e).context(format!("reading {}", to.display())).into()),
             Ok(_) => {}
         }
-        if self.written(rec, &to) {
-            return Ok(false);
-        }
-        if holds(job, &to, a.size, &a.sha256).await? {
-            return Ok(true);
+        if self.written(rec, &to) || holds(job, &to, a.size, &a.sha256).await? {
+            return Ok(());
         }
         Err(Stop::Failed(anyhow!(
             "{} is in the way, and inspan did not put it there. Move it elsewhere and install again.",
@@ -1639,13 +1634,10 @@ impl Manager {
             if job.cancelled() {
                 return Err(Stop::Cancelled);
             }
-            if self.clear_way(job, rec, &f.name, a).await? {
-                let _ = std::fs::remove_file(from);
-            } else {
-                std::fs::rename(from, &to).with_context(|| format!("moving {} to {}", a.id, to.display()))?;
-                moved.push(Moved { to: to.clone(), from: from.clone(), stamp: stamp(&to) });
-            }
+            self.clear_way(job, rec, &f.name, a).await?;
+            std::fs::rename(from, &to).with_context(|| format!("moving {} to {}", a.id, to.display()))?;
             let placed_stamp = stamp(&to);
+            moved.push(Moved { to: to.clone(), from: from.clone(), stamp: placed_stamp.clone() });
             placed.push(FileRecord {
                 file: f.name.clone(),
                 sha256: a.sha256.clone(),
