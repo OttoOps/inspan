@@ -85,7 +85,7 @@ Chosen option 1.
 - **Shards count as host memory.** A model's memory need is the
   Unridden-measured GPU need plus its shards on a Mac, where the two share
   unified memory, and its shards alone on Linux. Inspan now reads physical
-  memory on Linux too (`sysconf`), and refuses before anything downloads
+  memory on Linux too, with `sysconf`, and refuses before anything downloads
   when that need plus 8 GiB is more than the machine has. A Linux model with
   no shards has no install-time check, as before, and counts as fitting when
   Settings suggests a model that fits. At start, the cgroup check counts every
