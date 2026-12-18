@@ -794,6 +794,17 @@ async fn a_rejoin_to_the_same_key_on_another_jira_site_drops_the_held_wake() {
 }
 
 #[tokio::test]
+async fn a_rejoin_naming_the_same_jira_issue_by_its_url_keeps_the_held_wake() {
+    let h = H::new();
+    let first = json!({"label": "w", "issue": "PROJ-41"});
+    let rejoin = json!({"label": "w", "issue": "https://acme.atlassian.net/browse/PROJ-41"});
+    hold_a_wake_then_rejoin(&h, first, rejoin).await;
+    h.wf(TICKET, "reply", json!({"to": WORKER, "body": "fresh: PROJ-41 again"})).await;
+    let msg = h.last_message();
+    assert!(msg.contains("stale: merge #41") && msg.contains("fresh: PROJ-41 again"), "{msg}");
+}
+
+#[tokio::test]
 async fn a_rejoin_that_continues_the_task_keeps_its_held_wake() {
     let h = H::new();
     let issue = json!({"label": "w", "issue": "acme/widgets#41"});

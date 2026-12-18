@@ -1106,6 +1106,7 @@ pub struct HistoryRead {
 pub struct Tell<'a> {
     pub from: &'a str,
     pub to: &'a str,
+    pub to_binding: Option<i64>,
     pub kind: &'a str,
     pub body: &'a str,
 }
@@ -4212,8 +4213,8 @@ impl Store {
             Some(t) => {
                 let handle = Self::msg_insert(&tx, t.from, t.to, t.kind, t.body, at)?;
                 tx.execute(
-                    "INSERT INTO outbox (to_id, text, handle, queued) VALUES (?1, ?2, ?3, ?4)",
-                    params![t.to, text(&handle), handle, at],
+                    "INSERT INTO outbox (to_id, text, handle, queued, to_binding) VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![t.to, text(&handle), handle, at, t.to_binding],
                 )?;
                 Some(handle)
             }
@@ -4993,8 +4994,9 @@ impl Store {
         drop_stale(&tx, old)?;
         if moved_binding.is_some() {
             drop_stale(&tx, new)?;
+            tx.execute("DELETE FROM meta WHERE key = ?1", [task_binding_key(new)])?;
             tx.execute(
-                "INSERT OR REPLACE INTO meta (key, value) SELECT ?2, value FROM meta WHERE key = ?1",
+                "UPDATE meta SET key = ?2 WHERE key = ?1",
                 params![task_binding_key(old), task_binding_key(new)],
             )?;
         }
@@ -5391,8 +5393,8 @@ impl Store {
         }
         let handle = Self::msg_insert(&tx, tell.from, tell.to, tell.kind, tell.body, at)?;
         tx.execute(
-            "INSERT INTO outbox (to_id, text, handle, queued) VALUES (?1, ?2, ?3, ?4)",
-            params![tell.to, text(&handle), handle, at],
+            "INSERT INTO outbox (to_id, text, handle, queued, to_binding) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![tell.to, text(&handle), handle, at, tell.to_binding],
         )?;
         self.commit(tx)?;
         Ok(Some(handle))
@@ -9283,7 +9285,7 @@ mod tests {
         let item = WaitingItem { id: "a1".into(), text: "gate".into(), from: None, link: None, at: "t".into() };
         service.waiting_insert("board", &item, Some(&serde_json::json!({"kind": "gate"}))).unwrap();
         let seq = service.waiting_data("board", false).unwrap()[0].3;
-        let tell = || Tell { from: "board", to: "mcp:t1", kind: "reply", body: "asks" };
+        let tell = || Tell { from: "board", to: "mcp:t1", to_binding: None, kind: "reply", body: "asks" };
         let push = |id: &'static str| {
             move |asked: &mut Vec<Value>| {
                 asked.push(serde_json::json!({"id": id, "text": id, "at": "t"}));
@@ -9376,7 +9378,7 @@ mod tests {
         let item = WaitingItem { id: "b1".into(), text: "t".into(), from: None, link: None, at: "T".into() };
         store.waiting_insert("board", &item, None).unwrap();
         let seq = store.waiting_data("board", false).unwrap()[0].3;
-        let tell = || Some(Tell { from: "board", to: "mcp:t1", kind: "reply", body: "no run" });
+        let tell = || Some(Tell { from: "board", to: "mcp:t1", to_binding: None, kind: "reply", body: "no run" });
         store.set_fault(Some(store.writes() + 1));
         let close = || drop(store.waiting_resolve_telling("board", seq, "closed", "t", tell(), |h| h.to_string()));
         assert!(crash_of(close).is_some());
@@ -9944,6 +9946,23 @@ mod tests {
                 at,
             })
             .unwrap();
+    }
+
+    #[test]
+    fn a_moved_link_replaces_the_destinations_task_threshold_and_leaves_none_behind() {
+        let store = Store::open_memory().unwrap();
+        let mut source = worker_link();
+        source.child = "source".into();
+        source.binding = 1;
+        store.link_save(&source).unwrap();
+        store.meta_set(&task_binding_key("fork"), "3").unwrap();
+        store.outbox_push_routed("source", Some(1), "held", "m1", "t", false).unwrap();
+        move_activity_ticket(&store, "source", "fork", "2026-11-17T12:00:05Z");
+        store.outbox_push_routed("fork", Some(1), "fresh", "m2", "t", false).unwrap();
+        assert!(store.outbox_stale_ids_to("fork").unwrap().is_empty());
+        assert_eq!(store.outbox_all().unwrap().len(), 2);
+        store.outbox_push_routed("source", Some(1), "rejoined", "m3", "t", false).unwrap();
+        assert!(store.outbox_stale_ids_to("source").unwrap().is_empty());
     }
 
     fn migrate_activity(store: &Store) -> Vec<i64> {

@@ -1649,7 +1649,10 @@ impl Wf {
                         && o.role == link.role
                         && (a.launch_id.as_ref().is_none_or(|id| Some(id) == o.launch_id.as_ref())
                             || o.launch_id == link.launch_id)
-                        && crate::board::identities_compatible(&o.identity, &link.identity)
+                        && crate::board::identities_compatible(
+                            &Identity { issue: None, ..o.identity.clone() },
+                            &Identity { issue: None, ..link.identity.clone() },
+                        )
                         && match (task_of(o), task_of(&link)) {
                             (Some(was), Some(now)) => same_issue(was, now),
                             _ => o.label == link.label,
