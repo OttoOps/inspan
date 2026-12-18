@@ -2261,7 +2261,20 @@ fn flow_issues(st: &GhState, query: &str, variables: &Value) -> Value {
     let start: usize = variables["after"].as_str().and_then(|c| c.parse().ok()).unwrap_or(0);
     let size = if st.issue_page == 0 { 100 } else { st.issue_page };
     let end = (start + size).min(matching.len());
-    let nodes: Vec<Value> = matching[start.min(end)..end].iter().map(|i| full_issue_node(st, i)).collect();
+    let nodes: Vec<Value> = matching[start.min(end)..end]
+        .iter()
+        .map(|i| {
+            let mut node = full_issue_node(st, i);
+            if want_state == "CLOSED"
+                && let Some(obj) = node.as_object_mut()
+            {
+                // Match closed_issues! projection: closed sibling queries do not select PR connections.
+                obj.remove("closedByPullRequestsReferences");
+                obj.remove("timelineItems");
+            }
+            node
+        })
+        .collect();
     let name = matching
         .first()
         .and_then(|i| i["nameWithOwner"].as_str())

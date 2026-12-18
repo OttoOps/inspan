@@ -1644,6 +1644,7 @@ pub(crate) struct Prelaunch<'a> {
     require_open: bool,
     map_guard: Option<crate::store::MapLaunchGuard>,
     client_request_id: Option<String>,
+    flow_card: Option<(i64, String)>,
 }
 
 pub(crate) struct RunCap {
@@ -1670,7 +1671,12 @@ impl<'a> Prelaunch<'a> {
             require_open: false,
             map_guard: None,
             client_request_id: None,
+            flow_card: None,
         }
+    }
+
+    pub(crate) fn for_flow_card(self, seq: i64, resolution: String) -> Self {
+        Self { flow_card: Some((seq, resolution)), ..self }
     }
 
     pub(crate) fn with_map_guard(self, guard: crate::store::MapLaunchGuard, client_request_id: String) -> Self {
@@ -5277,6 +5283,7 @@ impl Wf {
                 pre.require_open,
                 pre.map_guard,
                 pre.client_request_id,
+                pre.flow_card,
             )
             .await?
         {
@@ -5517,6 +5524,7 @@ impl Wf {
                 None,
                 None,
                 false,
+                None,
                 None,
                 None,
             )
@@ -5853,6 +5861,7 @@ impl Wf {
         require_open: bool,
         map_guard: Option<crate::store::MapLaunchGuard>,
         preset_request_id: Option<String>,
+        flow_card: Option<(i64, String)>,
     ) -> Result<std::result::Result<(tokio::sync::MutexGuard<'a, ()>, String, String, Launching<'a>), Unreserved>> {
         let params = self.config().link_params("overseer", "ticket")?;
         let lock_guard = self.lock.lock().await;
@@ -5936,6 +5945,12 @@ impl Wf {
             if let Some(why) = self.evaluate_live_open_prs_locked(snap, expected_issue_id, own.claim, &[])? {
                 return Ok(Err(Unreserved::OpenPr(why)));
             }
+            if let Some((seq, ref resolution)) = flow_card {
+                if !self.store.waiting_resolve_seq(BOARD, seq, Some(resolution), &self.now())? {
+                    return Ok(Err(Unreserved::CardGone));
+                }
+                self.changed();
+            }
             (lock_guard, label)
         } else {
             if let Some(iss) = issue
@@ -5950,6 +5965,12 @@ impl Wf {
                     .await
             {
                 return Ok(Err(Unreserved::TargetChanged { why, node_moved }));
+            }
+            if let Some((seq, ref resolution)) = flow_card {
+                if !self.store.waiting_resolve_seq(BOARD, seq, Some(resolution), &self.now())? {
+                    return Ok(Err(Unreserved::CardGone));
+                }
+                self.changed();
             }
             (lock_guard, label)
         };
@@ -10820,6 +10841,7 @@ mod tests {
                     None,
                     None,
                     false,
+                    None,
                     None,
                     None,
                 )

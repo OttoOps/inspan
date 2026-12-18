@@ -5527,6 +5527,71 @@ async fn manual_launch_status_guard_defers_when_pr_check_sees_different_issue_no
 }
 
 #[tokio::test]
+async fn manual_launch_status_guard_stops_when_issue_closes_before_open_pr_read() {
+    let h = flowing(2);
+    h.github.set_planning_statuses(REPO, &["Backlog", "Todo", "In progress", "In review", "Done", "Not planned"]);
+    issue(&h, REPO, 45, &[], 1);
+
+    let gate = Gate::new();
+    h.github.fault(Rule::on("flowReserveOpenPrs").call(1).gate(&gate));
+    let (r, ()) = within("issue closes between issueStatus and open-PR check", async {
+        tokio::join!(h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#45' })"), async {
+            gate.arrived().await;
+            h.github.update_issue(REPO, 45, json!({"state": "CLOSED"}));
+            gate.release();
+        })
+    })
+    .await;
+    let r = result(&r);
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(r["issueStatus"]["set"], false, "{r}");
+    assert_eq!(r["issueStatus"]["reason"], "closed", "{r}");
+    assert!(
+        !h.github.operations().iter().any(|op| op == "setIssueStatus"),
+        "must not write setIssueStatus after issue confirmed closed: {:?}",
+        h.github.operations()
+    );
+}
+
+#[tokio::test]
+async fn dismissing_flow_card_after_reservation_does_not_fail_dispatch_or_skip_status() {
+    let cfg = Config::from_value(json!({
+        "flow": {
+            "repos": [REPO],
+            "optIn": {"label": FLOW},
+            "maxTickets": 1,
+            "launch": "ask",
+            "serializeFileConflicts": false
+        }
+    }))
+    .unwrap();
+    let h = H::build(Vec::new(), cfg);
+    h.github.add_repo(REPO);
+    h.github.set_planning_statuses(REPO, &["Backlog", "Todo", "In progress", "In review", "Done", "Not planned"]);
+    h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
+    h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
+    issue(&h, REPO, 1, &[FLOW], 1);
+
+    let card_id = next(&h).await["picked"][0]["card"].as_str().unwrap().to_string();
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_launch").call(1).gate(&gate));
+    let (ans, dismissed) = within("dismissing card after reservation while harness launch is in flight", async {
+        tokio::join!(h.app.wf.answer(&card_id, "launch"), async {
+            gate.arrived().await;
+            let d = h.app.wf.dismiss(&card_id).await;
+            gate.release();
+            d
+        })
+    })
+    .await;
+
+    assert!(dismissed.is_err(), "card must already be consumed atomically at reservation: {dismissed:?}");
+    let out = ans.unwrap();
+    assert_eq!(out["launched"]["ok"], true, "{out}");
+    assert_eq!(out["launched"]["issueStatus"]["status"], "In progress", "{out}");
+}
+
+#[tokio::test]
 async fn live_conflict_check_retires_a_previewing_card_when_a_pick_sees_a_blocker() {
     let h = serialized_flow_with_running_ticket(2, "ask").await;
     let id = next(&h).await["picked"][0]["card"].as_str().unwrap().to_string();
