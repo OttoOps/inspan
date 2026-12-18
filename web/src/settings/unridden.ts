@@ -96,6 +96,16 @@ export function refusedLine(e: unknown, folder: string): Line {
   return { text, tone: "bad" };
 }
 
+export function downloadLine(m: UnriddenModel): string {
+  return m.shards.length ? `about ${size(m.size)} in ${m.shards.length + 1} files` : `about ${size(m.size)}`;
+}
+
+export function removeLine(m: UnriddenModel): string {
+  const keep = "since inspan wrote it or still matches its sha256";
+  if (!m.shards.length) return `Remove ${m.name}? Inspan stops the worker if it runs this model and deletes the ${size(m.size)} model file it recorded, as long as the file is unchanged ${keep}.`;
+  return `Remove ${m.name}? Inspan stops the worker if it runs this model and deletes the ${m.shards.length + 1} model files it recorded, ${size(m.size)} in all, each as long as it is unchanged ${keep}. A file another installed model still uses stays.`;
+}
+
 export function room(m: UnriddenModel, free: number | null): string {
   if (m.installed && m.required === 0) return "None: it is installed.";
   if (free !== null && m.required > free) return `${size(m.required)}, and ${size(free)} is free.`;

@@ -13,7 +13,7 @@ use inspan::server;
 use inspan::t3::BoxFut;
 use inspan::unridden::{Host, JobStage, Manager, Probe, Refused};
 use inspan::unridden_pins::{
-    Artifact, Flavor, GIB, LINUX_X64, MACOS_ARM64, MACOS_X64, Manifest, Model, Runtime, Worker,
+    Artifact, Flavor, GEMMA_API_MODEL, GIB, LINUX_X64, MACOS_ARM64, MACOS_X64, Manifest, Model, Runtime, Shard, Worker,
 };
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -27,6 +27,7 @@ enum Mode {
     Corrupt,
     CutAt(usize),
     Hold,
+    Slow(u64),
 }
 
 #[derive(Default)]
@@ -86,6 +87,16 @@ async fn serve(State(release): State<Arc<Release>>, req: Request) -> Response {
                 Err(std::io::Error::other("cut"))
             });
             Body::from_stream(futures_util::StreamExt::chain(head, cut))
+        }
+        Mode::Slow(ms) => {
+            let (head, tail) = body.split_at(body.len() / 2);
+            let first = futures_util::stream::iter(vec![Ok::<_, std::io::Error>(Bytes::from(head.to_vec()))]);
+            let tail = Bytes::from(tail.to_vec());
+            let rest = futures_util::stream::once(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+                Ok(tail)
+            });
+            Body::from_stream(futures_util::StreamExt::chain(first, rest))
         }
         Mode::Hold => {
             let head = Bytes::from(body[..body.len() / 2].to_vec());
@@ -162,6 +173,8 @@ env > \"$UV_PROJECT_ENVIRONMENT/env\"
 ";
 
 const INTEL_MAC: &str = "Apple Silicon (macos-arm64) only";
+pub(crate) const PAIR_API: &str = "local-pair-unridden-v1";
+pub(crate) const ENGRAM: &str = "pair-engram.gguf_file";
 
 pub(crate) struct Fixture {
     pub(crate) h: H,
@@ -171,6 +184,8 @@ pub(crate) struct Fixture {
     pub(crate) manifest: Manifest,
     small: Vec<u8>,
     large: Vec<u8>,
+    pub(crate) pair: Vec<u8>,
+    pub(crate) engram: Vec<u8>,
 }
 
 impl Fixture {
@@ -179,6 +194,16 @@ impl Fixture {
     }
 
     pub(crate) async fn with(config: Config) -> Fixture {
+        Fixture::build(config, false).await
+    }
+
+    /// The fixture with a third model, `pair`, whose primary GGUF needs a shard beside it and that answers as
+    /// [`PAIR_API`].
+    pub(crate) async fn sharded(config: Config) -> Fixture {
+        Fixture::build(config, true).await
+    }
+
+    async fn build(config: Config, sharded: bool) -> Fixture {
         let h = H::build(Vec::new(), config);
         let (release, base) = release_host().await;
         let source = tarball(&[("unridden-c/uv.lock", b"lock", false)], &["unridden-c"]);
@@ -195,6 +220,8 @@ impl Fixture {
         let (cpu, cuda, metal) = (worker(true), worker(false), worker(true));
         let small: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
         let large: Vec<u8> = (0..300_000u32).map(|i| (i % 241) as u8).collect();
+        let pair: Vec<u8> = (0..150_000u32).map(|i| (i % 239) as u8).collect();
+        let engram: Vec<u8> = (0..250_000u32).map(|i| (i % 233) as u8).collect();
         let art = |id: &str, path: &str, bytes: &[u8]| {
             release.put(path, bytes.to_vec());
             Artifact {
@@ -240,24 +267,45 @@ impl Fixture {
                 Model {
                     id: "small".into(),
                     name: "Small".into(),
+                    api_model: GEMMA_API_MODEL.into(),
                     file: "small.gguf".into(),
                     hardware: "any".into(),
                     metal_hardware: "metal small".into(),
                     metal_memory: 6 * GIB,
                     artifact: art("model-small", "/small.gguf", &small),
+                    shards: Vec::new(),
                 },
                 Model {
                     id: "large".into(),
                     name: "Large".into(),
+                    api_model: GEMMA_API_MODEL.into(),
                     file: "large.gguf".into(),
                     hardware: "any".into(),
                     metal_hardware: "metal large".into(),
                     metal_memory: 18 * GIB,
                     artifact: art("model-large", "/large.gguf", &large),
+                    shards: Vec::new(),
                 },
             ],
             refused: vec![(MACOS_X64.into(), format!("Unridden publishes its macOS worker for {INTEL_MAC}; Rosetta"))],
         };
+        let mut manifest = manifest;
+        if sharded {
+            manifest.models.push(Model {
+                id: "pair".into(),
+                name: "Pair".into(),
+                api_model: PAIR_API.into(),
+                file: "pair.gguf".into(),
+                hardware: "any".into(),
+                metal_hardware: "metal pair".into(),
+                metal_memory: 4 * GIB,
+                artifact: art("model-pair", "/pair.gguf", &pair),
+                shards: vec![Shard {
+                    file: ENGRAM.into(),
+                    artifact: art("model-pair-engram", "/pair-engram.gguf_file", &engram),
+                }],
+            });
+        }
         let host = Arc::new(FakeHost {
             probe: Mutex::new(Probe {
                 platform: LINUX_X64.into(),
@@ -268,13 +316,13 @@ impl Fixture {
                 compute: None,
                 free: Some(u64::MAX),
                 macos: None,
-                memory: None,
+                memory: sharded.then_some(64 * GIB),
             }),
             gpus: Mutex::new(None),
         });
         h.app.wf.set_unridden(Manager::with(h.dir.path().join("unridden"), manifest.clone(), host.clone()));
         let manager = h.app.wf.unridden().unwrap();
-        Fixture { h, release, host, manager, manifest, small, large }
+        Fixture { h, release, host, manager, manifest, small, large, pair, engram }
     }
 
     pub(crate) fn root(&self) -> PathBuf {
@@ -303,6 +351,22 @@ impl Fixture {
 
     fn large_file(&self) -> PathBuf {
         self.model(&self.large, "large")
+    }
+
+    pub(crate) fn pair_file(&self) -> PathBuf {
+        self.model(&self.pair, "pair")
+    }
+
+    pub(crate) fn engram_file(&self) -> PathBuf {
+        self.root().join("models").join(format!("{}-{ENGRAM}", &sha(&self.engram)[..12]))
+    }
+
+    fn cached(&self, bytes: &[u8]) -> PathBuf {
+        self.root().join("downloads").join(sha(bytes))
+    }
+
+    fn record(&self) -> Value {
+        serde_json::from_slice(&std::fs::read(self.root().join("install.json")).unwrap()).unwrap()
     }
 
     pub(crate) fn twin(&self, manifest: Manifest) -> Arc<Manager> {
@@ -1163,5 +1227,264 @@ async fn only_the_models_folder_may_be_a_link() {
         assert!(matches!(f.manager.install("small").await, Err(Refused::Unsupported(_))), "{name}");
         std::fs::remove_file(f.root().join(name)).unwrap();
     }
+    assert_eq!(f.downloads(), 0);
+}
+
+async fn until_fetching(f: &Fixture, artifact: &str) {
+    for _ in 0..500 {
+        let job = f.manager.status().await.job.unwrap();
+        if job.done > 0 && job.artifact.as_deref() == Some(artifact) && job.stage == JobStage::Downloading {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    panic!("never fetched {artifact}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_sharded_model_installs_every_file_and_settings_counts_them_all() {
+    let f = Fixture::sharded(Config::default()).await;
+    let status = f.manager.status().await;
+    let pair = status.models.iter().find(|m| m.id == "pair").unwrap();
+    assert_eq!(pair.size, (f.pair.len() + f.engram.len()) as u64, "the download is the primary and its shard");
+    assert_eq!(pair.shards, [ENGRAM]);
+    let ids: Vec<&str> = pair.downloads.iter().map(|d| d.id.as_str()).collect();
+    assert_eq!(ids, ["source", "uv", "worker-cpu", "model-pair", "model-pair-engram"]);
+    assert!(pair.required > pair.size, "the disk check counts both files and the runtime");
+
+    let job = f.install("pair").await;
+    assert_eq!(job.stage, JobStage::Done, "{job:?}");
+    assert_eq!(std::fs::read(f.pair_file()).unwrap(), f.pair);
+    assert_eq!(std::fs::read(f.engram_file()).unwrap(), f.engram);
+    let installed = f.h.app.wf.unridden_installed().unwrap();
+    assert_eq!((installed.model.as_str(), installed.api_model.as_str()), ("pair", PAIR_API));
+    assert_eq!(installed.weights, sha(&f.pair), "the primary GGUF's digest is the one the worker checks");
+    let rec = f.record();
+    assert_eq!(rec["models"]["pair"]["sha256"], sha(&f.pair));
+    assert_eq!(rec["models"]["pair"]["shards"][0]["sha256"], sha(&f.engram));
+    assert!(rec["models"]["pair"]["shards"][0]["stamp"].is_string());
+    let status = f.manager.status().await;
+    let pair = status.models.iter().find(|m| m.id == "pair").unwrap();
+    assert!(pair.installed && pair.active && pair.downloads.is_empty() && pair.required == 0);
+
+    let fetched = f.downloads();
+    assert_eq!(f.install("pair").await.note.as_deref(), Some("Pair is already installed"));
+    assert_eq!(f.downloads(), fetched);
+    let mut stale = f.record();
+    let shard = stale["models"]["pair"]["shards"][0].clone();
+    stale["models"]["pair"]["shards"].as_array_mut().unwrap().push(shard);
+    std::fs::write(f.root().join("install.json"), stale.to_string()).unwrap();
+    assert!(f.h.app.wf.unridden_installed().is_none(), "a record that doesn't match the pin is not installed");
+    let job = f.install("pair").await;
+    assert_eq!((job.stage, job.note), (JobStage::Done, None), "the record is rewritten from the files on disk");
+    assert_eq!(f.record()["models"]["pair"]["shards"].as_array().unwrap().len(), 1);
+    assert_eq!(f.downloads(), fetched, "every file was kept");
+    std::fs::remove_file(f.engram_file()).unwrap();
+    assert!(f.h.app.wf.unridden_installed().is_none(), "a model missing its shard is not installed");
+    assert_eq!(f.install("pair").await.stage, JobStage::Done);
+    assert_eq!(f.fetched()[fetched..], ["/pair-engram.gguf_file"], "only the missing shard is fetched again");
+    assert_eq!(f.h.app.wf.unridden_installed().unwrap().api_model, PAIR_API);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_failed_shard_download_keeps_the_working_model_and_a_retry_resumes_only_the_shard() {
+    let f = Fixture::sharded(Config::default()).await;
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    let before = f.h.app.wf.unridden_installed().unwrap();
+    f.release.mode("/pair-engram.gguf_file", Mode::CutAt(100_000));
+    let job = f.install("pair").await;
+    assert_eq!(job.stage, JobStage::Failed, "{job:?}");
+    assert!(
+        job.error.as_deref().unwrap().contains("model-pair-engram") && job.error.unwrap().contains("retry resumes it")
+    );
+    assert_eq!(f.h.app.wf.unridden_installed().unwrap(), before, "the working model stays active");
+    assert!(!f.pair_file().exists() && !f.engram_file().exists(), "nothing reaches the models folder half-done");
+    assert_eq!(std::fs::read(f.cached(&f.pair)).unwrap(), f.pair, "the verified primary waits in downloads");
+    let part = f.root().join("downloads").join(format!("{}.part", sha(&f.engram)));
+    assert_eq!(std::fs::metadata(&part).unwrap().len(), 100_000);
+    let status = f.manager.status().await;
+    let pair = status.models.iter().find(|m| m.id == "pair").unwrap();
+    let ids: Vec<&str> = pair.downloads.iter().map(|d| d.id.as_str()).collect();
+    assert_eq!(ids, ["model-pair-engram"], "Settings lists only the file still to fetch");
+    assert_eq!(pair.required, (f.engram.len() - 100_000) as u64, "the disk check counts what is already here");
+
+    f.release.mode("/pair-engram.gguf_file", Mode::Corrupt);
+    let job = f.install("pair").await;
+    assert!(job.error.as_deref().unwrap().contains("model-pair-engram does not match its pinned sha256"), "{job:?}");
+    assert_eq!(f.h.app.wf.unridden_installed().unwrap(), before);
+    assert!(!part.exists() && f.cached(&f.pair).exists(), "only the bad shard is discarded");
+
+    f.release.mode("/pair-engram.gguf_file", Mode::Normal);
+    let fetched = f.downloads();
+    assert_eq!(f.install("pair").await.stage, JobStage::Done);
+    assert_eq!(f.fetched()[fetched..], ["/pair-engram.gguf_file"], "the verified primary is reused");
+    assert_eq!(f.manager.status().await.active.as_deref(), Some("small"), "a second install keeps the active model");
+    assert!(f.manager.status().await.models.iter().all(|m| m.id == "large" || m.installed));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_failed_record_write_puts_every_moved_file_back() {
+    let f = Fixture::sharded(Config::default()).await;
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    let before = f.h.app.wf.unridden_installed().unwrap();
+    let record = std::fs::read(f.root().join("install.json")).unwrap();
+    let staged = f.root().join(format!("install.json.{}", std::process::id()));
+    std::fs::create_dir(&staged).unwrap();
+    let job = f.install("pair").await;
+    assert_eq!(job.stage, JobStage::Failed, "{job:?}");
+    assert!(job.error.as_deref().unwrap().contains("install.json"), "{job:?}");
+    assert_eq!(std::fs::read(f.root().join("install.json")).unwrap(), record, "the record is unchanged");
+    assert_eq!(f.h.app.wf.unridden_installed().unwrap(), before);
+    assert!(!f.pair_file().exists() && !f.engram_file().exists(), "both moved files went back");
+    assert_eq!(std::fs::read(f.cached(&f.pair)).unwrap(), f.pair);
+    assert_eq!(std::fs::read(f.cached(&f.engram)).unwrap(), f.engram);
+
+    std::fs::remove_dir(&staged).unwrap();
+    let fetched = f.downloads();
+    assert_eq!(f.install("pair").await.stage, JobStage::Done);
+    assert_eq!(f.downloads(), fetched, "the retry moves the verified files without fetching them again");
+    assert!(f.pair_file().exists() && f.engram_file().exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_user_file_at_a_shard_name_stops_the_install_and_rolls_back_files_already_moved() {
+    let f = Fixture::sharded(Config::default()).await;
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    std::fs::write(f.engram_file(), b"user weights").unwrap();
+    let fetched = f.downloads();
+    let job = f.install("pair").await;
+    assert!(job.error.as_deref().unwrap().contains("is in the way"), "{job:?}");
+    assert_eq!(f.downloads(), fetched, "it stops before it downloads either file");
+    std::fs::remove_file(f.engram_file()).unwrap();
+
+    f.release.mode("/pair-engram.gguf_file", Mode::Slow(400));
+    f.manager.install("pair").await.unwrap();
+    until_fetching(&f, "model-pair-engram").await;
+    std::fs::write(f.engram_file(), b"user weights").unwrap();
+    let job = f.manager.wait().await.unwrap();
+    assert_eq!(job.stage, JobStage::Failed, "{job:?}");
+    assert!(job.error.as_deref().unwrap().contains("is in the way"), "{job:?}");
+    assert_eq!(std::fs::read(f.engram_file()).unwrap(), b"user weights", "the user's file is never replaced");
+    assert!(!f.pair_file().exists(), "the primary moved before the shard failed, and went back");
+    assert_eq!(std::fs::read(f.cached(&f.pair)).unwrap(), f.pair);
+    assert_eq!(f.manager.status().await.active.as_deref(), Some("small"));
+    assert!(f.record()["models"].get("pair").is_none());
+
+    f.manager.remove_all().await.unwrap();
+    assert_eq!(std::fs::read(f.engram_file()).unwrap(), b"user weights", "removal leaves it");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn removing_a_sharded_model_deletes_both_files_and_only_files_inspan_wrote() {
+    let f = Fixture::sharded(Config::default()).await;
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    assert_eq!(f.install("pair").await.stage, JobStage::Done);
+    assert!(f.record()["models"]["small"].get("shards").is_none(), "a single-file record is written as before");
+    let mine = f.root().join("models/my-own.gguf_file");
+    std::fs::write(&mine, b"user weights").unwrap();
+    f.manager.activate("pair").await.unwrap();
+    let removed = f.manager.remove_model("pair").await.unwrap();
+    assert!(!f.pair_file().exists() && !f.engram_file().exists());
+    assert_eq!(removed.active, None);
+    assert_eq!(std::fs::read(f.small_file()).unwrap(), f.small);
+
+    assert_eq!(f.install("pair").await.stage, JobStage::Done);
+    let theirs = f.root().join("theirs");
+    std::fs::write(&theirs, b"user weights").unwrap();
+    std::fs::rename(&theirs, f.engram_file()).unwrap();
+    f.manager.remove_model("pair").await.unwrap();
+    assert!(!f.pair_file().exists());
+    assert_eq!(std::fs::read(f.engram_file()).unwrap(), b"user weights", "a replaced shard is not inspan's");
+    std::fs::remove_file(f.engram_file()).unwrap();
+
+    assert_eq!(f.install("pair").await.stage, JobStage::Done);
+    std::fs::remove_file(f.root().join("install.json")).unwrap();
+    assert!(f.manager.status().await.removable, "pinned shards with no record count as removable");
+    f.manager.remove_all().await.unwrap();
+    assert!(!f.pair_file().exists() && !f.engram_file().exists() && !f.small_file().exists());
+    assert_eq!(std::fs::read(&mine).unwrap(), b"user weights");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn models_that_share_a_shard_keep_it_until_the_last_one_goes() {
+    let f = Fixture::sharded(Config::default()).await;
+    assert_eq!(f.install("pair").await.stage, JobStage::Done);
+    let twin: Vec<u8> = f.pair.iter().map(|b| b.wrapping_add(7)).collect();
+    f.release.put("/twin.gguf", twin.clone());
+    let mut manifest = f.manifest.clone();
+    let mut other = manifest.models[2].clone();
+    other.id = "twin".into();
+    other.file = "twin.gguf".into();
+    other.artifact.url = other.artifact.url.replace("/pair.gguf", "/twin.gguf");
+    other.artifact.sha256 = sha(&twin);
+    other.artifact.size = twin.len() as u64;
+    manifest.models.push(other);
+    let both = f.twin(manifest);
+    let fetched = f.downloads();
+    both.install("twin").await.unwrap();
+    assert_eq!(both.wait().await.unwrap().stage, JobStage::Done);
+    assert_eq!(f.fetched()[fetched..], ["/twin.gguf"], "the shard on disk is shared, not fetched again");
+    let rec = f.record();
+    assert_eq!(rec["models"]["twin"]["shards"][0]["file"], rec["models"]["pair"]["shards"][0]["file"]);
+    assert!(f.manager.status().await.models.iter().any(|m| m.id == "pair" && m.installed), "pair still verifies");
+
+    both.remove_model("pair").await.unwrap();
+    assert!(!f.pair_file().exists());
+    assert_eq!(std::fs::read(f.engram_file()).unwrap(), f.engram, "twin still needs the shard");
+    assert!(both.status().await.models.iter().any(|m| m.id == "twin" && m.installed));
+    both.remove_model("twin").await.unwrap();
+    assert!(!f.engram_file().exists(), "the last model takes its shard with it");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_disk_check_counts_every_file_of_a_sharded_model() {
+    let f = Fixture::sharded(Config::default()).await;
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    let both = (f.pair.len() + f.engram.len()) as u64;
+    f.host.set(|p| p.free = Some(both - 1));
+    let refused = f.manager.install("pair").await.unwrap_err();
+    assert!(matches!(&refused, Refused::NoSpace(why) if why.contains("Pair")), "{refused}");
+    f.host.set(|p| p.free = Some(both));
+    let fetched = f.downloads();
+    assert_eq!(f.install("pair").await.stage, JobStage::Done);
+    assert_eq!(f.downloads(), fetched + 2);
+}
+
+#[tokio::test]
+async fn host_memory_counts_the_shards_on_linux_and_in_unified_memory_on_a_mac() {
+    let f = Fixture::sharded(Config::default()).await;
+    let engram = f.engram.len() as u64;
+    let model = |s: &inspan::unridden::UnriddenStatus, id: &str| s.models.iter().find(|m| m.id == id).unwrap().clone();
+
+    f.host.set(|p| p.memory = Some(8 * GIB));
+    let status = f.manager.status().await;
+    let pair = model(&status, "pair");
+    assert_eq!(pair.memory, Some(engram), "on Linux only the shard needs host memory");
+    let why = pair.refused.unwrap();
+    assert!(why.contains("for the shard files the worker keeps in host memory") && why.contains("has 8 GiB"), "{why}");
+    assert!(why.contains("Install Small instead"), "a model with no host-memory need fits: {why}");
+    assert!(model(&status, "small").refused.is_none() && model(&status, "small").memory.is_none());
+    assert!(matches!(f.manager.install("pair").await, Err(Refused::Unsupported(w)) if w == why));
+    f.host.set(|p| p.memory = Some(9 * GIB));
+    assert!(model(&f.manager.status().await, "pair").refused.is_none());
+    f.host.set(|p| p.memory = None);
+    let status = f.manager.status().await;
+    assert!(model(&status, "pair").refused.unwrap().contains("could not read this machine's memory size"));
+    assert!(model(&status, "small").refused.is_none());
+
+    f.on_a_mac(12 * GIB);
+    let status = f.manager.status().await;
+    let pair = model(&status, "pair");
+    assert_eq!(pair.memory, Some(4 * GIB + engram), "unified memory holds the GPU part and the shard");
+    assert!(pair.refused.unwrap().contains("while it runs on the GPU"), "without the shard 12 GiB would fit");
+    f.on_a_mac(13 * GIB);
+    assert!(model(&f.manager.status().await, "pair").refused.is_none());
     assert_eq!(f.downloads(), 0);
 }

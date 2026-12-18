@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: "superseded by ADR 0082 for the install-time memory check on Linux, which a model with shards now has; the rest stands"
 date: 2026-12-18
 ---
 

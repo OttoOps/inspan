@@ -151,8 +151,8 @@ pub struct ApiCall {
     pub rubric: Option<String>,
 }
 
-/// What a board decision was answered by. Both Unridden GGUFs advertise the same model ID, so `weights` tells them
-/// apart; `rubric` is the version of the feature's questions. Hosted weights are not published, so they are `None`.
+/// What a board decision was answered by. `model` is the API ID the model answered as, which Unridden GGUFs can
+/// share, so `weights` tells them apart; `rubric` is the version of the feature's questions. Hosted weights are not published, so they are `None`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DecisionKey {

@@ -661,6 +661,7 @@ test("goes from Off to a tested, ready local model without a terminal", async ({
     id: "e4b",
     name: "Gemma 4 E4B",
     file: "e4b.gguf",
+    shards: [],
     size: 5_126_306_944,
     required: 6_000_000_000,
     license: "Apache-2.0",
