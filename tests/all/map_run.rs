@@ -103,7 +103,7 @@ async fn join(h: &H, key: &str) -> String {
     let all = h.fake.launched();
     let at = all
         .iter()
-        .position(|l| l["title"].as_str().unwrap().starts_with(&format!("{key}:")))
+        .rposition(|l| l["title"].as_str().unwrap().starts_with(&format!("{key}:")))
         .unwrap_or_else(|| panic!("{key} never launched: {all:?}"));
     let thread = format!("launch:{}", at + 1);
     h.wf(&thread, "join", json!({ "parent": BOARD, "label": key, "role": "ticket", "issue": key })).await;
@@ -2286,4 +2286,622 @@ async fn a_blocker_whose_ticket_opens_while_its_dependent_launches_holds_the_dep
     hand_off(&h, "mcp:again").await;
     pick(&h).await;
     assert_eq!(launched(&h), [b, c]);
+}
+
+#[tokio::test]
+async fn a_restart_at_every_point_of_a_map_launch_ends_with_one_launch_per_child() {
+    use inspan::fake::{Failure, Rule};
+
+    // 1. Crash right after intent was saved on FlowRun, before any Pending row exists.
+    {
+        let mut h = mapping(8, 2);
+        let a = "PROJ-2";
+        map(&h, &[a]);
+        child(&h, a, &[]);
+        let p = preview(&h, MAP).await;
+        let r = result(&start(&h, MAP, &p["membership"]).await);
+        assert_eq!(launched(&h), [a]);
+        // Simulate crash before Pending/T3 on a fresh child B added to the map.
+        let b = "PROJ-3";
+        map(&h, &[a, b]);
+        child(&h, b, &[]);
+        let p2 = preview(&h, MAP).await;
+        // Inject intent for B before Pending exists, without running launch.
+        let (seq, raw) = h.app.store.flow_runs().unwrap().remove(0);
+        let mut run: Value = serde_json::from_str(&raw).unwrap();
+        let ta = join(&h, a).await;
+        finish(&h, &ta, a).await;
+        run["membership"] = p2["membership"].clone();
+        run["jira"].as_array_mut().unwrap().push(json!({
+            "site": SITE,
+            "key": b,
+            "url": format!("https://{SITE}/browse/{b}"),
+            "intent": {
+                "launchId": "lid-before-pending",
+                "clientRequestId": "inspan-board-before-pending",
+                "at": "2026-12-01T00:00:00Z",
+            }
+        }));
+        h.app.store.flow_run_update(seq, &run.to_string()).unwrap();
+
+        h.reopen();
+        h.app.wf.refresh_map_runs().await;
+        h.app.wf.board_tick().await.unwrap();
+        assert_eq!(
+            launched(&h).iter().filter(|k| **k == b).count(),
+            1,
+            "intent with no Pending or T3 thread clears and launches B once: {:?}",
+            launched(&h)
+        );
+        let run = &runs(&h)[0];
+        let mb = run["jira"].as_array().unwrap().iter().find(|m| m["key"] == b).unwrap();
+        assert_eq!(mb["launched"], true, "{run:#}");
+        assert!(mb.get("intent").is_none(), "{run:#}");
+        let _ = r;
+    }
+
+    // 2. Crash after Pending(Preparing) was written, before T3 was called.
+    {
+        let mut h = mapping(8, 2);
+        let a = "PROJ-2";
+        map(&h, &[a]);
+        child(&h, a, &[]);
+        let p = preview(&h, MAP).await;
+        let id = result(&start(&h, MAP, &p["membership"]).await)["run"]["id"].as_str().unwrap().to_string();
+        run_action(&h, "pause", &id).await;
+        let ta = join(&h, a).await;
+        finish(&h, &ta, a).await;
+        let b = "PROJ-3";
+        map(&h, &[a, b]);
+        child(&h, b, &[]);
+        let p2 = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p2["membership"]).await);
+        // Simulate Pending(Preparing) + intent on B, then resume + reopen before dispatch.
+        let (seq, raw) = h.app.store.flow_runs().unwrap().remove(0);
+        let mut run: Value = serde_json::from_str(&raw).unwrap();
+        run["state"] = json!("active");
+        let mb = run["jira"].as_array_mut().unwrap().iter_mut().find(|m| m["key"] == b).unwrap();
+        mb["intent"] = json!({
+            "launchId": "lid-preparing",
+            "clientRequestId": "inspan-board-preparing",
+            "at": "2026-12-01T00:00:00Z",
+        });
+        h.app.store.flow_run_update(seq, &run.to_string()).unwrap();
+        h.app
+            .store
+            .pending_put(&inspan::store::Pending {
+                parent: BOARD.into(),
+                label: b.into(),
+                role: "ticket".into(),
+                params: inspan::config::LinkParams { down: 15, miss: 2, stall: 60 },
+                at: "2026-12-01T00:00:00Z".into(),
+                reported: false,
+                thread: None,
+                link: None,
+                project: Some("p-widgets".into()),
+                identity: inspan::store::Identity {
+                    issue: Some(format!("{SITE}/{b}")),
+                    parent_issue: Some(format!("{SITE}/{MAP}")),
+                    part: None,
+                    issue_node: None,
+                },
+                brief: None,
+                nudged: None,
+                unlinked: false,
+                launch: inspan::store::PendingLaunch {
+                    stage: Some(inspan::store::LaunchStage::Preparing),
+                    client_request_id: Some("inspan-board-preparing".into()),
+                    ..Default::default()
+                },
+                launch_id: Some("lid-preparing".into()),
+                profile: None,
+            })
+            .unwrap();
+
+        h.reopen();
+        h.app.wf.refresh_map_runs().await;
+        h.app.wf.board_tick().await.unwrap();
+        assert_eq!(launched(&h).iter().filter(|k| **k == b).count(), 1, "{:?}", launched(&h));
+    }
+
+    // 3. Crash after T3 created thread (lost reply / Pending still Dispatching) AND FlowRun still holds intent.
+    {
+        let mut h = mapping(8, 2);
+        let a = "PROJ-2";
+        map(&h, &[a]);
+        child(&h, a, &[]);
+        h.fake.fault(Rule::on("t3_thread_launch").call(1).fail_after_effect(Failure::down("lost reply")));
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        assert_eq!(launched(&h), [a]);
+        // Simulate crash before dispatch_map saved launched=true: restore intent & launched=false on FlowRun.
+        let pending = h.app.store.pending_all().unwrap().into_iter().find(|p| p.parent == BOARD).unwrap();
+        let (seq, raw) = h.app.store.flow_runs().unwrap().remove(0);
+        let mut run: Value = serde_json::from_str(&raw).unwrap();
+        let ma = &mut run["jira"].as_array_mut().unwrap()[0];
+        ma.as_object_mut().unwrap().remove("launched");
+        ma["intent"] = json!({
+            "launchId": pending.launch_id.clone().unwrap(),
+            "clientRequestId": pending.launch.client_request_id.clone().unwrap(),
+            "at": "2026-12-01T00:00:00Z",
+        });
+        h.app.store.flow_run_update(seq, &run.to_string()).unwrap();
+
+        h.reopen();
+        h.app.wf.board_tick().await.unwrap();
+        assert_eq!(launched(&h), [a], "resending the same clientRequestId must not launch A twice");
+        let run = &runs(&h)[0];
+        assert_eq!(run["jira"][0]["launched"], true, "{run:#}");
+        assert!(run["jira"][0].get("intent").is_none(), "{run:#}");
+        assert!(run["jira"][0]["thread"].as_str().is_some(), "{run:#}");
+
+        // Even if that thread joins and closes undone, A stays stalled and never launches again.
+        let ta = join(&h, a).await;
+        hand_off(&h, &ta).await;
+        pick(&h).await;
+        assert_eq!(launched(&h), [a], "closing undone must not relaunch A");
+    }
+
+    // 4. Crash after bind_launched (Pending AwaitingJoin exists), before FlowRun saved launched=true.
+    {
+        let mut h = mapping(8, 2);
+        let a = "PROJ-2";
+        map(&h, &[a]);
+        child(&h, a, &[]);
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        let pending = h.app.store.pending_all().unwrap().into_iter().find(|p| p.parent == BOARD).unwrap();
+        let (seq, raw) = h.app.store.flow_runs().unwrap().remove(0);
+        let mut run: Value = serde_json::from_str(&raw).unwrap();
+        let ma = &mut run["jira"].as_array_mut().unwrap()[0];
+        ma.as_object_mut().unwrap().remove("launched");
+        ma.as_object_mut().unwrap().remove("thread");
+        ma["intent"] = json!({
+            "launchId": pending.launch_id.clone().unwrap(),
+            "clientRequestId": pending.launch.client_request_id.clone().unwrap(),
+            "at": "2026-12-01T00:00:00Z",
+        });
+        h.app.store.flow_run_update(seq, &run.to_string()).unwrap();
+
+        h.reopen();
+        h.app.wf.board_tick().await.unwrap();
+        assert_eq!(launched(&h), [a]);
+        let run = &runs(&h)[0];
+        assert_eq!(run["jira"][0]["launched"], true, "{run:#}");
+        assert_eq!(run["jira"][0]["thread"], json!(pending.thread.unwrap()), "{run:#}");
+    }
+
+    // 5. Crash after thread ALREADY joined and closed undone before FlowRun saved launched=true.
+    {
+        let mut h = mapping(8, 2);
+        let a = "PROJ-2";
+        map(&h, &[a]);
+        child(&h, a, &[]);
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        let ta = join(&h, a).await;
+        let ln = h.app.store.link_get(&ta).unwrap().unwrap();
+        let lid = ln.launch_id.clone().unwrap();
+        hand_off(&h, &ta).await;
+        // Roll FlowRun back to pre-save intent state.
+        let (seq, raw) = h.app.store.flow_runs().unwrap().remove(0);
+        let mut run: Value = serde_json::from_str(&raw).unwrap();
+        let ma = &mut run["jira"].as_array_mut().unwrap()[0];
+        ma.as_object_mut().unwrap().remove("launched");
+        ma.as_object_mut().unwrap().remove("thread");
+        ma["intent"] = json!({
+            "launchId": lid,
+            "clientRequestId": "inspan-board-closed-link",
+            "at": "2026-12-01T00:00:00Z",
+        });
+        h.app.store.flow_run_update(seq, &run.to_string()).unwrap();
+
+        h.reopen();
+        h.app.wf.board_tick().await.unwrap();
+        pick(&h).await;
+        assert_eq!(launched(&h), [a], "closed link matching launchId must prevent duplicate launch");
+        let run = &runs(&h)[0];
+        assert_eq!(run["jira"][0]["launched"], true, "{run:#}");
+        assert_eq!(run["jira"][0]["thread"], json!(ta), "{run:#}");
+    }
+
+    // 6. Crash after T3 created thread, Pending & Link absent, AND launch_status unsupported -> scans T3 threads.
+    {
+        let mut h = mapping(8, 2);
+        let a = "PROJ-2";
+        map(&h, &[a]);
+        child(&h, a, &[]);
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        let pending = h.app.store.pending_all().unwrap().into_iter().find(|p| p.parent == BOARD).unwrap();
+        let lid = pending.launch_id.clone().unwrap();
+        let expected_thread = pending.thread.clone().unwrap();
+        // Remove Pending row and disable launch_status so recovery must scan T3's thread list & opening message.
+        h.app.store.pending_remove(BOARD, &pending.label).unwrap();
+        h.fake.set_launch_status_unsupported(true);
+        let (seq, raw) = h.app.store.flow_runs().unwrap().remove(0);
+        let mut run: Value = serde_json::from_str(&raw).unwrap();
+        let ma = &mut run["jira"].as_array_mut().unwrap()[0];
+        ma.as_object_mut().unwrap().remove("launched");
+        ma.as_object_mut().unwrap().remove("thread");
+        ma["intent"] = json!({
+            "launchId": lid,
+            "clientRequestId": "inspan-board-lost-pending",
+            "at": "2026-12-01T00:00:00Z",
+        });
+        h.app.store.flow_run_update(seq, &run.to_string()).unwrap();
+
+        h.reopen();
+        h.app.wf.board_tick().await.unwrap();
+        pick(&h).await;
+        assert_eq!(launched(&h), [a], "thread scan matching launchId must prevent duplicate launch");
+        let run = &runs(&h)[0];
+        assert_eq!(run["jira"][0]["launched"], true, "{run:#}");
+        assert_eq!(run["jira"][0]["thread"], json!(expected_thread), "{run:#}");
+    }
+
+    // 7. T3 unavailable during recovery holds the intent without launching a duplicate, then recovers once T3 is back.
+    {
+        let mut h = mapping(8, 2);
+        let a = "PROJ-2";
+        map(&h, &[a]);
+        child(&h, a, &[]);
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        let pending = h.app.store.pending_all().unwrap().into_iter().find(|p| p.parent == BOARD).unwrap();
+        let lid = pending.launch_id.clone().unwrap();
+        let req = pending.launch.client_request_id.clone().unwrap();
+        h.app.store.pending_remove(BOARD, &pending.label).unwrap();
+        let (seq, raw) = h.app.store.flow_runs().unwrap().remove(0);
+        let mut run: Value = serde_json::from_str(&raw).unwrap();
+        let ma = &mut run["jira"].as_array_mut().unwrap()[0];
+        ma.as_object_mut().unwrap().remove("launched");
+        ma.as_object_mut().unwrap().remove("thread");
+        ma["intent"] = json!({
+            "launchId": lid,
+            "clientRequestId": req,
+            "at": "2026-12-01T00:00:00Z",
+        });
+        h.app.store.flow_run_update(seq, &run.to_string()).unwrap();
+
+        h.fake.fault(Rule::on("t3_thread_launch_status").fail(Failure::down("t3 restarting")));
+        h.reopen();
+        h.app.wf.board_tick().await.unwrap();
+        assert_eq!(launched(&h), [a], "unreachable T3 must hold intent, not relaunch");
+        assert!(runs(&h)[0]["jira"][0].get("intent").is_some());
+
+        h.fake.clear_faults();
+        h.app.wf.board_tick().await.unwrap();
+        assert_eq!(launched(&h), [a], "once T3 answers, intent matches the existing thread");
+        assert_eq!(runs(&h)[0]["jira"][0]["launched"], true);
+        assert!(runs(&h)[0]["jira"][0].get("intent").is_none());
+    }
+}
+
+#[tokio::test]
+async fn a_map_run_takes_in_manual_jira_completions_and_external_tickets() {
+    let mut h = mapping(8, 1);
+    let [a, b, c] = ["PROJ-2", "PROJ-3", "PROJ-4"];
+    map(&h, &[a, b, c]);
+    child(&h, a, &[]);
+    child(&h, b, &[a]);
+    child(&h, c, &[b]);
+    let p = preview(&h, MAP).await;
+    result(&start(&h, MAP, &p["membership"]).await);
+    assert_eq!(launched(&h), [a]);
+
+    // Someone launches B as a ticket outside the run while A is still running!
+    open_ticket(&h, "mcp:ext-b", b).await;
+    let run = &runs(&h)[0];
+    let mb = run["jira"].as_array().unwrap().iter().find(|m| m["key"] == b).unwrap();
+    assert_eq!(mb["launched"], true, "run must adopt external ticket for B: {run:#}");
+    assert_eq!(mb["thread"], "mcp:ext-b", "{run:#}");
+
+    // Someone finishes A in Jira by hand and closes A's ticket, and external ticket for B closes undone.
+    let ta = join(&h, a).await;
+    finish(&h, &ta, a).await;
+    hand_off(&h, "mcp:ext-b").await;
+    h.reopen();
+    pick(&h).await;
+    assert_eq!(launched(&h), [a], "adopted external ticket closing undone makes B stalled, not relaunched");
+    let shown = listed(&h).await;
+    assert_eq!(child_of(&shown, b)["status"], "stalled", "{shown:#}");
+
+    // Someone finishes B in Jira by hand -> frees C!
+    put(&h, b, &child_text(&[a]), true);
+    pick(&h).await;
+    assert_eq!(launched(&h), [a, c], "manual Jira completion of B frees dependent C");
+
+    // Someone finishes C in Jira by hand after its ticket closes -> run finishes!
+    let tc = join(&h, c).await;
+    finish(&h, &tc, c).await;
+    pick(&h).await;
+    assert_eq!(runs(&h)[0]["state"], "done");
+}
+
+#[tokio::test]
+async fn a_person_can_retry_or_drop_a_failed_or_stalled_map_child_via_wf_and_board_api() {
+    use inspan::fake::{Failure, Rule};
+
+    let h = mapping(8, 2);
+    let [a, b, c] = ["PROJ-2", "PROJ-3", "PROJ-4"];
+    map(&h, &[a, b, c]);
+    child(&h, a, &[]);
+    child(&h, b, &[]);
+    child(&h, c, &[b]);
+    // Fail A's initial launch permanently (refused by T3).
+    h.fake.fault(Rule::on("t3_thread_launch").call(1).fail(Failure::refused("model unavailable")));
+    let p = preview(&h, MAP).await;
+    let r = result(&start(&h, MAP, &p["membership"]).await);
+    let id = r["run"]["id"].as_str().unwrap().to_string();
+    assert_eq!(launched(&h), [b], "A failed to launch, B launched");
+
+    // Refusals: cannot retry/drop running B or unstarted C.
+    let err_running = h.exec(&format!("async () => wf.flow.retry({{ run: {id:?}, child: {b:?} }})")).await;
+    assert!(err_text(&err_running).contains("open ticket or launch"), "{}", err_running.text);
+    let err_unstarted = h.exec(&format!("async () => wf.flow.drop({{ run: {id:?}, child: {c:?} }})")).await;
+    assert!(err_text(&err_unstarted).contains("neither failed to launch nor stalled"), "{}", err_unstarted.text);
+
+    // Retry failed A through wf.flow.retry -> launches A immediately!
+    let retried = result(&h.exec(&format!("async () => wf.flow.retry({{ run: {id:?}, child: {a:?} }})")).await);
+    assert_eq!(retried["child"], a);
+    assert_eq!(launched(&h), [b, a], "retrying failed A launches it: {retried:#}");
+
+    // Stall B by closing its ticket undone -> retry via board HTTP API POST /api/flow/runs/{id}/retry!
+    let tb = join(&h, b).await;
+    hand_off(&h, &tb).await;
+    let s = crate::board::start(h).await;
+    let csrf = s.csrf();
+    let retry_http =
+        s.post(&format!("/api/flow/runs/{id}/retry"), json!({ "child": b }), Some(&csrf), Some(&s.base)).await;
+    assert_eq!(retry_http.status(), 200);
+    assert_eq!(launched(&s.h), [b, a, b], "HTTP retry relaunched stalled B");
+
+    // Stall B again, then DROP B via wf.flow.drop -> holds C as blockerDropped!
+    let tb2 = join(&s.h, b).await;
+    hand_off(&s.h, &tb2).await;
+    let ta = join(&s.h, a).await;
+    finish(&s.h, &ta, a).await;
+    pick(&s.h).await;
+    let dropped = result(&s.h.exec(&format!("async () => wf.flow.drop({{ run: {id:?}, child: {b:?} }})")).await);
+    assert_eq!(dropped["child"], b);
+    let shown = listed(&s.h).await;
+    assert_eq!(child_of(&shown, b)["reason"], "dropped", "{shown:#}");
+    assert_eq!(child_of(&shown, c)["reason"], "blockerDropped", "dropping B holds dependent C: {shown:#}");
+    assert_eq!(runs(&s.h)[0]["state"], "active", "C is still open, so run stays active");
+
+    // Retrying a previously dropped child clears dropped and relaunches it!
+    let retried_dropped =
+        result(&s.h.exec(&format!("async () => wf.flow.retry({{ run: {id:?}, child: {b:?} }})")).await);
+    assert_eq!(launched(&s.h), [b, a, b, b], "retrying dropped B launches it: {retried_dropped:#}");
+    let tb3 = join(&s.h, b).await;
+    hand_off(&s.h, &tb3).await;
+    pick(&s.h).await;
+
+    // Now drop B via HTTP API and mark C dropped in Jira -> run finishes!
+    let drop_http =
+        s.post(&format!("/api/flow/runs/{id}/drop"), json!({ "child": b }), Some(&csrf), Some(&s.base)).await;
+    assert_eq!(drop_http.status(), 200);
+    put(&s.h, c, &child_text(&[]), true);
+    pick(&s.h).await;
+    assert_eq!(runs(&s.h)[0]["state"], "done", "dropping B and finishing C finishes the run");
+
+    // Refusal on finished run.
+    let after_done =
+        s.post(&format!("/api/flow/runs/{id}/retry"), json!({ "child": b }), Some(&csrf), Some(&s.base)).await;
+    assert_eq!(after_done.status(), 400);
+}
+
+#[tokio::test]
+async fn persisted_map_refresh_lets_an_active_run_advance_immediately_after_restart() {
+    let mut h = mapping(8, 2);
+    let [a, b, c] = ["PROJ-2", "PROJ-3", "PROJ-4"];
+    map(&h, &[a, b, c]);
+    child(&h, a, &[]);
+    child(&h, b, &[]);
+    child(&h, c, &[b]);
+    let p = preview(&h, MAP).await;
+    result(&start(&h, MAP, &p["membership"]).await);
+    assert_eq!(launched(&h), [a, b]);
+    let ta = join(&h, a).await;
+    let tb = join(&h, b).await;
+    finish(&h, &tb, b).await;
+    // Refresh persists the graph showing B delivered (and A still running).
+    h.app.wf.refresh_map_runs().await;
+
+    // Restart BEFORE any pick runs!
+    h.reopen();
+    // 1. wf.flow.runs() immediately sees the persisted graph (C is ready/start, NOT unread).
+    let shown = listed(&h).await;
+    assert_ne!(child_of(&shown, c)["reason"], "unread", "active run should keep its persisted graph: {shown:#}");
+    // 2. flow_next() immediately launches C from the persisted graph WITHOUT waiting for a new refresh!
+    h.app.wf.flow_next().await.unwrap();
+    assert_eq!(launched(&h), [a, b, c], "active run must advance from persisted refresh right after restart");
+
+    // 3. Stale persisted graph (> 30 min old) waits for a fresh refresh after restart.
+    let tc = join(&h, c).await;
+    finish(&h, &ta, a).await;
+    finish(&h, &tc, c).await;
+    h.app.wf.refresh_map_runs().await;
+    h.clock.advance_minutes(31);
+    h.reopen();
+    h.app.wf.flow_next().await.unwrap();
+    assert_eq!(runs(&h)[0]["state"], "active", "a persisted graph over 30 min old must wait for a fresh refresh");
+
+    // 4. Failed refresh clears the persisted graph so restart does not resurrect it.
+    h.app.wf.refresh_map_runs().await;
+    assert_eq!(runs(&h)[0]["state"], "active");
+    // Start a fresh run with one child to test failed refresh clearing persisted graph.
+    let map2 = "PROJ-50";
+    let x = "PROJ-51";
+    put(&h, map2, &format!("h2. Children\n* {x}\n"), false);
+    put(&h, x, &format!("Part of {map2}"), false);
+    h.jira.put_backlinks(SITE, map2, Vec::new());
+    let p2 = preview(&h, map2).await;
+    result(&start(&h, map2, &p2["membership"]).await);
+    let tx = join(&h, x).await;
+    put(&h, x, &format!("Part of {map2}"), true);
+    hand_off(&h, &tx).await;
+    h.jira.answer(SITE, map2, inspan::jira::Fetched::Status(500));
+    h.app.wf.refresh_map_runs().await;
+    h.reopen();
+    h.app.wf.flow_next().await.unwrap();
+    let run2 = runs(&h).into_iter().find(|r| r["target"]["key"] == map2).unwrap();
+    assert_eq!(run2["state"], "active", "a failed refresh must drop the persisted graph too: {run2:#}");
+}
+
+#[tokio::test]
+async fn pause_resume_and_cancel_each_hold_across_a_restart() {
+    // 1. Pause across restart launches nothing; resume rechecks readiness!
+    {
+        let mut h = mapping(8, 2);
+        let [a, b, c] = ["PROJ-2", "PROJ-3", "PROJ-4"];
+        map(&h, &[a, b, c]);
+        child(&h, a, &[]);
+        child(&h, b, &[a]);
+        child(&h, c, &[b]);
+        let p = preview(&h, MAP).await;
+        let id = result(&start(&h, MAP, &p["membership"]).await)["run"]["id"].as_str().unwrap().to_string();
+        let ta = join(&h, a).await;
+        run_action(&h, "pause", &id).await;
+
+        finish(&h, &ta, a).await;
+        h.reopen();
+        pick(&h).await;
+        assert_eq!(launched(&h), [a], "paused run must launch nothing across a restart");
+
+        // Reopen A in Jira before resuming -> resume rechecks readiness and does NOT launch B!
+        child(&h, a, &[]);
+        run_action(&h, "resume", &id).await;
+        assert_eq!(launched(&h), [a], "resume must recheck Jira readiness instead of using stale state");
+
+        // Now deliver A in Jira and pause + restart + resume -> B launches!
+        run_action(&h, "pause", &id).await;
+        put(&h, a, &child_text(&[]), true);
+        h.reopen();
+        run_action(&h, "resume", &id).await;
+        assert_eq!(launched(&h), [a, b], "resume after restart must recheck readiness and launch freed B");
+    }
+
+    // 2. Cancel across restart leaves open tickets alone and stops all later launches!
+    {
+        let mut h = mapping(8, 2);
+        let [a, b] = ["PROJ-2", "PROJ-3"];
+        map(&h, &[a, b]);
+        child(&h, a, &[]);
+        child(&h, b, &[a]);
+        let p = preview(&h, MAP).await;
+        let id = result(&start(&h, MAP, &p["membership"]).await)["run"]["id"].as_str().unwrap().to_string();
+        let ta = join(&h, a).await;
+        run_action(&h, "cancel", &id).await;
+
+        h.reopen();
+        let ln = h.app.store.link_get(&ta).unwrap().unwrap();
+        assert!(!ln.closed, "cancel across restart must leave open ticket A alone");
+        finish(&h, &ta, a).await;
+        pick(&h).await;
+        assert_eq!(launched(&h), [a], "cancelled run must launch nothing after restart");
+        assert_eq!(runs(&h)[0]["state"], "cancelled");
+    }
+}
+
+#[tokio::test]
+async fn a_pause_and_resume_from_another_process_between_watcher_passes_resets_the_services_map_refresh() {
+    let h = mapping(8, 2);
+    let a = "PROJ-2";
+    map(&h, &[a]);
+    child(&h, a, &[]);
+    let p = preview(&h, MAP).await;
+    let id = result(&start(&h, MAP, &p["membership"]).await)["run"]["id"].as_str().unwrap().to_string();
+    let ta = join(&h, a).await;
+    put(&h, a, &child_text(&[]), true);
+    hand_off(&h, &ta).await;
+
+    // Start an in-flight refresh in the service while A is Done, held mid-read!
+    let release = h.jira.hold_bind_after_next_view(SITE);
+    let wf = h.app.wf.clone();
+    let refresh = tokio::spawn(async move { wf.refresh_map_runs().await });
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while !h.jira.bind_held() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the refresh never read the map");
+
+    // Another process (e.g. `inspan stdio`) pauses AND resumes between watcher passes while A reopens!
+    let peer = h.peer();
+    peer.wf.run_set(&id, inspan::flow_run::RunAction::Pause).await.unwrap();
+    child(&h, a, &[]);
+    peer.wf.run_set(&id, inspan::flow_run::RunAction::Resume).await.unwrap();
+    release.notify_one();
+    refresh.await.unwrap();
+
+    // The pre-pause in-flight refresh must NOT land or mark the run done!
+    h.app.wf.flow_next().await.unwrap();
+    assert_eq!(
+        runs(&h)[0]["state"],
+        "active",
+        "pause+resume from another process must reset the service's graph and reject the pre-pause read"
+    );
+
+    // Next refresh reads fresh post-resume Jira state (still open -> stays active; once delivered -> done).
+    pick(&h).await;
+    assert_eq!(runs(&h)[0]["state"], "active");
+    put(&h, a, &child_text(&[]), true);
+    pick(&h).await;
+    assert_eq!(runs(&h)[0]["state"], "done");
+}
+
+#[tokio::test]
+async fn a_ticket_that_opens_and_closes_between_refreshes_drops_its_connector_answer_and_rechecks() {
+    let h = mapped(8, 2, json!({ "project": "p-widgets", "site": SITE }), false);
+    let a = "PROJ-2";
+    let mut issues = std::collections::HashMap::from([
+        (MAP, issue(MAP, &format!("h2. Children\n* {a}\n"), "To Do", "new")),
+        (a, issue(a, &child_text(&[]), "To Do", "new")),
+    ]);
+    connector_map(&h, &issues).await;
+    let p = preview(&h, MAP).await;
+    result(&start(&h, MAP, &p["membership"]).await);
+    let ta = join(&h, a).await;
+    hand_off(&h, &ta).await;
+
+    // Refresh 1 establishes `closed` coverage with no open tickets.
+    h.clock.advance_minutes(6);
+    pick(&h).await;
+    answer_reads(&h, &issues).await;
+    pick(&h).await;
+    assert_eq!(runs(&h)[0]["state"], "active");
+
+    // Between two refreshes (via a peer process!): a ticket opens for A, A is read as Done while open
+    // (storing a 5-min fresh connector answer), someone reopens A in Jira, and the ticket closes!
+    let peer = h.peer();
+    h.fake.put(inspan::fake::thread("mcp:peer-a", "running", "2026-12-01T00:00:00Z"));
+    peer.wf
+        .dispatch("join", Some("mcp:peer-a"), json!({ "parent": BOARD, "label": a, "role": "ticket", "issue": a }))
+        .await
+        .unwrap();
+    issues.insert(a, issue(a, &child_text(&[]), "Done", "done"));
+    h.clock.advance_minutes(6);
+    h.app.wf.jira_map_graph(MAP, Some("mcp:map".into())).await.unwrap();
+    answer_reads(&h, &issues).await;
+    // Someone reopens A in Jira, and the ticket hands off in the peer process before the next refresh!
+    issues.insert(a, issue(a, &child_text(&[]), "To Do", "new"));
+    peer.wf.dispatch("send", Some("mcp:peer-a"), json!({ "kind": "handoff", "body": "done" })).await.unwrap();
+
+    // The next refresh must NOT trust the stored Done answer from while the ticket was open!
+    pick(&h).await;
+    assert_eq!(runs(&h)[0]["state"], "active", "closing the ticket must drop its connector answer and recheck");
+    answer_reads(&h, &issues).await;
+    pick(&h).await;
+    assert_eq!(runs(&h)[0]["state"], "active", "fresh read sees A reopened");
+
+    // Once A is actually Done and answered fresh, the run finishes.
+    issues.insert(a, issue(a, &child_text(&[]), "Done", "done"));
+    h.clock.advance_minutes(6);
+    pick(&h).await;
+    answer_reads(&h, &issues).await;
+    pick(&h).await;
+    assert_eq!(runs(&h)[0]["state"], "done");
 }

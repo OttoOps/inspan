@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 
 use crate::board::BOARD;
@@ -19,29 +20,106 @@ const READ_LIMIT: Duration = Duration::from_secs(10 * 60);
 const MAX_AGE: Duration = Duration::from_secs(30 * 60);
 const MAPS_AT_ONCE: usize = 4;
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PersistedRefresh {
+    control_epoch: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    graph: Option<PersistedGraph>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    closed: Option<PersistedClosed>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PersistedGraph {
+    graph: JiraMapGraph,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    unsure: Vec<JiraRef>,
+    started_at: i64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    open: Vec<JiraRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    covered: Option<Vec<JiraRef>>,
+    #[serde(default)]
+    ticket_epoch: u64,
+}
+
+impl PersistedGraph {
+    fn from_refreshed(r: &Refreshed) -> Self {
+        let mut graph = r.graph.clone();
+        let unsure = std::mem::take(&mut graph.unsure);
+        PersistedGraph {
+            graph,
+            unsure,
+            started_at: r.started_at,
+            open: sorted_refs(&r.open),
+            covered: r.covered.as_ref().map(sorted_refs),
+            ticket_epoch: r.ticket_epoch,
+        }
+    }
+
+    fn into_graph(self) -> JiraMapGraph {
+        let mut graph = self.graph;
+        graph.unsure = self.unsure;
+        graph
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PersistedClosed {
+    at: i64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    covered: Vec<JiraRef>,
+    #[serde(default)]
+    ticket_epoch: u64,
+}
+
+fn sorted_refs(set: &HashSet<JiraRef>) -> Vec<JiraRef> {
+    let mut out: Vec<JiraRef> = set.iter().cloned().collect();
+    out.sort();
+    out
+}
+
 struct Refreshed {
     graph: JiraMapGraph,
     started: Instant,
+    started_at: i64,
+    control_epoch: u64,
+    ticket_epoch: u64,
     open: HashSet<JiraRef>,
     covered: Option<HashSet<JiraRef>>,
+}
+
+struct ClosedCoverage {
+    at: Instant,
+    at_secs: i64,
+    control_epoch: u64,
+    ticket_epoch: u64,
+    covered: HashSet<JiraRef>,
 }
 
 pub(crate) struct MapRead {
     pub(crate) seq: i64,
     pub(crate) graph: JiraMapGraph,
+    pub(crate) control_epoch: u64,
+    pub(crate) ticket_epoch: u64,
     open: HashSet<JiraRef>,
     covered: Option<HashSet<JiraRef>>,
 }
 
 impl MapRead {
     pub(crate) fn last(&self, run: &FlowRun) -> bool {
+        if self.control_epoch != run.control_epoch || self.ticket_epoch != run.ticket_epoch {
+            return false;
+        }
         let Some(covered) = &self.covered else { return false };
         let children: HashSet<JiraRef> = self.graph.children.iter().map(|c| MapMember::of(c).id()).collect();
         run.jira
             .iter()
-            .map(MapMember::id)
-            .filter(|id| children.contains(id))
-            .all(|id| !self.open.contains(&id) && covered.contains(&id))
+            .filter(|m| children.contains(&m.id()))
+            .all(|m| m.intent.is_none() && !self.open.contains(&m.id()) && covered.contains(&m.id()))
     }
 }
 
@@ -53,7 +131,8 @@ struct State {
     floor: HashMap<i64, Instant>,
     epoch: u64,
     reset: HashMap<i64, u64>,
-    closed: HashMap<i64, (Instant, HashSet<JiraRef>)>,
+    seen_control: HashMap<i64, u64>,
+    closed: HashMap<i64, ClosedCoverage>,
     showing: HashSet<i64>,
     shown: HashMap<i64, Instant>,
 }
@@ -66,6 +145,44 @@ impl State {
     fn stop(&mut self, seq: i64) {
         self.epoch += 1;
         self.reset.insert(seq, self.epoch);
+    }
+
+    fn reset_run(&mut self, seq: i64, control_epoch: Option<u64>) {
+        self.graphs.remove(&seq);
+        self.closed.remove(&seq);
+        self.finished.remove(&seq);
+        self.floor.remove(&seq);
+        self.stop(seq);
+        if let Some(control) = control_epoch {
+            self.seen_control.insert(seq, control);
+        } else {
+            self.seen_control.remove(&seq);
+        }
+    }
+
+    fn sync_control(&mut self, seq: i64, control_epoch: u64) -> bool {
+        match self.seen_control.get(&seq).copied() {
+            Some(prev) if prev != control_epoch => {
+                self.reset_run(seq, Some(control_epoch));
+                true
+            }
+            None => {
+                self.seen_control.insert(seq, control_epoch);
+                false
+            }
+            Some(_) => false,
+        }
+    }
+
+    fn persisted(&self, seq: i64, control_epoch: u64) -> PersistedRefresh {
+        let graph =
+            self.graphs.get(&seq).filter(|g| g.control_epoch == control_epoch).map(PersistedGraph::from_refreshed);
+        let closed = self.closed.get(&seq).filter(|c| c.control_epoch == control_epoch).map(|c| PersistedClosed {
+            at: c.at_secs,
+            covered: sorted_refs(&c.covered),
+            ticket_epoch: c.ticket_epoch,
+        });
+        PersistedRefresh { control_epoch, graph, closed }
     }
 }
 
@@ -85,6 +202,7 @@ struct Due {
     map: JiraRef,
     members: Vec<JiraRef>,
     epoch: u64,
+    control_epoch: u64,
     plan: bool,
 }
 
@@ -139,64 +257,174 @@ fn plan_view(g: &JiraMapGraph) -> impl PartialEq + '_ {
     (reads, &g.url, children, &g.edges, &g.external, problems, &g.unsure)
 }
 
+fn fresh_secs(now_secs: i64, started_at: i64) -> bool {
+    let age = now_secs - started_at;
+    (0..=MAX_AGE.as_secs() as i64).contains(&age)
+}
+
 impl MapRefresh {
     pub(crate) fn epoch(&self) -> u64 {
         self.state.lock().unwrap().epoch
     }
 
-    pub(crate) fn keep(
+    fn hydrate(&self, runs: &[FlowRun], rows: &[(i64, String)], now_secs: i64) {
+        let persisted: HashMap<i64, PersistedRefresh> =
+            rows.iter().filter_map(|(seq, raw)| serde_json::from_str(raw).ok().map(|p| (*seq, p))).collect();
+        let mut st = self.state.lock().unwrap();
+        let now = Instant::now();
+        for run in runs.iter().filter(|r| r.state == RunState::Active && r.map().is_some()) {
+            st.sync_control(run.seq, run.control_epoch);
+            let Some(saved) = persisted.get(&run.seq) else { continue };
+            if saved.control_epoch != run.control_epoch {
+                continue;
+            }
+            if let Some(c) = &saved.closed {
+                let replace = st.closed.get(&run.seq).is_none_or(|cur| {
+                    cur.control_epoch != run.control_epoch || cur.ticket_epoch != c.ticket_epoch || c.at > cur.at_secs
+                });
+                if replace && c.ticket_epoch == run.ticket_epoch {
+                    st.closed.insert(
+                        run.seq,
+                        ClosedCoverage {
+                            at: now,
+                            at_secs: c.at,
+                            control_epoch: run.control_epoch,
+                            ticket_epoch: c.ticket_epoch,
+                            covered: c.covered.iter().cloned().collect(),
+                        },
+                    );
+                }
+            }
+            if let Some(g) = &saved.graph
+                && fresh_secs(now_secs, g.started_at)
+                && !st.floor.contains_key(&run.seq)
+            {
+                let replace = st
+                    .graphs
+                    .get(&run.seq)
+                    .is_none_or(|cur| cur.control_epoch != run.control_epoch || g.started_at > cur.started_at);
+                if replace {
+                    st.graphs.insert(
+                        run.seq,
+                        Refreshed {
+                            graph: g.clone().into_graph(),
+                            started: now,
+                            started_at: g.started_at,
+                            control_epoch: run.control_epoch,
+                            ticket_epoch: g.ticket_epoch,
+                            open: g.open.iter().cloned().collect(),
+                            covered: g.covered.as_ref().map(|v| v.iter().cloned().collect()),
+                        },
+                    );
+                }
+            }
+        }
+    }
+
+    fn reject_stale_control(&self, seq: i64, control_epoch: Option<u64>) {
+        let mut st = self.state.lock().unwrap();
+        st.reset_run(seq, control_epoch);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn keep_memory(
         &self,
         seq: i64,
         epoch: u64,
+        control_epoch: u64,
+        ticket_epoch: u64,
         started: Instant,
+        started_at: i64,
         read: Option<(JiraMapGraph, HashSet<JiraRef>)>,
-    ) -> bool {
+    ) -> Option<(bool, PersistedRefresh)> {
         let mut st = self.state.lock().unwrap();
+        if st.sync_control(seq, control_epoch) {
+            return None;
+        }
         let older = |at: Option<&Instant>| at.is_some_and(|at| *at > started);
         if st.superseded(seq, epoch) || older(st.graphs.get(&seq).map(|old| &old.started)) || older(st.floor.get(&seq))
         {
-            return false;
+            return None;
         }
         let Some((graph, mut open)) = read else {
             st.graphs.remove(&seq);
             st.floor.insert(seq, started);
-            return false;
+            return Some((false, st.persisted(seq, control_epoch)));
         };
         let children: HashSet<JiraRef> = graph.children.iter().map(|c| MapMember::of(c).id()).collect();
         open.retain(|r| children.contains(r));
-        if st.closed.get(&seq).is_some_and(|(_, covered)| open.iter().any(|r| covered.contains(r))) {
+        if st.closed.get(&seq).is_some_and(|c| {
+            c.control_epoch != control_epoch
+                || c.ticket_epoch != ticket_epoch
+                || open.iter().any(|r| c.covered.contains(r))
+        }) {
             st.closed.remove(&seq);
         } else if map_read_in_full(&graph)
-            && let Some((_, covered)) = st.closed.get_mut(&seq)
+            && let Some(c) = st.closed.get_mut(&seq)
         {
-            covered.retain(|m| children.contains(m));
+            c.covered.retain(|m| children.contains(m));
         }
-        let covered = st.closed.get(&seq).filter(|(at, _)| *at <= started).map(|(_, covered)| covered.clone());
-        let changed = st
-            .graphs
+        let covered = st
+            .closed
             .get(&seq)
-            .is_none_or(|old| old.open != open || old.covered != covered || plan_view(&old.graph) != plan_view(&graph));
-        st.graphs.insert(seq, Refreshed { graph, started, open, covered });
-        changed
+            .filter(|c| c.control_epoch == control_epoch && c.ticket_epoch == ticket_epoch && c.at <= started)
+            .map(|c| c.covered.clone());
+        let changed = st.graphs.get(&seq).is_none_or(|old| {
+            old.control_epoch != control_epoch
+                || old.ticket_epoch != ticket_epoch
+                || old.open != open
+                || old.covered != covered
+                || plan_view(&old.graph) != plan_view(&graph)
+        });
+        st.graphs.insert(seq, Refreshed { graph, started, started_at, control_epoch, ticket_epoch, open, covered });
+        Some((changed, st.persisted(seq, control_epoch)))
     }
 
-    fn closing(&self, seq: i64, epoch: u64, members: &[JiraRef], open: &HashSet<JiraRef>) -> bool {
+    fn closing(
+        &self,
+        seq: i64,
+        epoch: u64,
+        control_epoch: u64,
+        ticket_epoch: u64,
+        members: &[JiraRef],
+        open: &HashSet<JiraRef>,
+    ) -> (bool, bool) {
         let mut st = self.state.lock().unwrap();
-        if st.superseded(seq, epoch) {
-            return false;
+        if st.superseded(seq, epoch) || st.seen_control.get(&seq).is_some_and(|c| *c != control_epoch) {
+            return (false, false);
         }
         if members.iter().any(|m| open.contains(m)) {
-            st.closed.remove(&seq);
-            return false;
+            let cleared = st.closed.remove(&seq).is_some();
+            return (false, cleared);
         }
-        st.closed.get(&seq).is_none_or(|(_, covered)| members.iter().any(|m| !covered.contains(m)))
+        let need = st.closed.get(&seq).is_none_or(|c| {
+            c.control_epoch != control_epoch
+                || c.ticket_epoch != ticket_epoch
+                || members.iter().any(|m| !c.covered.contains(m))
+        });
+        (need, false)
     }
 
-    fn closed(&self, seq: i64, epoch: u64, at: Instant, members: &[JiraRef]) {
+    #[allow(clippy::too_many_arguments)]
+    fn closed(
+        &self,
+        seq: i64,
+        epoch: u64,
+        control_epoch: u64,
+        ticket_epoch: u64,
+        at: Instant,
+        at_secs: i64,
+        members: &[JiraRef],
+    ) -> Option<PersistedRefresh> {
         let mut st = self.state.lock().unwrap();
-        if !st.superseded(seq, epoch) {
-            st.closed.insert(seq, (at, members.iter().cloned().collect()));
+        if st.superseded(seq, epoch) || st.seen_control.get(&seq).is_some_and(|c| *c != control_epoch) {
+            return None;
         }
+        st.closed.insert(
+            seq,
+            ClosedCoverage { at, at_secs, control_epoch, ticket_epoch, covered: members.iter().cloned().collect() },
+        );
+        Some(st.persisted(seq, control_epoch))
     }
 
     fn superseded(&self, seq: i64, epoch: u64) -> bool {
@@ -205,21 +433,38 @@ impl MapRefresh {
 
     pub(crate) fn forget(&self, seq: i64) {
         let mut st = self.state.lock().unwrap();
-        st.graphs.remove(&seq);
-        st.closed.remove(&seq);
-        st.stop(seq);
+        st.reset_run(seq, None);
     }
 
-    fn reads(&self) -> Vec<MapRead> {
-        let st = self.state.lock().unwrap();
+    fn reads(&self, runs: &[FlowRun], now_secs: i64) -> Vec<MapRead> {
+        let mut st = self.state.lock().unwrap();
         let now = Instant::now();
+        let active: HashMap<i64, u64> = runs
+            .iter()
+            .filter(|r| r.state == RunState::Active && r.map().is_some())
+            .map(|r| (r.seq, r.control_epoch))
+            .collect();
+        let moved: Vec<(i64, u64)> = active
+            .iter()
+            .filter(|(seq, control)| st.seen_control.get(seq).is_some_and(|prev| prev != *control))
+            .map(|(seq, control)| (*seq, *control))
+            .collect();
+        for (seq, control) in moved {
+            st.reset_run(seq, Some(control));
+        }
         let mut out: Vec<MapRead> = st
             .graphs
             .iter()
-            .filter(|(_, r)| now.duration_since(r.started) <= MAX_AGE)
+            .filter(|(seq, r)| {
+                active.get(seq).is_some_and(|c| *c == r.control_epoch)
+                    && now.duration_since(r.started) <= MAX_AGE
+                    && fresh_secs(now_secs, r.started_at)
+            })
             .map(|(seq, r)| MapRead {
                 seq: *seq,
                 graph: r.graph.clone(),
+                control_epoch: r.control_epoch,
+                ticket_epoch: r.ticket_epoch,
                 open: r.open.clone(),
                 covered: r.covered.clone(),
             })
@@ -232,19 +477,24 @@ impl MapRefresh {
         let mut st = self.state.lock().unwrap();
         let now = Instant::now();
         let held: HashSet<i64> = runs.iter().filter(|r| r.holds() && r.map().is_some()).map(|r| r.seq).collect();
-        let active: HashSet<i64> = runs.iter().filter(|r| r.state == RunState::Active).map(|r| r.seq).collect();
+        let active: HashMap<i64, u64> =
+            runs.iter().filter(|r| r.state == RunState::Active).map(|r| (r.seq, r.control_epoch)).collect();
         let stopped: Vec<i64> =
-            held.iter().chain(st.busy.keys()).filter(|seq| !active.contains(seq)).copied().collect();
+            held.iter().chain(st.busy.keys()).filter(|seq| !active.contains_key(seq)).copied().collect();
         for seq in stopped {
             st.stop(seq);
         }
-        let State { graphs, busy, finished, floor, reset, closed, shown, .. } = &mut *st;
-        graphs.retain(|seq, _| active.contains(seq));
+        for (&seq, &control) in &active {
+            st.sync_control(seq, control);
+        }
+        let State { graphs, busy, finished, floor, reset, seen_control, closed, shown, .. } = &mut *st;
+        graphs.retain(|seq, _| active.contains_key(seq));
         shown.retain(|seq, _| held.contains(seq));
         finished.retain(|seq, _| held.contains(seq));
         floor.retain(|seq, _| held.contains(seq) || busy.contains_key(seq));
         reset.retain(|seq, _| held.contains(seq) || busy.contains_key(seq));
-        closed.retain(|seq, _| active.contains(seq));
+        seen_control.retain(|seq, _| active.contains_key(seq));
+        closed.retain(|seq, _| active.contains_key(seq));
         let mut due = Vec::new();
         for run in runs.iter().filter(|r| r.state == RunState::Active && only.is_none_or(|seq| seq == r.seq)) {
             let Some(map) = run.map() else { continue };
@@ -258,11 +508,11 @@ impl MapRefresh {
             let kept: Option<HashSet<JiraRef>> = st
                 .graphs
                 .get(&run.seq)
-                .filter(|r| map_read_in_full(&r.graph))
+                .filter(|r| r.control_epoch == run.control_epoch && map_read_in_full(&r.graph))
                 .map(|r| r.graph.children.iter().map(|c| MapMember::of(c).id()).collect());
             let members =
                 run.jira.iter().map(MapMember::id).filter(|id| kept.as_ref().is_none_or(|k| k.contains(id))).collect();
-            due.push(Due { seq: run.seq, map, members, epoch, plan: true });
+            due.push(Due { seq: run.seq, map, members, epoch, control_epoch: run.control_epoch, plan: true });
         }
         for run in runs.iter().filter(|r| r.state == RunState::Paused && only.is_none()) {
             let Some(map) = run.map() else { continue };
@@ -270,7 +520,14 @@ impl MapRefresh {
             if recent || !st.showing.insert(run.seq) {
                 continue;
             }
-            due.push(Due { seq: run.seq, map, members: Vec::new(), epoch: st.epoch, plan: false });
+            due.push(Due {
+                seq: run.seq,
+                map,
+                members: Vec::new(),
+                epoch: st.epoch,
+                control_epoch: run.control_epoch,
+                plan: false,
+            });
         }
         due
     }
@@ -278,7 +535,153 @@ impl MapRefresh {
 
 impl Wf {
     pub(crate) fn refreshed_maps(&self) -> Vec<MapRead> {
-        self.map_refresh.reads()
+        let runs = match self.flow_runs() {
+            Ok(runs) => runs,
+            Err(e) => {
+                tracing::warn!("flow: listing runs for refreshed Jira maps failed: {e:#}");
+                return Vec::new();
+            }
+        };
+        let now_secs = self.clock.now().as_second();
+        if let Ok(rows) = self.store.map_refresh_all() {
+            self.map_refresh.hydrate(&runs, &rows, now_secs);
+        }
+        self.map_refresh.reads(&runs, now_secs)
+    }
+
+    pub(crate) fn persisted_map_graph(&self, run: &FlowRun) -> Option<JiraMapGraph> {
+        if run.state != RunState::Active || run.map().is_none() {
+            return None;
+        }
+        let raw = self.store.map_refresh_get(run.seq).ok().flatten()?;
+        let saved: PersistedRefresh = serde_json::from_str(&raw).ok()?;
+        if saved.control_epoch != run.control_epoch {
+            return None;
+        }
+        saved.graph.map(PersistedGraph::into_graph)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn keep_map_read(
+        &self,
+        seq: i64,
+        epoch: u64,
+        control_epoch: u64,
+        ticket_epoch: u64,
+        started: Instant,
+        started_at: i64,
+        read: Option<(JiraMapGraph, HashSet<JiraRef>)>,
+    ) -> bool {
+        let mut stale_control: Option<Option<u64>> = None;
+        let mut newer_in_store = false;
+        let check = self.store.map_refresh_edit_checked(seq, |run_raw, existing_raw| {
+            let latest: FlowRun = serde_json::from_str(run_raw)?;
+            if latest.state != RunState::Active || latest.control_epoch != control_epoch {
+                stale_control = Some((latest.state == RunState::Active).then_some(latest.control_epoch));
+                return Ok(None);
+            }
+            if let Some(raw) = existing_raw
+                && let Ok(existing) = serde_json::from_str::<PersistedRefresh>(raw)
+                && existing.control_epoch == control_epoch
+                && existing.graph.as_ref().is_some_and(|g| g.started_at > started_at)
+            {
+                newer_in_store = true;
+                return Ok(None);
+            }
+            Ok(None)
+        });
+        if let Err(e) = check {
+            tracing::warn!("flow: checking run-{seq} before saving Jira map read failed: {e:#}");
+        }
+        if let Some(control) = stale_control {
+            self.map_refresh.reject_stale_control(seq, control);
+            return false;
+        }
+        if newer_in_store {
+            return false;
+        }
+        let Some((changed, persisted)) =
+            self.map_refresh.keep_memory(seq, epoch, control_epoch, ticket_epoch, started, started_at, read)
+        else {
+            return false;
+        };
+        let mut rejected_control: Option<Option<u64>> = None;
+        let saved = self.store.map_refresh_edit_checked(seq, |run_raw, existing_raw| {
+            let latest: FlowRun = serde_json::from_str(run_raw)?;
+            if latest.state != RunState::Active || latest.control_epoch != control_epoch {
+                rejected_control = Some((latest.state == RunState::Active).then_some(latest.control_epoch));
+                return Ok(None);
+            }
+            if let Some(raw) = existing_raw
+                && let Ok(existing) = serde_json::from_str::<PersistedRefresh>(raw)
+                && existing.control_epoch == control_epoch
+                && existing.graph.as_ref().is_some_and(|g| g.started_at > started_at)
+            {
+                return Ok(None);
+            }
+            let mut next = persisted.clone();
+            if next.closed.as_ref().is_some_and(|c| c.ticket_epoch != latest.ticket_epoch) {
+                next.closed = None;
+            }
+            Ok(Some(Some(serde_json::to_string(&next)?)))
+        });
+        match saved {
+            Ok(true) => changed,
+            Ok(false) => {
+                if let Some(control) = rejected_control {
+                    self.map_refresh.reject_stale_control(seq, control);
+                }
+                false
+            }
+            Err(e) => {
+                tracing::warn!("flow: persisting run-{seq}'s Jira map refresh failed: {e:#}");
+                changed
+            }
+        }
+    }
+
+    fn persist_map_closed(&self, seq: i64, control_epoch: u64, ticket_epoch: u64, persisted: &PersistedRefresh) {
+        let saved = self.store.map_refresh_edit_checked(seq, |run_raw, existing_raw| {
+            let latest: FlowRun = serde_json::from_str(run_raw)?;
+            if latest.state != RunState::Active
+                || latest.control_epoch != control_epoch
+                || latest.ticket_epoch != ticket_epoch
+            {
+                return Ok(None);
+            }
+            let mut next = existing_raw
+                .and_then(|raw| serde_json::from_str::<PersistedRefresh>(raw).ok())
+                .filter(|e| e.control_epoch == control_epoch)
+                .unwrap_or(PersistedRefresh { control_epoch, graph: None, closed: None });
+            next.closed = persisted.closed.clone();
+            Ok(Some(Some(serde_json::to_string(&next)?)))
+        });
+        if let Err(e) = saved {
+            tracing::warn!("flow: persisting run-{seq}'s Jira closed coverage failed: {e:#}");
+        }
+    }
+
+    fn clear_persisted_closed(&self, seq: i64, control_epoch: u64) {
+        let saved = self.store.map_refresh_edit_checked(seq, |run_raw, existing_raw| {
+            let latest: FlowRun = serde_json::from_str(run_raw)?;
+            if latest.state != RunState::Active || latest.control_epoch != control_epoch {
+                return Ok(None);
+            }
+            let Some(mut next) = existing_raw
+                .and_then(|raw| serde_json::from_str::<PersistedRefresh>(raw).ok())
+                .filter(|e| e.control_epoch == control_epoch)
+            else {
+                return Ok(None);
+            };
+            if next.closed.is_none() {
+                return Ok(None);
+            }
+            next.closed = None;
+            Ok(Some(Some(serde_json::to_string(&next)?)))
+        });
+        if let Err(e) = saved {
+            tracing::warn!("flow: clearing run-{seq}'s persisted closed coverage failed: {e:#}");
+        }
     }
 
     pub(crate) fn ticketed_now(&self) -> anyhow::Result<HashSet<JiraRef>> {
@@ -312,6 +715,12 @@ impl Wf {
         match self.flow_runs() {
             Ok(runs) => {
                 self.forget_map_reads(&runs);
+                let active_maps: Vec<i64> =
+                    runs.iter().filter(|r| r.state == RunState::Active && r.map().is_some()).map(|r| r.seq).collect();
+                let _ = self.store.map_refresh_retain(&active_maps);
+                if let Ok(rows) = self.store.map_refresh_all() {
+                    self.map_refresh.hydrate(&runs, &rows, self.clock.now().as_second());
+                }
                 self.map_refresh.due(&runs, gap, only)
             }
             Err(e) => {
@@ -349,7 +758,7 @@ impl Wf {
     }
 
     async fn refresh_map(&self, due: Due) {
-        let Due { seq, map, members, epoch, plan } = due;
+        let Due { seq, map, members, epoch, control_epoch, plan } = due;
         if !plan {
             return self.show_map(seq, map).await;
         }
@@ -359,6 +768,37 @@ impl Wf {
             return;
         }
         let started = Instant::now();
+        let started_at = self.clock.now().as_second();
+        let (ticket_epoch, members) = match self.flow_runs().ok().and_then(|rs| rs.into_iter().find(|r| r.seq == seq)) {
+            Some(run) if run.state == RunState::Active && run.control_epoch == control_epoch => {
+                let kept: Option<HashSet<JiraRef>> = self
+                    .map_refresh
+                    .state
+                    .lock()
+                    .unwrap()
+                    .graphs
+                    .get(&seq)
+                    .filter(|r| r.control_epoch == control_epoch && map_read_in_full(&r.graph))
+                    .map(|r| r.graph.children.iter().map(|c| MapMember::of(c).id()).collect());
+                let current: Vec<JiraRef> = run
+                    .jira
+                    .iter()
+                    .map(MapMember::id)
+                    .filter(|id| kept.as_ref().is_none_or(|k| k.contains(id)))
+                    .collect();
+                let members = if current.is_empty() { members } else { current };
+                (run.ticket_epoch, members)
+            }
+            Some(run) => {
+                let next = (run.state == RunState::Active).then_some(run.control_epoch);
+                self.map_refresh.reject_stale_control(seq, next);
+                return;
+            }
+            None => {
+                self.map_refresh.forget(seq);
+                return;
+            }
+        };
         let open = match self.ticketed_now() {
             Ok(open) => open,
             Err(e) => {
@@ -366,13 +806,24 @@ impl Wf {
                     "flow: listing open tickets before reading run-{seq}'s Jira map {} failed: {e:#}",
                     map.key
                 );
-                self.map_refresh.keep(seq, epoch, started, None);
+                self.keep_map_read(seq, epoch, control_epoch, ticket_epoch, started, started_at, None);
                 return;
             }
         };
-        if self.map_refresh.closing(seq, epoch, &members, &open) {
+        let (need_drop, cleared_closed) =
+            self.map_refresh.closing(seq, epoch, control_epoch, ticket_epoch, &members, &open);
+        if cleared_closed {
+            self.clear_persisted_closed(seq, control_epoch);
+        }
+        if need_drop {
             match members.iter().try_for_each(|m| self.forget_connector(JiraKind::Read, m)) {
-                Ok(()) => self.map_refresh.closed(seq, epoch, started, &members),
+                Ok(()) => {
+                    if let Some(persisted) =
+                        self.map_refresh.closed(seq, epoch, control_epoch, ticket_epoch, started, started_at, &members)
+                    {
+                        self.persist_map_closed(seq, control_epoch, ticket_epoch, &persisted);
+                    }
+                }
                 Err(e) => tracing::warn!("flow: dropping run-{seq}'s stored Jira answers failed: {e:#}"),
             }
         }
@@ -397,9 +848,60 @@ impl Wf {
                 None
             }
         };
-        if self.map_refresh.keep(seq, epoch, started, graph) {
+        if self.keep_map_read(seq, epoch, control_epoch, ticket_epoch, started, started_at, graph) {
             self.flow_soon();
             self.kick_watcher();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::jira::{Gap, Verdict};
+    use crate::jira_map::Reading;
+
+    #[test]
+    fn persisted_graph_preserves_unsure_candidates_across_round_trip() {
+        let reading = Reading {
+            verdict: Verdict::Complete,
+            reason: None,
+            detail: None,
+            gaps: Vec::new(),
+            fetched_at: None,
+            age_secs: None,
+            request: None,
+        };
+        let graph = JiraMapGraph {
+            site: Some("acme.atlassian.net".into()),
+            key: "PROJ-1".into(),
+            url: Some("https://acme.atlassian.net/browse/PROJ-1".into()),
+            summary: Some("Map".into()),
+            verdict: Verdict::Complete,
+            detail: None,
+            gaps: Vec::<Gap>::new(),
+            read: reading.clone(),
+            search: Some(reading),
+            children: Vec::new(),
+            edges: Vec::new(),
+            external: Vec::new(),
+            diagnostics: Vec::new(),
+            unsure: vec![JiraRef { site: "acme.atlassian.net".into(), key: "PROJ-9".into() }],
+        };
+        assert!(!map_read_in_full(&graph));
+        let refreshed = Refreshed {
+            graph: graph.clone(),
+            started: Instant::now(),
+            started_at: 1_700_000_000,
+            control_epoch: 1,
+            ticket_epoch: 2,
+            open: HashSet::new(),
+            covered: None,
+        };
+        let wire = serde_json::to_string(&PersistedGraph::from_refreshed(&refreshed)).unwrap();
+        let restored: PersistedGraph = serde_json::from_str(&wire).unwrap();
+        let hydrated = restored.into_graph();
+        assert_eq!(hydrated.unsure, graph.unsure);
+        assert!(!map_read_in_full(&hydrated));
     }
 }

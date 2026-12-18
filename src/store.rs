@@ -136,6 +136,7 @@ CREATE TABLE IF NOT EXISTS jira_searches (
   UNIQUE (site, key));
 CREATE TABLE IF NOT EXISTS jira_search_answers (
   site TEXT NOT NULL, key TEXT NOT NULL, at INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (site, key));
+CREATE TABLE IF NOT EXISTS map_refresh (run_seq INTEGER PRIMARY KEY, data TEXT NOT NULL);
 "#;
 
 fn ensure_not_joined(c: &Connection, parent: &str, label: &str) -> Result<()> {
@@ -4907,6 +4908,135 @@ impl Store {
             let mut st = c.prepare("SELECT seq, data FROM flow_runs ORDER BY seq")?;
             st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()
         })
+    }
+
+    pub fn flow_run_edit(
+        &self,
+        seq: i64,
+        clear_refresh: bool,
+        edit: impl FnOnce(&str) -> Result<Option<String>>,
+    ) -> Result<bool> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let current: Option<String> =
+            tx.query_row("SELECT data FROM flow_runs WHERE seq = ?1", [seq], |r| r.get(0)).optional()?;
+        let Some(current) = current else {
+            return Ok(false);
+        };
+        let next = edit(&current)?;
+        let mut changed = false;
+        if let Some(data) = next
+            && data != current
+        {
+            tx.execute("UPDATE flow_runs SET data = ?2 WHERE seq = ?1", params![seq, data])?;
+            changed = true;
+        }
+        if clear_refresh {
+            tx.execute("DELETE FROM map_refresh WHERE run_seq = ?1", [seq])?;
+        }
+        if changed {
+            tx.execute(BUMP_FLOW_REV, [FLOW_REV])?;
+        }
+        tx.commit()?;
+        if changed {
+            self.flow_rev_lost.store(false, std::sync::atomic::Ordering::SeqCst);
+        }
+        Ok(changed)
+    }
+
+    pub fn flow_runs_edit(&self, mut edit: impl FnMut(i64, &str) -> Result<Option<String>>) -> Result<usize> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let rows: Vec<(i64, String)> = {
+            let mut st = tx.prepare("SELECT seq, data FROM flow_runs ORDER BY seq")?;
+            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
+        };
+        let mut changed = 0usize;
+        for (seq, current) in rows {
+            if let Some(data) = edit(seq, &current)?
+                && data != current
+            {
+                tx.execute("UPDATE flow_runs SET data = ?2 WHERE seq = ?1", params![seq, data])?;
+                changed += 1;
+            }
+        }
+        if changed > 0 {
+            tx.execute(BUMP_FLOW_REV, [FLOW_REV])?;
+        }
+        tx.commit()?;
+        if changed > 0 {
+            self.flow_rev_lost.store(false, std::sync::atomic::Ordering::SeqCst);
+        }
+        Ok(changed)
+    }
+
+    pub fn map_refresh_get(&self, seq: i64) -> Result<Option<String>> {
+        self.with(|c| c.query_row("SELECT data FROM map_refresh WHERE run_seq = ?1", [seq], |r| r.get(0)).optional())
+    }
+
+    pub fn map_refresh_all(&self) -> Result<Vec<(i64, String)>> {
+        self.with(|c| {
+            let mut st = c.prepare("SELECT run_seq, data FROM map_refresh ORDER BY run_seq")?;
+            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()
+        })
+    }
+
+    pub fn map_refresh_edit_checked(
+        &self,
+        seq: i64,
+        check_and_next: impl FnOnce(&str, Option<&str>) -> Result<Option<Option<String>>>,
+    ) -> Result<bool> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let run: Option<String> =
+            tx.query_row("SELECT data FROM flow_runs WHERE seq = ?1", [seq], |r| r.get(0)).optional()?;
+        let Some(run) = run else {
+            tx.execute("DELETE FROM map_refresh WHERE run_seq = ?1", [seq])?;
+            tx.commit()?;
+            return Ok(false);
+        };
+        let existing: Option<String> =
+            tx.query_row("SELECT data FROM map_refresh WHERE run_seq = ?1", [seq], |r| r.get(0)).optional()?;
+        let Some(next) = check_and_next(&run, existing.as_deref())? else {
+            return Ok(false);
+        };
+        match next {
+            Some(data) => {
+                tx.execute(
+                    "INSERT INTO map_refresh (run_seq, data) VALUES (?1, ?2)
+                     ON CONFLICT(run_seq) DO UPDATE SET data = excluded.data",
+                    params![seq, data],
+                )?;
+            }
+            None => {
+                tx.execute("DELETE FROM map_refresh WHERE run_seq = ?1", [seq])?;
+            }
+        }
+        tx.commit()?;
+        Ok(true)
+    }
+
+    pub fn map_refresh_delete(&self, seq: i64) -> Result<()> {
+        self.with(|c| {
+            c.execute("DELETE FROM map_refresh WHERE run_seq = ?1", [seq])?;
+            Ok(())
+        })
+    }
+
+    pub fn map_refresh_retain(&self, keep: &[i64]) -> Result<()> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let existing: Vec<i64> = {
+            let mut st = tx.prepare("SELECT run_seq FROM map_refresh")?;
+            st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
+        };
+        for seq in existing {
+            if !keep.contains(&seq) {
+                tx.execute("DELETE FROM map_refresh WHERE run_seq = ?1", [seq])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     fn contexts_in(c: &Connection) -> rusqlite::Result<Vec<BoardContext>> {

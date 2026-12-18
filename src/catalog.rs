@@ -90,6 +90,16 @@ fn run_id() -> Value {
     obj(json!({"run": {"type": "string", "description": "the run id, such as run-1"}}), &["run"])
 }
 
+fn run_child() -> Value {
+    obj(
+        json!({
+            "run": {"type": "string", "description": "the run id, such as run-1"},
+            "child": {"type": "string", "description": "the child's Jira key (such as PROJ-2) or browse URL"}
+        }),
+        &["run", "child"],
+    )
+}
+
 fn with_identity(mut props: Value) -> Value {
     let issue = json!({
         "type": "string",
@@ -631,6 +641,20 @@ pub fn builtins() -> Vec<Entry> {
             "Cancel an active or paused flow run: it launches nothing more, and the issues the run opted in itself lose the flow.optIn.label again, except those with a running ticket (optOut lists each outcome). An issue whose label stays on (GitHub failed, or the issue closed or turned external) stays out of the picks, and cancelling again retries it. Running tickets carry on. The run's other issues go back to flow.launch. Throws when the run is done, or cancelled already with nothing left to retry.",
             "wf.flow.cancel(input: { run: string }): Promise<{ run: object; optOut?: { issue: string; status: string; error: string | null }[] }>;",
             run_id(),
+        ),
+        builtin(
+            "wf.flow.retry",
+            "wf",
+            "Retry a Jira map run's child whose launch failed, whose ticket stalled, or that was dropped by hand: clears that state so the run plans it again, and runs a flow pick when the run is active. Throws when the run is not an open map run, the child is not an approved member, a ticket or launch holds it, or it has not failed, stalled, or been dropped.",
+            "wf.flow.retry(input: { run: string; child: string }): Promise<{ run: object; child: string; pick?: object }>;",
+            run_child(),
+        ),
+        builtin(
+            "wf.flow.drop",
+            "wf",
+            "Drop a Jira map run's child whose launch failed or whose ticket stalled: marks it dropped from the run without changing Jira, holds children it blocks as blockerDropped, and runs a flow pick when the run is active so the run can finish if no open work remains. Throws when the run is not an open map run, the child is not an approved member, a ticket or launch holds it, or it has neither failed nor stalled.",
+            "wf.flow.drop(input: { run: string; child: string }): Promise<{ run: object; child: string; pick?: object }>;",
+            run_child(),
         ),
         builtin(
             "wf.merge",

@@ -245,6 +245,7 @@ impl Wf {
             }
         }
         tracing::info!(label, "dropped pending launch {label} by hand");
+        self.note_jira_pending_closed(&d.pending);
         let report = self.return_unjoined(&d.pending);
         self.changed();
         self.flow_soon();
@@ -370,6 +371,7 @@ impl Wf {
             self.report_up(p, &format!("{body} Launch it again if the work still needs it."))?;
         }
         self.store.pending_remove(&p.parent, &p.label)?;
+        self.note_jira_pending_closed(p);
         actions.push(format!("dropped pending {}: thread {why}", p.label));
         Ok(())
     }
@@ -413,6 +415,7 @@ impl Wf {
             self.report_up(p, &format!("{body}{link} Launch it again if the work still needs it."))?;
         }
         self.store.pending_remove(&p.parent, &p.label)?;
+        self.note_jira_pending_closed(p);
         actions.push(format!("dropped pending {}: ended {status}", p.label));
         Ok(())
     }

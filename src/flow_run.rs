@@ -105,6 +105,10 @@ fn never_approved(n: &u32) -> bool {
     *n == 0
 }
 
+fn zero_u64(n: &u64) -> bool {
+    *n == 0
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FlowRun {
@@ -148,6 +152,10 @@ pub struct FlowRun {
     pub project: Option<String>,
     #[serde(default, skip_serializing_if = "never_approved")]
     pub approvals: u32,
+    #[serde(default, skip_serializing_if = "zero_u64")]
+    pub control_epoch: u64,
+    #[serde(default, skip_serializing_if = "zero_u64")]
+    pub ticket_epoch: u64,
     pub slots: usize,
     pub state: RunState,
     pub started_at: String,
@@ -241,6 +249,8 @@ impl FlowRun {
             o.remove("running");
             o.remove("unheard");
             o.remove("skipped");
+            o.remove("controlEpoch");
+            o.remove("ticketEpoch");
         }
         v["id"] = json!(self.id());
         v
@@ -1125,6 +1135,29 @@ impl RunArgs {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RunIdArgs {
     pub run: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RunChildArgs {
+    pub run: String,
+    pub child: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunChildAction {
+    Retry,
+    Drop,
+}
+
+impl RunChildAction {
+    pub fn parse(word: &str) -> Option<Self> {
+        match word {
+            "retry" => Some(RunChildAction::Retry),
+            "drop" => Some(RunChildAction::Drop),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2759,6 +2792,8 @@ impl Wf {
             membership: None,
             project: None,
             approvals: 0,
+            control_epoch: 0,
+            ticket_epoch: 0,
             slots: preview.slots,
             state: RunState::Paused,
             started_at: now.clone(),
@@ -2881,12 +2916,30 @@ impl Wf {
             }
             None => None,
         };
-        run.state = to;
-        run.updated_at = self.now();
         if run.map().is_some() {
+            let now = self.now();
+            let mut saved = None;
+            self.store.flow_run_edit(run.seq, true, |raw| {
+                let mut latest: FlowRun = serde_json::from_str(raw)?;
+                latest.seq = run.seq;
+                allowed(&latest)?;
+                latest.state = to;
+                latest.control_epoch = latest.control_epoch.saturating_add(1);
+                latest.updated_at = now.clone();
+                let data = serde_json::to_string(&latest)?;
+                saved = Some(latest);
+                Ok(Some(data))
+            })?;
+            if let Some(latest) = saved {
+                run = latest;
+            }
             self.map_refresh.forget(run.seq);
+            self.changed();
+        } else {
+            run.state = to;
+            run.updated_at = self.now();
+            self.save_run_keeping_notice(&mut run, notice.is_some() && !retry).await?;
         }
-        self.save_run_keeping_notice(&mut run, notice.is_some() && !retry).await?;
         let mut opt_out = None;
         if action == RunAction::Cancel && !run.opted_in.is_empty() {
             let (outcomes, pending) = self.run_opt_out(&run).await?;

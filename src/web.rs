@@ -32,7 +32,7 @@ use crate::config::{BoardRemoteConfig, RemoteMode, RemoteOrigin};
 use crate::config_edit::{FieldError, Rejected, Stale};
 use crate::contexts::{ContextBody, ContextDeleted, ContextError, ContextList, ContextSaved};
 use crate::flow_bulk::BulkFlowArgs;
-use crate::flow_run::{RunAction, RunArgs};
+use crate::flow_run::{RunAction, RunArgs, RunChildAction};
 use crate::flow_triage::{TriageApplyArgs, TriageDismissArgs, TriageRunning};
 use crate::issues::{FlowEdgeArgs, FlowIssueUpdateArgs, FlowOptInArgs};
 use crate::launch_line::{self, LaunchLine, ResolveLine};
@@ -1720,18 +1720,37 @@ async fn post_flow_run_start(State(web): State<Web>, raw: Bytes) -> Response {
 #[serde(deny_unknown_fields)]
 struct RunActionBody {}
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RunChildActionBody {
+    child: String,
+}
+
 async fn post_flow_run_action(
     State(web): State<Web>,
     Path((id, action)): Path<(String, String)>,
     raw: Bytes,
 ) -> Response {
+    if let Some(child_action) = RunChildAction::parse(&action) {
+        let b: RunChildActionBody = match body(&raw) {
+            Ok(b) => b,
+            Err(e) => return error(StatusCode::BAD_REQUEST, e),
+        };
+        return match web.app.wf.run_child_action(&id, &b.child, child_action).await {
+            Ok(v) => json_ok(StatusCode::OK, web.app.redact_value(v)),
+            Err(e) => failed(&web.app, e),
+        };
+    }
     if !raw.is_empty()
         && let Err(e) = body::<RunActionBody>(&raw)
     {
         return error(StatusCode::BAD_REQUEST, e);
     }
     let Some(action) = RunAction::parse(&action) else {
-        return error(StatusCode::NOT_FOUND, format!("no flow run action {action:?}; use pause, resume or cancel"));
+        return error(
+            StatusCode::NOT_FOUND,
+            format!("no flow run action {action:?}; use pause, resume, cancel, retry or drop"),
+        );
     };
     match web.app.wf.run_set(&id, action).await {
         Ok(v) => json_ok(StatusCode::OK, web.app.redact_value(v)),

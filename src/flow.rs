@@ -5125,6 +5125,9 @@ impl Wf {
             return Ok(json!({"launch": cfg.launch, "free": 0, "picked": [], "offered": [],
                              "reason": "flow.launch is off, so nothing launches"}));
         }
+        if let Err(e) = self.reconcile_map_runs_locked().await {
+            tracing::warn!("flow: reconciling Jira map runs failed: {e:#}");
+        }
         self.recheck_watcher_slugs().await;
         let mut reads = self.flow_reads(Some(&cfg), false, None).await?;
         let TicketReads { closed, missing, mut extra } =

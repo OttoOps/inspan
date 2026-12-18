@@ -1113,6 +1113,12 @@ impl Wf {
                 let action = crate::flow_run::RunAction::parse(&method["flow.".len()..]).expect("listed run action");
                 return self.run_set(&a.run, action).await;
             }
+            "flow.retry" | "flow.drop" => {
+                let a: crate::flow_run::RunChildArgs = parse(method, args)?;
+                let action =
+                    crate::flow_run::RunChildAction::parse(&method["flow.".len()..]).expect("listed child action");
+                return self.run_child_action(&a.run, &a.child, action).await;
+            }
             "theme.read" => {
                 parse::<Empty>(method, args)?;
                 return Ok(serde_json::to_value(self.read_board_theme()?)?);
@@ -1598,6 +1604,7 @@ impl Wf {
             );
         }
         self.note_run_watcher(&ln).await;
+        self.note_jira_ticket_opened(&ln);
         if let Err(e) = self.late_notice_on_join(&ln) {
             tracing::warn!("{} joined, but checking for a finished run's notice failed: {e:#}", ln.label);
         }
@@ -2037,6 +2044,7 @@ impl Wf {
         if dropped > 0 {
             self.reach.hit(ReachPoint::OutboxHeldThenClosed);
         }
+        self.note_jira_ticket_closed(ln);
         Ok(close)
     }
 

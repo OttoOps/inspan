@@ -548,7 +548,8 @@ parent and a child, and the service keeps every link and message in its store.
 - `wf.flow()` returns the [flow](config.md#flow)'s ready queue, the flow
   tickets running, and the free slots. `wf.flow.next()` runs one pick by hand.
   `wf.flow.preview`, `wf.flow.start`, `wf.flow.runs`, `wf.flow.pause`,
-  `wf.flow.resume` and `wf.flow.cancel` run a whole lane or an epic's
+  `wf.flow.resume`, `wf.flow.cancel`, `wf.flow.retry` and `wf.flow.drop` run a
+  whole lane or an epic's
   sub-issues in dependency order. See [wf.flow](#wfflow) and
   [Flow runs](#flow-runs).
 - `wf.pr({event, repo, pr, head, publishing?, checks?, body?})` is how a
@@ -1298,19 +1299,33 @@ paused never lands, and a resume reads the map again at once, even while an
 earlier read is still under way, so picks plan nothing for the run until that
 read lands. The service also reads each paused run's map on the same schedule,
 only for the [run list](#a-jira-map-run-in-wfflowruns) and without asking an
-agent. After a restart, a run waits
-for its first refresh, and an inspan process that runs no watcher leaves map
-runs to the service. A child waits until every child that blocks it is
-delivered in Jira and has no open ticket, so one branch of the map moves
-while another waits. A map run turns `done` once a read in full, begun after
-every approved child's ticket closed, shows the map's membership matching the
-run's approval and every approved child still in the map delivered or dropped
-in Jira. The first refresh that finds no approved child with an open ticket
+agent. After a restart, an active run reuses its persisted refresh graph and
+`closed` coverage from `store.db` when that graph is at most 30 minutes old,
+so picks and `wf.flow.runs()` do not wait for a first refresh; a failed
+refresh clears the persisted graph, and a pause, resume or cancel clears it
+and bumps a stored counter on the run so even a change from another process
+(such as `inspan stdio`) resets the service's graph, in-flight reads and
+coverage. An inspan process that runs no watcher still leaves background
+refreshes to the service. Before each child launch, the run records a launch
+intent (`launchId` and `clientRequestId`) on the run in `store.db`; after a
+restart, recovery matches any pending intent against board links, pending
+launches and T3 threads so a crash at any point of a launch never launches a
+child twice. A map run also adopts an open board ticket launched for an
+approved child outside the run, and closing a child's board ticket drops its
+stored connector answer and bumps the run's ticket counter so an answer or
+in-flight read from while that ticket was open never finishes the run. A child
+waits until every child that blocks it is delivered in Jira and has no open
+ticket, so one branch of the map moves while another waits. A map run turns
+`done` once a read in full, begun after every approved child's ticket closed,
+shows the map's membership matching the run's approval and every approved
+child still in the map delivered or dropped in Jira (or dropped from the run
+by hand). The first refresh that finds no approved child with an open ticket
 drops the answers agents stored for those children and the read requests
 still open for them, and drops them again once a child that drop left out
-joins or a child a read in full left off the map comes back, so the run turns `done` only on reads made after the last ticket
-closed. A read that finds an approved child's ticket open never finishes the
-run, and a pause, resume or cancel starts the rule over.
+joins, a child a read in full left off the map comes back, or a child's ticket
+opens or closes, so the run turns `done` only on reads made after the last
+ticket closed. A read that finds an approved child's ticket open never
+finishes the run, and a pause, resume or cancel starts the rule over.
 
 A map run writes nothing to GitHub: it opts nothing in and moves no Status.
 Its children each launch once: a child whose ticket closed while Jira still
@@ -1372,11 +1387,14 @@ card on it shows at once, while its Jira state is as old as that read. An
 approved child missing from a read that was not complete is `skipped` as
 `unread`, since the run can't tell whether it is still in the map. The
 refresh reads paused runs' maps for the run list too, and the cache drops a
-read that started before the one it already keeps. The cache keeps reads in
-memory for the open map runs and the finished ones the run list shows. After a
-restart, until a refresh reads the map again, a child with an open ticket shows
-`running`, one whose launch failed `launchFailed`, a done run's children
-`done`, and every other child `skipped` with `reason: "unread"`.
+read that started before the one it already keeps. The cache keeps reads in memory for the open map runs and the finished ones
+the run list shows, and active runs also persist their latest refresh graph in
+`store.db`. After a restart, an active run shows its children from that
+persisted graph right away, while a paused or cancelled run (whose persisted
+refresh was cleared) shows a child with an open ticket as `running`, one
+dropped by hand as `dropped`, one whose launch failed as `launchFailed`, a
+done run's children as `done`, and every other child as `skipped` with
+`reason: "unread"` until a refresh reads its map.
 
 #### Resolving a map run's children
 
@@ -1399,9 +1417,14 @@ it is held:
 - **Done in Jira, ticket still open:** the children it blocks wait for the
   ticket. Hand off or settle the ticket once its work is in.
 - **Ticket closed, Jira still open** (`stalled`), or a failed launch
-  (`launchFailed`): the run never launches it again. Finish the work by hand,
-  for example with `wf.launchTicket` on the child's browse URL, and move it to
-  a delivered status, or move it to a dropped status.
+  (`launchFailed`): the run never launches it again on its own. Call
+  `wf.flow.retry({ run, child })` (or `POST /api/flow/runs/{id}/retry`) to
+  clear that state and let the run launch it again, or
+  `wf.flow.drop({ run, child })` (or `POST /api/flow/runs/{id}/drop`) to drop
+  it from the run without changing Jira (holding children it blocks as
+  `blockerDropped`, and letting the run finish if no open work remains). You
+  can also retry a child you dropped by hand, launch a ticket for it outside
+  the run (which the run adopts), or finish or drop it in Jira by hand.
 - **Reopened work:** a child that leaves a terminal status is open again at
   the next refresh. A reopened blocker holds the children it blocks that have
   not launched, and leaves a launched one running. A reopened child the run
