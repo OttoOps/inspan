@@ -5058,7 +5058,9 @@ state, or 404.
 `POST /api/settings/unridden/test` asks the running worker a fixed made-up
 question set, whatever `decisions.provider` says, and answers `{ok, code,
 message, latencyMs, answers, worker}`. `ok` is `false` with an error `code`
-such as `unavailable` when the worker isn't ready. It never starts the worker.
+such as `unavailable` when the worker isn't ready. It never starts, stops or
+restarts the worker, even one left running on a model that is no longer
+active.
 
 `GET /api/models` supplies the instance, model and effort choices. A client
 changes the ticket launch model with `PUT /api/models/ticket`, which writes

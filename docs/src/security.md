@@ -510,6 +510,9 @@ reads board questions, so inspan limits who can reach it and what it can see.
   has not been reaped, so the group can't be anyone else's. On Linux it reaps
   that process only after the rest of the group has exited. It never looks
   for a worker by name, port or pid file, and leaves any other process alone.
+  A running worker holds a lock on the `unridden` folder, so another inspan
+  service sharing the folder neither starts a second worker nor deletes files
+  the worker uses.
 - **No key, no fallback.** The worker gets a cleared environment with no
   inspan or TypeSafe variable, and the local provider holds no TypeSafe
   config. A question the worker can't answer, or answers late, fails back to
@@ -524,7 +527,8 @@ reads board questions, so inspan limits who can reach it and what it can see.
   many options a choice had, and never repeat the worker's own error text.
   The worker runs at log level `warning`, and its output goes to
   `worker.log`, mode 0600, created new in that launch's private folder under
-  `unridden/run/`. Inspan never writes to or removes a file it did not
+  `unridden/run/`. Inspan clears only a real folder, not a link, that this
+  user owns with mode 0700, and never writes to or removes a file it did not
   create there.
 - **Settings checks.** The worker routes have the CSRF, origin and owner
   checks of every [settings route](#board-settings), and a remote change is
