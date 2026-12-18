@@ -1569,9 +1569,9 @@ may be one failure, and shows each likely pair for the worker to confirm.
 - **Shortlist first.** Inspan pairs findings locally and asks TypeSafe only
   about a pair from a different reviewer or round, on the same path, within 30
   lines, on the same line or sharing words. It never sends every pair of a
-  review history: it considers the closest 512 pairs and asks at most 12 new
-  ones in one call. A finding with no file, line or content revision is
-  never compared.
+  review history: it considers the closest 512 pairs, leaving the rest for
+  the worker to reconcile by hand, and asks at most 12 new ones in one call.
+  A finding with no file, line or content revision is never compared.
 - **What leaves the machine.** For each pair, the repository-relative path,
   the two line numbers and each finding's claim and trigger, with whitespace
   collapsed. It sends no severity, reviewer, reference or other field. Each of
@@ -1592,10 +1592,12 @@ may be one failure, and shows each likely pair for the worker to confirm.
   repository or turning TypeSafe off stops the next send.
 - **Cache.** An answer is reused only for the same repository, pull request
   (or branch before it opens), both content revisions and both excerpts, for
-  the life of the service. A reread asks nothing again, and a new revision or
-  another pull request asks again. A request that ended without an answer
-  (a timeout or a broken connection) may still have reached TypeSafe, so
-  that pair isn't sent again for 10 minutes.
+  the life of the service, up to 4,096 answers; past that the oldest are
+  dropped and asked, and billed, again when needed. A reread asks nothing
+  again, and a new revision or another pull request asks again. A request
+  that may have reached TypeSafe without an answer (a timeout, a broken
+  connection, a server error, an answer that fails its checks, or a caller
+  that gave up) isn't sent again for that pair for 10 minutes.
 - **Fallback.** Off, out of scope, or with TypeSafe failing, the call returns
   no suggestions and the worker reconciles every finding by hand, as before.
 - **Never more than a suggestion.** It never drops, merges, re-rates or

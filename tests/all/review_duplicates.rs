@@ -171,6 +171,25 @@ async fn call(h: &H, input: &Value) -> Value {
     result(&h.exec_as(CALLER, &format!("async () => wf.reviewDuplicates({input})")).await)
 }
 
+async fn every_page(h: &H, fixture: &Value) -> Vec<Value> {
+    let mut seen = Vec::new();
+    let mut offset = 0;
+    loop {
+        let mut body = input(fixture, &sent(fixture));
+        body["offset"] = json!(offset);
+        let out = h.exec_as(CALLER, &format!("async () => wf.reviewDuplicates({body})")).await;
+        assert!(!out.text.contains("TRUNCATED") && out.text.len() < 24_000, "a page fits the tool output");
+        let page = result(&out);
+        for s in page["suggestions"].as_array().unwrap() {
+            seen.push(s["ids"].clone());
+        }
+        match page["next"].as_u64() {
+            Some(n) => offset = n,
+            None => return seen,
+        }
+    }
+}
+
 fn held(out: &Value) -> BTreeMap<(String, String), String> {
     out["held"]
         .as_array()
@@ -440,6 +459,9 @@ async fn labeled_comparison_against_the_current_workflow() {
     let started = Instant::now();
     let out = call(&h, &input(&fixture, &sent(&fixture))).await;
     let elapsed = started.elapsed();
+    if let Ok(path) = std::env::var("REVIEW_DUPLICATES_OUTCOME") {
+        std::fs::write(path, serde_json::to_string_pretty(&out).unwrap()).unwrap();
+    }
     let suggestions = suggested(&out);
     let held = held(&out);
     let to_confirm = suggestions.len() + held.len();
@@ -542,6 +564,22 @@ async fn the_opt_in_follows_the_calling_threads_repository() {
     let anonymous = result(&h.exec(&format!("async () => wf.reviewDuplicates({body})")).await);
     assert_eq!(anonymous["status"], "off");
     assert_eq!(anonymous["reason"], "could not confirm the calling thread's repository");
+    let claimed = result(
+        &h.app
+            .execute(inspan::app::ExecuteRequest {
+                code: format!("async () => wf.reviewDuplicates({body})"),
+                session: None,
+                timeout_ms: None,
+                caller: Some(CALLER.into()),
+                caller_from_arg: true,
+                reported: Default::default(),
+            })
+            .await,
+    );
+    assert_eq!(
+        claimed["reason"], "could not confirm the calling thread's repository",
+        "a `thread` argument is a claim"
+    );
     bind_caller(&h, "git@github.com:acme/private-thing.git");
     let elsewhere = call(&h, &body).await;
     assert_eq!(elsewhere["status"], "off");
@@ -604,20 +642,32 @@ async fn a_large_result_comes_in_pages_that_fit_the_output() {
     let fixture = json!({ "repo": "acme/widgets", "pr": 81, "findings": findings, "mock": [] });
     let dir = tempfile::tempdir().unwrap();
     let (h, o) = harness(scoped(dir.path(), &["acme/widgets"]), &fixture).await;
-    let first = call(&h, &input(&fixture, &sent(&fixture))).await;
-    assert_eq!((first["suggestionsTotal"].as_u64(), first["heldTotal"].as_u64()), (Some(12), Some(28)));
-    assert_eq!(first["suggestions"].as_array().unwrap().len(), 12);
-    assert_eq!(first["held"].as_array().unwrap().len(), 18);
-    assert_eq!(first["next"], 30);
-    let mut body = input(&fixture, &sent(&fixture));
-    body["offset"] = json!(30);
-    let asked = o.requests();
-    let second = call(&h, &body).await;
-    assert_eq!(second["cached"], 12);
-    assert_eq!(o.requests(), asked + 12, "a later page also moves the next 12 pairs forward");
-    assert_eq!(second["suggestions"], json!([]));
-    assert_eq!(second["held"].as_array().unwrap().len(), 10);
-    assert_eq!(second["next"], Value::Null);
-    let text = h.exec_as(CALLER, &format!("async () => wf.reviewDuplicates({body})")).await.text;
-    assert!(!text.contains("TRUNCATED"), "a page fits the tool output");
+    for answered in [12, 24, 36, 40] {
+        let seen = every_page(&h, &fixture).await;
+        assert_eq!(o.requests(), answered, "only the first page of each pass asks, at most 12 new pairs");
+        assert_eq!(seen.len(), answered, "following next shows every suggestion answered so far");
+        assert_eq!(seen.iter().map(Value::to_string).collect::<BTreeSet<_>>().len(), answered, "each once");
+    }
+}
+
+#[tokio::test]
+async fn a_dropped_call_still_holds_its_pair_from_a_resend() {
+    let fixture = labeled();
+    let dir = tempfile::tempdir().unwrap();
+    let (h, o) = harness(scoped(dir.path(), &["acme/widgets"]), &fixture).await;
+    o.set(Mode::Stall);
+    let body = input(&fixture, &sent(&fixture));
+    let dropped = tokio::time::timeout(
+        std::time::Duration::from_millis(200),
+        h.app.wf.review_duplicates(Some(CALLER), body.clone()),
+    )
+    .await;
+    assert!(dropped.is_err(), "the caller gave up first");
+    assert_eq!(o.requests(), 1);
+    o.set(Mode::Oracle);
+    let after = call(&h, &body).await;
+    assert_eq!(after["status"], "partial", "{after:#}");
+    assert!(after["reason"].as_str().unwrap().contains("not sent again"), "{after:#}");
+    assert_eq!(held(&after).values().filter(|w| *w == "unavailable").count(), 1);
+    assert_eq!(o.requests(), 6, "the other five pairs are asked, the dropped one is not");
 }

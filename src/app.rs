@@ -1112,6 +1112,9 @@ impl App {
                 Ok(json!(keys.into_iter().filter(|k| k != VARS_KEY).collect::<Vec<_>>()))
             }
             other => match other.strip_prefix("wf.") {
+                Some(method @ "reviewDuplicates") if ctx.caller_from_arg => {
+                    self.wf.dispatch_from(method, None, reported, args).await.map_err(|e| e.to_string())
+                }
                 Some(method) => self.wf.dispatch_from(method, caller, reported, args).await.map_err(|e| e.to_string()),
                 None => Err(format!("unknown host operation {other}")),
             },

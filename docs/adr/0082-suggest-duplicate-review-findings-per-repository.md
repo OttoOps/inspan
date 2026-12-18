@@ -34,7 +34,9 @@ Chosen option 1.
   repositories and is empty by default. The call sends nothing unless
   `typesafe.enabled` is on, the list names the repository, and the calling
   thread's T3 project is that GitHub repository, so a label the caller
-  chooses can't bring another repository's findings into scope. It checks
+  chooses can't bring another repository's findings into scope. The thread
+  is the one T3 names; a thread passed in `execute`'s `thread` argument is
+  a claim and doesn't count. It checks
   the opt-in again before each request and each retry, so a reload that
   turns it off stops the next send.
   It doesn't need `typesafe.sandbox`: the code passes findings, never a
@@ -56,9 +58,9 @@ Chosen option 1.
 - **Cache by PR and revision.** Answers are cached in memory under a digest of
   the rubric, model, repository, pull request (or branch), path, both content
   revisions and both excerpts, and the lock is held for the whole call, so a
-  reread or a concurrent reread asks nothing again. A request that ended
-  without an answer isn't resent for 10 minutes, since it may have been
-  billed.
+  reread or a concurrent reread asks nothing again, up to 4,096 answers. A
+  request that may have reached TypeSafe without an answer isn't resent for
+  10 minutes, since it may have been billed.
 - **Suggestions only.** The result carries both findings' references,
   severities, evidence and disagreements, and the review loop keeps every
   finding. Nothing reads a suggestion to resolve a thread, change a severity
@@ -76,6 +78,11 @@ party for any repository once a board feature turns the client on.
   keeps no finding text.
 - Bad: a duplicate in two different files, or a recurrence after an unrelated
   edit to the same file, is never suggested.
-- Bad: the cache lives only for the service's life, so a restart asks again.
+- Bad: the cache lives only for the service's life and its newest 4,096
+  answers, so a restart, or a long busy run, asks again.
+- Bad: pairs beyond the closest 512 of one ledger are never compared.
+- Bad: on the 24-finding labeled set, agent workers given suggestions took
+  longer to reconcile than workers without them, at the same accuracy. The
+  feature has to earn its cost on larger ledgers.
 - Neutral: each answered pair is billed and counted under the rubric
   `review-duplicates-1`.

@@ -448,7 +448,8 @@ board asks no model.
 - **Duplicate review findings.** [`wf.reviewDuplicates`](globals.md#wfreviewduplicates)
   is the one `wf` call that sends `execute` content to TypeSafe, and only for
   a repository listed in `typesafe.reviewDuplicates`, a separate opt-in that
-  is empty by default, from a thread whose T3 project is that repository. It
+  is empty by default, from a thread whose T3 project is that repository, as
+  T3 names the thread, not `execute`'s `thread` argument. It
   checks the opt-in again before each request and retry. It asks fixed questions about a pair of findings: the
   code passes findings, never a question, a URL, a header or a model. Inspan
   sends only each finding's repository-relative path, line, claim and
