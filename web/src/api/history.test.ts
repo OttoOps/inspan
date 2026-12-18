@@ -120,5 +120,10 @@ describe("historyMatches", () => {
     expect(historyMatches(project, { ...done, q: "Alpha" }, ctx)).toBe(false);
     const gone = { ...both, tickets: [both.tickets[0]!, { ...ticket("mcp:gone", false), missing: true }] };
     expect(historyMatches(gone, { ...NO_FILTER, q: "mcp:gone" }, ctx)).toBe(true);
+    const placed = filterCtx(
+      boardState({ settled: { tickets: [{ thread: "mcp:shipped", label: "widgets#51", repo: "acme/gadgets", project: { id: "p-b", title: "Beta" } }], asks: [] } }),
+      new Set(),
+    );
+    expect(historyMatches(project, { ...NO_FILTER, q: "Beta" }, placed)).toBe(true);
   });
 });

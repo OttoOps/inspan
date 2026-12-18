@@ -333,10 +333,14 @@ impl Wf {
             State::Merged => {
                 let _g = self.lock.lock().await;
                 if let Some(wait) = &prior.wait {
-                    self.retire_merge_wait(wait)?;
-                    let ticket = wait.thread.as_deref().and_then(|x| self.board_ticket_of(x));
-                    let named: Vec<&str> = ticket.iter().map(String::as_str).collect();
-                    self.record_merge(&out.repo, out.pr, pr.ended.as_deref(), &named);
+                    let current =
+                        self.store.merge_wait_get(&wait.repo, wait.pr)?.filter(|w| w.approval == wait.approval);
+                    if self.retire_merge_wait(wait)? && pr.id.as_deref() == Some(wait.pull_request_id.as_str()) {
+                        let thread = current.as_ref().unwrap_or(wait).thread.as_deref();
+                        let ticket = thread.and_then(|x| self.board_ticket_of(x));
+                        let named: Vec<&str> = ticket.iter().map(String::as_str).collect();
+                        self.record_merge(&out.repo, out.pr, pr.ended.as_deref(), &named);
+                    }
                 }
                 if now != head {
                     return Ok(Some(out.refused(format!("already merged, at head {now}"))));
