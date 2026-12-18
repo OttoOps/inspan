@@ -16,9 +16,9 @@ use crate::github::{
 };
 use crate::harness::ReadThread;
 use crate::open_issue::{IssueAt, Settled};
-use crate::report_state::{self, ReportGithub, ReportRead};
+use crate::report_state::{self, ReportGithub, ReportRead, ReportState};
 use crate::store::{LinkPr, LoosePr, NewIssue};
-use crate::triage::{self, Ended, Evidence, Lead, RouteKind, Triage, TriageRoute};
+use crate::triage::{self, Disposition, Ended, Evidence, Lead, RouteKind, Triage, TriageReason, TriageRoute};
 use crate::wf::{NO_CALLER, WATCHER, Wf};
 
 const MAX_TITLE: usize = 300;
@@ -3008,7 +3008,6 @@ impl Wf {
             let why = format!("Worker {} is starting under {}.", p.label, t.label);
             work.leads.push((At::new(key, p.identity.issue_node.clone()), Lead { route, why }));
         }
-        work.covers.sort_by_key(|(_, rank, _)| *rank);
         Ok(())
     }
 
@@ -3088,6 +3087,21 @@ impl Wf {
             };
             reports.iter().find(made_for).and_then(|i| i.github.node_id.clone())
         };
+        let loose_link = |row: &LoosePr| {
+            self.live_of(&row.thread)
+                .and_then(|l| l["link"].as_str().map(String::from))
+                .or_else(|| reported_link(&row.thread))
+        };
+        let loose_cover = |row: &LoosePr, kind: CoverKind, pr_state: &str| IssueCover {
+            kind,
+            ticket: String::new(),
+            ticket_thread: String::new(),
+            worker: String::new(),
+            thread: row.thread.clone(),
+            link: loose_link(row),
+            status: None,
+            pr: json!({"number": row.number, "url": row.url, "state": pr_state, "repository": row.repo}),
+        };
         for (row, state) in self.loose_issue_prs()? {
             let Some(key) = self.canon_ref(&row.issue_ref) else { continue };
             let key = At::new(key, reported_node(&row));
@@ -3101,15 +3115,16 @@ impl Wf {
                         label,
                         url: Some(row.url.clone()),
                         thread: Some(row.thread.clone()).filter(|t| !t.is_empty()),
-                        link: self
-                            .live_of(&row.thread)
-                            .and_then(|l| l["link"].as_str().map(String::from))
-                            .or_else(|| reported_link(&row.thread)),
+                        link: loose_link(&row),
                         id: None,
                     };
+                    work.covers.push((key.clone(), 1, loose_cover(&row, CoverKind::Pr, "open")));
                     work.leads.push((key, Lead { route, why }));
                 }
-                Some(State::Merged) => work.ended.push((key, Ended::Merged(row.number))),
+                Some(State::Merged) => {
+                    work.covers.push((key.clone(), 0, loose_cover(&row, CoverKind::Merged, "merged")));
+                    work.ended.push((key, Ended::Merged(row.number)));
+                }
                 Some(State::Closed) => work.ended.push((key, Ended::Closed(row.number))),
             }
         }
@@ -3220,6 +3235,7 @@ impl Wf {
         let mut work = Work::default();
         self.worker_work(&mut work)?;
         self.loose_work(&mut work)?;
+        work.covers.sort_by_key(|(_, rank, _)| *rank);
         self.card_work(&mut work)?;
         self.flow_work(&mut work)?;
         Ok(work)
@@ -3253,9 +3269,50 @@ impl Wf {
 
     pub async fn launch_new_issue(&self, id: &str) -> Result<Value> {
         let (_, i) = self.new_issue_row(id)?;
+        if i.dismissed_at.is_some() {
+            return Ok(json!({
+                "ok": false,
+                "id": id,
+                "error": format!("Cannot launch {}: report is dismissed.", i.label),
+            }));
+        }
+        if i.github.state == ReportState::Closed {
+            return Ok(json!({
+                "ok": false,
+                "id": id,
+                "error": format!("Cannot launch {}: GitHub confirmed the issue closed.", i.label),
+            }));
+        }
+        let keys = self.report_keys(&i);
+        let work = self.report_work()?;
+        let node = i.github.node_id.as_deref();
+        let triage = triage::decide(&i, &work.evidence(&keys, node));
+        if triage.disposition == Disposition::Routed {
+            return Ok(json!({
+                "ok": false,
+                "id": id,
+                "error": format!("Cannot launch {}: {}", i.label, triage.why),
+            }));
+        }
+        let needs_current_open = triage.reason == TriageReason::CoverageEnded
+            || i.github.stale.is_some()
+            || !work.covered_by(&keys, node).is_empty();
+        if needs_current_open && (i.github.state != ReportState::Open || i.github.stale.is_some()) {
+            return Ok(json!({
+                "ok": false,
+                "id": id,
+                "error": format!("Cannot relaunch {}: GitHub has not confirmed a current open state.", i.label),
+            }));
+        }
+        let issue = match (&i.github.repo, i.github.number) {
+            (Some(repo), Some(number)) if !repo.eq_ignore_ascii_case(&i.repo) || number != i.number => {
+                format!("{repo}#{number}")
+            }
+            _ => i.url,
+        };
         let args = LaunchArgs {
             node: i.github.node_id,
-            issue: i.url,
+            issue,
             parent_issue: None,
             part: None,
             project: None,

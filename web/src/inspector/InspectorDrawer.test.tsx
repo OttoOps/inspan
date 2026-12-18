@@ -912,8 +912,8 @@ describe("Inspector drawer on a new issue", () => {
     expect(api.newIssue).toHaveBeenCalledWith("n1", "dismiss");
   });
 
-  it("shows View PR and deliberate Relaunch with explicit target for an open issue with a merged PR, and never routine Launch anyway", async () => {
-    const { user, api } = await mountWithComposer(state(), openers);
+  it("shows View PR and inline Relaunch confirmation with explicit target for an open issue with a merged PR, and stops if it closes before submit", async () => {
+    const { user, api, push } = await mountWithComposer(state(), openers);
     await user.click(screen.getByRole("button", { name: "open n2" }));
     const d = drawer();
     expect(within(d).getByText("review status")).toBeInTheDocument();
@@ -922,11 +922,34 @@ describe("Inspector drawer on a new issue", () => {
     const acts = [...within(d).getByRole("group", { name: "Actions" }).children].map((el) => el.textContent);
     expect(acts).toEqual(["Open issue on GitHub", "Open filing thread", "View PR #88", "Relaunch…", "Dismiss"]);
     expect(within(d).queryByRole("button", { name: /^Launch/ })).toBeNull();
-    await user.click(within(d).getByRole("button", { name: "Relaunch acme/widgets#22 in Launch" }));
-    expect(screen.getByTestId("composer-probe")).toHaveTextContent("launch:acme/widgets#22");
+
+    // Opening Relaunch prepares inline confirmation bound to the report without touching the generic composer.
+    await user.click(within(d).getByRole("button", { name: "Relaunch acme/widgets#22" }));
+    const confirmRegion = within(d).getByRole("region", { name: "Confirm relaunch of acme/widgets#22" });
+    expect(within(confirmRegion).getByRole("button", { name: "Confirm relaunch acme/widgets#22" })).toBeInTheDocument();
     expect(api.newIssue).not.toHaveBeenCalled();
 
-    await user.click(screen.getByRole("button", { name: "open n2" }));
+    // If the board confirms the issue closed while confirmation is open, Confirm relaunch disappears immediately.
+    const closedN2 = {
+      ...covered,
+      disposition: "closed" as const,
+      reason: "closed" as const,
+      why: "Closed on GitHub.",
+      github: { ...covered.github, state: "closed" as const, closedAt: "2026-12-01T10:35:00Z" },
+    };
+    await push(boardState(state({ newIssues: [fresh, closedN2] })));
+    expect(within(drawer()).queryByRole("button", { name: /^Confirm relaunch/ })).toBeNull();
+    expect(within(drawer()).getByText(/Relaunch stopped: acme\/widgets#22 was confirmed closed on GitHub\./)).toBeInTheDocument();
+    expect(api.newIssue).not.toHaveBeenCalled();
+
+    // Restoring open state allows confirming relaunch through the report endpoint (carrying report ID + node).
+    await push(boardState(state()));
+    await user.click(within(drawer()).getByRole("button", { name: "Close" }));
+    await user.click(within(drawer()).getByRole("button", { name: "Relaunch acme/widgets#22" }));
+    await user.click(within(drawer()).getByRole("button", { name: "Confirm relaunch acme/widgets#22" }));
+    await settle();
+    expect(api.newIssue).toHaveBeenCalledWith("n2", "launch");
+
     await user.click(within(drawer()).getByRole("button", { name: /Follow work for widgets#22/ }));
     expect(within(drawer()).getByRole("heading", { level: 2 })).toHaveTextContent("Ticket 12");
     await user.keyboard("{Escape}");

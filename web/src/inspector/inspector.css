@@ -94,6 +94,14 @@ a.insp-btn, a.insp-btn:hover { color: var(--fg); text-decoration: none; }
 .insp-idl .insp-chip { color: var(--accent); }
 
 .insp-pills, .insp-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.insp-relaunch {
+  display: grid; gap: 8px; padding: 10px 12px;
+  border: 1px solid var(--blue-bd); border-radius: var(--r-md);
+  background: var(--blue-bg);
+}
+.insp-relaunch-stopped { border-color: var(--ochre-bd); background: var(--ochre-bg); }
+.insp-btn.insp-primary { border-color: var(--blue-bd); background: var(--surface); font-weight: 700; }
+.insp-btn.insp-primary:hover { border-color: var(--blue); }
 .insp-prl:hover { text-decoration: none; }
 .insp-gone {
   padding: 8px 12px; border: 1px dashed var(--border-strong); border-radius: var(--r-md);
