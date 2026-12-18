@@ -94,6 +94,13 @@ describe("layout documents", () => {
     };
     unfold(squeezed, [{ id: "issues", size: 300, row: true }], least);
     expect(squeezed.data.map((n) => n.size)).toEqual([376, 96, 300]);
+
+    const short = {
+      type: "branch",
+      data: [leaf(["needs"], 216), leaf(["initiatives"], 265), { type: "branch", data: [leaf(["issues"], 700), leaf(["prs"], 500)], size: 42 }],
+    };
+    unfold(short, [{ id: "issues", size: 812, row: true }], least);
+    expect(short.data.map((n) => n.size)).toEqual([96, 96, 331]);
   });
 
   it("compares documents regardless of key order", () => {
