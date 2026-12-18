@@ -333,9 +333,10 @@ impl Wf {
             State::Merged => {
                 let _g = self.lock.lock().await;
                 if let Some(wait) = &prior.wait {
-                    let current =
-                        self.store.merge_wait_get(&wait.repo, wait.pr)?.filter(|w| w.approval == wait.approval);
-                    if self.retire_merge_wait(wait)? && pr.id.as_deref() == Some(wait.pull_request_id.as_str()) {
+                    let same = |w: &crate::store::MergeWait| pr.id.as_deref() == Some(w.pull_request_id.as_str());
+                    let current = self.store.merge_wait_get(&wait.repo, wait.pr)?.filter(|w| same(w));
+                    self.retire_merge_wait(wait)?;
+                    if same(wait) {
                         let thread = current.as_ref().unwrap_or(wait).thread.as_deref();
                         let ticket = thread.and_then(|x| self.board_ticket_of(x));
                         let named: Vec<&str> = ticket.iter().map(String::as_str).collect();
