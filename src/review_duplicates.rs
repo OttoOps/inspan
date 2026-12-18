@@ -449,8 +449,9 @@ impl Wf {
         let mut out = Outcome { status: Status::Ok, shortlisted: pairs.len(), ..Outcome::off(total, "") };
         out.reason = None;
         let ids = |i: usize, j: usize| [label(&findings[i]), label(&findings[j])];
-        let mut cache = self.review_dups.0.lock().await;
-        let mut failure: Option<String> = None;
+        let wait = deadline.saturating_duration_since(Instant::now());
+        let mut cache = tokio::time::timeout(wait, self.review_dups.0.lock()).await.ok();
+        let mut failure: Option<String> = cache.is_none().then(|| TypesafeError::Timeout.code().into());
         let mut answered = 0;
         for (i, j, _, _) in pairs {
             let (a, b) = (&findings[i], &findings[j]);
@@ -477,6 +478,10 @@ impl Wf {
                 continue;
             }
             let key = cache_key(&input, &now.typesafe.model, a, pa, b, pb);
+            let Some(cache) = cache.as_mut() else {
+                out.held.push(hold(Held::Unavailable));
+                continue;
+            };
             let answer = if let Some(hit) = cache.map.get(&key) {
                 out.cached += 1;
                 *hit
