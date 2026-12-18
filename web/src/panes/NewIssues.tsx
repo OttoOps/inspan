@@ -588,6 +588,8 @@ export function NewIssues() {
   const now = useNow(AGE_TICK_MS);
   const board = useBoard((s) => s.board);
   const busy = useBoard((s) => s.issueBusy);
+  const liveNewIssues = useBoard((s) => s.liveNewIssues);
+  const liveIds = useMemo(() => new Set(liveNewIssues), [liveNewIssues]);
   const store = useBoardStore();
   const filter = useBoardFilter();
   const { inspect } = useInspector();
@@ -613,8 +615,7 @@ export function NewIssues() {
   const lastBarsH = useRef(0);
   const heldBarsH = useRef(0);
   const heights = useRef(new Map<string, number>());
-  const known = useRef<Set<string> | null>(null);
-  const liveIds = useRef(new Set<string>());
+  const flashed = useRef<Set<string> | null>(null);
   const arriving = useRef(new Set<string>());
   const [, bump] = useReducer((n: number) => n + 1, 0);
   const timers = useRef<number[]>([]);
@@ -667,8 +668,7 @@ export function NewIssues() {
   const heldIds = new Set(heldRows.map((i) => i.id));
   const waiting = holding ? groups.flatMap((g) => g.rows.filter((i) => !heldIds.has(i.id)).map((i) => i.id)) : [];
   const arrived = waiting.length;
-  const knownIds = known.current;
-  const waitingLive = waiting.filter((id) => !knownIds || !knownIds.has(id) || liveIds.current.has(id));
+  const waitingLive = waiting.filter((id) => liveIds.has(id));
   const waitingEntered = arrived - waitingLive.length;
   const showArrived = () => {
     held.current = snap();
@@ -940,13 +940,12 @@ export function NewIssues() {
     for (const r of root.querySelectorAll<HTMLElement>(".ni-row[data-key]:not([data-gone])")) heights.current.set(r.dataset.key!, r.getBoundingClientRect().height);
     if (board) {
       const ids = [...board.newIssues, ...board.dismissedIssues].map((i) => i.id);
-      if (!known.current) known.current = new Set(ids);
+      if (!flashed.current) flashed.current = new Set(ids);
       const heldSet = new Set(waiting);
-      const fresh = ids.filter((id) => !known.current!.has(id) && !heldSet.has(id));
+      const fresh = ids.filter((id) => liveIds.has(id) && !flashed.current!.has(id) && !heldSet.has(id));
       if (fresh.length) {
         for (const id of fresh) {
-          known.current.add(id);
-          liveIds.current.add(id);
+          flashed.current.add(id);
           arriving.current.add(id);
         }
         const t = window.setTimeout(() => {
@@ -1093,7 +1092,7 @@ export function NewIssues() {
 
   const heading = dismissed ? "Dismissed issues" : "Triage";
   const word = NEW_SHOW_WORD[show];
-  const liveInView = dismissed ? 0 : heldRows.filter((i) => liveIds.current.has(i.id)).length;
+  const liveInView = dismissed ? 0 : heldRows.filter((i) => liveIds.has(i.id)).length;
   const backlogInView = dismissed ? 0 : heldRows.length - liveInView;
   const liveNote = liveInView ? `${plural(liveInView, "live arrival")}${backlogInView ? ` · ${backlogInView} in backlog` : ""}` : "";
 
@@ -1365,7 +1364,7 @@ export function NewIssues() {
                     busy={busy}
                     act={act}
                     arrive={arriving.current.has(r.i.id)}
-                    live={!dismissed && liveIds.current.has(r.i.id)}
+                    live={!dismissed && liveIds.has(r.i.id)}
                     stale={r.stale}
                     frozen={r.frozen}
                     checked={selected.has(r.i.id)}

@@ -3794,3 +3794,116 @@ async fn resend_recovers_already_created_thread_even_when_github_is_down() {
     let bound = h.app.store.pending_all().unwrap().into_iter().find(|p| p.label == "widgets#41").unwrap();
     assert!(bound.thread.is_some(), "already-created thread must be bound even while GitHub is down: {bound:?}");
 }
+
+#[tokio::test]
+async fn ordinary_launch_rejects_unchecked_report_with_node_id_when_github_confirms_closed() {
+    let h = H::new();
+    map_widgets(&h);
+    result(&h.exec_as(WORKER, REPORT).await);
+
+    // Simulate wf.fileIssues saving a node_id before the first state refresh (S33).
+    let mut row = h.app.store.new_issue_get(1).unwrap().unwrap();
+    assert_eq!(row.github.state, ReportState::Unknown);
+    row.github.node_id = Some("I_Acme/widgets#41".into());
+    h.app.store.new_issue_update(1, &row).unwrap();
+
+    let mut gh_closed = github_issue(41, "Closed before first refresh", &[], T0);
+    gh_closed["id"] = json!("I_Acme/widgets#41");
+    gh_closed["state"] = json!("CLOSED");
+    h.github.set_issue("Acme/widgets", gh_closed);
+
+    let out = h.app.wf.launch_new_issue("n1").await.unwrap();
+    assert_eq!(out["ok"], false, "{out}");
+    assert!(out["error"].as_str().unwrap().contains("confirmed closed on GitHub"), "{out}");
+    assert!(h.fake.launched().is_empty(), "ordinary launch must not dispatch confirmed closed work");
+}
+
+#[tokio::test]
+async fn launch_stops_when_report_is_dismissed_during_preflight() {
+    let h = H::new();
+    map_widgets(&h);
+    result(&h.exec_as(WORKER, REPORT).await);
+    h.app.wf.apply_report_reads(&[read_of("acme/widgets#41", "Acme/widgets", &at(30), false)]).await.unwrap();
+
+    let mut gh_open = github_issue(41, "Open before dismiss", &[], T0);
+    gh_open["id"] = json!("I_Acme/widgets#41");
+    h.github.set_issue("Acme/widgets", gh_open);
+
+    // Gate find_project's t3_project_list; dismiss the report while preflight is blocked (S32).
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("t3_project_list").call(1).gate_after_effect(&gate));
+    let (res, ()) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(h.app.wf.launch_new_issue("n1"), async {
+            gate.arrived().await;
+            h.app.wf.dismiss_new_issue("n1").await.unwrap();
+            gate.release();
+        })
+    })
+    .await
+    .expect("dismiss during preflight timed out");
+    let out = res.unwrap();
+    assert_eq!(out["ok"], false, "{out}");
+    assert!(out["error"].as_str().unwrap().contains("report is dismissed"), "{out}");
+    assert!(h.fake.launched().is_empty(), "dismissed report must not launch");
+    let stored = h.app.store.new_issue_get(1).unwrap().unwrap();
+    assert!(stored.dismissed_at.is_some(), "dismissed report must remain dismissed and unarchived");
+}
+
+#[tokio::test]
+async fn launch_stops_when_issue_closes_while_waiting_on_board_lock() {
+    use inspan::issues::LaunchNewIssueConfirm;
+
+    let h = H::new();
+    map_widgets(&h);
+    result(&h.exec_as(WORKER, REPORT).await);
+    h.app.wf.apply_report_reads(&[read_of("acme/widgets#41", "Acme/widgets", &at(30), false)]).await.unwrap();
+
+    let mut gh_open = github_issue(41, "Open before lock wait", &[], T0);
+    gh_open["id"] = json!("I_Acme/widgets#41");
+    h.github.set_issue("Acme/widgets", gh_open);
+
+    // Put an archived board ticket on the board so tick() holds wf.lock across its second t3_thread_read (S28).
+    let mut archived = thread("t-archived", "idle", T0);
+    archived["archived"] = json!(true);
+    h.fake.put(archived);
+    h.wf("t-archived", "join", json!({"parent": BOARD, "label": "widgets#99", "role": "ticket"})).await;
+
+    let tick_gate = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_read").call(2).gate_after_effect(&tick_gate));
+    let (tick_res, launch_res) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(h.app.wf.tick(), async {
+            tick_gate.arrived().await;
+            let launch_fut = h.app.wf.launch_new_issue_with(
+                "n1",
+                LaunchNewIssueConfirm {
+                    target: Some("Acme/widgets#41".into()),
+                    node_id: Some("I_Acme/widgets#41".into()),
+                    relaunch: true,
+                },
+            );
+            tokio::pin!(launch_fut);
+            // Poll launch until it blocks waiting on wf.lock (held by tick()), then close #41 on GitHub.
+            let mut gh_closed = github_issue(41, "Closed during board lock wait", &[], T0);
+            gh_closed["id"] = json!("I_Acme/widgets#41");
+            gh_closed["state"] = json!("CLOSED");
+            let mut closed_now = false;
+            loop {
+                tokio::select! {
+                    res = &mut launch_fut => break res,
+                    _ = tokio::time::sleep(std::time::Duration::from_millis(20)), if !closed_now => {
+                        h.github.set_issue("Acme/widgets", gh_closed.clone());
+                        closed_now = true;
+                        tick_gate.release();
+                    }
+                }
+            }
+        })
+    })
+    .await
+    .expect("close during board lock wait timed out");
+    tick_res.unwrap();
+    let out = launch_res.unwrap();
+    assert_eq!(out["ok"], false, "{out}");
+    assert!(out["error"].as_str().unwrap().contains("confirmed closed on GitHub"), "{out}");
+    assert!(h.fake.launched().is_empty(), "must not dispatch to T3 when issue closes during board lock wait");
+}

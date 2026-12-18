@@ -710,6 +710,15 @@ pub struct LaunchNewIssueConfirm {
     pub relaunch: bool,
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct ReportLaunchCheck {
+    pub(crate) id: String,
+    pub(crate) seq: i64,
+    pub(crate) confirm: LaunchNewIssueConfirm,
+    pub(crate) expected_target: String,
+    pub(crate) expected_node: Option<String>,
+}
+
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -3285,21 +3294,16 @@ impl Wf {
         self.launch_new_issue_with(id, LaunchNewIssueConfirm::default()).await
     }
 
-    pub async fn launch_new_issue_with(&self, id: &str, confirm: LaunchNewIssueConfirm) -> Result<Value> {
-        let (seq, i) = self.new_issue_row(id)?;
+    fn validate_report_launch_row(
+        &self,
+        i: &NewIssue,
+        confirm: &LaunchNewIssueConfirm,
+    ) -> Result<std::result::Result<(String, bool), String>> {
         if i.dismissed_at.is_some() {
-            return Ok(json!({
-                "ok": false,
-                "id": id,
-                "error": format!("Cannot launch {}: report is dismissed.", i.label),
-            }));
+            return Ok(Err(format!("Cannot launch {}: report is dismissed.", i.label)));
         }
         if i.github.state == ReportState::Closed {
-            return Ok(json!({
-                "ok": false,
-                "id": id,
-                "error": format!("Cannot launch {}: GitHub confirmed the issue closed.", i.label),
-            }));
+            return Ok(Err(format!("Cannot launch {}: GitHub confirmed the issue closed.", i.label)));
         }
         let current_target = match (&i.github.repo, i.github.number) {
             (Some(repo), Some(number)) => format!("{repo}#{number}"),
@@ -3308,36 +3312,23 @@ impl Wf {
         if let Some(expected) = confirm.target.as_deref().map(str::trim).filter(|s| !s.is_empty())
             && !expected.eq_ignore_ascii_case(&current_target)
         {
-            return Ok(json!({
-                "ok": false,
-                "id": id,
-                "error": format!("Cannot launch {}: confirmed target {expected} no longer matches {current_target}.", i.label),
-            }));
+            return Ok(Err(format!(
+                "Cannot launch {}: confirmed target {expected} no longer matches {current_target}.",
+                i.label
+            )));
         }
         if confirm.node_id.is_some() && confirm.node_id != i.github.node_id {
-            return Ok(json!({
-                "ok": false,
-                "id": id,
-                "error": format!("Cannot launch {}: verified GitHub issue identity changed.", i.label),
-            }));
+            return Ok(Err(format!("Cannot launch {}: verified GitHub issue identity changed.", i.label)));
         }
         if confirm.relaunch && confirm.node_id.is_none() && i.github.node_id.is_some() {
-            return Ok(json!({
-                "ok": false,
-                "id": id,
-                "error": format!("Cannot launch {}: verified GitHub issue identity changed.", i.label),
-            }));
+            return Ok(Err(format!("Cannot launch {}: verified GitHub issue identity changed.", i.label)));
         }
-        let keys = self.report_keys(&i);
+        let keys = self.report_keys(i);
         let work = self.report_work()?;
         let node = i.github.node_id.as_deref();
-        let triage = triage::decide(&i, &work.evidence(&keys, node));
+        let triage = triage::decide(i, &work.evidence(&keys, node));
         if triage.disposition == Disposition::Routed {
-            return Ok(json!({
-                "ok": false,
-                "id": id,
-                "error": format!("Cannot launch {}: {}", i.label, triage.why),
-            }));
+            return Ok(Err(format!("Cannot launch {}: {}", i.label, triage.why)));
         }
         let needs_current_open = confirm.relaunch
             || triage.reason == TriageReason::CoverageEnded
@@ -3345,38 +3336,62 @@ impl Wf {
             || !work.covered_by(&keys, node).is_empty();
         if needs_current_open {
             if i.github.state != ReportState::Open || i.github.stale.is_some() {
-                return Ok(json!({
-                    "ok": false,
-                    "id": id,
-                    "error": format!("Cannot relaunch {}: GitHub has not confirmed a current open state.", i.label),
-                }));
+                return Ok(Err(format!("Cannot relaunch {}: GitHub has not confirmed a current open state.", i.label)));
             }
             let confirmed_target = confirm.target.as_deref().map(str::trim).filter(|s| !s.is_empty());
             if !confirm.relaunch || confirmed_target.is_none() {
-                return Ok(json!({
-                    "ok": false,
-                    "id": id,
-                    "error": format!(
-                        "Cannot relaunch {}: explicit confirmation of {current_target} is required.",
-                        i.label
-                    ),
-                }));
+                return Ok(Err(format!(
+                    "Cannot relaunch {}: explicit confirmation of {current_target} is required.",
+                    i.label
+                )));
             }
             if confirm.node_id != i.github.node_id {
-                return Ok(json!({
-                    "ok": false,
-                    "id": id,
-                    "error": format!("Cannot relaunch {}: verified GitHub issue identity changed.", i.label),
-                }));
+                return Ok(Err(format!("Cannot relaunch {}: verified GitHub issue identity changed.", i.label)));
             }
         }
+        let require_open = needs_current_open || i.github.state == ReportState::Open;
+        Ok(Ok((current_target, require_open)))
+    }
+
+    pub(crate) fn revalidate_report_launch_locked(&self, check: &ReportLaunchCheck) -> Result<Option<String>> {
+        let Some(i) = self.store.new_issue_get(check.seq)? else {
+            return Ok(Some(format!("Cannot launch {}: report is no longer in Triage.", check.id)));
+        };
+        let (current_target, _) = match self.validate_report_launch_row(&i, &check.confirm)? {
+            Ok(ok) => ok,
+            Err(why) => return Ok(Some(why)),
+        };
+        if !current_target.eq_ignore_ascii_case(&check.expected_target) {
+            return Ok(Some(format!(
+                "Cannot launch {}: target changed from {} to {current_target}.",
+                i.label, check.expected_target
+            )));
+        }
+        if i.github.node_id != check.expected_node {
+            return Ok(Some(format!("Cannot launch {}: verified GitHub issue identity changed.", i.label)));
+        }
+        Ok(None)
+    }
+
+    pub async fn launch_new_issue_with(&self, id: &str, confirm: LaunchNewIssueConfirm) -> Result<Value> {
+        let (seq, i) = self.new_issue_row(id)?;
+        let (current_target, require_open) = match self.validate_report_launch_row(&i, &confirm)? {
+            Ok(ok) => ok,
+            Err(error) => return Ok(json!({ "ok": false, "id": id, "error": error })),
+        };
         let issue = match (&i.github.repo, i.github.number) {
             (Some(repo), Some(number)) if !repo.eq_ignore_ascii_case(&i.repo) || number != i.number => {
                 format!("{repo}#{number}")
             }
             _ => i.url,
         };
-        let require_open = needs_current_open || i.github.state == ReportState::Open;
+        let check = ReportLaunchCheck {
+            id: id.to_string(),
+            seq,
+            confirm,
+            expected_target: current_target,
+            expected_node: i.github.node_id.clone(),
+        };
         let args = LaunchArgs {
             node: i.github.node_id,
             issue,
@@ -3389,7 +3404,7 @@ impl Wf {
             profile: None,
             note: None,
         };
-        let mut r = self.launch_ticket_for_report(args, seq, require_open).await?;
+        let mut r = self.launch_ticket_for_report(args, check, require_open).await?;
         r["id"] = json!(id);
         Ok(r)
     }

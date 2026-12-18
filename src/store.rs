@@ -1051,6 +1051,19 @@ fn restore_launched_in(tx: &Connection, key: &str, node: Option<&str>, which: La
     })
 }
 
+fn return_launched_seq_in(tx: &Connection, seq: i64) -> Result<Option<(i64, NewIssue)>> {
+    let row: Option<(i64, String)> = tx
+        .query_row("SELECT rowid, key FROM launched_reports WHERE seq = ?1 ORDER BY rowid DESC LIMIT 1", [seq], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .optional()?;
+    let Some((rowid, stored_key)) = row else { return Ok(None) };
+    let base_key = stored_key.split(" n").next().unwrap_or(&stored_key);
+    let Some(restored_seq) = restore_launched_row(tx, base_key, rowid)? else { return Ok(None) };
+    let data: String = tx.query_row("SELECT data FROM new_issues WHERE seq = ?1", [restored_seq], |r| r.get(0))?;
+    Ok(Some((restored_seq, serde_json::from_str(&data)?)))
+}
+
 fn restore_launched_row(tx: &Connection, key: &str, row: i64) -> Result<Option<i64>> {
     let n = tx.execute(
         "INSERT INTO new_issues (seq, key, data)
@@ -2188,8 +2201,18 @@ impl Store {
     }
 
     pub fn pending_remove(&self, parent: &str, label: &str) -> Result<bool> {
-        Ok(self.with(|c| c.execute("DELETE FROM pending WHERE parent = ?1 AND label = ?2", params![parent, label]))?
-            > 0)
+        self.pending_remove_with_report(parent, label, None)
+    }
+
+    pub fn pending_remove_with_report(&self, parent: &str, label: &str, restore_seq: Option<i64>) -> Result<bool> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let deleted = tx.execute("DELETE FROM pending WHERE parent = ?1 AND label = ?2", params![parent, label])? > 0;
+        if deleted && let Some(seq) = restore_seq {
+            let _ = return_launched_seq_in(&tx, seq)?;
+        }
+        self.commit(tx)?;
+        Ok(deleted)
     }
 
     pub(crate) fn adopt_launch(&self, ln: &Link, request_id: Option<&str>) -> Result<bool> {
@@ -2212,6 +2235,16 @@ impl Store {
     }
 
     pub fn pending_refund(&self, parent: &str, label: &str, request_id: Option<&str>) -> Result<bool> {
+        self.pending_refund_with_report(parent, label, request_id, None)
+    }
+
+    pub fn pending_refund_with_report(
+        &self,
+        parent: &str,
+        label: &str,
+        request_id: Option<&str>,
+        restore_seq: Option<i64>,
+    ) -> Result<bool> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let raw: Option<String> = tx
@@ -2227,6 +2260,9 @@ impl Store {
             rollback_pick(&tx, h.seq, &h.pool, &h.debit)?;
         }
         tx.execute("DELETE FROM pending WHERE parent = ?1 AND label = ?2", params![parent, label])?;
+        if let Some(seq) = restore_seq {
+            let _ = return_launched_seq_in(&tx, seq)?;
+        }
         self.commit(tx)?;
         Ok(true)
     }
@@ -5548,19 +5584,9 @@ impl Store {
     pub fn new_issue_return_launched_seq(&self, seq: i64) -> Result<Option<(i64, NewIssue)>> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let row: Option<(i64, String)> = tx
-            .query_row(
-                "SELECT rowid, key FROM launched_reports WHERE seq = ?1 ORDER BY rowid DESC LIMIT 1",
-                [seq],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?;
-        let Some((rowid, stored_key)) = row else { return Ok(None) };
-        let base_key = stored_key.split(" n").next().unwrap_or(&stored_key);
-        let Some(restored_seq) = restore_launched_row(&tx, base_key, rowid)? else { return Ok(None) };
-        let data: String = tx.query_row("SELECT data FROM new_issues WHERE seq = ?1", [restored_seq], |r| r.get(0))?;
+        let Some(restored) = return_launched_seq_in(&tx, seq)? else { return Ok(None) };
         self.commit(tx)?;
-        Ok(Some((restored_seq, serde_json::from_str(&data)?)))
+        Ok(Some(restored))
     }
 
     fn restore_launched(&self, key: &str, node: Option<&str>, which: Launched) -> Result<Option<(i64, NewIssue)>> {

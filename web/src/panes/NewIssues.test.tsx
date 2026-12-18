@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { flushSync } from "react-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -1119,6 +1120,65 @@ describe("Triage pane", () => {
       await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("2 reports could not be dismissed locally and stayed actionable:"));
       expect(screen.getByRole("alert")).not.toHaveTextContent(/Dismissed \d+ of \d+/);
       expect(screen.getByRole("button", { name: "Restore 1" })).toBeInTheDocument();
+    });
+
+    it("preserves Live badges across tab unmounts and marks reports received while away as Live", async () => {
+      function Switchable() {
+        const [showTriage, setShowTriage] = useState(true);
+        return (
+          <>
+            <button type="button" onClick={() => setShowTriage((v) => !v)}>
+              Switch view
+            </button>
+            {showTriage ? (
+              <div className="pane-body">
+                <NewIssues />
+              </div>
+            ) : (
+              <div>Activity view</div>
+            )}
+          </>
+        );
+      }
+
+      const initial = issues({
+        rev: 1,
+        newIssues: [newIssue("n1", "acme/widgets", 21, { title: "Backlog item", at: "2026-12-01T10:30:00Z" })],
+      });
+      const { user, push } = await mountPane(<Switchable />, initial);
+      expect(within(row("n1")).queryByText("Live")).not.toBeInTheDocument();
+
+      // n2 arrives live while Triage is mounted.
+      push(
+        issues({
+          rev: 2,
+          newIssues: [
+            newIssue("n2", "acme/widgets", 22, { title: "Live while viewing", at: "2026-12-01T10:50:00Z" }),
+            newIssue("n1", "acme/widgets", 21, { title: "Backlog item", at: "2026-12-01T10:30:00Z" }),
+          ],
+        }),
+      );
+      await waitFor(() => expect(within(row("n2")).getByText("Live")).toBeInTheDocument());
+
+      // Switch away to Activity (unmounting Triage), receive n3 while away, then return.
+      await user.click(screen.getByRole("button", { name: "Switch view" }));
+      expect(screen.getByText("Activity view")).toBeInTheDocument();
+      push(
+        issues({
+          rev: 3,
+          newIssues: [
+            newIssue("n3", "acme/widgets", 23, { title: "Live while away", at: "2026-12-01T10:55:00Z" }),
+            newIssue("n2", "acme/widgets", 22, { title: "Live while viewing", at: "2026-12-01T10:50:00Z" }),
+            newIssue("n1", "acme/widgets", 21, { title: "Backlog item", at: "2026-12-01T10:30:00Z" }),
+          ],
+        }),
+      );
+      await user.click(screen.getByRole("button", { name: "Switch view" }));
+      await waitFor(() => expect(row("n3")).toBeInTheDocument());
+
+      expect(within(row("n1")).queryByText("Live")).not.toBeInTheDocument();
+      expect(within(row("n2")).getByText("Live")).toBeInTheDocument();
+      expect(within(row("n3")).getByText("Live")).toBeInTheDocument();
     });
   });
 });
