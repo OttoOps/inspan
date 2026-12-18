@@ -1834,8 +1834,10 @@ variables that point Python at the runtime and CUDA at the device. Each start
 makes a new private folder under `unridden/run/` for the worker's socket and
 its output, `worker.log` (mode 0600), or one under the temporary folder, then
 `/tmp`, when that path is too long for a socket or, on a Mac, an ACL on
-`unridden/run` or a folder above it, before or after links are followed, grants anything (a deny-only ACL, like
-the one on a home folder, grants nothing). Inspan keeps a socket path to
+`unridden/run` or a folder above it grants anything (a deny-only ACL, like
+the one on a home folder, grants nothing). Inspan resolves links in the
+state path first and uses the resolved path for the socket, so every folder
+it checks is one the socket path passes through. Inspan keeps a socket path to
 100 bytes, under macOS's limit of 104 and Linux's of 108. On a Mac the
 temporary folder sits deep under `/private/var/folders`, so a long state
 directory there falls through to `/tmp`. Inspan uses one of those folders

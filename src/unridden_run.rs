@@ -1607,10 +1607,15 @@ fn launch_dir_in(root: &Path, launch_id: u64, far: &[PathBuf]) -> std::io::Resul
     let mut salt = [0u8; 4];
     getrandom::fill(&mut salt).map_err(|e| std::io::Error::other(e.to_string()))?;
     let name = format!("{}-{launch_id}-{:08x}", std::process::id(), u32::from_le_bytes(salt));
-    let run = root.join(RUN);
-    if run.join(&name).join(SOCKET).as_os_str().len() <= MAX_SOCKET_PATH {
+    let fits = |run: &Path| run.join(&name).join(SOCKET).as_os_str().len() <= MAX_SOCKET_PATH;
+    if let Ok(run) = std::fs::canonicalize(root).map(|r| r.join(RUN))
+        && fits(&run)
+    {
         std::fs::create_dir_all(&run)?;
-        if run.ancestors().all(no_acl) && std::fs::canonicalize(&run).is_ok_and(|real| real.ancestors().all(no_acl)) {
+        if let Ok(run) = std::fs::canonicalize(&run)
+            && fits(&run)
+            && run.ancestors().all(no_acl)
+        {
             return LaunchDir::create(&run, &name);
         }
     }
