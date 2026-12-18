@@ -2819,6 +2819,25 @@ impl Wf {
             };
             let held = !force && self.read_thread(&to).await.is_ok_and(|th| hold(&th, &items[0]));
             let _dispatch = self.store.lock_dispatch(&to).await?;
+            if !self.sentinel(Sentinel::OutboxNoPurge) {
+                let stale = self.store.outbox_stale_ids_to(&to)?;
+                let (drop, keep): (Vec<_>, Vec<_>) = items.into_iter().partition(|i| stale.contains(&i.id));
+                if !drop.is_empty() {
+                    let had_decision = drop.iter().any(|i| i.map_decision_meta.is_some());
+                    let removed = self.store.outbox_ack(&to, &drop)?;
+                    if !removed.is_empty() {
+                        f.dropped.push((to.clone(), removed));
+                        if had_decision {
+                            self.flow_soon();
+                            self.kick_watcher();
+                        }
+                    }
+                }
+                if keep.is_empty() {
+                    continue;
+                }
+                items = keep;
+            }
             if !self.sentinel(Sentinel::OutboxNoPurge)
                 && let Some(retired) = self.store.link_get(&to)?.filter(|l| l.closed)
             {

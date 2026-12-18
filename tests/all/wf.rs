@@ -664,6 +664,47 @@ async fn a_busy_parent_gets_held_wakes_after_the_max_hold() {
     assert_eq!(h.tick(31).await, vec!["delivered m1 to mcp:ticket"]);
 }
 
+async fn hold_a_wake_then_rejoin(h: &H, rejoin_issue: &str) {
+    h.wf(TICKET, "init", json!({"role": "ticket", "root": true})).await;
+    let join = |issue: &str| json!({"parent": TICKET, "label": "w", "role": "worker", "issue": issue});
+    h.wf(WORKER, "join", join("acme/widgets#41")).await;
+    h.app.store.meta_set(LAST_PASS, T0).unwrap();
+    h.fake.update(WORKER, json!({"status": "running"}));
+    let r = h.wf(TICKET, "reply", json!({"to": "w", "body": "stale: merge #41"})).await;
+    assert_eq!(r["delivery"], "queued");
+    h.wf(WORKER, "join", join(rejoin_issue)).await;
+    h.fake.update(WORKER, json!({"status": "idle", "updatedAt": at(1)}));
+}
+
+#[tokio::test]
+async fn a_rejoin_for_a_new_task_drops_the_wake_held_for_the_old_one() {
+    let h = H::new();
+    hold_a_wake_then_rejoin(&h, "acme/widgets#42").await;
+    let r = h.wf(TICKET, "reply", json!({"to": "w", "body": "fresh: start #42"})).await;
+    assert_eq!(r["delivery"], "sent");
+    let to_worker: Vec<String> = h
+        .sent()
+        .iter()
+        .filter(|s| s["threadId"] == WORKER)
+        .map(|s| s["message"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(to_worker.len(), 1, "{to_worker:?}");
+    assert!(to_worker[0].contains("fresh: start #42"), "{to_worker:?}");
+    assert!(!to_worker[0].contains("stale"), "{to_worker:?}");
+    assert!(h.app.store.outbox_all().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_rejoin_that_continues_the_task_keeps_its_held_wake() {
+    let h = H::new();
+    hold_a_wake_then_rejoin(&h, "acme/widgets#41").await;
+    let r = h.wf(TICKET, "reply", json!({"to": "w", "body": "fresh: and #41 again"})).await;
+    assert_eq!(r["delivery"], "sent");
+    let msg = h.last_message();
+    assert!(msg.contains("stale: merge #41") && msg.contains("fresh: and #41 again"), "{msg}");
+    assert!(h.app.store.outbox_all().unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn a_failed_delivery_stays_queued_and_the_watcher_retries() {
     let h = H::new();
