@@ -216,6 +216,22 @@ pub struct UnriddenRuntime {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
+pub struct UnriddenDownload {
+    pub id: String,
+    pub url: String,
+    pub size: u64,
+    pub license: String,
+}
+
+impl From<&Artifact> for UnriddenDownload {
+    fn from(a: &Artifact) -> UnriddenDownload {
+        UnriddenDownload { id: a.id.clone(), url: a.url.clone(), size: a.size, license: a.license.clone() }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
 pub struct UnriddenModel {
     pub id: String,
     pub name: String,
@@ -226,6 +242,7 @@ pub struct UnriddenModel {
     pub source: String,
     pub sha256: String,
     pub hardware: String,
+    pub downloads: Vec<UnriddenDownload>,
     pub installed: bool,
     pub active: bool,
 }
@@ -246,6 +263,8 @@ pub struct UnriddenStatus {
     pub active: Option<String>,
     pub models: Vec<UnriddenModel>,
     pub job: Option<UnriddenJob>,
+    pub removable: bool,
+    pub builds_runtime: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -253,6 +272,14 @@ pub struct UnriddenStatus {
 #[serde(deny_unknown_fields)]
 pub struct UnriddenModelBody {
     pub model: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct UnriddenCancelBody {
+    #[serde(default)]
+    pub job: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -270,6 +297,7 @@ pub enum Refused {
     NoSpace(String),
     UnknownModel(String),
     NotInstalled(String),
+    NotRunning(String),
     Failed(anyhow::Error),
 }
 
@@ -280,6 +308,7 @@ impl std::fmt::Display for Refused {
             Refused::Unsupported(why) | Refused::NoSpace(why) => write!(f, "{why}"),
             Refused::UnknownModel(id) => write!(f, "{id:?} is not a model inspan can install"),
             Refused::NotInstalled(id) => write!(f, "{id:?} is not installed"),
+            Refused::NotRunning(id) => write!(f, "install {id} is no longer running, so nothing was cancelled"),
             Refused::Failed(e) => write!(f, "{e:#}"),
         }
     }
@@ -577,7 +606,7 @@ impl Manager {
         let pins = &self.manifest.runtime;
         let current = rt.version == pins.version && rt.commit == pins.commit && rt.source == pins.source.sha256;
         let dir = self.runtime_dir(&rt.dir);
-        let whole = RUNTIME_FILES.iter().all(|f| dir.join(f).is_file()) && dir.join("venv").is_dir();
+        let whole = RUNTIME_FILES.iter().all(|f| dir.join(f).is_file()) && dir.join("venv/bin/python").is_file();
         (current && whole).then_some(rt)
     }
 
@@ -685,10 +714,13 @@ impl Manager {
         Plan { model: model.clone(), runtime, fetch_model, leftover }
     }
 
+    fn cached(&self, a: &Artifact) -> bool {
+        std::fs::metadata(self.root.join(DOWNLOADS).join(&a.sha256)).is_ok_and(|m| m.len() == a.size)
+    }
+
     fn room(&self, plan: &Plan, leftover: bool) -> u64 {
         let have = |a: &Artifact| {
-            let done = self.root.join(DOWNLOADS).join(&a.sha256);
-            if std::fs::metadata(&done).is_ok_and(|m| m.len() == a.size) {
+            if self.cached(a) {
                 return a.size;
             }
             let part = self.root.join(DOWNLOADS).join(format!("{}.part", a.sha256));
@@ -716,17 +748,19 @@ impl Manager {
             .iter()
             .map(|m| {
                 let installed = self.model_ready(&rec, m);
+                let plan = refused.is_none().then(|| self.plan(&rec, m, &probe));
                 UnriddenModel {
                     id: m.id.clone(),
                     name: m.name.clone(),
                     file: m.file.clone(),
                     size: m.artifact.size,
-                    required: if refused.is_some() {
-                        0
-                    } else {
-                        let plan = self.plan(&rec, m, &probe);
-                        self.room(&plan, plan.leftover)
-                    },
+                    required: plan.as_ref().map_or(0, |plan| self.room(plan, plan.leftover)),
+                    downloads: plan
+                        .iter()
+                        .flat_map(|p| p.downloads())
+                        .filter(|a| !self.cached(a))
+                        .map(|a| UnriddenDownload::from(&a))
+                        .collect(),
                     license: m.artifact.license.clone(),
                     source: m.artifact.url.clone(),
                     sha256: m.artifact.sha256.clone(),
@@ -736,6 +770,8 @@ impl Manager {
                 }
             })
             .collect();
+        let builds_runtime = refused.is_none()
+            && self.manifest.models.first().is_some_and(|m| self.plan(&rec, m, &probe).runtime.is_some());
         UnriddenStatus {
             machine: probe.machine.clone(),
             platform: probe.platform.clone(),
@@ -749,7 +785,25 @@ impl Manager {
             active: rec.active.clone().filter(|a| self.manifest.model(a).is_some_and(|m| self.model_ready(&rec, m))),
             models,
             job: self.current().map(|j| j.view()),
+            removable: self.removable(),
+            builds_runtime,
         }
+    }
+
+    /// Whether removing Unridden may delete anything: a record, a file of a pinned model's size at its name, or a
+    /// runtime, staging folder or download that inspan names, such as the partial downloads a failed install leaves.
+    fn removable(&self) -> bool {
+        let any = |dir: &str, ours: fn(&str) -> bool| managed(&self.root.join(dir), ours).is_ok_and(|n| !n.is_empty());
+        let weights = !linked(&self.root.join(MODELS))
+            && self.manifest.models.iter().any(|m| {
+                std::fs::symlink_metadata(self.model_path(&model_file(m)))
+                    .is_ok_and(|md| md.is_file() && md.len() == m.artifact.size)
+            });
+        self.record_path().exists()
+            || weights
+            || any(RUNTIME, runtime_name)
+            || any(STAGING, job_id)
+            || any(DOWNLOADS, download_name)
     }
 
     pub async fn install(self: &Arc<Self>, model: &str) -> Result<UnriddenStatus, Refused> {
@@ -869,13 +923,19 @@ impl Manager {
         Some(job.view())
     }
 
-    pub async fn cancel(&self) -> UnriddenStatus {
-        if let Some(job) = self.current().filter(|j| j.running()) {
+    pub async fn cancel(&self, id: Option<&str>) -> Result<UnriddenStatus, Refused> {
+        let job = self.current().filter(|j| j.running());
+        if let Some(id) = id
+            && job.as_ref().is_none_or(|j| j.view().id != id)
+        {
+            return Err(Refused::NotRunning(id.into()));
+        }
+        if let Some(job) = job {
             job.cancel.send_replace(true);
             let mut rx = job.finished.subscribe();
             let _ = rx.wait_for(|f| *f).await;
         }
-        self.status().await
+        Ok(self.status().await)
     }
 
     /// Deletes runtimes no record names. A worker may still run on one, so this deletes only while it holds the
@@ -1188,8 +1248,8 @@ impl Manager {
             let last = err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("no output");
             return Err(anyhow!("uv could not install the Unridden runtime's dependencies: {}", last.trim()).into());
         }
-        if !dir.join("venv").is_dir() {
-            return Err(anyhow!("uv finished without creating the runtime's environment").into());
+        if !dir.join("venv/bin/python").is_file() {
+            return Err(anyhow!("uv finished without creating the runtime's Python environment").into());
         }
         Ok(())
     }

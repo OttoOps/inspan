@@ -21,7 +21,7 @@ use crate::routing::UsageStats;
 use crate::settings::{Saved, SettingsBody, SettingsView};
 use crate::theme::openvsx::{OpenVsxInstall, OpenVsxInstallBody, OpenVsxSearch};
 use crate::typesafe_key::{TypesafeKeyBody, TypesafeKeyStatus, TypesafeKeyTest};
-use crate::unridden::{UnriddenModelBody, UnriddenStatus};
+use crate::unridden::{UnriddenCancelBody, UnriddenModelBody, UnriddenStatus};
 use crate::unridden_run::{UnriddenTest, UnriddenWorker};
 use crate::web::VoiceStatus;
 
@@ -75,6 +75,7 @@ fn export(dir: &Path) -> Result<(), ExportError> {
     UnriddenWorker::export_all(&cfg)?;
     UnriddenTest::export_all(&cfg)?;
     UnriddenModelBody::export_all(&cfg)?;
+    UnriddenCancelBody::export_all(&cfg)?;
     LaunchOverrides::export_all(&cfg)?;
     RepoModelBody::<ModelSettingBody>::export_all(&cfg)?;
     RepoModelClearBody::export_all(&cfg)?;

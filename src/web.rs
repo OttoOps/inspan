@@ -2482,7 +2482,7 @@ async fn get_settings_pools(State(web): State<Web>) -> Response {
 fn unridden_refused(app: &App, e: crate::unridden::Refused) -> Response {
     use crate::unridden::Refused;
     let status = match &e {
-        Refused::Busy => StatusCode::CONFLICT,
+        Refused::Busy | Refused::NotRunning(_) => StatusCode::CONFLICT,
         Refused::Unsupported(_) => StatusCode::UNPROCESSABLE_ENTITY,
         Refused::NoSpace(_) => StatusCode::INSUFFICIENT_STORAGE,
         Refused::UnknownModel(_) | Refused::NotInstalled(_) => StatusCode::NOT_FOUND,
@@ -2535,9 +2535,21 @@ async fn post_unridden_install(
     unridden_done(&web, remote, "install", done, StatusCode::ACCEPTED)
 }
 
-async fn post_unridden_cancel(State(web): State<Web>, remote: Option<Extension<SettingsLogin>>) -> Response {
+async fn post_unridden_cancel(
+    State(web): State<Web>,
+    remote: Option<Extension<SettingsLogin>>,
+    raw: Bytes,
+) -> Response {
     let Some(m) = web.app.wf.unridden() else { return no_unridden() };
-    let done = Ok(m.cancel().await);
+    let job = if raw.iter().all(u8::is_ascii_whitespace) {
+        None
+    } else {
+        match serde_json::from_slice::<crate::unridden::UnriddenCancelBody>(&raw) {
+            Ok(b) => b.job,
+            Err(_) => return error(StatusCode::BAD_REQUEST, r#"bad request body: send {} or {"job": "<job id>"}"#),
+        }
+    };
+    let done = m.cancel(job.as_deref()).await;
     unridden_done(&web, remote, "cancel", done, StatusCode::OK)
 }
 

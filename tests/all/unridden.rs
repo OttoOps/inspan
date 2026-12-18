@@ -154,6 +154,7 @@ fn tarball(files: &[(&str, &[u8], bool)], top: &[&str]) -> Vec<u8> {
 
 const UV: &[u8] = b"#!/bin/sh
 mkdir -p \"$UV_PROJECT_ENVIRONMENT/bin\" || exit 1
+[ -e \"$HOME/../../../no-python\" ] || : > \"$UV_PROJECT_ENVIRONMENT/bin/python\" || exit 1
 printf '%s\\n' \"$@\" > \"$UV_PROJECT_ENVIRONMENT/args\"
 env > \"$UV_PROJECT_ENVIRONMENT/env\"
 ";
@@ -300,10 +301,14 @@ impl Fixture {
 async fn an_install_verifies_and_activates_then_a_repeat_downloads_nothing() {
     let f = Fixture::new().await;
     let before = f.manager.status().await;
-    assert!(before.supported && before.runtime.is_none() && before.active.is_none());
+    assert!(before.supported && before.runtime.is_none() && before.active.is_none() && !before.removable);
+    assert!(before.builds_runtime);
     assert_eq!(before.machine, "acme-desktop");
     let small = before.models.iter().find(|m| m.id == "small").unwrap();
     assert!(small.required > small.size, "the first install needs room for the runtime too");
+    let fetches: Vec<&str> = small.downloads.iter().map(|d| d.id.as_str()).collect();
+    assert_eq!(fetches, ["source", "uv", "worker-cpu", "model-small"], "{:?}", small.downloads);
+    assert!(small.downloads.iter().all(|d| d.url.starts_with("http") && d.size > 0 && !d.license.is_empty()));
     assert!(f.h.app.wf.unridden_installed().is_none());
 
     let job = f.install("small").await;
@@ -350,6 +355,7 @@ async fn a_second_model_installs_beside_the_first_without_changing_the_active_on
     assert_eq!(seen, ["/large.gguf"], "the runtime is reused");
     let status = f.manager.status().await;
     assert!(status.models.iter().all(|m| m.installed));
+    assert!(status.models.iter().all(|m| m.downloads.is_empty()), "an installed model fetches nothing");
     assert_eq!(status.active.as_deref(), Some("small"));
     assert_eq!(f.h.app.wf.unridden_installed().unwrap().weights, sha(&f.small));
 
@@ -391,6 +397,11 @@ async fn an_interrupted_download_keeps_its_bytes_and_a_retry_resumes_it() {
     assert!(f.runtimes().is_empty(), "the runtime waits for every download");
     let part = f.root().join("downloads").join(format!("{}.part", sha(&f.small)));
     assert_eq!(std::fs::metadata(&part).unwrap().len(), 120_000);
+    let status = f.manager.status().await;
+    assert!(status.removable, "Settings can delete what the failed install left");
+    let small = status.models.iter().find(|m| m.id == "small").unwrap();
+    let fetches: Vec<&str> = small.downloads.iter().map(|d| d.id.as_str()).collect();
+    assert_eq!(fetches, ["model-small"], "verified archives are not listed again");
 
     f.release.mode("/small.gguf", Mode::Normal);
     let fetched = f.downloads();
@@ -402,14 +413,29 @@ async fn an_interrupted_download_keeps_its_bytes_and_a_retry_resumes_it() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn pinned_weights_with_no_record_count_as_removable() {
+    let f = Fixture::new().await;
+    assert!(!f.manager.status().await.removable);
+    std::fs::create_dir_all(f.root().join("models")).unwrap();
+    std::fs::write(f.small_file(), &f.small).unwrap();
+    assert!(f.manager.status().await.removable, "Settings offers to remove weights left with no record");
+    let status = f.manager.remove_all().await.unwrap();
+    assert!(!status.removable && !f.small_file().exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn a_failed_runtime_upgrade_keeps_the_runtime_that_worked() {
     let f = Fixture::new().await;
     assert_eq!(f.install("small").await.stage, JobStage::Done);
     let working = f.runtimes();
+    assert!(!f.manager.status().await.builds_runtime);
     f.host.set(|p| {
         p.driver = Some((590, 1));
         p.compute = Some((8, 9));
     });
+    let status = f.manager.status().await;
+    assert!(status.runtime.is_some() && status.builds_runtime, "a new worker flavor rebuilds the runtime: {status:?}");
     let job = f.install("small").await;
     assert_eq!(job.stage, JobStage::Failed);
     assert!(job.error.as_deref().unwrap().contains("no unridden-worker executable"), "{job:?}");
@@ -426,6 +452,7 @@ async fn an_unsupported_platform_is_refused_before_any_download() {
         assert!(matches!(&refused, Refused::Unsupported(why) if why.contains(says)), "{refused}");
         let status = f.manager.status().await;
         assert!(!status.supported && status.refused.unwrap().contains(says));
+        assert!(status.models.iter().all(|m| m.downloads.is_empty() && m.required == 0));
         assert!(status.job.is_none());
     }
     f.host.set(|p| {
@@ -464,7 +491,7 @@ async fn a_cancelled_install_stops_and_a_second_install_waits_its_turn() {
     let f = Fixture::new().await;
     assert_eq!(f.install("small").await.stage, JobStage::Done);
     f.release.mode("/large.gguf", Mode::Hold);
-    f.manager.install("large").await.unwrap();
+    let id = f.manager.install("large").await.unwrap().job.unwrap().id;
     for _ in 0..200 {
         let job = f.manager.status().await.job.unwrap();
         if job.done > 0 && job.artifact.as_deref() == Some("model-large") {
@@ -474,8 +501,11 @@ async fn a_cancelled_install_stops_and_a_second_install_waits_its_turn() {
     }
     assert!(matches!(f.manager.install("small").await, Err(Refused::Busy)));
     assert!(matches!(f.manager.remove_all().await, Err(Refused::Busy)));
-    let status = f.manager.cancel().await;
+    assert!(matches!(f.manager.cancel(Some("an-older-job")).await, Err(Refused::NotRunning(_))));
+    assert!(f.manager.status().await.job.unwrap().stage == JobStage::Downloading, "a stale cancel stops nothing");
+    let status = f.manager.cancel(Some(&id)).await.unwrap();
     assert_eq!(status.job.unwrap().stage, JobStage::Cancelled);
+    assert!(matches!(f.manager.cancel(Some(&id)).await, Err(Refused::NotRunning(_))));
     assert_eq!(status.active.as_deref(), Some("small"));
     assert!(!status.models.iter().find(|m| m.id == "large").unwrap().installed);
     assert!(f.root().join("downloads").join(format!("{}.part", sha(&f.large))).exists(), "a retry can resume");
@@ -565,7 +595,8 @@ async fn the_local_provider_tells_installed_from_not_installed() {
         assert!(std::time::Instant::now() < deadline, "{view:?}");
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     };
-    assert!(view.reason.unwrap().contains("no Python environment"));
+    let reason = view.reason.unwrap();
+    assert!(reason.contains("could not run"), "{reason}");
 }
 
 pub(crate) struct Board {
@@ -643,9 +674,17 @@ async fn the_routes_install_switch_and_remove_through_the_settings_checks() {
     assert_eq!(view["runtime"]["flavor"], "cpu");
     let (status, _) = b.send("PUT", "/api/settings/unridden/active", Some(json!({ "model": "large" }))).await;
     assert_eq!(status, 404, "only an installed model can be active");
+    assert_eq!(view["removable"], true);
+    let (status, _) = b.send("POST", "/api/settings/unridden/cancel", Some(json!({ "job": "an-older-job" }))).await;
+    assert_eq!(status, 409, "a cancel names the job it means");
+    let (status, _) = b.send("POST", "/api/settings/unridden/cancel", Some(json!({ "jbo": "x" }))).await;
+    assert_eq!(status, 400);
+    let (status, _) = b.send("POST", "/api/settings/unridden/cancel", Some(json!({}))).await;
+    assert_eq!(status, 200);
     let (status, view) = b.send("DELETE", "/api/settings/unridden", None).await;
     assert_eq!(status, 200);
     assert_eq!(view["active"], Value::Null);
+    assert_eq!(view["removable"], false);
 
     b.f.host.set(|p| p.platform = MACOS_ARM64.into());
     let (status, refused) = b.send("POST", "/api/settings/unridden/install", Some(json!({ "model": "small" }))).await;
@@ -750,13 +789,13 @@ async fn a_second_service_on_the_same_folder_waits_for_the_install() {
     assert!(matches!(other.install("large").await, Err(Refused::Busy)));
     assert!(matches!(other.remove_all().await, Err(Refused::Busy)));
     assert!(matches!(other.activate("small").await, Err(Refused::Busy)));
-    f.manager.cancel().await;
+    f.manager.cancel(None).await.unwrap();
     assert!(other.activate("small").await.is_ok(), "the folder is free once the install ends");
     other.remove_all().await.unwrap();
     assert!(f.root().join(".install.json.inspan-lock").exists(), "the lock file outlives a removal");
     other.install("large").await.unwrap();
     assert!(matches!(f.manager.install("small").await, Err(Refused::Busy)), "one lock, not two");
-    assert_eq!(other.cancel().await.job.unwrap().stage, JobStage::Cancelled);
+    assert_eq!(other.cancel(None).await.unwrap().job.unwrap().stage, JobStage::Cancelled);
 }
 
 #[tokio::test]
@@ -979,15 +1018,34 @@ async fn a_link_that_reuses_the_recorded_inode_is_still_not_inspans() {
 async fn a_runtime_missing_a_part_is_rebuilt_and_the_old_one_retired() {
     let f = Fixture::new().await;
     assert_eq!(f.install("small").await.stage, JobStage::Done);
-    let old = f.runtimes();
-    std::fs::remove_file(f.root().join("runtime").join(&old[0]).join("worker/build/unridden-worker")).unwrap();
-    assert!(f.h.app.wf.unridden_installed().is_none(), "a runtime without its worker is not installed");
-    let fetched = f.downloads();
-    assert_eq!(f.install("small").await.stage, JobStage::Done);
-    assert!(f.release.seen()[fetched..].iter().all(|(p, _)| p != "/small.gguf"), "the weights are reused");
-    assert!(f.h.app.wf.unridden_installed().is_some());
-    assert_eq!(f.runtimes().len(), 1);
-    assert_ne!(f.runtimes(), old);
+    for part in ["worker/build/unridden-worker", "venv/bin/python"] {
+        let old = f.runtimes();
+        std::fs::remove_file(f.root().join("runtime").join(&old[0]).join(part)).unwrap();
+        assert!(f.h.app.wf.unridden_installed().is_none(), "a runtime without {part} is not installed");
+        let status = f.manager.status().await;
+        assert!(status.runtime.is_none(), "{part}");
+        let small = status.models.iter().find(|m| m.id == "small").unwrap();
+        assert!(small.installed && small.required > 0, "Settings offers a repair: {small:?}");
+        let fetched = f.downloads();
+        assert_eq!(f.install("small").await.stage, JobStage::Done);
+        assert!(f.release.seen()[fetched..].iter().all(|(p, _)| p != "/small.gguf"), "the weights are reused");
+        assert!(f.h.app.wf.unridden_installed().is_some());
+        assert_eq!(f.runtimes().len(), 1);
+        assert_ne!(f.runtimes(), old);
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_runtime_whose_python_never_appeared_fails_the_install() {
+    let f = Fixture::new().await;
+    std::fs::create_dir_all(f.root()).unwrap();
+    std::fs::write(f.root().join("no-python"), b"").unwrap();
+    let job = f.install("small").await;
+    assert_eq!(job.stage, JobStage::Failed);
+    assert!(job.error.as_deref().unwrap().contains("without creating the runtime's Python environment"), "{job:?}");
+    assert!(f.h.app.wf.unridden_installed().is_none());
+    assert!(f.manager.status().await.runtime.is_none());
 }
 
 #[cfg(unix)]
