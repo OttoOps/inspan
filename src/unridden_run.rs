@@ -1892,19 +1892,24 @@ fn exit_fd(pid: u32) -> std::io::Result<std::os::fd::OwnedFd> {
     last_error(rc == 0, kq)
 }
 
-/// Whether the unreaped child `pid` has exited, read from /proc without reaping it.
+/// Whether the unreaped child `pid` has exited, read from /proc without reaping it. A state /proc would not give
+/// counts as running unless the process is gone, so the exit watch keeps waiting.
 #[cfg(target_os = "linux")]
 fn leader_gone(pid: u32) -> bool {
-    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else { return true };
+    let stat = match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        Ok(stat) => stat,
+        Err(e) => return e.kind() == std::io::ErrorKind::NotFound || e.raw_os_error() == Some(libc::ESRCH),
+    };
     stat.rsplit_once(')')
         .and_then(|(_, rest)| rest.split_whitespace().next())
         .is_none_or(|state| state == "Z" || state == "X")
 }
 
-/// Whether a live process other than the group's leader is still in process group `group`.
+/// Whether a live process other than the group's leader is still in process group `group`. An unreadable /proc counts
+/// as one still there.
 #[cfg(target_os = "linux")]
 fn group_has_others(group: u32) -> bool {
-    let Ok(all) = std::fs::read_dir("/proc") else { return false };
+    let Ok(all) = std::fs::read_dir("/proc") else { return true };
     all.flatten().any(|entry| {
         let Some(pid) = entry.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else { return false };
         if pid == group {
