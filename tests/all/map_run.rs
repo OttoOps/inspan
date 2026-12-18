@@ -3964,8 +3964,16 @@ async fn a_map_watcher_hears_cancel_with_outcomes_and_late_watchers_receive_unhe
         let cancelled: Vec<&String> =
             msgs.iter().filter(|m| m.contains("Flow run run-1 for Jira map PROJ-1 was cancelled")).collect();
         assert_eq!(cancelled.len(), 1, "cancel notice must be sent once: {msgs:#?}");
-        assert!(cancelled[0].contains("- PROJ-2: ticket still running (left open)"), "{}", cancelled[0]);
-        assert!(cancelled[0].contains("- PROJ-3: not launched (left the flow; Jira: To Do)"), "{}", cancelled[0]);
+        assert!(
+            cancelled[0].contains("- PROJ-2: ticket still running (left open; Jira last observed: To Do"),
+            "{}",
+            cancelled[0]
+        );
+        assert!(
+            cancelled[0].contains("- PROJ-3: not launched (left the flow; Jira last observed: To Do"),
+            "{}",
+            cancelled[0]
+        );
         assert_no_github_writes(&h);
     }
 
@@ -4098,4 +4106,323 @@ async fn a_connector_map_run_holds_unread_notices_while_requests_are_open_and_re
         1,
         "approved child that left the map must be reported once: {msgs:#?}"
     );
+}
+
+#[tokio::test]
+async fn a_map_watcher_handles_rejoins_reapprovals_ambiguity_pauses_and_replacements() {
+    use inspan::fake::{Failure, Rule};
+    use inspan::flow_run::RunAction;
+
+    // S1a: Stale run offer card whose thread rejoined on another issue never receives map notices.
+    {
+        let h = mapping(8, 2);
+        map(&h, &["PROJ-2"]);
+        child(&h, "PROJ-2", &[]);
+        let launch = h
+            .app
+            .wf
+            .launch_ticket(serde_json::from_value(json!({ "issue": format!("{BASE}/browse/{MAP}") })).unwrap())
+            .await
+            .unwrap();
+        let watcher = launch["thread"].as_str().unwrap_or_else(|| panic!("expected thread: {launch:#}")).to_string();
+        h.wf(
+            &watcher,
+            "join",
+            json!({ "parent": BOARD, "label": MAP, "role": "ticket", "issue": format!("{BASE}/browse/{MAP}") }),
+        )
+        .await;
+        // Offer card is now open on `watcher` for PROJ-1; rejoin `watcher` on OTHER-9 while card stays open.
+        h.wf(&watcher, "join", json!({ "parent": BOARD, "label": "OTHER-9", "role": "ticket", "issue": "OTHER-9" }))
+            .await;
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        h.app.wf.run_set("run-1", RunAction::Cancel).await.unwrap();
+        h.app.wf.flow_next().await.unwrap();
+        let msgs = watcher_msgs(&h, &watcher);
+        assert!(
+            msgs.iter().all(|m| !m.contains("Flow run run-1 started for Jira map PROJ-1")
+                && !m.contains("Flow run run-1 for Jira map PROJ-1 was cancelled")),
+            "rejoined thread with stale offer card must never receive PROJ-1 notices: {msgs:#?}"
+        );
+    }
+
+    // S1b: Held outbox wake with target_binding is dropped if the watcher rejoins on another issue before flush.
+    {
+        let h = mapping(8, 2);
+        map(&h, &["PROJ-2"]);
+        child(&h, "PROJ-2", &[]);
+        open_ticket(&h, "t-held-watch", MAP).await;
+        h.tick(1).await;
+        h.fake.update("t-held-watch", json!({ "status": "running" }));
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        assert!(watcher_msgs(&h, "t-held-watch").is_empty(), "active thread must hold outbox wake before rejoin");
+        assert!(
+            !h.app.store.outbox_all().unwrap().is_empty(),
+            "held map wake must remain queued in outbox before rejoin"
+        );
+        // Rejoin t-held-watch on OTHER-9 while the PROJ-1 wake is held in outbox.
+        h.wf(
+            "t-held-watch",
+            "join",
+            json!({ "parent": BOARD, "label": "OTHER-9", "role": "ticket", "issue": "OTHER-9" }),
+        )
+        .await;
+        h.fake.update("t-held-watch", json!({ "status": "idle" }));
+        h.tick(1).await;
+        let msgs = watcher_msgs(&h, "t-held-watch");
+        assert!(
+            msgs.iter().all(|m| !m.contains("Flow run run-1 started for Jira map PROJ-1")),
+            "held map wake bound to old link binding must be dropped after rejoin: {msgs:#?}"
+        );
+        assert!(h.app.store.outbox_all().unwrap().is_empty(), "dropped wake must be removed from outbox");
+    }
+
+    // S2: Re-approval preserves departed unlaunched child in final report, and inRun child appears in excluded list.
+    {
+        let h = mapping(8, 2);
+        // Start another run on PROJ-90 holding PROJ-4 (waiting on PROJ-91 so PROJ-4 has no open ticket -> inRun).
+        put(&h, "PROJ-90", "h2. Children\n* PROJ-91\n* PROJ-4\n", false);
+        put(&h, "PROJ-91", "Part of PROJ-90", false);
+        put(&h, "PROJ-4", "Part of PROJ-90\nBlocked by: PROJ-91", false);
+        let p90 = preview(&h, "PROJ-90").await;
+        result(&start(&h, "PROJ-90", &p90["membership"]).await);
+        let _t91 = join(&h, "PROJ-91").await;
+
+        // Start run-2 on PROJ-1 with PROJ-2 and PROJ-3 (waiting on PROJ-2, unlaunched).
+        map(&h, &["PROJ-2", "PROJ-3"]);
+        child(&h, "PROJ-2", &[]);
+        child(&h, "PROJ-3", &["PROJ-2"]);
+        open_ticket(&h, "t-s2-watch", MAP).await;
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        let t2 = join(&h, "PROJ-2").await;
+
+        // PROJ-3 leaves the map before launch, while PROJ-4 (still held by run-1) is moved under PROJ-1.
+        map(&h, &["PROJ-2", "PROJ-4"]);
+        put(&h, "PROJ-4", &format!("Part of {MAP}"), false);
+        let p2 = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p2["membership"]).await);
+
+        // Complete PROJ-2 -> run-2 finishes.
+        finish(&h, &t2, "PROJ-2").await;
+        pick(&h).await;
+        let msgs = watcher_msgs(&h, "t-s2-watch");
+        let report = msgs
+            .iter()
+            .find(|m| m.contains("Flow run run-2 finished for Jira map PROJ-1"))
+            .expect("final report for run-2");
+        assert!(
+            report.contains("PROJ-3: left the map in Jira before launch (removed on re-approval)"),
+            "departed unlaunched child must remain in final report: {report}"
+        );
+        assert!(
+            report.contains("PROJ-4 (in another run)"),
+            "current child held by another run must appear in final report exclusions: {report}"
+        );
+    }
+
+    // S3: Map-level Problem::Ambiguous child link is reported once as a decision and named in the final report.
+    {
+        let h = mapping(8, 2);
+        put(&h, MAP, &format!("h2. Children\n* PROJ-2\n* [PROJ-88|{BASE}/browse/PROJ-99]\n"), false);
+        child(&h, "PROJ-2", &[]);
+        open_ticket(&h, "t-s3-watch", MAP).await;
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        pick(&h).await;
+        pick(&h).await;
+        let msgs = watcher_msgs(&h, "t-s3-watch");
+        assert_eq!(
+            msgs.iter().filter(|m| m.contains("PROJ-1 (ambiguous reference)")).count(),
+            1,
+            "map-level ambiguous child reference must be reported once: {msgs:#?}"
+        );
+        let t2 = join(&h, "PROJ-2").await;
+        finish(&h, &t2, "PROJ-2").await;
+        pick(&h).await;
+        let msgs = watcher_msgs(&h, "t-s3-watch");
+        let report = msgs
+            .iter()
+            .find(|m| m.contains("Flow run run-1 finished for Jira map PROJ-1"))
+            .expect("final report for run-1");
+        assert!(
+            report.contains("PROJ-1 (ambiguous reference)"),
+            "final report must name map-level ambiguous reference: {report}"
+        );
+    }
+
+    // S5: Cancelling a paused run after restart never labels a delivered/closed child as stalled.
+    {
+        let mut h = mapping(8, 2);
+        map(&h, &["PROJ-2", "PROJ-3"]);
+        child(&h, "PROJ-2", &[]);
+        child(&h, "PROJ-3", &["PROJ-2"]);
+        open_ticket(&h, "t-s5-watch", MAP).await;
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        let t2 = join(&h, "PROJ-2").await;
+        finish(&h, &t2, "PROJ-2").await;
+        h.app.wf.run_set("run-1", RunAction::Pause).await.unwrap();
+        h.reopen();
+        h.app.wf.run_set("run-1", RunAction::Cancel).await.unwrap();
+        let msgs = watcher_msgs(&h, "t-s5-watch");
+        let report = msgs
+            .iter()
+            .find(|m| m.contains("Flow run run-1 for Jira map PROJ-1 was cancelled"))
+            .expect("cancel report for run-1");
+        assert!(
+            report.contains("PROJ-2: ticket closed (Jira status unknown)"),
+            "paused cancel after restart must report unknown Jira status, not stalled: {report}"
+        );
+        assert!(!report.contains("stalled"), "must not mislabel delivered child as stalled: {report}");
+    }
+
+    // S6: Re-approval read that raced a child handoff does not emit a false stalled notice.
+    {
+        let h = mapping(8, 2);
+        map(&h, &["PROJ-2", "PROJ-3"]);
+        child(&h, "PROJ-2", &[]);
+        child(&h, "PROJ-3", &["PROJ-2"]);
+        open_ticket(&h, "t-s6-watch", MAP).await;
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        let t2 = join(&h, "PROJ-2").await;
+
+        // Add PROJ-4 and start re-approval; hold Jira read after PROJ-2 is read as To Do, then finish PROJ-2.
+        map(&h, &["PROJ-2", "PROJ-3", "PROJ-4"]);
+        child(&h, "PROJ-4", &["PROJ-2"]);
+        let p2 = preview(&h, MAP).await;
+        let release = h.jira.hold_bind_after_next_view(SITE);
+        let (reapproved, ()) = tokio::join!(start(&h, MAP, &p2["membership"]), async {
+            tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                while !h.jira.bind_held() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("reapproval read never paused");
+            finish(&h, &t2, "PROJ-2").await;
+            release.notify_one();
+        });
+        result(&reapproved);
+        // Immediate pick before a post-handoff refresh must NOT emit a false stalled notice.
+        h.app.wf.flow_next().await.unwrap();
+        let msgs = watcher_msgs(&h, "t-s6-watch");
+        assert!(
+            msgs.iter().all(|m| !m.contains("PROJ-2 (stalled)")),
+            "re-approval read raced by handoff must not emit false stalled notice: {msgs:#?}"
+        );
+    }
+
+    // S7: Parallel handoff on connector-only Jira (child A finishes while child B stays open) emits no false stall.
+    {
+        let h = mapped(8, 2, json!({ "project": "p-widgets", "site": SITE }), false);
+        let mut issues = std::collections::HashMap::new();
+        issues.insert(MAP, issue(MAP, "h2. Children\n* PROJ-2\n* PROJ-3\n", "To Do", "new"));
+        issues.insert("PROJ-2", issue("PROJ-2", &child_text(&[]), "To Do", "new"));
+        issues.insert("PROJ-3", issue("PROJ-3", &child_text(&[]), "To Do", "new"));
+        connector_map(&h, &issues).await;
+
+        open_ticket(&h, "t-s7-watch", MAP).await;
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        let t2 = join(&h, "PROJ-2").await;
+        let _t3 = join(&h, "PROJ-3").await;
+
+        // Refresh while both are open caches To Do answers for PROJ-2 and PROJ-3.
+        h.app.wf.refresh_map_runs().await;
+        answer_reads(&h, &issues).await;
+        h.app.wf.refresh_map_runs().await;
+
+        // Advance clock 1 min, transition PROJ-2 to Done, and hand off PROJ-2 while PROJ-3 stays open.
+        h.clock.advance_minutes(1);
+        issues.insert("PROJ-2", issue("PROJ-2", &child_text(&[]), "Done", "done"));
+        hand_off(&h, &t2).await;
+
+        // Refresh while PROJ-3 is still open must NOT reuse PROJ-2's pre-handoff To Do answer to report stalled.
+        h.app.wf.refresh_map_runs().await;
+        h.app.wf.flow_next().await.unwrap();
+        let msgs = watcher_msgs(&h, "t-s7-watch");
+        assert!(
+            msgs.iter().all(|m| !m.contains("PROJ-2 (stalled)")),
+            "parallel handoff on connector-only Jira must not emit false stalled notice: {msgs:#?}"
+        );
+    }
+
+    // S8: Replacement watcher receives still-unresolved decision once.
+    {
+        let h = mapping(8, 2);
+        map(&h, &["PROJ-2"]);
+        child(&h, "PROJ-2", &[]);
+        open_ticket(&h, "t-s8-first", MAP).await;
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        let t2 = join(&h, "PROJ-2").await;
+        hand_off(&h, &t2).await;
+        pick(&h).await;
+        assert_eq!(watcher_msgs(&h, "t-s8-first").iter().filter(|m| m.contains("PROJ-2 (stalled)")).count(), 1);
+        // First watcher closes, replacement joins while PROJ-2 is still stalled.
+        hand_off(&h, "t-s8-first").await;
+        open_ticket(&h, "t-s8-second", MAP).await;
+        h.app.wf.flow_next().await.unwrap();
+        h.app.wf.flow_next().await.unwrap();
+        assert_eq!(
+            watcher_msgs(&h, "t-s8-second").iter().filter(|m| m.contains("PROJ-2 (stalled)")).count(),
+            1,
+            "replacement watcher must receive unresolved decision once"
+        );
+    }
+
+    // S9: Launch-failed child that leaves the map still emits `left the map` once.
+    {
+        let h = mapping(8, 2);
+        map(&h, &["PROJ-2", "PROJ-3"]);
+        child(&h, "PROJ-2", &[]);
+        child(&h, "PROJ-3", &[]);
+        open_ticket(&h, "t-s9-watch", MAP).await;
+        h.fake.fault(Rule::on("t3_thread_launch").call(2).fail(Failure::refused("branch policy refused")));
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        assert_eq!(watcher_msgs(&h, "t-s9-watch").iter().filter(|m| m.contains("PROJ-3 (launch failed)")).count(), 1);
+        // Remove PROJ-3 from the map in Jira after launch failure was reported.
+        map(&h, &["PROJ-2"]);
+        pick(&h).await;
+        pick(&h).await;
+        let msgs = watcher_msgs(&h, "t-s9-watch");
+        assert_eq!(
+            msgs.iter().filter(|m| m.contains("PROJ-3 (left the map)")).count(),
+            1,
+            "launch-failed child removed from map must emit left-the-map decision once: {msgs:#?}"
+        );
+    }
+
+    // S12: Starting a replacement run does not discard an earlier run's unheard cancel report.
+    {
+        let h = mapping(8, 2);
+        map(&h, &["PROJ-2", "PROJ-3"]);
+        child(&h, "PROJ-2", &[]);
+        child(&h, "PROJ-3", &["PROJ-2"]);
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        h.app.wf.run_set("run-1", RunAction::Cancel).await.unwrap();
+
+        // Start replacement run-2 while still no watcher exists.
+        let p2 = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p2["membership"]).await);
+
+        // Now join a watcher and run flow_next -> earlier unheard cancel report arrives naming run-2.
+        open_ticket(&h, "t-s12-watch", MAP).await;
+        h.app.wf.flow_next().await.unwrap();
+        h.app.wf.flow_next().await.unwrap();
+        let msgs = watcher_msgs(&h, "t-s12-watch");
+        let report = msgs
+            .iter()
+            .find(|m| m.contains("Flow run run-1 for Jira map PROJ-1 was cancelled"))
+            .expect("earlier unheard cancel report must still be delivered after replacement run");
+        assert!(
+            report.contains("a later flow run (run-2) has already started"),
+            "earlier report must identify the replacement run: {report}"
+        );
+    }
 }

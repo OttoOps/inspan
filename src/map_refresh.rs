@@ -831,36 +831,35 @@ impl Wf {
                 return;
             }
         };
-        let (ticket_epoch, members) = match self.flow_runs().ok().and_then(|rs| rs.into_iter().find(|r| r.seq == seq)) {
-            Some(run) if run.state == RunState::Active && run.control_epoch == control_epoch => {
-                let kept: Option<HashSet<JiraRef>> = self
-                    .map_refresh
-                    .state
-                    .lock()
-                    .unwrap()
-                    .graphs
-                    .get(&seq)
-                    .filter(|r| r.control_epoch == control_epoch && map_read_in_full(&r.graph))
-                    .map(|r| r.graph.children.iter().map(|c| MapMember::of(c).id()).collect());
-                let current: Vec<JiraRef> = run
-                    .jira
-                    .iter()
-                    .map(MapMember::id)
-                    .filter(|id| kept.as_ref().is_none_or(|k| k.contains(id)))
-                    .collect();
-                let members = if current.is_empty() { members } else { current };
-                (run.ticket_epoch, members)
-            }
-            Some(run) => {
-                let next = (run.state == RunState::Active).then_some(run.control_epoch);
-                self.map_refresh.reject_stale_control(seq, next);
-                return;
-            }
-            None => {
-                self.map_refresh.forget(seq);
-                return;
-            }
-        };
+        let (ticket_epoch, members, ticket_epoch_moved) =
+            match self.flow_runs().ok().and_then(|rs| rs.into_iter().find(|r| r.seq == seq)) {
+                Some(run) if run.state == RunState::Active && run.control_epoch == control_epoch => {
+                    let st = self.map_refresh.state.lock().unwrap();
+                    let prev_graph = st.graphs.get(&seq).filter(|r| r.control_epoch == control_epoch);
+                    let ticket_epoch_moved = prev_graph.is_none_or(|r| r.ticket_epoch != run.ticket_epoch);
+                    let kept: Option<HashSet<JiraRef>> = prev_graph
+                        .filter(|r| map_read_in_full(&r.graph))
+                        .map(|r| r.graph.children.iter().map(|c| MapMember::of(c).id()).collect());
+                    drop(st);
+                    let current: Vec<JiraRef> = run
+                        .jira
+                        .iter()
+                        .map(MapMember::id)
+                        .filter(|id| kept.as_ref().is_none_or(|k| k.contains(id)))
+                        .collect();
+                    let members = if current.is_empty() { members } else { current };
+                    (run.ticket_epoch, members, ticket_epoch_moved)
+                }
+                Some(run) => {
+                    let next = (run.state == RunState::Active).then_some(run.control_epoch);
+                    self.map_refresh.reject_stale_control(seq, next);
+                    return;
+                }
+                None => {
+                    self.map_refresh.forget(seq);
+                    return;
+                }
+            };
         let open = match self.ticketed_now() {
             Ok(open) => open,
             Err(e) => {
@@ -876,6 +875,11 @@ impl Wf {
             self.map_refresh.closing(seq, epoch, control_epoch, ticket_epoch, &members, &open);
         if cleared_closed {
             self.clear_persisted_closed(seq, control_epoch);
+        }
+        if ticket_epoch_moved {
+            for m in members.iter().filter(|m| !open.contains(*m)) {
+                self.drop_cached(m);
+            }
         }
         if need_drop {
             match members.iter().try_for_each(|m| self.forget_connector(JiraKind::Read, m)) {

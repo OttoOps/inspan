@@ -12,10 +12,7 @@ use crate::flow::{
 };
 use crate::jira::JiraRef;
 use crate::map_preview::{MapPreview, Snapshot, is_jira_map, ticket_ref};
-use crate::map_run::{
-    MapMember, MapOfferRead, MapOutcome, RunMap, map_cancelled_body, map_finished_body, map_incomplete_why, map_spent,
-    map_started_body,
-};
+use crate::map_run::{MapMember, MapOfferRead, MapOutcome, RunMap, map_incomplete_why, map_spent, map_started_body};
 use crate::store::{Link, Tell};
 use crate::wf::Wf;
 
@@ -160,11 +157,13 @@ pub struct FlowRun {
     #[serde(default, skip_serializing_if = "zero_u64")]
     pub ticket_epoch: u64,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub map_notices: BTreeMap<String, Vec<String>>,
+    pub map_notices: BTreeMap<String, BTreeMap<String, Vec<String>>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub map_outcomes: Vec<MapOutcome>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub map_excluded: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub map_removed: Vec<MapOutcome>,
     pub slots: usize,
     pub state: RunState,
     pub started_at: String,
@@ -263,6 +262,7 @@ impl FlowRun {
             o.remove("mapNotices");
             o.remove("mapOutcomes");
             o.remove("mapExcluded");
+            o.remove("mapRemoved");
         }
         v["id"] = json!(self.id());
         v
@@ -1212,7 +1212,7 @@ enum Late {
     Heard,
     Wait,
     Tell(String),
-    TellMap(JiraRef),
+    TellMap { map: JiraRef, replaced_by: Option<String> },
 }
 
 #[derive(Clone, Debug)]
@@ -1460,14 +1460,15 @@ impl Wf {
     fn late(&self, run: &FlowRun, runs: &[FlowRun], reads: &(HashSet<i64>, HashSet<String>)) -> Result<Late> {
         let finished = matches!(run.state, RunState::Done | RunState::Cancelled);
         if let Some(map) = run.map() {
-            let rerun = runs.iter().any(|r| r.seq > run.seq && r.map().as_ref() == Some(&map));
-            if !finished || rerun {
+            if !finished {
                 return Ok(Late::Heard);
             }
             if self.epic_watchers(run, &HashMap::new())?.0.is_empty() {
                 return Ok(Late::Wait);
             }
-            return Ok(Late::TellMap(map));
+            let replaced_by =
+                runs.iter().rev().find(|r| r.seq > run.seq && r.map().as_ref() == Some(&map)).map(FlowRun::id);
+            return Ok(Late::TellMap { map, replaced_by });
         }
         let rerun =
             |e: &String| runs.iter().any(|r| r.seq > run.seq && !r.members.is_empty() && self.run_on_epic(r, e));
@@ -1491,19 +1492,8 @@ impl Wf {
         let epic = match self.late(run, runs, reads)? {
             Late::Heard => return self.save_heard(run),
             Late::Wait => return Ok(()),
-            Late::TellMap(map) => {
-                let fresh = self.find_run(&run.id())?;
-                if !fresh.unheard {
-                    return Ok(());
-                }
-                let body = match fresh.state {
-                    RunState::Done => map_finished_body(&fresh, &map.key, &fresh.map_outcomes, &fresh.map_excluded),
-                    RunState::Cancelled => map_cancelled_body(&fresh, &map.key, &fresh.map_outcomes),
-                    _ => return Ok(()),
-                };
-                if !self.tell_watchers(&fresh, &HashMap::new(), &body, None).await?.is_empty() {
-                    self.save_heard(&fresh)?;
-                }
+            Late::TellMap { map, replaced_by } => {
+                self.deliver_map_unheard(run.seq, &map, None, replaced_by.as_deref()).await?;
                 return Ok(());
             }
             Late::Tell(epic) => epic,
@@ -1842,14 +1832,6 @@ impl Wf {
                 .filter(|c| c.run.as_ref().is_some_and(|rc| self.run_card_is_map(rc, &map)))
                 .collect();
             let mut tickets: Vec<String> = Vec::new();
-            for c in &cards {
-                if let Some(t) = &c.ticket
-                    && self.store.link_get(t)?.is_some_and(|l| !l.closed && l.parent == BOARD)
-                    && !tickets.contains(t)
-                {
-                    tickets.push(t.clone());
-                }
-            }
             for l in self.store.children(BOARD, true)? {
                 if !l.closed
                     && self.jira_ticket(l.identity.issue.as_deref().unwrap_or(&l.label)).as_ref() == Some(&map)
@@ -2268,7 +2250,7 @@ impl Wf {
                 crate::wf::header("reply", BOARD, &handle, None),
                 crate::wf::capped(&body, &handle, self.config().reply_cap)
             );
-            self.store.outbox_push(&ln.child, &text, &handle, &now)?;
+            self.store.outbox_push_bound(&ln.child, ln.binding, &text, &handle, &now)?;
             self.changed();
             queued = Some(handle);
         } else if open_run.is_none() && !raised {
@@ -2880,6 +2862,7 @@ impl Wf {
             map_notices: BTreeMap::new(),
             map_outcomes: Vec::new(),
             map_excluded: Vec::new(),
+            map_removed: Vec::new(),
             slots: preview.slots,
             state: RunState::Paused,
             started_at: now.clone(),
@@ -3005,7 +2988,12 @@ impl Wf {
         let map_cancel = (action == RunAction::Cancel).then(|| run.map()).flatten();
         if let Some(map) = run.map() {
             let now = self.now();
-            let cancel_graph = (action == RunAction::Cancel).then(|| self.last_map_graph(&run)).flatten();
+            let cancel_fresh = if action == RunAction::Cancel {
+                self.refreshed_maps().into_iter().find(|r| r.seq == run.seq && r.control_epoch == run.control_epoch)
+            } else {
+                None
+            };
+            let cancel_display = (action == RunAction::Cancel).then(|| self.last_map_graph(&run)).flatten();
             let cancel_ticketed =
                 if action == RunAction::Cancel { self.ticketed_now().unwrap_or_default() } else { HashSet::new() };
             let mut saved = None;
@@ -3013,14 +3001,22 @@ impl Wf {
                 let mut latest: FlowRun = serde_json::from_str(raw)?;
                 latest.seq = run.seq;
                 allowed(&latest)?;
-                latest.state = to;
-                latest.control_epoch = latest.control_epoch.saturating_add(1);
+                let verified_fresh = cancel_fresh
+                    .as_ref()
+                    .filter(|r| latest.state == RunState::Active && r.control_epoch == latest.control_epoch);
                 if action == RunAction::Cancel {
                     latest.unheard = true;
-                    latest.map_outcomes =
-                        self.map_cancel_outcomes(&latest, &map, cancel_graph.as_ref(), &cancel_ticketed);
+                    latest.map_outcomes = self.map_cancel_outcomes(
+                        &latest,
+                        &map,
+                        verified_fresh,
+                        cancel_display.as_ref(),
+                        &cancel_ticketed,
+                    );
                     latest.map_excluded.clear();
                 }
+                latest.state = to;
+                latest.control_epoch = latest.control_epoch.saturating_add(1);
                 latest.updated_at = now.clone();
                 let data = serde_json::to_string(&latest)?;
                 saved = Some(latest);
@@ -3059,14 +3055,7 @@ impl Wf {
             }
         } else if let Some(map) = map_cancel {
             let _g = self.lock.lock().await;
-            let latest = self.find_run(&run.id())?;
-            if latest.unheard {
-                let body = map_cancelled_body(&latest, &map.key, &latest.map_outcomes);
-                if !self.tell_watchers(&latest, &HashMap::new(), &body, Some("the run was cancelled")).await?.is_empty()
-                {
-                    self.save_heard(&latest)?;
-                }
-            }
+            self.deliver_map_unheard(run.seq, &map, Some("the run was cancelled"), None).await?;
         }
         if action == RunAction::Resume {
             if run.map().is_some() {

@@ -809,7 +809,7 @@ impl Wf {
         }
     }
 
-    fn drop_cached(&self, id: &JiraRef) {
+    pub(crate) fn drop_cached(&self, id: &JiraRef) {
         self.jira_reads.lock().unwrap().remove(id);
     }
 

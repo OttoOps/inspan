@@ -444,6 +444,7 @@ impl Wf {
             handle: handle.clone(),
             queued: self.now(),
             allow_closed: false,
+            target_binding: None,
         };
         let at = self.clock.now().as_millisecond();
         let queued = self.store.jira_request_queue(&req.id, req.handle.as_deref(), &wake, at)?;

@@ -2081,6 +2081,9 @@ impl Wf {
                 TicketClose::new(ln, resolved.worker_issue)
             },
         )?;
+        if let Some(id) = &jira_id {
+            self.drop_cached(id);
+        }
         if dropped > 0 {
             self.reach.hit(ReachPoint::OutboxHeldThenClosed);
         }
@@ -2864,6 +2867,21 @@ impl Wf {
                     let removed = self.store.outbox_ack(&to, &drop)?;
                     if !removed.is_empty() {
                         self.reach.hit(ReachPoint::OutboxHeldThenClosed);
+                        f.dropped.push((to.clone(), removed));
+                    }
+                }
+                if keep.is_empty() {
+                    continue;
+                }
+                items = keep;
+            }
+            if !self.sentinel(Sentinel::OutboxNoPurge) && items.iter().any(|i| i.target_binding.is_some()) {
+                let current_binding = self.store.link_get(&to)?.filter(|l| !l.closed).map(|l| l.binding);
+                let (keep, drop): (Vec<_>, Vec<_>) =
+                    items.into_iter().partition(|i| i.target_binding.is_none_or(|want| current_binding == Some(want)));
+                if !drop.is_empty() {
+                    let removed = self.store.outbox_ack(&to, &drop)?;
+                    if !removed.is_empty() {
                         f.dropped.push((to.clone(), removed));
                     }
                 }

@@ -52,7 +52,8 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE INDEX IF NOT EXISTS messages_from ON messages (from_id, seq);
 CREATE TABLE IF NOT EXISTS outbox (
   id INTEGER PRIMARY KEY AUTOINCREMENT, to_id TEXT NOT NULL, text TEXT NOT NULL,
-  handle TEXT NOT NULL, queued TEXT NOT NULL, allow_closed INTEGER NOT NULL DEFAULT 0, adopted_from TEXT);
+  handle TEXT NOT NULL, queued TEXT NOT NULL, allow_closed INTEGER NOT NULL DEFAULT 0, adopted_from TEXT,
+  target_binding INTEGER);
 CREATE TABLE IF NOT EXISTS waiting (
   seq INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, id TEXT NOT NULL, text TEXT NOT NULL,
   from_label TEXT, link TEXT, opened_at TEXT NOT NULL, resolved_at TEXT, note TEXT);
@@ -1283,6 +1284,7 @@ pub struct OutboxItem {
     pub handle: String,
     pub queued: String,
     pub allow_closed: bool,
+    pub target_binding: Option<i64>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -1521,6 +1523,13 @@ impl Store {
             let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
             if !tx.column_exists(None, "outbox", "adopted_from")? {
                 tx.execute_batch("ALTER TABLE outbox ADD COLUMN adopted_from TEXT")?;
+            }
+            tx.commit()?;
+        }
+        if !conn.column_exists(None, "outbox", "target_binding")? {
+            let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+            if !tx.column_exists(None, "outbox", "target_binding")? {
+                tx.execute_batch("ALTER TABLE outbox ADD COLUMN target_binding INTEGER")?;
             }
             tx.commit()?;
         }
@@ -3981,6 +3990,16 @@ impl Store {
         self.outbox_push_with(to, text, handle, queued, false)
     }
 
+    pub fn outbox_push_bound(&self, to: &str, binding: i64, text: &str, handle: &str, queued: &str) -> Result<()> {
+        self.with(|c| {
+            c.execute(
+                "INSERT INTO outbox (to_id, text, handle, queued, allow_closed, target_binding) VALUES (?1, ?2, ?3, ?4, 0, ?5)",
+                params![to, text, handle, queued, binding],
+            )
+        })?;
+        Ok(())
+    }
+
     pub fn outbox_push_with(&self, to: &str, text: &str, handle: &str, queued: &str, allow_closed: bool) -> Result<()> {
         self.with(|c| {
             c.execute(
@@ -3993,7 +4012,9 @@ impl Store {
 
     pub fn outbox_all(&self) -> Result<Vec<OutboxItem>> {
         self.with(|c| {
-            let mut st = c.prepare("SELECT id, to_id, text, handle, queued, allow_closed FROM outbox ORDER BY id")?;
+            let mut st = c.prepare(
+                "SELECT id, to_id, text, handle, queued, allow_closed, target_binding FROM outbox ORDER BY id",
+            )?;
             st.query_map([], |r| {
                 Ok(OutboxItem {
                     id: r.get(0)?,
@@ -4002,6 +4023,7 @@ impl Store {
                     handle: r.get(3)?,
                     queued: r.get(4)?,
                     allow_closed: r.get::<_, i64>(5)? != 0,
+                    target_binding: r.get(6)?,
                 })
             })?
             .collect()
@@ -5967,6 +5989,63 @@ impl Store {
         Ok(changed)
     }
 
+    pub(crate) fn flow_run_tell_map<F>(
+        &self,
+        seq: i64,
+        resolve_cards: (&[i64], Option<&str>),
+        at: &str,
+        format_wake: impl Fn(&str, &str) -> String,
+        plan_tells: F,
+    ) -> Result<(Vec<(String, String)>, bool)>
+    where
+        F: FnOnce(&str, &[Link]) -> Result<Option<(Option<String>, Vec<(String, i64, String)>)>>,
+    {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let current: Option<String> =
+            tx.query_row("SELECT data FROM flow_runs WHERE seq = ?1", [seq], |r| r.get(0)).optional()?;
+        let Some(current) = current else {
+            return Ok((Vec::new(), false));
+        };
+        let open_links =
+            Self::decode_links(Self::link_rows(&tx, "WHERE parent = ?1 AND closed = 0", [crate::board::BOARD])?)?;
+        let planned = plan_tells(&current, &open_links)?;
+        let mut cards_resolved = false;
+        let mut queued = Vec::new();
+        let mut run_changed = false;
+        if let Some((next_data, tells)) = planned {
+            if let (card_seqs, Some(note)) = resolve_cards {
+                for &cseq in card_seqs {
+                    if Self::resolve_seq(&tx, crate::board::BOARD, cseq, Some(note), at)? > 0 {
+                        cards_resolved = true;
+                    }
+                }
+            }
+            for (to, binding, body) in tells {
+                let handle = Self::msg_insert(&tx, crate::board::BOARD, &to, "reply", &body, at)?;
+                let text = format_wake(&body, &handle);
+                tx.execute(
+                    "INSERT INTO outbox (to_id, text, handle, queued, allow_closed, target_binding) VALUES (?1, ?2, ?3, ?4, 0, ?5)",
+                    params![to, text, handle, at, binding],
+                )?;
+                queued.push((to, handle));
+            }
+            if let Some(data) = next_data
+                && data != current
+            {
+                tx.execute("UPDATE flow_runs SET data = ?2 WHERE seq = ?1", params![seq, data])?;
+                tx.execute(BUMP_FLOW_REV, [FLOW_REV])?;
+                run_changed = true;
+            }
+        }
+        tx.commit()?;
+        if run_changed {
+            self.flow_rev_lost.store(false, std::sync::atomic::Ordering::SeqCst);
+        }
+        let changed = run_changed || cards_resolved || !queued.is_empty();
+        Ok((queued, changed))
+    }
+
     pub fn flow_runs_edit(&self, mut edit: impl FnMut(i64, &str) -> Result<Option<String>>) -> Result<usize> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -6034,6 +6113,7 @@ impl Store {
                     m.thread = Some(t.to_string());
                     m.failed = None;
                     m.dropped = false;
+                    m.closed_at = None;
                     if match_intent.is_none()
                         || m.intent
                             .as_ref()
@@ -6055,6 +6135,7 @@ impl Store {
                     m.dropped = false;
                     m.thread = Some(t.to_string());
                 }
+                m.closed_at = Some(now.to_string());
             } else if m.intent.as_ref().is_some_and(|i| match_intent == Some(i.launch_id.as_str())) {
                 m.intent = None;
                 if m.thread.is_none() {
