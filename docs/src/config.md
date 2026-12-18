@@ -1637,14 +1637,15 @@ the machine that runs inspan. It starts one worker process for the active
 model, talks to it over a Unix socket that only your user can open, and stops
 only that process. The worker serves Unridden's v1 decision API, never its
 experimental snapshot routes. Settings shows the worker in a later release;
-until then the [worker routes](board.md#unridden-worker) drive it. No board
-feature asks a decision yet: features start using the decision provider in
-later releases, so for now `POST /api/settings/unridden/worker/start` starts
-the worker and the test route asks it.
+until then the [worker routes](board.md#unridden-worker) drive it. Today
+activity labeling (`decisions.activity`) is the board feature that asks it;
+its labels are kept under the installed model's weights, so after a switch
+to the other model the board shows only the labels that model gave.
 
-- **Starting.** Once features ask decisions, the first one after inspan
-  starts, or after an unload, starts the worker in the background and fails
-  with `unavailable` at once, so no question waits for the model to load.
+- **Starting.** The first question after inspan starts, or after an unload,
+  starts the worker in the background and fails with `unavailable` at once,
+  so no question waits for the model to load; activity labeling omits that
+  note's label.
   `POST /api/settings/unridden/worker/start` starts it on purpose. Loading can take
   minutes. Before the worker answers anything, inspan checks that it answers
   choice, score and yes-or-no questions without generating text, reads its
