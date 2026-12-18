@@ -108,6 +108,7 @@ pub const CREATE_ISSUE: &str = "mutation CreateIssue($repoId: ID!, $title: Strin
 
 pub const ISSUE_STATUS: &str = "query IssueStatus($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
+    id
     planningStatuses(first: 100) { nodes { id name } }
     issue(number: $number) {
       id
@@ -126,12 +127,88 @@ pub const SET_ISSUE_STATUS: &str = "mutation SetIssueStatus($issueId: ID!, $stat
 
 macro_rules! flow_pr_fields {
     () => {
-        "id number title url body baseRefName baseRefOid headRefName headRefOid isCrossRepository
+        "id number title url body isDraft author { login } baseRefName baseRefOid headRefName headRefOid isCrossRepository
         closingIssuesReferences(first: 20) { nodes { number repository { nameWithOwner } } }
         files(first: 100) @include(if: $withPrFiles) { pageInfo { hasNextPage endCursor } nodes { path } }"
     };
 }
 pub(crate) use flow_pr_fields;
+
+macro_rules! issue_pr_ref_fields {
+    () => {
+        "closedByPullRequestsReferences(first: 20, includeClosedPrs: false) {
+          pageInfo { hasNextPage endCursor }
+          nodes { number title url isDraft state isCrossRepository headRefName repository { nameWithOwner } author { login } }
+        }
+        timelineItems(itemTypes: [CROSS_REFERENCED_EVENT], first: 50) {
+          pageInfo { hasNextPage endCursor }
+          nodes {
+            ... on CrossReferencedEvent {
+              source {
+                ... on PullRequest {
+                  number title url isDraft state isCrossRepository headRefName repository { nameWithOwner } author { login }
+                }
+              }
+            }
+          }
+        }"
+    };
+}
+pub(crate) use issue_pr_ref_fields;
+
+pub const FLOW_ISSUE_OPEN_PRS: &str = concat!(
+    "query FlowIssueOpenPrs($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    id
+    nameWithOwner
+    issue(number: $number) {
+      id
+      state
+      ",
+    issue_pr_ref_fields!(),
+    "
+    }
+  }
+}"
+);
+
+pub const FLOW_ISSUE_CLOSED_BY_PRS_TAIL: &str = "query FlowIssueClosedByPrsTail($owner: String!, $name: String!, $number: Int!, $after: String!) {
+  repository(owner: $owner, name: $name) {
+    id
+    nameWithOwner
+    issue(number: $number) {
+      id
+      state
+      closedByPullRequestsReferences(first: 20, after: $after, includeClosedPrs: false) {
+        pageInfo { hasNextPage endCursor }
+        nodes { number title url isDraft state isCrossRepository headRefName repository { nameWithOwner } author { login } }
+      }
+    }
+  }
+}";
+
+pub const FLOW_ISSUE_CROSS_REFS_TAIL: &str = "query FlowIssueCrossRefsTail($owner: String!, $name: String!, $number: Int!, $after: String!) {
+  repository(owner: $owner, name: $name) {
+    id
+    nameWithOwner
+    issue(number: $number) {
+      id
+      state
+      timelineItems(itemTypes: [CROSS_REFERENCED_EVENT], first: 50, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          ... on CrossReferencedEvent {
+            source {
+              ... on PullRequest {
+                number title url isDraft state isCrossRepository headRefName repository { nameWithOwner } author { login }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}";
 
 macro_rules! flow_open_prs {
     () => {
@@ -160,6 +237,28 @@ pub const FLOW_OPEN_PRS: &str = concat!(
 
 pub const FLOW_OPEN_PRS_TAIL: &str = concat!(
     "query FlowOpenPrs($repoId: ID!, $after: String!, $withPrFiles: Boolean!) {
+  repository: node(id: $repoId) {
+    ... on Repository { nameWithOwner ",
+    flow_open_prs!(),
+    " }
+  }
+}"
+);
+
+pub const FLOW_RESERVE_OPEN_PRS: &str = concat!(
+    "query FlowReserveOpenPrs($owner: String!, $name: String!, $after: String, $withPrFiles: Boolean!) {
+  repository(owner: $owner, name: $name) {
+    id nameWithOwner
+    defaultBranchRef { name }
+    ",
+    flow_open_prs!(),
+    "
+  }
+}"
+);
+
+pub const FLOW_RESERVE_OPEN_PRS_TAIL: &str = concat!(
+    "query FlowReserveOpenPrs($repoId: ID!, $after: String!, $withPrFiles: Boolean!) {
   repository: node(id: $repoId) {
     ... on Repository { nameWithOwner ",
     flow_open_prs!(),
@@ -1033,6 +1132,31 @@ pub async fn issue_state(
     as_repos(&[&format!("{owner}/{name}")], read).await
 }
 
+pub(crate) async fn move_issue_status_before_write<F, Fut>(
+    gh: &dyn GitHub,
+    owner: &str,
+    name: &str,
+    number: u64,
+    mv: StatusMove<'_>,
+    before_write: F,
+) -> std::result::Result<Option<IssueStatusOutcome>, GraphQlError>
+where
+    F: FnOnce(Option<String>, String) -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    if number == 0 || number > i32::MAX as u64 {
+        return Err(GraphQlError::new(format!("invalid GitHub issue number #{number}"), false));
+    }
+    as_repos(&[&format!("{owner}/{name}")], async {
+        let resp = gh
+            .graphql(ISSUE_STATUS, json!({"owner": owner, "name": name, "number": number}))
+            .await
+            .map_err(GraphQlError::from_transport)?;
+        apply_issue_status_if(gh, owner, name, number, mv, &resp, before_write).await
+    })
+    .await
+}
+
 pub(crate) async fn move_issue_status_guarded<G>(
     gh: &dyn GitHub,
     owner: &str,
@@ -1050,19 +1174,24 @@ pub(crate) async fn move_issue_status_guarded<G>(
             .await
             .map_err(GraphQlError::from_transport)?;
         let Some(_guard) = guard.await else { return Ok(None) };
-        apply_issue_status(gh, owner, name, number, mv, &resp).await.map(Some)
+        apply_issue_status_if(gh, owner, name, number, mv, &resp, |_, _| std::future::ready(true)).await
     })
     .await
 }
 
-async fn apply_issue_status(
+async fn apply_issue_status_if<F, Fut>(
     gh: &dyn GitHub,
     owner: &str,
     name: &str,
     number: u64,
     mv: StatusMove<'_>,
     resp: &Value,
-) -> std::result::Result<IssueStatusOutcome, GraphQlError> {
+    before_write: F,
+) -> std::result::Result<Option<IssueStatusOutcome>, GraphQlError>
+where
+    F: FnOnce(Option<String>, String) -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
     if let Some(err) = graphql_error(resp) {
         return Err(err);
     }
@@ -1081,22 +1210,24 @@ async fn apply_issue_status(
     if let StatusMove::Closed { node: Some(node) } | StatusMove::WhileOpen { node: Some(node), .. } = mv
         && issue["id"].as_str().is_some_and(|id| id != node)
     {
-        return Ok(IssueStatusOutcome::OtherIssue);
+        return Ok(Some(IssueStatusOutcome::OtherIssue));
     }
     if let StatusMove::Closed { .. } = mv
         && !closed
         && issue["id"].is_string()
     {
-        return Ok(IssueStatusOutcome::StillOpen);
+        return Ok(Some(IssueStatusOutcome::StillOpen));
     }
     if statuses.is_empty() {
-        return Ok(IssueStatusOutcome::NoStatuses);
+        return Ok(Some(IssueStatusOutcome::NoStatuses));
     }
     let missing = || GraphQlError::new(format!("{owner}/{name}#{number} was not found"), false);
     if let StatusMove::WhileOpen { .. } = mv
         && closed
     {
-        return Ok(IssueStatusOutcome::IssueClosed { status: issue["status"]["name"].as_str().map(String::from) });
+        return Ok(Some(IssueStatusOutcome::IssueClosed {
+            status: issue["status"]["name"].as_str().map(String::from),
+        }));
     }
     let wanted = match mv {
         StatusMove::To(status) | StatusMove::WhileOpen { status, .. } => status.trim(),
@@ -1105,20 +1236,24 @@ async fn apply_issue_status(
         StatusMove::Closed { .. } => STATUS_DONE,
     };
     let Some(&(status_id, status_name)) = statuses.iter().find(|(_, n)| n.trim().eq_ignore_ascii_case(wanted)) else {
-        return Ok(IssueStatusOutcome::UnknownStatus {
+        return Ok(Some(IssueStatusOutcome::UnknownStatus {
             wanted: wanted.to_string(),
             available: statuses.iter().map(|(_, n)| (*n).to_string()).collect(),
-        });
+        }));
     };
     let issue_id = issue["id"].as_str().ok_or_else(missing)?;
     if issue["status"]["id"].as_str() == Some(status_id) {
-        return Ok(IssueStatusOutcome::Unchanged { status: status_name.to_string() });
+        return Ok(Some(IssueStatusOutcome::Unchanged { status: status_name.to_string() }));
     }
     let previous = issue["status"]["name"].as_str().map(String::from);
     if let (StatusMove::WhileOpen { only_from: Some(from), .. }, Some(current)) = (mv, previous.as_deref())
         && !from.iter().any(|f| f.trim().eq_ignore_ascii_case(current.trim()))
     {
-        return Ok(IssueStatusOutcome::Kept { status: current.to_string() });
+        return Ok(Some(IssueStatusOutcome::Kept { status: current.to_string() }));
+    }
+    let repo_id = repo["id"].as_str().filter(|s| !s.is_empty()).map(String::from);
+    if !before_write(repo_id, issue_id.to_string()).await {
+        return Ok(None);
     }
     let resp = gh
         .graphql(SET_ISSUE_STATUS, json!({"issueId": issue_id, "statusId": status_id}))
@@ -1127,7 +1262,7 @@ async fn apply_issue_status(
     if let Some(err) = graphql_error(&resp) {
         return Err(err);
     }
-    Ok(IssueStatusOutcome::Set { status: status_name.to_string(), previous })
+    Ok(Some(IssueStatusOutcome::Set { status: status_name.to_string(), previous }))
 }
 
 #[cfg(test)]

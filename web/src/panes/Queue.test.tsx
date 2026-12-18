@@ -113,6 +113,28 @@ describe("Flow queue pane", () => {
     expect(screen.getByTestId("summary")).toHaveTextContent("shown 3 1 of 2 free");
   });
 
+  it("shows holding open PRs with number, URL, draft state and author", async () => {
+    const draftPr = { repo: "acme/widgets", number: 77, url: "https://github.com/acme/widgets/pull/77", draft: true, author: "forker", title: "Draft fix from fork" };
+    const readyPr = { repo: "acme/tools", number: 12, url: "https://github.com/acme/tools/pull/12", draft: false, author: "alice", title: "Cross-repo PR" };
+    const held = blocked(9, {
+      openPrs: [draftPr, readyPr],
+      wait: wait("openPr", [at.pr(77, { draft: true, author: "forker", title: "Draft fix from fork" }), at.pr(12, { repo: "acme/tools", draft: false, author: "alice", title: "Cross-repo PR" })], {
+        next: "open PR #77 (draft by @forker), acme/tools#12 (ready by @alice) are merged or closed",
+      }),
+    });
+    await mountPane(<FlowQueue />, flowState(), { flow: queueView({ queue: [], blocked: [held], skipped: [] }) });
+    await settle();
+    const row = document.querySelector<HTMLElement>('[data-key="acme/widgets#9"]')!;
+    expect(row.querySelector('[data-part="slot"]')).toHaveTextContent("Open PR");
+    expect(row.querySelector('[data-part="why"]')).toHaveTextContent("open PR #77 (draft by @forker), PR acme/tools#12 (ready by @alice) · priority: none");
+    const pr77 = within(row.querySelector<HTMLElement>('[data-part="why"]')!).getByRole("link", { name: "PR #77" });
+    expect(pr77).toHaveAttribute("href", "https://github.com/acme/widgets/pull/77");
+    const pr12 = within(row.querySelector<HTMLElement>('[data-part="why"]')!).getByRole("link", { name: "PR acme/tools#12" });
+    expect(pr12).toHaveAttribute("href", "https://github.com/acme/tools/pull/12");
+    expect(within(row).getByRole("link", { name: "Open PR #77 (draft by @forker) on GitHub" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/77");
+    expect(within(row).getByRole("link", { name: "Open PR acme/tools#12 (ready by @alice) on GitHub" })).toHaveAttribute("href", "https://github.com/acme/tools/pull/12");
+  });
+
   it("says what holds a busy or capped queue and opens the setting that caps it", async () => {
     const flowFull = wait("flowFull", [at.setting("flow.maxTickets")], { next: "a flow ticket finishes or is paused: 2 of 2 flow slots are in use" });
     const capFull = wait("capFull", [at.setting("maxActiveWork")], { next: "a worker or ticket anywhere on the board finishes or is paused: the execution slots (maxActiveWork) are full" });

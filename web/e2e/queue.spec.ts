@@ -20,13 +20,30 @@ function issue(n: number, extra: Record<string, unknown> = {}) {
   return { ...ref(n), title: `Widget issue ${n}`, priority: null, milestone: null, createdAt: "2026-12-01T09:00:00Z", parent: null, unblockedBy: [], ...extra };
 }
 
-type Target = { kind: "card"; id: string } | { kind: "run"; id: string; state: string } | { kind: "setting"; key: string } | { kind: "issue"; repo: string; number: number; label: string; url: string };
+type Target =
+  | { kind: "card"; id: string }
+  | { kind: "run"; id: string; state: string }
+  | { kind: "setting"; key: string }
+  | { kind: "issue"; repo: string; number: number; label: string; url: string }
+  | { kind: "pr"; repo: string; number: number; url: string; draft: boolean; author: string | null; title?: string };
 
 const to = {
   card: (id: string): Target => ({ kind: "card", id }),
   run: (id: string, state = "active"): Target => ({ kind: "run", id, state }),
   setting: (key: string): Target => ({ kind: "setting", key }),
   issue: (n: number, repo = "acme/widgets"): Target => ({ kind: "issue", ...ref(n, repo) }),
+  pr: (n: number, opts: { repo?: string; draft?: boolean; author?: string | null; title?: string } = {}): Target => {
+    const repo = opts.repo ?? "acme/widgets";
+    return {
+      kind: "pr",
+      repo,
+      number: n,
+      url: `https://github.com/${repo}/pull/${n}`,
+      draft: opts.draft ?? false,
+      author: opts.author === undefined ? "octocat" : opts.author,
+      ...(opts.title !== undefined ? { title: opts.title } : {}),
+    };
+  },
 };
 
 function why(kind: string, actor: string, next: string, targets: Target[] = [], extra: Record<string, unknown> = {}) {
@@ -1158,5 +1175,36 @@ test.describe("Wait rows", () => {
     await expect(off).toBeVisible();
     await expect(off.getByRole("heading", { name: "Flow queue" })).toHaveCount(0);
     await expect(off.locator('[data-cap="free"]')).toHaveCount(0);
+  });
+
+  test("shows holding open PR details on the queue row and in the inspector", async ({ page, isMobile }) => {
+    const f = flow({
+      queue: [],
+      blocked: [
+        {
+          ...issue(8, { title: "Issue with open draft PR" }),
+          blockers: [],
+          moreBlockers: false,
+          external: false,
+          openPrs: [{ repo: "acme/widgets", number: 55, url: "https://github.com/acme/widgets/pull/55", draft: true, author: "contributor", title: "Draft fork PR" }],
+          wait: why("openPr", "person", "open PR #55 (draft by @contributor) is merged or closed", [to.pr(55, { draft: true, author: "contributor", title: "Draft fork PR" })]),
+        },
+      ],
+      skipped: [],
+      graph: { nodes: [node(8, { title: "Issue with open draft PR", flowList: "blocked" })], edges: [], warnings: [] },
+    });
+    await serveQueue(page, f);
+    await page.goto("#queue");
+    const r = row(page, "acme/widgets#8");
+    await expect(r.locator('[data-part="slot"]')).toHaveText("Open PR");
+    await expect(r.locator('[data-part="why"]')).toContainText("open PR #55 (draft by @contributor)");
+    await expect(r.getByRole("link", { name: "PR #55", exact: true })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/55");
+    await expect(r.getByRole("link", { name: "Open PR #55 (draft by @contributor) on GitHub" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/55");
+
+    await press(r.getByRole("button", { name: /Inspect widgets#8/ }), isMobile);
+    const dlg = page.getByRole("dialog", { name: /Issue with open draft PR/ });
+    await expect(dlg).toBeVisible();
+    await expect(dlg).toContainText("Held by open PR #55 (draft by @contributor) until it merges or closes.");
+    await expect(dlg.getByRole("link", { name: "Open PR #55 (draft by @contributor) on GitHub" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/55");
   });
 });

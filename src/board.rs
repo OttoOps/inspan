@@ -1323,7 +1323,7 @@ pub(crate) struct ResendScan {
 }
 
 enum NodeAtSlug {
-    Same,
+    Same(Option<(String, String)>),
     Moved(String),
     Unknown(String),
 }
@@ -1409,6 +1409,7 @@ pub(crate) struct LaunchSteps<'a> {
     thread: String,
     status: Option<String>,
     status_node: Option<String>,
+    check_open_prs: bool,
     left: AfterLaunch,
     _busy: Launching<'a>,
 }
@@ -1758,6 +1759,9 @@ enum Unreserved {
     Full(String),
     Launching(String),
     Refused(String),
+    CardGone,
+    OpenPr(String),
+    Retryable(String),
     TargetChanged { why: String, node_moved: bool },
 }
 
@@ -3497,6 +3501,7 @@ impl Wf {
                 slots: None,
                 membership: rc.membership,
                 project: None,
+                allow_open_prs: Vec::new(),
             };
             let claim = crate::flow_run::RunCardClaim { seq: card.seq, project_id: rc.project, map_url };
             let started = self.run_start_claiming(args, Some(claim)).await?;
@@ -4976,8 +4981,8 @@ impl Wf {
         require_open: bool,
         reject_closed: bool,
     ) -> NodeAtSlug {
-        let Some(issue) = parse_github_issue_only(slug) else { return NodeAtSlug::Same };
-        let Some((owner, repo, number)) = issue.github_parts() else { return NodeAtSlug::Same };
+        let Some(issue) = parse_github_issue_only(slug) else { return NodeAtSlug::Same(None) };
+        let Some((owner, repo, number)) = issue.github_parts() else { return NodeAtSlug::Same(None) };
         match crate::github::read_issue_node(&*self.github, owner, repo, number).await {
             Ok(now) => {
                 if let Some(expected) = node
@@ -4992,7 +4997,7 @@ impl Wf {
                 if (require_open || reject_closed) && now.closed {
                     return NodeAtSlug::Moved(format!("{slug} was confirmed closed on GitHub"));
                 }
-                NodeAtSlug::Same
+                NodeAtSlug::Same(Some((now.repo_id, now.id)))
             }
             Err(e) => NodeAtSlug::Unknown(format!("reading {slug} from GitHub failed ({})", e.message)),
         }
@@ -5004,14 +5009,14 @@ impl Wf {
         node: Option<&str>,
         require_open: bool,
         reject_closed: bool,
-    ) -> Option<(String, bool)> {
+    ) -> std::result::Result<Option<(String, String)>, (String, bool)> {
         match self.check_launch_target_state(slug, node, require_open, reject_closed).await {
-            NodeAtSlug::Same => None,
+            NodeAtSlug::Same(ids) => Ok(ids),
             NodeAtSlug::Moved(why) => {
                 let closed = why.ends_with("was confirmed closed on GitHub");
-                Some((why, !closed))
+                Err((why, !closed))
             }
-            NodeAtSlug::Unknown(why) => Some((why, true)),
+            NodeAtSlug::Unknown(why) => Err((why, true)),
         }
     }
 
@@ -5042,19 +5047,32 @@ impl Wf {
 
     pub(crate) async fn move_launched_status(&self, out: &mut Value, steps: Option<LaunchSteps<'_>>) {
         let Some(mut steps) = steps else { return };
-        self.move_issue_in_progress(out, steps.status.clone(), steps.status_node.as_deref()).await;
+        self.move_issue_in_progress(out, steps.status.clone(), steps.status_node.as_deref(), steps.check_open_prs)
+            .await;
         if status_move_failed(&out["issueStatus"]) {
             steps.left.status = steps.status;
             steps.left.status_node = steps.status_node;
+            steps.left.check_open_prs = steps.check_open_prs;
         }
         self.launch_steps_done(out["label"].as_str().unwrap_or_default(), &steps.thread, &steps.left);
     }
 
-    async fn move_issue_in_progress(&self, out: &mut Value, issue: Option<String>, node: Option<&str>) {
-        if let Some(issue) = issue
-            && let Some(v) = self.move_issue_status(&issue, crate::issues::STATUS_IN_PROGRESS, None, node).await
-        {
-            out["issueStatus"] = v;
+    async fn move_issue_in_progress(
+        &self,
+        out: &mut Value,
+        issue: Option<String>,
+        node: Option<&str>,
+        check_open_prs: bool,
+    ) {
+        if let Some(issue) = issue {
+            let moved = if check_open_prs {
+                self.move_issue_status_manual_launch(&issue, crate::issues::STATUS_IN_PROGRESS, node).await
+            } else {
+                self.move_issue_status(&issue, crate::issues::STATUS_IN_PROGRESS, None, node).await
+            };
+            if let Some(v) = moved {
+                out["issueStatus"] = v;
+            }
         }
     }
 
@@ -5272,6 +5290,24 @@ impl Wf {
                 tracing::warn!(label = %err_label, "launch of {err_label} stopped: {error}");
                 return Ok((json!({"ok": false, "label": err_label, "error": error}), None));
             }
+            Err(Unreserved::CardGone) => {
+                tracing::info!(label = %err_label, "launch of {err_label} stopped: launch card was already resolved");
+                return Ok((
+                    json!({"ok": false, "cardGone": true, "label": err_label, "error": "the launch card was already resolved"}),
+                    None,
+                ));
+            }
+            Err(Unreserved::OpenPr(why)) => {
+                tracing::info!(label = %err_label, "launch of {err_label} held by open PR: {why}");
+                return Ok((json!({"ok": false, "openPrHold": true, "label": err_label, "error": why}), None));
+            }
+            Err(Unreserved::Retryable(why)) => {
+                tracing::warn!(label = %err_label, "launch of {err_label} deferred: {why}; retryable");
+                return Ok((
+                    json!({"ok": false, "retryable": true, "openPrRetryable": true, "label": err_label, "error": why}),
+                    None,
+                ));
+            }
             Err(Unreserved::TargetChanged { why, node_moved }) => {
                 tracing::warn!(label = %err_label, "launch of {err_label} stopped: {why}; retryable");
                 return Ok((
@@ -5332,6 +5368,7 @@ impl Wf {
             Some((owner, repo, n)) if issue.tracker == Tracker::Github => Some(format!("{owner}/{repo}#{n}")),
             _ => None,
         };
+        let check_open_prs = !pre.flow && moved.is_some();
         let status_node = moved.as_ref().and(identity.issue_node.clone());
         let after = AfterLaunch {
             epic_offer: epic_offer.clone(),
@@ -5339,6 +5376,7 @@ impl Wf {
             new_issue_seq: pre.new_issue_seq,
             status: moved.clone(),
             status_node: status_node.clone(),
+            check_open_prs,
             ..Default::default()
         };
         let (mut out, mut steps) = match self
@@ -5363,6 +5401,7 @@ impl Wf {
         };
         steps.status = moved;
         steps.status_node = status_node;
+        steps.check_open_prs = check_open_prs;
         let thread = out["thread"].as_str().unwrap_or_default().to_string();
         match (epic, epic_offer) {
             (Some(EpicLaunch::Offer(preview)), Some(offer)) => match self.offer_epic_run(&thread, &offer).await {
@@ -5486,7 +5525,13 @@ impl Wf {
             Ok(reserved) => reserved,
             Err(Unreserved::Full(full)) => return self.at_ticket_cap(&base, &full),
             Err(Unreserved::Launching(busy)) => bail!(busy),
-            Err(Unreserved::Refused(why) | Unreserved::TargetChanged { why, .. }) => bail!(why),
+            Err(Unreserved::CardGone) => bail!("the launch card was already resolved"),
+            Err(
+                Unreserved::Refused(why)
+                | Unreserved::OpenPr(why)
+                | Unreserved::Retryable(why)
+                | Unreserved::TargetChanged { why, .. },
+            ) => bail!(why),
         };
         let message = dispatch_brief(request, &label, resolved.profile.as_deref(), &launch_id);
         let caller = caller.filter(|c| !c.is_empty());
@@ -5713,27 +5758,19 @@ impl Wf {
         Ok(out)
     }
 
-    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-    async fn reserve_label<'a>(
-        &'a self,
+    #[allow(clippy::too_many_arguments)]
+    fn reserve_local_preflight_locked(
+        &self,
         wanted: &str,
         suffix: bool,
         project: Option<&str>,
         issue: Option<&Issue>,
         identity: &Identity,
-        profile: Option<&str>,
-        model_overrides: ModelOverrides,
         own: Own<'_>,
         flow: bool,
         run_cap: Option<&RunCap>,
-        new_issue_seq: Option<i64>,
         report_check: Option<&crate::issues::ReportLaunchCheck>,
-        require_open: bool,
-        map_guard: Option<crate::store::MapLaunchGuard>,
-        preset_request_id: Option<String>,
-    ) -> Result<std::result::Result<(tokio::sync::MutexGuard<'a, ()>, String, String, Launching<'a>), Unreserved>> {
-        let params = self.config().link_params("overseer", "ticket")?;
-        let lock_guard = self.lock.lock().await;
+    ) -> Result<std::result::Result<String, Unreserved>> {
         if let Some(full) = self.ticket_cap_full(own)? {
             return Ok(Err(Unreserved::Full(full)));
         }
@@ -5795,19 +5832,127 @@ impl Wf {
         {
             return Ok(Err(Unreserved::Refused(why)));
         }
-        if let Some(iss) = issue
-            && (identity.issue_node.is_some() || require_open)
-            && let Some((why, node_moved)) = self
-                .check_launch_target(
-                    &iss.slug(),
-                    identity.issue_node.as_deref(),
-                    require_open,
-                    require_open || new_issue_seq.is_some(),
+        Ok(Ok(label))
+    }
+
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+    async fn reserve_label<'a>(
+        &'a self,
+        wanted: &str,
+        suffix: bool,
+        project: Option<&str>,
+        issue: Option<&Issue>,
+        identity: &Identity,
+        profile: Option<&str>,
+        model_overrides: ModelOverrides,
+        own: Own<'_>,
+        flow: bool,
+        run_cap: Option<&RunCap>,
+        new_issue_seq: Option<i64>,
+        report_check: Option<&crate::issues::ReportLaunchCheck>,
+        require_open: bool,
+        map_guard: Option<crate::store::MapLaunchGuard>,
+        preset_request_id: Option<String>,
+    ) -> Result<std::result::Result<(tokio::sync::MutexGuard<'a, ()>, String, String, Launching<'a>), Unreserved>> {
+        let params = self.config().link_params("overseer", "ticket")?;
+        let lock_guard = self.lock.lock().await;
+        let label = match self.reserve_local_preflight_locked(
+            wanted,
+            suffix,
+            project,
+            issue,
+            identity,
+            own,
+            flow,
+            run_cap,
+            report_check,
+        )? {
+            Ok(l) => l,
+            Err(u) => return Ok(Err(u)),
+        };
+        let github_flow = flow
+            .then(|| {
+                issue
+                    .filter(|iss| iss.tracker == Tracker::Github)
+                    .and_then(|iss| iss.github_parts().map(|(owner, repo, number)| (iss, owner, repo, number)))
+            })
+            .flatten();
+        let (lock_guard, label) = if let Some((iss, owner, repo, number)) = github_flow {
+            drop(lock_guard);
+            let verified_ids = if identity.issue_node.is_some() || require_open {
+                match self
+                    .check_launch_target(
+                        &iss.slug(),
+                        identity.issue_node.as_deref(),
+                        require_open,
+                        require_open || new_issue_seq.is_some(),
+                    )
+                    .await
+                {
+                    Ok(ids) => ids,
+                    Err((why, node_moved)) => return Ok(Err(Unreserved::TargetChanged { why, node_moved })),
+                }
+            } else {
+                None
+            };
+            let expected_repo_id = verified_ids.as_ref().map(|(r, _)| r.as_str());
+            let expected_issue_id = verified_ids.as_ref().map(|(_, i)| i.as_str()).or(identity.issue_node.as_deref());
+            let snap = match self
+                .fetch_live_open_prs_for_reservation(
+                    &format!("{owner}/{repo}"),
+                    number,
+                    expected_repo_id,
+                    expected_issue_id,
                 )
                 .await
-        {
-            return Ok(Err(Unreserved::TargetChanged { why, node_moved }));
-        }
+            {
+                Ok(snap) => snap,
+                Err(crate::flow::OpenPrReserveBlock::Held(why)) => return Ok(Err(Unreserved::OpenPr(why))),
+                Err(crate::flow::OpenPrReserveBlock::Retryable(why)) => return Ok(Err(Unreserved::Retryable(why))),
+                Err(crate::flow::OpenPrReserveBlock::TargetChanged { why, node_moved }) => {
+                    return Ok(Err(Unreserved::TargetChanged { why, node_moved }));
+                }
+            };
+            let lock_guard = self.lock.lock().await;
+            if let Some(cid) = own.claim
+                && !self.claims().iter().any(|c| c.id == cid)
+            {
+                return Ok(Err(Unreserved::CardGone));
+            }
+            let label = match self.reserve_local_preflight_locked(
+                wanted,
+                suffix,
+                project,
+                issue,
+                identity,
+                own,
+                flow,
+                run_cap,
+                report_check,
+            )? {
+                Ok(l) => l,
+                Err(u) => return Ok(Err(u)),
+            };
+            if let Some(why) = self.evaluate_live_open_prs_locked(snap, expected_issue_id, own.claim, &[])? {
+                return Ok(Err(Unreserved::OpenPr(why)));
+            }
+            (lock_guard, label)
+        } else {
+            if let Some(iss) = issue
+                && (identity.issue_node.is_some() || require_open)
+                && let Err((why, node_moved)) = self
+                    .check_launch_target(
+                        &iss.slug(),
+                        identity.issue_node.as_deref(),
+                        require_open,
+                        require_open || new_issue_seq.is_some(),
+                    )
+                    .await
+            {
+                return Ok(Err(Unreserved::TargetChanged { why, node_moved }));
+            }
+            (lock_guard, label)
+        };
         let launch_id = map_guard.as_ref().map(|g| g.intent_launch_id.clone()).unwrap_or_else(random_id);
         let client_request_id = preset_request_id.unwrap_or_else(|| format!("inspan-board-{}", random_id()));
         let row = Pending {
@@ -6089,7 +6234,14 @@ impl Wf {
         self.changed();
         Ok(Ok((
             out,
-            LaunchSteps { thread, status: None, status_node: None, left: AfterLaunch::default(), _busy: steps },
+            LaunchSteps {
+                thread,
+                status: None,
+                status_node: None,
+                check_open_prs: false,
+                left: AfterLaunch::default(),
+                _busy: steps,
+            },
         )))
     }
 
@@ -6654,10 +6806,17 @@ impl Wf {
             }
         }
         let mut moved = json!({});
-        self.move_issue_in_progress(&mut moved, after.status.clone(), after.status_node.as_deref()).await;
+        self.move_issue_in_progress(
+            &mut moved,
+            after.status.clone(),
+            after.status_node.as_deref(),
+            after.check_open_prs,
+        )
+        .await;
         if status_move_failed(&moved["issueStatus"]) {
             left.status = after.status.clone();
             left.status_node = after.status_node.clone();
+            left.check_open_prs = after.check_open_prs;
         }
         self.changed();
         left
@@ -6713,7 +6872,7 @@ impl Wf {
                     _ => None,
                 };
                 let guarded = !p.launch.model_overrides.is_empty() || p.launch.map_run.is_some();
-                if matches!(github_check, None | Some(NodeAtSlug::Same)) && !guarded {
+                if matches!(github_check, None | Some(NodeAtSlug::Same(_))) && !guarded {
                     Dispatch::of(self.harness().launch_thread(launch).await)
                 } else {
                     let existing = if p.launch.awaiting_post {
@@ -6734,7 +6893,7 @@ impl Wf {
                                     return;
                                 }
                                 Some(NodeAtSlug::Moved(why)) => Some(why),
-                                Some(NodeAtSlug::Same) | None => None,
+                                Some(NodeAtSlug::Same(_)) | None => None,
                             };
                             let map_moved = p
                                 .launch

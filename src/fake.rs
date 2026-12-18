@@ -1098,6 +1098,7 @@ struct GhState {
     prs: BTreeMap<(String, u64), Value>,
     issues: BTreeMap<(String, u64), Value>,
     issue_page: usize,
+    issue_pr_ref_page: usize,
     pr_page: usize,
     pr_file_page: usize,
     calls: Vec<Value>,
@@ -1453,6 +1454,23 @@ impl FakeGitHub {
         st.repos.entry(key.clone()).or_insert_with(|| json!({"viewerDefaultMergeMethod": "MERGE"}));
         st.repo_names.entry(key.clone()).or_insert_with(|| repo.to_string());
         st.default_branches.insert(key, branch.to_string());
+    }
+
+    pub fn set_issue_closed_by_prs(&self, repo: &str, number: u64, prs: Vec<Value>) {
+        let mut st = self.st();
+        let issue = st.issues.get_mut(&issue_key(repo, number)).expect("known issue");
+        issue["closedByPullRequestsReferences"] = json!({"nodes": prs});
+    }
+
+    pub fn set_issue_cross_ref_prs(&self, repo: &str, number: u64, prs: Vec<Value>) {
+        let mut st = self.st();
+        let issue = st.issues.get_mut(&issue_key(repo, number)).expect("known issue");
+        let nodes: Vec<Value> = prs.into_iter().map(|p| json!({"source": p})).collect();
+        issue["timelineItems"] = json!({"nodes": nodes});
+    }
+
+    pub fn set_issue_pr_ref_page(&self, size: usize) {
+        self.st().issue_pr_ref_page = size;
     }
 
     pub fn set_pr_page(&self, size: usize) {
@@ -1936,6 +1954,18 @@ fn operation(query: &str) -> &'static str {
     if query.starts_with("query FlowIssues(") {
         return "flowIssues";
     }
+    if query.starts_with("query FlowIssueOpenPrs(") {
+        return "flowIssueOpenPrs";
+    }
+    if query.starts_with("query FlowIssueClosedByPrsTail(") {
+        return "flowIssueClosedByPrsTail";
+    }
+    if query.starts_with("query FlowIssueCrossRefsTail(") {
+        return "flowIssueCrossRefsTail";
+    }
+    if query.starts_with("query FlowReserveOpenPrs(") {
+        return "flowReserveOpenPrs";
+    }
     if query.starts_with("query FlowOpenPrs(") {
         return "flowOpenPrs";
     }
@@ -1998,11 +2028,15 @@ fn full_issue_node(st: &GhState, i: &Value) -> Value {
     let total = subs.len();
     let subs: Vec<Value> =
         subs.into_iter().take(100).map(|c| issue_node(st, &json!([c["nameWithOwner"], c["number"]]))).collect();
+    let closed_by = paged_issue_pr_connection(st, i.get("closedByPullRequestsReferences"), None, 20);
+    let timeline = paged_issue_pr_connection(st, i.get("timelineItems"), None, 50);
     json!({"id": stored_issue_node_id(st, name, number), "number": number, "title": i["title"], "body": i.get("body").cloned().unwrap_or_else(|| json!("")),
            "url": format!("https://github.com/{name}/issues/{number}"),
            "createdAt": i["createdAt"], "state": i["state"], "labels": i["labels"], "milestone": i["milestone"],
            "parent": parent, "blockedBy": {"totalCount": blockers.len(), "nodes": blockers},
-           "subIssues": {"totalCount": total, "nodes": subs}})
+           "subIssues": {"totalCount": total, "nodes": subs},
+           "closedByPullRequestsReferences": closed_by,
+           "timelineItems": timeline})
 }
 
 fn pr_file_nodes(pr: &Value) -> Vec<Value> {
@@ -2042,6 +2076,8 @@ fn full_pr_node(st: &GhState, display_repo: &str, number: u64, pr: &Value, with_
         "title": pr["title"].as_str().map(String::from).unwrap_or_else(|| format!("PR {number}")),
         "url": pr["url"].as_str().map(String::from).unwrap_or_else(|| format!("https://github.com/{display_repo}/pull/{number}")),
         "body": pr["body"].as_str().unwrap_or(""),
+        "isDraft": pr["isDraft"].as_bool().unwrap_or(false),
+        "author": pr.get("author").cloned().unwrap_or(Value::Null),
         "baseRefName": base_ref,
         "baseRefOid": pr["baseRefOid"].as_str().unwrap_or(""),
         "headRefName": head_ref,
@@ -2072,6 +2108,51 @@ fn open_prs_page(st: &GhState, repo: &str, display: &str, after: Option<&str>, w
         "pageInfo": {"hasNextPage": end < matching.len(), "endCursor": (end < matching.len()).then(|| end.to_string())},
         "nodes": nodes,
     })
+}
+
+fn paged_issue_pr_connection(st: &GhState, conn: Option<&Value>, after: Option<&str>, default_size: usize) -> Value {
+    let all: Vec<Value> = conn.and_then(|v| v["nodes"].as_array()).cloned().unwrap_or_default();
+    let start: usize = after.and_then(|c| c.parse().ok()).unwrap_or(0);
+    let size = if st.issue_pr_ref_page == 0 { default_size } else { st.issue_pr_ref_page };
+    let end = (start + size).min(all.len());
+    let has_next = end < all.len();
+    json!({
+        "pageInfo": {"hasNextPage": has_next, "endCursor": has_next.then(|| end.to_string())},
+        "nodes": all[start.min(end)..end],
+    })
+}
+
+fn flow_issue_open_prs(st: &GhState, variables: &Value) -> Value {
+    let (owner, name) = (variables["owner"].as_str().unwrap(), variables["name"].as_str().unwrap());
+    let number = variables["number"].as_u64().unwrap();
+    let Some((lookup, display)) = resolve_repo_lookup(st, owner, name) else {
+        return json!({"data": {"repository": null}});
+    };
+    let issue = st.issues.get(&(lookup.clone(), number)).map(|i| {
+        let closed_by = paged_issue_pr_connection(st, i.get("closedByPullRequestsReferences"), None, 20);
+        let timeline = paged_issue_pr_connection(st, i.get("timelineItems"), None, 50);
+        json!({
+            "id": stored_issue_node_id(st, &display, number),
+            "state": i["state"],
+            "closedByPullRequestsReferences": closed_by,
+            "timelineItems": timeline,
+        })
+    });
+    json!({"data": {"repository": {"id": st.repo_id(&lookup), "nameWithOwner": display, "issue": issue}}})
+}
+
+fn flow_issue_pr_ref_tail(st: &GhState, variables: &Value, field: &str, default_size: usize) -> Value {
+    let (owner, name) = (variables["owner"].as_str().unwrap(), variables["name"].as_str().unwrap());
+    let number = variables["number"].as_u64().unwrap();
+    let after = variables["after"].as_str();
+    let Some((lookup, display)) = resolve_repo_lookup(st, owner, name) else {
+        return json!({"data": {"repository": null}});
+    };
+    let issue = st.issues.get(&(lookup.clone(), number)).map(|i| {
+        let page = paged_issue_pr_connection(st, i.get(field), after, default_size);
+        json!({ "id": stored_issue_node_id(st, &display, number), "state": i["state"], field: page })
+    });
+    json!({"data": {"repository": {"id": st.repo_id(&lookup), "nameWithOwner": display, "issue": issue}}})
 }
 
 fn flow_pr_files(st: &GhState, variables: &Value) -> Value {
@@ -2143,7 +2224,7 @@ fn flow_open_prs(st: &GhState, variables: &Value) -> Value {
     let with_files = variables.get("withPrFiles").and_then(Value::as_bool).unwrap_or(true);
     let prs = open_prs_page(st, &repo, &display, variables["after"].as_str(), with_files);
     json!({"data": {"repository": {
-        "id": repo_node_id(&repo),
+        "id": st.repo_id(&repo),
         "nameWithOwner": display,
         "defaultBranchRef": {"name": default_branch},
         "pullRequests": prs
@@ -2393,7 +2474,7 @@ fn issue_status_query(st: &GhState, variables: &Value) -> Value {
         json!({"id": stored_issue_node_id(st, &lookup, number), "state": state, "stateReason": reason,
             "status": i.get("status").cloned().unwrap_or(Value::Null)})
     });
-    let mut out = json!({"data": {"repository": {"planningStatuses": {"nodes": nodes}, "issue": issue}}});
+    let mut out = json!({"data": {"repository": {"id": st.repo_id(&lookup), "planningStatuses": {"nodes": nodes}, "issue": issue}}});
     if issue.is_none() {
         out["errors"] = json!([{"type": "NOT_FOUND", "message": format!("Could not resolve to an Issue with the number of {number}.")}]);
     }
@@ -2828,7 +2909,16 @@ impl FakeGitHub {
         if op == "flowIssues" {
             return Ok(flow_issues(&st, query, variables));
         }
-        if op == "flowOpenPrs" {
+        if op == "flowIssueOpenPrs" {
+            return Ok(flow_issue_open_prs(&st, variables));
+        }
+        if op == "flowIssueClosedByPrsTail" {
+            return Ok(flow_issue_pr_ref_tail(&st, variables, "closedByPullRequestsReferences", 20));
+        }
+        if op == "flowIssueCrossRefsTail" {
+            return Ok(flow_issue_pr_ref_tail(&st, variables, "timelineItems", 50));
+        }
+        if op == "flowOpenPrs" || op == "flowReserveOpenPrs" {
             return Ok(flow_open_prs(&st, variables));
         }
         if op == "flowPrFiles" {

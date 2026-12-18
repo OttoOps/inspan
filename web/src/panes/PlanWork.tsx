@@ -7,6 +7,7 @@ import { useOptionalComposer } from "../launch/ComposerProvider";
 import { useBoard, useBoardStore } from "../store/react";
 import { PartGuard } from "../shell/lazy";
 import { activeEl, focusFirst } from "./focusBack";
+import { Segs } from "./FlowQueue";
 import { useInspector } from "./inspect";
 import { Mark, type MarkState } from "./Mark";
 import { safeUrl } from "./needs";
@@ -188,7 +189,7 @@ function Item({
         </button>
       </div>
       <p className="pl-line" data-part="state">
-        {item.line}
+        {item.lineSegs ? <Segs segs={item.lineSegs} /> : item.line}
       </p>
       {item.blockers.length ? <p className="pl-meta" data-part="blockers">{`Blocked by ${item.blockers.join(", ")}.`}</p> : null}
       {item.order ? <p className="pl-meta" data-part="order">{`Ordering: ${item.order}.`}</p> : null}

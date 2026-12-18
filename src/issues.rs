@@ -2527,6 +2527,66 @@ impl Wf {
             .then(|| status_view(owner, repo, number, status, outcome))
     }
 
+    pub(crate) async fn move_issue_status_manual_launch(
+        &self,
+        issue: &str,
+        status: &str,
+        node: Option<&str>,
+    ) -> Option<Value> {
+        let parsed = parse_github_issue_only(issue)?;
+        let (owner, repo, number) = parsed.github_parts()?;
+        let _status = self.issue_status_guard(&format!("{owner}/{repo}"), number).await;
+        let mv = github::StatusMove::WhileOpen { status, only_from: None, node };
+        let slug = format!("{owner}/{repo}#{number}");
+        let deferred = std::sync::Mutex::new(None::<Value>);
+        let deferred_ref = &deferred;
+        let slug_ref = &slug;
+        let outcome = github::move_issue_status_before_write(
+            &*self.github,
+            owner,
+            repo,
+            number,
+            mv,
+            |repo_id, issue_id| async move {
+                match self.issue_has_unowned_open_prs_pinned(slug_ref, repo_id.as_deref(), Some(&issue_id)).await {
+                    Ok(false) => true,
+                    Ok(true) => {
+                        *deferred_ref.lock().unwrap_or_else(|e| e.into_inner()) = Some(json!({
+                            "set": false,
+                            "reason": "openPr",
+                            "issue": slug_ref,
+                            "status": status,
+                            "message": format!("deferred Status move to {status:?}: an unowned open PR targets {slug_ref}"),
+                        }));
+                        false
+                    }
+                    Err(e) => {
+                        let msg = format!("could not verify open PRs before moving Status: {e:#}");
+                        tracing::warn!("manual launch of {slug_ref}: {msg}; deferring Status write");
+                        *deferred_ref.lock().unwrap_or_else(|e| e.into_inner()) = Some(json!({
+                            "set": false,
+                            "reason": "deferred",
+                            "issue": slug_ref,
+                            "status": status,
+                            "message": msg,
+                        }));
+                        false
+                    }
+                }
+            },
+        )
+        .await;
+        match outcome {
+            Ok(None) => deferred.into_inner().unwrap_or_else(|e| e.into_inner()),
+            Ok(Some(IssueStatusOutcome::NoStatuses)) => None,
+            Ok(Some(o)) => Some(status_view(owner, repo, number, status, Ok(o))),
+            Err(e) => {
+                tracing::warn!("setting {owner}/{repo}#{number} to {status:?} failed: {}", e.message);
+                Some(status_view(owner, repo, number, status, Err(e)))
+            }
+        }
+    }
+
     pub(crate) async fn settle_ticket_status(&self, close: crate::wf::TicketClose) -> Settled {
         let Some(ln) =
             self.store.link_get(&close.child).ok().flatten().filter(|l| l.closed && l.binding == close.binding)

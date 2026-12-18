@@ -155,7 +155,7 @@ moves itself; this thread writes only the rest, with
 
 | Point | Status | Written by |
 |---|---|---|
-| Split approved (step 2 item 5) | In progress | this thread, unless the board or a flow run launched it (the link block in the message that started this thread names `parent: "board"`): inspan moved it at launch |
+| Split approved (step 2 item 5) | In progress | this thread, whenever it lacks confirmation that inspan moved Status at launch (on a manual board launch, inspan defers the move with `reason: "openPr"` or `"deferred"` when an unowned open PR exists or its PR check fails, and the brief does not carry `issueStatus`; calling `wf.issueStatus` after the post-approval PR check clears is a no-op if already In progress) |
 | A worker's PR opens | In review | inspan, on the worker's `wf.pr` opened call |
 | A PR merges while parts of the split remain | In progress | inspan, at the merge |
 | A sub-issue or nested epic closes ("The handoff" item 3, [Epic runs](#epic-runs) items 5 and 6) | Done | this thread, after `gh issue close` |
@@ -250,8 +250,8 @@ for it. With a non-GitHub tracker, skip every Status write, as with
 
 - With tracker `github-issues`, read the issue:
   `gh issue view <n> -R <repo> --json number,title,body,labels,assignees,milestone,comments,url`,
-  and its sub-issues:
-  `gh api repos/<repo>/issues/<n>/sub_issues --jq '.[] | {number, title, state, html_url}'`.
+  and paginate all of its sub-issues:
+  `gh api --paginate "repos/<repo>/issues/<n>/sub_issues?per_page=100" --jq '.[] | {number, title, state, html_url}'`.
 - With a non-GitHub tracker (`jira`, `gitlab-issues`, or another tracker the
   repo names), read the ticket with the CLI, MCP tool, or skill the repo
   documents; skip `gh issue` commands for it. When the ticket text is not
@@ -262,6 +262,119 @@ for it. With a non-GitHub tracker, skip every Status write, as with
   `paste the title and description for <ref>` (ending `, here: <URL>` when
   the ref has a URL), wait for the user's reply, and split from that text.
 - With `none`, the user's request is the work.
+
+### Check for existing open PRs or MRs
+
+Before claiming the issue (no split comment, assignee, in-progress label, or
+Status write), proposing a split, starting an epic run, or launching a worker,
+check the forge for any existing open pull request or merge request - draft or
+ready, same-repo or cross-repository/fork - that closes or references this
+issue (or any open sub-issue it targets, or the ticket ref for a non-GitHub
+tracker). Check both closing references and other references in the same PR/MR:
+
+- **GitHub:** query every open PR on the repository and every closing and
+  cross-referenced PR on the issue, following pagination so nothing is silently
+  truncated:
+  - Paginated repo open PRs:
+    `gh api --paginate "repos/<owner>/<name>/pulls?state=open&per_page=100"`
+    (or paginated GraphQL `pullRequests(states: OPEN, first: 100, after: $endCursor)`
+    with `closingIssuesReferences`), inspecting each PR's closing links,
+    `body`, and `title` for both closing links and references to `#<n>`, the
+    ticket ref, or cross-repo `<owner>/<name>#<n>`. Do not hold an issue on an
+    unrelated fork branch name alone when the PR has no issue link or reference.
+  - With tracker `github-issues`, also paginate the issue's
+    `closedByPullRequestsReferences` and timeline `CROSS_REFERENCED_EVENT`s
+    (with `pageInfo { hasNextPage endCursor }` and `--paginate` on each
+    connection, so cross-references from other repositories, PR titles, and PR
+    comments beyond the first page are never missed):
+
+    ```bash
+    gh api graphql --paginate -f owner=<owner> -f name=<name> -F number=<n> -f query='
+      query($owner: String!, $name: String!, $number: Int!, $endCursor: String) {
+        repository(owner: $owner, name: $name) {
+          issue(number: $number) {
+            closedByPullRequestsReferences(first: 20, after: $endCursor, includeClosedPrs: false) {
+              pageInfo { hasNextPage endCursor }
+              nodes { number url title isDraft state isCrossRepository headRefName repository { nameWithOwner } author { login } }
+            }
+          }
+        }
+      }'
+    gh api graphql --paginate -f owner=<owner> -f name=<name> -F number=<n> -f query='
+      query($owner: String!, $name: String!, $number: Int!, $endCursor: String) {
+        repository(owner: $owner, name: $name) {
+          issue(number: $number) {
+            timelineItems(itemTypes: [CROSS_REFERENCED_EVENT], first: 50, after: $endCursor) {
+              pageInfo { hasNextPage endCursor }
+              nodes {
+                ... on CrossReferencedEvent {
+                  source {
+                    ... on PullRequest {
+                      number url title isDraft state isCrossRepository headRefName repository { nameWithOwner } author { login }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }'
+    ```
+
+    Keep every PR whose `state` is `OPEN` (`closedByPullRequestsReferences` can
+    still return `MERGED` PRs).
+- **GitLab** (tracked or untracked GitLab host): paginate every open MR on the
+  project and, with tracker `gitlab-issues`, the issue's related and closing
+  MRs:
+  - `glab api --hostname <host> --paginate "projects/<enc path>/merge_requests?state=opened&per_page=100"`
+    (or `glab mr list -R https://<repo> --output json --per-page 100` for a
+    single-page check; `glab mr list` defaults to open MRs and does not accept
+    `--state`), checking each MR's `title` and `description` for closing links
+    and references to `#<n>` or the ticket ref.
+  - With tracker `gitlab-issues`, also read
+    `glab api --hostname <host> --paginate "projects/<enc path>/issues/<n>/related_merge_requests?per_page=100"`
+    and
+    `glab api --hostname <host> --paginate "projects/<enc path>/issues/<n>/closed_by?per_page=100"`,
+    keeping every MR whose `state` is `"opened"` (including `draft: true` /
+    `work_in_progress: true` drafts and fork MRs).
+- **Incomplete or failed reads:** if sub-issue discovery or any PR/MR query
+  fails or cannot complete pagination, do **not** treat the check as clear and
+  do **not** claim the issue, propose a split, start an epic run, or launch a
+  worker. Stop and open a blocker/gate explaining the failed read and asking
+  how to proceed.
+- **Ownership exemption:** only ignore an open PR/MR that is owned by an active
+  board ticket for this particular issue (this ticket or one of its open
+  workers for this exact repository and issue number). Never exempt external
+  contributor PRs/MRs, fork PRs/MRs, PRs/MRs left behind by a closed ticket, or
+  PRs/MRs owned by a ticket for a different issue or repository.
+
+If any matching open PR/MR exists, do **not** claim the issue, write a
+competing split, or launch a worker (on a manual board launch with an existing
+open PR or an unreadable PR check, inspan also defers moving the issue's Status
+to In progress). Stop and open a gate (`gate: "existing_pr"`,
+`options: ["review PR", "reference PR", "proceed separately", "close"]`)
+showing every matching PR/MR with its number, URL, draft or ready state, and
+author (and whether it is from a fork and closes or references the issue):
+
+`**ACTION NEEDED:** decide how to handle existing open PR/MR #<p> for <issue>: reply "review PR", "reference PR", "proceed separately", or "close", here: <PR/MR URL>`
+
+- `"review PR"`: review or comment on the existing PR/MR instead of writing a
+  competing PR (comments follow the Publishing section).
+- `"reference PR"`: reference or coordinate with the existing PR/MR in the
+  split rather than duplicating its work.
+- `"proceed separately"`: explicitly override the hold for the specific
+  PR/MR(s) named in that gate and continue to write a separate split and claim
+  the issue (including ensuring Status is In progress via `wf.issueStatus` once
+  the split and post-approval check pass). Record which specific PR/MR
+  repo+number(s) were approved so later rechecks still catch any newly opened
+  PR/MR.
+- `"close"`: stop without claiming the issue or launching a worker (step 5
+  items 6 and 7).
+
+End the turn and wait for the user's explicit decision; clear the gate
+(`await wf.gate({ clear: true })`) when the answer arrives. Only proceed to
+claim the issue, propose a split, or launch a worker after the user explicitly
+approves proceeding past the existing PR(s)/MR(s).
 
 An **epic** is a GitHub issue with open sub-issues. When the brief says the
 issue is an epic, or this thread's parent is the board and the issue has an
@@ -369,9 +482,13 @@ added when the repo has one, and the issue's Status moved to In progress
 ([Issue Status](#issue-status)). On a GitHub repository routed through
 Inspan's configured `githubApp`, also state under the split that approval
 explicitly authorizes workers to open PRs with App-routed `gh pr create`
-through Inspan's `gh` shim instead of T3's `pull_request_create`. The
-approval is the user's confirmation of those writes and that PR-creation
-path. Then, with tracker `github-issues`:
+through Inspan's `gh` shim instead of T3's `pull_request_create`. The approval is the user's confirmation of those writes and that PR-creation
+path. Once split approval arrives, always re-run [Check for existing open PRs or
+MRs](#check-for-existing-open-prs-or-mrs) before the first claim write (exempt
+only the individual PR/MR repo+number(s) the user already explicitly approved
+proceeding past, never skipping the reread); if any new matching open PR/MR
+appeared while awaiting approval, stop and open the `existing_pr` gate before
+writing to the issue. Then, with tracker `github-issues`:
 
 1. When the split proposes new sub-issues for an epic, file the batch in one
    `wf.fileIssues` call with `parent` set to the epic, `blockedBy` linking
@@ -389,8 +506,12 @@ path. Then, with tracker `github-issues`:
 4. When the repo has an in-progress label: `gh issue edit <n> -R <repo>
    --add-label <label>`, and remove any not-started label the repo's
    conventions replace it with.
-5. Move the issue's Status to In progress, unless inspan already did at
-   launch ([Issue Status](#issue-status)).
+5. Ensure the issue's Status is In progress via `wf.issueStatus` whenever this
+   thread lacks confirmation that inspan already moved it at launch (always call
+   `wf.issueStatus` after split approval and the post-approval PR check clear on
+   manual board launches, since inspan defers Status on open PRs or failed PR
+   checks; `wf.issueStatus` is a no-op when already In progress)
+   ([Issue Status](#issue-status)).
 
 With a non-GitHub tracker (`jira`, `gitlab-issues`, or another tracker the
 repo names), skip `gh issue comment` and `gh issue edit`, and item 5's
@@ -420,10 +541,21 @@ takes none of the sub-issues and launches no workers.
    `options: ["start run", "split serially"]`, and end the turn.
 2. **The answer.** `await wf.gate({ clear: true })`, then act on it:
    - `Flow run <id> started for epic ...`, inspan's own message: go to item 3.
-   - "start run" on this thread's own gate:
-     `await wf.flow.start({ epic: "<owner>/<repo>#<n>" })`. Its start
-     message follows; go to item 3 when it arrives.
-   - "split serially": write the split below.
+   - "start run" on this thread's own gate: re-run [Check for existing open PRs
+     or MRs](#check-for-existing-open-prs-or-mrs) on the epic and all paginated
+     open sub-issues first (exempting only individual PR/MR repo+number(s) the
+     user already explicitly approved, opening an `existing_pr` gate if any new
+     unowned open PR appeared while awaiting approval), then call
+     `await wf.flow.start({ epic: "<owner>/<repo>#<n>" })` (passing
+     `allowOpenPrs: ["<repo>#<p>", ...]` when proceeding past specific epic
+     open PR(s) the user explicitly approved). Its start message follows; go to
+     item 3 when it arrives.
+   - "split serially": re-run [Check for existing open PRs or
+     MRs](#check-for-existing-open-prs-or-mrs) on the epic and all paginated
+     open sub-issues first (exempting only individual PR/MR repo+number(s) the
+     user already explicitly approved, opening an `existing_pr` gate if any new
+     unowned open PR appeared while awaiting approval), then write the split
+     below.
    - `No flow run for epic ...`, inspan's own message: nothing is left for
      a run to start, for the reasons it gives (most often each open
      sub-issue already has its own ticket). Show the user an action line
@@ -460,8 +592,11 @@ takes none of the sub-issues and launches no workers.
 7. **A cancelled run.** On `Flow run <id> ... was cancelled`, show the user
    an action line: `reply "split serially" to work the epic's open
    sub-issues in this thread, "start run" to run them again, or "close" to
-   stop here`. "split serially" writes the split below, "start run" goes as
-   item 2 says, and "close" runs step 5 items 6 and 7.
+   stop here`. Both "split serially" and "start run" go as item 2 says
+   (re-running [Check for existing open PRs or
+   MRs](#check-for-existing-open-prs-or-mrs) on the epic and all paginated open
+   sub-issues before proposing a serial split or calling `wf.flow.start`), and
+   "close" runs step 5 items 6 and 7.
 
 ### Jira map runs
 
@@ -601,10 +736,15 @@ edit`, or `wf.issueStatus` for a Jira comment, transition or close.
 
 For PR n:
 
-1. Run the branch-name check from step 2 again for PR n's branch, because
-   other work can take the name between the split and the launch. When it
-   is taken now, give it the next free suffix and tell the user. Then fill
-   in the launch brief below with the final name.
+1. Re-run the open PR/MR check and the branch-name check from step 2 before
+   opening a worker link or launching a worker (for the issue and PR n's
+   sub-issue when it has one), because a contributor can open a PR/MR or take
+   the branch name between the split and the launch. When a new unowned open
+   PR/MR appeared (one the user has not explicitly approved proceeding past),
+   stop before calling `wf.openChild` or `t3_thread_launch` and open the
+   `existing_pr` gate from step 2. When the branch name is taken now, give it
+   the next free suffix and tell the user. Then fill in the launch brief below
+   with the final name.
 2. Look up the worker model with `await wf.slot("models", { profile })`,
    passing PR n's work profile from the split (leave `profile` out when it
    has none), as

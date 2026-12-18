@@ -767,6 +767,8 @@ pub struct AfterLaunch {
     pub status: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status_node: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub check_open_prs: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ask: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -1,6 +1,7 @@
 import { createContext, Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { FlowView } from "../api/generated/FlowView";
 import type { GraphNode } from "../api/generated/GraphNode";
+import type { OpenPrBlock } from "../api/generated/OpenPrBlock";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { WaitReason } from "../api/generated/WaitReason";
 import type { WaitSetting } from "../api/generated/WaitSetting";
@@ -32,6 +33,8 @@ import {
   issueId,
   LAUNCH_SAYS,
   nodeOf,
+  openPrMeta,
+  prLinkLabel,
   readyFacts,
   readyWhy,
   refText,
@@ -66,10 +69,24 @@ function RefLink({ r, home, near }: { r: RefLike; home: string | null; near?: re
   );
 }
 
+function PrLink({ pr, home }: { pr: OpenPrBlock; home: string | null }) {
+  const text = prLinkLabel(pr, home);
+  const u = safeUrl(pr.url);
+  return u ? (
+    <a href={u} target="_blank" rel="noopener noreferrer" title={pr.title ?? undefined}>
+      {text}
+    </a>
+  ) : (
+    <span>{text}</span>
+  );
+}
+
 export function Segs({ segs }: { segs: readonly Seg[] }) {
   return (
     <>
-      {segs.map((s, i) => (typeof s === "string" ? <Fragment key={i}>{s}</Fragment> : <RefLink key={i} r={s.ref} home={s.home} near={s.near} />))}
+      {segs.map((s, i) =>
+        typeof s === "string" ? <Fragment key={i}>{s}</Fragment> : "pr" in s ? <PrLink key={i} pr={s.pr} home={s.home} /> : <RefLink key={i} r={s.ref} home={s.home} near={s.near} />,
+      )}
     </>
   );
 }
@@ -144,6 +161,28 @@ function WaitGo({ l, row, near }: { l: WaitLink; row: RowIssue; near: readonly R
       </button>
     );
   }
+  if (l.kind === "pr") {
+    const label = prLinkLabel(l.pr, row.repo);
+    const meta = openPrMeta(l.pr);
+    const u = safeUrl(l.pr.url);
+    return u ? (
+      <a
+        className="ni-btn fq-go"
+        data-quiet=""
+        data-go="pr"
+        href={u}
+        target="_blank"
+        rel="noopener noreferrer"
+        title={l.pr.title ?? undefined}
+        aria-label={`Open ${label} (${meta}) ${onForge(u)}`}
+        onClick={stop}
+      >
+        {`Open ${label} (${meta})`}
+      </a>
+    ) : (
+      <span className="fq-gone">{`${label} (${meta})`}</span>
+    );
+  }
   if (l.kind === "setting") {
     const name = SETTING_NAME[l.key];
     if (!act.setting) return <span className="fq-gone">{`${name} (${l.key}) in Settings`}</span>;
@@ -196,7 +235,7 @@ function WaitLine({ w, row }: { w: WaitReason | null | undefined; row: RowIssue 
       {links.length ? (
         <span className="fq-gos" role="group" aria-label={`Act on ${row.label}`}>
           {links.map((l) => (
-            <WaitGo key={l.kind === "issue" ? `issue:${issueId(l.ref)}` : l.kind === "setting" ? `setting:${l.key}` : `${l.kind}:${l.id}`} l={l} row={row} near={near} />
+            <WaitGo key={l.kind === "issue" ? `issue:${issueId(l.ref)}` : l.kind === "pr" ? `pr:${l.pr.repo}#${l.pr.number}` : l.kind === "setting" ? `setting:${l.key}` : `${l.kind}:${l.id}`} l={l} row={row} near={near} />
           ))}
         </span>
       ) : null}

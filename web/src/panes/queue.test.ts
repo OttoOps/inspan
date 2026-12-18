@@ -16,6 +16,8 @@ import {
   hotBlocked,
   memberNote,
   memberWait,
+  openPrMeta,
+  prLinkLabel,
   runConflicted,
   prStackDetail,
   readyCount,
@@ -40,7 +42,8 @@ import {
   type Seg,
 } from "./queue";
 
-const text = (segs: readonly Seg[] | null) => (segs ?? []).map((s) => (typeof s === "string" ? s : refText(s.ref, s.home))).join("");
+const segText = (s: Seg) => (typeof s === "string" ? s : "pr" in s ? prLinkLabel(s.pr, s.home) : refText(s.ref, s.home, s.near));
+const text = (segs: readonly Seg[] | null) => (segs ?? []).map(segText).join("");
 
 describe("flow queue helpers", () => {
   it("shortens a ref in its own repository only", () => {
@@ -84,10 +87,10 @@ describe("flow queue helpers", () => {
 
   it("names the owner when two shown refs share a repo name and number", () => {
     const facts = blockedFacts(blocked(9, { repo: "acme/gizmo", label: "gizmo#9", blockers: [ref(7, "acme/widgets"), ref(7, "other/widgets")] }));
-    const shown = facts.map((f) => f.map((s) => (typeof s === "string" ? s : refText(s.ref, s.home, s.near))).join(""));
+    const shown = facts.map((f) => f.map(segText).join(""));
     expect(shown).toContain("blocked by acme/widgets#7, other/widgets#7");
     const stacked = blockedFacts(blocked(9, { repo: "acme/gizmo", label: "gizmo#9", blockers: [ref(7, "other/widgets")], prStack: [{ ...ref(7, "acme/widgets"), branch: "feat/b", baseBranch: "feat/a", pr: 11, basePr: 10, part: "2/2" }] }));
-    const said = stacked.map((f) => f.map((s) => (typeof s === "string" ? s : refText(s.ref, s.home, s.near))).join(""));
+    const said = stacked.map((f) => f.map(segText).join(""));
     expect(said.join(" | ")).toMatch(/blocked by other\/widgets#7.*stacked on acme\/widgets#7/);
     expect(refText(ref(5, "acme/widgets"), "acme/gizmo", [ref(5, "other/widgets")])).toBe("acme/widgets#5");
     expect(refText(ref(5, "other/widgets"), "acme/gizmo", [ref(5, "acme/widgets")])).toBe("other/widgets#5");
@@ -141,6 +144,25 @@ describe("flow queue helpers", () => {
     expect(text(blockerSegs(stacked))).toBe(
       "blocked by #5; stacked on #2 (feat/b (PR #11) on feat/a (PR #10) · part 2/3); file conflict with #6 (a.rs, b.rs, c.rs (+1 more)); unresolved: acme/x#1",
     );
+    const withPrs = blocked(1, {
+      openPrs: [
+        { repo: "acme/widgets", number: 42, url: "https://github.com/acme/widgets/pull/42", draft: true, author: "contributor", title: "WIP fix" },
+        { repo: "acme/tools", number: 9, url: "https://github.com/acme/tools/pull/9", draft: false, author: null },
+      ],
+    });
+    expect(text(blockerSegs(withPrs))).toBe("open PR #42 (draft by @contributor), PR acme/tools#9 (ready)");
+    expect(openPrMeta({ draft: true, author: "alice" })).toBe("draft by @alice");
+    expect(openPrMeta({ draft: false, author: null })).toBe("ready");
+    expect(prLinkLabel({ repo: "acme/widgets", number: 42 }, "acme/widgets")).toBe("PR #42");
+    expect(prLinkLabel({ repo: "acme/tools", number: 9 }, "acme/widgets")).toBe("PR acme/tools#9");
+  });
+
+  it("includes open PR wait targets once each", () => {
+    const pr = at.pr(42, { draft: true, author: "alice", title: "WIP" });
+    const w = wait("openPr", [pr, pr]);
+    expect(waitLinks(w, issue(1)).links).toEqual([
+      { kind: "pr", pr: { repo: "acme/widgets", number: 42, url: "https://github.com/acme/widgets/pull/42", draft: true, author: "alice", title: "WIP" } },
+    ]);
   });
 
   it("describes stacked PRs and file conflicts", () => {
@@ -255,7 +277,7 @@ describe("run member waits", () => {
   const said = (w: MemberWait | null) =>
     w
       ? `${w.kind}: ${w.parts
-          .map((p) => (typeof p === "string" ? p : "card" in p ? `[card ${p.card.id}]` : "issue" in p ? `[issue ${p.issue.label}]` : "ticket" in p ? `[ticket ${p.ticket} ${p.link ?? "-"}]` : "setting" in p ? `[setting ${p.setting}]` : "[resume]"))
+          .map((p) => (typeof p === "string" ? p : "card" in p ? `[card ${p.card.id}]` : "issue" in p ? `[issue ${p.issue.label}]` : "pr" in p ? `[pr ${prLinkLabel(p.pr, p.home)} ${p.pr.url}]` : "ticket" in p ? `[ticket ${p.ticket} ${p.link ?? "-"}]` : "setting" in p ? `[setting ${p.setting}]` : "[resume]"))
           .join("")}`
       : null;
   const none = { cards: [] };
@@ -432,6 +454,29 @@ describe("run member waits", () => {
     });
     expect(said(memberWait(r, r.members[0]!, { v, ...none }))).toContain("[ticket widgets#5 https://t3.example/thread/th-epic]");
     expect(said(memberWait(r, r.members[1]!, { v, ...none }))).toBe("dependency: Waits on blockers that [issue widgets#11] lists on GitHub.");
+  });
+
+  it("links a waiting run member held by an open PR with draft state and author", () => {
+    const r = run("r", "active", { members: [member(6, "waiting", { why: "Held by open PR #42 (draft by @alice)" })] });
+    const v = flowView({
+      blocked: [blocked(6, { openPrs: [{ repo: "acme/widgets", number: 42, url: "https://github.com/acme/widgets/pull/42", draft: true, author: "alice" }] })],
+    });
+    expect(said(memberWait(r, r.members[0]!, { v, ...none }))).toBe("dependency: Held by open [pr PR #42 https://github.com/acme/widgets/pull/42] (draft by @alice).");
+  });
+
+  it("keeps open PR links on a waiting run member when GitHub truncates blockers", () => {
+    const r = run("r", "active", { members: [member(6, "waiting")] });
+    const v = flowView({
+      blocked: [
+        blocked(6, {
+          moreBlockers: true,
+          openPrs: [{ repo: "acme/widgets", number: 42, url: "https://github.com/acme/widgets/pull/42", draft: true, author: "alice" }],
+        }),
+      ],
+    });
+    expect(said(memberWait(r, r.members[0]!, { v, ...none }))).toBe(
+      "dependency: Held by open [pr PR #42 https://github.com/acme/widgets/pull/42] (draft by @alice), and waits on blockers that [issue widgets#6] lists on GitHub.",
+    );
   });
 
   it("says nothing for a finished run or a member that is not waiting", () => {

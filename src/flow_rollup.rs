@@ -1004,6 +1004,7 @@ fn holds_on_work(b: &BlockedIssue) -> bool {
         || !b.unresolved.is_empty()
         || !b.pr_stack.is_empty()
         || !b.file_conflicts.is_empty()
+        || !b.open_prs.is_empty()
 }
 
 fn tally(p: &mut InitiativeProgress, s: TicketState) {
@@ -1663,6 +1664,7 @@ mod tests {
                 unresolved: Vec::new(),
                 pr_stack: Vec::new(),
                 file_conflicts: Vec::new(),
+                open_prs: Vec::new(),
                 stacked: Vec::new(),
             }
         };
