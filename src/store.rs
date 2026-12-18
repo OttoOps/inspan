@@ -2610,7 +2610,7 @@ impl Store {
         if v["controlEpoch"].as_u64() != Some(guard.control_epoch) {
             return Ok(Some(format!("flow run run-{}'s map refresh epoch changed before launch", guard.run_seq)));
         }
-        if v.get("graph").is_none() || v["graph"].is_null() {
+        if !saved_graph_plannable(&v) {
             return Ok(Some(format!(
                 "flow run run-{}'s map refresh failed and cleared its graph before launch",
                 guard.run_seq
@@ -8308,6 +8308,11 @@ fn add_credits(
     Ok(())
 }
 
+pub(crate) fn saved_graph_plannable(refresh: &Value) -> bool {
+    let graph = &refresh["graph"];
+    !graph.is_null() && graph["graph"]["read"]["verdict"] != "stale"
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -10002,6 +10007,39 @@ mod tests {
             })
             .unwrap();
         assert!(store.msg_get(&queued_handle).unwrap().is_none(), "delivered message should prune once outbox clears");
+    }
+
+    #[test]
+    fn a_saved_graph_whose_map_root_read_was_stale_guards_no_launch() {
+        use serde_json::json;
+        let store = Store::open_memory().unwrap();
+        let run = json!({
+            "target": {"kind": "map", "site": "acme.atlassian.net", "key": "PROJ-1"},
+            "members": [],
+            "jira": [],
+            "slots": 1,
+            "state": "active",
+            "startedAt": "2026-12-17T00:00:00Z",
+            "updatedAt": "2026-12-17T00:00:00Z"
+        });
+        let seq = store.flow_run_add(&run.to_string()).unwrap();
+        let guard = MapLaunchGuard {
+            run_seq: seq,
+            control_epoch: 0,
+            child_site: "acme.atlassian.net".into(),
+            child_key: "PROJ-2".into(),
+            intent_launch_id: "lid-1".into(),
+            refresh_generation: Some(5),
+        };
+        let usable = |root: &str| {
+            let saved = json!({"controlEpoch": 0, "generation": 5, "graph": {"graph": {"read": {"verdict": root}}}});
+            store.map_refresh_edit_checked(seq, |_, _| Ok(Some(Some(saved.to_string())))).unwrap();
+            let mut conn = store.lock();
+            let tx = conn.transaction().unwrap();
+            Store::check_map_refresh_usable_in_tx(&tx, &guard, true).unwrap()
+        };
+        assert_eq!(usable("complete"), None);
+        assert!(usable("stale").is_some(), "a stale read of the map root must not guard a launch");
     }
 
     #[test]
