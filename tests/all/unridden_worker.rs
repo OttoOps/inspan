@@ -10,6 +10,7 @@ use inspan::config::Config;
 use inspan::decide::{Decide, DecideError, DecisionProvider, DecisionsConfig, Query, Verdict};
 use inspan::typesafe::Client;
 use inspan::unridden::JobStage;
+use inspan::unridden_pins::{LINUX_X64, MACOS_X64};
 use inspan::unridden_run::{API_MODEL, UnriddenRunConfig, UnriddenWorker, WorkerState};
 use serde_json::{Value, json};
 
@@ -233,6 +234,15 @@ async fn the_metal_worker_runs_on_the_gpu_and_its_first_start_compile_stays_outs
     let view = until(&l.f, WorkerState::Unavailable).await;
     assert!(view.reason.unwrap().contains("only Linux"));
     assert!(lines(&l.f, "launches.jsonl").is_empty());
+
+    let l = Local::mac(UnriddenRunConfig::default()).await;
+    l.f.host.set(|p| p.platform = MACOS_X64.into());
+    l.f.manager.start_worker(&l.f.h.app.wf.unridden_run_config()).await;
+    assert!(until(&l.f, WorkerState::Unavailable).await.reason.unwrap().contains("Rosetta"));
+    l.f.host.set(|p| p.platform = LINUX_X64.into());
+    l.f.manager.start_worker(&l.f.h.app.wf.unridden_run_config()).await;
+    assert!(until(&l.f, WorkerState::Unavailable).await.reason.unwrap().contains("another platform than linux-x64"));
+    assert!(lines(&l.f, "launches.jsonl").is_empty(), "a runtime from another platform never starts");
 }
 
 #[tokio::test]
@@ -434,13 +444,21 @@ async fn removal_stops_the_worker_and_a_process_inspan_did_not_start_is_left_alo
     f.manager.unload_worker().await;
     assert!(!alive(view.pid.unwrap()));
     let again = ready(&l).await;
+    let relaunched = &lines(f, "launches.jsonl")[1];
+    let argv = relaunched["argv"].as_array().unwrap();
+    let uds = argv.iter().position(|a| a == "--uds").unwrap();
+    let last = PathBuf::from(argv[uds + 1].as_str().unwrap()).parent().unwrap().to_path_buf();
+    assert!(last.exists());
     f.manager.remove_model("small").await.unwrap();
     assert!(!alive(again.pid.unwrap()), "the worker stopped before its weights went");
     let gone = f.manager.worker();
     assert_eq!(gone.state, WorkerState::Unavailable);
     assert!(gone.reason.unwrap().contains("not installed"));
     f.manager.remove_all().await.unwrap();
-    assert!(!f.root().join("run").exists() && !dir.exists(), "the socket folders went with the worker");
+    assert!(
+        !f.root().join("run").exists() && !dir.exists() && !last.exists(),
+        "the socket folders went with the worker"
+    );
     assert_eq!(std::fs::read_to_string(f.root().join("worker.log")).unwrap(), "not inspan's");
     assert!(alive(outsider.id()), "inspan never signals a process it did not start");
     outsider.kill().unwrap();

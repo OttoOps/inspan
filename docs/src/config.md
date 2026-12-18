@@ -1777,11 +1777,13 @@ to the other model the board shows only the labels that model gave.
   process group can't name anyone else's processes while inspan signals it.
   On Linux, the process inspan started is also sent SIGTERM if inspan dies.
   macOS has no such signal, so a worker whose inspan was killed keeps running
-  and holding its lock until it exits. To stop it, list Unridden workers with
-  `ps -axo pid,pgid,command | grep '[u]nridden.api.cli'`, pick the one whose
-  `--model-path` is under `<state>/unridden`, where `<state>` is inspan's
-  [state directory](#state), and whose PID and PGID match, and run
-  `kill -TERM -- -<pid>` with that PID. Or restart the Mac.
+  and holding its lock until it exits. Restart the Mac, or, with inspan
+  stopped, find it: `lsof <state>/unridden/.worker.inspan-lock` lists the
+  processes holding the lock, where `<state>` is inspan's
+  [state directory](#state), and `ps -o pid,ppid,pgid,command -p <pid>`
+  shows each. The orphaned worker is the one running `unridden.api.cli`
+  whose PPID is 1 and whose PGID equals its PID. Stop its group with
+  `kill -TERM -- -<pid>`.
   A start, stop, unload or switch runs to its end even if the request that
   asked for it is dropped.
 - **One worker per folder.** A running worker holds a lock on the `unridden`

@@ -722,6 +722,21 @@ impl Manager {
         })
     }
 
+    /// Why a runtime built as `flavor` can't start on this machine: inspan refuses the platform, or the runtime was
+    /// built for another one, as when a state folder moves between machines.
+    pub(crate) async fn platform_refusal(&self, flavor: Flavor) -> Option<String> {
+        let platform = self.host.probe(&self.root).await.platform;
+        if let Some((_, why)) = self.manifest.refused.iter().find(|(p, _)| *p == platform) {
+            return Some(why.clone());
+        }
+        ((platform == MACOS_ARM64) != (flavor == Flavor::Metal)).then(|| {
+            format!(
+                "the installed Unridden runtime was built for another platform than {platform}; remove Unridden in \
+                 Settings and install it again"
+            )
+        })
+    }
+
     fn refusal(&self, probe: &Probe) -> Option<String> {
         if let Some((_, why)) = self.manifest.refused.iter().find(|(p, _)| *p == probe.platform) {
             return Some(why.clone());
