@@ -59,7 +59,9 @@ describe("run outcome", () => {
     const me = (key: string, status: string, why = "") => ({ site, key, url: `${base}/${key}`, title: `Ticket ${key}`, status, why });
     const shown = {
       target: { kind: "jiraMap" as const, site, key: "PROJ-1", url: `${base}/PROJ-1` },
+      children: 2,
       membership: "sha256:abc",
+      membershipConfirmed: true,
       verdict: "complete" as const,
       read: { verdict: "complete" as const },
       search: { verdict: "complete" as const },

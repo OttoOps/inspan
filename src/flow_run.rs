@@ -11,8 +11,8 @@ use crate::flow::{
     ReadScope, WARN_CYCLE, canonicalize_repo, conflicts_with_any, node_key,
 };
 use crate::jira::JiraRef;
-use crate::map_preview::{MapPreview, is_jira_map, ticket_ref};
-use crate::map_run::{MapMember, RunMap, map_incomplete_why};
+use crate::map_preview::{MapPreview, Snapshot, is_jira_map, ticket_ref};
+use crate::map_run::{MapMember, RunMap, map_incomplete_why, map_spent, map_started_body};
 use crate::store::{Link, Tell};
 use crate::wf::Wf;
 
@@ -144,6 +144,8 @@ pub struct FlowRun {
     pub jira: Vec<MapMember>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub membership: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
     #[serde(default, skip_serializing_if = "never_approved")]
     pub approvals: u32,
     pub slots: usize,
@@ -370,6 +372,9 @@ pub struct RunCard {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub membership: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub project: Option<String>,
 }
 
 #[derive(Default)]
@@ -406,6 +411,8 @@ struct EpicOffer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     membership: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    project: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     options: Option<Vec<String>>,
 }
 
@@ -425,11 +432,12 @@ pub(crate) fn epic_run_offer(label: &str, url: &str, p: &RunPreview) -> Result<V
         site: None,
         key: None,
         membership: None,
+        project: None,
         options: None,
     })?)
 }
 
-pub(crate) fn map_run_offer(label: &str, p: &MapPreview, complete: bool) -> Result<Value> {
+pub(crate) fn map_run_offer(label: &str, p: &MapPreview, complete: bool, project: Option<String>) -> Result<Value> {
     let url = p.target.url.clone();
     let (body, membership, options) = if complete {
         let total = p.start.len() + p.wait.len();
@@ -456,6 +464,7 @@ pub(crate) fn map_run_offer(label: &str, p: &MapPreview, complete: bool) -> Resu
         site: Some(p.target.site.clone()),
         key: Some(p.target.key.clone()),
         membership,
+        project,
         options,
     })?)
 }
@@ -777,9 +786,9 @@ fn spent(p: &RunPreview, view: &FlowView) -> Option<String> {
     (empty && read_all(&p.skipped) && subs_read(g, epic)).then(|| nothing_left(&p.skipped))
 }
 
-fn no_run_body(epic: &str, why: &str) -> String {
+fn no_run_body(target: &str, why: &str) -> String {
     format!(
-        "No flow run for epic {epic}: nothing is left for a run to start ({why}), so its run card is closed. \
+        "No flow run for {target}: nothing is left for a run to start ({why}), so its run card is closed. \
          Clear the epic_run gate and go on as the inspan-ticket skill's \"Epic runs\" section says for no run."
     )
 }
@@ -1089,6 +1098,8 @@ pub struct RunArgs {
     pub slots: Option<usize>,
     #[serde(default)]
     pub membership: Option<String>,
+    #[serde(default)]
+    pub project: Option<String>,
 }
 
 impl RunArgs {
@@ -1796,16 +1807,28 @@ impl Wf {
 
     pub(crate) async fn offer_epic_run(&self, thread: &str, offer: &Value) -> Result<Option<String>> {
         let offer: EpicOffer = serde_json::from_value(offer.clone())?;
-        let _g = self.lock.lock().await;
-        self.store.meta_set(&format!("{EPIC_OFFER}{thread}"), &serde_json::to_string(&offer)?)?;
-        match self.store.link_get(thread)?.filter(|l| !l.closed && l.parent == BOARD) {
-            Some(ln) => {
-                self.epic_offer_on_join(&ln)?;
-                let card = self.cards()?.into_iter().find(|c| c.run.is_some() && c.ticket.as_deref() == Some(thread));
-                Ok(card.map(|c| c.id))
+        let (card, queued) = {
+            let _g = self.lock.lock().await;
+            self.store.meta_set(&format!("{EPIC_OFFER}{thread}"), &serde_json::to_string(&offer)?)?;
+            match self.store.link_get(thread)?.filter(|l| !l.closed && l.parent == BOARD) {
+                Some(ln) => {
+                    let queued = self.epic_offer_on_join(&ln)?;
+                    let card = self
+                        .cards()?
+                        .into_iter()
+                        .find(|c| c.run.is_some() && c.ticket.as_deref() == Some(thread))
+                        .map(|c| c.id);
+                    (card, queued)
+                }
+                None => (None, None),
             }
-            None => Ok(None),
+        };
+        if let Some(handle) = queued
+            && let Err(e) = self.deliver_queued(thread, &handle).await
+        {
+            tracing::warn!("flow: telling {thread} about its running Jira map failed, so the watcher retries: {e:#}");
         }
+        Ok(card)
     }
 
     pub(crate) fn unheld_keys(&self) -> Result<HashSet<String>> {
@@ -1831,7 +1854,7 @@ impl Wf {
         Ok(out)
     }
 
-    fn epic_canon_key(&self, epic: &str) -> Result<String> {
+    pub(crate) fn epic_canon_key(&self, epic: &str) -> Result<String> {
         Ok(canon_key(&self.run_aliases(), &epic_key(epic)?))
     }
 
@@ -2084,46 +2107,65 @@ impl Wf {
         !ln.closed && ln.parent == BOARD && (carded || known || (any && on_run()) || on_map())
     }
 
-    pub(crate) fn epic_offer_on_join(&self, ln: &Link) -> Result<()> {
+    pub(crate) fn epic_offer_on_join(&self, ln: &Link) -> Result<Option<String>> {
         let key = format!("{EPIC_OFFER}{}", ln.child);
-        let Some(raw) = self.store.meta_get(&key)? else { return Ok(()) };
+        let Some(raw) = self.store.meta_get(&key)? else { return Ok(None) };
         if ln.parent != BOARD || ln.closed {
             self.store.meta_del(&key)?;
-            return Ok(());
+            return Ok(None);
         }
         let offer: EpicOffer = serde_json::from_str(&raw)?;
-        let open = match (&offer.site, &offer.key) {
-            (Some(site), Some(key)) => {
-                let map = ticket_ref(&JiraRef { site: site.clone(), key: key.clone() });
-                self.flow_runs()?.iter().any(|r| r.holds() && r.map().as_ref() == Some(&map))
+        let (open_run, map_key) = match (&offer.site, &offer.key) {
+            (Some(site), Some(k)) => {
+                let map = ticket_ref(&JiraRef { site: site.clone(), key: k.clone() });
+                let run = self.flow_runs()?.into_iter().find(|r| r.holds() && r.map().as_ref() == Some(&map));
+                (run, Some(map.key))
             }
             _ => {
                 let want = self.epic_canon_key(&offer.epic)?;
-                self.flow_runs()?.iter().any(|r| r.holds() && self.run_on_epic(r, &want))
+                let run = self.flow_runs()?.into_iter().find(|r| r.holds() && self.run_on_epic(r, &want));
+                (run, None)
             }
         };
         let raised = self.cards()?.iter().any(|c| c.run.is_some() && c.ticket.as_deref() == Some(ln.child.as_str()));
-        if !open && !raised {
+        let mut queued = None;
+        if let (Some(run), Some(mk)) = (&open_run, map_key.as_deref()) {
+            let body = map_started_body(run, mk);
+            let now = self.now();
+            let handle = self.store.msg_new(BOARD, &ln.child, "reply", &body, &now)?;
+            let text = format!(
+                "{}\n{}",
+                crate::wf::header("reply", BOARD, &handle, None),
+                crate::wf::capped(&body, &handle, self.config().reply_cap)
+            );
+            self.store.outbox_push(&ln.child, &text, &handle, &now)?;
+            self.changed();
+            queued = Some(handle);
+        } else if open_run.is_none() && !raised {
             self.raise_epic_card(ln.clone(), &offer)?;
-        } else if !open && ln.gate.is_none() {
+        } else if open_run.is_none() && ln.gate.is_none() {
             let mut gated = ln.clone();
             gated.gate = Some(EPIC_GATE.to_string());
             gated.gate_since = Some(self.now());
             self.store.link_save(&gated)?;
         }
         self.store.meta_del(&key)?;
-        Ok(())
+        Ok(queued)
     }
 
-    async fn close_spent_run_card(&self, seq: i64, why: &str) -> Result<bool> {
+    pub(crate) async fn close_spent_run_card(&self, seq: i64, why: &str) -> Result<bool> {
         let Some(card) = self.cards()?.into_iter().find(|c| c.seq == seq && c.run.is_some()) else { return Ok(false) };
-        let epic = card.run.as_ref().map(|r| r.epic.as_str()).unwrap_or_default();
+        let rc = card.run.as_ref();
+        let target = match rc.and_then(|r| r.key.as_deref()) {
+            Some(key) => format!("Jira map {key}"),
+            None => format!("epic {}", rc.map(|r| r.epic.as_str()).unwrap_or_default()),
+        };
         let note = format!("closed: nothing to run ({why})");
         let ticket = match card.ticket.as_deref() {
             Some(t) if self.store.link_get(t)?.is_some_and(|l| !l.closed && l.parent == BOARD) => Some(t),
             _ => None,
         };
-        let body = no_run_body(epic, why);
+        let body = no_run_body(&target, why);
         let tell = ticket.map(|to| Tell { from: BOARD, to, kind: "reply", body: &body });
         let cap = self.config().reply_cap;
         let text =
@@ -2132,11 +2174,11 @@ impl Wf {
             return Ok(false);
         };
         self.changed();
-        tracing::info!("flow: closed run card {} for {epic}: {why}", card.id);
+        tracing::info!("flow: closed run card {} for {target}: {why}", card.id);
         if let (Some(t), Some(h)) = (ticket, handle)
             && let Err(e) = self.deliver_queued(t, &h).await
         {
-            tracing::warn!("flow: telling {t} that {epic} has nothing to run failed, so the watcher retries: {e:#}");
+            tracing::warn!("flow: telling {t} that {target} has nothing to run failed, so the watcher retries: {e:#}");
         }
         Ok(true)
     }
@@ -2152,6 +2194,29 @@ impl Wf {
         let mut out = Vec::new();
         for card in cards {
             let Some(rc) = card.run.clone() else { continue };
+            if rc.site.is_some() && rc.key.is_some() {
+                let (graph, map) = match self.read_map(&rc.epic).await {
+                    Ok(read) => read,
+                    Err(e) => {
+                        tracing::warn!("flow: reading Jira map {} for its run card failed: {e:#}", rc.epic);
+                        continue;
+                    }
+                };
+                let runs = self.flow_runs().unwrap_or_default();
+                if runs.iter().any(|r| r.holds() && r.map().as_ref() == Some(&map)) {
+                    continue;
+                }
+                let Ok((open_links, pending)) = self.store.open_links_and_pending() else { continue };
+                let unrouted = self.map_unrouted(&graph, &map, rc.project.as_deref()).await;
+                let snapshot =
+                    Snapshot { runs: &runs, open_links: &open_links, pending: &pending, unrouted: Some(&unrouted) };
+                let slots = self.run_slots(cfg, None).unwrap_or(1);
+                let (plan, _) = self.plan_map_in(&graph, None, slots, slots, &snapshot, cfg.serialize_file_conflicts);
+                if let Some(why) = map_spent(&graph, &plan) {
+                    out.push((card.seq, why));
+                }
+                continue;
+            }
             let Some((repo, n)) = rc.epic.rsplit_once('#').and_then(|(r, n)| Some((r.to_string(), n.parse().ok()?)))
             else {
                 continue;
@@ -2194,6 +2259,7 @@ impl Wf {
             site: offer.site.clone(),
             key: offer.key.clone(),
             membership: offer.membership.clone(),
+            project: offer.project.clone(),
         };
         let data = json!({"kind": "gate", "ticket": ln.child, "handle": null, "options": options,
                           "pr": null, "run": run});
@@ -2541,7 +2607,10 @@ impl Wf {
         if let RunTarget::Epic { epic } = &target
             && is_jira_map(epic)
         {
-            return Ok(Preview::Map(Box::new(self.map_preview(epic, args.slots).await?)));
+            return Ok(Preview::Map(Box::new(self.map_preview(epic, args.slots, args.project.as_deref()).await?)));
+        }
+        if args.project.is_some() {
+            bail!("project applies only to a Jira map run");
         }
         let _pick = self.flow_lock.lock().await;
         Ok(Preview::Run(self.run_preview_locked(&cfg, target, args.slots, None, Fresh::Cached).await?.0))
@@ -2566,10 +2635,13 @@ impl Wf {
         if let RunTarget::Epic { epic } = &target
             && is_jira_map(epic)
         {
-            return self.map_start(epic, args.slots, args.membership.as_deref(), card).await;
+            return self.map_start(epic, args.slots, args.membership.as_deref(), args.project.as_deref(), card).await;
         }
         if args.membership.is_some() {
             bail!("membership applies only to a Jira map run");
+        }
+        if args.project.is_some() {
+            bail!("project applies only to a Jira map run");
         }
         let held = self.flow_lock.lock().await;
         let (preview, view) = self.run_preview_locked(&cfg, target.clone(), args.slots, None, Fresh::New).await?;
@@ -2646,6 +2718,7 @@ impl Wf {
             skipped: Vec::new(),
             jira: Vec::new(),
             membership: None,
+            project: None,
             approvals: 0,
             slots: preview.slots,
             state: RunState::Paused,

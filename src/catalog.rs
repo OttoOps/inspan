@@ -49,7 +49,7 @@ const RUN_ISSUE: &str =
     "{ id: string; repo: string; number: number; label: string; url: string; title: string; node?: string }";
 const RUN_ENTRY: &str = "{ id: string; repo: string; number: number; label: string; url: string; title: string; node?: string; status: \"running\" | \"start\" | \"ready\" | \"waiting\" | \"stalled\" | \"skipped\" | \"done\"; reason?: \"closed\" | \"external\" | \"running\" | \"cycle\" | \"skipped\" | \"inRun\" | \"parentTicket\" | \"uncovered\" | \"unread\" | \"outside\" | \"epic\"; on?: string[]; why: string }";
 const RUN_STATE: &str = "\"active\" | \"paused\" | \"cancelled\" | \"done\"";
-const RUN_ARGS: &str = "{ lane?: string; epic?: string; slots?: number }";
+const RUN_ARGS: &str = "{ lane?: string; epic?: string; slots?: number; project?: string }";
 const MAP_PREVIEW: &str = "{ membership: string; start: object[] }";
 
 const THEME_FILE: &str = "{ version: 1; name: string; appearance: \"light\" | \"dark\"; canvas: string; accent: string; colors?: Record<string, string>; variants?: { light?: { canvas?: string; accent?: string; colors?: Record<string, string> }; dark?: { canvas?: string; accent?: string; colors?: Record<string, string> } }; source?: { kind: string; label?: string; pack?: { extension: string; version: string; palette: string } } }";
@@ -77,8 +77,9 @@ fn obj(props: Value, required: &[&str]) -> Value {
 
 fn run_args(start: bool) -> Value {
     let mut props = json!({"lane": {"type": "string", "description": "a graph lane name (a node's track)"},
-               "epic": {"type": "string", "description": "an epic, as owner/name#N or a GitHub issue URL"},
-               "slots": {"type": "integer", "minimum": 1, "description": "the run's own slot count; default flow.maxTickets, at most maxActiveWork"}});
+               "epic": {"type": "string", "description": "an epic (owner/name#N or GitHub URL) or a Jira map key/URL"},
+               "slots": {"type": "integer", "minimum": 1, "description": "the run's own slot count; default flow.maxTickets, at most maxActiveWork"},
+               "project": {"type": "string", "description": "a Jira map only: chosen T3 project id/title for same-project children"}});
     if start {
         props["membership"] = json!({"type": "string", "description": "a Jira map only: the membership its wf.flow.preview returned; the start throws once the map gains or loses a child"});
     }

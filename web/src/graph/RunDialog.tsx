@@ -23,8 +23,16 @@ import "./graph.css";
 export const RUN_PREVIEW_MS = 300;
 export const RUN_LAND_MS = 10_000;
 
+export interface RunCardRef {
+  id: string;
+  at?: string;
+  token?: string;
+}
+
 export interface RunOpts {
-  land: () => HTMLElement | null;
+  land?: () => HTMLElement | null;
+  card?: RunCardRef;
+  project?: string;
 }
 
 type Open = (target: RunTarget, from: HTMLElement | null, opts?: RunOpts) => void;
@@ -81,12 +89,32 @@ export function mapBrowseUrl(site: string, key: string): string {
   return `${base}/browse/${key}`;
 }
 
-export const askOf = (t: RunTarget, slots: number, membership?: string): RunAsk =>
-  t.kind === "lane"
+export interface RunAskExtra {
+  membership?: string;
+  project?: string;
+  card?: RunCardRef;
+}
+
+export const askOf = (t: RunTarget, slots: number, extra?: RunAskExtra): RunAsk => {
+  const card = extra?.card
+    ? {
+        card: extra.card.id,
+        ...(extra.card.at ? { at: extra.card.at } : {}),
+        ...(extra.card.token ? { token: extra.card.token } : {}),
+      }
+    : {};
+  return t.kind === "lane"
     ? { lane: t.lane, slots }
     : t.kind === "map"
-      ? { epic: mapBrowseUrl(t.site, t.key), slots, ...(membership ? { membership } : {}) }
-      : { epic: t.epic, slots };
+      ? {
+          epic: mapBrowseUrl(t.site, t.key),
+          slots,
+          ...(extra?.membership ? { membership: extra.membership } : {}),
+          ...(extra?.project ? { project: extra.project } : {}),
+          ...card,
+        }
+      : { epic: t.epic, slots, ...card };
+};
 
 function wholeReading(r: Reading | undefined): boolean {
   return !!r && r.verdict === "complete" && !(r.gaps && r.gaps.length);
@@ -123,21 +151,11 @@ function missingFrom(p: MapPreview): string[] {
   return lines;
 }
 
-function membershipUnconfirmed(p: MapPreview): boolean {
-  return (
-    !wholeReading(p.read) ||
-    !wholeReading(p.search) ||
-    !!p.detail?.trim() ||
-    p.verdict === "inaccessible" ||
-    p.skipped.some((e) => e.reason === "unread" && !e.title)
-  );
-}
-
 function runSum(p: FlowRunPreview): string {
   const s = p.start.length;
   const w = p.wait.length;
   if (isMapPreview(p)) {
-    const total = s + w + p.skipped.length;
+    const total = p.children;
     return `${total} ${total === 1 ? "child" : "children"}: starts ${s} now and ${w} as ${w === 1 ? "it frees" : "they free"}.`;
   }
   const o = p.optIn.length;
@@ -198,7 +216,9 @@ interface Ask {
   target: RunTarget;
   from: HTMLElement | null;
   gen: number;
-  land: RunOpts["land"] | null;
+  land: (() => HTMLElement | null) | null;
+  card: RunCardRef | null;
+  project: string | null;
 }
 
 const NO_OPEN: readonly string[] = [];
@@ -246,7 +266,7 @@ function RunDialog({ ask, stuck, onClose, onSaid, onLand }: { ask: Ask; stuck: s
       }
       setLoading(true);
       setErr("");
-      store.runPreview(askOf(t, n)).then(
+      store.runPreview(askOf(t, n, ask.project ? { project: ask.project } : undefined)).then(
         (p) => {
           if (mine !== seq.current || !live.current) return;
           setPreview({ p, slots: n });
@@ -260,7 +280,7 @@ function RunDialog({ ask, stuck, onClose, onSaid, onLand }: { ask: Ask; stuck: s
         },
       );
     },
-    [cap, lim, store, t],
+    [ask.project, cap, lim, store, t],
   );
 
   useEffect(() => {
@@ -293,11 +313,12 @@ function RunDialog({ ask, stuck, onClose, onSaid, onLand }: { ask: Ask; stuck: s
   const off = v?.launch === "off";
   const p = preview && !err ? preview.p : null;
   const mapPreview = p && isMapPreview(p) ? p : null;
-  const partialRead = !!mapPreview && mapPreview.verdict !== "complete";
-  const missing = mapPreview && partialRead ? missingFrom(mapPreview) : [];
-  const blockedByPartial = !!mapPreview && membershipUnconfirmed(mapPreview);
+  const blockedByPartial = !!mapPreview && !mapPreview.membershipConfirmed;
+  const partialRead = !!mapPreview && (mapPreview.verdict !== "complete" || !mapPreview.membershipConfirmed);
+  const missing = mapPreview && partialRead ? (mapPreview.missing?.length ? mapPreview.missing : missingFrom(mapPreview)) : [];
+  const cardGone = !!ask.card && !!board && !board.cards.some((c) => c.id === ask.card!.id && (!ask.card!.at || c.at === ask.card!.at));
   const empty = !!p && !p.start.length && !p.wait.length;
-  const ready = !!p && !loading && !busy && !done && preview?.slots === slots && !off && !empty && !blockedByPartial;
+  const ready = !!p && !loading && !busy && !done && preview?.slots === slots && !off && !empty && !blockedByPartial && !cardGone;
   const msg = done
     ? stuck === done.o.id
       ? `${done.said} Flow runs does not show it yet. This preview moves to it as soon as a read of the flow shows it, and Show run ${done.o.id} asks for a new read once any read under way finishes.`
@@ -307,50 +328,61 @@ function RunDialog({ ask, stuck, onClose, onSaid, onLand }: { ask: Ask; stuck: s
     : [
         startErr,
         err ||
-          (busy
-            ? "Starting the run..."
-            : loading
-              ? "Previewing..."
-              : !p
-                ? ""
-                : off
-                  ? "flow.launch is off, so a run would launch nothing."
-                  : blockedByPartial
-                    ? "Partial Jira read: retry once Jira answers in full before starting."
-                    : empty
-                      ? isMap
-                        ? "Nothing here can run: every child is skipped."
-                        : "Nothing here can run: every issue is skipped."
-                      : runSum(p)),
+          (cardGone
+            ? "This run offer card is no longer open, so no run can start from it."
+            : busy
+              ? "Starting the run..."
+              : loading
+                ? "Previewing..."
+                : !p
+                  ? ""
+                  : off
+                    ? "flow.launch is off, so a run would launch nothing."
+                    : blockedByPartial
+                      ? "Partial Jira read: retry once Jira answers in full before starting."
+                      : empty
+                        ? isMap
+                          ? "Nothing here can run: every child is skipped."
+                          : "Nothing here can run: every issue is skipped."
+                        : runSum(p)),
       ]
         .filter(Boolean)
         .join(" ");
-  const bad = !done && (!!err || !!startErr || off || empty || blockedByPartial);
+  const bad = !done && (!!err || !!startErr || off || empty || blockedByPartial || cardGone);
   const repos = lane ? laneRepos(v, t.lane) : [];
   const mapHref = t.kind === "map" ? safeUrl(mapPreview?.target.url ?? mapBrowseUrl(t.site, t.key)) : null;
-  const childCount = mapPreview ? mapPreview.start.length + mapPreview.wait.length + mapPreview.skipped.length : null;
+  const childCount = mapPreview ? mapPreview.children : null;
 
   const start = () => {
     if (!ready || !preview) return;
     setBusy(true);
     setStartErr("");
     const membership = isMapPreview(preview.p) ? preview.p.membership : undefined;
-    store.runStart(askOf(t, preview.slots, membership)).then(
-      (r) => {
-        const o = outcomeOf(preview.p, r);
-        const missed = (r?.optIn ?? []).filter((x) => x.status !== "added").length;
-        const noun = isMap ? (o.members === 1 ? "child" : "children") : o.members === 1 ? "issue" : "issues";
-        const said = `Started flow run ${o.id} for ${name} with ${o.members} ${noun}.${missed ? ` ${missed} could not be opted in and stay out of the run.` : ""}`;
-        if (!live.current) return onSaid(said);
-        if (!ask.land || !o.id) {
-          onSaid(said);
-          onClose();
-          return;
-        }
-        setBusy(false);
-        setDone({ o, said });
-        if (!partial(o)) onLand(o.id, said);
-      },
+    store
+      .runStart(
+        askOf(t, preview.slots, {
+          membership,
+          project: ask.project ?? undefined,
+          card: ask.card ?? undefined,
+        }),
+      )
+      .then(
+        (r) => {
+          const o = outcomeOf(preview.p, r);
+          const missed = (r?.optIn ?? []).filter((x) => x.status !== "added").length;
+          const noun = isMap ? (o.members === 1 ? "child" : "children") : o.members === 1 ? "issue" : "issues";
+          const said = `Started flow run ${o.id} for ${name} with ${o.members} ${noun}.${missed ? ` ${missed} could not be opted in and stay out of the run.` : ""}`;
+          if (!live.current) return onSaid(said);
+          if (!o.id || (!ask.land && !partial(o))) {
+            onSaid(said);
+            onClose();
+            return;
+          }
+          setBusy(false);
+          setDone({ o, said });
+          if (!ask.land) onSaid(said);
+          else if (!partial(o)) onLand(o.id, said);
+        },
       (e: unknown) => {
         if (!live.current) return onSaid(`Could not start the flow run for ${name}: ${errText(e)}`);
         setBusy(false);
@@ -485,9 +517,11 @@ function RunDialog({ ask, stuck, onClose, onSaid, onLand }: { ask: Ask; stuck: s
           Close
         </button>
         {done ? (
-          <button type="button" className="ni-btn" data-go="" data-act="show-run" onClick={() => onLand(done.o.id, done.said, true)}>
-            {`Show run ${done.o.id}`}
-          </button>
+          ask.land ? (
+            <button type="button" className="ni-btn" data-go="" data-act="show-run" onClick={() => onLand(done.o.id, done.said, true)}>
+              {`Show run ${done.o.id}`}
+            </button>
+          ) : null
         ) : (
           <button type="button" className="ni-btn" data-go="" aria-disabled={!ready || undefined} onClick={start}>
             Start run
@@ -537,7 +571,14 @@ export function RunProvider({ children }: { children: ReactNode }) {
       setSaid("");
       setLanding(null);
       setStuck(null);
-      setAsk({ target, from: from ?? (active instanceof HTMLElement && active !== document.body ? active : null), gen: ++gen.current, land: opts?.land ?? null });
+      setAsk({
+        target,
+        from: from ?? (active instanceof HTMLElement && active !== document.body ? active : null),
+        gen: ++gen.current,
+        land: opts?.land ?? null,
+        card: opts?.card ?? null,
+        project: opts?.project ?? null,
+      });
     },
     [enabled, close],
   );

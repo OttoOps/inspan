@@ -1316,15 +1316,18 @@ pick and a launch card take the same path, because both launch through
   `wf.flow.preview({ epic })` returns. The brief tells the ticket that the
   epic or map runs as a flow run in place of a serial split. Once the ticket
   joins, the board holds a gate card for it, with `run: { epic }` (plus
-  `site`, `key` and, for a complete read, `membership` on a Jira map) and the
-  answers "start run" and "split serially" (only "split serially" when a Jira
-  map's read was partial), and the ticket's link holds the `epic_run` gate.
-  `card` is the card's id, or `null` while the ticket has not joined yet.
-- "start run" starts the run as `wf.flow.start({ epic, membership? })` does,
-  with the default slots. The card's **Preview run…** button opens the board's
-  preview instead, where the slots can change and a partial Jira read can be
-  retried. "split serially" declines the run, starts no children, and goes to
-  the ticket like any other answer.
+  `site`, `key`, `project` and, for a complete read, `membership` on a Jira
+  map) and the answers "start run" and "split serially" (only "split serially"
+  when a Jira map's read was partial), and the ticket's link holds the
+  `epic_run` gate. `card` is the card's id, or `null` while the ticket has
+  not joined yet. If a Jira map run starts before the watcher joins, joining
+  delivers the start notice instead of raising a card.
+- "start run" starts the run as `wf.flow.start({ epic, membership?, project? })`
+  does, with the default slots. The card's **Preview run…** button opens the
+  board's preview instead, passing the card identity so a start cannot proceed
+  after the card is declined elsewhere, where the slots can change and a
+  partial Jira read can be retried. "split serially" declines the run, starts
+  no children, and goes to the ticket like any other answer.
 - An unreadable Jira ticket still launches as a plain ticket, with
   `epicRun: { unread }` carrying the reason. A plain Jira ticket with no
   runnable children launches as a plain ticket with no `epicRun`.

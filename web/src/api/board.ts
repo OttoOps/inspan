@@ -178,7 +178,10 @@ export interface OptInReply extends FlowReply {
   permission?: boolean;
 }
 
-export type RunAsk = ({ lane: string } | { epic: string; membership?: string }) & { slots: number };
+export type RunAsk = (
+  | { lane: string }
+  | { epic: string; membership?: string; project?: string; card?: string; at?: string; token?: string }
+) & { slots: number };
 
 export type GraphRunTarget = Exclude<RunTarget, { kind: "map" }>;
 
