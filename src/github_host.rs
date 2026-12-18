@@ -137,11 +137,18 @@ fn state(pr: &Value) -> std::result::Result<State, String> {
     }
 }
 
-fn closing_issue(pr: &Value) -> Option<String> {
-    pr["closingIssuesReferences"]["nodes"].as_array()?.iter().find_map(|n| {
-        let repo = n["repository"]["nameWithOwner"].as_str()?;
-        parse_github_issue_only(&format!("{repo}#{}", n["number"].as_u64()?)).map(|i| i.slug())
-    })
+fn closing_issues(pr: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    for n in pr["closingIssuesReferences"]["nodes"].as_array().into_iter().flatten() {
+        let Some(repo) = n["repository"]["nameWithOwner"].as_str() else { continue };
+        let Some(number) = n["number"].as_u64() else { continue };
+        if let Some(slug) = parse_github_issue_only(&format!("{repo}#{number}")).map(|i| i.slug())
+            && !out.iter().any(|s: &String| s.eq_ignore_ascii_case(&slug))
+        {
+            out.push(slug);
+        }
+    }
+    out
 }
 
 fn change(repo: &Value) -> std::result::Result<Change, String> {
@@ -167,7 +174,11 @@ fn change(repo: &Value) -> std::result::Result<Change, String> {
             .as_str()
             .map(|at| (removal["reason"].as_str().unwrap_or_default().to_string(), at.to_string())),
         method: repo["viewerDefaultMergeMethod"].as_str().map(String::from),
-        closing_issue: closing_issue(pr),
+        closing_issue: {
+            let issues = closing_issues(pr);
+            issues.first().cloned()
+        },
+        closing_issues: closing_issues(pr),
         blocking_threads: blocking_threads(&repo["threads"]),
         head_branch: pr["headRefName"].as_str().filter(|s| !s.is_empty()).map(String::from),
         base_branch: pr["baseRefName"].as_str().filter(|s| !s.is_empty()).map(String::from),

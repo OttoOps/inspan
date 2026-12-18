@@ -60,6 +60,7 @@ struct State {
     short_list: usize,
     search_limit: usize,
     launch_without_thread: bool,
+    launch_initial_status: Option<String>,
     launch_requests: BTreeMap<(String, String), Value>,
     launch_status_overrides: BTreeMap<String, Value>,
     launch_status_unsupported: bool,
@@ -250,6 +251,7 @@ impl crate::harness::Harness for LimitedHarness {
 #[derive(Default)]
 pub struct FakeRemotes {
     origins: Mutex<BTreeMap<String, crate::board::Origin>>,
+    push_origins: Mutex<BTreeMap<String, crate::board::Origin>>,
     worktrees: Mutex<BTreeMap<String, Vec<String>>>,
 }
 
@@ -260,6 +262,14 @@ impl FakeRemotes {
 
     pub fn set_unavailable(&self, root: &str) {
         self.origins.lock().unwrap().insert(root.into(), crate::board::Origin::Unavailable);
+    }
+
+    pub fn set_push(&self, root: &str, url: &str) {
+        self.push_origins.lock().unwrap().insert(root.into(), crate::board::Origin::Url(url.into()));
+    }
+
+    pub fn set_push_unavailable(&self, root: &str) {
+        self.push_origins.lock().unwrap().insert(root.into(), crate::board::Origin::Unavailable);
     }
 
     pub fn set_worktree_branches(&self, root: &str, branches: Vec<String>) {
@@ -279,6 +289,15 @@ impl crate::board::Remotes for FakeRemotes {
 
     fn origin_lookup<'a>(&'a self, root: &'a str) -> BoxFut<'a, crate::board::Origin> {
         Box::pin(async move { self.origins.lock().unwrap().get(root).cloned().unwrap_or(crate::board::Origin::Absent) })
+    }
+
+    fn origin_push<'a>(&'a self, root: &'a str) -> BoxFut<'a, crate::board::Origin> {
+        Box::pin(async move {
+            if let Some(push) = self.push_origins.lock().unwrap().get(root).cloned() {
+                return push;
+            }
+            self.origins.lock().unwrap().get(root).cloned().unwrap_or(crate::board::Origin::Absent)
+        })
     }
 
     fn worktree_branches<'a>(&'a self, root: &'a str) -> BoxFut<'a, Vec<String>> {
@@ -556,6 +575,10 @@ impl FakeT3 {
 
     pub fn set_launch_without_thread(&self, on: bool) {
         self.st().launch_without_thread = on;
+    }
+
+    pub fn set_launch_initial_status(&self, status: Option<&str>) {
+        self.st().launch_initial_status = status.map(String::from);
     }
 
     pub fn set_launch_status_unsupported(&self, on: bool) {
@@ -892,8 +915,9 @@ impl FakeT3 {
                 st.launched.push(args.clone());
                 let id = format!("launch:{}", st.launched.len());
                 let has_msg = args.get("message").and_then(Value::as_str).is_some_and(|s| !s.is_empty());
-                let init_status = if has_msg { "running" } else { "idle" };
-                let mut th = thread(&id, init_status, "2026-11-17T12:00:00Z");
+                let init_status =
+                    st.launch_initial_status.as_deref().unwrap_or(if has_msg { "running" } else { "idle" }).to_string();
+                let mut th = thread(&id, &init_status, "2026-11-17T12:00:00Z");
                 if !has_msg {
                     th["latestRunId"] = Value::Null;
                 }
@@ -3186,10 +3210,16 @@ const HIDDEN: &[&str] =
 fn graphql_mr(iid: u64, mr: &Value) -> Value {
     let pipe = &mr["head_pipeline"];
     let car = &mr["train"];
+    let src_branch = mr["source_branch"].as_str().map(String::from).unwrap_or_else(|| format!("fix/{iid}"));
+    let dst_branch = mr["target_branch"].as_str().unwrap_or("main");
+    let src_proj = mr["source_project_path"].as_str().unwrap_or("same/repo");
+    let dst_proj = mr["target_project_path"].as_str().unwrap_or("same/repo");
     json!({
         "id": format!("gid://gitlab/MergeRequest/{}", mr_id(iid, mr)), "state": mr["state"], "draft": mr["draft"], "diffHeadSha": mr["sha"],
         "detailedMergeStatus": upper(&mr["detailed_merge_status"]), "mergedAt": mr["merged_at"],
         "squashOnMerge": mr["squash_on_merge"], "mergeCommitSha": mr["merge_commit_sha"],
+        "sourceBranch": src_branch, "targetBranch": dst_branch,
+        "sourceProject": {"fullPath": src_proj}, "targetProject": {"fullPath": dst_proj},
         "headPipeline": if pipe.is_object() { json!({"status": upper(&pipe["status"]), "ref": pipe["ref"]}) } else { Value::Null },
         "mergeTrainCar": if car.is_object() { json!({"status": upper(&car["status"]), "index": car["index"]}) } else { Value::Null },
     })

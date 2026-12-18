@@ -871,11 +871,11 @@ async fn loose_pr_action_avoids_worktree_branch_collisions() {
     h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
     h.github.set_pr(REPO, 7, authored_pr(HEAD, "DIRTY", "feat/fix-7", board_user_author()));
 
-    // Another active T3 thread in the same project already uses feat/fix-7,
-    // and a local git worktree already uses fix/pr-7-conflict.
+    // Another active T3 thread in the same project already uses a ref-prefix colliding branch (`feat`),
+    // and a local git branch already uses fix/pr-7-conflict.
     let mut existing = thread_json("t-other", "idle", T0);
     existing["projectId"] = json!("proj-widgets");
-    existing["branch"] = json!("feat/fix-7");
+    existing["branch"] = json!("feat");
     h.fake.put(existing);
     h.remotes.set_worktree_branches("/repos/widgets", vec!["fix/pr-7-conflict".into()]);
 
@@ -899,6 +899,233 @@ async fn loose_pr_action_avoids_worktree_branch_collisions() {
     );
     let msg = launched[0]["message"].as_str().unwrap();
     assert!(msg.contains("HEAD:refs/heads/feat/fix-7"), "prompt must give push refspec: {msg}");
+}
+
+#[tokio::test]
+async fn loose_pr_action_retries_once_on_post_scan_branch_collision_and_verifies_push_url() {
+    // 1. Mismatched origin push URL is rejected at eligibility and dispatch.
+    {
+        let h = H::new();
+        bind_project(&h, "proj-widgets", "/repos/widgets", REPO);
+        h.remotes.set_push("/repos/widgets", "https://github.com/other/wrong-repo.git");
+        report_issue(&h, SOLO).await;
+        h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
+        h.github.set_pr(REPO, 7, authored_pr(HEAD, "DIRTY", "feat/fix-7", board_user_author()));
+
+        board_pass(&h, 1).await;
+        let c = pr_cards(&h).pop().unwrap();
+        assert!(c.options.is_empty());
+        assert!(
+            c.loose_pr.as_ref().unwrap().reason.as_deref().unwrap_or_default().contains("push URL"),
+            "{:?}",
+            c.loose_pr
+        );
+        assert!(h.app.wf.answer_at(&c.id, "Rebase & resolve", &CardRef::default()).await.is_err());
+        assert!(h.fake.launched().is_empty());
+    }
+
+    // 2. Post-scan branch collision error from T3 triggers one retry with a fallback branch.
+    {
+        let h = H::new();
+        bind_project(&h, "proj-widgets", "/repos/widgets", REPO);
+        report_issue(&h, SOLO).await;
+        h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
+        h.github.set_pr(REPO, 7, authored_pr(HEAD, "DIRTY", "feat/fix-7", board_user_author()));
+        board_pass(&h, 1).await;
+        let c = pr_cards(&h).pop().unwrap();
+
+        h.fake.fault(
+            inspan::fake::Rule::on("t3_thread_launch")
+                .call(1)
+                .fail(inspan::fake::Failure::refused("branch 'feat/fix-7' already exists")),
+        );
+        let out = h.app.wf.answer_at(&c.id, "Rebase & resolve", &CardRef::default()).await.unwrap();
+        assert_eq!(out["launched"], true);
+        assert_eq!(out["branch"], json!("fix/pr-7-conflict"));
+        assert_eq!(h.fake.launched().len(), 1);
+    }
+
+    // 3. Dropped response after T3 committed launch recovers via launch_status without launching a duplicate.
+    {
+        let h = H::new();
+        bind_project(&h, "proj-widgets", "/repos/widgets", REPO);
+        report_issue(&h, SOLO).await;
+        h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
+        h.github.set_pr(REPO, 7, authored_pr(HEAD, "DIRTY", "feat/fix-7", board_user_author()));
+        board_pass(&h, 1).await;
+        let c = pr_cards(&h).pop().unwrap();
+
+        h.fake.fault(
+            inspan::fake::Rule::on("t3_thread_launch")
+                .call(1)
+                .fail_after_effect(inspan::fake::Failure::down("transport dropped")),
+        );
+        assert!(h.app.wf.answer_at(&c.id, "Rebase & resolve", &CardRef::default()).await.is_err());
+        assert_eq!(h.fake.launched().len(), 1, "T3 committed launch before response dropped");
+        assert_eq!(pr_cards(&h).len(), 1, "card stays open");
+
+        let out = h.app.wf.answer_at(&c.id, "Rebase & resolve", &CardRef::default()).await.unwrap();
+        assert_eq!(out["launched"], true);
+        assert_eq!(out["threadId"], json!("launch:1"));
+        assert_eq!(h.fake.launched().len(), 1, "retry must recover launch:1 via launch_status without a duplicate");
+        assert_eq!(h.fake.linked_prs().len(), 1);
+        assert!(pr_cards(&h).is_empty());
+    }
+}
+
+#[tokio::test]
+async fn loose_pr_action_handles_ambiguous_closing_refs_and_pre_upgrade_cards() {
+    // 1. Ambiguous closing issues (PR closes both #41 and #42, both tickets open) refuses routing.
+    {
+        let h = H::new();
+        bind_project(&h, "proj-widgets", "/repos/widgets", REPO);
+        let mut pr = authored_pr(HEAD, "DIRTY", "feat/fix-7", board_user_author());
+        pr["title"] = json!("Fix 41 and 42");
+        pr["closingIssuesReferences"] = json!({"nodes": [
+            {"number": 41, "repository": {"nameWithOwner": REPO}},
+            {"number": 42, "repository": {"nameWithOwner": REPO}},
+        ]});
+        h.github.set_pr(REPO, 7, pr);
+        h.wf(
+            TICKET,
+            "join",
+            json!({"parent": BOARD, "label": "widgets#41", "role": "ticket", "issue": "acme/widgets#41"}),
+        )
+        .await;
+        let t2 = "mcp:ticket-42";
+        h.fake.put(thread_json(t2, "idle", T0));
+        h.wf(t2, "join", json!({"parent": BOARD, "label": "widgets#42", "role": "ticket", "issue": "acme/widgets#42"}))
+            .await;
+
+        board_pass(&h, 1).await;
+        let c = pr_cards(&h).pop().unwrap();
+        assert!(c.options.is_empty());
+        assert!(
+            c.loose_pr.as_ref().unwrap().reason.as_deref().unwrap_or_default().contains("Multiple open tickets"),
+            "{:?}",
+            c.loose_pr
+        );
+        assert!(h.app.wf.answer_at(&c.id, "Rebase & resolve", &CardRef::default()).await.is_err());
+        assert!(h.fake.launched().is_empty());
+    }
+
+    // 2. Pre-upgrade loose card with old wf.merge boilerplate is upgraded cleanly on reconcile.
+    {
+        let h = H::new();
+        bind_project(&h, "proj-widgets", "/repos/widgets", REPO);
+        report_issue(&h, SOLO).await;
+        h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
+        h.github.set_pr(REPO, 7, authored_pr(HEAD, "DIRTY", "feat/fix-7", board_user_author()));
+        board_pass(&h, 1).await;
+        let c = pr_cards(&h).pop().unwrap();
+        let old_body = format!(
+            "**ACTION NEEDED:** {REPO}#7 conflicts with its base branch at 1111111: no ticket tracks it to take a reply, so act on it on GitHub or with wf.merge and then dismiss this card, here: {URL}"
+        );
+        // Simulate a pre-upgrade row in SQLite: old text, old message body, empty options, no loosePr.
+        h.app
+            .store
+            .waiting_update_loose_pr(
+                BOARD,
+                c.seq,
+                &Value::Null,
+                &[],
+                None,
+                Some(&old_body),
+                c.handle.as_deref(),
+                Some(&old_body),
+            )
+            .unwrap();
+        let before = pr_cards(&h).pop().unwrap();
+        assert!(before.text.contains("wf.merge"));
+
+        board_pass(&h, 10).await;
+        let after = pr_cards(&h).pop().unwrap();
+        assert_eq!(after.id, c.id);
+        assert!(!after.text.contains("no ticket tracks it"), "{}", after.text);
+        assert!(!after.text.contains("wf.merge"), "{}", after.text);
+        assert_eq!(after.options, vec!["Rebase & resolve"]);
+        let msg_body = h.app.store.msg_get(after.handle.as_deref().unwrap()).unwrap().unwrap().body;
+        assert!(!msg_body.contains("wf.merge"), "{msg_body}");
+    }
+}
+
+#[tokio::test]
+async fn loose_pr_action_respects_preparing_status_cross_cause_recovery_and_ticket_cap() {
+    // 1. Preparing status keeps card open until T3 finishes preparing; cross-cause recovery sends new task.
+    {
+        let h = H::new();
+        bind_project(&h, "proj-widgets", "/repos/widgets", REPO);
+        report_issue(&h, SOLO).await;
+        h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
+        let mut pr = authored_pr(HEAD, "DIRTY", "feat/fix-7", board_user_author());
+        let mut failed_check = check_run("cargo-test", "FAILURE");
+        failed_check["isRequired"] = json!(true);
+        pr["commits"] = json!({"nodes": [{"commit": {"oid": HEAD, "statusCheckRollup": {"contexts": {
+            "pageInfo": {"hasNextPage": false},
+            "nodes": [failed_check]
+        }}}}]});
+        h.github.set_pr(REPO, 7, pr);
+        board_pass(&h, 1).await;
+        let cards = pr_cards(&h);
+        assert_eq!(cards.len(), 2);
+        let conflict_card = cards.iter().find(|c| c.loose_pr.as_ref().unwrap().cause == LooseCause::Conflict).unwrap();
+        let checks_card = cards.iter().find(|c| c.loose_pr.as_ref().unwrap().cause == LooseCause::Checks).unwrap();
+
+        h.fake.set_launch_initial_status(Some("preparing"));
+        let err = h.app.wf.answer_at(&conflict_card.id, "Rebase & resolve", &CardRef::default()).await.unwrap_err();
+        assert!(err.to_string().contains("still preparing"), "{err}");
+        assert_eq!(pr_cards(&h).len(), 2, "cards stay open while worktree is preparing");
+        assert!(h.app.store.link_get("launch:1").unwrap().is_none());
+
+        // Worktree finishes preparing; user now clicks Fix checks -> reuses launch:1, links PR, AND sends Fix checks task.
+        h.fake.update("launch:1", json!({"status": "running"}));
+        let out = h.app.wf.answer_at(&checks_card.id, "Fix checks", &CardRef::default()).await.unwrap();
+        assert_eq!(out["launched"], true);
+        assert_eq!(out["threadId"], json!("launch:1"));
+        assert_eq!(h.fake.launched().len(), 1, "must not launch a second thread");
+        assert!(
+            h.fake.sent().iter().any(|m| m["threadId"] == "launch:1"
+                && m["message"].as_str().unwrap_or("").contains("failing required checks")),
+            "cross-cause recovery must deliver the newly requested Fix checks task: {:?}",
+            h.fake.sent()
+        );
+        assert!(pr_cards(&h).is_empty());
+    }
+
+    // 2. maxTicketsTotal cap prevents launching a fresh fix thread.
+    {
+        let cfg = inspan::config::Config::from_value(json!({"maxTicketsTotal": 1})).unwrap();
+        let h = H::build(Vec::new(), cfg);
+        bind_project(&h, "proj-widgets", "/repos/widgets", REPO);
+        h.wf(TICKET, "join", json!({"parent": BOARD, "label": "widgets#99", "role": "ticket"})).await;
+        report_issue(&h, SOLO).await;
+        h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
+        h.github.set_pr(REPO, 7, authored_pr(HEAD, "DIRTY", "feat/fix-7", board_user_author()));
+        board_pass(&h, 1).await;
+        let c = pr_cards(&h).pop().unwrap();
+
+        let err = h.app.wf.answer_at(&c.id, "Rebase & resolve", &CardRef::default()).await.unwrap_err();
+        assert!(err.to_string().contains("maxTicketsTotal"), "{err}");
+        assert!(h.fake.launched().is_empty());
+        assert_eq!(pr_cards(&h).len(), 1);
+    }
+
+    // 3. Inconclusive live read (mergeStateStatus = UNKNOWN) keeps card open and refuses launch.
+    {
+        let h = H::new();
+        bind_project(&h, "proj-widgets", "/repos/widgets", REPO);
+        report_issue(&h, SOLO).await;
+        h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
+        h.github.set_pr(REPO, 7, authored_pr(HEAD, "DIRTY", "feat/fix-7", board_user_author()));
+        board_pass(&h, 1).await;
+        let c = pr_cards(&h).pop().unwrap();
+
+        h.github.update_pr(REPO, 7, json!({"mergeStateStatus": "UNKNOWN"}));
+        let err = h.app.wf.answer_at(&c.id, "Rebase & resolve", &CardRef::default()).await.unwrap_err();
+        assert!(err.to_string().contains("could not confirm"), "{err}");
+        assert!(h.fake.launched().is_empty());
+        assert_eq!(pr_cards(&h).len(), 1);
+    }
 }
 
 #[tokio::test]
@@ -1044,7 +1271,7 @@ async fn loose_pr_without_github_app_coverage_degrades_gracefully() {
     use axum::extract::{Path as UrlPath, State};
     use axum::http::StatusCode;
     use axum::response::{IntoResponse, Response};
-    use axum::routing::get;
+    use axum::routing::{get, post};
     use axum::{Json, Router};
     use inspan::config::{AppId, Config, GithubAppConfig};
     use std::sync::Arc;
@@ -1061,24 +1288,50 @@ async fn loose_pr_without_github_app_coverage_degrades_gracefully() {
     #[derive(Clone)]
     struct AppMock {
         covered: Arc<std::sync::Mutex<bool>>,
+        contents_level: Arc<std::sync::Mutex<String>>,
     }
 
     async fn get_app() -> Response {
         Json(json!({"id": 12345, "slug": "acme-agent", "name": "Acme Agent"})).into_response()
     }
-    async fn get_inst(State(st): State<AppMock>, UrlPath((owner, _name)): UrlPath<(String, String)>) -> Response {
+    async fn get_owner_inst(State(st): State<AppMock>, UrlPath((_kind, owner)): UrlPath<(String, String)>) -> Response {
+        if *st.covered.lock().unwrap() {
+            let level = st.contents_level.lock().unwrap().clone();
+            Json(json!({"id": 11, "account": {"login": owner}, "permissions": {"contents": level}})).into_response()
+        } else {
+            (StatusCode::NOT_FOUND, Json(json!({"message": "Not Found"}))).into_response()
+        }
+    }
+    async fn get_repo_inst(State(st): State<AppMock>, UrlPath((owner, _name)): UrlPath<(String, String)>) -> Response {
         if *st.covered.lock().unwrap() {
             Json(json!({"id": 11, "account": {"login": owner}})).into_response()
         } else {
             (StatusCode::NOT_FOUND, Json(json!({"message": "Not Found"}))).into_response()
         }
     }
+    async fn post_token(State(st): State<AppMock>, UrlPath(id): UrlPath<u64>) -> Response {
+        let level = st.contents_level.lock().unwrap().clone();
+        (
+            StatusCode::CREATED,
+            Json(json!({
+                "token": "ghs_test_token",
+                "expires_at": "2026-11-17T13:30:00Z",
+                "repository_selection": "all",
+                "installation": id,
+                "permissions": {"contents": level, "pull_requests": "write"},
+            })),
+        )
+            .into_response()
+    }
 
     let covered = Arc::new(std::sync::Mutex::new(false));
+    let contents_level = Arc::new(std::sync::Mutex::new("read".to_string()));
     let app = Router::new()
         .route("/app", get(get_app))
-        .route("/repos/{owner}/{name}/installation", get(get_inst))
-        .with_state(AppMock { covered: covered.clone() });
+        .route("/{kind}/{owner}/installation", get(get_owner_inst))
+        .route("/repos/{owner}/{name}/installation", get(get_repo_inst))
+        .route("/app/installations/{id}/access_tokens", post(post_token))
+        .with_state(AppMock { covered: covered.clone(), contents_level: contents_level.clone() });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let api_url = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move {
@@ -1104,6 +1357,7 @@ async fn loose_pr_without_github_app_coverage_degrades_gracefully() {
     h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
     h.github.set_pr(REPO, 7, authored_pr(HEAD, "DIRTY", "feat/fix-7", board_user_author()));
 
+    // 1. Uncovered repo (no installation) -> ineligible.
     board_pass(&h, 1).await;
     let c = pr_cards(&h).pop().unwrap();
     assert!(c.options.is_empty());
@@ -1112,8 +1366,20 @@ async fn loose_pr_without_github_app_coverage_degrades_gracefully() {
     assert!(loose.reason.as_deref().unwrap_or_default().contains("GitHub App does not cover"), "{loose:?}");
     assert!(h.app.wf.answer_at(&c.id, "Rebase & resolve", &CardRef::default()).await.is_err());
 
-    // Once the App covers the repo and cache is cleared/refreshed, App bot PR becomes eligible.
+    // 2. Covered installation with only contents: read (cannot push) -> still ineligible.
     *covered.lock().unwrap() = true;
+    let _ = std::fs::remove_file(inspan::github_app::GithubApp::cache_path(h.dir.path()));
+    board_pass(&h, 5).await;
+    let read_only = pr_cards(&h).pop().unwrap();
+    assert!(read_only.options.is_empty());
+    assert!(
+        read_only.loose_pr.as_ref().unwrap().reason.as_deref().unwrap_or_default().contains("cannot push"),
+        "{:?}",
+        read_only.loose_pr
+    );
+
+    // 3. Once the App has contents: write, App bot PR becomes eligible.
+    *contents_level.lock().unwrap() = "write".into();
     let _ = std::fs::remove_file(inspan::github_app::GithubApp::cache_path(h.dir.path()));
     h.github.update_pr(REPO, 7, json!({"author": {"__typename": "Bot", "login": "acme-agent[bot]"}}));
     board_pass(&h, 10).await;

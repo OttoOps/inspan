@@ -3845,7 +3845,7 @@ describe("Needs you decision target", () => {
               number: 7,
               head: "1111111111111111111111111111111111111111",
               branch: "feat/fix-7",
-              baseBranch: "main",
+              baseBranch: "release/2026-q4-platform-hotfix-branch",
               action: "Rebase & resolve",
             },
           }),
@@ -3898,7 +3898,8 @@ describe("Needs you decision target", () => {
     const t1 = tile("lc1");
     expect(within(target("lc1")).getByRole("link", { name: "Open PR acme/widgets#7" })).toHaveAttribute("href", url);
     expect(t1).toHaveTextContent("Conflicts with base branch at 1111111");
-    expect(t1).toHaveTextContent("Rebase on main, or dismiss.");
+    expect(t1).toHaveTextContent("Rebase on base branch, or dismiss.");
+    expect(t1.textContent).not.toContain("release/2026-q4-platform-hotfix-branch");
     expect(t1.textContent).not.toContain("no ticket tracks it");
     expect(t1.textContent).not.toContain("wf.merge");
     const fixBtn = within(t1).getByRole("button", { name: "Rebase & resolve, reply to lc1 github" });
