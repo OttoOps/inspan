@@ -1769,12 +1769,16 @@ impl Wf {
                         continue;
                     }
                     let body = map_decisions_body(&latest, &map.key, &per_watcher);
+                    let sigs: Vec<(&str, &str)> =
+                        per_watcher.iter().map(|d| (d.notice_key.as_str(), d.signature.as_str())).collect();
+                    let decision_meta = Some(json!({ "seq": seq, "watcher": wk, "sigs": sigs }).to_string());
                     tells.push(MapTell {
                         to: l.child.clone(),
                         binding: l.binding,
                         target_map: target_map.clone(),
                         body,
                         map_terminal_seq: None,
+                        decision_meta,
                     });
                     let by_child = latest.map_notices.entry(wk).or_default();
                     for d in &per_watcher {
@@ -1876,6 +1880,7 @@ impl Wf {
                         target_map: target_map.clone(),
                         body: body.clone(),
                         map_terminal_seq: Some(seq),
+                        decision_meta: None,
                     });
                 }
                 if tells.is_empty() {

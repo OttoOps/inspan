@@ -45,19 +45,24 @@ Chosen option 1.
   open run holds the map, verify identity, and bind spent-card wakes inside one
   transaction). Queued map wakes carry `outbox.target_binding`,
   `outbox.target_map`, and a persisted `outbox.client_request_id` (known legacy
-  board-sent start wakes in pre-upgrade databases are migrated via
-  `parse_issue` with verified site+key and a persisted request ID, while
-  mismatched, bare-key, or site-less spent-card wakes are deleted). Start wakes
-  and offer-card resolution commit inside `flow_run_add_map` and
-  `flow_run_edit_map_with_card`, and terminal offer-card resolution commits
-  inside `flow_run_finish_map` and `flow_run_cancel_map` so late reports never
-  close a newer offer card. `wf::bind`, `offer_epic_run`, `move_thread`, board
+  board-sent start wakes in pre-upgrade databases are classified from the full
+  `messages` body via handle and migrated via `parse_issue` with verified
+  site+key and a persisted request ID, while mismatched, bare-key, site-less
+  spent-card, or pruned-body truncated board wakes are deleted). Start wakes,
+  offer-card resolution, and retirement of queued spent-card wakes commit inside
+  `flow_run_add_map` and `flow_run_edit_map_with_card`, and terminal offer-card
+  resolution commits inside `flow_run_finish_map` and `flow_run_cancel_map` so
+  late reports never close a newer offer card. `wf::bind`, `offer_epic_run`,
+  `move_thread` (locking both source and destination ends), board
   `close_ticket`, watcher self-handoff, and `flush_outbox` serialize on the
   cross-process recipient dispatch lock, `flush_outbox` re-checks both
-  `target_binding` and `target_map` against live tracker routing right before
-  sending and sends idempotent bound wakes individually with their persisted
-  `clientRequestId`, `rebind_checked` validates the moved link's binding and
-  migrates `FlowRun.mapNotices` to the fork in the same transaction, and
+  `target_binding` and `target_map` per batch under `config_publish_lock` right
+  before sending and sends idempotent bound wakes individually with their
+  persisted `clientRequestId`, `rebind_checked` validates both the source
+  binding and that the destination has no open link and migrates
+  `FlowRun.mapNotices` (and pending `map_decision_meta`) to the fork in the
+  same transaction, `outbox_ack` releases pending `map_decision_meta`
+  signatures when a decision wake is discarded rather than delivered, and
   `wf.adopt` never retargets bound wakes.
   `tell_late_watchers`, `late_notice_on_join`, and durable `board_tick`
   recovery (`deliver_unheard_map_runs`) ensure an unheard finish, cancel, or
@@ -143,7 +148,8 @@ repeats already-seen decisions.
   issue's thread.
 - Bad: `FlowRun` JSON rows carry four additional internal fields
   (`mapNotices`, `mapOutcomes`, `mapExcluded`, `mapRemoved`) stripped from
-  public summaries, and `outbox` carries four optional columns
-  (`target_binding`, `target_map`, `client_request_id`, `map_terminal_seq`).
+  public summaries, and `outbox` carries five optional columns
+  (`target_binding`, `target_map`, `client_request_id`, `map_terminal_seq`,
+  `map_decision_meta`).
 - Neutral: `inspan-ticket` launch briefs and spent-card notices for Jira maps
   now point directly to `"Jira map runs"` while GitHub epics keep `"Epic runs"`.

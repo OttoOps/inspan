@@ -53,7 +53,8 @@ CREATE INDEX IF NOT EXISTS messages_from ON messages (from_id, seq);
 CREATE TABLE IF NOT EXISTS outbox (
   id INTEGER PRIMARY KEY AUTOINCREMENT, to_id TEXT NOT NULL, text TEXT NOT NULL,
   handle TEXT NOT NULL, queued TEXT NOT NULL, allow_closed INTEGER NOT NULL DEFAULT 0, adopted_from TEXT,
-  target_binding INTEGER, target_map TEXT, client_request_id TEXT, map_terminal_seq INTEGER);
+  target_binding INTEGER, target_map TEXT, client_request_id TEXT, map_terminal_seq INTEGER,
+  map_decision_meta TEXT);
 CREATE TABLE IF NOT EXISTS waiting (
   seq INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, id TEXT NOT NULL, text TEXT NOT NULL,
   from_label TEXT, link TEXT, opened_at TEXT NOT NULL, resolved_at TEXT, note TEXT);
@@ -1309,6 +1310,7 @@ pub(crate) struct MapTell {
     pub target_map: String,
     pub body: String,
     pub map_terminal_seq: Option<i64>,
+    pub decision_meta: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1576,6 +1578,13 @@ impl Store {
             let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
             if !tx.column_exists(None, "outbox", "target_map")? {
                 tx.execute_batch("ALTER TABLE outbox ADD COLUMN target_map TEXT")?;
+            }
+            tx.commit()?;
+        }
+        if !conn.column_exists(None, "outbox", "map_decision_meta")? {
+            let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+            if !tx.column_exists(None, "outbox", "map_decision_meta")? {
+                tx.execute_batch("ALTER TABLE outbox ADD COLUMN map_decision_meta TEXT")?;
             }
             tx.commit()?;
         }
@@ -4201,16 +4210,69 @@ impl Store {
     }
 
     pub(crate) fn outbox_ack(&self, to: &str, items: &[OutboxItem]) -> Result<Vec<String>> {
-        self.with(|c| {
-            let mut st = c.prepare("DELETE FROM outbox WHERE id = ?1 AND to_id = ?2 RETURNING handle")?;
-            let mut removed = Vec::new();
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let mut removed = Vec::new();
+        let mut dropped_decisions: Vec<String> = Vec::new();
+        {
+            let mut st =
+                tx.prepare("DELETE FROM outbox WHERE id = ?1 AND to_id = ?2 RETURNING handle, map_decision_meta")?;
             for item in items {
-                if let Some(handle) = st.query_row(params![item.id, to], |r| r.get(0)).optional()? {
+                if let Some((handle, meta)) = st
+                    .query_row(params![item.id, to], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)))
+                    .optional()?
+                {
                     removed.push(handle);
+                    if let Some(m) = meta {
+                        dropped_decisions.push(m);
+                    }
                 }
             }
-            Ok(removed)
-        })
+        }
+        let mut flow_changed = false;
+        for raw_meta in dropped_decisions {
+            let Ok(v) = serde_json::from_str::<Value>(&raw_meta) else { continue };
+            let Some(seq) = v["seq"].as_i64() else { continue };
+            let Some(watcher) = v["watcher"].as_str() else { continue };
+            let Some(sigs) = v["sigs"].as_array() else { continue };
+            let current: Option<String> =
+                tx.query_row("SELECT data FROM flow_runs WHERE seq = ?1", [seq], |r| r.get(0)).optional()?;
+            let Some(current) = current else { continue };
+            let Ok(mut run) = serde_json::from_str::<crate::flow_run::FlowRun>(&current) else { continue };
+            let mut mutated = false;
+            if let Some(by_child) = run.map_notices.get_mut(watcher) {
+                for pair in sigs {
+                    let Some(pair) = pair.as_array() else { continue };
+                    let (Some(nk), Some(sig)) =
+                        (pair.first().and_then(Value::as_str), pair.get(1).and_then(Value::as_str))
+                    else {
+                        continue;
+                    };
+                    if let Some(list) = by_child.get_mut(nk) {
+                        let before = list.len();
+                        list.retain(|s| s != sig);
+                        if list.len() != before {
+                            mutated = true;
+                        }
+                    }
+                }
+                by_child.retain(|_, list| !list.is_empty());
+            }
+            run.map_notices.retain(|_, by_child| !by_child.is_empty());
+            if mutated {
+                tx.execute(
+                    "UPDATE flow_runs SET data = ?2 WHERE seq = ?1",
+                    params![seq, serde_json::to_string(&run)?],
+                )?;
+                tx.execute(BUMP_FLOW_REV, [FLOW_REV])?;
+                flow_changed = true;
+            }
+        }
+        self.commit(tx)?;
+        if flow_changed {
+            self.flow_rev_lost.store(false, std::sync::atomic::Ordering::SeqCst);
+        }
+        Ok(removed)
     }
 
     pub(crate) fn outbox_ack_delivered(&self, to: &str, items: &[OutboxItem]) -> Result<Vec<String>> {
@@ -4265,8 +4327,32 @@ impl Store {
             if !text.starts_with("[inspan reply from=board ") {
                 continue;
             }
-            let Some((_, body)) = text.split_once('\n') else {
-                continue;
+            let full_body: Option<String> = handle_seq(&handle).and_then(|seq| {
+                tx.query_row("SELECT body FROM messages WHERE seq = ?1", [seq], |r| r.get(0)).optional().ok().flatten()
+            });
+            let body_owned: String;
+            let body: &str = match full_body {
+                Some(b) => {
+                    body_owned = b;
+                    &body_owned
+                }
+                None => {
+                    let Some((_, outbox_body)) = text.split_once('\n') else {
+                        continue;
+                    };
+                    if outbox_body.contains(" more chars; full: wf.show(") {
+                        let prefix = outbox_body.split("\n... (").next().unwrap_or(outbox_body);
+                        let could_be_map = "Flow run run-".starts_with(prefix)
+                            || prefix.starts_with("Flow run run-")
+                            || "No flow run for Jira map ".starts_with(prefix)
+                            || prefix.starts_with("No flow run");
+                        if could_be_map {
+                            tx.execute("DELETE FROM outbox WHERE id = ?1", [id])?;
+                            continue;
+                        }
+                    }
+                    outbox_body
+                }
             };
             if body.starts_with("No flow run for Jira map ") {
                 // Legacy spent-card wakes carry only the bare Jira key without its site, so
@@ -4382,6 +4468,14 @@ impl Store {
         }
         let mut moved_binding = None;
         if let Some((_, ln)) = own.into_iter().next() {
+            if new != old {
+                let dest_open: Option<i64> = tx
+                    .query_row("SELECT 1 FROM links WHERE child = ?1 AND closed = 0", [new], |r| r.get(0))
+                    .optional()?;
+                if dest_open.is_some() {
+                    anyhow::bail!("destination thread {new} already has an open workflow link");
+                }
+            }
             moved_binding = Some(ln.binding);
             old_url = ln.link.clone();
             let held = ln.escalation.as_ref().and_then(|e| e.handle.clone());
@@ -4472,6 +4566,20 @@ impl Store {
         if let Some(b) = moved_binding {
             let old_wk = format!("{old}#{b}");
             let new_wk = format!("{new}#{b}");
+            let meta_rows: Vec<(i64, String)> = {
+                let mut st = tx.prepare(
+                    "SELECT id, map_decision_meta FROM outbox WHERE to_id = ?1 AND map_decision_meta IS NOT NULL",
+                )?;
+                st.query_map([new], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
+            };
+            for (oid, raw_meta) in meta_rows {
+                if let Ok(mut v) = serde_json::from_str::<Value>(&raw_meta)
+                    && v["watcher"].as_str() == Some(old_wk.as_str())
+                {
+                    v["watcher"] = Value::String(new_wk.clone());
+                    tx.execute("UPDATE outbox SET map_decision_meta = ?2 WHERE id = ?1", params![oid, v.to_string()])?;
+                }
+            }
             let run_rows: Vec<(i64, String)> = {
                 let mut st = tx.prepare("SELECT seq, data FROM flow_runs ORDER BY seq")?;
                 st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
@@ -6183,6 +6291,14 @@ impl Store {
         }
         tx.execute("INSERT INTO flow_runs (data) VALUES (?1)", [data])?;
         let seq = tx.last_insert_rowid();
+        let target_map = map_target_id(map);
+        tx.execute(
+            "DELETE FROM outbox WHERE target_map = ?1 AND (
+                 handle IN (SELECT 'm' || seq FROM messages WHERE body LIKE 'No flow run for Jira map %')
+                 OR text LIKE '%\nNo flow run for Jira map %'
+             )",
+            [&target_map],
+        )?;
         let note = format!("{card_note_prefix} (run-{seq})");
         let mut cards_resolved = false;
         if let Some(cseq) = card_seq
@@ -6200,7 +6316,6 @@ impl Store {
         let mut queued = Vec::new();
         if !watchers.is_empty() {
             let body = format_body(seq);
-            let target_map = map_target_id(map);
             for l in watchers {
                 let handle = Self::msg_insert(&tx, crate::board::BOARD, &l.child, "reply", &body, at)?;
                 let crid = format!("inspan-outbox-{handle}-{}", crate::board::random_id());
@@ -6546,8 +6661,19 @@ impl Store {
                 let text = format_wake(&tell.body, &handle);
                 tx.execute(
                     "INSERT INTO outbox (to_id, text, handle, queued, allow_closed, target_binding, target_map, \
-                     client_request_id, map_terminal_seq) VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7, ?8)",
-                    params![tell.to, text, handle, at, tell.binding, tell.target_map, crid, tell.map_terminal_seq],
+                     client_request_id, map_terminal_seq, map_decision_meta) \
+                     VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7, ?8, ?9)",
+                    params![
+                        tell.to,
+                        text,
+                        handle,
+                        at,
+                        tell.binding,
+                        tell.target_map,
+                        crid,
+                        tell.map_terminal_seq,
+                        tell.decision_meta
+                    ],
                 )?;
                 queued.push((tell.to, handle));
             }

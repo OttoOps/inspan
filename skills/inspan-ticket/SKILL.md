@@ -500,8 +500,11 @@ edit`, or `wf.issueStatus` for a Jira comment, transition or close.
      `await wf.flow.start({ epic: "<key or browse URL>", membership: "<membership>" })`.
      Its start message follows; go to item 3 when it arrives.
    - `"split serially"`: write the split below.
-   - `No flow run for Jira map ...`, inspan's own message: nothing is left for
-     a run to start, for the reasons it gives. Show the user an action line
+   - `No flow run for Jira map ...`, inspan's own message: **check
+     `await wf.flow.runs()` first**; if an `active` or `paused` run for this
+     map already exists (a run can start while the spent-card notice waits in
+     the outbox), go to item 3 and watch it instead. Otherwise nothing is left
+     for a run to start, for the reasons it gives. Show the user an action line
      with those reasons: `reply "split serially" to work the map's open
      children in this thread, or "close" to stop here`, with
      `options: ["split serially", "close"]`. `"close"` runs step 5 items 6 and

@@ -2970,7 +2970,33 @@ impl Wf {
                 }
             }
             let mut delivered_all: Vec<String> = Vec::new();
-            for batch in batches {
+            for mut batch in batches {
+                let is_bound = batch.iter().any(|i| i.target_binding.is_some() || i.target_map.is_some());
+                let cfg_pub = if is_bound { Some(self.config_publish_lock.lock().await) } else { None };
+                if is_bound {
+                    let pending_now = self.store.outbox_ids_to(&to)?;
+                    batch.retain(|item| pending_now.contains(&item.id));
+                    if batch.is_empty() {
+                        drop(cfg_pub);
+                        continue;
+                    }
+                    if !self.sentinel(Sentinel::OutboxNoPurge) {
+                        let live = self.store.link_get(&to)?.filter(|l| !l.closed);
+                        let (keep, drop_items): (Vec<_>, Vec<_>) =
+                            batch.into_iter().partition(|i| bound_matches(i, live.as_ref()));
+                        if !drop_items.is_empty() {
+                            let removed = self.store.outbox_ack(&to, &drop_items)?;
+                            if !removed.is_empty() {
+                                f.dropped.push((to.clone(), removed));
+                            }
+                        }
+                        if keep.is_empty() {
+                            drop(cfg_pub);
+                            continue;
+                        }
+                        batch = keep;
+                    }
+                }
                 let crid = batch.first().and_then(|i| i.client_request_id.clone());
                 let handles: Vec<String> = batch.iter().map(|i| i.handle.clone()).collect();
                 let mut text = batch.iter().map(|i| i.text.as_str()).collect::<Vec<_>>().join("\n\n");
@@ -2983,7 +3009,9 @@ impl Wf {
                     delivery: Delivery::Queue,
                     client_request_id: crid,
                 };
-                match self.harness().send(&send).await {
+                let sent_res = self.harness().send(&send).await;
+                drop(cfg_pub);
+                match sent_res {
                     Err(e) => {
                         self.reach.hit(ReachPoint::OutboxSendFailed);
                         f.errors.push(format!("{to}: {e}"));
