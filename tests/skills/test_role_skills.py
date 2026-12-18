@@ -910,7 +910,7 @@ class WorkProfileTests(unittest.TestCase):
             "Keep the map open until every child has an outcome someone accounted for",
             "keep only **one** `map_decision` gate open at a time",
             "keep the map open until every child (including still-running tickets, unlaunched children, outside candidates, and children whose Jira status was unverified) has an accounted-for disposition",
-            "check `await wf.flow.runs()` first",
+            "**check `await wf.flow.runs()` first** on every terminal report",
             "ambiguous reference",
             "Comments, status transitions and closes on Jira follow the tracker's approvals",
             "Never substitute `gh issue close`, `gh issue comment`, `gh issue edit`, or `wf.issueStatus` for a Jira comment, transition or close",

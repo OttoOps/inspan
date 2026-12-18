@@ -8678,7 +8678,7 @@ impl Wf {
         }
         let resolved_close = Box::pin(self.resolve_closing_board_issue(&ln_before, refreshed != "gone")).await?;
         let label = {
-            let _g = self.lock.lock().await;
+            let (_g, _dispatch) = self.lock_recipient(thread).await?;
             let mut ln = self.board_ticket(thread)?;
             if ln.closed {
                 bail!("{} is already done; only open tickets can be closed", ln.label);

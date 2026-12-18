@@ -164,8 +164,6 @@ pub struct FlowRun {
     pub map_excluded: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub map_removed: Vec<MapOutcome>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub map_terminal_enqueued: Vec<String>,
     pub slots: usize,
     pub state: RunState,
     pub started_at: String,
@@ -265,7 +263,6 @@ impl FlowRun {
             o.remove("mapOutcomes");
             o.remove("mapExcluded");
             o.remove("mapRemoved");
-            o.remove("mapTerminalEnqueued");
         }
         v["id"] = json!(self.id());
         v
@@ -1921,7 +1918,7 @@ impl Wf {
     pub(crate) async fn offer_epic_run(&self, thread: &str, offer: &Value) -> Result<Option<String>> {
         let offer: EpicOffer = serde_json::from_value(offer.clone())?;
         let (card, queued) = {
-            let _g = self.lock.lock().await;
+            let (_g, _dispatch) = self.lock_recipient(thread).await?;
             self.store.meta_set(&format!("{EPIC_OFFER}{thread}"), &serde_json::to_string(&offer)?)?;
             match self.store.link_get(thread)?.filter(|l| !l.closed && l.parent == BOARD) {
                 Some(ln) => {
@@ -2232,12 +2229,27 @@ impl Wf {
             let map = ticket_ref(&JiraRef { site: site.clone(), key: k.clone() });
             let now = self.now();
             let reply_cap = self.config().reply_cap;
+            let options =
+                offer.options.clone().unwrap_or_else(|| vec![START_RUN.to_string(), SPLIT_SERIALLY.to_string()]);
+            let run_card = RunCard {
+                epic: offer.epic.clone(),
+                site: offer.site.clone(),
+                key: offer.key.clone(),
+                membership: offer.membership.clone(),
+                project: offer.project.clone(),
+            };
+            let card_data = json!({"kind": "gate", "ticket": ln.child, "handle": null, "options": options,
+                                   "pr": null, "run": run_card});
+            let text = card_text(&offer.body);
             match self.store.consume_map_offer_and_tell(
                 &ln.child,
                 ln.binding,
                 &key,
                 &map,
                 &now,
+                &text,
+                &card_data,
+                EPIC_GATE,
                 |live| self.jira_ticket(live.identity.issue.as_deref().unwrap_or(&live.label)).as_ref() == Some(&map),
                 |run| map_started_body(run, &map.key),
                 |body, handle| {
@@ -2252,21 +2264,11 @@ impl Wf {
                     self.changed();
                     return Ok(Some(handle));
                 }
-                crate::store::MapOfferConsume::Missing | crate::store::MapOfferConsume::Stale => {
+                crate::store::MapOfferConsume::CardRaised => {
+                    self.changed();
                     return Ok(None);
                 }
-                crate::store::MapOfferConsume::NoOpenRun => {
-                    let raised =
-                        self.cards()?.iter().any(|c| c.run.is_some() && c.ticket.as_deref() == Some(ln.child.as_str()));
-                    if !raised {
-                        self.raise_epic_card(ln.clone(), &offer)?;
-                    } else if ln.gate.is_none() {
-                        let mut gated = ln.clone();
-                        gated.gate = Some(EPIC_GATE.to_string());
-                        gated.gate_since = Some(self.now());
-                        self.store.link_save(&gated)?;
-                    }
-                    self.store.meta_del(&key)?;
+                crate::store::MapOfferConsume::Missing | crate::store::MapOfferConsume::Stale => {
                     return Ok(None);
                 }
             }
@@ -2324,7 +2326,19 @@ impl Wf {
         let cap = self.config().reply_cap;
         let text =
             |h: &str| format!("{}\n{}", crate::wf::header("reply", BOARD, h, None), crate::wf::capped(&body, h, cap));
-        let Some(handle) = self.store.waiting_resolve_telling(BOARD, card.seq, &note, &self.now(), tell, text)? else {
+        let Some(handle) = (if let Some(map) = &card_map {
+            self.store.waiting_resolve_telling_bound(
+                BOARD,
+                card.seq,
+                &note,
+                &self.now(),
+                tell,
+                |live| self.jira_ticket(live.identity.issue.as_deref().unwrap_or(&live.label)).as_ref() == Some(map),
+                text,
+            )?
+        } else {
+            self.store.waiting_resolve_telling(BOARD, card.seq, &note, &self.now(), tell, text)?
+        }) else {
             return Ok(false);
         };
         self.changed();
@@ -2896,7 +2910,6 @@ impl Wf {
             map_outcomes: Vec::new(),
             map_excluded: Vec::new(),
             map_removed: Vec::new(),
-            map_terminal_enqueued: Vec::new(),
             slots: preview.slots,
             state: RunState::Paused,
             started_at: now.clone(),
@@ -3050,7 +3063,6 @@ impl Wf {
                     });
                     let live_ticketed = self.ticketed_jira(open_links, pending);
                     latest.unheard = true;
-                    latest.map_terminal_enqueued.clear();
                     latest.map_outcomes = self.map_cancel_outcomes(
                         &latest,
                         &map,

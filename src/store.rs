@@ -1309,7 +1309,7 @@ pub(crate) enum MapOfferConsume {
     Missing,
     Stale,
     Queued(String),
-    NoOpenRun,
+    CardRaised,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -1551,14 +1551,6 @@ impl Store {
             }
             tx.commit()?;
         }
-        if !conn.column_exists(None, "outbox", "target_binding")? {
-            let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
-            if !tx.column_exists(None, "outbox", "target_binding")? {
-                tx.execute_batch("ALTER TABLE outbox ADD COLUMN target_binding INTEGER")?;
-                Self::migrate_legacy_map_outbox(&tx)?;
-            }
-            tx.commit()?;
-        }
         if !conn.column_exists(None, "outbox", "client_request_id")? {
             let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
             if !tx.column_exists(None, "outbox", "client_request_id")? {
@@ -1570,6 +1562,14 @@ impl Store {
             let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
             if !tx.column_exists(None, "outbox", "map_terminal_seq")? {
                 tx.execute_batch("ALTER TABLE outbox ADD COLUMN map_terminal_seq INTEGER")?;
+            }
+            tx.commit()?;
+        }
+        if !conn.column_exists(None, "outbox", "target_binding")? {
+            let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+            if !tx.column_exists(None, "outbox", "target_binding")? {
+                tx.execute_batch("ALTER TABLE outbox ADD COLUMN target_binding INTEGER")?;
+                Self::migrate_legacy_map_outbox(&tx)?;
             }
             tx.commit()?;
         }
@@ -3829,6 +3829,50 @@ impl Store {
         Ok(Some(handle))
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn waiting_resolve_telling_bound(
+        &self,
+        owner: &str,
+        seq: i64,
+        note: &str,
+        at: &str,
+        tell: Option<Tell<'_>>,
+        matches_link: impl FnOnce(&Link) -> bool,
+        text: impl FnOnce(&str) -> String,
+    ) -> Result<Option<Option<String>>> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if Self::resolve_seq(&tx, owner, seq, Some(note), at)? == 0 {
+            return Ok(None);
+        }
+        let handle = match tell {
+            Some(t) => {
+                let live = Self::decode_links(Self::link_rows(
+                    &tx,
+                    "WHERE child = ?1 AND parent = ?2 AND closed = 0",
+                    params![t.to, crate::board::BOARD],
+                )?)?
+                .pop();
+                match live.filter(|l| matches_link(l)) {
+                    Some(ln) => {
+                        let handle = Self::msg_insert(&tx, t.from, t.to, t.kind, t.body, at)?;
+                        let crid = format!("inspan-outbox-{handle}-{}", crate::board::random_id());
+                        tx.execute(
+                            "INSERT INTO outbox (to_id, text, handle, queued, allow_closed, target_binding, \
+                             client_request_id) VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6)",
+                            params![t.to, text(&handle), handle, at, ln.binding, crid],
+                        )?;
+                        Some(handle)
+                    }
+                    None => None,
+                }
+            }
+            None => None,
+        };
+        self.commit(tx)?;
+        Ok(Some(handle))
+    }
+
     pub fn pr_event_wake(&self, w: &Wake, text: impl FnOnce(&str) -> String) -> Result<Option<String>> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -4146,9 +4190,8 @@ impl Store {
                 tx.query_row("SELECT data FROM flow_runs WHERE seq = ?1", [seq], |r| r.get(0)).optional()?;
             let Some(current) = current else { continue };
             let mut run: crate::flow_run::FlowRun = serde_json::from_str(&current)?;
-            if run.unheard || !run.map_terminal_enqueued.is_empty() {
+            if run.unheard {
                 run.unheard = false;
-                run.map_terminal_enqueued.clear();
                 let next = serde_json::to_string(&run)?;
                 tx.execute("UPDATE flow_runs SET data = ?2 WHERE seq = ?1", params![seq, next])?;
                 tx.execute(BUMP_FLOW_REV, [FLOW_REV])?;
@@ -4163,12 +4206,23 @@ impl Store {
     }
 
     fn migrate_legacy_map_outbox(tx: &rusqlite::Transaction) -> Result<()> {
-        let rows: Vec<(i64, String, String)> = {
-            let mut st = tx.prepare("SELECT id, to_id, text FROM outbox WHERE target_binding IS NULL")?;
-            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?
+        let rows: Vec<(i64, String, String, String)> = {
+            let mut st = tx.prepare("SELECT id, to_id, text, handle FROM outbox WHERE target_binding IS NULL")?;
+            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<rusqlite::Result<_>>()?
         };
-        for (id, to_id, text) in rows {
-            let Some(after) = text.split_once("for Jira map ").map(|(_, rest)| rest) else {
+        for (id, to_id, text, handle) in rows {
+            if !text.starts_with("[inspan reply from=board ") {
+                continue;
+            }
+            let Some((_, body)) = text.split_once('\n') else {
+                continue;
+            };
+            let legacy_started = body.starts_with("Flow run run-") && body.contains(" started for Jira map ");
+            let legacy_no_run = body.starts_with("No flow run for Jira map ");
+            if !legacy_started && !legacy_no_run {
+                continue;
+            }
+            let Some(after) = body.split_once("for Jira map ").map(|(_, rest)| rest) else {
                 continue;
             };
             let key: String =
@@ -4176,9 +4230,9 @@ impl Store {
             if key.is_empty() {
                 continue;
             }
-            let expected_site: Option<String> = text
-                .split_once("Flow run run-")
-                .and_then(|(_, rest)| {
+            let expected_site: Option<String> = body
+                .strip_prefix("Flow run run-")
+                .and_then(|rest| {
                     let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
                     digits.parse::<i64>().ok()
                 })
@@ -4188,10 +4242,22 @@ impl Store {
                         .ok()
                         .flatten()
                 })
-                .and_then(|raw| serde_json::from_str::<crate::flow_run::FlowRun>(&raw).ok())
-                .and_then(|run| run.map())
-                .filter(|m| m.key.eq_ignore_ascii_case(&key))
-                .map(|m| m.site);
+                .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+                .and_then(|v| {
+                    let target = v.get("target")?;
+                    if target.get("kind").and_then(Value::as_str) != Some("map") {
+                        return None;
+                    }
+                    let rk = target.get("key").and_then(Value::as_str)?;
+                    if !rk.eq_ignore_ascii_case(&key) {
+                        return None;
+                    }
+                    target.get("site").and_then(Value::as_str).map(str::to_ascii_lowercase)
+                });
+            if legacy_started && expected_site.is_none() {
+                tx.execute("DELETE FROM outbox WHERE id = ?1", [id])?;
+                continue;
+            }
             let live = Self::decode_links(Self::link_rows(
                 tx,
                 "WHERE child = ?1 AND parent = ?2 AND closed = 0",
@@ -4206,20 +4272,27 @@ impl Store {
                         return false;
                     }
                     if let Some(want_site) = expected_site.as_deref() {
-                        let host_and_ctx = before_browse
-                            .split_once("://")
-                            .map(|(_, r)| r)
-                            .unwrap_or(before_browse)
-                            .trim_end_matches('/');
-                        return host_and_ctx.eq_ignore_ascii_case(want_site);
+                        fn norm(s: &str) -> &str {
+                            let s = s.trim();
+                            s.split_once("://").map(|(_, r)| r).unwrap_or(s).trim_end_matches('/')
+                        }
+                        return norm(before_browse).eq_ignore_ascii_case(norm(want_site));
                     }
                     true
                 } else {
-                    !raw.contains('/') && !raw.contains('#') && raw.eq_ignore_ascii_case(&key)
+                    expected_site.is_none()
+                        && !raw.contains('/')
+                        && !raw.contains('#')
+                        && raw.eq_ignore_ascii_case(&key)
                 }
             });
             if let (true, Some(ln)) = (matched, live) {
-                tx.execute("UPDATE outbox SET target_binding = ?2 WHERE id = ?1", params![id, ln.binding])?;
+                let crid = format!("inspan-outbox-{handle}-{}", crate::board::random_id());
+                tx.execute(
+                    "UPDATE outbox SET target_binding = ?2, client_request_id = coalesce(client_request_id, ?3) \
+                     WHERE id = ?1",
+                    params![id, ln.binding, crid],
+                )?;
             } else {
                 tx.execute("DELETE FROM outbox WHERE id = ?1", [id])?;
             }
@@ -6275,6 +6348,9 @@ impl Store {
         meta_key: &str,
         map: &crate::jira::JiraRef,
         at: &str,
+        card_text: &str,
+        card_data: &Value,
+        epic_gate: &str,
         matches_link: impl FnOnce(&Link) -> bool,
         format_body: impl FnOnce(&crate::flow_run::FlowRun) -> String,
         format_wake: impl FnOnce(&str, &str) -> String,
@@ -6292,7 +6368,7 @@ impl Store {
             params![child, crate::board::BOARD],
         )?)?
         .pop();
-        let Some(live) = live.filter(|l| l.binding == expected_binding && matches_link(l)) else {
+        let Some(mut live) = live.filter(|l| l.binding == expected_binding && matches_link(l)) else {
             tx.execute("DELETE FROM meta WHERE key = ?1", [meta_key])?;
             self.commit(tx)?;
             return Ok(MapOfferConsume::Stale);
@@ -6306,21 +6382,58 @@ impl Store {
             r.seq = seq;
             (r.holds() && r.map().as_ref() == Some(map)).then_some(r)
         });
-        let Some(run) = open_run else {
-            return Ok(MapOfferConsume::NoOpenRun);
-        };
-        let body = format_body(&run);
-        let handle = Self::msg_insert(&tx, crate::board::BOARD, child, "reply", &body, at)?;
-        let crid = format!("inspan-outbox-{handle}-{}", crate::board::random_id());
-        let text = format_wake(&body, &handle);
-        tx.execute(
-            "INSERT INTO outbox (to_id, text, handle, queued, allow_closed, target_binding, client_request_id) \
-             VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6)",
-            params![child, text, handle, at, live.binding, crid],
-        )?;
+        if let Some(run) = open_run {
+            let body = format_body(&run);
+            let handle = Self::msg_insert(&tx, crate::board::BOARD, child, "reply", &body, at)?;
+            let crid = format!("inspan-outbox-{handle}-{}", crate::board::random_id());
+            let text = format_wake(&body, &handle);
+            tx.execute(
+                "INSERT INTO outbox (to_id, text, handle, queued, allow_closed, target_binding, client_request_id) \
+                 VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6)",
+                params![child, text, handle, at, live.binding, crid],
+            )?;
+            tx.execute("DELETE FROM meta WHERE key = ?1", [meta_key])?;
+            self.commit(tx)?;
+            return Ok(MapOfferConsume::Queued(handle));
+        }
+        let open_card: Option<i64> = tx
+            .query_row(
+                "SELECT seq FROM waiting WHERE owner = ?1 AND resolved_at IS NULL \
+                 AND json_extract(data, '$.run') IS NOT NULL AND json_extract(data, '$.ticket') = ?2 LIMIT 1",
+                params![crate::board::BOARD, child],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let mut saved_link = false;
+        if open_card.is_none() {
+            let (idx, id) = Self::waiting_slot(&tx, crate::board::BOARD)?;
+            let item = WaitingItem {
+                id,
+                text: card_text.to_string(),
+                from: Some(live.label.clone()),
+                link: live.link.clone(),
+                at: at.to_string(),
+            };
+            Self::insert_waiting(&tx, crate::board::BOARD, &item, Some(card_data))?;
+            tx.execute(
+                "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                params![format!("waiting_cursor:{}", crate::board::BOARD), idx.to_string()],
+            )?;
+            live.gate = Some(epic_gate.to_string());
+            live.gate_since = Some(at.to_string());
+            saved_link = true;
+        } else if live.gate.is_none() {
+            live.gate = Some(epic_gate.to_string());
+            live.gate_since = Some(at.to_string());
+            saved_link = true;
+        }
+        let saved = if saved_link { Self::save_link(&tx, &live)? } else { None };
         tx.execute("DELETE FROM meta WHERE key = ?1", [meta_key])?;
         self.commit(tx)?;
-        Ok(MapOfferConsume::Queued(handle))
+        if let Some(s) = saved {
+            self.saved(&live, s);
+        }
+        Ok(MapOfferConsume::CardRaised)
     }
 
     pub fn flow_runs_edit(&self, mut edit: impl FnMut(i64, &str) -> Result<Option<String>>) -> Result<usize> {
