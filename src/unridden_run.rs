@@ -682,7 +682,7 @@ impl Manager {
                 "the Unridden runtime has no Python environment; reinstall Unridden from Settings".into(),
             );
         }
-        if let Some(why) = self.platform_refusal(spec.installed.flavor).await {
+        if let Some(why) = self.platform_refusal().await {
             return Spawned::Refused(why);
         }
         let cuda = matches!(spec.installed.flavor, Flavor::Cuda12 | Flavor::Cuda13);
@@ -1443,9 +1443,10 @@ fn far_prefix(root: &Path) -> String {
     format!("{FAR}{}-", digest[..12].iter().map(|b| format!("{b:02x}")).collect::<String>())
 }
 
-/// The folders a launch folder goes in when the Unridden folder's path is too long for a socket: the temporary
-/// folder, then `/tmp`. On macOS the temporary folder sits deep under `/private/var/folders`, often too deep for
-/// the 104 bytes macOS allows a socket path, while `/tmp` is short.
+/// The folders a launch folder goes in when the Unridden folder can't hold the socket, because its path is too long
+/// or an ACL there grants other users access: the temporary folder, then `/tmp`. On macOS the temporary folder sits
+/// deep under `/private/var/folders`, often too deep for the 104 bytes macOS allows a socket path, while `/tmp` is
+/// short.
 fn far_parents() -> Vec<PathBuf> {
     let mut all: Vec<PathBuf> = Vec::new();
     for dir in [std::env::temp_dir(), PathBuf::from("/tmp")] {
@@ -1490,11 +1491,18 @@ fn safe_parent(dir: &Path) -> bool {
         })
 }
 
+/// Whether `dir` has no ACL entry that grants anything. A deny entry, like the one macOS puts on a home folder,
+/// grants nothing, and an ACL with no entries is no ACL.
 #[cfg(target_os = "macos")]
 fn no_acl(dir: &Path) -> bool {
     const ACL_TYPE_EXTENDED: libc::c_int = 0x100;
+    const ACL_FIRST_ENTRY: libc::c_int = 0;
+    const ACL_NEXT_ENTRY: libc::c_int = -1;
+    const ACL_EXTENDED_DENY: libc::c_uint = 2;
     unsafe extern "C" {
         fn acl_get_link_np(path: *const libc::c_char, kind: libc::c_int) -> *mut libc::c_void;
+        fn acl_get_entry(acl: *mut libc::c_void, id: libc::c_int, entry: *mut *mut libc::c_void) -> libc::c_int;
+        fn acl_get_tag_type(entry: *mut libc::c_void, tag: *mut libc::c_uint) -> libc::c_int;
         fn acl_free(acl: *mut libc::c_void) -> libc::c_int;
     }
     let Ok(path) = c_name(dir.as_os_str()) else { return false };
@@ -1503,9 +1511,20 @@ fn no_acl(dir: &Path) -> bool {
     if acl.is_null() {
         return std::io::Error::last_os_error().raw_os_error() == Some(libc::ENOENT);
     }
+    let mut grants = false;
+    let mut entry = std::ptr::null_mut();
+    let mut id = ACL_FIRST_ENTRY;
+    // SAFETY: acl is a live ACL from acl_get_link_np, and each entry it hands back is read before the next call.
+    while unsafe { acl_get_entry(acl, id, &mut entry) } == 0 {
+        let mut tag = 0;
+        // SAFETY: entry came from acl_get_entry on this ACL, and tag is writable.
+        let read = unsafe { acl_get_tag_type(entry, &mut tag) } == 0;
+        grants |= !read || tag != ACL_EXTENDED_DENY;
+        id = ACL_NEXT_ENTRY;
+    }
     // SAFETY: acl came from acl_get_link_np above and is freed once.
     unsafe { acl_free(acl) };
-    false
+    !grants
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -1589,27 +1608,29 @@ fn launch_dir_in(root: &Path, launch_id: u64, far: &[PathBuf]) -> std::io::Resul
     let run = root.join(RUN);
     if run.join(&name).join(SOCKET).as_os_str().len() <= MAX_SOCKET_PATH {
         std::fs::create_dir_all(&run)?;
-        LaunchDir::create(&run, &name)
-    } else {
-        let name = format!("{}{name}", far_prefix(root));
-        let shown = far.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(" and ");
-        let short: Vec<&PathBuf> =
-            far.iter().filter(|p| p.join(&name).join(SOCKET).as_os_str().len() <= MAX_SOCKET_PATH).collect();
-        if short.is_empty() {
-            return Err(std::io::Error::other(format!(
-                "the Unridden folder's path and the temporary folders {shown} are all too long for a socket; set \
-                 TMPDIR to a shorter private folder"
-            )));
+        if run.ancestors().all(no_acl) {
+            return LaunchDir::create(&run, &name);
         }
-        let Some(parent) = short.into_iter().find(|p| safe_parent(p)) else {
-            return Err(std::io::Error::other(format!(
-                "the Unridden folder's path is too long for a socket, and another user can rename entries in the \
-                 temporary folders {shown} or a folder above them, or an ACL may let them; set TMPDIR to a private \
-                 folder"
-            )));
-        };
-        LaunchDir::create(parent, &name)
     }
+    let name = format!("{}{name}", far_prefix(root));
+    let shown = far.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(" and ");
+    let short: Vec<&PathBuf> =
+        far.iter().filter(|p| p.join(&name).join(SOCKET).as_os_str().len() <= MAX_SOCKET_PATH).collect();
+    if short.is_empty() {
+        return Err(std::io::Error::other(format!(
+            "the Unridden folder can't hold the worker's socket, because its path is too long or an ACL there grants \
+             other users access, and the temporary folders {shown} are too long for one; set TMPDIR to a shorter \
+             private folder"
+        )));
+    }
+    let Some(parent) = short.into_iter().find(|p| safe_parent(p)) else {
+        return Err(std::io::Error::other(format!(
+            "the Unridden folder can't hold the worker's socket, because its path is too long or an ACL there grants \
+             other users access, and another user can rename entries in the temporary folders {shown} or a folder \
+             above them, or an ACL may let them; set TMPDIR to a private folder"
+        )));
+    };
+    LaunchDir::create(parent, &name)
 }
 
 /// Starts the worker. The child inherits the worker lease's descriptor, so the folder stays locked for as long as
@@ -2367,6 +2388,10 @@ mod tests {
             assert!(inherit.unwrap().success());
             let made = LaunchDir::create(&root, "launch").unwrap();
             assert!(no_acl(&made.path), "a launch folder keeps no ACL it inherited");
+            let far = std::fs::canonicalize(tempfile::Builder::new().tempdir_in("/tmp").unwrap().keep()).unwrap();
+            let moved = launch_dir_in(&root, 1, std::slice::from_ref(&far)).unwrap();
+            assert!(moved.path.starts_with(&far), "an ACL on the Unridden folder moves the socket to a private one");
+            std::fs::remove_dir_all(&far).unwrap();
         }
         std::fs::remove_dir_all(&root).unwrap();
     }
@@ -2394,7 +2419,7 @@ mod tests {
         assert!(dir.path.join(SOCKET).as_os_str().len() <= MAX_SOCKET_PATH);
         dir.clear();
         let e = launch_dir_in(&root, 2, std::slice::from_ref(&deep)).err().unwrap();
-        assert!(e.to_string().contains("all too long for a socket"), "{e}");
+        assert!(e.to_string().contains("are too long for one"), "{e}");
         std::fs::remove_dir_all(&base).unwrap();
     }
 

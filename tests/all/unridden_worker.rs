@@ -241,7 +241,10 @@ async fn the_metal_worker_runs_on_the_gpu_and_its_first_start_compile_stays_outs
     assert!(until(&l.f, WorkerState::Unavailable).await.reason.unwrap().contains("Rosetta"));
     l.f.host.set(|p| p.platform = LINUX_X64.into());
     l.f.manager.start_worker(&l.f.h.app.wf.unridden_run_config()).await;
-    assert!(until(&l.f, WorkerState::Unavailable).await.reason.unwrap().contains("another platform than linux-x64"));
+    assert!(until(&l.f, WorkerState::Unavailable).await.reason.unwrap().contains("not built for linux-x64"));
+    l.f.host.set(|p| p.platform = "linux-arm64".into());
+    l.f.manager.start_worker(&l.f.h.app.wf.unridden_run_config()).await;
+    assert!(until(&l.f, WorkerState::Unavailable).await.reason.unwrap().contains("not built for linux-arm64"));
     assert!(lines(&l.f, "launches.jsonl").is_empty(), "a runtime from another platform never starts");
 }
 

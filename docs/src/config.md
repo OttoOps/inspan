@@ -1777,13 +1777,7 @@ to the other model the board shows only the labels that model gave.
   process group can't name anyone else's processes while inspan signals it.
   On Linux, the process inspan started is also sent SIGTERM if inspan dies.
   macOS has no such signal, so a worker whose inspan was killed keeps running
-  and holding its lock until it exits. Restart the Mac, or, with inspan
-  stopped, find it: `lsof <state>/unridden/.worker.inspan-lock` lists the
-  processes holding the lock, where `<state>` is inspan's
-  [state directory](#state), and `ps -o pid,ppid,pgid,command -p <pid>`
-  shows each. The orphaned worker is the one running `unridden.api.cli`
-  whose PPID is 1 and whose PGID equals its PID. Stop its group with
-  `kill -TERM -- -<pid>`.
+  and holding its lock until it exits. Restart the Mac to stop it.
   A start, stop, unload or switch runs to its end even if the request that
   asked for it is dropped.
 - **One worker per folder.** A running worker holds a lock on the `unridden`
@@ -1839,13 +1833,15 @@ The worker gets a cleared environment that keeps only `PATH`, `HOME`, `USER`,
 variables that point Python at the runtime and CUDA at the device. Each start
 makes a new private folder under `unridden/run/` for the worker's socket and
 its output, `worker.log` (mode 0600), or one under the temporary folder, then
-`/tmp`, when that path is too long for a socket. Inspan keeps a socket path to
+`/tmp`, when that path is too long for a socket or, on a Mac, an ACL on
+`unridden/run` or a folder above it grants anything (a deny-only ACL, like
+the one on a home folder, grants nothing). Inspan keeps a socket path to
 100 bytes, under macOS's limit of 104 and Linux's of 108. On a Mac the
 temporary folder sits deep under `/private/var/folders`, so a long state
 directory there falls through to `/tmp`. Inspan uses one of those folders
 only if it and every folder above it belong to root or your user and either
 have the sticky bit or only their owner can write them, on a Mac carry no
-ACL, and only if the socket path there is short enough; otherwise the start fails and names the
+ACL that grants anything, and only if the socket path there is short enough; otherwise the start fails and names the
 folders, and `TMPDIR` can point at a shorter private one. Its folders there are named
 after the `unridden` folder's real path, so services on different folders
 never clear each other's. The next start removes the previous
