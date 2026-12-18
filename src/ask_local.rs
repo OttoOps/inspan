@@ -61,6 +61,12 @@ const ACTION_WORDS: &[&str] = &[
     "reopen",
     "requeue",
     "rerun",
+    "run",
+    "again",
+    "redo",
+    "rebuild",
+    "recheck",
+    "re-check",
     "restart",
     "resume",
     "retrigger",
@@ -289,17 +295,18 @@ fn starts_a_read(clause: &[String]) -> bool {
 
 /// A request that names an action never counts as a read, whatever the classification says. That covers a known
 /// action verb anywhere, and any sentence or "and"/"then" clause that doesn't open as a question, such as "please
-/// start a fresh CI run". Only the first clause of a sentence that ends in a question mark may open any other way.
+/// start a fresh CI run". Only the request's first clause, when its sentence ends in a question mark, may open any
+/// other way.
 pub fn names_an_action(question: &str) -> bool {
     let verbs =
         question.split(|c: char| !(c.is_alphanumeric() || c == '-')).map(|w| w.trim_matches('-').to_lowercase());
     if verbs.chain(words(question)).any(|w| ACTION_WORDS.contains(&w.as_str())) {
         return true;
     }
-    sentences(question).into_iter().any(|(sentence, asked)| {
+    sentences(question).into_iter().enumerate().any(|(n, (sentence, asked))| {
         let words: Vec<String> = words(&sentence).collect();
         let clauses: Vec<&[String]> = words.split(|w| w == "and" || w == "then").filter(|c| !c.is_empty()).collect();
-        clauses.iter().enumerate().any(|(i, clause)| !(i == 0 && asked) && !starts_a_read(clause))
+        clauses.iter().enumerate().any(|(i, clause)| !(n == 0 && i == 0 && asked) && !starts_a_read(clause))
     })
 }
 
@@ -351,7 +358,8 @@ impl Scope {
 
 const NEGATIONS: &[&str] =
     &["outside", "except", "excluding", "besides", "without", "not", "other", "but", "beyond", "apart"];
-const FILTERS: &[&str] = &["in", "for", "on", "from", "under", "within", "about", "by", "since", "of"];
+const FILTERS: &[&str] =
+    &["in", "for", "on", "from", "under", "within", "about", "by", "since", "of", "or", "nor", "and", "vs", "versus"];
 const DETERMINERS: &[&str] = &[
     "the", "my", "our", "this", "these", "those", "a", "an", "all", "any", "every", "each", "whole", "entire", "more",
     "new", "open",
@@ -478,7 +486,19 @@ pub fn resolve_scope(question: &str, reach: Reach, places: &[Place]) -> Option<S
                             && titles.get(*id).is_some_and(|t| repo_names.contains(&spaced(t)))
                     }) =>
                 {
-                    repo_scope(r)
+                    let said: Vec<String> = words(question).collect();
+                    let says = |w: &[&str]| said.iter().any(|x| w.contains(&x.as_str()));
+                    let shared = places.iter().any(|p| {
+                        p.repo.as_ref() == Some(*r) && p.project.as_ref().is_some_and(|id| !ids.contains(&id))
+                    });
+                    match (says(&["project"]), says(&["repo", "repository"]), ids) {
+                        (true, false, [id]) => {
+                            Some(Scope { repo: None, project: Some((*id).clone()), name: titles.get(*id).cloned() })
+                        }
+                        (false, true, _) => repo_scope(r),
+                        (false, false, _) if !shared => repo_scope(r),
+                        _ => None,
+                    }
                 }
                 _ => None,
             }
@@ -511,8 +531,8 @@ pub enum Checks {
 }
 
 impl Checks {
-    fn of(pr: &Value) -> Checks {
-        match pr["readiness"]["checks"].as_str() {
+    fn of_seen(checks: Option<&str>) -> Checks {
+        match checks {
             Some("failing") => Checks::Failing,
             Some("pending") => Checks::Pending,
             Some("passing") => Checks::Passing,
@@ -595,7 +615,8 @@ fn needs_me(scope: &Scope, f: &Facts) -> Vec<String> {
 }
 
 fn failing_checks(scope: &Scope, f: &Facts) -> Vec<String> {
-    let prs: Vec<&PrFact> = f.prs.iter().filter(|p| scope.holds(&p.place)).collect();
+    let mut listed = BTreeSet::new();
+    let prs: Vec<&PrFact> = f.prs.iter().filter(|p| scope.holds(&p.place) && listed.insert(p.pr.as_str())).collect();
     let at = scope.suffix();
     if prs.is_empty() {
         return vec![format!("No open pull requests on the board{at}.")];
@@ -648,6 +669,7 @@ fn failing_checks(scope: &Scope, f: &Facts) -> Vec<String> {
             plural(pending, "pull request has checks", "pull requests have checks")
         ));
     }
+    lines.push("Only required checks count where the base branch requires some.".into());
     let oldest = prs.iter().filter_map(|p| p.read_mins).reduce(f64::max);
     if let Some(oldest) = oldest {
         lines.push(if oldest > mins {
@@ -756,19 +778,19 @@ impl Wf {
             }
             let Some(url) = pr["url"].as_str() else { return };
             let Some(r) = crate::reconcile::change_refs(url, &forges).into_iter().next() else { return };
-            if !seen.insert((r.key(), r.number)) {
+            if !seen.insert((r.key(), r.number, place.project.clone())) {
                 return;
             }
             let place = Place { repo: Some(r.key()), ..place.clone() };
-            let checks = Checks::of(pr);
-            let read_mins = match checks {
-                Checks::Unknown => None,
-                _ => {
-                    self.store.displayed_pr_seen(&r.key(), r.number).ok().flatten().and_then(|s| self.mins(Some(&s.at)))
-                }
+            let read = self.store.displayed_pr_seen(&r.key(), r.number).ok().flatten().filter(|s| s.state == "OPEN");
+            let (checks, read_mins) = match &read {
+                Some(s) if s.merge_state.is_some() => (Checks::of_seen(s.checks.as_deref()), self.mins(Some(&s.at))),
+                _ => (Checks::Unknown, None),
             };
+            let repo =
+                if r.repo.matches('/').count() > 1 { r.repo.rsplit('/').next().unwrap_or(&r.repo) } else { &r.repo };
             prs.push(PrFact {
-                pr: format!("{}#{}", r.repo, r.number),
+                pr: format!("{repo}#{}", r.number),
                 checks,
                 ticket: ticket.map(String::from),
                 place,
@@ -961,6 +983,7 @@ mod tests {
             "What needs me? Approve the easy ones.",
             "Show failing PRs and run them again",
             "Show failing PRs and retry/re-run them",
+            "Which PRs have failing checks? Can you run them again?",
             "re-run the failing checks",
             "merge whatever is ready",
             "close the stale tickets",
@@ -1000,11 +1023,19 @@ mod tests {
         assert_eq!(resolve_scope("what needs me in the widgets app", Reach::Named, &places), app);
         let same =
             [place("acme/widgets", Some(("p-widgets", "Widgets"))), place("acme/widgets", Some(("p-t", "Tools")))];
+        assert_eq!(resolve_scope("what needs me in widgets", Reach::Named, &same), None, "the repo or its project?");
+        assert_eq!(resolve_scope("what needs me in the widgets repo", Reach::Named, &same), repo("acme/widgets"));
         assert_eq!(
-            resolve_scope("what needs me in widgets", Reach::Named, &same),
-            repo("acme/widgets"),
-            "a project titled like its repository names the repository"
+            resolve_scope("What needs me in the Widgets project?", Reach::Named, &same),
+            Some(Scope { repo: None, project: Some("p-widgets".into()), name: Some("Widgets".into()) })
         );
+        let alone = [place("acme/widgets", Some(("p-widgets", "Widgets")))];
+        assert_eq!(
+            resolve_scope("what needs me in widgets", Reach::Named, &alone),
+            repo("acme/widgets"),
+            "a project titled like its repository, alone on it, names the repository"
+        );
+        assert_eq!(resolve_scope("What needs me in widgets or sprockets?", Reach::Named, &places), None);
         assert_eq!(resolve_scope("what needs me in Widgets or Tools", Reach::Named, &same), None, "two projects");
         assert_eq!(resolve_scope("What needs me outside widgets?", Reach::Named, &places), None, "a negated name");
         assert_eq!(resolve_scope("What needs me in widgets but not gizmo?", Reach::Named, &places), None);
@@ -1128,12 +1159,14 @@ mod tests {
              1. [[pr:acme/widgets#81]], on [[ticket:acme/widgets#12]]\n\
              Check results are unknown for [[pr:acme/widgets#82]]: Inspan can't say whether it has failing checks.\n\
              1 pull request has checks still running.\n\
+             Only required checks count where the base branch requires some.\n\
              Checks were last read 4m ago."
         );
         assert_eq!(
             answer(Intent::FailingChecks, &scoped("acme/gizmo"), &f).unwrap(),
             "No open pull request in acme/gizmo has failing checks.\n\
              1 pull request has checks still running.\n\
+             Only required checks count where the base branch requires some.\n\
              Checks were last read 4m ago."
         );
         let mut unread = fixture();
@@ -1141,7 +1174,8 @@ mod tests {
         assert_eq!(
             answer(Intent::FailingChecks, &Scope::default(), &unread).unwrap(),
             "No failing checks were seen.\n\
-             Check results are unknown for [[pr:acme/widgets#82]]: Inspan can't say whether it has failing checks."
+             Check results are unknown for [[pr:acme/widgets#82]]: Inspan can't say whether it has failing checks.\n\
+             Only required checks count where the base branch requires some."
         );
         let none = Facts { prs: Vec::new(), ..fixture() };
         assert_eq!(

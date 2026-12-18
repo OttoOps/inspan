@@ -1658,7 +1658,8 @@ board's own data, with no T3 thread:
 - which pull requests have failing checks: the open pull requests of open
   tickets, their workers and standalone pull requests whose checks failed at
   the last successful read. Checks means the board's check state: when the
-  base branch requires checks, only required ones count. A pull request inspan
+  base branch requires checks, only required ones count, and the answer says
+  so. A pull request inspan
   has never read checks for is listed as unknown, never as passing. The answer
   gives the age of the oldest successful read among the pull requests it
   covers, so a read that keeps failing, such as one without permission, shows
@@ -1670,7 +1671,8 @@ board's own data, with no T3 thread:
 
 The question may name one repository or project the board knows, such as
 "what needs me in widgets?". A project scope covers only that project, not
-other projects on its repository. inspan sends the decision provider only the
+other projects on its repository. When a project has its repository's name
+and shares the repository with other projects, say "project" or "repo". inspan sends the decision provider only the
 question and a fixed list of these question kinds and scopes, never board
 data, and never logs the question. The answer is built in inspan, recorded in
 Ask history as answered, with no thread link, and settles like any other
@@ -1682,7 +1684,8 @@ beside a read, such as "show failing PRs and retry them", or a sentence or
 "and"/"then" clause that doesn't read as a question, such as "please start a
 fresh CI run"), a question about anything else or several things, an
 uncertain or failed classification, a scope that names no known repository or
-project, several of them, or one negated ("outside widgets"), a
+project, several of them ("widgets or gizmo"), or one negated ("outside
+widgets"), a
 capacity question scoped to one repository (the caps are board-wide), or a
 provider that is `off` or TypeSafe disabled.
 [ADR 0082](https://github.com/OttoOps/inspan/blob/main/docs/adr/0082-answer-common-ask-questions-from-board-data.md)
