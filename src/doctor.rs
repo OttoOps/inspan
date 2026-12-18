@@ -891,11 +891,18 @@ fn unconfirmed(clock: &dyn Clock, p: &Pending) -> Option<f64> {
 fn report_back(store: &Store, dropped: &Pending) -> Result<Option<i64>> {
     let Some(issue) = dropped.identity.issue.as_deref().and_then(parse_github_issue_only) else { return Ok(None) };
     let key = issue_key(&issue);
-    let names = |raw: Option<&str>| raw.and_then(parse_github_issue_only).is_some_and(|i| issue_key(&i) == key);
+    let node = dropped.identity.issue_node.as_deref();
+    let same = |raw: Option<&str>, other_node: Option<&str>| {
+        raw.and_then(parse_github_issue_only).is_some_and(|i| issue_key(&i) == key)
+            && !node.zip(other_node).is_some_and(|(a, b)| a != b)
+    };
     let pending = store.pending_all()?;
     let links = store.children(BOARD, true)?;
-    let held = pending.iter().filter(|p| p.parent == BOARD).any(|p| names(p.identity.issue.as_deref()))
-        || links.iter().any(|l| names(l.identity.issue.as_deref()));
+    let held = pending
+        .iter()
+        .filter(|p| p.parent == BOARD)
+        .any(|p| same(p.identity.issue.as_deref(), p.identity.issue_node.as_deref()))
+        || links.iter().any(|l| same(l.identity.issue.as_deref(), l.identity.issue_node.as_deref()));
     if held {
         return Ok(None);
     }

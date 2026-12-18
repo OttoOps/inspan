@@ -625,6 +625,7 @@ export function NewIssues() {
   const held = useRef<Held | null>(null);
   const scroll = usePaneScroll(`new:scroll:${dismissed ? "dismissed" : "new"}`);
   const doneWord = useRef(new Map<string, string>());
+  const landedDismissed = useRef(new Set<string>());
   const [pointerIn, setPointerIn] = useState(false);
   const [focusIn, setFocusIn] = useState(false);
 
@@ -733,6 +734,21 @@ export function NewIssues() {
       const nextRestore = prune(prev.restore, goneById);
       return nextDismiss === prev.dismiss && nextRestore === prev.restore ? prev : { dismiss: nextDismiss, restore: nextRestore };
     });
+    setBatchDone((prev) => {
+      if (!prev) {
+        landedDismissed.current.clear();
+        return null;
+      }
+      for (const item of prev.items) {
+        if (goneById.has(item.id)) landedDismissed.current.add(item.id);
+      }
+      const still = prev.items.filter((item) => goneById.has(item.id) || !landedDismissed.current.has(item.id));
+      if (still.length === prev.items.length) return prev;
+      for (const id of [...landedDismissed.current]) {
+        if (!still.some((item) => item.id === id)) landedDismissed.current.delete(id);
+      }
+      return still.length ? { ...prev, items: still } : null;
+    });
   }, [nowById, openById, goneById]);
 
   const toggleSelect = useCallback((id: string) => {
@@ -836,6 +852,7 @@ export function NewIssues() {
       });
       if (step === "dismiss") {
         if (succeeded.length) {
+          for (const s of succeeded) landedDismissed.current.delete(s.id);
           setBatchDone((prev) => ({
             step: "dismiss",
             items: opts?.mergeDone && prev ? mergeBatchItems(prev.items, succeeded) : succeeded,

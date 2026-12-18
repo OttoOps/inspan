@@ -6699,7 +6699,7 @@ impl Wf {
     fn report_seq_to_restore(&self, p: &Pending) -> Option<i64> {
         let seq = p.launch.new_issue_seq?;
         if let Some(slug) = p.identity.issue.as_deref()
-            && self.slug_held_elsewhere(p, slug).unwrap_or(true)
+            && self.issue_held_elsewhere(p, slug).unwrap_or(true)
         {
             return None;
         }

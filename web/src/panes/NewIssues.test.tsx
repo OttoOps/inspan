@@ -1210,5 +1210,52 @@ describe("Triage pane", () => {
       finishLaunch({ ok: true });
       await settle();
     });
+
+    it("prunes items restored by another session from the immediate Restore bar", async () => {
+      const calls: Array<{ id: string; step: string }> = [];
+      const base = issues({ rev: 1 });
+      const { user, push } = await mount(base, async (id, step) => {
+        calls.push({ id, step });
+        return { ok: true };
+      });
+
+      await user.click(within(row("n1")).getByRole("checkbox", { name: "Select widgets#21" }));
+      await user.click(within(row("n2")).getByRole("checkbox", { name: "Select widgets#22" }));
+      await user.click(screen.getByRole("button", { name: "Dismiss 2 selected reports locally" }));
+      await waitFor(() => expect(screen.getByRole("button", { name: "Restore 2" })).toBeInTheDocument());
+
+      // Dismissal lands on the board.
+      const n1 = base.newIssues[0]!;
+      const n2 = base.newIssues[1]!;
+      const n3 = base.newIssues[2]!;
+      push(
+        issues({
+          rev: 2,
+          newIssues: [n3],
+          dismissedIssues: [
+            { ...n1, dismissed: true, dismissedAt: "2026-12-01T10:50:00Z", disposition: "dismissed", reason: "dismissed" },
+            { ...n2, dismissed: true, dismissedAt: "2026-12-01T10:50:00Z", disposition: "dismissed", reason: "dismissed" },
+            ...base.dismissedIssues,
+          ],
+        }),
+      );
+      await waitFor(() => expect(screen.getByRole("button", { name: "Restore 2" })).toBeInTheDocument());
+
+      // Another session restores n1; immediate Restore drops to Restore 1 and only restores n2.
+      push(
+        issues({
+          rev: 3,
+          newIssues: [n1, n3],
+          dismissedIssues: [
+            { ...n2, dismissed: true, dismissedAt: "2026-12-01T10:50:00Z", disposition: "dismissed", reason: "dismissed" },
+            ...base.dismissedIssues,
+          ],
+        }),
+      );
+      await waitFor(() => expect(screen.getByRole("button", { name: "Restore 1" })).toBeInTheDocument());
+
+      await user.click(screen.getByRole("button", { name: "Restore 1" }));
+      await waitFor(() => expect(calls.filter((c) => c.step === "restore")).toEqual([{ id: "n2", step: "restore" }]));
+    });
   });
 });

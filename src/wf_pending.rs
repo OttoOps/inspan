@@ -57,7 +57,7 @@ impl Wf {
         }
         let slug = p.identity.issue.as_deref()?;
         let issue = parse_github_issue_only(slug)?;
-        match self.slug_held_elsewhere(p, slug) {
+        match self.issue_held_elsewhere(p, slug) {
             Ok(false) => {}
             Ok(true) => return None,
             Err(e) => {
@@ -174,6 +174,21 @@ impl Wf {
                 Ok(None)
             }
         }
+    }
+
+    pub(crate) fn issue_held_elsewhere(&self, row: &Pending, slug: &str) -> Result<bool> {
+        let node = row.identity.issue_node.as_deref();
+        let same = |other_slug: Option<&str>, other_node: Option<&str>| {
+            other_slug.is_some_and(|i| self.same_issue_slug(i, slug))
+                && !node.zip(other_node).is_some_and(|(a, b)| a != b)
+        };
+        let links = self.store.children(BOARD, true)?;
+        let pending = self.store.pending_all()?;
+        let mut others = pending.iter().filter(|p| p.parent == BOARD && p.launch_id != row.launch_id);
+        let claims = self.claimed_launches(&[]);
+        Ok(links.iter().any(|l| same(l.identity.issue.as_deref(), l.identity.issue_node.as_deref()))
+            || others.any(|p| same(p.identity.issue.as_deref(), p.identity.issue_node.as_deref()))
+            || claims.iter().any(|c| same(Some(c.issue.as_str()), c.node.as_deref())))
     }
 
     pub(crate) fn slug_held_elsewhere(&self, row: &Pending, slug: &str) -> Result<bool> {
