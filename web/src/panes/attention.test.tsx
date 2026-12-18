@@ -251,12 +251,28 @@ describe("investigation evidence beside snoozes and held replies", () => {
     expect(state([{ thread: "w-12", label: "widgets#12 PR 1/2", status: "waiting" }, { thread: "w-12b", label: "widgets#12 PR 2/2", status: "waiting" }])).toBe("advancing");
   });
 
+  it("keeps a worker's own card explaining its wait when a filter hides that card", () => {
+    const tix = [
+      ticket(100, { isEpicWatcher: true, lastProgressAt: minsAgo(300) }),
+      ticket(12, { parentIssue: "acme/widgets#100", lastProgressAt: minsAgo(300), workers: [{ thread: "w-12", label: "widgets#12 PR 1/2", status: "waiting" }, { thread: "w-12b", label: "widgets#12 PR 2/2", status: "waiting" }] }),
+    ];
+    const gate = card({ id: "d1", token: "tok-d1", kind: "gate", label: "widgets#12", ticket: "th-12", text: "Merge PR 2/2?", worker: { thread: "w-12b", label: "widgets#12 PR 2/2", link: null, gate: "approval" } });
+    const fx = new FlowIndex(null);
+    const a = attentionOf([eu, gate], NOW);
+    const d = dispatchOf(tix, [eu, gate], fx, { stallThresholdMins: 120, now: NOW, attention: visibleAttention(a, (c) => c.id !== "d1") });
+    expect(healthOf(group(d, RELEASE), healthCtx(d, fx, 120, NOW)).state).toBe("snoozed");
+  });
+
   it("reads an initiative whose only launch offer is snoozed as Snoozed, not Needs you", () => {
     const offer = card({ id: "c9", ticket: null, label: null, text: "Launch widgets#14?", options: ["launch"], snoozedUntil: at(NOW + HOUR), flow: { repo: "acme/widgets", number: 14, label: "widgets#14", url: "", title: "", key: "acme/widgets#14" } });
     const fx = new FlowIndex(flowWith([rollup("run-1")], [node(12, "run-1", { ticket: { thread: "th-12", link: null, status: "idle" } }), node(14, "run-1", { ticket: null })]));
     const d = dispatchOf([ticket(12)], [offer], fx, { stallThresholdMins: 120, now: NOW });
     expect(healthOf(group(d, "run-1"), healthCtx(d, fx, 120, NOW)).state).toBe("snoozed");
     expect(initRows(d, healthCtx(d, fx, 120, NOW)).find((x) => x.id === "run-1")?.aside.text).toContain("1 snoozed");
+    const edge = (from: number) => ({ toInitiativeId: "run-1", fromIssue: `acme/widgets#${from}`, toIssue: "acme/widgets#12" });
+    const held = new FlowIndex(flowWith([rollup("run-1"), rollup("run-0", { crossGroupEdgesOut: [edge(5), edge(6)] })], [node(12, "run-1", { ticket: { thread: "th-12", link: null, status: "idle" } }), node(14, "run-1", { ticket: null })]));
+    const dh = dispatchOf([ticket(12)], [offer], held, { stallThresholdMins: 120, now: NOW });
+    expect(initRows(dh, healthCtx(dh, held, 120, NOW)).find((x) => x.id === "run-1")?.aside.text).toMatch(/^1 snoozed · /);
     expect(healthOf(group(d, "run-1"), healthCtx(dispatchOf([ticket(12)], [offer], fx, { stallThresholdMins: 120, now: NOW + HOUR }), fx, 120, NOW + HOUR)).state).toBe("needs_you");
   });
 });

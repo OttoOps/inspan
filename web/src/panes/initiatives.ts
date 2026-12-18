@@ -198,7 +198,7 @@ function attentionOf(g: TicketGroup, health: Health, ctx: InitContext, asks: rea
   }
   const listed = new Set(snoozedOf(g).map(cardKey));
   const waits = listed.size + offersOf(g, ctx, ctx.snoozed ?? []).filter((c) => !listed.has(cardKey(c))).length;
-  if (waits) facts.push(`${waits} snoozed`);
+  if (waits) facts[health.state === "snoozed" ? "unshift" : "push"](`${waits} snoozed`);
   if (health.state !== "stalled") {
     for (const r of g.rows) {
       if (r.watcher || (r.st !== "idle" && r.st !== "pause") || r.cards.length || r.pending.length || r.snoozed.length) continue;
