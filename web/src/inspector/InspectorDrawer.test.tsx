@@ -948,13 +948,30 @@ describe("Inspector drawer on a new issue", () => {
     await user.click(within(drawer()).getByRole("button", { name: "Relaunch acme/widgets#22" }));
     await user.click(within(drawer()).getByRole("button", { name: "Confirm relaunch acme/widgets#22" }));
     await settle();
-    expect(api.newIssue).toHaveBeenCalledWith("n2", "launch");
+    expect(api.newIssue).toHaveBeenCalledWith("n2", "launch", { target: "acme/widgets#22", nodeId: null, relaunch: true });
 
     await user.click(within(drawer()).getByRole("button", { name: /Follow work for widgets#22/ }));
     expect(within(drawer()).getByRole("heading", { level: 2 })).toHaveTextContent("Ticket 12");
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByRole("button", { name: "open n2" })).toHaveFocus();
+  });
+
+  it("invalidates a prepared Relaunch and disables actions when the report disappears from Triage", async () => {
+    const { user, api, push } = await mountWithComposer(state(), openers);
+    await user.click(screen.getByRole("button", { name: "open n2" }));
+    await user.click(within(drawer()).getByRole("button", { name: "Relaunch acme/widgets#22" }));
+    expect(within(drawer()).getByRole("button", { name: "Confirm relaunch acme/widgets#22" })).toBeInTheDocument();
+
+    // Report leaves the board (e.g. another session launched it); inspector keeps last snapshot as gone.
+    await push(boardState(state({ newIssues: [fresh] })));
+    expect(within(drawer()).queryByRole("button", { name: /^Confirm relaunch/ })).toBeNull();
+    expect(within(drawer()).getByText(/Relaunch stopped: acme\/widgets#22 is no longer in Triage\./)).toBeInTheDocument();
+    const relaunch = within(drawer()).getByRole("button", { name: "Relaunch acme/widgets#22" });
+    expect(relaunch).toHaveAttribute("aria-disabled", "true");
+    await user.click(relaunch);
+    expect(within(drawer()).queryByRole("button", { name: /^Confirm relaunch/ })).toBeNull();
+    expect(api.newIssue).not.toHaveBeenCalled();
   });
 
   it("withholds Relaunch when an ended-coverage or unverified issue lacks a current open GitHub check", async () => {

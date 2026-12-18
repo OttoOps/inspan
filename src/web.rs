@@ -1693,8 +1693,16 @@ async fn post_flow_triage_dismiss(State(web): State<Web>, Path(id): Path<String>
     }
 }
 
-async fn launch_new_issue(State(web): State<Web>, Path(id): Path<String>) -> Response {
-    match web.app.wf.launch_new_issue(&id).await {
+async fn launch_new_issue(State(web): State<Web>, Path(id): Path<String>, raw: Bytes) -> Response {
+    let confirm: crate::issues::LaunchNewIssueConfirm = if raw.is_empty() {
+        Default::default()
+    } else {
+        match body(&raw) {
+            Ok(b) => b,
+            Err(e) => return error(StatusCode::BAD_REQUEST, e),
+        }
+    };
+    match web.app.wf.launch_new_issue_with(&id, confirm).await {
         Ok(v) => json_ok(StatusCode::OK, v),
         Err(e) => failed(&web.app, e),
     }

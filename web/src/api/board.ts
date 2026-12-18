@@ -71,6 +71,12 @@ export function launchAgainFailed(label: string, r: LaunchReply | null): string 
 
 export type IssueStep = "launch" | "dismiss" | "restore";
 
+export interface IssueLaunchConfirm {
+  target?: string;
+  nodeId?: string | null;
+  relaunch?: boolean;
+}
+
 export interface IssueReply {
   ok?: boolean;
   error?: string | null;
@@ -357,7 +363,7 @@ export interface BoardApi {
   settleAsk(id: string, settled: boolean): Promise<unknown>;
   settleDone(): Promise<unknown>;
   pendingLaunch(label: string, step: LaunchStep, launchId: string): Promise<LaunchReply>;
-  newIssue(id: string, step: IssueStep): Promise<IssueReply>;
+  newIssue(id: string, step: IssueStep, confirm?: IssueLaunchConfirm): Promise<IssueReply>;
   putContext(id: string, body: ContextBody): Promise<ContextSaved>;
   deleteContext(id: string): Promise<ContextDeleted>;
   launch(issues: LaunchItem[], modelOverrides?: ModelOverrides): Promise<LaunchResults>;
@@ -430,7 +436,7 @@ export function createBoardApi(http: HttpClient): BoardApi {
     settleDone: () => http.request("POST", "/api/settle-done", { body: {} }),
     pendingLaunch: (label, step, launchId) =>
       http.request("POST", `/api/pending/${encodeURIComponent(label)}/${step}`, { body: { launchId } }),
-    newIssue: (id, step) => http.request<IssueReply>("POST", `/api/new-issues/${encodeURIComponent(id)}/${step}`, { body: {} }),
+    newIssue: (id, step, confirm) => http.request<IssueReply>("POST", `/api/new-issues/${encodeURIComponent(id)}/${step}`, { body: confirm ?? {} }),
     putContext: (id, body) => http.request<ContextSaved>("PUT", contextPath(id), { body }),
     deleteContext: (id) => http.request<ContextDeleted>("DELETE", contextPath(id)),
     launch: (issues, modelOverrides) => http.request<LaunchResults>("POST", "/api/launch", { body: modelOverrides ? { issues, modelOverrides } : { issues } }),

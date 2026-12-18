@@ -600,7 +600,7 @@ export function NewIssues() {
   const [said, setSaid] = useState("");
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
   const [batchBusy, setBatchBusy] = useState(false);
-  const [batchFail, setBatchFail] = useState<BatchFailState | null>(null);
+  const [batchFails, setBatchFails] = useState<{ dismiss: BatchFailState | null; restore: BatchFailState | null }>({ dismiss: null, restore: null });
   const [batchDone, setBatchDone] = useState<BatchDoneState | null>(null);
   const toHop = useRouteGo();
   const pane = useRef<HTMLDivElement>(null);
@@ -707,7 +707,10 @@ export function NewIssues() {
   const eligibleSelected = visibleSelected.filter((i) => !busy.includes(actKey(i.id, batchStep)));
   const busySelectedCount = visibleSelected.length - eligibleSelected.length;
   const hiddenSelectedCount = [...selected].filter((id) => !shownIds.has(id) && nowById.has(id)).length;
-  const failedIds = useMemo(() => new Set(batchFail?.failed.map((f) => f.id) ?? []), [batchFail]);
+  const failedIds = useMemo(
+    () => new Set((dismissed ? batchFails.restore : batchFails.dismiss)?.failed.map((f) => f.id) ?? []),
+    [batchFails, dismissed],
+  );
 
   useEffect(() => {
     setSelected((prev) => {
@@ -719,12 +722,16 @@ export function NewIssues() {
       }
       return changed ? next : prev;
     });
-    setBatchFail((prev) => {
-      if (!prev) return null;
-      const source = prev.step === "restore" ? goneById : openById;
-      const still = prev.failed.filter((f) => source.has(f.id));
-      if (still.length === prev.failed.length) return prev;
-      return still.length ? { ...prev, failed: still } : null;
+    setBatchFails((prev) => {
+      const prune = (entry: BatchFailState | null, source: ReadonlyMap<string, NewIssueView>): BatchFailState | null => {
+        if (!entry) return null;
+        const still = entry.failed.filter((f) => source.has(f.id));
+        if (still.length === entry.failed.length) return entry;
+        return still.length ? { ...entry, failed: still } : null;
+      };
+      const nextDismiss = prune(prev.dismiss, openById);
+      const nextRestore = prune(prev.restore, goneById);
+      return nextDismiss === prev.dismiss && nextRestore === prev.restore ? prev : { dismiss: nextDismiss, restore: nextRestore };
     });
   }, [nowById, openById, goneById]);
 
@@ -762,10 +769,15 @@ export function NewIssues() {
             next.delete(i.id);
             return next;
           });
-          setBatchFail((prev) => {
-            if (!prev) return null;
-            const still = prev.failed.filter((f) => f.id !== i.id);
-            return still.length ? { ...prev, failed: still } : null;
+          setBatchFails((prev) => {
+            const drop = (entry: BatchFailState | null): BatchFailState | null => {
+              if (!entry) return null;
+              const still = entry.failed.filter((f) => f.id !== i.id);
+              return still.length === entry.failed.length ? entry : still.length ? { ...entry, failed: still } : null;
+            };
+            const nextDismiss = step === "dismiss" ? drop(prev.dismiss) : prev.dismiss;
+            const nextRestore = step === "restore" ? drop(prev.restore) : prev.restore;
+            return nextDismiss === prev.dismiss && nextRestore === prev.restore ? prev : { dismiss: nextDismiss, restore: nextRestore };
           });
           if (step === "restore") {
             setBatchDone((prev) => {
@@ -839,9 +851,12 @@ export function NewIssues() {
         });
       }
       setBatchBusy(false);
-      const keepFocus = fromPane || !document.activeElement || document.activeElement === document.body || !!pane.current?.contains(document.activeElement);
+      const activeNow = document.activeElement;
+      const focusLostToBody = !activeNow || activeNow === document.body;
+      const focusStillInPane = !!pane.current?.contains(activeNow);
+      const keepFocus = focusStillInPane || (fromPane && focusLostToBody);
       if (failed.length) {
-        setBatchFail({ step, ok: succeeded.length, total: runnable.length, failed });
+        setBatchFails((prev) => ({ ...prev, [step]: { step, ok: succeeded.length, total: runnable.length, failed } }));
         if (keepFocus) batchFocus.current = "fail";
         const verb = step === "dismiss" ? "Dismissed" : "Restored";
         const msg = succeeded.length
@@ -849,7 +864,7 @@ export function NewIssues() {
           : `Could not ${step} ${plural(failed.length, "report")}. Failed items remain actionable.`;
         setSaid(msg);
       } else {
-        setBatchFail(null);
+        setBatchFails((prev) => (prev[step] ? { ...prev, [step]: null } : prev));
         if (step === "dismiss") {
           if (keepFocus) batchFocus.current = "done";
           setSaid(`Dismissed ${plural(succeeded.length, "report")} locally. GitHub issues were not changed.`);
@@ -867,7 +882,7 @@ export function NewIssues() {
       flipFocus.current = !!pane.current?.contains(document.activeElement);
       spot.current = null;
       setSelected(new Set());
-      setBatchFail(null);
+      setBatchFails({ dismiss: null, restore: null });
       setBatchDone(null);
       setDismissed(next);
       setSaid(next ? "Showing dismissed issues." : "Showing triage.");
@@ -899,7 +914,7 @@ export function NewIssues() {
     if (board && dismissed && !gone.length && !(pointerIn || focusIn)) {
       flipFocus.current = !!pane.current?.contains(document.activeElement) || document.activeElement === document.body;
       setSelected(new Set());
-      setBatchFail(null);
+      setBatchFails({ dismiss: null, restore: null });
       setDismissed(false);
     }
   }, [board, dismissed, gone.length, pointerIn, focusIn, setDismissed]);
@@ -1033,7 +1048,7 @@ export function NewIssues() {
     if (v === show) return;
     spot.current = null;
     setSelected(new Set());
-    setBatchFail(null);
+    setBatchFails({ dismiss: null, restore: null });
     setBatchDone(null);
     setShowMem(v);
     setSaid(`Showing ${SHOW_HEADING[v].toLowerCase()}.`);
@@ -1082,9 +1097,9 @@ export function NewIssues() {
   const scopeLine = scopeParts.join(" · ");
 
   const moreText = !arrived
-    ? "1 new"
+    ? "99 changes"
     : waitingLive.length && waitingEntered
-      ? `${waitingLive.length} new, ${waitingEntered} updated`
+      ? `${arrived} changes`
       : waitingLive.length
         ? `${waitingLive.length} new`
         : `${waitingEntered} updated`;
@@ -1095,7 +1110,8 @@ export function NewIssues() {
       : waitingLive.length
         ? `Show ${plural(waitingLive.length, "live arrival")} in ${heading}`
         : `Show ${plural(waitingEntered, "updated report")} in ${heading}`;
-  const hasBars = Boolean(scopeLine || visibleSelected.length || batchDone || batchFail || err);
+  const activeFails = [batchFails.dismiss, batchFails.restore].filter((x): x is BatchFailState => x !== null);
+  const hasBars = Boolean(scopeLine || visibleSelected.length || batchDone || activeFails.length || err);
 
   const empty = dismissed
     ? gone.length
@@ -1254,16 +1270,16 @@ export function NewIssues() {
               </span>
             </div>
           ) : null}
-          {batchFail ? (
-            <div className="ni-err ni-batch-err" role="alert">
+          {activeFails.map((fail) => (
+            <div key={fail.step} className="ni-err ni-batch-err" role="alert">
               <div className="ni-err-body">
                 <span className="ni-err-text">
-                  {batchFail.ok
-                    ? `${batchFail.step === "dismiss" ? "Dismissed" : "Restored"} ${batchFail.ok} of ${batchFail.total} locally. ${plural(batchFail.failed.length, "report")} failed and stayed actionable:`
-                    : `Could not ${batchFail.step} ${plural(batchFail.failed.length, "report")}. Failed items remain actionable:`}
+                  {fail.ok
+                    ? `${fail.step === "dismiss" ? "Dismissed" : "Restored"} ${fail.ok} of ${fail.total} locally. ${plural(fail.failed.length, "report")} failed and stayed actionable:`
+                    : `Could not ${fail.step} ${plural(fail.failed.length, "report")}. Failed items remain actionable:`}
                 </span>
                 <ul className="ni-err-list">
-                  {batchFail.failed.map((f) => (
+                  {fail.failed.map((f) => (
                     <li key={f.id}>
                       <span className="ni-err-id">{f.label}</span>: {f.error}
                     </li>
@@ -1277,13 +1293,13 @@ export function NewIssues() {
                   disabled={batchBusy}
                   onClick={() =>
                     void runBatch(
-                      batchFail.step,
-                      batchFail.failed.map((f) => ({ id: f.id, label: f.label })),
-                      { mergeDone: batchFail.step === "dismiss" },
+                      fail.step,
+                      fail.failed.map((f) => ({ id: f.id, label: f.label })),
+                      { mergeDone: fail.step === "dismiss" },
                     )
                   }
                 >
-                  {`Retry failed (${batchFail.failed.length})`}
+                  {`Retry failed (${fail.failed.length})`}
                 </button>
                 <button
                   type="button"
@@ -1291,14 +1307,14 @@ export function NewIssues() {
                   data-quiet=""
                   onClick={() => {
                     if (pane.current?.contains(document.activeElement) && document.activeElement?.closest(".ni-batch-err")) batchFocus.current = "list";
-                    setBatchFail(null);
+                    setBatchFails((prev) => ({ ...prev, [fail.step]: null }));
                   }}
                 >
                   Close
                 </button>
               </span>
             </div>
-          ) : null}
+          ))}
           {err ? <ErrStrip text={err} back={errBack} onClose={() => setErr(null)} /> : null}
         </div>
       ) : null}

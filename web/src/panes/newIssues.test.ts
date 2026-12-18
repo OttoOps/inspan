@@ -232,4 +232,31 @@ describe("newDesc", () => {
     }
     for (const text of ["acme/gizmo#21", "https://github.com/acme/widgets/issues/22"]) expect(matches(newDesc(i), q(text), known)).toBe(false);
   });
+
+  it("renders closed and ended standalone PR covers honestly while preserving View PR evidence", () => {
+    const closedPr = newIssue("n9", "acme/widgets", 45, {
+      disposition: "closed",
+      reason: "closed",
+      why: "Closed on GitHub.",
+      coveredBy: [
+        {
+          kind: "pr",
+          ticket: "",
+          ticketThread: "",
+          worker: "",
+          thread: "mcp:solo",
+          link: null,
+          status: null,
+          pr: { number: 10, url: "https://github.com/acme/widgets/pull/10", state: "closed" },
+        },
+      ],
+    });
+    expect(coverOf(closedPr.coveredBy[0]!)).toEqual({ mark: "pr-closed", word: "PR #10 closed", said: "PR #10 closed unmerged" });
+    expect(newLabels(closedPr)).toMatchObject({
+      primary: "route",
+      canLaunch: false,
+      canRelaunch: false,
+      route: { word: "View PR #10", href: "https://github.com/acme/widgets/pull/10" },
+    });
+  });
 });

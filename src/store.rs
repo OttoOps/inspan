@@ -671,6 +671,8 @@ pub struct AfterLaunch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub new_issue: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_issue_seq: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status_node: Option<String>,
@@ -1023,20 +1025,26 @@ fn restore_launched_in(tx: &Connection, key: &str, node: Option<&str>, which: La
         Launched::FirstOf => (false, "ASC"),
         Launched::LastOf => (true, "DESC"),
     };
-    let row: Option<i64> = tx
+    let row: Option<(i64, String)> = tx
         .query_row(
             &format!(
-                "SELECT rowid FROM launched_reports
-                 WHERE (key = ?1 OR substr(key, 1, length(?1) + 2) = ?1 || ' n')
-                   AND (?2 IS NULL OR json_extract(data, '$.github.nodeId') = ?2
-                        OR (?3 AND json_extract(data, '$.github.nodeId') IS NULL))
+                "SELECT rowid, key FROM launched_reports
+                 WHERE (
+                         (key = ?1 OR substr(key, 1, length(?1) + 2) = ?1 || ' n')
+                         AND (?2 IS NULL OR json_extract(data, '$.github.nodeId') = ?2
+                              OR (?3 AND json_extract(data, '$.github.nodeId') IS NULL))
+                       )
+                    OR (?2 IS NOT NULL AND json_extract(data, '$.github.nodeId') = ?2)
                  ORDER BY rowid {order} LIMIT 1"
             ),
             params![key, node, unverified],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?;
-    row.map_or(Ok(None), |row| restore_launched_row(tx, key, row))
+    row.map_or(Ok(None), |(row, stored_key)| {
+        let base_key = stored_key.split(" n").next().unwrap_or(key);
+        restore_launched_row(tx, base_key, row)
+    })
 }
 
 fn restore_launched_row(tx: &Connection, key: &str, row: i64) -> Result<Option<i64>> {
@@ -5498,6 +5506,21 @@ impl Store {
             [key],
         )?;
         let n = tx.execute("DELETE FROM new_issues WHERE key = ?1", [key])?;
+        self.commit(tx)?;
+        Ok(n > 0)
+    }
+
+    pub fn new_issue_launch_seq(&self, seq: i64) -> Result<bool> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        tx.execute(
+            "INSERT OR REPLACE INTO launched_reports (key, data, seq)
+             SELECT CASE WHEN EXISTS (SELECT 1 FROM launched_reports l WHERE l.key = n.key)
+                         THEN n.key || ' n' || n.seq ELSE n.key END, n.data, n.seq
+             FROM new_issues n WHERE n.seq = ?1",
+            [seq],
+        )?;
+        let n = tx.execute("DELETE FROM new_issues WHERE seq = ?1", [seq])?;
         self.commit(tx)?;
         Ok(n > 0)
     }

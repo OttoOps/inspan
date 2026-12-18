@@ -1592,6 +1592,8 @@ pub(crate) struct Prelaunch<'a> {
     flow: bool,
     swap: Option<&'a Swap>,
     run_cap: Option<RunCap>,
+    new_issue_seq: Option<i64>,
+    require_open: bool,
 }
 
 pub(crate) struct RunCap {
@@ -1602,7 +1604,20 @@ pub(crate) struct RunCap {
 
 impl<'a> Prelaunch<'a> {
     pub(crate) fn new(claim: Option<LaunchClaim<'a>>, epic: Option<EpicLaunch>) -> Prelaunch<'a> {
-        Prelaunch { claim, epic, flow: false, swap: None, models: ModelOverrides::default(), run_cap: None }
+        Prelaunch {
+            claim,
+            epic,
+            flow: false,
+            swap: None,
+            models: ModelOverrides::default(),
+            run_cap: None,
+            new_issue_seq: None,
+            require_open: false,
+        }
+    }
+
+    pub(crate) fn for_report(self, seq: i64, require_open: bool) -> Self {
+        Self { new_issue_seq: Some(seq), require_open, ..self }
     }
 
     pub(crate) fn flow(claim: Option<LaunchClaim<'a>>, epic: Option<EpicLaunch>) -> Prelaunch<'a> {
@@ -4516,6 +4531,27 @@ impl Wf {
         .await
     }
 
+    pub(crate) async fn launch_ticket_for_report(
+        &self,
+        a: LaunchArgs,
+        new_issue_seq: i64,
+        require_open: bool,
+    ) -> Result<Value> {
+        self.detached("launchTicket", move |me| async move {
+            let claim = me.claim_launch(&a.issue, a.node.as_deref()).await?;
+            let epic = match &claim {
+                Some(c) => Box::pin(c.preview()).await,
+                None => None,
+            };
+            let _flow = me.flow_lock.lock().await;
+            let pre = Prelaunch::new(claim, epic).for_report(new_issue_seq, require_open);
+            let (mut out, moved) = Box::pin(me.launch_unlocked(a, pre)).await?;
+            me.move_launched_status(&mut out, moved).await;
+            Ok(out)
+        })
+        .await
+    }
+
     pub fn set_epic_preview_budget(&self, budget: Duration) {
         self.epic_preview_ms.store(u64::try_from(budget.as_millis()).unwrap_or(u64::MAX), Ordering::Relaxed);
     }
@@ -4602,10 +4638,22 @@ impl Wf {
         }
     }
 
-    pub(crate) async fn node_left_slug(&self, slug: &str, node: &str) -> Option<String> {
-        match self.check_node_at_slug(slug, node).await {
-            NodeAtSlug::Same => None,
-            NodeAtSlug::Moved(why) | NodeAtSlug::Unknown(why) => Some(why),
+    async fn check_launch_target(&self, slug: &str, node: Option<&str>, require_open: bool) -> Option<(String, bool)> {
+        let issue = parse_github_issue_only(slug)?;
+        let (owner, repo, number) = issue.github_parts()?;
+        match crate::github::read_issue_node(&*self.github, owner, repo, number).await {
+            Ok(now) => {
+                if let Some(expected) = node
+                    && now.id != expected
+                {
+                    return Some((format!("{slug} now points at another issue"), true));
+                }
+                if require_open && now.closed {
+                    return Some((format!("{slug} was confirmed closed on GitHub"), false));
+                }
+                None
+            }
+            Err(e) => Some((format!("reading {slug} from GitHub failed ({})", e.message), true)),
         }
     }
 
@@ -4743,15 +4791,16 @@ impl Wf {
                 return self.launch_failed(&err_label, &format!("Cannot launch {err_label}: {e:#}")).map(|v| (v, None));
             }
         };
-        if let Some(node) = identity.issue_node.as_deref()
-            && let Some(why) = self.node_left_slug(&issue.slug(), node).await
+        if (identity.issue_node.is_some() || pre.require_open)
+            && let Some((why, node_moved)) =
+                self.check_launch_target(&issue.slug(), identity.issue_node.as_deref(), pre.require_open).await
         {
             tracing::warn!(label = %err_label, "launch of {err_label} stopped: {why}; retryable");
             return Ok((
                 json!({
                     "ok": false,
                     "retryable": true,
-                    "nodeMoved": true,
+                    "nodeMoved": node_moved,
                     "label": err_label,
                     "error": format!("Cannot launch {err_label}: {why} since it was picked, so nothing launched"),
                 }),
@@ -4828,7 +4877,8 @@ impl Wf {
         let status_node = moved.as_ref().and(identity.issue_node.clone());
         let after = AfterLaunch {
             epic_offer: epic_offer.clone(),
-            new_issue: (issue.tracker == Tracker::Github).then(|| issue_key(&issue)),
+            new_issue: (pre.new_issue_seq.is_none() && issue.tracker == Tracker::Github).then(|| issue_key(&issue)),
+            new_issue_seq: pre.new_issue_seq,
             status: moved.clone(),
             status_node: status_node.clone(),
             ..Default::default()
@@ -4857,7 +4907,12 @@ impl Wf {
             }
             _ => {}
         }
-        if let Some(key) = &after.new_issue
+        if let Some(seq) = after.new_issue_seq {
+            if let Err(e) = self.store.new_issue_launch_seq(seq) {
+                steps.left.new_issue_seq = Some(seq);
+                tracing::warn!("{label} launched, but taking report n{seq} off the new issues failed: {e:#}");
+            }
+        } else if let Some(key) = &after.new_issue
             && let Err(e) = self.store.new_issue_launch(key)
         {
             steps.left.new_issue = Some(key.clone());
@@ -5811,7 +5866,12 @@ impl Wf {
             left.epic_offer = Some(offer.clone());
             tracing::warn!("{label} launched, but offering its run preview failed: {e:#}");
         }
-        if let Some(key) = &after.new_issue
+        if let Some(seq) = after.new_issue_seq {
+            if let Err(e) = self.store.new_issue_launch_seq(seq) {
+                left.new_issue_seq = Some(seq);
+                tracing::warn!("{label} launched, but taking report n{seq} off the new issues failed: {e:#}");
+            }
+        } else if let Some(key) = &after.new_issue
             && let Err(e) = self.store.new_issue_launch(key)
         {
             left.new_issue = Some(key.clone());
