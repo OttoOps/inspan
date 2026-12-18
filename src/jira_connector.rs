@@ -18,8 +18,6 @@ pub const ATLASSIAN_GATEWAY: &str = "api.atlassian.com/ex/jira/";
 pub const MAX_ANSWER: usize = 1 << 20;
 pub const MAX_PENDING: usize = MAX_CACHED;
 pub const ANSWER_FRESH: Duration = Duration::from_secs(5 * 60);
-pub const CLOUD_RECHECK: Duration = Duration::from_secs(24 * 60 * 60);
-pub const CLOUD_RETRY: Duration = Duration::from_secs(60);
 const TRUNCATABLE: [(&str, &str); 6] = [
     ("summary", "summary"),
     ("description", "description"),
@@ -191,15 +189,26 @@ fn gateway_id(issue: &Value) -> Option<String> {
     answered_site(issue)?.strip_prefix(ATLASSIAN_GATEWAY).map(String::from)
 }
 
-fn gateway_ids(issue: &Value, whose: &str) -> Vec<(String, String)> {
+fn related(issue: &Value) -> impl Iterator<Item = &Value> {
     let fields = &issue["fields"];
     let links = fields["issuelinks"].as_array().into_iter().flatten();
-    let related = std::iter::once(&fields["parent"])
+    std::iter::once(&fields["parent"])
         .chain(fields["subtasks"].as_array().into_iter().flatten())
-        .chain(links.flat_map(|l| [&l["inwardIssue"], &l["outwardIssue"]]));
+        .chain(links.flat_map(|l| [&l["inwardIssue"], &l["outwardIssue"]]))
+        .filter(|rel| rel.is_object())
+}
+
+fn related_elsewhere(issue: &Value, site: &str) -> Option<String> {
+    related(issue).find_map(|rel| {
+        let why = self_elsewhere(rel, site)?;
+        Some(format!("for {}, {why}", rel["key"].as_str().unwrap_or("a related issue")))
+    })
+}
+
+fn gateway_ids(issue: &Value, whose: &str) -> Vec<(String, String)> {
     let mut named: Vec<(String, String)> =
         gateway_id(issue).map(|c| (c, format!("{whose} self link"))).into_iter().collect();
-    for rel in related {
+    for rel in related(issue) {
         if let Some(c) = gateway_id(rel) {
             let key = rel["key"].as_str().unwrap_or("a related issue");
             named.push((c, format!("{key}'s self link in {whose} fields")));
@@ -600,15 +609,16 @@ impl Wf {
         if let Some(why) = a.issue.as_ref().and_then(|issue| self_elsewhere(issue, &req.site)) {
             return Ok(refused(id, "wrongSite", format!("request {id} is for site {}, and {why}", req.site)));
         }
+        if let Some(why) = a.issue.as_ref().and_then(|issue| related_elsewhere(issue, &req.site)) {
+            return Ok(refused(id, "wrongSite", format!("request {id} is for site {}, and {why}", req.site)));
+        }
         if let Some(why) = a.issue.as_ref().and_then(self_other_issue) {
             return Ok(refused(id, "wrongRef", format!("request {id} is for {}, and {why}", req.key)));
         }
-        let mut named: Vec<(String, String)> = a.cloud_id.iter().map(|c| (c.clone(), "cloudId".into())).collect();
-        named.extend(a.issue.as_ref().map(|issue| gateway_ids(issue, "the issue's")).unwrap_or_default());
-        let cloud = match self.cloud_refusal(&req, named).await? {
-            Ok(cloud) => cloud,
-            Err(refusal) => return Ok(refusal),
-        };
+        let gateways = a.issue.as_ref().map(|issue| gateway_ids(issue, "the issue's")).unwrap_or_default();
+        if let Some(refusal) = self.cloud_refusal(&req, a.cloud_id.as_deref(), gateways).await? {
+            return Ok(refusal);
+        }
         let target = Target { id: JiraRef { site: req.site.clone(), key: req.key.clone() }, url: req.url.clone() };
         let prior = self.stored_answer::<JiraRead>(&target.id)?.and_then(|(_, answer)| answer.good);
         let fetched = match (a.issue, a.http_status, a.error) {
@@ -621,7 +631,7 @@ impl Wf {
             Some(fetched) => mark_truncated(self.judge_jira(&target, Via::Connector, None, fetched), cut),
             None => target.inaccessible(Reason::NoAccess, self.no_connector(me, &req.site)?),
         };
-        self.keep_answer(id, read, prior, cloud.as_deref())
+        self.keep_answer(id, read, prior)
     }
 
     async fn answer_jira_search(&self, me: &str, a: AnswerArgs) -> Result<Value> {
@@ -702,15 +712,14 @@ impl Wf {
                 return Ok(refused(id, "wrongProject", detail));
             }
         }
-        let mut named: Vec<(String, String)> = a.cloud_id.iter().map(|c| (c.clone(), "cloudId".into())).collect();
+        let mut gateways = Vec::new();
         for issue in a.issues.iter().flatten() {
             let key = issue["key"].as_str().unwrap_or_default();
-            named.extend(gateway_ids(issue, &format!("{key}'s")));
+            gateways.extend(gateway_ids(issue, &format!("{key}'s")));
         }
-        let cloud = match self.cloud_refusal(&req, named).await? {
-            Ok(cloud) => cloud,
-            Err(refusal) => return Ok(refusal),
-        };
+        if let Some(refusal) = self.cloud_refusal(&req, a.cloud_id.as_deref(), gateways).await? {
+            return Ok(refusal);
+        }
         let selfless = a.issues.iter().flatten().all(|issue| issue.get("self").is_none_or(Value::is_null));
         let unshown = cloud_site(&req.site) && a.cloud_id.is_none() && selfless;
         let prior = self.stored_answer::<JiraSearch>(&map)?.and_then(|(_, answer)| answer.good);
@@ -744,7 +753,7 @@ impl Wf {
             (None, Some((reason, detail))) => scope.inaccessible(reason, detail),
             (None, None) => scope.inaccessible(Reason::NoAccess, self.no_connector(me, &req.site)?),
         };
-        self.keep_answer(id, search, prior, cloud.as_deref())
+        self.keep_answer(id, search, prior)
     }
 
     fn asked_request(
@@ -789,66 +798,58 @@ impl Wf {
     async fn cloud_refusal(
         &self,
         req: &JiraRequest,
-        named: Vec<(String, String)>,
-    ) -> Result<Result<Option<String>, Value>> {
+        given: Option<&str>,
+        gateways: Vec<(String, String)>,
+    ) -> Result<Option<Value>> {
         let (id, site) = (req.id.as_str(), req.site.as_str());
-        let Some((first, by)) = named.first() else { return Ok(Ok(None)) };
+        let given_site = given.filter(|g| cloud_id(g).is_none());
+        let given_id = given.filter(|g| cloud_id(g).is_some()).map(|g| (g.to_string(), "cloudId".to_string()));
+        let named: Vec<(String, String)> = given_id.into_iter().chain(gateways).collect();
+        if let Some(raw) = given.filter(|_| !cloud_site(site)) {
+            let detail = format!("request {id} is for {site}, which is not a Jira Cloud site, and cloudId names {raw}");
+            return Ok(Some(refused(id, "wrongSite", detail)));
+        }
+        if let Some(raw) = given_site
+            && jira_site(raw).as_deref() != Some(site)
+        {
+            let detail = format!("request {id} is for {site}, and cloudId names {raw:?}, which is not {site}");
+            return Ok(Some(refused(id, "wrongSite", detail)));
+        }
+        let Some((first, by)) = named.first() else { return Ok(None) };
         if !cloud_site(site) {
             let detail =
                 format!("request {id} is for {site}, which is not a Jira Cloud site, and {by} names cloud id {first}");
-            return Ok(Err(refused(id, "wrongSite", detail)));
+            return Ok(Some(refused(id, "wrongSite", detail)));
         }
-        let mut ids = Vec::new();
-        for (raw, by) in &named {
-            match (cloud_id(raw), jira_site(raw)) {
-                (Some(cloud), _) => ids.push((cloud, raw, by)),
-                (None, Some(named_site)) if named_site == site => {}
-                _ => {
-                    let detail = format!("request {id} is for {site}, and {by} names {raw:?}, which is not {site}");
-                    return Ok(Err(refused(id, "wrongSite", detail)));
+        let bound = match self.store.jira_cloud_id(site)? {
+            Some(bound) => Some(bound),
+            None => {
+                let jira = self.jira.lock().unwrap().clone();
+                match jira.tenant(site).await.as_deref().and_then(cloud_id) {
+                    Some(fresh) => {
+                        self.store.jira_cloud_id_bind(site, &fresh, self.clock.now().as_millisecond())?;
+                        self.store.jira_cloud_id(site)?
+                    }
+                    None => None,
                 }
             }
-        }
-        let Some((_, first, _)) = ids.first() else { return Ok(Ok(None)) };
-        let now = self.clock.now().as_millisecond();
-        let stored = self.store.jira_cloud_id(site)?;
-        let look = match &stored {
-            None => true,
-            Some((cloud, at)) => {
-                let age = now - at;
-                age > CLOUD_RECHECK.as_millis() as i64
-                    || (age > CLOUD_RETRY.as_millis() as i64 && ids.iter().any(|(c, _, _)| c != cloud))
-            }
-        };
-        let fresh = match look {
-            true => {
-                let jira = self.jira.lock().unwrap().clone();
-                jira.tenant(site).await.as_deref().and_then(cloud_id)
-            }
-            false => None,
-        };
-        let bound = match fresh {
-            Some(fresh) => {
-                self.store.jira_cloud_id_bind(site, &fresh, now)?;
-                Some(fresh)
-            }
-            None => stored.map(|(cloud, _)| cloud),
         };
         let Some(cloud) = bound else {
             let detail = format!(
                 "request {id} is for {site}, and the service couldn't learn {site}'s cloud id from {}, so it can't \
-                 tell whether cloud id {first} is {site}'s; answer again later, or with self links on {site}",
+                 tell whether cloud id {first} is {site}'s; answer again later, with cloudId set to the site's URL, \
+                 or with self links on {site}",
                 crate::jira::tenant_url(site)
             );
-            return Ok(Err(refused(id, "unverifiedSite", detail)));
+            return Ok(Some(refused(id, "unverifiedSite", detail)));
         };
-        if let Some((_, other, by)) = ids.iter().find(|(c, _, _)| *c != cloud) {
+        if let Some((other, by)) = named.iter().find(|(c, _)| cloud_id(c).as_deref() != Some(cloud.as_str())) {
             let detail = format!(
                 "request {id} is for {site}, whose cloud id is {cloud}, and {by} names cloud id {other}; answer from {site}"
             );
-            return Ok(Err(refused(id, "wrongSite", detail)));
+            return Ok(Some(refused(id, "wrongSite", detail)));
         }
-        Ok(Ok(Some(cloud)))
+        Ok(None)
     }
 
     fn no_connector(&self, me: &str, site: &str) -> Result<String> {
@@ -856,7 +857,7 @@ impl Wf {
         Ok(format!("{label} has no approved Jira connector for {site}"))
     }
 
-    fn keep_answer<T: Kept>(&self, id: &str, read: T, prior: Option<T>, cloud: Option<&str>) -> Result<Value> {
+    fn keep_answer<T: Kept>(&self, id: &str, read: T, prior: Option<T>) -> Result<Value> {
         let now = self.clock.now();
         let unreachable = read.verdict() == Verdict::Inaccessible && read.reason() == Some(Reason::Unreachable);
         let read = match (&prior, unreachable) {
@@ -872,7 +873,7 @@ impl Wf {
             _ => None,
         };
         let stored = serde_json::to_string(&Answer { shape: ANSWER_SHAPE, read: read.clone(), good })?;
-        match self.store.jira_answer_apply(id, now.as_millisecond(), &stored, MAX_CACHED, cloud)? {
+        match self.store.jira_answer_apply(id, now.as_millisecond(), &stored, MAX_CACHED)? {
             JiraApplied::Taken => {
                 let mut out = json!({"status": "accepted", "request": id});
                 out[T::FIELD] = serde_json::to_value(&read)?;
@@ -881,12 +882,6 @@ impl Wf {
             JiraApplied::Gone => {
                 let detail = format!("request {id} was answered or dropped while this answer was checked");
                 Ok(refused(id, "unknownRequest", detail))
-            }
-            JiraApplied::Rebound => {
-                let detail = format!(
-                    "request {id}'s site changed its cloud id while this answer was checked, so the answer isn't the site's; answer again"
-                );
-                Ok(refused(id, "wrongSite", detail))
             }
             JiraApplied::Unbound => {
                 let detail = format!(

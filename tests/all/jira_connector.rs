@@ -292,7 +292,7 @@ async fn a_request_ends_when_the_asked_thread_rejoins() {
 
     read_for(&h, "PROJ-10", WORKER).await;
     rejoin().await;
-    let applied = h.app.store.jira_answer_apply("jr-5", 0, "{}", 256, None).unwrap();
+    let applied = h.app.store.jira_answer_apply("jr-5", 0, "{}", 256).unwrap();
     assert_eq!(applied, JiraApplied::Unbound, "the answer's own transaction checks the binding");
     assert_eq!(pending(&h), ["jr-2"]);
     assert!(h.app.store.jira_answer_get(JiraKind::Read, SITE, "PROJ-10").unwrap().is_none());
@@ -436,7 +436,7 @@ async fn a_gateway_answer_is_refused_until_the_sites_cloud_id_is_known_and_the_b
     h.jira.put_tenant(CLOUD, Some(CLOUD_ID));
     let taken = answer_on(&h, "jr-1", CLOUD, "ACME-6", json!({"issue": gateway_issue(CLOUD_ID, "ACME-6")})).await;
     assert_eq!(taken["read"]["verdict"], "complete", "{taken}");
-    assert_eq!(h.app.store.jira_cloud_id(CLOUD).unwrap().map(|(c, _)| c).as_deref(), Some(CLOUD_ID));
+    assert_eq!(h.app.store.jira_cloud_id(CLOUD).unwrap().as_deref(), Some(CLOUD_ID));
 
     h.jira.put_tenant(CLOUD, None);
     let peer = h.peer();
@@ -1191,7 +1191,7 @@ async fn a_cloud_id_given_as_the_site_url_counts_without_a_lookup() {
 }
 
 #[tokio::test]
-async fn a_site_whose_cloud_id_changes_rebinds_and_drops_what_it_kept_from_the_old_one() {
+async fn a_site_is_bound_once_and_a_later_lookup_never_changes_it() {
     let h = two_clouds();
     on_board(&h).await;
     read_for(&h, "ACME-6", TICKET).await;
@@ -1200,31 +1200,36 @@ async fn a_site_whose_cloud_id_changes_rebinds_and_drops_what_it_kept_from_the_o
 
     let moved = "1b1b0000-0000-4000-8000-00000000000d";
     h.jira.put_tenant(CLOUD, Some(moved));
-    h.clock.advance_minutes(2);
+    h.clock.advance_minutes(3 * 24 * 60);
     read_for(&h, "ACME-7", TICKET).await;
     let request = h.app.store.jira_requests().unwrap().into_iter().find(|r| r.key == "ACME-7").unwrap().id;
-    let new_id = answer_on(&h, &request, CLOUD, "ACME-7", json!({"issue": gateway_issue(moved, "ACME-7")})).await;
-    assert_eq!(new_id["read"]["verdict"], "complete", "a cloud id that differs looks the site up again: {new_id}");
-    assert_eq!(h.app.store.jira_cloud_id(CLOUD).unwrap().map(|(c, _)| c).as_deref(), Some(moved));
-    assert_eq!(
-        h.app.store.jira_answer_get(JiraKind::Read, CLOUD, "ACME-6").unwrap(),
-        None,
-        "the old tenant's answer is dropped"
-    );
-    let again = read_for(&h, "ACME-6", TICKET).await;
-    assert_eq!((again.verdict, again.reason), (Verdict::Inaccessible, Some(Reason::Requested)), "{again:?}");
-    let old = h.app.store.jira_requests().unwrap().into_iter().find(|r| r.key == "ACME-6").unwrap().id;
-    let stale = answer_on(&h, &old, CLOUD, "ACME-6", json!({"issue": gateway_issue(CLOUD_ID, "ACME-6")})).await;
-    assert_eq!(refusal(&stale), (Some("refused"), Some("wrongSite")), "{stale}");
+    let other = answer_on(&h, &request, CLOUD, "ACME-7", json!({"issue": gateway_issue(moved, "ACME-7")})).await;
+    assert_eq!(refusal(&other), (Some("refused"), Some("wrongSite")), "{other}");
+    let ours = answer_on(&h, &request, CLOUD, "ACME-7", json!({"issue": gateway_issue(CLOUD_ID, "ACME-7")})).await;
+    assert_eq!(ours["read"]["verdict"], "complete", "{ours}");
+    assert_eq!(h.app.store.jira_cloud_id(CLOUD).unwrap().as_deref(), Some(CLOUD_ID));
+    assert_eq!(h.jira.tenant_calls(), [CLOUD], "a bound site is never looked up again");
+}
 
-    let applied = h.app.store.jira_answer_apply(&old, 0, "{}", 256, Some(CLOUD_ID)).unwrap();
-    assert_eq!(applied, JiraApplied::Rebound, "the answer's own transaction checks the cloud id");
-    assert!(pending(&h).contains(&old), "an answer the rebind overtook leaves its request open");
+#[tokio::test]
+async fn a_gateway_link_whose_tenant_segment_is_a_host_is_no_cloud_id() {
+    let h = two_clouds();
+    on_board(&h).await;
+    cloud_search(&h, CLOUD, "ACME-1").await;
+    let mut map = done_issue_at(CLOUD, "ACME-1");
+    map["self"] = json!("https://api.atlassian.com/ex/jira/acme.atlassian.net/rest/api/3/issue/10001");
+    let out = answer_on(&h, "js-1", CLOUD, "ACME-1", json!({"issues": [map], "isLast": true})).await;
+    assert_eq!(refusal(&out), (Some("refused"), Some("wrongSite")), "{out}");
+}
 
-    let calls = h.jira.tenant_calls().len();
-    h.clock.advance_minutes(24 * 60 + 1);
-    h.jira.put_tenant(CLOUD, Some(CLOUD_ID));
-    let back = answer_on(&h, &old, CLOUD, "ACME-6", json!({"issue": gateway_issue(CLOUD_ID, "ACME-6")})).await;
-    assert_eq!(back["read"]["verdict"], "complete", "a day-old binding is checked again: {back}");
-    assert_eq!(h.jira.tenant_calls().len(), calls + 1);
+#[tokio::test]
+async fn a_related_issue_on_another_site_is_refused() {
+    let h = two_clouds();
+    on_board(&h).await;
+    read_for(&h, "ACME-6", TICKET).await;
+    let mut issue = done_issue_on(CLOUD);
+    issue["fields"]["parent"] = done_issue_at(CLOUD_EU, "ACME-1");
+    let out = answer_on(&h, "jr-1", CLOUD, "ACME-6", json!({"issue": issue})).await;
+    assert_eq!(refusal(&out), (Some("refused"), Some("wrongSite")), "{out}");
+    assert!(out["detail"].as_str().unwrap().contains("for ACME-1"), "{out}");
 }

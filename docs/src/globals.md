@@ -1902,10 +1902,8 @@ answer names, through `cloudId` or through a `self` URL on Atlassian's API
 gateway (`https://api.atlassian.com/ex/jira/<cloud id>/...`) on the issue or
 on its parent, subtasks or linked issues, must be the site's own, and a
 `cloudId` given as a URL must be the site's. The service learns a site's cloud
-id from `https://<site>/_edge/tenant_info` the first time an answer names one
-and keeps it in its database. It looks the site up again when that is over a
-day old, or over a minute old and an answer names a different cloud id; a new
-cloud id replaces the binding and drops what the service kept for the site
+id from `https://<site>/_edge/tenant_info` the first time an answer names one,
+binds the site to it once in its database, and never looks it up again
 ([ADR 0082](https://github.com/OttoOps/inspan/blob/main/docs/adr/0082-bind-a-jira-cloud-site-to-its-cloud-id.md)).
 
 An accepted answer returns `{ status: "accepted", request, read }`, where
@@ -1924,7 +1922,7 @@ the thread has rejoined since it was asked:
 | `tooLarge` | `issue` is over 1 MiB as JSON. |
 | `unknownRequest` | No open request has that id: it was answered or dropped, or never made. |
 | `notAsked` | The request asked another thread, and only that thread can answer it; or the thread's link closed or it rejoined since it was asked, which drops the request. |
-| `wrongSite` | `site` isn't the request's site, or the issue's `self` URL is on another site or names no Jira REST issue. Atlassian's API gateway (`https://api.atlassian.com/ex/jira/<cloud id>/...`) counts as the site only for a Jira Cloud site, `<name>.atlassian.net`, and only when its cloud id is the site's, on the issue and on its parent, subtasks and linked issues. A `cloudId` that isn't the site's cloud id or URL, any `cloudId` for a site that is not Jira Cloud, and an answer the site's cloud id changed under while it was checked are refused too. |
+| `wrongSite` | `site` isn't the request's site, or the issue's `self` URL is on another site or names no Jira REST issue. Atlassian's API gateway (`https://api.atlassian.com/ex/jira/<cloud id>/...`) counts as the site only for a Jira Cloud site, `<name>.atlassian.net`, and only when its cloud id is the site's, on the issue and on its parent, subtasks and linked issues. A related issue's `self` URL on another site, a `cloudId` that isn't the site's cloud id or URL, and any `cloudId` for a site that is not Jira Cloud are refused too. |
 | `unverifiedSite` | The answer names a cloud id, and the service couldn't learn the Cloud site's cloud id from its `tenant_info`, so it can't tell whether the answer came from that site. Answer again later, or with `self` URLs on the site itself. |
 | `wrongRef` | `ref` doesn't name the request's ticket on its site, or the issue's `self` URL names another issue than its `key` or `id`. A `self` URL that names the issue by number needs the answer's `id`. |
 
