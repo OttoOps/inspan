@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: "superseded by ADR 0081 for the pinned Unridden version, the platforms it installs on and the probe that refuses the rest; the rest stands"
 date: 2026-12-17
 ---
 

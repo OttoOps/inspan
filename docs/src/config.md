@@ -1621,21 +1621,44 @@ models:
 
 | Model | Download | License | Needs |
 |---|---|---|---|
-| Gemma 4 E4B (`e4b`) | about 5.13 GB | Apache-2.0 | The smaller, faster option. An NVIDIA GPU or, slowly, the CPU |
-| Gemma 4 26B-A4B (`26b-a4b`) | about 17 GB | Apache-2.0 | The more accurate option. About 18 GiB of free GPU memory, or, slowly, the CPU |
+| Gemma 4 E4B (`e4b`) | about 5.13 GB | Apache-2.0 | The smaller, faster option. On Linux, an NVIDIA GPU or, slowly, the CPU. On a Mac, the Apple GPU with about 6 GiB of memory left free |
+| Gemma 4 26B-A4B (`26b-a4b`) | about 17 GB | Apache-2.0 | The more accurate option. On Linux, about 18 GiB of free GPU memory or, slowly, the CPU. On a Mac, the Apple GPU with about 18 GiB of memory left free |
 
-The first install also fetches the runtime, which is Unridden 0.4.0's source,
+The first install also fetches the runtime, which is Unridden 0.5.0's source,
 `uv` 0.13.13, CPython 3.12, the API's Python dependencies and the Unridden
-worker for this machine. Inspan picks the `cuda13` worker with NVIDIA driver
-580.65 or newer, `cuda12` with 525.60 or newer, and `cpu` otherwise, or when
-the GPU is one the CUDA workers weren't built for (compute capability 8.0,
-8.6, 8.9, 9.0 and 12.0 are). The
-largest worker is about 790 MB. Unridden's worker runs only on Linux x86-64
-with glibc 2.39 or newer and OpenMP's `libgomp.so.1`. On any other machine,
-a Mac included, inspan refuses the install and says why before it downloads
-anything, and it uses no hosted model in its place. It also checks the free
-space before it downloads anything, and refuses when it can't read the free
-space, the glibc version or whether `libgomp.so.1` is there.
+worker for this machine. Unridden publishes its worker for two platforms, and
+inspan installs on either:
+
+- **Linux x86-64**, with glibc 2.39 or newer and OpenMP's `libgomp.so.1`.
+  Inspan picks the `cuda13` worker with NVIDIA driver 580.65 or newer,
+  `cuda12` with 525.60 or newer, and `cpu` otherwise, or when the GPU is one
+  the CUDA workers weren't built for (compute capability 8.0, 8.6, 8.9, 9.0
+  and 12.0 are). The largest worker is about 790 MB.
+- **macOS on Apple Silicon** (`macos-arm64`), with macOS 14 or newer. Inspan
+  picks the `metal` worker, about 3.8 MB, and the `aarch64-apple-darwin`
+  build of `uv`. It runs no `nvidia-smi` and needs no OpenMP there. An Intel
+  Mac is refused, and so is an x86-64 inspan running under Rosetta on an
+  Apple Silicon Mac: install the `aarch64-apple-darwin` build of inspan
+  instead.
+
+On any other machine inspan refuses the install and says why before it
+downloads anything, and it uses no hosted model in its place. It also checks
+the free space before it downloads anything, and refuses when it can't read
+the free space, the glibc version, whether `libgomp.so.1` is there, or the
+macOS version. On a Mac the free space is what APFS reports this user can
+write, which leaves out purgeable space, so emptying the Trash or freeing
+purgeable space can make room.
+
+On a Mac the model runs in the memory it shares with macOS and your apps.
+Unridden measured how much each model takes on an M4 Pro, with the GPU at
+the default 2048-token context: leave about 6 GiB free for E4B and about
+18 GiB for 26B-A4B. Inspan keeps 8 GiB more for macOS and your apps, so it
+installs E4B on a Mac with at least 14 GiB of memory and 26B-A4B on one with
+at least 26 GiB. Settings shows each model's figure beside the Mac's memory,
+and on a Mac short of memory it disables the model that won't fit and names
+the one that does: a 24 GB Mac gets E4B. Each figure is an estimate from one
+machine, not a tested minimum, and close other large apps while the worker
+runs if the Mac starts to swap.
 
 - **Pinned and verified.** Each download has a URL, size and sha256 built
   into inspan, and inspan checks it before anything uses it. Python and its
@@ -1644,6 +1667,11 @@ space, the glibc version or whether `libgomp.so.1` is there.
 - **Reuse and retry.** A repeated install fetches nothing. An interrupted
   download keeps what arrived, and a retry resumes it. A cancelled or failed
   install leaves the last working runtime and models in place.
+- **Upgrades.** A new inspan can pin a newer Unridden, as the move from
+  0.4.0 to 0.5.0 did. A runtime built from older pins no longer counts as
+  installed, so Local answers `unavailable` until **Repair runtime** in
+  Settings, or any install, builds the new one. The model files stay when
+  their pins don't change.
 - **Both models.** Both can be installed at once. The first one installed is
   the active one, and installing the other never changes that while the active
   one is usable. `PUT /api/settings/unridden/active` switches it. If the
@@ -1670,7 +1698,9 @@ space, the glibc version or whether `libgomp.so.1` is there.
   link if you want one elsewhere: an install refuses otherwise.
 
 [ADR 0076](https://github.com/OttoOps/inspan/blob/main/docs/adr/0076-install-unridden-from-pinned-digests-into-one-managed-folder.md)
-records how the install is pinned and laid out.
+records how the install is pinned and laid out, and
+[ADR 0081](https://github.com/OttoOps/inspan/blob/main/docs/adr/0081-run-unridden-on-apple-silicon-macs-with-the-metal-worker.md)
+how it runs on a Mac.
 
 #### Running Unridden
 
@@ -1690,7 +1720,11 @@ to the other model the board shows only the labels that model gave.
   so no question waits for the model to load; activity labeling omits that
   note's label.
   `POST /api/settings/unridden/worker/start` starts it on purpose. Loading can take
-  minutes. Before the worker answers anything, inspan checks that it answers
+  minutes. On a Mac the Metal worker passes `--gpu`, without which Unridden
+  runs the Metal bundle on the CPU, and the first start on each Mac also
+  compiles Metal's GPU kernels, which took about 14 seconds on an M4 Pro.
+  That time counts against `startupTimeoutSecs`, never against a question's
+  timeout. Before the worker answers anything, inspan checks that it answers
   choice, score and yes-or-no questions without generating text, reads its
   limits, and asks it a fixed made-up question to confirm that the weights it
   loaded match the installed model's pinned sha256. Both models report the
@@ -1733,13 +1767,19 @@ to the other model the board shows only the labels that model gave.
   deleting it, and the next question starts one on the new runtime. Shutting
   inspan down stops the worker, and nothing starts it again until inspan
   restarts. A stop sends SIGTERM to the
-  worker's process group, then SIGKILL after 10 seconds, and on Linux it
-  returns only once every process in that group has exited. If the worker
-  outlives SIGKILL by 10 seconds, the stop reports it gone, and inspan starts
-  no other worker until it exits. On Linux, the
-  process inspan started is also sent SIGTERM if inspan dies. A start, stop,
-  unload or switch runs to its end even if the request that asked for it is
-  dropped.
+  worker's process group, then SIGKILL after 10 seconds, and on Linux and
+  macOS it returns only once every process in that group has exited. If the
+  worker outlives SIGKILL by 10 seconds, the stop reports it gone, and inspan
+  starts no other worker until it exits. Inspan learns that the worker exited
+  from a pidfd on Linux and a kqueue on macOS, without reaping it, so its
+  process group can't name anyone else's processes while inspan signals it.
+  On Linux, the process inspan started is also sent SIGTERM if inspan dies.
+  macOS has no such signal, so a worker whose inspan was killed keeps running
+  and holding its lock until it exits; stop it with
+  `kill -TERM -- -"$(lsof -t <state>/unridden/.worker.inspan-lock | head -n 1)"`,
+  where `<state>` is inspan's [state directory](#state), or restart the Mac.
+  A start, stop, unload or switch runs to its end even if the request that
+  asked for it is dropped.
 - **One worker per folder.** A running worker holds a lock on the `unridden`
   folder, `.worker.inspan-lock`. The worker process holds it too, so the lock
   lasts until the worker exits even if inspan dies first. Unridden starts its
@@ -1759,7 +1799,8 @@ to the other model the board shows only the labels that model gave.
   running on the CPU needs a drop-in from `systemctl --user edit
   inspan.service` that raises both, such as `MemoryHigh=20G` and
   `MemoryMax=24G` for the 26B model. A GPU worker keeps the weights on the
-  GPU.
+  GPU. On a Mac there is no cgroup: the install's memory check above is the
+  guard, and the worker's GPU memory comes out of the Mac's own.
 
 `decisions.unridden` sets how inspan starts the worker. Each key applies at
 the worker's next start:
@@ -1780,23 +1821,26 @@ the worker's next start:
 
 | Key | Default | Does |
 |---|---|---|
-| `device` | `auto` | Where the worker runs. `auto` uses the first GPU `nvidia-smi` lists, which is the one the install picked the worker's flavor for, or the CPU for the `cpu` worker. A GPU index as `nvidia-smi` lists it, such as `"1"`, or a GPU UUID picks another GPU, and inspan refuses to start on a GPU the installed worker wasn't built for. `cpu` runs the model on the CPU, slowly. Inspan passes the chosen GPU to the worker by its UUID in `CUDA_VISIBLE_DEVICES`, because `nvidia-smi`'s index and CUDA's device number can differ. |
+| `device` | `auto` | Where the worker runs. `auto` uses the first GPU `nvidia-smi` lists, which is the one the install picked the worker's flavor for, the Apple GPU for the `metal` worker, or the CPU for the `cpu` worker. On Linux, a GPU index as `nvidia-smi` lists it, such as `"1"`, or a GPU UUID picks another GPU, and inspan refuses to start on a GPU the installed worker wasn't built for. Those two forms name NVIDIA GPUs, so on a Mac inspan refuses to start with them and says to use `auto` or `cpu`. `cpu` runs the model on the CPU, slowly. Inspan passes the chosen NVIDIA GPU to the worker by its UUID in `CUDA_VISIBLE_DEVICES`, because `nvidia-smi`'s index and CUDA's device number can differ. |
 | `launcher` | `[]` | Words put in front of the worker's command, such as a wrapper that queues GPU jobs on a shared machine: `["gpu-queue", "run", "--"]`. Inspan stops the wrapper and everything it starts together. |
 | `contextTokens` | Unridden's 2048 | The model's context, 256 to 131072 tokens. A longer one fits a longer state and uses more memory. |
 | `threads` | Unridden's 8 | CPU threads, 1 to 256. |
 | `timeoutSecs` | 30 | How long one question set may take, 1 to 600 seconds. A feature's own deadline can only shorten it. Like every key here it applies at the next start: until then inspan and the worker both keep the value the worker started with. |
-| `startupTimeoutSecs` | 600 | How long loading and the first check may take, 10 to 3600 seconds. |
+| `startupTimeoutSecs` | 600 | How long loading and the first check may take, 10 to 3600 seconds. On a Mac this also covers the first start's Metal kernel compile, so keep it above about 60. |
 
 The worker gets a cleared environment that keeps only `PATH`, `HOME`, `USER`,
 `LOGNAME`, `LANG`, `LC_ALL`, `TMPDIR` and `XDG_RUNTIME_DIR`, plus the
 variables that point Python at the runtime and CUDA at the device. Each start
 makes a new private folder under `unridden/run/` for the worker's socket and
-its output, `worker.log` (mode 0600), or one under the temporary folder when
-that path is too long for a socket. Inspan uses the temporary folder only if
-it and every folder above it belong to root or your user and either have the
-sticky bit or only their owner can write them, and only if the socket path
-there is short enough; otherwise the start fails and names the folder, and
-`TMPDIR` can point at a shorter private one. Its folders there are named
+its output, `worker.log` (mode 0600), or one under the temporary folder, then
+`/tmp`, when that path is too long for a socket. Inspan keeps a socket path to
+100 bytes, under macOS's limit of 104 and Linux's of 108. On a Mac the
+temporary folder sits deep under `/private/var/folders`, so a long state
+directory there falls through to `/tmp`. Inspan uses one of those folders
+only if it and every folder above it belong to root or your user and either
+have the sticky bit or only their owner can write them, and only if the
+socket path there is short enough; otherwise the start fails and names the
+folders, and `TMPDIR` can point at a shorter private one. Its folders there are named
 after the `unridden` folder's real path, so services on different folders
 never clear each other's. The next start removes the previous
 folder, and removing Unridden removes them all. Inspan clears only a real
