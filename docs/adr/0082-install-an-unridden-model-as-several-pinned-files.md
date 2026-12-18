@@ -66,8 +66,10 @@ Chosen option 1.
   digest.
 - **The primary still identifies the weights.** `--model-sha256`, the
   diagnostics check on each answer and the `weights` in usage and decision
-  keys use the primary file's digest. Each shard is passed as `--shard <path>`
-  after it, and inspan never passes `--batched`.
+  keys use the primary file's digest. The shard is passed as `--shard <path>`
+  after it, and inspan never passes `--batched`. Unridden's `serve` takes one
+  `--shard` and keeps only the last one given, so the pin test allows a model
+  at most one shard; the record, plan and checks still handle a list.
 - **The API model id comes from the installed model.** The worker's startup
   check of `GET /v1/models`, each request's `model`, the check that an answer
   comes from that id, usage records and the activity label cache key all use

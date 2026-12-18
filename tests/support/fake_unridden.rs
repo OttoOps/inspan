@@ -5,7 +5,8 @@
 //! native backend can, and writes that shell's pid to `helper.pid`. It serves the model ID that `fake.json`'s
 //! `apiModels` names for the `--model-sha256` it was started with, else `apiModel`, else Gemma's, and like
 //! Unridden it answers a request for any other model with 404 `unknown_model`. It exits at once with 2 when
-//! given `--batched`, and with 3 when a `--shard` file is missing.
+//! given `--batched`, with 3 when a `--shard` file is missing, and with 4 when given more than one `--shard`, which
+//! Unridden's serve would quietly drop to the last.
 
 #[cfg(unix)]
 #[tokio::main(flavor = "current_thread")]
@@ -90,7 +91,11 @@ mod fake {
         if args.iter().any(|a| a == "--batched") {
             std::process::exit(2);
         }
-        let shards = args.windows(2).filter(|w| w[0] == "--shard").map(|w| Path::new(&w[1]).is_file());
+        let shards: Vec<bool> =
+            args.windows(2).filter(|w| w[0] == "--shard").map(|w| Path::new(&w[1]).is_file()).collect();
+        if shards.len() > 1 {
+            std::process::exit(4);
+        }
         if shards.into_iter().any(|found| !found) {
             std::process::exit(3);
         }

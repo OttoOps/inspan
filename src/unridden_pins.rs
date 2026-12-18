@@ -332,6 +332,7 @@ mod tests {
             assert!(!model.api_model.is_empty(), "{}", model.id);
             let names: std::collections::BTreeSet<&str> = model.files().map(|(f, _)| f).collect();
             assert_eq!(names.len(), model.shards.len() + 1, "{}: every file has its own name", model.id);
+            assert!(model.shards.len() <= 1, "{}: Unridden's serve takes one --shard", model.id);
         }
     }
 
