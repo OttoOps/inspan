@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: "superseded by ADR 0078 for the board API's run preview refusing a Jira map; the rest stands"
 date: 2026-12-17
 ---
 

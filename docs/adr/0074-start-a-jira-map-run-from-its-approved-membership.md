@@ -1,5 +1,5 @@
 ---
-status: "superseded by ADR 0077 for keeping map runs out of `wf.flow.runs()` and the board's run list; the rest stands"
+status: "superseded by ADR 0077 for keeping map runs out of `wf.flow.runs()` and the board's run list, and by ADR 0078 for the board API's run start refusing a Jira map; the rest stands"
 date: 2026-12-17
 ---
 
