@@ -4892,6 +4892,11 @@ async fn a_map_watcher_survives_offers_adoptions_drops_migrations_and_restarts()
         assert_eq!(sends.len(), 1, "expected delivered retry send: {sends:#?}");
         assert_eq!(sends[0]["clientRequestId"], json!(crid), "{sends:#?}");
     }
+}
+
+#[tokio::test]
+async fn a_map_watcher_enforces_routing_moves_approvals_and_spent_wake_guards() {
+    use inspan::flow_run::RunAction;
 
     // U2: Remapping a bare Jira key to a different site drops held site-A map wakes even with unchanged binding.
     {
@@ -5313,5 +5318,119 @@ async fn a_map_watcher_survives_offers_adoptions_drops_migrations_and_restarts()
             msgs.iter().any(|m| m.contains("Flow run run-1 started for Jira map PROJ-1")),
             "watcher must receive the new start notice instead: {msgs:#?}"
         );
+    }
+}
+
+#[tokio::test]
+async fn a_map_watcher_handles_hand_dropped_departures_unsent_cancels_and_obsolete_decisions() {
+    use inspan::flow_run::RunAction;
+
+    // HeyDeer #1 + #3: Hand-dropped blocker reports "dropped from the run by hand (still open in Jira)",
+    // and when that hand-dropped child leaves the map the watcher gets a `left the map` notice until re-approved.
+    {
+        let h = mapping(8, 2);
+        map(&h, &["PROJ-2", "PROJ-3"]);
+        child(&h, "PROJ-2", &[]);
+        child(&h, "PROJ-3", &["PROJ-2"]);
+        open_ticket(&h, "t-hd1-watch", MAP).await;
+        h.tick(1).await;
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        let t2 = join(&h, "PROJ-2").await;
+        h.wf(&t2, "send", json!({ "kind": "handoff", "body": "stalled" })).await;
+        h.tick(1).await;
+        pick(&h).await;
+        // Drop PROJ-2 by hand while it remains open in Jira -> PROJ-3 gets hand-dropped blocker explanation.
+        result(&h.exec(r#"async () => wf.flow.drop({ run: "run-1", child: "PROJ-2" })"#).await);
+        h.fake.update("t-hd1-watch", json!({ "status": "idle" }));
+        h.tick(1).await;
+        let msgs = watcher_msgs(&h, "t-hd1-watch");
+        assert!(
+            msgs.iter().any(|m| m.contains("PROJ-3 (blocker dropped)")
+                && m.contains("dropped from the run by hand (still open in Jira)")),
+            "hand-dropped blocker must not be misreported as dropped in Jira: {msgs:#?}"
+        );
+        // Remove hand-dropped PROJ-2 from Jira map and deliver PROJ-3 -> watcher must hear `left the map`.
+        map(&h, &["PROJ-3"]);
+        put(&h, "PROJ-3", &child_text(&[]), true);
+        pick(&h).await;
+        h.tick(1).await;
+        let msgs = watcher_msgs(&h, "t-hd1-watch");
+        assert!(
+            msgs.iter().any(|m| m.contains("PROJ-2 (left the map)")),
+            "departed hand-dropped child must emit `left the map` so watcher can seek re-approval: {msgs:#?}"
+        );
+        // Re-approve the new membership -> run finishes cleanly and stops asking for re-approval.
+        let p2 = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p2["membership"]).await);
+        pick(&h).await;
+        h.tick(1).await;
+        assert_eq!(runs(&h)[0]["state"], "done");
+    }
+
+    // HeyDeer #2: Cancellation distinguishes unsent reservation from a confirmed running ticket.
+    {
+        let h = mapping(8, 2);
+        map(&h, &["PROJ-2", "PROJ-3"]);
+        child(&h, "PROJ-2", &[]);
+        child(&h, "PROJ-3", &["PROJ-2"]);
+        open_ticket(&h, "t-hd2-watch", MAP).await;
+        h.tick(1).await;
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        // Put an unsent reservation (intent.dispatched=false) on PROJ-3, then cancel.
+        h.app
+            .store
+            .flow_run_edit(1, false, |raw| {
+                let mut v: Value = serde_json::from_str(raw)?;
+                v["jira"][1]["intent"] = json!({
+                    "launchId": "lid-unsent",
+                    "clientRequestId": "crid-unsent",
+                    "at": "2026-12-18T00:02:00Z",
+                    "dispatched": false
+                });
+                Ok(Some(v.to_string()))
+            })
+            .unwrap();
+        h.app.wf.run_set("run-1", RunAction::Cancel).await.unwrap();
+        h.fake.update("t-hd2-watch", json!({ "status": "idle" }));
+        h.tick(1).await;
+        let msgs = watcher_msgs(&h, "t-hd2-watch");
+        let report = msgs.iter().find(|m| m.contains("was cancelled")).expect("cancel report");
+        assert!(
+            report.contains("PROJ-3: not launched (unsent reservation cancelled before dispatch"),
+            "unsent launch reservation must not be reported as a running ticket: {report}"
+        );
+    }
+
+    // HeyDeer #4: Held decision notice is dropped instead of sent if resolved by retry before watcher goes idle.
+    {
+        let h = mapping(8, 2);
+        map(&h, &["PROJ-2"]);
+        child(&h, "PROJ-2", &[]);
+        open_ticket(&h, "t-hd4-watch", MAP).await;
+        h.tick(1).await;
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        let t2 = join(&h, "PROJ-2").await;
+        h.fake.update("t-hd4-watch", json!({ "status": "running" }));
+        // Stall PROJ-2 -> decision wake queues in outbox while watcher is running.
+        h.wf(&t2, "send", json!({ "kind": "handoff", "body": "stalled" })).await;
+        h.tick(1).await;
+        pick(&h).await;
+        assert!(
+            h.app.store.outbox_all().unwrap().iter().any(|o| o.text.contains("PROJ-2 (stalled)")),
+            "stall decision wake must be held in outbox"
+        );
+        // Operator retries PROJ-2 while watcher is still busy -> when watcher becomes idle, stale wake drops.
+        result(&h.exec(r#"async () => wf.flow.retry({ run: "run-1", child: "PROJ-2" })"#).await);
+        h.fake.update("t-hd4-watch", json!({ "status": "idle" }));
+        h.tick(1).await;
+        assert!(
+            watcher_msgs(&h, "t-hd4-watch").iter().all(|m| !m.contains("PROJ-2 (stalled)")),
+            "obsolete held decision wake must be dropped after retry: {:#?}",
+            watcher_msgs(&h, "t-hd4-watch")
+        );
+        assert!(h.app.store.outbox_all().unwrap().is_empty());
     }
 }

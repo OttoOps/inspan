@@ -284,7 +284,8 @@ impl<'a> Index<'a> {
             let why = format!("Held by its blockers: {}", parts.join("; "));
             return Some(entry(c, RUN_SKIPPED, Some(reason), self.names(outside), why));
         }
-        let (mut open, mut closing, mut dropped) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut open, mut closing, mut dropped_jira, mut dropped_hand) =
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let member_dropped = |b: &JiraRef| {
             let own = ticket_ref(b);
             inputs.members.is_some_and(|ms| ms.iter().any(|m| m.id() == own && m.dropped))
@@ -293,18 +294,33 @@ impl<'a> Index<'a> {
             match self.members.get(b).map(|m| outcome(m, inputs.trackers)) {
                 Some(Outcome::Delivered) if !inputs.ticketed.contains(&ticket_ref(b)) => {}
                 Some(Outcome::Delivered) => closing.push(b),
-                Some(Outcome::Dropped) => dropped.push(b),
-                _ if member_dropped(b) => dropped.push(b),
+                Some(Outcome::Dropped) => dropped_jira.push(b),
+                _ if member_dropped(b) => dropped_hand.push(b),
                 _ => open.push(b),
             }
         }
-        if !dropped.is_empty() {
-            let on = self.names(dropped.iter().copied());
-            let why = format!(
-                "Held by {}, dropped in Jira, so its run never starts it; drop the link to start it without that \
-                 work, or move it to a dropped status too",
-                on.join(", ")
-            );
+        if !dropped_jira.is_empty() || !dropped_hand.is_empty() {
+            let on = self.names(dropped_jira.iter().chain(&dropped_hand).copied());
+            let why = match (dropped_jira.is_empty(), dropped_hand.is_empty()) {
+                (false, true) => format!(
+                    "Held by {}, dropped in Jira, so its run never starts it; drop the link to start it without that \
+                     work, or move it to a dropped status too",
+                    self.names(dropped_jira.iter().copied()).join(", ")
+                ),
+                (true, false) => format!(
+                    "Held by {}, dropped from the run by hand (still open in Jira), so its run never starts it; retry \
+                     the dropped blocker (wf.flow.retry), drop the link in Jira, or move this child to a dropped status",
+                    self.names(dropped_hand.iter().copied()).join(", ")
+                ),
+                (false, false) => format!(
+                    "Held by {} (dropped in Jira) and {} (dropped from the run by hand, still open in Jira), so its \
+                     run never starts it; retry any hand-dropped blocker (wf.flow.retry), drop the links in Jira, or \
+                     move this child to a dropped status",
+                    self.names(dropped_jira.iter().copied()).join(", "),
+                    self.names(dropped_hand.iter().copied()).join(", ")
+                ),
+                (true, true) => unreachable!(),
+            };
             return Some(entry(c, RUN_SKIPPED, Some("blockerDropped"), on, why));
         }
         if open.is_empty() && closing.is_empty() {
