@@ -893,6 +893,29 @@ class WorkProfileTests(unittest.TestCase):
             for identity in ("ottoops-agents", "potto007"):
                 self.assertNotIn(identity, text, f"{path.relative_to(ROOT)} hardcodes {identity}")
 
+    def test_inspan_ticket_covers_jira_map_watcher_protocol_and_approvals(self):
+        ticket_raw = (SKILLS / "inspan-ticket" / "SKILL.md").read_text()
+        ticket = self.flat(ticket_raw)
+        self.assertIn("### Jira map runs", ticket_raw)
+        self.assertIn("[Jira map runs](#jira-map-runs)", ticket)
+        for token in (
+            "wf.flow.retry",
+            "wf.flow.drop",
+            "wf.jira.answer",
+            "blockerDropped",
+            "Unapproved",
+            "unresolved",
+            "Launch failed",
+            "stalled",
+            "Keep the map open until every child has an outcome someone accounted for",
+            "Comments, status transitions and closes on Jira follow the tracker's approvals",
+            "Never substitute `gh issue close`, `gh issue comment`, `gh issue edit`, or `wf.issueStatus` for a Jira comment, transition or close",
+        ):
+            self.assertIn(token, ticket, f"inspan-ticket/SKILL.md missing Jira map rule: {token}")
+        adr = ROOT / "docs" / "adr" / "0081-report-a-jira-map-run-to-its-watcher.md"
+        self.assertTrue(adr.exists(), "ADR 0081 must exist")
+        self.assertIn("status: accepted", adr.read_text())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1467,6 +1467,9 @@ async fn map_run_chaos_preserves_single_launch_and_recovery_invariants() {
             set_child_status(&h, k, bs, "To Do", "new");
             jira_state.insert(k, "open");
         }
+        let watcher_tid = format!("mcp:map-watcher-{seed}");
+        h.fake.put(thread(&watcher_tid, "idle", T0));
+        h.wf(&watcher_tid, "join", json!({ "parent": BOARD, "label": MAP, "role": "ticket", "issue": MAP })).await;
         let p = h
             .app
             .wf
@@ -1742,7 +1745,9 @@ async fn map_run_chaos_preserves_single_launch_and_recovery_invariants() {
                         }
                         h.wf(&tid, "send", json!({ "kind": "handoff", "body": "done" })).await;
                         trace.push(format!("#{step} join+finish {k} ({tid})"));
-                    } else if let Some(ln) = h.app.store.children(BOARD, true).unwrap().into_iter().next() {
+                    } else if let Some(ln) =
+                        h.app.store.children(BOARD, true).unwrap().into_iter().find(|l| l.label != MAP)
+                    {
                         let k = ln.label.clone();
                         if let Some(&(ck, bs)) = CHILDREN.iter().find(|&&(ck, _)| ck == k) {
                             set_child_status(&h, ck, bs, "Done", "done");
@@ -1818,7 +1823,8 @@ async fn map_run_chaos_preserves_single_launch_and_recovery_invariants() {
                     )
                     .await;
                 }
-                let open = h.app.store.children(BOARD, true).unwrap();
+                let open: Vec<_> =
+                    h.app.store.children(BOARD, true).unwrap().into_iter().filter(|l| l.label != MAP).collect();
                 if pendings.is_empty() && open.is_empty() {
                     break;
                 }
@@ -1844,7 +1850,54 @@ async fn map_run_chaos_preserves_single_launch_and_recovery_invariants() {
                 final_run["jira"].as_array().unwrap().iter().all(|m| m.get("intent").is_none()),
                 "seed={seed} left unresolved intent: {final_run:#}"
             );
+            let w_msgs: Vec<String> = h
+                .fake
+                .sent()
+                .into_iter()
+                .filter(|m| m["threadId"] == watcher_tid)
+                .filter_map(|m| m["message"].as_str().map(String::from))
+                .collect();
+            assert!(
+                w_msgs.iter().any(|m| m.contains(&format!("Flow run {run_id} started for Jira map {MAP}"))),
+                "seed={seed} watcher missed start notice: {w_msgs:#?}"
+            );
+            let done_notices: Vec<&String> = w_msgs
+                .iter()
+                .filter(|m| m.contains(&format!("Flow run {run_id} finished for Jira map {MAP}")))
+                .collect();
+            assert_eq!(done_notices.len(), 1, "seed={seed} watcher must get finish notice once: {w_msgs:#?}");
+            for &(k, _) in CHILDREN {
+                assert!(
+                    done_notices[0].contains(&format!("- {k}: ")),
+                    "seed={seed} finish notice missing child {k}: {}",
+                    done_notices[0]
+                );
+            }
             counters.runs_finished += 1;
+        } else {
+            let w_msgs: Vec<String> = h
+                .fake
+                .sent()
+                .into_iter()
+                .filter(|m| m["threadId"] == watcher_tid)
+                .filter_map(|m| m["message"].as_str().map(String::from))
+                .collect();
+            assert!(
+                w_msgs.iter().any(|m| m.contains(&format!("Flow run {run_id} started for Jira map {MAP}"))),
+                "seed={seed} watcher missed start notice: {w_msgs:#?}"
+            );
+            let cancel_notices: Vec<&String> = w_msgs
+                .iter()
+                .filter(|m| m.contains(&format!("Flow run {run_id} for Jira map {MAP} was cancelled")))
+                .collect();
+            assert_eq!(cancel_notices.len(), 1, "seed={seed} watcher must get cancel notice once: {w_msgs:#?}");
+            for &(k, _) in CHILDREN {
+                assert!(
+                    cancel_notices[0].contains(&format!("- {k}: ")),
+                    "seed={seed} cancel notice missing child {k}: {}",
+                    cancel_notices[0]
+                );
+            }
         }
     }
 

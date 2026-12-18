@@ -1551,7 +1551,20 @@ its stuck launch.
 
 When an epic run starts, finishes or is cancelled, Inspan sends a `[inspan reply]`
 to each open board ticket on the epic, its watcher, and the start resolves the
-epic's run card. A ticket with no issue identity counts when its label is the
+epic's run card. A Jira map run reports to each open board ticket on the map
+the same way: on start, when any child newly needs a decision (`stalled`,
+`launchFailed`, `blockerDropped`, `unapproved`, `unresolved`, `unconfirmed`,
+`parents`, `cycle`, `external`, `unread`, `blockerUnread`, `unrouted`, `inRun`,
+or `left`), on finish with every approved child's outcome (`delivered in Jira`,
+`dropped in Jira`, `dropped from the run by hand`, or `left the map`), and on
+cancel with each child's outcome at cancel time. Each unresolved child decision
+is persisted on the run and sent once (not on every refresh), clearing when the
+child moves back to running, ready, waiting, delivered or dropped (or when
+`wf.flow.retry` / `wf.flow.drop` acts on it); `stalled` waits for a refresh
+taken after the child's ticket closed, and `unread` / `blockerUnread` wait
+while a connector read request is still open. With no watcher open yet, a
+finish, cancel or active decision notice waits for the first pick after one
+joins. A ticket with no issue identity counts when its label is the
 epic's, such as `widgets#10`, and its repository is the epic's or no other
 known repository shares its name. The finish message names each member the
 run skipped, as `owner/name#N`, which is still open, so the watcher brings it
@@ -1569,7 +1582,10 @@ that come due together arrive in one message, deepest first, so an issue
 blocked by one can launch once it closes. `wf.flow.start` lists those tickets in `watchers`, and `wf.flow.runs()`
 lists an epic run's nested epics in `nested`. The
 watcher posts the split, picks up rulings and closes the epic once its last
-sub-issue closes, as the `inspan-ticket` skill's "Epic runs" section says.
+sub-issue closes, as the `inspan-ticket` skill's "Epic runs" section says
+(and for a Jira map, its "Jira map runs" section, following the tracker's
+approvals for any Jira write and never substituting a GitHub close for a Jira
+transition).
 
 ```js
 async () => {

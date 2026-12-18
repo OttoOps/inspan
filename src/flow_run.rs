@@ -12,7 +12,10 @@ use crate::flow::{
 };
 use crate::jira::JiraRef;
 use crate::map_preview::{MapPreview, Snapshot, is_jira_map, ticket_ref};
-use crate::map_run::{MapMember, MapOfferRead, RunMap, map_incomplete_why, map_spent, map_started_body};
+use crate::map_run::{
+    MapMember, MapOfferRead, MapOutcome, RunMap, map_cancelled_body, map_finished_body, map_incomplete_why, map_spent,
+    map_started_body,
+};
 use crate::store::{Link, Tell};
 use crate::wf::Wf;
 
@@ -156,6 +159,12 @@ pub struct FlowRun {
     pub control_epoch: u64,
     #[serde(default, skip_serializing_if = "zero_u64")]
     pub ticket_epoch: u64,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub map_notices: BTreeMap<String, Vec<String>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub map_outcomes: Vec<MapOutcome>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub map_excluded: Vec<String>,
     pub slots: usize,
     pub state: RunState,
     pub started_at: String,
@@ -251,6 +260,9 @@ impl FlowRun {
             o.remove("skipped");
             o.remove("controlEpoch");
             o.remove("ticketEpoch");
+            o.remove("mapNotices");
+            o.remove("mapOutcomes");
+            o.remove("mapExcluded");
         }
         v["id"] = json!(self.id());
         v
@@ -803,10 +815,10 @@ fn spent(p: &RunPreview, view: &FlowView) -> Option<String> {
     (empty && read_all(&p.skipped) && subs_read(g, epic)).then(|| nothing_left(&p.skipped))
 }
 
-fn no_run_body(target: &str, why: &str) -> String {
+fn no_run_body(target: &str, section: &str, why: &str) -> String {
     format!(
         "No flow run for {target}: nothing is left for a run to start ({why}), so its run card is closed. \
-         Clear the epic_run gate and go on as the inspan-ticket skill's \"Epic runs\" section says for no run."
+         Clear the epic_run gate and go on as the inspan-ticket skill's \"{section}\" section says for no run."
     )
 }
 
@@ -1200,6 +1212,7 @@ enum Late {
     Heard,
     Wait,
     Tell(String),
+    TellMap(JiraRef),
 }
 
 #[derive(Clone, Debug)]
@@ -1408,7 +1421,8 @@ impl Wf {
 
     pub(crate) async fn late_skipped_reads(&self) -> Result<(HashSet<i64>, HashSet<String>)> {
         let (mut read, mut keys) = (HashSet::new(), Vec::new());
-        for run in self.flow_runs()?.into_iter().filter(|r| r.unheard && r.state == RunState::Done) {
+        for run in self.flow_runs()?.into_iter().filter(|r| r.unheard && r.state == RunState::Done && r.map().is_none())
+        {
             if !self.epic_watchers(&run, &self.notice_renames(&run)?)?.0.is_empty() {
                 read.insert(run.seq);
                 keys.extend(run.skipped);
@@ -1445,6 +1459,16 @@ impl Wf {
 
     fn late(&self, run: &FlowRun, runs: &[FlowRun], reads: &(HashSet<i64>, HashSet<String>)) -> Result<Late> {
         let finished = matches!(run.state, RunState::Done | RunState::Cancelled);
+        if let Some(map) = run.map() {
+            let rerun = runs.iter().any(|r| r.seq > run.seq && r.map().as_ref() == Some(&map));
+            if !finished || rerun {
+                return Ok(Late::Heard);
+            }
+            if self.epic_watchers(run, &HashMap::new())?.0.is_empty() {
+                return Ok(Late::Wait);
+            }
+            return Ok(Late::TellMap(map));
+        }
         let rerun =
             |e: &String| runs.iter().any(|r| r.seq > run.seq && !r.members.is_empty() && self.run_on_epic(r, e));
         let Some(epic) = self.run_epic_ref(run)?.filter(|e| finished && !rerun(e)) else {
@@ -1467,6 +1491,21 @@ impl Wf {
         let epic = match self.late(run, runs, reads)? {
             Late::Heard => return self.save_heard(run),
             Late::Wait => return Ok(()),
+            Late::TellMap(map) => {
+                let fresh = self.find_run(&run.id())?;
+                if !fresh.unheard {
+                    return Ok(());
+                }
+                let body = match fresh.state {
+                    RunState::Done => map_finished_body(&fresh, &map.key, &fresh.map_outcomes, &fresh.map_excluded),
+                    RunState::Cancelled => map_cancelled_body(&fresh, &map.key, &fresh.map_outcomes),
+                    _ => return Ok(()),
+                };
+                if !self.tell_watchers(&fresh, &HashMap::new(), &body, None).await?.is_empty() {
+                    self.save_heard(&fresh)?;
+                }
+                return Ok(());
+            }
             Late::Tell(epic) => epic,
         };
         let closed = &reads.1;
@@ -1492,16 +1531,29 @@ impl Wf {
         self.save_run(run)
     }
 
-    fn save_heard(&self, run: &FlowRun) -> Result<()> {
-        let mut heard = self.find_run(&run.id())?;
-        heard.unheard = false;
-        heard.skipped.clear();
-        self.save_run(&heard)
+    pub(crate) fn save_heard(&self, run: &FlowRun) -> Result<()> {
+        self.store.flow_run_edit(run.seq, false, |raw| {
+            let mut heard: FlowRun = serde_json::from_str(raw)?;
+            if !heard.unheard && heard.skipped.is_empty() {
+                return Ok(None);
+            }
+            heard.unheard = false;
+            heard.skipped.clear();
+            Ok(Some(serde_json::to_string(&heard)?))
+        })?;
+        Ok(())
     }
 
     pub(crate) fn late_notice_on_join(&self, ln: &Link) -> Result<()> {
-        if !ln.closed && ln.parent == BOARD && self.flow_runs()?.iter().any(|r| r.unheard) {
-            self.flow_soon();
+        if !ln.closed && ln.parent == BOARD {
+            let runs = self.flow_runs()?;
+            let map = self.jira_ticket(ln.identity.issue.as_deref().unwrap_or(&ln.label));
+            let due = runs.iter().any(|r| {
+                r.unheard || (r.state == RunState::Active && map.is_some() && r.map().as_ref() == map.as_ref())
+            });
+            if due {
+                self.flow_soon();
+            }
         }
         Ok(())
     }
@@ -1778,7 +1830,36 @@ impl Wf {
         Ok(run.live_epic(&self.notice_renames(run)?))
     }
 
-    fn epic_watchers(&self, run: &FlowRun, renames: &HashMap<String, String>) -> Result<(Vec<String>, Vec<Card>)> {
+    pub(crate) fn epic_watchers(
+        &self,
+        run: &FlowRun,
+        renames: &HashMap<String, String>,
+    ) -> Result<(Vec<String>, Vec<Card>)> {
+        if let Some(map) = run.map() {
+            let cards: Vec<Card> = self
+                .cards()?
+                .into_iter()
+                .filter(|c| c.run.as_ref().is_some_and(|rc| self.run_card_is_map(rc, &map)))
+                .collect();
+            let mut tickets: Vec<String> = Vec::new();
+            for c in &cards {
+                if let Some(t) = &c.ticket
+                    && self.store.link_get(t)?.is_some_and(|l| !l.closed && l.parent == BOARD)
+                    && !tickets.contains(t)
+                {
+                    tickets.push(t.clone());
+                }
+            }
+            for l in self.store.children(BOARD, true)? {
+                if !l.closed
+                    && self.jira_ticket(l.identity.issue.as_deref().unwrap_or(&l.label)).as_ref() == Some(&map)
+                    && !tickets.contains(&l.child)
+                {
+                    tickets.push(l.child);
+                }
+            }
+            return Ok((tickets, cards));
+        }
         let Some(epic) = run.live_epic(renames) else { return Ok((Vec::new(), Vec::new())) };
         let same = |e: &str| run.placed() && epic_key(e).is_ok_and(|k| canon_key(renames, &k) == epic);
         let cards: Vec<Card> =
@@ -1822,14 +1903,14 @@ impl Wf {
         self.tell_watchers(&fresh, &renames, &started_body(run), Some(&note)).await
     }
 
-    async fn tell_watchers(
+    pub(crate) async fn tell_watchers(
         &self,
         run: &FlowRun,
         renames: &HashMap<String, String>,
         body: &str,
         note: Option<&str>,
     ) -> Result<Vec<String>> {
-        let epic = run.epic().unwrap_or_default();
+        let target = run.epic().map(String::from).unwrap_or_else(|| run.target.to_string());
         let (tickets, cards) = self.epic_watchers(run, renames)?;
         for c in cards.iter().filter(|_| note.is_some()) {
             self.store.waiting_resolve_seq(BOARD, c.seq, note, &self.now())?;
@@ -1842,10 +1923,12 @@ impl Wf {
                 crate::wf::capped(body, &handle, self.config().reply_cap)
             );
             if let Err(e) = self.send_wake(t, &msg, &handle).await {
-                tracing::warn!("flow: telling {t} about {epic}'s run failed: {e:#}");
+                tracing::warn!("flow: telling {t} about {target}'s run failed: {e:#}");
             }
         }
-        self.add_run_watchers(&run.id(), &tickets);
+        if run.epic().is_some() {
+            self.add_run_watchers(&run.id(), &tickets);
+        }
         if !cards.is_empty() || !tickets.is_empty() {
             self.changed();
         }
@@ -2212,16 +2295,16 @@ impl Wf {
                 return Ok(false);
             }
         }
-        let target = match rc.and_then(|r| r.key.as_deref()) {
-            Some(key) => format!("Jira map {key}"),
-            None => format!("epic {}", rc.map(|r| r.epic.as_str()).unwrap_or_default()),
+        let (target, section) = match rc.and_then(|r| r.key.as_deref()) {
+            Some(key) => (format!("Jira map {key}"), "Jira map runs"),
+            None => (format!("epic {}", rc.map(|r| r.epic.as_str()).unwrap_or_default()), "Epic runs"),
         };
         let note = format!("closed: nothing to run ({why})");
         let ticket = match card.ticket.as_deref() {
             Some(t) if self.store.link_get(t)?.is_some_and(|l| !l.closed && l.parent == BOARD) => Some(t),
             _ => None,
         };
-        let body = no_run_body(&target, why);
+        let body = no_run_body(&target, section, why);
         let tell = ticket.map(|to| Tell { from: BOARD, to, kind: "reply", body: &body });
         let cap = self.config().reply_cap;
         let text =
@@ -2794,6 +2877,9 @@ impl Wf {
             approvals: 0,
             control_epoch: 0,
             ticket_epoch: 0,
+            map_notices: BTreeMap::new(),
+            map_outcomes: Vec::new(),
+            map_excluded: Vec::new(),
             slots: preview.slots,
             state: RunState::Paused,
             started_at: now.clone(),
@@ -2891,7 +2977,7 @@ impl Wf {
                 true => {
                     let run = self.find_run(id)?;
                     allowed(&run)?;
-                    self.notice_read(run.seq).await?
+                    if run.map().is_some() { None } else { self.notice_read(run.seq).await? }
                 }
                 false => None,
             };
@@ -2904,7 +2990,7 @@ impl Wf {
                     tries += 1;
                     continue;
                 }
-                None if cancel => self.notice_read(run.seq).await?,
+                None if cancel && run.map().is_none() => self.notice_read(run.seq).await?,
                 None => None,
             };
             break (held, run, retry, read);
@@ -2916,8 +3002,12 @@ impl Wf {
             }
             None => None,
         };
-        if run.map().is_some() {
+        let map_cancel = (action == RunAction::Cancel).then(|| run.map()).flatten();
+        if let Some(map) = run.map() {
             let now = self.now();
+            let cancel_graph = (action == RunAction::Cancel).then(|| self.last_map_graph(&run)).flatten();
+            let cancel_ticketed =
+                if action == RunAction::Cancel { self.ticketed_now().unwrap_or_default() } else { HashSet::new() };
             let mut saved = None;
             self.store.flow_run_edit(run.seq, true, |raw| {
                 let mut latest: FlowRun = serde_json::from_str(raw)?;
@@ -2925,6 +3015,12 @@ impl Wf {
                 allowed(&latest)?;
                 latest.state = to;
                 latest.control_epoch = latest.control_epoch.saturating_add(1);
+                if action == RunAction::Cancel {
+                    latest.unheard = true;
+                    latest.map_outcomes =
+                        self.map_cancel_outcomes(&latest, &map, cancel_graph.as_ref(), &cancel_ticketed);
+                    latest.map_excluded.clear();
+                }
                 latest.updated_at = now.clone();
                 let data = serde_json::to_string(&latest)?;
                 saved = Some(latest);
@@ -2959,6 +3055,16 @@ impl Wf {
                 let body = cancelled_body(&run, &epic);
                 if !self.tell_watchers(&run, &read.renames, &body, Some("the run was cancelled")).await?.is_empty() {
                     self.save_heard(&run)?;
+                }
+            }
+        } else if let Some(map) = map_cancel {
+            let _g = self.lock.lock().await;
+            let latest = self.find_run(&run.id())?;
+            if latest.unheard {
+                let body = map_cancelled_body(&latest, &map.key, &latest.map_outcomes);
+                if !self.tell_watchers(&latest, &HashMap::new(), &body, Some("the run was cancelled")).await?.is_empty()
+                {
+                    self.save_heard(&latest)?;
                 }
             }
         }

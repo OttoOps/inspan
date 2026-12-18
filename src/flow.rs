@@ -5226,7 +5226,8 @@ impl Wf {
         run_picks.truncate(room);
         let map_room = active.cap_free.min(room - run_picks.len()).min(active.most);
         map_reads.reads = self.refreshed_maps();
-        let (map_picks, mapped) = self.plan_map_runs(&map_reads, map_room, cfg.serialize_file_conflicts)?;
+        let (map_picks, mapped) =
+            Box::pin(self.plan_map_runs(&map_reads, map_room, cfg.serialize_file_conflicts)).await?;
         let queue: Vec<FlowIssue> = view
             .queue
             .iter()
@@ -5387,7 +5388,7 @@ impl Wf {
         .await;
         let looped = match looped {
             Ok(()) => Box::pin(self.dispatch_maps(&map_picks, &mut done, &mut moves)).await,
-            failed => failed,
+            Err(e) => Err(e),
         };
         drop(flow_held);
         for (at, launched, moved) in moves {
@@ -5398,7 +5399,10 @@ impl Wf {
                 self.flow_event(&format!("{launched}, but its Status did not move: {m}"));
             }
         }
-        looped?;
+        let failed_map_runs = looped?;
+        if !failed_map_runs.is_empty() {
+            self.tell_map_launch_failures(&failed_map_runs).await?;
+        }
         out["picked"] = json!(done);
         Ok(out)
     }
