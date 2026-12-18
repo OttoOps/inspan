@@ -7,7 +7,7 @@ use tokio::time::Instant;
 
 use crate::board::BOARD;
 use crate::flow_run::{FlowRun, RunState};
-use crate::jira::JiraRef;
+use crate::jira::{JiraRef, Verdict};
 use crate::jira_connector::Asker;
 use crate::jira_map::JiraMapGraph;
 use crate::map_preview::{browse, map_read_in_full};
@@ -279,6 +279,10 @@ fn plan_view(g: &JiraMapGraph) -> impl PartialEq + '_ {
     (reads, &g.url, children, &g.edges, &g.external, problems, &g.unsure)
 }
 
+fn root_stale(g: &JiraMapGraph) -> bool {
+    g.read.verdict == Verdict::Stale
+}
+
 fn fresh_secs(now_secs: i64, started_at: i64) -> bool {
     let age = now_secs - started_at;
     (0..=MAX_AGE.as_secs() as i64).contains(&age)
@@ -331,7 +335,7 @@ impl MapRefresh {
                     st.generation.insert(run.seq, saved.generation);
                 }
                 match &saved.graph {
-                    Some(g) if fresh_secs(now_secs, g.started_at) => {
+                    Some(g) if fresh_secs(now_secs, g.started_at) && !root_stale(&g.graph) => {
                         st.floor.remove(&run.seq);
                         st.graphs.insert(
                             run.seq,
@@ -393,7 +397,7 @@ impl MapRefresh {
             return None;
         }
         st.generation.insert(seq, generation);
-        let Some((graph, mut open)) = read else {
+        let Some((graph, mut open)) = read.filter(|(g, _)| !root_stale(g)) else {
             st.graphs.remove(&seq);
             st.floor.insert(seq, started);
             return Some((false, st.persisted(seq, control_epoch)));
@@ -926,6 +930,9 @@ impl Wf {
         let graph = match read {
             Ok(Ok((graph, read))) if read == map => {
                 self.remember_map(seq, &graph, started.into_std());
+                if root_stale(&graph) {
+                    tracing::warn!("flow: run-{seq} waits for a fresh read of its Jira map {}", map.key);
+                }
                 Some((graph, open))
             }
             Ok(Ok(_)) => {
@@ -961,36 +968,65 @@ impl Wf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::jira::{Gap, Verdict};
+    use crate::jira::Gap;
     use crate::jira_map::Reading;
 
-    #[test]
-    fn persisted_graph_preserves_unsure_candidates_across_round_trip() {
-        let reading = Reading {
-            verdict: Verdict::Complete,
+    fn reading(verdict: Verdict) -> Reading {
+        Reading {
+            verdict,
             reason: None,
             detail: None,
             gaps: Vec::new(),
             fetched_at: None,
             age_secs: None,
             request: None,
-        };
-        let graph = JiraMapGraph {
+        }
+    }
+
+    fn graph(root: Verdict, aggregate: Verdict) -> JiraMapGraph {
+        JiraMapGraph {
             site: Some("acme.atlassian.net".into()),
             key: "PROJ-1".into(),
             url: Some("https://acme.atlassian.net/browse/PROJ-1".into()),
             summary: Some("Map".into()),
-            verdict: Verdict::Complete,
+            verdict: aggregate,
             detail: None,
             gaps: Vec::<Gap>::new(),
-            read: reading.clone(),
-            search: Some(reading),
+            read: reading(root),
+            search: Some(reading(Verdict::Complete)),
             children: Vec::new(),
             edges: Vec::new(),
             external: Vec::new(),
             diagnostics: Vec::new(),
-            unsure: vec![JiraRef { site: "acme.atlassian.net".into(), key: "PROJ-9".into() }],
-        };
+            unsure: Vec::new(),
+        }
+    }
+
+    fn keep(refresh: &MapRefresh, generation: u64, g: JiraMapGraph) -> Option<(bool, PersistedRefresh)> {
+        let read = Some((g, HashSet::new()));
+        refresh.keep_memory(7, 0, 1, 1, Some(1), generation, Instant::now(), 1_700_000_000, read)
+    }
+
+    #[test]
+    fn a_stale_root_read_drops_the_planning_graph_and_a_stale_child_keeps_it() {
+        let refresh = MapRefresh::default();
+        let (_, saved) = keep(&refresh, 1, graph(Verdict::Complete, Verdict::Complete)).unwrap();
+        assert!(saved.graph.is_some());
+
+        let (changed, saved) = keep(&refresh, 2, graph(Verdict::Stale, Verdict::Stale)).unwrap();
+        assert!(!changed);
+        assert!(saved.graph.is_none(), "a stale root read must not be saved for planning");
+        assert!(!refresh.state.lock().unwrap().graphs.contains_key(&7), "nor kept in memory");
+
+        let (_, saved) = keep(&refresh, 3, graph(Verdict::Complete, Verdict::Stale)).unwrap();
+        assert!(saved.graph.is_some(), "a stale child leaves the root read usable");
+        assert!(refresh.state.lock().unwrap().graphs.contains_key(&7));
+    }
+
+    #[test]
+    fn persisted_graph_preserves_unsure_candidates_across_round_trip() {
+        let mut graph = graph(Verdict::Complete, Verdict::Complete);
+        graph.unsure = vec![JiraRef { site: "acme.atlassian.net".into(), key: "PROJ-9".into() }];
         assert!(!map_read_in_full(&graph));
         let refreshed = Refreshed {
             graph: graph.clone(),

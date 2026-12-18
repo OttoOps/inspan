@@ -2766,6 +2766,49 @@ async fn persisted_map_refresh_lets_an_active_run_advance_immediately_after_rest
 }
 
 #[tokio::test]
+async fn a_stale_read_of_the_map_plans_nothing_even_across_a_restart_until_a_fresh_read() {
+    let mut h = mapping(8, 2);
+    let [a, b] = ["PROJ-2", "PROJ-3"];
+    map(&h, &[a, b]);
+    child(&h, a, &[]);
+    child(&h, b, &[a]);
+    let p = preview(&h, MAP).await;
+    result(&start(&h, MAP, &p["membership"]).await);
+    let ta = join(&h, a).await;
+    pick(&h).await;
+    assert_eq!(launched(&h), [a], "B waits on A in the last usable graph");
+
+    finish(&h, &ta, a).await;
+    h.jira.answer(SITE, MAP, inspan::jira::Fetched::Status(500));
+    pick(&h).await;
+    assert_eq!(launched(&h), [a], "a stale read of the map plans nothing from its old membership and edges");
+    h.reopen();
+    h.app.wf.flow_next().await.unwrap();
+    assert_eq!(launched(&h), [a], "a restart brings back no graph from the stale read");
+
+    map(&h, &[a, b]);
+    h.app.wf.refresh_map_runs().await;
+    let seq = h.app.store.flow_runs().unwrap()[0].0;
+    let saved = h
+        .app
+        .store
+        .map_refresh_edit_checked(seq, |_, existing| {
+            let mut v: Value = serde_json::from_str(existing.expect("a saved refresh"))?;
+            v["graph"]["graph"]["verdict"] = json!("stale");
+            v["graph"]["graph"]["read"]["verdict"] = json!("stale");
+            Ok(Some(Some(v.to_string())))
+        })
+        .unwrap();
+    assert!(saved);
+    h.reopen();
+    h.app.wf.flow_next().await.unwrap();
+    assert_eq!(launched(&h), [a], "a graph saved from a stale read of the map plans nothing after a restart");
+
+    pick(&h).await;
+    assert_eq!(launched(&h), [a, b], "a fresh read plans again from the map's current membership and edges");
+}
+
+#[tokio::test]
 async fn pause_resume_and_cancel_each_hold_across_a_restart() {
     // 1. Pause across restart launches nothing; resume rechecks readiness!
     {
