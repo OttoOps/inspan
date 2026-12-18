@@ -6,8 +6,7 @@ use serde_json::{Value, json};
 use crate::board::{BOARD, LaunchArgs, NewCard, Prelaunch, Swap, board_join_call, parse_github_issue_only};
 use crate::harness::{Delivery, Message, Thread};
 use crate::issues::issue_key;
-use crate::store::DroppedLaunch;
-use crate::store::Pending;
+use crate::store::{DroppedLaunch, Pending, PendingExpect};
 use crate::wf::{ENDED_BADLY, WATCHER, Wf, child_join_call, header, thread_is_busy, thread_is_stopped};
 
 const PENDING_GRACE_MINUTES: f64 = 5.0;
@@ -230,8 +229,9 @@ impl Wf {
 
     pub(crate) fn swap_stuck(&self, stuck: &Pending, new: &Pending) -> Result<DroppedLaunch> {
         let (label, launch_id) = (stuck.label.as_str(), stuck.launch_id.as_deref().unwrap_or_default());
+        let jira = self.jira_ticket(stuck.identity.issue.as_deref().unwrap_or(&stuck.label));
         self.store
-            .pending_swap(BOARD, stuck, new, DROPPED_BY_HAND, &self.now())?
+            .pending_swap_jira(BOARD, stuck, new, DROPPED_BY_HAND, &self.now(), jira.as_ref())?
             .ok_or_else(|| anyhow!("no pending launch {label:?} with launch id {launch_id} on the board"))
     }
 
@@ -361,26 +361,41 @@ impl Wf {
     }
 
     fn drop_pending(&self, p: &Pending, thread: &str, why: &str, actions: &mut Vec<String>) -> Result<()> {
+        let now = self.now();
+        let still_same = self.store.pending_all()?.iter().any(|cur| {
+            cur.parent == p.parent
+                && cur.label == p.label
+                && cur.launch_id == p.launch_id
+                && cur.thread.as_deref() == Some(thread)
+        });
+        if !still_same {
+            return Ok(());
+        }
         let back = back_on_list(self.return_unjoined(p).as_deref());
         let body = format!("{}'s thread {why} before it joined, so inspan dropped its launch.{back}", p.label);
         if p.parent == BOARD {
             self.resolve_ticket_cards(thread, &format!("launch dropped: thread {why}"))?;
-            self.store.msg_new(WATCHER, BOARD, "note", &body, &self.now())?;
+            self.store.msg_new(WATCHER, BOARD, "note", &body, &now)?;
             self.flow_soon();
         } else {
             self.report_up(p, &format!("{body} Launch it again if the work still needs it."))?;
         }
-        let now = self.now();
-        let jira =
-            (p.parent == BOARD).then(|| self.jira_ticket(p.identity.issue.as_deref().unwrap_or(&p.label))).flatten();
-        self.store.pending_remove_with_map(
+        let removed = self.store.pending_remove_matched(
             &p.parent,
             &p.label,
             None,
-            jira.as_ref().map(|id| (id, now.as_str())),
+            PendingExpect { launch_id: p.launch_id.as_deref(), stage: None, thread: Some(Some(thread)) },
+            |matched| {
+                (matched.parent == BOARD)
+                    .then(|| self.jira_ticket(matched.identity.issue.as_deref().unwrap_or(&matched.label)))
+                    .flatten()
+                    .map(|id| (id, now.clone()))
+            },
             Some(&now),
         )?;
-        actions.push(format!("dropped pending {}: thread {why}", p.label));
+        if removed {
+            actions.push(format!("dropped pending {}: thread {why}", p.label));
+        }
         Ok(())
     }
 
@@ -392,6 +407,16 @@ impl Wf {
         ended: f64,
         actions: &mut Vec<String>,
     ) -> Result<()> {
+        let now = self.now();
+        let still_same = self.store.pending_all()?.iter().any(|cur| {
+            cur.parent == p.parent
+                && cur.label == p.label
+                && cur.launch_id == p.launch_id
+                && cur.thread.as_deref() == Some(thread)
+        });
+        if !still_same {
+            return Ok(());
+        }
         let back = back_on_list(self.return_unjoined(p).as_deref());
         let body = format!(
             "{}'s thread ended {status} {ended:.0} min ago before it joined, so inspan dropped its launch.{back}",
@@ -400,7 +425,7 @@ impl Wf {
         if p.parent == BOARD {
             self.resolve_ticket_cards(thread, &format!("launch dropped: thread ended {status}"))?;
             let text = format!("{body} Open its thread to see what went wrong, then launch the issue again.");
-            let handle = self.store.msg_new(WATCHER, BOARD, "report", &text, &self.now())?;
+            let handle = self.store.msg_new(WATCHER, BOARD, "report", &text, &now)?;
             self.board_card(NewCard {
                 kind: "report",
                 label: Some(&p.label),
@@ -422,17 +447,22 @@ impl Wf {
             let link = p.link.as_deref().map(|l| format!(" Its thread: {l}.")).unwrap_or_default();
             self.report_up(p, &format!("{body}{link} Launch it again if the work still needs it."))?;
         }
-        let now = self.now();
-        let jira =
-            (p.parent == BOARD).then(|| self.jira_ticket(p.identity.issue.as_deref().unwrap_or(&p.label))).flatten();
-        self.store.pending_remove_with_map(
+        let removed = self.store.pending_remove_matched(
             &p.parent,
             &p.label,
             None,
-            jira.as_ref().map(|id| (id, now.as_str())),
+            PendingExpect { launch_id: p.launch_id.as_deref(), stage: None, thread: Some(Some(thread)) },
+            |matched| {
+                (matched.parent == BOARD)
+                    .then(|| self.jira_ticket(matched.identity.issue.as_deref().unwrap_or(&matched.label)))
+                    .flatten()
+                    .map(|id| (id, now.clone()))
+            },
             Some(&now),
         )?;
-        actions.push(format!("dropped pending {}: ended {status}", p.label));
+        if removed {
+            actions.push(format!("dropped pending {}: ended {status}", p.label));
+        }
         Ok(())
     }
 

@@ -1450,9 +1450,13 @@ impl Wf {
         let now = self.now();
         let rows = if auto { Vec::new() } else { self.store.pending_all()? };
         let row = rows.iter().find(|p| p.parent == a.parent && p.label == a.label).cloned();
+        let by_id = a
+            .launch_id
+            .as_deref()
+            .and_then(|id| rows.iter().find(|p| p.parent == a.parent && p.launch_id.as_deref() == Some(id)).cloned());
         let prior = self.store.link_get(me)?;
         let ours = |p: &Pending| match &a.launch_id {
-            Some(id) => p.launch_id.as_ref() == Some(id),
+            Some(id) => p.launch_id.as_ref() == Some(id) && p.thread.as_deref().is_none_or(|t| t == me),
             None => match p.thread.as_deref() {
                 Some(t) => t == me,
                 None if p.launch.worker_parent_binding.is_some() => prior.as_ref().is_none_or(|l| {
@@ -1461,8 +1465,15 @@ impl Wf {
                 None => p.parent != BOARD || p.launch_id.as_deref().is_none_or(|i| i.starts_with(LEGACY_LAUNCH_ID)),
             },
         };
-        let gone = a.launch_id.is_some() && !rows.iter().any(|p| p.launch_id == a.launch_id);
-        let taken = row.as_ref().is_some_and(|p| !ours(p));
+        let mine = match &by_id {
+            Some(p) if ours(p) => Some(p.clone()),
+            _ => row.clone().filter(|p| ours(p)),
+        };
+        let gone = a.launch_id.is_some() && by_id.is_none();
+        let taken = match &by_id {
+            Some(p) => !ours(p),
+            None => row.as_ref().is_some_and(|p| !ours(p)),
+        };
         if (gone || taken) && self.store.link_get(me)?.is_none_or(|l| l.parent != a.parent) {
             match a.launch_id {
                 Some(_) => bail!(
@@ -1479,7 +1490,7 @@ impl Wf {
                 ),
             }
         }
-        let mine = row.filter(|p| ours(p));
+        let pending_label = mine.as_ref().map(|p| p.label.clone());
         let (clear, launch_id) = (mine.is_some(), mine.as_ref().and_then(|p| p.launch_id.clone()));
         let reserved_models = mine.as_ref().map(|p| p.launch.model_overrides.clone());
         let (reserved, reserved_brief, reserved_profile) =
@@ -1491,6 +1502,7 @@ impl Wf {
         let bound = self.store.link_bind_launched_jira(
             me,
             clear,
+            pending_label.as_deref(),
             requested_id,
             launched_by,
             |ln| self.jira_ticket(ln.identity.issue.as_deref().unwrap_or(&ln.label)).map(|id| (id, now.clone())),
@@ -1529,7 +1541,11 @@ impl Wf {
                 let mut link = Link {
                     child: me.into(),
                     parent: a.parent.clone(),
-                    label: launch.filter(|_| auto).map(|p| p.label.clone()).unwrap_or_else(|| a.label.clone()),
+                    label: launch
+                        .filter(|_| auto)
+                        .map(|p| p.label.clone())
+                        .or_else(|| pending_label.clone())
+                        .unwrap_or_else(|| a.label.clone()),
                     role: a.role.clone(),
                     parent_role,
                     params,

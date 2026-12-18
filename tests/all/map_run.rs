@@ -3151,3 +3151,142 @@ async fn recovery_handles_session_renewal_unsent_cancel_same_second_retry_and_mu
         assert_eq!(child_of(&shown, b)["reason"], "unread", "cleared graph must show unread: {shown:#}");
     }
 }
+
+#[tokio::test]
+async fn round2_guards_cover_suffixed_orphan_join_declined_edit_and_crash_before_post() {
+    use inspan::fake::{Failure, Rule};
+    // S11: Orphan thread restored under a suffixed label still lets the recovered worker join by launchId.
+    {
+        let mut h = mapping(8, 2);
+        let a = "PROJ-2";
+        map(&h, &[a]);
+        child(&h, a, &[]);
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        let pending = h.app.store.pending_all().unwrap().into_iter().find(|p| p.parent == BOARD).unwrap();
+        let lid = pending.launch_id.clone().unwrap();
+        let expected_thread = pending.thread.clone().unwrap();
+        h.app.store.pending_remove(BOARD, &pending.label).unwrap();
+        // Occupy label PROJ-2 with an unrelated pending row so recovery must restore under a suffixed label.
+        h.app
+            .store
+            .pending_put(&inspan::store::Pending {
+                parent: BOARD.into(),
+                label: a.into(),
+                role: "ticket".into(),
+                params: inspan::config::LinkParams { down: 45, miss: 2, stall: 240 },
+                at: "2026-12-01T00:00:00Z".into(),
+                reported: false,
+                thread: Some("launch:other".into()),
+                link: None,
+                project: Some("p-widgets".into()),
+                identity: inspan::store::Identity { issue: Some("acme/widgets#99".into()), ..Default::default() },
+                brief: None,
+                nudged: None,
+                unlinked: false,
+                launch: inspan::store::PendingLaunch {
+                    stage: Some(inspan::store::LaunchStage::AwaitingJoin),
+                    ..Default::default()
+                },
+                launch_id: Some("lid-other".into()),
+                profile: None,
+            })
+            .unwrap();
+        let (seq, raw) = h.app.store.flow_runs().unwrap().remove(0);
+        let mut run: Value = serde_json::from_str(&raw).unwrap();
+        let ma = &mut run["jira"].as_array_mut().unwrap()[0];
+        ma.as_object_mut().unwrap().remove("launched");
+        ma.as_object_mut().unwrap().remove("thread");
+        ma["intent"] = json!({
+            "launchId": lid,
+            "clientRequestId": pending.launch.client_request_id.unwrap(),
+            "at": "2026-12-01T00:00:00Z",
+            "dispatched": true,
+        });
+        h.app.store.flow_run_update(seq, &run.to_string()).unwrap();
+
+        h.reopen();
+        h.app.wf.board_tick().await.unwrap();
+        // Worker calls wf.join using its original brief's label ("PROJ-2") and launchId.
+        h.app
+            .wf
+            .dispatch(
+                "join",
+                Some(&expected_thread),
+                json!({ "parent": BOARD, "label": a, "role": "ticket", "issue": a, "launchId": lid }),
+            )
+            .await
+            .expect("worker with original label + matching launchId must join suffixed restored row");
+        let joined = h.app.store.link_get(&expected_thread).unwrap().expect("link bound");
+        assert_eq!(joined.parent, BOARD);
+        assert!(!joined.closed);
+    }
+
+    // S17: flow_run_edit with clear_refresh=true must NOT delete map_refresh when edit returns Ok(None).
+    {
+        let h = mapping(8, 2);
+        let a = "PROJ-2";
+        map(&h, &[a]);
+        child(&h, a, &[]);
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        assert!(h.app.store.map_refresh_get(1).unwrap().is_some());
+        let changed = h.app.store.flow_run_edit(1, true, |_| Ok(None)).unwrap();
+        assert!(!changed);
+        assert!(
+            h.app.store.map_refresh_get(1).unwrap().is_some(),
+            "declined flow_run_edit must not delete map_refresh"
+        );
+    }
+
+    // S18: Crash after recording target (awaiting_post: false) BEFORE POST reaches T3.
+    // (a) Same session recovers automatically and launches once.
+    {
+        let mut h = mapping(8, 2);
+        let a = "PROJ-2";
+        map(&h, &[a]);
+        child(&h, a, &[]);
+        h.fake.fault(Rule::on("t3_thread_launch").call(1).fail(Failure::down("lost before POST")));
+        let p = preview(&h, MAP).await;
+        let r = result(&start(&h, MAP, &p["membership"]).await);
+        assert_eq!(r["pick"]["picked"][0]["launched"]["pending"], true, "{r:#}");
+        assert!(launched(&h).is_empty(), "POST failed before reaching T3");
+        let row = h.app.store.pending_all().unwrap().into_iter().find(|p| p.parent == BOARD).unwrap();
+        assert!(!row.launch.awaiting_post, "target must be committed before POST");
+
+        h.fake.clear_faults();
+        h.reopen();
+        h.app.wf.board_tick().await.unwrap();
+        assert_eq!(launched(&h), [a], "same-session crash before POST must resend once");
+        let run = &runs(&h)[0];
+        assert_eq!(run["jira"][0]["launched"], true, "{run:#}");
+        assert!(run["jira"][0]["thread"].as_str().is_some(), "{run:#}");
+        assert!(run["jira"][0].get("intent").is_none(), "{run:#}");
+    }
+
+    // (b) Renewed session after crash-before-POST stays fail-closed (no duplicate in new session),
+    // and operator drop_launch clears the stuck reservation + intent so the next pick launches once.
+    {
+        let mut h = mapping(8, 2);
+        let a = "PROJ-2";
+        map(&h, &[a]);
+        child(&h, a, &[]);
+        h.fake.fault(Rule::on("t3_thread_launch").call(1).fail(Failure::down("lost before POST")));
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        assert!(launched(&h).is_empty(), "POST failed before reaching T3");
+        let row = h.app.store.pending_all().unwrap().into_iter().find(|p| p.parent == BOARD).unwrap();
+        let lid = row.launch_id.clone().unwrap();
+
+        h.fake.clear_faults();
+        h.fake.renew_session();
+        h.reopen();
+        h.app.wf.board_tick().await.unwrap();
+        assert!(launched(&h).is_empty(), "renewed session must stay fail-closed without reposting");
+        // Operator drops the stuck pending launch -> clears intent so next pick launches once cleanly.
+        h.app.wf.drop_launch(a, &lid).await.unwrap();
+        assert!(runs(&h)[0]["jira"][0].get("intent").is_none());
+        pick(&h).await;
+        assert_eq!(launched(&h), [a], "after dropping stuck launch, pick launches once cleanly");
+    }
+}

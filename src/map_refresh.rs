@@ -90,6 +90,7 @@ struct Refreshed {
     started_at: i64,
     control_epoch: u64,
     ticket_epoch: u64,
+    generation: u64,
     open: HashSet<JiraRef>,
     covered: Option<HashSet<JiraRef>>,
 }
@@ -107,6 +108,7 @@ pub(crate) struct MapRead {
     pub(crate) graph: JiraMapGraph,
     pub(crate) control_epoch: u64,
     pub(crate) ticket_epoch: u64,
+    pub(crate) generation: u64,
     open: HashSet<JiraRef>,
     covered: Option<HashSet<JiraRef>>,
 }
@@ -324,6 +326,7 @@ impl MapRefresh {
                                 started_at: g.started_at,
                                 control_epoch: run.control_epoch,
                                 ticket_epoch: g.ticket_epoch,
+                                generation: saved.generation,
                                 open: g.open.iter().cloned().collect(),
                                 covered: g.covered.as_ref().map(|v| v.iter().cloned().collect()),
                             },
@@ -363,8 +366,11 @@ impl MapRefresh {
         if st.sync_control(seq, control_epoch) {
             return None;
         }
+        if generation == 0 {
+            return None;
+        }
         let older = |at: Option<&Instant>| at.is_some_and(|at| *at > started);
-        let older_gen = generation > 0 && st.generation.get(&seq).is_some_and(|prev| *prev > generation);
+        let older_gen = st.generation.get(&seq).is_some_and(|prev| *prev > generation);
         if st.superseded(seq, epoch)
             || older_gen
             || older(st.graphs.get(&seq).map(|old| &old.started))
@@ -372,9 +378,7 @@ impl MapRefresh {
         {
             return None;
         }
-        if generation > 0 {
-            st.generation.insert(seq, generation);
-        }
+        st.generation.insert(seq, generation);
         let Some((graph, mut open)) = read else {
             st.graphs.remove(&seq);
             st.floor.insert(seq, started);
@@ -405,7 +409,10 @@ impl MapRefresh {
                 || old.covered != covered
                 || plan_view(&old.graph) != plan_view(&graph)
         });
-        st.graphs.insert(seq, Refreshed { graph, started, started_at, control_epoch, ticket_epoch, open, covered });
+        st.graphs.insert(
+            seq,
+            Refreshed { graph, started, started_at, control_epoch, ticket_epoch, generation, open, covered },
+        );
         Some((changed, st.persisted(seq, control_epoch)))
     }
 
@@ -494,6 +501,7 @@ impl MapRefresh {
                 graph: r.graph.clone(),
                 control_epoch: r.control_epoch,
                 ticket_epoch: r.ticket_epoch,
+                generation: r.generation,
                 open: r.open.clone(),
                 covered: r.covered.clone(),
             })
@@ -602,6 +610,9 @@ impl Wf {
         started_at: i64,
         read: Option<(JiraMapGraph, HashSet<JiraRef>)>,
     ) -> bool {
+        if generation == 0 {
+            return false;
+        }
         let mut stale_control: Option<Option<u64>> = None;
         let mut newer_in_store = false;
         let check = self.store.map_refresh_edit_checked(seq, |run_raw, existing_raw| {
@@ -613,8 +624,7 @@ impl Wf {
             if let Some(raw) = existing_raw
                 && let Ok(existing) = serde_json::from_str::<PersistedRefresh>(raw)
                 && existing.control_epoch == control_epoch
-                && ((generation > 0 && existing.generation > generation)
-                    || (generation == 0 && existing.graph.as_ref().is_some_and(|g| g.started_at > started_at)))
+                && existing.generation > generation
             {
                 newer_in_store = true;
                 return Ok(None);
@@ -653,8 +663,7 @@ impl Wf {
             if let Some(raw) = existing_raw
                 && let Ok(existing) = serde_json::from_str::<PersistedRefresh>(raw)
                 && existing.control_epoch == control_epoch
-                && ((generation > 0 && existing.generation > generation)
-                    || (generation == 0 && existing.graph.as_ref().is_some_and(|g| g.started_at > started_at)))
+                && existing.generation > generation
             {
                 return Ok(None);
             }
@@ -815,7 +824,14 @@ impl Wf {
         }
         let started = Instant::now();
         let started_at = self.clock.now().as_second();
-        let generation = self.store.next_map_refresh_gen().unwrap_or(0);
+        let generation = match self.store.next_map_refresh_gen() {
+            Ok(g) if g > 0 => g,
+            Ok(_) => return,
+            Err(e) => {
+                tracing::warn!("flow: allocating refresh generation for run-{seq} failed, skipping refresh: {e:#}");
+                return;
+            }
+        };
         let (ticket_epoch, members) = match self.flow_runs().ok().and_then(|rs| rs.into_iter().find(|r| r.seq == seq)) {
             Some(run) if run.state == RunState::Active && run.control_epoch == control_epoch => {
                 let kept: Option<HashSet<JiraRef>> = self
@@ -942,6 +958,7 @@ mod tests {
             started_at: 1_700_000_000,
             control_epoch: 1,
             ticket_epoch: 2,
+            generation: 1,
             open: HashSet::new(),
             covered: None,
         };
