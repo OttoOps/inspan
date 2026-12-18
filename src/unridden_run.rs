@@ -464,11 +464,6 @@ impl Runtime {
         }
     }
 
-    /// Whether this runtime's worker runs on the runtime at `path`.
-    pub(crate) fn runs_on(&self, path: &Path) -> bool {
-        self.snapshot().1.is_some_and(|p| p.runtime == path)
-    }
-
     /// Holds off every start, stop and switch until the guard drops.
     pub(crate) async fn hold(&self) -> tokio::sync::MutexGuard<'_, ()> {
         self.ops.lock().await
@@ -752,7 +747,8 @@ impl Manager {
         self: &Arc<Self>,
         state: Value,
         questions: BTreeMap<String, Query>,
-        deadline: tokio::time::Instant,
+        start: tokio::time::Instant,
+        budget: Option<Duration>,
         cfg: &UnriddenRunConfig,
         autostart: bool,
     ) -> Asked {
@@ -790,11 +786,20 @@ impl Manager {
         let Some(limits) = p.limits() else {
             return Asked::refused(DecideError::unavailable("the local model is still starting"));
         };
-        let kinds: BTreeMap<String, &'static str> = questions.iter().map(|(n, q)| (n.clone(), query_kind(q))).collect();
+        let launched = Duration::from_secs(p.timeout_secs);
+        let deadline = start + budget.map_or(launched, |b| b.min(launched));
         let Ok(_serving) = self.runtime().serving.try_lock() else { return Asked::refused(DecideError::Busy) };
         if tokio::time::Instant::now() >= deadline {
             return Asked::refused(DecideError::Timeout);
         }
+        if questions.len() > limits.questions as usize {
+            return Asked::refused(unsupported(format!(
+                "a request takes 1 to {} questions, and this one has {}",
+                limits.questions,
+                questions.len()
+            )));
+        }
+        let kinds: BTreeMap<String, &'static str> = questions.iter().map(|(n, q)| (n.clone(), query_kind(q))).collect();
         let body = match request_body(&state, questions, &limits) {
             Ok(b) => b,
             Err(e) => return Asked::refused(e),
@@ -836,6 +841,7 @@ impl Manager {
             input_tokens: answered.as_ref().map_or(0, |a| a.input_tokens),
             weights: p.weights.clone(),
             outcome: answered.as_ref().map_or_else(|e| e.code(), |_| "ok"),
+            deadline,
         };
         Asked { result: answered.map(|a| (a.model, a.answers)), sent: Some(sent) }
     }
@@ -869,8 +875,7 @@ impl Manager {
 
     pub async fn test_worker(self: &Arc<Self>, cfg: &UnriddenRunConfig) -> UnriddenTest {
         let (state, questions) = synthetic();
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(cfg.timeout_secs);
-        let asked = self.ask_worker(state, questions, deadline, cfg, false).await;
+        let asked = self.ask_worker(state, questions, tokio::time::Instant::now(), None, cfg, false).await;
         let latency_ms = asked.sent.as_ref().map(|s| s.latency.as_millis() as u64);
         let worker = self.worker();
         match asked.result {
@@ -932,6 +937,7 @@ pub(crate) struct Sent {
     input_tokens: u64,
     weights: String,
     outcome: &'static str,
+    deadline: tokio::time::Instant,
 }
 
 pub(crate) struct Asked {
@@ -1365,16 +1371,55 @@ pub(crate) fn clear_launch_dir(parent: &Path, name: &str) {
     }
 }
 
-/// Clears the launch folders that inspan processes which are gone left behind.
+/// The name prefix of this folder's launch folders under the temporary folder, so services on different folders
+/// never touch each other's.
+fn far_prefix(root: &Path) -> String {
+    use sha2::Digest;
+    let digest = sha2::Sha256::digest(root.as_os_str().as_encoded_bytes());
+    format!("{FAR}{}-", digest[..4].iter().map(|b| format!("{b:02x}")).collect::<String>())
+}
+
+/// Clears this folder's launch folders under the temporary folder. The caller holds the worker lease.
+pub(crate) fn clear_far_launch_dirs(root: &Path) {
+    let (parent, prefix) = (std::env::temp_dir(), far_prefix(root));
+    let Ok(all) = std::fs::read_dir(&parent) else { return };
+    for entry in all.flatten() {
+        let Some(name) = entry.file_name().to_str().map(str::to_string) else { continue };
+        if name.strip_prefix(&prefix).and_then(launch_dir_pid).is_some() {
+            clear_launch_dir(&parent, &name);
+        }
+    }
+}
+
+/// Whether a folder for launch folders keeps other users out: one this user owns that only this user can write,
+/// or one with the sticky bit, where only a folder's owner can rename or remove it.
+#[cfg(unix)]
+fn safe_parent(dir: &Path) -> bool {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    std::fs::symlink_metadata(dir).is_ok_and(|m| {
+        let mode = m.permissions().mode();
+        // SAFETY: geteuid takes nothing and can't fail.
+        let mine = m.uid() == unsafe { libc::geteuid() } && mode & 0o022 == 0;
+        m.file_type().is_dir() && (mine || mode & 0o1000 != 0)
+    })
+}
+
+#[cfg(not(unix))]
+fn safe_parent(_: &Path) -> bool {
+    true
+}
+
+/// Clears the launch folders that inspan processes which are gone left behind. The caller holds the worker lease,
+/// so no worker from this folder runs in them.
 fn sweep_launch_dirs(root: &Path) {
-    for (parent, prefix) in [(root.join(RUN), ""), (std::env::temp_dir(), FAR)] {
+    for (parent, prefix) in [(root.join(RUN), String::new()), (std::env::temp_dir(), far_prefix(root))] {
         if std::fs::symlink_metadata(&parent).is_ok_and(|m| m.file_type().is_symlink()) {
             continue;
         }
         let Ok(all) = std::fs::read_dir(&parent) else { continue };
         for entry in all.flatten() {
             let Some(name) = entry.file_name().to_str().map(str::to_string) else { continue };
-            let Some(pid) = name.strip_prefix(prefix).and_then(launch_dir_pid) else { continue };
+            let Some(pid) = name.strip_prefix(prefix.as_str()).and_then(launch_dir_pid) else { continue };
             if !process_alive(pid) {
                 clear_launch_dir(&parent, &name);
             }
@@ -1406,7 +1451,15 @@ fn launch_dir(root: &Path, launch_id: u64) -> std::io::Result<LaunchDir> {
         std::fs::create_dir_all(&run)?;
         LaunchDir::create(&run, &name)
     } else {
-        LaunchDir::create(&std::env::temp_dir(), &format!("{FAR}{name}"))
+        let temp = std::env::temp_dir();
+        if !safe_parent(&temp) {
+            return Err(std::io::Error::other(format!(
+                "the Unridden folder's path is too long for a socket, and the temporary folder {} is open to other \
+                 users without the sticky bit; set TMPDIR to a private folder",
+                temp.display()
+            )));
+        }
+        LaunchDir::create(&temp, &format!("{}{name}", far_prefix(root)))
     }
 }
 
@@ -1432,16 +1485,21 @@ fn spawn(
     {
         use std::os::fd::AsRawFd;
         let lease = lease.as_raw_fd();
+        #[cfg(target_os = "linux")]
+        let parent = libc::pid_t::try_from(std::process::id()).unwrap_or(0);
         cmd.process_group(0);
-        // SAFETY: fcntl and prctl are async-signal-safe and touch no memory the parent shares. fcntl lets the lease's
-        // descriptor survive exec; prctl asks the kernel to end the worker when inspan exits.
+        // SAFETY: fcntl, prctl and getppid are async-signal-safe and touch no memory the parent shares. fcntl lets the
+        // lease's descriptor survive exec; prctl asks the kernel to end the worker when inspan exits, and the getppid
+        // check catches an inspan that exited before prctl ran.
         unsafe {
             cmd.pre_exec(move || {
                 if libc::fcntl(lease, libc::F_SETFD, 0) != 0 {
                     return Err(std::io::Error::last_os_error());
                 }
                 #[cfg(target_os = "linux")]
-                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) != 0 || libc::getppid() != parent {
+                    return Err(std::io::Error::other("inspan exited while starting the worker"));
+                }
                 Ok(())
             });
         }
@@ -1482,10 +1540,12 @@ async fn supervise(m: Arc<Manager>, p: Arc<Process>, mut child: tokio::process::
         finish(&m, &p, why);
         leader.exited(&mut child).await;
     }
-    leader.drain(&child).await;
+    let drained = leader.drain(&child).await;
+    let group = child.id();
     let status = child.wait().await;
     p.dir.remove(SOCKET);
-    drop(p.lease.lock().unwrap_or_else(|e| e.into_inner()).take());
+    let lease = p.lease.lock().unwrap_or_else(|e| e.into_inner()).take();
+    keep_lease(drained, group, lease);
     if !stuck {
         finish(
             &m,
@@ -1496,6 +1556,22 @@ async fn supervise(m: Arc<Manager>, p: Arc<Process>, mut child: tokio::process::
             },
         );
     }
+}
+
+/// Keeps the worker lease while a process from the worker's group still runs, so no other worker starts and no
+/// removal deletes files it may use; the lease goes once the group is gone.
+fn keep_lease(drained: bool, group: Option<u32>, lease: Option<std::fs::File>) {
+    #[cfg(target_os = "linux")]
+    if let (false, Some(group), Some(lease)) = (drained, group, lease) {
+        tokio::spawn(async move {
+            while group_has_others(group) {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+            drop(lease);
+        });
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = (drained, group, lease);
 }
 
 /// Reports a launch gone: an exit nobody asked for marks it failed, and anyone waiting on the stop is released.
@@ -1707,9 +1783,8 @@ impl Wf {
     pub(crate) async fn unridden_decide(&self, ask: Decide) -> Result<Decision, DecideError> {
         let Some(m) = self.unridden() else { return Err(DecideError::unavailable(not_installed())) };
         let cfg = self.config().decisions.unridden.clone();
-        let budget = Duration::from_secs(cfg.timeout_secs).min(ask.deadline.unwrap_or(Duration::MAX));
-        let deadline = tokio::time::Instant::now() + budget;
-        let asked = m.ask_worker(ask.state, ask.questions, deadline, &cfg, true).await;
+        let start = tokio::time::Instant::now();
+        let asked = m.ask_worker(ask.state, ask.questions, start, ask.deadline, &cfg, true).await;
         if let Some(sent) = &asked.sent {
             let model = asked.result.as_ref().map_or(API_MODEL, |(model, _)| model.as_str());
             let record = ApiCall {
@@ -1723,7 +1798,7 @@ impl Wf {
                 weights: Some(sent.weights.clone()),
                 rubric: Some(ask.rubric.clone()),
             };
-            let _ = tokio::time::timeout_at(deadline, self.record_api_call(record)).await;
+            let _ = tokio::time::timeout_at(sent.deadline, self.record_api_call(record)).await;
         }
         let weights = asked.sent.map(|s| s.weights);
         let (model, answers) = asked.result?;
