@@ -211,6 +211,7 @@ export interface TicketRow {
   cards: PlacedCard[];
   pending: PlacedCard[];
   snoozed: PlacedCard[];
+  open: PlacedCard[];
   n: GraphNode | null;
   st: RowState;
   watcher: boolean;
@@ -312,7 +313,7 @@ export function healthCtx(d: Pick<Dispatch, "attention">, fx: FlowIndex, stallTh
 export function liveRow(r: TicketRow): boolean {
   const workers = (r.t.workers ?? []).filter((w) => !w.done);
   const owner = (c: PlacedCard) => workers.find((w) => !!w.thread && w.thread === c.worker?.thread)?.thread ?? r.t.thread;
-  const owners = new Set([...r.cards, ...r.pending, ...r.snoozed].map(owner));
+  const owners = new Set(r.open.map(owner));
   return [{ status: r.t.status, thread: r.t.thread }, ...workers].some(({ status, thread }) => {
     const s = ownState(status);
     return s === "run" || s === "launch" || (s === "wait" && !owners.has(thread));
@@ -373,6 +374,7 @@ export function dispatchOf(
   };
   const waits = byTicket(attention.snoozed);
   const pends = byTicket(attention.pending);
+  const opens = byTicket(attention.open);
   const cardRank = new Map(sortCards(owed, fx, tree).map((c, i) => [c.id, i]));
   const every = tickets.filter((t) => !t.done);
   const keep = opts.keep;
@@ -407,7 +409,8 @@ export function dispatchOf(
     const n = (t.thread ? fx.byThread.get(t.thread) : undefined) ?? nodeByRefs(fx, t.issue, t.liveIssue) ?? null;
     const zs = (t.thread && waits.get(t.thread)) || [];
     const ps = (t.thread && pends.get(t.thread)) || [];
-    return [initiativeOf(t, fx, n, parents, rootOf, epicInit), { t, i, key: tixKey(t), cards: cs, pending: ps, snoozed: zs, n, st: rowState(t, cs), watcher: isWatcher(t) }];
+    const os = (t.thread && opens.get(t.thread)) || [];
+    return [initiativeOf(t, fx, n, parents, rootOf, epicInit), { t, i, key: tixKey(t), cards: cs, pending: ps, snoozed: zs, open: os, n, st: rowState(t, cs), watcher: isWatcher(t) }];
   };
   open.forEach((t, i) => {
     const [id, row] = placed(t, i);
