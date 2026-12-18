@@ -165,7 +165,7 @@ pub(crate) struct Fixture {
     release: Arc<Release>,
     pub(crate) host: Arc<FakeHost>,
     pub(crate) manager: Arc<Manager>,
-    manifest: Manifest,
+    pub(crate) manifest: Manifest,
     small: Vec<u8>,
     large: Vec<u8>,
 }
@@ -286,7 +286,7 @@ impl Fixture {
         self.model(&self.large, "large")
     }
 
-    fn twin(&self, manifest: Manifest) -> Arc<Manager> {
+    pub(crate) fn twin(&self, manifest: Manifest) -> Arc<Manager> {
         Arc::new(Manager::with(self.root(), manifest, self.host.clone()))
     }
 
