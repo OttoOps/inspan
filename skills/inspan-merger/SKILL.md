@@ -108,9 +108,20 @@ provenance showing they passed `review-loop`.
      `base_repo` (branch lives in the repository itself, never an external
      fork).
    - `author` (from `gh api repos/<repo>/pulls/<number>`) must be a trusted
-     first-party actor for this repository: the repository's configured agent
-     GitHub App bot, or a repository `OWNER`, `MEMBER`, or `COLLABORATOR`
-     (`author_association`) whose ticket thread created this PR.
+     first-party actor for this repository:
+     - When Inspan's `githubApp` is configured and routes this GitHub
+       repository, the worker PR must be authored by that configured GitHub
+       App's bot (not a human `OWNER`, `MEMBER`, or `COLLABORATOR` account,
+       and not a different bot). If the author does not match the configured
+       App bot (or cannot be verified), do not auto-merge -> **ESCALATE TO
+       HUMAN** naming the actual author and expected App bot and noting that
+       the operator can either have the worker close and reopen the PR via
+       App-routed `gh pr create` (not `pull_request_create`) or review and
+       merge it manually.
+     - On non-routed GitHub repositories (no `githubApp` configured or the
+       installation does not cover the repository) and other forges, a
+       repository `OWNER`, `MEMBER`, or `COLLABORATOR` (`author_association`)
+       whose ticket thread created this PR is accepted.
    - Any external or fork PR fails Gate 1 -> **ESCALATE TO HUMAN** (never
      auto-merge outside contributions).
 2. **Co-author DCO signoff check:**
@@ -265,7 +276,8 @@ missing AI reviewer pass when not throttled, failing check, conflict, or
 
 ### ESCALATE TO HUMAN
 
-A human decision or forge approval is required (external/fork PR, `BLOCKED`
+A human decision or forge approval is required (external/fork PR, author
+mismatch on a GitHub App-routed repository, `BLOCKED`
 by `CODEOWNERS` or credit-blocked required `ai-review` check, `.inspan.json`
 policy change, human change request, uncertified human co-author, security
 deferral, disputed finding, or `Door: one-way`):

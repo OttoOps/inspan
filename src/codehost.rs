@@ -124,6 +124,7 @@ pub struct ChangeRequest {
 pub struct Detail {
     pub change: Change,
     pub body: String,
+    pub author: Option<Author>,
     pub files: Vec<String>,
     pub more_files: bool,
     pub change_requests: Vec<ChangeRequest>,

@@ -2488,9 +2488,13 @@ pub async fn run_gh() -> ExitCode {
         }
         _ => false,
     };
+    let require_app = require_github_app();
     let routed = match expanded {
         Some(Ok(Expanded { routed: Ok(routed), .. })) if routable => routed,
         Some(Ok(Expanded { routed: Err(why), .. }) | Err(why)) if routable => {
+            if require_app {
+                return stop(&why);
+            }
             eprintln!("{}", github_app::fallback_line(&why, "gh uses your own GitHub login"));
             None
         }
@@ -2523,10 +2527,21 @@ pub async fn run_gh() -> ExitCode {
         app.args(&run).env("GH_TOKEN", token.token.expose());
         return exec(app).unwrap_or_else(|e| stop(&format!("gh could not start with the expanded command: {e}")));
     }
+    if require_app {
+        return stop(
+            "INSPAN_REQUIRE_GITHUB_APP is set, but gh could not route this command through the configured GitHub App",
+        );
+    }
     exec(cmd).unwrap_or_else(|e| {
         eprintln!("inspan: cannot run {}: {e}", real.display());
         ExitCode::from(126)
     })
+}
+
+fn require_github_app() -> bool {
+    std::env::var("INSPAN_REQUIRE_GITHUB_APP")
+        .ok()
+        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
 }
 
 fn stop(reason: &str) -> ExitCode {

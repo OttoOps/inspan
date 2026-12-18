@@ -831,6 +831,7 @@ pub(crate) fn bare_link(child: &str, parent: &str, label: &str) -> Link {
         gate: None,
         gate_since: None,
         gate_pr: None,
+        worker_gate_pr: None,
         closed: false,
         closed_at: None,
         closed_how: None,

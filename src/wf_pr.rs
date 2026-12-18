@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use anyhow::{Result, anyhow, bail};
 use serde::Deserialize;
@@ -7,8 +8,8 @@ use serde_json::{Value, json};
 use crate::board::{
     BOARD, Card, NewCard, Tracker, checked_options, gh_name, parse_github_issue_only, parse_issue_only,
 };
-use crate::codehost::{ChangeRef, CodeHost, Detail, Forge, RequestedChange, State, Viewed};
-use crate::config::{Forges, gitlab_cli};
+use crate::codehost::{Author, ChangeRef, CodeHost, Detail, Forge, RequestedChange, State, Viewed};
+use crate::config::{Forges, GithubAppConfig, gitlab_cli};
 use crate::flow_git::parse_part;
 use crate::issues::{STATUS_IN_PROGRESS, STATUS_IN_REVIEW};
 use crate::merge::{CheckState, check_state};
@@ -16,7 +17,7 @@ use crate::reach::ReachPoint;
 use crate::reconcile::{CardPr, CardStage, change_refs, gl_name};
 use crate::slots::{Caps, glob_matches};
 use crate::store::{Link, LinkPr, LoosePr, LooseSource, PrBrief};
-use crate::wf::{HANDLED, NO_CALLER, SendArgs, WATCHER, Wf, header};
+use crate::wf::{ExpectedBinding, HANDLED, NO_CALLER, RememberOpened, SendArgs, WATCHER, Wf, header};
 use crate::wf_slots::Reported;
 
 const PR_FORMAT: &[(&str, &[&str])] =
@@ -389,6 +390,10 @@ fn superseded() -> Value {
     json!({"status": "superseded", "detail": "a newer head of this PR was recorded while inspan checked this one"})
 }
 
+fn app_superseded() -> Value {
+    json!({"status": "superseded", "detail": "the GitHub App configuration changed while inspan checked this PR"})
+}
+
 pub(crate) fn chain_label(ids: &[&str]) -> String {
     match ids {
         [] => String::new(),
@@ -575,7 +580,302 @@ enum ReadySource {
     Reconcile,
 }
 
+pub(crate) enum AuthorExpectation {
+    None,
+    AppBot(String),
+    Unverified(String),
+}
+
+fn format_author(author: Option<&Author>) -> String {
+    match author {
+        Some(a) if a.bot => format!("{}[bot]", a.login),
+        Some(a) => a.login.clone(),
+        None => "an unknown author".to_string(),
+    }
+}
+
+pub(crate) fn author_matches(actual: Option<&Author>, expected_slug: &str) -> bool {
+    actual.is_some_and(|a| a.bot && a.login.eq_ignore_ascii_case(expected_slug))
+}
+
+pub(crate) fn mismatch_reason_for(r: &ChangeRef, expected: &str, actual: Option<&Author>) -> String {
+    let actual_shown = format_author(actual);
+    let label = format!("{}#{}", r.key(), r.number);
+    format!(
+        "{label} was opened by {actual_shown}, not the configured GitHub App bot {expected}[bot]. \
+         GitHub blocks Approve and Request changes reviews when the maintainer authors the pull request. \
+         Close #{} and reopen it from this worker with App-routed `gh pr create` (not T3's `pull_request_create`), \
+         then link and report the new PR, or have a maintainer review and merge #{} manually",
+        r.number, r.number
+    )
+}
+
+fn mismatch_reason(e: &Event, expected: &str, actual: Option<&Author>) -> String {
+    mismatch_reason_for(&e.change, expected, actual)
+}
+
+fn same_binding(initial: &Link, current: &Link) -> bool {
+    !current.closed
+        && current.parent == initial.parent
+        && current.opened_seq == initial.opened_seq
+        && current.binding == initial.binding
+}
+
+fn same_or_adopted_binding(initial: &Link, current: &Link) -> bool {
+    !current.closed
+        && current.opened_seq == initial.opened_seq
+        && current.binding == initial.binding
+        && (current.parent == initial.parent || current.adopted_from.iter().any(|p| p == &initial.parent))
+}
+
+const REFUSED_AUTHOR_PREFIX: &str = "refused_pr_author:";
+const WORKER_PR_PROVENANCE_PREFIX: &str = "worker_pr_provenance:";
+
+pub(crate) fn refused_author_key(repo: &str, number: u64) -> String {
+    format!("{REFUSED_AUTHOR_PREFIX}{}#{number}", repo.to_ascii_lowercase())
+}
+
+pub(crate) fn worker_pr_provenance_key(repo: &str, number: u64) -> String {
+    format!("{WORKER_PR_PROVENANCE_PREFIX}{}#{number}", repo.to_ascii_lowercase())
+}
+
+fn mismatch_detail(e: &Event) -> String {
+    format!(
+        "close #{} and reopen it with App-routed `gh pr create` (not `pull_request_create`), \
+         or send a blocker to the orchestrator so the operator can decide",
+        e.number
+    )
+}
+
+fn mismatch_payload(e: &Event, expected: &str, actual: Option<&Author>, told: bool) -> Value {
+    let mut out = json!({
+        "status": "refused",
+        "reason": mismatch_reason(e, expected, actual),
+        "expectedAuthor": format!("{expected}[bot]"),
+        "actualAuthor": actual.map(|a| format_author(Some(a))),
+        "detail": mismatch_detail(e),
+    });
+    if told {
+        out["told"] = json!(true);
+    }
+    out
+}
+
 impl Wf {
+    pub(crate) fn github_app_cache_path(&self) -> PathBuf {
+        match self.store.path().parent().filter(|p| !p.as_os_str().is_empty()) {
+            Some(dir) => crate::github_app::GithubApp::cache_path(dir),
+            None => crate::github_app::GithubApp::default_cache_path(),
+        }
+    }
+
+    pub(crate) async fn github_app_slug(&self, cfg: &GithubAppConfig) -> Result<String> {
+        let app = crate::github_app::GithubApp::new(cfg, self.github_app_cache_path())?;
+        self.github_app_slug_with(cfg, &app).await
+    }
+
+    async fn github_app_slug_with(&self, cfg: &GithubAppConfig, app: &crate::github_app::GithubApp) -> Result<String> {
+        let key = format!("{}@{}", cfg.app_id.key(), cfg.api());
+        if let Some((cached_key, slug)) = self.github_app_slug.lock().unwrap_or_else(|e| e.into_inner()).clone()
+            && cached_key == key
+        {
+            return Ok(slug);
+        }
+        let slug = app.slug(self.clock.now()).await?;
+        *self.github_app_slug.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, slug.clone()));
+        Ok(slug)
+    }
+
+    pub(crate) async fn expected_pr_author_for(&self, r: &ChangeRef) -> AuthorExpectation {
+        if r.forge != Forge::Github {
+            return AuthorExpectation::None;
+        }
+        let Some(cfg) = self.config().github_app.clone() else {
+            return AuthorExpectation::None;
+        };
+        let repo = r.key();
+        let label = format!("{repo}#{}", r.number);
+        let Some((owner, name)) = crate::github_app::split_repo(&repo) else {
+            return AuthorExpectation::None;
+        };
+        let app = match crate::github_app::GithubApp::new(&cfg, self.github_app_cache_path()) {
+            Ok(app) => app,
+            Err(err) => {
+                return AuthorExpectation::Unverified(format!(
+                    "inspan could not verify the configured GitHub App bot for {label} ({err:#})"
+                ));
+            }
+        };
+        match app.routes_repo(owner, name, self.clock.now()).await {
+            Ok(false) => AuthorExpectation::None,
+            Ok(true) => match self.github_app_slug_with(&cfg, &app).await {
+                Ok(slug) => AuthorExpectation::AppBot(slug),
+                Err(err) => AuthorExpectation::Unverified(format!(
+                    "inspan could not read the configured GitHub App bot slug for {label} ({err:#})"
+                )),
+            },
+            Err(err) => AuthorExpectation::Unverified(format!(
+                "inspan could not verify whether the configured GitHub App routes {repo} ({err:#})"
+            )),
+        }
+    }
+
+    async fn expected_pr_author(&self, e: &Event) -> AuthorExpectation {
+        self.expected_pr_author_for(&e.change).await
+    }
+
+    pub(crate) fn is_tracked_worker_pr(&self, repo: &str, number: u64) -> Result<bool> {
+        if self.store.meta_get(&refused_author_key(repo, number))?.is_some()
+            || self.store.meta_get(&worker_pr_provenance_key(repo, number))?.is_some()
+        {
+            return Ok(true);
+        }
+        Ok(self.store.links_open()?.into_iter().any(|l| {
+            l.role == "worker"
+                && l.pr.as_ref().is_some_and(|p| {
+                    (p.repo.eq_ignore_ascii_case(repo) && p.number == number)
+                        || p.followups.iter().any(|(r, n)| r.eq_ignore_ascii_case(repo) && *n == number)
+                })
+        }))
+    }
+
+    pub(crate) async fn verify_pr_author_for(
+        &self,
+        r: &ChangeRef,
+        actual: Option<&Author>,
+    ) -> std::result::Result<(), String> {
+        match self.expected_pr_author_for(r).await {
+            AuthorExpectation::None => Ok(()),
+            AuthorExpectation::AppBot(expected) if author_matches(actual, &expected) => Ok(()),
+            AuthorExpectation::AppBot(expected) => Err(mismatch_reason_for(r, &expected, actual)),
+            AuthorExpectation::Unverified(why) => Err(why),
+        }
+    }
+
+    fn binding_still_matches(
+        &self,
+        me: &str,
+        initial_ln: &Link,
+        initial_ticket: Option<&Link>,
+        allow_adopted: bool,
+    ) -> Result<bool> {
+        let Some(cur) = self.store.link_get(me)? else {
+            return Ok(false);
+        };
+        let worker_ok =
+            if allow_adopted { same_or_adopted_binding(initial_ln, &cur) } else { same_binding(initial_ln, &cur) };
+        if !worker_ok {
+            return Ok(false);
+        }
+        if cur.parent == initial_ln.parent {
+            if let Some(t) = initial_ticket {
+                let Some(cur_t) = self.store.link_get(&t.child)? else {
+                    return Ok(false);
+                };
+                if !same_binding(t, &cur_t) {
+                    return Ok(false);
+                }
+            }
+        } else if self.store.link_get(&cur.parent)?.is_none_or(|t| t.closed) {
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    fn retire_refused_pr_locked(
+        &self,
+        wl: &mut Link,
+        e: &Event,
+        expected: &str,
+        actual: Option<&Author>,
+    ) -> Result<()> {
+        self.store.meta_set(&refused_author_key(&e.repo, e.number), &self.new_id())?;
+        let stale_cards: Vec<Card> = self
+            .cards()?
+            .into_iter()
+            .filter(|c| {
+                c.worker.is_none()
+                    && c.pr.as_ref().is_some_and(|p| p.repo.eq_ignore_ascii_case(&e.repo) && p.number == e.number)
+                    && (c.kind == "gate"
+                        || (c.kind == "report"
+                            && c.options.iter().any(|o| {
+                                o.eq_ignore_ascii_case("merge")
+                                    || o.eq_ignore_ascii_case("requeue")
+                                    || o.eq_ignore_ascii_case("ok")
+                            })))
+            })
+            .collect();
+        let mut changed = false;
+        if !stale_cards.is_empty() {
+            let seqs: Vec<i64> = stale_cards.iter().map(|c| c.seq).collect();
+            let mut tickets: Vec<String> = Vec::new();
+            for tid in stale_cards.iter().filter_map(|c| c.ticket.as_ref()) {
+                if !tickets.contains(tid) {
+                    tickets.push(tid.clone());
+                }
+            }
+            let trefs: Vec<&str> = tickets.iter().map(String::as_str).collect();
+            let note = format!(
+                "refused: opened by {} instead of configured GitHub App bot {expected}[bot]",
+                format_author(actual)
+            );
+            self.store.waiting_resolve_releasing(BOARD, &seqs, &trefs, &note, &self.now())?;
+            for tid in &tickets {
+                self.sync_merge_gate_pr(tid)?;
+                self.sync_relay_gate(tid)?;
+            }
+            changed = true;
+        }
+        if self.store.merge_wait_remove(&e.repo, e.number)? {
+            changed = true;
+        }
+        if self.answered_get(&e.repo, e.number)?.is_some() {
+            self.answered_drop(&e.repo, e.number)?;
+            changed = true;
+        }
+        let owns_worker_gate = match &wl.worker_gate_pr {
+            Some((r, n)) => r.eq_ignore_ascii_case(&e.repo) && *n == e.number,
+            None => wl
+                .pr
+                .as_ref()
+                .is_none_or(|p| !p.primary_refused && p.repo.eq_ignore_ascii_case(&e.repo) && p.number == e.number),
+        };
+        if owns_worker_gate && wl.gate.as_deref() == Some("merge") {
+            wl.gate = None;
+            wl.gate_since = None;
+            wl.worker_gate_pr = None;
+            changed = true;
+        }
+        if wl
+            .pr
+            .as_ref()
+            .is_some_and(|p| !p.primary_refused && p.repo.eq_ignore_ascii_case(&e.repo) && p.number == e.number)
+        {
+            if wl.pr.as_ref().is_some_and(|p| p.followups.is_empty()) {
+                wl.pr = None;
+            } else if let Some(lp) = wl.pr.as_mut() {
+                lp.stop_waiting();
+                lp.primary_refused = true;
+            }
+            wl.pr_checked = None;
+            changed = true;
+        } else if let Some(lp) = wl.pr.as_mut() {
+            let before = lp.followups.len();
+            lp.followups.retain(|(r, n)| !(r.eq_ignore_ascii_case(&e.repo) && *n == e.number));
+            if lp.followups.len() != before {
+                changed = true;
+            }
+            if lp.primary_refused && lp.followups.is_empty() {
+                wl.pr = None;
+                changed = true;
+            }
+        }
+        if changed {
+            self.changed();
+        }
+        Ok(())
+    }
+
     fn worker_issue_node(&self, link: &Link, issue: &str) -> Option<String> {
         if link.identity.issue_node.is_some() {
             return link.identity.issue_node.clone();
@@ -586,12 +886,43 @@ impl Wf {
 
     pub(crate) async fn pr_call(&self, caller: Option<&str>, rep: &Reported, args: Value) -> Result<Value> {
         let opened = args["event"] == "opened";
-        let mut out = self.pr_event(caller, rep, args).await?;
+        let initial_binding = if opened {
+            caller.and_then(|me| {
+                let l = self.store.link_get(me).ok().flatten().filter(|l| l.role == "worker" && !l.closed)?;
+                let ticket = self
+                    .store
+                    .link_get(&l.parent)
+                    .ok()
+                    .flatten()
+                    .filter(|t| !t.closed)
+                    .map(|t| (t.child, t.opened_seq, t.binding));
+                Some((l.parent, l.opened_seq, l.binding, ticket))
+            })
+        } else {
+            None
+        };
+        let mut out = Box::pin(self.pr_event(caller, rep, args)).await?;
         if opened
             && out.is_object()
             && out["status"] != "superseded"
+            && out["status"] != "refused"
             && let Some(me) = caller
-            && let Some(link) = self.store.link_get(me).ok().flatten().filter(|l| l.role == "worker" && !l.closed)
+            && let Some((parent, opened_seq, binding, ticket)) = initial_binding
+            && let Some(link) = self.store.link_get(me).ok().flatten().filter(|l| {
+                l.role == "worker"
+                    && !l.closed
+                    && l.opened_seq == opened_seq
+                    && l.binding == binding
+                    && (l.parent == parent || l.adopted_from.iter().any(|p| p == &parent))
+            })
+            && (link.parent != parent
+                || ticket.as_ref().is_none_or(|(tid, t_seq, t_bind)| {
+                    self.store
+                        .link_get(tid)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|t| !t.closed && t.opened_seq == *t_seq && t.binding == *t_bind)
+                }))
             && let Some(issue) = link.identity.issue.as_deref()
             && let Some(v) = self
                 .move_issue_status(issue, STATUS_IN_REVIEW, None, self.worker_issue_node(&link, issue).as_deref())
@@ -652,7 +983,8 @@ impl Wf {
         let workers: Vec<Link> = self.store.links_all()?.into_iter().filter(|l| l.role == "worker").collect();
         let Some(wl) = workers.iter().find(|l| {
             l.pr.as_ref().is_some_and(|p| {
-                (p.repo == repo && p.number == number) || p.followups.iter().any(|(r, n)| r == repo && *n == number)
+                (!p.primary_refused && p.repo == repo && p.number == number)
+                    || p.followups.iter().any(|(r, n)| r == repo && *n == number)
             })
         }) else {
             return Ok(None);
@@ -668,6 +1000,10 @@ impl Wf {
         Ok((!later_opened).then(|| (wl.clone(), issue.to_string(), n, total)))
     }
 
+    fn app_policy_changed(&self, e: &Event, app_before: &Option<crate::config::GithubAppConfig>) -> bool {
+        e.change.forge == Forge::Github && self.config().github_app != *app_before
+    }
+
     async fn pr_event(&self, caller: Option<&str>, rep: &Reported, args: Value) -> Result<Value> {
         let me = caller.filter(|c| !c.is_empty()).ok_or_else(|| anyhow!(NO_CALLER))?;
         let args = if args.is_null() { json!({}) } else { args };
@@ -677,17 +1013,206 @@ impl Wf {
         if !linked {
             return self.loose_report(me, &e).await;
         }
-        let (ln, ticket) = {
+        let (initial_ln, initial_ticket, initial_parent, app_before, refused_before, updated_needs_author_check) = {
             let _g = self.lock.lock().await;
-            let (mut ln, ticket) = self.route(me, &e)?;
-            let followup = ln.pr.as_ref().is_some_and(|p| p.repo != e.repo || p.number != e.number);
+            let (ln, ticket) = self.route(me, &e)?;
+            let parent_link = self.store.link_get(&ln.parent)?.filter(|t| !t.closed);
+            let app_before = self.config().github_app.clone();
+            let refused_before = self.store.meta_get(&refused_author_key(&e.repo, e.number))?;
+            let updated_needs_author_check = e.kind == Kind::Updated
+                && e.change.forge == Forge::Github
+                && app_before.is_some()
+                && refused_before.is_some();
             if e.kind == Kind::Updated
+                && !updated_needs_author_check
                 && let Ok(ticket) = &ticket
                 && !ln.pr.as_ref().is_some_and(|p| p.no_ci)
             {
                 return self.pr_updated_locked(me, &ln, ticket, &e);
             }
-            if e.kind != Kind::Ready || followup {
+            (ln, ticket, parent_link, app_before, refused_before, updated_needs_author_check)
+        };
+        let captured_ticket = initial_ticket.as_ref().ok().or(initial_parent.as_ref());
+        let allow_adopted = e.kind == Kind::Opened;
+        let mut prefetched_pr: Option<Detail> = None;
+        if e.kind == Kind::Opened {
+            let unverified_extra = e.no_ci.then_some(
+                "inspan could not verify PR authorship against the configured GitHub App; verify the PR author on GitHub before advancing to merge.",
+            );
+            match self.expected_pr_author(&e).await {
+                AuthorExpectation::None => {}
+                AuthorExpectation::Unverified(why) => {
+                    if initial_ticket.is_ok()
+                        && !self.app_policy_changed(&e, &app_before)
+                        && let Some(done) = self.checked_before(me, &e, &why)?
+                    {
+                        return Ok(done);
+                    }
+                    let ln = {
+                        let _g = self.lock.lock().await;
+                        if !self.binding_still_matches(me, &initial_ln, captured_ticket, true)? {
+                            return Ok(superseded());
+                        }
+                        if self.app_policy_changed(&e, &app_before) {
+                            return Ok(app_superseded());
+                        }
+                        self.store.meta_set(&worker_pr_provenance_key(&e.repo, e.number), &self.now())?;
+                        let mut wl =
+                            self.store.link_get(me)?.ok_or_else(|| anyhow!("wf.pr: this thread has no parent link"))?;
+                        self.touch(&mut wl)?;
+                        self.store.link_save(&wl)?;
+                        wl
+                    };
+                    return self
+                        .to_ticket(me, &ln, captured_ticket, &app_before, None, &e, &why, unverified_extra, true)
+                        .await;
+                }
+                AuthorExpectation::AppBot(expected) => match self.read_pr(&e.repo, e.number).await {
+                    Ok(pr) => {
+                        if !author_matches(pr.author.as_ref(), &expected) {
+                            return self
+                                .refuse_opened_author(
+                                    me,
+                                    &initial_ln,
+                                    captured_ticket,
+                                    &app_before,
+                                    &e,
+                                    &expected,
+                                    pr.author.as_ref(),
+                                )
+                                .await;
+                        }
+                        prefetched_pr = Some(pr);
+                    }
+                    Err(err) => {
+                        let why = format!("inspan could not read {} on {} ({err:#})", e.label(), e.forge());
+                        if initial_ticket.is_ok()
+                            && !self.app_policy_changed(&e, &app_before)
+                            && let Some(done) = self.checked_before(me, &e, &why)?
+                        {
+                            return Ok(done);
+                        }
+                        let ln = {
+                            let _g = self.lock.lock().await;
+                            if !self.binding_still_matches(me, &initial_ln, captured_ticket, true)? {
+                                return Ok(superseded());
+                            }
+                            if self.app_policy_changed(&e, &app_before) {
+                                return Ok(app_superseded());
+                            }
+                            self.store.meta_set(&worker_pr_provenance_key(&e.repo, e.number), &self.now())?;
+                            let mut wl = self
+                                .store
+                                .link_get(me)?
+                                .ok_or_else(|| anyhow!("wf.pr: this thread has no parent link"))?;
+                            self.touch(&mut wl)?;
+                            self.store.link_save(&wl)?;
+                            wl
+                        };
+                        return self
+                            .to_ticket(me, &ln, captured_ticket, &app_before, None, &e, &why, unverified_extra, true)
+                            .await;
+                    }
+                },
+            }
+        } else if updated_needs_author_check {
+            match self.expected_pr_author(&e).await {
+                AuthorExpectation::None => {}
+                AuthorExpectation::Unverified(why) => {
+                    let _g = self.lock.lock().await;
+                    if !self.binding_still_matches(me, &initial_ln, captured_ticket, false)? {
+                        return Ok(superseded());
+                    }
+                    if self.app_policy_changed(&e, &app_before) {
+                        return Ok(app_superseded());
+                    }
+                    return Ok(json!({"status": "refused", "reason": why}));
+                }
+                AuthorExpectation::AppBot(expected) => match self.read_pr(&e.repo, e.number).await {
+                    Ok(pr) if !author_matches(pr.author.as_ref(), &expected) => {
+                        return self
+                            .refuse_opened_author(
+                                me,
+                                &initial_ln,
+                                captured_ticket,
+                                &app_before,
+                                &e,
+                                &expected,
+                                pr.author.as_ref(),
+                            )
+                            .await;
+                    }
+                    Ok(_) => {}
+                    Err(err) => {
+                        let _g = self.lock.lock().await;
+                        if !self.binding_still_matches(me, &initial_ln, captured_ticket, false)? {
+                            return Ok(superseded());
+                        }
+                        if self.app_policy_changed(&e, &app_before) {
+                            return Ok(app_superseded());
+                        }
+                        let reason =
+                            format!("inspan could not verify {}'s author on {} ({err:#})", e.label(), e.forge());
+                        return Ok(json!({"status": "refused", "reason": reason}));
+                    }
+                },
+            }
+            let _g = self.lock.lock().await;
+            if !self.binding_still_matches(me, &initial_ln, captured_ticket, false)? {
+                return Ok(superseded());
+            }
+            if self.app_policy_changed(&e, &app_before) {
+                return Ok(app_superseded());
+            }
+            if self.store.meta_get(&refused_author_key(&e.repo, e.number))? != refused_before {
+                return Ok(superseded());
+            }
+            let (ln, ticket) = self.route(me, &e)?;
+            if let Ok(ticket) = &ticket
+                && !ln.pr.as_ref().is_some_and(|p| p.no_ci)
+            {
+                return self.pr_updated_locked(me, &ln, ticket, &e);
+            }
+        }
+        let fallback_ready = e.kind == Kind::Ready
+            && (initial_ticket.is_err()
+                || initial_ln.brief.as_ref().is_some_and(|b| b.merge_only)
+                || initial_ln.pr.as_ref().is_some_and(|p| p.no_ci));
+        if fallback_ready
+            && let Some(refused) = Box::pin(self.check_fallback_ready_author(
+                me,
+                &initial_ln,
+                captured_ticket,
+                &app_before,
+                &e,
+                ReadySource::Direct,
+            ))
+            .await?
+        {
+            return Ok(refused);
+        }
+        let (ln, ticket) = {
+            let _g = self.lock.lock().await;
+            if !self.binding_still_matches(me, &initial_ln, captured_ticket, allow_adopted)? {
+                return Ok(superseded());
+            }
+            if self.app_policy_changed(&e, &app_before) {
+                return Ok(app_superseded());
+            }
+            if e.kind == Kind::Updated
+                && e.change.forge == Forge::Github
+                && (self.store.meta_get(&refused_author_key(&e.repo, e.number))? != refused_before
+                    || (!updated_needs_author_check
+                        && self.config().github_app.is_some()
+                        && self.store.meta_get(&refused_author_key(&e.repo, e.number))?.is_some()))
+            {
+                return Ok(superseded());
+            }
+            let (mut ln, ticket) = self.route(me, &e)?;
+            let followup =
+                ln.pr.as_ref().is_some_and(|p| !p.primary_refused && (p.repo != e.repo || p.number != e.number));
+            let defer_opened = e.kind == Kind::Opened && ticket.is_ok();
+            if !defer_opened && (e.kind != Kind::Ready || followup) {
                 ln = self.remember(me, &e, &e.head, false, true)?;
             }
             (ln, ticket)
@@ -696,25 +1221,47 @@ impl Wf {
             Ok(t) => t,
             Err(why) => {
                 let verified = !ln.pr.as_ref().is_some_and(|p| p.no_ci);
-                return self.to_ticket(me, &ln, &e, &why, None, verified).await;
+                return Box::pin(self.to_ticket(
+                    me,
+                    &ln,
+                    captured_ticket,
+                    &app_before,
+                    Some(&refused_before),
+                    &e,
+                    &why,
+                    None,
+                    verified,
+                ))
+                .await;
             }
         };
         match e.kind {
-            Kind::Opened => self.pr_opened(me, rep, &ln, &ticket, &e).await,
+            Kind::Opened => Box::pin(self.pr_opened(me, rep, &ln, &ticket, &app_before, &e, prefetched_pr)).await,
             Kind::Updated => {
                 let why = "this repo runs no CI on PRs, so the ticket runs the brief's checks on the new head";
-                self.to_ticket(me, &ln, &e, why, None, true).await
+                Box::pin(self.to_ticket(
+                    me,
+                    &ln,
+                    Some(&ticket),
+                    &app_before,
+                    Some(&refused_before),
+                    &e,
+                    why,
+                    None,
+                    true,
+                ))
+                .await
             }
             Kind::Ready if ln.brief.as_ref().is_some_and(|b| b.merge_only) => {
                 self.reach.hit(ReachPoint::MergeOnlyFallback);
                 let why = "the ticket launched this as a targeted fix PR, which takes merge-only delivery";
-                self.to_ticket(me, &ln, &e, why, None, true).await
+                Box::pin(self.to_ticket(me, &ln, Some(&ticket), &app_before, None, &e, why, None, true)).await
             }
             Kind::Ready if ln.pr.as_ref().is_some_and(|p| p.no_ci) => {
                 let why = "this repo runs no CI on PRs, so the ticket runs the brief's checks on the PR head";
-                self.to_ticket(me, &ln, &e, why, None, false).await
+                Box::pin(self.to_ticket(me, &ln, Some(&ticket), &app_before, None, &e, why, None, false)).await
             }
-            Kind::Ready => self.pr_ready(me, rep, &ln, &ticket, &e, ReadySource::Direct).await,
+            Kind::Ready => Box::pin(self.pr_ready(me, rep, &ln, &ticket, &e, ReadySource::Direct)).await,
         }
     }
 
@@ -782,7 +1329,7 @@ impl Wf {
         })?;
         let policy = self.config().link_policy(ln.parent_role.as_deref(), &ln.role);
         let ticket = self.store.link_get(&ln.parent)?.filter(|t| !t.closed && t.parent == BOARD);
-        let other = ln.pr.as_ref().filter(|p| p.repo != e.repo || p.number != e.number);
+        let other = ln.pr.as_ref().filter(|p| !p.primary_refused && (p.repo != e.repo || p.number != e.number));
         let why = if ln.parent == BOARD {
             Some("this thread reports to the board itself".to_string())
         } else if !policy.relay {
@@ -810,6 +1357,16 @@ impl Wf {
     fn remember(&self, me: &str, e: &Event, head: &str, waiting: bool, touch_up: bool) -> Result<Link> {
         let mut ln = self.store.link_get(me)?.ok_or_else(|| anyhow!("wf.pr: this thread has no parent link"))?;
         match ln.pr.as_mut() {
+            Some(p) if p.primary_refused => {
+                p.repo = e.repo.clone();
+                p.number = e.number;
+                p.head = head.into();
+                p.waiting = waiting;
+                p.waiting_since = waiting.then(|| self.now());
+                p.no_ci = e.no_ci;
+                p.primary_refused = false;
+                p.followups.retain(|(r, n)| !(r.eq_ignore_ascii_case(&e.repo) && *n == e.number));
+            }
             Some(p) if p.repo == e.repo && p.number == e.number => {
                 if e.kind == Kind::Ready || !same_head(&p.head, head) {
                     let kept = waiting && p.waiting && same_head(&p.head, head);
@@ -845,6 +1402,7 @@ impl Wf {
                     waiting_since,
                     no_ci,
                     followups: Vec::new(),
+                    primary_refused: false,
                 });
             }
         }
@@ -855,20 +1413,32 @@ impl Wf {
         Ok(ln)
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn fallback(
         &self,
         me: &str,
         ln: &Link,
+        ticket: Option<&Link>,
+        app_before: &Option<crate::config::GithubAppConfig>,
         e: &Event,
         why: &str,
         extra: Option<&str>,
         checks_verified: bool,
     ) -> Result<Value> {
-        self.send_to_ticket(me, ln, e, why, extra, Some(ln.pr.clone()), checks_verified).await
+        self.send_to_ticket(me, ln, ticket, app_before, None, e, why, extra, Some(ln.pr.clone()), None, checks_verified)
+            .await
     }
 
-    fn moved_on(&self, me: &str, seen: &Link) -> Result<bool> {
-        Ok(self.store.link_get(me)?.is_none_or(|l| l.closed || l.parent != seen.parent || l.pr != seen.pr))
+    fn moved_on(&self, me: &str, seen: &Link, ticket: Option<&Link>) -> Result<bool> {
+        if self.store.link_get(me)?.is_none_or(|l| !same_binding(seen, &l) || l.pr != seen.pr) {
+            return Ok(true);
+        }
+        if let Some(t) = ticket
+            && self.store.link_get(&t.child)?.is_none_or(|cur| !same_binding(t, &cur))
+        {
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     pub(crate) fn handled(&self, worker: &str, ticket: &str, note: &str) -> Result<String> {
@@ -905,16 +1475,21 @@ impl Wf {
         (kind, gate, body)
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn to_ticket(
         &self,
         me: &str,
         ln: &Link,
+        ticket: Option<&Link>,
+        app_before: &Option<crate::config::GithubAppConfig>,
+        refused_before: Option<&Option<String>>,
         e: &Event,
         why: &str,
         extra: Option<&str>,
         checks_verified: bool,
     ) -> Result<Value> {
-        self.send_to_ticket(me, ln, e, why, extra, None, checks_verified).await
+        self.send_to_ticket(me, ln, ticket, app_before, refused_before, e, why, extra, None, None, checks_verified)
+            .await
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -922,10 +1497,14 @@ impl Wf {
         &self,
         me: &str,
         ln: &Link,
+        ticket: Option<&Link>,
+        app_before: &Option<crate::config::GithubAppConfig>,
+        refused_before: Option<&Option<String>>,
         e: &Event,
         why: &str,
         extra: Option<&str>,
         expect_pr: Option<Option<LinkPr>>,
+        remember_opened: Option<RememberOpened>,
         checks_verified: bool,
     ) -> Result<Value> {
         let (kind, gate, mut body) = Self::event_text(ln, e, checks_verified);
@@ -934,6 +1513,10 @@ impl Wf {
             body.push_str(x);
         }
         body.push_str(&format!("\n\ninspan left this to the ticket: {why}."));
+        let ticket_binding = ticket.map(|t| (t.child.clone(), t.opened_seq, t.binding));
+        let worker_gate_pr = (kind == "gate" && gate.as_deref() == Some("merge")).then(|| (e.repo.clone(), e.number));
+        let expect_refused = (e.kind == Kind::Updated && e.change.forge == Forge::Github)
+            .then(|| (refused_author_key(&e.repo, e.number), refused_before.cloned().flatten()));
         let args = SendArgs {
             kind: kind.into(),
             body,
@@ -945,6 +1528,17 @@ impl Wf {
             ready_at: None,
             ready_when: None,
             expect_pr,
+            expect_binding: Some(ExpectedBinding {
+                parent: ln.parent.clone(),
+                opened_seq: ln.opened_seq,
+                binding: ln.binding,
+                ticket: ticket_binding,
+                allow_adopted: e.kind == Kind::Opened,
+                github_app: (e.change.forge == Forge::Github).then(|| app_before.clone()),
+                expect_refused,
+            }),
+            worker_gate_pr,
+            remember_opened,
         };
         let (mut out, _) = Box::pin(self.send(me, args)).await?;
         if out["status"] == "superseded" {
@@ -988,10 +1582,41 @@ impl Wf {
         }))
     }
 
-    async fn pr_opened(&self, me: &str, rep: &Reported, ln: &Link, _ticket: &Link, e: &Event) -> Result<Value> {
+    #[allow(clippy::too_many_arguments)]
+    async fn opened_fallback(
+        &self,
+        me: &str,
+        ln: &Link,
+        ticket: &Link,
+        app_before: &Option<crate::config::GithubAppConfig>,
+        e: &Event,
+        why: &str,
+        extra: Option<&str>,
+    ) -> Result<Value> {
+        let remember = RememberOpened {
+            prev_pr: ln.pr.clone(),
+            repo: e.repo.clone(),
+            number: e.number,
+            head: e.head.clone(),
+            no_ci: e.no_ci,
+        };
+        self.send_to_ticket(me, ln, Some(ticket), app_before, None, e, why, extra, None, Some(remember), true).await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn pr_opened(
+        &self,
+        me: &str,
+        rep: &Reported,
+        ln: &Link,
+        ticket: &Link,
+        app_before: &Option<crate::config::GithubAppConfig>,
+        e: &Event,
+        prefetched_pr: Option<Detail>,
+    ) -> Result<Value> {
         let Some(brief) = ln.brief.clone().filter(|b| !b.format.is_empty()) else {
             let why = "the ticket's wf.openChild gave no PR format to check the description against";
-            return self.to_ticket(me, ln, e, why, None, true).await;
+            return self.opened_fallback(me, ln, ticket, app_before, e, why, None).await;
         };
         let passes: Vec<String> = match self.slots_of(me, rep).await {
             Ok(eff) => eff["passes"]["skills"]
@@ -1002,43 +1627,66 @@ impl Wf {
                 .collect(),
             Err(err) => {
                 let why = format!("inspan could not resolve the passes slot ({err:#})");
-                if let Some(done) = self.checked_before(me, e, &why)? {
+                if !self.app_policy_changed(e, app_before)
+                    && let Some(done) = self.checked_before(me, e, &why)?
+                {
                     return Ok(done);
                 }
-                return self.to_ticket(me, ln, e, &why, None, true).await;
+                return self.opened_fallback(me, ln, ticket, app_before, e, &why, None).await;
             }
         };
-        let pr = match self.read_pr(&e.repo, e.number).await {
-            Ok(pr) => pr,
-            Err(err) => {
-                let why = format!("inspan could not read {} on {} ({err:#})", e.label(), e.forge());
-                if let Some(done) = self.checked_before(me, e, &why)? {
-                    return Ok(done);
+        let pr = match prefetched_pr {
+            Some(pr) => pr,
+            None => match self.read_pr(&e.repo, e.number).await {
+                Ok(pr) => pr,
+                Err(err) => {
+                    let why = format!("inspan could not read {} on {} ({err:#})", e.label(), e.forge());
+                    if !self.app_policy_changed(e, app_before)
+                        && let Some(done) = self.checked_before(me, e, &why)?
+                    {
+                        return Ok(done);
+                    }
+                    return self.opened_fallback(me, ln, ticket, app_before, e, &why, None).await;
                 }
-                return self.to_ticket(me, ln, e, &why, None, true).await;
-            }
+            },
         };
         let mut gaps = publishing_gaps(&e.publishing, &brief, &passes);
         gaps.extend(description_gaps(&pr.body, &brief, &e.repo, &issue_refs(ln, &e.repo)));
         if gaps.is_empty() && e.no_ci {
             let why = "this repo runs no CI on PRs, so the ticket runs the brief's checks on the PR head";
             let extra = "inspan checked the description and the Publishing line, and both hold.";
-            return self.to_ticket(me, ln, e, why, Some(extra), true).await;
+            return self.opened_fallback(me, ln, ticket, app_before, e, why, Some(extra)).await;
         }
         let _g = self.lock.lock().await;
-        let Some(wl) = self.store.link_get(me)?.filter(|l| !l.closed && l.pr == ln.pr) else {
+        let _cfg = if e.change.forge == Forge::Github { Some(self.config_publish_lock.lock().await) } else { None };
+        if self.app_policy_changed(e, app_before) {
+            return Ok(app_superseded());
+        }
+        let pr_ok = |l: &Link| {
+            l.pr == ln.pr
+                || (ln.pr.as_ref().is_none_or(|p| p.primary_refused)
+                    && l.pr.as_ref().is_some_and(|p| {
+                        !p.primary_refused && p.repo == e.repo && p.number == e.number && same_head(&p.head, &e.head)
+                    }))
+        };
+        let Some(cur) = self.store.link_get(me)?.filter(|l| same_or_adopted_binding(ln, l) && pr_ok(l)) else {
             return Ok(superseded());
         };
-        let Some(cur_ticket) = self.store.link_get(&wl.parent)?.filter(|t| !t.closed && t.parent == BOARD) else {
+        let Some(cur_ticket) = self
+            .store
+            .link_get(&cur.parent)?
+            .filter(|t| !t.closed && t.parent == BOARD && (cur.parent != ln.parent || same_binding(ticket, t)))
+        else {
             return Ok(superseded());
         };
+        let wl = self.remember(me, e, &e.head, false, true)?;
         let (_, _, text) = Self::event_text(&wl, e, true);
         let h = self
             .store
             .msg_once(me, &cur_ticket.child, "event", &text, &self.now(), |m| crate::board::sent_under(m, &wl))?;
         let checked = gaps.is_empty().then(|| h.clone());
         self.store.link_edit(me, |l| {
-            let same = l.pr == wl.pr && l.opened_seq == wl.opened_seq;
+            let same = same_binding(&wl, l) && l.pr == wl.pr;
             if same {
                 l.pr_checked = checked;
             }
@@ -1096,6 +1744,7 @@ impl Wf {
         if moved && wl.gate.as_deref() == Some("merge") {
             wl.gate = None;
             wl.gate_since = None;
+            wl.worker_gate_pr = None;
             self.store.link_save(&wl)?;
         }
         let what = e.body.as_deref().map(|b| format!(": {}", crate::t3::truncate_chars(b, 120))).unwrap_or_default();
@@ -1146,8 +1795,173 @@ impl Wf {
         reason
     }
 
-    async fn refuse_ready(&self, me: &str, ln: &Link, e: &Event, source: ReadySource, reason: String) -> Result<Value> {
+    #[allow(clippy::too_many_arguments)]
+    async fn refuse_opened_author(
+        &self,
+        me: &str,
+        initial_ln: &Link,
+        initial_ticket: Option<&Link>,
+        app_before: &Option<crate::config::GithubAppConfig>,
+        e: &Event,
+        expected: &str,
+        actual: Option<&Author>,
+    ) -> Result<Value> {
         let _g = self.lock.lock().await;
+        if !self.binding_still_matches(me, initial_ln, initial_ticket, e.kind == Kind::Opened)? {
+            return Ok(superseded());
+        }
+        if self.app_policy_changed(e, app_before) {
+            return Ok(app_superseded());
+        }
+        let Some(mut wl) = self.store.link_get(me)?.filter(|l| !l.closed) else {
+            return Ok(superseded());
+        };
+        self.retire_refused_pr_locked(&mut wl, e, expected, actual)?;
+        self.touch(&mut wl)?;
+        self.store.link_save(&wl)?;
+        if let Some(ticket) = self.store.link_get(&wl.parent)?.filter(|t| !t.closed && t.parent == BOARD) {
+            let note = format!(
+                "{} opened {}, but {} shows author {} instead of the configured GitHub App bot {expected}[bot]; inspan refused opened before merge",
+                wl.label,
+                e.url(),
+                e.forge(),
+                format_author(actual)
+            );
+            self.handled(me, &ticket.child, &note)?;
+        }
+        Ok(mismatch_payload(e, expected, actual, false))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn refuse_ready_author(
+        &self,
+        me: &str,
+        ln: &Link,
+        ticket: Option<&Link>,
+        app_before: &Option<crate::config::GithubAppConfig>,
+        e: &Event,
+        source: ReadySource,
+        expected: &str,
+        actual: Option<&Author>,
+    ) -> Result<Value> {
+        let reason = mismatch_reason(e, expected, actual);
+        let _g = self.lock.lock().await;
+        if !self.binding_still_matches(me, ln, ticket, false)? {
+            return Ok(superseded());
+        }
+        if self.app_policy_changed(e, app_before) {
+            return Ok(app_superseded());
+        }
+        if source == ReadySource::Direct {
+            if let Some(mut wl) = self.store.link_get(me)?.filter(|l| !l.closed) {
+                self.retire_refused_pr_locked(&mut wl, e, expected, actual)?;
+                self.touch(&mut wl)?;
+                self.store.link_save(&wl)?;
+                let board_ticket = ticket.filter(|t| t.parent == BOARD).map(|t| t.child.clone()).or_else(|| {
+                    self.store
+                        .link_get(&wl.parent)
+                        .ok()
+                        .flatten()
+                        .filter(|t| !t.closed && t.parent == BOARD)
+                        .map(|t| t.child)
+                });
+                if let Some(tid) = board_ticket {
+                    let note = format!(
+                        "{} sent ready for {} at head {}, but {} shows author {} instead of the configured GitHub App bot {expected}[bot]; inspan refused ready before merge",
+                        wl.label,
+                        e.url(),
+                        e.short(),
+                        e.forge(),
+                        format_author(actual)
+                    );
+                    self.handled(me, &tid, &note)?;
+                }
+            }
+            return Ok(mismatch_payload(e, expected, actual, false));
+        }
+        if self.moved_on(me, ln, ticket)? {
+            return Ok(superseded());
+        }
+        let body = format!("inspan could not open the merge gate for {}: {reason}.", e.url());
+        self.queue_worker_reply(me, &body)?;
+        if let Some(mut wl) = self.store.link_get(me)? {
+            self.retire_refused_pr_locked(&mut wl, e, expected, actual)?;
+            self.store.link_save(&wl)?;
+            if let Some(tid) = ticket.filter(|t| t.parent == BOARD).map(|t| t.child.clone()).or_else(|| {
+                self.store
+                    .link_get(&wl.parent)
+                    .ok()
+                    .flatten()
+                    .filter(|t| !t.closed && t.parent == BOARD)
+                    .map(|t| t.child)
+            }) {
+                let note = format!(
+                    "{} ready recheck for {} at head {} found author {} instead of the configured GitHub App bot {expected}[bot]; inspan refused ready before merge",
+                    wl.label,
+                    e.url(),
+                    e.short(),
+                    format_author(actual)
+                );
+                self.handled(me, &tid, &note)?;
+            }
+        }
+        Ok(mismatch_payload(e, expected, actual, true))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn check_fallback_ready_author(
+        &self,
+        me: &str,
+        ln: &Link,
+        ticket: Option<&Link>,
+        app_before: &Option<crate::config::GithubAppConfig>,
+        e: &Event,
+        source: ReadySource,
+    ) -> Result<Option<Value>> {
+        match self.expected_pr_author(e).await {
+            AuthorExpectation::None => Ok(None),
+            AuthorExpectation::Unverified(why) => {
+                Ok(Some(self.refuse_ready(me, ln, ticket, app_before, e, source, why).await?))
+            }
+            AuthorExpectation::AppBot(expected) => match self.read_pr(&e.repo, e.number).await {
+                Ok(pr) if pr.change.state != State::Open => {
+                    let state = pr.change.state.as_str().to_ascii_lowercase();
+                    Ok(Some(
+                        self.refuse_ready(me, ln, ticket, app_before, e, source, format!("{} is {state}", e.label()))
+                            .await?,
+                    ))
+                }
+                Ok(pr) if !author_matches(pr.author.as_ref(), &expected) => Ok(Some(
+                    self.refuse_ready_author(me, ln, ticket, app_before, e, source, &expected, pr.author.as_ref())
+                        .await?,
+                )),
+                Ok(_) => Ok(None),
+                Err(err) => {
+                    let why = format!("inspan could not read {} on {} ({err:#})", e.label(), e.forge());
+                    Ok(Some(self.refuse_ready(me, ln, ticket, app_before, e, source, why).await?))
+                }
+            },
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn refuse_ready(
+        &self,
+        me: &str,
+        ln: &Link,
+        ticket: Option<&Link>,
+        app_before: &Option<crate::config::GithubAppConfig>,
+        e: &Event,
+        source: ReadySource,
+        reason: String,
+    ) -> Result<Value> {
+        let _g = self.lock.lock().await;
+        if !self.binding_still_matches(me, ln, ticket, false)? {
+            return Ok(superseded());
+        }
+        if self.app_policy_changed(e, app_before) {
+            return Ok(app_superseded());
+        }
         if source == ReadySource::Direct {
             if let Some(mut wl) = self.store.link_get(me)?.filter(|l| !l.closed) {
                 self.touch(&mut wl)?;
@@ -1158,7 +1972,7 @@ impl Wf {
             }
             return Ok(json!({"status": "refused", "reason": reason}));
         }
-        if self.moved_on(me, ln)? {
+        if self.moved_on(me, ln, ticket)? {
             return Ok(superseded());
         }
         let body = format!("inspan could not open the merge gate for {}: {reason}.", e.url());
@@ -1181,21 +1995,42 @@ impl Wf {
         e: &Event,
         source: ReadySource,
     ) -> Result<Value> {
+        let app_before = self.config().github_app.clone();
+        let expected_author = match self.expected_pr_author(e).await {
+            AuthorExpectation::None => None,
+            AuthorExpectation::AppBot(slug) => Some(slug),
+            AuthorExpectation::Unverified(why) => {
+                return self.refuse_ready(me, ln, Some(ticket), &app_before, e, source, why).await;
+            }
+        };
         let pr = match self.read_pr(&e.repo, e.number).await {
             Ok(pr) => pr,
             Err(err) => {
+                if expected_author.is_some() {
+                    let reason = format!("inspan could not verify {}'s author on {} ({err:#})", e.label(), e.forge());
+                    return self.refuse_ready(me, ln, Some(ticket), &app_before, e, source, reason).await;
+                }
                 let why = format!("inspan could not read {} on {} ({err:#})", e.label(), e.forge());
-                return self.fallback(me, ln, e, &why, None, false).await;
+                return self.fallback(me, ln, Some(ticket), &app_before, e, &why, None, false).await;
             }
         };
         let head = pr.change.head.clone();
         if pr.change.state != State::Open {
             let state = pr.change.state.as_str().to_ascii_lowercase();
-            return self.refuse_ready(me, ln, e, source, format!("{} is {state}", e.label())).await;
+            return self
+                .refuse_ready(me, ln, Some(ticket), &app_before, e, source, format!("{} is {state}", e.label()))
+                .await;
+        }
+        if let Some(expected) = expected_author
+            && !author_matches(pr.author.as_ref(), &expected)
+        {
+            return self
+                .refuse_ready_author(me, ln, Some(ticket), &app_before, e, source, &expected, pr.author.as_ref())
+                .await;
         }
         if pr.change.draft {
             let reason = format!("{} is a draft; mark it ready for review, then send ready again", e.label());
-            return self.refuse_ready(me, ln, e, source, reason).await;
+            return self.refuse_ready(me, ln, Some(ticket), &app_before, e, source, reason).await;
         }
         if !same_head(&head, &e.head) {
             let reason = format!(
@@ -1203,7 +2038,7 @@ impl Wf {
                 e.forge(),
                 e.label()
             );
-            return self.refuse_ready(me, ln, e, source, reason).await;
+            return self.refuse_ready(me, ln, Some(ticket), &app_before, e, source, reason).await;
         }
         let state = pr.change.merge_state.as_str();
         let checks = check_state(&pr.change);
@@ -1215,8 +2050,11 @@ impl Wf {
         let non_success = match checks {
             CheckState::Failing(f) => {
                 let _g = self.lock.lock().await;
-                if self.moved_on(me, ln)? {
+                if self.moved_on(me, ln, Some(ticket))? {
                     return Ok(superseded());
+                }
+                if self.app_policy_changed(e, &app_before) {
+                    return Ok(app_superseded());
                 }
                 if source == ReadySource::Reconcile {
                     let body = format!(
@@ -1247,7 +2085,7 @@ impl Wf {
                     Forge::Gitlab { .. } => "GitLab shows no finished pipeline",
                 };
                 let why = format!("{what} at head {}, so inspan cannot verify the checks", short(&head));
-                return self.fallback(me, ln, e, &why, None, false).await;
+                return self.fallback(me, ln, Some(ticket), &app_before, e, &why, None, false).await;
             }
             CheckState::Passed(settled) => settled,
             CheckState::Pending(_) => Vec::new(),
@@ -1257,8 +2095,11 @@ impl Wf {
                 let _ = self.slot_ctx(Some(me), rep, None, None).await;
             }
             let _g = self.lock.lock().await;
-            if self.moved_on(me, ln)? {
+            if self.moved_on(me, ln, Some(ticket))? {
                 return Ok(superseded());
+            }
+            if self.app_policy_changed(e, &app_before) {
+                return Ok(app_superseded());
             }
             let was_waiting =
                 self.store.link_get(me)?.and_then(|l| l.pr).is_some_and(|p| p.waiting && same_head(&p.head, &head));
@@ -1285,11 +2126,11 @@ impl Wf {
                 "{} has a merge conflict; rebase it on the default branch, then send updated and ready",
                 e.label()
             );
-            return self.refuse_ready(me, ln, e, source, reason).await;
+            return self.refuse_ready(me, ln, Some(ticket), &app_before, e, source, reason).await;
         }
         if let Some(open) = pr.change.blocking_threads.filter(|n| *n > 0) {
             let reason = self.unresolved_threads(e, open).await;
-            return self.refuse_ready(me, ln, e, source, reason).await;
+            return self.refuse_ready(me, ln, Some(ticket), &app_before, e, source, reason).await;
         }
         let blocker = matches!(state, "BLOCKED" | "BEHIND").then(|| {
             let review =
@@ -1300,32 +2141,41 @@ impl Wf {
         if pr.more_files {
             self.reach.hit(ReachPoint::PrFilesPaginatedFallback);
             return self
-                .fallback(me, ln, e, "the PR changes more than 100 files, past what inspan reads", None, true)
+                .fallback(
+                    me,
+                    ln,
+                    Some(ticket),
+                    &app_before,
+                    e,
+                    "the PR changes more than 100 files, past what inspan reads",
+                    None,
+                    true,
+                )
                 .await;
         }
         let Some((n, total)) = part(ln) else {
             let why = "the worker's link has no part n/N, so inspan cannot tell whether this is the ticket's last PR";
-            return self.fallback(me, ln, e, why, None, true).await;
+            return self.fallback(me, ln, Some(ticket), &app_before, e, why, None, true).await;
         };
         let delivery = match self.slots_of(me, rep).await {
             Ok(eff) => eff["delivery"].clone(),
             Err(err) => {
                 let why = format!("inspan could not resolve the delivery slot ({err:#})");
-                return self.fallback(me, ln, e, &why, None, true).await;
+                return self.fallback(me, ln, Some(ticket), &app_before, e, &why, None, true).await;
             }
         };
         let combined = match n >= total {
             false => None,
             true => match self.ticket_files(me, ticket, e, &files, &delivery).await {
                 Ok(c) => Some(c),
-                Err(why) => return self.fallback(me, ln, e, &why, None, true).await,
+                Err(why) => return self.fallback(me, ln, Some(ticket), &app_before, e, &why, None, true).await,
             },
         };
         let plan = match plan(&delivery, &files, combined.as_deref()) {
             Ok(p) => p,
             Err(why) => {
                 let extra = blocker.as_deref().map(|b| format!("Forge blocks merge: {b}."));
-                return self.fallback(me, ln, e, &why, extra.as_deref(), true).await;
+                return self.fallback(me, ln, Some(ticket), &app_before, e, &why, extra.as_deref(), true).await;
             }
         };
         let mut body = action_line(e, &head, &plan.options, blocker.as_deref());
@@ -1347,11 +2197,14 @@ impl Wf {
             body.push_str(&format!("\nSkipped for this PR: {}.", plan.skipped.join(", ")));
         }
         let _g = self.lock.lock().await;
-        if self.moved_on(me, ln)? {
+        if self.moved_on(me, ln, Some(ticket))? {
             return Ok(superseded());
         }
-        let Some(mut t) = self.store.link_get(&ticket.child)?.filter(|t| !t.closed) else {
-            bail!("the ticket's link closed while inspan checked the PR");
+        if self.app_policy_changed(e, &app_before) {
+            return Ok(app_superseded());
+        }
+        let Some(mut t) = self.store.link_get(&ticket.child)?.filter(|t| same_binding(ticket, t)) else {
+            return Ok(superseded());
         };
         let h = self.store.msg_new(me, &t.child, "gate", &body, &self.now())?;
         let mut other_ready = false;
@@ -1411,6 +2264,7 @@ impl Wf {
         if wl.gate.is_none() {
             wl.gate = Some("merge".into());
             wl.gate_since = Some(self.now());
+            wl.worker_gate_pr = Some((e.repo.clone(), e.number));
             self.store.link_save(&wl)?;
         }
         let quoted: Vec<String> = plan.options.iter().map(|o| json!(o).to_string()).collect();
@@ -1470,7 +2324,7 @@ impl Wf {
                 }
                 continue;
             };
-            if s.child != me {
+            if s.child != me && !p.primary_refused {
                 push_pr(p.repo.clone(), p.number);
             }
             for (repo, number) in &p.followups {
@@ -1513,6 +2367,7 @@ impl Wf {
             }
             wl.gate = None;
             wl.gate_since = None;
+            wl.worker_gate_pr = None;
             self.store.link_save(&wl)?;
             let body = format!(
                 "The head of {} moved to {} outside this thread, so inspan dropped its merge card. Send wf.pr updated for the new head, and ready once its checks pass.",
@@ -1536,16 +2391,37 @@ impl Wf {
 
     pub(crate) async fn retry_ready(&self, worker: &Link, p: &LinkPr) -> Result<(String, bool)> {
         let e = Event::of_link(p, &*self.host);
-        let (ln, ticket) = {
+        let (ln, ticket, parent_ticket, app_before) = {
             let _g = self.lock.lock().await;
-            self.route(&worker.child, &e)?
+            let (ln, ticket) = self.route(&worker.child, &e)?;
+            let parent_ticket = self.store.link_get(&ln.parent)?.filter(|t| !t.closed);
+            let app_before = self.config().github_app.clone();
+            (ln, ticket, parent_ticket, app_before)
         };
         if ln.pr.as_ref() != Some(p) {
             return Ok((format!("{} ready recheck: superseded", e.label()), false));
         }
         let out = match ticket {
             Ok(t) => self.pr_ready(&worker.child, &Reported::default(), &ln, &t, &e, ReadySource::Reconcile).await?,
-            Err(why) => self.fallback(&worker.child, &ln, &e, &why, None, true).await?,
+            Err(why) => {
+                match self
+                    .check_fallback_ready_author(
+                        &worker.child,
+                        &ln,
+                        parent_ticket.as_ref(),
+                        &app_before,
+                        &e,
+                        ReadySource::Reconcile,
+                    )
+                    .await?
+                {
+                    Some(refused) => refused,
+                    None => {
+                        self.fallback(&worker.child, &ln, parent_ticket.as_ref(), &app_before, &e, &why, None, true)
+                            .await?
+                    }
+                }
+            }
         };
         let status = out["status"].as_str().unwrap_or_default().to_string();
         let told = out["told"] == true;

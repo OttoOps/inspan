@@ -536,6 +536,7 @@ fn retire_t3wf_warns_and_nudges_open_links_without_blocking() {
             gate: None,
             gate_since: None,
             gate_pr: None,
+            worker_gate_pr: None,
             closed: false,
             closed_at: None,
             closed_how: None,

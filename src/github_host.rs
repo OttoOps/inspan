@@ -25,6 +25,7 @@ baseRef { refUpdateRule { requiresConversationResolution } rules(first: 20) { pa
 nodes { type parameters { ... on PullRequestParameters { requiredReviewThreadResolution } } } } } }";
 const VIEW_PR: &str = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { \
 viewerDefaultMergeMethod pullRequest(number: $number) { id state isDraft headRefOid mergeStateStatus reviewDecision body \
+author { __typename login } \
 isMergeQueueEnabled isInMergeQueue mergeQueueEntry { position } mergeCommit { oid } \
 latestOpinionatedReviews(first: 100) { nodes { state author { login } commit { oid } } } \
 files(first: 100) { pageInfo { hasNextPage } nodes { path } }";
@@ -209,6 +210,7 @@ fn detail(repo: &Value) -> std::result::Result<Detail, String> {
     Ok(Detail {
         change: change(repo)?,
         body: pr["body"].as_str().unwrap_or_default().to_string(),
+        author: author(pr),
         files: files.filter_map(|f| f["path"].as_str().map(String::from)).collect(),
         more_files: pr["files"]["pageInfo"]["hasNextPage"] == true,
         change_requests,
@@ -278,6 +280,12 @@ fn review_item(r: &Value, text: &str) -> RequestedChange {
 
 fn is_bot(author: &Value) -> bool {
     author["__typename"] == "Bot" || author["login"].as_str().is_some_and(|l| l.ends_with("[bot]"))
+}
+
+fn author(v: &Value) -> Option<Author> {
+    let a = &v["author"];
+    let login = a["login"].as_str().map(str::trim).filter(|l| !l.is_empty())?;
+    Some(Author { login: login.trim_end_matches("[bot]").to_string(), bot: is_bot(a) })
 }
 
 pub fn requested_changes(pr: &Value) -> RequestedChanges {
@@ -531,16 +539,12 @@ fn open_found(resp: &Value, repos: &[(&str, &str)]) -> Vec<OpenChange> {
         let Some((owner, asked)) = at.and_then(|j| repos.get(j)) else { continue };
         for pr in repo["pullRequests"]["nodes"].as_array().into_iter().flatten() {
             let (Some(number), Some(url)) = (pr["number"].as_u64(), pr["url"].as_str()) else { continue };
-            let author = pr["author"]["login"].as_str().map(|login| Author {
-                login: login.trim_end_matches("[bot]").to_string(),
-                bot: pr["author"]["__typename"] == "Bot",
-            });
             out.push(OpenChange {
                 asked: format!("{owner}/{asked}"),
                 pr: ChangeRef::github(&name.to_ascii_lowercase(), number),
                 url: url.to_string(),
                 title: pr["title"].as_str().unwrap_or_default().to_string(),
-                author,
+                author: author(pr),
             });
         }
     }
@@ -1429,5 +1433,38 @@ mod tests {
         assert_eq!(changes.total, 25);
         assert_eq!(changes.items.len(), REQUESTED_CHANGES_CAP);
         assert_eq!(changes.items[19].id, "T19");
+    }
+
+    #[tokio::test]
+    async fn view_reads_pr_author_for_bots_users_and_missing_accounts() {
+        let gh = Arc::new(FakeGitHub::default());
+        let host = GithubHost::new(gh.clone());
+        let cases = [
+            (
+                1,
+                json!({"__typename": "Bot", "login": "acme-agents"}),
+                Some(Author { login: "acme-agents".into(), bot: true }),
+            ),
+            (
+                2,
+                json!({"__typename": "Bot", "login": "acme-agents[bot]"}),
+                Some(Author { login: "acme-agents".into(), bot: true }),
+            ),
+            (
+                3,
+                json!({"__typename": "User", "login": "acme-agents"}),
+                Some(Author { login: "acme-agents".into(), bot: false }),
+            ),
+            (4, Value::Null, None),
+        ];
+        for (n, author, expected) in cases {
+            let mut pr = github_pr("1111111111111111111111111111111111111111", "CLEAN", false);
+            pr["author"] = author;
+            gh.set_pr("acme/widgets", n, pr);
+            let Viewed::Found(detail) = host.view(&ChangeRef::github("acme/widgets", n)).await.unwrap() else {
+                panic!("expected PR #{n}");
+            };
+            assert_eq!(detail.author, expected, "PR #{n}");
+        }
     }
 }

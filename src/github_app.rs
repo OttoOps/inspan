@@ -303,6 +303,65 @@ impl GithubApp {
         Ok(None)
     }
 
+    /// Whether this App's installation routes `owner/name`.
+    pub async fn routes_repo(&self, owner: &str, name: &str, now: Timestamp) -> Result<bool> {
+        if !is_owner(owner) {
+            bail!("{owner:?} is not a GitHub account name");
+        }
+        if !is_repo_name(name) {
+            bail!("{name:?} is not a GitHub repository name");
+        }
+        let owner = owner.to_ascii_lowercase();
+        let cache = self.load_cache();
+        if self.known_missing(&owner, now) {
+            return Ok(false);
+        }
+        let configured = self.installations.get(&owner).copied();
+        let cached_inst = configured.or_else(|| cache.installations.get(&owner).copied());
+        if let Some(inst) = cached_inst {
+            let all_repos = cache.tokens.get(&inst.to_string()).is_some_and(|t| {
+                t.selection.as_deref() == Some(ALL_REPOS) && parse_ts(&t.expires_at).is_some_and(|e| e > now)
+            });
+            if all_repos {
+                return Ok(true);
+            }
+            if let Some(reachable) = cache.repos.get(&repo_key(&owner, name)).and_then(|c| c.holds(inst, now)) {
+                return Ok(reachable);
+            }
+        }
+        let found = self.repo_installation(&owner, name, now).await?;
+        let key = repo_key(&owner, name);
+        let until = now.checked_add(MISS_TTL).map(iso).unwrap_or_default();
+        match (configured, found) {
+            (Some(inst), found) => {
+                let reachable = found == Some(inst);
+                let _ = self.update_cache(|c| {
+                    c.repos.retain(|_, r| parse_ts(&r.until).is_some_and(|u| u > now));
+                    c.repos.insert(key, RepoCheck { installation: inst, reachable, until });
+                });
+                Ok(reachable)
+            }
+            (None, Some(inst)) => {
+                let _ = self.update_cache(|c| {
+                    c.installations.insert(owner.clone(), inst);
+                    c.missing.retain(|o, u| *o != owner && parse_ts(u).is_some_and(|u| u > now));
+                    c.repos.retain(|_, r| parse_ts(&r.until).is_some_and(|u| u > now));
+                    c.repos.insert(key, RepoCheck { installation: inst, reachable: true, until });
+                });
+                Ok(true)
+            }
+            (None, None) => {
+                if let Some(inst) = cached_inst {
+                    let _ = self.update_cache(|c| {
+                        c.repos.retain(|_, r| parse_ts(&r.until).is_some_and(|u| u > now));
+                        c.repos.insert(key, RepoCheck { installation: inst, reachable: false, until });
+                    });
+                }
+                Ok(false)
+            }
+        }
+    }
+
     async fn repo_installation(&self, owner: &str, name: &str, now: Timestamp) -> Result<Option<u64>> {
         let jwt = self.jwt(now)?;
         let mut path = format!("/repos/{owner}/{name}/installation");

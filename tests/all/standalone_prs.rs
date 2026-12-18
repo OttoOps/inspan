@@ -250,6 +250,7 @@ async fn a_follow_up_pr_a_worker_recorded_is_not_standalone() {
         waiting_since: None,
         no_ci: false,
         followups: vec![(REPO.into(), 7)],
+        primary_refused: false,
     });
     h.app.store.link_save(&ln).unwrap();
 

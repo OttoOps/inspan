@@ -87,9 +87,10 @@ impl Wf {
         }
 
         let _g = self.config_lock.lock().await;
+        let pub_g = self.config_publish_lock.lock().await;
         let revision = draft.save()?;
         // No await from the save to the reload, so a dropped request cannot leave a saved change unapplied.
-        let restart = match self.reload_locked() {
+        let restart = match self.reload_locked(&pub_g) {
             Ok(reloaded) => Some(reloaded.restart),
             Err(e) => {
                 let why = self.t3.redact(format!("{e:#}"));
@@ -97,6 +98,7 @@ impl Wf {
                 None
             }
         };
+        drop(pub_g);
         if !body.renames.is_empty() {
             match self.rename_slot_pools_locked(&body.renames) {
                 Ok(moved) if !moved.is_empty() => {

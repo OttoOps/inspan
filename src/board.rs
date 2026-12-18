@@ -2030,13 +2030,15 @@ pub fn pr_of(th: &Value) -> Value {
 fn primary_pr(primary: Option<&LinkPr>, live: &Value) -> Value {
     let Some(p) = primary else { return live["pr"].clone() };
     let prs = live["prList"].as_array().map(Vec::as_slice).unwrap_or_default();
-    let primary = prs.iter().filter(|x| pr_open(x)).find(|x| pr_is(x, &p.repo, p.number));
+    let primary =
+        (!p.primary_refused).then(|| prs.iter().filter(|x| pr_open(x)).find(|x| pr_is(x, &p.repo, p.number))).flatten();
     let tracked = || prs.iter().rev().find(|x| tracks(p, x));
     primary.or_else(|| (!pr_open(&live["pr"])).then(tracked).flatten()).cloned().unwrap_or_else(|| live["pr"].clone())
 }
 
 fn tracks(p: &LinkPr, pr: &Value) -> bool {
-    std::iter::once((&p.repo, p.number)).chain(p.followups.iter().map(|(r, n)| (r, *n))).any(|(r, n)| pr_is(pr, r, n))
+    let primary = (!p.primary_refused).then_some((&p.repo, p.number));
+    primary.into_iter().chain(p.followups.iter().map(|(r, n)| (r, *n))).any(|(r, n)| pr_is(pr, r, n))
 }
 
 pub fn chip(live: Option<&Value>) -> &'static str {
@@ -8342,6 +8344,7 @@ impl Wf {
             ln.gate = None;
             ln.gate_since = None;
             ln.gate_pr = None;
+            ln.worker_gate_pr = None;
             ln.paused_at = None;
             self.save_board_close(&mut ln, resolved_close)?;
             self.resolve_ticket_cards(&ln.child, "ticket closed from the board")?;
@@ -9947,10 +9950,11 @@ impl Wf {
             let draft =
                 file.edit(&edits).with_context(|| format!("{} would be invalid after update", path.display()))?;
             let saved = draft.config().board.clone();
+            let pub_g = self.config_publish_lock.lock().await;
             draft.save()?;
             let mut next = (*self.config()).clone();
             next.board.copy_ask_from(&saved);
-            self.config.send_replace(Arc::new(next));
+            self.publish_config_locked(&pub_g, Arc::new(next));
             self.models_rev.fetch_add(1, Ordering::AcqRel);
         }
         self.changed();

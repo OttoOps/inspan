@@ -86,6 +86,25 @@ struct JoinArgs {
     profile: Option<String>,
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct RememberOpened {
+    pub prev_pr: Option<crate::store::LinkPr>,
+    pub repo: String,
+    pub number: u64,
+    pub head: String,
+    pub no_ci: bool,
+}
+
+pub(crate) struct ExpectedBinding {
+    pub parent: String,
+    pub opened_seq: Option<i64>,
+    pub binding: i64,
+    pub ticket: Option<(String, Option<i64>, i64)>,
+    pub allow_adopted: bool,
+    pub github_app: Option<Option<crate::config::GithubAppConfig>>,
+    pub expect_refused: Option<(String, Option<String>)>,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SendArgs {
@@ -105,6 +124,12 @@ pub(crate) struct SendArgs {
     pub(crate) ready_when: Option<String>,
     #[serde(skip)]
     pub(crate) expect_pr: Option<Option<crate::store::LinkPr>>,
+    #[serde(skip)]
+    pub(crate) expect_binding: Option<ExpectedBinding>,
+    #[serde(skip)]
+    pub(crate) worker_gate_pr: Option<(String, u64)>,
+    #[serde(skip)]
+    pub(crate) remember_opened: Option<RememberOpened>,
 }
 
 #[derive(Deserialize)]
@@ -455,6 +480,7 @@ fn release_hold(ln: &mut Link) {
     if ln.gate.as_deref() == Some(BLOCKER_GATE) {
         ln.gate = None;
         ln.gate_since = None;
+        ln.worker_gate_pr = None;
     }
 }
 
@@ -501,6 +527,7 @@ pub struct Wf {
     pub(crate) standalone_cursor: std::sync::atomic::AtomicUsize,
     pub(crate) report_owner: Mutex<Option<String>>,
     pub(crate) board_authors: Mutex<Option<crate::loose::BoardAuthors>>,
+    pub(crate) github_app_slug: Mutex<Option<(String, String)>>,
     pub(crate) changes: tokio::sync::broadcast::Sender<()>,
     pub(crate) asks_lock: tokio::sync::Mutex<()>,
     pub(crate) pool_lock: tokio::sync::Mutex<()>,
@@ -539,6 +566,7 @@ pub struct Wf {
     pub(crate) drivers: Mutex<HashMap<String, String>>,
     pub(crate) config_path: Mutex<Option<PathBuf>>,
     pub(crate) config_lock: tokio::sync::Mutex<()>,
+    pub(crate) config_publish_lock: tokio::sync::Mutex<()>,
     pub(crate) models_rev: AtomicU64,
     pub(crate) models_session: String,
     pub(crate) workflow_seen: Mutex<Option<Vec<u8>>>,
@@ -714,6 +742,7 @@ impl Wf {
             standalone_cursor: std::sync::atomic::AtomicUsize::new(0),
             report_owner: Mutex::new(None),
             board_authors: Mutex::new(None),
+            github_app_slug: Mutex::new(None),
             changes: tokio::sync::broadcast::channel(64).0,
             asks_lock: tokio::sync::Mutex::new(()),
             pool_lock: tokio::sync::Mutex::new(()),
@@ -752,6 +781,7 @@ impl Wf {
             drivers: Mutex::new(HashMap::new()),
             config_path: Mutex::new(None),
             config_lock: tokio::sync::Mutex::new(()),
+            config_publish_lock: tokio::sync::Mutex::new(()),
             models_rev: AtomicU64::new(0),
             models_session: crate::board::random_id(),
             workflow_seen: Mutex::new(None),
@@ -826,6 +856,10 @@ impl Wf {
 
     pub fn config(&self) -> Arc<Config> {
         self.config.borrow().clone()
+    }
+
+    pub(crate) fn publish_config_locked(&self, _pub: &tokio::sync::MutexGuard<'_, ()>, next: Arc<Config>) {
+        self.config.send_replace(next);
     }
 
     pub fn config_changes(&self) -> tokio::sync::watch::Receiver<Arc<Config>> {
@@ -974,7 +1008,7 @@ impl Wf {
             return self.slot_call(method, caller.filter(|c| !c.is_empty()), reported, args).await;
         }
         let out = match method {
-            "pr" => self.pr_call(caller, reported, args).await,
+            "pr" => Box::pin(self.pr_call(caller, reported, args)).await,
             "pickPanel" => Box::pin(self.pick_panel(caller.filter(|c| !c.is_empty()), reported, args)).await,
             _ => self.dispatch_inner(method, caller, args).await,
         };
@@ -1097,7 +1131,8 @@ impl Wf {
                 return Ok(self.service_view());
             }
             "merge" => {
-                return self.merge(caller.filter(|c| !c.is_empty()), parse::<MergeArgs>(method, args)?, None).await;
+                return Box::pin(self.merge(caller.filter(|c| !c.is_empty()), parse::<MergeArgs>(method, args)?, None))
+                    .await;
             }
             "fileIssues" => {
                 return self
@@ -1498,6 +1533,7 @@ impl Wf {
                 gate: old.as_ref().filter(|_| !auto).and_then(|o| o.gate.clone()),
                 gate_since: old.as_ref().filter(|_| !auto).and_then(|o| o.gate_since.clone()),
                 gate_pr: old.as_ref().filter(|_| !auto).and_then(|o| o.gate_pr.clone()),
+                worker_gate_pr: old.as_ref().filter(|_| !auto).and_then(|o| o.worker_gate_pr.clone()),
                 closed: false,
                 closed_at: None,
                 closed_how: None,
@@ -1672,8 +1708,13 @@ impl Wf {
         } else {
             (self.lock.lock().await, None, None, link()?, None)
         };
+        let _cfg = if !closing && a.expect_binding.as_ref().is_some_and(|e| e.github_app.is_some()) {
+            Some(self.config_publish_lock.lock().await)
+        } else {
+            None
+        };
         if ln.closed {
-            if a.expect_pr.is_some() {
+            if a.expect_pr.is_some() || a.expect_binding.is_some() {
                 return Ok((
                     json!({"status": "superseded", "detail": "the link closed while inspan checked the PR"}),
                     None,
@@ -1682,12 +1723,112 @@ impl Wf {
             }
             bail!("the link to your parent is closed; nothing to send on it");
         }
+        if let Some(exp) = &a.expect_binding {
+            let parent_ok =
+                ln.parent == exp.parent || (exp.allow_adopted && ln.adopted_from.iter().any(|p| p == &exp.parent));
+            let worker_changed = ln.opened_seq != exp.opened_seq || ln.binding != exp.binding || !parent_ok;
+            let ticket_changed = if ln.parent == exp.parent {
+                match &exp.ticket {
+                    Some((tid, t_seq, t_bind)) => self
+                        .store
+                        .link_get(tid)?
+                        .is_none_or(|t| t.closed || t.opened_seq != *t_seq || t.binding != *t_bind),
+                    None => false,
+                }
+            } else {
+                self.store.link_get(&ln.parent)?.is_none_or(|t| t.closed)
+            };
+            let app_changed = exp.github_app.as_ref().is_some_and(|before| self.config().github_app != *before);
+            let refused_changed = match &exp.expect_refused {
+                Some((key, before)) => self.store.meta_get(key)? != *before,
+                None => false,
+            };
+            if worker_changed || ticket_changed {
+                return Ok((
+                    json!({"status": "superseded", "detail": "this thread's link changed while inspan checked the PR"}),
+                    None,
+                    None,
+                ));
+            }
+            if app_changed {
+                return Ok((
+                    json!({"status": "superseded", "detail": "the GitHub App configuration changed while inspan checked the PR"}),
+                    None,
+                    None,
+                ));
+            }
+            if refused_changed {
+                return Ok((
+                    json!({"status": "superseded", "detail": "this pull request was refused while inspan checked it"}),
+                    None,
+                    None,
+                ));
+            }
+        }
         if a.expect_pr.as_ref().is_some_and(|seen| ln.pr != *seen) {
             return Ok((
                 json!({"status": "superseded", "detail": "a newer head of this PR was recorded first"}),
                 None,
                 None,
             ));
+        }
+        if let Some(rem) = &a.remember_opened {
+            let pr_ok = ln.pr == rem.prev_pr
+                || (rem.prev_pr.as_ref().is_none_or(|p| p.primary_refused)
+                    && ln.pr.as_ref().is_some_and(|p| {
+                        !p.primary_refused
+                            && p.repo == rem.repo
+                            && p.number == rem.number
+                            && crate::wf_pr::same_head(&p.head, &rem.head)
+                    }));
+            if !pr_ok {
+                return Ok((
+                    json!({"status": "superseded", "detail": "a newer head of this PR was recorded first"}),
+                    None,
+                    None,
+                ));
+            }
+            match ln.pr.as_mut() {
+                Some(p) if p.primary_refused => {
+                    p.repo = rem.repo.clone();
+                    p.number = rem.number;
+                    p.head = rem.head.clone();
+                    p.waiting = false;
+                    p.waiting_since = None;
+                    p.no_ci = rem.no_ci;
+                    p.primary_refused = false;
+                    p.followups.retain(|(r, n)| !(r.eq_ignore_ascii_case(&rem.repo) && *n == rem.number));
+                }
+                Some(p) if p.repo == rem.repo && p.number == rem.number => {
+                    if !crate::wf_pr::same_head(&p.head, &rem.head) {
+                        p.head = rem.head.clone();
+                        p.waiting = false;
+                        p.waiting_since = None;
+                    } else if rem.head.len() > p.head.len() {
+                        p.head = rem.head.clone();
+                    }
+                    p.no_ci = rem.no_ci;
+                }
+                Some(p) => {
+                    self.reach.hit(crate::reach::ReachPoint::PrFollowupRecorded);
+                    let other = (rem.repo.clone(), rem.number);
+                    if !p.followups.contains(&other) {
+                        p.followups.push(other);
+                    }
+                }
+                None => {
+                    ln.pr = Some(crate::store::LinkPr {
+                        repo: rem.repo.clone(),
+                        number: rem.number,
+                        head: rem.head.clone(),
+                        waiting: false,
+                        waiting_since: None,
+                        no_ci: rem.no_ci,
+                        followups: Vec::new(),
+                        primary_refused: false,
+                    });
+                }
+            }
         }
         if let Some(r) = &ready {
             r.still_ahead("wf.send: ", "readyAt", self.clock.now())?;
@@ -1700,8 +1841,11 @@ impl Wf {
         let now = self.now();
         if a.kind == "gate" {
             let name = gate_name(a.gate.as_deref().unwrap_or("user"));
-            ln.gate_pr = if ln.parent == BOARD && name == "merge" {
-                crate::reconcile::card_pr(&body, &self.config().forges).map(|p| (p.repo, p.number))
+            let parsed_pr =
+                (name == "merge").then(|| crate::reconcile::card_pr(&body, &self.config().forges)).flatten();
+            ln.gate_pr = if ln.parent == BOARD { parsed_pr.as_ref().map(|p| (p.repo.clone(), p.number)) } else { None };
+            ln.worker_gate_pr = if ln.parent != BOARD && name == "merge" {
+                a.worker_gate_pr.clone().or_else(|| parsed_pr.map(|p| (p.repo, p.number)))
             } else {
                 None
             };
@@ -1729,6 +1873,7 @@ impl Wf {
             ln.gate = None;
             ln.gate_since = None;
             ln.gate_pr = None;
+            ln.worker_gate_pr = None;
         }
         if closing && ln.parent != BOARD {
             let escalation = ln.escalation.take().and_then(|e| e.handle);
@@ -1758,6 +1903,7 @@ impl Wf {
                     }
                     drop(routing);
                     drop(dispatch);
+                    drop(_cfg);
                     let mut out = self.deliver_queued(&parent, &handle).await?;
                     out["closed"] = json!(true);
                     return Ok((out, TicketClose::new(&ln, worker_issue), None));
@@ -1853,7 +1999,9 @@ impl Wf {
         if let Some(candidate) = activity.take() {
             self.maybe_classify_activity(candidate);
         }
-        self.send_wake(&ln.parent, &text, &handle).await.map(|v| (v, None, None))
+        self.store.outbox_push_with(&ln.parent, &text, &handle, &self.now(), false)?;
+        drop(_cfg);
+        self.deliver_queued(&ln.parent, &handle).await.map(|v| (v, None, None))
     }
 
     pub(crate) fn save_board_close(&self, ln: &mut Link, resolved: ClosedIdentity) -> Result<Option<TicketClose>> {
@@ -2077,6 +2225,7 @@ impl Wf {
         {
             wl.gate = None;
             wl.gate_since = None;
+            wl.worker_gate_pr = None;
             self.store.link_save(&wl)?;
         }
         self.sync_relay_gate(ticket)
@@ -2176,6 +2325,7 @@ impl Wf {
         ln.gate = a.open.as_deref().map(gate_name);
         ln.gate_since = ln.gate.as_ref().map(|_| self.now());
         ln.gate_pr = None;
+        ln.worker_gate_pr = None;
         ln.nudges = 0;
         ln.escalated = false;
         self.retire_escalation(&mut ln, REPORTED_AGAIN)?;
@@ -2273,6 +2423,7 @@ impl Wf {
             ln.gate = None;
             ln.gate_since = None;
             ln.gate_pr = None;
+            ln.worker_gate_pr = None;
         }
         if let Some(dropped) = self.store.close_by_parent(&ln, !self.sentinel(Sentinel::OutboxNoPurge))? {
             if dropped > 0 {
@@ -2869,6 +3020,7 @@ impl Wf {
                 ln.gate = None;
                 ln.gate_since = None;
                 ln.gate_pr = None;
+                ln.worker_gate_pr = None;
                 if ln.parent != BOARD
                     && !self.sentinel(Sentinel::OutboxNoPurge)
                     && self.store.outbox_drop_to(&ln.child)? > 0
@@ -2896,6 +3048,7 @@ impl Wf {
             ln.gate = None;
             ln.gate_since = None;
             ln.gate_pr = None;
+            ln.worker_gate_pr = None;
             if ln.parent != BOARD
                 && !self.sentinel(Sentinel::OutboxNoPurge)
                 && self.store.outbox_drop_to(&ln.child)? > 0
