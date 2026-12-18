@@ -35,10 +35,12 @@ while TypeSafe is on.
   intent and scope definitions. Board data never goes with it.
 - **Rust writes the answer.** Names, counts and references come from the same
   data the board shows. An unknown check result stays unknown, a check read
-  that is old says so, and a ticket that watches its epic's flow run is never
+  that is old says so, judged by each pull request's own last successful read
+  rather than the last attempt, and a ticket that watches its epic's flow run is never
   called waiting on you.
 - **Doubt takes the thread.** A request that names an action, such as "retry",
-  never counts as a read, whatever the provider says. A request the provider
+  or has a sentence or clause that doesn't read as a question, never counts as
+  a read, whatever the provider says. A request the provider
   calls something else, an uncertain or failed classification, or a scope
   inspan can't resolve to one repository or project goes down the thread path
   once, as it did before.
