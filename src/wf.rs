@@ -1523,6 +1523,7 @@ impl Wf {
                     return Bind::Kept(l.clone());
                 }
                 let binding = current.as_ref().map_or(1, |l| l.binding.wrapping_add(1));
+                let rebinding = current.is_some();
                 let old = current.filter(|l| l.parent == a.parent);
                 let identity =
                     given.clone().or(launch.map(|p| p.identity.clone()).unwrap_or_default()).or(match &old {
@@ -1619,14 +1620,17 @@ impl Wf {
                 if provisional && !rows.iter().any(|p| crate::board::provisional_models(&link, p)) {
                     link.auto_init = Some(false);
                 }
-                Bind::Saved(link)
+                let same_task = continuing.is_some_and(|o| {
+                    (o.identity.issue.is_some() && link.identity.issue.is_some()) || o.label == link.label
+                });
+                if rebinding && !same_task { Bind::NewTask(link) } else { Bind::Saved(link) }
             },
         )?;
         drop(binding_guard);
         self.store.pending_mark_linked(me)?;
         let ln = match bound {
             Bind::Kept(l) => return Ok(json!({"parent": l.parent, "label": l.label})),
-            Bind::Saved(l) => l,
+            Bind::Saved(l) | Bind::NewTask(l) => l,
         };
         if let Some(p) = prior {
             let handle = p.escalation.as_ref().and_then(|e| e.handle.as_deref());
@@ -2819,25 +2823,6 @@ impl Wf {
             };
             let held = !force && self.read_thread(&to).await.is_ok_and(|th| hold(&th, &items[0]));
             let _dispatch = self.store.lock_dispatch(&to).await?;
-            if !self.sentinel(Sentinel::OutboxNoPurge) {
-                let stale = self.store.outbox_stale_ids_to(&to)?;
-                let (drop, keep): (Vec<_>, Vec<_>) = items.into_iter().partition(|i| stale.contains(&i.id));
-                if !drop.is_empty() {
-                    let had_decision = drop.iter().any(|i| i.map_decision_meta.is_some());
-                    let removed = self.store.outbox_ack(&to, &drop)?;
-                    if !removed.is_empty() {
-                        f.dropped.push((to.clone(), removed));
-                        if had_decision {
-                            self.flow_soon();
-                            self.kick_watcher();
-                        }
-                    }
-                }
-                if keep.is_empty() {
-                    continue;
-                }
-                items = keep;
-            }
             if !self.sentinel(Sentinel::OutboxNoPurge)
                 && let Some(retired) = self.store.link_get(&to)?.filter(|l| l.closed)
             {
