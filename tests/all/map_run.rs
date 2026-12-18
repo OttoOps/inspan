@@ -3470,3 +3470,82 @@ async fn round3_guards_hold_unverified_scans_block_cancel_race_and_preserve_reco
         );
     }
 }
+
+#[tokio::test]
+async fn round4_guards_prevent_inflight_refund_cancelled_intent_relaunch_and_card_loss() {
+    use inspan::board::BOARD;
+    use inspan::fake::{Gate, Rule};
+
+    // S25: Pausing and running peer recovery while a same-session POST is in flight after pending_launch_target
+    // must NOT refund the reservation on NotFound (which would allow a duplicate launch after resume).
+    {
+        let h = mapping(8, 2);
+        let a = "PROJ-2";
+        map(&h, &[a]);
+        child(&h, a, &[]);
+        let p = preview(&h, MAP).await;
+        let gate = Gate::new();
+        h.fake.fault(Rule::on("t3_thread_launch").call(1).gate(&gate));
+        let peer = h.peer();
+        let (started, ()) = tokio::join!(start(&h, MAP, &p["membership"]), async {
+            gate.arrived().await;
+            // Target is already committed (awaiting_post: false) while POST is still on its way to T3.
+            peer.wf.dispatch("flow.pause", None, json!({"run": "run-1"})).await.unwrap();
+            peer.wf.board_tick().await.unwrap();
+            assert!(
+                !h.app.store.pending_all().unwrap().is_empty(),
+                "peer recovery on NotFound after target commit must defer refund instead of dropping in-flight POST"
+            );
+            gate.release();
+        });
+        result(&started);
+        peer.wf.dispatch("flow.resume", None, json!({"run": "run-1"})).await.unwrap();
+        h.app.wf.refresh_map_runs().await;
+        pick(&h).await;
+        assert_eq!(launched(&h), [a], "in-flight POST plus pause/recover/resume must end with exactly one launch");
+    }
+
+    // S26: Cancelling a run that holds an unresolved orphan intent must not let a replacement run relaunch that child.
+    {
+        let mut h = mapping(8, 2);
+        let a = "PROJ-2";
+        map(&h, &[a]);
+        child(&h, a, &[]);
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        let orig_pending = h.app.store.pending_all().unwrap().into_iter().find(|p| p.label == a).unwrap();
+        let orig_lid = orig_pending.launch_id.clone().unwrap();
+        let orig_req = orig_pending.launch.client_request_id.clone().unwrap();
+        h.app.store.pending_remove(BOARD, a).unwrap();
+        let (seq, raw) = h.app.store.flow_runs().unwrap().remove(0);
+        let mut run_json: Value = serde_json::from_str(&raw).unwrap();
+        let ma = &mut run_json["jira"].as_array_mut().unwrap()[0];
+        ma.as_object_mut().unwrap().remove("launched");
+        ma.as_object_mut().unwrap().remove("thread");
+        ma["intent"] = json!({
+            "launchId": orig_lid,
+            "clientRequestId": orig_req,
+            "at": "2026-12-17T00:00:00Z",
+            "launchNamespace": "old-session",
+            "dispatched": true,
+        });
+        h.app.store.flow_run_update(seq, &run_json.to_string()).unwrap();
+
+        h.fake.renew_session();
+        h.fake.fault(Rule::on("t3_thread_list").fail(inspan::fake::Failure::down("t3 list unavailable")));
+        h.reopen();
+        h.app.wf.dispatch("flow.cancel", None, json!({"run": "run-1"})).await.unwrap();
+
+        let p2 = preview(&h, MAP).await;
+        let r2 = start(&h, MAP, &p2["membership"]).await;
+        if !r2.is_error {
+            h.app.wf.refresh_map_runs().await;
+            pick(&h).await;
+        }
+        assert_eq!(
+            launched(&h),
+            [a],
+            "replacement run must not relaunch a child whose orphan intent is unresolved in a cancelled run"
+        );
+    }
+}

@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use anyhow::{Result, anyhow, bail};
 use serde_json::{Value, json};
 
-use crate::board::{BOARD, LaunchArgs, NewCard, Prelaunch, Swap, board_join_call, parse_github_issue_only};
+use crate::board::{BOARD, LaunchArgs, NewCard, Prelaunch, Swap, board_join_call, card_text, parse_github_issue_only};
 use crate::harness::{Delivery, Message, Thread};
 use crate::issues::issue_key;
 use crate::store::{DroppedLaunch, Pending, PendingExpect};
@@ -366,12 +366,7 @@ impl Wf {
             &p.parent,
             &p.label,
             None,
-            PendingExpect {
-                launch_id: p.launch_id.as_deref(),
-                stage: None,
-                thread: Some(Some(thread)),
-                require_board_card_slot: None,
-            },
+            PendingExpect { launch_id: p.launch_id.as_deref(), stage: None, thread: Some(Some(thread)) },
             |matched| {
                 (matched.parent == BOARD)
                     .then(|| self.jira_ticket(matched.identity.issue.as_deref().unwrap_or(&matched.label)))
@@ -405,54 +400,73 @@ impl Wf {
         actions: &mut Vec<String>,
     ) -> Result<()> {
         let now = self.now();
-        let removed = self.store.pending_remove_matched(
-            &p.parent,
-            &p.label,
-            None,
-            PendingExpect {
-                launch_id: p.launch_id.as_deref(),
-                stage: None,
-                thread: Some(Some(thread)),
-                require_board_card_slot: (p.parent == BOARD).then_some(thread),
-            },
-            |matched| {
-                (matched.parent == BOARD)
-                    .then(|| self.jira_ticket(matched.identity.issue.as_deref().unwrap_or(&matched.label)))
-                    .flatten()
-                    .map(|id| (id, now.clone()))
-            },
-            Some(&now),
-        )?;
-        if !removed {
-            return Ok(());
-        }
-        let back = back_on_list(self.return_unjoined(p).as_deref());
-        let body = format!(
-            "{}'s thread ended {status} {ended:.0} min ago before it joined, so inspan dropped its launch.{back}",
-            p.label
-        );
         if p.parent == BOARD {
-            self.resolve_ticket_cards(thread, &format!("launch dropped: thread ended {status}"))?;
-            let text = format!("{body} Open its thread to see what went wrong, then launch the issue again.");
-            let handle = self.store.msg_new(WATCHER, BOARD, "report", &text, &now)?;
-            self.board_card(NewCard {
-                kind: "report",
-                label: Some(&p.label),
-                ticket: Some(thread),
-                link: p.link.as_deref(),
-                body: &text,
-                handle: Some(&handle),
-                options: None,
-                pr: None,
-                approval: None,
-                offer: None,
-                worker: None,
-                blocker: crate::board::Blocker::default(),
-                escalation: None,
-                watch: None,
-            })?;
+            let gh_key = p.identity.issue.as_deref().and_then(parse_github_issue_only).map(|issue| issue_key(&issue));
+            let github_restore = gh_key.as_deref().map(|k| (k, p.identity.issue_node.as_deref()));
+            let resolve_note = format!("launch dropped: thread ended {status}");
+            let removed = self.store.pending_fail_board(
+                &p.label,
+                p.launch_id.as_deref(),
+                thread,
+                &resolve_note,
+                &now,
+                github_restore,
+                |matched| {
+                    self.jira_ticket(matched.identity.issue.as_deref().unwrap_or(&matched.label))
+                        .map(|id| (id, now.clone()))
+                },
+                |matched, restored| {
+                    let back = back_on_list(restored);
+                    let body = format!(
+                        "{}'s thread ended {status} {ended:.0} min ago before it joined, so inspan dropped its launch.{back}",
+                        matched.label
+                    );
+                    let text = format!("{body} Open its thread to see what went wrong, then launch the issue again.");
+                    let redacted = card_text(&self.redact(text.clone()));
+                    let data = self.card_data(
+                        NewCard {
+                            kind: "report",
+                            label: Some(&matched.label),
+                            ticket: Some(thread),
+                            link: matched.link.as_deref(),
+                            body: &text,
+                            handle: None,
+                            options: None,
+                            pr: None,
+                            approval: None,
+                            offer: None,
+                            worker: None,
+                            blocker: crate::board::Blocker::default(),
+                            escalation: None,
+                            watch: None,
+                        },
+                        None,
+                    );
+                    (text, redacted, data)
+                },
+            )?;
+            if !removed {
+                return Ok(());
+            }
+            self.release_worker_holds(thread)?;
+            self.changed();
             self.flow_soon();
         } else {
+            let removed = self.store.pending_remove_matched(
+                &p.parent,
+                &p.label,
+                None,
+                PendingExpect { launch_id: p.launch_id.as_deref(), stage: None, thread: Some(Some(thread)) },
+                |_| None,
+                Some(&now),
+            )?;
+            if !removed {
+                return Ok(());
+            }
+            let body = format!(
+                "{}'s thread ended {status} {ended:.0} min ago before it joined, so inspan dropped its launch.",
+                p.label
+            );
             let link = p.link.as_deref().map(|l| format!(" Its thread: {l}.")).unwrap_or_default();
             self.report_up(p, &format!("{body}{link} Launch it again if the work still needs it."))?;
         }

@@ -678,7 +678,35 @@ pub(crate) struct PendingExpect<'a> {
     pub launch_id: Option<&'a str>,
     pub stage: Option<LaunchStage>,
     pub thread: Option<Option<&'a str>>,
-    pub require_board_card_slot: Option<&'a str>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum MapStartSave {
+    Saved(i64),
+    Stale,
+    CardAnswered,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum MapEditDecision {
+    Reject,
+    Keep,
+    Update(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum MapEditSave {
+    Updated,
+    Kept,
+    Rejected,
+    CardAnswered,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum MarkDispatching {
+    Updated,
+    Gone,
+    MapMoved(String),
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -2277,6 +2305,23 @@ impl Store {
                 return Ok(MapReserve::Stale(format!("{} already has an open ticket on the board", guard.child_key)));
             }
         }
+        let wanted = crate::jira::JiraRef { site: guard.child_site.clone(), key: guard.child_key.clone() };
+        let other_runs: Vec<(i64, String)> = {
+            let mut st = tx.prepare("SELECT seq, data FROM flow_runs WHERE seq != ?1")?;
+            st.query_map([guard.run_seq], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
+        };
+        for (other_seq, other_raw) in other_runs {
+            if let Ok(mut other) = serde_json::from_str::<crate::flow_run::FlowRun>(&other_raw) {
+                other.seq = other_seq;
+                if other.jira.iter().any(|m| m.id() == wanted && (other.holds() || m.intent.is_some())) {
+                    return Ok(MapReserve::Stale(format!(
+                        "{} is already held or has an unresolved launch intent in {}",
+                        guard.child_key,
+                        other.id()
+                    )));
+                }
+            }
+        }
         let run_raw: Option<String> =
             tx.query_row("SELECT data FROM flow_runs WHERE seq = ?1", [guard.run_seq], |r| r.get(0)).optional()?;
         let Some(run_raw) = run_raw else {
@@ -2287,7 +2332,6 @@ impl Store {
         if run.state != crate::flow_run::RunState::Active || run.control_epoch != guard.control_epoch {
             return Ok(MapReserve::Stale(format!("flow run {} changed before launch", run.id())));
         }
-        let wanted = crate::jira::JiraRef { site: guard.child_site.clone(), key: guard.child_key.clone() };
         let Some(member) = run.jira.iter_mut().find(|m| m.id() == wanted) else {
             return Ok(MapReserve::Stale(format!("{} is no longer in flow run {}", guard.child_key, run.id())));
         };
@@ -2351,6 +2395,125 @@ impl Store {
             )
         })?;
         Ok(())
+    }
+
+    pub(crate) fn pending_restore_orphan(
+        &self,
+        run_seq: i64,
+        child: &crate::jira::JiraRef,
+        intent_launch_id: &str,
+        mut row: Pending,
+    ) -> Result<bool> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let run_raw: Option<String> =
+            tx.query_row("SELECT data FROM flow_runs WHERE seq = ?1", [run_seq], |r| r.get(0)).optional()?;
+        let Some(run_raw) = run_raw else {
+            return Ok(false);
+        };
+        let run: crate::flow_run::FlowRun = serde_json::from_str(&run_raw)?;
+        let still_held = run
+            .jira
+            .iter()
+            .any(|m| m.id() == *child && m.intent.as_ref().is_some_and(|i| i.launch_id == intent_launch_id));
+        if !still_held {
+            return Ok(false);
+        }
+        if let Some(thread) = row.thread.as_deref() {
+            let linked: Option<i64> =
+                tx.query_row("SELECT 1 FROM links WHERE child = ?1", [thread], |r| r.get(0)).optional()?;
+            if linked.is_some() {
+                return Ok(false);
+            }
+        }
+        let all_raw: Vec<String> = {
+            let mut st = tx.prepare("SELECT data FROM pending WHERE parent = ?1")?;
+            st.query_map([crate::board::BOARD], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
+        };
+        let mut taken = std::collections::HashSet::new();
+        for raw in all_raw {
+            let existing: Pending = serde_json::from_str(&raw)?;
+            if (row.thread.is_some() && existing.thread == row.thread)
+                || (row.launch_id.is_some() && existing.launch_id == row.launch_id)
+            {
+                return Ok(false);
+            }
+            taken.insert(existing.label);
+        }
+        let wanted = row.label.clone();
+        if taken.contains(&wanted) {
+            row.label = (2..).map(|n| format!("{wanted} ({n})")).find(|l| !taken.contains(l)).unwrap_or(wanted);
+        }
+        tx.execute(
+            "INSERT INTO pending (parent, label, data) VALUES (?1, ?2, ?3)",
+            params![crate::board::BOARD, row.label, serde_json::to_string(&row)?],
+        )?;
+        self.commit(tx)?;
+        Ok(true)
+    }
+
+    pub(crate) fn pending_mark_dispatching(
+        &self,
+        label: &str,
+        expected_launch_id: &str,
+        build: impl FnOnce(&mut Pending) -> Result<bool>,
+    ) -> Result<MarkDispatching> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let raw: Option<String> = tx
+            .query_row(
+                "SELECT data FROM pending WHERE parent = ?1 AND label = ?2",
+                params![crate::board::BOARD, label],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(mut p) = raw.map(|s| serde_json::from_str::<Pending>(&s)).transpose()? else {
+            return Ok(MarkDispatching::Gone);
+        };
+        if p.launch_id.as_deref() != Some(expected_launch_id)
+            || p.launch.stage != Some(LaunchStage::Preparing)
+            || p.thread.is_some()
+        {
+            return Ok(MarkDispatching::Gone);
+        }
+        if let Some(guard) = p.launch.map_run.as_ref() {
+            let run_raw: Option<String> =
+                tx.query_row("SELECT data FROM flow_runs WHERE seq = ?1", [guard.run_seq], |r| r.get(0)).optional()?;
+            let Some(run_raw) = run_raw else {
+                return Ok(MarkDispatching::MapMoved(format!("flow run run-{} is gone", guard.run_seq)));
+            };
+            let mut run: crate::flow_run::FlowRun = serde_json::from_str(&run_raw)?;
+            run.seq = guard.run_seq;
+            if run.state != crate::flow_run::RunState::Active || run.control_epoch != guard.control_epoch {
+                return Ok(MarkDispatching::MapMoved(format!(
+                    "flow run {} was paused, cancelled, or changed before launch",
+                    run.id()
+                )));
+            }
+            let wanted = crate::jira::JiraRef { site: guard.child_site.clone(), key: guard.child_key.clone() };
+            let Some(member) = run.jira.iter().find(|m| m.id() == wanted) else {
+                return Ok(MarkDispatching::MapMoved(format!(
+                    "{} is no longer in flow run {}",
+                    guard.child_key,
+                    run.id()
+                )));
+            };
+            if !member.intent.as_ref().is_some_and(|i| i.launch_id == guard.intent_launch_id) {
+                return Ok(MarkDispatching::MapMoved(format!(
+                    "{}'s launch intent changed before launch",
+                    guard.child_key
+                )));
+            }
+        }
+        if !build(&mut p)? {
+            return Ok(MarkDispatching::Updated);
+        }
+        tx.execute(
+            "UPDATE pending SET data = ?3 WHERE parent = ?1 AND label = ?2",
+            params![crate::board::BOARD, label, serde_json::to_string(&p)?],
+        )?;
+        self.commit(tx)?;
+        Ok(MarkDispatching::Updated)
     }
 
     pub(crate) fn pending_launch_target(
@@ -2565,19 +2728,6 @@ impl Store {
         {
             return Ok(false);
         }
-        if let Some(ticket) = expect.require_board_card_slot {
-            let ids = crate::wf::waiting_ids();
-            let mut st = tx.prepare(
-                "SELECT id FROM waiting
-                 WHERE owner = ?1 AND resolved_at IS NULL
-                   AND (json_extract(data, '$.ticket') IS NULL OR json_extract(data, '$.ticket') != ?2)",
-            )?;
-            let open: Vec<String> =
-                st.query_map(params![crate::board::BOARD, ticket], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
-            if !ids.iter().any(|id| !open.contains(id)) {
-                anyhow::bail!("the waiting list is full ({} open items); resolve some first", ids.len());
-            }
-        }
         let deleted = tx.execute("DELETE FROM pending WHERE parent = ?1 AND label = ?2", params![parent, label])? > 0;
         let mut flow_changed = false;
         if deleted {
@@ -2603,6 +2753,110 @@ impl Store {
             self.flow_rev_lost.store(false, std::sync::atomic::Ordering::SeqCst);
         }
         Ok(deleted)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn pending_fail_board(
+        &self,
+        label: &str,
+        launch_id: Option<&str>,
+        thread: &str,
+        resolve_note: &str,
+        now: &str,
+        github_restore: Option<(&str, Option<&str>)>,
+        jira_of: impl FnOnce(&Pending) -> Option<(crate::jira::JiraRef, String)>,
+        build_report: impl FnOnce(&Pending, Option<&str>) -> (String, String, Value),
+    ) -> Result<bool> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let existing: Option<Pending> = tx
+            .query_row(
+                "SELECT data FROM pending WHERE parent = ?1 AND label = ?2",
+                params![crate::board::BOARD, label],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+            .map(|s| serde_json::from_str(&s))
+            .transpose()?;
+        let Some(p) = existing else {
+            return Ok(false);
+        };
+        if let Some(lid) = launch_id
+            && p.launch_id.as_deref() != Some(lid)
+        {
+            return Ok(false);
+        }
+        if p.thread.as_deref() != Some(thread) {
+            return Ok(false);
+        }
+        tx.execute("DELETE FROM pending WHERE parent = ?1 AND label = ?2", params![crate::board::BOARD, label])?;
+        tx.execute(
+            "UPDATE waiting SET resolved_at = ?3, note = ?4
+             WHERE owner = ?1 AND resolved_at IS NULL AND json_extract(data, '$.ticket') = ?2",
+            params![crate::board::BOARD, thread, now, resolve_note],
+        )?;
+        let (idx, card_id) = Self::waiting_slot(&tx, crate::board::BOARD)?;
+        let restored = if let Some((gh_key, node)) = github_restore {
+            let held_link: bool = {
+                let rows = Self::link_rows(&tx, "WHERE parent = ?1 AND closed = 0", [crate::board::BOARD])?;
+                Self::decode_links(rows)?.iter().any(|l| {
+                    l.identity.issue.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(gh_key))
+                        || (node.is_some() && l.identity.issue_node.as_deref() == node)
+                })
+            };
+            let held_pending: bool = if held_link {
+                true
+            } else {
+                let mut st = tx.prepare("SELECT data FROM pending WHERE parent = ?1")?;
+                let raws: Vec<String> =
+                    st.query_map([crate::board::BOARD], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+                raws.into_iter().filter_map(|s| serde_json::from_str::<Pending>(&s).ok()).any(|other| {
+                    other.identity.issue.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(gh_key))
+                        || (node.is_some() && other.identity.issue_node.as_deref() == node)
+                })
+            };
+            if held_pending {
+                None
+            } else {
+                let seq = match p.launch.new_issue_seq {
+                    Some(seq) => match return_launched_seq_in(&tx, seq)? {
+                        Some((s, _)) => Some(s),
+                        None => restore_launched_in(&tx, gh_key, node, Launched::LastOf)?,
+                    },
+                    None => restore_launched_in(&tx, gh_key, node, Launched::LastOf)?,
+                };
+                seq.map(|s| format!("n{s}"))
+            }
+        } else {
+            None
+        };
+        let (text, card_text, mut card_data) = build_report(&p, restored.as_deref());
+        let handle = Self::msg_insert(&tx, crate::wf::WATCHER, crate::board::BOARD, "report", &text, now)?;
+        card_data["handle"] = Value::String(handle);
+        let item = WaitingItem {
+            id: card_id,
+            text: card_text,
+            from: Some(p.label.clone()),
+            link: p.link.clone(),
+            at: now.to_string(),
+        };
+        Self::insert_waiting(&tx, crate::board::BOARD, &item, Some(&card_data))?;
+        tx.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            params![format!("waiting_cursor:{}", crate::board::BOARD), idx.to_string()],
+        )?;
+        let mut flow_changed = false;
+        let jira = jira_of(&p);
+        if let Some((id, ts)) = jira.as_ref() {
+            Self::forget_jira_read_in_tx(&tx, &id.site, &id.key)?;
+            flow_changed |=
+                Self::bump_jira_map_runs_in_tx(&tx, id, ts, p.thread.as_deref(), p.launch_id.as_deref(), false)? > 0;
+        }
+        self.commit(tx)?;
+        if flow_changed {
+            self.flow_rev_lost.store(false, std::sync::atomic::Ordering::SeqCst);
+        }
+        Ok(true)
     }
 
     pub(crate) fn adopt_launch_jira(
@@ -2651,7 +2905,7 @@ impl Store {
         request_id: Option<&str>,
         restore_seq: Option<i64>,
     ) -> Result<bool> {
-        self.pending_refund_with_map(parent, label, request_id, restore_seq, None, false, "")
+        self.pending_refund_with_map(parent, label, request_id, restore_seq, None, false, None, "")
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2663,6 +2917,7 @@ impl Store {
         restore_seq: Option<i64>,
         map_failed: Option<&str>,
         require_unsent: bool,
+        expected_target: Option<(Option<&str>, Option<&str>)>,
         now: &str,
     ) -> Result<bool> {
         let mut conn = self.lock();
@@ -2678,6 +2933,13 @@ impl Store {
         }
         if row.thread.is_some()
             || (require_unsent && row.launch.stage == Some(LaunchStage::Dispatching) && !row.launch.awaiting_post)
+        {
+            return Ok(false);
+        }
+        if let Some((exp_ns, exp_thread)) = expected_target
+            && (row.launch.awaiting_post
+                || row.launch.launch_namespace.as_deref() != exp_ns
+                || row.launch.expected_thread.as_deref() != exp_thread)
         {
             return Ok(false);
         }
@@ -5393,7 +5655,8 @@ impl Store {
         data: &str,
         map: &crate::jira::JiraRef,
         max_seq_before: i64,
-    ) -> Result<Option<i64>> {
+        card: Option<(i64, &str, &str)>,
+    ) -> Result<MapStartSave> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let rows: Vec<(i64, String)> = {
@@ -5404,16 +5667,61 @@ impl Store {
             if let Ok(mut r) = serde_json::from_str::<crate::flow_run::FlowRun>(&raw) {
                 r.seq = seq;
                 if r.map().as_ref() == Some(map) && (r.holds() || seq > max_seq_before) {
-                    return Ok(None);
+                    return Ok(MapStartSave::Stale);
                 }
             }
+        }
+        if let Some((cseq, note, at)) = card
+            && Self::resolve_seq(&tx, crate::board::BOARD, cseq, Some(note), at)? == 0
+        {
+            return Ok(MapStartSave::CardAnswered);
         }
         tx.execute("INSERT INTO flow_runs (data) VALUES (?1)", [data])?;
         let seq = tx.last_insert_rowid();
         tx.execute(BUMP_FLOW_REV, [FLOW_REV])?;
         tx.commit()?;
         self.flow_rev_lost.store(false, std::sync::atomic::Ordering::SeqCst);
-        Ok(Some(seq))
+        Ok(MapStartSave::Saved(seq))
+    }
+
+    pub(crate) fn flow_run_edit_map_with_card(
+        &self,
+        seq: i64,
+        card: Option<(i64, &str, &str)>,
+        edit: impl FnOnce(&str) -> Result<MapEditDecision>,
+    ) -> Result<MapEditSave> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let current: Option<String> =
+            tx.query_row("SELECT data FROM flow_runs WHERE seq = ?1", [seq], |r| r.get(0)).optional()?;
+        let Some(current) = current else {
+            return Ok(MapEditSave::Rejected);
+        };
+        let decision = edit(&current)?;
+        if decision == MapEditDecision::Reject {
+            return Ok(MapEditSave::Rejected);
+        }
+        if let Some((cseq, note, at)) = card
+            && Self::resolve_seq(&tx, crate::board::BOARD, cseq, Some(note), at)? == 0
+        {
+            return Ok(MapEditSave::CardAnswered);
+        }
+        let mut changed = false;
+        let out = match decision {
+            MapEditDecision::Update(data) if data != current => {
+                tx.execute("UPDATE flow_runs SET data = ?2 WHERE seq = ?1", params![seq, data])?;
+                tx.execute(BUMP_FLOW_REV, [FLOW_REV])?;
+                changed = true;
+                MapEditSave::Updated
+            }
+            MapEditDecision::Update(_) | MapEditDecision::Keep => MapEditSave::Kept,
+            MapEditDecision::Reject => unreachable!(),
+        };
+        tx.commit()?;
+        if changed {
+            self.flow_rev_lost.store(false, std::sync::atomic::Ordering::SeqCst);
+        }
+        Ok(out)
     }
 
     pub fn flow_run_update(&self, seq: i64, data: &str) -> Result<bool> {
@@ -8203,12 +8511,7 @@ mod tests {
                     crate::board::BOARD,
                     "PROJ-2",
                     None,
-                    PendingExpect {
-                        launch_id: Some("lid-1"),
-                        stage: Some(LaunchStage::Preparing),
-                        thread: Some(None),
-                        ..Default::default()
-                    },
+                    PendingExpect { launch_id: Some("lid-1"), stage: Some(LaunchStage::Preparing), thread: Some(None) },
                     |_| None,
                     Some("2026-12-17T00:00:03Z"),
                 )
@@ -8293,6 +8596,22 @@ mod tests {
                     None,
                     None,
                     true,
+                    None,
+                    "2026-12-17T00:00:06Z",
+                )
+                .unwrap()
+        );
+        // S25: expected_target mismatch must refuse to refund a row whose target changed.
+        assert!(
+            !store
+                .pending_refund_with_map(
+                    crate::board::BOARD,
+                    "PROJ-2",
+                    Some("req-1"),
+                    None,
+                    None,
+                    false,
+                    Some((Some("ns-1"), Some("mcp:launch:1"))),
                     "2026-12-17T00:00:06Z",
                 )
                 .unwrap()
@@ -8323,5 +8642,197 @@ mod tests {
             })
             .unwrap();
         assert!(!finished, "older refresh generation must not finish a run superseded by a newer refresh");
+
+        // S28: pending_mark_dispatching rejects mismatched launch_id or non-Preparing stage.
+        assert_eq!(
+            store.pending_mark_dispatching("PROJ-2", "lid-1", |_| Ok(true)).unwrap(),
+            MarkDispatching::Gone,
+            "Dispatching row must not match Preparing transition"
+        );
+        let prep_other = Pending {
+            parent: crate::board::BOARD.into(),
+            label: "PREP-1".into(),
+            role: "ticket".into(),
+            params: LinkParams { down: 45, miss: 2, stall: 240 },
+            at: "2026-12-17T00:00:07Z".into(),
+            reported: false,
+            thread: None,
+            link: None,
+            project: None,
+            identity: Identity::default(),
+            brief: None,
+            nudged: None,
+            unlinked: false,
+            launch: PendingLaunch { stage: Some(LaunchStage::Preparing), ..Default::default() },
+            launch_id: Some("lid-replacement".into()),
+            profile: None,
+        };
+        store.pending_put(&prep_other).unwrap();
+        assert_eq!(
+            store.pending_mark_dispatching("PREP-1", "lid-stale", |_| Ok(true)).unwrap(),
+            MarkDispatching::Gone,
+            "stale launch_id must not advance a replacement Preparing row"
+        );
+
+        // S27: pending_restore_orphan picks a free suffixed label atomically without overwriting an existing pending row.
+        let orphan = Pending {
+            parent: crate::board::BOARD.into(),
+            label: "PREP-1".into(),
+            role: "ticket".into(),
+            params: LinkParams { down: 45, miss: 2, stall: 240 },
+            at: "2026-12-17T00:00:08Z".into(),
+            reported: false,
+            thread: Some("launch:orphan-1".into()),
+            link: None,
+            project: None,
+            identity: Identity { issue: Some(url.clone()), ..Default::default() },
+            brief: None,
+            nudged: None,
+            unlinked: false,
+            launch: PendingLaunch { stage: Some(LaunchStage::AwaitingJoin), ..Default::default() },
+            launch_id: Some("lid-orphan-1".into()),
+            profile: None,
+        };
+        // Deleting PROJ-2 via pending_remove atomically clears its intent, so restore_orphan declines until intent is present.
+        let mut orphan_for_lid1 = orphan.clone();
+        orphan_for_lid1.launch_id = Some("lid-1".into());
+        store.pending_remove(crate::board::BOARD, "PROJ-2").unwrap();
+        let child_ref = crate::jira::JiraRef { site: site.into(), key: "PROJ-2".into() };
+        assert!(!store.pending_restore_orphan(seq, &child_ref, "lid-1", orphan_for_lid1.clone()).unwrap());
+        store
+            .flow_run_edit(seq, false, |raw| {
+                let mut v: Value = serde_json::from_str(raw)?;
+                v["jira"][0]["intent"] = json!({
+                    "launchId": "lid-1",
+                    "clientRequestId": "req-1",
+                    "at": "2026-12-17T00:00:00Z",
+                    "dispatched": true,
+                });
+                Ok(Some(v.to_string()))
+            })
+            .unwrap();
+        assert!(store.pending_restore_orphan(seq, &child_ref, "lid-1", orphan_for_lid1).unwrap());
+        let all_after_restore = store.pending_all().unwrap();
+        assert!(
+            all_after_restore.iter().any(|p| p.label == "PREP-1" && p.launch_id.as_deref() == Some("lid-replacement")),
+            "unrelated pending row at PREP-1 must not be overwritten"
+        );
+        assert!(
+            all_after_restore.iter().any(|p| p.label == "PREP-1 (2)" && p.launch_id.as_deref() == Some("lid-1")),
+            "orphan must land under suffixed label PREP-1 (2): {all_after_restore:?}"
+        );
+
+        // S26: pending_put_map_guard blocks a replacement run from reserving a child with an unresolved intent in a cancelled run.
+        store
+            .flow_run_edit(seq, false, |raw| {
+                let mut v: Value = serde_json::from_str(raw)?;
+                v["state"] = json!("cancelled");
+                Ok(Some(v.to_string()))
+            })
+            .unwrap();
+        store.pending_remove(crate::board::BOARD, "PREP-1 (2)").unwrap();
+        let seq2 = store
+            .flow_run_add(
+                &json!({
+                    "target": {"kind": "map", "site": site, "key": "PROJ-1"},
+                    "members": [],
+                    "jira": [{"site": site, "key": "PROJ-2", "url": url}],
+                    "slots": 2,
+                    "state": "active",
+                    "startedAt": "2026-12-17T00:01:00Z",
+                    "updatedAt": "2026-12-17T00:01:00Z"
+                })
+                .to_string(),
+            )
+            .unwrap();
+        let guard2 = MapLaunchGuard { run_seq: seq2, intent_launch_id: "lid-2".into(), ..guard.clone() };
+        let row2 = Pending { launch_id: Some("lid-2".into()), ..row.clone() };
+        assert!(
+            matches!(
+                store.pending_put_map_guard(&row2, &guard2, "2026-12-17T00:01:01Z", |raw| raw == url).unwrap(),
+                MapReserve::Stale(_)
+            ),
+            "replacement run must not reserve a child whose intent is unresolved in a cancelled run"
+        );
+
+        // S29: flow_run_add_map returning Stale must leave the offer card unresolved in waiting.
+        let card_item = WaitingItem {
+            id: "a1".into(),
+            text: "offer".into(),
+            from: Some("PROJ-1".into()),
+            link: None,
+            at: "2026-12-17T00:01:00Z".into(),
+        };
+        store.waiting_insert(crate::board::BOARD, &card_item, Some(&json!({"kind": "offer"}))).unwrap();
+        let card_seq = store.waiting_data(crate::board::BOARD, false).unwrap()[0].3;
+        let map_ref = crate::jira::JiraRef { site: site.into(), key: "PROJ-1".into() };
+        let add_res = store
+            .flow_run_add_map(
+                &json!({
+                    "target": {"kind": "map", "site": site, "key": "PROJ-1"},
+                    "members": [],
+                    "jira": [],
+                    "slots": 2,
+                    "state": "active",
+                    "startedAt": "2026-12-17T00:01:02Z",
+                    "updatedAt": "2026-12-17T00:01:02Z"
+                })
+                .to_string(),
+                &map_ref,
+                0,
+                Some((card_seq, "answered: Start run", "2026-12-17T00:01:02Z")),
+            )
+            .unwrap();
+        assert_eq!(add_res, MapStartSave::Stale);
+        assert_eq!(
+            store.waiting_data(crate::board::BOARD, false).unwrap().len(),
+            1,
+            "stale flow_run_add_map must not consume the offer card"
+        );
+
+        // S30: pending_fail_board atomically inserts the failure card when removing pending,
+        // and rolls back both if waiting slots are full.
+        let fail_row = Pending {
+            parent: crate::board::BOARD.into(),
+            label: "FAIL-1".into(),
+            role: "ticket".into(),
+            params: LinkParams { down: 45, miss: 2, stall: 240 },
+            at: "2026-12-17T00:01:05Z".into(),
+            reported: false,
+            thread: Some("launch:fail-1".into()),
+            link: None,
+            project: None,
+            identity: Identity::default(),
+            brief: None,
+            nudged: None,
+            unlinked: false,
+            launch: PendingLaunch { stage: Some(LaunchStage::AwaitingJoin), ..Default::default() },
+            launch_id: Some("lid-fail-1".into()),
+            profile: None,
+        };
+        store.pending_put(&fail_row).unwrap();
+        for id in crate::wf::waiting_ids() {
+            if id != "a1" {
+                let fill =
+                    WaitingItem { id, text: "busy".into(), from: None, link: None, at: "2026-12-17T00:01:05Z".into() };
+                store.waiting_insert(crate::board::BOARD, &fill, None).unwrap();
+            }
+        }
+        assert!(
+            store
+                .pending_fail_board(
+                    "FAIL-1",
+                    Some("lid-fail-1"),
+                    "launch:fail-1",
+                    "dropped",
+                    "2026-12-17T00:01:06Z",
+                    None,
+                    |_| None,
+                    |_, _| ("fail".into(), "fail".into(), json!({"kind": "report"})),
+                )
+                .is_err(),
+            "full waiting list must fail pending_fail_board and roll back"
+        );
+        assert!(store.pending_exists(crate::board::BOARD, "FAIL-1").unwrap(), "rolled-back fail must keep pending row");
     }
 }

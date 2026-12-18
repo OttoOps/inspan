@@ -1395,7 +1395,7 @@ enum ThemeLookup {
 
 enum ExistingLaunch {
     Found(Launched),
-    Absent,
+    Absent { rejected: bool },
     UnverifiedMiss(String),
     Unknown(String),
 }
@@ -5345,6 +5345,7 @@ impl Wf {
             .launch_reserved(
                 lock_guard,
                 &label,
+                &launch_id,
                 busy,
                 &title,
                 &project_id,
@@ -5498,6 +5499,7 @@ impl Wf {
             .launch_reserved(
                 lock_guard,
                 &label,
+                &launch_id,
                 busy,
                 &label,
                 &project_id,
@@ -5870,6 +5872,7 @@ impl Wf {
         &self,
         lock_guard: tokio::sync::MutexGuard<'_, ()>,
         label: &str,
+        launch_id: &str,
         _busy: Launching<'_>,
         title: &str,
         project_id: &str,
@@ -5894,6 +5897,7 @@ impl Wf {
             self.mark_dispatching_locked(
                 &lock_guard,
                 label,
+                launch_id,
                 launch.as_mut(),
                 resolved.pick_hold(),
                 after,
@@ -5964,6 +5968,7 @@ impl Wf {
                         restore_seq,
                         None,
                         true,
+                        None,
                         &self.now(),
                     )
                 };
@@ -6002,6 +6007,7 @@ impl Wf {
                         restore_seq,
                         None,
                         false,
+                        None,
                         &self.now(),
                     )
                 };
@@ -6135,77 +6141,81 @@ impl Wf {
         &self,
         _lock: &tokio::sync::MutexGuard<'_, ()>,
         label: &str,
+        expected_launch_id: &str,
         launch: Option<&mut Launch>,
         pick: Option<PickHold>,
         after: &AfterLaunch,
         seen: Option<&ConfigSeen>,
         require_open: bool,
     ) -> Result<DispatchMark> {
-        let mut p = self
-            .store
-            .pending_all()?
-            .into_iter()
-            .find(|p| p.parent == BOARD && p.label == label)
-            .ok_or_else(|| anyhow!("launch of {label}: its reservation is gone, so nothing was launched"))?;
-        let request_id = p.launch.client_request_id.clone().unwrap_or_else(|| format!("inspan-board-{}", random_id()));
-        let checked_dispatch = !p.launch.model_overrides.is_empty() || p.launch.map_run.is_some();
+        let launch_namespace = self.harness().launch_namespace();
+        let mut request_id = String::new();
+        let mut checked_dispatch = false;
+        let mut held = true;
         let _config = match seen {
             Some(seen) => match self.config_lock.try_lock() {
-                Ok(held) if !config_moved(seen) => Some(held),
+                Ok(h) if !config_moved(seen) => Some(h),
                 _ => {
-                    return Ok(DispatchMark {
-                        request_id,
-                        namespace: None,
-                        held: false,
-                        map_moved: None,
-                        checked: checked_dispatch,
-                    });
+                    held = false;
+                    None
                 }
             },
             None => None,
         };
-        if let Some(guard) = p.launch.map_run.as_ref()
-            && let Some(why) = self.map_run_guard_refusal(guard)
-        {
-            return Ok(DispatchMark {
-                request_id,
-                namespace: None,
-                held: true,
-                map_moved: Some(why),
-                checked: checked_dispatch,
-            });
-        }
-        let launch_namespace = self.harness().launch_namespace();
-        let request = match launch {
-            Some(launch) => {
-                launch.client_request_id = Some(request_id.clone());
-                Some(serde_json::to_value(&*launch)?)
+        let status = self.store.pending_mark_dispatching(label, expected_launch_id, |p| {
+            request_id = p.launch.client_request_id.clone().unwrap_or_else(|| format!("inspan-board-{}", random_id()));
+            checked_dispatch = !p.launch.model_overrides.is_empty() || p.launch.map_run.is_some();
+            if !held {
+                return Ok(false);
             }
-            None => None,
-        };
-        p.launch = PendingLaunch {
-            stage: Some(LaunchStage::Dispatching),
-            client_request_id: Some(request_id.clone()),
-            launch_namespace: launch_namespace.clone(),
-            expected_thread: None,
-            awaiting_post: checked_dispatch,
-            worker_parent_binding: None,
-            model_overrides: p.launch.model_overrides,
-            request,
-            pick,
-            after: (!after.is_empty()).then(|| after.clone()),
-            new_issue_seq: after.new_issue_seq,
-            require_open,
-            map_run: p.launch.map_run,
-        };
-        self.store.pending_put(&p)?;
-        Ok(DispatchMark {
-            request_id,
-            namespace: launch_namespace,
-            held: true,
-            map_moved: None,
-            checked: checked_dispatch,
-        })
+            let request = match launch {
+                Some(launch) => {
+                    launch.client_request_id = Some(request_id.clone());
+                    Some(serde_json::to_value(&*launch)?)
+                }
+                None => None,
+            };
+            p.launch = PendingLaunch {
+                stage: Some(LaunchStage::Dispatching),
+                client_request_id: Some(request_id.clone()),
+                launch_namespace: launch_namespace.clone(),
+                expected_thread: None,
+                awaiting_post: checked_dispatch,
+                worker_parent_binding: None,
+                model_overrides: p.launch.model_overrides.clone(),
+                request,
+                pick,
+                after: (!after.is_empty()).then(|| after.clone()),
+                new_issue_seq: after.new_issue_seq,
+                require_open,
+                map_run: p.launch.map_run.clone(),
+            };
+            Ok(true)
+        })?;
+        match status {
+            crate::store::MarkDispatching::Gone => {
+                bail!("launch of {label}: its reservation changed or is gone, so nothing was launched")
+            }
+            crate::store::MarkDispatching::MapMoved(why) => {
+                let req = self
+                    .store
+                    .pending_all()?
+                    .into_iter()
+                    .find(|p| {
+                        p.parent == BOARD && p.label == label && p.launch_id.as_deref() == Some(expected_launch_id)
+                    })
+                    .and_then(|p| p.launch.client_request_id)
+                    .unwrap_or_default();
+                Ok(DispatchMark { request_id: req, namespace: None, held: true, map_moved: Some(why), checked: true })
+            }
+            crate::store::MarkDispatching::Updated => Ok(DispatchMark {
+                request_id,
+                namespace: held.then_some(launch_namespace).flatten(),
+                held,
+                map_moved: None,
+                checked: checked_dispatch,
+            }),
+        }
     }
 
     async fn clear_launch_namespace(&self, label: &str, request_id: Option<&str>) {
@@ -6424,7 +6434,6 @@ impl Wf {
                                 launch_id: p.launch_id.as_deref(),
                                 stage: Some(LaunchStage::Preparing),
                                 thread: Some(None),
-                                ..Default::default()
                             },
                             |_| None,
                             Some(&now),
@@ -6669,7 +6678,7 @@ impl Wf {
                     Dispatch::of(self.harness().launch_thread(launch).await)
                 } else {
                     let existing = if p.launch.awaiting_post {
-                        ExistingLaunch::Absent
+                        ExistingLaunch::Absent { rejected: true }
                     } else {
                         self.find_existing_launch_thread(&p, launch).await
                     };
@@ -6679,7 +6688,7 @@ impl Wf {
                             tracing::warn!(label, request = %request_id, "deferring resend of {label}: {why}");
                             return;
                         }
-                        miss @ (ExistingLaunch::Absent | ExistingLaunch::UnverifiedMiss(_)) => {
+                        miss @ (ExistingLaunch::Absent { .. } | ExistingLaunch::UnverifiedMiss(_)) => {
                             let moved = match github_check {
                                 Some(NodeAtSlug::Unknown(why)) => {
                                     tracing::warn!(label, request = %request_id, "deferring resend of {label}: {why}");
@@ -6709,9 +6718,29 @@ impl Wf {
                                     tracing::warn!(label, request = %request_id, "deferring map rollback of {label}: {why}, {reason}");
                                     return;
                                 }
+                                (Some(why), _, ExistingLaunch::Absent { rejected: false })
+                                    if !p.launch.awaiting_post =>
+                                {
+                                    tracing::warn!(
+                                        label,
+                                        request = %request_id,
+                                        "deferring map rollback of {label}: {why}; T3 reported NotFound after pre-POST commit so an in-flight POST may still arrive"
+                                    );
+                                    return;
+                                }
                                 (Some(why), _, _) => Dispatch::MapMoved(why),
                                 (None, Some(why), ExistingLaunch::UnverifiedMiss(reason)) => {
                                     tracing::warn!(label, request = %request_id, "deferring refund of {label}: {why}, {reason}");
+                                    return;
+                                }
+                                (None, Some(why), ExistingLaunch::Absent { rejected: false })
+                                    if p.launch.map_run.is_some() && !p.launch.awaiting_post =>
+                                {
+                                    tracing::warn!(
+                                        label,
+                                        request = %request_id,
+                                        "deferring map refund of {label}: {why}; T3 reported NotFound after pre-POST commit so an in-flight POST may still arrive"
+                                    );
                                     return;
                                 }
                                 (None, Some(why), _) => Dispatch::Refused(why),
@@ -6802,6 +6831,8 @@ impl Wf {
             Dispatch::MapMoved(why) => {
                 self.clear_resend_scan(&p);
                 tracing::info!(label, request = %request_id, "launch of {label}: map run moved before resend, rolling back: {why}");
+                let expected_target = (!p.launch.awaiting_post)
+                    .then_some((p.launch.launch_namespace.as_deref(), p.launch.expected_thread.as_deref()));
                 let retired = {
                     let _g = self.lock.lock().await;
                     let restore_seq = self.report_seq_to_restore(&p);
@@ -6812,6 +6843,7 @@ impl Wf {
                         restore_seq,
                         None,
                         p.launch.awaiting_post,
+                        expected_target,
                         &self.now(),
                     )
                 };
@@ -6982,7 +7014,7 @@ impl Wf {
                             "launch of {}: T3 confirmed request {request_id} was rejected",
                             p.label
                         );
-                        return ExistingLaunch::Absent;
+                        return ExistingLaunch::Absent { rejected: true };
                     }
                     "T3 session namespace changed or is unknown since launch; deferring rollback after negative thread list scan"
                         .into()
@@ -6999,7 +7031,7 @@ impl Wf {
                         .is_some_and(|orig| req_ns.as_deref() == Some(orig));
                     if same_namespace {
                         self.resend_scans.lock().unwrap_or_else(|e| e.into_inner()).remove(&scan_key);
-                        return ExistingLaunch::Absent;
+                        return ExistingLaunch::Absent { rejected: false };
                     }
                     "T3 session namespace changed or is unknown since launch; deferring rollback after negative thread list scan"
                         .into()
@@ -7367,6 +7399,8 @@ impl Wf {
     async fn rollback_resend(&self, p: &Pending, why: &str) {
         let label = p.label.as_str();
         let request_id = p.launch.client_request_id.as_deref();
+        let expected_target = (!p.launch.awaiting_post)
+            .then_some((p.launch.launch_namespace.as_deref(), p.launch.expected_thread.as_deref()));
         let retired = {
             let _g = self.lock.lock().await;
             let restore_seq = self.report_seq_to_restore(p);
@@ -7377,6 +7411,7 @@ impl Wf {
                 restore_seq,
                 Some(why),
                 p.launch.awaiting_post,
+                expected_target,
                 &self.now(),
             )
         };
