@@ -1180,5 +1180,35 @@ describe("Triage pane", () => {
       expect(within(row("n2")).getByText("Live")).toBeInTheDocument();
       expect(within(row("n3")).getByText("Live")).toBeInTheDocument();
     });
+
+    it("excludes reports with a launch in flight from batch dismissal eligibility and execution", async () => {
+      let finishLaunch!: (v: IssueReply) => void;
+      const calls: Array<{ id: string; step: string }> = [];
+      const { user } = await mount(issues(), (id, step) => {
+        calls.push({ id, step });
+        if (step === "launch" && id === "n1") {
+          return new Promise<IssueReply>((resolve) => {
+            finishLaunch = resolve;
+          });
+        }
+        return Promise.resolve({ ok: true });
+      });
+
+      await user.click(within(row("n1")).getByRole("checkbox", { name: "Select widgets#21" }));
+      await user.click(within(row("n2")).getByRole("checkbox", { name: "Select widgets#22" }));
+      await user.click(within(row("n1")).getByRole("button", { name: "Launch a ticket for widgets#21" }));
+
+      expect(screen.getByText(/1 selected report already in progress and excluded/)).toBeInTheDocument();
+      const dismissBtn = screen.getByRole("button", { name: "Dismiss 1 selected report locally" });
+      await user.click(dismissBtn);
+
+      await waitFor(() => expect(screen.getByRole("button", { name: "Restore 1" })).toBeInTheDocument());
+      expect(calls).toEqual([
+        { id: "n1", step: "launch" },
+        { id: "n2", step: "dismiss" },
+      ]);
+      finishLaunch({ ok: true });
+      await settle();
+    });
   });
 });

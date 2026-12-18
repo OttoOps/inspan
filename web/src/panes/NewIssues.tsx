@@ -81,6 +81,8 @@ const NO_ISSUES: readonly NewIssueView[] = [];
 
 const shownEl = (el: Element | null | undefined): el is HTMLElement => el instanceof HTMLElement && el.isConnected && !el.closest("[hidden]");
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const batchBusyFor = (keys: readonly string[], id: string, step: "dismiss" | "restore"): boolean =>
+  keys.includes(actKey(id, step)) || (step === "dismiss" && keys.includes(actKey(id, "launch")));
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 export function useNewView(): [boolean, (next: boolean) => void] {
@@ -702,7 +704,7 @@ export function NewIssues() {
   const shownIds = new Set(shown.flatMap((g) => g.rows.map((r) => r.i.id)));
   const visibleSelected = visibleRows.filter((i) => selected.has(i.id));
   const batchStep: "dismiss" | "restore" = dismissed ? "restore" : "dismiss";
-  const eligibleSelected = visibleSelected.filter((i) => !busy.includes(actKey(i.id, batchStep)));
+  const eligibleSelected = visibleSelected.filter((i) => !batchBusyFor(busy, i.id, batchStep));
   const busySelectedCount = visibleSelected.length - eligibleSelected.length;
   const hiddenSelectedCount = [...selected].filter((id) => !shownIds.has(id) && nowById.has(id)).length;
   const failedIds = useMemo(
@@ -799,8 +801,8 @@ export function NewIssues() {
   const runBatch = useCallback(
     async (step: "dismiss" | "restore", targets: readonly { id: string; label: string }[], opts?: { mergeDone?: boolean }) => {
       if (!targets.length || batchBusy) return;
-      const inFlight = new Set(store.getState().issueBusy);
-      const runnable = targets.filter((t) => !inFlight.has(actKey(t.id, step)));
+      const inFlight = store.getState().issueBusy;
+      const runnable = targets.filter((t) => !batchBusyFor(inFlight, t.id, step));
       if (!runnable.length) {
         setSaid(`Selected ${plural(targets.length, "report")} already in progress.`);
         return;
