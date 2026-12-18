@@ -975,6 +975,9 @@ impl FakeT3 {
                 }
                 th["providerInstanceId"] = args["modelSelection"]["instanceId"].clone();
                 th["model"] = args["modelSelection"]["model"].clone();
+                if args["modelSelection"]["options"].is_array() {
+                    th["modelOptions"] = args["modelSelection"]["options"].clone();
+                }
                 st.threads.insert(id.clone(), th);
                 if let Some(msg) = args.get("message").and_then(Value::as_str).filter(|s| !s.is_empty()) {
                     st.items.insert(
@@ -1043,16 +1046,35 @@ impl FakeT3 {
             }
             "t3_thread_configure" => {
                 let id = args["threadId"].as_str().unwrap_or_default().to_string();
-                st.configured.push(args.clone());
-                let Some(th) = st.threads.get_mut(&id) else {
-                    return Err(T3Error::Tool(format!("t3_thread_configure: thread {id} not found")));
-                };
                 let m = &args["modelSelection"];
-                if m.is_object() {
+                if !m.is_object() {
+                    match st.threads.get(&id) {
+                        None => Err(T3Error::Tool(format!("t3_thread_configure: thread {id} not found"))),
+                        Some(th) => {
+                            let mut sel = json!({"instanceId": th["providerInstanceId"], "model": th["model"]});
+                            if th["modelOptions"].is_array() {
+                                sel["options"] = th["modelOptions"].clone();
+                            }
+                            Ok(json!({"threadId": id, "modelSelection": sel}))
+                        }
+                    }
+                } else {
+                    st.configured.push(args.clone());
+                    let Some(th) = st.threads.get_mut(&id) else {
+                        return Err(T3Error::Tool(format!("t3_thread_configure: thread {id} not found")));
+                    };
                     th["providerInstanceId"] = m["instanceId"].clone();
                     th["model"] = m["model"].clone();
+                    match m["options"].as_array() {
+                        Some(o) => th["modelOptions"] = json!(o),
+                        None => {
+                            if let Some(o) = th.as_object_mut() {
+                                o.remove("modelOptions");
+                            }
+                        }
+                    }
+                    Ok(json!({"sequence": 1}))
                 }
-                Ok(json!({"sequence": 1}))
             }
             "t3_thread_interrupt" => {
                 st.interrupted.push(args.clone());
