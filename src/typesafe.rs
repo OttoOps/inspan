@@ -495,7 +495,7 @@ pub struct SystemOneResponse {
     pub answers: BTreeMap<String, Answer>,
     pub usage: Usage,
     #[serde(skip)]
-    pub(crate) attempt_seq: u64,
+    pub(crate) attempt_seq: i64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -646,7 +646,6 @@ impl Call {
 
 pub struct Client {
     http: reqwest::Client,
-    attempt_seq: std::sync::atomic::AtomicU64,
     #[cfg(any(test, feature = "test-faults"))]
     endpoint: Option<String>,
     #[cfg(any(test, feature = "test-faults"))]
@@ -664,7 +663,6 @@ impl Client {
         let http = builder().https_only(true).build().expect("the TypeSafe HTTP client builds");
         Client {
             http,
-            attempt_seq: std::sync::atomic::AtomicU64::new(0),
             #[cfg(any(test, feature = "test-faults"))]
             endpoint: None,
             #[cfg(any(test, feature = "test-faults"))]
@@ -676,12 +674,7 @@ impl Client {
     #[cfg(any(test, feature = "test-faults"))]
     pub fn with_endpoint(base: &str) -> Client {
         let http = builder().build().expect("the TypeSafe HTTP client builds");
-        Client {
-            http,
-            attempt_seq: std::sync::atomic::AtomicU64::new(0),
-            endpoint: Some(base.trim_end_matches('/').to_string()),
-            asked: Default::default(),
-        }
+        Client { http, endpoint: Some(base.trim_end_matches('/').to_string()), asked: Default::default() }
     }
 
     /// How many calls reached this client, sent or not. Only this client reads the key for a call.
@@ -703,13 +696,17 @@ impl Client {
     }
 
     pub async fn ask(&self, config: &TypesafeConfig, ask: &Ask) -> Call {
+        self.ask_with(config, ask, None).await
+    }
+
+    async fn ask_with(&self, config: &TypesafeConfig, ask: &Ask, activity: Option<&Wf>) -> Call {
         #[cfg(any(test, feature = "test-faults"))]
         self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let started = Instant::now();
         let model = ask.model.clone().unwrap_or_else(|| config.model.clone());
         let mut progress = Progress::default();
         let result = if config.enabled {
-            self.send(config, ask, &model, started, &mut progress).await
+            self.send(config, ask, &model, started, &mut progress, activity).await
         } else {
             Err(TypesafeError::Disabled)
         };
@@ -750,6 +747,7 @@ impl Client {
         model: &str,
         started: Instant,
         progress: &mut Progress,
+        activity: Option<&Wf>,
     ) -> Result<SystemOneResponse, TypesafeError> {
         let deadline = started + budget(config, ask);
         let url = self.url(config)?;
@@ -769,13 +767,27 @@ impl Client {
         let (request, body, key) = prepared?;
         let mut failures = 0u32;
         loop {
+            let (attempt_seq, mut permit) = match activity {
+                Some(wf) => {
+                    let (seq, guard) = tokio::time::timeout_at(deadline.into(), wf.activity_attempt(config))
+                        .await
+                        .map_err(|_| TypesafeError::Timeout)??;
+                    (seq, Some(guard))
+                }
+                None => (0, None),
+            };
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
                 return Err(TypesafeError::Timeout);
             }
             progress.attempts += 1;
-            let attempt_seq = self.attempt_seq.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-            let response = match tokio::time::timeout(remaining, self.attempt(&url, &key, &body, ask)).await {
+            let mut attempt = std::pin::pin!(self.attempt(&url, &key, &body, ask));
+            let dispatch = std::future::poll_fn(|cx| {
+                let result = attempt.as_mut().poll(cx);
+                drop(permit.take());
+                result
+            });
+            let response = match tokio::time::timeout(remaining, dispatch).await {
                 Err(_) => return Err(TypesafeError::Timeout),
                 Ok(reply) => reply?,
             };
@@ -1276,7 +1288,7 @@ impl Wf {
         config: TypesafeConfig,
         ask: Ask,
     ) -> Result<SystemOneResponse, TypesafeError> {
-        self.typesafe_call(config, ask, None).await
+        self.typesafe_call(config, ask, None, false).await
     }
 
     pub(crate) async fn typesafe_call(
@@ -1284,9 +1296,10 @@ impl Wf {
         config: TypesafeConfig,
         ask: Ask,
         rubric: Option<&str>,
+        activity: bool,
     ) -> Result<SystemOneResponse, TypesafeError> {
         let deadline = Instant::now() + budget(&config, &ask);
-        let call = self.typesafe_client().ask(&config, &ask).await;
+        let call = self.typesafe_client().ask_with(&config, &ask, activity.then_some(self)).await;
         if call.sent() {
             let usage = call.usage.unwrap_or_default();
             let record = ApiCall {

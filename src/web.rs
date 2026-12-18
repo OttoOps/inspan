@@ -2550,7 +2550,17 @@ async fn post_unridden_install(
 ) -> Response {
     let Some(m) = web.app.wf.unridden() else { return no_unridden() };
     let Some(model) = unridden_model(&raw) else { return bad_unridden_body() };
+    let before = m.installed().map(|i| i.weights);
     let done = m.install(&model).await;
+    if done.is_ok() {
+        let wf = web.app.wf.clone();
+        tokio::spawn(async move {
+            m.wait().await;
+            if m.installed().is_some_and(|i| Some(i.weights) != before) {
+                wf.backfill_local_activity();
+            }
+        });
+    }
     unridden_done(&web, remote, "install", done, StatusCode::ACCEPTED)
 }
 
@@ -2576,6 +2586,9 @@ async fn put_unridden_active(State(web): State<Web>, remote: Option<Extension<Se
     let Some(m) = web.app.wf.unridden() else { return no_unridden() };
     let Some(model) = unridden_model(&raw) else { return bad_unridden_body() };
     let done = m.switch_worker(&model, &web.app.wf.unridden_run_config()).await;
+    if done.is_ok() {
+        web.app.wf.backfill_local_activity();
+    }
     unridden_done(&web, remote, "activate", done, StatusCode::OK)
 }
 
@@ -2600,6 +2613,9 @@ async fn get_unridden_worker(State(web): State<Web>) -> Response {
 async fn post_unridden_worker_start(State(web): State<Web>, remote: Option<Extension<SettingsLogin>>) -> Response {
     let Some(m) = web.app.wf.unridden() else { return no_unridden() };
     let view = m.start_worker(&web.app.wf.unridden_run_config()).await;
+    if matches!(view.state, crate::unridden_run::WorkerState::Starting | crate::unridden_run::WorkerState::Ready) {
+        web.app.wf.backfill_local_activity();
+    }
     worker_done(&web, remote, "start", view, StatusCode::ACCEPTED)
 }
 
@@ -2623,7 +2639,10 @@ async fn put_unridden_worker_model(
     let Some(m) = web.app.wf.unridden() else { return no_unridden() };
     let Some(model) = unridden_model(&raw) else { return bad_unridden_body() };
     match m.switch_worker(&model, &web.app.wf.unridden_run_config()).await {
-        Ok(_) => worker_done(&web, remote, "switch", m.worker(), StatusCode::OK),
+        Ok(_) => {
+            web.app.wf.backfill_local_activity();
+            worker_done(&web, remote, "switch", m.worker(), StatusCode::OK)
+        }
         Err(e) => unridden_refused(&web.app, e),
     }
 }

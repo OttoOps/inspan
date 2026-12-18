@@ -37,10 +37,7 @@ impl Wf {
         let prev = self.config();
         let restart = next.hold_restart_only(&prev);
         let flow_changed = flow_inputs(&prev) != flow_inputs(&next);
-        let next = Arc::new(next);
-        self.activity.apply_config_change(&prev, &next, || {
-            self.publish_config_locked(pub_g, next.clone());
-        });
+        self.publish_config_locked(pub_g, Arc::new(next));
         if flow_changed {
             self.store.flow_written_or_retry();
         }

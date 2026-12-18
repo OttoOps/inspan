@@ -213,6 +213,7 @@ describe("SettingsDialog Decisions section", () => {
     const { saveSettings } = await provider(user, {});
     const toggle = screen.getByLabelText("Label current activity") as HTMLInputElement;
     expect(toggle.checked).toBe(false);
+    expect(screen.getByText(/Hosted can bill for each eligible note without a saved decision for the selected model version and rubric/)).toBeVisible();
     await user.click(toggle);
     expect((await sent(user, saveSettings)).decisions).toEqual({ activity: true });
   });

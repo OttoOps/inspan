@@ -1,14 +1,13 @@
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::clock::parse_ts;
 use crate::config::Config;
 use crate::decide::{Decide, DecideError, Decision, DecisionProvider, Query, Verdict};
-use crate::store::handle_seq;
+use crate::store::{ActivityWrite, MAX_RETAINED_MESSAGES, handle_seq};
 use crate::t3::truncate_chars;
 use crate::typesafe::TypesafeError;
 use crate::upstream::REDACTED;
@@ -18,7 +17,6 @@ use crate::wf::Wf;
 pub const RUBRIC: &str = "activity-v1";
 pub const MAX_EXCERPT_CHARS: usize = 400;
 pub const MAX_CONCURRENT: usize = 4;
-pub const MAX_QUEUED_TICKETS: usize = 64;
 pub const ACTIVITY_DEADLINE: Duration = Duration::from_secs(15);
 pub const MIN_CONFIDENCE: f64 = 0.60;
 pub const MIN_TOP_PROB: f64 = 0.55;
@@ -116,15 +114,6 @@ pub struct ActivityMetrics {
     pub skipped: u64,
 }
 
-#[derive(Clone, Debug)]
-pub(crate) struct ActivityCandidate {
-    pub handle: String,
-    pub ticket: String,
-    pub is_ticket: bool,
-    pub body: String,
-    pub at: String,
-}
-
 /// Captures the effective dispatch settings for a job so config reloads invalidate
 /// queued and in-flight work deterministically.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -137,54 +126,44 @@ struct ActivitySpec {
     rubric: String,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 struct ActivityJob {
-    handle: String,
     seq: i64,
-    at: String,
-    ticket: String,
-    is_ticket: bool,
-    body: String,
-    spec: ActivitySpec,
+    rubric: &'static str,
     spec_gen: u64,
-    flight_key: (String, String),
-}
-
-enum AliasObservation {
-    Current { moved: bool },
-    Superseded,
+    pin_alias: bool,
 }
 
 #[derive(Default)]
 struct ActivityState {
-    in_flight: usize,
-    in_flight_keys: HashSet<(String, String)>,
-    queue: VecDeque<ActivityJob>,
+    in_flight: HashSet<ActivityJob>,
+    queue: BTreeSet<ActivityJob>,
+    scanning: bool,
+    alias_rescan: bool,
     /// Monotonic generation incremented on every effective activity spec change (prevents ABA).
     spec_gen: u64,
-    /// Tracks `(attempt_seq, resolved_model)` for a moving alias such as `jev-latest`.
-    alias_models: HashMap<(String, String, Option<String>), (u64, String)>,
     metrics: ActivityMetrics,
 }
 
 impl ActivityState {
-    fn queue_push_latest(&mut self, job: ActivityJob) {
-        if let Some(pos) = self.queue.iter().position(|q| q.ticket == job.ticket) {
-            if is_newer_job(&job, &self.queue[pos]) {
-                self.queue.remove(pos);
-                self.metrics.stale_discarded += 1;
-                self.queue.push_back(job);
-            } else {
-                self.metrics.stale_discarded += 1;
-            }
-        } else {
-            if self.queue.len() >= MAX_QUEUED_TICKETS {
-                self.queue.pop_front();
-                self.metrics.stale_discarded += 1;
-            }
-            self.queue.push_back(job);
+    fn idle(&self) -> bool {
+        !self.scanning && self.in_flight.is_empty() && self.queue.is_empty()
+    }
+
+    fn enqueue(&mut self, seq: i64, rubric: &'static str, pin_alias: bool) {
+        let job = ActivityJob { seq, rubric, spec_gen: self.spec_gen, pin_alias };
+        if self.in_flight.contains(&job) || !self.queue.insert(job) {
+            self.metrics.dedup_hits += 1;
+        }
+        if self.queue.len() > MAX_RETAINED_MESSAGES {
+            self.queue.pop_first();
         }
     }
+}
+
+pub(crate) struct ActivityPermit {
+    _settings: Option<std::fs::File>,
+    _editor: Option<std::fs::File>,
 }
 
 pub(crate) struct ActivityRunner {
@@ -224,7 +203,7 @@ impl ActivityRunner {
             notified.as_mut().enable();
             {
                 let state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-                if state.in_flight == 0 && state.queue.is_empty() {
+                if state.idle() {
                     return;
                 }
             }
@@ -253,65 +232,29 @@ impl ActivityRunner {
         self.inner.lock().unwrap_or_else(|e| e.into_inner()).metrics.dedup_hits += 1;
     }
 
-    fn resolved_cache_key(&self, spec: &ActivitySpec, unridden_weights: Option<String>) -> Option<String> {
-        let mut weights = None;
-        let model = match spec.provider {
-            DecisionProvider::Off => return None,
-            DecisionProvider::Typesafe => {
-                if crate::typesafe::is_versioned(&spec.configured_model) {
-                    spec.configured_model.clone()
-                } else {
-                    let state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-                    state
-                        .alias_models
-                        .get(&(
-                            spec.provider.as_str().to_string(),
-                            spec.configured_model.clone(),
-                            spec.base_url.clone(),
-                        ))?
-                        .1
-                        .clone()
-                }
-            }
-            DecisionProvider::Unridden => {
-                weights = Some(unridden_weights?);
-                crate::unridden_run::API_MODEL.to_string()
-            }
-        };
-        Some(
-            DecisionKey { provider: spec.provider.as_str().into(), model, weights, rubric: spec.rubric.clone() }
-                .cache_key(),
-        )
+    fn invalidate(&self, state: &mut ActivityState) {
+        state.spec_gen += 1;
+        self.spec_tx.send_replace(state.spec_gen);
+        state.metrics.stale_discarded += state.queue.len() as u64;
+        state.queue.clear();
+        state.scanning = false;
+        state.alias_rescan = false;
     }
 
-    pub(crate) fn apply_config_change(&self, prev: &Config, next: &Config, publish: impl FnOnce()) {
+    pub(crate) fn apply_config_change(&self, prev: &Config, next: &Config, publish: impl FnOnce()) -> bool {
         let _commit = self.commit_lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         publish();
         let prev_spec = configured_spec(prev, RUBRIC);
         let next_spec = configured_spec(next, RUBRIC);
-        if prev_spec != next_spec {
-            state.spec_gen += 1;
-            let gen_now = state.spec_gen;
-            self.spec_tx.send_replace(gen_now);
-            let before = state.queue.len();
-            state.queue.retain(|job| {
-                job.spec_gen == gen_now && configured_spec(next, &job.spec.rubric).as_ref() == Some(&job.spec)
-            });
-            let dropped = before.saturating_sub(state.queue.len());
-            state.metrics.stale_discarded += dropped as u64;
+        let changed = prev_spec != next_spec;
+        if changed {
+            self.invalidate(&mut state);
         }
-        let active_alias = next_spec.and_then(|spec| {
-            (spec.provider == DecisionProvider::Typesafe && !crate::typesafe::is_versioned(&spec.configured_model))
-                .then_some((spec.provider.as_str().to_string(), spec.configured_model, spec.base_url))
-        });
-        match active_alias {
-            Some(key) => state.alias_models.retain(|k, _| *k == key),
-            None => state.alias_models.clear(),
-        }
-        if state.in_flight == 0 && state.queue.is_empty() {
+        if state.idle() {
             self.idle.notify_waiters();
         }
+        changed
     }
 
     fn current_gen(&self) -> u64 {
@@ -321,37 +264,6 @@ impl ActivityRunner {
     fn subscribe_gen(&self) -> tokio::sync::watch::Receiver<u64> {
         self.spec_tx.subscribe()
     }
-
-    fn is_alias_superseded(&self, spec: &ActivitySpec, attempt_seq: u64, resolved_model: &str) -> bool {
-        if spec.provider != DecisionProvider::Typesafe || crate::typesafe::is_versioned(&spec.configured_model) {
-            return false;
-        }
-        let state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let key = (spec.provider.as_str().to_string(), spec.configured_model.clone(), spec.base_url.clone());
-        state.alias_models.get(&key).is_some_and(|(existing_seq, existing_model)| {
-            attempt_seq < *existing_seq && existing_model != resolved_model
-        })
-    }
-
-    fn observe_alias_model(&self, spec: &ActivitySpec, attempt_seq: u64, resolved_model: &str) -> AliasObservation {
-        if spec.provider != DecisionProvider::Typesafe || crate::typesafe::is_versioned(&spec.configured_model) {
-            return AliasObservation::Current { moved: false };
-        }
-        let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let key = (spec.provider.as_str().to_string(), spec.configured_model.clone(), spec.base_url.clone());
-        if let Some((existing_seq, existing_model)) = state.alias_models.get(&key)
-            && attempt_seq < *existing_seq
-        {
-            return if existing_model == resolved_model {
-                AliasObservation::Current { moved: false }
-            } else {
-                AliasObservation::Superseded
-            };
-        }
-        let moved = state.alias_models.get(&key).is_some_and(|(_, m)| m != resolved_model);
-        state.alias_models.insert(key, (attempt_seq, resolved_model.to_string()));
-        AliasObservation::Current { moved }
-    }
 }
 
 fn configured_spec(config: &Config, rubric: &str) -> Option<ActivitySpec> {
@@ -360,14 +272,7 @@ fn configured_spec(config: &Config, rubric: &str) -> Option<ActivitySpec> {
     }
     match config.decision_provider() {
         DecisionProvider::Off => None,
-        DecisionProvider::Typesafe => config.typesafe.enabled.then(|| ActivitySpec {
-            provider: DecisionProvider::Typesafe,
-            configured_model: config.typesafe.model.clone(),
-            base_url: Some(config.typesafe.base_url.clone()),
-            api_key: config.typesafe.api_key.clone(),
-            timeout_secs: Some(config.typesafe.timeout_secs),
-            rubric: rubric.into(),
-        }),
+        DecisionProvider::Typesafe => config.typesafe.enabled.then(|| ActivitySpec::hosted(&config.typesafe, rubric)),
         DecisionProvider::Unridden => Some(ActivitySpec {
             provider: DecisionProvider::Unridden,
             configured_model: "unridden".into(),
@@ -379,14 +284,21 @@ fn configured_spec(config: &Config, rubric: &str) -> Option<ActivitySpec> {
     }
 }
 
-fn flight_key_for(spec: &ActivitySpec) -> String {
-    DecisionKey {
-        provider: spec.provider.as_str().into(),
-        model: spec.configured_model.clone(),
-        weights: None,
-        rubric: spec.rubric.clone(),
+impl ActivitySpec {
+    fn hosted(config: &crate::typesafe::TypesafeConfig, rubric: &str) -> Self {
+        Self {
+            provider: DecisionProvider::Typesafe,
+            configured_model: config.model.clone(),
+            base_url: Some(config.base_url.clone()),
+            api_key: config.api_key.clone(),
+            timeout_secs: Some(config.timeout_secs),
+            rubric: rubric.into(),
+        }
     }
-    .cache_key()
+
+    fn alias_key(&self) -> String {
+        format!("activity_alias:{}:{}", self.base_url.as_deref().unwrap_or_default(), self.configured_model)
+    }
 }
 
 pub fn active_key(config: &Config, rubric: &str) -> Option<DecisionKey> {
@@ -875,19 +787,6 @@ fn has_substantive_text(text: &str) -> bool {
     without_redacted.chars().any(char::is_alphabetic)
 }
 
-/// Matches `board::newer`: newer timestamp wins; on a same-second tie the ticket's own
-/// message outranks a worker's, and equal-precedence ties break by higher message sequence.
-fn is_newer_job(incoming: &ActivityJob, existing: &ActivityJob) -> bool {
-    let (a, b) = (parse_ts(&incoming.at), parse_ts(&existing.at));
-    if a != b {
-        return a > b;
-    }
-    if incoming.is_ticket != existing.is_ticket {
-        return incoming.is_ticket;
-    }
-    incoming.seq > existing.seq
-}
-
 async fn wait_for_gen_change(gen_rx: &mut tokio::sync::watch::Receiver<u64>, expected_gen: u64) {
     loop {
         if *gen_rx.borrow() != expected_gen {
@@ -913,144 +812,244 @@ impl Wf {
         self.activity.set_deadline(deadline);
     }
 
-    pub(crate) fn activity_enabled(&self) -> bool {
+    fn activity_enabled(&self) -> bool {
         configured_spec(&self.config(), RUBRIC).is_some()
     }
 
     pub(crate) fn active_activity_cache_key(&self) -> Option<String> {
         let cfg = self.config();
         let spec = configured_spec(&cfg, RUBRIC)?;
-        self.activity.resolved_cache_key(&spec, self.unridden_weights(&spec))
+        self.resolved_key(&spec).map(|key| key.cache_key())
     }
 
-    fn unridden_weights(&self, spec: &ActivitySpec) -> Option<String> {
-        (spec.provider == DecisionProvider::Unridden).then(|| self.unridden_installed()).flatten().map(|i| i.weights)
-    }
-
-    pub(crate) fn maybe_classify_activity(&self, candidate: ActivityCandidate) {
-        self.enqueue_activity(candidate, RUBRIC);
-    }
-
-    /// Public entry point for tests to re-submit a stored handle with a specific rubric version
-    /// (verifying handle + model + rubric deduplication without creating a new message).
-    #[cfg(any(test, feature = "test-faults"))]
-    pub fn classify_activity_for_test(&self, handle: &str, ticket: &str, body: &str, rubric: &str) {
-        let msg = self.store.msg_get(handle).ok().flatten();
-        let is_ticket = msg.as_ref().is_none_or(|m| m.from == ticket);
-        let at = msg.map(|m| m.at).unwrap_or_else(|| self.now());
-        self.enqueue_activity(
-            ActivityCandidate {
-                handle: handle.to_string(),
-                ticket: ticket.to_string(),
-                is_ticket,
-                body: body.to_string(),
-                at,
-            },
-            rubric,
-        );
-    }
-
-    fn enqueue_activity(&self, candidate: ActivityCandidate, rubric: &str) {
-        let seq = handle_seq(&candidate.handle).unwrap_or(0);
-        let spawn = {
-            let mut state = self.activity.inner.lock().unwrap_or_else(|e| e.into_inner());
-            let cfg = self.config();
-            let Some(spec) = configured_spec(&cfg, rubric) else {
-                state.metrics.skipped += 1;
-                return;
-            };
-            let spec_gen = state.spec_gen;
-            let flight_key = (candidate.handle.clone(), flight_key_for(&spec));
-            if state.in_flight_keys.contains(&flight_key) || state.queue.iter().any(|q| q.flight_key == flight_key) {
-                state.metrics.dedup_hits += 1;
-                return;
+    fn resolved_key(&self, spec: &ActivitySpec) -> Option<DecisionKey> {
+        let mut weights = None;
+        let model = match spec.provider {
+            DecisionProvider::Off => return None,
+            DecisionProvider::Typesafe => {
+                if crate::typesafe::is_versioned(&spec.configured_model) {
+                    spec.configured_model.clone()
+                } else {
+                    self.store.activity_alias(&spec.alias_key()).ok().flatten()?
+                }
             }
-            let job = ActivityJob {
-                handle: candidate.handle,
-                seq,
-                at: candidate.at,
-                ticket: candidate.ticket,
-                is_ticket: candidate.is_ticket,
-                body: candidate.body,
-                spec,
-                spec_gen,
-                flight_key,
-            };
-            if state.in_flight < MAX_CONCURRENT {
-                state.in_flight += 1;
-                state.in_flight_keys.insert(job.flight_key.clone());
-                Some(job)
-            } else {
-                state.queue_push_latest(job);
+            DecisionProvider::Unridden => {
+                weights = Some(self.unridden_installed()?.weights);
+                crate::unridden_run::API_MODEL.to_string()
+            }
+        };
+        Some(DecisionKey { provider: spec.provider.as_str().into(), model, weights, rubric: spec.rubric.clone() })
+    }
+
+    pub(crate) async fn activity_attempt(
+        &self,
+        hosted: &crate::typesafe::TypesafeConfig,
+    ) -> Result<(i64, ActivityPermit), TypesafeError> {
+        let settings = self.store.lock_activity_settings().await.map_err(|_| TypesafeError::Disabled)?;
+        let path = self.config_path();
+        let target = crate::config_edit::Document::location(&path);
+        let editor = match crate::steps::open_lock_beside(&target) {
+            Ok(file) => {
+                crate::store::Store::wait_for_lock(|| file.try_lock()).await.map_err(|_| TypesafeError::Disabled)?;
+                Some(file)
+            }
+            Err(e)
+                if e.downcast_ref::<std::io::Error>().is_some_and(|err| {
+                    matches!(err.kind(), std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem)
+                }) =>
+            {
                 None
             }
+            Err(_) => return Err(TypesafeError::Disabled),
         };
-        if let Some(job) = spawn {
-            if let Some(wf) = self.me.upgrade() {
-                tokio::spawn(async move {
-                    wf.run_activity_worker(job).await;
-                });
-            } else {
-                let mut state = self.activity.inner.lock().unwrap_or_else(|e| e.into_inner());
-                state.in_flight_keys.remove(&job.flight_key);
-                state.in_flight = state.in_flight.saturating_sub(1);
-                if state.in_flight == 0 && state.queue.is_empty() {
-                    self.activity.idle.notify_waiters();
-                }
-            }
+        let seq = if crate::typesafe::is_versioned(&hosted.model) {
+            0
+        } else {
+            self.store.next_activity_attempt().map_err(|_| TypesafeError::Disabled)?
+        };
+        let disk = Config::load(&target).map_err(|_| TypesafeError::Disabled)?;
+        if crate::config_edit::Document::location(&path) != target
+            || configured_spec(&disk, RUBRIC) != Some(ActivitySpec::hosted(hosted, RUBRIC))
+        {
+            return Err(TypesafeError::Disabled);
         }
+        Ok((seq, ActivityPermit { _settings: settings, _editor: editor }))
     }
 
-    async fn run_activity_worker(self: Arc<Self>, mut job: ActivityJob) {
+    pub(crate) async fn follow_local_activity(self: &Arc<Self>, mut after: i64) {
         loop {
-            let flight_key = job.flight_key.clone();
-            self.process_activity_job(&job).await;
-            let next = {
-                let mut state = self.activity.inner.lock().unwrap_or_else(|e| e.into_inner());
-                state.in_flight_keys.remove(&flight_key);
-                if let Some(next_job) = state.queue.pop_front() {
-                    state.in_flight_keys.insert(next_job.flight_key.clone());
-                    Some(next_job)
-                } else {
-                    state.in_flight = state.in_flight.saturating_sub(1);
-                    if state.in_flight == 0 && state.queue.is_empty() {
-                        self.activity.idle.notify_waiters();
-                    }
-                    None
-                }
-            };
-            match next {
-                Some(next_job) => job = next_job,
-                None => return,
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let cfg = self.config();
+            if !cfg.decisions.activity
+                || cfg.decision_provider() != DecisionProvider::Unridden
+                || !self.unridden().is_some_and(|manager| manager.owns_ready_worker())
+            {
+                continue;
             }
+            let Ok(notes) = self.store.activity_since(after) else { continue };
+            let Some(&newest) = notes.first() else { continue };
+            let mut state = self.activity.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if !Arc::ptr_eq(&cfg, &self.config()) {
+                continue;
+            }
+            after = newest;
+            for seq in notes {
+                state.enqueue(seq, RUBRIC, false);
+            }
+            self.start_activity_workers(&mut state);
         }
     }
 
-    async fn process_activity_job(&self, job: &ActivityJob) {
+    pub(crate) fn backfill_local_activity(&self) {
+        self.refresh_activity(DecisionProvider::Unridden);
+    }
+
+    pub(crate) fn refresh_activity(&self, provider: DecisionProvider) {
+        let _commit = self.activity.commit_lock.lock().unwrap_or_else(|e| e.into_inner());
+        if self.config().decision_provider() == provider && self.activity_enabled() {
+            self.activity.invalidate(&mut self.activity.inner.lock().unwrap_or_else(|e| e.into_inner()));
+            self.backfill_activity();
+        }
+    }
+
+    pub(crate) fn backfill_activity(&self) {
+        let Some(wf) = self.me.upgrade() else { return };
+        let mut state = self.activity.inner.lock().unwrap_or_else(|e| e.into_inner());
+        wf.start_activity_scan(&mut state, false);
+    }
+
+    fn start_activity_scan(self: &Arc<Self>, state: &mut ActivityState, pin_alias: bool) {
+        if state.scanning || !self.activity_enabled() {
+            return;
+        }
+        let generation = state.spec_gen;
+        state.scanning = true;
+        let wf = self.clone();
+        tokio::spawn(async move {
+            let key = wf.active_activity_cache_key();
+            let result = wf.store.missing_activity(key.as_deref());
+            let mut state = wf.activity.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if state.spec_gen != generation {
+                return;
+            }
+            state.scanning = false;
+            match result {
+                Ok(seqs) => {
+                    for seq in seqs {
+                        state.enqueue(seq, RUBRIC, pin_alias);
+                    }
+                }
+                Err(e) => {
+                    state.metrics.errors += 1;
+                    tracing::warn!("could not list unclassified activity notes: {e:#}");
+                }
+            }
+            wf.start_activity_workers(&mut state);
+        });
+    }
+
+    pub(crate) fn maybe_classify_activity(&self, handle: &str) {
+        self.enqueue_activity(handle, RUBRIC);
+    }
+
+    #[cfg(any(test, feature = "test-faults"))]
+    pub fn classify_activity_for_test(&self, handle: &str, rubric: &'static str) {
+        self.enqueue_activity(handle, rubric);
+    }
+
+    fn enqueue_activity(&self, handle: &str, rubric: &'static str) {
+        let Some(seq) = handle_seq(handle) else { return };
+        let Some(wf) = self.me.upgrade() else { return };
+        let mut state = self.activity.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if self.activity_enabled() {
+            state.enqueue(seq, rubric, false);
+            wf.start_activity_workers(&mut state);
+        }
+    }
+
+    fn start_activity_workers(self: &Arc<Self>, state: &mut ActivityState) {
+        let limit = match self.config().decision_provider() {
+            DecisionProvider::Unridden => 1,
+            _ => MAX_CONCURRENT,
+        };
+        while state.in_flight.len() < limit
+            && let Some(job) = state.queue.pop_last()
+        {
+            state.in_flight.insert(job);
+            let wf = self.clone();
+            tokio::spawn(async move {
+                wf.process_activity_job(job).await;
+                let mut state = wf.activity.inner.lock().unwrap_or_else(|e| e.into_inner());
+                state.in_flight.remove(&job);
+                wf.start_activity_workers(&mut state);
+            });
+        }
+        if state.idle() && std::mem::take(&mut state.alias_rescan) {
+            self.start_activity_scan(state, true);
+        }
+        if state.idle() {
+            self.activity.idle.notify_waiters();
+        }
+    }
+
+    async fn process_activity_job(&self, job: ActivityJob) {
         let mut gen_rx = self.activity.subscribe_gen();
         let cfg = self.config();
-        if *gen_rx.borrow_and_update() != job.spec_gen
-            || configured_spec(&cfg, &job.spec.rubric).as_ref() != Some(&job.spec)
-        {
-            self.activity.inner.lock().unwrap_or_else(|e| e.into_inner()).metrics.stale_discarded += 1;
-            return;
-        }
-        let Some(excerpt) = prepare_excerpt(&job.body, &self.redactor()) else {
-            self.activity.note_skipped();
-            return;
+        let Some(spec) = configured_spec(&cfg, job.rubric) else { return };
+        let handle = format!("m{}", job.seq);
+        let _claim = tokio::select! {
+            biased;
+            _ = wait_for_gen_change(&mut gen_rx, job.spec_gen) => return,
+            result = self.store.lock_activity(job.seq) => match result {
+                Ok(claim) => claim,
+                Err(e) => {
+                    self.activity.inner.lock().unwrap_or_else(|e| e.into_inner()).metrics.errors += 1;
+                    tracing::warn!("could not lock activity note: {e:#}");
+                    return;
+                }
+            },
         };
-        if !matches!(self.latest_ticket_handle(&job.ticket), Ok(Some(ref latest)) if latest == &job.handle) {
-            self.activity.inner.lock().unwrap_or_else(|e| e.into_inner()).metrics.stale_discarded += 1;
-            return;
+        let key = self.resolved_key(&spec);
+        if let Some(key) = &key {
+            match self.store.activity_label_has(&handle, &key.cache_key()) {
+                Ok(true) => return self.activity.note_dedup(),
+                Ok(false) => {}
+                Err(e) => {
+                    self.activity.inner.lock().unwrap_or_else(|e| e.into_inner()).metrics.errors += 1;
+                    tracing::warn!("could not check activity cache: {e:#}");
+                    return;
+                }
+            }
+        } else if job.pin_alias || spec.provider == DecisionProvider::Unridden {
+            return self.activity.note_skipped();
         }
-        if let Some(cache_key) = self.activity.resolved_cache_key(&job.spec, self.unridden_weights(&job.spec))
-            && self.store.activity_label_has(&job.handle, &cache_key).unwrap_or(false)
-        {
-            self.activity.note_dedup();
-            return;
+        let pin = key.filter(|_| job.pin_alias).map(|k| k.model);
+        let body = match self.store.activity_note(job.seq) {
+            Ok(Some(body)) => body,
+            Ok(None) => return self.activity.note_skipped(),
+            Err(e) => {
+                self.activity.inner.lock().unwrap_or_else(|e| e.into_inner()).metrics.errors += 1;
+                tracing::warn!("could not read activity note: {e:#}");
+                return;
+            }
+        };
+        let Some(excerpt) = prepare_excerpt(&body, &self.redactor()) else {
+            return self.activity.note_skipped();
+        };
+        if spec.provider == DecisionProvider::Unridden {
+            let Some(manager) = self.unridden() else { return self.activity.note_skipped() };
+            tokio::select! {
+                biased;
+                _ = wait_for_gen_change(&mut gen_rx, job.spec_gen) => return,
+                ready = manager.prepare_activity(&cfg.decisions.unridden) => {
+                    if !ready {
+                        return self.activity.note_skipped();
+                    }
+                }
+            }
         }
         let deadline = self.activity.deadline();
-        let ask = build_query(&excerpt, &job.spec.rubric, deadline);
+        let ask = build_query(&excerpt, job.rubric, deadline);
         {
             let mut state = self.activity.inner.lock().unwrap_or_else(|e| e.into_inner());
             state.metrics.eligible_notes += 1;
@@ -1060,10 +1059,10 @@ impl Wf {
             biased;
             _ = wait_for_gen_change(&mut gen_rx, job.spec_gen) => {
                 self.activity.inner.lock().unwrap_or_else(|e| e.into_inner()).metrics.stale_discarded += 1;
-                tracing::debug!(handle = %job.handle, outcome = "config_cancelled", "activity classification cancelled");
+                tracing::debug!(handle = %handle, outcome = "config_cancelled", "activity classification cancelled");
                 return;
             }
-            res = self.decide_with(&cfg, ask) => res,
+            res = self.decide_activity(&cfg, ask, pin) => res,
         };
         match result {
             Ok(decision) => {
@@ -1075,72 +1074,49 @@ impl Wf {
                 let notify = {
                     let _commit = self.activity.commit_lock.lock().unwrap_or_else(|e| e.into_inner());
                     if self.activity.current_gen() != job.spec_gen
-                        || configured_spec(&self.config(), &job.spec.rubric).as_ref() != Some(&job.spec)
+                        || configured_spec(&self.config(), job.rubric).as_ref() != Some(&spec)
                     {
                         self.activity.inner.lock().unwrap_or_else(|e| e.into_inner()).metrics.stale_discarded += 1;
-                        tracing::debug!(handle = %job.handle, outcome = "config_changed", "activity classification discarded");
+                        tracing::debug!(handle = %handle, outcome = "config_changed", "activity classification discarded");
                         return;
                     }
-                    if self.activity.is_alias_superseded(&job.spec, decision.attempt_seq, &decision.key.model) {
-                        self.activity.inner.lock().unwrap_or_else(|e| e.into_inner()).metrics.stale_discarded += 1;
-                        tracing::debug!(
-                            handle = %job.handle,
-                            outcome = "alias_superseded",
-                            "activity classification discarded"
-                        );
-                        return;
-                    }
-                    let stored = match self.store.activity_label_put_if_latest(
-                        &job.ticket,
-                        &job.handle,
+                    let alias = (!job.pin_alias
+                        && spec.provider == DecisionProvider::Typesafe
+                        && !crate::typesafe::is_versioned(&spec.configured_model))
+                    .then(|| spec.alias_key());
+                    let alias_changed = match self.store.activity_label_put(
+                        &handle,
                         &resolved_key,
                         label_str,
-                        outcome,
-                        Some(decision.key.model.as_str()),
+                        &decision.key.model,
+                        alias.as_deref().map(|key| (key, decision.attempt_seq)),
                         &now,
                     ) {
-                        Ok(stored) => stored,
+                        Ok(ActivityWrite::Saved) => false,
+                        Ok(ActivityWrite::AliasChanged) => true,
+                        Ok(ActivityWrite::Stale) => {
+                            self.activity.inner.lock().unwrap_or_else(|e| e.into_inner()).metrics.stale_discarded += 1;
+                            return;
+                        }
                         Err(e) => {
-                            tracing::warn!(handle = %job.handle, "could not store activity label: {e:#}");
+                            tracing::warn!(handle = %handle, "could not store activity label: {e:#}");
                             self.activity.inner.lock().unwrap_or_else(|e| e.into_inner()).metrics.errors += 1;
                             return;
                         }
                     };
-                    if !stored {
-                        self.activity.inner.lock().unwrap_or_else(|e| e.into_inner()).metrics.stale_discarded += 1;
-                        tracing::debug!(handle = %job.handle, outcome = "stale_discarded", "activity classification discarded");
-                        return;
-                    }
-                    let alias_moved =
-                        match self.activity.observe_alias_model(&job.spec, decision.attempt_seq, &decision.key.model) {
-                            AliasObservation::Current { moved } => moved,
-                            AliasObservation::Superseded => {
-                                self.activity
-                                    .inner
-                                    .lock()
-                                    .unwrap_or_else(|e| e.into_inner())
-                                    .metrics
-                                    .stale_discarded += 1;
-                                tracing::debug!(
-                                    handle = %job.handle,
-                                    outcome = "alias_superseded",
-                                    "activity classification discarded"
-                                );
-                                return;
-                            }
-                        };
                     {
                         let mut state = self.activity.inner.lock().unwrap_or_else(|e| e.into_inner());
+                        state.alias_rescan |= alias_changed;
                         if label.is_some() {
                             state.metrics.labeled += 1;
                         } else {
                             state.metrics.abstained += 1;
                         }
                     }
-                    label.is_some() || alias_moved
+                    label.is_some() || alias_changed
                 };
                 tracing::debug!(
-                    handle = %job.handle,
+                    handle = %handle,
                     outcome,
                     label = label_str.unwrap_or("none"),
                     "activity classification finished"
@@ -1151,14 +1127,14 @@ impl Wf {
             }
             Err(DecideError::Typesafe(TypesafeError::Timeout) | DecideError::Timeout) => {
                 self.activity.inner.lock().unwrap_or_else(|e| e.into_inner()).metrics.timeouts += 1;
-                tracing::debug!(handle = %job.handle, outcome = "timeout", "activity classification timed out");
+                tracing::debug!(handle = %handle, outcome = "timeout", "activity classification timed out");
             }
             Err(DecideError::Off) => {
                 self.activity.note_skipped();
             }
             Err(e) => {
                 self.activity.inner.lock().unwrap_or_else(|e| e.into_inner()).metrics.errors += 1;
-                tracing::debug!(handle = %job.handle, outcome = e.code(), "activity classification failed");
+                tracing::debug!(handle = %handle, outcome = e.code(), "activity classification failed");
             }
         }
     }
@@ -1271,54 +1247,17 @@ mod tests {
     }
 
     #[test]
-    fn queued_job_ordering_keeps_newer_note() {
-        let spec = ActivitySpec {
-            provider: DecisionProvider::Typesafe,
-            configured_model: "jev-1.16.0".into(),
-            base_url: None,
-            api_key: None,
-            timeout_secs: None,
-            rubric: RUBRIC.into(),
-        };
-        let mk = |handle: &str, seq: i64, at: &str, is_ticket: bool| ActivityJob {
-            handle: handle.into(),
-            seq,
-            at: at.into(),
-            ticket: "t1".into(),
-            is_ticket,
-            body: handle.into(),
-            spec: spec.clone(),
-            spec_gen: 0,
-            flight_key: (handle.into(), "k".into()),
-        };
-        let older = mk("m10", 10, "2026-12-17T10:00:00Z", true);
-        let newer = mk("m11", 11, "2026-12-17T10:01:00Z", false);
-        assert!(is_newer_job(&newer, &older));
-        assert!(!is_newer_job(&older, &newer));
-
-        // Same-second tie: ticket's own note outranks a worker's note even with a smaller seq.
-        let ticket_tie = mk("m20", 20, "2026-12-17T10:02:00Z", true);
-        let worker_tie = mk("m21", 21, "2026-12-17T10:02:00Z", false);
-        assert!(!is_newer_job(&worker_tie, &ticket_tie), "worker must not evict same-second ticket note");
-        assert!(is_newer_job(&ticket_tie, &worker_tie), "ticket must replace same-second worker note");
-
-        // Same-second tie between two worker notes breaks by higher seq.
-        let worker_tie_2 = mk("m22", 22, "2026-12-17T10:02:00Z", false);
-        assert!(is_newer_job(&worker_tie_2, &worker_tie));
-        assert!(!is_newer_job(&worker_tie, &worker_tie_2));
-
-        // Exercise real queue replacement in both arrival orders when all workers are busy.
-        let mut q1 = ActivityState { in_flight: MAX_CONCURRENT, ..Default::default() };
-        q1.queue_push_latest(ticket_tie.clone());
-        q1.queue_push_latest(worker_tie.clone());
-        assert_eq!(q1.queue.len(), 1);
-        assert_eq!(q1.queue[0].handle, "m20", "ticket note stays queued over same-second worker note");
-
-        let mut q2 = ActivityState { in_flight: MAX_CONCURRENT, ..Default::default() };
-        q2.queue_push_latest(worker_tie);
-        q2.queue_push_latest(ticket_tie);
-        assert_eq!(q2.queue.len(), 1);
-        assert_eq!(q2.queue[0].handle, "m20", "ticket note replaces same-second worker note in queue");
+    fn activity_queue_prioritizes_recent_handles_without_losing_older_notes() {
+        let mut state = ActivityState::default();
+        for seq in 1..=100 {
+            state.enqueue(seq, RUBRIC, false);
+        }
+        state.enqueue(1, RUBRIC, false);
+        assert_eq!(state.metrics.dedup_hits, 1);
+        for seq in (1..=100).rev() {
+            assert_eq!(state.queue.pop_last().unwrap().seq, seq);
+        }
+        assert!(state.idle());
     }
 
     #[test]

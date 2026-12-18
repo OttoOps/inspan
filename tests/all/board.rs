@@ -10294,10 +10294,157 @@ async fn activity_labeling_is_disabled_by_default_and_preserves_behavior() {
     assert_eq!((metrics.calls, metrics.labeled, metrics.abstained), (0, 0, 0));
 }
 
+fn write_activity(h: &H, enabled: bool) {
+    let config = json!({ "typesafe": h.config.typesafe, "decisions": { "activity": enabled } });
+    std::fs::write(h.dir.path().join("inspan-config.json"), config.to_string()).unwrap();
+}
+
+fn activity_board(cfg: Config) -> H {
+    let h = H::build(Vec::new(), cfg);
+    write_activity(&h, true);
+    h
+}
+
+async fn set_activity(h: &H, enabled: bool) {
+    write_activity(h, enabled);
+    h.app.wf.reload_config().await.unwrap();
+}
+
+#[tokio::test]
+async fn activity_backfill_keeps_rebound_workers_but_excludes_notes_before_board_membership() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = H::build(Vec::new(), activity_config(dir.path(), false));
+    let (mock, base) = crate::typesafe::start(vec![clear_activity_reply("testing")]).await;
+    h.app.wf.set_typesafe_client(inspan::typesafe::Client::with_endpoint(&base));
+    h.wf("w0", "join", json!({"parent": BOSS, "label": "worker", "role": "worker"})).await;
+    h.wf("w0", "send", json!({"kind": "note", "body": "Testing before joining"})).await;
+    join_board(&h, BOSS, "widgets#40").await;
+    h.wf("w0", "send", json!({"kind": "note", "body": "Testing after membership"})).await;
+    join_board(&h, TICKET, "widgets#41").await;
+    let own = h.app.store.msg_new(TICKET, BOARD, "note", "Running a ticket test", T0).unwrap();
+    h.wf("w2", "join", json!({"parent": TICKET, "label": "finished", "role": "worker"})).await;
+    let closed = h.app.store.msg_new("w2", TICKET, "note", "Running the worker test", T0).unwrap();
+    h.wf("w2", "send", json!({"kind": "handoff", "body": "Done"})).await;
+    assert!(h.app.store.link_get("w2").unwrap().unwrap().closed);
+    h.wf(WORKER, "join", json!({"parent": TICKET, "label": "worker", "role": "worker"})).await;
+    h.clock.advance_minutes(1);
+    h.wf(WORKER, "send", json!({"kind": "note", "body": "Testing after joining"})).await;
+    crate::relay::rebind(&h, TICKET, "mcp:ticket-moved", None);
+    set_activity(&h, true).await;
+    h.app.wf.wait_activity_idle().await;
+    assert_eq!(mock.requests(), 4);
+    let key = inspan::activity::active_key(&h.app.config(), inspan::activity::RUBRIC).unwrap().cache_key();
+    assert!(h.app.store.activity_label_has(&own, &key).unwrap());
+    assert!(h.app.store.activity_label_has(&closed, &key).unwrap());
+    assert_eq!(latest_of_label(&h, "widgets#40")["activity"], "testing");
+    assert_eq!(latest_of_label(&h, "widgets#41")["activity"], "testing");
+}
+
+#[tokio::test]
+async fn activity_enable_catches_up_all_retained_notes_and_remembers_abstentions() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = H::build(Vec::new(), activity_config(dir.path(), false));
+    let (mock, base) =
+        crate::typesafe::start(vec![clear_activity_reply("unclear"), clear_activity_reply("testing")]).await;
+    h.app.wf.set_typesafe_client(inspan::typesafe::Client::with_endpoint(&base));
+    join_board(&h, "t1", "widgets#12").await;
+    h.wf("w1", "join", json!({"parent": "t1", "label": "worker", "role": "worker"})).await;
+    let mut handles = Vec::new();
+    for i in 0..210 {
+        let (from, to) = if i % 2 == 0 { ("t1", "board") } else { ("w1", "t1") };
+        handles.push(h.app.store.msg_new(from, to, "note", &format!("Running test {i}"), T0).unwrap());
+    }
+    for (from, to, kind, body) in [
+        ("t1", "board", "event", "PR opened"),
+        ("w1", "t1", "note", "[inspan note] automated"),
+        ("t1", "board", "note", r#"{"state":"running"}"#),
+        ("board", "board", "note", "New ticket"),
+        ("inspan", "t1", "note", "Watcher notice"),
+        ("github", "t1", "note", "Checks passed"),
+        ("w1", "elsewhere", "note", "Unrelated worker note"),
+        ("stranger", "t1", "note", "Unrelated sender"),
+    ] {
+        h.app.store.msg_new(from, to, kind, body, T0).unwrap();
+    }
+    assert_eq!(mock.requests(), 0);
+    set_activity(&h, true).await;
+    h.app.wf.wait_activity_idle().await;
+    assert_eq!(mock.requests(), handles.len());
+    let key = inspan::activity::active_key(&h.app.config(), inspan::activity::RUBRIC).unwrap().cache_key();
+    for handle in &handles {
+        assert!(h.app.store.activity_label_has(handle, &key).unwrap(), "{handle}");
+    }
+    assert_eq!(h.app.store.activity_labels_for(&handles, &key).unwrap().len(), handles.len() - 1);
+    set_activity(&h, false).await;
+    set_activity(&h, true).await;
+    h.app.wf.wait_activity_idle().await;
+    assert_eq!(mock.requests(), handles.len(), "cached abstentions also count as complete");
+}
+
+#[tokio::test]
+async fn activity_server_start_fills_only_missing_history_including_closed_tickets() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = H::build(Vec::new(), activity_config(dir.path(), false));
+    let (mock, base) = crate::typesafe::start(vec![clear_activity_reply("review")]).await;
+    join_board(&h, "t1", "widgets#12").await;
+    h.wf("t1", "send", json!({"kind": "note", "body": "Reviewing patch with Bearer SYNTH_HISTORICAL_TOKEN"})).await;
+    h.wf("t1", "send", json!({"kind": "handoff", "body": "Done"})).await;
+    assert!(h.app.store.link_get("t1").unwrap().unwrap().closed);
+    h.config.decisions.activity = true;
+    h.config.typesafe.model = "jev-latest".into();
+    write_activity(&h, true);
+    for _ in 0..2 {
+        h.reopen();
+        h.app.wf.set_typesafe_client(inspan::typesafe::Client::with_endpoint(&base));
+        let mut s = start(h).await;
+        let _ = s.get("/api/state").await;
+        s.h.app.wf.wait_activity_idle().await;
+        let feed = s.h.app.wf.feed(50).unwrap();
+        let note = feed.iter().find(|r| r["kind"] == "note").unwrap();
+        assert_eq!(note["activity"], "review");
+        assert_eq!(mock.requests(), 1);
+        assert!(!mock.first().1.to_string().contains("SYNTH_HISTORICAL_TOKEN"));
+        s.stop.take().unwrap().send(()).unwrap();
+        h = std::mem::replace(&mut s.h, H::new());
+    }
+}
+
+#[tokio::test]
+async fn activity_backfill_and_a_second_server_share_completed_decisions() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = H::build(Vec::new(), activity_config(dir.path(), false));
+    join_board(&h, "t1", "widgets#12").await;
+    for i in 0..8 {
+        h.app.store.msg_new("t1", "board", "note", &format!("Running test {i}"), T0).unwrap();
+    }
+    let (mock, base) = crate::typesafe::start(vec![clear_activity_reply("testing")]).await;
+    h.config.decisions.activity = true;
+    write_activity(&h, true);
+    h.reopen();
+    let peer = h.peer();
+    for app in [&h.app, &peer] {
+        app.wf.set_typesafe_client(inspan::typesafe::Client::with_endpoint(&base));
+    }
+    let (listener, addr) = server::bind(0).await.unwrap();
+    let (stop, done) = tokio::sync::oneshot::channel();
+    let app = peer.clone();
+    let serving = tokio::spawn(server::serve(app, listener, async move {
+        let _ = done.await;
+    }));
+    let s = start(h).await;
+    let _ = s.get("/api/state").await;
+    s.http.get(format!("http://{addr}/api/state")).send().await.unwrap().error_for_status().unwrap();
+    tokio::join!(s.h.app.wf.wait_activity_idle(), peer.wf.wait_activity_idle());
+    assert_eq!(mock.requests(), 8);
+    assert!(s.h.app.wf.feed(50).unwrap().iter().all(|row| row["activity"] == "testing"));
+    stop.send(()).unwrap();
+    serving.await.unwrap().unwrap();
+}
+
 #[tokio::test]
 async fn activity_labels_same_message_in_activity_and_issue_row_transitions_and_ignores_polls() {
     let dir = tempfile::tempdir().unwrap();
-    let s = start(H::build(Vec::new(), activity_config(dir.path(), true))).await;
+    let s = start(activity_board(activity_config(dir.path(), true))).await;
     let (mock, base) =
         crate::typesafe::start(vec![clear_activity_reply("implementation"), clear_activity_reply("review")]).await;
     s.h.app.wf.set_typesafe_client(inspan::typesafe::Client::with_endpoint(&base));
@@ -10363,7 +10510,7 @@ async fn activity_labels_same_message_in_activity_and_issue_row_transitions_and_
 #[tokio::test]
 async fn activity_abstains_on_unclear_ambiguity_timeout_and_provider_error() {
     let dir = tempfile::tempdir().unwrap();
-    let s = start(H::build(Vec::new(), activity_config(dir.path(), true))).await;
+    let s = start(activity_board(activity_config(dir.path(), true))).await;
     s.h.app.wf.set_activity_deadline(Some(std::time::Duration::from_millis(80)));
     let (mock, base) = crate::typesafe::start(vec![
         clear_activity_reply("unclear"),
@@ -10418,7 +10565,7 @@ async fn activity_abstains_on_unclear_ambiguity_timeout_and_provider_error() {
 }
 
 #[tokio::test]
-async fn activity_discards_stale_completion_without_blocking_workflow_lock() {
+async fn activity_keeps_late_feed_labels_without_changing_the_latest_note() {
     use axum::Router;
     use axum::body::Bytes;
     use axum::extract::State;
@@ -10463,7 +10610,7 @@ async fn activity_discards_stale_completion_without_blocking_workflow_lock() {
     });
 
     let dir = tempfile::tempdir().unwrap();
-    let s = start(H::build(Vec::new(), activity_config(dir.path(), true))).await;
+    let s = start(activity_board(activity_config(dir.path(), true))).await;
     s.h.app.wf.set_typesafe_client(inspan::typesafe::Client::with_endpoint(&base));
 
     s.h.exec_as(
@@ -10487,7 +10634,6 @@ async fn activity_discards_stale_completion_without_blocking_workflow_lock() {
     .expect("wf.send must not block on in-flight Jev call");
     let h2 = result(&sent2)["handle"].as_str().unwrap().to_string();
 
-    // Release the first (now stale) request and wait for all background work to finish.
     gate.release_first.notify_one();
     s.h.app.wf.wait_activity_idle().await;
 
@@ -10496,20 +10642,16 @@ async fn activity_discards_stale_completion_without_blocking_workflow_lock() {
     assert_eq!(state["tree"][0]["latest"]["activity"], "testing");
     assert_eq!(state["feed"][0]["handle"], h2);
     assert_eq!(state["feed"][0]["activity"], "testing");
-    assert!(
-        state["feed"][1].get("activity").is_none(),
-        "late stale result for m1 must be discarded: {}",
-        state["feed"][1]
-    );
+    assert_eq!(state["feed"][1]["activity"], "implementation");
     let metrics = s.h.app.wf.activity_metrics();
-    assert_eq!(metrics.labeled, 1);
-    assert_eq!(metrics.stale_discarded, 1);
+    assert_eq!(metrics.labeled, 2);
+    assert_eq!(metrics.stale_discarded, 0);
 }
 
 #[tokio::test]
 async fn activity_skips_ineligible_text_redacts_secrets_and_deduplicates_by_handle_model_and_rubric() {
     let dir = tempfile::tempdir().unwrap();
-    let s = start(H::build(Vec::new(), activity_config(dir.path(), true))).await;
+    let s = start(activity_board(activity_config(dir.path(), true))).await;
     let (mock, base) = crate::typesafe::start(vec![
         clear_activity_reply("addressing feedback"),
         clear_activity_reply("addressing feedback"),
@@ -10571,13 +10713,13 @@ async fn activity_skips_ineligible_text_redacts_secrets_and_deduplicates_by_hand
     assert_eq!(state["feed"][0]["activity"], "addressing_feedback");
 
     // Re-submitting the same (handle, model, rubric) hits the dedup cache and makes no new call.
-    s.h.app.wf.classify_activity_for_test(&handle, "t1", "Addressing PR feedback", inspan::activity::RUBRIC);
+    s.h.app.wf.classify_activity_for_test(&handle, inspan::activity::RUBRIC);
     s.h.app.wf.wait_activity_idle().await;
     assert_eq!(mock.requests(), 1);
     assert_eq!(s.h.app.wf.activity_metrics().dedup_hits, 1);
 
     // Different rubric version triggers a new call.
-    s.h.app.wf.classify_activity_for_test(&handle, "t1", "Addressing PR feedback", "activity-v2");
+    s.h.app.wf.classify_activity_for_test(&handle, "activity-v2");
     s.h.app.wf.wait_activity_idle().await;
     assert_eq!(mock.requests(), 2);
 
@@ -10593,7 +10735,6 @@ async fn activity_skips_ineligible_text_redacts_secrets_and_deduplicates_by_hand
     )
     .unwrap();
     s.h.app.wf.reload_config().await.unwrap();
-    s.h.app.wf.classify_activity_for_test(&handle, "t1", "Addressing PR feedback", inspan::activity::RUBRIC);
     s.h.app.wf.wait_activity_idle().await;
     assert_eq!(mock.requests(), 3);
 }
@@ -10601,7 +10742,7 @@ async fn activity_skips_ineligible_text_redacts_secrets_and_deduplicates_by_hand
 #[tokio::test]
 async fn activity_cancels_retry_backoff_when_opt_in_is_revoked() {
     let dir = tempfile::tempdir().unwrap();
-    let s = start(H::build(Vec::new(), activity_config(dir.path(), true))).await;
+    let s = start(activity_board(activity_config(dir.path(), true))).await;
     let (mock, base) = crate::typesafe::start(vec![
         crate::typesafe::Reply::Json(429, json!({}), vec![("retry-after", "5".into())]),
         clear_activity_reply("review"),
@@ -10649,11 +10790,132 @@ async fn activity_cancels_retry_backoff_when_opt_in_is_revoked() {
 }
 
 #[tokio::test]
+async fn activity_peers_recheck_opt_in_before_retries_and_new_dispatches() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = activity_board(activity_config(dir.path(), true));
+    join_board(&h, "t1", "widgets#41").await;
+    let peer = h.peer();
+    let (mock, base) = crate::typesafe::start(vec![
+        crate::typesafe::Reply::Json(429, json!({}), vec![("retry-after", "1".into())]),
+        clear_activity_reply("review"),
+    ])
+    .await;
+    peer.wf.set_typesafe_client(inspan::typesafe::Client::with_endpoint(&base));
+    let send = |body| {
+        let handle = h.app.store.msg_new("t1", "board", "note", body, T0).unwrap();
+        peer.wf.classify_activity_for_test(&handle, inspan::activity::RUBRIC);
+    };
+    send("Reviewing code");
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while mock.requests() == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    set_activity(&h, false).await;
+    send("Checking the review");
+    peer.wf.wait_activity_idle().await;
+    assert_eq!(mock.requests(), 1);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn activity_uses_the_store_lock_with_a_read_only_config_directory() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let h = activity_board(activity_config(dir.path(), true));
+    let other = tempfile::tempdir().unwrap();
+    let path = other.path().join("config.json");
+    std::fs::copy(h.dir.path().join("inspan-config.json"), &path).unwrap();
+    h.app.wf.set_config_path(path);
+    std::fs::set_permissions(other.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
+    let (mock, base) = crate::typesafe::start(vec![clear_activity_reply("testing")]).await;
+    h.app.wf.set_typesafe_client(inspan::typesafe::Client::with_endpoint(&base));
+    join_board(&h, "t1", "widgets#41").await;
+    let lock = std::fs::File::create(h.app.store.path().with_extension("activity-settings.lock")).unwrap();
+    lock.lock().unwrap();
+    h.wf("t1", "send", json!({"kind":"note", "body":"Testing the parser"})).await;
+    assert!(tokio::time::timeout(Duration::from_millis(100), h.app.wf.wait_activity_idle()).await.is_err());
+    assert_eq!(mock.requests(), 0);
+    drop(lock);
+    h.app.wf.wait_activity_idle().await;
+    std::fs::set_permissions(other.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(mock.requests(), 1);
+    assert_eq!(h.app.wf.feed(10).unwrap()[0]["activity"], "testing");
+}
+
+#[tokio::test]
+async fn activity_retries_failed_history_after_managed_key_replacement() {
+    use inspan::typesafe_key::TypesafeKeyBody;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg = activity_config(dir.path(), true);
+    cfg.typesafe.api_key = None;
+    let h = activity_board(cfg);
+    let wf = &h.app.wf;
+    wf.set_typesafe_key(TypesafeKeyBody { key: crate::typesafe::MARKER.into() }).await.unwrap();
+    wf.wait_activity_idle().await;
+    let (mock, base) = crate::typesafe::start(vec![
+        crate::typesafe::Reply::Json(401, json!({}), vec![]),
+        clear_activity_reply("review"),
+    ])
+    .await;
+    wf.set_typesafe_client(inspan::typesafe::Client::with_endpoint(&base));
+    join_board(&h, "t1", "widgets#41").await;
+    h.wf("t1", "send", json!({"kind":"note", "body":"Reviewing the tests"})).await;
+    wf.wait_activity_idle().await;
+    assert_eq!(mock.requests(), 1);
+    assert!(wf.feed(10).unwrap()[0]["activity"].is_null());
+    let reference = h.app.config().typesafe.api_key.clone();
+    wf.set_typesafe_key(TypesafeKeyBody { key: "tsk-SECOND-SYNTHETIC-1216".into() }).await.unwrap();
+    wf.wait_activity_idle().await;
+    assert_eq!(h.app.config().typesafe.api_key, reference);
+    assert_eq!(mock.requests(), 2);
+    assert_eq!(wf.feed(10).unwrap()[0]["activity"], "review");
+}
+
+#[tokio::test]
+async fn activity_alias_dispatch_waits_for_settings_and_ignores_agent_access() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg = activity_config(dir.path(), true);
+    cfg.typesafe.model = "jev-latest".into();
+    let mut h = activity_board(cfg);
+    join_board(&h, "t1", "widgets#41").await;
+    let peer = h.peer();
+    let (mock, base) = crate::typesafe::start(vec![clear_activity_reply("review")]).await;
+    peer.wf.set_typesafe_client(inspan::typesafe::Client::with_endpoint(&base));
+    let handle = h.app.store.msg_new("t1", BOARD, "note", "Reading the test results", T0).unwrap();
+    let lock = std::fs::File::create(h.dir.path().join(".inspan-config.json.inspan-lock")).unwrap();
+    lock.lock().unwrap();
+    peer.wf.classify_activity_for_test(&handle, inspan::activity::RUBRIC);
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while peer.wf.activity_metrics().calls == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(tokio::time::timeout(Duration::from_millis(50), peer.wf.wait_activity_idle()).await.is_err());
+    assert!(h.app.store.meta_get("activity_attempt").unwrap().is_none());
+    write_activity(&h, false);
+    drop(lock);
+    peer.wf.wait_activity_idle().await;
+    assert_eq!(mock.requests(), 0);
+    h.config.typesafe.sandbox = true;
+    write_activity(&h, true);
+    peer.wf.classify_activity_for_test(&handle, inspan::activity::RUBRIC);
+    peer.wf.wait_activity_idle().await;
+    assert_eq!(mock.requests(), 1);
+}
+
+#[tokio::test]
 async fn activity_moving_alias_invalidates_prior_model_version() {
     let dir = tempfile::tempdir().unwrap();
     let mut cfg = activity_config(dir.path(), true);
     cfg.typesafe.model = "jev-latest".into();
-    let s = start(H::build(Vec::new(), cfg)).await;
+    let s = start(activity_board(cfg)).await;
     let (mock, base) = crate::typesafe::start(vec![
         clear_activity_reply_model("jev-1.16.0", "implementation"),
         clear_activity_reply_model("jev-1.17.0", "review"),
@@ -10682,18 +10944,51 @@ async fn activity_moving_alias_invalidates_prior_model_version() {
     let after = s.get("/api/state").await;
     assert_eq!(after["feed"][0]["activity"], "review");
     assert_eq!(after["tree"][0]["latest"]["activity"], "review");
-    assert!(
-        after["feed"][1].get("activity").is_none(),
-        "prior model version entry must not be served after alias moved: {}",
-        after["feed"][1]
-    );
-    assert_eq!(mock.requests(), 2);
+    assert_eq!(after["feed"][1]["activity"], "review");
+    assert_eq!(mock.requests(), 3, "the previous note was reclassified on the new version");
+}
+
+#[tokio::test]
+async fn activity_pins_follow_up_requests_and_fills_history_on_alias_rollback() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg = activity_config(dir.path(), true);
+    cfg.typesafe.model = "jev-latest".into();
+    let h = activity_board(cfg);
+    let (mock, base) = crate::typesafe::start(vec![
+        clear_activity_reply_model("jev-1.16.0", "testing"),
+        clear_activity_reply_model("jev-1.17.0", "review"),
+        clear_activity_reply_model("jev-1.17.0", "testing"),
+        clear_activity_reply_model("jev-1.16.0", "implementation"),
+        clear_activity_reply_model("jev-1.16.0", "review"),
+    ])
+    .await;
+    h.app.wf.set_typesafe_client(inspan::typesafe::Client::with_endpoint(&base));
+    join_board(&h, "t1", "widgets#42").await;
+    for body in ["Running tests", "Reviewing the fixes"] {
+        h.wf("t1", "send", json!({"kind": "note", "body": body})).await;
+        tokio::time::timeout(Duration::from_secs(3), h.app.wf.wait_activity_idle()).await.unwrap();
+    }
+    assert_eq!(mock.requests(), 3);
+    assert_eq!(mock.seen_model(2), "jev-1.17.0");
+    let feed = h.app.wf.feed(10).unwrap();
+    assert_eq!(feed[0]["activity"], "review");
+    assert_eq!(feed[1]["activity"], "testing");
+
+    h.wf("t1", "send", json!({"kind": "note", "body": "Writing code"})).await;
+    tokio::time::timeout(Duration::from_secs(3), h.app.wf.wait_activity_idle()).await.unwrap();
+    assert_eq!(mock.requests(), 5);
+    assert_eq!(mock.seen_model(3), "jev-latest");
+    assert_eq!(mock.seen_model(4), "jev-1.16.0");
+    let feed = h.app.wf.feed(10).unwrap();
+    assert_eq!(feed[0]["activity"], "implementation");
+    assert_eq!(feed[1]["activity"], "review");
+    assert_eq!(feed[2]["activity"], "testing");
 }
 
 #[tokio::test]
 async fn activity_cancels_retry_backoff_when_region_changes_with_same_model() {
     let dir = tempfile::tempdir().unwrap();
-    let s = start(H::build(Vec::new(), activity_config(dir.path(), true))).await;
+    let s = start(activity_board(activity_config(dir.path(), true))).await;
     let (mock, base) = crate::typesafe::start(vec![
         crate::typesafe::Reply::Json(429, json!({}), vec![("retry-after", "5".into())]),
         clear_activity_reply("review"),
@@ -10716,7 +11011,6 @@ async fn activity_cancels_retry_backoff_when_region_changes_with_same_model() {
     }
     assert_eq!(mock.requests(), 1);
 
-    // Change only the region (same model, activity still true); backoff must cancel with no retry.
     let cfg_path = s.h.dir.path().join("inspan-config.json");
     std::fs::write(
         &cfg_path,
@@ -10737,7 +11031,8 @@ async fn activity_cancels_retry_backoff_when_region_changes_with_same_model() {
     tokio::time::timeout(std::time::Duration::from_secs(1), s.h.app.wf.wait_activity_idle())
         .await
         .expect("activity worker must cancel retry backoff when TypeSafe region changes");
-    assert_eq!(mock.requests(), 1, "no retry may run under the old region snapshot");
+    assert_eq!(mock.requests(), 2, "the new region gets one fresh attempt");
+    assert_eq!(s.h.app.wf.activity_metrics().labeled, 1);
     assert!(s.h.app.wf.activity_metrics().stale_discarded >= 1);
 }
 
@@ -10790,7 +11085,7 @@ async fn activity_out_of_order_alias_responses_do_not_regress_model_version() {
     let dir = tempfile::tempdir().unwrap();
     let mut cfg = activity_config(dir.path(), true);
     cfg.typesafe.model = "jev-latest".into();
-    let s = start(H::build(Vec::new(), cfg)).await;
+    let s = start(activity_board(cfg)).await;
     s.h.app.wf.set_typesafe_client(inspan::typesafe::Client::with_endpoint(&base));
 
     s.h.exec_as(
@@ -10804,14 +11099,11 @@ async fn activity_out_of_order_alias_responses_do_not_regress_model_version() {
     gate.first_started.notified().await;
 
     s.h.clock.advance_minutes(1);
-    s.h.exec_as(
-        "t2",
-        r#"async () => {
-            await wf.join({ parent: "board", label: "widgets#45", role: "ticket" });
-            return wf.send({ kind: "note", body: "Tests passed, now reading review comments" });
-        }"#,
-    )
-    .await;
+    let peer = s.h.peer();
+    peer.wf.set_typesafe_client(inspan::typesafe::Client::with_endpoint(&base));
+    join_board(&s.h, "t2", "widgets#45").await;
+    let second = peer.store.msg_new("t2", "board", "note", "Reading review comments", &at(2)).unwrap();
+    peer.wf.classify_activity_for_test(&second, inspan::activity::RUBRIC);
 
     // Wait until ticket 2's jev-1.17.0 label is visible before releasing ticket 1's older jev-1.16.0 reply.
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
@@ -10828,18 +11120,21 @@ async fn activity_out_of_order_alias_responses_do_not_regress_model_version() {
     gate.second_finished.notify_one();
     s.h.app.wf.wait_activity_idle().await;
 
+    s.h.app.wf.classify_activity_for_test(&second, inspan::activity::RUBRIC);
+    s.h.app.wf.wait_activity_idle().await;
+    assert_eq!(gate.count.load(std::sync::atomic::Ordering::SeqCst), 3);
+    assert!(peer.wf.feed(10).unwrap().iter().any(|m| m["handle"] == second && m["activity"] == "review"));
     let state = s.get("/api/state").await;
     let t2 = state["tree"].as_array().unwrap().iter().find(|t| t["label"] == "widgets#45").unwrap();
     let t1 = state["tree"].as_array().unwrap().iter().find(|t| t["label"] == "widgets#44").unwrap();
     assert_eq!(t2["latest"]["activity"], "review", "newer jev-1.17.0 label must stay active");
-    assert!(t1["latest"].get("activity").is_none(), "delayed jev-1.16.0 reply must not regress alias: {t1}");
-    assert!(s.h.app.wf.activity_metrics().stale_discarded >= 1);
+    assert_eq!(t1["latest"]["activity"], "review", "the delayed note needs a decision under the shared version");
 }
 
 #[tokio::test]
 async fn activity_classifies_committed_waking_note_even_if_wake_delivery_fails() {
     let dir = tempfile::tempdir().unwrap();
-    let s = start(H::build(Vec::new(), activity_config(dir.path(), true))).await;
+    let s = start(activity_board(activity_config(dir.path(), true))).await;
     let (mock, base) = crate::typesafe::start(vec![clear_activity_reply("review")]).await;
     s.h.app.wf.set_typesafe_client(inspan::typesafe::Client::with_endpoint(&base));
 
@@ -10868,7 +11163,7 @@ async fn activity_classifies_committed_waking_note_even_if_wake_delivery_fails()
 #[tokio::test]
 async fn activity_cancels_retry_backoff_on_aba_opt_in_toggle() {
     let dir = tempfile::tempdir().unwrap();
-    let s = start(H::build(Vec::new(), activity_config(dir.path(), true))).await;
+    let s = start(activity_board(activity_config(dir.path(), true))).await;
     let (mock, base) = crate::typesafe::start(vec![
         crate::typesafe::Reply::Json(429, json!({}), vec![("retry-after", "5".into())]),
         clear_activity_reply("review"),
@@ -10909,7 +11204,8 @@ async fn activity_cancels_retry_backoff_on_aba_opt_in_toggle() {
     tokio::time::timeout(std::time::Duration::from_secs(1), s.h.app.wf.wait_activity_idle())
         .await
         .expect("ABA toggle must cancel the earlier-generation retry immediately");
-    assert_eq!(mock.requests(), 1, "earlier-generation job must not retry after A -> B -> A");
+    assert_eq!(mock.requests(), 2, "re-enabling must pick up the interrupted note once");
+    assert_eq!(s.h.app.wf.activity_metrics().labeled, 1);
     assert!(s.h.app.wf.activity_metrics().stale_discarded >= 1);
 }
 
@@ -10954,14 +11250,20 @@ async fn activity_retry_attempt_updates_alias_and_stale_ticket_completion_does_n
             1 => mk("jev-1.16.0", "testing"),
             // Attempt 3 (ticket 1 retry): newer model jev-1.17.0 must win over attempt 2.
             2 => mk("jev-1.17.0", "review"),
-            // Attempt 4 (ticket 3 stale note): held while ticket 3 sends a newer note, then replies jev-1.18.0.
-            3 => {
+            3 => mk("jev-1.17.0", "testing"),
+            4 => {
                 gate.stale_started.notify_one();
                 gate.release_stale.notified().await;
                 mk("jev-1.18.0", "implementation")
             }
-            // Attempt 5 (ticket 3 newer note): replies jev-1.17.0.
-            _ => mk("jev-1.17.0", "addressing feedback"),
+            5 => mk("jev-1.17.0", "addressing feedback"),
+            6 => mk("jev-1.17.0", "review"),
+            7 => {
+                gate.stale_started.notify_one();
+                gate.release_stale.notified().await;
+                mk("jev-1.17.0", "testing")
+            }
+            _ => mk("jev-1.18.0", "implementation"),
         }
     }
 
@@ -10981,7 +11283,7 @@ async fn activity_retry_attempt_updates_alias_and_stale_ticket_completion_does_n
     let dir = tempfile::tempdir().unwrap();
     let mut cfg = activity_config(dir.path(), true);
     cfg.typesafe.model = "jev-latest".into();
-    let s = start(H::build(Vec::new(), cfg)).await;
+    let s = start(activity_board(cfg)).await;
     s.h.app.wf.set_typesafe_client(inspan::typesafe::Client::with_endpoint(&base));
 
     // Part A (S5): Job 1 hits 429 (attempt 1), Job 2 gets jev-1.16.0 (attempt 2), Job 1 retries and gets jev-1.17.0 (attempt 3).
@@ -11043,4 +11345,18 @@ async fn activity_retry_attempt_updates_alias_and_stale_ticket_completion_does_n
         "stale completion must not hide valid labels on other tickets"
     );
     assert_eq!(t3_after["latest"]["activity"], "addressing_feedback");
+
+    s.h.wf("t1", "send", json!({"kind":"note", "body":"Running earlier tests"})).await;
+    tokio::time::timeout(Duration::from_secs(3), gate.stale_started.notified()).await.unwrap();
+    s.h.wf("t2", "send", json!({"kind":"note", "body":"Writing more code"})).await;
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while latest_of_label(&s.h, "widgets#49")["activity"] != "implementation" {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    gate.release_stale.notify_one();
+    s.h.app.wf.wait_activity_idle().await;
+    assert_eq!(latest_of_label(&s.h, "widgets#48")["activity"], "implementation");
 }

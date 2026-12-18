@@ -839,16 +839,16 @@ bottom:
   `Publishing:` tails, and shortens hashes to 7 characters and GitHub links to
   `#65`. When a launch picks from a pool in `models.ticket` or `board.pool`,
   each launch adds an entry that names the instance it went to and why. When
-  [`decisions.activity`](config.md#board-decisions) is enabled, eligible new
-  progress notes are classified in the background from a bounded, redacted
-  excerpt (up to 400 characters, skipping generated notices, structured events
-  and notes outside board scope) and show the same activity label
-  (`Implementation`, `Testing`, `Review`, `Waiting for CI` or `Addressing
-  feedback`) as the ticket's row in Issues in progress while keeping the
-  original note visible. When the feature is off, the evidence is weak or
-  ambiguous (`unclear`), the result arrives after a newer message on the
-  ticket, or the decision provider times out or errors, no label is shown and
-  the note and ticket state behave as usual.
+  [`decisions.activity`](config.md#board-decisions) is enabled, the board
+  classifies new and previously saved progress notes in the background. It
+  checks all retained notes, including those from closed tickets. With Hosted
+  selected, TypeSafe can bill for each unclassified note. Inspan sends only
+  a redacted excerpt of up to 400 characters and skips generated notices,
+  structured events and notes outside the board.
+  Each note keeps its original text and its own activity label. Only the
+  latest message supplies the chip in Issues in progress, even if an older
+  note gets its label later. Unclear answers, timeouts and errors leave the
+  label blank.
 - **Finished,** with Done and Settled tabs and one search box over both. Done
   holds the tickets that finished and wait for you to settle them, with
   Settle all done. The search matches a finished ticket's label, title and

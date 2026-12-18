@@ -270,6 +270,16 @@ fn rollback_pick(tx: &rusqlite::Transaction, seq: i64, pool: &str, debit: &BTree
 }
 
 const KEEP_MESSAGES: i64 = 5000;
+const PRUNE_INTERVAL: i64 = 100;
+pub(crate) const MAX_RETAINED_MESSAGES: usize = (KEEP_MESSAGES + PRUNE_INTERVAL - 1) as usize;
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ActivityWrite {
+    Stale,
+    Saved,
+    AliasChanged,
+}
+
 pub const KEEP_PICKS: i64 = 2000;
 const UNSETTLED: &str = "json_extract(data, '$.settledAt') IS NULL";
 const REGULAR_ASK: &str = "COALESCE(json_extract(data, '$.kind'), '') NOT IN ('triageDag', 'launchResolve')";
@@ -1505,6 +1515,61 @@ fn is_flow_meta(key: &str) -> bool {
 impl Store {
     fn init_schema(conn: &Connection) -> Result<()> {
         conn.execute_batch(SCHEMA)?;
+        if !conn.column_exists(None, "messages", "board_note")? {
+            let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+            if !tx.column_exists(None, "messages", "board_note")? {
+                tx.execute_batch(
+                    "ALTER TABLE messages ADD COLUMN board_note INTEGER NOT NULL DEFAULT 0;
+                     CREATE TRIGGER record_board_note AFTER INSERT ON messages
+                     WHEN NEW.kind = 'note' AND NEW.from_id NOT IN ('board', 'inspan', 't3cm', 'github', 'gitlab')
+                       AND EXISTS (SELECT 1 FROM links WHERE child = NEW.from_id AND parent = NEW.to_id)
+                       AND (NEW.to_id = 'board' OR EXISTS (
+                           SELECT 1 FROM links WHERE child = NEW.to_id AND parent = 'board'
+                       ))
+                     BEGIN
+                         UPDATE messages SET board_note = 1 WHERE seq = NEW.seq;
+                     END;",
+                )?;
+                tx.execute(
+                    "WITH RECURSIVE moves(source, fork, seq) AS MATERIALIZED (
+                         SELECT json_extract(p.data, '$.movedFrom'), json_extract(p.data, '$.thread'), moved.seq
+                         FROM pool_picks p JOIN messages moved ON p.handle = 'm' || moved.seq
+                         WHERE json_extract(p.data, '$.movedFrom') IS NOT NULL
+                           AND moved.from_id = ?1 AND moved.to_id = ?1
+                           AND NOT EXISTS (
+                               SELECT 1 FROM links WHERE child = json_extract(p.data, '$.movedFrom')
+                           )
+                     ), tickets(id, binding, start_seq, end_seq) AS (
+                         SELECT child, json_extract(data, '$.binding'), json_extract(data, '$.openedSeq'), NULL
+                         FROM links WHERE parent = ?1
+                         UNION
+                         SELECT moves.source, t.binding, t.start_seq, moves.seq
+                         FROM tickets t JOIN moves ON moves.fork = t.id
+                         WHERE t.binding = 1 AND (t.end_seq IS NULL OR moves.seq < t.end_seq)
+                     )
+                     UPDATE messages AS m SET board_note = 1
+                     WHERE m.kind = 'note' AND m.from_id NOT IN (?1, ?2, ?3, 'github', 'gitlab')
+                     AND (m.to_id = ?1 OR EXISTS (
+                         SELECT 1 FROM tickets t
+                         WHERE t.id = m.to_id AND (t.end_seq IS NULL OR m.seq < t.end_seq)
+                           AND ((
+                               SELECT prior.to_id FROM messages prior WHERE prior.from_id = t.id
+                                 AND prior.kind <> 'reply' AND prior.seq > t.start_seq AND prior.seq < m.seq
+                               ORDER BY prior.seq DESC LIMIT 1
+                           ) = ?1 OR EXISTS (
+                               SELECT 1 FROM links sender
+                               WHERE t.end_seq IS NULL AND sender.child = m.from_id AND sender.parent = t.id
+                                 AND json_extract(sender.data, '$.adoptedFrom') IS NULL
+                                 AND json_extract(sender.data, '$.binding') = 1
+                                 AND json_extract(sender.data, '$.parentBinding') = t.binding
+                                 AND m.seq > json_extract(sender.data, '$.openedSeq')
+                           ))
+                     ))",
+                    params![crate::board::BOARD, crate::wf::WATCHER, crate::wf::LEGACY_WATCHER],
+                )?;
+            }
+            tx.commit()?;
+        }
         let has_data: i64 =
             conn.query_row("SELECT COUNT(*) FROM pragma_table_info('waiting') WHERE name = 'data'", [], |r| r.get(0))?;
         if has_data == 0 {
@@ -1664,6 +1729,10 @@ impl Store {
         Ok(Some(DispatchGuard { _recipient: recipient, _outbox: outbox }))
     }
 
+    pub(crate) async fn lock_activity_settings(&self) -> Result<Option<std::fs::File>> {
+        self.routing_lock("activity-settings.lock").await
+    }
+
     pub(crate) async fn lock_routing(&self) -> Result<Option<std::fs::File>> {
         self.routing_lock("routing.lock").await
     }
@@ -1681,7 +1750,7 @@ impl Store {
         Ok(Some(file))
     }
 
-    async fn wait_for_lock(attempt: impl Fn() -> Result<(), std::fs::TryLockError>) -> Result<()> {
+    pub(crate) async fn wait_for_lock(attempt: impl Fn() -> Result<(), std::fs::TryLockError>) -> Result<()> {
         loop {
             match attempt() {
                 Ok(()) => return Ok(()),
@@ -3811,7 +3880,7 @@ impl Store {
             params![from, to, kind, body, at],
         )?;
         let seq = c.last_insert_rowid();
-        if seq % 100 == 0 {
+        if seq % PRUNE_INTERVAL == 0 {
             c.execute("DELETE FROM messages WHERE seq <= ?1", [seq - KEEP_MESSAGES])?;
             if let Err(e) =
                 c.execute("DELETE FROM activity_labels WHERE handle NOT IN (SELECT 'm' || seq FROM messages)", [])
@@ -6563,78 +6632,104 @@ impl Store {
         })
     }
 
-    /// Atomically verifies that `handle` still exists and is the latest message for open board
-    /// `ticket`, and only then writes its activity label row.
-    #[allow(clippy::too_many_arguments)]
-    pub fn activity_label_put_if_latest(
+    pub(crate) fn latest_message_seq(&self) -> Result<i64> {
+        self.with(|c| c.query_row("SELECT coalesce(max(seq), 0) FROM messages", [], |r| r.get(0)))
+    }
+
+    pub(crate) fn activity_since(&self, after: i64) -> Result<Vec<i64>> {
+        self.with(|c| {
+            let mut st =
+                c.prepare_cached("SELECT seq FROM messages WHERE seq > ?1 AND board_note = 1 ORDER BY seq DESC")?;
+            st.query_map([after], |r| r.get(0))?.collect()
+        })
+    }
+
+    pub(crate) fn missing_activity(&self, cache_key: Option<&str>) -> Result<Vec<i64>> {
+        self.with(|c| {
+            let mut st = c.prepare(
+                "SELECT seq FROM messages m WHERE board_note = 1 AND NOT EXISTS (
+                    SELECT 1 FROM activity_labels WHERE handle = 'm' || m.seq AND cache_key = ?1
+                 ) ORDER BY seq DESC LIMIT ?2",
+            )?;
+            st.query_map(params![cache_key, MAX_RETAINED_MESSAGES as i64], |r| r.get(0))?.collect()
+        })
+    }
+
+    pub(crate) async fn lock_activity(&self, seq: i64) -> Result<Option<std::fs::File>> {
+        self.routing_lock(&format!("activity.{}.lock", seq % 64)).await
+    }
+
+    pub(crate) fn activity_note(&self, seq: i64) -> Result<Option<String>> {
+        self.with(|c| {
+            c.prepare_cached("SELECT body FROM messages WHERE seq = ?1 AND board_note = 1")?
+                .query_row([seq], |r| r.get(0))
+                .optional()
+        })
+    }
+
+    pub(crate) fn next_activity_attempt(&self) -> Result<i64> {
+        self.with(|c| {
+            c.query_row(
+                "INSERT INTO meta (key, value) VALUES ('activity_attempt', 1)
+             ON CONFLICT (key) DO UPDATE SET value = CAST(value AS INTEGER) + 1
+             RETURNING CAST(value AS INTEGER)",
+                [],
+                |r| r.get(0),
+            )
+        })
+    }
+
+    pub(crate) fn activity_alias(&self, key: &str) -> Result<Option<String>> {
+        self.with(|c| {
+            c.query_row("SELECT json_extract(value, '$.model') FROM meta WHERE key = ?1", [key], |r| r.get(0))
+                .optional()
+        })
+    }
+
+    pub(crate) fn activity_label_put(
         &self,
-        ticket: &str,
         handle: &str,
         cache_key: &str,
         label: Option<&str>,
-        outcome: &str,
-        resolved_model: Option<&str>,
+        resolved_model: &str,
+        alias: Option<(&str, i64)>,
         at: &str,
-    ) -> Result<bool> {
-        let Some(seq) = handle_seq(handle) else { return Ok(false) };
+    ) -> Result<ActivityWrite> {
+        let Some(seq) = handle_seq(handle) else { return Ok(ActivityWrite::Stale) };
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let exists: Option<i64> =
-            tx.query_row("SELECT 1 FROM messages WHERE seq = ?1", [seq], |r| r.get(0)).optional()?;
-        if exists.is_none() {
-            self.commit(tx)?;
-            return Ok(false);
+        if !tx.prepare_cached("SELECT 1 FROM messages WHERE seq = ?1 AND board_note = 1")?.exists([seq])? {
+            return Ok(ActivityWrite::Stale);
         }
-        let raw_ticket: Option<String> = tx
-            .query_row(
-                "SELECT data FROM links WHERE child = ?1 AND parent = ?2 AND closed = 0",
-                params![ticket, crate::board::BOARD],
-                |r| r.get(0),
-            )
-            .optional()?;
-        let Some(raw_ticket) = raw_ticket else {
-            self.commit(tx)?;
-            return Ok(false);
-        };
-        let t: Link = serde_json::from_str(&raw_ticket)?;
-        let own: Option<Message> = tx
-            .query_row(
-                "SELECT seq, from_id, to_id, kind, body, at FROM messages WHERE from_id = ?1 ORDER BY seq DESC LIMIT 1",
-                [&t.child],
-                Self::msg_row,
-            )
-            .optional()?;
-        let mut top = own.map(|m| (m, true));
-        let kids = Self::decode_links(Self::link_rows(&tx, "WHERE parent = ?1", [&t.child])?)?;
-        for w in &kids {
-            let latest_w: Option<Message> = {
-                let mut st = tx.prepare(
-                    "SELECT seq, from_id, to_id, kind, body, at FROM messages WHERE from_id = ?1 AND seq > ?2
-                     ORDER BY seq DESC",
-                )?;
-                let mut rows = st.query_map(params![&w.child, w.opened_seq.unwrap_or(0)], Self::msg_row)?;
-                rows.find(|r| r.as_ref().map_or(true, |m| crate::board::sent_under(m, w))).transpose()?
-            };
-            if let Some(m) = latest_w
-                && top.as_ref().is_none_or(|(cur, is_ticket)| crate::board::newer(&m, cur, *is_ticket))
-            {
-                top = Some((m, false));
-            }
-        }
-        if top.as_ref().map(|(m, _)| m.handle.as_str()) != Some(handle) {
-            self.commit(tx)?;
-            return Ok(false);
-        }
-        tx.execute(
+        let outcome = if label.is_some() { "labeled" } else { "abstained" };
+        let stored = tx.execute(
             "INSERT INTO activity_labels (handle, cache_key, label, outcome, resolved_model, at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-             ON CONFLICT (handle, cache_key) DO UPDATE SET
-               label = excluded.label, outcome = excluded.outcome,
-               resolved_model = excluded.resolved_model, at = excluded.at",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (handle, cache_key) DO NOTHING",
             params![handle, cache_key, label, outcome, resolved_model, at],
         )?;
+        let mut result = if stored == 1 { ActivityWrite::Saved } else { ActivityWrite::Stale };
+        if let Some((key, attempt)) = alias {
+            let last: Option<(i64, String)> = tx
+                .query_row(
+                    "SELECT json_extract(value, '$.attempt'), json_extract(value, '$.model') FROM meta WHERE key = ?1",
+                    [key],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            let moved = last.as_ref().is_some_and(|(_, model)| model != resolved_model);
+            if last.is_none_or(|(seen, _)| attempt > seen) {
+                tx.execute(
+                    "INSERT INTO meta (key, value) VALUES (?1, json_object('attempt', ?2, 'model', ?3))
+                            ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                    params![key, attempt, resolved_model],
+                )?;
+            }
+            if moved {
+                result = ActivityWrite::AliasChanged;
+            }
+        }
         self.commit(tx)?;
-        Ok(true)
+        Ok(result)
     }
 
     pub fn activity_labels_for(
@@ -8425,7 +8520,312 @@ mod tests {
     }
 
     #[test]
-    fn activity_labels_prune_with_messages_and_reject_pruned_or_stale_handles() {
+    fn activity_migration_requires_evidence_of_past_board_membership() {
+        let store = Store::open_memory().unwrap();
+        let worker = worker_link();
+        let mut ticket = worker_link();
+        ticket.child = worker.parent.clone();
+        ticket.parent = crate::board::BOARD.into();
+        ticket.opened_seq = Some(0);
+        store.link_save(&ticket).unwrap();
+        store.link_save(&worker).unwrap();
+        let add = |from: &str, to: &str, at: &str| store.msg_new(from, to, "note", "Testing", at).unwrap();
+        add(&worker.child, &worker.parent, &ticket.opened);
+        add(&worker.child, &worker.parent, "2026-11-17T12:00:01Z");
+        add(&ticket.child, crate::board::BOARD, "2026-11-17T12:00:02Z");
+        add(&worker.child, &worker.parent, "2026-11-17T12:00:03Z");
+        add("old-ticket", crate::board::BOARD, &ticket.opened);
+        add(crate::wf::WATCHER, crate::board::BOARD, &ticket.opened);
+        {
+            let c = store.lock();
+            c.execute_batch("DROP TRIGGER record_board_note; ALTER TABLE messages DROP COLUMN board_note").unwrap();
+            Store::init_schema(&c).unwrap();
+            Store::init_schema(&c).unwrap();
+        }
+        assert_eq!(store.missing_activity(None).unwrap(), [5, 4, 3]);
+    }
+
+    #[test]
+    fn activity_migration_checks_the_original_parent_before_adoption() {
+        let store = Store::open_memory().unwrap();
+        let worker = worker_link();
+        let mut ticket = worker_link();
+        ticket.child = worker.parent.clone();
+        ticket.parent = crate::board::BOARD.into();
+        ticket.opened_seq = Some(0);
+        store.link_save(&ticket).unwrap();
+        store.link_save(&worker).unwrap();
+        let note = |to, at| store.msg_new(&worker.child, to, "note", "Testing", at).unwrap();
+        store.msg_new(&ticket.child, &ticket.parent, "gate", "Preparing", &ticket.opened).unwrap();
+        note(&worker.parent, "2026-11-17T12:00:01Z");
+        let mut adopter = worker_link();
+        adopter.parent = crate::board::BOARD.into();
+        adopter.child = "next".into();
+        adopter.opened_seq = Some(0);
+        adopter.opened = "2026-11-17T12:00:02Z".into();
+        store.link_save(&adopter).unwrap();
+        store.msg_new(&adopter.child, &adopter.parent, "gate", "Waiting", &adopter.opened).unwrap();
+        let adopt = |from: &str, to: &str| {
+            let link = store.link_get(&worker.child).unwrap().unwrap();
+            store.adopt_links(from, to, vec![link], &adopter.opened, Default::default()).unwrap();
+        };
+        adopt(&worker.parent, "standalone");
+        note("standalone", "2026-11-17T12:00:03Z");
+        adopt("standalone", &adopter.child);
+        note(&adopter.child, "2026-11-17T12:00:04Z");
+        assert_eq!(store.missing_activity(None).unwrap(), [5, 2]);
+        assert_eq!(migrate_activity(&store), [5, 2]);
+    }
+
+    fn move_activity_ticket(store: &Store, old: &str, new: &str, at: &str) {
+        let pick = PickRecord {
+            pool: "test".into(),
+            instance_id: "other".into(),
+            model: "test".into(),
+            strategy: "test".into(),
+            reason: "transfer".into(),
+            skipped: Value::Null,
+            at: at.into(),
+            handle: None,
+            thread: None,
+            moved_from: None,
+            tags: None,
+        };
+        let seq = store.pick_add(&pick, &BTreeMap::new()).unwrap();
+        store
+            .rebind(&Rebind {
+                old,
+                new,
+                link: None,
+                board: crate::board::BOARD,
+                card: None,
+                pick: seq,
+                summary: "moved ticket",
+                at,
+            })
+            .unwrap();
+    }
+
+    fn migrate_activity(store: &Store) -> Vec<i64> {
+        {
+            let c = store.lock();
+            c.execute_batch("DROP TRIGGER record_board_note; ALTER TABLE messages DROP COLUMN board_note").unwrap();
+            Store::init_schema(&c).unwrap();
+        }
+        store.missing_activity(None).unwrap()
+    }
+
+    #[test]
+    fn activity_migration_does_not_copy_a_forks_board_membership_to_its_source() {
+        let store = Store::open_memory().unwrap();
+        let worker = worker_link();
+        let at = &worker.opened;
+        let mut source = worker_link();
+        source.child = worker.parent.clone();
+        source.parent = "standalone".into();
+        source.binding = 1;
+        store.link_save(&source).unwrap();
+        store.link_bind(&worker.child, false, |_| Bind::Saved(Link { binding: 1, ..worker.clone() })).unwrap();
+        store.msg_new(&worker.child, &source.child, "note", "Private work", at).unwrap();
+        source.closed = true;
+        store.link_save(&source).unwrap();
+        move_activity_ticket(&store, &source.child, "new-ticket", "2026-11-17T12:00:05Z");
+        let mut new = worker_link();
+        new.child = "new-ticket".into();
+        new.parent = crate::board::BOARD.into();
+        new.binding = 1;
+        store.link_bind("new-ticket", false, |_| Bind::Saved(new)).unwrap();
+        let moved = store.link_get(&worker.child).unwrap().unwrap();
+        assert_eq!(moved.parent_binding, Some(1));
+        assert_eq!(moved.parent, "new-ticket");
+        assert!(migrate_activity(&store).is_empty());
+    }
+
+    #[test]
+    fn activity_migration_rejects_a_report_from_before_the_parent_left_the_board() {
+        for fork_joins in [false, true] {
+            let store = Store::open_memory().unwrap();
+            let worker = worker_link();
+            let mut ticket = worker_link();
+            ticket.child = worker.parent.clone();
+            ticket.parent = crate::board::BOARD.into();
+            ticket.binding = 1;
+            store.link_bind(&ticket.child, false, |_| Bind::Saved(ticket.clone())).unwrap();
+            let at = "2026-11-17T12:00:01Z";
+            store.msg_new(&ticket.child, &ticket.parent, "report", "On board", at).unwrap();
+            ticket.parent = "standalone".into();
+            ticket.last_up = "2026-11-17T11:59:59Z".into();
+            ticket.binding += 1;
+            store.link_bind(&ticket.child, false, |_| Bind::Saved(ticket.clone())).unwrap();
+            store.link_bind(&worker.child, false, |_| Bind::Saved(Link { binding: 1, ..worker.clone() })).unwrap();
+            store.msg_new(&worker.child, &ticket.child, "note", "Private work", at).unwrap();
+            move_activity_ticket(&store, &ticket.child, "fork", "2026-11-17T12:00:05Z");
+            if fork_joins {
+                store
+                    .link_bind("fork", false, |current| {
+                        let mut fork = current.unwrap();
+                        fork.parent = crate::board::BOARD.into();
+                        fork.binding += 1;
+                        Bind::Saved(fork)
+                    })
+                    .unwrap();
+            }
+            assert!(migrate_activity(&store).is_empty(), "fork joins board: {fork_joins}");
+        }
+    }
+
+    #[test]
+    fn activity_migration_respects_the_join_sequence_carried_by_a_move() {
+        let store = Store::open_memory().unwrap();
+        let worker = worker_link();
+        let board = crate::board::BOARD;
+        let at = &worker.opened;
+        let ticket = Link { child: worker.parent.clone(), parent: board.into(), ..worker_link() };
+        store.link_save(&ticket).unwrap();
+        store.link_save(&worker).unwrap();
+        store.msg_new(&ticket.child, board, "report", "Before adoption", at).unwrap();
+        store.adopt_links(board, "standalone", vec![ticket.clone()], at, Default::default()).unwrap();
+        store.msg_new(&worker.child, &ticket.child, "note", "Outside the board", at).unwrap();
+        store
+            .link_bind(&ticket.child, false, |old| {
+                assert_eq!(old.unwrap().binding, 0);
+                Bind::Saved(Link { binding: 1, ..ticket.clone() })
+            })
+            .unwrap();
+        store.msg_new(&ticket.child, board, "report", "Back on board", at).unwrap();
+        store.msg_new(&worker.child, &ticket.child, "note", "Board work", at).unwrap();
+        move_activity_ticket(&store, &ticket.child, "fork", at);
+        assert_eq!(store.link_get("fork").unwrap().unwrap().opened_seq, Some(1));
+        assert_eq!(migrate_activity(&store), [4]);
+    }
+
+    #[test]
+    fn activity_migration_follows_an_independently_moved_worker() {
+        for move_parent in [false, true] {
+            let store = Store::open_memory().unwrap();
+            let worker = worker_link();
+            let at = &worker.opened;
+            let ticket =
+                Link { child: worker.parent.clone(), parent: crate::board::BOARD.into(), binding: 1, ..worker_link() };
+            store.link_bind(&ticket.child, false, |_| Bind::Saved(ticket.clone())).unwrap();
+            store.link_bind(&worker.child, false, |_| Bind::Saved(Link { binding: 1, ..worker.clone() })).unwrap();
+            store.msg_new(&ticket.child, &ticket.parent, "report", "On board", at).unwrap();
+            store.msg_new(&worker.child, &ticket.child, "note", "Running tests", at).unwrap();
+            move_activity_ticket(&store, &worker.child, "worker-2", at);
+            store.msg_new("worker-2", &ticket.child, "note", "Reviewing results", at).unwrap();
+            move_activity_ticket(&store, "worker-2", "worker-3", at);
+            if move_parent {
+                move_activity_ticket(&store, &ticket.child, "next-ticket", at);
+            }
+            assert_eq!(migrate_activity(&store), [4, 2]);
+            store
+                .link_bind("worker-3", false, |_| {
+                    Bind::Saved(Link {
+                        child: "worker-3".into(),
+                        parent: "unrelated".into(),
+                        binding: 2,
+                        ..worker_link()
+                    })
+                })
+                .unwrap();
+            store.msg_new("worker-3", "unrelated", "note", "Private work", at).unwrap();
+            let mut last = store.link_get("worker-3").unwrap().unwrap();
+            last.closed = true;
+            store.link_save(&last).unwrap();
+            assert_eq!(migrate_activity(&store), [4, 2]);
+        }
+    }
+
+    #[test]
+    fn activity_migration_captures_old_peer_writes_at_insert_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let peer = Connection::open(store.path()).unwrap();
+        let worker = worker_link();
+        store.link_save(&worker).unwrap();
+        let send = |from: &str, to: &str| {
+            peer.execute(
+                "INSERT INTO messages (from_id, to_id, kind, body, at) VALUES (?1, ?2, 'note', 'Testing', ?3)",
+                params![from, to, worker.opened],
+            )
+            .unwrap();
+        };
+        send(&worker.child, &worker.parent);
+        let ticket = Link { child: worker.parent.clone(), parent: crate::board::BOARD.into(), ..worker_link() };
+        store.link_save(&ticket).unwrap();
+        send(&worker.child, &worker.parent);
+        send(&ticket.child, &ticket.parent);
+        send(crate::wf::WATCHER, &ticket.parent);
+        assert_eq!(store.activity_since(0).unwrap(), [3, 2]);
+        move_activity_ticket(&store, &ticket.child, "next", &worker.opened);
+        drop(store);
+        let reopened = Store::open(dir.path()).unwrap();
+        assert_eq!(reopened.missing_activity(None).unwrap(), [3, 2]);
+    }
+
+    #[test]
+    fn activity_migration_uses_each_original_ticket_across_moves_and_rejoins() {
+        let store = Store::open_memory().unwrap();
+        let worker = worker_link();
+        let at = "2026-11-17T12:00:01Z";
+        let board = crate::board::BOARD;
+        let mut ticket = worker_link();
+        ticket.child = worker.parent.clone();
+        ticket.parent = board.into();
+        ticket.binding = 1;
+        store.link_bind(&ticket.child, false, |_| Bind::Saved(ticket.clone())).unwrap();
+        store.msg_new(&ticket.child, board, "report", "On board", at).unwrap();
+        for closed in [false, true] {
+            let child = Link { child: format!("worker-{closed}"), binding: 1, closed, ..worker.clone() };
+            store.link_bind(&child.child, false, |_| Bind::Saved(child.clone())).unwrap();
+            store.msg_new(&child.child, &ticket.child, "note", "Running tests", at).unwrap();
+        }
+        move_activity_ticket(&store, &ticket.child, "second", "2026-11-17T12:00:05Z");
+        let at = "2026-11-17T12:00:06Z";
+        store.msg_new("second", board, "report", "Still on board", at).unwrap();
+        store.msg_new("worker-false", "second", "note", "Reviewing tests", at).unwrap();
+        move_activity_ticket(&store, "second", "third", "2026-11-17T12:00:07Z");
+        assert!(store.link_get(&ticket.child).unwrap().is_none());
+        assert!(store.link_get("second").unwrap().is_none());
+        assert_eq!(migrate_activity(&store), [6, 3, 2]);
+        let rejoin = |parent: &str| {
+            store
+                .link_bind("third", false, |link| {
+                    let mut link = link.unwrap();
+                    link.binding += 1;
+                    link.parent = parent.into();
+                    Bind::Saved(link)
+                })
+                .unwrap();
+        };
+        rejoin("other");
+        store.msg_new("third", "other", "note", "Off board", at).unwrap();
+        rejoin(board);
+        assert_eq!(store.link_get("third").unwrap().unwrap().opened_seq, Some(8));
+        assert_eq!(store.missing_activity(None).unwrap(), [6, 3, 2]);
+        assert!(migrate_activity(&store).is_empty(), "a pre-upgrade rejoin erased the old membership interval");
+    }
+
+    #[test]
+    fn activity_alias_rollbacks_advance_order_even_when_the_answer_is_cached() {
+        let store = Store::open_memory().unwrap();
+        let mut ticket = worker_link();
+        ticket.parent = crate::board::BOARD.into();
+        store.link_save(&ticket).unwrap();
+        let note = |body| store.msg_new(&ticket.child, &ticket.parent, "note", body, &ticket.opened).unwrap();
+        let (a, b, c) = (note("Testing"), note("Reviewing"), note("Building"));
+        let put = |handle, model, seq| {
+            store.activity_label_put(handle, model, None, model, Some(("alias", seq)), &ticket.opened).unwrap()
+        };
+        assert_eq!(put(&a, "v1", 1), ActivityWrite::Saved);
+        assert_eq!(put(&b, "v2", 2), ActivityWrite::AliasChanged);
+        assert_eq!(put(&a, "v1", 4), ActivityWrite::AliasChanged);
+        assert_eq!(put(&c, "v2", 3), ActivityWrite::AliasChanged);
+        assert_eq!(store.activity_alias("alias").unwrap().as_deref(), Some("v1"));
+    }
+
+    #[test]
+    fn activity_labels_follow_each_note_and_reject_pruned_handles() {
         let store = Store::open_memory().unwrap();
         let mut link = worker_link();
         link.child = "t1".into();
@@ -8433,52 +8833,52 @@ mod tests {
         link.role = "ticket".into();
         link.label = "widgets#1".into();
         link.opened_seq = Some(0);
+        link.opened = "2026-12-17T00:00:00Z".into();
         store.link_save(&link).unwrap();
 
         let h1 =
             store.msg_new("t1", crate::board::BOARD, "note", "Implementing parser", "2026-12-17T00:01:00Z").unwrap();
         assert!(
             store
-                .activity_label_put_if_latest(
-                    "t1",
+                .activity_label_put(
                     &h1,
                     "typesafe|jev-1.16.0||activity-v1",
                     Some("implementation"),
-                    "labeled",
-                    Some("jev-1.16.0"),
+                    "jev-1.16.0",
+                    None,
                     "2026-12-17T00:01:01Z",
                 )
                 .unwrap()
+                == ActivityWrite::Saved
         );
         assert!(store.activity_label_has(&h1, "typesafe|jev-1.16.0||activity-v1").unwrap());
 
-        // A newer message makes h1 stale atomically inside activity_label_put_if_latest.
         let h2 = store.msg_new("t1", crate::board::BOARD, "note", "Running tests", "2026-12-17T00:02:00Z").unwrap();
         assert!(
-            !store
-                .activity_label_put_if_latest(
-                    "t1",
+            store
+                .activity_label_put(
                     &h1,
                     "typesafe|jev-1.17.0||activity-v1",
                     Some("implementation"),
-                    "labeled",
-                    Some("jev-1.17.0"),
+                    "jev-1.17.0",
+                    None,
                     "2026-12-17T00:02:01Z",
                 )
                 .unwrap()
+                == ActivityWrite::Saved
         );
         assert!(
             store
-                .activity_label_put_if_latest(
-                    "t1",
+                .activity_label_put(
                     &h2,
                     "typesafe|jev-1.16.0||activity-v1",
                     Some("testing"),
-                    "labeled",
-                    Some("jev-1.16.0"),
+                    "jev-1.16.0",
+                    None,
                     "2026-12-17T00:02:02Z",
                 )
                 .unwrap()
+                == ActivityWrite::Saved
         );
 
         // Insert unclassified events past KEEP_MESSAGES so seq % 100 prunes h1 and h2 along with their labels.
@@ -8502,17 +8902,17 @@ mod tests {
         assert!(!store.activity_label_has(&h2, "typesafe|jev-1.16.0||activity-v1").unwrap());
         // Late insert for a pruned handle must be rejected.
         assert!(
-            !store
-                .activity_label_put_if_latest(
-                    "t1",
+            store
+                .activity_label_put(
                     &h2,
                     "typesafe|jev-1.16.0||activity-v1",
                     Some("testing"),
-                    "labeled",
-                    Some("jev-1.16.0"),
+                    "jev-1.16.0",
+                    None,
                     "2026-12-17T02:00:00Z",
                 )
                 .unwrap()
+                == ActivityWrite::Stale
         );
 
         // If activity_labels cleanup fails on a seq % 100 boundary, msg_new must still succeed.

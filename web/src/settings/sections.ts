@@ -475,7 +475,7 @@ function decisions(m: ConfModel): Item[] {
       toggle(sec, ["decisions", "activity"], {
         label: "Label current activity",
         preset: false,
-        help: "Classify new progress notes into a current activity label shown in Activity and Issues in progress. Needs an enabled decision provider; leaves the label blank when off, unclear or unavailable.",
+        help: "Label new and saved progress notes in Activity and Issues in progress. This includes all retained notes from closed tickets. Hosted can bill for each eligible note without a saved decision for the selected model version and rubric. Changing models can incur new charges for previously labeled notes.",
       }),
     ),
   ];

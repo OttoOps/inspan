@@ -401,7 +401,7 @@ struct Process {
     weights: String,
     runtime: PathBuf,
     device: String,
-    limits: Mutex<Option<WorkerLimits>>,
+    limits: watch::Sender<Option<WorkerLimits>>,
     stop: watch::Sender<bool>,
     exit: watch::Sender<Option<String>>,
     lease: Mutex<Option<std::fs::File>>,
@@ -423,7 +423,7 @@ impl Process {
     }
 
     fn limits(&self) -> Option<WorkerLimits> {
-        self.limits.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        self.limits.borrow().clone()
     }
 }
 
@@ -514,6 +514,13 @@ impl Runtime {
     }
 }
 
+#[derive(PartialEq, Eq)]
+enum WorkerUse {
+    Test,
+    Decision,
+    Activity,
+}
+
 enum Spawned {
     Started(Arc<Process>),
     Missing,
@@ -589,6 +596,27 @@ impl Manager {
         })
         .await;
         self.worker()
+    }
+
+    pub(crate) fn owns_ready_worker(&self) -> bool {
+        matches!(self.runtime().snapshot(), (Phase::Ready, Some(_)))
+    }
+
+    pub(crate) async fn prepare_activity(self: &Arc<Self>, cfg: &UnriddenRunConfig) -> bool {
+        if self.runtime().snapshot().0 == Phase::Idle {
+            detach(self.clone().start_if_idle(cfg.clone())).await;
+        }
+        match self.runtime().snapshot() {
+            (Phase::Ready, Some(_)) => true,
+            (Phase::Starting, Some(p)) => {
+                let mut limits = p.limits.subscribe();
+                tokio::select! {
+                    ready = limits.wait_for(Option::is_some) => ready.is_ok(),
+                    _ = p.until_exit() => false,
+                }
+            }
+            _ => false,
+        }
     }
 
     async fn start_if_idle(self: Arc<Self>, cfg: UnriddenRunConfig) {
@@ -736,7 +764,7 @@ impl Manager {
             weights: spec.installed.weights.clone(),
             runtime: spec.runtime.clone(),
             device: device.label(),
-            limits: Mutex::new(None),
+            limits: watch::channel(None).0,
             stop: watch::channel(false).0,
             exit: watch::channel(None).0,
             lease: Mutex::new(Some(lease)),
@@ -761,9 +789,9 @@ impl Manager {
                 self.runtime().stop_current(Phase::Idle).await;
             }
             Ok(limits) => {
-                *p.limits.lock().unwrap_or_else(|e| e.into_inner()) = Some(limits);
                 self.runtime().set(|s| {
                     if s.current.as_ref().is_some_and(|c| c.launch_id == p.launch_id) {
+                        p.limits.send_replace(Some(limits));
                         s.phase = Phase::Ready;
                     }
                 });
@@ -776,15 +804,15 @@ impl Manager {
     }
 
     /// Answers one bounded question set on the running worker by `deadline`. It never starts the worker inside the
-    /// call: `autostart` only begins a background start from the idle state, and the call answers `unavailable`.
-    pub(crate) async fn ask_worker(
+    /// call. An ordinary decision can start it in the background and immediately return `unavailable`.
+    async fn ask_worker(
         self: &Arc<Self>,
         state: Value,
         questions: BTreeMap<String, Query>,
         start: tokio::time::Instant,
         budget: Option<Duration>,
         cfg: &UnriddenRunConfig,
-        autostart: bool,
+        usage: WorkerUse,
     ) -> Asked {
         let Some(spec) = self.launch_spec() else { return Asked::refused(DecideError::unavailable(not_installed())) };
         let (phase, current) = self.runtime().snapshot();
@@ -798,14 +826,14 @@ impl Manager {
             }
             (Phase::Failed(why), _) => return Asked::refused(DecideError::unavailable(why)),
             _ => {
-                if autostart {
+                if usage == WorkerUse::Decision {
                     tokio::spawn(self.clone().start_if_idle(cfg.clone()));
                 }
                 return Asked::refused(DecideError::unavailable("the local model is not running yet; it is starting"));
             }
         };
         if !runs(&spec, &p) {
-            if !autostart {
+            if usage == WorkerUse::Test {
                 return Asked::refused(DecideError::unavailable(format!(
                     "the running worker is not on the active model, {}; start it again to switch",
                     spec.installed.model
@@ -821,8 +849,17 @@ impl Manager {
             return Asked::refused(DecideError::unavailable("the local model is still starting"));
         };
         let launched = Duration::from_secs(p.timeout_secs);
+        let (_serving, start) = if usage == WorkerUse::Activity {
+            let held = self.runtime().serving.lock().await;
+            if self.runtime().current_launch() != Some(p.launch_id) {
+                return Asked::refused(DecideError::Stale);
+            }
+            (held, tokio::time::Instant::now())
+        } else {
+            let Ok(held) = self.runtime().serving.try_lock() else { return Asked::refused(DecideError::Busy) };
+            (held, start)
+        };
         let deadline = start + budget.map_or(launched, |b| b.min(launched));
-        let Ok(_serving) = self.runtime().serving.try_lock() else { return Asked::refused(DecideError::Busy) };
         if tokio::time::Instant::now() >= deadline {
             return Asked::refused(DecideError::Timeout);
         }
@@ -909,7 +946,7 @@ impl Manager {
 
     pub async fn test_worker(self: &Arc<Self>, cfg: &UnriddenRunConfig) -> UnriddenTest {
         let (state, questions) = synthetic();
-        let asked = self.ask_worker(state, questions, tokio::time::Instant::now(), None, cfg, false).await;
+        let asked = self.ask_worker(state, questions, tokio::time::Instant::now(), None, cfg, WorkerUse::Test).await;
         let latency_ms = asked.sent.as_ref().map(|s| s.latency.as_millis() as u64);
         let worker = self.worker();
         match asked.result {
@@ -2078,11 +2115,12 @@ fn dechunk(mut rest: &[u8]) -> std::io::Result<Vec<u8>> {
 impl Wf {
     /// Answers a board decision on the managed Unridden worker. It holds no TypeSafe config, so nothing it does
     /// can reach the hosted service, and it records usage with the weights digest and rubric it answered with.
-    pub(crate) async fn unridden_decide(&self, ask: Decide) -> Result<Decision, DecideError> {
+    pub(crate) async fn unridden_decide(&self, ask: Decide, activity: bool) -> Result<Decision, DecideError> {
         let Some(m) = self.unridden() else { return Err(DecideError::unavailable(not_installed())) };
         let cfg = self.config().decisions.unridden.clone();
         let start = tokio::time::Instant::now();
-        let asked = m.ask_worker(ask.state, ask.questions, start, ask.deadline, &cfg, true).await;
+        let usage = if activity { WorkerUse::Activity } else { WorkerUse::Decision };
+        let asked = m.ask_worker(ask.state, ask.questions, start, ask.deadline, &cfg, usage).await;
         if let Some(sent) = &asked.sent {
             let model = asked.result.as_ref().map_or(API_MODEL, |(model, _)| model.as_str());
             let record = ApiCall {

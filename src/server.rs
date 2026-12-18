@@ -423,6 +423,7 @@ async fn serve_within(
     grace: Grace,
 ) -> std::io::Result<Option<Instant>> {
     let port = listener.local_addr()?.port();
+    let activity = start_activity(Some(app.clone()));
     let open = Open::default();
     let (closing, mut close_by) = tokio::sync::oneshot::channel::<Instant>();
     let draining = app.clone();
@@ -449,6 +450,7 @@ async fn serve_within(
     let server = axum::serve(listener, routes).with_graceful_shutdown(shutdown).into_future();
     tokio::pin!(server);
     let deadline = tokio::select! {
+        _ = activity => unreachable!(),
         served = &mut server => {
             served?;
             tracing::info!("shutdown: HTTP server closed");
@@ -478,7 +480,29 @@ pub async fn bind(port: u16) -> std::io::Result<(TcpListener, SocketAddr)> {
     Ok((listener, addr))
 }
 
+fn start_activity(app: Option<Arc<App>>) -> impl Future<Output = ()> {
+    let owner = app.map(|app| {
+        let after = app.store.latest_message_seq().unwrap_or_default();
+        app.wf.backfill_activity();
+        (app.wf.clone(), after)
+    });
+    async move {
+        match owner {
+            Some((wf, after)) => wf.follow_local_activity(after).await,
+            None => std::future::pending().await,
+        }
+    }
+}
+
 pub async fn stdio(app: Option<Arc<App>>, caller: Option<String>) -> std::io::Result<()> {
+    stdio_from(app, caller, tokio::io::stdin()).await
+}
+
+pub async fn stdio_from(
+    app: Option<Arc<App>>,
+    caller: Option<String>,
+    input: impl tokio::io::AsyncRead + Unpin,
+) -> std::io::Result<()> {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Value>();
     let writer = tokio::spawn(async move {
         let mut out = tokio::io::stdout();
@@ -491,8 +515,15 @@ pub async fn stdio(app: Option<Arc<App>>, caller: Option<String>) -> std::io::Re
         }
     });
     let reported = Reported::from_env();
-    let mut lines = BufReader::new(tokio::io::stdin()).lines();
-    while let Some(line) = lines.next_line().await? {
+    let mut lines = BufReader::new(input).lines();
+    let activity = start_activity(app.clone());
+    tokio::pin!(activity);
+    loop {
+        let line = tokio::select! {
+            line = lines.next_line() => line?,
+            _ = &mut activity => unreachable!(),
+        };
+        let Some(line) = line else { break };
         if line.trim().is_empty() {
             continue;
         }

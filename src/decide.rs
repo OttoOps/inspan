@@ -127,7 +127,7 @@ pub struct Decide {
 pub struct Decision {
     pub key: DecisionKey,
     pub answers: BTreeMap<String, Verdict>,
-    pub(crate) attempt_seq: u64,
+    pub(crate) attempt_seq: i64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -205,6 +205,8 @@ impl Decider for Off {
 struct Typesafe<'w> {
     wf: &'w Wf,
     config: TypesafeConfig,
+    activity: bool,
+    model: Option<String>,
 }
 
 impl Decider for Typesafe<'_> {
@@ -216,15 +218,24 @@ impl Decider for Typesafe<'_> {
         Box::pin(async move {
             let rubric = ask.rubric;
             let questions = ask.questions.into_iter().map(|(name, q)| (name, Question::from(q))).collect();
-            let ask = Ask { state: ask.state, questions, deadline: ask.deadline, ..Ask::default() };
+            let ask = Ask {
+                model: self.model.clone(),
+                state: ask.state,
+                questions,
+                deadline: ask.deadline,
+                ..Ask::default()
+            };
             let key = |model: String| DecisionKey {
                 provider: DecisionProvider::Typesafe.as_str().into(),
                 model,
                 weights: None,
                 rubric: rubric.clone(),
             };
-            let answered =
-                self.wf.typesafe_call(self.config.clone(), ask, Some(&rubric)).await.map_err(DecideError::Typesafe)?;
+            let answered = self
+                .wf
+                .typesafe_call(self.config.clone(), ask, Some(&rubric), self.activity)
+                .await
+                .map_err(DecideError::Typesafe)?;
             let answers =
                 answered.answers.into_iter().map(|(n, a)| Ok((n, Verdict::try_from(a)?))).collect::<Result<_, _>>()?;
             Ok(Decision { key: key(answered.model), answers, attempt_seq: answered.attempt_seq })
@@ -236,6 +247,7 @@ impl Decider for Typesafe<'_> {
 /// can't answer returns to the caller's own rules.
 struct Unridden<'w> {
     wf: &'w Wf,
+    activity: bool,
 }
 
 impl Decider for Unridden<'_> {
@@ -244,7 +256,7 @@ impl Decider for Unridden<'_> {
     }
 
     fn decide(&self, ask: Decide) -> BoxFut<'_, Result<Decision, DecideError>> {
-        Box::pin(self.wf.unridden_decide(ask))
+        Box::pin(self.wf.unridden_decide(ask, self.activity))
     }
 }
 
@@ -262,29 +274,38 @@ fn check_rubric(rubric: &str) -> Result<(), DecideError> {
 }
 
 impl Wf {
-    fn decider_for<'a>(&'a self, config: &crate::config::Config) -> Box<dyn Decider + 'a> {
+    fn decider_for<'a>(
+        &'a self,
+        config: &crate::config::Config,
+        activity: bool,
+        model: Option<String>,
+    ) -> Box<dyn Decider + 'a> {
         match config.decision_provider() {
             DecisionProvider::Off => Box::new(Off),
-            DecisionProvider::Typesafe => Box::new(Typesafe { wf: self, config: config.typesafe.clone() }),
-            DecisionProvider::Unridden => Box::new(Unridden { wf: self }),
+            DecisionProvider::Typesafe => {
+                Box::new(Typesafe { wf: self, config: config.typesafe.clone(), activity, model })
+            }
+            DecisionProvider::Unridden => Box::new(Unridden { wf: self, activity }),
         }
     }
 
     /// Asks the provider the running config selects at the time of the call, with no T3 call.
     pub async fn decide(&self, ask: Decide) -> Result<Decision, DecideError> {
         let config = self.config();
-        self.decide_with(&config, ask).await
+        check_rubric(&ask.rubric)?;
+        self.decider_for(&config, false, None).decide(ask).await
     }
 
     /// Asks the provider selected by a caller-supplied config snapshot so opt-in checks and provider
     /// dispatch observe the exact same configuration.
-    pub(crate) async fn decide_with(
+    pub(crate) async fn decide_activity(
         &self,
         config: &crate::config::Config,
         ask: Decide,
+        model: Option<String>,
     ) -> Result<Decision, DecideError> {
         check_rubric(&ask.rubric)?;
-        self.decider_for(config).decide(ask).await
+        self.decider_for(config, true, model).decide(ask).await
     }
 }
 
