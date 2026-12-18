@@ -362,13 +362,25 @@ impl Wf {
 
     fn drop_pending(&self, p: &Pending, thread: &str, why: &str, actions: &mut Vec<String>) -> Result<()> {
         let now = self.now();
-        let still_same = self.store.pending_all()?.iter().any(|cur| {
-            cur.parent == p.parent
-                && cur.label == p.label
-                && cur.launch_id == p.launch_id
-                && cur.thread.as_deref() == Some(thread)
-        });
-        if !still_same {
+        let removed = self.store.pending_remove_matched(
+            &p.parent,
+            &p.label,
+            None,
+            PendingExpect {
+                launch_id: p.launch_id.as_deref(),
+                stage: None,
+                thread: Some(Some(thread)),
+                require_board_card_slot: None,
+            },
+            |matched| {
+                (matched.parent == BOARD)
+                    .then(|| self.jira_ticket(matched.identity.issue.as_deref().unwrap_or(&matched.label)))
+                    .flatten()
+                    .map(|id| (id, now.clone()))
+            },
+            Some(&now),
+        )?;
+        if !removed {
             return Ok(());
         }
         let back = back_on_list(self.return_unjoined(p).as_deref());
@@ -380,22 +392,7 @@ impl Wf {
         } else {
             self.report_up(p, &format!("{body} Launch it again if the work still needs it."))?;
         }
-        let removed = self.store.pending_remove_matched(
-            &p.parent,
-            &p.label,
-            None,
-            PendingExpect { launch_id: p.launch_id.as_deref(), stage: None, thread: Some(Some(thread)) },
-            |matched| {
-                (matched.parent == BOARD)
-                    .then(|| self.jira_ticket(matched.identity.issue.as_deref().unwrap_or(&matched.label)))
-                    .flatten()
-                    .map(|id| (id, now.clone()))
-            },
-            Some(&now),
-        )?;
-        if removed {
-            actions.push(format!("dropped pending {}: thread {why}", p.label));
-        }
+        actions.push(format!("dropped pending {}: thread {why}", p.label));
         Ok(())
     }
 
@@ -408,13 +405,25 @@ impl Wf {
         actions: &mut Vec<String>,
     ) -> Result<()> {
         let now = self.now();
-        let still_same = self.store.pending_all()?.iter().any(|cur| {
-            cur.parent == p.parent
-                && cur.label == p.label
-                && cur.launch_id == p.launch_id
-                && cur.thread.as_deref() == Some(thread)
-        });
-        if !still_same {
+        let removed = self.store.pending_remove_matched(
+            &p.parent,
+            &p.label,
+            None,
+            PendingExpect {
+                launch_id: p.launch_id.as_deref(),
+                stage: None,
+                thread: Some(Some(thread)),
+                require_board_card_slot: (p.parent == BOARD).then_some(thread),
+            },
+            |matched| {
+                (matched.parent == BOARD)
+                    .then(|| self.jira_ticket(matched.identity.issue.as_deref().unwrap_or(&matched.label)))
+                    .flatten()
+                    .map(|id| (id, now.clone()))
+            },
+            Some(&now),
+        )?;
+        if !removed {
             return Ok(());
         }
         let back = back_on_list(self.return_unjoined(p).as_deref());
@@ -447,22 +456,7 @@ impl Wf {
             let link = p.link.as_deref().map(|l| format!(" Its thread: {l}.")).unwrap_or_default();
             self.report_up(p, &format!("{body}{link} Launch it again if the work still needs it."))?;
         }
-        let removed = self.store.pending_remove_matched(
-            &p.parent,
-            &p.label,
-            None,
-            PendingExpect { launch_id: p.launch_id.as_deref(), stage: None, thread: Some(Some(thread)) },
-            |matched| {
-                (matched.parent == BOARD)
-                    .then(|| self.jira_ticket(matched.identity.issue.as_deref().unwrap_or(&matched.label)))
-                    .flatten()
-                    .map(|id| (id, now.clone()))
-            },
-            Some(&now),
-        )?;
-        if removed {
-            actions.push(format!("dropped pending {}: ended {status}", p.label));
-        }
+        actions.push(format!("dropped pending {}: ended {status}", p.label));
         Ok(())
     }
 

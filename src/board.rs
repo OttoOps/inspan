@@ -6077,23 +6077,24 @@ impl Wf {
 
     async fn dispatch_override(&self, label: &str, request_id: &str, launch: &Launch) -> Dispatch {
         let mut map_moved: Option<String> = None;
+        let mut committed: Option<(Option<String>, Option<String>)> = None;
         let now = self.now();
-        let mut before = |ns: Option<String>, expected: Option<String>| match self.store.pending_launch_target(
-            label,
-            request_id,
-            ns.as_deref(),
-            expected.as_deref(),
-            &now,
-        ) {
-            Ok(crate::store::LaunchTargetCommit::Ready) => true,
-            Ok(crate::store::LaunchTargetCommit::Refused(why)) => {
-                map_moved = Some(why);
-                false
-            }
-            Ok(crate::store::LaunchTargetCommit::Gone) => false,
-            Err(e) => {
-                tracing::warn!(label, "recording the launch target failed: {e:#}");
-                false
+        let mut before = |ns: Option<String>, expected: Option<String>| {
+            let prev = committed.as_ref().map(|(p_ns, p_exp)| (p_ns.as_deref(), p_exp.as_deref()));
+            match self.store.pending_launch_target(label, request_id, ns.as_deref(), expected.as_deref(), prev, &now) {
+                Ok(crate::store::LaunchTargetCommit::Ready) => {
+                    committed = Some((ns, expected));
+                    true
+                }
+                Ok(crate::store::LaunchTargetCommit::Refused(why)) => {
+                    map_moved = Some(why);
+                    false
+                }
+                Ok(crate::store::LaunchTargetCommit::Gone) => false,
+                Err(e) => {
+                    tracing::warn!(label, "recording the launch target failed: {e:#}");
+                    false
+                }
             }
         };
         let res = self.harness().launch_checked(launch, &mut before).await;
@@ -6423,6 +6424,7 @@ impl Wf {
                                 launch_id: p.launch_id.as_deref(),
                                 stage: Some(LaunchStage::Preparing),
                                 thread: Some(None),
+                                ..Default::default()
                             },
                             |_| None,
                             Some(&now),

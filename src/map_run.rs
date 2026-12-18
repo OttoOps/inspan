@@ -40,9 +40,6 @@ pub(crate) struct IntentScan {
     cursor: Option<String>,
     seen_cursors: HashSet<String>,
     checked_threads: HashSet<String>,
-    inconclusive: Option<String>,
-    first_total: Option<u64>,
-    prev_last_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -984,11 +981,12 @@ impl Wf {
                 None => (None, self.projects().await.unwrap_or_default()),
             },
         };
-        let before: Vec<(i64, RunState, u64, u32)> = self
-            .flow_runs()?
+        let before_runs = self.flow_runs()?;
+        let max_seq_before = before_runs.iter().map(|r| r.seq).max().unwrap_or(0);
+        let before: HashMap<JiraRef, (i64, RunState, u64, u32)> = before_runs
             .into_iter()
             .filter(FlowRun::holds)
-            .map(|r| (r.seq, r.state, r.control_epoch, r.approvals))
+            .filter_map(|r| r.map().map(|m| (m, (r.seq, r.state, r.control_epoch, r.approvals))))
             .collect();
         let epoch = self.map_refresh.epoch();
         let generation = self.store.next_map_refresh_gen().ok().filter(|g| *g > 0);
@@ -1009,36 +1007,59 @@ impl Wf {
         let runs = self.flow_runs()?;
         let target = RunTarget::Map { site: map.site.clone(), key: map.key.clone() };
         let existing = runs.iter().find(|r| r.holds() && r.map().as_ref() == Some(&map)).cloned();
-        if let Some(run) = &existing {
-            if let (Some(run_proj), Some(req_proj)) = (run.project.as_deref(), selected_project.as_deref())
-                && run_proj != req_proj
-            {
+        let prev = before.get(&map).copied();
+        if let Some((prev_seq, prev_state, prev_control, prev_approvals)) = prev {
+            let Some(run) = &existing else {
                 bail!(
-                    "flow run {} for {} is already pinned to T3 project {run_proj:?}, not {req_proj:?}",
-                    run.id(),
-                    map.key
+                    "flow run run-{prev_seq} for {target} was cancelled or finished while reading Jira; preview and \
+                     start it again"
+                );
+            };
+            if run.seq != prev_seq {
+                bail!(
+                    "flow run run-{prev_seq} for {target} was replaced by {} while reading Jira; preview and start it \
+                     again",
+                    run.id()
                 );
             }
-            let prev = before.iter().find(|(seq, ..)| *seq == run.seq).copied();
-            if let Some((_, prev_state, prev_control, _)) = prev
-                && (prev_state != run.state || prev_control != run.control_epoch)
-            {
+            if prev_state != run.state || prev_control != run.control_epoch {
                 bail!(
                     "flow run {} for {target} was paused, resumed, or changed while reading Jira; preview and start it \
                      again",
                     run.id()
                 );
             }
-            if prev.is_none() && run.control_epoch > 0 {
-                bail!("flow run {} for {target} changed while reading Jira; preview and start it again", run.id());
-            }
-            let was = prev.map(|(_, _, _, n)| n);
-            if was != Some(run.approvals) && run.membership.as_deref() != Some(fingerprint.as_str()) {
+            if prev_approvals != run.approvals && run.membership.as_deref() != Some(fingerprint.as_str()) {
                 bail!(
                     "another start approved a different membership for {target} while this one read Jira, so no run \
                      started; preview it again and start it with that preview's membership"
                 );
             }
+        } else if let Some(run) = &existing {
+            if run.control_epoch > 0 {
+                bail!("flow run {} for {target} changed while reading Jira; preview and start it again", run.id());
+            }
+            if run.membership.as_deref() != Some(fingerprint.as_str()) {
+                bail!(
+                    "another start approved a different membership for {target} while this one read Jira, so no run \
+                     started; preview it again and start it with that preview's membership"
+                );
+            }
+        } else if runs.iter().any(|r| r.map().as_ref() == Some(&map) && r.seq > max_seq_before) {
+            bail!(
+                "flow run for {target} was started and cancelled or finished while reading Jira; preview and start it \
+                 again"
+            );
+        }
+        if let Some(run) = &existing
+            && let (Some(run_proj), Some(req_proj)) = (run.project.as_deref(), selected_project.as_deref())
+            && run_proj != req_proj
+        {
+            bail!(
+                "flow run {} for {} is already pinned to T3 project {run_proj:?}, not {req_proj:?}",
+                run.id(),
+                map.key
+            );
         }
         let reused = existing.is_some();
         let observed = existing.as_ref().map(|r| (r.state, r.control_epoch, r.approvals, r.membership.clone()));
@@ -1119,7 +1140,12 @@ impl Wf {
             self.changed();
         }
         if !reused {
-            run.seq = self.store.flow_run_add(&serde_json::to_string(&run)?)?;
+            let Some(seq) = self.store.flow_run_add_map(&serde_json::to_string(&run)?, &map, max_seq_before)? else {
+                bail!(
+                    "flow run for {target} was started, cancelled, or changed while starting; preview and start it again"
+                );
+            };
+            run.seq = seq;
             self.flow_event(&format!("Flow run {} started for {target}: {} children", run.id(), run.jira.len()));
         } else {
             let Some((obs_state, obs_control, obs_approvals, obs_membership)) = observed else {
@@ -2094,20 +2120,11 @@ impl Wf {
         let mut scan =
             self.intent_scans.lock().unwrap_or_else(|e| e.into_inner()).remove(&intent.launch_id).unwrap_or_default();
         for _ in 0..10 {
-            let numeric_overlap = scan
-                .cursor
-                .as_deref()
-                .and_then(|c| c.parse::<u64>().ok())
-                .filter(|&off| off >= 1 && scan.prev_last_id.is_some());
-            let query_cursor = match numeric_overlap {
-                Some(off) => Some((off - 1).to_string()),
-                None => scan.cursor.clone(),
-            };
             let query = ListThreads {
                 project_id: intent.project.clone(),
                 statuses: Vec::new(),
                 limit: Some(100),
-                cursor: query_cursor,
+                cursor: scan.cursor.clone(),
                 include_subagents: false,
             };
             let page = match self.harness().list_threads(&query).await {
@@ -2135,38 +2152,7 @@ impl Wf {
                     return IntentCheck::Pending;
                 }
             };
-            let Some(page_total) = page.total else {
-                tracing::warn!(
-                    key = %member.key,
-                    "flow: T3 thread list omitted total while recovering {}, holding intent",
-                    member.key
-                );
-                return IntentCheck::Pending;
-            };
-            if let Some(first_total) = scan.first_total {
-                if page_total != first_total {
-                    tracing::warn!(
-                        key = %member.key,
-                        "flow: T3 thread list total changed during recovery scan ({first_total} -> {page_total}), restarting next pass"
-                    );
-                    return IntentCheck::Pending;
-                }
-            } else {
-                scan.first_total = Some(page_total);
-            }
-            let items = if numeric_overlap.is_some() {
-                if page.items.first().map(|t| t.id.as_str()) != scan.prev_last_id.as_deref() {
-                    tracing::warn!(
-                        key = %member.key,
-                        "flow: T3 thread list shifted during recovery scan, restarting next pass"
-                    );
-                    return IntentCheck::Pending;
-                }
-                &page.items[1..]
-            } else {
-                &page.items[..]
-            };
-            for th in items {
+            for th in &page.items {
                 if known_other.contains(&th.id) || scan.checked_threads.contains(&th.id) {
                     continue;
                 }
@@ -2205,7 +2191,6 @@ impl Wf {
                             th.id,
                             member.key
                         );
-                        scan.inconclusive.get_or_insert_with(|| e.to_string());
                     }
                 }
             }
@@ -2220,13 +2205,11 @@ impl Wf {
                     if non_advancing || !scan.seen_cursors.insert(next.clone()) {
                         return IntentCheck::Pending;
                     }
-                    if let Some(last) = page.items.last() {
-                        scan.prev_last_id = Some(last.id.clone());
-                    }
                     scan.cursor = Some(next);
                 }
                 None => {
-                    return if scan.inconclusive.is_some() { IntentCheck::Pending } else { IntentCheck::Absent };
+                    self.intent_scans.lock().unwrap_or_else(|e| e.into_inner()).remove(&intent.launch_id);
+                    return IntentCheck::Pending;
                 }
             }
         }

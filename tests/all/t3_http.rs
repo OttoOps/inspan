@@ -135,6 +135,14 @@ async fn mcp(State(s): State<S>, headers: HeaderMap, Json(body): Json<Value>) ->
                     "structuredContent": {"status": "rejected", "error": "rejected Bearer tok-2"},
                     "content": []
                 }),
+                "t3_thread_launch" => json!({
+                    "structuredContent": {
+                        "threadId": "mcp:launch:after-401",
+                        "link": "t3-thread://after-401",
+                        "status": "running",
+                    },
+                    "content": []
+                }),
                 "text" => json!({"content": [{"type": "text", "text": "{\"n\": 2}"}]}),
                 _ => json!({"structuredContent": {"echo": body["params"]}, "content": []}),
             };
@@ -758,4 +766,149 @@ async fn t3_redirects_are_not_followed() {
     let err = t3.call("echo", json!({})).await.unwrap_err();
     assert!(err.message().contains("HTTP 307"), "{}", err.message());
     assert_eq!(*hits.lock().unwrap(), 0, "inspan followed T3's redirect with its bearer");
+}
+
+#[tokio::test]
+async fn checked_map_launch_succeeds_across_http_401_reauth() {
+    use inspan::board::BOARD;
+    use inspan::config::LinkParams;
+    use inspan::fake::{FakeDesktop, FakeGitHub, FakeGitLab, FakeRemotes, FakeTailscale};
+    use inspan::harness::{Launch, ModelSelection, Place};
+    use inspan::store::{Identity, LaunchStage, MapLaunchGuard, Pending, PendingLaunch};
+
+    if std::env::var_os("INSPAN_T3_HTTP_CHILD").is_none() {
+        let home = tempfile::tempdir().unwrap();
+        let log = home.path().join("t3.log");
+        let bin = std::path::PathBuf::from(env!("CARGO_BIN_EXE_inspan-fake-mcp"));
+        let out = tokio::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "t3_http::checked_map_launch_succeeds_across_http_401_reauth", "--nocapture"])
+            .env("INSPAN_T3_HTTP_CHILD", "1")
+            .env("FAKE_T3_LOG", &log)
+            .env("FAKE_T3_SESSIONS", "[]")
+            .env("T3CODE_HOME", home.path())
+            .env("HOME", home.path())
+            .env("INSPAN_T3_BIN", &bin)
+            .env_remove("INSPAN_T3_ORIGIN")
+            .output()
+            .await
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success() && stdout.contains("1 passed"), "{stdout}{stderr}");
+        return;
+    }
+    let port = t3_runtime_on_free_port();
+    let home = std::path::PathBuf::from(std::env::var_os("T3CODE_HOME").unwrap());
+    let store = Arc::new(Store::open(&home.join("state")).unwrap());
+    let t3 = Arc::new(HttpT3::new(store.clone(), Arc::new(SystemClock)));
+    let app = inspan::app::App::with_forges(
+        inspan::config::Config::default(),
+        store.clone(),
+        t3.clone(),
+        Arc::new(SystemClock),
+        Arc::new(FakeRemotes::default()),
+        Arc::new(FakeGitHub::default()),
+        Arc::new(FakeGitLab::default()),
+        Arc::new(FakeDesktop::default()),
+        Arc::new(FakeTailscale::default()),
+    );
+    let state: S = Arc::new(Mutex::new(Fake::default()));
+    let router = Router::new()
+        .route("/oauth/mcp/register", post(register))
+        .route("/oauth/mcp/decision", post(decision))
+        .route("/oauth/mcp/token", post(token))
+        .route("/mcp", post(mcp))
+        .with_state(state.clone());
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.unwrap();
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+    // Warm up session with tok-1 so the 401 happens on the actual t3_thread_launch POST right after before() commits.
+    t3.call("echo", json!({})).await.unwrap();
+    let ns1 = t3.session_id().expect("tok-1 session namespace");
+    assert_eq!(state.lock().unwrap().issued, ["tok-1"]);
+    state.lock().unwrap().rejected.push("tok-1".into());
+
+    let site = "jira.acme.example";
+    let url = format!("https://{site}/browse/PROJ-2");
+    let seq = store
+        .flow_run_add(
+            &json!({
+                "target": {"kind": "map", "site": site, "key": "PROJ-1"},
+                "members": [],
+                "jira": [{
+                    "site": site,
+                    "key": "PROJ-2",
+                    "url": url,
+                    "intent": {
+                        "launchId": "lid-401",
+                        "clientRequestId": "req-401",
+                        "at": "2026-12-17T00:00:00Z",
+                        "dispatched": false,
+                    }
+                }],
+                "slots": 2,
+                "state": "active",
+                "startedAt": "2026-12-17T00:00:00Z",
+                "updatedAt": "2026-12-17T00:00:00Z"
+            })
+            .to_string(),
+        )
+        .unwrap();
+    let guard = MapLaunchGuard {
+        run_seq: seq,
+        control_epoch: 0,
+        child_site: site.into(),
+        child_key: "PROJ-2".into(),
+        intent_launch_id: "lid-401".into(),
+    };
+    let req = serde_json::to_value(Launch {
+        place: Place::Project("p1".into()),
+        title: "PROJ-2: Test".into(),
+        model: ModelSelection { instance_id: "codex".into(), model: "gpt-5".into(), options: Vec::new() },
+        message: Some("hi".into()),
+        runtime_mode: None,
+        interaction_mode: None,
+        client_request_id: Some("req-401".into()),
+    })
+    .unwrap();
+    let row = Pending {
+        parent: BOARD.into(),
+        label: "PROJ-2".into(),
+        role: "ticket".into(),
+        params: LinkParams { down: 45, miss: 2, stall: 240 },
+        at: "2026-12-17T00:00:01Z".into(),
+        reported: false,
+        thread: None,
+        link: None,
+        project: Some("p1".into()),
+        identity: Identity { issue: Some(url), ..Default::default() },
+        brief: None,
+        nudged: None,
+        unlinked: false,
+        launch: PendingLaunch {
+            stage: Some(LaunchStage::Dispatching),
+            awaiting_post: true,
+            client_request_id: Some("req-401".into()),
+            request: Some(req),
+            map_run: Some(guard),
+            ..Default::default()
+        },
+        launch_id: Some("lid-401".into()),
+        profile: None,
+    };
+    store.pending_put(&row).unwrap();
+
+    app.wf.resume_launches().await.unwrap();
+
+    assert_eq!(state.lock().unwrap().issued, ["tok-1", "tok-2"], "first POST must trigger HTTP 401 reauth");
+    let ns2 = t3.session_id().expect("tok-2 session namespace");
+    assert_ne!(ns1, ns2);
+    let after = store.pending_all().unwrap().into_iter().find(|p| p.label == "PROJ-2").unwrap();
+    assert_eq!(after.thread.as_deref(), Some("mcp:launch:after-401"));
+    assert_eq!(after.launch.stage, Some(LaunchStage::AwaitingJoin));
+    assert!(!after.launch.awaiting_post);
+    let run: Value = serde_json::from_str(&store.flow_run_get(seq).unwrap().unwrap()).unwrap();
+    assert_eq!(run["jira"][0]["launched"], true, "{run:#}");
+    assert_eq!(run["jira"][0]["thread"], "mcp:launch:after-401", "{run:#}");
+    assert!(run["jira"][0].get("intent").is_none(), "{run:#}");
 }

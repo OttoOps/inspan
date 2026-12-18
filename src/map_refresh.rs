@@ -770,9 +770,7 @@ impl Wf {
         match self.flow_runs() {
             Ok(runs) => {
                 self.forget_map_reads(&runs);
-                let active_maps: Vec<i64> =
-                    runs.iter().filter(|r| r.state == RunState::Active && r.map().is_some()).map(|r| r.seq).collect();
-                let _ = self.store.map_refresh_retain(&active_maps);
+                let _ = self.store.map_refresh_prune_inactive();
                 if let Ok(rows) = self.store.map_refresh_all() {
                     self.map_refresh.hydrate(&runs, &rows, self.clock.now().as_second());
                 }
