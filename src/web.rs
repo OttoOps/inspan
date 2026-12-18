@@ -16,7 +16,9 @@ use serde_json::{Value, json};
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 
 use crate::app::App;
-use crate::board::{CardRef, LaunchArgs, ModelSettingBody, T3Unreachable, parse_issue, parse_launch_issue};
+use crate::board::{
+    CardRef, Issue, LaunchArgs, ModelSettingBody, T3Unreachable, Tracker, parse_issue, parse_launch_issue,
+};
 use crate::board_layouts::{LayoutDeleted, LayoutError, MAX_BODY_BYTES as LAYOUT_BODY_LIMIT};
 use crate::board_overrides::{ProjectModelBody, ProjectModelClearBody, RepoModelBody, RepoModelClearBody};
 use crate::board_theme_sessions::{SessionError, ThemeTurnBody};
@@ -1208,9 +1210,23 @@ async fn launch(State(web): State<Web>, raw: Bytes) -> Response {
 
 async fn launch_line(web: &Web, e: &LaunchEntry) -> Option<Value> {
     let wf = &web.app.wf;
-    let canonical = parse_issue(&e.issue).is_none().then(|| parse_launch_issue(&e.issue)).flatten().map(|i| i.slug());
+    let parsed_launch = parse_launch_issue(&e.issue);
+    let canonical = parse_issue(&e.issue).is_none().then(|| parsed_launch.as_ref().map(Issue::slug)).flatten();
     let line = canonical.as_deref().unwrap_or(&e.issue);
-    let (issue, project, resolution) = if e.project.is_some() || (e.answer.is_none() && parse_issue(line).is_some()) {
+    let (issue, project, resolution) = if let Some(jira) = parsed_launch.filter(|i| i.tracker == Tracker::Jira) {
+        match wf.resolve_jira_launch(&jira, e.project.as_deref(), e.answer.as_deref()).await {
+            Ok(LaunchLine::Resolved { issue, project }) => (issue, Some(project), "ref"),
+            Ok(LaunchLine::Clarify { question, options }) => return Some(launch_line::clarify(&question, &options)),
+            Ok(LaunchLine::Unresolved(reason)) => {
+                return Some(json!({"ok": false, "resolution": "unresolved", "error": reason}));
+            }
+            Ok(LaunchLine::Model) => return None,
+            Err(err) => {
+                let error = web.app.t3.redact(format!("{err:#}"));
+                return Some(json!({"ok": false, "resolution": "ref", "error": error}));
+            }
+        }
+    } else if e.project.is_some() || (e.answer.is_none() && parse_issue(line).is_some()) {
         (line.to_string(), e.project.clone(), "ref")
     } else {
         match wf.resolve_launch_line(line, e.answer.as_deref()).await {
@@ -1592,12 +1608,6 @@ async fn post_flow_run_preview(State(web): State<Web>, raw: Bytes) -> Response {
         Ok(b) => b,
         Err(e) => return error(StatusCode::BAD_REQUEST, e),
     };
-    if b.epic.as_deref().is_some_and(crate::map_preview::is_jira_map) {
-        return error(
-            StatusCode::BAD_REQUEST,
-            "the board API previews GitHub runs only; preview a Jira map with wf.flow.preview",
-        );
-    }
     match web.app.wf.run_preview(b).await {
         Ok(res) => match serde_json::to_value(res) {
             Ok(v) => json_ok(StatusCode::OK, web.app.redact_value(v)),
@@ -1612,12 +1622,6 @@ async fn post_flow_run_start(State(web): State<Web>, raw: Bytes) -> Response {
         Ok(b) => b,
         Err(e) => return error(StatusCode::BAD_REQUEST, e),
     };
-    if b.epic.as_deref().is_some_and(crate::map_preview::is_jira_map) {
-        return error(
-            StatusCode::BAD_REQUEST,
-            "the board API starts GitHub runs only; start a Jira map with wf.flow.start",
-        );
-    }
     match web.app.wf.run_start(b).await {
         Ok(v) => json_ok(StatusCode::OK, web.app.redact_value(v)),
         Err(e) => failed(&web.app, e),

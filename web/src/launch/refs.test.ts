@@ -145,6 +145,23 @@ describe("projects", () => {
     ]);
     expect(opts.map((o) => o.label)).toEqual(["Choose a project...", "Gears", "widgets (a)", "Widgets (b)"]);
   });
+
+  it("treats duplicate project titles matching a Jira mapping as ambiguous", () => {
+    const d = models({
+      projects: [
+        { id: "p-a", title: "Widgets", remote: { host: "github.com", path: "acme/widgets" } },
+        { id: "p-b", title: "widgets", remote: { host: "github.com", path: "other/widgets" } },
+      ],
+      trackers: { jira: { PROJ: "Widgets" }, hosts: { "jira.acme.example": "Widgets" } },
+    });
+    expect(resolveIssueProject(parseIssueRef("PROJ-1")!, d)).toBeNull();
+    expect(resolveIssueProject(parseIssueRef("https://jira.acme.example/browse/proj-1")!, d)).toBeNull();
+    expect(shorthandProject("PROJ#1", d)).toBeNull();
+    expect(unresolvedRefs(["PrOj-1", "https://jira.acme.example/browse/proj-1"], new Map(), d).map((x) => x.raw)).toEqual([
+      "PrOj-1",
+      "https://jira.acme.example/browse/proj-1",
+    ]);
+  });
 });
 
 describe("matchOverrides", () => {

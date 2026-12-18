@@ -52,4 +52,40 @@ describe("run outcome", () => {
     const pick = { picked: [{ label: "widgets#1", url: "https://github.com/beta/widgets/issues/1", run: "r1", error: "T3 is not reachable" }, { label: "widgets#1", url: "https://github.com/acme/widgets/issues/1", run: "r1", launched: { ok: true } }] };
     expect(outcomeOf(prev(), { run: { id: "r1", members: [member(1), member(2)] }, preview: prev(), pick }).lines).toEqual(["beta/widgets#1 could not launch: T3 is not reachable."]);
   });
+
+  it("summarizes a Jira map run start and reports child changes and launch errors", () => {
+    const site = "jira.acme.example/jira";
+    const base = "https://jira.acme.example/jira/browse";
+    const me = (key: string, status: string, why = "") => ({ site, key, url: `${base}/${key}`, title: `Ticket ${key}`, status, why });
+    const shown = {
+      target: { kind: "jiraMap" as const, site, key: "PROJ-1", url: `${base}/PROJ-1` },
+      membership: "sha256:abc",
+      verdict: "complete" as const,
+      read: { verdict: "complete" as const },
+      search: { verdict: "complete" as const },
+      slots: 2,
+      free: 2,
+      start: [me("PROJ-2", "start", "Starts now")],
+      wait: [me("PROJ-3", "waiting", "Waits on PROJ-2")],
+      skipped: [],
+      problems: [],
+    };
+    const clean = outcomeOf(shown, {
+      run: { id: "run-1", members: [], jira: [{ site, key: "PROJ-2" }, { site, key: "PROJ-3" }] },
+      preview: shown,
+      pick: { picked: [{ label: "PROJ-2", run: "run-1", launched: { ok: true } }] },
+    });
+    expect(clean).toEqual({ id: "run-1", members: 2, lines: [] });
+    expect(partial(clean)).toBe(false);
+
+    const failed = outcomeOf(shown, {
+      run: { id: "run-1", members: [], jira: [{ site, key: "PROJ-2" }, { site, key: "PROJ-3" }] },
+      preview: { ...shown, start: [], wait: [me("PROJ-2", "ready", "Waits for a free run slot"), me("PROJ-3", "waiting", "Waits on PROJ-2")] },
+      pick: { picked: [{ label: "PROJ-2", run: "run-1", error: "T3 is down" }] },
+    });
+    expect(failed.lines).toEqual([
+      "The flow changed after the preview: PROJ-2 now waits instead of starting (Waits for a free run slot).",
+      "PROJ-2 could not launch: T3 is down.",
+    ]);
+  });
 });

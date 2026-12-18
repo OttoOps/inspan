@@ -11,8 +11,8 @@ use crate::flow::{
     ReadScope, WARN_CYCLE, canonicalize_repo, conflicts_with_any, node_key,
 };
 use crate::jira::JiraRef;
-use crate::map_preview::{MapPreview, is_jira_map};
-use crate::map_run::{MapMember, RunMap};
+use crate::map_preview::{MapPreview, is_jira_map, ticket_ref};
+use crate::map_run::{MapMember, RunMap, map_incomplete_why};
 use crate::store::{Link, Tell};
 use crate::wf::Wf;
 
@@ -308,6 +308,7 @@ pub struct RunView {
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct RunPreview {
     pub target: RunTarget,
@@ -320,6 +321,7 @@ pub struct RunPreview {
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(untagged)]
 pub enum Preview {
     Run(RunPreview),
@@ -359,6 +361,15 @@ pub(crate) struct ActiveRuns<'a> {
 #[serde(rename_all = "camelCase")]
 pub struct RunCard {
     pub epic: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub site: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub membership: Option<String>,
 }
 
 #[derive(Default)]
@@ -388,6 +399,14 @@ pub(crate) const EPIC_GATE: &str = "epic_run";
 struct EpicOffer {
     epic: String,
     body: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    site: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    membership: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    options: Option<Vec<String>>,
 }
 
 pub(crate) fn epic_run_offer(label: &str, url: &str, p: &RunPreview) -> Result<Value> {
@@ -400,11 +419,51 @@ pub(crate) fn epic_run_offer(label: &str, url: &str, p: &RunPreview) -> Result<V
         p.wait.len(),
         p.skipped.len()
     );
-    Ok(serde_json::to_value(EpicOffer { epic: epic.clone(), body })?)
+    Ok(serde_json::to_value(EpicOffer {
+        epic: epic.clone(),
+        body,
+        site: None,
+        key: None,
+        membership: None,
+        options: None,
+    })?)
+}
+
+pub(crate) fn map_run_offer(label: &str, p: &MapPreview, complete: bool) -> Result<Value> {
+    let url = p.target.url.clone();
+    let (body, membership, options) = if complete {
+        let total = p.start.len() + p.wait.len();
+        let word = if total == 1 { "child" } else { "children" };
+        let body = format!(
+            "**ACTION NEEDED:** start a flow run over the {total} {word} of {label} ({} start now, {} wait, \
+             {} skipped), or split it into serial PRs, here: {url}",
+            p.start.len(),
+            p.wait.len(),
+            p.skipped.len()
+        );
+        (body, Some(p.membership.clone()), None)
+    } else {
+        let why = map_incomplete_why(p);
+        let body = format!(
+            "**ACTION NEEDED:** Jira map {label} was read only in part ({why}); preview and retry the run once Jira \
+             answers in full, or split it into serial PRs, here: {url}"
+        );
+        (body, None, Some(vec![SPLIT_SERIALLY.to_string()]))
+    };
+    Ok(serde_json::to_value(EpicOffer {
+        epic: url,
+        body,
+        site: Some(p.target.site.clone()),
+        key: Some(p.target.key.clone()),
+        membership,
+        options,
+    })?)
 }
 
 pub(crate) enum EpicLaunch {
     Offer(Box<RunPreview>),
+    MapOffer { preview: Box<MapPreview>, complete: bool },
+    MapUnread(String),
     Running(String),
 }
 
@@ -2033,8 +2092,16 @@ impl Wf {
             return Ok(());
         }
         let offer: EpicOffer = serde_json::from_str(&raw)?;
-        let want = self.epic_canon_key(&offer.epic)?;
-        let open = self.flow_runs()?.iter().any(|r| r.holds() && self.run_on_epic(r, &want));
+        let open = match (&offer.site, &offer.key) {
+            (Some(site), Some(key)) => {
+                let map = ticket_ref(&JiraRef { site: site.clone(), key: key.clone() });
+                self.flow_runs()?.iter().any(|r| r.holds() && r.map().as_ref() == Some(&map))
+            }
+            _ => {
+                let want = self.epic_canon_key(&offer.epic)?;
+                self.flow_runs()?.iter().any(|r| r.holds() && self.run_on_epic(r, &want))
+            }
+        };
         let raised = self.cards()?.iter().any(|c| c.run.is_some() && c.ticket.as_deref() == Some(ln.child.as_str()));
         if !open && !raised {
             self.raise_epic_card(ln.clone(), &offer)?;
@@ -2121,8 +2188,15 @@ impl Wf {
     }
 
     fn raise_epic_card(&self, mut ln: Link, offer: &EpicOffer) -> Result<String> {
-        let data = json!({"kind": "gate", "ticket": ln.child, "handle": null, "options": [START_RUN, SPLIT_SERIALLY],
-                          "pr": null, "run": RunCard { epic: offer.epic.clone() }});
+        let options = offer.options.clone().unwrap_or_else(|| vec![START_RUN.to_string(), SPLIT_SERIALLY.to_string()]);
+        let run = RunCard {
+            epic: offer.epic.clone(),
+            site: offer.site.clone(),
+            key: offer.key.clone(),
+            membership: offer.membership.clone(),
+        };
+        let data = json!({"kind": "gate", "ticket": ln.child, "handle": null, "options": options,
+                          "pr": null, "run": run});
         let id =
             self.alloc_waiting(BOARD, &card_text(&offer.body), Some(ln.label.clone()), ln.link.clone(), Some(&data))?;
         ln.gate = Some(EPIC_GATE.to_string());
@@ -2132,7 +2206,7 @@ impl Wf {
         Ok(id)
     }
 
-    fn epic_flow(&self) -> Option<FlowConfig> {
+    pub(crate) fn epic_flow(&self) -> Option<FlowConfig> {
         self.config().flow.clone().filter(|c| c.queue_enabled() && c.launch != Launch::Off)
     }
 
@@ -2492,10 +2566,7 @@ impl Wf {
         if let RunTarget::Epic { epic } = &target
             && is_jira_map(epic)
         {
-            if card.is_some() {
-                bail!("a Jira map run starts from wf.flow.start, not from a run card");
-            }
-            return self.map_start(epic, args.slots, args.membership.as_deref()).await;
+            return self.map_start(epic, args.slots, args.membership.as_deref(), card).await;
         }
         if args.membership.is_some() {
             bail!("membership applies only to a Jira map run");

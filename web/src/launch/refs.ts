@@ -178,8 +178,11 @@ function mapValueCI(map: Record<string, string> | null | undefined, key: string 
 function pickProject(projects: readonly T3Project[], wanted: string | null): T3Project | null {
   const w = (wanted ?? "").trim();
   if (!w) return null;
+  const byId = projects.find((p) => p.id === w);
+  if (byId) return byId;
   const wl = w.toLowerCase();
-  return projects.find((p) => p.id === w) ?? projects.find((p) => !!p.title && p.title.toLowerCase() === wl) ?? null;
+  const byTitle = projects.filter((p) => !!p.title && p.title.toLowerCase() === wl);
+  return byTitle.length === 1 ? byTitle[0]! : null;
 }
 
 export function shorthandProject(raw: string, d: ModelsView | null, aliases: readonly RepoOverride[] | null = d?.repoOverrides ?? null): T3Project | null {
@@ -194,8 +197,15 @@ export function shorthandProject(raw: string, d: ModelsView | null, aliases: rea
   for (const o of aliases ?? []) {
     if (o.projectId && sameRepo(o.repo) && !hits.has(o.projectId)) hits.set(o.projectId, projects.find((p) => p.id === o.projectId) ?? { id: o.projectId });
   }
-  const jira = pickProject(projects, mapValueCI(d.trackers?.jira, name));
-  if (jira) hits.set(jira.id, jira);
+  const jiraTarget = mapValueCI(d.trackers?.jira, name)?.trim();
+  if (jiraTarget) {
+    const byId = projects.find((p) => p.id === jiraTarget);
+    if (byId) hits.set(byId.id, byId);
+    else {
+      const wl = jiraTarget.toLowerCase();
+      for (const p of projects) if (p.title && p.title.toLowerCase() === wl) hits.set(p.id, p);
+    }
+  }
   return hits.size === 1 ? [...hits.values()][0]! : null;
 }
 

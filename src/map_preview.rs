@@ -4,7 +4,7 @@ use anyhow::Result;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::board::{BOARD, Tracker, jira_origin, parse_launch_issue};
+use crate::board::{BOARD, Own, Tracker, jira_origin, parse_launch_issue};
 use crate::flow::OPT_IN_RUNNING;
 use crate::flow_git::{TargetPath, clean_exact_repo_path, normalize_repo_path, overlap_paths};
 use crate::flow_run::{RUN_CONFLICT_WHY, RUN_READY, RUN_SKIPPED, RUN_STALLED, RUN_START, RUN_WAITING, STALLED_WHY};
@@ -21,6 +21,7 @@ pub fn is_jira_map(raw: &str) -> bool {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(tag = "kind", rename = "jiraMap")]
 pub struct MapTarget {
     pub site: String,
@@ -29,33 +30,40 @@ pub struct MapTarget {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct MapEntry {
     pub site: String,
     pub key: String,
     pub url: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub title: Option<String>,
     pub status: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub reason: Option<&'static str>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub on: Vec<String>,
     pub why: String,
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct MapPreview {
     pub target: MapTarget,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub summary: Option<String>,
     pub membership: String,
     pub verdict: Verdict,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub detail: Option<String>,
     pub read: Reading,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub search: Option<Reading>,
     pub slots: usize,
     pub free: usize,
@@ -395,7 +403,7 @@ impl Wf {
         let own = runs.iter().find(|r| r.holds() && r.map().as_ref() == Some(&map));
         let slots = own.map_or(slots, |r| r.slots);
         let (open_links, pending) = self.store.open_links_and_pending()?;
-        let cap_free = self.map_cap_free(&map, &runs, &open_links, &pending).await?;
+        let cap_free = self.map_cap_free(&map, &runs, &open_links, &pending, Own::default()).await?;
         let snapshot = Snapshot { runs: &runs, open_links: &open_links, pending: &pending };
         let (plan, free) = self.plan_map_in(&graph, own, slots, cap_free, &snapshot, cfg.serialize_file_conflicts);
         Ok(map_preview_of(graph, map, slots, free, plan))

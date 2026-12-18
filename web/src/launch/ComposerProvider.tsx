@@ -154,6 +154,9 @@ export function launchSaid(results: readonly LaunchResult[]): { ok: string; bad:
   const asked = results.filter((x) => x.resolution === "clarify");
   const ok = [
     good.length ? `Launched ${good.map((x) => x.label).join(", ")}.` : "",
+    ...good
+      .filter((x) => x.epicRun?.unread?.trim())
+      .map((x) => `${x.label || x.issue} launched as a plain ticket: ${x.epicRun!.unread!.trim().replace(/\.+$/, "")}.`),
     ...sent.map((x) => `${unconfirmedText(x)}.`),
     resolving.length ? `Resolving ${resolving.map((x) => x.issue).join(", ")} with the board model.` : "",
     ...asked.map((x) => `${x.issue}: ${x.question}`),

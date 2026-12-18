@@ -1543,3 +1543,62 @@ describe("Overlapping launches", () => {
     expect(lines()).toEqual(["# Launch results", "inspan is restarting", "# Earlier launches", "widgets issue 9"]);
   });
 });
+
+describe("Jira maps, plain Jira tickets and GitHub epics in Launch", () => {
+  const SITE = "jira.acme.example/jira";
+  const URL = "https://jira.acme.example/jira/browse/PROJ-1";
+
+  it("asks for a project when Jira routing is ambiguous across duplicate project titles", async () => {
+    const user = userEvent.setup();
+    const launch = vi.fn(async () => ({
+      results: [{ issue: "PROJ-1", ok: true, label: "PROJ-1", link: THREAD, resolution: "ref" }],
+    }));
+    const models = vi.fn(async () => ({
+      ...MODELS,
+      projects: [
+        { id: "p-a", title: "Widgets", remote: { host: "github.com", path: "acme/widgets" } },
+        { id: "p-b", title: "widgets", remote: { host: "github.com", path: "other/widgets" } },
+      ],
+      trackers: { jira: { PROJ: "Widgets" }, jiraSites: { PROJ: SITE } },
+    }));
+    await setup({ launch, models });
+    await user.click(top("launch"));
+    await user.type(issues(), "PrOj-1");
+    expect(screen.getByText("Choose a T3 project")).toBeInTheDocument();
+    await user.click(go());
+    expect(launch).not.toHaveBeenCalled();
+    expect(within(drawer()).getByText("Choose a project for PROJ-1 before launching.")).toBeInTheDocument();
+    const pick = screen.getByRole("combobox", { name: "Project for PROJ-1" });
+    await user.selectOptions(pick, "p-b");
+    await user.click(go());
+    expect(launch).toHaveBeenCalledWith([{ issue: "PROJ-1", project: "p-b" }]);
+  });
+
+  it("launches a Jira map from mixed-case key or browse URL, a plain Jira ticket, an unreadable Jira ticket with reason, and a GitHub epic", async () => {
+    const user = userEvent.setup();
+    const launch = vi.fn(async (): Promise<LaunchResults> => ({
+      results: [
+        { issue: "PROJ-1", ok: true, label: "PROJ-1", link: THREAD, resolution: "ref", epicRun: { card: "c1", preview: { target: { kind: "jiraMap", site: SITE, key: "PROJ-1", url: URL } } } },
+        { issue: URL, ok: true, label: "PROJ-1", link: THREAD, resolution: "ref", epicRun: { card: "c2", preview: { target: { kind: "jiraMap", site: SITE, key: "PROJ-1", url: URL } } } },
+        { issue: "PROJ-50", ok: true, label: "PROJ-50", link: THREAD, resolution: "ref" },
+        { issue: "PROJ-99", ok: true, label: "PROJ-99", link: THREAD, resolution: "ref", epicRun: { unread: "jira.acme.example/jira has no PROJ-99" } },
+        { issue: "acme/widgets#10", ok: true, label: "widgets#10", link: THREAD, resolution: "ref", epicRun: { card: "c3", preview: { target: { kind: "epic", epic: "acme/widgets#10" } } } },
+      ],
+    }));
+    const models = vi.fn(async () => ({
+      ...MODELS,
+      trackers: { jira: { PROJ: "p-widgets" }, jiraSites: { PROJ: SITE } },
+    }));
+    await setup({ launch, models });
+    await user.click(top("launch"));
+    await user.type(issues(), `PrOj-1{Enter}${URL}{Enter}PROJ-50{Enter}PROJ-99{Enter}acme/widgets#10`);
+    await user.click(go());
+    expect(launch).toHaveBeenCalledWith(["PROJ-1", URL, "PROJ-50", "PROJ-99", "acme/widgets#10"]);
+    const out = await screen.findByRole("list", { name: "Launch results" });
+    expect(out).toHaveTextContent("Launched PROJ-1");
+    expect(out).toHaveTextContent("Launched PROJ-50");
+    expect(out).toHaveTextContent("Launched PROJ-99");
+    expect(out).toHaveTextContent("Launched as a plain ticket; could not read Jira map (jira.acme.example/jira has no PROJ-99).");
+    expect(out).toHaveTextContent("Launched widgets#10");
+  });
+});

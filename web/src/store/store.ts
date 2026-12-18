@@ -22,9 +22,9 @@ import {
   type ModelsView,
   type PoolsReply,
   type OptInReply,
+  type FlowRunPreview,
   type RunAct,
   type RunAsk,
-  type RunPreview,
   type RunReply,
   type RunStartReply,
   type SyncReply,
@@ -292,7 +292,7 @@ export interface BoardStore {
   editIssue(edit: IssueEdit): Promise<IssueEditReply | null>;
   optIn(issue: string, on: boolean): Promise<OptInReply | null>;
   bulkFlow(args: BulkFlowArgs): Promise<BulkFlowResponse | null>;
-  runPreview(ask: RunAsk): Promise<RunPreview>;
+  runPreview(ask: RunAsk): Promise<FlowRunPreview>;
   runStart(ask: RunAsk): Promise<RunStartReply>;
   refreshLayouts(): Promise<void>;
   answerCard(card: PlacedCard, text: string): Promise<UndoOutcome> | null;
