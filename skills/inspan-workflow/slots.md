@@ -27,6 +27,8 @@ only the slot it needs, right before it uses it, through `execute` (or
 | ticket, choosing delivery stages and gates | `await wf.slot("delivery", { files? })` |
 | ticket or overseer, launching a thread | `await wf.slot("models", { repo?, profile? })` |
 | ticket, showing a profile under the split | `await wf.slot("passes", { profile })` |
+| ticket, showing the split for approval | `await wf.split({ prs, settings, approval })` |
+| ticket, after each worker launch | `await wf.split.launched({ plan, pr, thread, pick? })` |
 | worker, before opening the PR | `await wf.slot("review", { files })` |
 | worker, publishing | `await wf.slot("passes")` |
 | any role, a command fails | `await wf.renewal({ output, repo? })` |
@@ -77,6 +79,22 @@ default. Tell the user once per run at the root: "No T3 workflow config yet,
 so every slot uses its default. Run the `inspan-setup` skill to pick a
 reviewer, passes, delivery and models." A ticket with a parent sends that
 line up as a note.
+
+### The split plan
+
+`wf.split` resolves the slots for a whole split at once, for the approval
+the user gives: each PR's worker, reviewer, review and passes through its
+work profile, the delivery stages for its files, and the ticket's running
+model read from T3. Each model carries what selected it (`one-off request
+(this launch only)`, `profile <name> (...)`, `repo setting (...)`, `user
+setting`, `default`), `fallback` when a choice could not apply and why, and
+`detail` naming who picks a deferred choice and when, such as the review
+skill's own default or a reviewer chain that waits for the worker's model
+family. A pool stays a pool in the plan: the account is picked at launch,
+never earlier. `wf.split.launched` then compares each launched worker with
+the plan, including the pool's pick, the accounts it skipped and their
+reserve, and lists each difference. The plan and its launches show on the
+board and in the ticket's thread; issue and PR comments never carry them.
 
 ### A pool on a model slot
 

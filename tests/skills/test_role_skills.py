@@ -148,6 +148,36 @@ def section(text, heading):
     return text[start:start + len(heading) + nxt.start()] if nxt else text[start:]
 
 
+class SplitPlanTests(unittest.TestCase):
+    ticket = (SKILLS / "inspan-ticket" / "SKILL.md").read_text()
+    slots = (SKILLS / "inspan-workflow" / "slots.md").read_text()
+    catalog = (ROOT / "src" / "catalog.rs").read_text()
+
+    def test_the_ticket_resolves_its_split_and_binds_it_to_the_approval_gate(self):
+        split = " ".join(section(self.ticket, "## 2. Read the work and split it").split())
+        self.assertIn("const split = await wf.split({", split)
+        self.assertIn("{ value, inferred: true }", split)
+        self.assertIn("never picks a pool account", split)
+        self.assertIn('wf.send({ kind: "gate", gate: "split", body, options, plan: split.id })', split)
+        self.assertLess(split.index("wf.split({"), split.index("plan: split.id"))
+        self.assertIn("never the models, instances, pools or accounts", split)
+
+    def test_each_launch_is_checked_against_the_plan_and_kept_out_of_comments(self):
+        launch = " ".join(section(self.ticket, "## 3. Launch a worker").split())
+        self.assertIn("wf.split.launched({ plan: split.id, pr: n, thread: <threadId>, pick:", launch)
+        self.assertIn('wf.send({ kind: "note", body: r.line })', launch)
+        self.assertIn("keep it out of issue and PR comments", launch)
+        self.assertLess(launch.index("wf.picked"), launch.index("wf.split.launched"))
+
+    def test_the_skills_name_calls_the_service_offers(self):
+        for name in ('"wf.split"', '"wf.split.launched"'):
+            self.assertIn(name, self.catalog)
+        self.assertIn("plan?: string", self.catalog)
+        self.assertIn("`await wf.split({ prs, settings, approval })`", self.slots)
+        self.assertIn("`await wf.split.launched({ plan, pr, thread, pick? })`", self.slots)
+        self.assertIn("### The split plan", self.slots)
+
+
 class MergeRouteTests(unittest.TestCase):
     ticket = (SKILLS / "inspan-ticket" / "SKILL.md").read_text()
     worker = (SKILLS / "inspan-worker" / "procedure.md").read_text()
