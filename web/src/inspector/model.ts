@@ -2,6 +2,7 @@ import type { BoardState } from "../api/generated/BoardState";
 import type { GraphEdge } from "../api/generated/GraphEdge";
 import type { GraphNode } from "../api/generated/GraphNode";
 import type { NewIssueView } from "../api/generated/NewIssueView";
+import type { OpenPrBlock } from "../api/generated/OpenPrBlock";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { decisionOf } from "../api/board";
 import { gitlabIssueUrl, onForge } from "../forge";
@@ -12,6 +13,7 @@ import type { MarkState } from "../panes/Mark";
 import { findNew } from "../panes/newIssues";
 import { FAIL_KINDS, knownCardWord, parseAsk, refKey, safeUrl, shortRef, type Ask, type FlowIndex } from "../panes/needs";
 import { livePr, prExec, prRows, prState, type LivePr, type PrRow } from "../panes/prs";
+import { openPrMeta, prLinkLabel } from "../panes/queue";
 import {
   AD_HOC,
   ownState,
@@ -415,6 +417,11 @@ export function pendingSaid(tk: { thread: string | null; status: string }): stri
   return stuck ? "Launched, but the thread never joined." : "Launched; the thread has not joined yet.";
 }
 
+export function blockedOpenPrs(n: GraphNode, c: Ctx): OpenPrBlock[] {
+  const b = (c.fx.view?.blocked ?? []).find((x) => `${x.repo}#${x.number}`.toLowerCase() === n.id.toLowerCase());
+  return b?.openPrs ?? [];
+}
+
 export function flowSaid(n: GraphNode, c: Ctx): string {
   const out: string[] = [];
   const warns = n.warnings ?? [];
@@ -426,7 +433,10 @@ export function flowSaid(n: GraphNode, c: Ctx): string {
     const b = (view?.blocked ?? []).find((x) => `${x.repo}#${x.number}`.toLowerCase() === n.id.toLowerCase());
     if (n.external) out.push("Held by blockers outside the covered repos, or labelled blocked: external.");
     else if (b?.prStack?.length) out.push("Held by a stacked PR until its base PR merges.");
-    else if (b?.fileConflicts?.length) out.push("Held by a file conflict with a running ticket.");
+    else if (b?.openPrs?.length) {
+      const prs = b.openPrs.map((p) => `${prLinkLabel(p, n.repo)} (${openPrMeta(p)})`).join(", ");
+      out.push(`Held by open ${prs} until ${b.openPrs.length === 1 ? "it merges or closes" : "they merge or close"}.`);
+    } else if (b?.fileConflicts?.length) out.push("Held by a file conflict with a running ticket.");
     else if (warns.some((w) => w.kind === "blockedLabel")) out.push("Held by a plain blocked label with no open blocker linked.");
     else if (warns.some((w) => w.kind === "unresolved")) out.push("Held by an unresolved dependency reference.");
     else out.push("Held by an open blocker.");

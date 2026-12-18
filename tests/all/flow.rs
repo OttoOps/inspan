@@ -3350,10 +3350,11 @@ async fn pr_stack_from_open_prs_holds_dependent_until_base_merges_and_paginates_
     h.github.set_pr_page(2);
 
     let f = flow(&h).await;
-    assert_eq!(labels(&f["queue"]), ["widgets#1"], "{f}");
-    assert_eq!(labels(&f["blocked"]), ["widgets#2", "widgets#3"], "{f}");
+    assert_eq!(labels(&f["queue"]), Vec::<String>::new(), "{f}");
+    assert_eq!(labels(&f["blocked"]), ["widgets#1", "widgets#2", "widgets#3"], "{f}");
+    assert_eq!(f["blocked"][0]["openPrs"][0]["number"], 101, "{f}");
     assert_eq!(
-        f["blocked"][0]["prStack"],
+        f["blocked"][1]["prStack"],
         json!([{
             "repo": REPO,
             "number": 1,
@@ -3366,9 +3367,9 @@ async fn pr_stack_from_open_prs_holds_dependent_until_base_merges_and_paginates_
         }]),
         "{f}"
     );
-    assert_eq!(labels(&f["blocked"][0]["blockers"]), ["widgets#1"]);
+    assert_eq!(labels(&f["blocked"][1]["blockers"]), ["widgets#1"]);
     assert_eq!(
-        f["blocked"][1]["prStack"],
+        f["blocked"][2]["prStack"],
         json!([{
             "repo": REPO,
             "number": 2,
@@ -3427,19 +3428,22 @@ async fn pr_stack_from_open_prs_holds_dependent_until_base_merges_and_paginates_
         "parent epic must be pruned when sub-issue matches: {edges:?}"
     );
 
-    // Auto-launch picks only #1 while #2 and #3 are held by prStack.
+    // Auto-launch launches nothing while #1, #2, and #3 all have open unowned PRs (#2 and #3 also stacked).
     reconcile(&h).await;
-    let launched: Vec<String> = h.fake.launched().iter().map(|l| l["title"].as_str().unwrap().to_string()).collect();
-    assert_eq!(launched, ["widgets#1: Issue 1"]);
+    assert!(h.fake.launched().is_empty(), "{:?}", h.fake.launched());
 
-    // Once PR #101 merges (and #1 closes), #2 unblocks and enters queue while #3 stays stacked on PR #102.
+    // Once PR #101 merges (and #1 closes), #2's prStack clears (still held by its own open PR #102) while #3 stays stacked on PR #102.
     h.github.update_pr(REPO, 101, json!({"state": "MERGED"}));
     h.github.close_issue(REPO, 1);
     let f2 = flow(&h).await;
-    assert_eq!(labels(&f2["queue"]), ["widgets#2"], "{f2}");
-    assert_eq!(labels(&f2["blocked"]), ["widgets#3"], "{f2}");
+    assert_eq!(labels(&f2["queue"]), Vec::<String>::new(), "{f2}");
+    assert_eq!(labels(&f2["blocked"]), ["widgets#2", "widgets#3"], "{f2}");
+    assert!(f2["blocked"][0]["prStack"].is_null(), "{f2}");
+    assert_eq!(f2["blocked"][0]["openPrs"][0]["number"], 102, "{f2}");
+    assert_eq!(f2["blocked"][1]["prStack"][0]["basePr"], 102, "{f2}");
 
-    // Once PR #102 merges too, #3 enters queue.
+    // Once PR #102 merges too, #2 and branch-only #3 enter queue (branch-only PR #103 participates in prStack
+    // dependency inference, but does not hold #3 on branch name alone without an explicit link or ref).
     h.github.update_pr(REPO, 102, json!({"state": "MERGED"}));
     let f3 = flow(&h).await;
     assert_eq!(labels(&f3["queue"]), ["widgets#2", "widgets#3"], "{f3}");
@@ -3803,28 +3807,29 @@ async fn file_conflicts_verify_paths_against_repo_tree_and_serialize_when_enable
         ],
         "ghost.rs dropped, parent-child #1/#5 skipped (while unrelated #2/#5 still conflicts), cross-repo tools#1 skipped: {conflicts:?}"
     );
-    assert_eq!(labels(&g_off["queue"]), ["widgets#1", "widgets#2", "widgets#3", "widgets#4", "widgets#5", "tools#1"]);
+    assert_eq!(labels(&g_off["queue"]), ["widgets#1", "widgets#2", "widgets#4", "widgets#5", "tools#1"]);
+    assert_eq!(labels(&g_off["blocked"]), ["widgets#3"]);
     reconcile(&h_off).await;
     let launched_off: Vec<String> =
         h_off.fake.launched().iter().map(|l| l["title"].as_str().unwrap().to_string()).collect();
     assert_eq!(launched_off, ["widgets#1: Issue 1", "widgets#2: Issue 2"]);
 
-    // 2. serializeFileConflicts: true in auto mode: batch pick launches #1, skips colliding #2, launches #3 and #4.
+    // 2. serializeFileConflicts: true in auto mode: batch pick launches #1, skips colliding #2 (and #3 held by open PR), launches #4 (and #5 defers to parent #1).
     let h_auto = setup(true, "auto", 3);
     reconcile(&h_auto).await;
     let launched_on: Vec<String> =
         h_auto.fake.launched().iter().map(|l| l["title"].as_str().unwrap().to_string()).collect();
     assert_eq!(
         launched_on,
-        ["widgets#1: Issue 1", "widgets#3: Issue 3", "widgets#4: Issue 4"],
-        "colliding #2 must be held while higher-priority #1 launches, non-conflicting #3 & #4 fill slots"
+        ["widgets#1: Issue 1", "widgets#4: Issue 4"],
+        "colliding #2 must be held while higher-priority #1 launches, non-conflicting #4 fills slot"
     );
 
     // 3. With #1 actively running, wf.flow() moves #2 into blocked with fileConflicts details until #1 hands off.
     let h_run = setup(true, "ask", 3);
     ticket(&h_run, "mcp:t1", "widgets#1").await;
     let f_run = flow(&h_run).await;
-    assert_eq!(labels(&f_run["blocked"]), ["widgets#2"], "{f_run}");
+    assert_eq!(labels(&f_run["blocked"]), ["widgets#2", "widgets#3"], "{f_run}");
     assert_eq!(
         f_run["blocked"][0]["fileConflicts"],
         json!([{
@@ -3836,20 +3841,20 @@ async fn file_conflicts_verify_paths_against_repo_tree_and_serialize_when_enable
         }]),
         "{f_run}"
     );
-    assert_eq!(labels(&f_run["queue"]), ["widgets#3", "widgets#4", "tools#1"], "{f_run}");
+    assert_eq!(labels(&f_run["queue"]), ["widgets#4", "tools#1"], "{f_run}");
 
-    // Hand off #1 -> #2 returns to queue cleanly.
+    // Hand off #1 -> #2 returns to queue cleanly (while #3 remains held by open PR #201).
     h_run.wf("mcp:t1", "send", json!({"kind": "handoff", "body": "done"})).await;
     let f_after = flow(&h_run).await;
-    assert_eq!(labels(&f_after["blocked"]), Vec::<String>::new(), "{f_after}");
+    assert_eq!(labels(&f_after["blocked"]), ["widgets#3"], "{f_after}");
     assert!(labels(&f_after["queue"]).contains(&"widgets#2".to_string()), "{f_after}");
 
-    // 4. serializeFileConflicts: true in ask mode offers #1 and #3 (skipping colliding #2),
+    // 4. serializeFileConflicts: true in ask mode offers #1 and #4 (skipping colliding #2 and open-PR-held #3),
     // and retires/refuses a stale lower-priority colliding card when serialization turns on later.
     let h_ask = setup(true, "ask", 2);
     reconcile(&h_ask).await;
     let offered: Vec<String> = flow_cards(&h_ask).iter().map(|c| c["label"].as_str().unwrap().to_string()).collect();
-    assert_eq!(offered, ["widgets#1", "widgets#3"], "ask mode must not offer colliding #2 alongside #1");
+    assert_eq!(offered, ["widgets#1", "widgets#4"], "ask mode must not offer colliding #2 alongside #1");
 
     let mut h_retire = setup(false, "ask", 2);
     reconcile(&h_retire).await;
@@ -4212,6 +4217,7 @@ async fn exact_spaced_paths_pending_worktrees_priority_displacement_optional_pr_
     h_off.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
     issue(&h_off, REPO, 1, &[FLOW], 1);
     issue(&h_off, REPO, 2, &[FLOW], 2);
+    issue(&h_off, REPO, 3, &[FLOW], 3);
     h_off.github.set_pr(
         REPO,
         201,
@@ -4226,8 +4232,14 @@ async fn exact_spaced_paths_pending_worktrees_priority_displacement_optional_pr_
     h_off.github.fault(Rule::on("flowPrFiles").fail(Failure::refused("file page 2 unavailable")));
 
     let f_off = flow(&h_off).await;
-    assert_eq!(labels(&f_off["queue"]), ["widgets#1"], "prStack still holds #2 without PR files: {f_off}");
-    assert_eq!(labels(&f_off["blocked"]), ["widgets#2"], "{f_off}");
+    assert_eq!(
+        labels(&f_off["queue"]),
+        ["widgets#3"],
+        "open PR holds #1 and prStack holds #2 without PR files: {f_off}"
+    );
+    assert_eq!(labels(&f_off["blocked"]), ["widgets#1", "widgets#2"], "{f_off}");
+    assert_eq!(f_off["blocked"][0]["openPrs"][0]["number"], 201, "{f_off}");
+    assert_eq!(f_off["blocked"][1]["prStack"][0]["basePr"], 201, "{f_off}");
     reconcile(&h_off).await;
     assert_eq!(flow_cards(&h_off).len(), 1);
     assert!(
@@ -4751,6 +4763,767 @@ async fn live_conflict_check_yields_a_previewing_card_to_an_auto_pick() {
     assert_eq!(pick["retired"], json!([id]));
     assert_eq!(pick["picked"][0]["launched"]["ok"], true, "{pick}");
     assert_eq!(titles(&h), ["widgets#2: Issue 2"]);
+}
+
+#[tokio::test]
+async fn open_pr_hold_covers_drafts_ready_forks_closing_body_and_cross_references() {
+    let cfg = Config::from_value(json!({
+        "flow": {"repos": [REPO, TOOLS], "optIn": {"label": FLOW}, "maxTickets": 4, "launch": "auto"}
+    }))
+    .unwrap();
+    let h = H::build(Vec::new(), cfg);
+    h.github.add_repo(REPO);
+    h.github.add_repo(TOOLS);
+    h.fake.set_projects(vec![project("p-widgets", "/src/widgets"), project("p-tools", "/src/tools")]);
+    h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
+    h.remotes.set("/src/tools", "git@github.com:acme/tools.git");
+
+    for n in 1u64..=6 {
+        issue(&h, REPO, n, &[FLOW], n as u32);
+    }
+
+    // #1: open draft PR from a fork.
+    let mut fork_draft = open_pr(71, "main", "fork-fix-1", "Closes #1", &[(REPO, 1)], &[]);
+    fork_draft["isDraft"] = json!(true);
+    fork_draft["isCrossRepository"] = json!(true);
+    fork_draft["title"] = json!("Fork draft for #1");
+    fork_draft["url"] = json!("https://github.com/acme/widgets/pull/71");
+    fork_draft["author"] = json!({"login": "fork-dev"});
+    h.github.set_pr(REPO, 71, fork_draft);
+
+    // #2 + #3: one ready same-repo PR closes #2 AND references #3 in its body (both must be held).
+    let mut multi = open_pr(72, "main", "feat/2-and-3", "Closes #2\nRefs #3", &[(REPO, 2)], &[]);
+    multi["title"] = json!("Fix #2 and prep #3");
+    multi["url"] = json!("https://github.com/acme/widgets/pull/72");
+    multi["author"] = json!({"login": "same-dev"});
+    h.github.set_pr(REPO, 72, multi);
+
+    // #4: closedByPullRequestsReferences has a MERGED PR (ignored) and an OPEN draft PR (holds).
+    h.github.set_issue_closed_by_prs(
+        REPO,
+        4,
+        vec![
+            json!({
+                "number": 73,
+                "url": "https://github.com/acme/widgets/pull/73",
+                "title": "Already merged",
+                "state": "MERGED",
+                "isDraft": false,
+                "author": {"login": "old-dev"},
+                "repository": {"nameWithOwner": REPO}
+            }),
+            json!({
+                "number": 74,
+                "url": "https://github.com/acme/widgets/pull/74",
+                "title": "Draft closing #4",
+                "state": "OPEN",
+                "isDraft": true,
+                "author": {"login": "draft-dev"},
+                "repository": {"nameWithOwner": REPO}
+            }),
+        ],
+    );
+
+    // #5: cross-referenced by an open ready PR in another repository (acme/tools#88).
+    h.github.set_issue_cross_ref_prs(
+        REPO,
+        5,
+        vec![json!({
+            "number": 88,
+            "url": "https://github.com/acme/tools/pull/88",
+            "title": "Cross-repo work for widgets#5",
+            "state": "OPEN",
+            "isDraft": false,
+            "author": {"login": "cross-dev"},
+            "repository": {"nameWithOwner": TOOLS}
+        })],
+    );
+
+    let f = flow(&h).await;
+    assert_eq!(labels(&f["queue"]), ["widgets#6"], "{f}");
+    assert_eq!(labels(&f["blocked"]), ["widgets#1", "widgets#2", "widgets#3", "widgets#4", "widgets#5"], "{f}");
+
+    let by = |n: u64| f["blocked"].as_array().unwrap().iter().find(|b| b["number"] == n).unwrap().clone();
+    assert_eq!(
+        by(1)["openPrs"],
+        json!([{
+            "repo": REPO,
+            "number": 71,
+            "url": "https://github.com/acme/widgets/pull/71",
+            "draft": true,
+            "author": "fork-dev",
+            "title": "Fork draft for #1"
+        }])
+    );
+    assert_eq!(by(1)["wait"]["kind"], "openPr");
+    assert_eq!(by(1)["wait"]["targets"][0]["kind"], "pr");
+    assert_eq!(by(1)["wait"]["targets"][0]["draft"], true);
+    assert_eq!(by(1)["wait"]["targets"][0]["author"], "fork-dev");
+
+    assert_eq!(by(2)["openPrs"][0]["number"], 72);
+    assert_eq!(by(2)["openPrs"][0]["draft"], false);
+    assert_eq!(by(2)["openPrs"][0]["author"], "same-dev");
+    assert_eq!(by(3)["openPrs"][0]["number"], 72);
+    assert_eq!(by(3)["openPrs"][0]["url"], "https://github.com/acme/widgets/pull/72");
+
+    // Merged PR #73 ignored; open draft PR #74 holds #4.
+    assert_eq!(by(4)["openPrs"].as_array().unwrap().len(), 1, "{}", by(4));
+    assert_eq!(by(4)["openPrs"][0]["number"], 74);
+    assert_eq!(by(4)["openPrs"][0]["draft"], true);
+    assert_eq!(by(4)["openPrs"][0]["author"], "draft-dev");
+
+    // Cross-repo PR acme/tools#88 holds widgets#5.
+    assert_eq!(
+        by(5)["openPrs"],
+        json!([{
+            "repo": TOOLS,
+            "number": 88,
+            "url": "https://github.com/acme/tools/pull/88",
+            "draft": false,
+            "author": "cross-dev",
+            "title": "Cross-repo work for widgets#5"
+        }])
+    );
+
+    // Auto-launch launches ONLY #6 (never competes with #1..=#5).
+    reconcile(&h).await;
+    assert_eq!(titles(&h), ["widgets#6: Issue 6"]);
+}
+
+#[tokio::test]
+async fn open_pr_hold_exempts_only_active_board_ticket_for_that_particular_issue_across_repos() {
+    let cfg = Config::from_value(json!({
+        "flow": {"repos": [REPO, TOOLS], "optIn": {"label": FLOW}, "maxTickets": 6, "launch": "ask"}
+    }))
+    .unwrap();
+    let h = H::build(Vec::new(), cfg);
+    h.github.add_repo(REPO);
+    h.github.add_repo(TOOLS);
+    h.fake.set_projects(vec![project("p-widgets", "/src/widgets"), project("p-tools", "/src/tools")]);
+    h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
+    h.remotes.set("/src/tools", "git@github.com:acme/tools.git");
+
+    // Matching issue number #42 across BOTH repos, plus #43, #44, #45, #46 in widgets.
+    issue(&h, REPO, 42, &[FLOW], 1);
+    issue(&h, REPO, 43, &[FLOW], 2);
+    issue(&h, REPO, 44, &[FLOW], 3);
+    issue(&h, REPO, 45, &[FLOW], 4);
+    issue(&h, REPO, 46, &[FLOW], 5);
+    issue(&h, TOOLS, 42, &[FLOW], 6);
+
+    // Active board ticket for acme/widgets#42 owns acme/widgets#100.
+    ticket(&h, "mcp:t-w42", "widgets#42").await;
+    h.wf(
+        "mcp:t-w42",
+        "pr",
+        json!({"event": "opened", "repo": REPO, "pr": 100, "head": "aaaaaaa", "publishing": "Publishing: pr -> (none)"}),
+    )
+    .await;
+    // PR acme/widgets#100 closes widgets#42, ALSO references widgets#43 AND acme/tools#42!
+    let mut pr100 = open_pr(100, "main", "feat/42", "Closes #42\nRefs #43\nRefs acme/tools#42", &[(REPO, 42)], &[]);
+    pr100["author"] = json!({"login": "bot-dev"});
+    h.github.set_pr(REPO, 100, pr100);
+
+    // Active board ticket for acme/tools#99 owns acme/tools#200 (via child worker).
+    // Verify acme/widgets#200 (same PR number, different repo) is NOT exempted on widgets#44,
+    // and acme/tools#200 cross-referencing widgets#45 is NOT exempted on widgets#45.
+    issue(&h, TOOLS, 99, &[], 7);
+    ticket(&h, "mcp:t-tools99", "tools#99").await;
+    h.fake.put(inspan::fake::thread("mcp:w-tools99", "running", T0));
+    h.wf(
+        "mcp:w-tools99",
+        "join",
+        json!({"parent": "mcp:t-tools99", "label": "tools#99 PR 1/1", "role": "worker", "issue": "acme/tools#99"}),
+    )
+    .await;
+    h.wf(
+        "mcp:w-tools99",
+        "pr",
+        json!({"event": "opened", "repo": TOOLS, "pr": 200, "head": "bbbbbbb", "publishing": "Publishing: pr -> (none)"}),
+    )
+    .await;
+    let mut pr_w200 = open_pr(200, "main", "feat/44", "Closes #44", &[(REPO, 44)], &[]);
+    pr_w200["author"] = json!({"login": "external-dev"});
+    h.github.set_pr(REPO, 200, pr_w200);
+    h.github.set_issue_cross_ref_prs(
+        REPO,
+        45,
+        vec![json!({
+            "number": 200,
+            "url": "https://github.com/acme/tools/pull/200",
+            "title": "Tools PR 200",
+            "state": "OPEN",
+            "isDraft": false,
+            "author": {"login": "tools-dev"},
+            "repository": {"nameWithOwner": TOOLS}
+        })],
+    );
+
+    // Closed board ticket for widgets#46 owned widgets#106, but the ticket is now closed while PR #106 & issue #46 stay open.
+    ticket(&h, "mcp:t-w46", "widgets#46").await;
+    h.wf(
+        "mcp:t-w46",
+        "pr",
+        json!({"event": "opened", "repo": REPO, "pr": 106, "head": "ccccccc", "publishing": "Publishing: pr -> (none)"}),
+    )
+    .await;
+    h.wf("mcp:t-w46", "send", json!({"kind": "handoff", "body": "stopped"})).await;
+    let mut pr106 = open_pr(106, "main", "feat/46", "Closes #46", &[(REPO, 46)], &[]);
+    pr106["author"] = json!({"login": "former-bot"});
+    h.github.set_pr(REPO, 106, pr106);
+
+    // Also open an unqualified PR acme/tools#201 `Closes #44` - must NOT hold acme/widgets#44 (different repo).
+    let mut pr_t201 = open_pr(201, "main", "feat/44-tools", "Closes #44", &[(TOOLS, 44)], &[]);
+    pr_t201["author"] = json!({"login": "tools-other"});
+    h.github.set_pr(TOOLS, 201, pr_t201);
+
+    let f = flow(&h).await;
+    assert_eq!(labels(&f["queue"]), Vec::<String>::new(), "{f}");
+    assert_eq!(labels(&f["blocked"]), ["widgets#43", "widgets#44", "widgets#45", "widgets#46", "tools#42"], "{f}");
+    let by = |repo: &str, n: u64| {
+        f["blocked"].as_array().unwrap().iter().find(|b| b["repo"] == repo && b["number"] == n).unwrap().clone()
+    };
+    // widgets#43 is held by widgets#100 even though widgets#42's ticket owns widgets#100.
+    assert_eq!(by(REPO, 43)["openPrs"][0]["number"], 100);
+    // tools#42 is held by widgets#100 (cross-repo ref) even though widgets#42's ticket owns widgets#100.
+    assert_eq!(by(TOOLS, 42)["openPrs"][0]["repo"], REPO);
+    assert_eq!(by(TOOLS, 42)["openPrs"][0]["number"], 100);
+    // widgets#44 is held ONLY by widgets#200 (NOT exempted by tools#200, and NOT matched by tools#201 Closes #44).
+    assert_eq!(by(REPO, 44)["openPrs"].as_array().unwrap().len(), 1, "{}", by(REPO, 44));
+    assert_eq!(by(REPO, 44)["openPrs"][0]["repo"], REPO);
+    assert_eq!(by(REPO, 44)["openPrs"][0]["number"], 200);
+    // widgets#45 is held by tools#200 even though tools#99's active ticket owns tools#200.
+    assert_eq!(by(REPO, 45)["openPrs"][0]["repo"], TOOLS);
+    assert_eq!(by(REPO, 45)["openPrs"][0]["number"], 200);
+    // widgets#46 is held by widgets#106 because its ticket closed.
+    assert_eq!(by(REPO, 46)["openPrs"][0]["number"], 106);
+}
+
+#[tokio::test]
+async fn live_pre_reservation_check_holds_standalone_issue_for_fork_draft_pr_with_serialization_off() {
+    let cfg = Config::from_value(json!({
+        "flow": {
+            "repos": [REPO],
+            "optIn": {"label": FLOW},
+            "maxTickets": 1,
+            "launch": "auto",
+            "serializeFileConflicts": false
+        }
+    }))
+    .unwrap();
+    let h = H::build(Vec::new(), cfg);
+    h.github.add_repo(REPO);
+    h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
+    h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
+    issue(&h, REPO, 1, &[FLOW], 1);
+
+    // Gate on `issueNode` (the final pre-reservation GitHub read inside `reserve_label`, after scan,
+    // project resolution, model resolution, and epic preview) to prove a fork draft PR opened during
+    // the very last await before reservation still stops the launch and leaves the slot free.
+    let gate = Gate::new();
+    h.github.fault(Rule::on("issueNode").call(1).gate(&gate));
+
+    let (pick, ()) = within("fork draft PR opened between scan and reservation", async {
+        tokio::join!(next(&h), async {
+            gate.arrived().await;
+            let mut fork_draft = open_pr(77, "main", "fork-draft-1", "Closes #1", &[(REPO, 1)], &[]);
+            fork_draft["isDraft"] = json!(true);
+            fork_draft["isCrossRepository"] = json!(true);
+            fork_draft["title"] = json!("WIP fork fix for #1");
+            fork_draft["url"] = json!("https://github.com/acme/widgets/pull/77");
+            fork_draft["author"] = json!({"login": "forker"});
+            h.github.set_pr(REPO, 77, fork_draft);
+            gate.release();
+        })
+    })
+    .await;
+
+    // Competing launch prevented, launch slot stays free.
+    assert!(h.fake.launched().is_empty(), "must not launch: {pick}");
+    assert!(board_rows(&h).is_empty(), "must not reserve a board slot");
+    let reason = pick["picked"][0]["reason"].as_str().unwrap_or("");
+    assert!(
+        reason.contains("#77") && reason.contains("draft") && reason.contains("@forker"),
+        "expected open PR block reason, got: {pick}"
+    );
+
+    // Subsequent board flow read immediately shows the newly opened draft PR and free slot.
+    let f = flow(&h).await;
+    assert_eq!(f["active"], 0, "{f}");
+    assert_eq!(f["free"], 1, "{f}");
+    assert_eq!(labels(&f["queue"]), Vec::<String>::new(), "{f}");
+    assert_eq!(labels(&f["blocked"]), ["widgets#1"], "{f}");
+    assert_eq!(
+        f["blocked"][0]["openPrs"],
+        json!([{
+            "repo": REPO,
+            "number": 77,
+            "url": "https://github.com/acme/widgets/pull/77",
+            "draft": true,
+            "author": "forker",
+            "title": "WIP fork fix for #1"
+        }]),
+        "{f}"
+    );
+}
+
+#[tokio::test]
+async fn live_pre_reservation_check_holds_card_launch_for_cross_ref_pr_with_serialization_off() {
+    let cfg = Config::from_value(json!({
+        "flow": {
+            "repos": [REPO, TOOLS],
+            "optIn": {"label": FLOW},
+            "maxTickets": 1,
+            "launch": "ask",
+            "serializeFileConflicts": false
+        }
+    }))
+    .unwrap();
+    let h = H::build(Vec::new(), cfg);
+    h.github.add_repo(REPO);
+    h.github.add_repo(TOOLS);
+    h.fake.set_projects(vec![project("p-widgets", "/src/widgets"), project("p-tools", "/src/tools")]);
+    h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
+    h.remotes.set("/src/tools", "git@github.com:acme/tools.git");
+    issue(&h, REPO, 1, &[FLOW], 1);
+
+    let card = next(&h).await["picked"][0]["card"].as_str().unwrap().to_string();
+    let gate = Gate::new();
+    h.github.fault(Rule::on("flowIssueOpenPrs").call(1).gate(&gate));
+
+    let (answer, ()) = within("cross-repo draft PR opened before card launch reservation", async {
+        tokio::join!(h.app.wf.answer(&card, "launch"), async {
+            gate.arrived().await;
+            h.github.set_issue_cross_ref_prs(
+                REPO,
+                1,
+                vec![json!({
+                    "number": 91,
+                    "url": "https://github.com/acme/tools/pull/91",
+                    "title": "Cross-repo draft",
+                    "state": "OPEN",
+                    "isDraft": true,
+                    "author": {"login": "ext-contributor"},
+                    "repository": {"nameWithOwner": TOOLS}
+                })],
+            );
+            gate.release();
+        })
+    })
+    .await;
+
+    let err = format!("{:#}", answer.unwrap_err());
+    assert!(
+        err.contains("resolved and nothing launched")
+            && err.contains("acme/tools#91")
+            && err.contains("draft")
+            && err.contains("@ext-contributor"),
+        "{err}"
+    );
+    assert!(h.fake.launched().is_empty());
+    assert!(flow_cards(&h).is_empty());
+
+    let f = flow(&h).await;
+    assert_eq!(f["free"], 1, "{f}");
+    assert_eq!(labels(&f["blocked"]), ["widgets#1"], "{f}");
+    assert_eq!(f["blocked"][0]["openPrs"][0]["repo"], TOOLS);
+    assert_eq!(f["blocked"][0]["openPrs"][0]["number"], 91);
+    assert_eq!(f["blocked"][0]["openPrs"][0]["draft"], true);
+    assert_eq!(f["blocked"][0]["openPrs"][0]["author"], "ext-contributor");
+}
+
+#[tokio::test]
+async fn open_pr_hold_paginates_closing_and_cross_reference_connections_and_fails_closed() {
+    let cfg = Config::from_value(json!({
+        "flow": {
+            "repos": [REPO, TOOLS],
+            "optIn": {"label": FLOW},
+            "maxTickets": 2,
+            "launch": "auto",
+            "serializeFileConflicts": false
+        }
+    }))
+    .unwrap();
+    let h = H::build(Vec::new(), cfg);
+    h.github.add_repo(REPO);
+    h.github.add_repo(TOOLS);
+    h.fake.set_projects(vec![project("p-widgets", "/src/widgets"), project("p-tools", "/src/tools")]);
+    h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
+    h.remotes.set("/src/tools", "git@github.com:acme/tools.git");
+
+    issue(&h, REPO, 1, &[FLOW], 1);
+    issue(&h, REPO, 2, &[FLOW], 2);
+    issue(&h, REPO, 3, &[FLOW], 3);
+    // Force 1 node per page on issue-side PR connections so the open PR sits on page 2.
+    h.github.set_issue_pr_ref_page(1);
+    h.github.set_issue_closed_by_prs(
+        REPO,
+        1,
+        vec![
+            json!({
+                "number": 10, "url": "https://github.com/acme/widgets/pull/10",
+                "title": "Old merged", "state": "MERGED", "isDraft": false,
+                "author": {"login": "old"}, "repository": {"nameWithOwner": REPO}
+            }),
+            json!({
+                "number": 11, "url": "https://github.com/acme/widgets/pull/11",
+                "title": "Page 2 draft", "state": "OPEN", "isDraft": true,
+                "author": {"login": "page2-close"}, "repository": {"nameWithOwner": REPO}
+            }),
+        ],
+    );
+    h.github.set_issue_cross_ref_prs(
+        REPO,
+        2,
+        vec![
+            json!({
+                "number": 20, "url": "https://github.com/acme/tools/pull/20",
+                "title": "Closed cross ref", "state": "CLOSED", "isDraft": false,
+                "author": {"login": "old"}, "repository": {"nameWithOwner": TOOLS}
+            }),
+            json!({
+                "number": 21, "url": "https://github.com/acme/tools/pull/21",
+                "title": "Page 2 cross ref", "state": "OPEN", "isDraft": false,
+                "author": {"login": "page2-xref"}, "repository": {"nameWithOwner": TOOLS}
+            }),
+        ],
+    );
+
+    let f = flow(&h).await;
+    assert_eq!(labels(&f["queue"]), ["widgets#3"], "{f}");
+    assert_eq!(labels(&f["blocked"]), ["widgets#1", "widgets#2"], "{f}");
+    assert_eq!(f["blocked"][0]["openPrs"][0]["number"], 11, "{f}");
+    assert_eq!(f["blocked"][1]["openPrs"][0]["repo"], TOOLS, "{f}");
+    assert_eq!(f["blocked"][1]["openPrs"][0]["number"], 21, "{f}");
+
+    // During live reservation for widgets#3, a cross-ref PR appears on page 2 and the tail page fails:
+    // must fail closed (retryable deferral, nothing launched).
+    let gate = Gate::new();
+    h.github.fault(Rule::on("issueNode").call(1).gate(&gate));
+    let (pick, ()) = within("failed cross-ref tail during reservation", async {
+        tokio::join!(next(&h), async {
+            gate.arrived().await;
+            h.github.fault(Rule::on("flowIssueCrossRefsTail").call(1).fail(Failure::down("tail page failed")));
+            h.github.set_issue_cross_ref_prs(
+                REPO,
+                3,
+                vec![
+                    json!({
+                        "number": 30, "url": "https://github.com/acme/tools/pull/30",
+                        "title": "Closed xref", "state": "CLOSED", "isDraft": false,
+                        "author": {"login": "old"}, "repository": {"nameWithOwner": TOOLS}
+                    }),
+                    json!({
+                        "number": 31, "url": "https://github.com/acme/tools/pull/31",
+                        "title": "Open page 2 xref", "state": "OPEN", "isDraft": true,
+                        "author": {"login": "late-xref"}, "repository": {"nameWithOwner": TOOLS}
+                    }),
+                ],
+            );
+            gate.release();
+        })
+    })
+    .await;
+    assert!(h.fake.launched().is_empty(), "must fail closed when tail page fails: {pick}");
+    assert_eq!(pick["picked"][0]["retryable"], true, "{pick}");
+}
+
+#[tokio::test]
+async fn open_pr_hold_ignores_unrelated_fork_branch_name_without_issue_refs() {
+    let h = flowing(2);
+    issue(&h, REPO, 42, &[FLOW], 1);
+    let mut fork_pr = open_pr(95, "main", "fix/42-incident", "Unrelated fork work", &[], &[]);
+    fork_pr["isCrossRepository"] = json!(true);
+    fork_pr["title"] = json!("Unrelated refactor");
+    fork_pr["author"] = json!({"login": "fork-dev"});
+    h.github.set_pr(REPO, 95, fork_pr);
+
+    let f = flow(&h).await;
+    assert_eq!(labels(&f["queue"]), ["widgets#42"], "{f}");
+    assert_eq!(labels(&f["blocked"]), Vec::<String>::new(), "{f}");
+}
+
+#[tokio::test]
+async fn manual_board_launch_defers_in_progress_status_when_unowned_open_pr_exists() {
+    let h = flowing(2);
+    h.github.set_planning_statuses(REPO, &["Backlog", "Todo", "In progress", "In review", "Done", "Not planned"]);
+    issue(&h, REPO, 41, &[], 1);
+    issue(&h, REPO, 42, &[], 2);
+    let mut fork_draft = open_pr(81, "main", "fork-41", "Closes #41", &[(REPO, 41)], &[]);
+    fork_draft["isDraft"] = json!(true);
+    fork_draft["isCrossRepository"] = json!(true);
+    fork_draft["author"] = json!({"login": "contributor"});
+    h.github.set_pr(REPO, 81, fork_draft);
+
+    let r1 = result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#41' })").await);
+    assert_eq!(r1["ok"], true, "{r1}");
+    assert_eq!(r1["issueStatus"]["set"], false, "must defer In progress Status write while open PR exists: {r1}");
+    assert_eq!(r1["issueStatus"]["reason"], "openPr", "{r1}");
+    assert!(
+        !h.github.operations().iter().any(|op| op == "setIssueStatus"),
+        "must not write setIssueStatus before user approves existing_pr gate: {:?}",
+        h.github.operations()
+    );
+
+    // Issue without an open PR still moves to In progress on manual launch.
+    let r2 = result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#42' })").await);
+    assert_eq!(r2["ok"], true, "{r2}");
+    assert_eq!(r2["issueStatus"]["status"], "In progress", "{r2}");
+
+    // If the open-PR verification fails, manual launch fails closed and surfaces deferred Status write.
+    issue(&h, REPO, 43, &[], 3);
+    let writes_before = h.github.operations().iter().filter(|op| *op == "setIssueStatus").count();
+    h.github.fault(Rule::on("flowReserveOpenPrs").call(1).fail(Failure::down("open PR read failed")));
+    let r3 = result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#43' })").await);
+    assert_eq!(r3["ok"], true, "{r3}");
+    assert_eq!(r3["issueStatus"]["set"], false, "must defer In progress Status write when open PR check fails: {r3}");
+    assert_eq!(r3["issueStatus"]["reason"], "deferred", "{r3}");
+    assert_eq!(
+        h.github.operations().iter().filter(|op| *op == "setIssueStatus").count(),
+        writes_before,
+        "must not write setIssueStatus when open PR check fails"
+    );
+}
+
+#[tokio::test]
+async fn open_pr_reservation_check_rejects_issue_node_change_during_pr_read() {
+    let cfg = Config::from_value(json!({
+        "flow": {
+            "repos": [REPO],
+            "optIn": {"label": FLOW},
+            "maxTickets": 1,
+            "launch": "auto",
+            "serializeFileConflicts": false
+        }
+    }))
+    .unwrap();
+    let h = H::build(Vec::new(), cfg);
+    h.github.add_repo(REPO);
+    h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
+    h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
+    issue(&h, REPO, 1, &[FLOW], 1);
+
+    let gate = Gate::new();
+    h.github.fault(Rule::on("flowReserveOpenPrs").call(1).gate(&gate));
+    let (pick, ()) = within("issue node changes during open-PR reservation read", async {
+        tokio::join!(next(&h), async {
+            gate.arrived().await;
+            // After issueNode verified the original node ID, the slug is reused for a different issue node.
+            h.github.update_issue(REPO, 1, json!({"id": "I_reused_slug_after_rename"}));
+            gate.release();
+        })
+    })
+    .await;
+
+    assert!(h.fake.launched().is_empty(), "must not reserve after issue node changed: {pick}");
+    assert_eq!(pick["picked"][0]["retryable"], true, "{pick}");
+    assert_eq!(pick["picked"][0]["launched"]["nodeMoved"], true, "{pick}");
+}
+
+#[tokio::test]
+async fn open_pr_reservation_check_does_not_hold_board_lock_across_github_reads() {
+    let cfg = Config::from_value(json!({
+        "flow": {
+            "repos": [REPO],
+            "optIn": {"label": FLOW},
+            "maxTickets": 2,
+            "launch": "auto",
+            "serializeFileConflicts": false
+        }
+    }))
+    .unwrap();
+    let h = H::build(Vec::new(), cfg);
+    h.github.add_repo(REPO);
+    h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
+    h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
+    issue(&h, REPO, 1, &[FLOW], 1);
+    issue(&h, REPO, 99, &[], 2);
+
+    // Put an unrelated ticket with an open board gate card on the board.
+    h.fake.put(inspan::fake::thread("mcp:other", "running", T0));
+    h.wf(
+        "mcp:other",
+        "join",
+        json!({"parent": BOARD, "label": "widgets#99", "role": "ticket", "issue": "acme/widgets#99"}),
+    )
+    .await;
+    h.wf(
+        "mcp:other",
+        "send",
+        json!({"kind": "gate", "gate": "confirm", "body": "**ACTION NEEDED:** continue?", "options": ["yes", "no"]}),
+    )
+    .await;
+    let other_card = h.app.wf.cards().unwrap()[0].id.clone();
+
+    let gate = Gate::new();
+    h.github.fault(Rule::on("flowReserveOpenPrs").call(1).gate(&gate));
+    let (pick, answered) = within("answering unrelated card while open-PR reservation read is in flight", async {
+        tokio::join!(next(&h), async {
+            gate.arrived().await;
+            // Must succeed without deadlocking on the global board mutex while flowReserveOpenPrs is gated.
+            let ans = h.app.wf.answer(&other_card, "yes").await.unwrap();
+            gate.release();
+            ans
+        })
+    })
+    .await;
+
+    assert_eq!(answered["card"], other_card, "{answered}");
+    assert_eq!(pick["picked"][0]["launched"]["ok"], true, "{pick}");
+}
+
+#[tokio::test]
+async fn board_start_run_card_refuses_when_epic_has_unowned_open_pr() {
+    let h = flowing(2);
+    epic(&h);
+    let r = result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#10' })").await);
+    assert_eq!(r["ok"], true, "{r}");
+    let _watcher = join_launched(&h, 10).await;
+    let cards = run_cards(&h);
+    assert_eq!(cards.len(), 1, "{cards:?}");
+    let card_id = cards[0]["id"].as_str().unwrap().to_string();
+
+    // Before the user clicks "start run" on the board card, a fork draft PR opens targeting the epic.
+    let mut fork_draft = open_pr(99, "main", "fork-epic-10", "Closes #10", &[(REPO, 10)], &[]);
+    fork_draft["isDraft"] = json!(true);
+    fork_draft["isCrossRepository"] = json!(true);
+    fork_draft["author"] = json!({"login": "ext-dev"});
+    h.github.set_pr(REPO, 99, fork_draft);
+
+    let err = h.app.wf.answer(&card_id, "start run").await.unwrap_err().to_string();
+    assert!(err.contains("PR #99") && err.contains("@ext-dev"), "{err}");
+    let runs = result(&h.exec("async () => wf.flow.runs()").await);
+    assert!(runs.as_array().unwrap().is_empty(), "must not start epic run when epic has open PR: {runs}");
+
+    // Uncarded board start (Graph / Inspector "Launch epic..." -> run_start) is also blocked.
+    let err2 = h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await.text;
+    assert!(err2.contains("PR #99") && err2.contains("@ext-dev"), "{err2}");
+
+    // Explicitly naming the approved PR overrides only that PR and allows starting the epic run.
+    let ok = result(
+        &h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10', allowOpenPrs: ['acme/widgets#99'] })").await,
+    );
+    assert_eq!(ok["run"]["state"], "active", "{ok}");
+}
+
+#[tokio::test]
+async fn dismissing_flow_card_during_open_pr_reservation_read_launches_nothing() {
+    let cfg = Config::from_value(json!({
+        "flow": {
+            "repos": [REPO],
+            "optIn": {"label": FLOW},
+            "maxTickets": 1,
+            "launch": "ask",
+            "serializeFileConflicts": false
+        }
+    }))
+    .unwrap();
+    let h = H::build(Vec::new(), cfg);
+    h.github.add_repo(REPO);
+    h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
+    h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
+    issue(&h, REPO, 1, &[FLOW], 1);
+
+    let card_id = next(&h).await["picked"][0]["card"].as_str().unwrap().to_string();
+    let gate = Gate::new();
+    h.github.fault(Rule::on("flowReserveOpenPrs").call(1).gate(&gate));
+    let (ans, dismissed) = within("dismissing card while flowReserveOpenPrs is in flight", async {
+        tokio::join!(h.app.wf.answer(&card_id, "launch"), async {
+            gate.arrived().await;
+            let d = h.app.wf.dismiss(&card_id).await.unwrap();
+            gate.release();
+            d
+        })
+    })
+    .await;
+
+    assert_eq!(dismissed["dismissed"], true, "{dismissed}");
+    assert!(ans.is_err(), "dismissed card must not launch: {ans:?}");
+    assert!(h.fake.launched().is_empty(), "must launch zero threads after dismissal");
+}
+
+#[tokio::test]
+async fn open_pr_reservation_tail_rejects_issue_closed_mid_pagination() {
+    let cfg = Config::from_value(json!({
+        "flow": {
+            "repos": [REPO, TOOLS],
+            "optIn": {"label": FLOW},
+            "maxTickets": 1,
+            "launch": "auto",
+            "serializeFileConflicts": false
+        }
+    }))
+    .unwrap();
+    let h = H::build(Vec::new(), cfg);
+    h.github.add_repo(REPO);
+    h.github.add_repo(TOOLS);
+    h.fake.set_projects(vec![project("p-widgets", "/src/widgets"), project("p-tools", "/src/tools")]);
+    h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
+    h.remotes.set("/src/tools", "git@github.com:acme/tools.git");
+    issue(&h, REPO, 1, &[FLOW], 1);
+    h.github.set_issue_pr_ref_page(1);
+
+    let issue_gate = Gate::new();
+    let tail_gate = Gate::new();
+    h.github.fault(Rule::on("issueNode").call(1).gate(&issue_gate));
+    let (pick, ()) = within("issue closes before cross-ref tail page returns", async {
+        tokio::join!(next(&h), async {
+            issue_gate.arrived().await;
+            // Add two closed cross-refs so reservation must fetch page 2, then gate that tail page.
+            h.github.set_issue_cross_ref_prs(
+                REPO,
+                1,
+                vec![
+                    json!({
+                        "number": 30, "url": "https://github.com/acme/tools/pull/30",
+                        "title": "Closed 1", "state": "CLOSED", "isDraft": false,
+                        "author": {"login": "old"}, "repository": {"nameWithOwner": TOOLS}
+                    }),
+                    json!({
+                        "number": 31, "url": "https://github.com/acme/tools/pull/31",
+                        "title": "Closed 2", "state": "CLOSED", "isDraft": false,
+                        "author": {"login": "old"}, "repository": {"nameWithOwner": TOOLS}
+                    }),
+                ],
+            );
+            h.github.fault(Rule::on("flowIssueCrossRefsTail").call(1).gate(&tail_gate));
+            issue_gate.release();
+            tail_gate.arrived().await;
+            h.github.update_issue(REPO, 1, json!({"state": "CLOSED"}));
+            tail_gate.release();
+        })
+    })
+    .await;
+
+    assert!(h.fake.launched().is_empty(), "must not reserve after issue closed mid-pagination: {pick}");
+    assert_eq!(pick["picked"][0]["retryable"], true, "{pick}");
+}
+
+#[tokio::test]
+async fn manual_launch_status_guard_defers_when_pr_check_sees_different_issue_node() {
+    let h = flowing(2);
+    h.github.set_planning_statuses(REPO, &["Backlog", "Todo", "In progress", "In review", "Done", "Not planned"]);
+    issue(&h, REPO, 44, &[], 1);
+
+    let gate = Gate::new();
+    h.github.fault(Rule::on("flowReserveOpenPrs").call(1).gate(&gate));
+    let (r, ()) = within("issue node changes between issueStatus and open-PR check", async {
+        tokio::join!(h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#44' })"), async {
+            gate.arrived().await;
+            h.github.update_issue(REPO, 44, json!({"id": "I_other_issue_node"}));
+            gate.release();
+        })
+    })
+    .await;
+    let r = result(&r);
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(r["issueStatus"]["set"], false, "{r}");
+    assert_eq!(r["issueStatus"]["reason"], "deferred", "{r}");
+    assert!(
+        !h.github.operations().iter().any(|op| op == "setIssueStatus"),
+        "must not write setIssueStatus when PR check sees a different issue node: {:?}",
+        h.github.operations()
+    );
 }
 
 #[tokio::test]

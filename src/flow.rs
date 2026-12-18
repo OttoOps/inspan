@@ -15,7 +15,11 @@ use crate::flow_git::{
     LocalRepoInfo, OpenPr, PrStackEdge, RepoPrs, SourceControlInput, TargetPath,
 };
 use crate::flow_run::{FlowRun, NoticeReads, RunState, RunTarget, RunViews, plan_active_runs};
-use crate::github::{FLOW_BRANCH_MERGED, FLOW_OPEN_PRS, FLOW_OPEN_PRS_TAIL, FLOW_PR_FILES, errors, flow_pr_fields};
+use crate::github::{
+    FLOW_BRANCH_MERGED, FLOW_ISSUE_CLOSED_BY_PRS_TAIL, FLOW_ISSUE_CROSS_REFS_TAIL, FLOW_ISSUE_OPEN_PRS, FLOW_OPEN_PRS,
+    FLOW_OPEN_PRS_TAIL, FLOW_PR_FILES, FLOW_RESERVE_OPEN_PRS, FLOW_RESERVE_OPEN_PRS_TAIL, errors, flow_pr_fields,
+    issue_pr_ref_fields,
+};
 use crate::wf::Wf;
 
 mod cache;
@@ -40,12 +44,16 @@ pub const FLOW_TICKETS: &str = "query FlowTickets(";
 
 macro_rules! issue_fields {
     () => {
-        "id number title url body createdAt state
+        concat!(
+            "id number title url body createdAt state
         labels(first: 100) { nodes { name } }
         milestone { title dueOn }
         parent { id number title url state repository { nameWithOwner } }
         blockedBy(first: 100) { totalCount nodes { id number title url state repository { nameWithOwner } } }
-        subIssues(first: 100) { totalCount nodes { id number title url state repository { nameWithOwner } } }"
+        subIssues(first: 100) { totalCount nodes { id number title url state repository { nameWithOwner } } }
+        ",
+            issue_pr_ref_fields!()
+        )
     };
 }
 
@@ -237,6 +245,56 @@ pub struct FileConflictBlock {
     pub files: Vec<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct OpenPrBlock {
+    pub repo: String,
+    pub number: u64,
+    pub url: String,
+    pub draft: bool,
+    pub author: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub title: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CandidateOpenPr {
+    pub(crate) repo: String,
+    pub(crate) number: u64,
+    pub(crate) url: String,
+    pub(crate) draft: bool,
+    pub(crate) author: Option<String>,
+    pub(crate) title: Option<String>,
+    pub(crate) is_cross_repository: bool,
+    pub(crate) head_ref_name: String,
+}
+
+impl CandidateOpenPr {
+    fn into_block(self) -> OpenPrBlock {
+        OpenPrBlock {
+            repo: self.repo,
+            number: self.number,
+            url: self.url,
+            draft: self.draft,
+            author: self.author,
+            title: self.title,
+        }
+    }
+
+    fn to_block(&self) -> OpenPrBlock {
+        OpenPrBlock {
+            repo: self.repo.clone(),
+            number: self.number,
+            url: self.url.clone(),
+            draft: self.draft,
+            author: self.author.clone(),
+            title: self.title.clone(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -254,6 +312,8 @@ pub struct BlockedIssue {
     pub pr_stack: Vec<PrStackBlock>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub file_conflicts: Vec<FileConflictBlock>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub open_prs: Vec<OpenPrBlock>,
     #[serde(skip)]
     #[cfg_attr(test, ts(skip))]
     pub(crate) stacked: Vec<String>,
@@ -559,12 +619,74 @@ impl LaunchBlock {
     }
 }
 
+pub(crate) enum OpenPrReserveBlock {
+    Held(String),
+    Retryable(String),
+    TargetChanged { why: String, node_moved: bool },
+}
+
+pub(crate) struct LiveOpenPrSnapshot {
+    cand_repo: String,
+    number: u64,
+    issue_prs: Vec<CandidateOpenPr>,
+    repo_prs: RepoPrs,
+}
+
+#[derive(Clone, Debug, Default)]
+struct OwnedPrEntry {
+    ticket_node: Option<String>,
+    prs: HashSet<(String, u64)>,
+    branches: HashSet<(String, String)>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct OwnedTicketPrs {
+    by_issue: HashMap<String, Vec<OwnedPrEntry>>,
+}
+
+impl OwnedTicketPrs {
+    fn owns(
+        &self,
+        issue_key: &str,
+        issue_node: Option<&str>,
+        pr: &CandidateOpenPr,
+        aliases: &HashMap<String, String>,
+    ) -> bool {
+        let Some(entries) = self.by_issue.get(issue_key) else {
+            return false;
+        };
+        let pr_repo = canonicalize_repo(aliases, &pr.repo).to_ascii_lowercase();
+        entries.iter().any(|e| {
+            if e.ticket_node.as_deref().zip(issue_node).is_some_and(|(a, b)| a != b) {
+                return false;
+            }
+            if e.prs.contains(&(pr_repo.clone(), pr.number)) {
+                return true;
+            }
+            !pr.is_cross_repository
+                && !pr.head_ref_name.is_empty()
+                && e.branches.contains(&(pr_repo.clone(), pr.head_ref_name.clone()))
+        })
+    }
+}
+
+struct IssueLivePrs {
+    closed: bool,
+    open_prs: Vec<CandidateOpenPr>,
+}
+
+enum IssueOpenPrReadError {
+    TargetChanged { why: String, node_moved: bool },
+    Retryable(anyhow::Error),
+}
+
 #[derive(Clone, Default)]
 struct SourceControlEdges {
     pr_stacks: Vec<PrStackEdge>,
     file_conflicts: Vec<FileConflictEdge>,
     code_deps: Vec<CodeDepEdge>,
     conflict_index: BTreeMap<String, Vec<(String, usize, bool)>>,
+    open_pr_candidates: BTreeMap<String, Vec<CandidateOpenPr>>,
     known_refs: BTreeMap<String, (IssueRef, Option<&'static str>)>,
     static_issue_paths: BTreeMap<String, BTreeSet<TargetPath>>,
     local_repos: BTreeMap<String, LocalRepoInfo>,
@@ -576,6 +698,7 @@ struct SourceControlEdgesParts {
     pr_stacks: Vec<PrStackEdge>,
     file_conflicts: Vec<FileConflictEdge>,
     code_deps: Vec<CodeDepEdge>,
+    open_pr_candidates: BTreeMap<String, Vec<CandidateOpenPr>>,
     known_refs: BTreeMap<String, (IssueRef, Option<&'static str>)>,
     static_issue_paths: BTreeMap<String, BTreeSet<TargetPath>>,
     local_repos: BTreeMap<String, LocalRepoInfo>,
@@ -612,6 +735,7 @@ impl SourceControlEdges {
             file_conflicts: parts.file_conflicts,
             code_deps: parts.code_deps,
             conflict_index,
+            open_pr_candidates: parts.open_pr_candidates,
             known_refs: parts.known_refs,
             static_issue_paths: parts.static_issue_paths,
             local_repos: parts.local_repos,
@@ -717,6 +841,7 @@ struct Read {
     more_subs: bool,
     unresolved_blockers: Vec<String>,
     pr_stack: Vec<PrStackBlock>,
+    issue_open_prs: Vec<CandidateOpenPr>,
     warnings: Vec<NodeWarning>,
 }
 
@@ -860,6 +985,171 @@ fn compute_skip_key(
     }
 }
 
+fn parse_issue_open_pr_node(default_repo: &str, p: &Value) -> Option<CandidateOpenPr> {
+    if !p["state"].as_str().is_some_and(|s| s.eq_ignore_ascii_case("OPEN")) {
+        return None;
+    }
+    let number = p["number"].as_u64().filter(|&n| n > 0)?;
+    let repo = p["repository"]["nameWithOwner"].as_str().filter(|s| !s.is_empty()).unwrap_or(default_repo).to_string();
+    let url = p["url"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map_or_else(|| format!("https://github.com/{repo}/pull/{number}"), String::from);
+    let draft = p["isDraft"].as_bool().unwrap_or(false);
+    let author = p["author"]["login"].as_str().filter(|s| !s.is_empty()).map(String::from);
+    let title = p["title"].as_str().filter(|s| !s.is_empty()).map(String::from);
+    let is_cross_repository = p["isCrossRepository"].as_bool().unwrap_or(false);
+    let head_ref_name = p["headRefName"].as_str().unwrap_or_default().to_string();
+    Some(CandidateOpenPr { repo, number, url, draft, author, title, is_cross_repository, head_ref_name })
+}
+
+fn merge_candidate_open_pr(list: &mut Vec<CandidateOpenPr>, incoming: CandidateOpenPr) {
+    if let Some(existing) =
+        list.iter_mut().find(|e| e.number == incoming.number && e.repo.eq_ignore_ascii_case(&incoming.repo))
+    {
+        if existing.author.is_none() {
+            existing.author = incoming.author;
+        }
+        if existing.title.is_none() {
+            existing.title = incoming.title;
+        }
+        if existing.head_ref_name.is_empty() {
+            existing.head_ref_name = incoming.head_ref_name;
+        }
+        existing.draft |= incoming.draft;
+        existing.is_cross_repository |= incoming.is_cross_repository;
+        return;
+    }
+    list.push(incoming);
+}
+
+#[derive(Debug, Default)]
+struct IssuePrRefTails {
+    closed_by_cursor: Option<String>,
+    cross_ref_cursor: Option<String>,
+}
+
+impl IssuePrRefTails {
+    fn has_more(&self) -> bool {
+        self.closed_by_cursor.is_some() || self.cross_ref_cursor.is_some()
+    }
+}
+
+fn next_page_cursor(conn: &Value, name: &str) -> Result<Option<String>> {
+    if !conn.is_object() {
+        bail!("wf.flow: GitHub returned missing or null {name} connection");
+    }
+    let page = &conn["pageInfo"];
+    let Some(has_next) = page["hasNextPage"].as_bool() else {
+        bail!("wf.flow: GitHub returned missing or invalid pageInfo.hasNextPage for {name}");
+    };
+    if !has_next {
+        return Ok(None);
+    }
+    page["endCursor"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(|s| Some(s.to_string()))
+        .ok_or_else(|| anyhow!("wf.flow: GitHub returned truncated {name} without endCursor"))
+}
+
+fn parse_issue_open_prs_with_tails(default_repo: &str, n: &Value) -> Result<(Vec<CandidateOpenPr>, IssuePrRefTails)> {
+    let mut out = Vec::new();
+    let closed_by = &n["closedByPullRequestsReferences"];
+    for p in closed_by["nodes"].as_array().into_iter().flatten() {
+        if let Some(cand) = parse_issue_open_pr_node(default_repo, p) {
+            merge_candidate_open_pr(&mut out, cand);
+        }
+    }
+    let timeline = &n["timelineItems"];
+    for item in timeline["nodes"].as_array().into_iter().flatten() {
+        if let Some(cand) = parse_issue_open_pr_node(default_repo, &item["source"]) {
+            merge_candidate_open_pr(&mut out, cand);
+        }
+    }
+    let tails = IssuePrRefTails {
+        closed_by_cursor: next_page_cursor(closed_by, "closedByPullRequestsReferences")?,
+        cross_ref_cursor: next_page_cursor(timeline, "timelineItems")?,
+    };
+    Ok((out, tails))
+}
+
+fn parse_issue_open_prs(default_repo: &str, n: &Value) -> Vec<CandidateOpenPr> {
+    parse_issue_open_prs_with_tails(default_repo, n).map(|(prs, _)| prs).unwrap_or_default()
+}
+
+fn candidate_from_open_pr(pr: &OpenPr, aliases: &HashMap<String, String>) -> CandidateOpenPr {
+    let repo = canonicalize_repo(aliases, &pr.repo);
+    let url = if pr.url.is_empty() { format!("https://github.com/{repo}/pull/{}", pr.number) } else { pr.url.clone() };
+    CandidateOpenPr {
+        repo,
+        number: pr.number,
+        url,
+        draft: pr.draft,
+        author: pr.author.clone(),
+        title: (!pr.title.is_empty()).then(|| pr.title.clone()),
+        is_cross_repository: pr.is_cross_repository,
+        head_ref_name: pr.head_ref_name.clone(),
+    }
+}
+
+pub(crate) fn format_open_pr_item(home_repo: &str, pr: &OpenPrBlock, include_url: bool) -> String {
+    let id = if pr.repo.eq_ignore_ascii_case(home_repo) {
+        format!("#{}", pr.number)
+    } else {
+        format!("{}#{}", pr.repo, pr.number)
+    };
+    let mut meta = vec![if pr.draft { "draft".to_string() } else { "ready".to_string() }];
+    if let Some(author) = pr.author.as_deref() {
+        meta.push(format!("@{author}"));
+    }
+    if include_url {
+        meta.push(pr.url.clone());
+    }
+    format!("{id} ({})", meta.join(", "))
+}
+
+pub(crate) fn format_open_pr_list(home_repo: &str, prs: &[OpenPrBlock], include_url: bool) -> String {
+    let items: Vec<String> = prs.iter().map(|p| format_open_pr_item(home_repo, p, include_url)).collect();
+    let noun = if items.len() == 1 { "open PR" } else { "open PRs" };
+    format!("{noun} {}", items.join(", "))
+}
+
+fn collect_live_blocking_open_prs(
+    cand_repo: &str,
+    number: u64,
+    node: Option<&str>,
+    issue_open_prs: Vec<CandidateOpenPr>,
+    repo_prs: &RepoPrs,
+    owned: &OwnedTicketPrs,
+    aliases: &HashMap<String, String>,
+) -> Vec<OpenPrBlock> {
+    let cand_key = node_key(cand_repo, number);
+    let mut live_candidates: Vec<CandidateOpenPr> = Vec::new();
+    for pr in issue_open_prs {
+        let canon = canonicalize_repo(aliases, &pr.repo);
+        merge_candidate_open_pr(&mut live_candidates, CandidateOpenPr { repo: canon, ..pr });
+    }
+    for pr in &repo_prs.prs {
+        let targets = flow_git::resolve_pr_hold_issues(pr, aliases);
+        if targets.iter().any(|(r, n)| *n == number && r.eq_ignore_ascii_case(cand_repo)) {
+            merge_candidate_open_pr(&mut live_candidates, candidate_from_open_pr(pr, aliases));
+        }
+    }
+    live_candidates
+        .sort_by(|a, b| a.repo.to_ascii_lowercase().cmp(&b.repo.to_ascii_lowercase()).then(a.number.cmp(&b.number)));
+    live_candidates
+        .into_iter()
+        .filter(|pr| !owned.owns(&cand_key, node, pr, aliases))
+        .map(CandidateOpenPr::into_block)
+        .collect()
+}
+
+fn format_open_pr_launch_block(home_repo: &str, prs: &[OpenPrBlock]) -> String {
+    let verb = if prs.len() == 1 { "already targets it" } else { "already target it" };
+    format!("{} {verb}", format_open_pr_list(home_repo, prs, true))
+}
+
 fn parse_node(repo: &str, n: &Value) -> Result<Read> {
     let number = n["number"].as_u64().ok_or_else(|| anyhow!("GitHub returned an issue in {repo} with no number"))?;
     let labels: Vec<String> = n["labels"]["nodes"]
@@ -899,6 +1189,7 @@ fn parse_node(repo: &str, n: &Value) -> Result<Read> {
         key,
         node: node_id(n),
     };
+    let issue_open_prs = parse_issue_open_prs(repo, n);
     Ok(Read {
         more_blockers,
         open_blockers: open.into_iter().filter_map(issue_ref).collect(),
@@ -915,6 +1206,7 @@ fn parse_node(repo: &str, n: &Value) -> Result<Read> {
         body_parsed,
         unresolved_blockers: Vec::new(),
         pr_stack: Vec::new(),
+        issue_open_prs,
         warnings: Vec::new(),
         issue,
     })
@@ -1966,6 +2258,7 @@ struct PlanInputs<'a> {
     done: &'a BTreeMap<String, Vec<String>>,
     ended: &'a [EndedTicket],
     sc: &'a SourceControlEdges,
+    owned_prs: &'a OwnedTicketPrs,
     write: bool,
     cap: usize,
     cap_free: usize,
@@ -1978,7 +2271,8 @@ fn plan_flow(
     inputs: PlanInputs<'_>,
     mut meta_get: impl FnMut(&str) -> Result<Option<String>>,
 ) -> Result<FlowPlan> {
-    let PlanInputs { reads: r, tickets, closed, done, ended, sc, write, cap, cap_free, forced, unheld } = inputs;
+    let PlanInputs { reads: r, tickets, closed, done, ended, sc, owned_prs, write, cap, cap_free, forced, unheld } =
+        inputs;
     let tickets = placed_by_node(tickets, r.reads.iter().map(|r| &r.issue));
     let max_tickets = cfg.max_tickets.unwrap_or(0);
     let capacity_repos = r.capacity_repos();
@@ -2105,6 +2399,14 @@ fn plan_flow(
         } else {
             Vec::new()
         };
+        let open_prs: Vec<OpenPrBlock> = sc
+            .open_pr_candidates
+            .get(&slug_key)
+            .into_iter()
+            .flatten()
+            .filter(|pr| !owned_prs.owns(&slug_key, r.issue.node.as_deref(), pr, aliases))
+            .map(CandidateOpenPr::to_block)
+            .collect();
         if external
             || blocked_label
             || !r.open_blockers.is_empty()
@@ -2112,6 +2414,7 @@ fn plan_flow(
             || !r.unresolved_blockers.is_empty()
             || !r.pr_stack.is_empty()
             || !file_conflicts.is_empty()
+            || !open_prs.is_empty()
         {
             if write && stored.as_ref().is_some_and(|k| *k != r.issue.key) {
                 skip_overlay.insert(key.clone(), None);
@@ -2142,6 +2445,7 @@ fn plan_flow(
                 unresolved: r.unresolved_blockers,
                 pr_stack: r.pr_stack,
                 file_conflicts,
+                open_prs,
                 stacked,
             });
             continue;
@@ -3600,10 +3904,36 @@ impl Wf {
             })
             .collect();
 
+        let mut open_pr_candidates: BTreeMap<String, Vec<CandidateOpenPr>> = BTreeMap::new();
+        for r in reads.reads.iter().chain(extra.iter()) {
+            let ikey = node_key(&r.issue.repo, r.issue.number);
+            let list = open_pr_candidates.entry(ikey).or_default();
+            for pr in &r.issue_open_prs {
+                let canon = canonicalize_repo(aliases, &pr.repo);
+                merge_candidate_open_pr(list, CandidateOpenPr { repo: canon, ..pr.clone() });
+            }
+        }
+        for repo_prs in reads.open_prs.values() {
+            for pr in &repo_prs.prs {
+                let cand = candidate_from_open_pr(pr, aliases);
+                for (ir, inum) in flow_git::resolve_pr_hold_issues(pr, aliases) {
+                    let ikey = node_key(&ir, inum);
+                    merge_candidate_open_pr(open_pr_candidates.entry(ikey).or_default(), cand.clone());
+                }
+            }
+        }
+        open_pr_candidates.retain(|_, list| !list.is_empty());
+        for list in open_pr_candidates.values_mut() {
+            list.sort_by(|a, b| {
+                a.repo.to_ascii_lowercase().cmp(&b.repo.to_ascii_lowercase()).then(a.number.cmp(&b.number))
+            });
+        }
+
         Ok(SourceControlEdges::new(SourceControlEdgesParts {
             pr_stacks,
             file_conflicts,
             code_deps,
+            open_pr_candidates,
             known_refs,
             static_issue_paths: analysis.static_issue_paths,
             local_repos,
@@ -3857,13 +4187,33 @@ impl Wf {
         filter: IssueFilter<'_>,
     ) -> std::result::Result<Vec<Read>, RepoReadError> {
         let full = first["nameWithOwner"].as_str().unwrap_or(repo);
+        let first_repo_id = first["id"].as_str().filter(|s| !s.is_empty());
         let mut seen_cursors = HashSet::new();
         let mut out = Vec::new();
         let mut r = first;
         let mut next;
         loop {
             for n in r["issues"]["nodes"].as_array().into_iter().flatten() {
-                out.push(parse_node(full, n).map_err(RepoReadError::Graphql)?);
+                let mut read = parse_node(full, n).map_err(RepoReadError::Graphql)?;
+                let (open_prs, tails) = parse_issue_open_prs_with_tails(full, n).map_err(RepoReadError::Graphql)?;
+                read.issue_open_prs = open_prs;
+                if tails.has_more() {
+                    self.read_issue_pr_ref_tails(
+                        full,
+                        read.issue.number,
+                        first_repo_id,
+                        read.issue.node.as_deref(),
+                        false,
+                        tails,
+                        &mut read.issue_open_prs,
+                    )
+                    .await
+                    .map_err(|e| match e {
+                        IssueOpenPrReadError::TargetChanged { why, .. } => RepoReadError::Graphql(anyhow!("{why}")),
+                        IssueOpenPrReadError::Retryable(err) => RepoReadError::Graphql(err),
+                    })?;
+                }
+                out.push(read);
             }
             let page = &r["issues"]["pageInfo"];
             let Some(after) = page["endCursor"].as_str().filter(|_| page["hasNextPage"] == true) else {
@@ -3889,6 +4239,17 @@ impl Wf {
         with_pr_files: bool,
         cached: bool,
     ) -> std::result::Result<RepoPrs, RepoReadError> {
+        self.open_pr_pages_with_tail(repo, first, with_pr_files, cached, FLOW_OPEN_PRS_TAIL).await
+    }
+
+    async fn open_pr_pages_with_tail(
+        &self,
+        repo: &str,
+        first: &Value,
+        with_pr_files: bool,
+        cached: bool,
+        tail_query: &str,
+    ) -> std::result::Result<RepoPrs, RepoReadError> {
         let full = first["nameWithOwner"].as_str().unwrap_or(repo);
         let default_branch = first["defaultBranchRef"]["name"].as_str().map(String::from);
         let mut seen_cursors = HashSet::new();
@@ -3901,17 +4262,17 @@ impl Wf {
                     prs.push(pr);
                 }
             }
-            let page = &r["pullRequests"]["pageInfo"];
-            let Some(after) = page["endCursor"].as_str().filter(|_| page["hasNextPage"] == true) else {
+            let Some(after) = next_page_cursor(&r["pullRequests"], "pullRequests").map_err(RepoReadError::Graphql)?
+            else {
                 break;
             };
-            if !seen_cursors.insert(after.to_string()) {
+            if !seen_cursors.insert(after.clone()) {
                 return Err(RepoReadError::Graphql(anyhow!(
                     "wf.flow: GitHub repeated PR page cursor {after:?} while reading {repo}"
                 )));
             }
             let vars = json!({"repoId": flow_repo_id(repo, first)?, "after": after, "withPrFiles": with_pr_files});
-            next = self.flow_repo_page(full, "pull requests", FLOW_OPEN_PRS_TAIL, vars).await?;
+            next = self.flow_repo_page(full, "pull requests", tail_query, vars).await?;
             r = &next;
         }
         if with_pr_files {
@@ -3923,6 +4284,154 @@ impl Wf {
             default_branch,
             prs,
         })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn read_issue_pr_ref_tails(
+        &self,
+        repo: &str,
+        number: u64,
+        expected_repo_id: Option<&str>,
+        expected_issue_id: Option<&str>,
+        check_open: bool,
+        tails: IssuePrRefTails,
+        out: &mut Vec<CandidateOpenPr>,
+    ) -> std::result::Result<(), IssueOpenPrReadError> {
+        let (owner, name) = repo
+            .split_once('/')
+            .ok_or_else(|| IssueOpenPrReadError::Retryable(anyhow!("flow: {repo:?} is not owner/name")))?;
+        let verify_identity =
+            |repo_node: &Value, issue: &Value, actual: &str| -> std::result::Result<(), IssueOpenPrReadError> {
+                if let Some(want_repo) = expected_repo_id {
+                    let got_repo = repo_node["id"].as_str().filter(|s| !s.is_empty());
+                    if got_repo != Some(want_repo) {
+                        return Err(IssueOpenPrReadError::TargetChanged {
+                            why: format!("{repo}#{number}'s repository changed during open-PR read"),
+                            node_moved: true,
+                        });
+                    }
+                }
+                if let Some(want_issue) = expected_issue_id {
+                    let got_issue = issue["id"].as_str().filter(|s| !s.is_empty());
+                    if got_issue != Some(want_issue) {
+                        return Err(IssueOpenPrReadError::TargetChanged {
+                            why: format!("{actual}#{number} now points at another issue"),
+                            node_moved: true,
+                        });
+                    }
+                }
+                if check_open && issue["state"] == "CLOSED" {
+                    return Err(IssueOpenPrReadError::TargetChanged {
+                        why: format!("{actual}#{number} was confirmed closed on GitHub"),
+                        node_moved: false,
+                    });
+                }
+                Ok(())
+            };
+        if let Some(mut after) = tails.closed_by_cursor {
+            let mut seen = HashSet::new();
+            seen.insert(after.clone());
+            loop {
+                let resp = self
+                    .github
+                    .graphql(
+                        FLOW_ISSUE_CLOSED_BY_PRS_TAIL,
+                        json!({"owner": owner, "name": name, "number": number, "after": after}),
+                    )
+                    .await
+                    .map_err(IssueOpenPrReadError::Retryable)?;
+                if let Some(e) = errors(&resp) {
+                    return Err(IssueOpenPrReadError::Retryable(anyhow!(
+                        "wf.flow: reading {repo}#{number}'s closing pull requests failed: {e}"
+                    )));
+                }
+                let repo_node = &resp["data"]["repository"];
+                if !repo_node.is_object() {
+                    return Err(IssueOpenPrReadError::Retryable(anyhow!(
+                        "wf.flow: GitHub returned no repository {repo}"
+                    )));
+                }
+                let actual = repo_node["nameWithOwner"].as_str().filter(|s| s.contains('/')).unwrap_or(repo);
+                let issue = &repo_node["issue"];
+                if !issue.is_object() {
+                    return Err(IssueOpenPrReadError::Retryable(anyhow!(
+                        "wf.flow: GitHub returned no issue {actual}#{number}"
+                    )));
+                }
+                verify_identity(repo_node, issue, actual)?;
+                let conn = &issue["closedByPullRequestsReferences"];
+                let cursor = next_page_cursor(conn, "closedByPullRequestsReferences")
+                    .map_err(IssueOpenPrReadError::Retryable)?;
+                for p in conn["nodes"].as_array().into_iter().flatten() {
+                    if let Some(cand) = parse_issue_open_pr_node(actual, p) {
+                        merge_candidate_open_pr(out, cand);
+                    }
+                }
+                match cursor {
+                    Some(cursor) => {
+                        if !seen.insert(cursor.clone()) {
+                            return Err(IssueOpenPrReadError::Retryable(anyhow!(
+                                "wf.flow: GitHub repeated closing-PR cursor {cursor:?} on {actual}#{number}"
+                            )));
+                        }
+                        after = cursor;
+                    }
+                    None => break,
+                }
+            }
+        }
+        if let Some(mut after) = tails.cross_ref_cursor {
+            let mut seen = HashSet::new();
+            seen.insert(after.clone());
+            loop {
+                let resp = self
+                    .github
+                    .graphql(
+                        FLOW_ISSUE_CROSS_REFS_TAIL,
+                        json!({"owner": owner, "name": name, "number": number, "after": after}),
+                    )
+                    .await
+                    .map_err(IssueOpenPrReadError::Retryable)?;
+                if let Some(e) = errors(&resp) {
+                    return Err(IssueOpenPrReadError::Retryable(anyhow!(
+                        "wf.flow: reading {repo}#{number}'s cross-referenced pull requests failed: {e}"
+                    )));
+                }
+                let repo_node = &resp["data"]["repository"];
+                if !repo_node.is_object() {
+                    return Err(IssueOpenPrReadError::Retryable(anyhow!(
+                        "wf.flow: GitHub returned no repository {repo}"
+                    )));
+                }
+                let actual = repo_node["nameWithOwner"].as_str().filter(|s| s.contains('/')).unwrap_or(repo);
+                let issue = &repo_node["issue"];
+                if !issue.is_object() {
+                    return Err(IssueOpenPrReadError::Retryable(anyhow!(
+                        "wf.flow: GitHub returned no issue {actual}#{number}"
+                    )));
+                }
+                verify_identity(repo_node, issue, actual)?;
+                let conn = &issue["timelineItems"];
+                let cursor = next_page_cursor(conn, "timelineItems").map_err(IssueOpenPrReadError::Retryable)?;
+                for item in conn["nodes"].as_array().into_iter().flatten() {
+                    if let Some(cand) = parse_issue_open_pr_node(actual, &item["source"]) {
+                        merge_candidate_open_pr(out, cand);
+                    }
+                }
+                match cursor {
+                    Some(cursor) => {
+                        if !seen.insert(cursor.clone()) {
+                            return Err(IssueOpenPrReadError::Retryable(anyhow!(
+                                "wf.flow: GitHub repeated timeline cursor {cursor:?} on {actual}#{number}"
+                            )));
+                        }
+                        after = cursor;
+                    }
+                    None => break,
+                }
+            }
+        }
+        Ok(())
     }
 
     async fn read_pr_files(
@@ -4008,11 +4517,25 @@ impl Wf {
     }
 
     async fn read_repo_open_prs(&self, repo: &str, with_pr_files: bool) -> Result<RepoPrs> {
+        self.read_repo_open_prs_with_query(repo, with_pr_files, FLOW_OPEN_PRS, FLOW_OPEN_PRS_TAIL).await
+    }
+
+    async fn read_repo_open_prs_for_reserve(&self, repo: &str) -> Result<RepoPrs> {
+        self.read_repo_open_prs_with_query(repo, false, FLOW_RESERVE_OPEN_PRS, FLOW_RESERVE_OPEN_PRS_TAIL).await
+    }
+
+    async fn read_repo_open_prs_with_query(
+        &self,
+        repo: &str,
+        with_pr_files: bool,
+        query: &str,
+        tail_query: &str,
+    ) -> Result<RepoPrs> {
         crate::github::paged_repo(repo, async {
             let mut vars = repo_vars(repo)?;
             vars["withPrFiles"] = json!(with_pr_files);
-            let first = self.flow_repo_page(repo, "pull requests", FLOW_OPEN_PRS, vars).await?;
-            self.open_pr_pages(repo, &first, with_pr_files, false).await
+            let first = self.flow_repo_page(repo, "pull requests", query, vars).await?;
+            self.open_pr_pages_with_tail(repo, &first, with_pr_files, false, tail_query).await
         })
         .await
         .map_err(|e| match e {
@@ -4490,6 +5013,363 @@ impl Wf {
         }
     }
 
+    fn collect_owned_ticket_prs(
+        &self,
+        tickets: &[Ticket],
+        capacity_repos: &CoveredRepos,
+        aliases: &HashMap<String, String>,
+    ) -> Result<OwnedTicketPrs> {
+        let mut board_tickets: HashMap<String, (String, String, Option<String>)> = HashMap::new();
+        for t in tickets {
+            let Some(thread) = t.thread.as_deref() else { continue };
+            let Some((tr, tn)) = ticket_repo_canonical(capacity_repos, aliases, t) else { continue };
+            board_tickets.insert(thread.to_string(), (node_key(&tr, tn), tr, t.node.clone()));
+        }
+        if board_tickets.is_empty() {
+            return Ok(OwnedTicketPrs::default());
+        }
+        let open_links = self.store.links_open()?;
+        let pending = self.store.pending_all()?;
+        let forges = self.config().forges.clone();
+        let link_by_child: HashMap<&str, &crate::store::Link> =
+            open_links.iter().map(|ln| (ln.child.as_str(), ln)).collect();
+        let root_ticket = |start: &str| -> Option<&(String, String, Option<String>)> {
+            let mut cur = start;
+            for _ in 0..16 {
+                if let Some(found) = board_tickets.get(cur) {
+                    return Some(found);
+                }
+                let parent = link_by_child.get(cur)?.parent.as_str();
+                if parent == BOARD {
+                    return None;
+                }
+                cur = parent;
+            }
+            None
+        };
+        let mut by_ticket: HashMap<(String, Option<String>), OwnedPrEntry> = HashMap::new();
+        let record = |by_ticket: &mut HashMap<(String, Option<String>), OwnedPrEntry>,
+                      ticket_key: &str,
+                      ticket_node: &Option<String>,
+                      repo_hint: Option<String>,
+                      stored_pr: Option<&crate::store::LinkPr>,
+                      live: Option<&Value>| {
+            let entry = by_ticket
+                .entry((ticket_key.to_string(), ticket_node.clone()))
+                .or_insert_with(|| OwnedPrEntry { ticket_node: ticket_node.clone(), ..OwnedPrEntry::default() });
+            if let Some(p) = stored_pr {
+                entry.prs.insert((canonicalize_repo(aliases, &p.repo).to_ascii_lowercase(), p.number));
+                for (fr, fn_) in &p.followups {
+                    entry.prs.insert((canonicalize_repo(aliases, fr).to_ascii_lowercase(), *fn_));
+                }
+            }
+            if let Some(live) = live {
+                if let Some(num) = live["pr"]["number"].as_u64() {
+                    let prepo =
+                        live["pr"]["repository"].as_str().filter(|s| !s.is_empty()).map(String::from).or_else(|| {
+                            live["pr"]["url"]
+                                .as_str()
+                                .and_then(|u| crate::reconcile::change_refs(u, &forges).into_iter().next())
+                                .map(|r| r.key())
+                        });
+                    if let Some(prepo) = prepo {
+                        entry.prs.insert((canonicalize_repo(aliases, &prepo).to_ascii_lowercase(), num));
+                    }
+                }
+                let urls = live["prs"].as_array().into_iter().flatten().chain([&live["pr"]["url"]]);
+                for r in urls.filter_map(Value::as_str).flat_map(|u| crate::reconcile::change_refs(u, &forges)) {
+                    entry.prs.insert((canonicalize_repo(aliases, &r.key()).to_ascii_lowercase(), r.number));
+                }
+                if let Some(branch) =
+                    live["branch"].as_str().or_else(|| live["pr"]["headBranch"].as_str()).filter(|s| !s.is_empty())
+                    && let Some(repo) = repo_hint
+                {
+                    entry.branches.insert((canonicalize_repo(aliases, &repo).to_ascii_lowercase(), branch.to_string()));
+                }
+            }
+        };
+        let child_matches_ticket = |raw_issue: Option<&str>, ticket_key: &str| -> bool {
+            let Some(raw) = raw_issue else {
+                return true;
+            };
+            let Some(parsed) = crate::board::parse_github_issue_only(raw) else {
+                return false;
+            };
+            let Some((owner, repo, number)) = parsed.github_parts() else {
+                return false;
+            };
+            let canon = canonicalize_repo(aliases, &format!("{owner}/{repo}"));
+            node_key(&canon, number) == ticket_key
+        };
+        for ln in &open_links {
+            let Some((ticket_key, ticket_repo, ticket_node)) = root_ticket(&ln.child) else {
+                continue;
+            };
+            if ln.parent != BOARD && !child_matches_ticket(ln.identity.issue.as_deref(), ticket_key) {
+                continue;
+            }
+            let live = self.live_of(&ln.child);
+            let repo_hint = live
+                .as_ref()
+                .and_then(|l| self.place(ln.project.as_deref(), l).0.as_str().map(String::from))
+                .or_else(|| Some(ticket_repo.clone()));
+            record(&mut by_ticket, ticket_key, ticket_node, repo_hint, ln.pr.as_ref(), live.as_ref());
+        }
+        for p in &pending {
+            let owner = if p.parent == BOARD {
+                p.thread.as_deref().and_then(|t| board_tickets.get(t))
+            } else {
+                root_ticket(&p.parent)
+            };
+            let Some((ticket_key, ticket_repo, ticket_node)) = owner else {
+                continue;
+            };
+            if p.parent != BOARD && !child_matches_ticket(p.identity.issue.as_deref(), ticket_key) {
+                continue;
+            }
+            let live = p.thread.as_deref().and_then(|t| self.live_of(t));
+            let repo_hint = live
+                .as_ref()
+                .and_then(|l| self.place(p.project.as_deref(), l).0.as_str().map(String::from))
+                .or_else(|| Some(ticket_repo.clone()));
+            record(&mut by_ticket, ticket_key, ticket_node, repo_hint, None, live.as_ref());
+        }
+        let mut by_issue: HashMap<String, Vec<OwnedPrEntry>> = HashMap::new();
+        for ((issue_key, _), entry) in by_ticket {
+            if !entry.prs.is_empty() || !entry.branches.is_empty() {
+                by_issue.entry(issue_key).or_default().push(entry);
+            }
+        }
+        Ok(OwnedTicketPrs { by_issue })
+    }
+
+    async fn read_issue_open_prs(
+        &self,
+        repo: &str,
+        number: u64,
+        expected_repo_id: Option<&str>,
+        expected_issue_id: Option<&str>,
+    ) -> std::result::Result<IssueLivePrs, IssueOpenPrReadError> {
+        let (owner, name) = repo
+            .split_once('/')
+            .ok_or_else(|| IssueOpenPrReadError::Retryable(anyhow!("flow: {repo:?} is not owner/name")))?;
+        let resp = self
+            .github
+            .graphql(FLOW_ISSUE_OPEN_PRS, json!({"owner": owner, "name": name, "number": number}))
+            .await
+            .map_err(IssueOpenPrReadError::Retryable)?;
+        if let Some(e) = errors(&resp) {
+            return Err(IssueOpenPrReadError::Retryable(anyhow!(
+                "wf.flow: reading {repo}#{number}'s open pull requests failed: {e}"
+            )));
+        }
+        let repo_node = &resp["data"]["repository"];
+        if !repo_node.is_object() {
+            return Err(IssueOpenPrReadError::Retryable(anyhow!("wf.flow: GitHub returned no repository {repo}")));
+        }
+        let actual = repo_node["nameWithOwner"].as_str().filter(|s| s.contains('/')).unwrap_or(repo);
+        let got_repo_id = repo_node["id"].as_str().filter(|s| !s.is_empty());
+        if let Some(want_repo) = expected_repo_id
+            && got_repo_id != Some(want_repo)
+        {
+            return Err(IssueOpenPrReadError::TargetChanged {
+                why: format!("{repo}#{number}'s repository changed"),
+                node_moved: true,
+            });
+        }
+        if !actual.eq_ignore_ascii_case(repo) {
+            self.record_github_repo_alias(repo, actual);
+        }
+        let issue = &repo_node["issue"];
+        if !issue.is_object() {
+            return Err(IssueOpenPrReadError::Retryable(anyhow!(
+                "wf.flow: GitHub returned no issue {actual}#{number}"
+            )));
+        }
+        let got_issue_id = issue["id"].as_str().filter(|s| !s.is_empty());
+        if let Some(want_issue) = expected_issue_id
+            && got_issue_id != Some(want_issue)
+        {
+            return Err(IssueOpenPrReadError::TargetChanged {
+                why: format!("{actual}#{number} now points at another issue"),
+                node_moved: true,
+            });
+        }
+        let closed = issue["state"] == "CLOSED";
+        let (mut open_prs, tails) =
+            parse_issue_open_prs_with_tails(actual, issue).map_err(IssueOpenPrReadError::Retryable)?;
+        if tails.has_more() {
+            self.read_issue_pr_ref_tails(
+                actual,
+                number,
+                expected_repo_id.or(got_repo_id),
+                expected_issue_id.or(got_issue_id),
+                true,
+                tails,
+                &mut open_prs,
+            )
+            .await?;
+        }
+        Ok(IssueLivePrs { closed, open_prs })
+    }
+
+    fn invalidate_flow_cache(&self, repo: &str) {
+        self.flow_scans.clear();
+        let mut cache = self.flow_repo_reads.lock().unwrap_or_else(|e| e.into_inner());
+        cache.remove(&repo.to_ascii_lowercase());
+    }
+
+    pub(crate) async fn fetch_live_open_prs_for_reservation(
+        &self,
+        repo: &str,
+        number: u64,
+        expected_repo_id: Option<&str>,
+        expected_issue_node: Option<&str>,
+    ) -> std::result::Result<LiveOpenPrSnapshot, OpenPrReserveBlock> {
+        let aliases = self.repo_aliases_snapshot();
+        let cand_repo = canonicalize_repo(&aliases, repo);
+        let repo_prs = match self.read_repo_open_prs_for_reserve(&cand_repo).await {
+            Ok(prs) => prs,
+            Err(e) => return Err(OpenPrReserveBlock::Retryable(format!("live open PR check failed: {e:#}"))),
+        };
+        if let Some(want_repo) = expected_repo_id
+            && repo_prs.repo_id != want_repo
+        {
+            self.invalidate_flow_cache(&cand_repo);
+            return Err(OpenPrReserveBlock::TargetChanged {
+                why: format!("{repo}#{number}'s repository changed"),
+                node_moved: true,
+            });
+        }
+        let pinned_repo_id = expected_repo_id.or((!repo_prs.repo_id.is_empty()).then_some(repo_prs.repo_id.as_str()));
+        let issue_live = match self.read_issue_open_prs(&cand_repo, number, pinned_repo_id, expected_issue_node).await {
+            Ok(res) => res,
+            Err(IssueOpenPrReadError::TargetChanged { why, node_moved }) => {
+                self.invalidate_flow_cache(&cand_repo);
+                return Err(OpenPrReserveBlock::TargetChanged { why, node_moved });
+            }
+            Err(IssueOpenPrReadError::Retryable(e)) => {
+                return Err(OpenPrReserveBlock::Retryable(format!("live open PR check failed: {e:#}")));
+            }
+        };
+        let aliases = self.repo_aliases_snapshot();
+        let cand_repo = canonicalize_repo(&aliases, &cand_repo);
+        if issue_live.closed {
+            self.invalidate_flow_cache(&cand_repo);
+            return Err(OpenPrReserveBlock::TargetChanged {
+                why: format!("{cand_repo}#{number} was confirmed closed on GitHub"),
+                node_moved: false,
+            });
+        }
+        Ok(LiveOpenPrSnapshot { cand_repo, number, issue_prs: issue_live.open_prs, repo_prs })
+    }
+
+    pub(crate) fn evaluate_live_open_prs_locked(
+        &self,
+        snap: LiveOpenPrSnapshot,
+        node: Option<&str>,
+        except_claim: Option<u64>,
+        allow_open_prs: &[String],
+    ) -> Result<Option<String>> {
+        let aliases = self.repo_aliases_snapshot();
+        let cand_repo = canonicalize_repo(&aliases, &snap.cand_repo);
+        let except: Vec<u64> = except_claim.into_iter().collect();
+        let open = self.open_tickets_but(&except)?;
+        let mut covered = CoveredRepos::default();
+        covered.insert(cand_repo.clone());
+        let owned = self.collect_owned_ticket_prs(&open, &covered, &aliases)?;
+        let allowed: HashSet<(String, u64)> = allow_open_prs
+            .iter()
+            .filter_map(|raw| {
+                let raw = raw.trim();
+                let (r, n) = raw.rsplit_once('#')?;
+                let num = n.parse::<u64>().ok()?;
+                let r = r.trim();
+                let repo = if r.is_empty() { cand_repo.clone() } else { canonicalize_repo(&aliases, r) };
+                Some((repo.to_ascii_lowercase(), num))
+            })
+            .collect();
+        let blocking_prs: Vec<OpenPrBlock> = collect_live_blocking_open_prs(
+            &cand_repo,
+            snap.number,
+            node,
+            snap.issue_prs,
+            &snap.repo_prs,
+            &owned,
+            &aliases,
+        )
+        .into_iter()
+        .filter(|pr| !allowed.contains(&(canonicalize_repo(&aliases, &pr.repo).to_ascii_lowercase(), pr.number)))
+        .collect();
+        if !blocking_prs.is_empty() {
+            self.invalidate_flow_cache(&cand_repo);
+            return Ok(Some(format_open_pr_launch_block(&cand_repo, &blocking_prs)));
+        }
+        Ok(None)
+    }
+
+    pub(crate) async fn check_flow_open_prs_at_reservation(
+        &self,
+        repo: &str,
+        number: u64,
+        expected_repo_id: Option<&str>,
+        node: Option<&str>,
+        except_claim: Option<u64>,
+        allow_open_prs: &[String],
+    ) -> Result<Option<OpenPrReserveBlock>> {
+        let snap = match self.fetch_live_open_prs_for_reservation(repo, number, expected_repo_id, node).await {
+            Ok(snap) => snap,
+            Err(block) => return Ok(Some(block)),
+        };
+        Ok(self.evaluate_live_open_prs_locked(snap, node, except_claim, allow_open_prs)?.map(OpenPrReserveBlock::Held))
+    }
+
+    pub(crate) async fn issue_has_unowned_open_prs_pinned(
+        &self,
+        issue_slug: &str,
+        expected_repo_id: Option<&str>,
+        expected_issue_node: Option<&str>,
+    ) -> Result<bool> {
+        let Some(parsed) = crate::board::parse_github_issue_only(issue_slug) else {
+            return Ok(false);
+        };
+        let Some((owner, name, number)) = parsed.github_parts() else {
+            return Ok(false);
+        };
+        let aliases = self.repo_aliases_snapshot();
+        let cand_repo = canonicalize_repo(&aliases, &format!("{owner}/{name}"));
+        let repo_prs = self.read_repo_open_prs_for_reserve(&cand_repo).await?;
+        if let Some(want_repo) = expected_repo_id
+            && repo_prs.repo_id != want_repo
+        {
+            bail!("repository {cand_repo} identity mismatch while checking open PRs");
+        }
+        let pinned_repo_id = expected_repo_id.or((!repo_prs.repo_id.is_empty()).then_some(repo_prs.repo_id.as_str()));
+        let issue_live = self
+            .read_issue_open_prs(&cand_repo, number, pinned_repo_id, expected_issue_node)
+            .await
+            .map_err(|e| match e {
+                IssueOpenPrReadError::TargetChanged { why, .. } => anyhow!("{why}"),
+                IssueOpenPrReadError::Retryable(err) => err,
+            })?;
+        let aliases = self.repo_aliases_snapshot();
+        let cand_repo = canonicalize_repo(&aliases, &cand_repo);
+        let open = self.open_tickets()?;
+        let mut covered = CoveredRepos::default();
+        covered.insert(cand_repo.clone());
+        let owned = self.collect_owned_ticket_prs(&open, &covered, &aliases)?;
+        let blocking = collect_live_blocking_open_prs(
+            &cand_repo,
+            number,
+            expected_issue_node,
+            issue_live.open_prs,
+            &repo_prs,
+            &owned,
+            &aliases,
+        );
+        Ok(!blocking.is_empty())
+    }
+
     async fn launch_blocked(
         &self,
         i: &FlowIssue,
@@ -4507,9 +5387,6 @@ impl Wf {
                 r.id()
             ))));
         }
-        if i.parent.is_none() && !live.serialize {
-            return Ok(None);
-        }
         let open = self.open_tickets_but(except)?;
         if let Some(p) = &i.parent {
             let unheld = self.unheld_keys()?;
@@ -4519,17 +5396,27 @@ impl Wf {
                 .filter_map(|t| ticket_repo_canonical(&live.covered, &live.aliases, t))
                 .map(|(r, n)| node_key(&r, n))
                 .any(|k| k == parent && !live.closed.contains(&k));
-            if has_ticket && !crate::flow_run::unheld_under(&unheld, &node_key(&i.repo, i.number), &parent) {
+            if has_ticket && !crate::flow_run::unheld_under(&unheld, &key, &parent) {
                 return Ok(Some(LaunchBlock::held(format!("its parent {} has a ticket now", p.label))));
             }
         }
-        if live.serialize {
-            return Ok(match self.revalidate_live_file_conflicts(i, &open, live).await {
-                Ok(block) => block,
-                Err(e) => Some(LaunchBlock::failed(e, Retry::Card)),
+        let cand_repo = canonicalize_repo(&live.aliases, &i.repo);
+        let has_same_repo_running = live.serialize
+            && open.iter().any(|t| {
+                ticket_repo_canonical(&live.covered, &live.aliases, t)
+                    .is_some_and(|(tr, tn)| tr.eq_ignore_ascii_case(&cand_repo) && tn != i.number)
             });
+        if !has_same_repo_running {
+            return Ok(None);
         }
-        Ok(None)
+        let repo_prs = match self.read_repo_open_prs(&cand_repo, true).await {
+            Ok(prs) => prs,
+            Err(e) => return Ok(Some(LaunchBlock::failed(e, Retry::Pick))),
+        };
+        Ok(match self.revalidate_live_file_conflicts(i, &open, live, repo_prs).await {
+            Ok(block) => block,
+            Err(e) => Some(LaunchBlock::failed(e, Retry::Card)),
+        })
     }
 
     fn check_live_ticket_errors(
@@ -4589,6 +5476,7 @@ impl Wf {
         candidate: &FlowIssue,
         open: &[Ticket],
         live: &mut LiveChecks,
+        repo_prs: RepoPrs,
     ) -> Result<Option<LaunchBlock>> {
         let LiveChecks { covered, aliases, closed, missing, sc, .. } = live;
         let cand_repo = canonicalize_repo(aliases, &candidate.repo);
@@ -4610,10 +5498,6 @@ impl Wf {
         }
 
         let local = sc.local_repos.get(&rkey);
-        let repo_prs = match self.read_repo_open_prs(&cand_repo, true).await {
-            Ok(prs) => prs,
-            Err(e) => return Ok(Some(LaunchBlock::failed(e, Retry::Pick))),
-        };
         let live_local = match local {
             Some(prev) => Some(flow_git::refresh_local_repo_worktrees(prev, repo_prs.default_branch.as_deref()).await),
             None => None,
@@ -4774,6 +5658,7 @@ impl Wf {
         ended.extend(latest_unpinned_by_slug.into_values().filter_map(|(l, p)| handoff(l).then_some(p)));
         let cap = top.max_tickets_total;
         let cap_free = self.flow_room_in(top)?;
+        let owned_prs = self.collect_owned_ticket_prs(&tickets, &r.capacity_repos(), &r.aliases)?;
         let plan = plan_flow(
             cfg,
             PlanInputs {
@@ -4783,6 +5668,7 @@ impl Wf {
                 done: &done,
                 ended: &ended,
                 sc,
+                owned_prs: &owned_prs,
                 write,
                 cap,
                 cap_free,
@@ -5352,9 +6238,16 @@ impl Wf {
                         v["launched"] = r;
                         moves.push((done.len(), format!("{by} launched {}", i.label), moved));
                     }
+                    Ok((r, _)) if r["openPrHold"] == true => {
+                        let why = r["error"].as_str().unwrap_or("held by an open pull request");
+                        v["reason"] = json!(why);
+                    }
                     Ok((r, _)) if r["retryable"] == true || r["atCap"] == true => {
                         let e = r["error"].as_str().unwrap_or("transient launch failure");
                         self.flow_event(&format!("{by} deferred {} for retry: {e}", i.label));
+                        if r["retryable"] == true {
+                            v["retryable"] = json!(true);
+                        }
                         v["launched"] = r;
                     }
                     _ if self.launch_taken(&i.url, i.node.as_deref()) => {
@@ -5453,7 +6346,7 @@ impl Wf {
         let mut capacity_reads = None;
         let (view, mut live) = match (&cfg, fresh) {
             (Some(c), Some((reads, closed, missing, sc))) => {
-                if c.serialize_file_conflicts && word == LAUNCH {
+                if word == LAUNCH {
                     capacity_reads = Some(reads.clone());
                 }
                 let (covered, aliases) = (reads.capacity_repos(), reads.aliases.clone());
@@ -5503,16 +6396,16 @@ impl Wf {
             Some(why) => format!("not launched: {why}"),
             None => format!("answered: {word}"),
         };
-        let resolve = || -> Result<()> {
-            if !self.retire_flow_card(card, &note)? {
+        let resolve = |resolution: &str| -> Result<()> {
+            if !self.retire_flow_card(card, resolution)? {
                 bail!("no open board card {:?}; it was already answered", card.id);
             }
             self.changed();
             Ok(())
         };
-        let recheck = word == LAUNCH && refused.is_none() && live.as_ref().is_some_and(|l| l.serialize);
+        let recheck = word == LAUNCH && refused.is_none() && live.is_some();
         if !recheck {
-            resolve()?;
+            resolve(&note)?;
         }
         if let Some(why) = refused {
             let text = format!("card {} is resolved and nothing launched: {why}", card.id);
@@ -5557,6 +6450,15 @@ impl Wf {
                 && let Some(c) = &claim
                 && self.flow_card_claim(card.seq) != Some(c.id())
             {
+                let key = node_key(&i.repo, i.number);
+                if let Some(r) = self.flow_runs()?.iter().find(|r| r.held_keys().contains(&key)) {
+                    bail!(
+                        "card {} is resolved and nothing launched: {} belongs to flow run {}, which launches it",
+                        card.id,
+                        i.label,
+                        r.id()
+                    );
+                }
                 bail!("no open board card {:?}; it was already resolved", card.id);
             }
             let check_mode = || -> Result<()> {
@@ -5590,14 +6492,38 @@ impl Wf {
                         blocked = Some(LaunchBlock::held("no ticket slot is free".to_string()));
                     }
                 }
-                resolve()?;
-            }
-            if let Some(block) = blocked {
+                if let Some(block) = blocked {
+                    let final_note = format!("not launched: {}", block.reason);
+                    resolve(&final_note)?;
+                    let why = block.reason;
+                    self.flow_event(&format!("Flow did not launch {} from its card: {why}", i.label));
+                    bail!("card {} is resolved and nothing launched: {why}", card.id);
+                }
+            } else if let Some(block) = blocked {
                 let why = block.reason;
                 self.flow_event(&format!("Flow did not launch {} from its card: {why}", i.label));
                 bail!("card {} is resolved and nothing launched: {why}", card.id);
             }
             let (mut launched, moved) = Box::pin(self.launch_unlocked(args, Prelaunch::flow(claim, epic))).await?;
+            if recheck {
+                if launched["cardGone"] == true {
+                    bail!("no open board card {:?}; it was already resolved", card.id);
+                }
+                if launched["openPrHold"] == true {
+                    let why = launched["error"].as_str().unwrap_or("held by an open pull request").to_string();
+                    resolve(&format!("not launched: {why}"))?;
+                    self.flow_event(&format!("Flow did not launch {} from its card: {why}", i.label));
+                    bail!("card {} is resolved and nothing launched: {why}", card.id);
+                }
+                if launched["openPrRetryable"] == true {
+                    let why = launched["error"]
+                        .as_str()
+                        .unwrap_or("open pull request check failed; retry once GitHub responds")
+                        .to_string();
+                    bail!("card {} is still open: {why}", card.id);
+                }
+                resolve(&note)?;
+            }
             drop(held);
             self.move_launched_status(&mut launched, moved).await;
             let mut out = json!({"card": card.id, "launched": launched});
@@ -6033,6 +6959,7 @@ mod prop_tests {
                 more_subs: false,
                 unresolved_blockers,
                 pr_stack: Vec::new(),
+                issue_open_prs: Vec::new(),
                 warnings: Vec::new(),
             });
         }
@@ -6083,6 +7010,7 @@ mod prop_tests {
             let write = u.arbitrary::<bool>()?;
 
             let sc_empty = SourceControlEdges::default();
+            let owned_empty = OwnedTicketPrs::default();
             let plan = plan_flow(
                 &sc.cfg,
                 PlanInputs {
@@ -6101,6 +7029,7 @@ mod prop_tests {
                     done: &sc.unheld_done,
                     ended: &[],
                     sc: &sc_empty,
+                    owned_prs: &owned_empty,
                     write,
                     cap: usize::MAX,
                     cap_free: usize::MAX,
@@ -6137,6 +7066,7 @@ mod prop_tests {
                     done: &sc.unheld_done,
                     ended: &[],
                     sc: &sc_empty,
+                    owned_prs: &owned_empty,
                     write,
                     cap: usize::MAX,
                     cap_free: usize::MAX,
@@ -6243,6 +7173,7 @@ mod prop_tests {
 
             let cap = u.int_in_range(1..=8usize)?;
             let sc_empty = SourceControlEdges::default();
+            let owned_empty = OwnedTicketPrs::default();
             let plan = plan_flow(
                 &sc.cfg,
                 PlanInputs {
@@ -6261,6 +7192,7 @@ mod prop_tests {
                     done: &sc.unheld_done,
                     ended: &[],
                     sc: &sc_empty,
+                    owned_prs: &owned_empty,
                     write: false,
                     cap,
                     cap_free: cap.saturating_sub(sc.tickets.len()),
@@ -6445,6 +7377,7 @@ mod prop_tests {
             more_subs: false,
             unresolved_blockers: Vec::new(),
             pr_stack: Vec::new(),
+            issue_open_prs: Vec::new(),
             warnings: Vec::new(),
         };
         g.read(make(1, &[], Some("flow-dag"), None), None, &tracked);
@@ -6499,6 +7432,7 @@ mod prop_tests {
             more_subs: false,
             unresolved_blockers: Vec::new(),
             pr_stack: Vec::new(),
+            issue_open_prs: Vec::new(),
             warnings: Vec::new(),
         }
     }
@@ -6578,5 +7512,92 @@ mod prop_tests {
         let (graph, _) = dag_warnings(vec![dag_read(1, Some(2), &[]), dag_read(2, Some(1), &[])]);
         assert_eq!(graph.len(), 1, "{graph:?}");
         assert!(graph[0].starts_with("Parent cycle: "), "{graph:?}");
+    }
+
+    #[test]
+    fn owned_ticket_prs_exempts_only_the_matching_active_ticket_issue_and_repo() {
+        let mut entry = OwnedPrEntry { ticket_node: Some("I_w42".into()), ..OwnedPrEntry::default() };
+        entry.prs.insert(("acme/widgets".into(), 100));
+        entry.branches.insert(("acme/widgets".into(), "feat/42".into()));
+        let mut by_issue = HashMap::new();
+        by_issue.insert(node_key("acme/widgets", 42), vec![entry]);
+        let owned = OwnedTicketPrs { by_issue };
+        let aliases = HashMap::new();
+
+        let make_pr = |repo: &str, number: u64, fork: bool, branch: &str| CandidateOpenPr {
+            repo: repo.into(),
+            number,
+            url: format!("https://github.com/{repo}/pull/{number}"),
+            draft: false,
+            author: Some("bot".into()),
+            title: None,
+            is_cross_repository: fork,
+            head_ref_name: branch.into(),
+        };
+
+        // Positive case: active ticket for acme/widgets#42 owns acme/widgets#100 (and same-repo branch).
+        assert!(owned.owns(
+            &node_key("acme/widgets", 42),
+            Some("I_w42"),
+            &make_pr("acme/widgets", 100, false, "other"),
+            &aliases
+        ));
+        assert!(owned.owns(
+            &node_key("acme/widgets", 42),
+            Some("I_w42"),
+            &make_pr("acme/widgets", 101, false, "feat/42"),
+            &aliases
+        ));
+
+        // Negative cases:
+        // 1. Fork PR with matching branch name is NOT exempted.
+        assert!(!owned.owns(
+            &node_key("acme/widgets", 42),
+            Some("I_w42"),
+            &make_pr("acme/widgets", 101, true, "feat/42"),
+            &aliases
+        ));
+        // 2. Different issue in same repo is NOT exempted.
+        assert!(!owned.owns(
+            &node_key("acme/widgets", 43),
+            Some("I_w43"),
+            &make_pr("acme/widgets", 100, false, "feat/42"),
+            &aliases
+        ));
+        // 3. Same issue number in a different repo is NOT exempted.
+        assert!(!owned.owns(
+            &node_key("acme/tools", 42),
+            Some("I_t42"),
+            &make_pr("acme/widgets", 100, false, "feat/42"),
+            &aliases
+        ));
+        // 4. Same PR number in a different repo is NOT exempted for acme/widgets#42.
+        assert!(!owned.owns(
+            &node_key("acme/widgets", 42),
+            Some("I_w42"),
+            &make_pr("acme/tools", 100, false, "feat/42"),
+            &aliases
+        ));
+        // 5. Mismatched node ID on the same slug is NOT exempted.
+        assert!(!owned.owns(
+            &node_key("acme/widgets", 42),
+            Some("I_moved"),
+            &make_pr("acme/widgets", 100, false, "feat/42"),
+            &aliases
+        ));
+    }
+
+    #[test]
+    fn next_page_cursor_rejects_null_connection_and_missing_has_next_page() {
+        assert!(next_page_cursor(&Value::Null, "closedByPullRequestsReferences").is_err());
+        assert!(next_page_cursor(&json!({}), "closedByPullRequestsReferences").is_err());
+        assert!(next_page_cursor(&json!({"pageInfo": {}}), "timelineItems").is_err());
+        assert!(next_page_cursor(&json!({"pageInfo": {"hasNextPage": "true"}}), "timelineItems").is_err());
+        assert!(next_page_cursor(&json!({"pageInfo": {"hasNextPage": true}}), "timelineItems").is_err());
+        assert_eq!(next_page_cursor(&json!({"pageInfo": {"hasNextPage": false}}), "timelineItems").unwrap(), None);
+        assert_eq!(
+            next_page_cursor(&json!({"pageInfo": {"hasNextPage": true, "endCursor": "c2"}}), "timelineItems").unwrap(),
+            Some("c2".to_string())
+        );
     }
 }

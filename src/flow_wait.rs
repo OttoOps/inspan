@@ -6,7 +6,8 @@ use serde::Serialize;
 use crate::board::{SlotCounts, capacity_of};
 use crate::config::{FlowConfig, Launch};
 use crate::flow::{
-    BlockedIssue, CODE_DEP, FILE_CONFLICT, FlowIssue, FlowPick, FlowView, Graph, IssueRef, node_key, plan_picks,
+    BlockedIssue, CODE_DEP, FILE_CONFLICT, FlowIssue, FlowPick, FlowView, Graph, IssueRef, OpenPrBlock,
+    format_open_pr_list, node_key, plan_picks,
 };
 use crate::flow_run::{
     FlowRun, RUN_CONFLICT_WHY, RUN_READY, RUN_RUNNING, RUN_STALLED, RUN_START, RunIssue, RunState, cycle_keys,
@@ -33,6 +34,7 @@ pub enum WaitKind {
     RunStalled,
     Blocker,
     PrStack,
+    OpenPr,
     FileConflict,
     MoreBlockers,
     Unresolved,
@@ -79,15 +81,48 @@ pub enum WaitSetting {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum WaitTarget {
-    Card { id: String },
-    Issue { repo: String, number: u64, label: String, url: String },
-    Run { id: String, state: RunState },
-    Setting { key: WaitSetting },
+    Card {
+        id: String,
+    },
+    Issue {
+        repo: String,
+        number: u64,
+        label: String,
+        url: String,
+    },
+    Pr {
+        repo: String,
+        number: u64,
+        url: String,
+        draft: bool,
+        author: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional))]
+        title: Option<String>,
+    },
+    Run {
+        id: String,
+        state: RunState,
+    },
+    Setting {
+        key: WaitSetting,
+    },
 }
 
 impl WaitTarget {
     fn issue(r: &IssueRef) -> Self {
         WaitTarget::Issue { repo: r.repo.clone(), number: r.number, label: r.label.clone(), url: r.url.clone() }
+    }
+
+    fn pr(p: &OpenPrBlock) -> Self {
+        WaitTarget::Pr {
+            repo: p.repo.clone(),
+            number: p.number,
+            url: p.url.clone(),
+            draft: p.draft,
+            author: p.author.clone(),
+            title: p.title.clone(),
+        }
     }
 
     fn of(i: &FlowIssue) -> Self {
@@ -614,6 +649,18 @@ fn blocked_wait(b: &BlockedIssue, cycles: &HashSet<String>) -> WaitReason {
                 WaitActor::Work,
                 WaitHold::Enforced,
                 format!("the pull request or part it stacks on lands: {}", labels.join(", ")),
+            )
+        }
+    } else if !b.open_prs.is_empty() {
+        let verb = if b.open_prs.len() == 1 { "is" } else { "are" };
+        let pr_targets: Vec<WaitTarget> = b.open_prs.iter().map(WaitTarget::pr).collect();
+        WaitReason {
+            targets: pr_targets,
+            ..WaitReason::new(
+                WaitKind::OpenPr,
+                WaitActor::Person,
+                WaitHold::Enforced,
+                format!("{} {verb} merged or closed", format_open_pr_list(&b.issue.repo, &b.open_prs, false)),
             )
         }
     } else if !b.file_conflicts.is_empty() {
@@ -1279,6 +1326,7 @@ mod tests {
                 part: None,
             }],
             file_conflicts: Vec::new(),
+            open_prs: Vec::new(),
             stacked: if native { Vec::new() } else { vec![node_key("acme/widgets", base)] },
         }
     }

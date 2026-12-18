@@ -920,6 +920,70 @@ class WorkProfileTests(unittest.TestCase):
         self.assertTrue(adr.exists(), "ADR 0081 must exist")
         self.assertIn("status: accepted", adr.read_text())
 
+    def test_ticket_checks_existing_open_prs_and_mrs_before_claiming_splitting_or_launching(self):
+        raw = (SKILLS / "inspan-ticket" / "SKILL.md").read_text()
+        step2 = section(raw, "## 2. Read the work and split it")
+        step3 = section(raw, "## 3. Launch a worker")
+        flat2 = self.flat(step2)
+        flat3 = self.flat(step3)
+
+        # Must run before epic runs, split writing, and claiming the issue.
+        check_pos = step2.index("### Check for existing open PRs or MRs")
+        self.assertLess(check_pos, step2.index("An **epic** is a GitHub issue"))
+        self.assertLess(check_pos, step2.index("Write the split:"))
+        self.assertLess(check_pos, step2.index("gh issue comment"))
+
+        # GitHub paginated sub-issues + open PRs + paginated GraphQL closing/cross-reference queries with balanced braces.
+        self.assertIn('gh api --paginate "repos/<repo>/issues/<n>/sub_issues?per_page=100"', flat2)
+        self.assertIn('gh api --paginate "repos/<owner>/<name>/pulls?state=open&per_page=100"', flat2)
+        check_sec = section(step2, "### Check for existing open PRs or MRs")
+        queries = re.findall(r"query='([^']+)'", check_sec)
+        self.assertGreaterEqual(len(queries), 2, "expected paginated closing-PR and cross-ref GraphQL queries")
+        for query in queries:
+            depth = 0
+            for ch in query:
+                if ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+                    self.assertGreaterEqual(depth, 0, f"unmatched closing brace in query: {query}")
+            self.assertEqual(depth, 0, f"unbalanced braces in query: {query}")
+            self.assertIn("pageInfo { hasNextPage endCursor }", query)
+            self.assertIn("$endCursor: String", query)
+        joined_queries = "\n".join(queries)
+        for field in ("closedByPullRequestsReferences", "CROSS_REFERENCED_EVENT", "isDraft", "state",
+                      "isCrossRepository", "author { login }", "repository { nameWithOwner }"):
+            self.assertIn(field, joined_queries)
+        self.assertIn("gh api graphql --paginate", flat2)
+        self.assertIn("Keep every PR whose `state` is `OPEN`", flat2)
+
+        # GitLab paginated open MRs + related/closing MRs (never invalid `glab mr list --state`).
+        self.assertNotIn("glab mr list -R https://<repo> --state", flat2)
+        for token in ('glab api --hostname <host> --paginate "projects/<enc path>/merge_requests?state=opened&per_page=100"',
+                      "glab api --hostname <host> --paginate \"projects/<enc path>/issues/<n>/related_merge_requests?per_page=100\"",
+                      "glab api --hostname <host> --paginate \"projects/<enc path>/issues/<n>/closed_by?per_page=100\"",
+                      '"opened"', "work_in_progress", "Incomplete or failed reads:", "sub-issue discovery"):
+            self.assertIn(token, flat2)
+
+        # Ownership exemption, gate options, post-approval rechecks (never skipping reread), Status deferral, and pre-launch recheck.
+        for token in ("only ignore an open PR/MR that is owned by an active board ticket for this particular issue",
+                      'gate: "existing_pr"', '"review PR"', '"reference PR"', '"proceed separately"', '"close"',
+                      "number, URL, draft or ready state, and author",
+                      "Once split approval arrives, always re-run",
+                      "exempt only the individual PR/MR repo+number(s) the user already explicitly approved",
+                      "defers moving the issue's Status to In progress"):
+            self.assertIn(token, flat2)
+        epic_sec = self.flat(section(step2, "### Epic runs"))
+        self.assertGreaterEqual(
+            epic_sec.count("re-run [Check for existing open PRs or MRs](#check-for-existing-open-prs-or-mrs)")
+            + epic_sec.count("re-running [Check for existing open PRs or MRs](#check-for-existing-open-prs-or-mrs)"),
+            3,
+            "initial 'start run', 'split serially', and cancelled-run paths must all re-run the open PR/MR check",
+        )
+        self.assertIn("allowOpenPrs", epic_sec)
+        self.assertIn("Re-run the open PR/MR check", flat3)
+        self.assertIn("`existing_pr` gate", flat3)
+
 
 if __name__ == "__main__":
     unittest.main()

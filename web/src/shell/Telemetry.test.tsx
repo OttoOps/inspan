@@ -350,7 +350,7 @@ describe("Telemetry strip", () => {
     expect(wait).toHaveTextContent("Waiting: 2 person · 2 dep · 3 slot");
     expect(wait.getAttribute("title")).toBe(
       "person: open board cards that wait on you, flow launch offers included\n" +
-        "dep: flow queue issues held by other work (an open or unresolved blocker, a blocker list GitHub cut short, blocked: external, a stacked PR or a file conflict), not every unstarted issue in the dependency graph\n" +
+        "dep: flow queue issues held by other work (an open or unresolved blocker, a blocker list GitHub cut short, blocked: external, a stacked PR, an open PR or a file conflict), not every unstarted issue in the dependency graph\n" +
         "slot: ready flow queue issues minus the open flow launch offers, never below zero",
     );
   });
@@ -634,5 +634,32 @@ describe("Launch routing indicator", () => {
     const { emit } = renderStrip();
     await emit({ routing: null });
     expect(screen.queryByRole("button", { name: /^Launch routing/ })).toBeNull();
+  });
+
+  it("counts issues held by an open PR as dependency waits when waitingByCause is omitted", async () => {
+    const flow = flowView({
+      waitingByCause: undefined,
+      blocked: [
+        {
+          repo: "acme/widgets",
+          number: 30,
+          label: "widgets#30",
+          url: "https://github.com/acme/widgets/issues/30",
+          title: "Issue 30",
+          blockers: [],
+          moreBlockers: false,
+          external: false,
+          openPrs: [{ repo: "acme/widgets", number: 91, url: "https://github.com/acme/widgets/pull/91", draft: true, author: "alice" }],
+          priority: null,
+          milestone: null,
+          createdAt: "2026-12-01T00:00:00Z",
+          parent: null,
+          unblockedBy: [],
+        },
+      ],
+    });
+    const { emit } = renderStrip({ flow });
+    await emit({ flow: true });
+    expect(screen.getByRole("group", { name: "Waiting: 1 on a dependency in the flow queue" })).toHaveTextContent("Waiting: 1 dep");
   });
 });

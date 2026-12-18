@@ -1185,6 +1185,10 @@ When `maxTickets` is set, an issue is ready when all of these hold:
   body.
 - No open stacked pull request (`prStack`) or active sequential `part: n/N`
   predecessor holds it back.
+- No open pull request (draft or ready, same-repo or fork) closes or
+  references it unless an active board ticket for that particular issue owns
+  that pull request. Inspan rechecks live open pull requests and
+  cross-references again right before reserving a launch slot.
 - When `serializeFileConflicts` is `true`, it shares no overlapping files
   (`fileConflict`) with an open running ticket.
 - It is not labelled `blocked` or `blocked: external`.

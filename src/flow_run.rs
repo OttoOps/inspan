@@ -1040,6 +1040,8 @@ pub(crate) fn plan_run(members: &[RunIssue], inputs: RunPlanInputs<'_>, chosen: 
                 let inside = on.iter().filter(|l| members.iter().any(|m| &m.label == *l)).count();
                 let scope = if inside == on.len() { "" } else { " (some outside this run)" };
                 format!("Waits on {}{scope}", on.join(", "))
+            } else if !b.open_prs.is_empty() {
+                format!("Held by {}", crate::flow::format_open_pr_list(&b.issue.repo, &b.open_prs, false))
             } else if b.blocked_label {
                 "Labelled blocked".to_string()
             } else {
@@ -1129,6 +1131,8 @@ pub struct RunArgs {
     pub membership: Option<String>,
     #[serde(default)]
     pub project: Option<String>,
+    #[serde(default)]
+    pub allow_open_prs: Vec<String>,
 }
 
 impl RunArgs {
@@ -2868,6 +2872,27 @@ impl Wf {
             (RunTarget::Epic { epic }, Some(g)) => epic_node(g, epic),
             _ => None,
         };
+        if let RunTarget::Epic { epic } = &target
+            && let Some(parsed) = crate::board::parse_github_issue_only(epic)
+            && let Some((owner, repo, number)) = parsed.github_parts()
+            && let Some(block) = self
+                .check_flow_open_prs_at_reservation(
+                    &format!("{owner}/{repo}"),
+                    number,
+                    None,
+                    epic_node.as_deref(),
+                    None,
+                    &args.allow_open_prs,
+                )
+                .await?
+        {
+            let why = match block {
+                crate::flow::OpenPrReserveBlock::Held(why)
+                | crate::flow::OpenPrReserveBlock::Retryable(why)
+                | crate::flow::OpenPrReserveBlock::TargetChanged { why, .. } => why,
+            };
+            bail!("cannot start flow run for {epic}: {why}");
+        }
         if let Some(seq) = card {
             let _g = self.lock.lock().await;
             if !self.store.waiting_resolve_seq(BOARD, seq, Some(&format!("answered: {START_RUN}")), &self.now())? {

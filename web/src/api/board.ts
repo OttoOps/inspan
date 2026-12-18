@@ -319,6 +319,7 @@ export interface Launched {
   resolution?: string | null;
   clientRequestId?: string | null;
   epicRun?: { card?: string | null; preview?: unknown; run?: string | null; unread?: string | null } | null;
+  issueStatus?: { set?: boolean; reason?: string; message?: string; status?: string | null } | null;
 }
 
 export interface LaunchResult extends Launched {

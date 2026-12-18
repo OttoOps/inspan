@@ -18,12 +18,14 @@ import { actKey, coverOf, coverPr, coversOf, DONE_WORD, newLabels, statusOf } fr
 import { CoverBadge, RouteAct } from "../panes/NewIssues";
 import { age, FlowIndex, safeUrl, shortRef } from "../panes/needs";
 import { livePr, prKey, prTitle, shortLabel } from "../panes/prs";
+import { openPrMeta, prLinkLabel } from "../panes/queue";
 import { ticketState, titleOf, workerState, type Ticket } from "../panes/tickets";
 import { useDispatch } from "../panes/useDispatch";
 import { useBoard, useBoardStore } from "../store/react";
 import type { TicketAction } from "../store/store";
 import {
   backlogOf,
+  blockedOpenPrs,
   blockerChains,
   cardLabel,
   cardView,
@@ -656,6 +658,7 @@ function IssueBody({ n, env }: { n: GraphNode; env: Env }) {
   const [mk, word] = graphState(n, ctx);
   const label = n.label || n.id;
   const pt = pendingTicket(n, ctx);
+  const openPrs = blockedOpenPrs(n, ctx);
   const said = flowSaid(n, ctx);
   const t3 = safeUrl(n.ticket?.link);
   const gh = safeUrl(n.url);
@@ -689,9 +692,31 @@ function IssueBody({ n, env }: { n: GraphNode; env: Env }) {
       </div>
       <OptInSwitch n={n} say={env.say} />
       <DownSec n={n} env={env} />
-      {said ? (
+      {said || openPrs.length ? (
         <Sec uid={env.uid} name="note" title={isPendingNode(n) && !flowMode(ctx) ? "Ticket" : "Flow"}>
-          <p className="insp-meta">{said}</p>
+          {said ? <p className="insp-meta">{said}</p> : null}
+          {openPrs.length ? (
+            <ul className="insp-list" aria-label="Holding open pull requests">
+              {openPrs.map((p) => {
+                const prLabel = prLinkLabel(p, n.repo);
+                const meta = openPrMeta(p);
+                const href = safeUrl(p.url);
+                return (
+                  <li key={`${p.repo}#${p.number}`}>
+                    {href ? (
+                      <ExtLink className="insp-link" href={href} label={`Open ${prLabel} (${meta}) ${onForge(href)}`}>
+                        {prLabel}
+                      </ExtLink>
+                    ) : (
+                      <span>{prLabel}</span>
+                    )}{" "}
+                    <span className="insp-meta">{`(${meta})`}</span>
+                    {p.title ? <span className="insp-detail">{` ${p.title}`}</span> : null}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : null}
         </Sec>
       ) : null}
       <DepsSec n={n} env={env} />

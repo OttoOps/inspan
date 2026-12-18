@@ -53,6 +53,7 @@ function WaitBit({ p, m, said, acts: { jump, onResume, setting } }: { p: WaitPar
   if (typeof p === "string") return <>{p}</>;
   if ("card" in p) return <AskLink card={p.card} target={m.label} text={`View ${askWord(p.card)} ${p.card.id}`} className="run-ask" jump={jump} />;
   if ("issue" in p) return <Segs segs={[{ ref: p.issue, home: null }]} />;
+  if ("pr" in p) return <Segs segs={[{ pr: p.pr, home: p.home }]} />;
   if ("setting" in p) {
     const name = `the ${SETTING_NAME[p.setting]} setting`;
     return setting ? (

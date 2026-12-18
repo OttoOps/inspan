@@ -160,7 +160,14 @@ fn picking() -> H {
 }
 
 fn run_args() -> RunArgs {
-    RunArgs { lane: Some("alpha".into()), epic: None, slots: None, membership: None, project: None }
+    RunArgs {
+        lane: Some("alpha".into()),
+        epic: None,
+        slots: None,
+        membership: None,
+        project: None,
+        allow_open_prs: Vec::new(),
+    }
 }
 
 fn run_settled(h: &H) -> bool {

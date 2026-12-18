@@ -104,7 +104,7 @@ export interface WaitingView {
 }
 
 function holdsOnWork(b: BlockedIssue): boolean {
-  return b.external || b.moreBlockers || [b.blockers, b.unresolved, b.prStack, b.fileConflicts].some((x) => (x?.length ?? 0) > 0);
+  return b.external || b.moreBlockers || [b.blockers, b.unresolved, b.prStack, b.fileConflicts, b.openPrs].some((x) => (x?.length ?? 0) > 0);
 }
 
 export function waitingOf(board: BoardState, flow: FlowView | null, snoozed = 0): WaitingView {
@@ -126,7 +126,7 @@ const WAIT_WORD = { person: "person", dep: "dep", slot: "slot" } as const;
 export const WAIT_SPOKEN = { person: "a person", dep: "a dependency in the flow queue", slot: "a flow launch" } as const;
 const WAIT_TIP = {
   person: "person: open board cards that wait on you, flow launch offers included",
-  dep: `dep: flow queue issues held by other work (an open or unresolved blocker, a blocker list ${FLOW_FORGE.name} cut short, blocked: external, a stacked PR or a file conflict), not every unstarted issue in the dependency graph`,
+  dep: `dep: flow queue issues held by other work (an open or unresolved blocker, a blocker list ${FLOW_FORGE.name} cut short, blocked: external, a stacked PR, an open PR or a file conflict), not every unstarted issue in the dependency graph`,
   slot: "slot: ready flow queue issues minus the open flow launch offers, never below zero",
 } as const;
 

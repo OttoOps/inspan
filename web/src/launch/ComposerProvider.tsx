@@ -157,6 +157,9 @@ export function launchSaid(results: readonly LaunchResult[]): { ok: string; bad:
     ...good
       .filter((x) => x.epicRun?.unread?.trim())
       .map((x) => `${x.label || x.issue} launched as a plain ticket: ${x.epicRun!.unread!.trim().replace(/\.+$/, "")}.`),
+    ...good
+      .filter((x) => x.issueStatus?.set === false && (x.issueStatus.reason === "openPr" || x.issueStatus.reason === "deferred"))
+      .map((x) => `${x.label || x.issue} kept its Status (${x.issueStatus!.reason === "openPr" ? "existing open PR found" : "open PR check deferred"}).`),
     ...sent.map((x) => `${unconfirmedText(x)}.`),
     resolving.length ? `Resolving ${resolving.map((x) => x.issue).join(", ")} with the board model.` : "",
     ...asked.map((x) => `${x.issue}: ${x.question}`),

@@ -19,6 +19,10 @@ pub(crate) struct OpenPr {
     pub(crate) id: String,
     pub(crate) repo: String,
     pub(crate) number: u64,
+    pub(crate) title: String,
+    pub(crate) url: String,
+    pub(crate) draft: bool,
+    pub(crate) author: Option<String>,
     pub(crate) body: String,
     pub(crate) base_ref_name: String,
     pub(crate) base_ref_oid: String,
@@ -126,6 +130,13 @@ fn canonicalize_repo(aliases: &HashMap<String, String>, repo: &str) -> String {
 
 pub(crate) fn parse_open_pr(repo: &str, v: &Value) -> Option<OpenPr> {
     let number = v["number"].as_u64()?;
+    let title = v["title"].as_str().unwrap_or_default().to_string();
+    let url = v["url"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map_or_else(|| format!("https://github.com/{repo}/pull/{number}"), String::from);
+    let draft = v["isDraft"].as_bool().unwrap_or(false);
+    let author = v["author"]["login"].as_str().filter(|s| !s.is_empty()).map(String::from);
     let base_ref_name = v["baseRefName"].as_str().unwrap_or_default().to_string();
     let base_ref_oid = v["baseRefOid"].as_str().unwrap_or_default().to_string();
     let head_ref_name = v["headRefName"].as_str().unwrap_or_default().to_string();
@@ -159,6 +170,10 @@ pub(crate) fn parse_open_pr(repo: &str, v: &Value) -> Option<OpenPr> {
         id: v["id"].as_str().unwrap_or_default().to_string(),
         repo: repo.to_string(),
         number,
+        title,
+        url,
+        draft,
+        author,
         body,
         base_ref_name,
         base_ref_oid,
@@ -1262,6 +1277,22 @@ fn push_resolved_issue(out: &mut Vec<(String, u64)>, aliases: &HashMap<String, S
     }
 }
 
+pub(crate) fn resolve_pr_hold_issues(pr: &OpenPr, aliases: &HashMap<String, String>) -> Vec<(String, u64)> {
+    let pr_repo = canonicalize_repo(aliases, &pr.repo);
+    let mut out: Vec<(String, u64)> = Vec::new();
+
+    for (r, n) in &pr.closing_issues {
+        push_resolved_issue(&mut out, aliases, r.clone(), *n);
+    }
+    for (r, n) in extract_pr_body_issue_refs(&pr_repo, &pr.body) {
+        push_resolved_issue(&mut out, aliases, r, n);
+    }
+    for (r, n) in extract_pr_body_issue_refs(&pr_repo, &pr.title) {
+        push_resolved_issue(&mut out, aliases, r, n);
+    }
+    out
+}
+
 fn resolve_pr_issues(
     pr: &OpenPr,
     aliases: &HashMap<String, String>,
@@ -2166,5 +2197,48 @@ let ignored = \"src/ignored.rs\";
         if !watching() {
             eprintln!("skipped: this git starts no fsmonitor daemon, so the check above proves nothing");
         }
+    }
+
+    #[test]
+    fn resolve_pr_hold_issues_reads_closing_and_other_refs_without_changing_dependency_semantics() {
+        let pr = OpenPr {
+            id: "PR_50".into(),
+            repo: "acme/widgets".into(),
+            number: 50,
+            title: "Fix #1 and refs acme/tools#9".into(),
+            url: "https://github.com/acme/widgets/pull/50".into(),
+            draft: true,
+            author: Some("contributor".into()),
+            body: "Closes #1\nRefs #2\nRefs #10\nReferences acme/tools#42".into(),
+            base_ref_name: "main".into(),
+            base_ref_oid: "b0".into(),
+            head_ref_name: "fix/99-branch".into(),
+            head_ref_oid: "h0".into(),
+            is_cross_repository: true,
+            closing_issues: vec![("acme/widgets".into(), 1)],
+            files: Vec::new(),
+            files_clean: true,
+            files_next_cursor: None,
+        };
+        let aliases = HashMap::new();
+        let mut parent_of = BTreeMap::new();
+        parent_of.insert("acme/widgets#1".into(), vec!["acme/widgets#10".into()]);
+
+        // Dependency resolution preserves closing-only precedence (no body/title fallback when closingIssuesReferences is present).
+        assert_eq!(resolve_pr_issues(&pr, &aliases, &[], &parent_of), vec![("acme/widgets".into(), 1)]);
+
+        // Open-PR hold resolution collects closing AND body AND title refs together without pruning parent epics.
+        let held = resolve_pr_hold_issues(&pr, &aliases);
+        assert!(held.contains(&("acme/widgets".into(), 1)), "{held:?}");
+        assert!(held.contains(&("acme/widgets".into(), 2)), "{held:?}");
+        assert!(held.contains(&("acme/widgets".into(), 10)), "{held:?}");
+        assert!(held.contains(&("acme/tools".into(), 9)), "{held:?}");
+        assert!(held.contains(&("acme/tools".into(), 42)), "{held:?}");
+        // Branch-only PRs (such as an unrelated fork branch fix/99-branch with no issue refs) must NOT hold issues.
+        assert!(!held.contains(&("acme/widgets".into(), 99)), "{held:?}");
+        let branch_only = OpenPr { title: "WIP".into(), body: String::new(), closing_issues: Vec::new(), ..pr };
+        assert!(resolve_pr_hold_issues(&branch_only, &aliases).is_empty());
+        // Existing dependency semantics still resolve branch-only PRs via resolve_pr_issues.
+        assert_eq!(resolve_pr_issues(&branch_only, &aliases, &[], &parent_of), vec![("acme/widgets".into(), 99)]);
     }
 }

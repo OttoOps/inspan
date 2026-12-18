@@ -8,7 +8,7 @@ import type { RunView } from "../api/generated/RunView";
 import { FLOW_FORGE } from "../forge";
 import { parseIssueRef, refIdentity } from "../launch/refs";
 import { refKey } from "./needs";
-import { blockerSegs, dueOf, issueId, nodeById, refText, runName, runOpen } from "./queue";
+import { blockerSegs, dueOf, issueId, nodeById, prLinkLabel, refText, runName, runOpen, type Seg } from "./queue";
 
 export type PlanAction = "addToFlow" | "launch";
 
@@ -29,6 +29,7 @@ export interface PlanItem {
   state: PlanState;
   word: string;
   line: string;
+  lineSegs?: Seg[];
   blockers: string[];
   order: string | null;
   subIssues: number;
@@ -158,9 +159,16 @@ function stateOf(node: GraphNode | null, ctx: PlanCtx, repo: string, l: ReturnTy
   if (b) {
     const bi = v.blocked[b.n]!;
     const names = bi.blockers.map((r) => `${r.repo}#${r.number}`);
-    const segs = blockerSegs(bi);
-    const why = segs ? segs.map((x) => (typeof x === "string" ? x : refText(x.ref, null))).join("") : "waiting on other work";
-    return { state: "blocked", word: "Waiting", line: `In the queue, but held: ${why}.`, blockers: names, add: { ok: false, why: "Already in the queue." } };
+    const segs = blockerSegs(bi)?.map((x) => (typeof x === "string" || "pr" in x ? x : { ...x, home: null }));
+    const why = segs ? segs.map((x) => (typeof x === "string" ? x : "pr" in x ? prLinkLabel(x.pr, x.home) : refText(x.ref, null))).join("") : "waiting on other work";
+    return {
+      state: "blocked",
+      word: "Waiting",
+      line: `In the queue, but held: ${why}.`,
+      ...(segs ? { lineSegs: ["In the queue, but held: ", ...segs, "."] } : {}),
+      blockers: names,
+      add: { ok: false, why: "Already in the queue." },
+    };
   }
   if (l.skipped.has(key)) return { state: "skipped", word: "Skipped", line: "In the queue, but skipped on a launch card or still open after its ticket finished. It comes back when its labels or blockers change.", blockers: [], add: { ok: false, why: "Already in the queue." } };
   if (node?.optIn) {

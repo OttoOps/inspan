@@ -3858,7 +3858,7 @@ Each node's `id` is `owner/name#N`, and its lists use those ids:
 | `labels`, `priority`, `milestone` | As GitHub gives them, with `priority` read from a `priority:` label. |
 | `track`, `trackBy` | The lane it belongs to, by the rules below. |
 | `flowList` | `queue`, `blocked` or `skipped` when it is in that list, else `null`. |
-| `ready` | `true` while it is in the ready queue: opted in when `optIn` is set, no open blocker or `prStack` hold, no unresolved blocker reference, no `blocked` or `blocked: external` label, no active `fileConflict` hold when `flow.serializeFileConflicts` is enabled, and no ticket. |
+| `ready` | `true` while it is in the ready queue: opted in when `optIn` is set, no open blocker or `prStack` hold, no unowned open pull request closing or referencing it, no unresolved blocker reference, no `blocked` or `blocked: external` label, no active `fileConflict` hold when `flow.serializeFileConflicts` is enabled, and no ticket. |
 | `external` | `true` when it is labelled `blocked: external`, or when it has open blockers, GitHub listed all of them, no blocker reference is unresolved, and none is in a covered repo. |
 | `ticket` | Its board ticket's `thread`, `link` and `status`, or `null`. |
 | `warnings` | Any `cycle`, `unresolved` or `blockedLabel` diagnostics affecting this node. |

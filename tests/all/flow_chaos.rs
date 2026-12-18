@@ -631,9 +631,18 @@ async fn run_deterministic_isolation_phase(counters: &mut ScenarioCounters) {
     h.app.wf.board_tick().await.unwrap();
     let gh_ops_mid = h.github.operations();
     assert!(
-        gh_ops_mid[gh_ops_before..]
-            .iter()
-            .all(|op| ["flowIssues", "flowTickets", "issueNode", "issueStatus"].contains(&op.as_str())),
+        gh_ops_mid[gh_ops_before..].iter().all(|op| {
+            [
+                "flowIssues",
+                "flowTickets",
+                "flowOpenPrs",
+                "flowReserveOpenPrs",
+                "flowIssueOpenPrs",
+                "issueNode",
+                "issueStatus",
+            ]
+            .contains(&op.as_str())
+        }),
         "expected only flow_if_due queries (no reconcile_if_due) in board_tick, got {:?}",
         &gh_ops_mid[gh_ops_before..]
     );
@@ -1479,6 +1488,7 @@ async fn map_run_chaos_preserves_single_launch_and_recovery_invariants() {
                 slots: Some(slots),
                 membership: None,
                 project: None,
+                allow_open_prs: Vec::new(),
             })
             .await
             .unwrap();
@@ -1492,6 +1502,7 @@ async fn map_run_chaos_preserves_single_launch_and_recovery_invariants() {
                 slots: Some(slots),
                 membership: Some(membership),
                 project: None,
+                allow_open_prs: Vec::new(),
             })
             .await
             .unwrap();

@@ -8,7 +8,7 @@ import { IssuesInProgress } from "../panes/IssuesInProgress";
 import { isInspected, useInspector, type InspectTarget } from "../panes/inspect";
 import { modalOpen } from "../shell/keys";
 import { stubShowModal } from "../test/dialog";
-import { boardState, card, newIssue } from "../test/fixtures";
+import { boardState, card, flowView, newIssue } from "../test/fixtures";
 import { flowWith, minsAgo, mountPane, node, NOW, pr, rollup, ticket, worker } from "../test/tickets";
 import { ComposerProvider, useComposer } from "../launch/ComposerProvider";
 import { VoiceProvider } from "../voice/Voice";
@@ -423,6 +423,37 @@ describe("Inspector drawer", () => {
     expect(within(group).getByText("This issue uses its code")).toBeInTheDocument();
     expect(within(group).getByRole("button", { name: "Make blocker on GitHub: mark widgets#15 blocked by widgets#14" })).toHaveAttribute("data-writes", "github");
     expect(d.querySelector(".insp-tag")?.textContent ?? "").not.toBe("code");
+  });
+
+  it("shows holding open PR links with draft state and author when inspecting a blocked issue", async () => {
+    const flow = flowView({
+      graph: { nodes: [node(21, null, { ticket: null, title: "Issue 21", flowList: "blocked" })], edges: [], warnings: [] },
+      blocked: [
+        {
+          repo: "acme/widgets",
+          number: 21,
+          label: "widgets#21",
+          url: "https://github.com/acme/widgets/issues/21",
+          title: "Issue 21",
+          blockers: [],
+          moreBlockers: false,
+          external: false,
+          openPrs: [{ repo: "acme/widgets", number: 88, url: "https://github.com/acme/widgets/pull/88", draft: true, author: "contributor", title: "Draft work" }],
+          priority: null,
+          milestone: null,
+          createdAt: "2026-12-01T00:00:00Z",
+          parent: null,
+          unblockedBy: [],
+        },
+      ],
+    });
+    const { user } = await mount({ flow: true, tree: [] }, { flow, openers: [[{ kind: "issue", key: "acme/widgets#21" }, "issue 21"]] });
+    await user.click(screen.getByRole("button", { name: "issue 21" }));
+    const region = within(drawer()).getByRole("region", { name: "Flow" });
+    expect(region).toHaveTextContent("Held by open PR #88 (draft by @contributor) until it merges or closes.");
+    const link = within(region).getByRole("link", { name: "Open PR #88 (draft by @contributor) on GitHub" });
+    expect(link).toHaveAttribute("href", "https://github.com/acme/widgets/pull/88");
+    expect(link).toHaveTextContent("PR #88");
   });
 
   it("resolves a card to its ticket and shades that card", async () => {

@@ -81,6 +81,10 @@ enum Step {
 }
 
 impl ScanCache {
+    pub(crate) fn clear(&self) {
+        self.slot().done = None;
+    }
+
     fn slot(&self) -> std::sync::MutexGuard<'_, Slot> {
         self.slot.lock().unwrap_or_else(|e| e.into_inner())
     }

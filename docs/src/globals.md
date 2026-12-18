@@ -965,7 +965,7 @@ GitHub remotes when `flow.repos` is omitted, with `flow.includeRepos` and
 | `free` | `maxTickets` minus `active`, never below zero and never more than `maxTicketsTotal` minus the open board tickets the [ticket cap](config.md#the-ticket-cap) counts, which leave out epic watchers, nor more than the free [execution slots](config.md#execution-slots) under `maxActiveWork`. |
 | `running` | The flow tickets: `label`, `repo`, `number`, `url`, and the ticket's `thread` and `link`, plus `node`, the issue's GitHub node ID, when the ticket recorded one. `thread` is `null` for a launch that hasn't joined yet. A ticket whose issue has closed isn't listed. |
 | `queue` | The ready issues in launch order. |
-| `blocked` | The matching issues held back by an open native or body-parsed blocker, an open `prStack` dependency, a `fileConflict` with a running ticket when `flow.serializeFileConflicts` is enabled, an unresolved blocker reference, a plain `blocked` label, or `blocked: external`, in the same order. |
+| `blocked` | The matching issues held back by an open native or body-parsed blocker, an open `prStack` dependency, an unowned open pull request closing or referencing the issue (`openPrs`), a `fileConflict` with a running ticket when `flow.serializeFileConflicts` is enabled, an unresolved blocker reference, a plain `blocked` label, or `blocked: external`, in the same order. |
 | `skipped` | Ready issues kept out of the picks, in the same order: skipped on a launch card, or still open after their own ticket finished. Each comes back once its labels or blockers change. |
 
 Each issue in `queue`, `blocked` and `skipped` has `repo`, `number`, `label`, `url`,
@@ -977,10 +977,13 @@ and `external`, which is `true` when it carries `blocked: external`. It also
 adds `blockedLabel: true` when held by a plain `blocked` label, `unresolved`
 for unresolved blocker references from its body, `prStack` for stacked PR or
 sequential `part: n/N` holds (each with `repo`, `number`, `label`, `url`,
-and optional `branch`, `baseBranch`, `pr`, `basePr`, `part`), and
-`fileConflicts` when `flow.serializeFileConflicts` holds it behind a running
-ticket touching overlapping files (each with `repo`, `number`, `label`, `url`,
-`files`). An issue with more blockers than GitHub returned in one read
+and optional `branch`, `baseBranch`, `pr`, `basePr`, `part`), `openPrs` when
+an open pull request (draft or ready, same-repo or fork, closing, referencing
+or cross-referencing the issue) is not owned by an active board ticket for that
+issue (each with `repo`, `number`, `url`, `draft`, `author` and optional
+`title`), and `fileConflicts` when `flow.serializeFileConflicts` holds it
+behind a running ticket touching overlapping files (each with `repo`, `number`,
+`label`, `url`, `files`). An issue with more blockers than GitHub returned in one read
 stays in `blocked` with `moreBlockers: true`. When `gh` can't read an
 explicitly configured repo, or cannot read any discovered repo, the call throws
 and names the repo.
@@ -992,11 +995,11 @@ not at a time it can promise.
 
 | Field | Holds |
 |---|---|
-| `kind` | What holds it. Ready issues: `starts` (the next pass launches it, `launch: "auto"`), `offerNext` (the next pass raises its launch card), `offered` (a launch card holds a slot for it), `launching` (its launch is under way), `parentHeld` (its parent has a ticket or a launch under way, and the flow holds sub-issues until that ticket closes), `manual` (`launch: "off"`; `capFull` instead while `maxTicketsTotal` would refuse a manual launch), `flowFull` (`flow.maxTickets` is full), `capFull` (`maxTicketsTotal` or `maxActiveWork` is full), `queued` (the issues picked ahead of it, run starts included, the Jira map children the next pass starts, or the launch cards that hold the free slots, take them), `conflict` (`flow.serializeFileConflicts` keeps it from launching beside an issue picked or offered this pass), `runStarts`, `runSlot` (its run's `slots` are full, counting the members the next pass launches into it), `runPaused`, `runHeld` (an active run holds a nested epic until the run ends, or a cancelled run could not take off its flow opt-in) and `runStalled`. Blocked issues: `blocker`, `prStack`, `fileConflict`, `moreBlockers`, `unresolved`, `blockedLabel`, `external` and `cycle`. Skipped issues: `skipped`. A member of an active or paused run whose ticket closed while its issue is still open shows `runStalled` in any list. |
+| `kind` | What holds it. Ready issues: `starts` (the next pass launches it, `launch: "auto"`), `offerNext` (the next pass raises its launch card), `offered` (a launch card holds a slot for it), `launching` (its launch is under way), `parentHeld` (its parent has a ticket or a launch under way, and the flow holds sub-issues until that ticket closes), `manual` (`launch: "off"`; `capFull` instead while `maxTicketsTotal` would refuse a manual launch), `flowFull` (`flow.maxTickets` is full), `capFull` (`maxTicketsTotal` or `maxActiveWork` is full), `queued` (the issues picked ahead of it, run starts included, the Jira map children the next pass starts, or the launch cards that hold the free slots, take them), `conflict` (`flow.serializeFileConflicts` keeps it from launching beside an issue picked or offered this pass), `runStarts`, `runSlot` (its run's `slots` are full, counting the members the next pass launches into it), `runPaused`, `runHeld` (an active run holds a nested epic until the run ends, or a cancelled run could not take off its flow opt-in) and `runStalled`. Blocked issues: `blocker`, `prStack`, `openPr`, `fileConflict`, `moreBlockers`, `unresolved`, `blockedLabel`, `external` and `cycle`. Skipped issues: `skipped`. A member of an active or paused run whose ticket closed while its issue is still open shows `runStalled` in any list. |
 | `actor` | Who acts next: `person`, `planner` (the flow acts on its own), `work` (other tickets, workers or issues have to finish) or `nobody` (the launch is already under way). Only `person` needs anyone to act. |
 | `hold` | `enforced` when the planner will not launch it until the hold lifts, `none` when nothing holds it. |
 | `next` | The event that moves it on, in a sentence. A `starts` or `offerNext` holds only while the slot stays free when the next pass runs. |
-| `targets` | What to open to act on it or watch it, each with `kind`: `card` (`id`), `issue` (`repo`, `number`, `label`, `url`, always with the full `repo`), `run` (`id`, `state`) or `setting` (`key`: `flow.launch`, `flow.maxTickets`, `maxTicketsTotal` or `maxActiveWork`). |
+| `targets` | What to open to act on it or watch it, each with `kind`: `card` (`id`), `issue` (`repo`, `number`, `label`, `url`, always with the full `repo`), `pr` (`repo`, `number`, `url`, `draft`, `author`, optional `title`), `run` (`id`, `state`) or `setting` (`key`: `flow.launch`, `flow.maxTickets`, `maxTicketsTotal` or `maxActiveWork`). |
 | `advisory` | Issues it shares an advisory `codeDep` edge with, or a `fileConflict` edge while `flow.serializeFileConflicts` is off. They hold nothing. Only with `{ graph: true }`, and left out when empty. |
 
 `capacity` splits the room the flow has, with each count apart:

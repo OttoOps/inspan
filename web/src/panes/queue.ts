@@ -5,6 +5,7 @@ import type { FlowTicket } from "../api/generated/FlowTicket";
 import type { FlowView } from "../api/generated/FlowView";
 import type { GraphNode } from "../api/generated/GraphNode";
 import type { Launch } from "../api/generated/Launch";
+import type { OpenPrBlock } from "../api/generated/OpenPrBlock";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { PrStackBlock } from "../api/generated/PrStackBlock";
 import type { RunChild } from "../api/generated/RunChild";
@@ -33,7 +34,17 @@ export interface RefLike {
   title?: string | null;
 }
 
-export type Seg = string | { ref: RefLike; home: string | null; near?: readonly RefLike[] };
+export type Seg = string | { ref: RefLike; home: string | null; near?: readonly RefLike[] } | { pr: OpenPrBlock; home: string | null };
+
+export function prLinkLabel(p: Pick<OpenPrBlock, "repo" | "number">, home: string | null): string {
+  if (!p.repo || (home && p.repo.toLowerCase() === home.toLowerCase())) return `PR #${p.number}`;
+  return `PR ${p.repo}#${p.number}`;
+}
+
+export function openPrMeta(p: Pick<OpenPrBlock, "draft" | "author">): string {
+  const state = p.draft ? "draft" : "ready";
+  return p.author ? `${state} by @${p.author}` : state;
+}
 
 const repoName = (repo: string) => repo.slice(repo.lastIndexOf("/") + 1).toLowerCase();
 
@@ -106,6 +117,13 @@ export function blockerSegs(b: BlockedIssue): Seg[] | null {
       }),
     ]);
   }
+  const openPrs = b.openPrs ?? [];
+  if (openPrs.length) {
+    parts.push([
+      "open ",
+      ...openPrs.flatMap((p, i): Seg[] => [...(i ? [", "] : []), { pr: p, home: b.repo }, ` (${openPrMeta(p)})`]),
+    ]);
+  }
   const conflicts = b.fileConflicts ?? [];
   if (conflicts.length) {
     parts.push([
@@ -117,7 +135,7 @@ export function blockerSegs(b: BlockedIssue): Seg[] | null {
     ]);
   }
   if (b.unresolved?.length) parts.push([`unresolved: ${b.unresolved.join(", ")}`]);
-  if (b.blockedLabel && !b.external && !refs.length && !stack.length) parts.push(["labelled blocked (no blocker linked)"]);
+  if (b.blockedLabel && !b.external && !refs.length && !stack.length && !openPrs.length) parts.push(["labelled blocked (no blocker linked)"]);
   if (!parts.length) return null;
   return parts.flatMap((p, i) => (i ? ["; ", ...p] : p));
 }
@@ -168,6 +186,7 @@ export const WAIT_WORD: Readonly<Record<WaitKind, string>> = {
   runStalled: "Run stalled",
   blocker: "Blocked",
   prStack: "Stacked PR",
+  openPr: "Open PR",
   fileConflict: "File conflict",
   moreBlockers: "More blockers",
   unresolved: "Unresolved blocker",
@@ -207,6 +226,7 @@ export const SETTING_NAME: Readonly<Record<WaitSetting, string>> = {
 export type WaitLink =
   | { kind: "card"; id: string }
   | { kind: "issue"; ref: RefLike; self: boolean }
+  | { kind: "pr"; pr: OpenPrBlock }
   | { kind: "run"; id: string; state: RunState }
   | { kind: "setting"; key: WaitSetting };
 
@@ -222,11 +242,34 @@ export function waitLinks(w: Pick<WaitReason, "targets" | "advisory" | "actor">,
   const seen = new Set<string>();
   const links: WaitLink[] = [];
   for (const t of w.targets) {
-    const k = t.kind === "issue" ? `issue:${refKey(issueId(t))}` : t.kind === "setting" ? `setting:${t.key}` : `${t.kind}:${t.id}`;
+    const k =
+      t.kind === "issue"
+        ? `issue:${refKey(issueId(t))}`
+        : t.kind === "pr"
+          ? `pr:${refKey(`${t.repo}#${t.number}`)}`
+          : t.kind === "setting"
+            ? `setting:${t.key}`
+            : `${t.kind}:${t.id}`;
     const self = t.kind === "issue" && refKey(issueId(t)) === own;
     if (seen.has(k) || (self && w.actor !== "person")) continue;
     seen.add(k);
-    links.push(t.kind === "issue" ? { kind: "issue", ref: issueRef(t), self } : t);
+    links.push(
+      t.kind === "issue"
+        ? { kind: "issue", ref: issueRef(t), self }
+        : t.kind === "pr"
+          ? {
+              kind: "pr",
+              pr: {
+                repo: t.repo,
+                number: t.number,
+                url: t.url,
+                draft: t.draft,
+                author: t.author,
+                ...(t.title !== undefined ? { title: t.title } : {}),
+              },
+            }
+          : t,
+    );
   }
   const advisory = (w.advisory ?? []).flatMap((t) => {
     if (t.kind !== "issue") return [];
@@ -413,7 +456,7 @@ export function runNeed(r: RunView): string | null {
 
 export type MemberWaitKind = "person" | "dependency" | "slot" | "paused" | "stalled";
 
-export type WaitPart = string | { card: PlacedCard } | { issue: RefLike } | { ticket: string; link: string | null } | { resume: true } | { setting: WaitSetting };
+export type WaitPart = string | { card: PlacedCard } | { issue: RefLike } | { pr: OpenPrBlock; home: string | null } | { ticket: string; link: string | null } | { resume: true } | { setting: WaitSetting };
 
 export interface MemberWait {
   kind: MemberWaitKind;
@@ -514,6 +557,17 @@ function waitParts(r: RunView, m: RunEntry, w: WaitReason, open: readonly Placed
   let n = 0;
   const links = w.targets.flatMap((t): WaitPart[] => {
     if (t.kind === "issue") return refKey(issueId(t)) === own ? [] : [{ issue: refs[n++] as RefLike }];
+    if (t.kind === "pr") {
+      const pr: OpenPrBlock = {
+        repo: t.repo,
+        number: t.number,
+        url: t.url,
+        draft: t.draft,
+        author: t.author,
+        ...(t.title !== undefined ? { title: t.title } : {}),
+      };
+      return [{ pr, home: m.repo }, ` (${openPrMeta(pr)})`];
+    }
     if (t.kind === "card") {
       const card = open.find((c) => c.id === t.id);
       return [card ? { card } : `launch card ${t.id}`];
@@ -565,8 +619,24 @@ export function memberWait(r: RunView, m: RunEntry, { v, cards, live = true }: W
     };
   }
   if (m.status !== "waiting") return null;
+  const blockedEntry = v?.blocked.find((x) => same(x, m));
+  const openPrs = blockedEntry?.openPrs ?? [];
+  const prListParts = (prs: readonly OpenPrBlock[]): WaitPart[] =>
+    prs.flatMap((pr, i): WaitPart[] => [...(i === 0 ? [] : [i === prs.length - 1 ? " and " : ", "]), { pr, home: m.repo }, ` (${openPrMeta(pr)})`]);
   const { holds, more } = holdsOf(r, m, v);
-  if (!holds.length && more) return { kind: "dependency", parts: ["Waits on blockers that ", { issue: m }, ` lists on ${FLOW_FORGE.name}.`] };
+  if (!holds.length && !more && openPrs.length) {
+    return { kind: "dependency", parts: ["Held by open ", ...prListParts(openPrs), "."] };
+  }
+  if (!holds.length && more) {
+    return {
+      kind: "dependency",
+      parts: [
+        ...(openPrs.length ? ["Held by open ", ...prListParts(openPrs), ", and waits on blockers that "] : ["Waits on blockers that "]),
+        { issue: m },
+        ` lists on ${FLOW_FORGE.name}.`,
+      ],
+    };
+  }
   if (holds.length) {
     const inRun = (h: RefLike | string) => typeof h !== "string" && [...r.members, ...(r.nested ?? [])].some((x) => same(x, h));
     return {
@@ -574,7 +644,8 @@ export function memberWait(r: RunView, m: RunEntry, { v, cards, live = true }: W
       parts: [
         "Waits on ",
         ...joinParts(holds.map((h): WaitPart => (typeof h === "string" ? h : { issue: h }))),
-        ...(more ? [", and more blockers that ", { issue: m }, ` lists on ${FLOW_FORGE.name}.`] : [holds.every(inRun) ? "." : ", some outside this run."]),
+        ...(openPrs.length ? [", and open ", ...prListParts(openPrs)] : []),
+        ...(more ? [", and more blockers that ", { issue: m }, ` lists on ${FLOW_FORGE.name}.`] : [holds.every(inRun) && !openPrs.length ? "." : ", some outside this run."]),
         ...nestedSaid(r, v, holds),
       ],
     };

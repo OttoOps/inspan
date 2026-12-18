@@ -2,4 +2,4 @@
 import type { RunState } from "./RunState";
 import type { WaitSetting } from "./WaitSetting";
 
-export type WaitTarget = { "kind": "card", id: string, } | { "kind": "issue", repo: string, number: number, label: string, url: string, } | { "kind": "run", id: string, state: RunState, } | { "kind": "setting", key: WaitSetting, };
+export type WaitTarget = { "kind": "card", id: string, } | { "kind": "issue", repo: string, number: number, label: string, url: string, } | { "kind": "pr", repo: string, number: number, url: string, draft: boolean, author: string | null, title?: string, } | { "kind": "run", id: string, state: RunState, } | { "kind": "setting", key: WaitSetting, };

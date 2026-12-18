@@ -52,6 +52,7 @@ const ACTOR: Partial<Record<WaitReason["kind"], WaitReason["actor"]>> = {
   offered: "person",
   manual: "person",
   runPaused: "person",
+  openPr: "person",
   unresolved: "person",
   blockedLabel: "person",
   external: "person",
@@ -70,6 +71,18 @@ export const at = {
   card: (id: string): WaitTarget => ({ kind: "card", id }),
   run: (id: string, state: RunView["state"] = "active"): WaitTarget => ({ kind: "run", id, state }),
   issue: (n: number, repo = "acme/widgets"): WaitTarget => ({ kind: "issue", repo, number: n, label: `${repo.split("/")[1]}#${n}`, url: `https://github.com/${repo}/issues/${n}` }),
+  pr: (n: number, over: { repo?: string; draft?: boolean; author?: string | null; title?: string } = {}): WaitTarget => {
+    const repo = over.repo ?? "acme/widgets";
+    return {
+      kind: "pr",
+      repo,
+      number: n,
+      url: `https://github.com/${repo}/pull/${n}`,
+      draft: over.draft ?? false,
+      author: over.author === undefined ? "octocat" : over.author,
+      ...(over.title !== undefined ? { title: over.title } : {}),
+    };
+  },
   setting: (key: Extract<WaitTarget, { kind: "setting" }>["key"]): WaitTarget => ({ kind: "setting", key }),
 };
 

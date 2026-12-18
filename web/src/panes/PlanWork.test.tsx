@@ -102,6 +102,33 @@ describe("Plan work", () => {
     expect(within(dlg).getByRole("button", { name: "Add 1 issue to the queue" })).toBeInTheDocument();
   });
 
+  it("renders clickable open PR links with draft state and author for held issues", async () => {
+    const withPr = view({
+      blocked: [
+        blocked(3, {
+          openPrs: [{ repo: "acme/widgets", number: 64, url: "https://github.com/acme/widgets/pull/64", draft: true, author: "forker", title: "WIP" }],
+        }),
+      ],
+    });
+    const { user } = await mountPane(
+      <PlanProvider>
+        <Opener />
+      </PlanProvider>,
+      boardState({ flow: true }),
+      { flow: withPr },
+    );
+    await settle();
+    await user.click(screen.getByRole("button", { name: "Plan work" }));
+    await settle();
+    const dlg = screen.getByRole("dialog", { name: "Plan work" });
+    const list = within(dlg).getByRole("list", { name: "Issues in the flow" });
+    await user.click(within(list).getByRole("button", { name: /widgets#3/ }));
+    const item = dlg.querySelector<HTMLElement>('.pl-item[data-issue="acme/widgets#3"]')!;
+    const stateLine = item.querySelector<HTMLElement>('[data-part="state"]')!;
+    expect(stateLine).toHaveTextContent("In the queue, but held: open PR #64 (draft by @forker).");
+    expect(within(stateLine).getByRole("link", { name: "PR #64" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/64");
+  });
+
   it("shows each issue's result and retries only the failed ones", async () => {
     const bulkFlow = vi.fn(async (a: BulkFlowArgs) => ({
       ok: false,
