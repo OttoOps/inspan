@@ -6677,8 +6677,7 @@ impl Wf {
                         return Some(format!("flow run {}'s map refresh is unreadable", run.id()));
                     };
                     if v["controlEpoch"].as_u64() != Some(guard.control_epoch)
-                        || v.get("graph").is_none()
-                        || v["graph"].is_null()
+                        || !crate::store::saved_graph_plannable(&v)
                         || (awaiting_post && v["generation"].as_u64() != Some(gen_id))
                     {
                         return Some(format!("flow run {}'s map refresh changed or failed before launch", run.id()));

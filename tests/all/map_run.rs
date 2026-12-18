@@ -2782,13 +2782,15 @@ async fn a_stale_read_of_the_map_plans_nothing_even_across_a_restart_until_a_fre
     h.jira.answer(SITE, MAP, inspan::jira::Fetched::Status(500));
     pick(&h).await;
     assert_eq!(launched(&h), [a], "a stale read of the map plans nothing from its old membership and edges");
+    let seq = h.app.store.flow_runs().unwrap()[0].0;
+    let saved: Value = serde_json::from_str(&h.app.store.map_refresh_get(seq).unwrap().unwrap()).unwrap();
+    assert!(saved["graph"].is_null(), "the stale read leaves no graph saved: {saved:#}");
     h.reopen();
     h.app.wf.flow_next().await.unwrap();
     assert_eq!(launched(&h), [a], "a restart brings back no graph from the stale read");
 
     map(&h, &[a, b]);
     h.app.wf.refresh_map_runs().await;
-    let seq = h.app.store.flow_runs().unwrap()[0].0;
     let saved = h
         .app
         .store
@@ -2804,6 +2806,12 @@ async fn a_stale_read_of_the_map_plans_nothing_even_across_a_restart_until_a_fre
     h.app.wf.flow_next().await.unwrap();
     assert_eq!(launched(&h), [a], "a graph saved from a stale read of the map plans nothing after a restart");
 
+    let outside = "PROJ-60";
+    put(&h, outside, "Elsewhere", false);
+    child(&h, b, &[a, outside]);
+    pick(&h).await;
+    assert_eq!(launched(&h), [a], "a fresh read holds B on the outside blocker it gained");
+    child(&h, b, &[a]);
     pick(&h).await;
     assert_eq!(launched(&h), [a, b], "a fresh read plans again from the map's current membership and edges");
 }
