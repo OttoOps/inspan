@@ -1304,7 +1304,9 @@ buttons in the title bar. The pane shortens its title to make room. If the
 button still won't fit, it appears below the list so the group-by buttons
 stay put. The list runs to the bottom of the pane while the title bar has
 room for the button, and keeps a strip free below the list for it only when
-the button would have to appear there. As in Needs you,
+the button would have to appear there. While the list holds, the button
+appears where that room is, even if the title bar has filled up since, so the
+list keeps its height. As in Needs you,
 switching to another window or hiding the tab lets go of the pointer and
 focus left here, and in PRs in progress, Activity and Finished, until the pointer moves over
 the list again or you come back to the window. When a live update
