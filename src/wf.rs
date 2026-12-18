@@ -2877,10 +2877,35 @@ impl Wf {
                 }
                 items = keep;
             }
-            if !self.sentinel(Sentinel::OutboxNoPurge) && items.iter().any(|i| i.target_binding.is_some()) {
-                let current_binding = self.store.link_get(&to)?.filter(|l| !l.closed).map(|l| l.binding);
-                let (keep, drop): (Vec<_>, Vec<_>) =
-                    items.into_iter().partition(|i| i.target_binding.is_none_or(|want| current_binding == Some(want)));
+            let bound_matches = |i: &crate::store::OutboxItem, live: Option<&crate::store::Link>| -> bool {
+                if i.target_binding.is_none() && i.target_map.is_none() {
+                    return true;
+                }
+                let Some(ln) = live else {
+                    return false;
+                };
+                if let Some(want_b) = i.target_binding
+                    && ln.binding != want_b
+                {
+                    return false;
+                }
+                if let Some(want_map) = i.target_map.as_deref() {
+                    if ln.parent != crate::board::BOARD {
+                        return false;
+                    }
+                    let raw = ln.identity.issue.as_deref().unwrap_or(&ln.label);
+                    let got = self.jira_ticket(raw).map(|m| crate::store::map_target_id(&m));
+                    if got.as_deref() != Some(want_map) {
+                        return false;
+                    }
+                }
+                true
+            };
+            if !self.sentinel(Sentinel::OutboxNoPurge)
+                && items.iter().any(|i| i.target_binding.is_some() || i.target_map.is_some())
+            {
+                let live = self.store.link_get(&to)?.filter(|l| !l.closed);
+                let (keep, drop): (Vec<_>, Vec<_>) = items.into_iter().partition(|i| bound_matches(i, live.as_ref()));
                 if !drop.is_empty() {
                     let removed = self.store.outbox_ack(&to, &drop)?;
                     if !removed.is_empty() {
@@ -2916,10 +2941,11 @@ impl Wf {
                 self.reach.hit(ReachPoint::OutboxHeld);
                 continue;
             }
-            if !self.sentinel(Sentinel::OutboxNoPurge) && items.iter().any(|i| i.target_binding.is_some()) {
-                let current_binding = self.store.link_get(&to)?.filter(|l| !l.closed).map(|l| l.binding);
-                let (keep, drop): (Vec<_>, Vec<_>) =
-                    items.into_iter().partition(|i| i.target_binding.is_none_or(|want| current_binding == Some(want)));
+            if !self.sentinel(Sentinel::OutboxNoPurge)
+                && items.iter().any(|i| i.target_binding.is_some() || i.target_map.is_some())
+            {
+                let live = self.store.link_get(&to)?.filter(|l| !l.closed);
+                let (keep, drop): (Vec<_>, Vec<_>) = items.into_iter().partition(|i| bound_matches(i, live.as_ref()));
                 if !drop.is_empty() {
                     let removed = self.store.outbox_ack(&to, &drop)?;
                     if !removed.is_empty() {

@@ -53,7 +53,7 @@ CREATE INDEX IF NOT EXISTS messages_from ON messages (from_id, seq);
 CREATE TABLE IF NOT EXISTS outbox (
   id INTEGER PRIMARY KEY AUTOINCREMENT, to_id TEXT NOT NULL, text TEXT NOT NULL,
   handle TEXT NOT NULL, queued TEXT NOT NULL, allow_closed INTEGER NOT NULL DEFAULT 0, adopted_from TEXT,
-  target_binding INTEGER, client_request_id TEXT, map_terminal_seq INTEGER);
+  target_binding INTEGER, target_map TEXT, client_request_id TEXT, map_terminal_seq INTEGER);
 CREATE TABLE IF NOT EXISTS waiting (
   seq INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, id TEXT NOT NULL, text TEXT NOT NULL,
   from_label TEXT, link TEXT, opened_at TEXT NOT NULL, resolved_at TEXT, note TEXT);
@@ -685,7 +685,7 @@ pub(crate) struct PendingExpect<'a> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum MapStartSave {
-    Saved(i64),
+    Saved { seq: i64, queued: Vec<(String, String)>, cards_resolved: bool },
     Stale,
     CardAnswered,
 }
@@ -699,8 +699,8 @@ pub(crate) enum MapEditDecision {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum MapEditSave {
-    Updated,
-    Kept,
+    Updated { queued: Vec<(String, String)>, cards_resolved: bool },
+    Kept { queued: Vec<(String, String)>, cards_resolved: bool },
     Rejected,
     CardAnswered,
 }
@@ -1285,8 +1285,14 @@ pub struct OutboxItem {
     pub queued: String,
     pub allow_closed: bool,
     pub target_binding: Option<i64>,
+    pub target_map: Option<String>,
     pub client_request_id: Option<String>,
     pub map_terminal_seq: Option<i64>,
+}
+
+pub(crate) fn map_target_id(map: &crate::jira::JiraRef) -> String {
+    let site = crate::board::jira_site(&map.site).unwrap_or_else(|| map.site.to_ascii_lowercase());
+    format!("{site}|{}", map.key.to_ascii_uppercase())
 }
 
 pub(crate) struct MapTellContext<'a> {
@@ -1300,6 +1306,7 @@ pub(crate) struct MapTellContext<'a> {
 pub(crate) struct MapTell {
     pub to: String,
     pub binding: i64,
+    pub target_map: String,
     pub body: String,
     pub map_terminal_seq: Option<i64>,
 }
@@ -1562,6 +1569,13 @@ impl Store {
             let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
             if !tx.column_exists(None, "outbox", "map_terminal_seq")? {
                 tx.execute_batch("ALTER TABLE outbox ADD COLUMN map_terminal_seq INTEGER")?;
+            }
+            tx.commit()?;
+        }
+        if !conn.column_exists(None, "outbox", "target_map")? {
+            let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+            if !tx.column_exists(None, "outbox", "target_map")? {
+                tx.execute_batch("ALTER TABLE outbox ADD COLUMN target_map TEXT")?;
             }
             tx.commit()?;
         }
@@ -3834,35 +3848,71 @@ impl Store {
         &self,
         owner: &str,
         seq: i64,
+        expected_at: Option<&str>,
+        map: &crate::jira::JiraRef,
         note: &str,
         at: &str,
-        tell: Option<Tell<'_>>,
+        from: &str,
+        body: &str,
         matches_link: impl FnOnce(&Link) -> bool,
         text: impl FnOnce(&str) -> String,
-    ) -> Result<Option<Option<String>>> {
+    ) -> Result<Option<Option<(String, String)>>> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let card: Option<(String, Option<String>)> = tx
+            .query_row(
+                "SELECT opened_at, data FROM waiting WHERE owner = ?1 AND seq = ?2 AND resolved_at IS NULL",
+                params![owner, seq],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let Some((opened_at, data_raw)) = card else {
+            return Ok(None);
+        };
+        if expected_at.is_some_and(|want| opened_at != want) {
+            return Ok(None);
+        }
+        let runs: Vec<(i64, String)> = {
+            let mut st = tx.prepare("SELECT seq, data FROM flow_runs ORDER BY seq")?;
+            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
+        };
+        if runs.into_iter().any(|(rseq, raw)| {
+            serde_json::from_str::<crate::flow_run::FlowRun>(&raw)
+                .ok()
+                .map(|mut r| {
+                    r.seq = rseq;
+                    r
+                })
+                .is_some_and(|r| r.holds() && r.map().as_ref() == Some(map))
+        }) {
+            return Ok(None);
+        }
         if Self::resolve_seq(&tx, owner, seq, Some(note), at)? == 0 {
             return Ok(None);
         }
-        let handle = match tell {
-            Some(t) => {
+        let ticket = data_raw
+            .as_deref()
+            .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+            .and_then(|v| v["ticket"].as_str().map(String::from));
+        let queued = match ticket {
+            Some(to) => {
                 let live = Self::decode_links(Self::link_rows(
                     &tx,
                     "WHERE child = ?1 AND parent = ?2 AND closed = 0",
-                    params![t.to, crate::board::BOARD],
+                    params![to, crate::board::BOARD],
                 )?)?
                 .pop();
                 match live.filter(|l| matches_link(l)) {
                     Some(ln) => {
-                        let handle = Self::msg_insert(&tx, t.from, t.to, t.kind, t.body, at)?;
+                        let handle = Self::msg_insert(&tx, from, &to, "reply", body, at)?;
                         let crid = format!("inspan-outbox-{handle}-{}", crate::board::random_id());
+                        let target_map = map_target_id(map);
                         tx.execute(
                             "INSERT INTO outbox (to_id, text, handle, queued, allow_closed, target_binding, \
-                             client_request_id) VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6)",
-                            params![t.to, text(&handle), handle, at, ln.binding, crid],
+                             target_map, client_request_id) VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7)",
+                            params![to, text(&handle), handle, at, ln.binding, target_map, crid],
                         )?;
-                        Some(handle)
+                        Some((to, handle))
                     }
                     None => None,
                 }
@@ -3870,7 +3920,7 @@ impl Store {
             None => None,
         };
         self.commit(tx)?;
-        Ok(Some(handle))
+        Ok(Some(queued))
     }
 
     pub fn pr_event_wake(&self, w: &Wake, text: impl FnOnce(&str) -> String) -> Result<Option<String>> {
@@ -4099,8 +4149,8 @@ impl Store {
     pub fn outbox_all(&self) -> Result<Vec<OutboxItem>> {
         self.with(|c| {
             let mut st = c.prepare(
-                "SELECT id, to_id, text, handle, queued, allow_closed, target_binding, client_request_id, \
-                 map_terminal_seq FROM outbox ORDER BY id",
+                "SELECT id, to_id, text, handle, queued, allow_closed, target_binding, target_map, \
+                 client_request_id, map_terminal_seq FROM outbox ORDER BY id",
             )?;
             st.query_map([], |r| {
                 Ok(OutboxItem {
@@ -4111,8 +4161,9 @@ impl Store {
                     queued: r.get(4)?,
                     allow_closed: r.get::<_, i64>(5)? != 0,
                     target_binding: r.get(6)?,
-                    client_request_id: r.get(7)?,
-                    map_terminal_seq: r.get(8)?,
+                    target_map: r.get(7)?,
+                    client_request_id: r.get(8)?,
+                    map_terminal_seq: r.get(9)?,
                 })
             })?
             .collect()
@@ -4217,9 +4268,14 @@ impl Store {
             let Some((_, body)) = text.split_once('\n') else {
                 continue;
             };
+            if body.starts_with("No flow run for Jira map ") {
+                // Legacy spent-card wakes carry only the bare Jira key without its site, so
+                // their original site cannot be established safely during migration.
+                tx.execute("DELETE FROM outbox WHERE id = ?1", [id])?;
+                continue;
+            }
             let legacy_started = body.starts_with("Flow run run-") && body.contains(" started for Jira map ");
-            let legacy_no_run = body.starts_with("No flow run for Jira map ");
-            if !legacy_started && !legacy_no_run {
+            if !legacy_started {
                 continue;
             }
             let Some(after) = body.split_once("for Jira map ").map(|(_, rest)| rest) else {
@@ -4228,6 +4284,7 @@ impl Store {
             let key: String =
                 after.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
             if key.is_empty() {
+                tx.execute("DELETE FROM outbox WHERE id = ?1", [id])?;
                 continue;
             }
             let expected_site: Option<String> = body
@@ -4252,12 +4309,13 @@ impl Store {
                     if !rk.eq_ignore_ascii_case(&key) {
                         return None;
                     }
-                    target.get("site").and_then(Value::as_str).map(str::to_ascii_lowercase)
+                    let site = target.get("site").and_then(Value::as_str)?;
+                    crate::board::jira_site(site)
                 });
-            if legacy_started && expected_site.is_none() {
+            let Some(want_site) = expected_site else {
                 tx.execute("DELETE FROM outbox WHERE id = ?1", [id])?;
                 continue;
-            }
+            };
             let live = Self::decode_links(Self::link_rows(
                 tx,
                 "WHERE child = ?1 AND parent = ?2 AND closed = 0",
@@ -4266,32 +4324,19 @@ impl Store {
             .pop();
             let matched = live.as_ref().is_some_and(|ln| {
                 let raw = ln.identity.issue.as_deref().unwrap_or(&ln.label).trim();
-                if let Some((before_browse, after_browse)) = raw.split_once("/browse/") {
-                    let link_key = after_browse.split(['?', '#', '/']).next().unwrap_or_default();
-                    if !link_key.eq_ignore_ascii_case(&key) {
-                        return false;
-                    }
-                    if let Some(want_site) = expected_site.as_deref() {
-                        fn norm(s: &str) -> &str {
-                            let s = s.trim();
-                            s.split_once("://").map(|(_, r)| r).unwrap_or(s).trim_end_matches('/')
-                        }
-                        return norm(before_browse).eq_ignore_ascii_case(norm(want_site));
-                    }
-                    true
-                } else {
-                    expected_site.is_none()
-                        && !raw.contains('/')
-                        && !raw.contains('#')
-                        && raw.eq_ignore_ascii_case(&key)
-                }
+                crate::board::parse_issue(raw).is_some_and(|issue| {
+                    issue.tracker == crate::board::Tracker::Jira
+                        && issue.key.eq_ignore_ascii_case(&key)
+                        && issue.site().as_deref() == Some(want_site.as_str())
+                })
             });
             if let (true, Some(ln)) = (matched, live) {
+                let target_map = format!("{want_site}|{}", key.to_ascii_uppercase());
                 let crid = format!("inspan-outbox-{handle}-{}", crate::board::random_id());
                 tx.execute(
-                    "UPDATE outbox SET target_binding = ?2, client_request_id = coalesce(client_request_id, ?3) \
-                     WHERE id = ?1",
-                    params![id, ln.binding, crid],
+                    "UPDATE outbox SET target_binding = ?2, target_map = ?3, \
+                     client_request_id = coalesce(client_request_id, ?4) WHERE id = ?1",
+                    params![id, ln.binding, target_map, crid],
                 )?;
             } else {
                 tx.execute("DELETE FROM outbox WHERE id = ?1", [id])?;
@@ -4301,6 +4346,10 @@ impl Store {
     }
 
     pub fn rebind(&self, m: &Rebind) -> Result<bool> {
+        self.rebind_checked(m, None)
+    }
+
+    pub fn rebind_checked(&self, m: &Rebind, expected_binding: Option<Option<i64>>) -> Result<bool> {
         let Rebind { old, new, link, board, at, .. } = *m;
         fn read<T: serde::de::DeserializeOwned>(
             tx: &rusqlite::Transaction,
@@ -4325,7 +4374,15 @@ impl Store {
         let mut rebound = false;
         let mut old_url = None;
         let own: Vec<(i64, Link)> = read(&tx, "SELECT rowid, data FROM links WHERE child = ?1 AND closed = 0", [old])?;
+        let current_binding = own.first().map(|(_, ln)| ln.binding);
+        if let Some(want_binding) = expected_binding
+            && current_binding != want_binding
+        {
+            anyhow::bail!("the workflow link on {old} changed while moving; retry");
+        }
+        let mut moved_binding = None;
         if let Some((_, ln)) = own.into_iter().next() {
+            moved_binding = Some(ln.binding);
             old_url = ln.link.clone();
             let held = ln.escalation.as_ref().and_then(|e| e.handle.clone());
             Self::drop_escalation(&tx, &ln.parent, old, held.as_deref())?;
@@ -4407,7 +4464,41 @@ impl Store {
                 params![seq, d.to_string(), link, relink, was_ticket, d["worker"]["link"].as_str()],
             )?;
         }
-        tx.execute("UPDATE outbox SET to_id = ?2 WHERE to_id = ?1", params![old, new])?;
+        tx.execute(
+            "UPDATE outbox SET to_id = ?2 WHERE to_id = ?1 AND (?3 OR target_binding IS NULL)",
+            params![old, new, moved_binding.is_some()],
+        )?;
+        let mut flow_changed = false;
+        if let Some(b) = moved_binding {
+            let old_wk = format!("{old}#{b}");
+            let new_wk = format!("{new}#{b}");
+            let run_rows: Vec<(i64, String)> = {
+                let mut st = tx.prepare("SELECT seq, data FROM flow_runs ORDER BY seq")?;
+                st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
+            };
+            for (seq, raw) in run_rows {
+                let Ok(mut run) = serde_json::from_str::<crate::flow_run::FlowRun>(&raw) else { continue };
+                if let Some(moved_notices) = run.map_notices.remove(&old_wk) {
+                    let dest = run.map_notices.entry(new_wk.clone()).or_default();
+                    for (child_key, sigs) in moved_notices {
+                        let entry = dest.entry(child_key).or_default();
+                        for sig in sigs {
+                            if !entry.contains(&sig) {
+                                entry.push(sig);
+                            }
+                        }
+                    }
+                    tx.execute(
+                        "UPDATE flow_runs SET data = ?2 WHERE seq = ?1",
+                        params![seq, serde_json::to_string(&run)?],
+                    )?;
+                    flow_changed = true;
+                }
+            }
+            if flow_changed {
+                tx.execute(BUMP_FLOW_REV, [FLOW_REV])?;
+            }
+        }
         let waits: Vec<(i64, MergeWait)> = read(&tx, "SELECT rowid, data FROM merge_waits", [])?;
         for (row, mut w) in waits.into_iter().filter(|(_, w)| w.thread.as_deref() == Some(old)) {
             w.thread = Some(new.into());
@@ -4445,6 +4536,9 @@ impl Store {
             )?;
         }
         self.commit(tx)?;
+        if flow_changed {
+            self.flow_rev_lost.store(false, std::sync::atomic::Ordering::SeqCst);
+        }
         Ok(rebound)
     }
 
@@ -6014,12 +6108,52 @@ impl Store {
         Ok(seq)
     }
 
+    fn resolve_map_offer_cards_in_tx(
+        tx: &rusqlite::Transaction,
+        note: &str,
+        at: &str,
+        matches_run_card: &impl Fn(&crate::flow_run::RunCard) -> bool,
+    ) -> Result<Vec<String>> {
+        let rows: Vec<(i64, String)> = {
+            let mut st = tx.prepare(
+                "SELECT seq, data FROM waiting WHERE owner = ?1 AND resolved_at IS NULL AND data IS NOT NULL \
+                 ORDER BY seq",
+            )?;
+            st.query_map([crate::board::BOARD], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
+        };
+        let mut tickets = Vec::new();
+        for (cseq, raw) in rows {
+            let Ok(v) = serde_json::from_str::<Value>(&raw) else { continue };
+            let Some(rc) =
+                v.get("run").and_then(|r| serde_json::from_value::<crate::flow_run::RunCard>(r.clone()).ok())
+            else {
+                continue;
+            };
+            if !matches_run_card(&rc) {
+                continue;
+            }
+            if Self::resolve_seq(tx, crate::board::BOARD, cseq, Some(note), at)? > 0
+                && let Some(t) = v["ticket"].as_str()
+            {
+                tickets.push(t.to_string());
+            }
+        }
+        Ok(tickets)
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn flow_run_add_map(
         &self,
         data: &str,
         map: &crate::jira::JiraRef,
         max_seq_before: i64,
-        card: Option<(i64, &str, &str)>,
+        card_seq: Option<i64>,
+        card_note_prefix: &str,
+        at: &str,
+        matches_run_card: impl Fn(&crate::flow_run::RunCard) -> bool,
+        matches_link: impl Fn(&Link) -> bool,
+        format_body: impl Fn(i64) -> String,
+        format_wake: impl Fn(&str, &str) -> String,
     ) -> Result<MapStartSave> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -6035,23 +6169,68 @@ impl Store {
                 }
             }
         }
-        if let Some((cseq, note, at)) = card
-            && Self::resolve_seq(&tx, crate::board::BOARD, cseq, Some(note), at)? == 0
-        {
-            return Ok(MapStartSave::CardAnswered);
+        if let Some(cseq) = card_seq {
+            let open: Option<i64> = tx
+                .query_row(
+                    "SELECT seq FROM waiting WHERE owner = ?1 AND seq = ?2 AND resolved_at IS NULL",
+                    params![crate::board::BOARD, cseq],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if open.is_none() {
+                return Ok(MapStartSave::CardAnswered);
+            }
         }
         tx.execute("INSERT INTO flow_runs (data) VALUES (?1)", [data])?;
         let seq = tx.last_insert_rowid();
+        let note = format!("{card_note_prefix} (run-{seq})");
+        let mut cards_resolved = false;
+        if let Some(cseq) = card_seq
+            && Self::resolve_seq(&tx, crate::board::BOARD, cseq, Some(&note), at)? > 0
+        {
+            cards_resolved = true;
+        }
+        if !Self::resolve_map_offer_cards_in_tx(&tx, &note, at, &matches_run_card)?.is_empty() {
+            cards_resolved = true;
+        }
+        let open_links =
+            Self::decode_links(Self::link_rows(&tx, "WHERE parent = ?1 AND closed = 0", [crate::board::BOARD])?)?;
+        let mut watchers: Vec<&Link> = open_links.iter().filter(|l| matches_link(l)).collect();
+        watchers.sort_by(|a, b| a.child.cmp(&b.child));
+        let mut queued = Vec::new();
+        if !watchers.is_empty() {
+            let body = format_body(seq);
+            let target_map = map_target_id(map);
+            for l in watchers {
+                let handle = Self::msg_insert(&tx, crate::board::BOARD, &l.child, "reply", &body, at)?;
+                let crid = format!("inspan-outbox-{handle}-{}", crate::board::random_id());
+                let text = format_wake(&body, &handle);
+                tx.execute(
+                    "INSERT INTO outbox (to_id, text, handle, queued, allow_closed, target_binding, target_map, \
+                     client_request_id) VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7)",
+                    params![l.child, text, handle, at, l.binding, target_map, crid],
+                )?;
+                queued.push((l.child.clone(), handle));
+            }
+        }
         tx.execute(BUMP_FLOW_REV, [FLOW_REV])?;
-        tx.commit()?;
+        self.commit(tx)?;
         self.flow_rev_lost.store(false, std::sync::atomic::Ordering::SeqCst);
-        Ok(MapStartSave::Saved(seq))
+        Ok(MapStartSave::Saved { seq, queued, cards_resolved })
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn flow_run_edit_map_with_card(
         &self,
         seq: i64,
-        card: Option<(i64, &str, &str)>,
+        map: &crate::jira::JiraRef,
+        card_seq: Option<i64>,
+        card_note: &str,
+        at: &str,
+        matches_run_card: impl Fn(&crate::flow_run::RunCard) -> bool,
+        matches_link: impl Fn(&Link) -> bool,
+        format_body: impl Fn(&str) -> Result<String>,
+        format_wake: impl Fn(&str, &str) -> String,
         edit: impl FnOnce(&str) -> Result<MapEditDecision>,
     ) -> Result<MapEditSave> {
         let mut conn = self.lock();
@@ -6065,27 +6244,78 @@ impl Store {
         if decision == MapEditDecision::Reject {
             return Ok(MapEditSave::Rejected);
         }
-        if let Some((cseq, note, at)) = card
-            && Self::resolve_seq(&tx, crate::board::BOARD, cseq, Some(note), at)? == 0
-        {
-            return Ok(MapEditSave::CardAnswered);
+        let mut cards_resolved = false;
+        let mut card_tickets: HashSet<String> = HashSet::new();
+        if let Some(cseq) = card_seq {
+            let card_data: Option<Option<String>> = tx
+                .query_row(
+                    "SELECT data FROM waiting WHERE owner = ?1 AND seq = ?2 AND resolved_at IS NULL",
+                    params![crate::board::BOARD, cseq],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let Some(data_raw) = card_data else {
+                return Ok(MapEditSave::CardAnswered);
+            };
+            if Self::resolve_seq(&tx, crate::board::BOARD, cseq, Some(card_note), at)? == 0 {
+                return Ok(MapEditSave::CardAnswered);
+            }
+            cards_resolved = true;
+            if let Some(t) = data_raw
+                .as_deref()
+                .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+                .and_then(|v| v["ticket"].as_str().map(String::from))
+            {
+                card_tickets.insert(t);
+            }
+        }
+        for t in Self::resolve_map_offer_cards_in_tx(&tx, card_note, at, &matches_run_card)? {
+            cards_resolved = true;
+            card_tickets.insert(t);
         }
         let mut changed = false;
-        let out = match decision {
+        let latest_raw = match decision {
             MapEditDecision::Update(data) if data != current => {
                 tx.execute("UPDATE flow_runs SET data = ?2 WHERE seq = ?1", params![seq, data])?;
                 tx.execute(BUMP_FLOW_REV, [FLOW_REV])?;
                 changed = true;
-                MapEditSave::Updated
+                data
             }
-            MapEditDecision::Update(_) | MapEditDecision::Keep => MapEditSave::Kept,
+            MapEditDecision::Update(_) | MapEditDecision::Keep => current,
             MapEditDecision::Reject => unreachable!(),
         };
-        tx.commit()?;
+        let mut queued = Vec::new();
+        if !card_tickets.is_empty() {
+            let open_links =
+                Self::decode_links(Self::link_rows(&tx, "WHERE parent = ?1 AND closed = 0", [crate::board::BOARD])?)?;
+            let mut watchers: Vec<&Link> =
+                open_links.iter().filter(|l| card_tickets.contains(&l.child) && matches_link(l)).collect();
+            watchers.sort_by(|a, b| a.child.cmp(&b.child));
+            if !watchers.is_empty() {
+                let body = format_body(&latest_raw)?;
+                let target_map = map_target_id(map);
+                for l in watchers {
+                    let handle = Self::msg_insert(&tx, crate::board::BOARD, &l.child, "reply", &body, at)?;
+                    let crid = format!("inspan-outbox-{handle}-{}", crate::board::random_id());
+                    let text = format_wake(&body, &handle);
+                    tx.execute(
+                        "INSERT INTO outbox (to_id, text, handle, queued, allow_closed, target_binding, target_map, \
+                         client_request_id) VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7)",
+                        params![l.child, text, handle, at, l.binding, target_map, crid],
+                    )?;
+                    queued.push((l.child.clone(), handle));
+                }
+            }
+        }
+        self.commit(tx)?;
         if changed {
             self.flow_rev_lost.store(false, std::sync::atomic::Ordering::SeqCst);
         }
-        Ok(out)
+        Ok(if changed {
+            MapEditSave::Updated { queued, cards_resolved }
+        } else {
+            MapEditSave::Kept { queued, cards_resolved }
+        })
     }
 
     pub fn flow_run_update(&self, seq: i64, data: &str) -> Result<bool> {
@@ -6138,6 +6368,8 @@ impl Store {
         seq: i64,
         read_control_epoch: u64,
         read_generation: u64,
+        at: &str,
+        matches_run_card: impl Fn(&crate::flow_run::RunCard) -> bool,
         edit: impl FnOnce(&str) -> Result<Option<String>>,
     ) -> Result<bool> {
         let mut conn = self.lock();
@@ -6170,10 +6402,11 @@ impl Store {
         {
             tx.execute("UPDATE flow_runs SET data = ?2 WHERE seq = ?1", params![seq, data])?;
             tx.execute("DELETE FROM map_refresh WHERE run_seq = ?1", [seq])?;
+            Self::resolve_map_offer_cards_in_tx(&tx, "the run finished", at, &matches_run_card)?;
             tx.execute(BUMP_FLOW_REV, [FLOW_REV])?;
             changed = true;
         }
-        tx.commit()?;
+        self.commit(tx)?;
         if changed {
             self.flow_rev_lost.store(false, std::sync::atomic::Ordering::SeqCst);
         }
@@ -6222,6 +6455,8 @@ impl Store {
     pub(crate) fn flow_run_cancel_map(
         &self,
         seq: i64,
+        at: &str,
+        matches_run_card: impl Fn(&crate::flow_run::RunCard) -> bool,
         edit: impl FnOnce(&str, Option<&str>, &[Link], &[Pending]) -> Result<Option<String>>,
     ) -> Result<bool> {
         let mut conn = self.lock();
@@ -6247,6 +6482,7 @@ impl Store {
         {
             tx.execute("UPDATE flow_runs SET data = ?2 WHERE seq = ?1", params![seq, data])?;
             tx.execute("DELETE FROM map_refresh WHERE run_seq = ?1", [seq])?;
+            Self::resolve_map_offer_cards_in_tx(&tx, "the run was cancelled", at, &matches_run_card)?;
             tx.execute(BUMP_FLOW_REV, [FLOW_REV])?;
             changed = true;
         }
@@ -6260,7 +6496,6 @@ impl Store {
     pub(crate) fn flow_run_tell_map<F>(
         &self,
         seq: i64,
-        resolve_cards: (&[i64], Option<&str>),
         at: &str,
         format_wake: impl Fn(&str, &str) -> String,
         plan_tells: F,
@@ -6302,25 +6537,17 @@ impl Store {
             later_runs: &later_runs,
         };
         let planned = plan_tells(&ctx)?;
-        let mut cards_resolved = false;
         let mut queued = Vec::new();
         let mut run_changed = false;
         if let Some((next_data, tells)) = planned {
-            if let (card_seqs, Some(note)) = resolve_cards {
-                for &cseq in card_seqs {
-                    if Self::resolve_seq(&tx, crate::board::BOARD, cseq, Some(note), at)? > 0 {
-                        cards_resolved = true;
-                    }
-                }
-            }
             for tell in tells {
                 let handle = Self::msg_insert(&tx, crate::board::BOARD, &tell.to, "reply", &tell.body, at)?;
                 let crid = format!("inspan-outbox-{handle}-{}", crate::board::random_id());
                 let text = format_wake(&tell.body, &handle);
                 tx.execute(
-                    "INSERT INTO outbox (to_id, text, handle, queued, allow_closed, target_binding, \
-                     client_request_id, map_terminal_seq) VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7)",
-                    params![tell.to, text, handle, at, tell.binding, crid, tell.map_terminal_seq],
+                    "INSERT INTO outbox (to_id, text, handle, queued, allow_closed, target_binding, target_map, \
+                     client_request_id, map_terminal_seq) VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7, ?8)",
+                    params![tell.to, text, handle, at, tell.binding, tell.target_map, crid, tell.map_terminal_seq],
                 )?;
                 queued.push((tell.to, handle));
             }
@@ -6336,7 +6563,7 @@ impl Store {
         if run_changed {
             self.flow_rev_lost.store(false, std::sync::atomic::Ordering::SeqCst);
         }
-        let changed = run_changed || cards_resolved || !queued.is_empty();
+        let changed = run_changed || !queued.is_empty();
         Ok((queued, changed))
     }
 
@@ -6386,11 +6613,12 @@ impl Store {
             let body = format_body(&run);
             let handle = Self::msg_insert(&tx, crate::board::BOARD, child, "reply", &body, at)?;
             let crid = format!("inspan-outbox-{handle}-{}", crate::board::random_id());
+            let target_map = map_target_id(map);
             let text = format_wake(&body, &handle);
             tx.execute(
-                "INSERT INTO outbox (to_id, text, handle, queued, allow_closed, target_binding, client_request_id) \
-                 VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6)",
-                params![child, text, handle, at, live.binding, crid],
+                "INSERT INTO outbox (to_id, text, handle, queued, allow_closed, target_binding, target_map, \
+                 client_request_id) VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7)",
+                params![child, text, handle, at, live.binding, target_map, crid],
             )?;
             tx.execute("DELETE FROM meta WHERE key = ?1", [meta_key])?;
             self.commit(tx)?;
@@ -9204,11 +9432,18 @@ mod tests {
 
         // S17: flow_run_finish_map rejects completion when refresh row is missing or superseded by a newer generation.
         let finished_missing = store
-            .flow_run_finish_map(seq, 0, 1, |raw| {
-                let mut v: Value = serde_json::from_str(raw)?;
-                v["state"] = json!("done");
-                Ok(Some(v.to_string()))
-            })
+            .flow_run_finish_map(
+                seq,
+                0,
+                1,
+                "2026-12-17T00:00:07Z",
+                |_| false,
+                |raw| {
+                    let mut v: Value = serde_json::from_str(raw)?;
+                    v["state"] = json!("done");
+                    Ok(Some(v.to_string()))
+                },
+            )
             .unwrap();
         assert!(!finished_missing, "missing map_refresh row must not allow completion");
         store
@@ -9219,11 +9454,18 @@ mod tests {
         store.map_refresh_prune_inactive().unwrap();
         assert_eq!(store.map_refresh_all().unwrap().len(), 1, "prune must keep active map run's refresh row");
         let finished = store
-            .flow_run_finish_map(seq, 0, 1, |raw| {
-                let mut v: Value = serde_json::from_str(raw)?;
-                v["state"] = json!("done");
-                Ok(Some(v.to_string()))
-            })
+            .flow_run_finish_map(
+                seq,
+                0,
+                1,
+                "2026-12-17T00:00:07Z",
+                |_| false,
+                |raw| {
+                    let mut v: Value = serde_json::from_str(raw)?;
+                    v["state"] = json!("done");
+                    Ok(Some(v.to_string()))
+                },
+            )
             .unwrap();
         assert!(!finished, "older refresh generation must not finish a run superseded by a newer refresh");
 
@@ -9364,7 +9606,13 @@ mod tests {
                 .to_string(),
                 &map_ref,
                 0,
-                Some((card_seq, "answered: Start run", "2026-12-17T00:01:02Z")),
+                Some(card_seq),
+                "answered: Start run",
+                "2026-12-17T00:01:02Z",
+                |_| false,
+                |_| false,
+                |_| String::new(),
+                |body, _| body.to_string(),
             )
             .unwrap();
         assert_eq!(add_res, MapStartSave::Stale);

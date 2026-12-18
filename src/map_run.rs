@@ -1680,21 +1680,21 @@ impl Wf {
     #[allow(clippy::too_many_arguments)]
     async fn deliver_map_decisions(
         &self,
-        run: &FlowRun,
+        seq: i64,
         map: &JiraRef,
         decisions: &[MapDecision],
         resolved: &[String],
+        expected_control: u64,
+        expected_approvals: u32,
         expected_ticket: u64,
         expected_generation: Option<u64>,
         require_still_failed: bool,
     ) -> Result<()> {
-        let expected_control = run.control_epoch;
-        let expected_approvals = run.approvals;
         let now = self.now();
         let reply_cap = self.config().reply_cap;
+        let target_map = crate::store::map_target_id(map);
         let (queued, changed) = self.store.flow_run_tell_map(
-            run.seq,
-            (&[], None),
+            seq,
             &now,
             |body, handle| {
                 format!(
@@ -1705,7 +1705,7 @@ impl Wf {
             },
             |ctx| {
                 let mut latest: FlowRun = serde_json::from_str(ctx.run_raw)?;
-                latest.seq = run.seq;
+                latest.seq = seq;
                 if latest.state != RunState::Active
                     || latest.control_epoch != expected_control
                     || latest.approvals != expected_approvals
@@ -1769,7 +1769,13 @@ impl Wf {
                         continue;
                     }
                     let body = map_decisions_body(&latest, &map.key, &per_watcher);
-                    tells.push(MapTell { to: l.child.clone(), binding: l.binding, body, map_terminal_seq: None });
+                    tells.push(MapTell {
+                        to: l.child.clone(),
+                        binding: l.binding,
+                        target_map: target_map.clone(),
+                        body,
+                        map_terminal_seq: None,
+                    });
                     let by_child = latest.map_notices.entry(wk).or_default();
                     for d in &per_watcher {
                         let sigs = by_child.entry(d.notice_key.clone()).or_default();
@@ -1798,26 +1804,12 @@ impl Wf {
         Ok(())
     }
 
-    pub(crate) async fn deliver_map_unheard(
-        &self,
-        seq: i64,
-        map: &JiraRef,
-        card_note: Option<&str>,
-    ) -> Result<Vec<String>> {
-        let card_seqs: Vec<i64> = if card_note.is_some() {
-            self.cards()?
-                .into_iter()
-                .filter(|c| c.run.as_ref().is_some_and(|rc| self.run_card_is_map(rc, map)))
-                .map(|c| c.seq)
-                .collect()
-        } else {
-            Vec::new()
-        };
+    pub(crate) async fn deliver_map_unheard(&self, seq: i64, map: &JiraRef) -> Result<Vec<String>> {
         let now = self.now();
         let reply_cap = self.config().reply_cap;
+        let target_map = crate::store::map_target_id(map);
         let (queued, changed) = self.store.flow_run_tell_map(
             seq,
-            (&card_seqs, card_note),
             &now,
             |body, handle| {
                 format!(
@@ -1881,12 +1873,13 @@ impl Wf {
                     tells.push(MapTell {
                         to: l.child.clone(),
                         binding: l.binding,
+                        target_map: target_map.clone(),
                         body: body.clone(),
                         map_terminal_seq: Some(seq),
                     });
                 }
                 if tells.is_empty() {
-                    return Ok(card_note.map(|_| (None, Vec::new())));
+                    return Ok(None);
                 }
                 Ok(Some((None, tells)))
             },
@@ -1911,7 +1904,7 @@ impl Wf {
                 continue;
             }
             let Some(map) = run.map() else { continue };
-            self.deliver_map_unheard(run.seq, &map, None).await?;
+            self.deliver_map_unheard(run.seq, &map).await?;
         }
         Ok(())
     }
@@ -1945,21 +1938,40 @@ impl Wf {
                     })
                 })
                 .collect();
-            self.deliver_map_decisions(&run, &map, &decisions, &[], run.ticket_epoch, None, true).await?;
+            self.deliver_map_decisions(
+                run.seq,
+                &map,
+                &decisions,
+                &[],
+                run.control_epoch,
+                run.approvals,
+                run.ticket_epoch,
+                None,
+                true,
+            )
+            .await?;
         }
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn tell_map_start_decisions(
         &self,
         run_id: &str,
         graph: &JiraMapGraph,
         unrouted: &HashMap<JiraRef, String>,
         serialize: bool,
+        expected_control: u64,
+        expected_approvals: u32,
+        expected_ticket: u64,
         expected_generation: Option<u64>,
     ) -> Result<()> {
         let run = self.find_run(run_id)?;
-        if run.state != RunState::Active {
+        if run.state != RunState::Active
+            || run.control_epoch != expected_control
+            || run.approvals != expected_approvals
+            || run.ticket_epoch != expected_ticket
+        {
             return Ok(());
         }
         let Some(map) = run.map() else { return Ok(()) };
@@ -1971,64 +1983,18 @@ impl Wf {
         let (plan, _) = self.plan_map_in(graph, Some(&run), run.slots, 0, &snapshot, serialize);
         let (decisions, resolved) =
             collect_map_decisions(&run, &map, graph, &plan, &ticketed, &open_jira_reqs, |_| false);
-        self.deliver_map_decisions(&run, &map, &decisions, &resolved, run.ticket_epoch, expected_generation, false)
-            .await
-    }
-
-    async fn tell_map_started(&self, run: &FlowRun, reused: bool) -> Result<Vec<String>> {
-        let Some(map) = run.map() else { return Ok(Vec::new()) };
-        let note = format!("answered: {START_RUN} ({})", run.id());
-        let body = map_started_body(run, &map.key);
-        let cards: Vec<_> = self
-            .cards()?
-            .into_iter()
-            .filter(|c| c.run.as_ref().is_some_and(|rc| self.run_card_is_map(rc, &map)))
-            .collect();
-        let card_seqs: Vec<i64> = cards.iter().map(|c| c.seq).collect();
-        let card_tickets: HashSet<String> = cards.iter().filter_map(|c| c.ticket.clone()).collect();
-        let now = self.now();
-        let reply_cap = self.config().reply_cap;
-        let (queued, changed) = self.store.flow_run_tell_map(
+        self.deliver_map_decisions(
             run.seq,
-            (&card_seqs, Some(note.as_str())),
-            &now,
-            |body, handle| {
-                format!(
-                    "{}\n{}",
-                    crate::wf::header("reply", BOARD, handle, None),
-                    crate::wf::capped(body, handle, reply_cap)
-                )
-            },
-            |ctx| {
-                let latest: FlowRun = serde_json::from_str(ctx.run_raw)?;
-                if !latest.holds() {
-                    return Ok(None);
-                }
-                let watchers = self.live_map_watchers(ctx.open_links, &map);
-                let tells: Vec<MapTell> = watchers
-                    .into_iter()
-                    .filter(|l| !reused || card_tickets.contains(&l.child))
-                    .map(|l| MapTell {
-                        to: l.child.clone(),
-                        binding: l.binding,
-                        body: body.clone(),
-                        map_terminal_seq: None,
-                    })
-                    .collect();
-                Ok(Some((None, tells)))
-            },
-        )?;
-        if changed {
-            self.changed();
-        }
-        let mut told = Vec::new();
-        for (to, handle) in queued {
-            told.push(to.clone());
-            if let Err(e) = self.deliver_queued(&to, &handle).await {
-                tracing::warn!("flow: telling {to} about Jira map {}'s run failed: {e:#}", map.key);
-            }
-        }
-        Ok(told)
+            &map,
+            &decisions,
+            &resolved,
+            expected_control,
+            expected_approvals,
+            expected_ticket,
+            expected_generation,
+            false,
+        )
+        .await
     }
 
     pub(crate) async fn map_start(
@@ -2218,14 +2184,44 @@ impl Wf {
             let tail = if closed { "; its run card is closed" } else { "" };
             bail!("nothing to run: every child of {target} is skipped ({why}){tail}");
         }
-        let card_answer_note = format!("answered: {START_RUN}");
+        let card_answer_prefix = format!("answered: {START_RUN}");
         let card_answer_now = self.now();
-        let card_arg = card_seq.map(|cseq| (cseq, card_answer_note.as_str(), card_answer_now.as_str()));
+        let reply_cap = self.config().reply_cap;
+        let format_wake = |body: &str, handle: &str| {
+            format!(
+                "{}\n{}",
+                crate::wf::header("reply", BOARD, handle, None),
+                crate::wf::capped(body, handle, reply_cap)
+            )
+        };
+        let matches_watcher = |l: &Link| {
+            !l.closed
+                && l.parent == BOARD
+                && self.jira_ticket(l.identity.issue.as_deref().unwrap_or(&l.label)).as_ref() == Some(&map)
+        };
+        let start_queued: Vec<(String, String)>;
         if !reused {
-            match self.store.flow_run_add_map(&serde_json::to_string(&run)?, &map, max_seq_before, card_arg)? {
-                crate::store::MapStartSave::Saved(seq) => {
+            let saved = self.store.flow_run_add_map(
+                &serde_json::to_string(&run)?,
+                &map,
+                max_seq_before,
+                card_seq,
+                &card_answer_prefix,
+                &card_answer_now,
+                |rc| self.run_card_is_map(rc, &map),
+                matches_watcher,
+                |seq| {
+                    let mut started = run.clone();
+                    started.seq = seq;
+                    map_started_body(&started, &map.key)
+                },
+                format_wake,
+            )?;
+            match saved {
+                crate::store::MapStartSave::Saved { seq, queued, cards_resolved } => {
                     run.seq = seq;
-                    if card_seq.is_some() {
+                    start_queued = queued;
+                    if card_seq.is_some() || cards_resolved || !start_queued.is_empty() {
                         self.changed();
                     }
                     self.flow_event(&format!(
@@ -2249,73 +2245,89 @@ impl Wf {
                 unreachable!("reused implies observed")
             };
             let edit_now = self.now();
+            let reuse_note = format!("answered: {START_RUN} ({})", run.id());
             let mut updated: Option<FlowRun> = None;
             let mut skipped_by_peer: Option<String> = None;
-            let saved = self.store.flow_run_edit_map_with_card(run.seq, card_arg, |raw| {
-                let mut latest: FlowRun = serde_json::from_str(raw)?;
-                latest.seq = run.seq;
-                if !latest.holds() {
-                    skipped_by_peer = Some(format!(
-                        "flow run {} for {target} was cancelled or finished while starting",
-                        latest.id()
-                    ));
-                    return Ok(crate::store::MapEditDecision::Reject);
-                }
-                if latest.control_epoch != obs_control || latest.state != obs_state {
-                    skipped_by_peer = Some(format!(
-                        "flow run {} for {target} was paused, resumed, or changed while starting",
-                        latest.id()
-                    ));
-                    return Ok(crate::store::MapEditDecision::Reject);
-                }
-                if latest.approvals != obs_approvals && latest.membership != obs_membership {
-                    skipped_by_peer = Some(format!(
-                        "another start approved a different membership for {target} while this one started; preview it again"
-                    ));
-                    return Ok(crate::store::MapEditDecision::Reject);
-                }
-                if let (Some(run_proj), Some(req_proj)) = (latest.project.as_deref(), selected_project.as_deref())
-                    && run_proj != req_proj
-                {
-                    skipped_by_peer = Some(format!(
-                        "flow run {} for {} is already pinned to T3 project {run_proj:?}, not {req_proj:?}",
-                        latest.id(),
-                        map.key
-                    ));
-                    return Ok(crate::store::MapEditDecision::Reject);
-                }
-                let mut mutated = false;
-                if latest.project.is_none() && selected_project.is_some() {
-                    latest.project = selected_project.clone();
-                    mutated = true;
-                }
-                mutated |= latest.approve(&graph, fingerprint.clone(), &others);
-                for m in &mut latest.jira {
-                    if m.intent.is_none()
-                        && let Some(thread) = open_threads.get(&m.id())
-                        && (!m.launched
-                            || m.thread.as_deref() != Some(thread.as_str())
-                            || m.failed.is_some()
-                            || m.dropped
-                            || m.closed_at.is_some())
+            let saved = self.store.flow_run_edit_map_with_card(
+                run.seq,
+                &map,
+                card_seq,
+                &reuse_note,
+                &card_answer_now,
+                |rc| self.run_card_is_map(rc, &map),
+                matches_watcher,
+                |latest_raw| {
+                    let mut latest: FlowRun = serde_json::from_str(latest_raw)?;
+                    latest.seq = run.seq;
+                    Ok(map_started_body(&latest, &map.key))
+                },
+                format_wake,
+                |raw| {
+                    let mut latest: FlowRun = serde_json::from_str(raw)?;
+                    latest.seq = run.seq;
+                    if !latest.holds() {
+                        skipped_by_peer = Some(format!(
+                            "flow run {} for {target} was cancelled or finished while starting",
+                            latest.id()
+                        ));
+                        return Ok(crate::store::MapEditDecision::Reject);
+                    }
+                    if latest.control_epoch != obs_control || latest.state != obs_state {
+                        skipped_by_peer = Some(format!(
+                            "flow run {} for {target} was paused, resumed, or changed while starting",
+                            latest.id()
+                        ));
+                        return Ok(crate::store::MapEditDecision::Reject);
+                    }
+                    if latest.approvals != obs_approvals && latest.membership != obs_membership {
+                        skipped_by_peer = Some(format!(
+                            "another start approved a different membership for {target} while this one started; preview it again"
+                        ));
+                        return Ok(crate::store::MapEditDecision::Reject);
+                    }
+                    if let (Some(run_proj), Some(req_proj)) = (latest.project.as_deref(), selected_project.as_deref())
+                        && run_proj != req_proj
                     {
-                        m.launched = true;
-                        m.thread = Some(thread.clone());
-                        m.failed = None;
-                        m.dropped = false;
-                        m.closed_at = None;
+                        skipped_by_peer = Some(format!(
+                            "flow run {} for {} is already pinned to T3 project {run_proj:?}, not {req_proj:?}",
+                            latest.id(),
+                            map.key
+                        ));
+                        return Ok(crate::store::MapEditDecision::Reject);
+                    }
+                    let mut mutated = false;
+                    if latest.project.is_none() && selected_project.is_some() {
+                        latest.project = selected_project.clone();
                         mutated = true;
                     }
-                }
-                if !mutated {
+                    mutated |= latest.approve(&graph, fingerprint.clone(), &others);
+                    for m in &mut latest.jira {
+                        if m.intent.is_none()
+                            && let Some(thread) = open_threads.get(&m.id())
+                            && (!m.launched
+                                || m.thread.as_deref() != Some(thread.as_str())
+                                || m.failed.is_some()
+                                || m.dropped
+                                || m.closed_at.is_some())
+                        {
+                            m.launched = true;
+                            m.thread = Some(thread.clone());
+                            m.failed = None;
+                            m.dropped = false;
+                            m.closed_at = None;
+                            mutated = true;
+                        }
+                    }
+                    if !mutated {
+                        updated = Some(latest);
+                        return Ok(crate::store::MapEditDecision::Keep);
+                    }
+                    latest.updated_at = edit_now.clone();
+                    let serialized = serde_json::to_string(&latest)?;
                     updated = Some(latest);
-                    return Ok(crate::store::MapEditDecision::Keep);
-                }
-                latest.updated_at = edit_now.clone();
-                let serialized = serde_json::to_string(&latest)?;
-                updated = Some(latest);
-                Ok(crate::store::MapEditDecision::Update(serialized))
-            })?;
+                    Ok(crate::store::MapEditDecision::Update(serialized))
+                },
+            )?;
             match saved {
                 crate::store::MapEditSave::CardAnswered => {
                     bail!("the run card was already answered, so no run started");
@@ -2326,8 +2338,10 @@ impl Wf {
                     }
                     bail!("flow run {} for {target} changed while starting; preview and start it again", run.id());
                 }
-                crate::store::MapEditSave::Updated | crate::store::MapEditSave::Kept => {
-                    if card_seq.is_some() {
+                crate::store::MapEditSave::Updated { queued, cards_resolved }
+                | crate::store::MapEditSave::Kept { queued, cards_resolved } => {
+                    start_queued = queued;
+                    if card_seq.is_some() || cards_resolved || !start_queued.is_empty() {
                         self.changed();
                     }
                     if let Some(latest) = updated {
@@ -2336,6 +2350,8 @@ impl Wf {
                 }
             }
         }
+        let saved_control_epoch = run.control_epoch;
+        let saved_approvals = run.approvals;
         self.remember_map(run.seq, &graph, read_at.into_std());
         let pre_read_ticket_epoch = prev.map(|(_, _, _, _, te)| te).unwrap_or(0);
         let kept_generation = if run.state == RunState::Active
@@ -2347,6 +2363,7 @@ impl Wf {
                 epoch,
                 run.control_epoch,
                 pre_read_ticket_epoch,
+                Some(saved_approvals),
                 generation,
                 read_at,
                 read_at_secs,
@@ -2367,11 +2384,13 @@ impl Wf {
             serialize: cfg.serialize_file_conflicts,
             unrouted,
         };
+        let map_key = map.key.clone();
         let preview = map_preview_of(graph, map, run.slots, free, plan);
         let (mut picked, mut steps) = (Vec::new(), Vec::new());
         if run.state == RunState::Active {
             Box::pin(self.dispatch_map(&pass, &mut picked, &mut steps)).await?;
         }
+        let post_dispatch = self.find_run(&run.id())?;
         drop(held);
         for (at, launched, moved) in steps {
             self.move_launched_status(&mut picked[at]["launched"], moved).await;
@@ -2381,14 +2400,32 @@ impl Wf {
                 self.flow_event(&format!("{launched}, but its Status did not move: {m}"));
             }
         }
-        let run = self.find_run(&run.id())?;
-        let told = self.tell_map_started(&run, reused).await?;
-        if kept_generation.is_some() || !reused {
-            self.tell_map_start_decisions(&run.id(), &pass.graph, &pass.unrouted, pass.serialize, kept_generation)
-                .await?;
-        } else {
-            self.tell_map_launch_failures(&[run.seq]).await?;
+        let mut told = Vec::new();
+        for (to, handle) in start_queued {
+            told.push(to.clone());
+            if let Err(e) = self.deliver_queued(&to, &handle).await {
+                tracing::warn!("flow: telling {to} about Jira map {map_key}'s run failed: {e:#}");
+            }
         }
+        if post_dispatch.control_epoch == saved_control_epoch
+            && post_dispatch.approvals == saved_approvals
+            && (kept_generation.is_some() || !reused)
+        {
+            self.tell_map_start_decisions(
+                &post_dispatch.id(),
+                &pass.graph,
+                &pass.unrouted,
+                pass.serialize,
+                saved_control_epoch,
+                saved_approvals,
+                post_dispatch.ticket_epoch,
+                kept_generation,
+            )
+            .await?;
+        } else {
+            self.tell_map_launch_failures(&[post_dispatch.seq]).await?;
+        }
+        let run = self.find_run(&post_dispatch.id())?;
         let mut out = json!({"run": run.summary(), "preview": preview, "optIn": [], "pick": {"picked": picked}});
         if !told.is_empty() {
             out["watchers"] = json!(told);
@@ -2493,33 +2530,41 @@ impl Wf {
                 let graph_children: HashSet<JiraRef> = graph.children.iter().map(|c| MapMember::of(c).id()).collect();
                 let now = self.now();
                 let mut finished_run: Option<FlowRun> = None;
-                self.store.flow_run_finish_map(run.seq, read.control_epoch, read.generation, |raw| {
-                    let mut latest: FlowRun = serde_json::from_str(raw)?;
-                    latest.seq = run.seq;
-                    let latest_settled = latest
-                        .jira
-                        .iter()
-                        .filter(|m| graph_children.contains(&m.id()))
-                        .all(|m| m.intent.is_none() && (m.dropped || jira_finished.contains(&m.id())));
-                    if latest.state != RunState::Active
-                        || latest.control_epoch != read.control_epoch
-                        || latest.ticket_epoch != read.ticket_epoch
-                        || latest.membership != run.membership
-                        || latest.jira.iter().any(|m| m.intent.is_some())
-                        || !latest_settled
-                    {
-                        return Ok(None);
-                    }
-                    let (outcomes, excluded) = map_finish_outcomes(&latest, &map, graph, &plan, &trackers);
-                    latest.state = RunState::Done;
-                    latest.unheard = true;
-                    latest.map_outcomes = outcomes;
-                    latest.map_excluded = excluded;
-                    latest.updated_at = now.clone();
-                    let serialized = serde_json::to_string(&latest)?;
-                    finished_run = Some(latest);
-                    Ok(Some(serialized))
-                })?;
+                self.store.flow_run_finish_map(
+                    run.seq,
+                    read.control_epoch,
+                    read.generation,
+                    &now,
+                    |rc| self.run_card_is_map(rc, &map),
+                    |raw| {
+                        let mut latest: FlowRun = serde_json::from_str(raw)?;
+                        latest.seq = run.seq;
+                        let latest_settled = latest
+                            .jira
+                            .iter()
+                            .filter(|m| graph_children.contains(&m.id()))
+                            .all(|m| m.intent.is_none() && (m.dropped || jira_finished.contains(&m.id())));
+                        if latest.state != RunState::Active
+                            || latest.control_epoch != read.control_epoch
+                            || latest.ticket_epoch != read.ticket_epoch
+                            || read.approvals != Some(latest.approvals)
+                            || latest.membership != run.membership
+                            || latest.jira.iter().any(|m| m.intent.is_some())
+                            || !latest_settled
+                        {
+                            return Ok(None);
+                        }
+                        let (outcomes, excluded) = map_finish_outcomes(&latest, &map, graph, &plan, &trackers);
+                        latest.state = RunState::Done;
+                        latest.unheard = true;
+                        latest.map_outcomes = outcomes;
+                        latest.map_excluded = excluded;
+                        latest.updated_at = now.clone();
+                        let serialized = serde_json::to_string(&latest)?;
+                        finished_run = Some(latest);
+                        Ok(Some(serialized))
+                    },
+                )?;
                 if let Some(done_run) = finished_run {
                     self.map_refresh.forget(run.seq);
                     self.changed();
@@ -2528,17 +2573,29 @@ impl Wf {
                         done_run.id(),
                         done_run.target
                     ));
-                    self.deliver_map_unheard(done_run.seq, &map, Some("the run finished")).await?;
+                    self.deliver_map_unheard(done_run.seq, &map).await?;
                 }
                 continue;
             }
-            let (decisions, resolved) =
-                collect_map_decisions(run, &map, graph, &plan, &ticketed, &open_jira_reqs, |id| {
-                    read.fresh_for_stall(run, id)
-                });
-            let expected_gen = (read.generation > 0).then_some(read.generation);
-            self.deliver_map_decisions(run, &map, &decisions, &resolved, read.ticket_epoch, expected_gen, false)
+            if read.approvals == Some(run.approvals) && read.ticket_epoch == run.ticket_epoch {
+                let (decisions, resolved) =
+                    collect_map_decisions(run, &map, graph, &plan, &ticketed, &open_jira_reqs, |id| {
+                        read.fresh_for_stall(run, id)
+                    });
+                let expected_gen = (read.generation > 0).then_some(read.generation);
+                self.deliver_map_decisions(
+                    run.seq,
+                    &map,
+                    &decisions,
+                    &resolved,
+                    read.control_epoch,
+                    run.approvals,
+                    read.ticket_epoch,
+                    expected_gen,
+                    false,
+                )
                 .await?;
+            }
             room = room.saturating_sub(plan.start.len());
             used += plan.start.len();
             if !plan.start.is_empty() {

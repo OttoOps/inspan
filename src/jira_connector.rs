@@ -445,6 +445,7 @@ impl Wf {
             queued: self.now(),
             allow_closed: false,
             target_binding: None,
+            target_map: None,
             client_request_id: None,
             map_terminal_seq: None,
         };
