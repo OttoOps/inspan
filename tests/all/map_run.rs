@@ -1550,4 +1550,72 @@ async fn jira_map_child_timeout_retains_completed_children_and_card_uses_exact_p
     h4.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
     pick(&h4).await;
     assert_eq!(launched(&h4), ["PROJ-2"]);
+
+    // 5. S1: if t3_project_list fails during the recheck after a refusal, defer retryably instead of launchFailed
+    let h5 = mapping(8, 2);
+    map(&h5, &["PROJ-2"]);
+    child(&h5, "PROJ-2", &[]);
+    let p5 = preview(&h5, MAP).await;
+    let gate5 = Gate::new();
+    h5.fake.fault(Rule::on("t3_thread_launch").call(1).gate(&gate5));
+    h5.fake.fault(Rule::on("t3_thread_launch").call(1).fail(Failure::refused("project lookup failed")));
+    let start5_code = format!(
+        "async () => wf.flow.start({{ epic: '{MAP}', membership: {}, project: 'p-widgets' }})",
+        p5["membership"]
+    );
+    let (start5, ()) = tokio::join!(h5.exec(&start5_code), async {
+        gate5.arrived().await;
+        h5.fake.fault(Rule::on("t3_project_list").call(1).fail(Failure::down("T3 unavailable")));
+        gate5.release();
+    });
+    let _ = result(&start5);
+    let runs5 = runs(&h5);
+    assert_eq!(runs5.len(), 1, "{runs5:#?}");
+    assert!(
+        runs5[0]["jira"][0].get("failed").is_none(),
+        "project-list failure during recheck must defer retryably: {runs5:#?}"
+    );
+    h5.fake.clear_faults();
+    pick(&h5).await;
+    assert_eq!(launched(&h5), ["PROJ-2"]);
+
+    // 6. S22: previewing a missing/closed card returns 404
+    let missing_card = s
+        .post(
+            "/api/flow/runs/preview",
+            json!({ "epic": "PROJ-1", "slots": 2, "card": "c999" }),
+            Some(&csrf),
+            Some(&s.base),
+        )
+        .await;
+    assert_eq!(missing_card.status(), 404);
+
+    // 7. S21: capacity timeout after a full Jira read with 0 children keeps a plain Jira ticket plain
+    let h6 = mapping(8, 2);
+    map(&h6, &["PROJ-2"]);
+    child(&h6, "PROJ-2", &[]);
+    put(&h6, "PROJ-99", "Plain ticket with no children", false);
+    h6.jira.put_backlinks(SITE, "PROJ-99", Vec::new());
+    let p6 = preview(&h6, MAP).await;
+    let gate6 = Gate::new();
+    h6.fake.fault(Rule::on("t3_thread_launch").call(1).gate(&gate6));
+    let start6_code = format!(
+        "async () => wf.flow.start({{ epic: '{MAP}', membership: {}, project: 'p-widgets' }})",
+        p6["membership"]
+    );
+    let (_start6, plain_out) = tokio::join!(h6.exec(&start6_code), async {
+        gate6.arrived().await;
+        h6.app.wf.set_epic_preview_budget(std::time::Duration::from_millis(20));
+        let (out, ()) = tokio::join!(h6.exec("async () => wf.launchTicket({ issue: 'PROJ-99' })"), async {
+            tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+            gate6.release();
+        });
+        out
+    });
+    let plain_res = result(&plain_out);
+    assert_eq!(plain_res["ok"], true, "{plain_res:#}");
+    assert!(
+        plain_res.get("epicRun").is_none(),
+        "plain ticket must not become a watcher on capacity timeout: {plain_res:#}"
+    );
 }

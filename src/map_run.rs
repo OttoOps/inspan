@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::board::{
-    BOARD, CONFIG_MOVED, LaunchArgs, LaunchSteps, Own, Prelaunch, ProjectMatch, ProjectPick, RunCap,
+    BOARD, CONFIG_MOVED, EPIC_PREVIEW, LaunchArgs, LaunchSteps, Own, Prelaunch, ProjectMatch, ProjectPick, RunCap,
     ambiguous_project_error, chip, parse_issue, pick_project_id, pick_project_strict, unmapped_project_error,
 };
 use crate::config::{FlowConfig, Launch};
@@ -735,6 +735,9 @@ impl Wf {
             Some(at) => match tokio::time::timeout_at(at, plan_work).await {
                 Ok(res) => res,
                 Err(_) => {
+                    if graph.children.is_empty() && read_in_full(&graph, &map).is_ok() {
+                        return None;
+                    }
                     tracing::warn!("flow: planning Jira map {} ran past the preview budget", map.key);
                     let slots = self.run_slots(&cfg, None).unwrap_or(1);
                     let mut preview = map_preview_of(
@@ -1381,7 +1384,10 @@ impl Wf {
     }
 
     async fn map_child_project_gone(&self, child_url: &str, pinned_project: Option<&str>) -> bool {
-        let Ok(ps) = self.projects().await else { return false };
+        let ps = match tokio::time::timeout(EPIC_PREVIEW, self.projects()).await {
+            Ok(Ok(ps)) => ps,
+            Ok(Err(_)) | Err(_) => return true,
+        };
         match pinned_project {
             Some(id) => pick_project_id(&ps, id).is_none(),
             None => parse_issue(child_url).is_some_and(|issue| {

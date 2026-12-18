@@ -1643,6 +1643,9 @@ async fn post_flow_run_preview(State(web): State<Web>, raw: Bytes) -> Response {
                 if claim.project_id.is_some() {
                     args.project = None;
                 }
+                if let Some(url) = claim.map_url {
+                    args.epic = Some(url);
+                }
                 claim.project_id
             }
             Err(e) => return failed(&web.app, e),
@@ -1696,6 +1699,9 @@ async fn post_flow_run_start(State(web): State<Web>, raw: Bytes) -> Response {
             Ok(claim) => {
                 if claim.project_id.is_some() {
                     args.project = None;
+                }
+                if let Some(url) = &claim.map_url {
+                    args.epic = Some(url.clone());
                 }
                 Some(claim)
             }
