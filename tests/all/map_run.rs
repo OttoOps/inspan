@@ -5434,3 +5434,742 @@ async fn a_map_watcher_handles_hand_dropped_departures_unsent_cancels_and_obsole
         assert!(h.app.store.outbox_all().unwrap().is_empty());
     }
 }
+
+const ONE_PASTE_GITLAB_HOST: &str = "gitlab.acme.example";
+const ONE_PASTE_GITLAB_PATH: &str = "acme/platform/widgets";
+const ONE_PASTE_GITLAB_KEY: &str = "gitlab.acme.example/acme/platform/widgets";
+const ONE_PASTE_PUBLISHING: &str = "Publishing: pr skill; passes: none configured";
+
+fn one_paste_task_title(key: &str) -> &'static str {
+    match key {
+        "PROJ-2" => "Task A: Prepare schema",
+        "PROJ-3" => "Task B: Add pipeline hook",
+        "PROJ-4" => "Task C: Migrate storage",
+        "PROJ-5" => "Task D: Wire ingest",
+        "PROJ-6" => "Task E: Wire transform",
+        "PROJ-7" => "Task F: Wire publish",
+        "PROJ-8" => "Task G: Verify end-to-end flow",
+        "PROJ-9" => "Task H: Cut over traffic",
+        _ => panic!("unexpected synthetic task key: {key}"),
+    }
+}
+
+fn one_paste_wiki_link(key: &str) -> String {
+    format!("[{key}|{BASE}/browse/{key}]")
+}
+
+fn one_paste_map_description() -> String {
+    let items: Vec<String> =
+        EIGHT.iter().map(|k| format!("* {} - {}", one_paste_wiki_link(k), one_paste_task_title(k))).collect();
+    format!("Coordinate the eight widgets rollout tasks.\n\nh2. Children\n{}\n", items.join("\n"))
+}
+
+fn one_paste_child_description(key: &str, blockers: &[&str]) -> String {
+    let blocked_by = if blockers.is_empty() {
+        "none".to_string()
+    } else {
+        blockers.iter().map(|b| one_paste_wiki_link(b)).collect::<Vec<_>>().join(", ")
+    };
+    format!(
+        "Deliver {} in the mapped GitLab repository.\n\n\
+         h2. Flow\n\
+         * Parent: {}\n\
+         * Blocked by: {blocked_by}\n\
+         * Track: widgets-rollout\n\
+         * Priority: medium\n",
+        one_paste_task_title(key),
+        one_paste_wiki_link(MAP),
+    )
+}
+
+fn one_paste_put_task(h: &H, key: &str, summary: &str, description: &str, done: bool) {
+    let (status, category) = if done { ("Done", "done") } else { ("To Do", "new") };
+    let mut task = jira_issue(BASE, key, summary, status, category);
+    task["fields"]["issuetype"] = json!({ "name": "Task" });
+    task["fields"]["description"] = json!(description);
+    h.jira.put(SITE, task);
+}
+
+fn one_paste_put_map(h: &H) {
+    one_paste_put_task(h, MAP, "Map: Roll out widgets pipeline", &one_paste_map_description(), false);
+    h.jira.put_backlinks(SITE, MAP, Vec::new());
+}
+
+fn one_paste_setup() -> H {
+    let cfg = Config::from_value(json!({
+        "maxTicketsTotal": 16,
+        "watcherIntervalSecs": 5,
+        "flow": { "maxTickets": 2, "launch": "ask" },
+        "trackers": {
+            "jira": {
+                "PROJ": {
+                    "project": "p-widgets",
+                    "site": SITE,
+                    "terminal": { "delivered": ["Done"], "dropped": ["Won't Do"] }
+                }
+            },
+            "sites": { SITE: { "cli": "jira-acme", "config": "~/.config/.jira/acme.yml" } }
+        },
+        "forges": {
+            ONE_PASTE_GITLAB_HOST: { "kind": "gitlab" }
+        }
+    }))
+    .unwrap();
+    let h = H::build(Vec::new(), cfg);
+    let home = h.dir.path().join("home");
+    let repo = h.dir.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let delivery =
+        json!({ "delivery": { "steps": [{ "id": "merge", "kind": "builtin", "gate": "always", "scope": "pr" }] } });
+    let wf_cfg = home.join(".config/t3-workflow/config.json");
+    std::fs::create_dir_all(wf_cfg.parent().unwrap()).unwrap();
+    std::fs::write(wf_cfg, delivery.to_string()).unwrap();
+    let repo_path = repo.to_string_lossy().to_string();
+    h.fake.set_projects(vec![project("p-widgets", &repo_path)]);
+    h.remotes.set(&repo_path, &format!("https://{ONE_PASTE_GITLAB_HOST}/{ONE_PASTE_GITLAB_PATH}.git"));
+
+    one_paste_put_map(&h);
+    for key in EIGHT {
+        let blockers = blockers_of(key);
+        one_paste_put_task(&h, key, one_paste_task_title(key), &one_paste_child_description(key, &blockers), false);
+    }
+    h
+}
+
+fn one_paste_child_launches(h: &H) -> Vec<String> {
+    launched(h).into_iter().filter(|k| k != MAP).collect()
+}
+
+async fn one_paste_join_launched_child(h: &H, key: &str) -> String {
+    let all = h.fake.launched();
+    let at = all
+        .iter()
+        .rposition(|l| l["title"].as_str().unwrap_or_default().starts_with(&format!("{key}:")))
+        .unwrap_or_else(|| panic!("{key} never launched: {all:#?}"));
+    let thread = format!("launch:{}", at + 1);
+    let brief = all[at]["message"].as_str().expect("launch brief");
+    assert!(brief.contains(&format!("{BASE}/browse/{key}")), "{brief}");
+    assert!(brief.contains(&format!("parentIssue: \"{BASE}/browse/{MAP}\"")), "{brief}");
+    let join_call = brief.lines().find(|l| l.starts_with("async () =>")).expect("join call in brief");
+    let out = h.exec_as(&thread, join_call).await;
+    result(&out);
+    thread
+}
+
+async fn one_paste_deliver_gitlab_and_jira_done(
+    s: &crate::board::Srv,
+    csrf: &str,
+    ticket_thread: &str,
+    key: &str,
+    mr_iid: u64,
+) {
+    let issue_url = format!("{BASE}/browse/{key}");
+    let map_url = format!("{BASE}/browse/{MAP}");
+    let worker_id = format!("mcp:worker-{key}");
+    let mut worker_thread = inspan::fake::thread(&worker_id, "idle", T0);
+    worker_thread["projectId"] = json!("p-widgets");
+    s.h.fake.put(worker_thread);
+
+    let opened_child =
+        s.h.wf(
+            ticket_thread,
+            "openChild",
+            json!({
+                "role": "worker",
+                "label": format!("{key} PR 1/1"),
+                "issue": issue_url,
+                "parentIssue": map_url,
+                "part": "1/1",
+                "pr": { "format": "pr", "method": "squash" }
+            }),
+        )
+        .await;
+    let worker_join = opened_child["brief"]
+        .as_str()
+        .expect("worker brief")
+        .lines()
+        .find(|l| l.starts_with("async () =>"))
+        .expect("worker join call");
+    result(&s.h.exec_as(&worker_id, worker_join).await);
+
+    let head = format!("{mr_iid:040x}");
+    let mr_url = format!("https://{ONE_PASTE_GITLAB_HOST}/{ONE_PASTE_GITLAB_PATH}/-/merge_requests/{mr_iid}");
+    let mr_body = format!(
+        "## Summary\n\n```text\n{key}\n  gitlab mr !{mr_iid}\n```\n\n\
+         ## Evidence\n\n- **Before:** none\n  **After:** green\n\n\
+         ## Merge Danger\n\n**Door:** two-way\n\n**Blast Radius:** widgets\n\n\
+         Refs {issue_url} {map_url}\n"
+    );
+    let mut mr = inspan::fake::gitlab_mr(&head, "mergeable");
+    mr["description"] = json!(mr_body);
+    s.h.gitlab.set_mr(ONE_PASTE_GITLAB_HOST, ONE_PASTE_GITLAB_PATH, mr_iid, mr);
+    s.h.gitlab.set_files(ONE_PASTE_GITLAB_HOST, ONE_PASTE_GITLAB_PATH, mr_iid, &["src/lib.rs"]);
+    s.h.gitlab.set_pipeline(ONE_PASTE_GITLAB_HOST, ONE_PASTE_GITLAB_PATH, mr_iid, "success");
+
+    let opened =
+        s.h.wf(
+            &worker_id,
+            "pr",
+            json!({
+                "event": "opened",
+                "repo": mr_url,
+                "head": head,
+                "publishing": ONE_PASTE_PUBLISHING,
+                "checks": "pending"
+            }),
+        )
+        .await;
+    assert_eq!(opened["status"], "open", "{key} opened: {opened:#}");
+
+    let ready =
+        s.h.wf(&worker_id, "pr", json!({ "event": "ready", "repo": ONE_PASTE_GITLAB_KEY, "pr": mr_iid, "head": head }))
+            .await;
+    assert_eq!(ready["status"], "gated", "{key} ready: {ready:#}");
+    let merge_card = ready["card"].as_str().expect("merge card id").to_string();
+
+    let merged =
+        s.post(&format!("/api/cards/{merge_card}/answer"), json!({ "text": "merge" }), Some(csrf), Some(&s.base)).await;
+    assert_eq!(merged.status(), 200);
+    let merged_body: Value = merged.json().await.unwrap();
+    assert_eq!(merged_body["merge"]["status"], "merged", "{key} merge: {merged_body:#}");
+    assert_eq!(s.h.gitlab.mr(ONE_PASTE_GITLAB_HOST, ONE_PASTE_GITLAB_PATH, mr_iid)["state"], "merged");
+    let worker_msgs = watcher_msgs(&s.h, &worker_id);
+    assert!(
+        worker_msgs.iter().any(|m| m.contains(&format!("Merged #{mr_iid}")) && m.contains("Hand off.")),
+        "{key} worker must hear merge handoff: {worker_msgs:#?}"
+    );
+
+    s.h.wf(&worker_id, "send", json!({ "kind": "handoff", "body": format!("merged {mr_url}") })).await;
+    let blockers = blockers_of(key);
+    one_paste_put_task(&s.h, key, one_paste_task_title(key), &one_paste_child_description(key, &blockers), true);
+}
+
+async fn one_paste_handoff_ticket(s: &crate::board::Srv, ticket_thread: &str, key: &str, mr_iid: u64) {
+    s.h.wf(ticket_thread, "send", json!({ "kind": "handoff", "body": format!("delivered {key} via !{mr_iid}") })).await;
+}
+
+fn assert_eight_child_preview_and_edges(p: &Value) {
+    let [a, b, c, d, e, f, g, h_key] = EIGHT;
+    assert_eq!(
+        p["target"],
+        json!({ "kind": "jiraMap", "site": SITE, "key": MAP, "url": format!("{BASE}/browse/{MAP}") }),
+        "{p:#}"
+    );
+    assert_eq!((&p["verdict"], &p["membershipConfirmed"]), (&json!("complete"), &json!(true)), "{p:#}");
+    assert_eq!((&p["children"], &p["slots"], &p["free"]), (&json!(8), &json!(2), &json!(2)), "{p:#}");
+    assert_eq!(keys(&p["start"]), [a, b], "{p:#}");
+    assert_eq!(keys(&p["wait"]), [c, d, e, f, g, h_key], "{p:#}");
+    assert_eq!((&p["skipped"], &p["problems"]), (&json!([]), &json!([])), "{p:#}");
+
+    let expected_edges: [(&str, &[&str]); 6] =
+        [(c, &[a]), (d, &[b]), (e, &[b]), (f, &[b]), (g, &[d, e, f]), (h_key, &[g])];
+    let mut edge_count = 0usize;
+    for (child_key, expected_on) in expected_edges {
+        let row = entry(p, "wait", child_key);
+        let actual_on: Vec<&str> = row["on"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+        assert_eq!(actual_on, expected_on, "edge mismatch for {child_key}: {p:#}");
+        assert_eq!(row["status"], "waiting", "{row:#}");
+        assert_eq!(row["why"], format!("Waits on {}", expected_on.join(", ")), "{row:#}");
+        edge_count += actual_on.len();
+    }
+    assert_eq!(edge_count, 8, "preview must report exactly eight dependency edges: {p:#}");
+}
+
+async fn prove_one_paste_jira_map_run(paste: &str, approve_via_run_dialog: bool) {
+    let [a, b, c, d, e, f, g, h_key] = EIGHT;
+    let s = crate::board::start(one_paste_setup()).await;
+    let csrf = s.csrf();
+
+    // 1. Real Launch with a single pasted Jira key or browse URL.
+    let launch_resp = s.post("/api/launch", json!({ "issues": [paste] }), Some(&csrf), Some(&s.base)).await;
+    assert_eq!(launch_resp.status(), 200);
+    let launch_body: Value = launch_resp.json().await.unwrap();
+    let res = &launch_body["results"][0];
+    assert_eq!(res["ok"], true, "{launch_body:#}");
+    let offer_preview = &res["epicRun"]["preview"];
+    assert_eight_child_preview_and_edges(offer_preview);
+    assert_eq!(launched(&s.h), [MAP], "Launch must start only the map watcher before approval");
+    assert!(one_paste_child_launches(&s.h).is_empty(), "no child may launch before approval");
+
+    // Confirm POST /api/flow/runs/preview produces the exact same target, membership and 8-edge plan.
+    let dialog_preview: Value = s
+        .post("/api/flow/runs/preview", json!({ "epic": paste, "slots": 2 }), Some(&csrf), Some(&s.base))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eight_child_preview_and_edges(&dialog_preview);
+    assert_eq!(offer_preview["membership"], dialog_preview["membership"]);
+
+    // Watcher thread joins from its real Launch brief and settles to idle while waiting on approval.
+    let watcher = res["thread"].as_str().expect("watcher thread").to_string();
+    let watcher_brief = s.h.fake.launched()[0]["message"].as_str().expect("watcher brief").to_string();
+    assert!(watcher_brief.contains("Jira map with child issues"), "{watcher_brief}");
+    let watcher_join = watcher_brief.lines().find(|l| l.starts_with("async () =>")).expect("watcher join");
+    result(&s.h.exec_as(&watcher, watcher_join).await);
+    s.h.fake.update(&watcher, json!({ "status": "idle" }));
+
+    let cards = s.h.app.wf.cards().unwrap();
+    assert_eq!(cards.len(), 1, "{cards:?}");
+    let offer_card = cards[0].clone();
+    assert_eq!(offer_card.options, vec!["start run", "split serially"]);
+    let rc = offer_card.run.as_ref().expect("offer card run metadata");
+    assert_eq!(rc.site.as_deref(), Some(SITE));
+    assert_eq!(rc.key.as_deref(), Some(MAP));
+    assert_eq!(rc.membership.as_deref(), offer_preview["membership"].as_str());
+    assert!(runs(&s.h).is_empty(), "no map run may exist before approval");
+    assert!(one_paste_child_launches(&s.h).is_empty(), "joining the watcher must not launch children before approval");
+
+    // 2. Approve the run with 2 slots: only A and B launch.
+    if approve_via_run_dialog {
+        let start_resp = s
+            .post(
+                "/api/flow/runs",
+                json!({
+                    "epic": paste,
+                    "slots": 2,
+                    "membership": dialog_preview["membership"],
+                    "card": offer_card.id,
+                    "at": offer_card.at,
+                }),
+                Some(&csrf),
+                Some(&s.base),
+            )
+            .await;
+        assert_eq!(start_resp.status(), 200);
+    } else {
+        let ans = s
+            .post(
+                &format!("/api/cards/{}/answer", offer_card.id),
+                json!({ "text": "start run" }),
+                Some(&csrf),
+                Some(&s.base),
+            )
+            .await;
+        assert_eq!(ans.status(), 200);
+    }
+    s.h.tick(1).await;
+    assert!(s.h.app.wf.cards().unwrap().is_empty(), "offer card must resolve after approval");
+    assert_eq!(one_paste_child_launches(&s.h), [a, b], "only A and B start after approval with two slots");
+    let start_msgs = watcher_msgs(&s.h, &watcher);
+    assert!(
+        start_msgs.iter().any(|m| m.contains("Flow run run-1 started for Jira map PROJ-1 over 8 children")),
+        "watcher must receive start notice: {start_msgs:#?}"
+    );
+
+    let ta = one_paste_join_launched_child(&s.h, a).await;
+    let tb = one_paste_join_launched_child(&s.h, b).await;
+    pick(&s.h).await;
+    assert_eq!(one_paste_child_launches(&s.h), [a, b], "C waits for A and D/E/F wait for B");
+
+    // 3. Complete B first via fake GitLab delivery. While B's ticket is still open, D/E/F must wait.
+    one_paste_deliver_gitlab_and_jira_done(&s, &csrf, &tb, b, 1).await;
+    pick(&s.h).await;
+    assert_eq!(one_paste_child_launches(&s.h), [a, b], "D/E/F must wait until B's board ticket closes");
+    one_paste_handoff_ticket(&s, &tb, b, 1).await;
+    pick(&s.h).await;
+    assert_eq!(one_paste_child_launches(&s.h), [a, b, d], "D takes B's freed slot while A still runs");
+
+    let run = s.get("/api/flow/runs").await["runs"][0].clone();
+    assert_eq!(child_of(&run, a)["status"], "running");
+    assert_eq!(child_of(&run, b)["status"], "done");
+    assert_eq!(child_of(&run, c)["status"], "waiting");
+    assert_eq!(child_of(&run, c)["on"], json!([a]));
+    assert_eq!(child_of(&run, d)["status"], "running");
+    for k in [e, f] {
+        assert_eq!(child_of(&run, k)["status"], "ready");
+        assert_eq!(child_of(&run, k)["why"], "Waits for a free run slot");
+    }
+    assert_eq!(child_of(&run, g)["on"], json!([d, e, f]));
+    assert_eq!(child_of(&run, h_key)["on"], json!([g]));
+
+    // 4. Finish D while A still runs -> E takes the free slot while C still waits for A.
+    let td = one_paste_join_launched_child(&s.h, d).await;
+    one_paste_deliver_gitlab_and_jira_done(&s, &csrf, &td, d, 2).await;
+    one_paste_handoff_ticket(&s, &td, d, 2).await;
+    pick(&s.h).await;
+    assert_eq!(one_paste_child_launches(&s.h), [a, b, d, e], "E takes D's freed slot while A still runs");
+    let te = one_paste_join_launched_child(&s.h, e).await;
+
+    // 5. Restart Inspan mid-run: active state persists and no child launches twice.
+    let s = s.restart().await;
+    let csrf = s.csrf();
+    let after_restart = s.get("/api/flow/runs").await["runs"][0].clone();
+    assert_eq!(after_restart["state"], "active", "{after_restart:#}");
+    assert_eq!(child_of(&after_restart, a)["status"], "running", "{after_restart:#}");
+    assert_eq!(child_of(&after_restart, e)["status"], "running", "{after_restart:#}");
+    assert_eq!(child_of(&after_restart, f)["status"], "ready", "{after_restart:#}");
+    assert_eq!(one_paste_child_launches(&s.h), [a, b, d, e], "restart must not duplicate any launch");
+
+    // Drive the post-restart denied refresh (HTTP 403) and restoration through the production watcher loop.
+    s.h.jira.answer(SITE, MAP, inspan::jira::Fetched::Status(403));
+    s.h.jira.answer_page(SITE, None, inspan::jira::Fetched::Status(403));
+    tokio::time::pause();
+    let watching = inspan::watcher::spawn(s.h.app.clone());
+    tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        loop {
+            let cleared =
+                s.h.app
+                    .store
+                    .map_refresh_get(1)
+                    .unwrap()
+                    .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+                    .is_some_and(|v| v.get("graph").is_none() || v["graph"].is_null());
+            if cleared {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("production watcher must clear the persisted graph on a denied refresh");
+
+    // Finish E to free a slot while access stays denied: observe two consecutive post-handoff watcher passes
+    // (because lastPass is recorded before board_tick/dispatch) so a complete denied dispatch pass finishes
+    // with 403 still installed before restoring access.
+    one_paste_deliver_gitlab_and_jira_done(&s, &csrf, &te, e, 3).await;
+    one_paste_handoff_ticket(&s, &te, e, 3).await;
+    for pass_min in [2, 3] {
+        let pass_at = at(pass_min);
+        s.h.clock.set(&pass_at);
+        tokio::time::advance(std::time::Duration::from_secs(6)).await;
+        tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            while s.h.app.health()["watcher"]["lastPass"] != json!(pass_at) {
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .expect("production watcher must finish a post-handoff pass while Jira access is denied");
+    }
+    assert_eq!(runs(&s.h)[0]["state"], "active", "denied refresh must never finish the run prematurely");
+    assert_eq!(one_paste_child_launches(&s.h), [a, b, d, e], "denied refresh must not launch F");
+    assert!(
+        watcher_msgs(&s.h, &watcher).iter().all(|m| !m.contains("Flow run run-1 finished")),
+        "watcher must not hear premature finish while refresh is denied"
+    );
+
+    // Restore Jira access and let the production watcher schedule the next refresh and launch F on its own.
+    one_paste_put_map(&s.h);
+    s.h.jira.forget_page_answers(SITE);
+    tokio::time::advance(std::time::Duration::from_secs(65)).await;
+    tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        while one_paste_child_launches(&s.h).len() < 5 {
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("production watcher must refresh Jira and launch F after access is restored");
+    watching.abort();
+    let _ = watching.await;
+    tokio::time::resume();
+
+    assert_eq!(one_paste_child_launches(&s.h), [a, b, d, e, f], "restored access launches F into the free slot");
+    let while_f = s.get("/api/flow/runs").await["runs"][0].clone();
+    assert_eq!(child_of(&while_f, g)["status"], "waiting", "G waits for F even after D and E finish: {while_f:#}");
+    assert_eq!(child_of(&while_f, g)["on"], json!([f]), "{while_f:#}");
+    assert_eq!(child_of(&while_f, c)["status"], "waiting", "{while_f:#}");
+    assert_eq!(child_of(&while_f, c)["on"], json!([a]), "{while_f:#}");
+
+    // 6. Finish F while A still runs -> G starts once D, E and F are all delivered; H still waits for G.
+    let tf = one_paste_join_launched_child(&s.h, f).await;
+    one_paste_deliver_gitlab_and_jira_done(&s, &csrf, &tf, f, 4).await;
+    one_paste_handoff_ticket(&s, &tf, f, 4).await;
+    pick(&s.h).await;
+    assert_eq!(
+        one_paste_child_launches(&s.h),
+        [a, b, d, e, f, g],
+        "G starts once D, E and F are all done while C still waits for A"
+    );
+    let while_g = s.get("/api/flow/runs").await["runs"][0].clone();
+    assert_eq!(child_of(&while_g, h_key)["status"], "waiting", "H waits for G: {while_g:#}");
+    assert_eq!(child_of(&while_g, h_key)["on"], json!([g]), "{while_g:#}");
+    assert_eq!(child_of(&while_g, c)["status"], "waiting", "{while_g:#}");
+    let tg = one_paste_join_launched_child(&s.h, g).await;
+
+    // 7. Finish A -> C starts into A's freed slot while G still runs and H waits for G.
+    one_paste_deliver_gitlab_and_jira_done(&s, &csrf, &ta, a, 5).await;
+    one_paste_handoff_ticket(&s, &ta, a, 5).await;
+    pick(&s.h).await;
+    assert_eq!(one_paste_child_launches(&s.h), [a, b, d, e, f, g, c], "C starts once A finishes");
+    let tc = one_paste_join_launched_child(&s.h, c).await;
+
+    // 8. Finish G -> H starts into G's freed slot while C still runs.
+    one_paste_deliver_gitlab_and_jira_done(&s, &csrf, &tg, g, 6).await;
+    one_paste_handoff_ticket(&s, &tg, g, 6).await;
+    pick(&s.h).await;
+    assert_eq!(one_paste_child_launches(&s.h), [a, b, d, e, f, g, c, h_key], "H starts once G finishes");
+    let th = one_paste_join_launched_child(&s.h, h_key).await;
+
+    // 9. Finish C with H still open -> no premature completion.
+    one_paste_deliver_gitlab_and_jira_done(&s, &csrf, &tc, c, 7).await;
+    one_paste_handoff_ticket(&s, &tc, c, 7).await;
+    pick(&s.h).await;
+    s.h.tick(1).await;
+    assert_eq!(runs(&s.h)[0]["state"], "active", "map run stays open while H is still running");
+    assert!(
+        watcher_msgs(&s.h, &watcher).iter().all(|m| !m.contains("Flow run run-1 finished")),
+        "no final watcher report while H is still open"
+    );
+
+    // 10. Deliver H -> prove completion waits for a fresh read begun AFTER H's board ticket closes.
+    one_paste_deliver_gitlab_and_jira_done(&s, &csrf, &th, h_key, 8).await;
+    pick(&s.h).await;
+    s.h.tick(1).await;
+    assert_eq!(runs(&s.h)[0]["state"], "active", "run must stay active while H's board ticket is still open");
+    assert!(
+        watcher_msgs(&s.h, &watcher).iter().all(|m| !m.contains("Flow run run-1 finished")),
+        "no final watcher report while H's board ticket is still open"
+    );
+
+    // Close H's ticket without refreshing yet: pre-close read must NOT finish the run.
+    one_paste_handoff_ticket(&s, &th, h_key, 8).await;
+    s.h.app.wf.reconcile().await.unwrap();
+    s.h.tick(1).await;
+    assert_eq!(
+        runs(&s.h)[0]["state"],
+        "active",
+        "a pre-close read must not finish the run on H's handoff before a post-close refresh"
+    );
+    assert!(
+        watcher_msgs(&s.h, &watcher).iter().all(|m| !m.contains("Flow run run-1 finished")),
+        "no final watcher report before a post-close refresh"
+    );
+
+    // Post-close refresh completes the run and delivers one final report linking all eight outcomes.
+    pick(&s.h).await;
+    s.h.tick(1).await;
+
+    assert_eq!(runs(&s.h)[0]["state"], "done", "{:#?}", runs(&s.h));
+    let final_launches = one_paste_child_launches(&s.h);
+    assert_eq!(final_launches.len(), 8, "exactly eight child launches total: {final_launches:?}");
+    for key in EIGHT {
+        assert_eq!(
+            final_launches.iter().filter(|k| k.as_str() == key).count(),
+            1,
+            "{key} must launch exactly once across restart: {final_launches:?}"
+        );
+    }
+    for iid in 1..=8 {
+        assert_eq!(s.h.gitlab.mr(ONE_PASTE_GITLAB_HOST, ONE_PASTE_GITLAB_PATH, iid)["state"], "merged");
+    }
+    assert_no_github_writes(&s.h);
+
+    let board_done = s.get("/api/flow/runs").await["runs"][0].clone();
+    assert_eq!(board_done["state"], "done", "{board_done:#}");
+    assert_eq!(board_done["progress"]["done"], 8, "{board_done:#}");
+    for key in EIGHT {
+        let row = child_of(&board_done, key);
+        assert_eq!(row["status"], "done", "{row:#}");
+        assert_eq!(row["url"], format!("{BASE}/browse/{key}"), "{row:#}");
+    }
+
+    let msgs = watcher_msgs(&s.h, &watcher);
+    assert!(
+        msgs.iter().all(|m| !m.contains("needs a decision") && !m.contains("need a decision")),
+        "clean run must emit no spurious decision notices: {msgs:#?}"
+    );
+    let reports: Vec<&String> =
+        msgs.iter().filter(|m| m.contains("Flow run run-1 finished for Jira map PROJ-1")).collect();
+    assert_eq!(reports.len(), 1, "watcher must receive the final report exactly once: {msgs:#?}");
+    let report = reports[0];
+    for key in EIGHT {
+        let expected = format!("- {key}: delivered in Jira (Done) - {BASE}/browse/{key}");
+        assert!(report.contains(&expected), "final watcher report must link {key}'s outcome ({expected}): {report}");
+    }
+}
+
+#[tokio::test]
+async fn a_one_paste_jira_map_run_by_key_completes_eight_children_across_restart_and_denied_refresh() {
+    prove_one_paste_jira_map_run(MAP, false).await;
+}
+
+#[tokio::test]
+async fn a_one_paste_jira_map_run_by_url_completes_eight_children_across_restart_and_denied_refresh() {
+    prove_one_paste_jira_map_run(&format!("{BASE}/browse/{MAP}"), true).await;
+}
+
+#[tokio::test]
+async fn a_capped_map_finish_report_returns_every_linked_outcome_through_wf_show() {
+    // Use 180 children on a long supported Jira context path so the full finish report exceeds both
+    // replyCap (wake truncation) and App::execute's 24,000-byte output cap.
+    let long_site = "jira.acme.example/enterprise/platform/engineering/tracker/service/jira";
+    let long_base = format!("https://{long_site}");
+    let cfg = Config::from_value(json!({
+        "maxTicketsTotal": 30,
+        "flow": { "maxTickets": 2, "launch": "ask" },
+        "trackers": {
+            "jira": { "PROJ": { "project": "p-widgets", "site": long_site } },
+            "sites": { long_site: { "cli": "jira-acme", "config": "~/.config/.jira/acme.yml" } }
+        }
+    }))
+    .unwrap();
+    let h = H::build(Vec::new(), cfg);
+    h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
+
+    let keys_owned: Vec<String> = (2..=181).map(|n| format!("PROJ-{n}")).collect();
+    let child_keys: Vec<&str> = keys_owned.iter().map(String::as_str).collect();
+    let put_long = |key: &str, desc: &str, done: bool| {
+        let (status, cat) = if done { ("Done 🚀", "done") } else { ("To Do", "new") };
+        let mut issue = jira_issue(&long_base, key, &format!("Ticket {key}"), status, cat);
+        issue["fields"]["description"] = json!(desc);
+        h.jira.put(long_site, issue);
+    };
+    let map_desc =
+        format!("h2. Children\n{}\n", child_keys.iter().map(|k| format!("* {k}")).collect::<Vec<_>>().join("\n"));
+    put_long(MAP, &map_desc, false);
+    h.jira.put_backlinks(long_site, MAP, Vec::new());
+    for &key in &child_keys {
+        put_long(key, &child_text(&[]), false);
+    }
+    open_ticket(&h, "t-cap-watcher", MAP).await;
+    h.fake.update("t-cap-watcher", json!({ "status": "idle" }));
+
+    let p = preview(&h, MAP).await;
+    result(&start(&h, MAP, &p["membership"]).await);
+    let t2 = join(&h, "PROJ-2").await;
+    let t3 = join(&h, "PROJ-3").await;
+    for &key in &child_keys {
+        put_long(key, &child_text(&[]), true);
+    }
+    h.wf(&t2, "send", json!({ "kind": "handoff", "body": "done" })).await;
+    h.wf(&t3, "send", json!({ "kind": "handoff", "body": "done" })).await;
+    pick(&h).await;
+    h.tick(1).await;
+
+    assert_eq!(runs(&h)[0]["state"], "done", "{:#?}", runs(&h));
+    assert!(h.app.store.outbox_all().unwrap().is_empty(), "T3 accepted and acknowledged the finish wake");
+    let msgs = watcher_msgs(&h, "t-cap-watcher");
+    let wake = msgs
+        .iter()
+        .find(|m| m.contains("Flow run run-1 finished for Jira map PROJ-1"))
+        .expect("finish wake for capped 180-child report");
+    assert!(wake.contains("full: wf.show(\""), "180 linked outcomes must exceed default replyCap: {wake}");
+    let after = wake.split_once("full: wf.show(\"").unwrap().1;
+    let handle = after.split_once("\")").unwrap().0;
+
+    // Capture the exact pre-prune full report body directly from store before simulating post-acceptance pruning.
+    let expected_full = h.app.store.msg_get(handle).unwrap().expect("stored report before prune").body;
+    assert!(
+        expected_full.len() > 24_000,
+        "fixture must exceed execute's 24,000-byte output cap, got {} bytes",
+        expected_full.len()
+    );
+
+    // Prune past KEEP_MESSAGES after T3 has already acknowledged the wake so messages table drops the row.
+    for i in 0..5100 {
+        h.app.store.msg_new("other", BOARD, "event", "tick", &format!("2026-12-18T01:00:{:02}Z", i % 60)).unwrap();
+    }
+    assert!(
+        h.app.store.msg_get(handle).unwrap().is_none(),
+        "messages table must have pruned {handle} after T3 acknowledgement"
+    );
+
+    // Fetching the full body whole through App::execute must demonstrably truncate at the 24,000-byte cap.
+    let whole_out = h.exec_as("t-cap-watcher", &format!("async () => (await wf.show({handle:?})).body")).await;
+    assert!(!whole_out.is_error, "{}", whole_out.text);
+    assert!(
+        !whole_out.text.contains(&format!("- PROJ-181: delivered in Jira (Done 🚀) - {long_base}/browse/PROJ-181")),
+        "whole execute fetch must demonstrate truncation past 24,000 bytes: len={}",
+        whole_out.text.len()
+    );
+
+    // Recover the entire report byte for byte using the documented Unicode code-point pagination through execute.
+    let mut recovered = String::new();
+    let mut offset = 0usize;
+    loop {
+        let code = format!(
+            "async () => {{ \
+               const chars = Array.from((await wf.show({handle:?})).body); \
+               return {{ total: chars.length, chunk: chars.slice({offset}, {end}).join('') }}; \
+             }}",
+            end = offset + 3000
+        );
+        let page = result(&h.exec_as("t-cap-watcher", &code).await);
+        let chunk = page["chunk"].as_str().expect("chunk str");
+        recovered.push_str(chunk);
+        offset += chunk.chars().count();
+        if offset >= page["total"].as_u64().expect("total code points") as usize || chunk.is_empty() {
+            break;
+        }
+    }
+    assert_eq!(recovered, expected_full, "documented pagination must recover pruned terminal report byte for byte");
+    for &key in &child_keys {
+        let expected = format!("- {key}: delivered in Jira (Done 🚀) - {long_base}/browse/{key}");
+        assert!(recovered.contains(&expected), "recovered report must include {expected}");
+    }
+}
+
+#[tokio::test]
+async fn a_pre_upgrade_queued_terminal_report_survives_ack_and_pruning() {
+    let mut h = mapping(30, 2);
+    put(&h, MAP, "h2. Children\n* PROJ-2\n", false);
+    h.jira.put_backlinks(SITE, MAP, Vec::new());
+    put(&h, "PROJ-2", &child_text(&[]), false);
+    open_ticket(&h, "t-pre-watcher", MAP).await;
+    h.fake.update("t-pre-watcher", json!({ "status": "idle" }));
+
+    let p = preview(&h, MAP).await;
+    result(&start(&h, MAP, &p["membership"]).await);
+    let t2 = join(&h, "PROJ-2").await;
+    put(&h, "PROJ-2", &child_text(&[]), true);
+    h.wf(&t2, "send", json!({ "kind": "handoff", "body": "done" })).await;
+    pick(&h).await;
+    h.tick(1).await;
+    assert_eq!(runs(&h)[0]["state"], "done");
+    assert!(h.app.store.outbox_all().unwrap().is_empty());
+
+    // Simulate a terminal report that was already queued before upgrading (empty mapReportHandles,
+    // original full body in messages, outbox row bound to the watcher with map_terminal_seq = 1).
+    let pre_body = "Flow run run-1 finished for Jira map PROJ-1: pre-upgrade queued body.\n\
+                    - PROJ-2: delivered in Jira (Done)";
+    let pre_handle = h.app.store.msg_new(BOARD, "t-pre-watcher", "reply", pre_body, "2026-12-18T00:10:00Z").unwrap();
+    let binding = h.app.store.link_get("t-pre-watcher").unwrap().expect("watcher link").binding;
+    {
+        let conn = rusqlite::Connection::open(h.dir.path().join(inspan::platform::STORE_FILE)).unwrap();
+        let raw: String = conn.query_row("SELECT data FROM flow_runs WHERE seq = 1", [], |r| r.get(0)).unwrap();
+        let mut val: Value = serde_json::from_str(&raw).unwrap();
+        val.as_object_mut().unwrap().remove("mapReportHandles");
+        val.as_object_mut().unwrap().insert("unheard".into(), json!(true));
+        conn.execute("UPDATE flow_runs SET data = ?1 WHERE seq = 1", [serde_json::to_string(&val).unwrap()]).unwrap();
+        conn.execute(
+            "INSERT INTO outbox (to_id, text, handle, queued, allow_closed, target_binding, target_map, \
+             client_request_id, map_terminal_seq) \
+             VALUES ('t-pre-watcher', ?1, ?2, '2026-12-18T00:10:00Z', 0, ?3, ?4, ?5, 1)",
+            rusqlite::params![
+                format!(
+                    "[inspan reply from=board msg={pre_handle}]\ncapped\n\
+                     ... (100 more chars; full: wf.show(\"{pre_handle}\"))"
+                ),
+                pre_handle,
+                binding,
+                format!("{SITE}|{MAP}"),
+                format!("inspan-outbox-{pre_handle}-preupgrade")
+            ],
+        )
+        .unwrap();
+    }
+
+    // Reopen on the upgraded store, deliver and acknowledge via flush_outbox, then prune messages past KEEP_MESSAGES.
+    h.reopen();
+    assert_eq!(h.app.store.outbox_all().unwrap().len(), 1);
+    h.tick(1).await;
+    assert!(
+        h.app.store.outbox_all().unwrap().is_empty(),
+        "upgraded flush_outbox must deliver and ack pre-upgrade wake"
+    );
+    assert!(
+        watcher_msgs(&h, "t-pre-watcher").iter().any(|m| m.contains(&format!("full: wf.show(\"{pre_handle}\")"))),
+        "pre-upgrade wake must be delivered to watcher before acknowledgement"
+    );
+    for i in 0..5100 {
+        h.app.store.msg_new("other", BOARD, "event", "tick", &format!("2026-12-18T02:00:{:02}Z", i % 60)).unwrap();
+    }
+    assert!(h.app.store.msg_get(&pre_handle).unwrap().is_none(), "messages row must be pruned after ack");
+
+    let shown = result(&h.exec_as("t-pre-watcher", &format!("async () => await wf.show({pre_handle:?})")).await);
+    assert_eq!(
+        shown["body"].as_str(),
+        Some(pre_body),
+        "pre-upgrade queued terminal report must keep its original body after ack and pruning: {shown:#}"
+    );
+}

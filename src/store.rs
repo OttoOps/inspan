@@ -1321,6 +1321,7 @@ pub(crate) struct MapTell {
     pub target_map: String,
     pub body: String,
     pub map_terminal_seq: Option<i64>,
+    pub map_report_replacement: Option<crate::map_run::MapReplacement>,
     pub decision_meta: Option<String>,
 }
 
@@ -4034,7 +4035,11 @@ impl Store {
         )?;
         let seq = c.last_insert_rowid();
         if seq % PRUNE_INTERVAL == 0 {
-            c.execute("DELETE FROM messages WHERE seq <= ?1", [seq - KEEP_MESSAGES])?;
+            c.execute(
+                "DELETE FROM messages WHERE seq <= ?1 \
+                 AND 'm' || seq NOT IN (SELECT handle FROM outbox WHERE handle != '')",
+                [seq - KEEP_MESSAGES],
+            )?;
             if let Err(e) =
                 c.execute("DELETE FROM activity_labels WHERE handle NOT IN (SELECT 'm' || seq FROM messages)", [])
             {
@@ -4350,32 +4355,62 @@ impl Store {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let mut removed = Vec::new();
-        let mut terminal_seqs: Vec<i64> = Vec::new();
+        let mut terminal_rows: std::collections::BTreeMap<i64, Vec<(String, String)>> =
+            std::collections::BTreeMap::new();
         {
-            let mut st =
-                tx.prepare("DELETE FROM outbox WHERE id = ?1 AND to_id = ?2 RETURNING handle, map_terminal_seq")?;
+            let mut st = tx.prepare(
+                "DELETE FROM outbox WHERE id = ?1 AND to_id = ?2 RETURNING handle, queued, map_terminal_seq",
+            )?;
             for item in items {
-                if let Some((handle, term_seq)) = st
-                    .query_row(params![item.id, to], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?)))
+                if let Some((handle, queued, term_seq)) = st
+                    .query_row(params![item.id, to], |r| {
+                        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<i64>>(2)?))
+                    })
                     .optional()?
                 {
-                    removed.push(handle);
                     if let Some(seq) = term_seq {
-                        terminal_seqs.push(seq);
+                        terminal_rows.entry(seq).or_default().push((handle.clone(), queued));
                     }
+                    removed.push(handle);
                 }
             }
         }
-        terminal_seqs.sort_unstable();
-        terminal_seqs.dedup();
         let mut flow_changed = false;
-        for seq in terminal_seqs {
+        for (seq, handles) in terminal_rows {
             let current: Option<String> =
                 tx.query_row("SELECT data FROM flow_runs WHERE seq = ?1", [seq], |r| r.get(0)).optional()?;
             let Some(current) = current else { continue };
             let mut run: crate::flow_run::FlowRun = serde_json::from_str(&current)?;
+            let mut mutated = false;
             if run.unheard {
                 run.unheard = false;
+                mutated = true;
+            }
+            for (handle, queued) in handles {
+                if !run.map_report_handles.iter().any(|existing| existing.handle == handle) {
+                    let orig: Option<(String, String)> = match handle_seq(&handle) {
+                        Some(mseq) => tx
+                            .query_row("SELECT body, at FROM messages WHERE seq = ?1", [mseq], |r| {
+                                Ok((r.get(0)?, r.get(1)?))
+                            })
+                            .optional()?,
+                        None => None,
+                    };
+                    let (body, at) = match orig {
+                        Some((b, a)) => (Some(b), a),
+                        None => (None, queued),
+                    };
+                    run.map_report_handles.push(crate::map_run::MapReportHandle {
+                        handle,
+                        to: to.to_string(),
+                        at,
+                        replacement: None,
+                        body,
+                    });
+                    mutated = true;
+                }
+            }
+            if mutated {
                 let next = serde_json::to_string(&run)?;
                 tx.execute("UPDATE flow_runs SET data = ?2 WHERE seq = ?1", params![seq, next])?;
                 tx.execute(BUMP_FLOW_REV, [FLOW_REV])?;
@@ -6735,7 +6770,8 @@ impl Store {
         let planned = plan_tells(&ctx)?;
         let mut queued = Vec::new();
         let mut run_changed = false;
-        if let Some((next_data, tells)) = planned {
+        if let Some((mut next_data, tells)) = planned {
+            let mut terminal_handles: Vec<crate::map_run::MapReportHandle> = Vec::new();
             for tell in tells {
                 let handle = Self::msg_insert(&tx, crate::board::BOARD, &tell.to, "reply", &tell.body, at)?;
                 let crid = format!("inspan-outbox-{handle}-{}", crate::board::random_id());
@@ -6756,7 +6792,27 @@ impl Store {
                         tell.decision_meta
                     ],
                 )?;
+                if tell.map_terminal_seq.is_some() {
+                    terminal_handles.push(crate::map_run::MapReportHandle {
+                        handle: handle.clone(),
+                        to: tell.to.clone(),
+                        at: at.to_string(),
+                        replacement: tell.map_report_replacement,
+                        body: None,
+                    });
+                }
                 queued.push((tell.to, handle));
+            }
+            if !terminal_handles.is_empty() {
+                let base = next_data.as_deref().unwrap_or(&current);
+                let mut run: crate::flow_run::FlowRun = serde_json::from_str(base)?;
+                run.seq = seq;
+                for rec in terminal_handles {
+                    if !run.map_report_handles.iter().any(|existing| existing.handle == rec.handle) {
+                        run.map_report_handles.push(rec);
+                    }
+                }
+                next_data = Some(serde_json::to_string(&run)?);
             }
             if let Some(data) = next_data
                 && data != current
@@ -9765,6 +9821,61 @@ mod tests {
                 )
                 .unwrap();
         }
+    }
+
+    #[test]
+    fn message_pruning_retains_full_body_for_queued_outbox_handle() {
+        let store = Store::open_memory().unwrap();
+        let full_body = "Flow run run-1 finished for Jira map PROJ-1: every approved child has an outcome.\n\
+                         - PROJ-2: delivered in Jira (Done) - https://jira.acme.example/jira/browse/PROJ-2";
+        let queued_handle =
+            store.msg_new(crate::board::BOARD, "t-watcher", "reply", full_body, "2026-12-18T00:00:00Z").unwrap();
+        let unqueued_handle =
+            store.msg_new(crate::board::BOARD, "t-watcher", "note", "ephemeral", "2026-12-18T00:00:01Z").unwrap();
+        store.outbox_push("t-watcher", "capped wake text", &queued_handle, "2026-12-18T00:00:00Z").unwrap();
+
+        store
+            .with(|c| {
+                for i in 0..(KEEP_MESSAGES + PRUNE_INTERVAL) {
+                    Store::msg_insert(
+                        c,
+                        "other",
+                        crate::board::BOARD,
+                        "event",
+                        "tick",
+                        &format!("2026-12-18T01:00:{:02}Z", i % 60),
+                    )?;
+                }
+                Ok(())
+            })
+            .unwrap();
+
+        assert_eq!(
+            store.msg_get(&queued_handle).unwrap().map(|m| m.body),
+            Some(full_body.to_string()),
+            "queued outbox wake must keep its full message body across pruning"
+        );
+        assert!(store.msg_get(&unqueued_handle).unwrap().is_none(), "unrelated old message should prune normally");
+
+        // Once the outbox entry is delivered/acknowledged, a subsequent prune reclaims the old message.
+        let items = store.outbox_all().unwrap();
+        store.outbox_ack("t-watcher", &items).unwrap();
+        store
+            .with(|c| {
+                for i in 0..PRUNE_INTERVAL {
+                    Store::msg_insert(
+                        c,
+                        "other",
+                        crate::board::BOARD,
+                        "event",
+                        "tick",
+                        &format!("2026-12-18T02:00:{:02}Z", i % 60),
+                    )?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        assert!(store.msg_get(&queued_handle).unwrap().is_none(), "delivered message should prune once outbox clears");
     }
 
     #[test]

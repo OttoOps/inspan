@@ -2460,11 +2460,13 @@ impl Wf {
     }
 
     fn show(&self, handle: &str) -> Result<Value> {
-        let m = self
-            .store
-            .msg_get(handle)?
-            .ok_or_else(|| anyhow!("no message {handle:?} (only the most recent 5000 are kept)"))?;
-        Ok(json!(m))
+        if let Some(m) = self.store.msg_get(handle)? {
+            return Ok(json!(m));
+        }
+        if let Some(m) = self.map_report_by_handle(handle)? {
+            return Ok(json!(m));
+        }
+        bail!("no message {handle:?} (only the most recent 5000 are kept)")
     }
 
     pub(crate) async fn board_of(&self, me: &str, all: bool) -> Result<Value> {
