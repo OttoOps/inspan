@@ -503,8 +503,11 @@ reads board questions, so inspan limits who can reach it and what it can see.
 
 - **Private transport.** The worker listens on a Unix socket in a new folder
   of mode 0700, under `unridden/run` in the state directory or, when that
-  path is too long for a socket, under the temporary folder. It opens no
-  port, and the folder goes when the worker stops.
+  path is too long for a socket, under the temporary folder, used only when
+  it and every folder above it belong to root or your user and no other user
+  can rename entries in them. It opens no port. The socket goes when the
+  worker stops; the folder and its `worker.log` stay until the next start or
+  until Unridden is removed.
 - **Only its own process.** Inspan starts the worker in a process group of
   its own and stops only that group, and only while the process it started
   has not been reaped, so the group can't be anyone else's. On Linux it reaps

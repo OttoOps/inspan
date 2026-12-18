@@ -1742,9 +1742,12 @@ variables that point Python at the runtime and CUDA at the device. Each start
 makes a new private folder under `unridden/run/` for the worker's socket and
 its output, `worker.log` (mode 0600), or one under the temporary folder when
 that path is too long for a socket. Inspan uses the temporary folder only if
-it has the sticky bit or only your user can write it, and names its folders
-there after the `unridden` folder, so services on different folders never
-clear each other's. The next start removes the previous
+it and every folder above it belong to root or your user and either have the
+sticky bit or only their owner can write them, and only if the socket path
+there is short enough; otherwise the start fails and names the folder, and
+`TMPDIR` can point at a shorter private one. Its folders there are named
+after the `unridden` folder's real path, so services on different folders
+never clear each other's. The next start removes the previous
 folder, and removing Unridden removes them all. Inspan clears only a real
 folder this user owns with mode 0700, never a link.
 [ADR 0077](https://github.com/OttoOps/inspan/blob/main/docs/adr/0077-supervise-one-unridden-worker-over-a-private-unix-socket.md)
