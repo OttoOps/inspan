@@ -5106,7 +5106,12 @@ impl Wf {
             }
             Ok(found) => found,
             Err(e) => {
-                return self.launch_failed(&err_label, &format!("Cannot launch {err_label}: {e:#}")).map(|v| (v, None));
+                let text = format!("Cannot launch {err_label}: {e:#}");
+                if pre.flow && routing.tracker == Tracker::Jira {
+                    tracing::warn!(label = %err_label, "launch of {err_label} deferred: {e:#}");
+                    return Ok((json!({"ok": false, "retryable": true, "label": err_label, "error": text}), None));
+                }
+                return self.launch_failed(&err_label, &text).map(|v| (v, None));
             }
         };
         let project = match found {

@@ -600,7 +600,8 @@ async fn a_run_whose_slots_fill_while_a_launch_resolves_its_project_launches_not
     let [_, _, c, d, ..] = eight(&h);
     let p = preview(&h, MAP).await;
     let gate = Gate::new();
-    h.fake.fault(Rule::on("t3_project_list").call(1).gate(&gate));
+    // Call 1 is map_start's active-project routing snapshot; call 2 is launch_unlocked resolving the first child.
+    h.fake.fault(Rule::on("t3_project_list").call(2).gate(&gate));
     let (r, ()) = tokio::join!(start(&h, MAP, &p["membership"]), async {
         gate.arrived().await;
         for key in [c, d] {
@@ -1618,4 +1619,98 @@ async fn jira_map_child_timeout_retains_completed_children_and_card_uses_exact_p
         plain_res.get("epicRun").is_none(),
         "plain ticket must not become a watcher on capacity timeout: {plain_res:#}"
     );
+}
+
+#[tokio::test]
+async fn jira_map_start_applies_routing_conflicts_and_transient_project_lookup_retries() {
+    use inspan::fake::{Failure, Rule};
+
+    // 1. High #2 & #3: without an explicit project and with serializeFileConflicts on,
+    //    a higher-priority unmapped child touching the same file never steals the slot or blocks a mapped sibling.
+    let cfg = Config::from_value(json!({
+        "maxTicketsTotal": 8,
+        "flow": { "maxTickets": 1, "launch": "ask", "serializeFileConflicts": true },
+        "trackers": {
+            "jira": { "PROJ": { "project": "p-widgets", "site": SITE } },
+            "sites": { SITE: { "cli": "jira-acme", "config": "~/.config/.jira/acme.yml" } }
+        }
+    }))
+    .unwrap();
+    let h = H::build(Vec::new(), cfg);
+    h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
+    put(&h, MAP, "h2. Children\n* OTHER-2\n* PROJ-3\n", false);
+    h.jira.put_backlinks(SITE, MAP, Vec::new());
+    let mut unmapped = jira_issue(BASE, "OTHER-2", "Unmapped high", "To Do", "new");
+    unmapped["fields"]["priority"] = json!({ "name": "High" });
+    unmapped["fields"]["description"] = json!("Part of PROJ-1\nTouches: docs/notes.md");
+    h.jira.put(SITE, unmapped);
+    let mut mapped = jira_issue(BASE, "PROJ-3", "Mapped low", "To Do", "new");
+    mapped["fields"]["priority"] = json!({ "name": "Low" });
+    mapped["fields"]["description"] = json!("Part of PROJ-1\nTouches: docs/notes.md");
+    h.jira.put(SITE, mapped);
+
+    let p = preview(&h, MAP).await;
+    assert_eq!(keys(&p["start"]), ["PROJ-3"], "{p:#}");
+    let r = result(&start(&h, MAP, &p["membership"]).await);
+    assert_eq!(launched(&h), ["PROJ-3"], "unmapped child must not steal slot or block mapped sibling: {r:#}");
+    assert!(h.app.wf.cards().unwrap().is_empty(), "must not emit an error card for the unrouted child");
+
+    // 2. High #4: transient t3_project_list failure inside launch_unlocked (before t3_thread_launch)
+    //    defers retryably even when the subsequent project list succeeds.
+    let h2 = mapping(8, 2);
+    map(&h2, &["PROJ-2"]);
+    child(&h2, "PROJ-2", &[]);
+    let p2 = preview(&h2, MAP).await;
+    // Call 1 is map_start's routing snapshot; call 2 is launch_unlocked's find_project_with.
+    h2.fake.fault(Rule::on("t3_project_list").call(2).fail(Failure::down("T3 blip")));
+    let _ = result(&start(&h2, MAP, &p2["membership"]).await);
+    let runs2 = runs(&h2);
+    assert!(
+        runs2[0]["jira"][0].get("failed").is_none(),
+        "transient find_project_with outage must not persist launchFailed: {runs2:#?}"
+    );
+    assert!(launched(&h2).is_empty());
+    h2.fake.clear_faults();
+    pick(&h2).await;
+    assert_eq!(launched(&h2), ["PROJ-2"]);
+
+    // 3. High #1: Jira context paths differing only in case do not inherit the map's T3 project.
+    use inspan::jira::{Bound, Snapshot};
+    const SITE_UPPER: &str = "jira.acme.example/Team";
+    const SITE_LOWER: &str = "jira.acme.example/team";
+    const BASE_UPPER: &str = "https://jira.acme.example/Team";
+    const BASE_LOWER: &str = "https://jira.acme.example/team";
+    let cfg3 = Config::from_value(json!({
+        "maxTicketsTotal": 8,
+        "flow": { "maxTickets": 2, "launch": "ask" },
+        "trackers": {
+            "jira": { "PROJ": { "project": "p-upper", "site": SITE_UPPER } },
+            "sites": {
+                SITE_UPPER: { "cli": "jira-upper", "config": "~/.config/.jira/upper.yml" },
+                SITE_LOWER: { "cli": "jira-lower", "config": "~/.config/.jira/lower.yml" }
+            }
+        }
+    }))
+    .unwrap();
+    let h3 = H::build(Vec::new(), cfg3);
+    h3.jira.set_bound(SITE_UPPER, Bound::To(Snapshot::new("upper", Some("upper-bot"))));
+    h3.jira.set_bound(SITE_LOWER, Bound::To(Snapshot::new("lower", Some("lower-bot"))));
+    h3.fake.set_projects(vec![project("p-upper", "/src/upper")]);
+    let mut upper_map = jira_issue(BASE_UPPER, "PROJ-1", "Upper map", "To Do", "new");
+    upper_map["fields"]["description"] = json!(format!("h2. Children\n* {BASE_LOWER}/browse/PROJ-2\n"));
+    h3.jira.put(SITE_UPPER, upper_map);
+    h3.jira.put_backlinks(SITE_UPPER, "PROJ-1", Vec::new());
+    let mut lower_child = jira_issue(BASE_LOWER, "PROJ-2", "Lower child", "To Do", "new");
+    lower_child["fields"]["description"] = json!(format!("Part of {BASE_UPPER}/browse/PROJ-1"));
+    h3.jira.put(SITE_LOWER, lower_child);
+
+    let p3 = result(
+        &h3.exec(&format!("async () => wf.flow.preview({{ epic: '{BASE_UPPER}/browse/PROJ-1', project: 'p-upper' }})"))
+            .await,
+    );
+    assert!(
+        p3["start"].as_array().unwrap().is_empty(),
+        "lower-case site child must not inherit upper-case site project: {p3:#}"
+    );
+    assert_eq!(p3["skipped"][0]["reason"], "unrouted", "{p3:#}");
 }
