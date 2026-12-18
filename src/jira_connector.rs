@@ -825,20 +825,17 @@ impl Wf {
             Some(bound) => Some(bound),
             None => {
                 let jira = self.jira.lock().unwrap().clone();
-                match jira.tenant(site).await.as_deref().and_then(cloud_id) {
-                    Some(fresh) => {
-                        self.store.jira_cloud_id_bind(site, &fresh, self.clock.now().as_millisecond())?;
-                        self.store.jira_cloud_id(site)?
-                    }
-                    None => None,
+                if let Some(fresh) = jira.tenant(site).await.as_deref().and_then(cloud_id) {
+                    self.store.jira_cloud_id_bind(site, &fresh, self.clock.now().as_millisecond())?;
                 }
+                self.store.jira_cloud_id(site)?
             }
         };
         let Some(cloud) = bound else {
             let detail = format!(
                 "request {id} is for {site}, and the service couldn't learn {site}'s cloud id from {}, so it can't \
-                 tell whether cloud id {first} is {site}'s; answer again later, with cloudId set to the site's URL, \
-                 or with self links on {site}",
+                 tell whether cloud id {first} is {site}'s; answer again later, or with no gateway self links: \
+                 with self links on {site}, or with cloudId set to the site's URL if your connector call used it",
                 crate::jira::tenant_url(site)
             );
             return Ok(Some(refused(id, "unverifiedSite", detail)));

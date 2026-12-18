@@ -89,9 +89,9 @@ Chosen option 1.
   check ran are dropped on the next read or search, which asks again. The
   kept answer's shape rises to 2, and a Cloud site needs that shape; other
   sites keep the shapes they had, so their kept answers stand. A map run's
-  graph saved before this change that names a Cloud site anywhere is neither
-  restored after a restart nor shown, so the run waits for a fresh read
-  before it launches or finishes anything from it.
+  graph saved before this change is neither restored after a restart nor
+  shown, whatever its site, so each active run waits for one fresh read
+  before it launches or finishes anything from a graph.
 
 Option 2 adds a setting most users would never fill in, and a connector-only
 site has no `trackers.sites` entry to put it on. Option 3 is trust on first
@@ -113,13 +113,14 @@ later answer to that wrong tenant, which is the failure this ADR closes.
   name a cloud id are refused until it can. A search with no candidates there
   is `complete` only with the site's URL as `cloudId`, or a `self` URL on
   the site itself.
-- Bad: answers kept for Cloud sites before this change are asked again once.
+- Bad: answers kept for Cloud sites before this change are asked again once,
+  and every active map run reads its map again before its next launch.
 - Bad: Atlassian can move a site URL to another tenant. The binding doesn't
   follow it: answers that name the old tenant's cloud id are still taken as
-  the site's, and the new tenant's are refused, until someone deletes the
-  site's row from `jira_cloud_ids`. Checking the binding again would need
-  every answer and map graph kept from the old tenant dropped with it, which
-  this ADR leaves for a later one.
+  the site's, and the new tenant's are refused. Deleting the site's row from
+  `jira_cloud_ids` is not a fix, since the reads, searches and map graphs kept
+  from the old tenant would stay. Moving a binding needs all of them dropped
+  with it, which this ADR leaves to a later one.
 - Neutral: a thread's stdio process still on the older build after an upgrade
   takes answers without `cloudId` and refuses it as an unknown field; the
   service asks again for what that process kept for a Cloud site, and the

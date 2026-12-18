@@ -2825,6 +2825,34 @@ async fn a_stale_read_of_the_map_plans_nothing_even_across_a_restart_until_a_fre
 }
 
 #[tokio::test]
+async fn a_map_graph_saved_before_cloud_ids_were_checked_waits_for_a_fresh_read_after_restart() {
+    let mut h = mapping(8, 2);
+    let [a, b, c] = ["PROJ-2", "PROJ-3", "PROJ-4"];
+    map(&h, &[a, b, c]);
+    child(&h, a, &[]);
+    child(&h, b, &[]);
+    child(&h, c, &[b]);
+    let p = preview(&h, MAP).await;
+    result(&start(&h, MAP, &p["membership"]).await);
+    join(&h, a).await;
+    let tb = join(&h, b).await;
+    finish(&h, &tb, b).await;
+    h.app.wf.refresh_map_runs().await;
+    let mut row: serde_json::Value = serde_json::from_str(&h.app.store.map_refresh_get(1).unwrap().unwrap()).unwrap();
+    assert_eq!(row["graph"]["cloudChecked"], true, "{row:#}");
+    row["graph"].as_object_mut().unwrap().remove("cloudChecked");
+    let db = rusqlite::Connection::open(h.app.store.path()).unwrap();
+    db.execute("UPDATE map_refresh SET data = ?1 WHERE run_seq = 1", [row.to_string()]).unwrap();
+
+    h.reopen();
+    h.app.wf.flow_next().await.unwrap();
+    assert_eq!(launched(&h), [a, b], "a graph saved by an older build drives nothing after a restart");
+    h.app.wf.refresh_map_runs().await;
+    h.app.wf.flow_next().await.unwrap();
+    assert_eq!(launched(&h), [a, b, c], "a fresh read lets the run advance");
+}
+
+#[tokio::test]
 async fn pause_resume_and_cancel_each_hold_across_a_restart() {
     // 1. Pause across restart launches nothing; resume rechecks readiness!
     {
