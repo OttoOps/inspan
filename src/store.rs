@@ -945,7 +945,6 @@ pub enum JiraApplied {
     Taken,
     Gone,
     Unbound,
-    Rebound,
 }
 
 #[derive(Debug)]
@@ -6240,31 +6239,19 @@ impl Store {
         })
     }
 
-    pub fn jira_cloud_id(&self, site: &str) -> Result<Option<(String, i64)>> {
+    pub fn jira_cloud_id(&self, site: &str) -> Result<Option<String>> {
         self.with(|c| {
-            c.query_row("SELECT cloud_id, at FROM jira_cloud_ids WHERE site = ?1", [site], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })
-            .optional()
+            c.query_row("SELECT cloud_id FROM jira_cloud_ids WHERE site = ?1", [site], |r| r.get(0)).optional()
         })
     }
 
     pub fn jira_cloud_id_bind(&self, site: &str, cloud_id: &str, at: i64) -> Result<()> {
-        let mut conn = self.lock();
-        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let was: Option<String> =
-            tx.query_row("SELECT cloud_id FROM jira_cloud_ids WHERE site = ?1", [site], |r| r.get(0)).optional()?;
-        tx.execute(
-            "INSERT INTO jira_cloud_ids (site, cloud_id, at) VALUES (?1, ?2, ?3)
-             ON CONFLICT (site) DO UPDATE SET cloud_id = excluded.cloud_id, at = excluded.at",
-            params![site, cloud_id, at],
-        )?;
-        if was.is_some_and(|was| was != cloud_id) {
-            for kind in [JiraKind::Read, JiraKind::Search] {
-                tx.execute(&format!("DELETE FROM {} WHERE site = ?1", kind.answers()), [site])?;
-            }
-        }
-        self.commit(tx)?;
+        self.with(|c| {
+            c.execute(
+                "INSERT INTO jira_cloud_ids (site, cloud_id, at) VALUES (?1, ?2, ?3) ON CONFLICT (site) DO NOTHING",
+                params![site, cloud_id, at],
+            )
+        })?;
         Ok(())
     }
 
@@ -6279,14 +6266,7 @@ impl Store {
         Ok(())
     }
 
-    pub fn jira_answer_apply(
-        &self,
-        id: &str,
-        at: i64,
-        data: &str,
-        cap: usize,
-        cloud_id: Option<&str>,
-    ) -> Result<JiraApplied> {
+    pub fn jira_answer_apply(&self, id: &str, at: i64, data: &str, cap: usize) -> Result<JiraApplied> {
         let Some((kind, seq)) = jira_request_seq(id) else { return Ok(JiraApplied::Gone) };
         let answers = kind.answers();
         let mut conn = self.lock();
@@ -6296,14 +6276,6 @@ impl Store {
             .optional()?;
         let Some(taken) = taken else { return Ok(JiraApplied::Gone) };
         let req: JiraRequest = serde_json::from_str(&taken)?;
-        if let Some(cloud_id) = cloud_id {
-            let bound: Option<String> = tx
-                .query_row("SELECT cloud_id FROM jira_cloud_ids WHERE site = ?1", [&req.site], |r| r.get(0))
-                .optional()?;
-            if bound.as_deref() != Some(cloud_id) {
-                return Ok(JiraApplied::Rebound);
-            }
-        }
         if let Some(handle) = &req.handle {
             tx.execute("DELETE FROM outbox WHERE handle = ?1", [handle])?;
         }

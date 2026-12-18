@@ -1370,7 +1370,7 @@ no one, so a mistake in it stays visible.
    for a Jira Cloud site, `<name>.atlassian.net`, and only when its cloud id
    is the site's. The service learns that from the site's public
    `https://<site>/_edge/tenant_info` the first time an answer names a cloud
-   id, keeps it in its database, checks it again daily, and refuses a gateway
+   id, binds the site to it once in its database, and refuses a gateway
    answer while it has never learned it
    ([ADR 0082](https://github.com/OttoOps/inspan/blob/main/docs/adr/0082-bind-a-jira-cloud-site-to-its-cloud-id.md)).
 4. An accepted answer closes the request. The service keeps it in its

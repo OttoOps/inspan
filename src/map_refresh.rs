@@ -53,7 +53,11 @@ struct PersistedGraph {
 
 impl PersistedGraph {
     fn trusted(&self) -> bool {
-        self.cloud_checked || !self.graph.site.as_deref().is_some_and(crate::jira_connector::cloud_site)
+        let cloud = crate::jira_connector::cloud_site;
+        self.cloud_checked
+            || !(self.graph.site.as_deref().is_some_and(cloud)
+                || self.graph.children.iter().any(|c| cloud(&c.site))
+                || self.unsure.iter().any(|u| cloud(&u.site)))
     }
 
     fn from_refreshed(r: &Refreshed) -> Self {
@@ -622,7 +626,7 @@ impl Wf {
         if saved.control_epoch != run.control_epoch {
             return None;
         }
-        saved.graph.map(PersistedGraph::into_graph)
+        saved.graph.filter(PersistedGraph::trusted).map(PersistedGraph::into_graph)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1101,5 +1105,13 @@ mod tests {
         };
         assert_eq!(saved("acme.atlassian.net"), (true, false));
         assert_eq!(saved("jira.acme.example/jira"), (true, true));
+        let mut old: PersistedGraph = serde_json::from_value(serde_json::json!({
+            "graph": serde_json::to_value(graph("jira.acme.example/jira")).unwrap(),
+            "startedAt": 1_700_000_000,
+        }))
+        .unwrap();
+        assert!(old.trusted());
+        old.unsure = vec![JiraRef { site: "acme.atlassian.net".into(), key: "PROJ-9".into() }];
+        assert!(!old.trusted(), "a Cloud site anywhere in an old graph keeps it from being restored");
     }
 }
