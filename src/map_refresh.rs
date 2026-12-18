@@ -279,7 +279,7 @@ fn plan_view(g: &JiraMapGraph) -> impl PartialEq + '_ {
     (reads, &g.url, children, &g.edges, &g.external, problems, &g.unsure)
 }
 
-fn root_stale(g: &JiraMapGraph) -> bool {
+pub(crate) fn root_stale(g: &JiraMapGraph) -> bool {
     g.read.verdict == Verdict::Stale
 }
 

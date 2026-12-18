@@ -1373,7 +1373,8 @@ another run holds it, keeps its `ticket`, and takes none of the run's slots.
 
 A child the next pick launches shows `start`. Any other child the plan would
 start shows `ready`, with a `why` that names what stops it: the run is paused
-or cancelled, `flow.launch` is off, no ticket slot is free, or the free slots
+or cancelled, `flow.launch` is off, Jira answered the map from its cache so the
+run waits for a fresh read, no ticket slot is free, or the free slots
 go to GitHub runs, older map runs or this run's earlier children first. The
 Flow queue counts the `start` children against the room it shows for issues
 outside every run, as the pick does, and an issue left `queued` behind them
