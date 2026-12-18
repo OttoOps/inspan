@@ -5810,26 +5810,53 @@ impl Wf {
         self.ticket_cap_full_excluding(own, None)
     }
 
+    pub(crate) fn ticket_cap_full_snapshot(
+        &self,
+        own: Own<'_>,
+        watch: &RunWatch,
+        open_links: &[Link],
+        all_pending: &[Pending],
+        loose_rows: &[(String, String)],
+        exclude_loose_key: Option<&str>,
+    ) -> Result<Option<String>> {
+        let cap = self.config().max_tickets_total;
+        let links: Vec<&Link> = open_links.iter().filter(|l| l.parent == BOARD).collect();
+        let open: std::collections::HashSet<String> = links.iter().map(|l| l.child.clone()).collect();
+        let pending: Vec<&Pending> = all_pending
+            .iter()
+            .filter(|p| p.parent == BOARD && !own.swaps(p) && !p.thread.as_ref().is_some_and(|t| open.contains(t)))
+            .collect();
+        let holds = |c: &Claimed, held: &Identity| {
+            held.issue.as_deref().is_some_and(|i| self.same_issue_slug(i, &c.issue))
+                && !held.issue_node.as_deref().zip(c.node.as_deref()).is_some_and(|(a, b)| a != b)
+        };
+        let held =
+            |c: &Claimed| links.iter().any(|l| holds(c, &l.identity)) || pending.iter().any(|p| holds(c, &p.identity));
+        let claimed = self.claimed_launches(own.claims()).iter().filter(|c| !held(c)).count();
+        let tickets = links.iter().filter(|l| !self.watches_run(l, watch)).count();
+        let pending_loose = crate::loose_action::count_held_loose_rows(loose_rows, &open, exclude_loose_key);
+        let running = tickets + pending.len() + claimed + pending_loose;
+        Ok((running >= cap).then(|| {
+            let word = if running == 1 { "ticket is" } else { "tickets are" };
+            format!("{running} {word} running, at the maxTicketsTotal cap of {cap}")
+        }))
+    }
+
     pub(crate) fn ticket_cap_full_excluding(
         &self,
         own: Own<'_>,
         exclude_loose_key: Option<&str>,
     ) -> Result<Option<String>> {
-        let cap = self.config().max_tickets_total;
         let (open_links, all_pending) = self.store.open_links_and_pending()?;
-        let mut counts = self.slot_counts_in(own, &self.run_watch()?, &open_links, &all_pending)?;
-        if let Some(excl) = exclude_loose_key {
-            let open: std::collections::HashSet<String> =
-                open_links.iter().filter(|l| l.parent == BOARD).map(|l| l.child.clone()).collect();
-            let all = self.pending_loose_fix_count(&open, None)?;
-            let without = self.pending_loose_fix_count(&open, Some(excl))?;
-            counts.open = counts.open.saturating_sub(all.saturating_sub(without));
-        }
-        let running = counts.open;
-        Ok((running >= cap).then(|| {
-            let tickets = if running == 1 { "ticket is" } else { "tickets are" };
-            format!("{running} {tickets} running, at the maxTicketsTotal cap of {cap}")
-        }))
+        let loose_rows = self.store.meta_prefixed("loose_fix:")?;
+        self.ticket_cap_full_snapshot(
+            own,
+            &self.run_watch()?,
+            &open_links,
+            &all_pending,
+            &loose_rows,
+            exclude_loose_key,
+        )
     }
 
     pub(crate) async fn ticket_cap_full_rechecked(&self, own: Own<'_>) -> Result<Option<String>> {
