@@ -410,7 +410,7 @@ pub async fn run(
     let deadline = serve_within(app.clone(), listener, shutdown, grace).await?;
     let deadline = deadline.unwrap_or_else(|| Instant::now() + grace.close).max(Instant::now() + grace.upstreams);
     app.upstreams.shutdown_by(deadline).await;
-    if let Some(unridden) = app.wf.unridden_started() {
+    if let Some(unridden) = app.wf.unridden() {
         unridden.shutdown_worker().await;
     }
     Ok(())

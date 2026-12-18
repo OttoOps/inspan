@@ -439,6 +439,16 @@ async fn a_second_service_on_the_folder_neither_starts_a_worker_nor_removes_file
     let l = Local::new(UnriddenRunConfig::default()).await;
     let f = &l.f;
     let view = ready(&l).await;
+    #[cfg(target_os = "linux")]
+    {
+        let fds = std::fs::read_dir(format!("/proc/{}/fd", view.pid.unwrap())).unwrap();
+        let held = fds.flatten().filter_map(|fd| std::fs::read_link(fd.path()).ok());
+        let held: Vec<PathBuf> = held.collect();
+        assert!(
+            held.iter().any(|p| p.ends_with(".worker.inspan-lock")),
+            "the worker holds the folder's lock itself, so it outlives inspan: {held:?}"
+        );
+    }
     let other = f.twin(f.manifest.clone());
     other.start_worker(&UnriddenRunConfig::default()).await;
     let refused = until_view(&other, WorkerState::Unavailable).await;
