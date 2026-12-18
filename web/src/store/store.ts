@@ -116,6 +116,7 @@ export interface BoardStoreState {
   readonly sends: readonly CardSend[];
   readonly notices: readonly Notice[];
   readonly issueBusy: readonly string[];
+  readonly liveNewIssues: readonly string[];
   readonly snoozeBusy: readonly string[];
   readonly flowBusy: boolean;
   readonly flowEdits: number;
@@ -160,6 +161,7 @@ export function initialState(): BoardStoreState {
     sends: [],
     notices: [],
     issueBusy: [],
+    liveNewIssues: [],
     snoozeBusy: [],
     flowBusy: false,
     flowEdits: 0,
@@ -402,6 +404,25 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
   });
 
   const landing = new Map<string, { timer: ReturnType<typeof setTimeout>; landed: (b: BoardState) => boolean }>();
+  let knownNewIssues: Set<string> | null = null;
+  const liveNewSet = new Set<string>();
+
+  function trackNewIssues(board: BoardState): Partial<BoardStoreState> {
+    const ids = [...board.newIssues, ...board.dismissedIssues].map((i) => i.id);
+    if (!knownNewIssues) {
+      knownNewIssues = new Set(ids);
+      return {};
+    }
+    let added = false;
+    for (const id of ids) {
+      if (!knownNewIssues.has(id)) {
+        knownNewIssues.add(id);
+        liveNewSet.add(id);
+        added = true;
+      }
+    }
+    return added ? { liveNewIssues: [...liveNewSet] } : {};
+  }
 
   function unbusy(keys: readonly string[]): Partial<BoardStoreState> {
     for (const k of keys) {
@@ -601,7 +622,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     try {
       const board = await options.api.state({ signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
       if (mine !== generation) return;
-      if (running && !olderThanShown(board)) set({ board, boardAt: now() });
+      if (running && !olderThanShown(board)) set({ board, boardAt: now(), ...trackNewIssues(board) });
     } catch (error) {
       if (mine !== generation) return;
       handleError(error);
@@ -620,7 +641,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     startup = mine;
     try {
       const board = await options.api.state({ signal: mine.signal });
-      if (startup === mine && running && state.board === null) set({ board, boardAt: now() });
+      if (startup === mine && running && state.board === null) set({ board, boardAt: now(), ...trackNewIssues(board) });
     } catch (error) {
       if (startup === mine && attempt === generation) handleError(error);
     } finally {
@@ -664,6 +685,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       connection: "live",
       board,
       boardAt: now(),
+      ...trackNewIssues(board),
       offlineSince: null,
       retryAt: null,
       ...(pruned ? { sends: sendsNow() } : {}),
