@@ -1721,7 +1721,11 @@ than these figures, and inspan doesn't check it on a Mac.
   record, and, in each run folder inspan made for the worker there or in the
   system's temporary folder, the socket and the log, then the folder once
   empty. That run-folder cleanup is best effort: a socket or log inspan
-  cannot delete stays behind, and the removal still succeeds. Neither touches
+  cannot delete stays behind, and the removal still succeeds. On a clean install
+  with no extra files, no symlinked `models` folder, and no run artifact that
+  inspan cannot delete, it leaves the `unridden` folder with only its two empty
+  lock files, `.install.json.inspan-lock` and `.worker.inspan-lock`, which the
+  next install reuses. Neither touches
   any other file inspan didn't write, and an install stops, without overwriting it, when such a file
   sits where its weights go. If a removal fails, repeating it finishes the
   job. If `install.json` is damaged, installing, switching and removing a
@@ -1730,6 +1734,9 @@ than these figures, and inspan doesn't check it on a Mac.
   every folder inside `unridden` on the same disk, and make only `models` a
   link if you want one elsewhere: an install refuses otherwise.
 
+[Local model install checks](unridden-checks.md) has the measured install
+times, start times, latency and memory for both models on an RTX 5090 and an
+M4 Pro Mac.
 [ADR 0076](https://github.com/OttoOps/inspan/blob/main/docs/adr/0076-install-unridden-from-pinned-digests-into-one-managed-folder.md)
 records how the install is pinned and laid out, and
 [ADR 0081](https://github.com/OttoOps/inspan/blob/main/docs/adr/0081-run-unridden-on-apple-silicon-macs-with-the-metal-worker.md)
