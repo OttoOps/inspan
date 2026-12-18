@@ -3772,6 +3772,190 @@ for it yourself, and a ready child in a paused run says **Paused** with a
 Cancelling one removes no label and changes nothing in Jira, and its
 confirmation says so.
 
+#### Setting up a Jira map run
+
+You can run a Jira map from a single pasted key or browse URL with ordinary Jira
+Task issues, with no extra issue types, Jira labels or mirrored GitHub issues.
+
+**Routing.** Map the Jira project key to a T3 project and Jira site under
+[`trackers.jira`](config.md#trackers), including any context path such as
+`jira.acme.example/jira`. Add `terminal` statuses when Jira's done category
+alone does not separate delivered work from cancelled work, and list any GitLab
+host that delivers those tickets under [`forges`](config.md#forges) so `wf.pr`,
+`wf.merge` and the reconcile track its merge requests:
+
+```json
+{
+  "flow": { "maxTickets": 2, "launch": "ask" },
+  "trackers": {
+    "jira": {
+      "PROJ": {
+        "project": "p-widgets",
+        "site": "jira.acme.example/jira",
+        "terminal": { "delivered": ["Done"], "dropped": ["Won't Do"] }
+      }
+    },
+    "sites": {
+      "jira.acme.example/jira": {
+        "cli": "jira",
+        "config": "~/.config/.jira/acme.yml"
+      }
+    }
+  },
+  "forges": {
+    "gitlab.acme.example": { "kind": "gitlab", "cli": "glab" }
+  }
+}
+```
+
+Launch resolves the T3 project before it reads Jira and prompts you when routing
+is unmapped or matches several T3 projects with the same title. A bare key in
+any case (`PROJ-1` or `proj-1`) and its browse URL
+(`https://jira.acme.example/jira/browse/PROJ-1`) resolve to the same canonical
+map target and reuse the same run.
+
+**Required tracker permissions.** Inspan stores no Jira token and writes nothing
+to Jira on its own.
+
+- **Jira CLI access (`trackers.sites`, required for a cold one-paste Launch):**
+  a cold paste into Launch reads the map before any watcher thread exists, so
+  the site needs a `trackers.sites.<site>` entry for one-paste discovery. The
+  `jira-cli` account configured in `sites.<site>.config` needs browse and view
+  permission on the map and every child ticket (`<cli> issue view <KEY> --raw`),
+  plus JQL search permission on the map's project
+  (`<cli> issue list --project <PROJECT> ... --raw`) to find backlinks. Give
+  each configured Jira site its own `login`.
+- **Agent connector access (no `trackers.sites` entry):** Launch,
+  `wf.flow.preview` and `wf.flow.start` ask no agent to read for them, so a
+  cold paste on a connector-only site launches the map as a plain ticket with
+  an unread reason unless fresh connector answers from the last 5 minutes are
+  already stored. Opening that plain ticket does not start connector refreshes
+  either, because background refreshes schedule only for already-active map
+  runs. Once an active map run exists (started from stored answers within 5
+  minutes), background refreshes ask its open watcher thread through
+  `Jira read request` and `Jira search request` wakes answered with
+  [`wf.jira.answer`](globals.md#wfjiraanswer), which needs the same view and
+  JQL search permissions on that site.
+- **Forge delivery access:** for a GitLab-backed repository, sign `glab` in on
+  the host listed under `forges` with permission to read merge requests, diffs,
+  pipelines and merge them.
+- **Jira writes:** comments, status transitions and closes follow the tracker's
+  approvals. Inspan never substitutes `gh issue close` or `wf.issueStatus` for a
+  Jira write.
+
+**Sample map and matching child.** Create ordinary Jira Tasks on the mapped
+site. List the children under a `Children` heading on the map task, and confirm
+the parent and blockers on each child inside a `Flow` block (or a `Part of` /
+`Blocked by` line). Copyable map (`PROJ-1`, Task, summary
+`Map: Roll out widgets pipeline`):
+
+```text
+Coordinate the eight widgets rollout tasks.
+
+h2. Children
+* [PROJ-2|https://jira.acme.example/jira/browse/PROJ-2] - Task A: Prepare schema
+* [PROJ-3|https://jira.acme.example/jira/browse/PROJ-3] - Task B: Add pipeline hook
+* [PROJ-4|https://jira.acme.example/jira/browse/PROJ-4] - Task C: Migrate storage
+* [PROJ-5|https://jira.acme.example/jira/browse/PROJ-5] - Task D: Wire ingest
+* [PROJ-6|https://jira.acme.example/jira/browse/PROJ-6] - Task E: Wire transform
+* [PROJ-7|https://jira.acme.example/jira/browse/PROJ-7] - Task F: Wire publish
+* [PROJ-8|https://jira.acme.example/jira/browse/PROJ-8] - Task G: Verify end-to-end flow
+* [PROJ-9|https://jira.acme.example/jira/browse/PROJ-9] - Task H: Cut over traffic
+```
+
+Copyable matching child (`PROJ-8`, Task, summary
+`Task G: Verify end-to-end flow`):
+
+```text
+Deliver Task G: Verify end-to-end flow in the mapped GitLab repository.
+
+h2. Flow
+* Parent: [PROJ-1|https://jira.acme.example/jira/browse/PROJ-1]
+* Blocked by: [PROJ-5|https://jira.acme.example/jira/browse/PROJ-5], [PROJ-6|https://jira.acme.example/jira/browse/PROJ-6], [PROJ-7|https://jira.acme.example/jira/browse/PROJ-7]
+* Track: widgets-rollout
+* Priority: medium
+```
+
+Children with no blockers (such as `PROJ-2` and `PROJ-3`) write
+`* Blocked by: none`. Every child must confirm `PROJ-1` on the same Jira site
+before the preview includes it as a runnable member.
+
+**Expected preview.** Pasting `PROJ-1` or
+`https://jira.acme.example/jira/browse/PROJ-1` into Launch opens the map's
+watcher ticket and raises a run offer card with `start run`, `split serially`
+and **Preview run…**. With `flow.maxTickets: 2` and the eight Tasks above
+(`PROJ-4` on `PROJ-2`; `PROJ-5`, `PROJ-6` and `PROJ-7` on `PROJ-3`; `PROJ-8`
+on `PROJ-5`, `PROJ-6` and `PROJ-7`; `PROJ-9` on `PROJ-8`), the preview reports
+`verdict: "complete"`, `membershipConfirmed: true`, 8 children, 2 slots, 2 free
+slots, a `sha256:` `membership` fingerprint, no skipped entries and no problems:
+
+- **Starts now (2):** `PROJ-2` and `PROJ-3`.
+- **Waits (6 children, 8 dependency edges):** `PROJ-4` waits on `PROJ-2`;
+  `PROJ-5`, `PROJ-6` and `PROJ-7` each wait on `PROJ-3`; `PROJ-8` waits on
+  `PROJ-5, PROJ-6, PROJ-7`; `PROJ-9` waits on `PROJ-8`.
+
+Approving `start run` (or **Start run** in the preview dialog) launches only
+`PROJ-2` and `PROJ-3` while the map's own ticket stays open as the watcher and
+takes no run slot. When `PROJ-3` delivers in Jira and its board ticket closes
+while `PROJ-2` is still running, `PROJ-5`, `PROJ-6` and `PROJ-7` fill free
+slots independently while `PROJ-4` keeps waiting on `PROJ-2`, `PROJ-8` waits
+until all three finish, and `PROJ-9` waits on `PROJ-8`.
+
+**Recovery.**
+
+- **Service restart:** active map runs persist their latest refresh graph (used
+  for up to 30 minutes) and per-child launch intents (`launchId` and
+  `clientRequestId`) in `store.db`. On startup, recovery matches pending intents
+  against board links, pending launches and T3 threads so no child launches
+  twice and the run continues without re-approval.
+- **Denied or failed Jira refresh (HTTP 401, 403 or unreachable):** when the
+  map root read fails, the refresh drops the cached planning graph, holds all
+  launches and never finishes the run prematurely. When the map root still
+  reads but backlink search or a candidate read fails, the refresh keeps a
+  partial graph that still prevents premature completion and skips unreadable
+  children, while already-approved ready children whose own reads succeed can
+  still launch. Restore Jira access (renew the `jira-cli` session, fix the
+  config file or restore project permissions on the connector); the run resumes
+  normal dispatch and completion after a successful refresh. On a
+  connector-only site, a stored denial (`httpStatus: 401` or `403` submitted
+  through `wf.jira.answer`) has a 5-minute freshness window before the watcher
+  is asked for a fresh connector answer again, though a child's ticket closing
+  or a post-close refresh can invalidate that child's cached answer sooner.
+- **Partial preview or membership drift:** on an open offer card,
+  **Preview run…** opens the preview dialog. When Jira answers in part
+  (`membershipConfirmed: false`) or the preview fails, fix access or the map in
+  Jira and click **Retry**. When children join or leave the map before
+  approval, **Start run** refuses the stale `membership` and refreshes the
+  preview automatically so you can review and approve the updated plan. Once a
+  run is already active, its offer card is closed: run
+  `wf.flow.preview({ epic })` and `wf.flow.start({ epic, membership })` (or
+  `POST /api/flow/runs/preview` and `POST /api/flow/runs`) with the fresh
+  `membership` to take in new children without relaunching existing ones.
+- **Stalled or failed child:** a child whose ticket closed while Jira still
+  shows it open (`stalled`), or whose launch failed (`launchFailed`), never
+  relaunches automatically. Call `wf.flow.retry({ run, child })` (or
+  `POST /api/flow/runs/{id}/retry`) to relaunch it, `wf.flow.drop({ run, child })`
+  (or `POST /api/flow/runs/{id}/drop`) to drop it from the run without editing
+  Jira (holding dependents as `blockerDropped`), or finish or drop the ticket
+  directly in Jira.
+- **Pause, resume and cancel:** **Pause** stops further launches and clears the
+  cached graph; **Resume** reads Jira again right away; **Cancel…** releases
+  waiting children, leaves running tickets alone, writes nothing to Jira and
+  sends the watcher a cancel report listing every child's outcome.
+- **Completion:** the run turns `done` only after a complete Jira read started
+  after the last approved child's board ticket closes, and sends the watcher
+  one final report linking every approved child's Jira URL and outcome so the
+  watcher can close the map under the tracker's approvals. When a large finish
+  or cancel report exceeds `replyCap`, the wake ends with
+  `full: wf.show("<handle>")`; its handle stays backed by the run's persisted
+  outcomes even after older rows in `messages` are pruned. Because `execute`
+  caps serialized outputs at 24,000 bytes and multi-byte characters or JSON
+  escaping expand string lengths, read very large reports in fixed Unicode
+  code-point chunks such as
+  `const chars = Array.from((await wf.show("<handle>")).body); return { total: chars.length, chunk: chars.slice(0, 3000).join("") }`
+  (advancing the offset by 3,000 until `total`) so no linked outcome is
+  truncated or split across a surrogate pair.
+
 ### The dependency graph
 
 `GET /api/flow` also returns `graph`, the issues across the covered repositories

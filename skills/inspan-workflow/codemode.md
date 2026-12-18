@@ -161,6 +161,99 @@ no ticket message lands in any model's context.
   with `wf.board({ parent: "board", all: true })`, `wf.cards({ all: true })`
   and `wf.feed()`, writes the answer onto the page, and is archived.
 
+### Jira map runs
+
+A Jira map is an ordinary Jira Task whose description lists child Tasks that
+confirm the map as their parent. Paste its key (`PROJ-1`) or browse URL
+(`https://jira.acme.example/jira/browse/PROJ-1`) into Launch once to preview,
+approve and run its children in dependency order while the map's own ticket
+watches the run.
+
+- **Routing and permissions.** Map the Jira project key in `trackers.jira` to
+  `{ project, site, terminal? }` (including any context path such as
+  `jira.acme.example/jira`). A cold one-paste start from Launch needs a
+  `trackers.sites.<site>` Jira CLI entry (`cli`, `config`, distinct `login` per
+  site) with view and JQL search permission on the map's project, because
+  Launch reads before a watcher thread exists. On a connector-only site (no
+  `trackers.sites` entry), Launch, `wf.flow.preview` and `wf.flow.start` never
+  issue connector requests themselves, so a cold paste opens a plain ticket
+  with an unread reason unless connector answers from the last 5 minutes are
+  already stored, and opening that plain ticket does not start connector
+  refreshes. Background `Jira read request` and `Jira search request` wakes
+  (answered with `wf.jira.answer`, needing the same view and JQL search
+  permissions) only schedule for an already-active map run's open watcher
+  thread. Inspan holds no Jira
+  token and writes nothing to Jira without tracker approvals. List any GitLab
+  host that delivers those tickets under `forges` and sign `glab` in there.
+- **Matching map and child.** Copyable map (`PROJ-1`, Task, summary
+  `Map: Roll out widgets pipeline`) and matching child (`PROJ-8`, Task, summary
+  `Task G: Verify end-to-end flow`):
+
+```text
+Coordinate the eight widgets rollout tasks.
+
+h2. Children
+* [PROJ-2|https://jira.acme.example/jira/browse/PROJ-2] - Task A: Prepare schema
+* [PROJ-3|https://jira.acme.example/jira/browse/PROJ-3] - Task B: Add pipeline hook
+* [PROJ-4|https://jira.acme.example/jira/browse/PROJ-4] - Task C: Migrate storage
+* [PROJ-5|https://jira.acme.example/jira/browse/PROJ-5] - Task D: Wire ingest
+* [PROJ-6|https://jira.acme.example/jira/browse/PROJ-6] - Task E: Wire transform
+* [PROJ-7|https://jira.acme.example/jira/browse/PROJ-7] - Task F: Wire publish
+* [PROJ-8|https://jira.acme.example/jira/browse/PROJ-8] - Task G: Verify end-to-end flow
+* [PROJ-9|https://jira.acme.example/jira/browse/PROJ-9] - Task H: Cut over traffic
+```
+
+```text
+Deliver Task G: Verify end-to-end flow in the mapped GitLab repository.
+
+h2. Flow
+* Parent: [PROJ-1|https://jira.acme.example/jira/browse/PROJ-1]
+* Blocked by: [PROJ-5|https://jira.acme.example/jira/browse/PROJ-5], [PROJ-6|https://jira.acme.example/jira/browse/PROJ-6], [PROJ-7|https://jira.acme.example/jira/browse/PROJ-7]
+* Track: widgets-rollout
+* Priority: medium
+```
+
+  Use `* Blocked by: none` on root children (`PROJ-2` and `PROJ-3`).
+- **Expected preview and start.** `wf.flow.preview({ epic: "PROJ-1" })` and the
+  browse URL return the same canonical `target`, `membership` (`sha256:...`),
+  `verdict: "complete"`, `membershipConfirmed: true`, `children: 8`, `slots`,
+  `free`, `start`, `wait`, `skipped` and `problems`. For the eight Tasks above
+  with `flow.maxTickets: 2` (`PROJ-4` on `PROJ-2`; `PROJ-5`, `PROJ-6` and
+  `PROJ-7` on `PROJ-3`; `PROJ-8` on `PROJ-5`, `PROJ-6` and `PROJ-7`; `PROJ-9`
+  on `PROJ-8`), preview reports `slots: 2`, `free: 2`, `start: [PROJ-2, PROJ-3]`,
+  six `wait` entries holding all 8 exact dependency edges, `skipped: []` and
+  `problems: []`. Approving `"start run"` on the Launch offer card or calling
+  `wf.flow.start({ epic, membership })` starts the run and launches only
+  `PROJ-2` and `PROJ-3` while the watcher takes no slot. Each child frees its
+  dependents only once Jira reports a terminal delivered status and its board
+  ticket has closed.
+- **Recovery.** Active map runs persist their refresh graph and per-child
+  launch intents across service restarts, so no child launches twice. A failed
+  map root read (HTTP 401/403 or unreachable) drops the cached planning graph,
+  holds all launches and never finishes the run prematurely; a partial refresh
+  (such as denied backlink search while the map root still reads) prevents
+  premature completion and skips unreadable children while still letting ready
+  approved children whose own reads succeed launch. Once access returns, the
+  run resumes normal dispatch and completion after a successful refresh (on a
+  connector-only site, a stored `401`/`403` denial from `wf.jira.answer` has a
+  5-minute freshness window before the watcher is asked for a fresh connector
+  answer again, though a child's ticket closing or a post-close refresh can
+  invalidate that child's cached answer sooner). On partial reads or
+  membership drift, run `wf.flow.preview` again and start with the fresh
+  `membership`. Settle a `stalled` or `launchFailed` child with
+  `wf.flow.retry({ run, child })` or `wf.flow.drop({ run, child })`, or
+  transition it directly in Jira. Use `wf.flow.pause`, `wf.flow.resume` and
+  `wf.flow.cancel` to control the run; when the last approved child delivers in
+  Jira and its ticket closes, a post-close refresh completes the run and sends
+  the watcher one final report linking every child's Jira URL and outcome (if a
+  large report exceeds `replyCap`, its handle stays backed by the run's
+  persisted outcomes even after older messages prune; because `execute` caps
+  serialized outputs at 24,000 bytes and multi-byte characters or JSON escaping
+  expand string lengths, read fixed Unicode code-point chunks such as
+  `const chars = Array.from((await wf.show("<handle>")).body); return { total: chars.length, chunk: chars.slice(0, 3000).join("") }`
+  advancing the offset by 3,000 until `total`, using the handle from the wake's
+  `full: wf.show(...)` footer).
+
 ## Per role
 
 **Ticket.** Join from the brief, or `wf.init({ role: "ticket" })` when the

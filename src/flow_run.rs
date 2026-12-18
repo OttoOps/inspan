@@ -12,7 +12,9 @@ use crate::flow::{
 };
 use crate::jira::JiraRef;
 use crate::map_preview::{MapPreview, Snapshot, is_jira_map, ticket_ref};
-use crate::map_run::{MapMember, MapOfferRead, MapOutcome, RunMap, map_incomplete_why, map_spent, map_started_body};
+use crate::map_run::{
+    MapMember, MapOfferRead, MapOutcome, MapReportHandle, RunMap, map_incomplete_why, map_spent, map_started_body,
+};
 use crate::store::{Link, Tell};
 use crate::wf::Wf;
 
@@ -164,6 +166,8 @@ pub struct FlowRun {
     pub map_excluded: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub map_removed: Vec<MapOutcome>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub map_report_handles: Vec<MapReportHandle>,
     pub slots: usize,
     pub state: RunState,
     pub started_at: String,
@@ -263,6 +267,7 @@ impl FlowRun {
             o.remove("mapOutcomes");
             o.remove("mapExcluded");
             o.remove("mapRemoved");
+            o.remove("mapReportHandles");
         }
         v["id"] = json!(self.id());
         v
@@ -2929,6 +2934,7 @@ impl Wf {
             map_outcomes: Vec::new(),
             map_excluded: Vec::new(),
             map_removed: Vec::new(),
+            map_report_handles: Vec::new(),
             slots: preview.slots,
             state: RunState::Paused,
             started_at: now.clone(),

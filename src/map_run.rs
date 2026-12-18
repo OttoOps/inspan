@@ -395,11 +395,18 @@ fn display_key(map: &JiraRef, id: &JiraRef) -> String {
     if id.site == map.site { id.key.clone() } else { browse(id) }
 }
 
-fn outcome_key(map_site: Option<&str>, o: &MapOutcome) -> String {
+fn outcome_line(map_site: Option<&str>, o: &MapOutcome) -> String {
+    let url = browse(&JiraRef { site: o.site.clone(), key: o.key.clone() });
     if map_site == Some(o.site.as_str()) {
-        o.key.clone()
+        if url.is_empty() {
+            format!("- {}: {}", o.key, o.outcome)
+        } else {
+            format!("- {}: {} - {url}", o.key, o.outcome)
+        }
+    } else if url.is_empty() {
+        format!("- {}: {}", o.key, o.outcome)
     } else {
-        browse(&JiraRef { site: o.site.clone(), key: o.key.clone() })
+        format!("- {url}: {}", o.outcome)
     }
 }
 
@@ -511,15 +518,28 @@ pub(crate) fn map_decisions_body(run: &FlowRun, key: &str, decisions: &[MapDecis
     lines.join("\n")
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum MapReplacement {
-    Open(String),
-    Ended { id: String, state: &'static str },
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum MapReplacement {
+    Open { id: String },
+    Ended { id: String, state: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MapReportHandle {
+    pub handle: String,
+    pub to: String,
+    pub at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replacement: Option<MapReplacement>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
 }
 
 fn replacement_note(key: &str, replacement: Option<&MapReplacement>) -> Option<String> {
     match replacement? {
-        MapReplacement::Open(next) => Some(format!(
+        MapReplacement::Open { id: next } => Some(format!(
             "Note: a later flow run ({next}) is currently open for Jira map {key}; check wf.flow.runs() and keep \
              watching {next} instead of closing the map from this earlier report."
         )),
@@ -547,7 +567,7 @@ pub(crate) fn map_finished_body(
         let mut out =
             vec![format!("Flow run {} finished for Jira map {key}: every approved child has an outcome.", run.id())];
         for o in outcomes {
-            out.push(format!("- {}: {}", outcome_key(map_site, o), o.outcome));
+            out.push(outcome_line(map_site, o));
         }
         out
     } else {
@@ -557,7 +577,7 @@ pub(crate) fn map_finished_body(
             run.id()
         )];
         for o in outcomes {
-            out.push(format!("- {}: {}", outcome_key(map_site, o), o.outcome));
+            out.push(outcome_line(map_site, o));
         }
         out
     };
@@ -593,7 +613,7 @@ pub(crate) fn map_cancelled_body(
         run.id()
     )];
     for o in outcomes {
-        lines.push(format!("- {}: {}", outcome_key(map_site, o), o.outcome));
+        lines.push(outcome_line(map_site, o));
     }
     if !excluded.is_empty() {
         lines.push(format!("Other candidates left outside the run: {}.", excluded.join("; ")));
@@ -1228,6 +1248,43 @@ impl Wf {
         };
         let map = ticket_ref(&JiraRef { site, key: graph.key.clone() });
         Ok((graph, map))
+    }
+
+    pub(crate) fn map_report_by_handle(&self, handle: &str) -> Result<Option<crate::store::Message>> {
+        for run in self.flow_runs()? {
+            let Some(map) = run.map() else { continue };
+            let Some(rec) = run.map_report_handles.iter().find(|r| r.handle == handle) else { continue };
+            let body = if let Some(saved) = rec.body.as_ref() {
+                saved.clone()
+            } else {
+                match run.state {
+                    RunState::Done => map_finished_body(
+                        &run,
+                        &map.key,
+                        &run.map_outcomes,
+                        &run.map_excluded,
+                        rec.replacement.as_ref(),
+                    ),
+                    RunState::Cancelled => map_cancelled_body(
+                        &run,
+                        &map.key,
+                        &run.map_outcomes,
+                        &run.map_excluded,
+                        rec.replacement.as_ref(),
+                    ),
+                    _ => continue,
+                }
+            };
+            return Ok(Some(crate::store::Message {
+                handle: rec.handle.clone(),
+                from: BOARD.to_string(),
+                to: rec.to.clone(),
+                kind: "reply".to_string(),
+                body,
+                at: rec.at.clone(),
+            }));
+        }
+        Ok(None)
     }
 
     pub(crate) fn open_map_run(&self, map: &JiraRef) -> Result<Option<String>> {
@@ -1874,6 +1931,7 @@ impl Wf {
                         target_map: target_map.clone(),
                         body,
                         map_terminal_seq: None,
+                        map_report_replacement: None,
                         decision_meta,
                     });
                     let by_child = latest.map_notices.entry(wk).or_default();
@@ -1937,13 +1995,14 @@ impl Wf {
                         return None;
                     }
                     if r.holds() {
-                        Some(MapReplacement::Open(r.id()))
+                        Some(MapReplacement::Open { id: r.id() })
                     } else {
                         let state = match r.state {
                             RunState::Done => "done",
                             RunState::Cancelled => "cancelled",
                             _ => "ended",
-                        };
+                        }
+                        .to_string();
                         Some(MapReplacement::Ended { id: r.id(), state })
                     }
                 });
@@ -1976,6 +2035,7 @@ impl Wf {
                         target_map: target_map.clone(),
                         body: body.clone(),
                         map_terminal_seq: Some(seq),
+                        map_report_replacement: replacement.clone(),
                         decision_meta: None,
                     });
                 }
@@ -2236,6 +2296,7 @@ impl Wf {
             map_outcomes: Vec::new(),
             map_excluded: Vec::new(),
             map_removed: Vec::new(),
+            map_report_handles: Vec::new(),
             slots,
             state: RunState::Active,
             started_at: now.clone(),
