@@ -3572,15 +3572,31 @@ Start run sends `POST /api/flow/runs` with the lane or epic and the slots that
 the preview used. It also stays off when nothing in the preview can run, or
 when `flow.launch` is `off`.
 
-An epic's own ticket opens the same preview. When a ticket launches on an
-issue with open sub-issues, the board raises a card for it once the ticket
-joins, in place of a serial split: "start a flow run over the 2 open
-sub-issues of widgets#10 (1 start now, 1 wait, 0 skipped), or split it into
-serial PRs". **Preview run…** opens the preview above, **start run** starts
-the run with the default slots, and **split serially** goes to the ticket.
-Either way of starting the run answers the card, and the ticket then watches
-the epic while the run launches its sub-issues, as
+An epic's own ticket opens the same preview. When a ticket launches on a
+GitHub issue with open sub-issues, or on a Jira map whose T3 project resolves
+first ([ADR 0078](https://github.com/OttoOps/inspan/blob/main/docs/adr/0078-offer-a-jira-map-run-from-launch.md)),
+the board raises a card for it once the ticket joins, in place of a serial
+split: "start a flow run over the 2 open sub-issues of widgets#10 (1 start
+now, 1 wait, 0 skipped), or split it into serial PRs" (or "over the 2 children
+of PROJ-1" for a Jira map). **Preview run…** opens the preview above,
+**start run** starts the run with the default slots (using the previewed
+membership for a Jira map), and **split serially** declines the run and goes
+to the ticket without starting any children. Either way of starting the run
+answers the card, and the ticket then watches the epic or map while the run
+launches its children, as
 [An epic's own ticket](globals.md#an-epics-own-ticket) describes.
+
+For a Jira map, Launch resolves the T3 project before reading Jira and asks
+for the project whenever routing is unmapped or matches several T3 projects
+with the same title. A mixed-case Jira key and its browse URL lead to the same
+preview, which shows the child count, free slots, what starts now, each
+waiting or skipped child's reason, and Jira links, with no **Opted in** list.
+When Jira only answers in part, the preview explains what is missing and
+offers **Retry**, keeping **Start run** off until the map's membership is read
+in full; **Start run** passes that preview's `membership` fingerprint. A plain
+Jira ticket with no runnable children launches on its usual path, and an
+unreadable Jira ticket still launches as a plain ticket with the reason shown
+in the launch result.
 
 The card's counts date from when it was raised. Once every open sub-issue
 has its own ticket or has closed, a run has nothing left to start: the next
@@ -5288,8 +5304,8 @@ return the updated workflow view.
 | `POST /api/flow/opt-in` `{issue, on}` | Add (`on: true`) or remove (`on: false`) the `flow.optIn.label` label on an open issue in a covered repository, refresh the graph, and return `{ok, issue, on, label, status, error?, permission?, labels, errors, flow, refreshError?}`. `status` is `added`, `removed`, `unchanged` (a repeat toggle, which writes nothing), `refused` (closed, external, running or uncovered, with the reason in `error`) or `error` (GitHub's message in `error`). 400 when `flow.optIn.label` is not set, or on invalid input or unknown keys |
 | `POST /api/flow/bulk` `{action, issues, track?, priority?}` | Apply one action to several issues, each through the same path as its one-issue route. `action` is `addToFlow` or `removeFromFlow` (as `POST /api/flow/opt-in`), `setTrack` with a required `track` or `setPriority` with a required `priority` (as `POST /api/flow/issue`; `null` or an empty string clears), or `launch` (as `POST /api/launch` does for an issue reference). `issues` lists `<owner>/<repo>#<n>` references or GitHub issue URLs, with no count limit beyond the request body limit, so a whole Graph lane fits in one request. Up to four GitHub writes run at a time, and launches run one at a time. `addToFlow` and `removeFromFlow` check every issue against one read of the flow: an issue missing from that read is refused as uncovered, and one whose board ticket opened since is refused as running. One issue failing never stops or undoes the others. After a launch is refused at the [ticket cap](config.md#the-ticket-cap), the next issues are not sent to the launch path while the cap stays full, so the board gets one cap card rather than one per issue. Returns `{ok, action, results, flow, refreshError?}` after one graph refresh. `ok` is true only when every issue succeeded. `results` keeps the request's order, one `{issue, ok, status, error?, permission, launch?}` per issue, where `issue` is the string as sent. `status` is the opt-in status for `addToFlow` and `removeFromFlow`, `updated` for `setTrack` and `setPriority`, `launched` for `launch`, `invalid` for a reference that is not a GitHub issue, and `error` otherwise, with the reason in `error`. 400 for an empty list, the same issue reference listed twice, an unknown action or key, a missing or invalid `track` or `priority`, or `addToFlow` and `removeFromFlow` when `flow.optIn.label` is not set |
 | `GET /api/flow/runs` | `{runs}`, the [flow runs](globals.md#flow-runs) with their progress, as `wf.flow.runs()` returns them; 502 with `error` when GitHub fails |
-| `POST /api/flow/runs/preview` `{lane?, epic?, slots?}` | What `wf.flow.preview` returns: the issues a run over the lane or epic would opt in, start, hold and skip. Changes nothing. A Jira map key or browse URL in `epic` gets a 400: preview a map with `wf.flow.preview`. 400 on invalid input or unknown keys, or when the flow is off or the lane or epic is not in the graph |
-| `POST /api/flow/runs` `{lane?, epic?, slots?}` | Start a run, as `wf.flow.start` does, and return `{run, preview, optIn, pick}`; 400 when `flow.launch` is `off`, nothing can run, or on invalid input |
+| `POST /api/flow/runs/preview` `{lane?, epic?, slots?}` | What `wf.flow.preview` returns: for a GitHub lane or epic, the issues a run would opt in, start, hold and skip; for a Jira map key (any case) or browse URL in `epic`, the `MapPreview` with `target`, `membership`, `verdict`, `read`, `search`, `slots`, `free`, `start`, `wait`, `skipped` and `problems`. Changes nothing. 400 on invalid input or unknown keys, when the flow is off, when the lane or epic is not in the graph, or when a Jira map cannot be read |
+| `POST /api/flow/runs` `{lane?, epic?, slots?, membership?}` | Start a run, as `wf.flow.start` does, and return `{run, preview, optIn, pick}`; a Jira map in `epic` requires `membership` from its preview. 400 when `flow.launch` is `off`, nothing can run, membership is missing or changed, a map was not read in full, or on invalid input |
 | `POST /api/flow/runs/{id}/pause`, `/resume`, `/cancel` | Pause, resume or cancel a run, as `wf.flow.pause`, `wf.flow.resume` and `wf.flow.cancel` do, and return `{run, pick?, optOut?}`; 404 for no such run or action, 400 when the run's state does not allow it |
 | `POST /api/flow/triage` `{}` | Start a read-only scratch thread over open issues and tracked repo files to propose missing `blockedBy`, `parent`, `track`, and `priority` changes; writes nothing to GitHub. Returns the triage view (`{id, status, issueCount, repos, ...}`), 409 if a triage run is already active, or 400 when no open issues exist or unknown keys are sent |
 | `POST /api/flow/triage/{id}/apply` `{changeIds?, all?, replaceParent?}` | Apply user-confirmed triage changes (`all: true` for all pending changes, or explicit `changeIds`) through GitHub mutations, update the triage row, refresh the graph, and return `{ok, applied, alreadySet, failed, results, triage, flow, refreshError?}` (404 for unknown `t<n>`, 400 while still running or on unknown keys/ids) |

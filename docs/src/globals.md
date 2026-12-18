@@ -1251,8 +1251,9 @@ slot. The start asks no agent to read through a Jira connector, so on a site
 the service reaches only that way, a run advances only from answers an agent
 stored in the last five minutes. `wf.flow.pause`, `wf.flow.resume` and
 `wf.flow.cancel` take its `id`, and a cancel adds or removes no label and
-writes nothing to Jira. The board API's run preview and start answer a map
-with a 400.
+writes nothing to Jira. The board API's `POST /api/flow/runs/preview` and
+`POST /api/flow/runs` accept a Jira map in `epic` too
+([ADR 0078](https://github.com/OttoOps/inspan/blob/main/docs/adr/0078-offer-a-jira-map-run-from-launch.md)).
 
 #### A Jira map run in `wf.flow.runs()`
 
@@ -1303,24 +1304,30 @@ until a pick reads the map again, a child with an open ticket shows
 
 #### An epic's own ticket
 
-A ticket on an epic does not take the epic's sub-issues itself. When
-`wf.launchTicket` launches a GitHub issue with open sub-issues, while the flow
-is on and `flow.launch` is not `off`, it previews an epic run first. A flow
+A ticket on an epic or a Jira map does not take its children itself. When
+`wf.launchTicket` launches a GitHub issue with open sub-issues, or a Jira key
+or browse URL whose T3 project resolves unambiguously to one project, while
+the flow is on and `flow.launch` is not `off`, it previews a run first. A flow
 pick and a launch card take the same path, because both launch through
 `wf.launchTicket`.
 
-- With no open run over the epic, the result carries
+- With no open run over the epic or map, the result carries
   `epicRun: { card, preview }`, where `preview` is what
   `wf.flow.preview({ epic })` returns. The brief tells the ticket that the
-  epic runs as a flow run in place of a serial split. Once the ticket joins,
-  the board holds a gate card for it, with `run: { epic }` and the answers
-  "start run" and "split serially", and the ticket's link holds the
-  `epic_run` gate. `card` is the card's id, or `null` while the ticket has
-  not joined yet.
-- "start run" starts the run as `wf.flow.start({ epic })` does, with the
-  default slots. The card's **Preview run…** button opens the board's
-  preview instead, where the slots can change. "split serially" goes to the
-  ticket like any other answer.
+  epic or map runs as a flow run in place of a serial split. Once the ticket
+  joins, the board holds a gate card for it, with `run: { epic }` (plus
+  `site`, `key` and, for a complete read, `membership` on a Jira map) and the
+  answers "start run" and "split serially" (only "split serially" when a Jira
+  map's read was partial), and the ticket's link holds the `epic_run` gate.
+  `card` is the card's id, or `null` while the ticket has not joined yet.
+- "start run" starts the run as `wf.flow.start({ epic, membership? })` does,
+  with the default slots. The card's **Preview run…** button opens the board's
+  preview instead, where the slots can change and a partial Jira read can be
+  retried. "split serially" declines the run, starts no children, and goes to
+  the ticket like any other answer.
+- An unreadable Jira ticket still launches as a plain ticket, with
+  `epicRun: { unread }` carrying the reason. A plain Jira ticket with no
+  runnable children launches as a plain ticket with no `epicRun`.
 - When a fresh preview has nothing to start or wait on (every open sub-issue
   has its own ticket or has closed), the card is closed: by the next flow
   pick, or by "start run", which then throws `nothing to run: ...` with the
