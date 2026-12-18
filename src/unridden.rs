@@ -905,7 +905,8 @@ impl Manager {
             .iter()
             .map(|m| {
                 let installed = self.model_ready(&rec, m);
-                let plan = refused.is_none().then(|| self.plan(&rec, m, &probe));
+                let too_big = refused.is_none().then(|| self.memory_refusal(m, &probe)).flatten();
+                let plan = (refused.is_none() && too_big.is_none()).then(|| self.plan(&rec, m, &probe));
                 UnriddenModel {
                     id: m.id.clone(),
                     name: m.name.clone(),
@@ -923,7 +924,7 @@ impl Manager {
                     sha256: m.artifact.sha256.clone(),
                     hardware: m.hardware(&probe.platform).to_string(),
                     memory: m.memory(&probe.platform),
-                    refused: refused.is_none().then(|| self.memory_refusal(m, &probe)).flatten(),
+                    refused: too_big,
                     installed,
                     active: installed && rec.active.as_deref() == Some(m.id.as_str()),
                 }

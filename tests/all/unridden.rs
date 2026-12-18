@@ -870,6 +870,8 @@ async fn a_mac_short_on_memory_is_steered_to_the_model_that_fits() {
     let why = large.refused.as_deref().unwrap();
     assert!(why.contains("18 GiB") && why.contains("at least 26 GiB") && why.contains("has 24 GiB"), "{why}");
     assert!(why.contains("Install Small instead"), "{why}");
+    assert!(large.downloads.is_empty() && large.required == 0, "a model that can't run offers no install");
+    assert!(!small.downloads.is_empty() && small.required > 0);
     let refused = f.manager.install("large").await.unwrap_err();
     assert!(matches!(&refused, Refused::Unsupported(w) if w == why), "{refused}");
 
