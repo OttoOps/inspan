@@ -191,4 +191,13 @@ describe("panes under the board filter", () => {
     expect(sum("issues")).toBe("1/3");
     expect(sum("needs")).toBe("0/2 None match");
   });
+
+  it("numbers an initiative's asks from the full list when the filter hides one of them", async () => {
+    const { user } = await mount({ cards: [card({ id: "c1", ticket: "th-13", kind: "gate" }), card({ id: "c3", ticket: "th-13", kind: "blocker", text: "Tests fail" })] });
+    const asks = () => [...pane("initiatives").querySelectorAll(".ini-ask")].map((e) => e.textContent);
+    expect(asks()).toEqual(["widgets#13 blocker 1", "widgets#13 decision 2"]);
+    await user.click(screen.getByRole("button", { name: "Card kind filter" }));
+    await user.click(screen.getByRole("checkbox", { name: "gate" }));
+    expect(asks()).toEqual(["widgets#13 decision 2"]);
+  });
 });
