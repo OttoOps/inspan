@@ -168,6 +168,21 @@ describe("Finished pane", () => {
     expect(row.querySelector('[data-ref="card"]')).not.toBeNull();
   });
 
+  it("resolves a card raised in the same second as a settled local answer", async () => {
+    const at = "2026-12-01T10:00:00Z";
+    const asks = [
+      { id: "a5", question: "What needs me?", at, answeredAt: at, thread: "", answer: "1. [[card:b7]]", local: { intent: "needsMe", provider: "typesafe" } },
+      { id: "a6", question: "What waits?", at, answeredAt: at, answer: "Only [[card:b7]]." },
+    ] as unknown as JsonValue[];
+    const cards = [card({ id: "b7", ticket: "th-12", at })];
+    const { user } = await mount(archive({ cards, settled: { ...archive().settled, asks } }));
+    await user.click(screen.getByRole("tab", { name: /^Settled/ }));
+    const rows = within(screen.getByRole("list", { name: "Settled tickets and asks" })).getAllByRole("listitem");
+    const row = (q: string) => rows.find((el) => el.textContent?.includes(q))!;
+    expect(row("What needs me?").querySelector('[data-ref="card"]')).not.toBeNull();
+    expect(row("What waits?").querySelector('[data-ref="card"]')).toBeNull();
+  });
+
   it("reports a failed action and lets it be dismissed", async () => {
     const { api, user } = await mount(archive());
     vi.mocked(api.settleTicket).mockRejectedValueOnce(new Error("ticket is still open"));

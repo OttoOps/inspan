@@ -7964,6 +7964,49 @@ async fn an_epic_watcher_stays_flagged_while_its_run_is_open_and_holds_no_ticket
 }
 
 #[tokio::test]
+async fn a_local_ask_names_an_epic_watcher_as_watching_or_paused_and_never_waiting() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg = Config::from_value(json!({
+        "maxTicketsTotal": 2,
+        "flow": {"repos": [REPO, TOOLS], "optIn": {"label": FLOW}, "maxTickets": 2, "launch": "ask"},
+    }))
+    .unwrap();
+    cfg.typesafe = crate::typesafe::enabled(dir.path());
+    cfg.decisions.ask = true;
+    let h = H::build(Vec::new(), cfg);
+    std::mem::forget(dir);
+    h.github.add_repo(REPO);
+    h.github.add_repo(TOOLS);
+    h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
+    h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
+    let replies = (0..3).map(|_| crate::ask_local::classified("needs_me", "board", 0.97)).collect();
+    let (_mock, base) = crate::typesafe::start(replies).await;
+    h.app.wf.set_typesafe_client(inspan::typesafe::Client::with_endpoint(&base));
+    epic(&h);
+    issue(&h, REPO, 13, &[], 4);
+    result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#10' })").await);
+    let watcher = join_launched(&h, 10).await;
+    let ask = || async { h.app.wf.ask("What needs me?").await.unwrap()["answer"].as_str().unwrap().to_string() };
+    let watching = "[[ticket:acme/widgets#10]] is watching its epic's flow run and doesn't wait on you.";
+    let paused =
+        "[[ticket:acme/widgets#10]] is paused and watching its epic's flow run, which goes on. It doesn't wait on you.";
+
+    let card = run_cards(&h)[0]["id"].as_str().unwrap().to_string();
+    let offered = ask().await;
+    assert!(offered.contains(&format!("[[card:{card}]]")), "{offered}");
+    h.app.wf.answer(&card, "start run").await.unwrap();
+    let launched = h.fake.launched().len();
+    let started = ask().await;
+    result(&h.exec("async () => wf.flow.pause({ run: 'run-1' })").await);
+    h.app.wf.pause_link(&watcher, true).await.unwrap();
+    let held = ask().await;
+
+    assert!(started.ends_with(watching) && !started.contains("decision"), "{started}");
+    assert!(held.ends_with(paused), "{held}");
+    assert_eq!(h.fake.launched().len(), launched, "a local answer launches nothing");
+}
+
+#[tokio::test]
 async fn an_epic_ticket_split_serially_holds_its_slot_though_its_gate_stays_set() {
     let h = flowing(2);
     epic(&h);

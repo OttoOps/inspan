@@ -195,3 +195,11 @@ export const ANSWER_FOLD = 120;
 export function longAnswer(text: string): boolean {
   return text.length > ANSWER_FOLD || text.includes("\n");
 }
+
+const SAME_SECOND_MS = 1000;
+
+export function askRefAt(a: Pick<Ask, "answeredAt" | "at" | "local">): string | null | undefined {
+  const at = a.answeredAt ?? a.at;
+  if (!a.local || !at || Number.isNaN(Date.parse(at))) return at;
+  return new Date(Date.parse(at) + SAME_SECOND_MS - 1).toISOString();
+}

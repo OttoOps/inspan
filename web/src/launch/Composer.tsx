@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent as ReactFocusEvent, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { RefTime } from "../panes/RefChip";
 import type { LaunchItem, LaunchModel, LaunchResult, ModelOverrides } from "../api/board";
-import { asksOf, isClosedAsk, longAnswer, type Ask } from "../panes/activity";
+import { askRefAt, asksOf, isClosedAsk, longAnswer, type Ask } from "../panes/activity";
 import { Mark, type MarkState } from "../panes/Mark";
 import { Markdown } from "../panes/Markdown";
 import { mdBlocks } from "../panes/markdown";
@@ -1026,14 +1026,6 @@ interface LiveAsk extends Ask {
 
 const ASK_ROLE: Record<string, [MarkState, string]> = { answered: ["done", "answered"], running: ["run", "running"], waiting: ["wait", "waiting"] };
 
-const SAME_SECOND_MS = 1000;
-
-function refAt(a: Ask): string | null | undefined {
-  const at = a.answeredAt ?? a.at;
-  if (!a.local || !at || Number.isNaN(Date.parse(at))) return at;
-  return new Date(Date.parse(at) + SAME_SECOND_MS - 1).toISOString();
-}
-
 function AskItem({ a }: { a: LiveAsk }) {
   const store = useBoardStore();
   const [all, setAll] = useState(false);
@@ -1103,7 +1095,7 @@ function AskItem({ a }: { a: LiveAsk }) {
       </div>
       <div ref={box} className={answer ? "aa md" : "aa wait"} title={said || undefined}>
         {answer ? (
-          <RefTime at={refAt(a)}>
+          <RefTime at={askRefAt(a)}>
             <Markdown blocks={mdBlocks(answer, !!a.answerCut)} className="md" />
           </RefTime>
         ) : (

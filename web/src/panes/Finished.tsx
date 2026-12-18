@@ -10,7 +10,7 @@ import type { PaneSummary } from "../layout/registry";
 import { useRowMenu, type MenuSpec } from "../shell/RowMenu";
 import { useBoard, useBoardStore } from "../store/react";
 import type { ArchiveAction, TicketAction } from "../store/store";
-import { canSettleAll, closedAskCount, doneFind, doneTickets, holdList, longAnswer, settledItems, type Ask, type SettledItem, type SettledTicket } from "./activity";
+import { askRefAt, canSettleAll, closedAskCount, doneFind, doneTickets, holdList, longAnswer, settledItems, type Ask, type SettledItem, type SettledTicket } from "./activity";
 import { AGE_TICK_MS, useDeadline, useNow } from "./hooks";
 import { isInspected, useInspector, type InspectTarget } from "./inspect";
 import { lastAt, prChip, type PrChip } from "./issues";
@@ -278,7 +278,7 @@ function AskRow({ a, ctx }: { a: Ask; ctx: Ctx }) {
         onGo={() => ctx.archive(`restoreAsk:${a.id}`, { kind: "restoreAsk", id: a.id }, `Restored the question ${quoted}.`, `Restore the question ${quoted}`)}
       />
       <div className="fin-a" ref={box} title={said || undefined}>
-        {answer ? <RefTime at={a.answeredAt ?? a.at}>
+        {answer ? <RefTime at={askRefAt(a)}>
             <Markdown blocks={mdBlocks(answer, !!a.answerCut)} className="md fin-md" />
           </RefTime> : <p className="meta">no answer</p>}
       </div>

@@ -22,7 +22,7 @@ fn choice(choice: &str, p: f64, all: &[&str]) -> Value {
     json!({ "type": "choice", "choice": choice, "confidence": p, "probabilities": probabilities })
 }
 
-fn classified(intent: &str, scope: &str, p: f64) -> Reply {
+pub(crate) fn classified(intent: &str, scope: &str, p: f64) -> Reply {
     let intents = ["needs_me", "failing_checks", "capacity", "other"];
     let scopes = ["board", "named", "other"];
     Reply::Json(
@@ -179,7 +179,9 @@ async fn failing_checks_come_from_the_forge_read_and_keep_their_own_age_when_a_r
     let fresh = h.app.wf.ask("Which PRs have failing checks?").await.unwrap();
     assert_eq!(
         fresh["answer"],
-        "1 pull request has failing checks:\n1. [[pr:acme/widgets#7]]\nChecks were last read less than a minute ago."
+        "1 pull request has failing checks:\n1. [[pr:acme/widgets#7]]\n\
+         Only required checks count where the base branch requires some.\n\
+         Checks were last read less than a minute ago."
     );
 
     h.github.set_checks("acme/widgets", 7, json!([check_run("test", "SUCCESS")]));
@@ -191,6 +193,7 @@ async fn failing_checks_come_from_the_forge_read_and_keep_their_own_age_when_a_r
     assert_eq!(
         stale["answer"],
         "1 pull request has failing checks:\n1. [[pr:acme/widgets#7]]\n\
+         Only required checks count where the base branch requires some.\n\
          Checks were last read 1h 29m ago, so this may be out of date."
     );
     assert_eq!(launches(&h), 0);
@@ -215,6 +218,8 @@ async fn unsupported_uncertain_failed_or_unresolved_asks_fall_back_once() {
         ),
         ("Show failing PRs and run them again", classified("failing_checks", "board", 0.99), 0),
         ("What needs me outside widgets?", classified("needs_me", "named", 0.95), 1),
+        ("What needs me in widgets or sprockets?", classified("needs_me", "named", 0.95), 1),
+        ("Which PRs have failing checks? Can you run them again?", classified("failing_checks", "board", 0.99), 0),
     ];
     for (question, reply, requests) in cases {
         let (h, mock) = board(true, None, vec![reply]).await;
