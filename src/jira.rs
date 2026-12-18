@@ -1303,6 +1303,22 @@ mod tests {
     }
 
     #[test]
+    fn a_task_list_outside_a_flow_section_keeps_its_directives() {
+        let task = |state: &str, text: &str| json!({"type": "taskItem", "attrs": {"state": state}, "content": [{"type": "text", "text": text}]});
+        let doc = json!({"type": "doc", "content": [
+            {"type": "taskList", "content": [task("TODO", "Part of PROJ-1"), task("DONE", "Blocked by: PROJ-2")]}
+        ]});
+        let text = adf_text(&doc);
+        assert_eq!(text, "- [ ] Part of PROJ-1\n- [x] Blocked by: PROJ-2");
+        let body = crate::jira_flow_body::parse_jira_body("jira.example.com/jira", &text);
+        let keys = |refs: &[JiraRef]| refs.iter().map(|r| r.key.clone()).collect::<Vec<_>>();
+        assert_eq!(
+            (keys(&body.parents), keys(&body.blockers), body.unresolved.len()),
+            (vec!["PROJ-1".into()], vec!["PROJ-2".into()], 0)
+        );
+    }
+
+    #[test]
     fn cuts_text_on_a_char_boundary() {
         assert_eq!(cut_text("héllo".into(), 2), ("h".into(), true));
         assert_eq!(cut_text("hi".into(), 2), ("hi".into(), false));
