@@ -290,6 +290,7 @@ struct Pass {
     actions: Vec<String>,
     woken: Vec<String>,
     claimed: Option<HashSet<(String, u64)>>,
+    loose_cache: crate::loose_action::LooseReconcileCache,
 }
 
 struct OpenOutcome {
@@ -722,8 +723,8 @@ impl Wf {
             o
         };
         self.name_workers(t, &o).await?;
-        let loose_elig = if t.loose_only() && o.state == State::Open && crate::loose_action::has_loose_cause(&o) {
-            Some(self.loose_fix_eligibility(&t.repo, t.number, &o).await)
+        let loose_elig = if self.loose_needs_eligibility(t, &o, pass)? {
+            Some(Box::pin(self.loose_fix_eligibility_cached(&t.repo, t.number, &o, &mut pass.loose_cache)).await)
         } else {
             None
         };
@@ -1855,6 +1856,47 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
     /// Raise one report card per head and cause for a loose pull request that conflicts with its
     /// base, fails a check that counts or has review threads its base requires resolved, and
     /// resolve it once a read shows the cause cleared, the head moved or the row ended. A loose pull request gets no merge gate and no merge card.
+    fn loose_needs_eligibility(&self, t: &Tracked, o: &Change, pass: &mut Pass) -> Result<bool> {
+        if !t.loose_only() || o.state != State::Open || !crate::loose_action::has_loose_cause(o) {
+            return Ok(false);
+        }
+        let Some(row) = self.store.loose_pr_get(&t.repo, t.number)?.filter(|l| l.ended_at.is_none()) else {
+            return Ok(false);
+        };
+        if t.owned || self.claimed_this_pass(t, pass)? {
+            return Ok(false);
+        }
+        if row.head.as_deref().is_some_and(|h| !crate::wf_pr::same_head(h, &o.head)) {
+            return Ok(false);
+        }
+        if self.loose_ticket(&row)?.is_some() {
+            return Ok(false);
+        }
+        let conflict = o.merge_state == "DIRTY";
+        let failing = checks(o) == Some("failing");
+        let threads = o.blocking_threads.is_some_and(|n| n > 0);
+        let open = self.cards()?;
+        let free = crate::wf::waiting_ids().len().saturating_sub(open.len());
+        let loose_count = open.iter().filter(|c| loose_card(c)).count();
+        let has_room = loose_count < LOOSE_CARDS_MAX && free > LOOSE_CARDS_LEAVE_FREE;
+        let at_head = |c: &Card| {
+            c.pr.as_ref().and_then(|p| p.head.as_deref()).is_some_and(|h| crate::wf_pr::same_head(h, &o.head))
+        };
+        for (key, active) in [("conflict", conflict), ("checks", failing), ("threads", threads)] {
+            if !active {
+                continue;
+            }
+            if open.iter().any(|c| loose_cause(c) == Some(key) && Self::card_of(c, t) && at_head(c)) {
+                return Ok(true);
+            }
+            let event = format!("loose-{key}:{}", o.head.to_ascii_lowercase());
+            if has_room && !self.store.pr_event_seen(&t.repo, t.number, &event, BOARD)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     fn loose_cards(
         &self,
         t: &Tracked,

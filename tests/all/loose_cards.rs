@@ -1743,3 +1743,102 @@ async fn loose_pr_action_handles_port_mismatch_unavailable_refs_waiting_ready_an
         assert!(pr_cards(&h).is_empty());
     }
 }
+
+#[tokio::test]
+async fn loose_pr_action_handles_head_move_recovery_ambiguous_projects_rootless_project_and_overseer_params() {
+    // 1. Head moves after launch before linking succeeds -> reuses existing thread and sends new-head prompt (H2).
+    {
+        let h = H::new();
+        bind_project(&h, "proj-widgets", "/repos/widgets", REPO);
+        report_issue(&h, SOLO).await;
+        h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
+        h.github.set_pr(REPO, 7, authored_pr(HEAD, "DIRTY", "feat/fix-7", board_user_author()));
+        board_pass(&h, 1).await;
+        let c1 = pr_cards(&h).pop().unwrap();
+
+        // Launch succeeds, permanent link_pull_request refusal keeps thread_id and pauses background recovery.
+        h.fake.fault(inspan::fake::Rule::on("link_pull_request").fail(inspan::fake::Failure::refused("cannot link")));
+        let _ = h.app.wf.answer_at(&c1.id, "Rebase & resolve", &CardRef::default()).await.unwrap_err();
+        assert_eq!(h.fake.launched().len(), 1);
+
+        // The launched thread pushes a new head that now has a failing required check.
+        h.fake.clear_faults_on("link_pull_request");
+        let mut pr_new = authored_pr(REBASED, "CLEAN", "feat/fix-7", board_user_author());
+        let mut failed_check = check_run("cargo-test", "FAILURE");
+        failed_check["isRequired"] = json!(true);
+        pr_new["commits"] = json!({"nodes": [{"commit": {"oid": REBASED, "statusCheckRollup": {"contexts": {
+            "pageInfo": {"hasNextPage": false},
+            "nodes": [failed_check]
+        }}}}]});
+        h.github.set_pr(REPO, 7, pr_new);
+        board_pass(&h, 5).await;
+        let c2 = pr_cards(&h).pop().unwrap();
+        assert_eq!(c2.loose_pr.as_ref().unwrap().head, REBASED);
+
+        // Clicking Fix checks on the new head reuses launch:1 instead of launching a second thread.
+        let out = h.app.wf.answer_at(&c2.id, "Fix checks", &CardRef::default()).await.unwrap();
+        assert_eq!(out["threadId"], json!("launch:1"));
+        assert_eq!(h.fake.launched().len(), 1, "must reuse existing thread even after head moved");
+        assert!(
+            h.fake.sent().iter().any(|m| {
+                m["threadId"] == "launch:1" && m["message"].as_str().unwrap_or("").contains(&REBASED[..7])
+            }),
+            "must send new-head instructions to recovered thread: {:?}",
+            h.fake.sent()
+        );
+
+        // Verify finalized link uses overseer -> ticket parent_role and deadlines (M1).
+        let ln = h.app.store.link_get("launch:1").unwrap().unwrap();
+        assert_eq!(ln.parent_role.as_deref(), Some("overseer"));
+        assert_eq!(ln.params.down, 75);
+        assert_eq!(ln.params.stall, 480);
+    }
+
+    // 2. Two active T3 projects sharing the same origin URL are rejected as ambiguous (H3).
+    {
+        let h = H::new();
+        h.fake.set_projects(vec![
+            project_json("proj-widgets-a", "/repos/widgets-a"),
+            project_json("proj-widgets-b", "/repos/widgets-b"),
+        ]);
+        h.remotes.set("/repos/widgets-a", &format!("https://github.com/{REPO}.git"));
+        h.remotes.set("/repos/widgets-b", &format!("https://github.com/{REPO}.git"));
+        report_issue(&h, SOLO).await;
+        h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
+        h.github.set_pr(REPO, 7, authored_pr(HEAD, "DIRTY", "feat/fix-7", board_user_author()));
+        board_pass(&h, 1).await;
+        let c = pr_cards(&h).pop().unwrap();
+        assert!(c.options.is_empty());
+        assert!(
+            c.loose_pr.as_ref().unwrap().reason.as_deref().unwrap_or_default().contains("Multiple T3 projects"),
+            "{:?}",
+            c.loose_pr
+        );
+    }
+
+    // 3. Rootless project matched via repositoryIdentity fails closed (H4).
+    {
+        let h = H::new();
+        h.fake.set_projects(vec![json!({
+            "id": "proj-rootless",
+            "title": "widgets",
+            "repositoryIdentity": {
+                "canonicalKey": format!("github.com/{REPO}"),
+                "provider": "github",
+                "owner": "acme",
+                "name": "widgets"
+            }
+        })]);
+        report_issue(&h, SOLO).await;
+        h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
+        h.github.set_pr(REPO, 7, authored_pr(HEAD, "DIRTY", "feat/fix-7", board_user_author()));
+        board_pass(&h, 1).await;
+        let c = pr_cards(&h).pop().unwrap();
+        assert!(c.options.is_empty());
+        assert!(
+            c.loose_pr.as_ref().unwrap().reason.as_deref().unwrap_or_default().contains("no workspace root"),
+            "{:?}",
+            c.loose_pr
+        );
+    }
+}
