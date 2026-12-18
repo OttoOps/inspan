@@ -850,6 +850,7 @@ function LaunchedRow({ r }: { r: LaunchResult }) {
   const tail = who || rest ? ` (${who}${who && rest ? " · " : ""}${rest}${r.modelSource ? `, ${sourceLabel(r.modelSource)}` : ""})` : "";
   const link = safeUrl(r.link);
   const label = r.label ?? r.issue;
+  const unread = r.epicRun?.unread?.trim();
   return (
     <li className="good">
       <span>{`Launched ${label}${r.resolved ? ` from ${r.issue}` : ""}${tail}`}</span>
@@ -861,6 +862,7 @@ function LaunchedRow({ r }: { r: LaunchResult }) {
           </ThreadLink>
         </>
       ) : null}
+      {unread ? <span className="lpair">{`Launched as a plain ticket; could not read Jira map (${unread}).`}</span> : null}
     </li>
   );
 }

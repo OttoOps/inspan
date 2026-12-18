@@ -255,7 +255,7 @@ async fn a_jira_map_preview_trusts_only_complete_reads_for_status_and_blockers()
 }
 
 #[tokio::test]
-async fn a_jira_map_preview_asks_no_agent_to_read_and_the_board_api_refuses_a_map() {
+async fn a_jira_map_preview_asks_no_agent_to_read_and_the_board_api_previews_mixed_case_and_urls() {
     let cfg = Config::from_value(json!({
         "flow": { "maxTickets": 2, "launch": "ask" },
         "trackers": { "jira": { "PROJ": { "project": "p-widgets", "site": SITE } } }
@@ -269,9 +269,31 @@ async fn a_jira_map_preview_asks_no_agent_to_read_and_the_board_api_refuses_a_ma
     assert!(h.sent().iter().all(|m| !m["message"].as_str().unwrap_or_default().contains("Jira")), "{:?}", h.sent());
 
     let h = mapping(json!({ "maxTickets": 2, "launch": "ask" }));
+    map(&h, &["PROJ-2", "PROJ-3"]);
+    child(&h, "PROJ-2", &[]);
+    child(&h, "PROJ-3", &["PROJ-2"]);
     let s = crate::board::start(h).await;
     let csrf = s.csrf();
-    let refused = s.post("/api/flow/runs/preview", json!({ "epic": "PROJ-1" }), Some(&csrf), Some(&s.base)).await;
-    assert_eq!(refused.status(), 400);
-    assert!(refused.text().await.unwrap().contains("wf.flow.preview"));
+    let by_mixed =
+        s.post("/api/flow/runs/preview", json!({ "epic": "PrOj-1", "slots": 2 }), Some(&csrf), Some(&s.base)).await;
+    assert_eq!(by_mixed.status(), 200);
+    let p1: Value = by_mixed.json().await.unwrap();
+    let by_url = s
+        .post(
+            "/api/flow/runs/preview",
+            json!({ "epic": format!("{BASE}/browse/proj-1"), "slots": 2 }),
+            Some(&csrf),
+            Some(&s.base),
+        )
+        .await;
+    assert_eq!(by_url.status(), 200);
+    let p2: Value = by_url.json().await.unwrap();
+    assert_eq!(p1["target"], p2["target"]);
+    assert_eq!(p1["membership"], p2["membership"]);
+    assert_eq!(p1["start"], p2["start"]);
+    assert_eq!(p1["wait"], p2["wait"]);
+    assert_eq!(p1["skipped"], p2["skipped"]);
+    assert_eq!((&p1["slots"], &p1["free"], &p1["verdict"]), (&json!(2), &json!(2), &json!("complete")), "{p1:#}");
+    assert_eq!(keys(&p1["start"]), ["PROJ-2"]);
+    assert_eq!(keys(&p1["wait"]), ["PROJ-3"]);
 }

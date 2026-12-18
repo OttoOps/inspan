@@ -5,6 +5,8 @@ import { cardInstance, cardKey, decisionOf as decisionSeq } from "../api/board";
 import type { BoardState } from "../api/generated/BoardState";
 import type { CardAsk } from "../api/generated/CardAsk";
 import type { PlacedCard } from "../api/generated/PlacedCard";
+import type { RunCard } from "../api/generated/RunCard";
+import type { RunTarget } from "../api/generated/RunTarget";
 import { DEFAULT_UNDO_SECS } from "../api/undo";
 import { dockSpan, offDock, watchClips } from "../layout/dock";
 import { Icon, type IconName } from "../layout/icons";
@@ -719,6 +721,16 @@ function usePinnedNext(pane: { current: HTMLElement | null }, enabled: boolean):
   return on;
 }
 
+function runTarget(run: RunCard): RunTarget {
+  return run.site && run.key ? { kind: "map", site: run.site, key: run.key } : { kind: "epic", epic: run.epic };
+}
+
+function runAria(run: RunCard, label: string | null | undefined): string {
+  return run.site && run.key
+    ? `Preview the run over ${label || run.key}'s children`
+    : `Preview the run over ${label || "the epic"}'s sub-issues`;
+}
+
 function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now, announce, openFull, acts, held, onMenu, stale = false, group = null }: TileProps) {
   const store = useBoardStore();
   const dict = useOptionalDictation();
@@ -1071,7 +1083,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
         ? { key: `opt:${o}`, label: o, icon: "open", aria: `${o}, ${name}`, href: link }
         : { key: `opt:${o}`, label: o, icon: "reply", aria: `${o}, reply to ${name}`, disabled: blocked, onSelect: () => start("answer", o) },
     ),
-    ...(runOver && card.run ? [{ key: "run", label: "Preview run…", icon: "runs" as const, aria: `Preview the run over ${card.label || "the epic"}'s sub-issues`, disabled: blocked, onSelect: (from: HTMLElement) => card.run && openRun({ kind: "epic", epic: card.run.epic }, from) }] : []),
+    ...(runOver && card.run ? [{ key: "run", label: "Preview run…", icon: "runs" as const, aria: runAria(card.run, card.label), disabled: blocked, onSelect: (from: HTMLElement) => card.run && openRun(runTarget(card.run), from) }] : []),
     { key: "full", label: "Full message", icon: "message", aria: `Full message for ${name}`, disabled: stale, onSelect: (from) => openFull(card, from) },
     ...(review ? [{ key: "review", label: review.text, icon: "prs" as const, aria: `${review.text} for ${name}`, href: review.href }] : []),
     ...(link ? [{ key: "thread", label: threadText, icon: "open" as const, aria: threadName, href: link }] : []),
@@ -1222,10 +1234,10 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
                 type="button"
                 className={`nc-btn nc-quiet${runOver ? " nc-over" : ""}`}
                 data-part="runbtn"
-                aria-label={`Preview the run over ${card.label || "the epic"}'s sub-issues`}
+                aria-label={runAria(card.run, card.label)}
                 aria-disabled={blocked ? "true" : undefined}
                 onClick={(e) => {
-                  if (!blocked && card.run) openRun({ kind: "epic", epic: card.run.epic }, e.currentTarget);
+                  if (!blocked && card.run) openRun(runTarget(card.run), e.currentTarget);
                 }}
               >
                 Preview run…

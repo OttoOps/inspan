@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::board::{
-    LaunchArgs, Origin, ProjectGithubRepo, Remote, identity_repo, parse_issue, parse_remote, pick_project,
-    project_identity_github_repo, random_id,
+    Issue, LaunchArgs, Origin, ProjectGithubRepo, ProjectMatch, Remote, identity_repo, parse_issue, parse_remote,
+    pick_projects, project_identity_github_repo, random_id,
 };
 use crate::config::TrackersConfig;
 use crate::flow_triage::extract_json_object;
@@ -134,6 +134,32 @@ fn project_name(project: &Value) -> String {
         .to_string()
 }
 
+fn disambiguate_options(options: &mut [LaunchOption]) {
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for o in options.iter() {
+        *counts.entry(o.title.to_ascii_lowercase()).or_default() += 1;
+    }
+    for o in options.iter_mut() {
+        if counts.get(&o.title.to_ascii_lowercase()).copied().unwrap_or(0) > 1
+            && !o.title.eq_ignore_ascii_case(&o.project)
+        {
+            o.title = format!("{} ({})", o.title, o.project);
+        }
+    }
+}
+
+fn jira_options(projects: &[Value], slug: &str) -> Vec<LaunchOption> {
+    let mut options: Vec<LaunchOption> = projects
+        .iter()
+        .filter_map(|p| {
+            let project = p["id"].as_str().filter(|id| !id.is_empty())?.to_string();
+            Some(LaunchOption { project, title: project_name(p), issue: slug.to_string() })
+        })
+        .collect();
+    disambiguate_options(&mut options);
+    options
+}
+
 impl Wf {
     async fn project_remote(&self, project: &Value) -> Option<ProjectRemote> {
         if let Some(root) = project["workspaceRoot"].as_str()
@@ -160,11 +186,11 @@ impl Wf {
                 matched.insert(id, (project_name(p), remote.map(|r| issue_ref(&r, n))));
             }
         }
-        if let Some((key, target)) = self.config().trackers.jira_project(name)
-            && let Some(p) = pick_project(projects, target)
-        {
-            let id = p["id"].as_str().unwrap_or_default().to_string();
-            matched.insert(id, (project_name(&p), Some(format!("{}-{n}", key.to_ascii_uppercase()))));
+        if let Some((key, target)) = self.config().trackers.jira_project(name) {
+            for p in pick_projects(projects, target) {
+                let id = p["id"].as_str().unwrap_or_default().to_string();
+                matched.insert(id, (project_name(&p), Some(format!("{}-{n}", key.to_ascii_uppercase()))));
+            }
         }
         Ok(matched.into_iter().map(|(id, (title, issue))| (id, title, issue)).collect())
     }
@@ -179,13 +205,57 @@ impl Wf {
             }
         }
         for (key, target) in self.config().trackers.jira_projects() {
-            if let Some(p) = pick_project(projects.clone(), target) {
+            for p in pick_projects(projects.clone(), target) {
                 let project = p["id"].as_str().unwrap_or_default().to_string();
                 let issue = format!("{}-{n}", key.to_ascii_uppercase());
                 options.push(LaunchOption { project, title: project_name(&p), issue });
             }
         }
         Ok(options)
+    }
+
+    pub async fn resolve_jira_launch(
+        &self,
+        issue: &Issue,
+        wanted: Option<&str>,
+        answer: Option<&str>,
+    ) -> Result<LaunchLine> {
+        let answer = answer.map(str::trim).filter(|a| !a.is_empty());
+        let slug = issue.slug();
+        let label = issue.label();
+        let (question, mut options) = match self.find_project(issue, wanted).await? {
+            ProjectMatch::Found(p) => {
+                let project = p["id"].as_str().unwrap_or_default().to_string();
+                return Ok(LaunchLine::Resolved { issue: slug, project });
+            }
+            ProjectMatch::Ambiguous { wanted, projects, .. } => (
+                format!("{wanted:?} matches several T3 projects. Which one is {label} in?"),
+                jira_options(&projects, &slug),
+            ),
+            ProjectMatch::Missing => {
+                let projects = self.projects().await?;
+                if projects.is_empty() {
+                    return Ok(LaunchLine::Unresolved("no active T3 projects found".into()));
+                }
+                (format!("Which project is {label} in?"), jira_options(&projects, &slug))
+            }
+            ProjectMatch::OriginUnavailable => {
+                return Ok(LaunchLine::Unresolved(
+                    "verifying a T3 project's git repository failed, so retry once it responds".into(),
+                ));
+            }
+        };
+        if let Some(reply) = answer {
+            let mut narrowed: Vec<LaunchOption> = options.iter().filter(|o| option_named(o, reply)).cloned().collect();
+            if narrowed.len() == 1 {
+                let o = narrowed.remove(0);
+                return Ok(LaunchLine::Resolved { issue: o.issue, project: o.project });
+            }
+            if !narrowed.is_empty() {
+                options = narrowed;
+            }
+        }
+        Ok(LaunchLine::Clarify { question, options })
     }
 
     async fn any_project(&self, n: u64, answer: Option<&str>) -> Result<LaunchLine> {

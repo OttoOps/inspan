@@ -6,6 +6,7 @@ import type { ContextDeleted } from "./generated/ContextDeleted";
 import type { ContextSaved } from "./generated/ContextSaved";
 import type { FlowView } from "./generated/FlowView";
 import type { LaunchOverrides } from "./generated/LaunchOverrides";
+import type { MapPreview } from "./generated/MapPreview";
 import type { PlacedCard } from "./generated/PlacedCard";
 import type { Saved } from "./generated/Saved";
 import type { SettingsBody } from "./generated/SettingsBody";
@@ -177,7 +178,7 @@ export interface OptInReply extends FlowReply {
   permission?: boolean;
 }
 
-export type RunAsk = ({ lane: string } | { epic: string }) & { slots: number };
+export type RunAsk = ({ lane: string } | { epic: string; membership?: string }) & { slots: number };
 
 export type GraphRunTarget = Exclude<RunTarget, { kind: "map" }>;
 
@@ -191,11 +192,18 @@ export interface RunPreview {
   skipped: RunEntry[];
 }
 
+export type FlowRunPreview = RunPreview | MapPreview;
+
+export function isMapPreview(p: FlowRunPreview): p is MapPreview {
+  return p.target?.kind === "jiraMap" || "membership" in p;
+}
+
 export interface RunStartReply {
-  run?: { id?: string; members?: unknown[] } | null;
+  run?: { id?: string; members?: unknown[]; jira?: unknown[] } | null;
   optIn?: { issue?: string; status?: string; error?: string | null }[] | null;
-  preview?: RunPreview | null;
+  preview?: FlowRunPreview | null;
   pick?: unknown;
+  reused?: boolean;
 }
 
 export interface ModelChoice {
@@ -304,6 +312,7 @@ export interface Launched {
   resolved?: string | null;
   resolution?: string | null;
   clientRequestId?: string | null;
+  epicRun?: { card?: string | null; preview?: unknown; run?: string | null; unread?: string | null } | null;
 }
 
 export interface LaunchResult extends Launched {
@@ -347,7 +356,7 @@ export interface BoardApi {
   editIssue(edit: IssueEdit): Promise<IssueEditReply>;
   optIn(issue: string, on: boolean): Promise<OptInReply>;
   bulkFlow(args: BulkFlowArgs): Promise<BulkFlowResponse>;
-  runPreview(ask: RunAsk): Promise<RunPreview>;
+  runPreview(ask: RunAsk): Promise<FlowRunPreview>;
   runStart(ask: RunAsk): Promise<RunStartReply>;
   answerCard(card: PlacedCard, reply: CardReply): Promise<unknown>;
   discussCard(card: PlacedCard, reply: CardReply): Promise<unknown>;
@@ -416,7 +425,7 @@ export function createBoardApi(http: HttpClient): BoardApi {
     editIssue: (edit) => http.request<IssueEditReply>("POST", "/api/flow/issue", { body: edit }),
     optIn: (issue, on) => http.request<OptInReply>("POST", "/api/flow/opt-in", { body: { issue, on } }),
     bulkFlow: (args) => http.request<BulkFlowResponse>("POST", "/api/flow/bulk", { body: args }),
-    runPreview: (ask) => http.request<RunPreview>("POST", "/api/flow/runs/preview", { body: ask }),
+    runPreview: (ask) => http.request<FlowRunPreview>("POST", "/api/flow/runs/preview", { body: ask }),
     runStart: (ask) => http.request<RunStartReply>("POST", "/api/flow/runs", { body: ask }),
     answerCard: (card, reply) =>
       http.request("POST", cardPath(card.id, "answer"), { body: { text: reply.text, at: card.at, token: card.token } }),

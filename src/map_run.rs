@@ -11,13 +11,13 @@ use crate::board::{BOARD, CONFIG_MOVED, LaunchArgs, LaunchSteps, Own, Prelaunch,
 use crate::config::{FlowConfig, Launch};
 use crate::flow::FlowView;
 use crate::flow_run::{
-    FlowRun, KEEP_FINISHED, RUN_CONFLICT_WHY, RUN_DONE, RUN_READY, RUN_RUNNING, RUN_SKIPPED, RUN_START, RunState,
-    RunTarget, RunView, plan_active_runs, tally,
+    EpicLaunch, FlowRun, KEEP_FINISHED, RUN_CONFLICT_WHY, RUN_DONE, RUN_READY, RUN_RUNNING, RUN_SKIPPED, RUN_START,
+    RunCard, RunState, RunTarget, RunView, START_RUN, plan_active_runs, tally,
 };
-use crate::jira::{JiraRef, Verdict};
-use crate::jira_map::{Evidence, JiraMapGraph, MapChild, Reading, named_blockers, names_only_parent};
+use crate::jira::{JiraRef, Resolved, Verdict};
+use crate::jira_map::{Evidence, JiraMapGraph, MapChild, Problem, Reading, named_blockers, names_only_parent};
 use crate::map_preview::{
-    MapEntry, MapInputs, MapPlan, Snapshot, browse, map_preview_of, membership, plan_map, ticket_ref,
+    MapEntry, MapInputs, MapPlan, MapPreview, Snapshot, browse, map_preview_of, membership, plan_map, ticket_ref,
 };
 use crate::store::{Link, Pending};
 use crate::wf::Wf;
@@ -252,6 +252,70 @@ fn settled(run: &FlowRun, plan: &MapPlan, graph: &JiraMapGraph) -> bool {
         .collect();
     let children: HashSet<JiraRef> = graph.children.iter().map(|c| MapMember::of(c).id()).collect();
     run.jira.iter().map(MapMember::id).filter(|id| children.contains(id)).all(|id| closed.contains(&id))
+}
+
+pub(crate) fn map_incomplete_why(p: &MapPreview) -> String {
+    let mut parts = Vec::new();
+    let gaps =
+        |r: &Reading| r.gaps.iter().map(|g| format!("{} {}", g.field, g.why.word())).collect::<Vec<_>>().join(", ");
+    if p.read.verdict != Verdict::Complete || !p.read.gaps.is_empty() {
+        let why = p
+            .read
+            .detail
+            .clone()
+            .filter(|d| !d.trim().is_empty())
+            .or_else(|| {
+                let g = gaps(&p.read);
+                (!g.is_empty()).then(|| format!("Jira left {g}"))
+            })
+            .unwrap_or_else(|| format!("read was {:?}", p.read.verdict).to_ascii_lowercase());
+        parts.push(format!("{} read incomplete: {why}", p.target.key));
+    }
+    if let Some(s) = &p.search
+        && (s.verdict != Verdict::Complete || !s.gaps.is_empty())
+    {
+        let why = s
+            .detail
+            .clone()
+            .filter(|d| !d.trim().is_empty())
+            .or_else(|| {
+                let g = gaps(s);
+                (!g.is_empty()).then(|| format!("Jira left {g}"))
+            })
+            .unwrap_or_else(|| "backlink search did not complete".to_string());
+        parts.push(format!("backlink search incomplete: {why}"));
+    }
+    if let Some(detail) = p.detail.as_deref().filter(|d| !d.trim().is_empty()) {
+        parts.push(detail.to_string());
+    }
+    for d in p.problems.iter().filter(|d| d.kind == Problem::Unreadable) {
+        parts.push(d.detail.clone());
+    }
+    if parts.is_empty() {
+        format!(
+            "Jira returned a {} answer",
+            match p.verdict {
+                Verdict::Partial => "partial",
+                Verdict::Stale => "stale",
+                Verdict::Inaccessible => "failed",
+                Verdict::Complete => "complete",
+            }
+        )
+    } else {
+        parts.join("; ")
+    }
+}
+
+fn map_started_body(run: &FlowRun, key: &str) -> String {
+    let keys: Vec<&str> = run.jira.iter().map(|m| m.key.as_str()).collect();
+    let word = if run.jira.len() == 1 { "child" } else { "children" };
+    format!(
+        "Flow run {} started for Jira map {key} over {} {word}: {}. Each one launches as its own board ticket once \
+         its blockers are done in Jira, so take none of them yourself. Stay on as the map's watcher.",
+        run.id(),
+        run.jira.len(),
+        keys.join(", ")
+    )
 }
 
 fn read_in_full(graph: &JiraMapGraph, map: &JiraRef) -> Result<()> {
@@ -525,16 +589,89 @@ impl Wf {
         Ok((graph, map))
     }
 
+    pub(crate) fn open_map_run(&self, map: &JiraRef) -> Result<Option<String>> {
+        let runs = self.flow_runs()?;
+        Ok(runs.into_iter().find(|r| r.holds() && r.map().as_ref() == Some(map)).map(|r| r.id()))
+    }
+
+    pub(crate) async fn map_launch(&self, raw: &str, own: Own<'_>) -> Option<EpicLaunch> {
+        let cfg = self.epic_flow()?;
+        let target = match crate::jira::resolve(raw, &self.config().trackers) {
+            Ok(Resolved::Found(t)) => t,
+            Ok(Resolved::Unmapped { detail, .. }) => return Some(EpicLaunch::MapUnread(detail)),
+            Err(e) => return Some(EpicLaunch::MapUnread(format!("{e:#}"))),
+        };
+        let map = ticket_ref(&target.id);
+        match self.open_map_run(&map) {
+            Ok(Some(run)) => return Some(EpicLaunch::Running(run)),
+            Ok(None) => {}
+            Err(e) => {
+                tracing::warn!("flow: reading the runs for Jira map {} failed: {e:#}", map.key);
+                return None;
+            }
+        }
+        let (graph, map) = match self.read_map(&target.url).await {
+            Ok(read) => read,
+            Err(e) => return Some(EpicLaunch::MapUnread(format!("{e:#}"))),
+        };
+        let _pick = self.flow_lock.lock().await;
+        let runs = match self.flow_runs() {
+            Ok(runs) => runs,
+            Err(e) => {
+                tracing::warn!("flow: reading the runs for Jira map {} failed: {e:#}", map.key);
+                return None;
+            }
+        };
+        if let Some(run) = runs.iter().find(|r| r.holds() && r.map().as_ref() == Some(&map)) {
+            return Some(EpicLaunch::Running(run.id()));
+        }
+        let slots = match self.run_slots(&cfg, None) {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::warn!("flow: sizing slots for Jira map {} failed: {e:#}", map.key);
+                return None;
+            }
+        };
+        let (open_links, pending) = match self.store.open_links_and_pending() {
+            Ok(pair) => pair,
+            Err(e) => {
+                tracing::warn!("flow: reading board links for Jira map {} failed: {e:#}", map.key);
+                return None;
+            }
+        };
+        let cap_free = match self.map_cap_free(&map, &runs, &open_links, &pending, own).await {
+            Ok(n) => n,
+            Err(e) => {
+                tracing::warn!("flow: checking free slots for Jira map {} failed: {e:#}", map.key);
+                return None;
+            }
+        };
+        let snapshot = Snapshot { runs: &runs, open_links: &open_links, pending: &pending };
+        let (plan, free) = self.plan_map_in(&graph, None, slots, cap_free, &snapshot, cfg.serialize_file_conflicts);
+        let complete = read_in_full(&graph, &map).is_ok();
+        let preview = map_preview_of(graph, map, slots, free, plan);
+        if !preview.start.is_empty() || !preview.wait.is_empty() {
+            Some(EpicLaunch::MapOffer { preview: Box::new(preview), complete })
+        } else if !complete && (!preview.skipped.is_empty() || !preview.problems.is_empty()) {
+            Some(EpicLaunch::MapOffer { preview: Box::new(preview), complete: false })
+        } else if !complete {
+            Some(EpicLaunch::MapUnread(map_incomplete_why(&preview)))
+        } else {
+            None
+        }
+    }
+
     pub(crate) async fn map_cap_free(
         &self,
         map: &JiraRef,
         runs: &[FlowRun],
         open_links: &[Link],
         pending: &[Pending],
+        own: Own<'_>,
     ) -> Result<usize> {
         let mut watch = self.run_watch()?;
         watch.maps.insert(map.clone());
-        let counts = self.slot_counts_in(Own::default(), &watch, open_links, pending)?;
+        let counts = self.slot_counts_in(own, &watch, open_links, pending)?;
         let mut cap_free = Self::room_left(&self.config(), &counts);
         if runs.iter().any(|r| r.state == RunState::Active && r.map().is_none()) {
             let view = self.flow_view_on(open_links, pending).await?;
@@ -567,7 +704,67 @@ impl Wf {
         (plan_map(graph, inputs), room)
     }
 
-    pub(crate) async fn map_start(&self, raw: &str, slots: Option<usize>, approved: Option<&str>) -> Result<Value> {
+    fn run_card_is_map(&self, rc: &RunCard, map: &JiraRef) -> bool {
+        match (&rc.site, &rc.key) {
+            (Some(site), Some(key)) => ticket_ref(&JiraRef { site: site.clone(), key: key.clone() }) == *map,
+            _ => self.jira_ticket(&rc.epic).as_ref() == Some(map),
+        }
+    }
+
+    async fn tell_map_started(&self, run: &FlowRun, reused: bool) -> Result<Vec<String>> {
+        let Some(map) = run.map() else { return Ok(Vec::new()) };
+        let _g = self.lock.lock().await;
+        let note = format!("answered: {START_RUN} ({})", run.id());
+        let cards: Vec<_> = self
+            .cards()?
+            .into_iter()
+            .filter(|c| c.run.as_ref().is_some_and(|rc| self.run_card_is_map(rc, &map)))
+            .collect();
+        let mut tickets: Vec<String> = Vec::new();
+        for c in &cards {
+            self.store.waiting_resolve_seq(BOARD, c.seq, Some(&note), &self.now())?;
+            if let Some(t) = &c.ticket
+                && self.store.link_get(t)?.is_some_and(|l| !l.closed && l.parent == BOARD)
+                && !tickets.contains(t)
+            {
+                tickets.push(t.clone());
+            }
+        }
+        if !reused {
+            for l in self.store.children(BOARD, true)? {
+                if !l.closed
+                    && self.jira_ticket(l.identity.issue.as_deref().unwrap_or(&l.label)).as_ref() == Some(&map)
+                    && !tickets.contains(&l.child)
+                {
+                    tickets.push(l.child);
+                }
+            }
+        }
+        let body = map_started_body(run, &map.key);
+        for t in &tickets {
+            let handle = self.store.msg_new(BOARD, t, "reply", &body, &self.now())?;
+            let msg = format!(
+                "{}\n{}",
+                crate::wf::header("reply", BOARD, &handle, None),
+                crate::wf::capped(&body, &handle, self.config().reply_cap)
+            );
+            if let Err(e) = self.send_wake(t, &msg, &handle).await {
+                tracing::warn!("flow: telling {t} about Jira map {}'s run failed: {e:#}", map.key);
+            }
+        }
+        if !cards.is_empty() || !tickets.is_empty() {
+            self.changed();
+        }
+        Ok(tickets)
+    }
+
+    pub(crate) async fn map_start(
+        &self,
+        raw: &str,
+        slots: Option<usize>,
+        approved: Option<&str>,
+        card: Option<i64>,
+    ) -> Result<Value> {
         let cfg = self.run_config()?;
         let slots = self.run_slots(&cfg, slots)?;
         let Some(approved) = approved.map(str::trim).filter(|m| !m.is_empty()) else {
@@ -636,7 +833,7 @@ impl Wf {
             run.updated_at = now;
         }
         let (open_links, pending) = self.store.open_links_and_pending()?;
-        let cap_free = self.map_cap_free(&map, &runs, &open_links, &pending).await?;
+        let cap_free = self.map_cap_free(&map, &runs, &open_links, &pending, Own::default()).await?;
         let snapshot = Snapshot { runs: &runs, open_links: &open_links, pending: &pending };
         let (plan, free) =
             self.plan_map_in(&graph, Some(&run), run.slots, cap_free, &snapshot, cfg.serialize_file_conflicts);
@@ -649,6 +846,13 @@ impl Wf {
                 .collect();
             let why = if open.is_empty() { "every child is done in Jira".to_string() } else { open.join("; ") };
             bail!("nothing to run: every child of {target} is skipped ({why})");
+        }
+        if let Some(seq) = card {
+            let _g = self.lock.lock().await;
+            if !self.store.waiting_resolve_seq(BOARD, seq, Some(&format!("answered: {START_RUN}")), &self.now())? {
+                bail!("the run card was already answered, so no run started");
+            }
+            self.changed();
         }
         if !reused {
             run.seq = self.store.flow_run_add(&serde_json::to_string(&run)?)?;
@@ -680,7 +884,11 @@ impl Wf {
             }
         }
         let run = self.find_run(&run.id())?;
+        let told = self.tell_map_started(&run, reused).await?;
         let mut out = json!({"run": run.summary(), "preview": preview, "optIn": [], "pick": {"picked": picked}});
+        if !told.is_empty() {
+            out["watchers"] = json!(told);
+        }
         if reused {
             out["reused"] = json!(true);
         }

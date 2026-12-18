@@ -1,8 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import type { GraphRunTarget, RunAsk, RunPreview } from "../api/board";
+import { isMapPreview, type FlowRunPreview, type RunAsk } from "../api/board";
 import { ApiError } from "../api/errors";
+import type { MapEntry } from "../api/generated/MapEntry";
+import type { MapPreview } from "../api/generated/MapPreview";
+import type { Reading } from "../api/generated/Reading";
 import type { RunEntry } from "../api/generated/RunEntry";
 import type { RunIssue } from "../api/generated/RunIssue";
+import type { RunTarget } from "../api/generated/RunTarget";
 import type { FlowView } from "../api/generated/FlowView";
 import { focusFirst } from "../panes/focusBack";
 import { useInspector } from "../panes/inspect";
@@ -23,7 +27,7 @@ export interface RunOpts {
   land: () => HTMLElement | null;
 }
 
-type Open = (target: GraphRunTarget, from: HTMLElement | null, opts?: RunOpts) => void;
+type Open = (target: RunTarget, from: HTMLElement | null, opts?: RunOpts) => void;
 
 type Show = (id: string, back: HTMLElement | null) => void;
 
@@ -72,22 +76,96 @@ function slotsOf(raw: string, cap: number | null): number | null {
   return n >= 1 && (!cap || n <= cap) ? n : null;
 }
 
-const askOf = (t: GraphRunTarget, slots: number): RunAsk => (t.kind === "lane" ? { lane: t.lane, slots } : { epic: t.epic, slots });
+export function mapBrowseUrl(site: string, key: string): string {
+  const base = /^https?:\/\//i.test(site) ? site.replace(/\/+$/, "") : `https://${site.replace(/\/+$/, "")}`;
+  return `${base}/browse/${key}`;
+}
 
-function runSum(p: RunPreview): string {
+export const askOf = (t: RunTarget, slots: number, membership?: string): RunAsk =>
+  t.kind === "lane"
+    ? { lane: t.lane, slots }
+    : t.kind === "map"
+      ? { epic: mapBrowseUrl(t.site, t.key), slots, ...(membership ? { membership } : {}) }
+      : { epic: t.epic, slots };
+
+function wholeReading(r: Reading | undefined): boolean {
+  return !!r && r.verdict === "complete" && !(r.gaps && r.gaps.length);
+}
+
+function readingGaps(r: Reading): string {
+  return (r.gaps ?? []).map((g) => `${g.field} ${g.why === "truncated" ? "cut short" : "missing"}`).join(", ");
+}
+
+function missingFrom(p: MapPreview): string[] {
+  const lines: string[] = [];
+  if (!wholeReading(p.read)) {
+    const why = p.read.detail?.trim() || (readingGaps(p.read) ? `Jira left ${readingGaps(p.read)}` : `read was ${p.read.verdict}`);
+    lines.push(`${p.target.key} was not read in full: ${why}.`);
+  }
+  if (!wholeReading(p.search)) {
+    const why = p.search?.detail?.trim() || (p.search && readingGaps(p.search) ? `Jira left ${readingGaps(p.search)}` : p.search ? `search was ${p.search.verdict}` : "backlink search did not run");
+    lines.push(`Backlink search was not complete: ${why}.`);
+  }
+  if (p.detail?.trim()) lines.push(`${p.detail.trim().replace(/\.+$/, "")}.`);
+  const named = new Set<string>();
+  for (const d of p.problems) {
+    if (d.kind !== "unreadable") continue;
+    lines.push(`${d.detail.trim().replace(/\.+$/, "")}.`);
+    if (d.issue?.key) named.add(d.issue.key.toUpperCase());
+  }
+  for (const e of p.skipped) {
+    if (e.reason !== "unread" || named.has(e.key.toUpperCase())) continue;
+    lines.push(`${e.key}: ${e.why.trim().replace(/\.+$/, "")}.`);
+  }
+  if (p.verdict !== "complete" && !lines.length) {
+    lines.push(`Jira returned a ${p.verdict} answer for ${p.target.key}, so some children or fields may be missing.`);
+  }
+  return lines;
+}
+
+function membershipUnconfirmed(p: MapPreview): boolean {
+  return (
+    !wholeReading(p.read) ||
+    !wholeReading(p.search) ||
+    !!p.detail?.trim() ||
+    p.verdict === "inaccessible" ||
+    p.skipped.some((e) => e.reason === "unread" && !e.title)
+  );
+}
+
+function runSum(p: FlowRunPreview): string {
   const s = p.start.length;
   const w = p.wait.length;
+  if (isMapPreview(p)) {
+    const total = s + w + p.skipped.length;
+    return `${total} ${total === 1 ? "child" : "children"}: starts ${s} now and ${w} as ${w === 1 ? "it frees" : "they free"}.`;
+  }
   const o = p.optIn.length;
   return `Starts ${s} now and ${w} as ${w === 1 ? "it frees" : "they free"}.${o ? ` Opts in ${o} first.` : ""}`;
 }
 
-function Ref({ i }: { i: RunIssue }) {
+type PreviewItem = RunIssue | RunEntry | MapEntry;
+
+const isMapItem = (i: PreviewItem): i is MapEntry => "key" in i && "site" in i;
+const itemKey = (i: PreviewItem): string => (isMapItem(i) ? `${i.site}/${i.key}` : i.id);
+
+function Ref({ i }: { i: PreviewItem }) {
   const u = safeUrl(i.url);
-  const name = `${i.repo}#${i.number}`;
-  return <span className="rd-tl">{u ? <a href={u} target="_blank" rel="noopener noreferrer">{name}</a> : name}</span>;
+  const name = isMapItem(i) ? i.key : `${i.repo}#${i.number}`;
+  return (
+    <span className="rd-tl">
+      {u ? (
+        <a href={u} target="_blank" rel="noopener noreferrer" aria-label={isMapItem(i) ? `Open ${name} in Jira` : undefined}>
+          {name}
+        </a>
+      ) : (
+        name
+      )}
+    </span>
+  );
 }
 
-function Sec({ name, title, mark, note, list, why }: { name: string; title: string; mark: MarkState; note?: string; list: readonly (RunIssue | RunEntry)[]; why: boolean }) {
+function Sec({ name, title, mark, note, list, why }: { name: string; title: string; mark: MarkState; note?: string; list: readonly PreviewItem[]; why: boolean }) {
   const id = useId();
   return (
     <section className="rd-sec" data-part={name} aria-labelledby={id}>
@@ -98,13 +176,16 @@ function Sec({ name, title, mark, note, list, why }: { name: string; title: stri
       {note ? <p className="rd-meta">{note}</p> : null}
       {list.length ? (
         <ul className="rd-list">
-          {list.map((i) => (
-            <li key={i.id} data-issue={i.id}>
-              <Ref i={i} />
-              <span className="rd-ttl">{i.title}</span>
-              {why && "why" in i ? <span className="rd-why">{i.why}</span> : null}
-            </li>
-          ))}
+          {list.map((i) => {
+            const k = itemKey(i);
+            return (
+              <li key={k} data-issue={k}>
+                <Ref i={i} />
+                {i.title ? <span className="rd-ttl">{i.title}</span> : null}
+                {why && "why" in i && i.why ? <span className="rd-why">{i.why}</span> : null}
+              </li>
+            );
+          })}
         </ul>
       ) : (
         <p className="rd-none">None.</p>
@@ -114,7 +195,7 @@ function Sec({ name, title, mark, note, list, why }: { name: string; title: stri
 }
 
 interface Ask {
-  target: GraphRunTarget;
+  target: RunTarget;
   from: HTMLElement | null;
   gen: number;
   land: RunOpts["land"] | null;
@@ -139,7 +220,7 @@ function RunDialog({ ask, stuck, onClose, onSaid, onLand }: { ask: Ask; stuck: s
   const lim = limitOf(board?.maxTicketsTotal, board?.maxActiveWork, v?.maxTicketsTotal);
   const cap = lim?.n ?? null;
   const [raw, setRaw] = useState(() => String(Math.max(1, Math.min(v?.maxTickets || 1, cap || Infinity))));
-  const [preview, setPreview] = useState<{ p: RunPreview; slots: number } | null>(null);
+  const [preview, setPreview] = useState<{ p: FlowRunPreview; slots: number } | null>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -206,31 +287,60 @@ function RunDialog({ ask, stuck, onClose, onSaid, onLand }: { ask: Ask; stuck: s
   }, [cap, raw, run]);
 
   const lane = t.kind === "lane";
+  const isMap = t.kind === "map";
   const node = t.kind === "epic" ? nodeById(v, t.epic) : null;
   const name = runName(t, v);
   const off = v?.launch === "off";
   const p = preview && !err ? preview.p : null;
+  const mapPreview = p && isMapPreview(p) ? p : null;
+  const partialRead = !!mapPreview && mapPreview.verdict !== "complete";
+  const missing = mapPreview && partialRead ? missingFrom(mapPreview) : [];
+  const blockedByPartial = !!mapPreview && membershipUnconfirmed(mapPreview);
   const empty = !!p && !p.start.length && !p.wait.length;
-  const ready = !!p && !loading && !busy && !done && preview?.slots === slots && !off && !empty;
+  const ready = !!p && !loading && !busy && !done && preview?.slots === slots && !off && !empty && !blockedByPartial;
   const msg = done
     ? stuck === done.o.id
       ? `${done.said} Flow runs does not show it yet. This preview moves to it as soon as a read of the flow shows it, and Show run ${done.o.id} asks for a new read once any read under way finishes.`
       : partial(done.o)
         ? done.said
         : `${done.said} Opening it in Flow runs...`
-    : [startErr, err || (busy ? "Starting the run..." : loading ? "Previewing..." : !p ? "" : off ? "flow.launch is off, so a run would launch nothing." : empty ? "Nothing here can run: every issue is skipped." : runSum(p))].filter(Boolean).join(" ");
-  const bad = !done && (!!err || !!startErr || off || empty);
+    : [
+        startErr,
+        err ||
+          (busy
+            ? "Starting the run..."
+            : loading
+              ? "Previewing..."
+              : !p
+                ? ""
+                : off
+                  ? "flow.launch is off, so a run would launch nothing."
+                  : blockedByPartial
+                    ? "Partial Jira read: retry once Jira answers in full before starting."
+                    : empty
+                      ? isMap
+                        ? "Nothing here can run: every child is skipped."
+                        : "Nothing here can run: every issue is skipped."
+                      : runSum(p)),
+      ]
+        .filter(Boolean)
+        .join(" ");
+  const bad = !done && (!!err || !!startErr || off || empty || blockedByPartial);
   const repos = lane ? laneRepos(v, t.lane) : [];
+  const mapHref = t.kind === "map" ? safeUrl(mapPreview?.target.url ?? mapBrowseUrl(t.site, t.key)) : null;
+  const childCount = mapPreview ? mapPreview.start.length + mapPreview.wait.length + mapPreview.skipped.length : null;
 
   const start = () => {
     if (!ready || !preview) return;
     setBusy(true);
     setStartErr("");
-    store.runStart(askOf(t, preview.slots)).then(
+    const membership = isMapPreview(preview.p) ? preview.p.membership : undefined;
+    store.runStart(askOf(t, preview.slots, membership)).then(
       (r) => {
         const o = outcomeOf(preview.p, r);
         const missed = (r?.optIn ?? []).filter((x) => x.status !== "added").length;
-        const said = `Started flow run ${o.id} for ${name} with ${o.members} ${o.members === 1 ? "issue" : "issues"}.${missed ? ` ${missed} could not be opted in and stay out of the run.` : ""}`;
+        const noun = isMap ? (o.members === 1 ? "child" : "children") : o.members === 1 ? "issue" : "issues";
+        const said = `Started flow run ${o.id} for ${name} with ${o.members} ${noun}.${missed ? ` ${missed} could not be opted in and stay out of the run.` : ""}`;
         if (!live.current) return onSaid(said);
         if (!ask.land || !o.id) {
           onSaid(said);
@@ -271,9 +381,24 @@ function RunDialog({ ask, stuck, onClose, onSaid, onLand }: { ask: Ask; stuck: s
       }}
     >
       <div className="rd-head">
-        <h2 id={head}>{lane ? `Launch lane ${t.lane}` : `Launch epic ${node ? node.label : t.epic}`}</h2>
+        <h2 id={head}>{lane ? `Launch lane ${t.lane}` : isMap ? `Launch Jira map ${t.key}` : `Launch epic ${node ? node.label : t.epic}`}</h2>
         <p className="rd-meta" id={sub}>
-          {`${node ? `${node.repo}#${node.number}${node.title ? `: ${node.title}` : ""}. ` : ""}${repos.length ? `Its issues are in ${repos.join(", ")}. ` : ""}A flow run launches ${lane ? "this lane's issues" : "this epic's open sub-issues"} in dependency order: the ready ones now, and each of the rest once its blockers close and a run slot frees.`}
+          {isMap ? (
+            <>
+              {mapHref ? (
+                <a href={mapHref} target="_blank" rel="noopener noreferrer" aria-label={`Open ${t.key} in Jira`}>
+                  {t.key}
+                </a>
+              ) : (
+                t.key
+              )}
+              {mapPreview?.summary ? `: ${mapPreview.summary}` : ""}
+              {childCount !== null ? ` (${childCount} ${childCount === 1 ? "child" : "children"}). ` : ". "}
+              {"A flow run launches this map's children in dependency order: the ready ones now, and each of the rest once its blockers are done in Jira and a run slot frees."}
+            </>
+          ) : (
+            `${node ? `${node.repo}#${node.number}${node.title ? `: ${node.title}` : ""}. ` : ""}${repos.length ? `Its issues are in ${repos.join(", ")}. ` : ""}A flow run launches ${lane ? "this lane's issues" : "this epic's open sub-issues"} in dependency order: the ready ones now, and each of the rest once its blockers close and a run slot frees.`
+          )}
         </p>
       </div>
       <div className="rd-body">
@@ -319,9 +444,26 @@ function RunDialog({ ask, stuck, onClose, onSaid, onLand }: { ask: Ask; stuck: s
             </ul>
           </section>
         ) : null}
+        {partialRead && !done ? (
+          <section className="rd-sec rd-partial" data-part="partial" role="alert">
+            <div className="rd-partial-head">
+              <h3>
+                <Mark state="need" word="Partial Jira read" />
+              </h3>
+              <button type="button" className="ni-btn" data-act="retry" disabled={loading || busy} onClick={() => run(raw)}>
+                Retry
+              </button>
+            </div>
+            <ul className="rd-list">
+              {missing.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
         {p ? (
           <>
-            {p.optIn.length ? (
+            {!isMapPreview(p) && p.optIn.length ? (
               <Sec name="optin" title="Opted in" mark="adv" note="Starting the run adds the flow's opt-in label to these issues. Cancelling the run takes it off again." list={p.optIn} why={false} />
             ) : null}
             <Sec name="start" title="Starts now" mark="launch" list={p.start} why={false} />
@@ -334,6 +476,11 @@ function RunDialog({ ask, stuck, onClose, onSaid, onLand }: { ask: Ask; stuck: s
         <p className="rd-msg" role="status" aria-live="polite" data-bad={bad ? "" : undefined}>
           {msg}
         </p>
+        {isMap && err && slots !== null && !done ? (
+          <button type="button" className="ni-btn" data-act="retry" disabled={loading || busy} onClick={() => run(raw)}>
+            Retry
+          </button>
+        ) : null}
         <button type="button" className="ni-btn" data-quiet="" onClick={onClose}>
           Close
         </button>

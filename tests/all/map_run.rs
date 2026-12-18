@@ -231,10 +231,26 @@ async fn a_second_start_by_another_spelling_reuses_the_run_and_a_changed_members
 
     let s = crate::board::start(h).await;
     let csrf = s.csrf();
-    let body = json!({ "epic": MAP, "membership": p["membership"] });
-    let refused = s.post("/api/flow/runs", body, Some(&csrf), Some(&s.base)).await;
-    assert_eq!(refused.status(), 400);
-    assert!(refused.text().await.unwrap().contains("wf.flow.start"));
+    let missing = s.post("/api/flow/runs", json!({ "epic": MAP }), Some(&csrf), Some(&s.base)).await;
+    assert_eq!(missing.status(), 400);
+    assert!(missing.text().await.unwrap().contains("starts only from its preview"));
+    let stale = s
+        .post("/api/flow/runs", json!({ "epic": MAP, "membership": p["membership"] }), Some(&csrf), Some(&s.base))
+        .await;
+    assert_eq!(stale.status(), 400);
+    assert!(stale.text().await.unwrap().contains("gained or lost children since its preview"));
+    let ok = s
+        .post(
+            "/api/flow/runs",
+            json!({ "epic": format!("{BASE}/browse/proj-1"), "membership": live["membership"] }),
+            Some(&csrf),
+            Some(&s.base),
+        )
+        .await;
+    assert_eq!(ok.status(), 200);
+    let started: Value = ok.json().await.unwrap();
+    assert_eq!(started["reused"], true);
+    assert_eq!(started["run"]["membership"], live["membership"]);
 }
 
 #[tokio::test]
@@ -764,4 +780,253 @@ async fn a_child_whose_done_blocker_leaves_the_map_before_its_launch_waits() {
     let r = result(&r);
     assert_eq!(launched(&h), [free], "{r:#}");
     assert_no_github_writes(&h);
+}
+
+#[tokio::test]
+async fn launch_resolves_project_before_reading_jira_and_clarifies_ambiguous_routing() {
+    let cfg = Config::from_value(json!({
+        "maxTicketsTotal": 8,
+        "flow": { "maxTickets": 2, "launch": "ask" },
+        "trackers": {
+            "jira": { "PROJ": { "project": "Widgets", "site": SITE } },
+            "sites": { SITE: { "cli": "jira-acme", "config": "~/.config/.jira/acme.yml" } }
+        }
+    }))
+    .unwrap();
+    let h = H::build(Vec::new(), cfg);
+    let mut a = project("p-widgets-a", "/src/widgets-a");
+    a["title"] = json!("Widgets");
+    let mut b = project("p-widgets-b", "/src/widgets-b");
+    b["title"] = json!("widgets");
+    h.fake.set_projects(vec![a, b]);
+    map(&h, &["PROJ-2", "PROJ-3"]);
+    child(&h, "PROJ-2", &[]);
+    child(&h, "PROJ-3", &["PROJ-2"]);
+
+    // Direct wf.launchTicket fails on ambiguous project title without reading Jira
+    let direct = h.exec("async () => wf.launchTicket({ issue: 'PROJ-1' })").await;
+    assert!(err_text(&direct).contains("matches several T3 projects"), "{}", direct.text);
+    assert!(h.jira.calls().is_empty(), "must not read Jira before project resolves: {:?}", h.jira.calls());
+
+    let s = crate::board::start(h).await;
+    let csrf = s.csrf();
+
+    // Board /api/launch asks to clarify ambiguous project routing without reading Jira
+    let ambig = s.post("/api/launch", json!({ "issues": ["PrOj-1"] }), Some(&csrf), Some(&s.base)).await;
+    assert_eq!(ambig.status(), 200);
+    let body: Value = ambig.json().await.unwrap();
+    let row = &body["results"][0];
+    assert_eq!(row["ok"], false, "{body:#}");
+    assert_eq!(row["resolution"], "clarify", "{body:#}");
+    let opts = row["options"].as_array().unwrap();
+    assert_eq!(opts.len(), 2, "{row:#}");
+    assert!(s.h.jira.calls().is_empty(), "must not read Jira on ambiguous routing: {:?}", s.h.jira.calls());
+    assert!(s.h.fake.launched().is_empty());
+
+    // Unmapped Jira key also asks which project without reading Jira
+    let unmapped = s.post("/api/launch", json!({ "issues": ["OTHER-5"] }), Some(&csrf), Some(&s.base)).await;
+    assert_eq!(unmapped.status(), 200);
+    let ubody: Value = unmapped.json().await.unwrap();
+    assert_eq!(ubody["results"][0]["resolution"], "clarify", "{ubody:#}");
+    assert!(s.h.jira.calls().is_empty(), "must not read Jira on unmapped routing: {:?}", s.h.jira.calls());
+
+    // Providing an explicit project id resolves cleanly, launches watcher, and offers the map run
+    let picked = s
+        .post(
+            "/api/launch",
+            json!({ "issues": [{ "issue": "PrOj-1", "project": "p-widgets-b" }] }),
+            Some(&csrf),
+            Some(&s.base),
+        )
+        .await;
+    assert_eq!(picked.status(), 200);
+    let pbody: Value = picked.json().await.unwrap();
+    let res = &pbody["results"][0];
+    assert_eq!(res["ok"], true, "{pbody:#}");
+    assert_eq!(res["projectId"], "p-widgets-b", "{pbody:#}");
+    assert_eq!(keys(&res["epicRun"]["preview"]["start"]), ["PROJ-2"], "{pbody:#}");
+    assert_eq!(keys(&res["epicRun"]["preview"]["wait"]), ["PROJ-3"], "{pbody:#}");
+}
+
+#[tokio::test]
+async fn launch_offers_jira_map_card_from_key_or_url_and_handles_decline_and_start() {
+    let h = mapping(8, 2);
+    map(&h, &["PROJ-2", "PROJ-3"]);
+    child(&h, "PROJ-2", &[]);
+    child(&h, "PROJ-3", &["PROJ-2"]);
+    let s = crate::board::start(h).await;
+    let csrf = s.csrf();
+
+    // Launch via mixed-case key -> watcher ticket + offer preview matching browse URL preview
+    let r = s.post("/api/launch", json!({ "issues": ["PrOj-1"] }), Some(&csrf), Some(&s.base)).await;
+    assert_eq!(r.status(), 200);
+    let launched_body: Value = r.json().await.unwrap();
+    let res = &launched_body["results"][0];
+    assert_eq!(res["ok"], true, "{launched_body:#}");
+    let offer_preview = &res["epicRun"]["preview"];
+    let url_preview: Value = s
+        .post(
+            "/api/flow/runs/preview",
+            json!({ "epic": format!("{BASE}/browse/proj-1"), "slots": 2 }),
+            Some(&csrf),
+            Some(&s.base),
+        )
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(offer_preview["target"], url_preview["target"]);
+    assert_eq!(offer_preview["membership"], url_preview["membership"]);
+    assert_eq!(offer_preview["start"], url_preview["start"]);
+    assert_eq!(offer_preview["wait"], url_preview["wait"]);
+    assert_eq!(offer_preview["free"], json!(2), "watcher's own claim must not consume a preview slot");
+
+    let brief = s.h.fake.launched()[0]["message"].as_str().unwrap().to_string();
+    assert!(brief.contains("Jira map with child issues"), "{brief}");
+    let join_call = brief.lines().find(|l| l.starts_with("async () =>")).unwrap().to_string();
+    let watcher1 = res["thread"].as_str().unwrap().to_string();
+    s.h.exec_as(&watcher1, &join_call).await;
+
+    let cards = s.h.app.wf.cards().unwrap();
+    assert_eq!(cards.len(), 1, "{cards:?}");
+    let card = &cards[0];
+    assert_eq!(card.options, vec!["start run", "split serially"]);
+    let rc = card.run.as_ref().unwrap();
+    assert_eq!(rc.site.as_deref(), Some(SITE));
+    assert_eq!(rc.key.as_deref(), Some("PROJ-1"));
+    assert_eq!(rc.membership.as_deref(), offer_preview["membership"].as_str());
+
+    // Declining starts no run and no children
+    s.h.app.wf.answer(&card.id, "split serially").await.unwrap();
+    assert!(s.h.app.store.flow_runs().unwrap().is_empty(), "declining must start no run");
+    assert_eq!(s.h.fake.launched().len(), 1, "declining must start no children");
+    s.h.wf(&watcher1, "send", json!({ "kind": "handoff", "body": "done" })).await;
+
+    // Launch via browse URL, then start through POST /api/flow/runs with previewed membership
+    let r2 =
+        s.post("/api/launch", json!({ "issues": [format!("{BASE}/browse/proj-1")] }), Some(&csrf), Some(&s.base)).await;
+    let body2: Value = r2.json().await.unwrap();
+    let res2 = &body2["results"][0];
+    assert_eq!(res2["ok"], true, "{body2:#}");
+    let watcher2 = res2["thread"].as_str().unwrap().to_string();
+    let brief2 = s.h.fake.launched()[1]["message"].as_str().unwrap().to_string();
+    let join2 = brief2.lines().find(|l| l.starts_with("async () =>")).unwrap().to_string();
+    s.h.exec_as(&watcher2, &join2).await;
+    assert_eq!(s.h.app.wf.cards().unwrap().len(), 1);
+
+    let start_resp = s
+        .post(
+            "/api/flow/runs",
+            json!({
+                "epic": format!("{BASE}/browse/PROJ-1"),
+                "slots": 2,
+                "membership": url_preview["membership"]
+            }),
+            Some(&csrf),
+            Some(&s.base),
+        )
+        .await;
+    assert_eq!(start_resp.status(), 200);
+    let started: Value = start_resp.json().await.unwrap();
+    assert_eq!(started["run"]["target"], json!({ "kind": "map", "site": SITE, "key": "PROJ-1" }));
+    assert!(s.h.app.wf.cards().unwrap().is_empty(), "starting the map run resolves its open offer card");
+    assert_eq!(launched(&s.h), ["PROJ-1", "PROJ-1", "PROJ-2"], "ready child launched");
+    assert_no_github_writes(&s.h);
+}
+
+#[tokio::test]
+async fn launch_handles_partial_map_reads_plain_tickets_and_unreadable_jira_tickets() {
+    let h = mapping(8, 2);
+    // 1. Plain Jira ticket (readable, 0 children) -> plain ticket, no card, no epicRun
+    put(&h, "PROJ-50", "Just a standalone ticket", false);
+    h.jira.put_backlinks(SITE, "PROJ-50", Vec::new());
+
+    // 2. Partial map read (lists PROJ-2 and unreadable PROJ-3) -> card without 1-click start
+    map(&h, &["PROJ-2", "PROJ-3"]);
+    child(&h, "PROJ-2", &[]);
+
+    let s = crate::board::start(h).await;
+    let csrf = s.csrf();
+
+    let plain = s.post("/api/launch", json!({ "issues": ["PROJ-50"] }), Some(&csrf), Some(&s.base)).await;
+    let plain_body: Value = plain.json().await.unwrap();
+    assert_eq!(plain_body["results"][0]["ok"], true, "{plain_body:#}");
+    assert!(plain_body["results"][0].get("epicRun").is_none(), "plain ticket gets no epicRun: {plain_body:#}");
+
+    // 3. Unreadable Jira ticket -> launches as plain ticket with unread reason
+    let unread = s.post("/api/launch", json!({ "issues": ["PROJ-99"] }), Some(&csrf), Some(&s.base)).await;
+    let unread_body: Value = unread.json().await.unwrap();
+    assert_eq!(unread_body["results"][0]["ok"], true, "{unread_body:#}");
+    assert!(
+        unread_body["results"][0]["epicRun"]["unread"].as_str().unwrap_or_default().contains("PROJ-99"),
+        "unreadable Jira ticket must report why: {unread_body:#}"
+    );
+    assert!(s.h.app.wf.cards().unwrap().is_empty(), "unreadable Jira ticket raises no map card");
+
+    // 4. Partial map -> raises card without one-click start run, then retry once readable allows start
+    let partial = s.post("/api/launch", json!({ "issues": ["PROJ-1"] }), Some(&csrf), Some(&s.base)).await;
+    let partial_body: Value = partial.json().await.unwrap();
+    assert_eq!(partial_body["results"][0]["ok"], true, "{partial_body:#}");
+    assert_eq!(partial_body["results"][0]["epicRun"]["preview"]["verdict"], "partial", "{partial_body:#}");
+    let watcher = partial_body["results"][0]["thread"].as_str().unwrap().to_string();
+    let brief = s.h.fake.launched()[2]["message"].as_str().unwrap().to_string();
+    let join_call = brief.lines().find(|l| l.starts_with("async () =>")).unwrap().to_string();
+    s.h.exec_as(&watcher, &join_call).await;
+    let cards = s.h.app.wf.cards().unwrap();
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0].options, vec!["split serially"]);
+    assert_eq!(cards[0].run.as_ref().unwrap().membership, None);
+
+    // Fix missing child and retry preview via board API
+    child(&s.h, "PROJ-3", &["PROJ-2"]);
+    let retry: Value = s
+        .post("/api/flow/runs/preview", json!({ "epic": "PROJ-1", "slots": 2 }), Some(&csrf), Some(&s.base))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(retry["verdict"], "complete", "{retry:#}");
+    let start_resp = s
+        .post(
+            "/api/flow/runs",
+            json!({ "epic": "PROJ-1", "slots": 2, "membership": retry["membership"] }),
+            Some(&csrf),
+            Some(&s.base),
+        )
+        .await;
+    assert_eq!(start_resp.status(), 200);
+    assert!(s.h.app.wf.cards().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn card_start_run_passes_previewed_membership_and_rejects_drift() {
+    let h = mapping(8, 2);
+    map(&h, &["PROJ-2", "PROJ-3"]);
+    child(&h, "PROJ-2", &[]);
+    child(&h, "PROJ-3", &["PROJ-2"]);
+    let s = crate::board::start(h).await;
+    let csrf = s.csrf();
+
+    let r = s.post("/api/launch", json!({ "issues": ["PROJ-1"] }), Some(&csrf), Some(&s.base)).await;
+    let body: Value = r.json().await.unwrap();
+    let watcher = body["results"][0]["thread"].as_str().unwrap().to_string();
+    let brief = s.h.fake.launched()[0]["message"].as_str().unwrap().to_string();
+    let join_call = brief.lines().find(|l| l.starts_with("async () =>")).unwrap().to_string();
+    s.h.exec_as(&watcher, &join_call).await;
+    let card_id = s.h.app.wf.cards().unwrap()[0].id.clone();
+
+    // If a child joins before "start run" is clicked, membership mismatch refuses and keeps the card open
+    map(&s.h, &["PROJ-2", "PROJ-3", "PROJ-4"]);
+    child(&s.h, "PROJ-4", &[]);
+    let err = s.h.app.wf.answer(&card_id, "start run").await.unwrap_err().to_string();
+    assert!(err.contains("gained or lost children"), "{err}");
+    assert_eq!(s.h.app.wf.cards().unwrap().len(), 1, "card stays open on membership drift");
+
+    // Restore original membership -> clicking "start run" succeeds and starts the run
+    map(&s.h, &["PROJ-2", "PROJ-3"]);
+    let ans = s.h.app.wf.answer(&card_id, "start run").await.unwrap();
+    assert_eq!(ans["card"], card_id);
+    assert_eq!(ans["started"]["run"]["target"], json!({ "kind": "map", "site": SITE, "key": "PROJ-1" }));
+    assert!(s.h.app.wf.cards().unwrap().is_empty());
+    assert_eq!(launched(&s.h), ["PROJ-1", "PROJ-2"]);
 }

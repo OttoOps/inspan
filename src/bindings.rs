@@ -16,6 +16,7 @@ use crate::board_update::{UpdateRefused, UpdateStarted};
 use crate::contexts::{ContextBody, ContextDeleted, ContextList, ContextSaved};
 use crate::flow::FlowView;
 use crate::flow_bulk::{BulkFlowArgs, BulkFlowResponse};
+use crate::flow_run::Preview;
 use crate::routing::UsageStats;
 use crate::settings::{Saved, SettingsBody, SettingsView};
 use crate::theme::openvsx::{OpenVsxInstall, OpenVsxInstallBody, OpenVsxSearch};
@@ -34,6 +35,7 @@ fn export(dir: &Path) -> Result<(), ExportError> {
     let cfg = Config::new().with_out_dir(dir).with_large_int("number");
     BoardState::export_all(&cfg)?;
     FlowView::export_all(&cfg)?;
+    Preview::export_all(&cfg)?;
     BulkFlowArgs::export_all(&cfg)?;
     BulkFlowResponse::export_all(&cfg)?;
     UsageStats::export_all(&cfg)?;

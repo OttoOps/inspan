@@ -16,7 +16,7 @@ use crate::contexts::ProjectFilter;
 use crate::escalate::{CardEscalation, EscalateAct};
 use crate::field;
 use crate::flow::FlowPick;
-use crate::flow_run::{EpicHolding, EpicLaunch, RunArgs, RunCard, RunWatch, START_RUN, epic_run_offer};
+use crate::flow_run::{EpicHolding, EpicLaunch, RunArgs, RunCard, RunWatch, START_RUN, epic_run_offer, map_run_offer};
 use crate::flow_triage::ThreadStop;
 use crate::harness::{
     Delivery, HarnessError, Launch, LaunchStatus, Launched, ListThreads, Message, ModelSelection, Organize, Place,
@@ -1517,6 +1517,7 @@ fn epic_ticket_brief(
     profile: Option<&str>,
     launch_id: &str,
     epic: &EpicLaunch,
+    is_jira: bool,
 ) -> String {
     let note = match epic {
         EpicLaunch::Offer(_) => format!(
@@ -1524,10 +1525,22 @@ fn epic_ticket_brief(
              that previews a flow run over them. Follow the inspan-ticket skill's \"Epic runs\" section: wait for \
              the user's answer on that card before you split anything."
         ),
+        EpicLaunch::MapOffer { .. } => format!(
+            "{label} is a Jira map with child issues. In place of a serial split, inspan put a card on the board \
+             that previews a flow run over them. Follow the inspan-ticket skill's \"Epic runs\" section: wait for \
+             the user's answer on that card before you split anything."
+        ),
+        EpicLaunch::Running(run) if is_jira => format!(
+            "{label} is a Jira map whose children already run as flow run {run}. Follow the inspan-ticket skill's \
+             \"Epic runs\" section: take the map's watcher role and split nothing."
+        ),
         EpicLaunch::Running(run) => format!(
             "{label} is an epic whose sub-issues already run as flow run {run}. Follow the inspan-ticket skill's \
              \"Epic runs\" section: take the epic's watcher role and split nothing."
         ),
+        EpicLaunch::MapUnread(_) => {
+            return ticket_brief(url, label, id, profile, launch_id);
+        }
     };
     format!("Work {url} with the inspan-ticket skill.\n\n{note}\n\n{}", board_link(label, id, profile, launch_id))
 }
@@ -1545,11 +1558,15 @@ pub(crate) struct Claimed {
     pub(crate) node: Option<String>,
 }
 
+enum ClaimTarget {
+    Github { repo: String, number: u64 },
+    Jira { raw: String },
+}
+
 pub(crate) struct LaunchClaim<'a> {
     wf: &'a Wf,
     id: u64,
-    repo: String,
-    number: u64,
+    target: ClaimTarget,
 }
 
 impl LaunchClaim<'_> {
@@ -1565,15 +1582,28 @@ impl LaunchClaim<'_> {
 
     pub(crate) async fn preview(&self) -> Option<EpicLaunch> {
         let budget = Duration::from_millis(self.wf.epic_preview_ms.load(Ordering::Relaxed));
-        match tokio::time::timeout(budget, Box::pin(self.wf.epic_launch(&self.repo, self.number))).await {
-            Ok(epic) => epic,
-            Err(_) => {
-                tracing::warn!(
-                    "flow: previewing a run for {}#{} took over {budget:?}, so it launches as a plain ticket",
-                    self.repo,
-                    self.number
-                );
-                None
+        match &self.target {
+            ClaimTarget::Github { repo, number } => {
+                match tokio::time::timeout(budget, Box::pin(self.wf.epic_launch(repo, *number))).await {
+                    Ok(epic) => epic,
+                    Err(_) => {
+                        tracing::warn!(
+                            "flow: previewing a run for {repo}#{number} took over {budget:?}, so it launches as a plain ticket",
+                        );
+                        None
+                    }
+                }
+            }
+            ClaimTarget::Jira { raw } => {
+                let own = Own { claim: Some(self.id), swap: None };
+                match tokio::time::timeout(budget, Box::pin(self.wf.map_launch(raw, own))).await {
+                    Ok(epic) => epic,
+                    Err(_) => {
+                        let why = format!("reading {raw} from Jira took over {budget:?}");
+                        tracing::warn!("flow: {why}, so it launches as a plain ticket");
+                        Some(EpicLaunch::MapUnread(why))
+                    }
+                }
             }
         }
     }
@@ -1740,10 +1770,55 @@ fn unmapped_project_error(label: &str, issue: &Issue) -> String {
     }
 }
 
-pub(crate) fn pick_project(projects: Vec<Value>, wanted: &str) -> Option<Value> {
-    let by_title = projects.iter().position(|p| p["title"].as_str().is_some_and(|t| t.eq_ignore_ascii_case(wanted)));
-    let at = projects.iter().position(|p| p["id"] == wanted).or(by_title)?;
-    projects.into_iter().nth(at)
+pub(crate) enum ProjectPick {
+    One(Value),
+    Ambiguous(Vec<Value>),
+    Missing,
+}
+
+pub(crate) fn pick_project_strict(projects: Vec<Value>, wanted: &str) -> ProjectPick {
+    if let Some(at) = projects.iter().position(|p| p["id"] == wanted) {
+        return ProjectPick::One(projects.into_iter().nth(at).unwrap());
+    }
+    let mut matches: Vec<Value> =
+        projects.into_iter().filter(|p| p["title"].as_str().is_some_and(|t| t.eq_ignore_ascii_case(wanted))).collect();
+    match matches.len() {
+        0 => ProjectPick::Missing,
+        1 => ProjectPick::One(matches.remove(0)),
+        _ => ProjectPick::Ambiguous(matches),
+    }
+}
+
+pub(crate) fn pick_projects(projects: Vec<Value>, wanted: &str) -> Vec<Value> {
+    match pick_project_strict(projects, wanted) {
+        ProjectPick::One(p) => vec![p],
+        ProjectPick::Ambiguous(ps) => ps,
+        ProjectPick::Missing => Vec::new(),
+    }
+}
+
+fn ambiguous_project_error(label: &str, wanted: &str, source: Option<&str>, projects: &[Value]) -> String {
+    let ids: Vec<String> = projects
+        .iter()
+        .map(|p| {
+            let id = p["id"].as_str().unwrap_or_default();
+            match p["title"].as_str().map(str::trim).filter(|t| !t.is_empty()) {
+                Some(title) if title != id => format!("{title} ({id})"),
+                _ => id.to_string(),
+            }
+        })
+        .collect();
+    match source {
+        Some(source) => format!(
+            "Cannot launch {label}: {source} maps to {wanted:?}, which matches several T3 projects ({}); \
+             map a project id or pass an explicit project id.",
+            ids.join(", ")
+        ),
+        None => format!(
+            "Cannot launch {label}: T3 project {wanted:?} matches several projects ({}); pass a project id instead.",
+            ids.join(", ")
+        ),
+    }
 }
 
 pub fn dispatch_brief(request: &str, label: &str, profile: Option<&str>, launch_id: &str) -> String {
@@ -2270,8 +2345,9 @@ pub(crate) struct DiscoveredRepos {
     pub(crate) workspaces: std::collections::BTreeMap<String, Vec<std::path::PathBuf>>,
 }
 
-enum ProjectMatch {
+pub(crate) enum ProjectMatch {
     Found(Value),
+    Ambiguous { wanted: String, source: Option<String>, projects: Vec<Value> },
     Missing,
     OriginUnavailable,
 }
@@ -3312,7 +3388,7 @@ impl Wf {
             && text.eq_ignore_ascii_case(START_RUN)
         {
             drop(g);
-            let args = RunArgs { lane: None, epic: Some(rc.epic), slots: None, membership: None };
+            let args = RunArgs { lane: None, epic: Some(rc.epic), slots: None, membership: rc.membership };
             let started = self.run_start_claiming(args, Some(card.seq)).await?;
             return Ok(json!({"card": card.id, "started": started}));
         }
@@ -3980,12 +4056,16 @@ impl Wf {
         resolved.profile_named(name)
     }
 
-    async fn find_project(&self, issue: &Issue, wanted: Option<&str>) -> Result<ProjectMatch> {
+    pub(crate) async fn find_project(&self, issue: &Issue, wanted: Option<&str>) -> Result<ProjectMatch> {
         let projects = self.projects().await?;
         if let Some(w) = wanted {
-            return pick_project(projects, w)
-                .map(ProjectMatch::Found)
-                .ok_or_else(|| anyhow!("no T3 project with id or title {w:?}"));
+            return match pick_project_strict(projects, w) {
+                ProjectPick::One(p) => Ok(ProjectMatch::Found(p)),
+                ProjectPick::Ambiguous(projects) => {
+                    Ok(ProjectMatch::Ambiguous { wanted: w.to_string(), source: None, projects })
+                }
+                ProjectPick::Missing => Err(anyhow!("no T3 project with id or title {w:?}")),
+            };
         }
         let mut had_unavailable = false;
         if matches!(issue.tracker, Tracker::Github | Tracker::Gitlab)
@@ -4122,9 +4202,13 @@ impl Wf {
             }),
         };
         if let Some((source, target)) = mapped {
-            return pick_project(projects, &target)
-                .map(ProjectMatch::Found)
-                .ok_or_else(|| anyhow!("{source} maps to T3 project {target:?}, which was not found"));
+            return match pick_project_strict(projects, &target) {
+                ProjectPick::One(p) => Ok(ProjectMatch::Found(p)),
+                ProjectPick::Ambiguous(projects) => {
+                    Ok(ProjectMatch::Ambiguous { wanted: target, source: Some(source), projects })
+                }
+                ProjectPick::Missing => Err(anyhow!("{source} maps to T3 project {target:?}, which was not found")),
+            };
         }
         if had_unavailable { Ok(ProjectMatch::OriginUnavailable) } else { Ok(ProjectMatch::Missing) }
     }
@@ -4536,7 +4620,7 @@ impl Wf {
 
     pub(crate) async fn launch_ticket_with_models(&self, a: LaunchArgs, models: ModelOverrides) -> Result<Value> {
         self.detached("launchTicket", move |me| async move {
-            let claim = me.claim_launch(&a.issue, a.node.as_deref()).await?;
+            let claim = me.claim_launch_for(&a.issue, a.project.as_deref(), a.node.as_deref()).await?;
             let (mut out, moved) = me.launch_previewed(a, claim, models).await?;
             me.move_launched_status(&mut out, moved).await;
             Ok(out)
@@ -4601,18 +4685,53 @@ impl Wf {
     }
 
     pub(crate) async fn claim_launch(&self, raw: &str, node: Option<&str>) -> Result<Option<LaunchClaim<'_>>> {
-        let Some(issue) = parse_issue(raw).filter(|i| i.tracker == Tracker::Github) else { return Ok(None) };
-        if issue.github_parts().is_none() || !self.epic_preview_on() {
+        self.claim_launch_for(raw, None, node).await
+    }
+
+    async fn claim_launch_for(
+        &self,
+        raw: &str,
+        project: Option<&str>,
+        node: Option<&str>,
+    ) -> Result<Option<LaunchClaim<'_>>> {
+        if !self.epic_preview_on() {
             return Ok(None);
         }
-        self.ticket_cap_full_rechecked(Own::default()).await?;
-        let _g = self.lock.lock().await;
-        if self.ensure_not_on_board(&issue.label(), Some(&issue.slug()), node, Own::default()).is_err()
-            || self.ticket_cap_full(Own::default())?.is_some()
-        {
-            return Ok(None);
+        let Some(routing) = parse_issue(raw) else { return Ok(None) };
+        match routing.tracker {
+            Tracker::Github => {
+                if routing.github_parts().is_none() {
+                    return Ok(None);
+                }
+                self.ticket_cap_full_rechecked(Own::default()).await?;
+                let _g = self.lock.lock().await;
+                if self.ensure_not_on_board(&routing.label(), Some(&routing.slug()), node, Own::default()).is_err()
+                    || self.ticket_cap_full(Own::default())?.is_some()
+                {
+                    return Ok(None);
+                }
+                Ok(self.push_claim(&routing, node))
+            }
+            Tracker::Jira => {
+                let wanted = project.map(str::trim).filter(|s| !s.is_empty());
+                let project = match self.find_project(&routing, wanted).await {
+                    Ok(ProjectMatch::Found(p)) => p,
+                    _ => return Ok(None),
+                };
+                let project_id = project["id"].as_str().unwrap_or_default().to_string();
+                let issue = self.jira_on_its_site(&routing);
+                self.ticket_cap_full_rechecked(Own::default()).await?;
+                let _g = self.lock.lock().await;
+                if self.ensure_not_on_board(&issue.label(), Some(&issue.slug()), None, Own::default()).is_err()
+                    || self.ensure_jira_not_in_project(&issue, &project_id, Own::default()).is_err()
+                    || self.ticket_cap_full(Own::default())?.is_some()
+                {
+                    return Ok(None);
+                }
+                Ok(self.push_claim(&issue, None))
+            }
+            Tracker::Gitlab => Ok(None),
         }
-        Ok(self.push_claim(&issue, node))
     }
 
     pub(crate) fn claim_held_launch(&self, raw: &str, node: Option<&str>) -> Result<Option<LaunchClaim<'_>>> {
@@ -4629,7 +4748,14 @@ impl Wf {
     }
 
     fn push_claim_into(&self, claims: &mut Vec<Claimed>, issue: &Issue, node: Option<&str>) -> Option<LaunchClaim<'_>> {
-        let (owner, repo, number) = issue.github_parts()?;
+        let target = match issue.tracker {
+            Tracker::Github => {
+                let (owner, repo, number) = issue.github_parts()?;
+                ClaimTarget::Github { repo: format!("{owner}/{repo}"), number }
+            }
+            Tracker::Jira => ClaimTarget::Jira { raw: issue.reference().to_string() },
+            Tracker::Gitlab => return None,
+        };
         let id = self.claim_seq.fetch_add(1, Ordering::Relaxed) + 1;
         claims.push(Claimed {
             id,
@@ -4638,7 +4764,7 @@ impl Wf {
             issue: issue.slug(),
             node: node.map(String::from),
         });
-        Some(LaunchClaim { wf: self, id, repo: format!("{owner}/{repo}"), number })
+        Some(LaunchClaim { wf: self, id, target })
     }
 
     async fn check_launch_target_state(
@@ -4778,6 +4904,10 @@ impl Wf {
         };
         let project = match found {
             ProjectMatch::Found(p) => p,
+            ProjectMatch::Ambiguous { wanted, source, projects } => {
+                let text = ambiguous_project_error(&err_label, &wanted, source.as_deref(), &projects);
+                return self.launch_failed(&err_label, &text).map(|v| (v, None));
+            }
             ProjectMatch::Missing => {
                 let text = unmapped_project_error(&err_label, &routing);
                 return self.launch_failed(&err_label, &text).map(|v| (v, None));
@@ -4821,12 +4951,20 @@ impl Wf {
                 return self.launch_failed(&err_label, &format!("Cannot launch {err_label}: {e:#}")).map(|v| (v, None));
             }
         };
-        let epic = match issue.github_parts() {
-            Some((owner, repo, n)) if issue.tracker == Tracker::Github => {
-                match self.epic_run_verified(&format!("{owner}/{repo}"), n).await {
+        let epic = match issue.tracker {
+            Tracker::Github => match issue.github_parts() {
+                Some((owner, repo, n)) => match self.epic_run_verified(&format!("{owner}/{repo}"), n).await {
                     EpicHolding::Run(run) => Some(EpicLaunch::Running(run)),
                     EpicHolding::Unknown => None,
                     EpicHolding::Free => pre.epic.filter(|e| matches!(e, EpicLaunch::Offer(_))),
+                },
+                None => None,
+            },
+            Tracker::Jira if !pre.flow && self.epic_preview_on() => {
+                let open = self.jira_ticket(&issue.slug()).and_then(|map| self.open_map_run(&map).ok().flatten());
+                match open {
+                    Some(run) => Some(EpicLaunch::Running(run)),
+                    None => pre.epic.filter(|e| matches!(e, EpicLaunch::MapOffer { .. } | EpicLaunch::MapUnread(_))),
                 }
             }
             _ => None,
@@ -4889,9 +5027,15 @@ impl Wf {
             },
         };
         let message = match &epic {
-            Some(e) => {
-                epic_ticket_brief(issue.reference(), &label, &identity, resolved.profile.as_deref(), &launch_id, e)
-            }
+            Some(e) => epic_ticket_brief(
+                issue.reference(),
+                &label,
+                &identity,
+                resolved.profile.as_deref(),
+                &launch_id,
+                e,
+                issue.tracker == Tracker::Jira,
+            ),
             None => ticket_brief(issue.reference(), &label, &identity, resolved.profile.as_deref(), &launch_id),
         };
         let message = match note {
@@ -4905,6 +5049,9 @@ impl Wf {
                     .inspect_err(|e| tracing::warn!("{label}: building its run preview offer failed: {e:#}"))
                     .ok()
             }
+            Some(EpicLaunch::MapOffer { preview, complete }) => map_run_offer(&label, preview, *complete)
+                .inspect_err(|e| tracing::warn!("{label}: building its map run preview offer failed: {e:#}"))
+                .ok(),
             _ => None,
         };
         let moved = match issue.github_parts() {
@@ -4950,8 +5097,22 @@ impl Wf {
                     tracing::warn!("{label} launched, but offering its run preview failed: {e:#}");
                 }
             },
+            (Some(EpicLaunch::MapOffer { preview, .. }), Some(offer)) => {
+                match self.offer_epic_run(&thread, &offer).await {
+                    Ok(card) => out["epicRun"] = json!({"card": card, "preview": preview}),
+                    Err(e) => {
+                        steps.left.epic_offer = Some(offer);
+                        tracing::warn!("{label} launched, but offering its map run preview failed: {e:#}");
+                    }
+                }
+            }
+            (Some(EpicLaunch::MapUnread(why)), _) => {
+                out["epicRun"] = json!({"unread": why});
+            }
             (Some(EpicLaunch::Running(run)), _) => {
-                self.add_run_watchers(&run, std::slice::from_ref(&thread));
+                if issue.tracker == Tracker::Github {
+                    self.add_run_watchers(&run, std::slice::from_ref(&thread));
+                }
                 out["epicRun"] = json!({"run": run});
             }
             _ => {}
@@ -4986,8 +5147,19 @@ impl Wf {
         if wanted.is_empty() {
             bail!("wf.dispatch: project must not be empty");
         }
-        let project = pick_project(self.projects().await?, wanted)
-            .ok_or_else(|| anyhow!("wf.dispatch: no T3 project with id or title {wanted:?}; nothing was launched"))?;
+        let project = match pick_project_strict(self.projects().await?, wanted) {
+            ProjectPick::One(p) => p,
+            ProjectPick::Ambiguous(ps) => {
+                let ids: Vec<&str> = ps.iter().filter_map(|p| p["id"].as_str()).collect();
+                bail!(
+                    "wf.dispatch: T3 project {wanted:?} matches several projects ({}); pass a project id instead",
+                    ids.join(", ")
+                );
+            }
+            ProjectPick::Missing => {
+                bail!("wf.dispatch: no T3 project with id or title {wanted:?}; nothing was launched");
+            }
+        };
         let project_id = project["id"].as_str().unwrap_or_default().to_string();
         let name = project["title"].as_str().filter(|t| !t.trim().is_empty()).unwrap_or(&project_id).trim().to_string();
         let topic = nonempty(a.title).map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "));
