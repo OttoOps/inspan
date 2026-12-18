@@ -3988,7 +3988,8 @@ impl Wf {
 
     async fn discuss_card(&self, card: &Card, ticket: &str, text: &str, how: Asked) -> Result<Value> {
         let id = &card.id;
-        if self.store.link_get(ticket)?.is_some_and(|l| l.closed) {
+        let ticket_link = self.store.link_get(ticket)?;
+        if ticket_link.as_ref().is_some_and(|l| l.closed) {
             bail!("card {id}'s ticket is closed; dismiss it instead");
         }
         let full = || anyhow!("card {id} already holds {MAX_ASKS} questions; pick an answer or dismiss it");
@@ -4027,7 +4028,13 @@ impl Wf {
             Ok(())
         };
         let cap = self.config().reply_cap;
-        let tell = crate::store::Tell { from: BOARD, to: ticket, kind: "reply", body: &body };
+        let tell = crate::store::Tell {
+            from: BOARD,
+            to: ticket,
+            to_binding: ticket_link.map(|l| l.binding),
+            kind: "reply",
+            body: &body,
+        };
         let wake = |h: &str| format!("{}\n{}", header("reply", BOARD, h, None), capped(&body, h, cap));
         let Some(handle) = self.store.waiting_ask_telling(BOARD, card.seq, push, tell, &self.now(), wake)? else {
             bail!("no open board card {id:?}; wf.cards() lists the open ones");

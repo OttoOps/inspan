@@ -1231,6 +1231,8 @@ pub(crate) struct RunCardClaim {
     pub map_url: Option<String>,
 }
 
+type Watcher = (String, Option<i64>);
+
 impl Wf {
     pub(crate) fn flow_runs(&self) -> Result<Vec<FlowRun>> {
         Ok(self.run_rows()?.into_iter().map(|(run, _)| run).collect())
@@ -1831,20 +1833,24 @@ impl Wf {
         &self,
         run: &FlowRun,
         renames: &HashMap<String, String>,
-    ) -> Result<(Vec<String>, Vec<Card>)> {
+    ) -> Result<(Vec<Watcher>, Vec<Card>)> {
+        let bound = |t: String| -> Result<(String, Option<i64>)> {
+            let binding = self.store.link_get(&t)?.map(|l| l.binding);
+            Ok((t, binding))
+        };
         if let Some(map) = run.map() {
             let cards: Vec<Card> = self
                 .cards()?
                 .into_iter()
                 .filter(|c| c.run.as_ref().is_some_and(|rc| self.run_card_is_map(rc, &map)))
                 .collect();
-            let mut tickets: Vec<String> = Vec::new();
+            let mut tickets: Vec<Watcher> = Vec::new();
             for l in self.store.children(BOARD, true)? {
                 if !l.closed
                     && self.jira_ticket(l.identity.issue.as_deref().unwrap_or(&l.label)).as_ref() == Some(&map)
-                    && !tickets.contains(&l.child)
+                    && !tickets.iter().any(|(t, _)| *t == l.child)
                 {
-                    tickets.push(l.child);
+                    tickets.push((l.child, Some(l.binding)));
                 }
             }
             return Ok((tickets, cards));
@@ -1853,18 +1859,21 @@ impl Wf {
         let same = |e: &str| run.placed() && epic_key(e).is_ok_and(|k| canon_key(renames, &k) == epic);
         let cards: Vec<Card> =
             self.cards()?.into_iter().filter(|c| c.run.as_ref().is_some_and(|r| same(&r.epic))).collect();
-        let mut tickets: Vec<String> = cards.iter().filter_map(|c| c.ticket.clone()).collect();
+        let mut tickets: Vec<Watcher> =
+            cards.iter().filter_map(|c| c.ticket.clone()).map(bound).collect::<Result<_>>()?;
         for t in self.run_watchers(run) {
-            let open = self.store.link_get(&t)?.is_some_and(|l| !l.closed && l.parent == BOARD);
-            if open && !tickets.contains(&t) {
-                tickets.push(t);
+            let open = self.store.link_get(&t)?.filter(|l| !l.closed && l.parent == BOARD);
+            if let Some(l) = open
+                && !tickets.iter().any(|(have, _)| *have == t)
+            {
+                tickets.push((t, Some(l.binding)));
             }
         }
         let parsed = epic.rsplit_once('#').and_then(|(r, n)| Some((r.to_string(), n.parse::<u64>().ok()?)));
         if let Some((repo, n)) = parsed.filter(|_| run.placed()) {
             for t in self.epic_ticket_threads(renames, &repo, n)? {
-                if !tickets.contains(&t) {
-                    tickets.push(t);
+                if !tickets.iter().any(|(have, _)| *have == t) {
+                    tickets.push(bound(t)?);
                 }
             }
         }
@@ -1900,23 +1909,22 @@ impl Wf {
         note: Option<&str>,
     ) -> Result<Vec<String>> {
         let target = run.epic().map(String::from).unwrap_or_else(|| run.target.to_string());
-        let (tickets, cards) = self.epic_watchers(run, renames)?;
-        let bindings =
-            tickets.iter().map(|t| Ok(self.store.link_get(t)?.map(|l| l.binding))).collect::<Result<Vec<_>>>()?;
+        let (routed, cards) = self.epic_watchers(run, renames)?;
         for c in cards.iter().filter(|_| note.is_some()) {
             self.store.waiting_resolve_seq(BOARD, c.seq, note, &self.now())?;
         }
-        for (t, binding) in tickets.iter().zip(bindings) {
+        for (t, binding) in &routed {
             let handle = self.store.msg_new(BOARD, t, "reply", body, &self.now())?;
             let msg = format!(
                 "{}\n{}",
                 crate::wf::header("reply", BOARD, &handle, None),
                 crate::wf::capped(body, &handle, self.config().reply_cap)
             );
-            if let Err(e) = self.send_wake_bound(t, binding, &msg, &handle).await {
+            if let Err(e) = self.send_wake_bound(t, *binding, &msg, &handle).await {
                 tracing::warn!("flow: telling {t} about {target}'s run failed: {e:#}");
             }
         }
+        let tickets: Vec<String> = routed.into_iter().map(|(t, _)| t).collect();
         if run.epic().is_some() {
             self.add_run_watchers(&run.id(), &tickets);
         }
@@ -2336,15 +2344,15 @@ impl Wf {
             queued
         } else {
             let ticket = match card.ticket.as_deref() {
-                Some(t) if self.store.link_get(t)?.is_some_and(|l| !l.closed && l.parent == BOARD) => Some(t),
-                _ => None,
+                Some(t) => self.store.link_get(t)?.filter(|l| !l.closed && l.parent == BOARD).map(|l| (t, l.binding)),
+                None => None,
             };
-            let tell = ticket.map(|to| Tell { from: BOARD, to, kind: "reply", body: &body });
+            let tell = ticket.map(|(to, b)| Tell { from: BOARD, to, to_binding: Some(b), kind: "reply", body: &body });
             let Some(handle) = self.store.waiting_resolve_telling(BOARD, card.seq, &note, &self.now(), tell, text)?
             else {
                 return Ok(false);
             };
-            ticket.zip(handle).map(|(t, h)| (t.to_string(), h))
+            ticket.zip(handle).map(|((t, _), h)| (t.to_string(), h))
         };
         self.changed();
         tracing::info!("flow: closed run card {} for {target}: {why}", card.id);
