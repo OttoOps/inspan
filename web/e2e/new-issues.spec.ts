@@ -984,3 +984,35 @@ test("many batch dismissal errors scroll inside the alert and keep the report li
   await expect(chk1).not.toBeChecked();
   await expect(root.getByRole("button", { name: "Dismiss 23 selected reports locally" })).toBeVisible();
 });
+
+test("closing an offscreen focused selected report during a pointer hold does not scroll the aimed Dismiss button away", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 600 });
+  const seen = await serveActions(page);
+  const emit = await liveStream(page, state());
+  await openIssues(page);
+  await row(page, "n1").getByRole("checkbox", { name: "Select widgets#21" }).click();
+  await expect(pane(page, "newIssues").getByRole("region", { name: "Selection actions" })).toBeVisible();
+
+  const target = row(page, "n2").getByRole("button", { name: "Dismiss widgets#22" });
+  await target.scrollIntoViewIfNeeded();
+  const box = await target.boundingBox();
+  if (!box) throw new Error("no box");
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+
+  const s = state();
+  const closedN1 = {
+    ...s.newIssues[0]!,
+    disposition: "closed",
+    reason: "closed",
+    why: "Closed on GitHub.",
+    github: { ...s.newIssues[0]!.github, state: "closed", closedAt: new Date().toISOString() },
+  };
+  await emit(counted({ ...s, newIssues: [closedN1, ...s.newIssues.slice(1)] }));
+  await expect(row(page, "n1")).toHaveAttribute("data-gone", "");
+  await expect(pane(page, "newIssues").getByRole("region", { name: "Selection actions" })).toHaveCount(0);
+  expect(await target.boundingBox()).toEqual(box);
+
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect.poll(() => seen.map((r) => new URL(r.url()).pathname)).toEqual(["/api/new-issues/n2/dismiss"]);
+});

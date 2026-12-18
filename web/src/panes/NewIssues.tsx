@@ -991,7 +991,7 @@ export function NewIssues() {
         root.querySelector<HTMLElement>(".ni-row:not([data-gone]) .ni-t") ??
         root.querySelector<HTMLElement>(".ni-flip, .ni-empty button") ??
         root.querySelector<HTMLElement>('.ni-seg-btn[aria-pressed="true"]');
-      fallback?.focus();
+      fallback?.focus({ preventScroll: pointerIn });
       return;
     }
     if (arrivedFocus.current) {
@@ -1014,7 +1014,7 @@ export function NewIssues() {
     const same = els.find((r) => r.dataset.key === was.key);
     const next = same ?? els[Math.min(was.index, els.length - 1)];
     const to = (next && (next.querySelector<HTMLElement>(".ni-t") ?? next)) ?? root.querySelector<HTMLElement>(".ni-flip, .ni-route") ?? root.querySelector<HTMLElement>('.ni-seg-btn[aria-pressed="true"]');
-    if (to && to !== a) to.focus();
+    if (to && to !== a) to.focus({ preventScroll: true });
   });
 
   const build = useCallback(
