@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::Result;
-use futures_util::stream::{self, StreamExt, TryStreamExt};
+use futures_util::stream::{self, StreamExt};
 use serde::Serialize;
 
 use crate::board::jira_origin;
@@ -727,35 +727,27 @@ impl Wf {
             b.verdict = worse(b.verdict, Verdict::Partial);
         }
         let urls: Vec<String> = candidates.iter().map(|c| c.url.clone()).collect();
-        let reads_fut = stream::iter(urls)
-            .map(|url| async move { self.read_jira_for(&url, asker).await })
-            .buffered(READS_AT_ONCE)
-            .try_collect::<Vec<JiraRead>>();
-        let reads = match deadline {
-            Some(at) => match tokio::time::timeout_at(at, reads_fut).await {
-                Ok(res) => res?,
-                Err(_) => {
-                    gaps.push(Gap::truncated("candidates"));
-                    return Ok(JiraMapGraph {
-                        site: Some(map.site.clone()),
-                        key: map.key.clone(),
-                        url: read.url.clone(),
-                        summary: ticket.summary.clone(),
-                        verdict: Verdict::Partial,
-                        detail: Some("reading candidate children timed out; preview and retry".into()),
-                        gaps,
-                        read: Reading::of_read(&read),
-                        search: Some(Reading::of_search(&search)),
-                        children: Vec::new(),
-                        edges: Vec::new(),
-                        external: Vec::new(),
-                        diagnostics: b.diagnostics,
-                        unsure: b.unsure,
-                    });
-                }
-            },
-            None => reads_fut.await?,
-        };
+        let mut s =
+            stream::iter(urls).map(|url| async move { self.read_jira_for(&url, asker).await }).buffered(READS_AT_ONCE);
+        let mut reads: Vec<JiraRead> = Vec::with_capacity(candidates.len());
+        let mut timed_out = false;
+        while reads.len() < candidates.len() {
+            let next = match deadline {
+                Some(at) => match tokio::time::timeout_at(at, s.next()).await {
+                    Ok(item) => item,
+                    Err(_) => {
+                        timed_out = true;
+                        break;
+                    }
+                },
+                None => s.next().await,
+            };
+            match next {
+                Some(Ok(r)) => reads.push(r),
+                Some(Err(e)) => return Err(e),
+                None => break,
+            }
+        }
 
         let mut children = Vec::new();
         let mut members = Vec::new();
@@ -763,6 +755,28 @@ impl Wf {
             if let Some((child, member)) = b.judge(cand, child_read) {
                 children.push(child);
                 members.push(member);
+            }
+        }
+        if timed_out && reads.len() < candidates.len() {
+            let missing_cands = &candidates[reads.len()..];
+            for cand in missing_cands {
+                b.unsure.push(cand.id.clone());
+                b.note(
+                    Problem::Unreadable,
+                    &cand.id,
+                    Vec::new(),
+                    None,
+                    format!("reading {} from Jira timed out", cand.id.key),
+                );
+            }
+            gaps.push(Gap::truncated("candidates"));
+            b.verdict = worse(b.verdict, Verdict::Partial);
+            if detail.is_none() {
+                detail = Some(format!(
+                    "reading {} candidate {} timed out; preview and retry",
+                    missing_cands.len(),
+                    if missing_cands.len() == 1 { "child" } else { "children" }
+                ));
             }
         }
         let Wiring { edges, external, .. } = b.wire(&members);

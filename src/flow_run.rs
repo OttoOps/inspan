@@ -1162,6 +1162,12 @@ enum Late {
     Tell(String),
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct RunCardClaim {
+    pub seq: i64,
+    pub project_id: Option<String>,
+}
+
 impl Wf {
     pub(crate) fn flow_runs(&self) -> Result<Vec<FlowRun>> {
         Ok(self.run_rows()?.into_iter().map(|(run, _)| run).collect())
@@ -2632,11 +2638,11 @@ impl Wf {
         self.run_start_claiming(args, None).await
     }
 
-    pub(crate) async fn run_start_claiming(&self, args: RunArgs, card: Option<i64>) -> Result<Value> {
+    pub(crate) async fn run_start_claiming(&self, args: RunArgs, card: Option<RunCardClaim>) -> Result<Value> {
         self.detached("flow run start", move |me| async move { me.run_start_claiming_inline(args, card).await }).await
     }
 
-    async fn run_start_claiming_inline(&self, args: RunArgs, card: Option<i64>) -> Result<Value> {
+    async fn run_start_claiming_inline(&self, args: RunArgs, card: Option<RunCardClaim>) -> Result<Value> {
         let started = std::time::Instant::now();
         tracing::info!("flow run start for {:?} starting", args.lane.as_deref().or(args.epic.as_deref()));
         let cfg = self.run_config()?;
@@ -2655,6 +2661,7 @@ impl Wf {
         if args.project.is_some() {
             bail!("project applies only to a Jira map run");
         }
+        let card = card.map(|c| c.seq);
         let held = self.flow_lock.lock().await;
         let (preview, view) = self.run_preview_locked(&cfg, target.clone(), args.slots, None, Fresh::New).await?;
         let mut members: Vec<RunIssue> = preview.start.iter().chain(&preview.wait).map(|e| e.issue.clone()).collect();
