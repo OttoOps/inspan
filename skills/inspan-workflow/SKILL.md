@@ -146,9 +146,13 @@ it took to the board, or the board's answer it sent back to the worker.
      `parent`, `subtasks`, `issuelinks`; drop the rest, the bound is 1 MiB),
      with `truncated` listing any of those fields the connector cut short or
      paged; `httpStatus` (401, 403 or 404) when Jira refused you; or
-     `error: "noConnector"` or `"failed"`.
+     `error: "noConnector"` or `"failed"`. When the message says the site
+     is a Jira Cloud site, add `cloudId`, the Atlassian cloud id your
+     connector used for it.
   3. On `status: "refused"`, fix what `reason` and `detail` name and call
      again. `unknownRequest` means it is already answered or dropped: stop.
+     `wrongSite` naming a cloud id means your connector reached another
+     Cloud tenant: read the site the message names, not that one.
   Never put a token or credential in the answer, and never answer a request
   for a ticket or site other than the one you read.
 - **Jira search request** (a `reply from=inspan` whose body opens with
@@ -161,7 +165,9 @@ it took to the board, or the board's answer it sent back to the worker.
   you stopped at a limit, left one out, or can't tell, in place of `issue`.
   When a later page fails, pass the issues you have with `isLast: false` and
   that page's `httpStatus` or `error: "failed"`.
-  Run that JQL as given: an issue from another project is refused.
+  Run that JQL as given: an issue from another project is refused. On a Jira
+  Cloud site, pass `cloudId` too: an empty search without it is never
+  complete.
 
 ## Slots
 

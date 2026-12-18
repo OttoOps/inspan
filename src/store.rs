@@ -144,6 +144,7 @@ CREATE TABLE IF NOT EXISTS jira_searches (
   UNIQUE (site, key));
 CREATE TABLE IF NOT EXISTS jira_search_answers (
   site TEXT NOT NULL, key TEXT NOT NULL, at INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (site, key));
+CREATE TABLE IF NOT EXISTS jira_cloud_ids (site TEXT PRIMARY KEY, cloud_id TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS map_refresh (run_seq INTEGER PRIMARY KEY, data TEXT NOT NULL);
 "#;
 
@@ -6236,6 +6237,23 @@ impl Store {
             )
             .optional()
         })
+    }
+
+    pub fn jira_cloud_id(&self, site: &str) -> Result<Option<String>> {
+        self.with(|c| {
+            c.query_row("SELECT cloud_id FROM jira_cloud_ids WHERE site = ?1", [site], |r| r.get(0)).optional()
+        })
+    }
+
+    pub fn jira_cloud_id_bind(&self, site: &str, cloud_id: &str, at: i64) -> Result<()> {
+        self.with(|c| {
+            c.execute(
+                "INSERT INTO jira_cloud_ids (site, cloud_id, at) VALUES (?1, ?2, ?3) \
+                 ON CONFLICT (site) DO UPDATE SET cloud_id = excluded.cloud_id, at = excluded.at",
+                params![site, cloud_id, at],
+            )
+        })?;
+        Ok(())
     }
 
     pub fn jira_answer_drop(&self, kind: JiraKind, site: &str, key: &str) -> Result<()> {
