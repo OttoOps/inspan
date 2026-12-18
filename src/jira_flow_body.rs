@@ -601,8 +601,8 @@ impl<'a> Parser<'a> {
     }
 
     fn directive_line(&mut self, line: &str) -> bool {
-        let (_, item) = strip_list_marker(line);
-        let item = strip_emphasis(item);
+        let (marked, item) = strip_list_marker(line);
+        let item = strip_emphasis(if marked { strip_checkbox(item) } else { item });
         for (kw, role) in [
             ("part of", RefRole::Parent),
             ("blocked by", RefRole::Blocker),
@@ -854,6 +854,13 @@ mod tests {
 
     fn unresolved(p: &JiraFlowBody) -> Vec<(RefRole, &str)> {
         p.unresolved.iter().map(|u| (u.role, u.text.as_str())).collect()
+    }
+
+    #[test]
+    fn a_checkbox_counts_only_after_a_list_marker() {
+        let p = parse_jira_body(SITE, "* [X] **Part of** DEMO-1\n[ ] Blocked by: DEMO-2\n- [x]Depends on DEMO-3");
+        assert_eq!((keys(&p.parents), keys(&p.blockers)), (vec!["DEMO-1"], vec!["DEMO-3"]));
+        assert!(p.unresolved.is_empty(), "{:?}", p.unresolved);
     }
 
     #[test]
