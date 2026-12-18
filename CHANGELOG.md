@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.110.0](https://github.com/OttoOps/inspan/compare/v0.109.0...v0.110.0) - 2026-12-18
+
+### Added
+
+- report a Jira map run to its watcher
+
+### Fixed
+
+- keep review-round commits out of changelog
+- *(board)* backfill missing activity labels
+- harden map watcher routing, accounting and dedup
+
 ## [0.109.0](https://github.com/OttoOps/inspan/compare/v0.108.0...v0.109.0) - 2026-12-18
 
 ### Added
