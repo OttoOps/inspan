@@ -1129,6 +1129,103 @@ async fn loose_pr_action_respects_preparing_status_cross_cause_recovery_and_tick
 }
 
 #[tokio::test]
+async fn loose_pr_action_handles_fix_prefix_multi_pushurl_shadow_ref_and_background_finalization() {
+    // 1. Local branch named "fix" forces fallback out of fix/* namespace onto flat inspan-pr-* branch.
+    {
+        let h = H::new();
+        bind_project(&h, "proj-widgets", "/repos/widgets", REPO);
+        h.remotes.set_worktree_branches("/repos/widgets", vec!["feat/fix-7".into(), "fix".into()]);
+        report_issue(&h, SOLO).await;
+        h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
+        h.github.set_pr(REPO, 7, authored_pr(HEAD, "DIRTY", "feat/fix-7", board_user_author()));
+        board_pass(&h, 1).await;
+        let c = pr_cards(&h).pop().unwrap();
+
+        let out = h.app.wf.answer_at(&c.id, "Rebase & resolve", &CardRef::default()).await.unwrap();
+        assert_eq!(out["launched"], true);
+        assert_eq!(out["branch"], json!("inspan-pr-7-conflict"));
+    }
+
+    // 2. Multi-push-URL remote where a second URL points elsewhere is rejected.
+    {
+        let h = H::new();
+        bind_project(&h, "proj-widgets", "/repos/widgets", REPO);
+        h.remotes.set_push_urls(
+            "/repos/widgets",
+            vec![format!("https://github.com/{REPO}.git"), "https://github.com/other/mirror.git".into()],
+        );
+        report_issue(&h, SOLO).await;
+        h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
+        h.github.set_pr(REPO, 7, authored_pr(HEAD, "DIRTY", "feat/fix-7", board_user_author()));
+        board_pass(&h, 1).await;
+        let c = pr_cards(&h).pop().unwrap();
+        assert!(c.options.is_empty());
+        assert!(c.loose_pr.as_ref().unwrap().reason.as_deref().unwrap_or_default().contains("push URL"));
+    }
+
+    // 3. Local branch literally named "origin/feat/fix-7" shadows remote baseRef and degrades gracefully.
+    {
+        let h = H::new();
+        bind_project(&h, "proj-widgets", "/repos/widgets", REPO);
+        h.remotes.set_worktree_branches("/repos/widgets", vec!["origin/feat/fix-7".into()]);
+        report_issue(&h, SOLO).await;
+        h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
+        h.github.set_pr(REPO, 7, authored_pr(HEAD, "DIRTY", "feat/fix-7", board_user_author()));
+        board_pass(&h, 1).await;
+        let c = pr_cards(&h).pop().unwrap();
+        assert!(c.options.is_empty());
+        assert!(c.loose_pr.as_ref().unwrap().reason.as_deref().unwrap_or_default().contains("shadows remote branch"));
+    }
+
+    // 4. Truncated closingIssuesReferences (hasNextPage=true) refuses ambiguous routing.
+    {
+        let h = H::new();
+        bind_project(&h, "proj-widgets", "/repos/widgets", REPO);
+        let mut pr = authored_pr(HEAD, "DIRTY", "feat/fix-7", board_user_author());
+        pr["closingIssuesReferences"] = json!({
+            "pageInfo": {"hasNextPage": true},
+            "nodes": [{"number": 41, "repository": {"nameWithOwner": REPO}}],
+        });
+        h.github.set_pr(REPO, 7, pr);
+        h.wf(
+            TICKET,
+            "join",
+            json!({"parent": BOARD, "label": "widgets#41", "role": "ticket", "issue": "acme/widgets#41"}),
+        )
+        .await;
+        board_pass(&h, 1).await;
+        let c = pr_cards(&h).pop().unwrap();
+        assert!(c.options.is_empty());
+        assert!(c.loose_pr.as_ref().unwrap().reason.as_deref().unwrap_or_default().contains("Multiple open tickets"));
+    }
+
+    // 5. Background board_tick finalizes a preparing fix thread once ready even if the card already cleared.
+    {
+        let h = H::new();
+        bind_project(&h, "proj-widgets", "/repos/widgets", REPO);
+        report_issue(&h, SOLO).await;
+        h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
+        h.github.set_pr(REPO, 7, authored_pr(HEAD, "DIRTY", "feat/fix-7", board_user_author()));
+        board_pass(&h, 1).await;
+        let c = pr_cards(&h).pop().unwrap();
+
+        h.fake.set_launch_initial_status(Some("preparing"));
+        let err = h.app.wf.answer_at(&c.id, "Rebase & resolve", &CardRef::default()).await.unwrap_err();
+        assert!(err.to_string().contains("still preparing"));
+        assert!(h.app.store.link_get("launch:1").unwrap().is_none());
+
+        // Thread becomes ready and already rebased the PR on GitHub before any second click.
+        h.fake.update("launch:1", json!({"status": "running"}));
+        h.github.update_pr(REPO, 7, json!({"headRefOid": REBASED, "mergeStateStatus": "CLEAN"}));
+        board_pass(&h, 5).await;
+
+        assert!(h.app.store.link_get("launch:1").unwrap().is_some(), "board_tick finalized board link");
+        assert_eq!(h.fake.linked_prs().len(), 1, "board_tick linked PR to recovered thread");
+        assert!(pr_cards(&h).is_empty());
+    }
+}
+
+#[tokio::test]
 async fn loose_pr_action_recovers_cleanly_after_failed_launch_and_failed_linking() {
     let h = H::new();
     bind_project(&h, "proj-widgets", "/repos/widgets", REPO);

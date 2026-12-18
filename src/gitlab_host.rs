@@ -246,6 +246,7 @@ impl GitlabHost {
             method: Some(if mr["squashOnMerge"] == true { "SQUASH" } else { "MERGE" }.into()),
             closing_issue: None,
             closing_issues: Vec::new(),
+            closing_issues_truncated: false,
             blocking_threads: None,
             head_branch: full
                 .and_then(|f| f["source_branch"].as_str())

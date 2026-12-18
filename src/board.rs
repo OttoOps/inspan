@@ -74,6 +74,13 @@ pub enum Origin {
     Unavailable,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PushOrigins {
+    Urls(Vec<String>),
+    Absent,
+    Unavailable,
+}
+
 pub trait Remotes: Send + Sync {
     fn origin<'a>(&'a self, root: &'a str) -> BoxFut<'a, Option<String>>;
 
@@ -86,8 +93,14 @@ pub trait Remotes: Send + Sync {
         })
     }
 
-    fn origin_push<'a>(&'a self, root: &'a str) -> BoxFut<'a, Origin> {
-        self.origin_lookup(root)
+    fn origin_push_urls<'a>(&'a self, root: &'a str) -> BoxFut<'a, PushOrigins> {
+        Box::pin(async move {
+            match self.origin_lookup(root).await {
+                Origin::Url(url) => PushOrigins::Urls(vec![url]),
+                Origin::Absent => PushOrigins::Absent,
+                Origin::Unavailable => PushOrigins::Unavailable,
+            }
+        })
     }
 
     fn worktree_branches<'a>(&'a self, _root: &'a str) -> BoxFut<'a, Vec<String>> {
@@ -98,10 +111,11 @@ pub trait Remotes: Send + Sync {
 pub struct GitRemotes;
 
 impl GitRemotes {
-    async fn git_remote_url(root: &str, push: bool) -> Origin {
+    async fn git_remote_urls(root: &str, push_all: bool) -> PushOrigins {
         let mut args = vec!["-C", root, "remote", "get-url"];
-        if push {
+        if push_all {
             args.push("--push");
+            args.push("--all");
         }
         args.push("origin");
         let run = tokio::process::Command::from(crate::platform::git())
@@ -112,19 +126,23 @@ impl GitRemotes {
             .kill_on_drop(true)
             .output();
         let Ok(Ok(out)) = tokio::time::timeout(Duration::from_secs(5), run).await else {
-            return Origin::Unavailable;
+            return PushOrigins::Unavailable;
         };
         if out.status.success() {
-            let url = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            return if url.is_empty() { Origin::Absent } else { Origin::Url(url) };
+            let urls: Vec<String> = String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .map(|l| l.trim().to_string())
+                .filter(|l| !l.is_empty())
+                .collect();
+            return if urls.is_empty() { PushOrigins::Absent } else { PushOrigins::Urls(urls) };
         }
         let stderr = String::from_utf8_lossy(&out.stderr);
         if (out.status.code() == Some(2) && stderr.contains("No such remote"))
             || stderr.contains("not a git repository")
         {
-            Origin::Absent
+            PushOrigins::Absent
         } else {
-            Origin::Unavailable
+            PushOrigins::Unavailable
         }
     }
 }
@@ -140,11 +158,17 @@ impl Remotes for GitRemotes {
     }
 
     fn origin_lookup<'a>(&'a self, root: &'a str) -> BoxFut<'a, Origin> {
-        Box::pin(async move { Self::git_remote_url(root, false).await })
+        Box::pin(async move {
+            match Self::git_remote_urls(root, false).await {
+                PushOrigins::Urls(mut urls) => urls.drain(..).next().map_or(Origin::Absent, Origin::Url),
+                PushOrigins::Absent => Origin::Absent,
+                PushOrigins::Unavailable => Origin::Unavailable,
+            }
+        })
     }
 
-    fn origin_push<'a>(&'a self, root: &'a str) -> BoxFut<'a, Origin> {
-        Box::pin(async move { Self::git_remote_url(root, true).await })
+    fn origin_push_urls<'a>(&'a self, root: &'a str) -> BoxFut<'a, PushOrigins> {
+        Box::pin(async move { Self::git_remote_urls(root, true).await })
     }
 
     fn worktree_branches<'a>(&'a self, root: &'a str) -> BoxFut<'a, Vec<String>> {
@@ -5765,7 +5789,8 @@ impl Wf {
             tickets += 1;
             active += self.ticket_slots(l, watch, open_links, all_pending)?;
         }
-        let launching = pending.len() + claimed;
+        let pending_loose = self.pending_loose_fix_count(&open)?;
+        let launching = pending.len() + claimed + pending_loose;
         Ok(SlotCounts { open: tickets + launching, active: active + launching, launching, watchers })
     }
 
@@ -8748,6 +8773,9 @@ impl Wf {
     pub async fn board_tick(&self) -> Result<()> {
         if let Err(e) = self.resume_launches().await {
             tracing::warn!("resuming unconfirmed launches failed: {e:#}");
+        }
+        if let Err(e) = self.reconcile_pending_loose_fixes().await {
+            tracing::warn!("reconciling pending loose PR fix launches failed: {e:#}");
         }
         if let Err(e) = self.reconcile_map_runs().await {
             tracing::warn!("reconciling Jira map runs failed: {e:#}");

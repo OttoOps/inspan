@@ -104,6 +104,7 @@ pub struct Change {
     pub method: Option<String>,
     pub closing_issue: Option<String>,
     pub closing_issues: Vec<String>,
+    pub closing_issues_truncated: bool,
     /// Unresolved review threads the base branch requires resolved before a merge: `Some(0)` when
     /// none hold the merge, `None` when the read cannot tell.
     pub blocking_threads: Option<u64>,
