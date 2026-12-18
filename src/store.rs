@@ -1946,31 +1946,75 @@ impl Store {
         Ok(())
     }
 
-    /// Atomically read, inspect, and update or delete a non-flow `meta` row under the store lock.
+    /// Atomically read, inspect, and update or delete a non-flow `meta` row inside a `BEGIN IMMEDIATE`
+    /// SQLite transaction so concurrent connections (HTTP watcher + stdio CLI) serialize cleanly.
     /// `f` returns `None` to leave the row untouched, `Some(Some(next))` to upsert, or `Some(None)` to delete.
     pub fn meta_update<F>(&self, key: &str, f: F) -> Result<bool>
     where
         F: FnOnce(Option<&str>) -> Option<Option<String>>,
     {
-        self.with(|c| {
-            let current: Option<String> =
-                c.query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0)).optional()?;
-            match f(current.as_deref()) {
-                None => Ok(false),
-                Some(Some(next)) => {
-                    c.execute(
-                        "INSERT INTO meta (key, value) VALUES (?1, ?2)
-                         ON CONFLICT (key) DO UPDATE SET value = excluded.value WHERE value IS NOT excluded.value",
-                        params![key, next],
-                    )?;
-                    Ok(true)
-                }
-                Some(None) => {
-                    c.execute("DELETE FROM meta WHERE key = ?1", [key])?;
-                    Ok(true)
-                }
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let current: Option<String> =
+            tx.query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0)).optional()?;
+        let changed = match f(current.as_deref()) {
+            None => false,
+            Some(Some(next)) => {
+                tx.execute(
+                    "INSERT INTO meta (key, value) VALUES (?1, ?2)
+                     ON CONFLICT (key) DO UPDATE SET value = excluded.value WHERE value IS NOT excluded.value",
+                    params![key, next],
+                )?;
+                true
             }
-        })
+            Some(None) => {
+                tx.execute("DELETE FROM meta WHERE key = ?1", [key])?;
+                true
+            }
+        };
+        self.commit(tx)?;
+        Ok(changed)
+    }
+
+    /// Atomically check board open links, pending launches, and `loose_fix:` meta rows inside one
+    /// `BEGIN IMMEDIATE` transaction and upsert `key` if `decide` returns `Ok(Some(next))`.
+    pub fn reserve_loose_meta<F>(&self, key: &str, loose_prefix: &str, decide: F) -> Result<bool>
+    where
+        F: FnOnce(&[Link], &[Pending], &[(String, String)], Option<&str>) -> Result<Option<String>>,
+    {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let raw_links = Self::link_rows(&tx, "WHERE closed = 0", [])?;
+        let raw_pending: Vec<String> = {
+            let mut st = tx.prepare("SELECT data FROM pending ORDER BY rowid")?;
+            let rows: rusqlite::Result<Vec<String>> = st.query_map([], |r| r.get(0))?.collect();
+            rows?
+        };
+        let like = format!("{loose_prefix}%");
+        let loose_rows: Vec<(String, String)> = {
+            let mut st = tx.prepare("SELECT key, value FROM meta WHERE key LIKE ?1 ORDER BY key")?;
+            let rows: rusqlite::Result<Vec<(String, String)>> =
+                st.query_map([&like], |r| Ok((r.get(0)?, r.get(1)?)))?.collect();
+            rows?
+        };
+        let current: Option<String> =
+            tx.query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0)).optional()?;
+        let links = Self::decode_links(raw_links)?;
+        let pending: Vec<Pending> = raw_pending.iter().map(|s| Ok(serde_json::from_str(s)?)).collect::<Result<_>>()?;
+        let next = decide(&links, &pending, &loose_rows, current.as_deref())?;
+        let wrote = match next {
+            Some(val) => {
+                tx.execute(
+                    "INSERT INTO meta (key, value) VALUES (?1, ?2)
+                     ON CONFLICT (key) DO UPDATE SET value = excluded.value WHERE value IS NOT excluded.value",
+                    params![key, val],
+                )?;
+                true
+            }
+            None => false,
+        };
+        self.commit(tx)?;
+        Ok(wrote)
     }
 
     pub fn instance_folder(&self, instance: &str) -> Result<Option<InstanceFolder>> {
