@@ -7,6 +7,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.107.0](https://github.com/OttoOps/inspan/compare/v0.106.0...v0.107.0) - 2026-12-18
+
+### Added
+
+- offer a Jira map run from Launch
+- run board decisions on the Unridden worker
+- *(web)* turn New issues into Triage
+
+### Fixed
+
+- preserve Jira site case and routing checks
+- bind card map url and cap recheck timeout
+- harden Jira map timeouts and card preview
+- bind exact project ids and preview deadlines
+- harden Jira map routing and spent-card reads
+- address Jira map launch review findings
+- key Unridden activity labels by weights
+- trust temp folders and lease only when held
+- guard Unridden temp folders and lease drain
+- hold Unridden launch folders and lock open
+- lock, limit and drain the Unridden worker
+- harden Unridden worker stop, logs and answers
+- *(web)* seed landed dismissed ids on batch done
+- *(web)* prevent scroll jump on focus recovery
+- *(web)* node-aware restore and triage alert cap
+- *(web)* exclude launching rows from batch dismiss
+- *(web)* seal launch lock and live store
+- *(web)* harden retry, preflight, and resend
+- *(web)* keep relaunch guards on retry and resend
+- *(web)* harden relaunch, holds, and triage state
+- *(web)* address triage review findings
+
+### Other
+
+- document Jira map offers and ADR 0078
+- widen the Unridden busy window
+- retry a busy copied binary in the cli test
+- say activity labeling asks Unridden
+- note the /proc fallback in ADR 0077
+- note Unridden temp folder and log rules
+- note Unridden entry points and temp rules
+- note the inherited Unridden worker lock
+- note the Unridden worker lock and memory
+- update Unridden worker supervision notes
+- document running the Unridden worker
+
 ## [0.106.0](https://github.com/OttoOps/inspan/compare/v0.105.0...v0.106.0) - 2026-12-18
 
 ### Added
