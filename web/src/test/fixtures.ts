@@ -85,6 +85,7 @@ export function dispatchHistory(overrides: Partial<DispatchHistory> = {}): Dispa
     asOf: "2026-12-01T10:00:00Z",
     recordedSince: "2026-12-01T08:00:00Z",
     observedThrough: "2026-12-01T09:58:00Z",
+    staleAfter: "2026-12-01T10:28:00Z",
     gaps: [],
     merges: { total: 0, shown: 0 },
     starts: { total: 0, shown: 0 },

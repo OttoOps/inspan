@@ -376,8 +376,8 @@ impl Wf {
         if gap_mins > 0.0 && self.mins(self.store.meta_get(LAST_CHECK)?.as_deref()).is_some_and(|m| m < gap_mins) {
             return Ok(Some(Vec::new()));
         }
-        self.store.meta_set(LAST_CHECK, &self.now())?;
-        self.store.history_started(&self.now())?;
+        let started = self.now();
+        self.store.meta_set(LAST_CHECK, &started)?;
         self.learn_card_prs()?;
         let mut failed = Vec::new();
         match self.learn_closing_prs().await {
@@ -434,6 +434,9 @@ impl Wf {
                 }
             }
             self.loose_rechecked(rechecks.iter(), &read_at)?;
+        }
+        if unread.is_empty() {
+            self.store.history_checked(&started)?;
         }
         let claims = self.store.closing_claims()?;
         for row in self.store.pr_seen_all()? {
@@ -1021,7 +1024,7 @@ impl Wf {
         let targets: Vec<&str> = live_tickets.iter().filter(|(_, s)| later(&end, s)).map(|(x, _)| x.as_str()).collect();
         if merged && later(&end, since) {
             let named: Vec<&str> = targets.iter().copied().chain(code.as_ref().map(|c| c.ticket.as_str())).collect();
-            self.store.merge_seen(&t.repo, t.number, &self.now(), o.ended.as_deref(), &named)?;
+            self.record_merge(&t.repo, t.number, o.ended.as_deref(), &named);
         }
         if !later(&end, since) {
             self.reach.hit(if merged {
@@ -1630,6 +1633,11 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
             return Ok(());
         }
         self.reach.hit(if queued.is_some() { ReachPoint::AdvanceEnqueued } else { ReachPoint::AdvanceMerged });
+        if queued.is_none() {
+            let ticket = w.thread.as_deref().and_then(|x| self.board_ticket_of(x));
+            let named: Vec<&str> = ticket.iter().map(String::as_str).collect();
+            self.record_merge(&t.repo, t.number, None, &named);
+        }
         if queued.is_some()
             && let Some(mut seen) = self.store.pr_seen_get(&t.repo, t.number)?
         {

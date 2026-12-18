@@ -4,4 +4,4 @@ import type { HistoryEvent } from "./HistoryEvent";
 import type { HistoryGap } from "./HistoryGap";
 import type { HistoryStatus } from "./HistoryStatus";
 
-export type DispatchHistory = { status: HistoryStatus, windowMins: number, from: string, asOf: string, recordedSince: string | null, observedThrough: string | null, gaps: Array<HistoryGap>, merges: HistoryCount, starts: HistoryCount, truncated: boolean, events: Array<HistoryEvent>, error: string | null, };
+export type DispatchHistory = { status: HistoryStatus, windowMins: number, from: string, asOf: string, recordedSince: string | null, observedThrough: string | null, staleAfter: string | null, gaps: Array<HistoryGap>, merges: HistoryCount, starts: HistoryCount, truncated: boolean, events: Array<HistoryEvent>, error: string | null, };
