@@ -5,4 +5,4 @@ import type { Reading } from "./Reading";
 import type { Verdict } from "./Verdict";
 import type { jiraMap } from "./jiraMap";
 
-export type MapPreview = { target: jiraMap, summary?: string, membership: string, verdict: Verdict, detail?: string, read: Reading, search?: Reading, slots: number, free: number, start: Array<MapEntry>, wait: Array<MapEntry>, skipped: Array<MapEntry>, problems: Array<Diagnostic>, };
+export type MapPreview = { target: jiraMap, summary?: string, children: number, membership: string, membershipConfirmed: boolean, verdict: Verdict, detail?: string, read: Reading, search?: Reading, slots: number, free: number, start: Array<MapEntry>, wait: Array<MapEntry>, skipped: Array<MapEntry>, problems: Array<Diagnostic>, missing?: Array<string>, };

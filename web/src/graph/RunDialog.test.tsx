@@ -25,7 +25,9 @@ function mapPreview(over: Partial<MapPreview> = {}): MapPreview {
   return {
     target: { kind: "jiraMap", site: SITE, key: "PROJ-1", url: `${BASE}/PROJ-1` },
     summary: "Checkout rewrite",
+    children: 3,
     membership: SHA,
+    membershipConfirmed: true,
     verdict: "complete",
     read: { verdict: "complete" },
     search: { verdict: "complete" },
@@ -61,21 +63,35 @@ async function mountNeeds(cards: PlacedCard[], api: Partial<BoardApi> = {}, flow
     sources.last().emit("state", boardState({ flow: true, maxTicketsTotal: 6, cards, ...state }));
   });
   await waitFor(() => expect(store.getState().flow.data?.enabled).toBe(true));
-  return { user, api: full, store };
+  return { user, api: full, store, sources };
 }
 
 describe("RunDialog for Jira maps and GitHub epics", () => {
-  it("builds RunAsk targets for lanes, GitHub epics, and Jira maps with optional membership", () => {
+  it("builds RunAsk targets for lanes, GitHub epics, and Jira maps with optional membership, project and card", () => {
     expect(mapBrowseUrl(SITE, "PROJ-1")).toBe(`${BASE}/PROJ-1`);
     expect(mapBrowseUrl("http://jira.local:8080/jira/", "PROJ-1")).toBe("http://jira.local:8080/jira/browse/PROJ-1");
     expect(askOf({ kind: "lane", lane: "core" }, 2)).toEqual({ lane: "core", slots: 2 });
     expect(askOf({ kind: "epic", epic: "acme/widgets#10" }, 2)).toEqual({ epic: "acme/widgets#10", slots: 2 });
     expect(askOf({ kind: "map", site: SITE, key: "PROJ-1" }, 2)).toEqual({ epic: `${BASE}/PROJ-1`, slots: 2 });
-    expect(askOf({ kind: "map", site: SITE, key: "PROJ-1" }, 2, SHA)).toEqual({ epic: `${BASE}/PROJ-1`, slots: 2, membership: SHA });
+    expect(askOf({ kind: "map", site: SITE, key: "PROJ-1" }, 2, { membership: SHA, project: "p-b", card: { id: "c1", at: "2026-12-17T00:00:00Z", token: "tok" } })).toEqual({
+      epic: `${BASE}/PROJ-1`,
+      slots: 2,
+      membership: SHA,
+      project: "p-b",
+      card: "c1",
+      at: "2026-12-17T00:00:00Z",
+      token: "tok",
+    });
   });
 
-  it("opens a Jira map preview from its card, shows children, slots, reasons and Jira links, and starts with its membership", async () => {
-    const preview = mapPreview();
+  it("opens a Jira map preview from its card, shows confirmed child count, slots, reasons and Jira links, and starts with its membership, project and card", async () => {
+    const preview = mapPreview({
+      children: 3,
+      skipped: [
+        { site: SITE, key: "PROJ-4", url: `${BASE}/PROJ-4`, title: "Done step", status: "skipped", reason: "closed", why: "Done in Jira" },
+        { site: SITE, key: "PROJ-9", url: `${BASE}/PROJ-9`, status: "skipped", reason: "unconfirmed", why: "Does not name PROJ-1 as its parent" },
+      ],
+    });
     const runPreview = vi.fn(async (): Promise<FlowRunPreview> => preview);
     const runStart = vi.fn(async (): Promise<RunStartReply> => ({
       run: { id: "run-7", members: [], jira: [{ site: SITE, key: "PROJ-2" }, { site: SITE, key: "PROJ-3" }] },
@@ -85,16 +101,18 @@ describe("RunDialog for Jira maps and GitHub epics", () => {
     }));
     const mapCard = card({
       id: "c1",
+      at: "2026-12-17T10:00:00Z",
+      token: "1.tok",
       label: "PROJ-1",
       text: "start a flow run over the 2 children of PROJ-1 (1 start now, 1 wait, 1 skipped), or split it into serial PRs",
       options: ["start run", "split serially"],
-      run: { epic: `${BASE}/PROJ-1`, site: SITE, key: "PROJ-1", membership: SHA },
+      run: { epic: `${BASE}/PROJ-1`, site: SITE, key: "PROJ-1", membership: SHA, project: "p-widgets-b" },
     });
     const { user } = await mountNeeds([mapCard], { runPreview, runStart });
 
     await user.click(screen.getByRole("button", { name: /Preview the run over/ }));
     const dlg = await screen.findByRole("dialog", { name: "Launch Jira map PROJ-1" });
-    await waitFor(() => expect(runPreview).toHaveBeenCalledWith({ epic: `${BASE}/PROJ-1`, slots: 2 }));
+    await waitFor(() => expect(runPreview).toHaveBeenCalledWith({ epic: `${BASE}/PROJ-1`, slots: 2, project: "p-widgets-b" }));
 
     expect(dlg).toHaveTextContent("Checkout rewrite (3 children).");
     expect(dlg).toHaveTextContent("2 slots are free now.");
@@ -109,27 +127,39 @@ describe("RunDialog for Jira maps and GitHub epics", () => {
     expect(within(dlg).getByRole("status")).toHaveTextContent("3 children: starts 1 now and 1 as it frees.");
 
     await user.click(within(dlg).getByRole("button", { name: "Start run" }));
-    await waitFor(() => expect(runStart).toHaveBeenCalledWith({ epic: `${BASE}/PROJ-1`, slots: 2, membership: SHA }));
+    await waitFor(() =>
+      expect(runStart).toHaveBeenCalledWith({
+        epic: `${BASE}/PROJ-1`,
+        slots: 2,
+        membership: SHA,
+        project: "p-widgets-b",
+        card: "c1",
+        at: "2026-12-17T10:00:00Z",
+        token: "1.tok",
+      }),
+    );
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.body).toHaveTextContent("Started flow run run-7 for Jira map PROJ-1 with 2 children.");
   });
 
-  it("explains what is missing on a partial Jira read, disables start until confirmed, and retries cleanly", async () => {
-    const partial = mapPreview({
-      verdict: "partial",
-      search: { verdict: "inaccessible", detail: "Jira returned 503 during backlink search" },
-      wait: [],
-      skipped: [{ site: SITE, key: "PROJ-3", url: `${BASE}/PROJ-3`, status: "skipped", reason: "unread", why: "PROJ-3 could not be read in full: Jira returned 503" }],
-      problems: [{ kind: "unreadable", issue: { site: SITE, key: "PROJ-3" }, detail: "PROJ-3 could not be read in full: Jira returned 503" }],
+  it("explains what is missing on a partial Jira read, blocks stale unconfirmed membership, and retries cleanly", async () => {
+    const staleUnsure = mapPreview({
+      verdict: "stale",
+      membershipConfirmed: false,
+      read: { verdict: "complete" },
+      search: { verdict: "complete" },
+      missing: ["PROJ-5 had an incomplete or stale Jira read, so its membership in PROJ-1 could not be confirmed."],
     });
     const full = mapPreview({ membership: "sha256:fresh" });
-    const runPreview = vi.fn<BoardApi["runPreview"]>().mockResolvedValueOnce(partial).mockResolvedValueOnce(full);
+    const runPreview = vi.fn<BoardApi["runPreview"]>().mockResolvedValueOnce(staleUnsure).mockResolvedValueOnce(full);
     const runStart = vi.fn(async (): Promise<RunStartReply> => ({
       run: { id: "run-8", members: [], jira: [{ site: SITE, key: "PROJ-2" }, { site: SITE, key: "PROJ-3" }] },
       preview: full,
     }));
     const mapCard = card({
       id: "c2",
+      at: "2026-12-17T10:01:00Z",
+      token: "2.tok",
       label: "PROJ-1",
       text: "Jira map PROJ-1 was read only in part; preview and retry the run once Jira answers in full, or split it into serial PRs",
       options: ["split serially"],
@@ -141,8 +171,7 @@ describe("RunDialog for Jira maps and GitHub epics", () => {
     const dlg = await screen.findByRole("dialog", { name: "Launch Jira map PROJ-1" });
     const alert = await within(dlg).findByRole("alert");
     expect(alert).toHaveTextContent("Partial Jira read");
-    expect(alert).toHaveTextContent("Backlink search was not complete: Jira returned 503 during backlink search.");
-    expect(alert).toHaveTextContent("PROJ-3 could not be read in full: Jira returned 503.");
+    expect(alert).toHaveTextContent("PROJ-5 had an incomplete or stale Jira read, so its membership in PROJ-1 could not be confirmed.");
     expect(within(dlg).getByRole("button", { name: "Start run" })).toHaveAttribute("aria-disabled", "true");
 
     await user.click(within(alert).getByRole("button", { name: "Retry" }));
@@ -151,7 +180,58 @@ describe("RunDialog for Jira maps and GitHub epics", () => {
     expect(within(dlg).getByRole("button", { name: "Start run" })).not.toHaveAttribute("aria-disabled");
 
     await user.click(within(dlg).getByRole("button", { name: "Start run" }));
-    await waitFor(() => expect(runStart).toHaveBeenCalledWith({ epic: `${BASE}/PROJ-1`, slots: 2, membership: "sha256:fresh" }));
+    await waitFor(() =>
+      expect(runStart).toHaveBeenCalledWith({
+        epic: `${BASE}/PROJ-1`,
+        slots: 2,
+        membership: "sha256:fresh",
+        card: "c2",
+        at: "2026-12-17T10:01:00Z",
+        token: "2.tok",
+      }),
+    );
+  });
+
+  it("disables start when the originating offer card is declined elsewhere and keeps first-pass launch failures visible without a landing target", async () => {
+    const preview = mapPreview();
+    const runPreview = vi.fn(async (): Promise<FlowRunPreview> => preview);
+    const runStart = vi.fn(async (): Promise<RunStartReply> => ({
+      run: { id: "run-10", members: [], jira: [{ site: SITE, key: "PROJ-2" }, { site: SITE, key: "PROJ-3" }] },
+      preview,
+      pick: { picked: [{ label: "PROJ-2", run: "run-10", launched: { ok: false, error: "T3 refused the thread" } }] },
+    }));
+    const mapCard = card({
+      id: "c5",
+      at: "2026-12-17T10:05:00Z",
+      token: "5.tok",
+      label: "PROJ-1",
+      text: "start a flow run over PROJ-1, or split it into serial PRs",
+      options: ["start run", "split serially"],
+      run: { epic: `${BASE}/PROJ-1`, site: SITE, key: "PROJ-1", membership: SHA },
+    });
+    const { user, sources } = await mountNeeds([mapCard], { runPreview, runStart });
+
+    await user.click(screen.getByRole("button", { name: /Preview the run over/ }));
+    const dlg = await screen.findByRole("dialog", { name: "Launch Jira map PROJ-1" });
+    await waitFor(() => expect(within(dlg).getByRole("button", { name: "Start run" })).not.toHaveAttribute("aria-disabled"));
+
+    // Decline in another tab removes the card from board state.
+    await act(async () => {
+      sources.last().emit("state", boardState({ flow: true, maxTicketsTotal: 6, cards: [] }));
+    });
+    expect(within(dlg).getByRole("button", { name: "Start run" })).toHaveAttribute("aria-disabled", "true");
+    expect(within(dlg).getByRole("status")).toHaveTextContent("This run offer card is no longer open");
+    await user.click(within(dlg).getByRole("button", { name: "Start run" }));
+    expect(runStart).not.toHaveBeenCalled();
+
+    // Bring card back and verify first-pass launch failures stay visible before closing.
+    await act(async () => {
+      sources.last().emit("state", boardState({ flow: true, maxTicketsTotal: 6, cards: [mapCard] }));
+    });
+    await user.click(within(dlg).getByRole("button", { name: "Start run" }));
+    await waitFor(() => expect(runStart).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole("dialog", { name: "Launch Jira map PROJ-1" })).toBeInTheDocument();
+    expect(dlg.querySelector('[data-part="outcome"]')).toHaveTextContent("PROJ-2 could not launch: T3 refused the thread.");
   });
 
   it("starts no children when the user closes the preview or declines the Jira map card", async () => {
@@ -195,6 +275,8 @@ describe("RunDialog for Jira maps and GitHub epics", () => {
     }));
     const epicCard = card({
       id: "c4",
+      at: "2026-12-17T10:04:00Z",
+      token: "4.tok",
       label: "widgets#10",
       text: "start a flow run over the 2 open sub-issues of widgets#10, or split it into serial PRs",
       options: ["start run", "split serially"],
@@ -209,7 +291,15 @@ describe("RunDialog for Jira maps and GitHub epics", () => {
     expect(dlg.querySelector('[data-part="wait"]')).toHaveTextContent("Waits on widgets#11");
 
     await user.click(within(dlg).getByRole("button", { name: "Start run" }));
-    await waitFor(() => expect(runStart).toHaveBeenCalledWith({ epic: "acme/widgets#10", slots: 2 }));
+    await waitFor(() =>
+      expect(runStart).toHaveBeenCalledWith({
+        epic: "acme/widgets#10",
+        slots: 2,
+        card: "c4",
+        at: "2026-12-17T10:04:00Z",
+        token: "4.tok",
+      }),
+    );
     expect(document.body).toHaveTextContent("Started flow run run-9 for epic acme/widgets#10 with 2 issues.");
   });
 });

@@ -1543,10 +1543,22 @@ impl Wf {
             let handle = p.escalation.as_ref().and_then(|e| e.handle.as_deref());
             self.store.outbox_drop_escalation(&p.parent, me, handle)?;
         }
-        if let Err(e) = self.epic_offer_on_join(&ln) {
-            tracing::warn!("{} joined, but raising its run preview card failed: {e:#}", ln.label);
-        }
+        let queued_run_notice = match self.epic_offer_on_join(&ln) {
+            Ok(handle) => handle,
+            Err(e) => {
+                tracing::warn!("{} joined, but raising its run preview card failed: {e:#}", ln.label);
+                None
+            }
+        };
         drop(_g);
+        if let Some(handle) = queued_run_notice
+            && let Err(e) = self.deliver_queued(&ln.child, &handle).await
+        {
+            tracing::warn!(
+                "{} joined, but delivering its running Jira map notice failed, so the watcher retries: {e:#}",
+                ln.label
+            );
+        }
         self.note_run_watcher(&ln).await;
         if let Err(e) = self.late_notice_on_join(&ln) {
             tracing::warn!("{} joined, but checking for a finished run's notice failed: {e:#}", ln.label);

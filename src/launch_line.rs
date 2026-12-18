@@ -220,9 +220,34 @@ impl Wf {
         wanted: Option<&str>,
         answer: Option<&str>,
     ) -> Result<LaunchLine> {
+        let wanted = wanted.map(str::trim).filter(|w| !w.is_empty());
         let answer = answer.map(str::trim).filter(|a| !a.is_empty());
         let slug = issue.slug();
         let label = issue.label();
+        if wanted.is_none()
+            && let Some(reply) = answer
+        {
+            let projects = self.projects().await?;
+            if projects.is_empty() {
+                return Ok(LaunchLine::Unresolved("no active T3 projects found".into()));
+            }
+            let options = jira_options(&projects, &slug);
+            let mut narrowed: Vec<LaunchOption> = options.iter().filter(|o| option_named(o, reply)).cloned().collect();
+            if narrowed.len() == 1 {
+                let o = narrowed.remove(0);
+                return Ok(LaunchLine::Resolved { issue: o.issue, project: o.project });
+            }
+            if !narrowed.is_empty() {
+                return Ok(LaunchLine::Clarify {
+                    question: format!("{reply:?} matches several T3 projects. Which one is {label} in?"),
+                    options: narrowed,
+                });
+            }
+            return Ok(LaunchLine::Clarify {
+                question: format!("No active T3 project matches {reply:?}. Which project is {label} in?"),
+                options,
+            });
+        }
         let (question, mut options) = match self.find_project(issue, wanted).await? {
             ProjectMatch::Found(p) => {
                 let project = p["id"].as_str().unwrap_or_default().to_string();
@@ -232,6 +257,18 @@ impl Wf {
                 format!("{wanted:?} matches several T3 projects. Which one is {label} in?"),
                 jira_options(&projects, &slug),
             ),
+            ProjectMatch::MappedMissing { source, wanted } => {
+                let projects = self.projects().await?;
+                if projects.is_empty() {
+                    return Ok(LaunchLine::Unresolved("no active T3 projects found".into()));
+                }
+                (
+                    format!(
+                        "{source} maps to T3 project {wanted:?}, which was not found. Which project is {label} in?"
+                    ),
+                    jira_options(&projects, &slug),
+                )
+            }
             ProjectMatch::Missing => {
                 let projects = self.projects().await?;
                 if projects.is_empty() {

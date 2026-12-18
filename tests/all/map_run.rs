@@ -846,6 +846,88 @@ async fn launch_resolves_project_before_reading_jira_and_clarifies_ambiguous_rou
     assert_eq!(res["projectId"], "p-widgets-b", "{pbody:#}");
     assert_eq!(keys(&res["epicRun"]["preview"]["start"]), ["PROJ-2"], "{pbody:#}");
     assert_eq!(keys(&res["epicRun"]["preview"]["wait"]), ["PROJ-3"], "{pbody:#}");
+    assert_eq!(res["epicRun"]["preview"]["children"], json!(2));
+    assert_eq!(res["epicRun"]["preview"]["membershipConfirmed"], json!(true));
+
+    // Previewing without the chosen project surfaces ambiguous child routing instead of promising start
+    let unrouted_preview: Value = s
+        .post("/api/flow/runs/preview", json!({ "epic": "PROJ-1", "slots": 2 }), Some(&csrf), Some(&s.base))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(keys(&unrouted_preview["start"]), Vec::<String>::new(), "{unrouted_preview:#}");
+    assert_eq!(unrouted_preview["skipped"][0]["reason"], "unrouted", "{unrouted_preview:#}");
+
+    // Join watcher -> card carries chosen project -> starting launches PROJ-2 in p-widgets-b
+    let watcher = res["thread"].as_str().unwrap().to_string();
+    let brief = s.h.fake.launched()[0]["message"].as_str().unwrap().to_string();
+    let join_call = brief.lines().find(|l| l.starts_with("async () =>")).unwrap().to_string();
+    s.h.exec_as(&watcher, &join_call).await;
+    let card = s.h.app.wf.cards().unwrap().into_iter().find(|c| c.run.is_some()).expect("map offer card");
+    assert_eq!(card.run.as_ref().unwrap().project.as_deref(), Some("p-widgets-b"));
+    let start = s
+        .post(
+            "/api/flow/runs",
+            json!({
+                "epic": "PROJ-1",
+                "slots": 2,
+                "membership": res["epicRun"]["preview"]["membership"],
+                "project": "p-widgets-b",
+                "card": card.id,
+                "at": card.at,
+            }),
+            Some(&csrf),
+            Some(&s.base),
+        )
+        .await;
+    assert_eq!(start.status(), 200);
+    let receipt: Value = start.json().await.unwrap();
+    assert_eq!(receipt["pick"]["picked"][0]["launched"]["ok"], true, "{receipt:#}");
+    assert_eq!(receipt["pick"]["picked"][0]["launched"]["projectId"], "p-widgets-b", "{receipt:#}");
+    assert_eq!(launched(&s.h), ["PROJ-1", "PROJ-2"], "{receipt:#}");
+
+    // Stale mapped project clarifies with active projects instead of failing, and a typed answer is honored
+    let file = s.h.dir.path().join("inspan-config.json");
+    std::fs::write(
+        &file,
+        json!({
+            "maxTicketsTotal": 8,
+            "flow": { "maxTickets": 2, "launch": "ask" },
+            "trackers": {
+                "jira": {
+                    "STALE": { "project": "RemovedProject", "site": SITE },
+                    "FIXED": { "project": "p-widgets-a", "site": SITE }
+                },
+                "sites": { SITE: { "cli": "jira-acme", "config": "~/.config/.jira/acme.yml" } }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    s.h.app.wf.set_config_path(file);
+    s.h.app.wf.reload_config().await.unwrap();
+    put(&s.h, "FIXED-1", "Plain fixed ticket", false);
+    s.h.jira.put_backlinks(SITE, "FIXED-1", Vec::new());
+
+    let stale = s.post("/api/launch", json!({ "issues": ["STALE-1"] }), Some(&csrf), Some(&s.base)).await;
+    assert_eq!(stale.status(), 200);
+    let stale_body: Value = stale.json().await.unwrap();
+    assert_eq!(stale_body["results"][0]["resolution"], "clarify", "{stale_body:#}");
+
+    // Typed clarification answer ("p-widgets-b") wins even though FIXED now maps unambiguously to p-widgets-a
+    let answered = s
+        .post(
+            "/api/launch",
+            json!({ "issues": [{ "issue": "FIXED-1", "answer": "p-widgets-b" }] }),
+            Some(&csrf),
+            Some(&s.base),
+        )
+        .await;
+    assert_eq!(answered.status(), 200);
+    let abody: Value = answered.json().await.unwrap();
+    assert_eq!(abody["results"][0]["ok"], true, "{abody:#}");
+    assert_eq!(abody["results"][0]["projectId"], "p-widgets-b", "{abody:#}");
 }
 
 #[tokio::test]
@@ -896,10 +978,27 @@ async fn launch_offers_jira_map_card_from_key_or_url_and_handles_decline_and_sta
     assert_eq!(rc.key.as_deref(), Some("PROJ-1"));
     assert_eq!(rc.membership.as_deref(), offer_preview["membership"].as_str());
 
-    // Declining starts no run and no children
+    // Declining starts no run and no children, and a stale RunDialog start carrying the declined card is refused
     s.h.app.wf.answer(&card.id, "split serially").await.unwrap();
     assert!(s.h.app.store.flow_runs().unwrap().is_empty(), "declining must start no run");
     assert_eq!(s.h.fake.launched().len(), 1, "declining must start no children");
+    let stale_start = s
+        .post(
+            "/api/flow/runs",
+            json!({
+                "epic": format!("{BASE}/browse/PROJ-1"),
+                "slots": 2,
+                "membership": url_preview["membership"],
+                "card": card.id,
+                "at": card.at,
+            }),
+            Some(&csrf),
+            Some(&s.base),
+        )
+        .await;
+    assert_eq!(stale_start.status(), 404);
+    assert!(s.h.app.store.flow_runs().unwrap().is_empty(), "stale card start must not create a run");
+    assert_eq!(s.h.fake.launched().len(), 1, "stale card start must not launch children");
     s.h.wf(&watcher1, "send", json!({ "kind": "handoff", "body": "done" })).await;
 
     // Launch via browse URL, then start through POST /api/flow/runs with previewed membership
@@ -1029,4 +1128,148 @@ async fn card_start_run_passes_previewed_membership_and_rejects_drift() {
     assert_eq!(ans["started"]["run"]["target"], json!({ "kind": "map", "site": SITE, "key": "PROJ-1" }));
     assert!(s.h.app.wf.cards().unwrap().is_empty());
     assert_eq!(launched(&s.h), ["PROJ-1", "PROJ-2"]);
+}
+
+#[tokio::test]
+async fn jira_map_edge_cases_cover_late_join_backlink_failure_and_spent_cards() {
+    let h = mapping(8, 2);
+    map(&h, &["PROJ-2", "PROJ-3"]);
+    child(&h, "PROJ-2", &[]);
+    child(&h, "PROJ-3", &["PROJ-2"]);
+    let s = crate::board::start(h).await;
+    let csrf = s.csrf();
+
+    // 1. Late watcher join after standalone start receives start reply instead of silent drop
+    let r = s.post("/api/launch", json!({ "issues": ["PROJ-1"] }), Some(&csrf), Some(&s.base)).await;
+    let body: Value = r.json().await.unwrap();
+    let watcher = body["results"][0]["thread"].as_str().unwrap().to_string();
+    let membership = body["results"][0]["epicRun"]["preview"]["membership"].as_str().unwrap().to_string();
+    let brief = s.h.fake.launched()[0]["message"].as_str().unwrap().to_string();
+    let join_call = brief.lines().find(|l| l.starts_with("async () =>")).unwrap().to_string();
+
+    let start_resp = s
+        .post(
+            "/api/flow/runs",
+            json!({ "epic": "PROJ-1", "slots": 2, "membership": membership }),
+            Some(&csrf),
+            Some(&s.base),
+        )
+        .await;
+    assert_eq!(start_resp.status(), 200);
+
+    // Now the watcher joins after the run already started
+    s.h.exec_as(&watcher, &join_call).await;
+    assert!(s.h.app.wf.cards().unwrap().is_empty(), "no offer card when run already holds the map");
+    let sent = s.h.fake.sent();
+    assert!(
+        sent.iter().any(|m| {
+            m["threadId"] == watcher
+                && m["message"].as_str().is_some_and(|t| t.contains("Flow run run-1 started for Jira map PROJ-1"))
+        }),
+        "late-joining watcher must receive start reply: {sent:?}"
+    );
+
+    // 2. Backlink-only map whose backlink search fails with zero candidates keeps a partial offer card
+    put(&s.h, "PROJ-20", "Map whose children come only from backlinks", false);
+    s.h.jira.answer_page(SITE, None, inspan::jira::Fetched::Failed("Jira 503"));
+    let r2 = s.post("/api/launch", json!({ "issues": ["PROJ-20"] }), Some(&csrf), Some(&s.base)).await;
+    let body2: Value = r2.json().await.unwrap();
+    assert_eq!(body2["results"][0]["ok"], true, "{body2:#}");
+    assert_eq!(body2["results"][0]["epicRun"]["preview"]["membershipConfirmed"], json!(false), "{body2:#}");
+    assert!(
+        body2["results"][0]["epicRun"]["preview"]["missing"].as_array().is_some_and(|m| !m.is_empty()),
+        "{body2:#}"
+    );
+    let w2 = body2["results"][0]["thread"].as_str().unwrap().to_string();
+    let brief2 = s.h.fake.launched().last().unwrap()["message"].as_str().unwrap().to_string();
+    let join2 = brief2.lines().find(|l| l.starts_with("async () =>")).unwrap().to_string();
+    s.h.exec_as(&w2, &join2).await;
+    let cards2 = s.h.app.wf.cards().unwrap();
+    assert_eq!(cards2.len(), 1, "partial backlink discovery must keep an offer card with retry");
+    assert_eq!(cards2[0].options, vec!["split serially"]);
+    s.h.app.wf.answer(&cards2[0].id, "split serially").await.unwrap();
+    s.h.jira.forget_page_answers(SITE);
+
+    // 3. Spent Jira offer card closes when every child becomes Done in Jira (on start run and on flow pick)
+    put(&s.h, "PROJ-30", "h2. Children\n* PROJ-31\n", false);
+    s.h.jira.put_backlinks(SITE, "PROJ-30", Vec::new());
+    put(&s.h, "PROJ-31", "Part of PROJ-30", false);
+    let r3 = s.post("/api/launch", json!({ "issues": ["PROJ-30"] }), Some(&csrf), Some(&s.base)).await;
+    let body3: Value = r3.json().await.unwrap();
+    let w3 = body3["results"][0]["thread"].as_str().unwrap().to_string();
+    let brief3 = s.h.fake.launched().last().unwrap()["message"].as_str().unwrap().to_string();
+    let join3 = brief3.lines().find(|l| l.starts_with("async () =>")).unwrap().to_string();
+    s.h.exec_as(&w3, &join3).await;
+    let card3 = s.h.app.wf.cards().unwrap().remove(0);
+
+    // Mark PROJ-31 Done -> clicking "start run" closes the spent card and notifies watcher
+    put(&s.h, "PROJ-31", "Part of PROJ-30", true);
+    let err = s.h.app.wf.answer(&card3.id, "start run").await.unwrap_err().to_string();
+    assert!(err.contains("nothing to run") && err.contains("its run card is closed"), "{err}");
+    assert!(s.h.app.wf.cards().unwrap().is_empty(), "spent Jira map card must close on start run");
+}
+
+#[tokio::test]
+async fn jira_map_launch_retries_cleanly_if_site_mapping_reloads_mid_preview() {
+    const SITE_B: &str = "jira-b.acme.example/jira";
+    const BASE_B: &str = "https://jira-b.acme.example/jira";
+    let cfg = Config::from_value(json!({
+        "maxTicketsTotal": 8,
+        "flow": { "maxTickets": 2, "launch": "ask" },
+        "trackers": {
+            "jira": { "PROJ": { "project": "p-widgets", "site": SITE } },
+            "sites": {
+                SITE: { "cli": "jira-a", "config": "~/.config/.jira/a.yml" },
+                SITE_B: { "cli": "jira-b", "config": "~/.config/.jira/b.yml" }
+            }
+        }
+    }))
+    .unwrap();
+    let h = H::build(Vec::new(), cfg);
+    h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
+    map(&h, &["PROJ-2"]);
+    child(&h, "PROJ-2", &[]);
+    // Site B has different children for PROJ-1
+    let mut b_map = jira_issue(BASE_B, "PROJ-1", "Site B map", "To Do", "new");
+    b_map["fields"]["description"] = json!("h2. Children\n* PROJ-9\n");
+    h.jira.put(SITE_B, b_map);
+    h.jira.put_backlinks(SITE_B, "PROJ-1", Vec::new());
+    let mut b_child = jira_issue(BASE_B, "PROJ-9", "Site B child", "To Do", "new");
+    b_child["fields"]["description"] = json!("Part of PROJ-1");
+    h.jira.put(SITE_B, b_child);
+
+    let file = h.dir.path().join("inspan-config.json");
+    std::fs::write(
+        &file,
+        json!({
+            "maxTicketsTotal": 8,
+            "flow": { "maxTickets": 2, "launch": "ask" },
+            "trackers": {
+                "jira": { "PROJ": { "project": "p-widgets", "site": SITE_B } },
+                "sites": {
+                    SITE: { "cli": "jira-a", "config": "~/.config/.jira/a.yml" },
+                    SITE_B: { "cli": "jira-b", "config": "~/.config/.jira/b.yml" }
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    h.app.wf.set_config_path(file);
+
+    let release = h.jira.hold_bind_after_next_view(SITE);
+    let (out, ()) = tokio::join!(h.exec("async () => wf.launchTicket({ issue: 'PROJ-1' })"), async {
+        while !h.jira.bind_held() {
+            tokio::task::yield_now().await;
+        }
+        h.app.wf.reload_config().await.unwrap();
+        release.notify_waiters();
+    });
+    let res = result(&out);
+    assert_eq!(res["ok"], true, "{res:#}");
+    assert_eq!(res["epicRun"]["preview"]["target"]["site"], SITE_B, "must re-preview site B: {res:#}");
+    assert_eq!(keys(&res["epicRun"]["preview"]["start"]), ["PROJ-9"], "{res:#}");
+    let launched = h.fake.launched();
+    let launched_msg = launched[0]["message"].as_str().unwrap();
+    assert!(launched_msg.contains(BASE_B), "watcher must target site B: {launched_msg}");
 }

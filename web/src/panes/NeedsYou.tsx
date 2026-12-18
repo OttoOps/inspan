@@ -725,6 +725,13 @@ function runTarget(run: RunCard): RunTarget {
   return run.site && run.key ? { kind: "map", site: run.site, key: run.key } : { kind: "epic", epic: run.epic };
 }
 
+function runOpts(card: PlacedCard) {
+  return {
+    card: { id: card.id, at: card.at, token: card.token },
+    ...(card.run?.project ? { project: card.run.project } : {}),
+  };
+}
+
 function runAria(run: RunCard, label: string | null | undefined): string {
   return run.site && run.key
     ? `Preview the run over ${label || run.key}'s children`
@@ -1083,7 +1090,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
         ? { key: `opt:${o}`, label: o, icon: "open", aria: `${o}, ${name}`, href: link }
         : { key: `opt:${o}`, label: o, icon: "reply", aria: `${o}, reply to ${name}`, disabled: blocked, onSelect: () => start("answer", o) },
     ),
-    ...(runOver && card.run ? [{ key: "run", label: "Preview run…", icon: "runs" as const, aria: runAria(card.run, card.label), disabled: blocked, onSelect: (from: HTMLElement) => card.run && openRun(runTarget(card.run), from) }] : []),
+    ...(runOver && card.run ? [{ key: "run", label: "Preview run…", icon: "runs" as const, aria: runAria(card.run, card.label), disabled: blocked, onSelect: (from: HTMLElement) => card.run && openRun(runTarget(card.run), from, runOpts(card)) }] : []),
     { key: "full", label: "Full message", icon: "message", aria: `Full message for ${name}`, disabled: stale, onSelect: (from) => openFull(card, from) },
     ...(review ? [{ key: "review", label: review.text, icon: "prs" as const, aria: `${review.text} for ${name}`, href: review.href }] : []),
     ...(link ? [{ key: "thread", label: threadText, icon: "open" as const, aria: threadName, href: link }] : []),
@@ -1237,7 +1244,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
                 aria-label={runAria(card.run, card.label)}
                 aria-disabled={blocked ? "true" : undefined}
                 onClick={(e) => {
-                  if (!blocked && card.run) openRun(runTarget(card.run), e.currentTarget);
+                  if (!blocked && card.run) openRun(runTarget(card.run), e.currentTarget, runOpts(card));
                 }}
               >
                 Preview run…

@@ -1617,12 +1617,52 @@ async fn post_flow_run_preview(State(web): State<Web>, raw: Bytes) -> Response {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct BoardRunStart {
+    #[serde(default)]
+    lane: Option<String>,
+    #[serde(default)]
+    epic: Option<String>,
+    #[serde(default)]
+    slots: Option<usize>,
+    #[serde(default)]
+    membership: Option<String>,
+    #[serde(default)]
+    project: Option<String>,
+    #[serde(default)]
+    card: Option<String>,
+    #[serde(default)]
+    at: Option<String>,
+    #[serde(default)]
+    token: Option<String>,
+}
+
 async fn post_flow_run_start(State(web): State<Web>, raw: Bytes) -> Response {
-    let b: RunArgs = match body(&raw) {
+    let b: BoardRunStart = match body(&raw) {
         Ok(b) => b,
         Err(e) => return error(StatusCode::BAD_REQUEST, e),
     };
-    match web.app.wf.run_start(b).await {
+    let card_id = b.card.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    if card_id.is_none() && (b.at.is_some() || b.token.is_some()) {
+        return error(StatusCode::BAD_REQUEST, "at and token require card");
+    }
+    let mut args = RunArgs { lane: b.lane, epic: b.epic, slots: b.slots, membership: b.membership, project: b.project };
+    let card_seq = if let Some(id) = card_id {
+        let want = CardRef { at: b.at.as_deref(), token: b.token.as_deref() };
+        match web.app.wf.resolve_run_card(id, &want, &args).await {
+            Ok((seq, card_project)) => {
+                if args.project.is_none() {
+                    args.project = card_project;
+                }
+                Some(seq)
+            }
+            Err(e) => return failed(&web.app, e),
+        }
+    } else {
+        None
+    };
+    match web.app.wf.run_start_claiming(args, card_seq).await {
         Ok(v) => json_ok(StatusCode::OK, web.app.redact_value(v)),
         Err(e) => failed(&web.app, e),
     }

@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use anyhow::Result;
 use serde::Serialize;
@@ -56,7 +56,9 @@ pub struct MapPreview {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub summary: Option<String>,
+    pub children: usize,
     pub membership: String,
+    pub membership_confirmed: bool,
     pub verdict: Verdict,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
@@ -71,6 +73,8 @@ pub struct MapPreview {
     pub wait: Vec<MapEntry>,
     pub skipped: Vec<MapEntry>,
     pub problems: Vec<Diagnostic>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<String>,
 }
 
 pub(crate) struct MapPlan {
@@ -83,6 +87,7 @@ pub(crate) struct MapInputs<'a> {
     pub ticketed: &'a HashSet<JiraRef>,
     pub in_run: &'a HashSet<JiraRef>,
     pub members: Option<&'a [MapMember]>,
+    pub unrouted: Option<&'a HashMap<JiraRef, String>>,
     pub room: usize,
     pub serialize: bool,
 }
@@ -230,6 +235,9 @@ impl<'a> Index<'a> {
         }
         if member.is_some_and(|m| m.launched) {
             return Some(entry(c, RUN_STALLED, None, Vec::new(), STALLED_WHY.to_string()));
+        }
+        if let Some(why) = inputs.unrouted.and_then(|u| u.get(&own)) {
+            return skip("unrouted", why.clone());
         }
         if let Some(d) = self.problem(&id, Problem::ContradictoryParents) {
             return skip("parents", format!("{}; leave {map} as its only parent, then preview again", d.detail));
@@ -394,17 +402,27 @@ impl Wf {
         named.filter_map(|(issue, label)| self.jira_ticket(issue.unwrap_or(label))).collect()
     }
 
-    pub(crate) async fn map_preview(&self, raw: &str, slots: Option<usize>) -> Result<MapPreview> {
+    pub(crate) async fn map_preview(
+        &self,
+        raw: &str,
+        slots: Option<usize>,
+        project: Option<&str>,
+    ) -> Result<MapPreview> {
         let cfg = self.run_config()?;
         let slots = self.run_slots(&cfg, slots)?;
+        let selected_project = self.resolve_map_project(project).await?;
         let (graph, map) = self.read_map(raw).await?;
+        let unrouted = match &selected_project {
+            Some((id, projects)) => self.map_unrouted_in(&graph, &map, Some(id.as_str()), projects),
+            None => self.map_unrouted(&graph, &map, None).await,
+        };
         let _pick = self.flow_lock.lock().await;
         let runs = self.flow_runs()?;
         let own = runs.iter().find(|r| r.holds() && r.map().as_ref() == Some(&map));
         let slots = own.map_or(slots, |r| r.slots);
         let (open_links, pending) = self.store.open_links_and_pending()?;
         let cap_free = self.map_cap_free(&map, &runs, &open_links, &pending, Own::default()).await?;
-        let snapshot = Snapshot { runs: &runs, open_links: &open_links, pending: &pending };
+        let snapshot = Snapshot { runs: &runs, open_links: &open_links, pending: &pending, unrouted: Some(&unrouted) };
         let (plan, free) = self.plan_map_in(&graph, own, slots, cap_free, &snapshot, cfg.serialize_file_conflicts);
         Ok(map_preview_of(graph, map, slots, free, plan))
     }
@@ -414,6 +432,111 @@ pub(crate) struct Snapshot<'a> {
     pub runs: &'a [crate::flow_run::FlowRun],
     pub open_links: &'a [Link],
     pub pending: &'a [Pending],
+    pub unrouted: Option<&'a HashMap<JiraRef, String>>,
+}
+
+pub(crate) fn map_read_in_full(graph: &JiraMapGraph) -> bool {
+    let whole = |r: &Reading| r.verdict == Verdict::Complete && r.gaps.is_empty();
+    whole(&graph.read) && graph.search.as_ref().is_some_and(whole) && graph.gaps.is_empty() && graph.unsure.is_empty()
+}
+
+fn verdict_word(v: Verdict) -> &'static str {
+    match v {
+        Verdict::Complete => "complete",
+        Verdict::Partial => "partial",
+        Verdict::Stale => "stale",
+        Verdict::Inaccessible => "inaccessible",
+    }
+}
+
+fn reading_gaps(r: &Reading) -> String {
+    r.gaps.iter().map(|g| format!("{} {}", g.field, g.why.word())).collect::<Vec<_>>().join(", ")
+}
+
+pub(crate) fn map_missing(graph: &JiraMapGraph, map: &JiraRef, skipped: &[MapEntry]) -> Vec<String> {
+    let whole = |r: &Reading| r.verdict == Verdict::Complete && r.gaps.is_empty();
+    let mut lines: Vec<String> = Vec::new();
+    let mut push = |line: String| {
+        let trimmed = line.trim().trim_end_matches('.');
+        if trimmed.is_empty() {
+            return;
+        }
+        let s = format!("{trimmed}.");
+        if !lines.contains(&s) {
+            lines.push(s);
+        }
+    };
+    if !whole(&graph.read) {
+        let why =
+            graph.read.detail.as_deref().map(str::trim).filter(|d| !d.is_empty()).map(String::from).unwrap_or_else(
+                || {
+                    let gaps = reading_gaps(&graph.read);
+                    if gaps.is_empty() {
+                        format!("read was {}", verdict_word(graph.read.verdict))
+                    } else {
+                        format!("Jira left {gaps}")
+                    }
+                },
+            );
+        push(format!("{} was not read in full: {why}", map.key));
+    }
+    if !graph.search.as_ref().is_some_and(whole) {
+        let why = graph
+            .search
+            .as_ref()
+            .and_then(|s| s.detail.as_deref())
+            .map(str::trim)
+            .filter(|d| !d.is_empty())
+            .map(String::from)
+            .unwrap_or_else(|| match &graph.search {
+                Some(s) => {
+                    let gaps = reading_gaps(s);
+                    if gaps.is_empty() {
+                        format!("search was {}", verdict_word(s.verdict))
+                    } else {
+                        format!("Jira left {gaps}")
+                    }
+                }
+                None => "backlink search did not run".to_string(),
+            });
+        push(format!("Backlink search was not complete: {why}"));
+    }
+    if !graph.gaps.is_empty() {
+        let gaps = graph.gaps.iter().map(|g| format!("{} {}", g.field, g.why.word())).collect::<Vec<_>>().join(", ");
+        push(format!("{} was read with gaps: {gaps}", map.key));
+    }
+    if let Some(detail) = graph.detail.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
+        push(detail.to_string());
+    }
+    let mut named: HashSet<String> = HashSet::new();
+    for d in graph.diagnostics.iter().filter(|d| d.kind == Problem::Unreadable) {
+        push(d.detail.clone());
+        if let Some(issue) = &d.issue {
+            named.insert(issue.key.to_ascii_uppercase());
+        }
+    }
+    for u in &graph.unsure {
+        if named.insert(u.key.to_ascii_uppercase()) {
+            push(format!(
+                "{} had an incomplete or stale Jira read, so its membership in {} could not be confirmed",
+                u.key, map.key
+            ));
+        }
+    }
+    for e in skipped.iter().filter(|e| e.reason == Some("unread")) {
+        if named.insert(e.key.to_ascii_uppercase()) {
+            push(format!("{}: {}", e.key, e.why));
+        }
+    }
+    drop(push);
+    if lines.is_empty() && (graph.verdict != Verdict::Complete || !map_read_in_full(graph)) {
+        lines.push(format!(
+            "Jira returned a {} answer for {}, so some children or fields may be missing.",
+            verdict_word(graph.verdict),
+            map.key
+        ));
+    }
+    lines
 }
 
 pub(crate) fn map_preview_of(
@@ -424,8 +547,17 @@ pub(crate) fn map_preview_of(
     plan: MapPlan,
 ) -> MapPreview {
     let url = graph.url.clone().unwrap_or_else(|| browse(&map));
+    let children = graph.children.len();
+    let membership_confirmed = map_read_in_full(&graph);
+    let missing = if graph.verdict == Verdict::Complete && membership_confirmed {
+        Vec::new()
+    } else {
+        map_missing(&graph, &map, &plan.skipped)
+    };
     MapPreview {
+        children,
         membership: membership(&map, &graph.children),
+        membership_confirmed,
         target: MapTarget { site: map.site, key: map.key, url },
         summary: graph.summary.clone(),
         verdict: graph.verdict,
@@ -438,5 +570,6 @@ pub(crate) fn map_preview_of(
         wait: plan.wait,
         skipped: plan.skipped,
         problems: graph.diagnostics,
+        missing,
     }
 }
