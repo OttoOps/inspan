@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.110.2](https://github.com/OttoOps/inspan/compare/v0.110.1...v0.110.2) - 2026-12-18
+
+### Fixed
+
+- show stale-root map children as waiting
+- reject stale Jira map roots
+- read plain Jira directives in task items
+- *(board)* harden loose PR review and stack usage
+- *(board)* serialize loose PR slot updates in SQLite
+- *(board)* enforce atomic loose PR state and cap
+- *(board)* tighten loose PR launch recovery
+- *(board)* close loose PR recovery and ref gaps
+- *(board)* harden loose PR fix launch and layout
+- *(board)* make loose PR cards actionable
+
+### Other
+
+- shard e2e suite across four jobs
+- prove a one-paste Jira map run
+
 ## [0.110.1](https://github.com/OttoOps/inspan/compare/v0.110.0...v0.110.1) - 2026-12-18
 
 ### Fixed
