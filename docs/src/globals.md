@@ -825,25 +825,29 @@ async () => wf.reviewDuplicates({
 Suggests pairs of review findings that may report one failure, across
 reviewers and rounds, for the caller to confirm. It is off unless
 [`typesafe.enabled`](config.md#typesafe) is on, `typesafe.reviewDuplicates`
-lists `repo`, and the calling thread's T3 project is that GitHub repository;
+lists `repo`, and the calling thread's T3 project is that GitHub repository
+(a thread named in `execute`'s `thread` argument doesn't count);
 otherwise it returns `{ status: "off", reason }` and sends nothing. Pass `pr`,
 or `branch` before the pull request opens. A finding is compared only when it
 has a repository-relative `path`, a `line` and a `blob`, the content revision
-of the file the reviewer read (`git hash-object <path>`); one without them is
+of the file the reviewer read (`git hash-object --no-filters <path>`); one without them is
 counted in `unlocated`. At most 500 findings; ids are unique within a
 reviewer and round. `timeoutMs` shortens the call's deadline, which is
 otherwise `typesafe.timeoutSecs` and the run's own `timeout_ms`.
 
 It returns `{ status, reason?, findings, unlocated, shortlisted, capped, asked, cached, distinct, suggestionsTotal, heldTotal, suggestions, held, next, note }`:
 
-- `status` is `ok`, `partial` (some pairs answered, then TypeSafe failed, the
-  12-pair cap was reached, more than 512 pairs were shortlisted (`capped`
-  counts the rest), or a pair whose earlier request ended without an answer
-  waits 10 minutes before it is sent again; call again for the rest) or
-  `unavailable` (nothing answered), with `reason` the
-  [error code](config.md#typesafe) or why.
-- The pairs come in pages of 30, suggestions first, then held pairs. `next`
-  is the `offset` to pass for the next page, or `null`.
+- `status` is `ok`, `partial` or `unavailable` (nothing answered), with
+  `reason` the [error code](config.md#typesafe) or why. `partial` means some
+  pairs were answered and then TypeSafe failed, the 12-pair cap was reached
+  (call again without `offset` for the rest), a pair whose earlier request
+  may have reached TypeSafe without an answer waits 10 minutes before it is
+  sent again, or more than 512 pairs were shortlisted: `capped` counts the
+  rest, which are never compared.
+- The pairs come in pages of up to 30, and of about 12,000 bytes, suggestions
+  first, then held pairs. `next` is the `offset` to pass for the next page,
+  or `null`. A call with `offset` asks nothing new, so following `next`
+  pages one fixed list.
 - `suggestions` lists each likely pair as `ids` (`reviewer:round:id`), `same`
   (the noul answer), both `findings` as passed with their severity, evidence,
   line, blob and `ref` but without their text, and `disagreements`, one line

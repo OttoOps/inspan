@@ -315,20 +315,23 @@ every reviewer and every round in the ledger, each with `reviewer`, `round`,
 `id`, `severity`, `evidence` (`reproduced` or `read`), `claim`, `trigger`
 (its "When it shows") and `ref`, and `clipped: true` for any text you cut.
 Add `path` (relative to the repository root), `line` and `blob` when the
-finding names a place: `blob` is `git hash-object <path>` of the file as
+finding names a place: `blob` is `git hash-object --no-filters <path>` of the file as
 that round's reviewer read it, recorded when the round starts, so it holds
 for uncommitted and untracked files too. A finding without all three is
 counted and never compared. Call it from the thread working on the
-repository: inspan checks the thread's project against `repo`. It is off
+repository, through `execute` as T3 runs it (not with its `thread`
+argument): inspan checks the thread's project against `repo`. It is off
 unless the user turned it on for the repository. `status: "off"` or
 `"unavailable"`, a throw, or no `execute` tool means you merge by hand, as
 above.
 
-The result comes in pages of 30 pairs. While `next` is a number, call again
-with `offset: next` and the same findings; a reread asks nothing it already
-asked. Return only the fields you need from `execute`, so the output stays
-under its limit. `status: "partial"` means some pairs are still unasked:
-call again later for them.
+The result comes in pages of up to 30 pairs. While `next` is a number, call
+again with `offset: next` and the same findings: a call with `offset` asks
+nothing new, so the pages hold still. Return only the fields you need from
+`execute`, so the output stays under its limit. `status: "partial"` means
+some pairs are still unasked: once you have the last page, call again
+without `offset` for more. A `capped` count is pairs it will never compare:
+reconcile those by hand.
 
 - A suggestion is a pair to check, not a merge. Read both findings whole and
   merge them only when they describe the same failure under the same

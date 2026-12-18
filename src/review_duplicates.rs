@@ -15,6 +15,7 @@ pub const MAX_FINDINGS: usize = 500;
 pub const MAX_SHORTLIST: usize = 512;
 pub const MAX_ASKED: usize = 12;
 pub const PAGE: usize = 30;
+pub const PAGE_BYTES: usize = 12_000;
 pub const MAX_CLAIM_CHARS: usize = 800;
 pub const MAX_TRIGGER_CHARS: usize = 400;
 pub const SAME_AT: f64 = 0.8;
@@ -312,13 +313,23 @@ pub fn sensitive_path(path: &str) -> bool {
         || segments.iter().any(|s| matches!(*s, "secrets" | ".ssh" | ".aws" | ".gnupg"))
 }
 
+/// A request that ended this way may have been answered, and billed, upstream, so its pair waits before it is
+/// sent again. A refusal before or instead of an answer does not.
+fn may_have_reached(e: &TypesafeError) -> bool {
+    match e {
+        TypesafeError::Timeout | TypesafeError::Transport { .. } | TypesafeError::BadResponse { .. } => true,
+        TypesafeError::Status { status } => *status >= 500,
+        _ => false,
+    }
+}
+
 struct Prepared {
     claim: String,
     trigger: Option<String>,
 }
 
-/// Every string a request would carry goes through the service's redaction. Any change at all holds the finding,
-/// so nothing that needed redacting is sent, even in its redacted form.
+/// Every string a request would carry goes through the service's redaction, as written and as sent. Any change at
+/// all holds the finding, so nothing that needed redacting is sent, even in its redacted form.
 fn prepare(f: &Finding, redact: &dyn Fn(String) -> String) -> Result<Prepared, Held> {
     if is_clipped(f) {
         return Err(Held::Clipped);
@@ -330,10 +341,10 @@ fn prepare(f: &Finding, redact: &dyn Fn(String) -> String) -> Result<Prepared, H
     if sensitive_path(path) {
         return Err(Held::Sensitive);
     }
+    let unchanged = |t: &str| crate::activity::redact_inline_secrets(&redact(t.to_string())) == t;
     let clean = |t: &str| -> Result<String, Held> {
         let flat = t.split_whitespace().collect::<Vec<_>>().join(" ");
-        let out = crate::activity::redact_inline_secrets(&redact(flat.clone()));
-        if out == flat { Ok(flat) } else { Err(Held::Sensitive) }
+        if unchanged(t) && unchanged(&flat) { Ok(flat) } else { Err(Held::Sensitive) }
     };
     if clean(path)? != path {
         return Err(Held::Sensitive);
@@ -499,12 +510,12 @@ impl Wf {
         let feats: Vec<Option<BTreeSet<String>>> = findings.iter().map(|f| located(f).then(|| features(f))).collect();
         let mut pairs: Vec<(usize, usize, u64, f64)> = Vec::new();
         let mut late = false;
-        for members in by_path.values() {
-            if Instant::now() >= deadline {
-                late = true;
-                break;
-            }
+        'buckets: for members in by_path.values() {
             for (k, &i) in members.iter().enumerate() {
+                if Instant::now() >= deadline {
+                    late = true;
+                    break 'buckets;
+                }
                 for &j in &members[k + 1..] {
                     let (Some(wi), Some(wj)) = (&feats[i], &feats[j]) else { continue };
                     if let Some(shared) = shortlisted(&findings[i], wi, &findings[j], wj) {
@@ -523,7 +534,7 @@ impl Wf {
         let redact = self.redactor();
         let mut prepared: HashMap<usize, Result<Prepared, Held>> = HashMap::new();
         let ids = |i: usize, j: usize| [label(&findings[i]), label(&findings[j])];
-        let mut cache = tokio::time::timeout(wait, self.review_dups.0.lock()).await.ok();
+        let mut cache = tokio::time::timeout_at(deadline.into(), self.review_dups.0.lock()).await.ok();
         let mut failure: Option<String> =
             if late || cache.is_none() { Some(TypesafeError::Timeout.code().into()) } else { None };
         let mut answered = 0;
@@ -532,6 +543,7 @@ impl Wf {
         let mut held = Vec::new();
         let repo = input.repo.clone();
         let still_allowed = || in_scope(&self.config(), &repo);
+        let may_ask = input.offset.unwrap_or(0) == 0;
         for (i, j, _, _) in pairs {
             let (a, b) = (&findings[i], &findings[j]);
             let hold = |why| HeldPair { ids: ids(i, j), why };
@@ -568,7 +580,7 @@ impl Wf {
                 held.push(hold(Held::Unavailable));
                 continue;
             } else {
-                if out.asked >= MAX_ASKED {
+                if out.asked >= MAX_ASKED || !may_ask {
                     held.push(hold(Held::Cap));
                     continue;
                 }
@@ -579,6 +591,7 @@ impl Wf {
                     continue;
                 }
                 out.asked += 1;
+                cache.unanswered.insert(key.clone(), Instant::now());
                 let asked = self
                     .typesafe_call_gated(
                         now.typesafe.clone(),
@@ -593,12 +606,13 @@ impl Wf {
                     });
                 match asked {
                     Ok(judged) => {
+                        cache.unanswered.remove(&key);
                         cache.put(key, judged);
                         judged
                     }
                     Err(e) => {
-                        if matches!(e, TypesafeError::Timeout | TypesafeError::Transport { .. }) {
-                            cache.unanswered.insert(key, Instant::now());
+                        if !may_have_reached(&e) {
+                            cache.unanswered.remove(&key);
                         }
                         failure = Some(e.code().into());
                         held.push(hold(Held::Unavailable));
@@ -631,23 +645,46 @@ impl Wf {
                 "a request for a pair ended without an answer, so it is not sent again for {} minutes",
                 RESEND_AFTER.as_secs() / 60
             ));
-        } else if out.capped > 0 || held.iter().any(|h| h.why == Held::Cap) {
+        } else if held.iter().any(|h| h.why == Held::Cap) {
+            out.status = Status::Partial;
+            out.reason = Some(if may_ask {
+                format!("asked at most {MAX_ASKED} new pairs; call again without offset for the rest")
+            } else {
+                "a call with offset asks nothing new; call again without offset for the rest".into()
+            });
+        } else if out.capped > 0 {
             out.status = Status::Partial;
             out.reason = Some(format!(
-                "asked at most {MAX_ASKED} new pairs of the closest {MAX_SHORTLIST}; call again for the rest"
+                "only the closest {MAX_SHORTLIST} pairs are compared; reconcile the other {} by hand",
+                out.capped
             ));
         }
         held.sort_by(|x, y| x.why.cmp(&y.why).then(x.ids.cmp(&y.ids)));
         out.suggestions_total = suggestions.len();
         out.held_total = held.len();
-        let from = input.offset.unwrap_or(0);
-        let to = from.saturating_add(PAGE);
-        let records = suggestions.len() + held.len();
-        out.next = (to < records).then_some(to);
         let split = suggestions.len();
-        out.suggestions = suggestions.into_iter().skip(from).take(PAGE).collect();
-        let left_on_page = PAGE - out.suggestions.len();
-        out.held = held.into_iter().skip(from.saturating_sub(split)).take(left_on_page).collect();
+        let records = split + held.len();
+        let size = |k: usize| {
+            let text = if k < split {
+                serde_json::to_string(&suggestions[k])
+            } else {
+                serde_json::to_string(&held[k - split])
+            };
+            text.map_or(0, |t| t.len())
+        };
+        let from = input.offset.unwrap_or(0).min(records);
+        let (mut to, mut bytes) = (from, 0);
+        while to < records && to - from < PAGE {
+            let n = size(to);
+            if to > from && bytes + n > PAGE_BYTES {
+                break;
+            }
+            bytes += n;
+            to += 1;
+        }
+        out.next = (to < records).then_some(to);
+        out.suggestions = suggestions.into_iter().take(to).skip(from).collect();
+        out.held = held.into_iter().take(to.saturating_sub(split)).skip(from.saturating_sub(split)).collect();
         Ok(out)
     }
 }
@@ -736,6 +773,9 @@ mod tests {
         let named =
             Finding { path: Some("src/hunter2.rs".into()), ..f("S1", "r", None, "the loop drops the last page") };
         assert_eq!(prepare(&named, &known).err(), Some(Held::Sensitive), "the path is checked too");
+        let spaced = |s: String| s.replace("pass  phrase", "[redacted]");
+        let wide = f("S1", "r", None, "the fixture logs the pass  phrase when the retry loop fails");
+        assert_eq!(prepare(&wide, &spaced).err(), Some(Held::Sensitive), "checked before whitespace collapses");
         assert!(prepare(&f("S1", "r", None, "the loop drops the last page of review threads"), &id).is_ok());
     }
 
