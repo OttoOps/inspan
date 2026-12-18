@@ -463,8 +463,35 @@ these finds it:
 Give a taken name a numeric suffix (`-2`, `-3`) until every check comes back
 empty.
 
+Resolve the split with `wf.split` before you show it, so the models and
+settings it lists come from the workflow data and not from memory:
+
+```js
+const split = await wf.split({
+  prs: [{ title, branch, scope, acceptance, subIssue, dependsOn, profile, files, passes }],
+  settings: { tracker, mergeMethod, checks, commits, prFormat, identity, inProgressLabel },
+  approval: ["<each thing approval writes or starts>"],
+});
+```
+
+Pass every PR in merge order. `profile` is the PR's work profile when it
+has its own (leave it out to use the ticket's), `files` the paths it is
+expected to touch, and `passes` its `Passes:` line. A setting step 1 inferred
+rather than read goes in as `{ value, inferred: true }`. `approval` lists the
+writes below (sub-issues, the comment, assignee, label, Status, App-routed
+PR creation); `wf.split` adds the first launch itself. It reads this
+thread's running model from T3, resolves each PR's worker and reviewer
+with what selected each, names any override it could not apply and why,
+says who picks a deferred reviewer and when, and never picks a pool
+account. Show `split.markdown` in this thread as the split. When the user
+asks for changes, call `wf.split` again and show the new one.
+
 Show the split under the action line "approve this PR split, or reply with
-changes", and wait for approval. Under the split, list the settings from
+changes", and wait for approval. Send that gate with `plan: split.id`
+(`wf.send({ kind: "gate", gate: "split", body, options, plan: split.id })`):
+the board shows the plan on the card's Full message and in the ticket's
+drawer, and a thread parent gets it under the body. A later message in this
+thread does not change it. Under the split, list the settings from
 step 1 (inferred ones marked), the resolved delivery stages (`steps` with
 each stage's `scope`, `gate`, `paths` filter and `watch`, plus `closeAfter`,
 and for a deploy skill with tag families, the family its rules pick for the
@@ -500,7 +527,9 @@ writing to the issue. Then, with tracker `github-issues`:
    launches workers, and use that number for the PR's sub-issue reference, its
    `issue` identity, and its branch name.
 2. Post the split as an issue comment through the Publishing section
-   (`gh issue comment <n> -R <repo> --body-file <file>`).
+   (`gh issue comment <n> -R <repo> --body-file <file>`). The comment
+   carries the numbered PRs and the settings, never the models, instances,
+   pools or accounts from `split.markdown`.
 3. When the issue has no assignee: `gh issue edit <n> -R <repo>
    --add-assignee @me`. Leave an existing assignee alone.
 4. When the repo has an in-progress label: `gh issue edit <n> -R <repo>
@@ -816,8 +845,17 @@ For PR n:
 6. For a pool, report the launched thread with `wf.picked`, as
    [A pool on a model slot](../inspan-workflow/slots.md#a-pool-on-a-model-slot)
    says.
-7. Tell the user the worker is running, by its `link`, verbatim, with the
-   picked instance and its reason for a pool, and end the turn.
+7. Check the launch against the split:
+   `const r = await wf.split.launched({ plan: split.id, pr: n, thread: <threadId>, pick: <the pick's pick, for a pool> })`.
+   It reads the worker's model, effort and instance from T3, the pick's
+   reason and every account it skipped (such as one held at its reserve),
+   stores the launch on the plan, where the board shows it under PR n, and
+   returns `line`. When `asPlanned` is false, `line` names each difference
+   from the plan. Send it up with `wf.send({ kind: "note", body: r.line })`.
+   `line` names accounts and instances: keep it out of issue and PR
+   comments.
+8. Tell the user the worker is running with `r.line`, which carries its
+   `link`, and end the turn.
 
 ### Launch brief
 
