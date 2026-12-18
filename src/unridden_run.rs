@@ -16,7 +16,6 @@ use crate::unridden_pins::Flavor;
 use crate::usage::{ApiCall, DecisionKey};
 use crate::wf::Wf;
 
-pub const API_MODEL: &str = "local-gemma-unridden-v1";
 pub const SERVICE: &str = "unridden";
 const RUN: &str = "run";
 const SOCKET: &str = "api.sock";
@@ -173,11 +172,12 @@ pub struct UnriddenTest {
     pub worker: UnriddenWorker,
 }
 
-/// What a launch needs from the install record: the active model's file and the runtime that runs it.
+/// What a launch needs from the install record: the active model's files and the runtime that runs them.
 pub(crate) struct LaunchSpec {
     pub installed: Installed,
     pub runtime: PathBuf,
     pub model_path: PathBuf,
+    pub shard_paths: Vec<PathBuf>,
     pub uv: String,
     pub worker: String,
 }
@@ -320,18 +320,31 @@ fn memory_limit() -> Option<u64> {
     None
 }
 
-/// Refuses a CPU start whose weights and context can't fit under inspan's memory limit with room to run. The
-/// context is counted at 256 KiB a token, a little over Unridden's figure of about 0.21 MiB for the 26B model.
-fn memory_refusal(limit: Option<u64>, model: &Path, context_tokens: u32) -> Option<String> {
+/// Refuses a start whose host-memory files can't fit under inspan's memory limit with room to run. A CPU start
+/// holds every file and the context, counted at 256 KiB a token, a little over Unridden's figure of about 0.21 MiB
+/// for the 26B model. A GPU start holds only the shards, which the worker keeps in host memory.
+fn memory_refusal(limit: Option<u64>, spec: &LaunchSpec, device: &Device, context_tokens: u32) -> Option<String> {
     let limit = limit?;
-    let context = u64::from(context_tokens).saturating_mul(CONTEXT_BYTES);
-    let need = std::fs::metadata(model).ok()?.len().saturating_add(context).saturating_add(MEMORY_MARGIN);
+    let cpu = *device == Device::Cpu;
+    let files = cpu.then_some(&spec.model_path).into_iter().chain(&spec.shard_paths);
+    let held = files.map(|f| std::fs::metadata(f).map(|m| m.len()).ok()).sum::<Option<u64>>()?;
+    if held == 0 {
+        return None;
+    }
+    let context = if cpu { u64::from(context_tokens).saturating_mul(CONTEXT_BYTES) } else { 0 };
+    let need = held.saturating_add(context).saturating_add(MEMORY_MARGIN);
+    let gib = |n: u64| n as f64 / f64::from(1u32 << 30);
     (limit < need).then(|| {
+        let (what, instead) = if cpu {
+            ("the CPU worker needs", ", or run the worker on a GPU")
+        } else {
+            ("the model's shards, which the worker keeps in host memory beside the GPU, need", "")
+        };
         format!(
-            "the CPU worker needs about {} GiB of memory, and inspan runs under a {:.1} GiB limit, which the worker \
-             shares; raise MemoryHigh and MemoryMax for the inspan service, or run the worker on a GPU",
+            "{what} about {} GiB of memory, and inspan runs under a {:.1} GiB limit, which the worker shares; raise \
+             MemoryHigh and MemoryMax for the inspan service{instead}",
             need.div_ceil(1 << 30),
-            limit as f64 / f64::from(1u32 << 30)
+            gib(limit)
         )
     })
 }
@@ -353,6 +366,9 @@ pub(crate) fn command_line(
     argv.extend(["--manifest".into(), path(&worker.join("build.json"))]);
     argv.extend(["--model-path".into(), path(&spec.model_path)]);
     argv.extend(["--model-sha256".into(), spec.installed.weights.clone()]);
+    for shard in &spec.shard_paths {
+        argv.extend(["--shard".into(), path(shard)]);
+    }
     if matches!(device, Device::Gpu { .. } | Device::Metal) {
         argv.push("--gpu".into());
     }
@@ -398,7 +414,9 @@ struct Process {
     pid: Option<u32>,
     socket: PathBuf,
     model: String,
+    api_model: String,
     weights: String,
+    shards: Vec<PathBuf>,
     runtime: PathBuf,
     device: String,
     limits: watch::Sender<Option<WorkerLimits>>,
@@ -666,7 +684,7 @@ impl Manager {
             let running = m.runtime().snapshot().1;
             let status = m.activate(&model).await?;
             if let Some(p) = running
-                && m.launch_spec().is_none_or(|s| s.installed.weights != p.weights || s.runtime != p.runtime)
+                && m.launch_spec().is_none_or(|s| !runs(&s, &p))
             {
                 m.runtime().stop_current(Phase::Idle).await;
                 m.launch(&cfg).await;
@@ -721,9 +739,7 @@ impl Manager {
             Ok(d) => d,
             Err(why) => return Spawned::Refused(why),
         };
-        if device == Device::Cpu
-            && let Some(why) =
-                memory_refusal(memory_limit(), &spec.model_path, cfg.context_tokens.unwrap_or(DEFAULT_CONTEXT))
+        if let Some(why) = memory_refusal(memory_limit(), &spec, &device, cfg.context_tokens.unwrap_or(DEFAULT_CONTEXT))
         {
             return Spawned::Refused(why);
         }
@@ -761,7 +777,9 @@ impl Manager {
             pid: child.id(),
             socket,
             model: spec.installed.model.clone(),
+            api_model: spec.installed.api_model.clone(),
             weights: spec.installed.weights.clone(),
+            shards: spec.shard_paths.clone(),
             runtime: spec.runtime.clone(),
             device: device.label(),
             limits: watch::channel(None).0,
@@ -871,7 +889,7 @@ impl Manager {
             )));
         }
         let kinds: BTreeMap<String, &'static str> = questions.iter().map(|(n, q)| (n.clone(), query_kind(q))).collect();
-        let body = match request_body(&state, questions, &limits) {
+        let body = match request_body(&state, questions, &limits, &p.api_model) {
             Ok(b) => b,
             Err(e) => return Asked::refused(e),
         };
@@ -888,7 +906,7 @@ impl Manager {
                 Some(why) => DecideError::unavailable(why),
                 None => DecideError::unavailable(format!("could not reach the worker: {e}")),
             }),
-            Ok(Ok((status, raw))) => answer(status, &raw, &p.weights, &kinds),
+            Ok(Ok((status, raw))) => answer(status, &raw, &p.weights, &p.api_model, &kinds),
         };
         let latency = began.elapsed();
         let moved = self.runtime().current_launch() != Some(p.launch_id)
@@ -911,6 +929,7 @@ impl Manager {
             latency,
             input_tokens: answered.as_ref().map_or(0, |a| a.input_tokens),
             weights: p.weights.clone(),
+            api_model: p.api_model.clone(),
             outcome: answered.as_ref().map_or_else(|e| e.code(), |_| "ok"),
             deadline,
         };
@@ -984,7 +1003,10 @@ async fn healthy(p: &Process) -> bool {
 }
 
 fn runs(spec: &LaunchSpec, p: &Process) -> bool {
-    spec.installed.weights == p.weights && spec.runtime == p.runtime
+    spec.installed.weights == p.weights
+        && spec.installed.api_model == p.api_model
+        && spec.shard_paths == p.shards
+        && spec.runtime == p.runtime
 }
 
 fn query_kind(q: &Query) -> &'static str {
@@ -1007,6 +1029,7 @@ pub(crate) struct Sent {
     latency: Duration,
     input_tokens: u64,
     weights: String,
+    api_model: String,
     outcome: &'static str,
     deadline: tokio::time::Instant,
 }
@@ -1062,6 +1085,7 @@ fn request_body(
     state: &Value,
     questions: BTreeMap<String, Query>,
     limits: &WorkerLimits,
+    api_model: &str,
 ) -> Result<Vec<u8>, DecideError> {
     if !matches!(state, Value::String(_) | Value::Object(_) | Value::Array(_)) {
         return Err(unsupported("the state must be text, an object or a list"));
@@ -1116,7 +1140,7 @@ fn request_body(
     }
     let questions: BTreeMap<String, Question> = questions.into_iter().map(|(n, q)| (n, Question::from(q))).collect();
     let mut body = Capped { bytes: Vec::new(), cap, over: false };
-    let request = Request { model: API_MODEL, state, questions: &questions };
+    let request = Request { model: api_model, state, questions: &questions };
     match serde_json::to_writer(&mut body, &request) {
         Ok(()) => Ok(body.bytes),
         Err(_) if body.over => {
@@ -1154,7 +1178,7 @@ fn query_bytes(q: &Query) -> usize {
 /// The v1 request, borrowing the state so it is written straight into the capped buffer and never copied.
 #[derive(Serialize)]
 struct Request<'a> {
-    model: &'static str,
+    model: &'a str,
     state: &'a Value,
     questions: &'a BTreeMap<String, Question>,
 }
@@ -1217,12 +1241,13 @@ fn error_code(raw: &[u8]) -> String {
         .unwrap_or_default()
 }
 
-/// Reads the worker's answer. A good one answers exactly the questions asked, each with its own kind, and every
-/// answer names the pinned weights.
+/// Reads the worker's answer. A good one comes from the active model's API ID, answers exactly the questions asked,
+/// each with its own kind, and every answer names the pinned weights.
 fn answer(
     status: u16,
     raw: &[u8],
     weights: &str,
+    api_model: &str,
     kinds: &BTreeMap<String, &'static str>,
 ) -> Result<Answered, DecideError> {
     match status {
@@ -1237,14 +1262,14 @@ fn answer(
                 _ => "the worker refused the request's shape",
             }));
         }
-        404 => return Err(DecideError::unavailable(format!("the worker does not serve {API_MODEL}"))),
+        404 => return Err(DecideError::unavailable(format!("the worker does not serve {api_model}"))),
         529 => return Err(DecideError::unavailable(BACKEND_DOWN)),
         other => return Err(DecideError::unavailable(format!("the worker answered HTTP {other}"))),
     }
     let wire: Wire = serde_json::from_slice(raw)
         .map_err(|_| DecideError::unavailable("the worker sent an answer inspan could not read"))?;
-    if wire.model != API_MODEL {
-        return Err(DecideError::unavailable(format!("the worker answered as {:?}, not {API_MODEL}", wire.model)));
+    if wire.model != api_model {
+        return Err(DecideError::unavailable(format!("the worker answered as {:?}, not {api_model}", wire.model)));
     }
     let diagnostics = wire.diagnostics.unwrap_or_default();
     let pinned =
@@ -1275,30 +1300,32 @@ async fn ready(p: &Process, startup: Duration) -> Result<WorkerLimits, String> {
     let left = deadline.saturating_duration_since(Instant::now()).min(PROBE_DEADLINE);
     let models = tokio::time::timeout(left, http(&p.socket, "GET", "/v1/models", None)).await;
     let limits = match models {
-        Ok(Ok((200, raw))) => capabilities(&raw)?,
+        Ok(Ok((200, raw))) => capabilities(&raw, &p.api_model)?,
         _ => return Err("the worker did not describe its model".into()),
     };
     let (state, questions) = synthetic();
     let kinds: BTreeMap<String, &'static str> = questions.iter().map(|(n, q)| (n.clone(), query_kind(q))).collect();
-    let body = request_body(&state, questions, &limits).map_err(|e| e.to_string())?;
+    let body = request_body(&state, questions, &limits, &p.api_model).map_err(|e| e.to_string())?;
     let left = deadline.saturating_duration_since(Instant::now());
     let warm = tokio::time::timeout(left, http(&p.socket, "POST", "/v1/decisions?diagnostics=true", Some(&body))).await;
     match warm {
-        Ok(Ok((status, raw))) => answer(status, &raw, &p.weights, &kinds).map(|_| limits).map_err(|e| match e {
-            DecideError::Unavailable { reason } => reason,
-            other => format!("the worker failed its first decision: {other}"),
-        }),
+        Ok(Ok((status, raw))) => {
+            answer(status, &raw, &p.weights, &p.api_model, &kinds).map(|_| limits).map_err(|e| match e {
+                DecideError::Unavailable { reason } => reason,
+                other => format!("the worker failed its first decision: {other}"),
+            })
+        }
         Ok(Err(e)) => Err(format!("could not reach the worker: {e}")),
         Err(_) => Err("the worker's first decision did not finish before the startup timeout".into()),
     }
 }
 
-fn capabilities(raw: &[u8]) -> Result<WorkerLimits, String> {
+fn capabilities(raw: &[u8], api_model: &str) -> Result<WorkerLimits, String> {
     let v: Value = serde_json::from_slice(raw).map_err(|_| "the worker's model list is not JSON".to_string())?;
     let model = v["models"]
         .as_array()
-        .and_then(|all| all.iter().find(|m| m["id"] == API_MODEL))
-        .ok_or_else(|| format!("the worker does not serve {API_MODEL}"))?;
+        .and_then(|all| all.iter().find(|m| m["id"] == api_model))
+        .ok_or_else(|| format!("the worker does not serve {api_model}"))?;
     let caps = &model["capabilities"];
     let primitives: Vec<&str> = caps["primitives"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
     if let Some(missing) = PRIMITIVES.iter().find(|p| !primitives.contains(p)) {
@@ -2122,7 +2149,7 @@ impl Wf {
         let usage = if activity { WorkerUse::Activity } else { WorkerUse::Decision };
         let asked = m.ask_worker(ask.state, ask.questions, start, ask.deadline, &cfg, usage).await;
         if let Some(sent) = &asked.sent {
-            let model = asked.result.as_ref().map_or(API_MODEL, |(model, _)| model.as_str());
+            let model = asked.result.as_ref().map_or(sent.api_model.as_str(), |(model, _)| model.as_str());
             let record = ApiCall {
                 service: SERVICE.into(),
                 at: crate::clock::iso(self.clock.now()),
@@ -2151,6 +2178,8 @@ impl Wf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const API: &str = "local-gemma-unridden-v1";
 
     fn gpus() -> Vec<Gpu> {
         parse_gpus(
@@ -2201,20 +2230,26 @@ mod tests {
         assert!(pick_device(Flavor::Cpu, "1", Some(&gpus()), &archs).unwrap_err().contains("CPU build"));
     }
 
-    #[test]
-    fn the_command_line_pins_the_weights_and_clears_the_environment() {
-        let spec = LaunchSpec {
+    fn spec(model_path: PathBuf, shard_paths: Vec<PathBuf>) -> LaunchSpec {
+        LaunchSpec {
             installed: Installed {
                 model: "small".into(),
+                api_model: API.into(),
                 weights: "ab".repeat(32),
                 version: "0.4.0".into(),
                 flavor: Flavor::Cuda13,
             },
             runtime: PathBuf::from("/srv/u/runtime/r1"),
-            model_path: PathBuf::from("/srv/u/models/ab-small.gguf"),
+            model_path,
+            shard_paths,
             uv: "cd".repeat(32),
             worker: "ef".repeat(32),
-        };
+        }
+    }
+
+    #[test]
+    fn the_command_line_pins_the_weights_and_clears_the_environment() {
+        let spec = spec(PathBuf::from("/srv/u/models/ab-small.gguf"), Vec::new());
         let cfg = UnriddenRunConfig {
             launcher: vec!["lane".into(), "--".into()],
             context_tokens: Some(4096),
@@ -2242,6 +2277,22 @@ mod tests {
             command_line(&metal, &Device::Metal, &UnriddenRunConfig::default(), Path::new("/s"));
         assert!(metal_argv.contains(&"--gpu".to_string()), "the Metal bundle runs on the CPU without --gpu");
         assert!(metal_env.iter().all(|(k, _)| !k.starts_with("CUDA_")));
+        assert!(!metal_argv.iter().any(|a| a == "--shard"), "a single-file model passes no shard");
+    }
+
+    #[test]
+    fn each_shard_is_passed_after_the_pinned_weights_and_never_with_batched() {
+        let shards = vec![PathBuf::from("/srv/u/models/cd-engram.gguf_file"), PathBuf::from("/srv/u/models/ef-x.gguf")];
+        let spec = spec(PathBuf::from("/srv/u/models/ab-pair.gguf"), shards);
+        for device in [Device::Cpu, Device::Gpu { visible: "1".into(), label: "GPU 1".into() }, Device::Metal] {
+            let (argv, _) = command_line(&spec, &device, &UnriddenRunConfig::default(), Path::new("/s"));
+            let shards: Vec<&str> = argv.windows(2).filter(|w| w[0] == "--shard").map(|w| w[1].as_str()).collect();
+            assert_eq!(shards, ["/srv/u/models/cd-engram.gguf_file", "/srv/u/models/ef-x.gguf"], "{device:?}");
+            let at = |flag: &str| argv.iter().position(|a| a == flag);
+            assert!(at("--model-path") < at("--shard") && at("--model-sha256") < at("--shard"));
+            assert_eq!(argv.windows(2).find(|w| w[0] == "--model-path").unwrap()[1], "/srv/u/models/ab-pair.gguf");
+            assert!(!argv.iter().any(|a| a.contains("batched")), "Unridden refuses --batched for sharded models");
+        }
     }
 
     #[test]
@@ -2326,14 +2377,16 @@ mod tests {
             (json!(secret), one(Query::Noul { instructions: None, yes: None, no: None }), "instructions or criteria"),
             (json!(secret.repeat(40)), one(choice(2)), "over the worker's limit"),
         ] {
-            let e = request_body(&state, questions, &limits()).unwrap_err();
+            let e = request_body(&state, questions, &limits(), API).unwrap_err();
             assert_eq!(e.code(), "unsupported");
             assert!(e.to_string().contains(says), "{e}");
             assert!(!e.to_string().contains(secret), "{e}");
         }
-        let ok = request_body(&json!("s"), one(choice(2)), &limits()).unwrap();
+        let ok = request_body(&json!("s"), one(choice(2)), &limits(), API).unwrap();
         let sent: Value = serde_json::from_slice(&ok).unwrap();
-        assert_eq!(sent["model"], API_MODEL);
+        assert_eq!(sent["model"], API);
+        let other = request_body(&json!("s"), one(choice(2)), &limits(), "local-qwen4-unridden-v1").unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&other).unwrap()["model"], "local-qwen4-unridden-v1");
         assert_eq!(sent["questions"]["q"]["type"], "choice");
     }
 
@@ -2342,7 +2395,7 @@ mod tests {
         let w = "ab".repeat(32);
         let kinds = BTreeMap::from([("q".to_string(), "noul")]);
         let err = |status, code: &str| {
-            answer(status, json!({ "error": { "code": code } }).to_string().as_bytes(), &w, &kinds)
+            answer(status, json!({ "error": { "code": code } }).to_string().as_bytes(), &w, API, &kinds)
         };
         assert_eq!(err(429, "busy").unwrap_err(), DecideError::Busy);
         assert_eq!(err(408, "timeout").unwrap_err(), DecideError::Timeout);
@@ -2351,21 +2404,29 @@ mod tests {
         assert_eq!(err(529, "unavailable").unwrap_err().code(), "unavailable");
         let ok = |sha: &str| {
             json!({
-                "model": API_MODEL,
+                "model": API,
                 "answers": { "q": { "type": "noul", "noul": 0.75 } },
                 "usage": { "input_tokens": 12, "output_tokens": 0 },
                 "diagnostics": { "q": { "model_sha256": sha } }
             })
             .to_string()
         };
-        let a = answer(200, ok(&w).as_bytes(), &w, &kinds).unwrap();
+        let a = answer(200, ok(&w).as_bytes(), &w, API, &kinds).unwrap();
         assert_eq!((a.input_tokens, &a.answers["q"]), (12, &Verdict::Noul { noul: 0.75 }));
-        let wrong = answer(200, ok(&"cd".repeat(32)).as_bytes(), &w, &kinds).unwrap_err();
+        assert_eq!(a.model, API);
+        let wrong = answer(200, ok(&"cd".repeat(32)).as_bytes(), &w, API, &kinds).unwrap_err();
         assert_eq!(wrong, DecideError::unavailable(WRONG_WEIGHTS));
         let other_kind = BTreeMap::from([("q".to_string(), "choice")]);
-        assert!(answer(200, ok(&w).as_bytes(), &w, &other_kind).unwrap_err().to_string().contains("does not match"));
+        assert!(
+            answer(200, ok(&w).as_bytes(), &w, API, &other_kind).unwrap_err().to_string().contains("does not match")
+        );
         let more = BTreeMap::from([("q".to_string(), "noul"), ("r".to_string(), "noul")]);
-        assert!(answer(200, ok(&w).as_bytes(), &w, &more).unwrap_err().to_string().contains("does not match"));
+        assert!(answer(200, ok(&w).as_bytes(), &w, API, &more).unwrap_err().to_string().contains("does not match"));
+        let qwen = "local-qwen4-unridden-v1";
+        let e = answer(200, ok(&w).as_bytes(), &w, qwen, &kinds).unwrap_err().to_string();
+        assert!(e.contains(&format!("answered as \"{API}\", not {qwen}")), "{e}");
+        let e = err(404, "unknown_model").unwrap_err().to_string();
+        assert!(e.contains(&format!("does not serve {API}")), "{e}");
         assert_eq!(err(529, "unavailable").unwrap_err(), DecideError::unavailable(BACKEND_DOWN));
     }
 
@@ -2373,7 +2434,7 @@ mod tests {
     fn the_model_list_must_offer_the_decision_primitives() {
         let list = |caps: Value| {
             json!({ "models": [{
-                "id": API_MODEL,
+                "id": API,
                 "limits": { "protocol_choice_options": 255, "backend_options": 200, "score_levels": 10,
                             "context_tokens": 2048, "questions": 32, "request_bytes": 1048576, "concurrency": 1 },
                 "capabilities": caps
@@ -2381,13 +2442,16 @@ mod tests {
             .to_string()
         };
         let good = json!({ "primitives": ["choice", "score", "noul"], "generation": false });
-        let limits = capabilities(list(good).as_bytes()).unwrap();
+        let limits = capabilities(list(good.clone()).as_bytes(), API).unwrap();
         assert_eq!((limits.options, limits.questions, limits.context_tokens), (200, 32, 2048));
         let no_score = json!({ "primitives": ["choice", "noul"], "generation": false });
-        assert!(capabilities(list(no_score).as_bytes()).unwrap_err().contains("score"));
+        assert!(capabilities(list(no_score).as_bytes(), API).unwrap_err().contains("score"));
         let generative = json!({ "primitives": ["choice", "score", "noul"], "generation": true });
-        assert!(capabilities(list(generative).as_bytes()).unwrap_err().contains("generates"));
-        assert!(capabilities(br#"{"models":[]}"#).unwrap_err().contains(API_MODEL));
+        assert!(capabilities(list(generative).as_bytes(), API).unwrap_err().contains("generates"));
+        assert!(capabilities(br#"{"models":[]}"#, API).unwrap_err().contains(API));
+        let qwen = "local-qwen4-unridden-v1";
+        let e = capabilities(list(good).as_bytes(), qwen).unwrap_err();
+        assert_eq!(e, format!("the worker does not serve {qwen}"), "another model's ID does not count");
     }
 
     #[test]
@@ -2403,11 +2467,43 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let model = dir.path().join("m.gguf");
         std::fs::File::create(&model).unwrap().set_len(2 << 30).unwrap();
-        let why = memory_refusal(Some(1536 << 20), &model, 2048).unwrap();
+        let single = spec(model.clone(), Vec::new());
+        let gpu = Device::Gpu { visible: "1".into(), label: "GPU 1".into() };
+        let why = memory_refusal(Some(1536 << 20), &single, &Device::Cpu, 2048).unwrap();
         assert!(why.contains("4 GiB") && why.contains("1.5 GiB") && why.contains("MemoryMax"), "{why}");
-        assert_eq!(memory_refusal(Some(8 << 30), &model, 2048), None);
-        assert!(memory_refusal(Some(8 << 30), &model, 131_072).is_some(), "a long context needs its own memory");
-        assert_eq!(memory_refusal(None, &model, 2048), None);
+        assert_eq!(memory_refusal(Some(8 << 30), &single, &Device::Cpu, 2048), None);
+        assert!(
+            memory_refusal(Some(8 << 30), &single, &Device::Cpu, 131_072).is_some(),
+            "a long context needs its own memory"
+        );
+        assert_eq!(memory_refusal(None, &single, &Device::Cpu, 2048), None);
+        assert_eq!(memory_refusal(Some(1 << 20), &single, &gpu, 2048), None, "a GPU holds a single-file model");
+    }
+
+    #[test]
+    fn shards_count_against_the_memory_limit_on_every_device() {
+        let dir = tempfile::tempdir().unwrap();
+        let model = dir.path().join("m.gguf");
+        let shard = dir.path().join("engram.gguf_file");
+        std::fs::File::create(&model).unwrap().set_len(2 << 30).unwrap();
+        std::fs::File::create(&shard).unwrap().set_len(3 << 30).unwrap();
+        let pair = spec(model, vec![shard.clone()]);
+        let gpu = Device::Gpu { visible: "1".into(), label: "GPU 1".into() };
+        let why = memory_refusal(Some(6 << 30), &pair, &Device::Cpu, 2048).unwrap();
+        assert!(why.contains("the CPU worker needs about 7 GiB") && why.contains("run the worker on a GPU"), "{why}");
+        assert_eq!(memory_refusal(Some(8 << 30), &pair, &Device::Cpu, 2048), None);
+        let why = memory_refusal(Some(3 << 30), &pair, &gpu, 2048).unwrap();
+        assert!(why.contains("shards") && why.contains("about 4 GiB") && why.contains("3.0 GiB limit"), "{why}");
+        assert!(!why.contains("on a GPU"), "{why}");
+        assert_eq!(
+            memory_refusal(Some(5 << 30), &pair, &gpu, 131_072),
+            None,
+            "a GPU start keeps the context on the GPU"
+        );
+        assert!(memory_refusal(Some(3 << 30), &pair, &Device::Metal, 2048).is_some());
+        assert_eq!(memory_refusal(None, &pair, &gpu, 2048), None, "no cgroup limit, nothing to refuse");
+        std::fs::remove_file(&shard).unwrap();
+        assert_eq!(memory_refusal(Some(1 << 20), &pair, &gpu, 2048), None, "a missing file is the launch's to report");
     }
 
     #[cfg(unix)]
@@ -2496,7 +2592,7 @@ mod tests {
     fn an_oversized_request_is_refused_before_it_is_written() {
         let choice =
             Query::Choice { instructions: None, criteria: (0..2).map(|i| (format!("o{i}"), json!("c"))).collect() };
-        let e = request_body(&json!("x".repeat(1 << 20)), BTreeMap::from([("q".to_string(), choice)]), &limits())
+        let e = request_body(&json!("x".repeat(1 << 20)), BTreeMap::from([("q".to_string(), choice)]), &limits(), API)
             .unwrap_err();
         assert!(e.to_string().contains("over the worker's limit of 400 bytes"), "{e}");
         assert!(least_bytes(&json!({"ab": ["c", 1]})) <= serde_json::to_vec(&json!({"ab": ["c", 1]})).unwrap().len());
@@ -2538,12 +2634,12 @@ mod tests {
     #[test]
     fn score_levels_are_capped_by_the_backend_labels() {
         let list = json!({ "models": [{
-            "id": API_MODEL,
+            "id": API,
             "limits": { "protocol_choice_options": 255, "backend_options": 4, "score_levels": 10,
                         "context_tokens": 2048, "questions": 32, "request_bytes": 1048576 },
             "capabilities": { "primitives": ["choice", "score", "noul"], "generation": false }
         }]});
-        let limits = capabilities(list.to_string().as_bytes()).unwrap();
+        let limits = capabilities(list.to_string().as_bytes(), API).unwrap();
         assert_eq!((limits.options, limits.score_levels), (4, 4));
     }
 

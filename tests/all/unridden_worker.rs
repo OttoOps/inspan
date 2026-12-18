@@ -10,12 +10,12 @@ use inspan::config::Config;
 use inspan::decide::{Decide, DecideError, DecisionProvider, DecisionsConfig, Query, Verdict};
 use inspan::typesafe::Client;
 use inspan::unridden::JobStage;
-use inspan::unridden_pins::{LINUX_X64, MACOS_X64};
-use inspan::unridden_run::{API_MODEL, UnriddenRunConfig, UnriddenWorker, WorkerState};
+use inspan::unridden_pins::{GEMMA_API_MODEL, LINUX_X64, MACOS_X64};
+use inspan::unridden_run::{UnriddenRunConfig, UnriddenWorker, WorkerState};
 use serde_json::{Value, json};
 
 use crate::typesafe::{MARKER, Mock, enabled, noul_answer, ok, start};
-use crate::unridden::{Board, Fixture};
+use crate::unridden::{Board, Fixture, PAIR_API};
 
 const SECRET: &str = "private state text";
 
@@ -61,8 +61,17 @@ impl Local {
     }
 
     async fn on(run: UnriddenRunConfig, activity: bool, mac_memory: Option<u64>) -> Local {
+        Local::from(run, activity, mac_memory, false).await
+    }
+
+    async fn sharded() -> Local {
+        Local::from(UnriddenRunConfig::default(), false, None, true).await
+    }
+
+    async fn from(run: UnriddenRunConfig, activity: bool, mac_memory: Option<u64>, sharded: bool) -> Local {
         let keys = tempfile::tempdir().unwrap();
-        let f = Fixture::with(local(keys.path(), run, activity)).await;
+        let config = local(keys.path(), run, activity);
+        let f = if sharded { Fixture::sharded(config).await } else { Fixture::with(config).await };
         if let Some(memory) = mac_memory {
             f.on_a_mac(memory);
         }
@@ -175,7 +184,7 @@ async fn a_local_decision_runs_on_the_worker_with_no_hosted_request_and_no_t3_tu
     let Verdict::Choice { choice, .. } = &decided.answers["route"] else { panic!("{decided:?}") };
     assert_eq!(choice, "billing");
     assert_eq!(decided.key.provider, "unridden");
-    assert_eq!(decided.key.model, API_MODEL);
+    assert_eq!(decided.key.model, GEMMA_API_MODEL);
     assert_eq!(decided.key.weights.as_deref(), Some(weights.as_str()), "the digest tells the two GGUFs apart");
     assert_eq!(decided.key.rubric, "activity-1");
 
@@ -718,4 +727,58 @@ async fn activity_notes_wait_for_the_local_worker_test() {
     assert_eq!(h.app.wf.activity_metrics().labeled, 3);
     l.no_hosted_request();
     l.f.manager.shutdown_worker().await;
+}
+
+fn argv(launch: &Value) -> Vec<String> {
+    launch["argv"].as_array().unwrap().iter().map(|a| a.as_str().unwrap().to_string()).collect()
+}
+
+#[tokio::test]
+async fn each_model_answers_under_its_own_api_id_and_a_sharded_one_starts_with_its_shard() {
+    let l = Local::sharded().await;
+    let f = &l.f;
+    assert_eq!(f.install("pair").await.stage, JobStage::Done);
+    let pair_sha = f.manifest.model("pair").unwrap().artifact.sha256.clone();
+    control(f, json!({ "apiModels": { pair_sha.clone(): PAIR_API } }));
+    let small = ready(&l).await;
+    let gemma = f.h.app.wf.decide(ask()).await.unwrap();
+    assert_eq!((gemma.key.model.as_str(), gemma.key.weights.as_ref()), (GEMMA_API_MODEL, small.weights.as_ref()));
+    assert!(!argv(&lines(f, "launches.jsonl")[0]).iter().any(|a| a == "--shard"));
+
+    let cfg = f.h.app.wf.unridden_run_config();
+    f.manager.switch_worker("pair", &cfg).await.unwrap();
+    let pair = until(f, WorkerState::Ready).await;
+    assert_eq!((pair.model.as_deref(), pair.weights.as_deref()), (Some("pair"), Some(pair_sha.as_str())));
+    let launched = argv(&lines(f, "launches.jsonl")[1]);
+    let shards: Vec<&str> = launched.windows(2).filter(|w| w[0] == "--shard").map(|w| w[1].as_str()).collect();
+    assert_eq!(shards, [f.engram_file().to_str().unwrap()]);
+    let at = |flag: &str| launched.windows(2).find(|w| w[0] == flag).map(|w| w[1].clone());
+    assert_eq!(at("--model-path").as_deref(), f.pair_file().to_str());
+    assert_eq!(at("--model-sha256").as_deref(), Some(pair_sha.as_str()), "diagnostics stay tied to the primary");
+    assert!(!launched.iter().any(|a| a.contains("batched")));
+
+    let qwen = f.h.app.wf.decide(ask()).await.unwrap();
+    assert_eq!((qwen.key.model.as_str(), qwen.key.weights.as_deref()), (PAIR_API, Some(pair_sha.as_str())));
+    assert_ne!(qwen.key.cache_key(), gemma.key.cache_key(), "the two models never share a cached decision");
+    let asked: Vec<Value> = lines(f, "requests.jsonl").iter().map(|r| r["model"].clone()).collect();
+    assert_eq!(asked, [GEMMA_API_MODEL, GEMMA_API_MODEL, PAIR_API, PAIR_API], "warm-ups and decisions name the model");
+    let calls = f.h.app.store.api_calls("unridden", None).unwrap();
+    let models: std::collections::BTreeSet<&str> = calls.iter().map(|c| c.model.as_str()).collect();
+    assert_eq!(models, [GEMMA_API_MODEL, PAIR_API].into(), "usage is recorded under each model's own ID");
+
+    control(f, json!({ "apiModels": { pair_sha.clone(): PAIR_API }, "answerAs": GEMMA_API_MODEL }));
+    let e = f.h.app.wf.decide(ask()).await.unwrap_err().to_string();
+    assert!(e.contains(&format!("answered as \"{GEMMA_API_MODEL}\", not {PAIR_API}")), "{e}");
+    f.manager.unload_worker().await;
+
+    control(f, json!({}));
+    f.manager.start_worker(&cfg).await;
+    let view = until(f, WorkerState::Unavailable).await;
+    assert_eq!(view.reason.as_deref(), Some(format!("the worker does not serve {PAIR_API}").as_str()), "{view:?}");
+
+    control(f, json!({ "apiModels": { pair_sha: PAIR_API } }));
+    std::fs::remove_file(f.engram_file()).unwrap();
+    assert!(f.h.app.wf.unridden_installed().is_none(), "no shard, no install, no start");
+    l.no_hosted_request();
+    f.manager.shutdown_worker().await;
 }

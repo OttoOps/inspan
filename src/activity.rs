@@ -834,8 +834,9 @@ impl Wf {
                 }
             }
             DecisionProvider::Unridden => {
-                weights = Some(self.unridden_installed()?.weights);
-                crate::unridden_run::API_MODEL.to_string()
+                let installed = self.unridden_installed()?;
+                weights = Some(installed.weights);
+                installed.api_model
             }
         };
         Some(DecisionKey { provider: spec.provider.as_str().into(), model, weights, rubric: spec.rubric.clone() })

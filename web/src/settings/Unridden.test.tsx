@@ -20,6 +20,7 @@ function model(id: string, over: Partial<UnriddenModel> = {}): UnriddenModel {
     id,
     name: small ? "Gemma 4 E4B" : "Gemma 4 26B-A4B",
     file: `${id}.gguf`,
+    shards: [],
     size: small ? 5_126_306_944 : 17_010_980_576,
     required: small ? 6_000_000_000 : 18_000_000_000,
     license: "Apache-2.0",
@@ -579,6 +580,37 @@ describe("Unridden settings", () => {
     expect(removeUnridden).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(state()).toBe("No model installed."));
     expect(document.getElementById("unridden-msg")?.textContent).toBe("Unridden was removed. Other files in its folder were left alone.");
+  });
+
+  it("counts every file of a sharded model in its card and its removal", async () => {
+    const user = userEvent.setup();
+    const pair = model("pair", {
+      name: "Pair",
+      file: "pair.gguf",
+      shards: ["pair-engram.gguf_file"],
+      size: 41_000_000_000,
+      required: 41_500_000_000,
+      downloads: [
+        { id: "model-pair", url: "https://models.example/pair.gguf", size: 20_000_000_000, license: "Apache-2.0" },
+        { id: "model-pair-engram", url: "https://models.example/pair-engram.gguf_file", size: 21_000_000_000, license: "Apache-2.0" },
+      ],
+    });
+    const status = st({ free: 40_000_000_000, models: [model("e4b"), pair] });
+    const removeUnriddenModel = vi.fn(async () => installed("e4b"));
+    setup(status, NOT_INSTALLED, { removeUnriddenModel });
+    const c = within(await screen.findByRole("listitem", { name: "Pair" }));
+    expect(c.getByText("about 41.0 GB in 2 files")).toBeVisible();
+    expect(c.getByText("pair.gguf, pair-engram.gguf_file")).toBeVisible();
+    expect(c.getByText("41.5 GB, and 40.0 GB is free.")).toHaveClass("bad");
+    expect(c.getByText(/Pinned files to download \(2\)/)).toBeInTheDocument();
+    expect(c.getByText(/model-pair-engram, 21\.0 GB, Apache-2\.0/)).toBeInTheDocument();
+    expect(within(card("Gemma 4 E4B")).queryByText("Files")).toBeNull();
+
+    const kept = installed("pair");
+    kept.models = [model("e4b", { installed: true, downloads: [] }), { ...pair, installed: true, active: true, required: 0, downloads: [] }];
+    setup(kept, wk("installed", { model: "pair" }), { removeUnriddenModel });
+    await user.click((await screen.findAllByRole("button", { name: "Remove Pair" })).at(-1)!);
+    expect(screen.getByText("Remove Pair? Inspan stops the worker if it runs this model and deletes the 2 model files it recorded, 41.0 GB in all, each as long as it is unchanged since inspan wrote it or still matches its sha256. A file another installed model still uses stays.")).toBeVisible();
   });
 
   it("shows a load failure", async () => {

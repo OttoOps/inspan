@@ -4,6 +4,7 @@ pub const LINUX_X64: &str = "linux-x64";
 pub const MACOS_ARM64: &str = "macos-arm64";
 pub const MACOS_X64: &str = "macos-x64";
 pub const GIB: u64 = 1 << 30;
+pub const GEMMA_API_MODEL: &str = "local-gemma-unridden-v1";
 
 const UNRIDDEN_VERSION: &str = "0.5.0";
 const UNRIDDEN_COMMIT: &str = "ecfe1a4234a0e82640fcda2254dd74ebbf1223a3";
@@ -96,15 +97,24 @@ impl Runtime {
     }
 }
 
+/// A file a model needs beside its primary GGUF, which the worker takes with `--shard` and keeps in host memory.
+#[derive(Clone, Debug)]
+pub struct Shard {
+    pub file: String,
+    pub artifact: Artifact,
+}
+
 #[derive(Clone, Debug)]
 pub struct Model {
     pub id: String,
     pub name: String,
+    pub api_model: String,
     pub file: String,
     pub hardware: String,
     pub metal_hardware: String,
     pub metal_memory: u64,
     pub artifact: Artifact,
+    pub shards: Vec<Shard>,
 }
 
 impl Model {
@@ -112,10 +122,30 @@ impl Model {
         if platform == MACOS_ARM64 { &self.metal_hardware } else { &self.hardware }
     }
 
-    /// The memory to leave free for this model on `platform`, where Unridden has measured it: on Apple Silicon,
-    /// with the GPU at the default 2048-token context.
+    /// The primary GGUF, then each shard, as the file name each one is pinned under.
+    pub fn files(&self) -> impl Iterator<Item = (&str, &Artifact)> {
+        std::iter::once((self.file.as_str(), &self.artifact))
+            .chain(self.shards.iter().map(|s| (s.file.as_str(), &s.artifact)))
+    }
+
+    pub fn size(&self) -> u64 {
+        self.files().map(|(_, a)| a.size).sum()
+    }
+
+    pub fn shard_bytes(&self) -> u64 {
+        self.shards.iter().map(|s| s.artifact.size).sum()
+    }
+
+    /// The memory to leave free for this model on `platform`, where it is known: on Apple Silicon, what Unridden
+    /// measured with the GPU at the default 2048-token context plus the shards, which share the same unified memory;
+    /// elsewhere the shards alone, which the worker keeps in host memory whichever device runs the rest.
     pub fn memory(&self, platform: &str) -> Option<u64> {
-        (platform == MACOS_ARM64).then_some(self.metal_memory)
+        let shards = self.shard_bytes();
+        if platform == MACOS_ARM64 {
+            Some(self.metal_memory.saturating_add(shards))
+        } else {
+            (shards > 0).then_some(shards)
+        }
     }
 }
 
@@ -219,6 +249,7 @@ impl Manifest {
                 Model {
                     id: "e4b".into(),
                     name: "Gemma 4 E4B".into(),
+                    api_model: GEMMA_API_MODEL.into(),
                     file: "gemma-4-E4B-it-UD-Q4_K_XL.gguf".into(),
                     hardware: "The smaller, faster option. Runs on an NVIDIA GPU or, slowly, on the CPU; Unridden has \
                                not qualified a minimum GPU memory size."
@@ -236,10 +267,12 @@ impl Manifest {
                         "3cf61de12daa015ee0f7b68e7b7c541405bf220e1e942bad8b47cab827d7df80",
                         "Apache-2.0",
                     ),
+                    shards: Vec::new(),
                 },
                 Model {
                     id: "26b-a4b".into(),
                     name: "Gemma 4 26B-A4B".into(),
+                    api_model: GEMMA_API_MODEL.into(),
                     file: "gemma-4-26B-A4B-it-UD-Q4_K_XL.gguf".into(),
                     hardware: "The more accurate option. Needs about 18 GiB of free GPU memory at the default \
                                2048-token context, or runs slowly on the CPU."
@@ -257,6 +290,7 @@ impl Manifest {
                         "ef728c8e0c337fd1067b947af006e38a9ef2419e56feced4fd29b4bf0636e30c",
                         "Apache-2.0",
                     ),
+                    shards: Vec::new(),
                 },
             ],
             refused: vec![(MACOS_X64.into(), INTEL_MAC_REFUSED.into())],
@@ -284,7 +318,7 @@ mod tests {
         let mut all: Vec<&Artifact> = vec![&m.runtime.source];
         all.extend(m.runtime.uv.iter().map(|(_, a)| a));
         all.extend(m.runtime.workers.iter().map(|w| &w.artifact));
-        all.extend(m.models.iter().map(|m| &m.artifact));
+        all.extend(m.models.iter().flat_map(|m| m.files().map(|(_, a)| a)));
         for a in all {
             assert!(a.url.starts_with("https://"), "{}", a.id);
             assert!(a.sha256.len() == 64 && a.sha256.bytes().all(|b| b.is_ascii_hexdigit()), "{}", a.id);
@@ -294,6 +328,26 @@ mod tests {
         assert!(m.runtime.publishes(MACOS_ARM64));
         assert!(!m.runtime.publishes(MACOS_X64));
         assert!(m.refused.iter().any(|(p, why)| p == MACOS_X64 && why.contains("Rosetta")));
+        for model in &m.models {
+            assert!(!model.api_model.is_empty(), "{}", model.id);
+            let names: std::collections::BTreeSet<&str> = model.files().map(|(f, _)| f).collect();
+            assert_eq!(names.len(), model.shards.len() + 1, "{}: every file has its own name", model.id);
+        }
+    }
+
+    #[test]
+    fn shards_count_toward_the_size_and_the_host_memory() {
+        let mut m = Manifest::pinned().models[0].clone();
+        assert_eq!((m.size(), m.memory(LINUX_X64)), (m.artifact.size, None));
+        assert_eq!(m.memory(MACOS_ARM64), Some(6 * GIB));
+        let engram =
+            Artifact::new("model-e4b-engram", "https://example.test/e.gguf_file", 3 * GIB, &"a".repeat(64), "x");
+        m.shards.push(Shard { file: "e.gguf_file".into(), artifact: engram });
+        assert_eq!(m.size(), m.artifact.size + 3 * GIB);
+        assert_eq!(m.memory(LINUX_X64), Some(3 * GIB), "the shard stays in host memory beside a CUDA GPU");
+        assert_eq!(m.memory(MACOS_ARM64), Some(9 * GIB), "unified memory holds the GPU part and the shard");
+        let files: Vec<&str> = m.files().map(|(f, _)| f).collect();
+        assert_eq!(files, [m.file.as_str(), "e.gguf_file"]);
     }
 
     #[test]

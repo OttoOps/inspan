@@ -2,7 +2,10 @@
 //! It serves the Unridden v1 routes on the `--uds` socket, reads `fake.json` beside its own path before each
 //! answer, and appends what it saw to `launches.jsonl`, `requests.jsonl` and `exits.jsonl` there. With
 //! `"helper": true` it starts a shell in its process group that outlives SIGTERM by a second, as Unridden's
-//! native backend can, and writes that shell's pid to `helper.pid`.
+//! native backend can, and writes that shell's pid to `helper.pid`. It serves the model ID that `fake.json`'s
+//! `apiModels` names for the `--model-sha256` it was started with, else `apiModel`, else Gemma's, and like
+//! Unridden it answers a request for any other model with 404 `unknown_model`. It exits at once with 2 when
+//! given `--batched`, and with 3 when a `--shard` file is missing.
 
 #[cfg(unix)]
 #[tokio::main(flavor = "current_thread")]
@@ -46,6 +49,11 @@ mod fake {
                 .and_then(|b| serde_json::from_slice(&b).ok())
                 .unwrap_or_else(|| json!({}))
         }
+
+        fn model(&self) -> String {
+            let c = self.control();
+            c["apiModels"][&self.sha].as_str().or(c["apiModel"].as_str()).unwrap_or(MODEL).to_string()
+        }
     }
 
     struct Free<'a>(&'a AtomicBool);
@@ -79,6 +87,13 @@ mod fake {
         if let Some(code) = control["exitAtStart"].as_i64() {
             std::process::exit(code as i32);
         }
+        if args.iter().any(|a| a == "--batched") {
+            std::process::exit(2);
+        }
+        let shards = args.windows(2).filter(|w| w[0] == "--shard").map(|w| Path::new(&w[1]).is_file());
+        if shards.into_iter().any(|found| !found) {
+            std::process::exit(3);
+        }
         if control["helper"] == true {
             let pid = dir.join("helper.pid");
             let script =
@@ -110,7 +125,7 @@ mod fake {
     async fn health(State(fake): State<Arc<Fake>>) -> Response {
         match fake.control()["healthStatus"].as_u64() {
             Some(status) => error(status as u16, "unavailable"),
-            None => axum::Json(json!({ "status": "ok", "model": MODEL })).into_response(),
+            None => axum::Json(json!({ "status": "ok", "model": fake.model() })).into_response(),
         }
     }
 
@@ -118,7 +133,7 @@ mod fake {
         let c = fake.control();
         let primitives = c.get("primitives").cloned().unwrap_or_else(|| json!(["choice", "score", "noul"]));
         axum::Json(json!({ "models": [{
-            "id": MODEL,
+            "id": fake.model(),
             "limits": {
                 "protocol_choice_options": 255,
                 "backend_options": c["options"].as_u64().unwrap_or(200),
@@ -135,7 +150,15 @@ mod fake {
 
     async fn decisions(State(fake): State<Arc<Fake>>, body: axum::body::Bytes) -> Response {
         let request: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-        append(&fake.dir, "requests.jsonl", json!({ "pid": std::process::id(), "bytes": body.len() }));
+        append(
+            &fake.dir,
+            "requests.jsonl",
+            json!({ "pid": std::process::id(), "bytes": body.len(), "model": request["model"] }),
+        );
+        let model = fake.model();
+        if request["model"].as_str().is_some_and(|asked| asked != model) {
+            return error(404, "unknown_model");
+        }
         if fake.busy.swap(true, Ordering::SeqCst) {
             return error(429, "busy");
         }
@@ -176,7 +199,7 @@ mod fake {
             }
         }
         axum::Json(json!({
-            "model": MODEL,
+            "model": c["answerAs"].as_str().unwrap_or(&model),
             "answers": answers,
             "usage": { "input_tokens": 42, "output_tokens": 0 },
             "diagnostics": diagnostics

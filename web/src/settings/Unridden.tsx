@@ -4,6 +4,7 @@ import type { UnriddenStatus } from "../api/generated/UnriddenStatus";
 import type { UnriddenWorker } from "../api/generated/UnriddenWorker";
 import { useBoardStore } from "../store/react";
 import {
+  downloadLine,
   failureHint,
   flavorName,
   installedAny,
@@ -13,6 +14,7 @@ import {
   percent,
   refusalHint,
   refusedLine,
+  removeLine,
   room,
   running,
   short,
@@ -339,7 +341,15 @@ export function Unridden({ active, local, pollMs = 1000 }: UnriddenProps) {
             </div>
             <dl className="ud-facts">
               <dt>Download</dt>
-              <dd>about {size(m.size)}</dd>
+              <dd>{downloadLine(m)}</dd>
+              {m.shards.length ? (
+                <>
+                  <dt>Files</dt>
+                  <dd>
+                    <code className="mono">{[m.file, ...m.shards].join(", ")}</code>
+                  </dd>
+                </>
+              ) : null}
               <dt>Disk needed</dt>
               <dd className={short(m, status.free) ? "bad" : undefined}>{room(m, status.free)}</dd>
               <dt>Hardware</dt>
@@ -447,7 +457,7 @@ export function Unridden({ active, local, pollMs = 1000 }: UnriddenProps) {
             {confirm.kind === "switch"
               ? `Make ${confirm.model.name} the active model? A running worker restarts on it, and loading can take minutes.`
               : confirm.kind === "remove"
-                ? `Remove ${confirm.model.name}? Inspan stops the worker if it runs this model and deletes the ${size(confirm.model.size)} model file it recorded, as long as the file is unchanged since inspan wrote it or still matches its sha256.`
+                ? removeLine(confirm.model)
                 : `Remove Unridden? Inspan stops the worker and deletes what it manages in ${status.folder}: the runtime folders and everything in them, downloads finished or not, staging folders, its record, and each model file that is unchanged since inspan wrote it or matches its pinned sha256. In each run folder it made for the worker, there or in the system's temporary folder, it deletes the socket and the log, then the folder once empty. Other files stay.`}
           </span>
           <button ref={keep} className="pbtn" type="button" id="unridden-keep" onClick={() => setConfirm(null)}>

@@ -234,7 +234,14 @@ fn physical_memory() -> Option<u64> {
     (sysctl(c"hw.memsize", &mut buf)? == 8).then(|| u64::from_ne_bytes(buf))
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+fn physical_memory() -> Option<u64> {
+    // SAFETY: sysconf only reads system configuration values.
+    let (pages, size) = unsafe { (libc::sysconf(libc::_SC_PHYS_PAGES), libc::sysconf(libc::_SC_PAGESIZE)) };
+    (pages > 0 && size > 0).then(|| (pages as u64).saturating_mul(size as u64))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn physical_memory() -> Option<u64> {
     None
 }
@@ -303,6 +310,7 @@ pub struct UnriddenModel {
     pub id: String,
     pub name: String,
     pub file: String,
+    pub shards: Vec<String>,
     pub size: u64,
     pub required: u64,
     pub license: String,
@@ -355,6 +363,7 @@ pub struct UnriddenCancelBody {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Installed {
     pub model: String,
+    pub api_model: String,
     pub weights: String,
     pub version: String,
     pub flavor: Flavor,
@@ -413,12 +422,46 @@ struct RuntimeRecord {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct FileRecord {
+    file: String,
+    sha256: String,
+    size: u64,
+    #[serde(deserialize_with = "Option::deserialize")]
+    stamp: Option<String>,
+}
+
+/// A model's primary GGUF, then its shards. A record written before shards existed has none.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ModelRecord {
     file: String,
     sha256: String,
     size: u64,
     #[serde(deserialize_with = "Option::deserialize")]
     stamp: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    shards: Vec<FileRecord>,
+}
+
+impl ModelRecord {
+    fn files(&self) -> Vec<FileRecord> {
+        let primary = FileRecord {
+            file: self.file.clone(),
+            sha256: self.sha256.clone(),
+            size: self.size,
+            stamp: self.stamp.clone(),
+        };
+        std::iter::once(primary).chain(self.shards.iter().cloned()).collect()
+    }
+
+    fn of(mut files: Vec<FileRecord>) -> ModelRecord {
+        let FileRecord { file, sha256, size, stamp } = files.remove(0);
+        ModelRecord { file, sha256, size, stamp, shards: files }
+    }
+
+    fn names(&self, file: &str) -> bool {
+        self.file == file || self.shards.iter().any(|s| s.file == file)
+    }
 }
 
 fn unique_models<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<String, ModelRecord>, D::Error> {
@@ -449,21 +492,32 @@ fn plain(name: &str) -> bool {
         && Path::new(name).components().count() == 1
 }
 
+/// One of a model's files an install still has to fetch, by the name it takes in the models folder. `leftover`
+/// says a file of its pinned size already sits at that name, which the install may verify and adopt.
+#[derive(Clone)]
+struct Fetch {
+    name: String,
+    artifact: Artifact,
+    leftover: bool,
+}
+
 #[derive(Clone)]
 struct Plan {
     model: Model,
     runtime: Option<(Flavor, [Artifact; 3])>,
     fetch_model: bool,
-    leftover: bool,
+    fetch: Vec<Fetch>,
 }
 
 impl Plan {
     fn downloads(&self) -> Vec<Artifact> {
         let mut all: Vec<Artifact> = self.runtime.iter().flat_map(|(_, a)| a.iter().cloned()).collect();
-        if self.fetch_model {
-            all.push(self.model.artifact.clone());
-        }
+        all.extend(self.fetch.iter().map(|f| f.artifact.clone()));
         all
+    }
+
+    fn leftover(&self) -> bool {
+        self.fetch.iter().any(|f| f.leftover)
     }
 }
 
@@ -683,14 +737,30 @@ impl Manager {
         (current && whole).then_some(rt)
     }
 
+    fn file_ready(&self, f: &FileRecord) -> bool {
+        let path = self.model_path(&f.file);
+        std::fs::symlink_metadata(&path).is_ok_and(|md| md.is_file() && md.len() == f.size)
+            && f.stamp.is_some()
+            && stamp(&path) == f.stamp
+    }
+
     fn model_ready(&self, rec: &Record, model: &Model) -> bool {
         rec.models.get(&model.id).is_some_and(|m| {
-            let path = self.model_path(&m.file);
-            m.sha256 == model.artifact.sha256
-                && std::fs::symlink_metadata(&path).is_ok_and(|md| md.is_file() && md.len() == m.size)
-                && m.stamp.is_some()
-                && stamp(&path) == m.stamp
+            let files = m.files();
+            files.len() == model.shards.len() + 1
+                && files.iter().zip(model.files()).all(|(f, (_, a))| f.sha256 == a.sha256 && self.file_ready(f))
         })
+    }
+
+    /// A file some model's record names that holds `a` and is still the file inspan wrote, so another install can
+    /// share it instead of fetching it again.
+    fn kept(&self, rec: &Record, a: &Artifact) -> Option<FileRecord> {
+        rec.models.values().flat_map(ModelRecord::files).find(|f| f.sha256 == a.sha256 && self.file_ready(f))
+    }
+
+    /// Whether any model's record names the file `file`.
+    fn named(rec: &Record, file: &str) -> bool {
+        rec.models.values().any(|m| m.names(file))
     }
 
     fn active_ready(&self, rec: &Record) -> bool {
@@ -709,16 +779,18 @@ impl Manager {
         if !self.model_ready(&rec, model) {
             return None;
         }
-        let file = &rec.models.get(active)?.file;
+        let recorded = rec.models.get(active)?;
         Some(LaunchSpec {
             installed: Installed {
                 model: model.id.clone(),
+                api_model: model.api_model.clone(),
                 weights: model.artifact.sha256.clone(),
                 version: rt.version,
                 flavor: rt.flavor,
             },
             runtime: self.runtime_dir(&rt.dir),
-            model_path: self.model_path(file),
+            model_path: self.model_path(&recorded.file),
+            shard_paths: recorded.shards.iter().map(|s| self.model_path(&s.file)).collect(),
             uv: rt.uv,
             worker: rt.worker,
         })
@@ -812,12 +884,16 @@ impl Manager {
         }
     }
 
-    /// Why `model` won't fit this machine's memory, where Unridden has measured what it needs: the memory to leave
-    /// free for it, plus [`MEMORY_RESERVE`] for the operating system and the user's own apps, must not pass the
-    /// machine's physical memory.
+    /// Why `model` won't fit this machine's memory, where its need is known: the memory to leave free for it, plus
+    /// [`MEMORY_RESERVE`] for the operating system and the user's own apps, must not pass the machine's physical
+    /// memory. A model with no known need on this platform fits.
     fn memory_refusal(&self, model: &Model, probe: &Probe) -> Option<String> {
         let need = model.memory(&probe.platform)?;
         let gib = |n: u64| n.div_ceil(GIB);
+        let fits = |m: &Model| {
+            m.memory(&probe.platform)
+                .is_none_or(|n| probe.memory.is_some_and(|have| n.saturating_add(MEMORY_RESERVE) <= have))
+        };
         let Some(have) = probe.memory else {
             return Some(format!(
                 "{} needs about {} GiB of memory left free, and inspan could not read this machine's memory size. \
@@ -833,17 +909,21 @@ impl Manager {
             .manifest
             .models
             .iter()
-            .filter(|m| m.id != model.id)
-            .filter(|m| m.memory(&probe.platform).is_some_and(|n| n.saturating_add(MEMORY_RESERVE) <= have))
+            .filter(|m| m.id != model.id && fits(m))
             .min_by_key(|m| m.memory(&probe.platform))
             .map_or_else(
                 || "Neither local model fits this machine; pick Hosted or Off.".to_string(),
                 |m| format!("Install {} instead.", m.name),
             );
+        let while_ = if probe.platform == MACOS_ARM64 {
+            "while it runs on the GPU"
+        } else {
+            "for the shard files the worker keeps in host memory"
+        };
         Some(format!(
-            "{} needs about {} GiB of memory left free while it runs on the GPU, and inspan keeps {} GiB more for \
-             the system and your apps, so it needs a machine with at least {} GiB of memory. This machine has {} GiB. \
-             {instead} Nothing was downloaded.",
+            "{} needs about {} GiB of memory left free {while_}, and inspan keeps {} GiB more for the system and \
+             your apps, so it needs a machine with at least {} GiB of memory. This machine has {} GiB. {instead} \
+             Nothing was downloaded.",
             model.name,
             gib(need),
             gib(MEMORY_RESERVE),
@@ -865,10 +945,21 @@ impl Manager {
             _ => None,
         };
         let fetch_model = !self.model_ready(rec, model);
-        let leftover = fetch_model
-            && std::fs::symlink_metadata(self.model_path(&model_file(model)))
-                .is_ok_and(|m| m.is_file() && m.len() == model.artifact.size);
-        Plan { model: model.clone(), runtime, fetch_model, leftover }
+        let fetch = if fetch_model {
+            model
+                .files()
+                .filter(|(_, a)| self.kept(rec, a).is_none())
+                .map(|(file, a)| {
+                    let name = disk_name(file, a);
+                    let leftover = std::fs::symlink_metadata(self.model_path(&name))
+                        .is_ok_and(|m| m.is_file() && m.len() == a.size);
+                    Fetch { name, artifact: a.clone(), leftover }
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        Plan { model: model.clone(), runtime, fetch_model, fetch }
     }
 
     fn cached(&self, a: &Artifact) -> bool {
@@ -890,8 +981,12 @@ impl Manager {
             .map(|a| a.size.saturating_mul(ARCHIVE_ROOM).saturating_sub(have(a)))
             .sum();
         let runtime = if plan.runtime.is_some() { runtime + PYTHON_ROOM } else { 0 };
-        let model =
-            if plan.fetch_model && !leftover { plan.model.artifact.size - have(&plan.model.artifact) } else { 0 };
+        let model: u64 = plan
+            .fetch
+            .iter()
+            .filter(|f| !(leftover && f.leftover))
+            .map(|f| f.artifact.size.saturating_sub(have(&f.artifact)))
+            .sum();
         runtime + model
     }
 
@@ -911,8 +1006,9 @@ impl Manager {
                     id: m.id.clone(),
                     name: m.name.clone(),
                     file: m.file.clone(),
-                    size: m.artifact.size,
-                    required: plan.as_ref().map_or(0, |plan| self.room(plan, plan.leftover)),
+                    shards: m.shards.iter().map(|s| s.file.clone()).collect(),
+                    size: m.size(),
+                    required: plan.as_ref().map_or(0, |plan| self.room(plan, true)),
                     downloads: plan
                         .iter()
                         .flat_map(|p| p.downloads())
@@ -956,9 +1052,9 @@ impl Manager {
     fn removable(&self) -> bool {
         let any = |dir: &str, ours: fn(&str) -> bool| managed(&self.root.join(dir), ours).is_ok_and(|n| !n.is_empty());
         let weights = !linked(&self.root.join(MODELS))
-            && self.manifest.models.iter().any(|m| {
-                std::fs::symlink_metadata(self.model_path(&model_file(m)))
-                    .is_ok_and(|md| md.is_file() && md.len() == m.artifact.size)
+            && self.manifest.models.iter().flat_map(Model::files).any(|(file, a)| {
+                std::fs::symlink_metadata(self.model_path(&disk_name(file, a)))
+                    .is_ok_and(|md| md.is_file() && md.len() == a.size)
             });
         self.record_path().exists()
             || weights
@@ -1013,7 +1109,7 @@ impl Manager {
             }
         }
         let plan = self.plan(&rec, &pin, &probe);
-        let need = self.room(&plan, plan.leftover);
+        let need = self.room(&plan, true);
         if need > free {
             return Err(Refused::NoSpace(format!(
                 "installing {} needs about {} of free disk space in {}, and it has {}. Nothing was downloaded.",
@@ -1121,7 +1217,7 @@ impl Manager {
 
     async fn run(&self, job: &Job, plan: Plan) -> Result<Option<String>, Stop> {
         let downloads = plan.downloads();
-        if downloads.is_empty() && plan.runtime.is_none() {
+        if downloads.is_empty() && plan.runtime.is_none() && !plan.fetch_model {
             let _g = self.record_lock.lock().await;
             if job.cancelled() {
                 return Err(Stop::Cancelled);
@@ -1134,10 +1230,15 @@ impl Manager {
             return Ok(Some(format!("{} is already installed", plan.model.name)));
         }
         if plan.fetch_model {
-            self.adopt(job, &plan.model).await?;
-            self.clear_way(job, &self.load_record()?, &plan.model).await?;
+            for f in &plan.fetch {
+                self.adopt(job, f).await?;
+            }
+            let rec = self.load_record()?;
+            for f in &plan.fetch {
+                self.clear_way(job, &rec, &f.name, &f.artifact).await?;
+            }
             let need = self.room(&plan, false);
-            if plan.leftover && self.host.probe(&self.root).await.free.is_none_or(|free| need > free) {
+            if plan.leftover() && self.host.probe(&self.root).await.free.is_none_or(|free| need > free) {
                 return Err(Stop::Failed(anyhow!(
                     "installing {} now needs about {} of free disk space in {}, and it has less. Nothing was downloaded.",
                     plan.model.name,
@@ -1149,7 +1250,7 @@ impl Manager {
         let mut files = BTreeMap::new();
         let mut base = 0;
         for a in &downloads {
-            files.insert(a.id.clone(), self.fetch(job, a, base).await?);
+            files.insert(a.sha256.clone(), self.fetch(job, a, base).await?);
             base += a.size;
         }
         let built = match &plan.runtime {
@@ -1350,7 +1451,7 @@ impl Manager {
             if job.cancelled() {
                 return Err(Stop::Cancelled);
             }
-            let file = files.get(&a.id).ok_or_else(|| anyhow!("{} was not downloaded", a.id))?;
+            let file = files.get(&a.sha256).ok_or_else(|| anyhow!("{} was not downloaded", a.id))?;
             untar(job, file, &dir.join(into), strip).await?;
         }
         for (want, what) in RUNTIME_FILES.into_iter().zip([
@@ -1415,9 +1516,9 @@ impl Manager {
         Ok(())
     }
 
-    async fn adopt(&self, job: &Job, model: &Model) -> Result<(), Stop> {
-        let a = &model.artifact;
-        let stranded = self.model_path(&model_file(model));
+    async fn adopt(&self, job: &Job, f: &Fetch) -> Result<(), Stop> {
+        let a = &f.artifact;
+        let stranded = self.model_path(&f.name);
         let done = self.root.join(DOWNLOADS).join(&a.sha256);
         let cached = std::fs::symlink_metadata(&done).is_ok_and(|m| m.is_file() && m.len() == a.size);
         if cached || !holds(job, &stranded, a.size, &a.sha256).await? {
@@ -1428,14 +1529,14 @@ impl Manager {
         Ok(())
     }
 
-    async fn clear_way(&self, job: &Job, rec: &Record, model: &Model) -> Result<(), Stop> {
-        let to = self.model_path(&model_file(model));
+    async fn clear_way(&self, job: &Job, rec: &Record, name: &str, a: &Artifact) -> Result<(), Stop> {
+        let to = self.model_path(name);
         match std::fs::symlink_metadata(&to) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(e) => return Err(anyhow::Error::from(e).context(format!("reading {}", to.display())).into()),
             Ok(_) => {}
         }
-        if self.written(rec, &to) || holds(job, &to, model.artifact.size, &model.artifact.sha256).await? {
+        if self.written(rec, &to) || holds(job, &to, a.size, &a.sha256).await? {
             return Ok(());
         }
         Err(Stop::Failed(anyhow!(
@@ -1447,7 +1548,11 @@ impl Manager {
     fn written(&self, rec: &Record, path: &Path) -> bool {
         let now = stamp(path);
         identity(&now).is_some()
-            && rec.models.values().any(|m| self.model_path(&m.file) == path && identity(&m.stamp) == identity(&now))
+            && rec
+                .models
+                .values()
+                .flat_map(ModelRecord::files)
+                .any(|m| self.model_path(&m.file) == path && identity(&m.stamp) == identity(&now))
     }
 
     async fn commit(
@@ -1464,18 +1569,15 @@ impl Manager {
         let mut rec = self.load_record()?;
         let old_runtime = rec.runtime.clone();
         let mut old_model = None;
-        let mut moved = None;
+        let mut moved = Vec::new();
         if plan.fetch_model {
-            let a = &plan.model.artifact;
-            let from = files.get(&a.id).ok_or_else(|| anyhow!("{} was not downloaded", a.id))?;
-            let file = model_file(&plan.model);
-            let to = self.model_path(&file);
-            std::fs::create_dir_all(self.root.join(MODELS)).context("creating the models folder")?;
-            self.clear_way(job, &rec, &plan.model).await?;
-            std::fs::rename(from, &to).with_context(|| format!("moving the weights to {}", to.display()))?;
-            let record = ModelRecord { file, sha256: a.sha256.clone(), size: a.size, stamp: stamp(&to) };
-            old_model = rec.models.insert(plan.model.id.clone(), record);
-            moved = Some((to, from.clone()));
+            match self.place(job, &rec, plan, files, &mut moved).await {
+                Ok(record) => old_model = rec.models.insert(plan.model.id.clone(), record),
+                Err(e) => {
+                    undo(&moved);
+                    return Err(e);
+                }
+            }
         }
         if let Some((_, rt)) = built {
             rec.runtime = Some(rt.clone());
@@ -1484,15 +1586,45 @@ impl Manager {
             rec.active = Some(plan.model.id.clone());
         }
         if let Err(e) = self.write_record(&rec) {
-            if let Some((to, from)) = moved {
-                let _ = std::fs::rename(to, from);
-            }
+            undo(&moved);
             return Err(e.into());
         }
-        if let Some(old) = old_model.filter(|old| rec.models.values().all(|m| m.file != old.file)) {
-            let _ = self.remove_written(&old).await;
+        for old in old_model.iter().flat_map(ModelRecord::files) {
+            if !Self::named(&rec, &old.file) {
+                let _ = self.remove_written(&old).await;
+            }
         }
         Ok(built.zip(old_runtime).filter(|((name, _), old)| *name != old.dir).map(|(_, old)| old.dir))
+    }
+
+    /// Moves each of the model's downloaded files into the models folder and records it beside the files it keeps,
+    /// noting every move in `moved` so the caller can put the files back if any later step fails.
+    async fn place(
+        &self,
+        job: &Job,
+        rec: &Record,
+        plan: &Plan,
+        files: &BTreeMap<String, PathBuf>,
+        moved: &mut Vec<(PathBuf, PathBuf)>,
+    ) -> Result<ModelRecord, Stop> {
+        std::fs::create_dir_all(self.root.join(MODELS)).context("creating the models folder")?;
+        let mut placed = Vec::new();
+        for (_, a) in plan.model.files() {
+            let Some(f) = plan.fetch.iter().find(|f| f.artifact.sha256 == a.sha256) else {
+                placed.push(self.kept(rec, a).ok_or_else(|| anyhow!("{} is no longer on disk; install again", a.id))?);
+                continue;
+            };
+            let from = files.get(&a.sha256).ok_or_else(|| anyhow!("{} was not downloaded", a.id))?;
+            let to = self.model_path(&f.name);
+            if job.cancelled() {
+                return Err(Stop::Cancelled);
+            }
+            self.clear_way(job, rec, &f.name, a).await?;
+            std::fs::rename(from, &to).with_context(|| format!("moving {} to {}", a.id, to.display()))?;
+            moved.push((to.clone(), from.clone()));
+            placed.push(FileRecord { file: f.name.clone(), sha256: a.sha256.clone(), size: a.size, stamp: stamp(&to) });
+        }
+        Ok(ModelRecord::of(placed))
     }
 
     /// Deletes a runtime an install replaced. A worker inspan runs on it stops first, and the next question starts
@@ -1527,7 +1659,7 @@ impl Manager {
         Ok(self.status().await)
     }
 
-    async fn remove_written(&self, m: &ModelRecord) -> Result<()> {
+    async fn remove_written(&self, m: &FileRecord) -> Result<()> {
         let path = self.model_path(&m.file);
         if (m.stamp.is_some() && stamp(&path) == m.stamp) || unchanged(&path, m.size, &m.sha256).await? {
             remove_file(&path)?;
@@ -1565,7 +1697,11 @@ impl Manager {
                 Some(lease) => lease,
                 None => self.take_worker_lease().await?.ok_or(Refused::Busy)?,
             };
-            self.remove_written(&m).await?;
+            for f in m.files() {
+                if !Self::named(&rec, &f.file) {
+                    self.remove_written(&f).await?;
+                }
+            }
             if rec.active.as_deref() == Some(model) {
                 rec.active = None;
             }
@@ -1599,13 +1735,13 @@ impl Manager {
             };
             self.runtime.forget_last_dir();
             clear_far_launch_dirs(&self.root);
-            for m in self.read_record().models.values() {
-                self.remove_written(m).await?;
+            for f in self.read_record().models.values().flat_map(ModelRecord::files) {
+                self.remove_written(&f).await?;
             }
             if !linked(&self.root.join(MODELS)) {
-                for model in &self.manifest.models {
-                    let path = self.model_path(&model_file(model));
-                    if unchanged(&path, model.artifact.size, &model.artifact.sha256).await? {
+                for (file, a) in self.manifest.models.iter().flat_map(Model::files) {
+                    let path = self.model_path(&disk_name(file, a));
+                    if unchanged(&path, a.size, &a.sha256).await? {
                         remove_file(&path)?;
                     }
                 }
@@ -1654,8 +1790,15 @@ impl crate::wf::Wf {
     }
 }
 
-fn model_file(model: &Model) -> String {
-    format!("{}-{}", &model.artifact.sha256[..12], model.file)
+fn disk_name(file: &str, a: &Artifact) -> String {
+    format!("{}-{file}", &a.sha256[..12])
+}
+
+/// Puts back every file an install moved, newest first, so a failed commit leaves the models folder as it found it.
+fn undo(moved: &[(PathBuf, PathBuf)]) {
+    for (to, from) in moved.iter().rev() {
+        let _ = std::fs::rename(to, from);
+    }
 }
 
 fn hexish(s: &str) -> bool {
@@ -1752,7 +1895,7 @@ fn stamp_of(md: &std::fs::Metadata) -> Option<String> {
 }
 
 fn sanitized(mut rec: Record) -> Record {
-    rec.models.retain(|_, m| plain(&m.file));
+    rec.models.retain(|_, m| m.files().iter().all(|f| plain(&f.file)));
     rec
 }
 
@@ -1940,11 +2083,37 @@ mod tests {
             }),
             models: BTreeMap::from([(
                 "e4b".into(),
-                ModelRecord { file: "../../user.gguf".into(), sha256: String::new(), size: 1, stamp: None },
+                ModelRecord {
+                    file: "../../user.gguf".into(),
+                    sha256: String::new(),
+                    size: 1,
+                    stamp: None,
+                    shards: Vec::new(),
+                },
             )]),
             active: Some("e4b".into()),
         };
-        assert!(sanitized(rec).models.is_empty());
+        assert!(sanitized(rec.clone()).models.is_empty());
+        let mut shard = rec;
+        shard.models.get_mut("e4b").unwrap().file = "e4b.gguf".into();
+        let engram = FileRecord { file: "../engram".into(), sha256: String::new(), size: 1, stamp: None };
+        shard.models.get_mut("e4b").unwrap().shards.push(engram);
+        assert!(sanitized(shard).models.is_empty(), "a shard cannot name a path outside the folder either");
+    }
+
+    #[test]
+    fn a_single_file_record_reads_back_unchanged_and_a_shard_needs_every_field() {
+        let old = r#"{"file":"a.gguf","sha256":"s","size":1,"stamp":"1.2.3.4.5"}"#;
+        let m: ModelRecord = serde_json::from_str(old).unwrap();
+        assert!(m.shards.is_empty() && m.files().len() == 1);
+        assert_eq!(serde_json::to_string(&m).unwrap(), old, "a single-file record is written as before");
+        let pair = r#"{"file":"a.gguf","sha256":"s","size":1,"stamp":null,"shards":[{"file":"b","sha256":"t","size":2,"stamp":null}]}"#;
+        let m: ModelRecord = serde_json::from_str(pair).unwrap();
+        assert_eq!(m.files().iter().map(|f| f.file.as_str()).collect::<Vec<_>>(), ["a.gguf", "b"]);
+        assert_eq!(ModelRecord::of(m.files()), m);
+        let no_stamp =
+            r#"{"file":"a.gguf","sha256":"s","size":1,"stamp":null,"shards":[{"file":"b","sha256":"t","size":2}]}"#;
+        assert!(serde_json::from_str::<ModelRecord>(no_stamp).is_err());
     }
 
     #[test]
