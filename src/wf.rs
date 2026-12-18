@@ -2899,6 +2899,32 @@ impl Wf {
                         return false;
                     }
                 }
+                if let Some(raw_meta) = i.map_decision_meta.as_deref() {
+                    let Ok(v) = serde_json::from_str::<Value>(raw_meta) else { return false };
+                    let (Some(seq), Some(watcher), Some(sigs)) =
+                        (v["seq"].as_i64(), v["watcher"].as_str(), v["sigs"].as_array())
+                    else {
+                        return false;
+                    };
+                    let Ok(Some(run_raw)) = self.store.flow_run_get(seq) else { return false };
+                    let Ok(run) = serde_json::from_str::<crate::flow_run::FlowRun>(&run_raw) else { return false };
+                    if !run.holds() {
+                        return false;
+                    }
+                    let Some(by_child) = run.map_notices.get(watcher) else { return false };
+                    let all_live = sigs.iter().all(|pair| {
+                        let Some(pair) = pair.as_array() else { return false };
+                        let (Some(nk), Some(sig)) =
+                            (pair.first().and_then(Value::as_str), pair.get(1).and_then(Value::as_str))
+                        else {
+                            return false;
+                        };
+                        by_child.get(nk).is_some_and(|list| list.iter().any(|s| s == sig))
+                    });
+                    if !all_live {
+                        return false;
+                    }
+                }
                 true
             };
             if !self.sentinel(Sentinel::OutboxNoPurge)
@@ -2907,9 +2933,14 @@ impl Wf {
                 let live = self.store.link_get(&to)?.filter(|l| !l.closed);
                 let (keep, drop): (Vec<_>, Vec<_>) = items.into_iter().partition(|i| bound_matches(i, live.as_ref()));
                 if !drop.is_empty() {
+                    let had_decision = drop.iter().any(|i| i.map_decision_meta.is_some());
                     let removed = self.store.outbox_ack(&to, &drop)?;
                     if !removed.is_empty() {
                         f.dropped.push((to.clone(), removed));
+                        if had_decision {
+                            self.flow_soon();
+                            self.kick_watcher();
+                        }
                     }
                 }
                 if keep.is_empty() {
@@ -2947,9 +2978,14 @@ impl Wf {
                 let live = self.store.link_get(&to)?.filter(|l| !l.closed);
                 let (keep, drop): (Vec<_>, Vec<_>) = items.into_iter().partition(|i| bound_matches(i, live.as_ref()));
                 if !drop.is_empty() {
+                    let had_decision = drop.iter().any(|i| i.map_decision_meta.is_some());
                     let removed = self.store.outbox_ack(&to, &drop)?;
                     if !removed.is_empty() {
                         f.dropped.push((to.clone(), removed));
+                        if had_decision {
+                            self.flow_soon();
+                            self.kick_watcher();
+                        }
                     }
                 }
                 if keep.is_empty() {
@@ -2985,9 +3021,14 @@ impl Wf {
                         let (keep, drop_items): (Vec<_>, Vec<_>) =
                             batch.into_iter().partition(|i| bound_matches(i, live.as_ref()));
                         if !drop_items.is_empty() {
+                            let had_decision = drop_items.iter().any(|i| i.map_decision_meta.is_some());
                             let removed = self.store.outbox_ack(&to, &drop_items)?;
                             if !removed.is_empty() {
                                 f.dropped.push((to.clone(), removed));
+                                if had_decision {
+                                    self.flow_soon();
+                                    self.kick_watcher();
+                                }
                             }
                         }
                         if keep.is_empty() {

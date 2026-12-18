@@ -588,6 +588,7 @@ async fn an_answered_or_dropped_request_takes_its_queued_wake_with_it() {
         target_map: None,
         client_request_id: None,
         map_terminal_seq: None,
+        map_decision_meta: None,
     };
     let twin = wake("Jira read request jr-1", "m-twin");
     assert!(

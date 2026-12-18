@@ -1289,6 +1289,7 @@ pub struct OutboxItem {
     pub target_map: Option<String>,
     pub client_request_id: Option<String>,
     pub map_terminal_seq: Option<i64>,
+    pub map_decision_meta: Option<String>,
 }
 
 pub(crate) fn map_target_id(map: &crate::jira::JiraRef) -> String {
@@ -4159,7 +4160,7 @@ impl Store {
         self.with(|c| {
             let mut st = c.prepare(
                 "SELECT id, to_id, text, handle, queued, allow_closed, target_binding, target_map, \
-                 client_request_id, map_terminal_seq FROM outbox ORDER BY id",
+                 client_request_id, map_terminal_seq, map_decision_meta FROM outbox ORDER BY id",
             )?;
             st.query_map([], |r| {
                 Ok(OutboxItem {
@@ -4173,6 +4174,7 @@ impl Store {
                     target_map: r.get(7)?,
                     client_request_id: r.get(8)?,
                     map_terminal_seq: r.get(9)?,
+                    map_decision_meta: r.get(10)?,
                 })
             })?
             .collect()
@@ -6517,6 +6519,11 @@ impl Store {
         {
             tx.execute("UPDATE flow_runs SET data = ?2 WHERE seq = ?1", params![seq, data])?;
             tx.execute("DELETE FROM map_refresh WHERE run_seq = ?1", [seq])?;
+            tx.execute(
+                "DELETE FROM outbox WHERE map_decision_meta IS NOT NULL \
+                 AND CAST(json_extract(map_decision_meta, '$.seq') AS INTEGER) = ?1",
+                [seq],
+            )?;
             Self::resolve_map_offer_cards_in_tx(&tx, "the run finished", at, &matches_run_card)?;
             tx.execute(BUMP_FLOW_REV, [FLOW_REV])?;
             changed = true;
@@ -6597,6 +6604,11 @@ impl Store {
         {
             tx.execute("UPDATE flow_runs SET data = ?2 WHERE seq = ?1", params![seq, data])?;
             tx.execute("DELETE FROM map_refresh WHERE run_seq = ?1", [seq])?;
+            tx.execute(
+                "DELETE FROM outbox WHERE map_decision_meta IS NOT NULL \
+                 AND CAST(json_extract(map_decision_meta, '$.seq') AS INTEGER) = ?1",
+                [seq],
+            )?;
             Self::resolve_map_offer_cards_in_tx(&tx, "the run was cancelled", at, &matches_run_card)?;
             tx.execute(BUMP_FLOW_REV, [FLOW_REV])?;
             changed = true;

@@ -3064,14 +3064,14 @@ impl Wf {
                                 && r.approvals == Some(latest.approvals)
                                 && refresh_matches(r)
                         });
-                        let live_ticketed = self.ticketed_jira(open_links, pending);
                         latest.unheard = true;
                         latest.map_outcomes = self.map_cancel_outcomes(
                             &latest,
                             &map,
                             verified_fresh,
                             cancel_display.as_ref(),
-                            &live_ticketed,
+                            open_links,
+                            pending,
                         );
                         latest.map_excluded = self.map_cancel_exclusions(
                             &latest,

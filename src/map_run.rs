@@ -850,6 +850,7 @@ fn collect_map_decisions(
     }
 
     if map_read_in_full(graph) {
+        let membership_approved = run.membership.as_deref() == Some(membership(map, &graph.children).as_str());
         for m in &run.jira {
             let id = m.id();
             if by_id.contains_key(&id) {
@@ -857,21 +858,28 @@ fn collect_map_decisions(
             }
             let k = notice_key(&id);
             active_keys.insert(k.clone());
-            if ticketed.contains(&id) || m.intent.is_some() || m.dropped {
+            if membership_approved || ticketed.contains(&id) || m.intent.is_some() {
                 resolved.push(k);
                 continue;
             }
-            let why = match &m.failed {
-                Some(failed) => format!(
+            let why = if m.dropped {
+                format!(
+                    "Dropped from the run by hand and no longer a child of {} in Jira; preview {} again and start \
+                     with the new membership to confirm, or restore it to {}",
+                    map.key, map.key, map.key
+                )
+            } else if let Some(failed) = &m.failed {
+                format!(
                     "No longer a child of {} in Jira (its earlier launch failed: {failed}); preview {} again and start \
                      with the new membership to confirm, drop it (wf.flow.drop), or restore it to {}",
                     map.key, map.key, map.key
-                ),
-                None => format!(
+                )
+            } else {
+                format!(
                     "No longer a child of {} in Jira; preview {} again and start with the new membership to confirm, \
                      or restore it to {}",
                     map.key, map.key, map.key
-                ),
+                )
             };
             decisions.push(MapDecision {
                 notice_key: k,
@@ -1451,14 +1459,23 @@ impl Wf {
             .or_else(|| self.persisted_map_graph(run))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn map_cancel_outcomes(
         &self,
         run: &FlowRun,
         _map: &JiraRef,
         fresh_read: Option<&MapRead>,
         display_graph: Option<&JiraMapGraph>,
-        ticketed: &HashSet<JiraRef>,
+        open_links: &[Link],
+        pending: &[Pending],
     ) -> Vec<MapOutcome> {
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum CancelLive {
+            None,
+            ConfirmedOpen,
+            UnsentReservation,
+            DispatchUnconfirmed,
+        }
         let config = self.config();
         let trackers = &config.trackers;
         let fresh_by_id: HashMap<JiraRef, &MapChild> = fresh_read
@@ -1467,6 +1484,35 @@ impl Wf {
         let display_by_id: HashMap<JiraRef, &MapChild> =
             display_graph.map(|g| g.children.iter().map(|c| (MapMember::of(c).id(), c)).collect()).unwrap_or_default();
         let fresh_full = fresh_read.is_some_and(|r| map_read_in_full(&r.graph));
+        let open_link_ids: HashSet<JiraRef> = open_links
+            .iter()
+            .filter(|l| !l.closed && l.parent == BOARD)
+            .filter_map(|l| self.jira_ticket(l.identity.issue.as_deref().unwrap_or(&l.label)))
+            .collect();
+        let mut pending_by_id: HashMap<JiraRef, Vec<&Pending>> = HashMap::new();
+        for p in pending.iter().filter(|p| p.parent == BOARD) {
+            if let Some(id) = self.jira_ticket(p.identity.issue.as_deref().unwrap_or(&p.label)) {
+                pending_by_id.entry(id).or_default().push(p);
+            }
+        }
+        let live_state = |m: &MapMember, id: &JiraRef| -> CancelLive {
+            if open_link_ids.contains(id) {
+                return CancelLive::ConfirmedOpen;
+            }
+            let rows = pending_by_id.get(id).map(Vec::as_slice).unwrap_or_default();
+            if rows.iter().any(|p| p.thread.is_some()) {
+                return CancelLive::ConfirmedOpen;
+            }
+            if m.intent.as_ref().is_some_and(|i| i.dispatched)
+                || rows.iter().any(|p| !p.launch.awaiting_post && p.launch.stage != Some(LaunchStage::Preparing))
+            {
+                return CancelLive::DispatchUnconfirmed;
+            }
+            if m.intent.is_some() || !rows.is_empty() {
+                return CancelLive::UnsentReservation;
+            }
+            CancelLive::None
+        };
         let last_obs = |c: Option<&MapChild>, graph: Option<&JiraMapGraph>| -> Option<String> {
             let st = child_status_name(c)?;
             let at = c
@@ -1477,19 +1523,27 @@ impl Wf {
                 None => st.to_string(),
             })
         };
+        let live_tail = |live: CancelLive| -> Option<&'static str> {
+            match live {
+                CancelLive::ConfirmedOpen => Some("ticket still running (left open)"),
+                CancelLive::DispatchUnconfirmed => Some("launch outcome unconfirmed (dispatch was in flight)"),
+                CancelLive::UnsentReservation => Some("unsent launch reservation cancelled before dispatch"),
+                CancelLive::None => None,
+            }
+        };
         let mut out: Vec<MapOutcome> = run
             .jira
             .iter()
             .map(|m| {
                 let id = m.id();
-                let live_open = ticketed.contains(&id) || m.intent.is_some();
+                let live = live_state(m, &id);
                 let fresh_child = fresh_by_id
                     .get(&id)
                     .copied()
                     .filter(|c| c.read.verdict == Verdict::Complete && c.read.gaps.is_empty());
                 let outcome = if let (Some(read), Some(c)) = (fresh_read, fresh_child) {
                     let obs = last_obs(Some(c), Some(&read.graph));
-                    let post_close_fresh = !m.launched || live_open || member_fresh_for_stall(m, Some(c));
+                    let post_close_fresh = !m.launched || live != CancelLive::None || member_fresh_for_stall(m, Some(c));
                     if !post_close_fresh {
                         match obs {
                             Some(o) => {
@@ -1504,18 +1558,36 @@ impl Wf {
                                     Some(o) => format!("delivered in Jira (last observed: {o})"),
                                     None => "delivered in Jira".to_string(),
                                 };
-                                if live_open { format!("{base}; ticket still running (left open)") } else { base }
+                                match live_tail(live) {
+                                    Some(t) => format!("{base}; {t}"),
+                                    None => base,
+                                }
                             }
                             Outcome::Dropped => {
                                 let base = match obs {
                                     Some(o) => format!("dropped in Jira (last observed: {o})"),
                                     None => "dropped in Jira".to_string(),
                                 };
-                                if live_open { format!("{base}; ticket still running (left open)") } else { base }
+                                match live_tail(live) {
+                                    Some(t) => format!("{base}; {t}"),
+                                    None => base,
+                                }
                             }
-                            Outcome::Open if live_open => match obs {
+                            Outcome::Open if live == CancelLive::ConfirmedOpen => match obs {
                                 Some(o) => format!("ticket still running (left open; Jira last observed: {o})"),
                                 None => "ticket still running (left open)".to_string(),
+                            },
+                            Outcome::Open if live == CancelLive::DispatchUnconfirmed => match obs {
+                                Some(o) => format!(
+                                    "launch outcome unconfirmed (dispatch was in flight; Jira last observed: {o})"
+                                ),
+                                None => "launch outcome unconfirmed (dispatch was in flight)".to_string(),
+                            },
+                            Outcome::Open if live == CancelLive::UnsentReservation => match obs {
+                                Some(o) => format!(
+                                    "not launched (unsent reservation cancelled before dispatch; Jira last observed: {o})"
+                                ),
+                                None => "not launched (unsent reservation cancelled before dispatch)".to_string(),
                             },
                             Outcome::Open if m.dropped => match obs {
                                 Some(o) => format!("dropped from the run by hand (Jira last observed: {o})"),
@@ -1548,8 +1620,13 @@ impl Wf {
                         }
                     }
                 } else if fresh_full && !fresh_by_id.contains_key(&id) {
-                    if live_open {
+                    if live == CancelLive::ConfirmedOpen {
                         "ticket still running (left open; no longer in the map in Jira)".to_string()
+                    } else if live == CancelLive::DispatchUnconfirmed {
+                        "launch outcome unconfirmed (dispatch was in flight; no longer in the map in Jira)".to_string()
+                    } else if live == CancelLive::UnsentReservation {
+                        "not launched (unsent reservation cancelled before dispatch; no longer in the map in Jira)"
+                            .to_string()
                     } else if m.dropped {
                         "dropped from the run by hand (no longer in the map in Jira)".to_string()
                     } else if let Some(failed) = &m.failed {
@@ -1560,12 +1637,31 @@ impl Wf {
                 } else {
                     let display_child = display_by_id.get(&id).copied();
                     let obs = last_obs(display_child, display_graph);
-                    if live_open {
+                    if live == CancelLive::ConfirmedOpen {
                         match obs {
                             Some(o) => {
                                 format!("ticket still running (left open; Jira unverified; last observed: {o})")
                             }
                             None => "ticket still running (left open; Jira status unknown)".to_string(),
+                        }
+                    } else if live == CancelLive::DispatchUnconfirmed {
+                        match obs {
+                            Some(o) => format!(
+                                "launch outcome unconfirmed (dispatch was in flight; Jira unverified; last observed: {o})"
+                            ),
+                            None => {
+                                "launch outcome unconfirmed (dispatch was in flight; Jira status unknown)".to_string()
+                            }
+                        }
+                    } else if live == CancelLive::UnsentReservation {
+                        match obs {
+                            Some(o) => format!(
+                                "not launched (unsent reservation cancelled before dispatch; Jira unverified; last observed: {o})"
+                            ),
+                            None => {
+                                "not launched (unsent reservation cancelled before dispatch; Jira status unknown)"
+                                    .to_string()
+                            }
                         }
                     } else if m.dropped {
                         match obs {
