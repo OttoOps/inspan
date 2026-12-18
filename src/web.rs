@@ -20,7 +20,7 @@ use crate::board::{
     CardRef, Issue, LaunchArgs, ModelSettingBody, T3Unreachable, Tracker, parse_issue, parse_launch_issue,
 };
 use crate::board_layouts::{LayoutDeleted, LayoutError, MAX_BODY_BYTES as LAYOUT_BODY_LIMIT};
-use crate::board_overrides::{ProjectModelBody, ProjectModelClearBody, RepoModelBody, RepoModelClearBody};
+use crate::board_overrides::{ProjectModelClearBody, RepoModelClearBody};
 use crate::board_theme_sessions::{SessionError, ThemeTurnBody};
 use crate::board_themes::{MAX_BODY_BYTES as THEME_BODY_LIMIT, ThemeDescribeBody, ThemeError, ThemeExpect};
 use crate::board_workflow::{
@@ -2408,13 +2408,8 @@ async fn put_repo_model(
     Path(role): Path<String>,
     raw: Bytes,
 ) -> Response {
-    let b: RepoModelBody = match body(&raw) {
-        Ok(b) => b,
-        Err(e) => return error(StatusCode::BAD_REQUEST, e),
-    };
-    let repo = b.repo.clone();
-    match web.app.wf.set_repo_model(&role, b).await {
-        Ok(v) => {
+    match web.app.wf.set_repo_model(&role, &raw).await {
+        Ok((repo, v)) => {
             log_remote_launch_override(remote, &repo, &role, "saved");
             json_ok(StatusCode::OK, v)
         }
@@ -2448,13 +2443,8 @@ async fn put_project_model(
     Path(role): Path<String>,
     raw: Bytes,
 ) -> Response {
-    let b: ProjectModelBody = match body(&raw) {
-        Ok(b) => b,
-        Err(e) => return error(StatusCode::BAD_REQUEST, e),
-    };
-    let project = b.project.clone();
-    match web.app.wf.set_project_model(&role, b).await {
-        Ok(v) => {
+    match web.app.wf.set_project_model(&role, &raw).await {
+        Ok((project, v)) => {
             log_remote_launch_override(remote, &project, &role, "saved");
             json_ok(StatusCode::OK, v)
         }

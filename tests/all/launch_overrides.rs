@@ -413,6 +413,18 @@ async fn saving_one_role_for_a_project_changes_nothing_else() {
 }
 
 #[tokio::test]
+async fn launch_override_routes_accept_positional_edits() {
+    let Some(s) = fixture().await else { return };
+    for (kind, key) in [("repos", "acme/widgets"), ("projects", "p-second")] {
+        let view = s.get("/api/models").await;
+        let body = json!([key, pick("claudeAgent", HAIKU), rev(&view), view["modelsSession"]]);
+        let (code, reply) = put(&s, kind, "worker", body).await;
+        assert_eq!(code, 200, "{kind}: {reply}");
+        assert_eq!(read_workflow_config(&s.h)[kind][key]["models"]["worker"], saved("claudeAgent", HAIKU));
+    }
+}
+
+#[tokio::test]
 async fn launch_override_routes_refuse_bad_input_and_stale_edits() {
     let Some(s) = fixture().await else { return };
     let s = &s;
@@ -489,6 +501,14 @@ async fn launch_override_routes_refuse_bad_input_and_stale_edits() {
         let (code, reply) = put(s, kind, role, body.clone()).await;
         assert_eq!(code, 400, "{body}: {reply}");
         assert!(reply["error"].as_str().unwrap().contains(want), "{body}: {reply}");
+    }
+    for (kind, field, key) in [("repos", "repo", "acme/widgets"), ("projects", "project", "p-second")] {
+        for (revision, expected) in [(r + 1, 409), (r, 400)] {
+            let raw =
+                format!(r#"{{"{field}":"{key}","value":{{"$serde_json::private::RawValue":"bad"}},"rev":{revision}}}"#);
+            let reply = s.put_raw(&format!("/api/models/{kind}/ticket"), &raw, &s.csrf()).await;
+            assert_eq!(reply.status().as_u16(), expected, "{kind} must check the revision before the value");
+        }
     }
     let twice = format!(
         r#"{{"repo": "acme/widgets", "value": {{"mode": "model", "provider": "claudeAgent", "model": "claude-missing", "model": "{OPUS}"}}, "rev": {r}}}"#

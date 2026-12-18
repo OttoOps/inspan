@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use ts_rs::{Config, ExportError, TS};
 
-use crate::board::BoardState;
+use crate::board::{BoardState, ModelSettingBody};
 use crate::board_layouts::{BoardLayouts, BucketBody, LayoutDeleted, LayoutSaved, PresetBody};
 use crate::board_overrides::{
     LaunchOverrides, ProjectModelBody, ProjectModelClearBody, RepoModelBody, RepoModelClearBody,
@@ -76,9 +76,9 @@ fn export(dir: &Path) -> Result<(), ExportError> {
     UnriddenTest::export_all(&cfg)?;
     UnriddenModelBody::export_all(&cfg)?;
     LaunchOverrides::export_all(&cfg)?;
-    RepoModelBody::export_all(&cfg)?;
+    RepoModelBody::<ModelSettingBody>::export_all(&cfg)?;
     RepoModelClearBody::export_all(&cfg)?;
-    ProjectModelBody::export_all(&cfg)?;
+    ProjectModelBody::<ModelSettingBody>::export_all(&cfg)?;
     ProjectModelClearBody::export_all(&cfg)?;
     Ok(())
 }
