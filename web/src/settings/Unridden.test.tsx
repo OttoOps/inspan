@@ -11,7 +11,8 @@ import { renderWithStore } from "../shell/harness";
 import { Unridden } from "./Unridden";
 import { failureHint, size } from "./unridden";
 
-const MACOS = "Unridden publishes no macOS arm64 worker bundle yet (acme/unridden#49), so inspan cannot install local board decisions on this Mac. Nothing was downloaded, and no hosted model is used in its place.";
+const INTEL_MAC = "Unridden publishes its macOS worker for Apple Silicon (macos-arm64) only, so inspan cannot install local board decisions on an Intel Mac. On an Apple Silicon Mac this means inspan itself runs under Rosetta: install the aarch64-apple-darwin build of inspan, then reopen Settings. Nothing was downloaded, and no hosted model is used in its place.";
+const GIB = 2 ** 30;
 
 function model(id: string, over: Partial<UnriddenModel> = {}): UnriddenModel {
   const small = id === "e4b";
@@ -25,6 +26,8 @@ function model(id: string, over: Partial<UnriddenModel> = {}): UnriddenModel {
     source: `https://models.example/${id}.gguf`,
     sha256: "a".repeat(64),
     hardware: small ? "The smaller, faster option." : "The more accurate option.",
+    memory: null,
+    refused: null,
     downloads: [
       { id: "worker-cpu", url: "https://releases.example/worker-cpu.tar.gz", size: 4_520_169, license: "Apache-2.0 (Unridden), with llama.cpp (MIT)" },
       { id: `model-${id}`, url: `https://models.example/${id}.gguf`, size: small ? 5_126_306_944 : 17_010_980_576, license: "Apache-2.0" },
@@ -45,6 +48,7 @@ function st(over: Partial<UnriddenStatus> = {}): UnriddenStatus {
     version: "0.4.0",
     flavor: "cpu",
     free: 100_000_000_000,
+    memory: null,
     runtime: null,
     active: null,
     models: [model("e4b"), model("26b-a4b")],
@@ -98,7 +102,7 @@ describe("Unridden settings", () => {
     const api = setup(st());
     await waitFor(() => expect(state()).toBe("No model installed."));
     expect(document.getElementById("unridden-machine")?.textContent).toMatch(/acme-desktop \(linux-x64\).*\/srv\/inspan\/unridden, which has 100 GB free.*never falls back to Hosted/);
-    expect(document.getElementById("unridden-runtime")?.textContent).toMatch(/first install also fetches Unridden 0\.4\.0 with its cpu worker/);
+    expect(document.getElementById("unridden-runtime")?.textContent).toMatch(/first install also fetches Unridden 0\.4\.0 with its CPU worker/);
     const small = within(card("Gemma 4 E4B"));
     expect(small.getByText("about 5.13 GB")).toBeVisible();
     expect(small.getByText("6.00 GB")).toBeVisible();
@@ -148,7 +152,7 @@ describe("Unridden settings", () => {
     expect(screen.queryByRole("progressbar")).toBeNull();
     expect(within(card("Gemma 4 E4B")).getByText("Active")).toBeVisible();
     await waitFor(() => expect(workerState()).toMatch(/^Installed, not running\. Start loads Gemma 4 E4B/));
-    expect(document.getElementById("unridden-runtime")?.textContent).toBe("Runtime: Unridden 0.4.0, cpu worker, is installed.");
+    expect(document.getElementById("unridden-runtime")?.textContent).toBe("Runtime: Unridden 0.4.0, CPU worker, is installed.");
   });
 
   it("keeps polling an install through a failed read, and refreshes the worker once it is done", async () => {
@@ -285,16 +289,55 @@ describe("Unridden settings", () => {
   });
 
   it("refuses an unsupported platform before anything downloads, and never offers a hosted fallback", async () => {
-    const api = setup(st({ machine: "acme-mac", platform: "macos-arm64", supported: false, refused: MACOS, flavor: null, models: [model("e4b", { required: 0, downloads: [] }), model("26b-a4b", { required: 0, downloads: [] })] }));
+    const api = setup(st({ machine: "acme-mac", platform: "macos-x64", supported: false, refused: INTEL_MAC, flavor: null, models: [model("e4b", { required: 0, downloads: [] }), model("26b-a4b", { required: 0, downloads: [] })] }));
     await waitFor(() => expect(state()).toBe("This machine can't run a local model."));
-    expect(document.getElementById("unridden-refused")?.textContent).toContain(MACOS);
-    expect(screen.getByText(/Pick Hosted or Off, or run inspan on a Linux x86-64 machine/)).toBeVisible();
+    expect(document.getElementById("unridden-refused")?.textContent).toContain(INTEL_MAC);
+    expect(screen.getByText(/install the Apple Silicon build of inspan/)).toBeVisible();
     for (const name of ["Gemma 4 E4B", "Gemma 4 26B-A4B"]) {
       expect(screen.getByRole("button", { name: `Download and install ${name}` })).toBeDisabled();
     }
     expect(screen.queryByText(/Pinned files to download/)).toBeNull();
     expect(api.typesafeKey).not.toHaveBeenCalled();
     expect(api.testTypesafeKey).not.toHaveBeenCalled();
+  });
+
+  it("shows an Apple Silicon Mac the Metal worker and steers a Mac short on memory to the model that fits", async () => {
+    const refused = "Gemma 4 26B-A4B needs about 18 GiB of memory left free while it runs on the GPU, and inspan keeps 8 GiB more for the system and your apps, so it needs a machine with at least 26 GiB of memory. This machine has 24 GiB. Install Gemma 4 E4B instead. Nothing was downloaded.";
+    const installUnridden = vi.fn(async () => st());
+    setup(
+      st({
+        machine: "acme-mac",
+        platform: "macos-arm64",
+        version: "0.5.0",
+        flavor: "metal",
+        memory: 24 * GIB,
+        models: [
+          model("e4b", { hardware: "Runs on the Apple GPU through Metal.", memory: 6 * GIB }),
+          model("26b-a4b", { hardware: "Runs on the Apple GPU through Metal.", memory: 18 * GIB, refused }),
+        ],
+      }),
+      NOT_INSTALLED,
+      { installUnridden },
+    );
+    await waitFor(() => expect(document.getElementById("unridden-runtime")?.textContent).toContain("Unridden 0.5.0 with its Metal (Apple GPU) worker"));
+    expect(document.getElementById("unridden-refused")).toBeNull();
+    const small = within(card("Gemma 4 E4B"));
+    const large = within(card("Gemma 4 26B-A4B"));
+    expect(small.getByText("Leave about 6 GiB free while it runs. This machine has 24 GiB.")).toBeVisible();
+    expect(small.getByText("Runs on the Apple GPU through Metal.")).toBeVisible();
+    expect(small.queryByText(refused)).toBeNull();
+    expect(large.getByText("Leave about 18 GiB free while it runs. This machine has 24 GiB.")).toHaveClass("bad");
+    expect(large.getByText(refused)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Download and install Gemma 4 26B-A4B" })).toBeDisabled();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Download and install Gemma 4 E4B" }));
+    expect(installUnridden).toHaveBeenCalledWith("e4b");
+  });
+
+  it("leaves the memory line off where Unridden has not measured it", async () => {
+    setup(st());
+    await waitFor(() => expect(document.getElementById("unridden-runtime")?.textContent).toContain("CPU worker"));
+    expect(screen.queryByText(/GiB free while it runs/)).toBeNull();
   });
 
   it("says how to fix missing OpenMP", async () => {

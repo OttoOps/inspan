@@ -198,6 +198,7 @@ pub struct Gpu {
 pub(crate) enum Device {
     Cpu,
     Gpu { visible: String, label: String },
+    Metal,
 }
 
 impl Device {
@@ -205,13 +206,14 @@ impl Device {
         match self {
             Device::Cpu => "cpu".into(),
             Device::Gpu { label, .. } => label.clone(),
+            Device::Metal => "Apple GPU (Metal)".into(),
         }
     }
 }
 
 /// Picks where the worker runs. `auto` takes the first GPU nvidia-smi lists, the one the install chose the
 /// worker's flavor from. The launch names the GPU to CUDA by its UUID, because nvidia-smi's index and CUDA's
-/// device number can differ.
+/// device number can differ. The Metal worker runs on the Mac's one GPU, so it takes only `auto` and `cpu`.
 pub(crate) fn pick_device(
     flavor: Flavor,
     setting: &str,
@@ -220,6 +222,16 @@ pub(crate) fn pick_device(
 ) -> Result<Device, String> {
     if setting == "cpu" {
         return Ok(Device::Cpu);
+    }
+    if flavor == Flavor::Metal {
+        return if setting == "auto" {
+            Ok(Device::Metal)
+        } else {
+            Err(format!(
+                "decisions.unridden.device is {setting:?}, which names an NVIDIA GPU, and only Linux runs those; on \
+                 macOS set it to \"auto\" for the Apple GPU or \"cpu\""
+            ))
+        };
     }
     if flavor == Flavor::Cpu {
         return if setting == "auto" {
@@ -339,7 +351,7 @@ pub(crate) fn command_line(
     argv.extend(["--manifest".into(), path(&worker.join("build.json"))]);
     argv.extend(["--model-path".into(), path(&spec.model_path)]);
     argv.extend(["--model-sha256".into(), spec.installed.weights.clone()]);
-    if matches!(device, Device::Gpu { .. }) {
+    if matches!(device, Device::Gpu { .. } | Device::Metal) {
         argv.push("--gpu".into());
     }
     if let Some(n) = cfg.context_tokens {
@@ -353,17 +365,19 @@ pub(crate) fn command_line(
     argv.extend(["--log-level".into(), "warning".into()]);
     let mut env: Vec<(String, String)> =
         WORKER_ENV.iter().filter_map(|k| std::env::var(k).ok().map(|v| (k.to_string(), v))).collect();
-    let visible = match device {
-        Device::Cpu => String::new(),
-        Device::Gpu { visible, .. } => visible.clone(),
-    };
     env.extend([
         ("PYTHONPATH".into(), path(&spec.runtime.join("source"))),
         ("PYTHONNOUSERSITE".into(), "1".into()),
         ("PYTHONDONTWRITEBYTECODE".into(), "1".into()),
-        ("CUDA_DEVICE_ORDER".into(), "PCI_BUS_ID".into()),
-        ("CUDA_VISIBLE_DEVICES".into(), visible),
     ]);
+    let visible = match device {
+        Device::Metal => None,
+        Device::Cpu => Some(String::new()),
+        Device::Gpu { visible, .. } => Some(visible.clone()),
+    };
+    if let Some(visible) = visible {
+        env.extend([("CUDA_DEVICE_ORDER".into(), "PCI_BUS_ID".into()), ("CUDA_VISIBLE_DEVICES".into(), visible)]);
+    }
     (argv, env)
 }
 
@@ -668,7 +682,8 @@ impl Manager {
                 "the Unridden runtime has no Python environment; reinstall Unridden from Settings".into(),
             );
         }
-        let gpus = if spec.installed.flavor == Flavor::Cpu || cfg.device == "cpu" { None } else { self.gpus().await };
+        let cuda = matches!(spec.installed.flavor, Flavor::Cuda12 | Flavor::Cuda13);
+        let gpus = if cuda && cfg.device != "cpu" { self.gpus().await } else { None };
         let device = match pick_device(spec.installed.flavor, &cfg.device, gpus.as_deref(), self.cuda_archs()) {
             Ok(d) => d,
             Err(why) => return Spawned::Refused(why),
@@ -1423,15 +1438,31 @@ fn far_prefix(root: &Path) -> String {
     format!("{FAR}{}-", digest[..12].iter().map(|b| format!("{b:02x}")).collect::<String>())
 }
 
-/// Clears this folder's launch folders under the temporary folder. The caller holds the worker lease.
+/// The folders a launch folder goes in when the Unridden folder's path is too long for a socket: the temporary
+/// folder, then `/tmp`. On macOS the temporary folder sits deep under `/private/var/folders`, often too deep for
+/// the 104 bytes macOS allows a socket path, while `/tmp` is short.
+fn far_parents() -> Vec<PathBuf> {
+    let mut all: Vec<PathBuf> = Vec::new();
+    for dir in [std::env::temp_dir(), PathBuf::from("/tmp")] {
+        if let Ok(dir) = std::fs::canonicalize(dir)
+            && !all.contains(&dir)
+        {
+            all.push(dir);
+        }
+    }
+    all
+}
+
+/// Clears this folder's launch folders under the temporary folders. The caller holds the worker lease.
 pub(crate) fn clear_far_launch_dirs(root: &Path) {
-    let (parent, prefix) = (std::env::temp_dir(), far_prefix(root));
-    let Ok(parent) = std::fs::canonicalize(parent) else { return };
-    let Ok(all) = std::fs::read_dir(&parent) else { return };
-    for entry in all.flatten() {
-        let Some(name) = entry.file_name().to_str().map(str::to_string) else { continue };
-        if name.strip_prefix(&prefix).and_then(launch_dir_pid).is_some() {
-            clear_launch_dir(&parent, &name);
+    let prefix = far_prefix(root);
+    for parent in far_parents() {
+        let Ok(all) = std::fs::read_dir(&parent) else { continue };
+        for entry in all.flatten() {
+            let Some(name) = entry.file_name().to_str().map(str::to_string) else { continue };
+            if name.strip_prefix(&prefix).and_then(launch_dir_pid).is_some() {
+                clear_launch_dir(&parent, &name);
+            }
         }
     }
 }
@@ -1461,7 +1492,8 @@ fn safe_parent(_: &Path) -> bool {
 /// Clears the launch folders that inspan processes which are gone left behind. The caller holds the worker lease,
 /// so no worker from this folder runs in them.
 fn sweep_launch_dirs(root: &Path) {
-    for (parent, prefix) in [(root.join(RUN), String::new()), (std::env::temp_dir(), far_prefix(root))] {
+    let far = far_parents().into_iter().map(|p| (p, far_prefix(root)));
+    for (parent, prefix) in std::iter::once((root.join(RUN), String::new())).chain(far) {
         if std::fs::symlink_metadata(&parent).is_ok_and(|m| m.file_type().is_symlink()) {
             continue;
         }
@@ -1491,6 +1523,10 @@ fn process_alive(_: u32) -> bool {
 /// Makes a new private folder for one launch's socket and log. The folder is created here, so nothing in it can
 /// belong to anyone else.
 fn launch_dir(root: &Path, launch_id: u64) -> std::io::Result<LaunchDir> {
+    launch_dir_in(root, launch_id, &far_parents())
+}
+
+fn launch_dir_in(root: &Path, launch_id: u64, far: &[PathBuf]) -> std::io::Result<LaunchDir> {
     sweep_launch_dirs(root);
     let mut salt = [0u8; 4];
     getrandom::fill(&mut salt).map_err(|e| std::io::Error::other(e.to_string()))?;
@@ -1500,23 +1536,23 @@ fn launch_dir(root: &Path, launch_id: u64) -> std::io::Result<LaunchDir> {
         std::fs::create_dir_all(&run)?;
         LaunchDir::create(&run, &name)
     } else {
-        let temp = std::fs::canonicalize(std::env::temp_dir())?;
-        if !safe_parent(&temp) {
+        let name = format!("{}{name}", far_prefix(root));
+        let shown = far.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(" and ");
+        let short: Vec<&PathBuf> =
+            far.iter().filter(|p| p.join(&name).join(SOCKET).as_os_str().len() <= MAX_SOCKET_PATH).collect();
+        if short.is_empty() {
+            return Err(std::io::Error::other(format!(
+                "the Unridden folder's path and the temporary folders {shown} are all too long for a socket; set \
+                 TMPDIR to a shorter private folder"
+            )));
+        }
+        let Some(parent) = short.into_iter().find(|p| safe_parent(p)) else {
             return Err(std::io::Error::other(format!(
                 "the Unridden folder's path is too long for a socket, and another user can rename entries in the \
-                 temporary folder {} or a folder above it; set TMPDIR to a private folder",
-                temp.display()
+                 temporary folders {shown} or a folder above them; set TMPDIR to a private folder"
             )));
-        }
-        let name = format!("{}{name}", far_prefix(root));
-        if temp.join(&name).join(SOCKET).as_os_str().len() > MAX_SOCKET_PATH {
-            return Err(std::io::Error::other(format!(
-                "the Unridden folder's path and the temporary folder {} are both too long for a socket; set TMPDIR \
-                 to a shorter private folder",
-                temp.display()
-            )));
-        }
-        LaunchDir::create(&temp, &name)
+        };
+        LaunchDir::create(parent, &name)
     }
 }
 
@@ -1633,7 +1669,7 @@ async fn supervise(m: Arc<Manager>, p: Arc<Process>, mut child: tokio::process::
 /// worker's group still runs, so no other worker starts and no removal deletes files it may use.
 fn hold_group(mut child: tokio::process::Child, lease: Option<std::fs::File>) {
     tokio::spawn(async move {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         if let Some(group) = child.id() {
             while group_has_others(group) {
                 tokio::time::sleep(Duration::from_secs(1)).await;
@@ -1658,50 +1694,52 @@ fn finish(m: &Manager, p: &Process, why: String) {
     p.exit.send_replace(Some(why));
 }
 
-/// Tells when the child exits without reaping it. On Linux a pidfd does that, or polling /proc when no pidfd can be
-/// opened; elsewhere the child is reaped as it exits and the group is not drained.
+/// Tells when the child exits without reaping it. On Linux a pidfd does that, and on macOS a kqueue watching the
+/// child for `NOTE_EXIT`; where neither can be opened, inspan polls the child's state (`/proc` on Linux,
+/// `proc_pidinfo` on macOS). Elsewhere the child is reaped as it exits and the group is not drained.
 struct Leader {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fd: Option<tokio::io::unix::AsyncFd<std::os::fd::OwnedFd>>,
 }
 
 impl Leader {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn watch(child: &tokio::process::Child) -> Leader {
-        use std::os::fd::FromRawFd;
         let fd = child.id().and_then(|pid| {
-            // SAFETY: pidfd_open takes a pid and flags and returns a new descriptor that nothing else owns.
-            let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0) };
-            let fd = i32::try_from(fd).ok().filter(|fd| *fd >= 0)?;
-            // SAFETY: the descriptor was just returned by the kernel and is owned here alone.
-            let owned = unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) };
+            let owned = exit_fd(pid).ok()?;
             // SAFETY: the OwnedFd keeps that one descriptor open for as long as the AsyncFd holds it.
             unsafe { tokio::io::unix::AsyncFd::register_with_interest(owned, tokio::io::Interest::READABLE) }.ok()
         });
         if fd.is_none() {
-            tracing::warn!("no pidfd for the Unridden worker, so inspan polls /proc to see it exit");
+            tracing::warn!("inspan can't be told when the Unridden worker exits, so it polls the worker's state");
         }
         Leader { fd }
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     fn watch(_: &tokio::process::Child) -> Leader {
         Leader {}
     }
 
+    /// Returns once the child has exited. The child's state is also read every second beside the descriptor, so a
+    /// kernel that never signals one, as for a child that exited while the watch was set, can't stall a stop.
     async fn exited(&self, child: &mut tokio::process::Child) {
-        #[cfg(target_os = "linux")]
-        {
-            if let Some(fd) = &self.fd {
-                let _ = fd.readable().await;
-                return;
-            }
-            if let Some(pid) = child.id() {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if let Some(pid) = child.id() {
+            let every = Duration::from_millis(if self.fd.is_some() { 1000 } else { 100 });
+            let polled = async {
                 while !leader_gone(pid) {
-                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    tokio::time::sleep(every).await;
                 }
-                return;
+            };
+            match &self.fd {
+                Some(fd) => tokio::select! {
+                    _ = fd.readable() => {}
+                    () = polled => {}
+                },
+                None => polled.await,
             }
+            return;
         }
         let _ = child.wait().await;
     }
@@ -1709,7 +1747,7 @@ impl Leader {
     /// Once the leader has exited, waits for the rest of its group, sending SIGTERM and then SIGKILL after the
     /// grace period. Answers false when a process in the group outlived both.
     async fn drain(&self, child: &tokio::process::Child) -> bool {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
             let Some(group) = child.id() else { return true };
             if !group_has_others(group) {
@@ -1733,6 +1771,41 @@ impl Leader {
         let _ = child;
         true
     }
+}
+
+/// A descriptor that turns readable once `pid` exits, without reaping it.
+#[cfg(target_os = "linux")]
+fn exit_fd(pid: u32) -> std::io::Result<std::os::fd::OwnedFd> {
+    use std::os::fd::FromRawFd;
+    // SAFETY: pidfd_open takes a pid and flags and returns a new descriptor that nothing else owns.
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0) };
+    let fd = last_error(fd >= 0, fd)?;
+    // SAFETY: the descriptor was just returned by the kernel and is owned here alone.
+    Ok(unsafe { std::os::fd::OwnedFd::from_raw_fd(fd as i32) })
+}
+
+/// A kqueue that turns readable once `pid` exits, without reaping it. A child that exited before the watch began
+/// is refused with ESRCH, and the caller then polls its state, which reads it gone.
+#[cfg(target_os = "macos")]
+fn exit_fd(pid: u32) -> std::io::Result<std::os::fd::OwnedFd> {
+    use std::os::fd::{AsRawFd, FromRawFd};
+    // SAFETY: kqueue takes nothing and returns a new descriptor that nothing else owns.
+    let kq = unsafe { libc::kqueue() };
+    // SAFETY: a non-negative result is a descriptor the kernel just opened for this call alone.
+    let kq = last_error(kq >= 0, kq).map(|fd| unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) })?;
+    // SAFETY: fcntl on a descriptor this function owns.
+    last_error(unsafe { libc::fcntl(kq.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) } == 0, ())?;
+    let watch = libc::kevent {
+        ident: pid as libc::uintptr_t,
+        filter: libc::EVFILT_PROC,
+        flags: libc::EV_ADD | libc::EV_CLEAR,
+        fflags: libc::NOTE_EXIT,
+        data: 0,
+        udata: std::ptr::null_mut(),
+    };
+    // SAFETY: the kqueue is open, one change is passed in, and no event list is asked for.
+    let rc = unsafe { libc::kevent(kq.as_raw_fd(), &watch, 1, std::ptr::null_mut(), 0, std::ptr::null()) };
+    last_error(rc == 0, kq)
 }
 
 /// Whether the unreaped child `pid` has exited, read from /proc without reaping it.
@@ -1760,6 +1833,46 @@ fn group_has_others(group: u32) -> bool {
         let pgrp = fields.nth(1).and_then(|g| g.parse::<u32>().ok());
         state != Some("Z") && pgrp == Some(group)
     })
+}
+
+/// A process's state and process group, from the kernel, or `None` once it is gone.
+#[cfg(target_os = "macos")]
+fn proc_state(pid: u32) -> Option<(u32, u32)> {
+    let pid = libc::c_int::try_from(pid).ok()?;
+    // SAFETY: an all-zero proc_bsdshortinfo is a valid value for proc_pidinfo to fill in.
+    let mut info: libc::proc_bsdshortinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdshortinfo>() as libc::c_int;
+    // SAFETY: info is writable for size bytes, and proc_pidinfo writes at most that many.
+    let got =
+        unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDT_SHORTBSDINFO, 0, std::ptr::from_mut(&mut info).cast(), size) };
+    (got == size).then_some((info.pbsi_status, info.pbsi_pgid))
+}
+
+/// Whether the unreaped child `pid` has exited, read from the kernel without reaping it.
+#[cfg(target_os = "macos")]
+fn leader_gone(pid: u32) -> bool {
+    proc_state(pid).is_none_or(|(state, _)| state == libc::SZOMB)
+}
+
+/// Whether a live process other than the group's leader is still in process group `group`.
+#[cfg(target_os = "macos")]
+fn group_has_others(group: u32) -> bool {
+    let Ok(pgrp) = libc::pid_t::try_from(group) else { return false };
+    let mut pids: Vec<libc::pid_t> = vec![0; 64];
+    loop {
+        let bytes = libc::c_int::try_from(pids.len() * std::mem::size_of::<libc::pid_t>()).unwrap_or(libc::c_int::MAX);
+        // SAFETY: pids is writable for `bytes` bytes, and proc_listpgrppids writes at most that many.
+        let n = unsafe { libc::proc_listpgrppids(pgrp, pids.as_mut_ptr().cast(), bytes) };
+        let Ok(n) = usize::try_from(n) else { return false };
+        if n < pids.len() {
+            pids.truncate(n);
+            break;
+        }
+        pids.resize(pids.len() * 2, 0);
+    }
+    pids.into_iter()
+        .filter_map(|p| u32::try_from(p).ok())
+        .any(|pid| pid != group && proc_state(pid).is_some_and(|(state, pg)| state != libc::SZOMB && pg == group))
 }
 
 enum Signal {
@@ -1984,6 +2097,62 @@ mod tests {
         let (cpu_argv, cpu_env) = command_line(&spec, &Device::Cpu, &UnriddenRunConfig::default(), Path::new("/s"));
         assert!(!cpu_argv.contains(&"--gpu".to_string()));
         assert_eq!(cpu_env.iter().find(|(k, _)| k == "CUDA_VISIBLE_DEVICES").unwrap().1, "");
+        let metal = LaunchSpec { installed: Installed { flavor: Flavor::Metal, ..spec.installed.clone() }, ..spec };
+        let (metal_argv, metal_env) =
+            command_line(&metal, &Device::Metal, &UnriddenRunConfig::default(), Path::new("/s"));
+        assert!(metal_argv.contains(&"--gpu".to_string()), "the Metal bundle runs on the CPU without --gpu");
+        assert!(metal_env.iter().all(|(k, _)| !k.starts_with("CUDA_")));
+    }
+
+    #[test]
+    fn the_metal_worker_takes_auto_or_cpu_and_refuses_an_nvidia_gpu() {
+        let archs = [(8, 9)];
+        assert_eq!(pick_device(Flavor::Metal, "auto", None, &archs).unwrap(), Device::Metal);
+        assert_eq!(pick_device(Flavor::Metal, "cpu", None, &archs).unwrap(), Device::Cpu);
+        for nvidia in ["0", "GPU-bbbb-2222"] {
+            let e = pick_device(Flavor::Metal, nvidia, Some(&gpus()), &archs).unwrap_err();
+            assert!(e.contains("only Linux") && e.contains("\"auto\""), "{e}");
+        }
+        assert_eq!(Device::Metal.label(), "Apple GPU (Metal)");
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[tokio::test]
+    async fn the_workers_exit_is_seen_without_reaping_it() {
+        for watched in [true, false] {
+            let mut child =
+                tokio::process::Command::new("sh").args(["-c", "sleep 0.3; exit 3"]).process_group(0).spawn().unwrap();
+            let pid = child.id().unwrap();
+            let leader = if watched { Leader::watch(&child) } else { Leader { fd: None } };
+            assert_eq!(leader.fd.is_some(), watched, "the kernel tells inspan when the child exits");
+            assert!(!leader_gone(pid));
+            tokio::time::timeout(Duration::from_secs(10), leader.exited(&mut child)).await.unwrap();
+            assert!(leader_gone(pid));
+            // SAFETY: signal 0 only asks whether the pid still names a process; the unreaped child keeps it.
+            assert_eq!(unsafe { libc::kill(pid as i32, 0) }, 0, "the child is not reaped, so its pid is not reused");
+            assert_eq!(child.wait().await.unwrap().code(), Some(3));
+        }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[tokio::test]
+    async fn a_process_left_in_the_workers_group_keeps_it_from_draining() {
+        let mut child = tokio::process::Command::new("sh")
+            .args(["-c", "sleep 30 & exit 0"])
+            .process_group(0)
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let group = child.id().unwrap();
+        let leader = Leader::watch(&child);
+        tokio::time::timeout(Duration::from_secs(10), leader.exited(&mut child)).await.unwrap();
+        assert!(group_has_others(group), "the background sleep is still in the group");
+        assert!(tokio::time::timeout(Duration::from_secs(25), leader.drain(&child)).await.unwrap());
+        assert!(!group_has_others(group), "the drain signalled the group until it was empty");
+        child.wait().await.unwrap();
+        // SAFETY: getpgrp takes nothing and can't fail.
+        let mine = unsafe { libc::getpgrp() } as u32;
+        assert_ne!(mine, group, "inspan's own group was never the worker's");
     }
 
     #[test]
@@ -2119,6 +2288,33 @@ mod tests {
         assert!(safe_parent(&below));
         assert!(!safe_parent(Path::new("relative")));
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_socket_path_fits_the_shortest_limit_any_platform_sets() {
+        // SAFETY: an all-zero sockaddr_un is valid; only its sun_path size is read.
+        let addr: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+        assert!(MAX_SOCKET_PATH < addr.sun_path.len(), "room for the NUL in this platform's sun_path");
+        const { assert!(MAX_SOCKET_PATH < 104, "macOS allows 104 bytes with the NUL, and Linux 108") };
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_too_deep_for_a_socket_launches_under_a_short_temporary_folder() {
+        let base = std::fs::canonicalize(tempfile::tempdir().unwrap().keep()).unwrap();
+        let root = base.join("u".repeat(90));
+        std::fs::create_dir_all(&root).unwrap();
+        let deep = base.join("d".repeat(90));
+        std::fs::create_dir_all(&deep).unwrap();
+        let tmp = std::fs::canonicalize("/tmp").unwrap();
+        let dir = launch_dir_in(&root, 1, &[deep.clone(), tmp.clone()]).unwrap();
+        assert!(dir.path.starts_with(&tmp), "{}", dir.path.display());
+        assert!(dir.path.join(SOCKET).as_os_str().len() <= MAX_SOCKET_PATH);
+        dir.clear();
+        let e = launch_dir_in(&root, 2, std::slice::from_ref(&deep)).err().unwrap();
+        assert!(e.to_string().contains("all too long for a socket"), "{e}");
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[cfg(unix)]

@@ -2,15 +2,20 @@ use serde::{Deserialize, Serialize};
 
 pub const LINUX_X64: &str = "linux-x64";
 pub const MACOS_ARM64: &str = "macos-arm64";
+pub const MACOS_X64: &str = "macos-x64";
+pub const GIB: u64 = 1 << 30;
 
-const UNRIDDEN_VERSION: &str = "0.4.0";
-const UNRIDDEN_COMMIT: &str = "48ec3a9bf5906b44e51fba3bbf663bafaebd1e2a";
+const UNRIDDEN_VERSION: &str = "0.5.0";
+const UNRIDDEN_COMMIT: &str = "ecfe1a4234a0e82640fcda2254dd74ebbf1223a3";
+const UV_RELEASE: &str = "https://github.com/astral-sh/uv/releases/download/0.13.13";
 const WORKER_LICENSE: &str = "Apache-2.0 (Unridden), with llama.cpp (MIT)";
 const CUDA_WORKER_LICENSE: &str =
     "Apache-2.0 (Unridden), with llama.cpp (MIT) and NVIDIA CUDA runtime libraries (NVIDIA CUDA EULA)";
-const MACOS_REFUSED: &str = "Unridden publishes no macOS arm64 worker bundle yet (potto007/unridden#49), so inspan \
-                             cannot install local board decisions on this Mac. Nothing was downloaded, and no hosted \
-                             model is used in its place.";
+const INTEL_MAC_REFUSED: &str = "Unridden publishes its macOS worker for Apple Silicon (macos-arm64) only, so inspan \
+                                 cannot install local board decisions on an Intel Mac. On an Apple Silicon Mac this \
+                                 means inspan itself runs under Rosetta: install the aarch64-apple-darwin build of \
+                                 inspan, then reopen Settings. Nothing was downloaded, and no hosted model is used in \
+                                 its place.";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Artifact {
@@ -34,6 +39,7 @@ pub enum Flavor {
     Cpu,
     Cuda12,
     Cuda13,
+    Metal,
 }
 
 impl Flavor {
@@ -42,6 +48,7 @@ impl Flavor {
             Flavor::Cpu => "cpu",
             Flavor::Cuda12 => "cuda12",
             Flavor::Cuda13 => "cuda13",
+            Flavor::Metal => "metal",
         }
     }
 
@@ -68,6 +75,7 @@ pub struct Runtime {
     pub commit: String,
     pub python: String,
     pub glibc: Option<(u32, u32)>,
+    pub macos: Option<(u32, u32)>,
     pub cuda_archs: Vec<(u32, u32)>,
     pub source: Artifact,
     pub uv: Vec<(String, Artifact)>,
@@ -94,7 +102,21 @@ pub struct Model {
     pub name: String,
     pub file: String,
     pub hardware: String,
+    pub metal_hardware: String,
+    pub metal_memory: u64,
     pub artifact: Artifact,
+}
+
+impl Model {
+    pub fn hardware(&self, platform: &str) -> &str {
+        if platform == MACOS_ARM64 { &self.metal_hardware } else { &self.hardware }
+    }
+
+    /// The memory to leave free for this model on `platform`, where Unridden has measured it: on Apple Silicon,
+    /// with the GPU at the default 2048-token context.
+    pub fn memory(&self, platform: &str) -> Option<u64> {
+        (platform == MACOS_ARM64).then_some(self.metal_memory)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -111,11 +133,12 @@ impl Manifest {
 
     pub fn pinned() -> Manifest {
         let release = format!("https://github.com/potto007/unridden/releases/download/v{UNRIDDEN_VERSION}");
-        let worker = |flavor: Flavor, size: u64, sha256: &str| {
-            let name = format!("unridden-worker-{UNRIDDEN_VERSION}-{LINUX_X64}-{}.tar.gz", flavor.as_str());
-            let license = if flavor == Flavor::Cpu { WORKER_LICENSE } else { CUDA_WORKER_LICENSE };
+        let worker = |platform: &str, flavor: Flavor, size: u64, sha256: &str| {
+            let name = format!("unridden-worker-{UNRIDDEN_VERSION}-{platform}-{}.tar.gz", flavor.as_str());
+            let cuda = matches!(flavor, Flavor::Cuda12 | Flavor::Cuda13);
+            let license = if cuda { CUDA_WORKER_LICENSE } else { WORKER_LICENSE };
             Worker {
-                platform: LINUX_X64.into(),
+                platform: platform.into(),
                 flavor,
                 artifact: Artifact::new(
                     &format!("worker-{}", flavor.as_str()),
@@ -134,35 +157,61 @@ impl Manifest {
                 commit: UNRIDDEN_COMMIT.into(),
                 python: "3.12".into(),
                 glibc: Some((2, 39)),
+                macos: Some((14, 0)),
                 cuda_archs: vec![(8, 0), (8, 6), (8, 9), (9, 0), (12, 0)],
                 source: Artifact::new(
                     "source",
                     &format!("https://codeload.github.com/potto007/unridden/tar.gz/{UNRIDDEN_COMMIT}"),
-                    2_296_949,
-                    "d5c155137c9b68264c51c36d5e1499d578798ea68a8951037ba3b7820a7ff6f4",
+                    2_314_957,
+                    "7f61d40b82d7ac422179c8a43964648f9bb8704d8c773ae2aee2e552f6b831b1",
                     "Apache-2.0",
                 ),
-                uv: vec![(
-                    LINUX_X64.into(),
-                    Artifact::new(
-                        "uv",
-                        "https://github.com/astral-sh/uv/releases/download/0.13.13/uv-x86_64-unknown-linux-gnu.tar.gz",
-                        17_316_400,
-                        "f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9",
-                        "MIT OR Apache-2.0",
+                uv: vec![
+                    (
+                        LINUX_X64.into(),
+                        Artifact::new(
+                            "uv",
+                            &format!("{UV_RELEASE}/uv-x86_64-unknown-linux-gnu.tar.gz"),
+                            17_316_400,
+                            "f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9",
+                            "MIT OR Apache-2.0",
+                        ),
                     ),
-                )],
+                    (
+                        MACOS_ARM64.into(),
+                        Artifact::new(
+                            "uv",
+                            &format!("{UV_RELEASE}/uv-aarch64-apple-darwin.tar.gz"),
+                            14_775_736,
+                            "9e859ab62a9ad9a37ad8f33bb6982fd1529f1d6cd166355b77eb30fec703a5e5",
+                            "MIT OR Apache-2.0",
+                        ),
+                    ),
+                ],
                 workers: vec![
-                    worker(Flavor::Cpu, 4_520_169, "29e29121f7e556f0e69587d91b89a7a653b0e682af35e75307bd39b21ce42193"),
                     worker(
-                        Flavor::Cuda12,
-                        786_443_273,
-                        "1fb794db5a2a45ee691909a50c07fb51bc65482e941111bb2926570497d6fd51",
+                        LINUX_X64,
+                        Flavor::Cpu,
+                        4_547_998,
+                        "e81693d0a1cff20b10fe75d727c0b8f57a48dc8b9af53875625fdf433f642c75",
                     ),
                     worker(
+                        LINUX_X64,
+                        Flavor::Cuda12,
+                        787_268_460,
+                        "b208c00bfd1cd653207ef482697a09d953f161e4738ee607fe78af99edbdd458",
+                    ),
+                    worker(
+                        LINUX_X64,
                         Flavor::Cuda13,
-                        631_324_285,
-                        "bffd97d6fa6f2f14fa014417460439547bed250921f00d80fef0e4f0a10e60a8",
+                        632_138_741,
+                        "3338d6b7a8c5db8b82a9cc957e45539fc30b0e6f1cd2e620cbe69b89319ffdb1",
+                    ),
+                    worker(
+                        MACOS_ARM64,
+                        Flavor::Metal,
+                        3_848_346,
+                        "ed5a224f8988000781dfe55309e1c9d92ff96d5fb3c4555bde1865574fefb684",
                     ),
                 ],
             },
@@ -174,6 +223,10 @@ impl Manifest {
                     hardware: "The smaller, faster option. Runs on an NVIDIA GPU or, slowly, on the CPU; Unridden has \
                                not qualified a minimum GPU memory size."
                         .into(),
+                    metal_hardware: "The smaller, faster option. Runs on the Apple GPU through Metal; leave about \
+                                     6 GiB of memory free for it."
+                        .into(),
+                    metal_memory: 6 * GIB,
                     artifact: Artifact::new(
                         "model-e4b",
                         &gguf(
@@ -193,6 +246,10 @@ impl Manifest {
                     hardware: "The more accurate option. Needs about 18 GiB of free GPU memory at the default \
                                2048-token context, or runs slowly on the CPU."
                         .into(),
+                    metal_hardware: "The more accurate option. Runs on the Apple GPU through Metal; leave about \
+                                     18 GiB of memory free for it."
+                        .into(),
+                    metal_memory: 18 * GIB,
                     artifact: Artifact::new(
                         "model-26b-a4b",
                         &gguf(
@@ -206,7 +263,7 @@ impl Manifest {
                     ),
                 },
             ],
-            refused: vec![(MACOS_ARM64.into(), MACOS_REFUSED.into())],
+            refused: vec![(MACOS_X64.into(), INTEL_MAC_REFUSED.into())],
         }
     }
 }
@@ -238,7 +295,29 @@ mod tests {
             assert!(a.size > 0 && !a.license.is_empty(), "{}", a.id);
         }
         assert!(m.runtime.publishes(LINUX_X64));
-        assert!(!m.runtime.publishes(MACOS_ARM64));
+        assert!(m.runtime.publishes(MACOS_ARM64));
+        assert!(!m.runtime.publishes(MACOS_X64));
+        assert!(m.refused.iter().any(|(p, why)| p == MACOS_X64 && why.contains("Rosetta")));
+    }
+
+    #[test]
+    fn every_platform_pins_the_same_unridden_release() {
+        let m = Manifest::pinned();
+        let names: Vec<&str> = m.runtime.workers.iter().map(|w| w.artifact.url.rsplit('/').next().unwrap()).collect();
+        assert_eq!(
+            names,
+            [
+                "unridden-worker-0.5.0-linux-x64-cpu.tar.gz",
+                "unridden-worker-0.5.0-linux-x64-cuda12.tar.gz",
+                "unridden-worker-0.5.0-linux-x64-cuda13.tar.gz",
+                "unridden-worker-0.5.0-macos-arm64-metal.tar.gz",
+            ]
+        );
+        assert!(m.runtime.workers.iter().all(|w| w.artifact.url.contains("/releases/download/v0.5.0/")));
+        assert!(m.runtime.source.url.ends_with(&m.runtime.commit));
+        assert_eq!(m.runtime.worker(MACOS_ARM64, Flavor::Metal).unwrap().size, 3_848_346);
+        assert!(m.runtime.uv(MACOS_ARM64).unwrap().url.ends_with("uv-aarch64-apple-darwin.tar.gz"));
+        assert_eq!(m.runtime.worker(LINUX_X64, Flavor::Metal), None);
     }
 
     #[test]

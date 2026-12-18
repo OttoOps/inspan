@@ -5,8 +5,10 @@ import type { UnriddenWorker } from "../api/generated/UnriddenWorker";
 import { useBoardStore } from "../store/react";
 import {
   failureHint,
+  flavorName,
   installedAny,
   jobLine,
+  memoryLine,
   modelName,
   percent,
   refusalHint,
@@ -275,9 +277,9 @@ export function Unridden({ active, local, pollMs = 1000 }: UnriddenProps) {
           ? workerLine(worker, status)
           : { text: "", tone: "" };
   const runtime = status.runtime
-    ? `Unridden ${status.runtime.version}, ${status.runtime.flavor} worker, is installed.`
+    ? `Unridden ${status.runtime.version}, ${flavorName(status.runtime.flavor)} worker, is installed.`
     : status.supported
-      ? `Not installed yet. The first install also fetches Unridden ${status.version}${status.flavor ? ` with its ${status.flavor} worker` : ""}.`
+      ? `Not installed yet. The first install also fetches Unridden ${status.version}${status.flavor ? ` with its ${flavorName(status.flavor)} worker` : ""}.`
       : "Not installed.";
   const w = worker?.state;
   const shownJob = job && !(job.stage === "done" && !status.models.some((m) => m.id === job.model && m.installed)) ? job : null;
@@ -342,6 +344,12 @@ export function Unridden({ active, local, pollMs = 1000 }: UnriddenProps) {
               <dd className={short(m, status.free) ? "bad" : undefined}>{room(m, status.free)}</dd>
               <dt>Hardware</dt>
               <dd>{m.hardware}</dd>
+              {memoryLine(m, status.memory) ? (
+                <>
+                  <dt>Memory</dt>
+                  <dd className={m.refused ? "bad" : undefined}>{memoryLine(m, status.memory)}</dd>
+                </>
+              ) : null}
               <dt>License</dt>
               <dd>{m.license}</dd>
               <dt>Source</dt>
@@ -370,7 +378,7 @@ export function Unridden({ active, local, pollMs = 1000 }: UnriddenProps) {
                 <button
                   className="pbtn go"
                   type="button"
-                  disabled={off || !status.supported || installing || short(m, status.free)}
+                  disabled={off || !status.supported || installing || short(m, status.free) || !!m.refused}
                   onClick={() => install(m.id)}
                   aria-label={`Download and install ${m.name}`}
                 >
@@ -394,6 +402,7 @@ export function Unridden({ active, local, pollMs = 1000 }: UnriddenProps) {
               ) : null}
             </div>
             {short(m, status.free) ? <p className="md-msg bad">Not enough free disk space. Free some up in {status.folder}, then reopen Settings.</p> : null}
+            {m.refused && !m.installed ? <p className="md-msg bad">{m.refused}</p> : null}
           </li>
         ))}
       </ul>

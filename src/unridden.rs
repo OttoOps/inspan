@@ -12,7 +12,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::watch;
 
 use crate::t3::BoxFut;
-use crate::unridden_pins::{Artifact, Flavor, Manifest, Model, host_platform};
+use crate::unridden_pins::{Artifact, Flavor, GIB, MACOS_ARM64, Manifest, Model, host_platform};
 use crate::unridden_run::{Gpu, LaunchSpec, Runtime, clear_far_launch_dirs, clear_launch_dir, detach, launch_dir_pid};
 
 pub const LOCK_TRIES: u32 = 20;
@@ -28,6 +28,7 @@ const WORKER: &str = "worker";
 const MIB: u64 = 1024 * 1024;
 const ARCHIVE_ROOM: u64 = 3;
 const PYTHON_ROOM: u64 = 512 * MIB;
+const MEMORY_RESERVE: u64 = 8 * GIB;
 const PROBE_DEADLINE: Duration = Duration::from_secs(10);
 const CONNECT_DEADLINE: Duration = Duration::from_secs(30);
 const READ_DEADLINE: Duration = Duration::from_secs(120);
@@ -58,6 +59,8 @@ pub struct Probe {
     pub driver: Option<Version>,
     pub compute: Option<Version>,
     pub free: Option<u64>,
+    pub macos: Option<Version>,
+    pub memory: Option<u64>,
 }
 
 pub trait Host: Send + Sync {
@@ -78,7 +81,11 @@ impl Host for RealHost {
             let glibc =
                 if linux { output(&["getconf", "GNU_LIBC_VERSION"]).await.and_then(|o| glibc(&o)) } else { None };
             let libgomp = if linux { libgomp().await } else { None };
-            let smi = output(&["nvidia-smi", "--query-gpu=driver_version,compute_cap", "--format=csv,noheader"]).await;
+            let smi = if linux {
+                output(&["nvidia-smi", "--query-gpu=driver_version,compute_cap", "--format=csv,noheader"]).await
+            } else {
+                None
+            };
             let (driver, compute) = smi.as_deref().map(gpu).unwrap_or_default();
             Probe {
                 platform: host_platform(),
@@ -88,12 +95,17 @@ impl Host for RealHost {
                 driver,
                 compute,
                 free: free_space(root),
+                macos: macos_version(),
+                memory: physical_memory(),
             }
         })
     }
 
     fn gpus(&self) -> BoxFut<'_, Option<Vec<Gpu>>> {
         Box::pin(async {
+            if !cfg!(target_os = "linux") {
+                return None;
+            }
             let out = output(&["nvidia-smi", "--query-gpu=index,uuid,compute_cap,name", "--format=csv,noheader"]).await;
             out.map(|o| crate::unridden_run::parse_gpus(&o))
         })
@@ -155,7 +167,21 @@ fn machine() -> String {
     std::env::var("COMPUTERNAME").unwrap_or_default()
 }
 
-#[cfg(unix)]
+/// The space this user can still write on the disk that holds `root`. On macOS `statfs` reports it with 64-bit
+/// counts, which `statvfs` truncates, and on APFS it is the container's free space without purgeable space.
+#[cfg(target_os = "macos")]
+fn free_space(root: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let at = root.ancestors().find(|p| p.exists())?;
+    let path = std::ffi::CString::new(at.as_os_str().as_bytes()).ok()?;
+    // SAFETY: an all-zero statfs is a valid value for statfs to fill in.
+    let mut stat: libc::statfs = unsafe { std::mem::zeroed() };
+    // SAFETY: path is NUL-terminated and stat is a valid, owned statfs.
+    let rc = unsafe { libc::statfs(path.as_ptr(), &mut stat) };
+    (rc == 0).then(|| stat.f_bavail.saturating_mul(u64::from(stat.f_bsize)))
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
 fn free_space(root: &Path) -> Option<u64> {
     use std::os::unix::ffi::OsStrExt;
     let at = root.ancestors().find(|p| p.exists())?;
@@ -169,6 +195,47 @@ fn free_space(root: &Path) -> Option<u64> {
 
 #[cfg(not(unix))]
 fn free_space(_: &Path) -> Option<u64> {
+    None
+}
+
+#[cfg(target_os = "macos")]
+fn sysctl(name: &std::ffi::CStr, buf: &mut [u8]) -> Option<usize> {
+    let mut len = buf.len();
+    // SAFETY: name is NUL-terminated, buf is writable for len bytes, and sysctlbyname writes at most len bytes.
+    let rc = unsafe { libc::sysctlbyname(name.as_ptr(), buf.as_mut_ptr().cast(), &mut len, std::ptr::null_mut(), 0) };
+    (rc == 0).then_some(len)
+}
+
+#[cfg(target_os = "macos")]
+fn macos_version() -> Option<Version> {
+    let mut buf = [0u8; 64];
+    let len = sysctl(c"kern.osproductversion", &mut buf)?;
+    let text = std::str::from_utf8(&buf[..len]).ok()?.trim_end_matches('\0');
+    macos_release(text)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn macos_version() -> Option<Version> {
+    None
+}
+
+/// A macOS release such as `14.6.1` or `26`, as its major and minor numbers.
+#[cfg(any(target_os = "macos", test))]
+fn macos_release(text: &str) -> Option<Version> {
+    let mut parts = text.trim().split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next().map_or(Some(0), |m| m.parse().ok())?;
+    Some((major, minor))
+}
+
+#[cfg(target_os = "macos")]
+fn physical_memory() -> Option<u64> {
+    let mut buf = [0u8; 8];
+    (sysctl(c"hw.memsize", &mut buf)? == 8).then(|| u64::from_ne_bytes(buf))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn physical_memory() -> Option<u64> {
     None
 }
 
@@ -242,6 +309,8 @@ pub struct UnriddenModel {
     pub source: String,
     pub sha256: String,
     pub hardware: String,
+    pub memory: Option<u64>,
+    pub refused: Option<String>,
     pub downloads: Vec<UnriddenDownload>,
     pub installed: bool,
     pub active: bool,
@@ -259,6 +328,7 @@ pub struct UnriddenStatus {
     pub version: String,
     pub flavor: Option<Flavor>,
     pub free: Option<u64>,
+    pub memory: Option<u64>,
     pub runtime: Option<UnriddenRuntime>,
     pub active: Option<String>,
     pub models: Vec<UnriddenModel>,
@@ -574,6 +644,9 @@ impl Manager {
     }
 
     fn flavor(&self, probe: &Probe) -> Flavor {
+        if probe.platform == MACOS_ARM64 {
+            return Flavor::Metal;
+        }
         match probe.compute {
             Some(cc) if self.manifest.runtime.cuda_archs.contains(&cc) => Flavor::for_driver(probe.driver),
             _ => Flavor::Cpu,
@@ -661,6 +734,21 @@ impl Manager {
                 pins.version, probe.platform
             ));
         }
+        if probe.platform.starts_with("macos-") {
+            return pins.macos.and_then(|need| match probe.macos {
+                Some(have) if have >= need => None,
+                Some(have) => Some(format!(
+                    "the Unridden Metal worker needs macOS {}.{} or newer, and this Mac runs {}.{}. Update macOS, \
+                     then reopen Settings. Nothing was downloaded.",
+                    need.0, need.1, have.0, have.1
+                )),
+                None => Some(format!(
+                    "the Unridden Metal worker needs macOS {}.{} or newer, and inspan could not read this Mac's \
+                     macOS version. Nothing was downloaded.",
+                    need.0, need.1
+                )),
+            });
+        }
         if let Some(need) = pins.glibc {
             match probe.glibc {
                 Some(have) if have >= need => {}
@@ -693,6 +781,46 @@ impl Manager {
                     .into(),
             ),
         }
+    }
+
+    /// Why `model` won't fit this machine's memory, where Unridden has measured what it needs: the memory to leave
+    /// free for it, plus [`MEMORY_RESERVE`] for the operating system and the user's own apps, must not pass the
+    /// machine's physical memory.
+    fn memory_refusal(&self, model: &Model, probe: &Probe) -> Option<String> {
+        let need = model.memory(&probe.platform)?;
+        let gib = |n: u64| n.div_ceil(GIB);
+        let Some(have) = probe.memory else {
+            return Some(format!(
+                "{} needs about {} GiB of memory left free, and inspan could not read this machine's memory size. \
+                 Nothing was downloaded.",
+                model.name,
+                gib(need)
+            ));
+        };
+        if need.saturating_add(MEMORY_RESERVE) <= have {
+            return None;
+        }
+        let instead = self
+            .manifest
+            .models
+            .iter()
+            .filter(|m| m.id != model.id)
+            .filter(|m| m.memory(&probe.platform).is_some_and(|n| n.saturating_add(MEMORY_RESERVE) <= have))
+            .min_by_key(|m| m.memory(&probe.platform))
+            .map_or_else(
+                || "Neither local model fits this machine; pick Hosted or Off.".to_string(),
+                |m| format!("Install {} instead.", m.name),
+            );
+        Some(format!(
+            "{} needs about {} GiB of memory left free while it runs on the GPU, and inspan keeps {} GiB more for \
+             the system and your apps, so it needs a machine with at least {} GiB of memory. This machine has {} GiB. \
+             {instead} Nothing was downloaded.",
+            model.name,
+            gib(need),
+            gib(MEMORY_RESERVE),
+            gib(need + MEMORY_RESERVE),
+            have / GIB
+        ))
     }
 
     fn plan(&self, rec: &Record, model: &Model, probe: &Probe) -> Plan {
@@ -764,7 +892,9 @@ impl Manager {
                     license: m.artifact.license.clone(),
                     source: m.artifact.url.clone(),
                     sha256: m.artifact.sha256.clone(),
-                    hardware: m.hardware.clone(),
+                    hardware: m.hardware(&probe.platform).to_string(),
+                    memory: m.memory(&probe.platform),
+                    refused: refused.is_none().then(|| self.memory_refusal(m, &probe)).flatten(),
                     installed,
                     active: installed && rec.active.as_deref() == Some(m.id.as_str()),
                 }
@@ -781,6 +911,7 @@ impl Manager {
             version: self.manifest.runtime.version.clone(),
             flavor: self.manifest.runtime.publishes(&probe.platform).then(|| self.flavor(&probe)),
             free: probe.free,
+            memory: probe.memory,
             runtime: self.runtime_ready(&rec).map(|rt| UnriddenRuntime { version: rt.version, flavor: rt.flavor }),
             active: rec.active.clone().filter(|a| self.manifest.model(a).is_some_and(|m| self.model_ready(&rec, m))),
             models,
@@ -812,7 +943,7 @@ impl Manager {
             return Err(Refused::Busy);
         }
         let probe = self.host.probe(&self.root).await;
-        if let Some(why) = self.refusal(&probe) {
+        if let Some(why) = self.refusal(&probe).or_else(|| self.memory_refusal(&pin, &probe)) {
             return Err(Refused::Unsupported(why));
         }
         let Some(free) = probe.free else {
@@ -1742,6 +1873,14 @@ mod tests {
         assert!(x86_libgomp(both));
         assert!(!x86_libgomp("\tlibgomp.so.1 (libc6) => /lib/i386-linux-gnu/libgomp.so.1\n"));
         assert!(!x86_libgomp("\tlibgomp.so.10 (libc6,x86-64) => /opt/libgomp.so.10\n"));
+    }
+
+    #[test]
+    fn macos_releases_parse_with_or_without_a_minor_number() {
+        assert_eq!(macos_release("14.6.1"), Some((14, 6)));
+        assert_eq!(macos_release("26"), Some((26, 0)));
+        assert_eq!(macos_release("27.3\n"), Some((27, 3)));
+        assert_eq!(macos_release("beta"), None);
     }
 
     #[test]

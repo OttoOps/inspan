@@ -187,6 +187,7 @@ describe("SettingsDialog Decisions section", () => {
       version: "0.4.0",
       flavor: "cpu" as const,
       free: null,
+      memory: null,
       runtime: null,
       active: null,
       models: [],
