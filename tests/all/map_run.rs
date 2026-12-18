@@ -2796,6 +2796,7 @@ async fn a_stale_read_of_the_map_plans_nothing_even_across_a_restart_until_a_fre
         .store
         .map_refresh_edit_checked(seq, |_, existing| {
             let mut v: Value = serde_json::from_str(existing.expect("a saved refresh"))?;
+            assert_eq!(v["graph"]["graph"]["read"]["verdict"], "complete", "a fresh read saves its graph: {v:#}");
             v["graph"]["graph"]["verdict"] = json!("stale");
             v["graph"]["graph"]["read"]["verdict"] = json!("stale");
             Ok(Some(Some(v.to_string())))
@@ -2803,14 +2804,17 @@ async fn a_stale_read_of_the_map_plans_nothing_even_across_a_restart_until_a_fre
         .unwrap();
     assert!(saved);
     h.reopen();
-    h.app.wf.flow_next().await.unwrap();
-    assert_eq!(launched(&h), [a], "a graph saved from a stale read of the map plans nothing after a restart");
+    let r = h.app.wf.flow_next().await.unwrap();
+    assert_eq!(r["picked"], json!([]), "a graph saved from a stale read of the map plans nothing after a restart");
+    assert_eq!(launched(&h), [a]);
 
     let outside = "PROJ-60";
     put(&h, outside, "Elsewhere", false);
     child(&h, b, &[a, outside]);
-    pick(&h).await;
-    assert_eq!(launched(&h), [a], "a fresh read holds B on the outside blocker it gained");
+    h.app.wf.refresh_map_runs().await;
+    let r = h.app.wf.flow_next().await.unwrap();
+    assert_eq!(r["picked"], json!([]), "a fresh read holds B on the outside blocker it gained");
+    assert_eq!(launched(&h), [a]);
     child(&h, b, &[a]);
     pick(&h).await;
     assert_eq!(launched(&h), [a, b], "a fresh read plans again from the map's current membership and edges");
