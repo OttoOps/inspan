@@ -650,7 +650,7 @@ export function IssuesInProgress() {
   const toward = useRef<Element | null>(null);
   const fresh = useLayoutView(view, by);
   const edge = useLiveEdge<HTMLDivElement>();
-  const { slot, extra, newsRef } = useSlotRoom(pane, !edge.live);
+  const { slot, extra, below, newsRef } = useSlotRoom(pane, !edge.live);
   const prior = useRef<Seen[] | null>(null);
   const wasOpen = useRef(new Map<string, boolean>());
   const shownL = useRef<IssueLayout | null>(null);
@@ -931,7 +931,16 @@ export function IssuesInProgress() {
     </div>
   );
   return (
-    <div ref={pane} className="ix-pane" data-fit="" data-by={by} data-short={short ? "" : undefined} onFocus={track} onBlur={untrack}>
+    <div
+      ref={pane}
+      className="ix-pane"
+      data-fit=""
+      data-by={by}
+      data-short={short ? "" : undefined}
+      data-news-below={below ? "" : undefined}
+      onFocus={track}
+      onBlur={untrack}
+    >
       <p className="sr" role="status" aria-live="polite">
         {said}
       </p>

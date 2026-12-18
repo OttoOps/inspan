@@ -30,7 +30,7 @@ export const DISPATCH_PANES: readonly PaneSpec[] = [
     id: "initiatives",
     title: "Initiatives",
     icon: "initiatives",
-    constraints: { minimumWidth: 240, minimumHeight: 96, maximumHeight: 320 },
+    constraints: { minimumWidth: 240, minimumHeight: 96 },
     Body: Initiatives,
     useSummary: useInitiativesSummary,
     quietCount: true,

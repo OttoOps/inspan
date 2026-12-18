@@ -6,6 +6,9 @@ const WORDS = ".pane-signal-word, .pane-summary-text";
 const TITLE = ".pane-title-text";
 const WORD_FLOOR = 48;
 const TITLE_FLOOR = 44;
+const NEWS_GUESS = 72;
+
+let newsWidth = NEWS_GUESS;
 
 function natural(el: HTMLElement): number {
   let clipped = 0;
@@ -41,6 +44,7 @@ export function headerRoom(slot: HTMLElement, squeeze = false): number {
 export interface SlotRoom {
   slot: HTMLElement | null;
   extra: boolean;
+  below: boolean;
   newsRef: (button: HTMLButtonElement | null) => void;
 }
 
@@ -52,6 +56,7 @@ export function useSlotRoom(anchor: RefObject<HTMLElement | null>, held: boolean
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const [room, setRoom] = useState(true);
   const [spare, setSpare] = useState(true);
+  const [ahead, setAhead] = useState(true);
   const need = useRef(0);
   const [news, newsRef] = useState<HTMLButtonElement | null>(null);
   const barWidth = useRef(-1);
@@ -72,14 +77,21 @@ export function useSlotRoom(anchor: RefObject<HTMLElement | null>, held: boolean
       const fixed = measure && inUse && need.current > 0 && bar === barWidth.current;
       barWidth.current = bar;
       let extra = 0;
+      let gap = 0;
       if (measure && content instanceof HTMLElement) {
-        if (news) extra = news.getBoundingClientRect().width + (parseFloat(getComputedStyle(content).columnGap) || 0);
+        gap = parseFloat(getComputedStyle(content).columnGap) || 0;
+        if (news) {
+          newsWidth = news.getBoundingClientRect().width;
+          extra = newsWidth + gap;
+        }
         const controls = content.getBoundingClientRect().width - (content.contains(news) ? extra : 0);
         need.current = Math.ceil(controls);
       }
       const base = need.current + reserve;
+      const squeezed = headerRoom(slot, true);
       if (!fixed) setRoom(headerRoom(slot) >= base);
-      if (measure) setSpare(!news || headerRoom(slot, true) >= base + extra);
+      if (measure) setSpare(!news || squeezed >= base + extra);
+      if (measure && !inUse) setAhead(squeezed >= base + newsWidth + gap);
     };
     check();
     let visible = slot.offsetParent !== null;
@@ -108,5 +120,5 @@ export function useSlotRoom(anchor: RefObject<HTMLElement | null>, held: boolean
   }, [slot, held, reserve, measure, watchBar, news]);
 
   const shown = room ? slot : null;
-  return { slot: shown, extra: !!shown && spare, newsRef };
+  return { slot: shown, extra: !!shown && spare, below: !shown || !ahead, newsRef };
 }

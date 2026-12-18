@@ -793,6 +793,154 @@ test.describe("Needs you fits its asks", () => {
   });
 });
 
+test.describe("Initiatives takes the height you give it", () => {
+  test.skip(({ isMobile }) => isMobile, "Stacked Dispatch runs at desktop width");
+
+  const INIT_ROW = "Resize Initiatives and Issues in progress, PRs in progress";
+  const WORK_MIN = 120;
+  const at = new Date().toISOString();
+  const work = (n: number) => ({
+    thread: `th-repo${n}`,
+    label: `repo${n}#${n}`,
+    issue: `acme/repo${n}#${n}`,
+    repo: `acme/repo${n}`,
+    title: `Synthetic ticket ${n}`,
+    status: "running",
+    done: false,
+    workers: [],
+    upAt: at,
+    lastProgressAt: at,
+    activeSlots: 1,
+    pr: { url: `https://github.com/acme/repo${n}/pull/${n}`, number: n, state: "open", verdict: "review" },
+  });
+
+  async function openWork(page: Page, width: number, height: number, asks = 1) {
+    await page.setViewportSize({ width, height });
+    violations = await watchCsp(page);
+    const tree = Array.from({ length: 18 }, (_, i) => work(i + 10));
+    const state = { ...boardState(gateCards(asks)), tree, counts: { cards: asks, tickets: tree.length, running: tree.length, settled: 0, newIssues: 0 } };
+    await serveBoard(page, state);
+    await holdStream(page, state);
+    await serveLayouts(page, layouts);
+    await page.goto("./");
+    await ready(page);
+    await expect(pane(page, "initiatives").locator("tr[data-init]")).toHaveCount(18);
+    await page.mouse.move(0, 0);
+    await settled(page);
+  }
+
+  async function dragDown(page: Page, dy: number) {
+    const b = await box(page.getByRole("separator", { name: INIT_ROW }));
+    const x = b.x + b.width / 2;
+    const y = b.y + b.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y + dy, { steps: 8 });
+    await page.mouse.up();
+    await page.mouse.move(0, 0);
+    await settled(page);
+  }
+
+  const height = async (page: Page, id: string) => (await box(group(page, id))).height;
+
+  for (const [width, tall, asks] of [
+    [1400, 900, 1],
+    [1280, 720, 0],
+  ] as const) {
+    test(`a drag at ${width} x ${tall} grows Initiatives past 320 px until the work row reaches its minimum, and a reload keeps it`, async ({ page }) => {
+      await openWork(page, width, tall, asks);
+      const needs = await height(page, "needs");
+      const start = await height(page, "initiatives");
+      expect(start).toBeLessThanOrEqual(170);
+      const spare = (await height(page, "issues")) - WORK_MIN;
+      expect(start + spare).toBeGreaterThan(330);
+
+      await dragDown(page, spare - 8);
+      expect(await height(page, "initiatives")).toBeCloseTo(start + spare - 8, 0);
+      expect(await height(page, "initiatives")).toBeGreaterThan(320);
+      expect(await height(page, "needs")).toBeCloseTo(needs, 0);
+
+      await dragDown(page, 200);
+      expect(await height(page, "issues")).toBeCloseTo(WORK_MIN, 0);
+      expect(await height(page, "prs")).toBeCloseTo(WORK_MIN, 0);
+      expect(await height(page, "initiatives")).toBeCloseTo(start + spare, 0);
+      expect(await height(page, "needs")).toBeCloseTo(needs, 0);
+      const grown = await height(page, "initiatives");
+      await savedLast(page);
+
+      await page.reload();
+      await ready(page);
+      await page.mouse.move(0, 0);
+      await settled(page);
+      expect(await height(page, "initiatives")).toBeCloseTo(grown, 0);
+      expect(await height(page, "needs")).toBeCloseTo(needs, 0);
+    });
+  }
+
+  test("Initiatives takes the room folded lower panes free, with Needs you kept, and gets its size back", async ({ page }) => {
+    await openWork(page, 1400, 900);
+    const start = await height(page, "initiatives");
+    await dragDown(page, 400 - start);
+    const sized = await height(page, "initiatives");
+    expect(sized).toBeGreaterThan(320);
+    const needs = await height(page, "needs");
+    const row = await height(page, "issues");
+    await page.getByRole("button", { name: "Collapse Issues in progress" }).click();
+    await page.getByRole("button", { name: "Collapse PRs in progress" }).click();
+    await page.mouse.move(0, 0);
+    await settled(page);
+    await expect(pane(page, "issues")).toHaveAttribute("data-folded", "height");
+    expect(await height(page, "initiatives")).toBeGreaterThan(sized + row - 60);
+    expect(await height(page, "needs")).toBeCloseTo(needs, 0);
+    await expect(pane(page, "needs").locator("article.nc")).toBeInViewport();
+
+    await page.getByRole("button", { name: "Expand PRs in progress" }).click();
+    await page.getByRole("button", { name: "Expand Issues in progress" }).click();
+    await page.mouse.move(0, 0);
+    await settled(page);
+    expect(await height(page, "initiatives")).toBeCloseTo(sized, 0);
+    expect(await height(page, "needs")).toBeCloseTo(needs, 0);
+  });
+
+  test("maximize, restore, a saved preset and Reset keep or drop a deliberate Initiatives height as they should", async ({ page }) => {
+    await openWork(page, 1400, 900, 0);
+    const start = await height(page, "initiatives");
+    await dragDown(page, 480 - start);
+    const sized = await height(page, "initiatives");
+    expect(sized).toBeCloseTo(480, 0);
+
+    for (const id of ["Initiatives", "Needs you"]) {
+      await page.getByRole("button", { name: `Maximize ${id}` }).click();
+      await page.keyboard.press("Escape");
+      await page.mouse.move(0, 0);
+      await settled(page);
+      expect(await height(page, "initiatives")).toBeCloseTo(sized, 0);
+    }
+
+    await editLayout(page);
+    await page.getByRole("button", { name: "Save preset" }).click();
+    await page.getByLabel("Preset name").fill("Tall initiatives");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await page.getByLabel("Presets").selectOption({ label: "Stacked Dispatch" });
+    await page.getByRole("button", { name: "Done" }).click();
+    await page.mouse.move(0, 0);
+    await expect.poll(() => height(page, "initiatives")).toBeCloseTo(start, 0);
+
+    await editLayout(page);
+    await page.getByLabel("Presets").selectOption({ label: "Tall initiatives" });
+    await page.getByRole("button", { name: "Done" }).click();
+    await page.mouse.move(0, 0);
+    await expect.poll(() => height(page, "initiatives")).toBeGreaterThan(400);
+
+    await editLayout(page);
+    await page.getByLabel("Presets").selectOption({ label: "Stacked Dispatch" });
+    await page.getByRole("toolbar", { name: "Edit layout" }).getByRole("button", { name: "Reset", exact: true }).click();
+    await page.getByRole("button", { name: "Done" }).click();
+    await page.mouse.move(0, 0);
+    await expect.poll(() => height(page, "initiatives")).toBeCloseTo(start, 0);
+  });
+});
+
 test.describe("phone", () => {
   test.skip(({ isMobile }) => !isMobile, "the phone tab bar runs at 390 px");
 
