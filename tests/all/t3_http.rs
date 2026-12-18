@@ -860,6 +860,7 @@ async fn checked_map_launch_succeeds_across_http_401_reauth() {
         child_site: site.into(),
         child_key: "PROJ-2".into(),
         intent_launch_id: "lid-401".into(),
+        refresh_generation: None,
     };
     let req = serde_json::to_value(Launch {
         place: Place::Project("p1".into()),

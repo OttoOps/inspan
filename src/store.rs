@@ -658,6 +658,8 @@ pub struct MapLaunchGuard {
     pub child_site: String,
     pub child_key: String,
     pub intent_launch_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh_generation: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2332,11 +2334,18 @@ impl Store {
         if run.state != crate::flow_run::RunState::Active || run.control_epoch != guard.control_epoch {
             return Ok(MapReserve::Stale(format!("flow run {} changed before launch", run.id())));
         }
+        if let Some(why) = Self::check_map_refresh_usable_in_tx(&tx, guard, true)? {
+            return Ok(MapReserve::Stale(why));
+        }
         let Some(member) = run.jira.iter_mut().find(|m| m.id() == wanted) else {
             return Ok(MapReserve::Stale(format!("{} is no longer in flow run {}", guard.child_key, run.id())));
         };
-        if member.intent.is_some() || member.launched || member.dropped {
-            return Ok(MapReserve::Stale(format!("{} is already held in flow run {}", guard.child_key, run.id())));
+        if member.intent.is_some() || member.launched || member.dropped || member.failed.is_some() {
+            return Ok(MapReserve::Stale(format!(
+                "{} is already held or failed in flow run {}",
+                guard.child_key,
+                run.id()
+            )));
         }
         member.intent = Some(crate::map_run::MapIntent {
             launch_id: guard.intent_launch_id.clone(),
@@ -2365,16 +2374,104 @@ impl Store {
         Ok(MapReserve::Reserved)
     }
 
-    pub(crate) fn pending_bind_thread(&self, p: &Pending, jira: Option<(&crate::jira::JiraRef, &str)>) -> Result<()> {
+    pub(crate) fn check_map_refresh_usable_in_tx(
+        tx: &rusqlite::Transaction,
+        guard: &MapLaunchGuard,
+        require_exact_gen: bool,
+    ) -> Result<Option<String>> {
+        let Some(gen_id) = guard.refresh_generation else {
+            return Ok(None);
+        };
+        let raw: Option<String> = tx
+            .query_row("SELECT data FROM map_refresh WHERE run_seq = ?1", [guard.run_seq], |r| r.get(0))
+            .optional()?;
+        let Some(raw) = raw else {
+            return Ok(Some(format!("flow run run-{}'s map refresh was cleared before launch", guard.run_seq)));
+        };
+        let Ok(v) = serde_json::from_str::<Value>(&raw) else {
+            return Ok(Some(format!("flow run run-{}'s map refresh is unreadable", guard.run_seq)));
+        };
+        if v["controlEpoch"].as_u64() != Some(guard.control_epoch) {
+            return Ok(Some(format!("flow run run-{}'s map refresh epoch changed before launch", guard.run_seq)));
+        }
+        if v.get("graph").is_none() || v["graph"].is_null() {
+            return Ok(Some(format!(
+                "flow run run-{}'s map refresh failed and cleared its graph before launch",
+                guard.run_seq
+            )));
+        }
+        if require_exact_gen && v["generation"].as_u64() != Some(gen_id) {
+            return Ok(Some(format!("flow run run-{}'s map refresh was superseded before launch", guard.run_seq)));
+        }
+        Ok(None)
+    }
+
+    pub(crate) fn pending_bind_thread(&self, p: &Pending, jira: Option<(&crate::jira::JiraRef, &str)>) -> Result<bool> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        tx.execute(
-            "INSERT INTO pending (parent, label, data) VALUES (?1, ?2, ?3)
-             ON CONFLICT (parent, label) DO UPDATE SET data = excluded.data",
-            params![p.parent, p.label, serde_json::to_string(p)?],
-        )?;
+        let Some(thread) = p.thread.as_deref() else {
+            return Ok(false);
+        };
+        let existing_raw: Option<String> = tx
+            .query_row("SELECT data FROM pending WHERE parent = ?1 AND label = ?2", params![p.parent, p.label], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        let link_raw: Option<String> =
+            tx.query_row("SELECT data FROM links WHERE child = ?1", [thread], |r| r.get(0)).optional()?;
+        let existing_link: Option<Link> = link_raw.map(|s| serde_json::from_str(&s)).transpose()?;
+        let Some(existing) = existing_raw.map(|s| serde_json::from_str::<Pending>(&s)).transpose()? else {
+            // Pending row was retired; succeed without resurrecting it only if the same launch already joined.
+            let same_joined = existing_link.as_ref().is_some_and(|l| {
+                l.parent == p.parent && p.launch_id.is_some() && l.launch_id.as_deref() == p.launch_id.as_deref()
+            });
+            if !same_joined {
+                return Ok(false);
+            }
+            let mut flow_changed = false;
+            if let Some((id, now)) = jira {
+                flow_changed =
+                    Self::bump_jira_map_runs_in_tx(&tx, id, now, Some(thread), p.launch_id.as_deref(), true)? > 0;
+            }
+            self.commit(tx)?;
+            if flow_changed {
+                self.flow_rev_lost.store(false, std::sync::atomic::Ordering::SeqCst);
+            }
+            return Ok(true);
+        };
+        if existing.launch_id != p.launch_id
+            || existing.launch.client_request_id != p.launch.client_request_id
+            || (existing.thread.is_some() && existing.thread.as_deref() != Some(thread))
+        {
+            return Ok(false);
+        }
+        let other_bound: Vec<String> = {
+            let mut st = tx.prepare("SELECT data FROM pending WHERE parent = ?1 AND label != ?2")?;
+            st.query_map(params![p.parent, p.label], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
+        };
+        for raw in other_bound {
+            if let Ok(other) = serde_json::from_str::<Pending>(&raw)
+                && other.thread.as_deref() == Some(thread)
+            {
+                return Ok(false);
+            }
+        }
+        if let Some(ln) = existing_link.as_ref() {
+            let same =
+                ln.parent == p.parent && (p.launch_id.is_some() && ln.launch_id == p.launch_id || ln.label == p.label);
+            if !same {
+                return Ok(false);
+            }
+            // Thread already joined between bind precheck and commit; retire pending instead of resurrecting it.
+            tx.execute("DELETE FROM pending WHERE parent = ?1 AND label = ?2", params![p.parent, p.label])?;
+        } else {
+            tx.execute(
+                "UPDATE pending SET data = ?3 WHERE parent = ?1 AND label = ?2",
+                params![p.parent, p.label, serde_json::to_string(p)?],
+            )?;
+        }
         let mut flow_changed = false;
-        if let (Some((id, now)), Some(thread)) = (jira, p.thread.as_deref()) {
+        if let Some((id, now)) = jira {
             flow_changed =
                 Self::bump_jira_map_runs_in_tx(&tx, id, now, Some(thread), p.launch_id.as_deref(), true)? > 0;
         }
@@ -2382,7 +2479,7 @@ impl Store {
         if flow_changed {
             self.flow_rev_lost.store(false, std::sync::atomic::Ordering::SeqCst);
         }
-        Ok(())
+        Ok(true)
     }
 
     pub fn pending_put(&self, p: &Pending) -> Result<()> {
@@ -2440,6 +2537,12 @@ impl Store {
             }
             taken.insert(existing.label);
         }
+        let open_labels: Vec<Option<String>> = {
+            let mut st =
+                tx.prepare("SELECT json_extract(data, '$.label') FROM links WHERE parent = ?1 AND closed = 0")?;
+            st.query_map([crate::board::BOARD], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
+        };
+        taken.extend(open_labels.into_iter().flatten());
         let wanted = row.label.clone();
         if taken.contains(&wanted) {
             row.label = (2..).map(|n| format!("{wanted} ({n})")).find(|l| !taken.contains(l)).unwrap_or(wanted);
@@ -2489,6 +2592,9 @@ impl Store {
                     "flow run {} was paused, cancelled, or changed before launch",
                     run.id()
                 )));
+            }
+            if let Some(why) = Self::check_map_refresh_usable_in_tx(&tx, guard, true)? {
+                return Ok(MarkDispatching::MapMoved(why));
             }
             let wanted = crate::jira::JiraRef { site: guard.child_site.clone(), key: guard.child_key.clone() };
             let Some(member) = run.jira.iter().find(|m| m.id() == wanted) else {
@@ -2575,6 +2681,8 @@ impl Store {
                     if run.state != crate::flow_run::RunState::Active || run.control_epoch != guard.control_epoch {
                         refusal =
                             Some(format!("flow run {} was paused, cancelled, or changed before launch", run.id()));
+                    } else if let Some(why) = Self::check_map_refresh_usable_in_tx(&tx, guard, prev_target.is_none())? {
+                        refusal = Some(why);
                     } else if let Some(m) = run.jira.iter().find(|m| m.id() == wanted) {
                         if !m.intent.as_ref().is_some_and(|i| i.launch_id == guard.intent_launch_id) {
                             refusal = Some(format!("{}'s launch intent changed before launch", guard.child_key));
@@ -8464,6 +8572,7 @@ mod tests {
             child_site: site.into(),
             child_key: "PROJ-2".into(),
             intent_launch_id: "lid-1".into(),
+            refresh_generation: None,
         };
         let row = Pending {
             parent: crate::board::BOARD.into(),
@@ -8834,5 +8943,115 @@ mod tests {
             "full waiting list must fail pending_fail_board and roll back"
         );
         assert!(store.pending_exists(crate::board::BOARD, "FAIL-1").unwrap(), "rolled-back fail must keep pending row");
+
+        // S32: pending_restore_orphan avoids labels held by open board links.
+        let mut open_link = worker_link();
+        open_link.child = "th-open-proj2".into();
+        open_link.parent = crate::board::BOARD.into();
+        open_link.label = "JOINED-LABEL".into();
+        open_link.launch_id = Some("lid-open-unrelated".into());
+        store.link_save(&open_link).unwrap();
+        let mut orphan_joined_collision = orphan.clone();
+        orphan_joined_collision.label = "JOINED-LABEL".into();
+        orphan_joined_collision.launch_id = Some("lid-1".into());
+        orphan_joined_collision.thread = Some("launch:orphan-s32".into());
+        assert!(store.pending_restore_orphan(seq, &child_ref, "lid-1", orphan_joined_collision).unwrap());
+        assert!(
+            store
+                .pending_all()
+                .unwrap()
+                .iter()
+                .any(|p| p.label == "JOINED-LABEL (2)" && p.thread.as_deref() == Some("launch:orphan-s32")),
+            "orphan restore must suffix past open board link labels"
+        );
+
+        // S34: pending_bind_thread refuses to overwrite a replacement reservation at the same label.
+        let mut stale_bind = fail_row.clone();
+        stale_bind.launch_id = Some("lid-old-replaced".into());
+        stale_bind.thread = Some("launch:stale-confirm".into());
+        assert!(
+            !store.pending_bind_thread(&stale_bind, None).unwrap(),
+            "late T3 confirmation must not overwrite a replacement pending row"
+        );
+        let kept_fail = store.pending_all().unwrap().into_iter().find(|p| p.label == "FAIL-1").unwrap();
+        assert_eq!(kept_fail.launch_id.as_deref(), Some("lid-fail-1"));
+
+        // S35 & S36: pending_put_map_guard rejects cleared/superseded refresh generation and failed members.
+        let seq3 = store
+            .flow_run_add(
+                &json!({
+                    "target": {"kind": "map", "site": site, "key": "PROJ-9"},
+                    "members": [],
+                    "jira": [
+                        {"site": site, "key": "PROJ-10", "url": format!("https://{site}/browse/PROJ-10")},
+                        {"site": site, "key": "PROJ-11", "url": format!("https://{site}/browse/PROJ-11"), "failed": "launch failed"}
+                    ],
+                    "slots": 2,
+                    "state": "active",
+                    "startedAt": "2026-12-17T00:02:00Z",
+                    "updatedAt": "2026-12-17T00:02:00Z"
+                })
+                .to_string(),
+            )
+            .unwrap();
+        store
+            .map_refresh_edit_checked(seq3, |_, _| {
+                Ok(Some(Some(json!({"controlEpoch": 0, "generation": 5}).to_string())))
+            })
+            .unwrap();
+        let g_stale_graph = MapLaunchGuard {
+            run_seq: seq3,
+            control_epoch: 0,
+            child_site: site.into(),
+            child_key: "PROJ-10".into(),
+            intent_launch_id: "lid-s35".into(),
+            refresh_generation: Some(4),
+        };
+        let row_s35 = Pending {
+            label: "PROJ-10".into(),
+            identity: Identity { issue: Some(format!("https://{site}/browse/PROJ-10")), ..Default::default() },
+            launch_id: Some("lid-s35".into()),
+            launch: PendingLaunch {
+                stage: Some(LaunchStage::Preparing),
+                client_request_id: Some("req-s35".into()),
+                map_run: Some(g_stale_graph.clone()),
+                ..Default::default()
+            },
+            ..row.clone()
+        };
+        assert!(
+            matches!(
+                store.pending_put_map_guard(&row_s35, &g_stale_graph, "2026-12-17T00:02:01Z", |_| false).unwrap(),
+                MapReserve::Stale(_)
+            ),
+            "cleared/superseded map refresh must block reservation (S35)"
+        );
+        let g_failed = MapLaunchGuard {
+            run_seq: seq3,
+            control_epoch: 0,
+            child_site: site.into(),
+            child_key: "PROJ-11".into(),
+            intent_launch_id: "lid-s36".into(),
+            refresh_generation: None,
+        };
+        let row_s36 = Pending {
+            label: "PROJ-11".into(),
+            identity: Identity { issue: Some(format!("https://{site}/browse/PROJ-11")), ..Default::default() },
+            launch_id: Some("lid-s36".into()),
+            launch: PendingLaunch {
+                stage: Some(LaunchStage::Preparing),
+                client_request_id: Some("req-s36".into()),
+                map_run: Some(g_failed.clone()),
+                ..Default::default()
+            },
+            ..row.clone()
+        };
+        assert!(
+            matches!(
+                store.pending_put_map_guard(&row_s36, &g_failed, "2026-12-17T00:02:02Z", |_| false).unwrap(),
+                MapReserve::Stale(_)
+            ),
+            "member with launchFailed must block automatic reservation (S36)"
+        );
     }
 }

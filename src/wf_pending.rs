@@ -401,9 +401,13 @@ impl Wf {
     ) -> Result<()> {
         let now = self.now();
         if p.parent == BOARD {
+            // Redact before entering Store::pending_fail_board so no T3 token lock is ever acquired
+            // while holding the Store mutex (prevents lock inversion with HTTP 401 reauth).
+            let label_safe = self.redact(p.label.clone());
+            let status_safe = self.redact(status.to_string());
             let gh_key = p.identity.issue.as_deref().and_then(parse_github_issue_only).map(|issue| issue_key(&issue));
             let github_restore = gh_key.as_deref().map(|k| (k, p.identity.issue_node.as_deref()));
-            let resolve_note = format!("launch dropped: thread ended {status}");
+            let resolve_note = format!("launch dropped: thread ended {status_safe}");
             let removed = self.store.pending_fail_board(
                 &p.label,
                 p.launch_id.as_deref(),
@@ -418,11 +422,10 @@ impl Wf {
                 |matched, restored| {
                     let back = back_on_list(restored);
                     let body = format!(
-                        "{}'s thread ended {status} {ended:.0} min ago before it joined, so inspan dropped its launch.{back}",
-                        matched.label
+                        "{label_safe}'s thread ended {status_safe} {ended:.0} min ago before it joined, so inspan dropped its launch.{back}"
                     );
                     let text = format!("{body} Open its thread to see what went wrong, then launch the issue again.");
-                    let redacted = card_text(&self.redact(text.clone()));
+                    let redacted = card_text(&text);
                     let data = self.card_data(
                         NewCard {
                             kind: "report",

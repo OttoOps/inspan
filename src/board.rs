@@ -6110,7 +6110,7 @@ impl Wf {
         Dispatch::of(res)
     }
 
-    fn map_run_guard_refusal(&self, guard: &crate::store::MapLaunchGuard) -> Option<String> {
+    fn map_run_guard_refusal(&self, guard: &crate::store::MapLaunchGuard, awaiting_post: bool) -> Option<String> {
         let raw = match self.store.flow_run_get(guard.run_seq) {
             Ok(Some(raw)) => raw,
             Ok(None) => return Some(format!("flow run run-{} is gone", guard.run_seq)),
@@ -6125,6 +6125,28 @@ impl Wf {
         run.seq = guard.run_seq;
         if run.state != crate::flow_run::RunState::Active || run.control_epoch != guard.control_epoch {
             return Some(format!("flow run {} was paused, cancelled, or changed before launch", run.id()));
+        }
+        if let Some(gen_id) = guard.refresh_generation {
+            match self.store.map_refresh_get(guard.run_seq) {
+                Ok(Some(refresh_raw)) => {
+                    let Ok(v) = serde_json::from_str::<Value>(&refresh_raw) else {
+                        return Some(format!("flow run {}'s map refresh is unreadable", run.id()));
+                    };
+                    if v["controlEpoch"].as_u64() != Some(guard.control_epoch)
+                        || v.get("graph").is_none()
+                        || v["graph"].is_null()
+                        || (awaiting_post && v["generation"].as_u64() != Some(gen_id))
+                    {
+                        return Some(format!("flow run {}'s map refresh changed or failed before launch", run.id()));
+                    }
+                }
+                Ok(None) => {
+                    return Some(format!("flow run {}'s map refresh was cleared before launch", run.id()));
+                }
+                Err(e) => {
+                    tracing::warn!("flow: checking run-{}'s map refresh failed: {e:#}", guard.run_seq);
+                }
+            }
         }
         let wanted = crate::jira::JiraRef { site: guard.child_site.clone(), key: guard.child_key.clone() };
         let Some(member) = run.jira.iter().find(|m| m.id() == wanted) else {
@@ -6387,8 +6409,7 @@ impl Wf {
             require_open: p.launch.require_open,
             ..Default::default()
         };
-        self.store.pending_bind_thread(&p, jira.as_ref().map(|id| (id, now.as_str())))?;
-        Ok(true)
+        self.store.pending_bind_thread(&p, jira.as_ref().map(|id| (id, now.as_str())))
     }
 
     pub(crate) async fn hold_stuck<'a>(&'a self, swap: &'a Swap) -> Result<SwapHold<'a>> {
@@ -6697,7 +6718,11 @@ impl Wf {
                                 Some(NodeAtSlug::Moved(why)) => Some(why),
                                 Some(NodeAtSlug::Same) | None => None,
                             };
-                            let map_moved = p.launch.map_run.as_ref().and_then(|g| self.map_run_guard_refusal(g));
+                            let map_moved = p
+                                .launch
+                                .map_run
+                                .as_ref()
+                                .and_then(|g| self.map_run_guard_refusal(g, p.launch.awaiting_post));
                             let refusal = if let Some(why) = moved {
                                 Some(why)
                             } else if p.launch.model_overrides.is_empty() {
@@ -6747,11 +6772,11 @@ impl Wf {
                                 (None, None, _) if p.launch.awaiting_post => {
                                     self.dispatch_override(label, &request_id, launch).await
                                 }
-                                (None, None, _) => {
+                                (None, None, miss) => {
                                     let mut guard_moved: Option<String> = None;
                                     let mut same_target = |ns: Option<String>, expected: Option<String>| {
                                         if let Some(guard) = p.launch.map_run.as_ref()
-                                            && let Some(why) = self.map_run_guard_refusal(guard)
+                                            && let Some(why) = self.map_run_guard_refusal(guard, false)
                                         {
                                             guard_moved = Some(why);
                                             return false;
@@ -6765,7 +6790,16 @@ impl Wf {
                                     };
                                     let res = self.harness().launch_checked(launch, &mut same_target).await;
                                     if let Some(why) = guard_moved {
-                                        Dispatch::MapMoved(why)
+                                        if matches!(miss, ExistingLaunch::Absent { rejected: true }) {
+                                            Dispatch::MapMoved(why)
+                                        } else {
+                                            tracing::warn!(
+                                                label,
+                                                request = %request_id,
+                                                "deferring map rollback of {label}: {why}; pre-POST commit was not definitively rejected by T3"
+                                            );
+                                            return;
+                                        }
                                     } else {
                                         Dispatch::of(res)
                                     }
