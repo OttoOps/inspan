@@ -7,6 +7,7 @@ const build = process.env.E2E_PREBUILT === "1" ? "" : `npx vite build --outDir $
 
 export default defineConfig({
   testDir: "e2e",
+  fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: 0,
   workers: process.env.CI ? undefined : 2,
