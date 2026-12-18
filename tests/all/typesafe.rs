@@ -47,6 +47,10 @@ impl Mock {
         self.seen.lock().unwrap()[0].clone()
     }
 
+    pub(crate) fn seen_model(&self, at: usize) -> Value {
+        self.seen.lock().unwrap()[at].1["model"].clone()
+    }
+
     pub(crate) fn seen_headers(&self, at: usize) -> HeaderMap {
         self.seen.lock().unwrap()[at].0.clone()
     }

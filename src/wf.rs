@@ -861,7 +861,11 @@ impl Wf {
     }
 
     pub(crate) fn publish_config_locked(&self, _pub: &tokio::sync::MutexGuard<'_, ()>, next: Arc<Config>) {
-        self.config.send_replace(next);
+        if self.activity.apply_config_change(&self.config(), &next, || {
+            self.config.send_replace(next.clone());
+        }) {
+            self.backfill_activity();
+        }
     }
 
     pub fn config_changes(&self) -> tokio::sync::watch::Receiver<Arc<Config>> {
@@ -1649,18 +1653,6 @@ impl Wf {
     }
 
     pub(crate) async fn send(&self, me: &str, a: SendArgs) -> Result<(Value, Option<TicketClose>)> {
-        let (out, close, activity) = self.send_locked(me, a).await?;
-        if let Some(candidate) = activity {
-            self.maybe_classify_activity(candidate);
-        }
-        Ok((out, close))
-    }
-
-    async fn send_locked(
-        &self,
-        me: &str,
-        a: SendArgs,
-    ) -> Result<(Value, Option<TicketClose>, Option<crate::activity::ActivityCandidate>)> {
         if !UP_KINDS.contains(&a.kind.as_str()) {
             bail!("wf.send: kind must be one of {}", UP_KINDS.join(", "));
         }
@@ -1759,7 +1751,6 @@ impl Wf {
                 return Ok((
                     json!({"status": "superseded", "detail": "the link closed while inspan checked the PR"}),
                     None,
-                    None,
                 ));
             }
             bail!("the link to your parent is closed; nothing to send on it");
@@ -1788,13 +1779,11 @@ impl Wf {
                 return Ok((
                     json!({"status": "superseded", "detail": "this thread's link changed while inspan checked the PR"}),
                     None,
-                    None,
                 ));
             }
             if app_changed {
                 return Ok((
                     json!({"status": "superseded", "detail": "the GitHub App configuration changed while inspan checked the PR"}),
-                    None,
                     None,
                 ));
             }
@@ -1802,16 +1791,11 @@ impl Wf {
                 return Ok((
                     json!({"status": "superseded", "detail": "this pull request was refused while inspan checked it"}),
                     None,
-                    None,
                 ));
             }
         }
         if a.expect_pr.as_ref().is_some_and(|seen| ln.pr != *seen) {
-            return Ok((
-                json!({"status": "superseded", "detail": "a newer head of this PR was recorded first"}),
-                None,
-                None,
-            ));
+            return Ok((json!({"status": "superseded", "detail": "a newer head of this PR was recorded first"}), None));
         }
         if let Some(rem) = &a.remember_opened {
             let pr_ok = ln.pr == rem.prev_pr
@@ -1825,7 +1809,6 @@ impl Wf {
             if !pr_ok {
                 return Ok((
                     json!({"status": "superseded", "detail": "a newer head of this PR was recorded first"}),
-                    None,
                     None,
                 ));
             }
@@ -1947,39 +1930,14 @@ impl Wf {
                     drop(_cfg);
                     let mut out = self.deliver_queued(&parent, &handle).await?;
                     out["closed"] = json!(true);
-                    return Ok((out, TicketClose::new(&ln, worker_issue), None));
+                    return Ok((out, TicketClose::new(&ln, worker_issue)));
                 }
             }
         }
         let handle = self.store.msg_new(me, &ln.parent, &a.kind, &stored, &now)?;
-        let mut activity = if a.kind == "note"
-            && !closing
-            && !ln.closed
-            && me != BOARD
-            && me != WATCHER
-            && me != LEGACY_WATCHER
-            && self.activity_enabled()
-        {
-            let ticket = if ln.parent == BOARD {
-                Some((ln.child.clone(), true))
-            } else {
-                self.store
-                    .link_get(&ln.parent)
-                    .ok()
-                    .flatten()
-                    .filter(|p| p.parent == BOARD && !p.closed)
-                    .map(|p| (p.child, false))
-            };
-            ticket.map(|(ticket, is_ticket)| crate::activity::ActivityCandidate {
-                handle: handle.clone(),
-                ticket,
-                is_ticket,
-                body: stored.clone(),
-                at: now.clone(),
-            })
-        } else {
-            None
-        };
+        if a.kind == "note" {
+            self.maybe_classify_activity(&handle);
+        }
         let wake = a.wake.unwrap_or_else(|| policy.wake.contains(&a.kind));
         if a.kind == "gate" && ln.parent != BOARD && !relays(&a.kind, ln.gate.as_deref()) {
             let worker = ln.child.as_str();
@@ -2001,7 +1959,7 @@ impl Wf {
             && relays(&a.kind, ln.gate.as_deref())
             && let Some(ticket) = self.store.link_get(&ln.parent)?.filter(|t| !t.closed && t.parent == BOARD)
         {
-            return self.relay_up(ln, ticket, &a.kind, &handle, &body, options, blocker).map(|v| (v, None, None));
+            return self.relay_up(ln, ticket, &a.kind, &handle, &body, options, blocker).map(|v| (v, None));
         }
         if ln.parent == BOARD {
             let close = if let Some(resolved) = resolved_close {
@@ -2013,7 +1971,7 @@ impl Wf {
                 self.store.link_save(&ln)?;
                 None
             };
-            return Ok((self.board_receive(&ln, &a.kind, &handle, &body, options, blocker)?, close, activity));
+            return Ok((self.board_receive(&ln, &a.kind, &handle, &body, options, blocker)?, close));
         }
         if !wake {
             ln.unread.push(handle.clone());
@@ -2022,7 +1980,6 @@ impl Wf {
                 json!({"handle": handle, "delivery": "noted",
                 "detail": "no wake; your parent sees it in the digest of its next wake"}),
                 None,
-                activity,
             ));
         }
         let mut text = format!(
@@ -2035,14 +1992,9 @@ impl Wf {
             text.push_str(&format!("\nCause: {c}"));
         }
         self.store.link_save(&ln)?;
-        // Hand off the committed note before wake delivery so a wake stall, error, or cancellation
-        // cannot suppress classification. `maybe_classify_activity` only enqueues and spawns work.
-        if let Some(candidate) = activity.take() {
-            self.maybe_classify_activity(candidate);
-        }
         self.store.outbox_push_with(&ln.parent, &text, &handle, &self.now(), false)?;
         drop(_cfg);
-        self.deliver_queued(&ln.parent, &handle).await.map(|v| (v, None, None))
+        self.deliver_queued(&ln.parent, &handle).await.map(|v| (v, None))
     }
 
     pub(crate) fn save_board_close(&self, ln: &mut Link, resolved: ClosedIdentity) -> Result<Option<TicketClose>> {

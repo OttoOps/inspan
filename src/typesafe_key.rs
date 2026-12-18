@@ -141,6 +141,7 @@ impl Wf {
             refuse(self.current(&Document::read(&path)?.value()?))?;
             let _keys = lock_keys(&managed).await?;
             let pub_g = self.config_publish_lock.lock().await;
+            let _dispatch = self.store.lock_activity_settings().await?;
             let file = Document::read(&path)?;
             let value = file.value()?;
             match self.current(&value) {
@@ -183,6 +184,7 @@ impl Wf {
             refuse(self.current(&Document::read(&path)?.value()?))?;
             let _keys = lock_keys(&managed).await?;
             let pub_g = self.config_publish_lock.lock().await;
+            let _dispatch = self.store.lock_activity_settings().await?;
             let file = Document::read(&path)?;
             let value = file.value()?;
             match self.current(&value) {
@@ -275,14 +277,12 @@ impl Wf {
     fn use_typesafe(&self, pub_g: &tokio::sync::MutexGuard<'_, ()>, section: typesafe::TypesafeConfig) {
         let prev = self.config();
         if prev.typesafe == section {
+            self.refresh_activity(crate::decide::DecisionProvider::Typesafe);
             return;
         }
         let mut next = (*prev).clone();
         next.typesafe = section;
-        let next = Arc::new(next);
-        self.activity.apply_config_change(&prev, &next, || {
-            self.publish_config_locked(pub_g, next.clone());
-        });
+        self.publish_config_locked(pub_g, Arc::new(next));
         self.changed();
     }
 }

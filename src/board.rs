@@ -8920,23 +8920,6 @@ impl Wf {
             .collect())
     }
 
-    pub(crate) fn latest_ticket_handle(&self, ticket: &str) -> Result<Option<String>> {
-        let Some(t) = self.store.link_get(ticket)? else { return Ok(None) };
-        if t.parent != BOARD || t.closed {
-            return Ok(None);
-        }
-        let own = self.store.msg_last_from(&t.child)?;
-        let mut top = own.map(|m| (m, true));
-        for w in self.store.children(&t.child, false)? {
-            if let Some(m) = self.store.msg_last_from_where(&w.child, w.opened_seq, |m| sent_under(m, &w))?
-                && top.as_ref().is_none_or(|(cur, is_ticket)| newer(&m, cur, *is_ticket))
-            {
-                top = Some((m, false));
-            }
-        }
-        Ok(top.map(|(m, _)| m.handle))
-    }
-
     fn decorate_activity(&self, tree: &mut [Value], feed: &mut [Value]) {
         let Some(cache_key) = self.active_activity_cache_key() else {
             return;

@@ -595,3 +595,127 @@ async fn an_activity_label_from_the_local_model_shows_on_the_board() {
     assert_eq!(client.asked(), 0);
     assert_eq!(mock.requests(), 0);
 }
+
+#[tokio::test]
+async fn activity_worker_owner_picks_up_a_note_from_another_server() {
+    let l = Local::build(UnriddenRunConfig::default(), true).await;
+    ready(&l).await;
+    let b = Board::on(l.f).await;
+    assert_eq!(b.send("GET", "/api/state", None).await.0, 200);
+    b.f.h.app.wf.wait_activity_idle().await;
+    let peer = b.f.h.peer();
+    peer.wf.set_unridden(inspan::unridden::Manager::with(b.f.root(), b.f.manifest.clone(), b.f.host.clone()));
+    crate::board::join_board(&b.f.h, "t1", "widgets#12").await;
+    let handle = peer.store.msg_new("t1", "board", "note", "Reviewing the new parser", crate::common::T0).unwrap();
+    peer.wf.classify_activity_for_test(&handle, inspan::activity::RUBRIC);
+    peer.wf.wait_activity_idle().await;
+    assert_eq!(peer.wf.activity_metrics().labeled, 0);
+    until_requests(&b.f, 2).await;
+    b.f.h.app.wf.wait_activity_idle().await;
+    assert_eq!(b.f.h.app.wf.activity_metrics().labeled, 1);
+    assert!(peer.wf.feed(10).unwrap().iter().any(|m| m["handle"] == handle && m["activity"].is_string()));
+    assert_eq!(lines(&b.f, "launches.jsonl").len(), 1);
+    assert_eq!(lines(&b.f, "requests.jsonl").len(), 2);
+    assert_eq!(l.client.asked(), 0);
+    b.f.manager.shutdown_worker().await;
+}
+
+#[tokio::test]
+async fn activity_stdio_worker_owner_backfills_then_follows_new_notes_until_eof() {
+    let l = Local::build(UnriddenRunConfig::default(), true).await;
+    ready(&l).await;
+    let h = &l.f.h;
+    crate::board::join_board(h, "t1", "widgets#12").await;
+    let peer = h.peer();
+    let initial = peer.store.msg_new("t1", "board", "note", "Reviewing tests", crate::common::T0).unwrap();
+    let (writer, input) = tokio::io::duplex(64);
+    let mut stdio = Box::pin(inspan::server::stdio_from(Some(h.app.clone()), None, input));
+    assert!(stdio.as_mut().now_or_never().is_none());
+    let task = tokio::spawn(stdio);
+    h.app.wf.wait_activity_idle().await;
+    assert!(h.app.wf.feed(10).unwrap().iter().any(|m| m["handle"] == initial && m["activity"].is_string()));
+    let handle = peer.store.msg_new("t1", "board", "note", "Testing the parser", crate::common::T0).unwrap();
+    until_requests(&l.f, 3).await;
+    h.app.wf.wait_activity_idle().await;
+    assert!(h.app.wf.feed(10).unwrap().iter().any(|m| m["handle"] == handle && m["activity"].is_string()));
+    drop(writer);
+    tokio::time::timeout(Duration::from_secs(2), task).await.unwrap().unwrap().unwrap();
+    l.no_hosted_request();
+    l.f.manager.shutdown_worker().await;
+}
+
+#[tokio::test]
+async fn activity_backfill_waits_for_local_startup_and_reuses_each_weights_specific_label() {
+    let l = Local::build(UnriddenRunConfig::default(), true).await;
+    assert_eq!(l.f.install("large").await.stage, JobStage::Done);
+    let h = &l.f.h;
+    crate::board::join_board(h, "t1", "widgets#12").await;
+    let mut handles = Vec::new();
+    for i in 0..6 {
+        handles
+            .push(h.app.store.msg_new("t1", "board", "note", &format!("Running test {i}"), crate::common::T0).unwrap());
+    }
+    let b = Board::on(l.f).await;
+    let wf = &b.f.h.app.wf;
+    assert_eq!(b.send("GET", "/api/state", None).await.0, 200);
+    tokio::time::timeout(Duration::from_secs(15), wf.wait_activity_idle()).await.unwrap();
+    assert_eq!(wf.activity_metrics().labeled, 6);
+    for handle in &handles {
+        wf.classify_activity_for_test(handle, inspan::activity::RUBRIC);
+    }
+    wf.wait_activity_idle().await;
+    assert_eq!(lines(&b.f, "requests.jsonl").len(), 7, "one warmup and six labels");
+    for (path, model) in [("active", "large"), ("worker/model", "small")] {
+        let url = format!("/api/settings/unridden/{path}");
+        assert_eq!(b.send("PUT", &url, Some(json!({"model":model}))).await.0, 200);
+        until(&b.f, WorkerState::Ready).await;
+        wf.wait_activity_idle().await;
+        assert_eq!(wf.api_usage("unridden", None).unwrap().calls, 12);
+        assert_eq!(wf.feed(50).unwrap().iter().filter(|r| r["activity"].is_string()).count(), 6);
+    }
+    assert_eq!(l.client.asked(), 0);
+    b.f.manager.shutdown_worker().await;
+}
+
+#[tokio::test]
+async fn activity_backfills_when_the_first_local_model_becomes_available() {
+    let l = Local::build(UnriddenRunConfig::default(), true).await;
+    l.f.manager.remove_model("small").await.unwrap();
+    let h = &l.f.h;
+    crate::board::join_board(h, "t1", "widgets#12").await;
+    h.app.store.msg_new("t1", "board", "note", "Running tests", crate::common::T0).unwrap();
+    let b = Board::on(l.f).await;
+    assert_eq!(b.send("GET", "/api/state", None).await.0, 200);
+    b.f.h.app.wf.wait_activity_idle().await;
+    assert_eq!(b.f.h.app.wf.activity_metrics().labeled, 0);
+    let (status, _) = b.send("POST", "/api/settings/unridden/install", Some(json!({"model":"small"}))).await;
+    assert_eq!(status, 202);
+    assert_eq!(b.f.manager.wait().await.unwrap().stage, JobStage::Done);
+    until_requests(&b.f, 2).await;
+    b.f.h.app.wf.wait_activity_idle().await;
+    assert_eq!(b.f.h.app.wf.activity_metrics().labeled, 1);
+    b.f.manager.shutdown_worker().await;
+}
+
+#[tokio::test]
+async fn activity_notes_wait_for_the_local_worker_test() {
+    let l = Local::build(UnriddenRunConfig::default(), true).await;
+    ready(&l).await;
+    let h = &l.f.h;
+    crate::board::join_board(h, "t1", "widgets#12").await;
+    control(&l.f, json!({"delayMs": 350}));
+    let m = l.f.manager.clone();
+    let test = tokio::spawn(async move { m.test_worker(&UnriddenRunConfig::default()).await });
+    until_requests(&l.f, 2).await;
+    control(&l.f, json!({}));
+    for i in 0..3 {
+        let handle =
+            h.app.store.msg_new("t1", "board", "note", &format!("Running test {i}"), crate::common::T0).unwrap();
+        h.app.wf.classify_activity_for_test(&handle, inspan::activity::RUBRIC);
+    }
+    assert!(test.await.unwrap().ok);
+    h.app.wf.wait_activity_idle().await;
+    assert_eq!(h.app.wf.activity_metrics().labeled, 3);
+    l.no_hosted_request();
+    l.f.manager.shutdown_worker().await;
+}

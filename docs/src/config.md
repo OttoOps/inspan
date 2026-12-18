@@ -1579,7 +1579,7 @@ is set to.
 | Key | Default | Does |
 |---|---|---|
 | `provider` | unset | Picks the board decision model: `off`, `typesafe` or `unridden`. When unset or `null`, follows `typesafe.enabled` (`typesafe` while `true`, `off` while `false`). |
-| `activity` | `false` | Separate opt-in that classifies each new eligible board progress note into a current activity label (`implementation`, `testing`, `review`, `waiting for CI`, `addressing feedback`, or `unclear` to omit). Off by default, even when `typesafe.enabled` is `true`. |
+| `activity` | `false` | Separate opt-in that classifies each eligible board progress note into a current activity label (`implementation`, `testing`, `review`, `waiting for CI`, `addressing feedback`, or `unclear` to omit). Off by default, even when `typesafe.enabled` is `true`. |
 
 | Provider | Does |
 |---|---|
@@ -1587,16 +1587,48 @@ is set to.
 | `typesafe` | The board asks TypeSafe's Jev model with the `typesafe` section's key, host and timeout. It needs `typesafe.enabled`, and without it each question fails with `disabled`. It doesn't need `typesafe.sandbox`. |
 | `unridden` | The board asks a local Unridden model on the machine that runs inspan, through the worker inspan [installs](#installing-unridden) and [runs](#running-unridden). It never reads or sends the TypeSafe key. A question it can't answer in time fails with `unavailable`, `busy`, `timeout`, `stale` or `unsupported`, the feature uses its own rules, and nothing is sent to TypeSafe in its place. |
 
-When `decisions.activity` is `true` and a provider is active, inspan stores
-each new note first, then classifies a bounded, redacted excerpt (up to 400
-characters, never logged) in bounded background work outside workflow locks.
-Generated notices, explicit structured events and links outside the board are
-skipped. Results are deduplicated by message handle, model version, weights and
-rubric version, so browser refreshes, polls and additional browsers make no new
-calls. If a newer message arrives on the ticket before classification finishes,
-the late result is discarded. When disabled, unclear, weakly evidenced, timed
-out or unavailable, inspan omits the label and leaves note storage, rendering,
-wakes, workflow state, ordering and capacity unchanged.
+When you enable `decisions.activity`, the board checks **all retained progress
+notes**, including notes from closed tickets and notes older than the Activity
+feed. It checks again at HTTP or stdio startup and when the effective decision
+settings change. With Hosted selected, this can send many billable requests to TypeSafe.
+Each request contains a redacted excerpt of up to 400 characters. Inspan skips
+generated notices, structured events and notes outside the board, and never
+logs the excerpt.
+
+Inspan records whether each note belongs to the board when it saves the
+message. Closing a worker or moving its ticket leaves that record intact.
+On upgrade, Inspan uses the note’s original destination even if its
+worker has since moved or joined another ticket. It checks for a message
+the ticket sent to the board after joining and before the worker’s note,
+or for the worker’s first binding to that board ticket. For a moved ticket,
+Inspan checks the original ticket’s messages against the join sequence
+preserved by the move. It skips older worker notes when a later binding
+makes the previous membership interval uncertain. After upgrade, the
+database records membership even for notes saved by an older process
+that still shares the store.
+
+Inspan classifies notes in the background, newest first, with up to four
+hosted requests or one local request at a time. Each note keeps its own result.
+The board reuses completed decisions, including unclear answers, for the same
+message handle, provider, model version, weights and rubric. It remembers the
+last version returned for a model alias at that host. When a new answer
+reveals that the alias has moved, the board finishes the outstanding work
+and requests missing decisions using the resolved model version. These
+requests pin that version so they cannot trigger another alias change.
+Before each hosted attempt, including a retry, it checks that the saved
+settings still allow that provider and model. A timeout or provider error
+leaves the note eligible for the next check. Replacing a managed TypeSafe
+key in Settings also retries missing hosted decisions.
+
+When several processes share a store, enable local activity labels on the
+process running the worker. Both HTTP and stdio worker owners check for
+new board notes saved by their peers. Refreshing the board or opening
+another browser never starts a check.
+
+Only the latest message can supply the ticket's current label. A late answer
+can label an older note in Activity without changing the ticket. When disabled,
+unclear or unavailable, the label stays blank. Note storage, wakes, workflow
+state, ordering and capacity are independent of classification.
 
 With `provider` unset or `null`, the board follows `typesafe.enabled`:
 `typesafe` while it is `true`, `off` while it is `false`, and
@@ -1718,8 +1750,9 @@ to the other model the board shows only the labels that model gave.
 
 - **Starting.** The first question after inspan starts, or after an unload,
   starts the worker in the background and fails with `unavailable` at once,
-  so no question waits for the model to load; activity labeling omits that
-  note's label.
+  so no question waits for the model to load. Activity labeling prepares the
+  worker in the background and waits for startup before asking its first
+  question. It leaves a stopped or failed worker alone.
   `POST /api/settings/unridden/worker/start` starts it on purpose. Loading can take
   minutes. On a Mac the Metal worker passes `--gpu`, without which Unridden
   runs the Metal bundle on the CPU, and the first start on each Mac also
@@ -1762,6 +1795,9 @@ to the other model the board shows only the labels that model gave.
   says. Picking another provider doesn't delete anything.
 - **Switching, unloading and stopping.** `PUT /api/settings/unridden/active`
   makes another installed model active and restarts a running worker on it.
+  If local labeling is enabled, installing the first model, switching
+  models or starting the worker in Settings checks for missing labels.
+  Background labeling waits for a worker test in progress to finish.
   An unload stops the worker to free its memory, and the next question starts
   it again. A stop keeps it stopped until a start. Removing the running model,
   or Unridden, stops the worker first, and no worker starts until the files
