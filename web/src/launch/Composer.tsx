@@ -1064,6 +1064,10 @@ function AskItem({ a }: { a: LiveAsk }) {
           <ThreadLink href={link} label={`Open thread for the question ${quoted}`}>
             thread
           </ThreadLink>
+        ) : a.local ? (
+          <span className="meta" title="Answered from the board's data, with no thread">
+            from the board
+          </span>
         ) : null}
         {isClosedAsk(a) ? (
           <button

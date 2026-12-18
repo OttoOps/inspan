@@ -1025,7 +1025,8 @@ pub fn builtin_defaults() -> Value {
             "timeoutSecs": crate::typesafe::DEFAULT_TIMEOUT_SECS
         },
         "decisions": {
-            "activity": false
+            "activity": false,
+            "ask": false
         }
     })
 }

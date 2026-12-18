@@ -1584,6 +1584,7 @@ is set to.
 |---|---|---|
 | `provider` | unset | Picks the board decision model: `off`, `typesafe` or `unridden`. When unset or `null`, follows `typesafe.enabled` (`typesafe` while `true`, `off` while `false`). |
 | `activity` | `false` | Separate opt-in that classifies each eligible board progress note into a current activity label (`implementation`, `testing`, `review`, `waiting for CI`, `addressing feedback`, or `unclear` to omit). Off by default, even when `typesafe.enabled` is `true`. |
+| `ask` | `false` | Separate opt-in that answers common read-only [Ask](board.md#settings) questions from the board's own data, with no T3 thread. See [Local Ask answers](#local-ask-answers). Off by default, even when `typesafe.enabled` is `true`. |
 
 | Provider | Does |
 |---|---|
@@ -1644,6 +1645,41 @@ other value. Each answer is recorded with its provider, model, weights and
 the version of the feature's questions, and never its content.
 [ADR 0073](https://github.com/OttoOps/inspan/blob/main/docs/adr/0073-pick-one-board-decision-provider-with-no-hosted-fallback.md)
 records the choice. Settings edits it under **Decisions**.
+
+#### Local Ask answers
+
+With `decisions.ask` on, the Ask box answers three kinds of question from the
+board's own data, with no T3 thread:
+
+- what needs you: the open decision cards, with a count of snoozed ones. A
+  ticket that watches its epic's flow run, with no open card, is listed as
+  watching its run and never as waiting on you, and a paused one as paused
+  while its run goes on.
+- which pull requests have failing checks: the open pull requests of open
+  tickets and standalone pull requests whose last read checks fail. A pull
+  request whose checks inspan could not read, including one it has no
+  permission to read, is listed as unknown, never as passing. The answer says
+  when checks were last read, and that it may be out of date when that is
+  more than twice `board.reconcileIdleMinutes` (at least 30 minutes) ago. With
+  `board.reconcileIdleMinutes` at 0, inspan reads no checks and says so.
+- how much room you have: free ticket slots and free active-work slots,
+  apart, from the same numbers as the board.
+
+The question may name one repository or project the board knows, such as
+"what needs me in widgets?". inspan sends the decision provider only the
+question and a fixed list of these question kinds and scopes, never board
+data, and never logs the question. The answer is built in inspan, recorded in
+Ask history as answered, with no thread link, and settles like any other
+answer. It starts no launch, pool pick, poll or dispatch.
+
+Anything else goes down the usual thread path once: a request to do something
+(a question that says retry, rerun, merge, close or another action word, even
+beside a read, such as "show failing PRs and retry them"), a question about
+anything else or several things, an uncertain or failed classification, a
+scope that names no known repository or project or several of them, a
+capacity question scoped to one repository (the caps are board-wide), or a
+provider that is `off` or TypeSafe disabled.
+[ADR 0082](https://github.com/OttoOps/inspan/blob/main/docs/adr/0082-answer-common-ask-questions-from-board-data.md)
 
 #### Installing Unridden
 

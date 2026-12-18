@@ -32,7 +32,8 @@ impl DecisionProvider {
 }
 
 /// `provider` unset follows `typesafe.enabled`, so a config from before the setting keeps its behavior.
-/// `activity` is a separate default-off opt-in for labeling current activity from progress notes.
+/// `activity` is a separate default-off opt-in for labeling current activity from progress notes, and `ask` one
+/// for answering common read-only Ask questions from board data with no thread.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DecisionsConfig {
@@ -40,6 +41,8 @@ pub struct DecisionsConfig {
     pub provider: Option<DecisionProvider>,
     #[serde(default)]
     pub activity: bool,
+    #[serde(default)]
+    pub ask: bool,
     #[serde(default, skip_serializing_if = "UnriddenRunConfig::is_default")]
     pub unridden: UnriddenRunConfig,
 }
@@ -294,6 +297,13 @@ impl Wf {
         let config = self.config();
         check_rubric(&ask.rubric)?;
         self.decider_for(&config, false, None).decide(ask).await
+    }
+
+    /// Asks the provider a caller's config snapshot selects, so the caller's opt-in check and the provider it
+    /// reaches read the same configuration.
+    pub(crate) async fn decide_in(&self, config: &crate::config::Config, ask: Decide) -> Result<Decision, DecideError> {
+        check_rubric(&ask.rubric)?;
+        self.decider_for(config, false, None).decide(ask).await
     }
 
     /// Asks the provider selected by a caller-supplied config snapshot so opt-in checks and provider

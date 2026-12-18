@@ -6046,6 +6046,13 @@ impl Store {
         Ok(AskLaunchFinish::Recorded(seq))
     }
 
+    pub fn ask_insert_closed(&self, data: &Value) -> Result<i64> {
+        self.with(|c| {
+            c.execute("INSERT INTO asks (thread, open, data) VALUES ('', 0, ?1)", [data.to_string()])?;
+            Ok(c.last_insert_rowid())
+        })
+    }
+
     pub fn ask_insert(&self, thread: &str, data: &Value) -> Result<i64> {
         self.with(|c| {
             c.execute("INSERT INTO asks (thread, open, data) VALUES (?1, 1, ?2)", params![thread, data.to_string()])?;

@@ -50,14 +50,15 @@ fn the_config_file_round_trips_every_provider() {
         assert_eq!(config.decision_provider(), provider);
         assert!(config.typesafe.enabled && config.typesafe.sandbox, "the TypeSafe switches stay as they were");
         let shown = serde_json::to_value(&config).unwrap();
-        assert_eq!(shown["decisions"], json!({ "provider": name, "activity": false }));
+        assert_eq!(shown["decisions"], json!({ "provider": name, "activity": false, "ask": false }));
         assert_eq!(Config::from_value(shown).unwrap().decisions, config.decisions);
     }
     let null = Config::from_value(json!({ "decisions": { "provider": null }, "typesafe": { "enabled": true } }));
     assert_eq!(null.unwrap().decision_provider(), DecisionProvider::Typesafe, "null follows TypeSafe like unset");
     let unset = serde_json::to_value(Config::default()).unwrap();
-    assert_eq!(unset["decisions"], json!({ "activity": false }), "an unset provider stays unset");
+    assert_eq!(unset["decisions"], json!({ "activity": false, "ask": false }), "an unset provider stays unset");
     assert!(!Config::default().decisions.activity, "activity labeling defaults to off");
+    assert!(!Config::default().decisions.ask, "local Ask answers default to off");
     let run = json!({ "device": "GPU-1a2b", "launcher": ["lane", "--"], "timeoutSecs": 5 });
     let config = Config::from_value(json!({ "decisions": { "provider": "unridden", "unridden": run } })).unwrap();
     assert_eq!(config.decisions.unridden.device, "GPU-1a2b");
@@ -108,8 +109,8 @@ async fn settings_save_and_read_back_every_provider() {
     let view = h.app.wf.settings().await.unwrap();
     assert_eq!(
         view.defaults["decisions"],
-        json!({ "activity": false }),
-        "the built-in default leaves the provider to follow TypeSafe and keeps activity off"
+        json!({ "activity": false, "ask": false }),
+        "the built-in default leaves the provider to follow TypeSafe and keeps activity and local Ask answers off"
     );
     assert!(view.file.unwrap().get("decisions").is_none());
     assert_eq!(view.values.unwrap()["decisions"]["provider"], "typesafe", "values match inspan config get");

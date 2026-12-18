@@ -477,6 +477,11 @@ function decisions(m: ConfModel): Item[] {
         preset: false,
         help: "Label new and saved progress notes in Activity and Issues in progress. This includes all retained notes from closed tickets. Hosted can bill for each eligible note without a saved decision for the selected model version and rubric. Changing models can incur new charges for previously labeled notes.",
       }),
+      toggle(sec, ["decisions", "ask"], {
+        label: "Answer common Ask questions on the board",
+        preset: false,
+        help: "Answers what needs you, which pull requests have failing checks, and how much room you have from the board's own data, with no thread. Only the question goes to the provider, to pick which of these it asks. Anything else, a request to do something, or an unclear answer starts a thread as before.",
+      }),
     ),
   ];
 }
