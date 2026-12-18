@@ -209,7 +209,8 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
       const before = gesture.current;
       gesture.current = null;
       if (!dock || loading.current || !moved) return;
-      if (before !== null && stableKey(current(dock)) === before) return;
+      const layout = current(dock);
+      if (before !== null && stableKey(layout) === before && stableKey({ preset: activeRef.current, layout }) === applied.current) return;
       persist(dock);
     },
     [current, persist],

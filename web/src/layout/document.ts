@@ -59,10 +59,10 @@ export function unfold(root: GridNode, folds: readonly FoldedSize[], least: (nod
     if (!target || !parent || done.has(target) || typeof target.size !== "number") continue;
     const donors = (parent.data as GridNode[]).filter((n) => n !== target && typeof n.size === "number").reverse();
     const spare = (n: GridNode) => Math.max(0, (n.size ?? 0) - least(n, at));
-    let delta = fold.size - target.size;
-    if (!donors.length || delta > donors.reduce((sum, n) => sum + spare(n), 0)) continue;
+    if (!donors.length) continue;
+    let delta = Math.min(fold.size - target.size, donors.reduce((sum, n) => sum + spare(n), 0));
     done.add(target);
-    target.size = fold.size;
+    target.size += delta;
     for (const n of donors) {
       const give = delta < 0 ? delta : Math.min(delta, spare(n));
       n.size = (n.size ?? 0) - give;
