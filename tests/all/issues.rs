@@ -3326,7 +3326,26 @@ async fn launch_new_issue_refuses_closed_routed_dismissed_and_unverified_ended_r
     gh42["id"] = json!("I_Acme/widgets#42");
     h.github.set_issue("Acme/widgets", gh42);
     h.app.wf.apply_report_reads(&[read_of("acme/widgets#42", "Acme/widgets", &at(35), false)]).await.unwrap();
-    let r = h.app.wf.launch_new_issue("n2").await.unwrap();
+    // Empty body (no explicit confirmation) on ended-coverage report -> refused (S21).
+    let unconfirmed = h.app.wf.launch_new_issue("n2").await.unwrap();
+    assert_eq!(unconfirmed["ok"], false, "{unconfirmed}");
+    assert!(unconfirmed["error"].as_str().unwrap().contains("explicit confirmation"), "{unconfirmed}");
+    assert!(h.fake.launched().is_empty());
+
+    // Explicit target + node confirmation on verified-open ended-coverage report -> allowed.
+    let r = h
+        .app
+        .wf
+        .launch_new_issue_with(
+            "n2",
+            inspan::issues::LaunchNewIssueConfirm {
+                target: Some("Acme/widgets#42".into()),
+                node_id: Some("I_Acme/widgets#42".into()),
+                relaunch: true,
+            },
+        )
+        .await
+        .unwrap();
     assert_eq!(r["ok"], true, "{r}");
     assert_eq!(h.fake.launched().len(), 1);
 }
@@ -3430,6 +3449,28 @@ async fn confirmed_relaunch_rejects_target_or_node_mismatch_and_live_github_clos
     assert!(bad_node["error"].as_str().unwrap().contains("identity changed"), "{bad_node}");
     assert!(h.fake.launched().is_empty());
 
+    // Live GitHub preflight redirects to another repo/number with the same node ID (S20) -> refused.
+    let mut gh_redirected = github_issue(41, "Redirected issue", &[], T0);
+    gh_redirected["id"] = json!("I_Acme/widgets#41");
+    h.github.set_issue("Acme/widgets", gh_redirected);
+    h.github.update_issue("Acme/widgets", 41, json!({"nameWithOwner": "Acme/renamed"}));
+    let redirected = h
+        .app
+        .wf
+        .launch_new_issue_with(
+            "n1",
+            LaunchNewIssueConfirm {
+                target: Some("Acme/widgets#41".into()),
+                node_id: Some("I_Acme/widgets#41".into()),
+                relaunch: true,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(redirected["ok"], false, "{redirected}");
+    assert!(redirected["error"].as_str().unwrap().contains("redirected on GitHub"), "{redirected}");
+    assert!(h.fake.launched().is_empty());
+
     // Live GitHub preflight confirms issue closed between poll and submit (S12) -> refused.
     let mut gh_closed = github_issue(41, "Closed right before submit", &[], T0);
     gh_closed["id"] = json!("I_Acme/widgets#41");
@@ -3451,6 +3492,47 @@ async fn confirmed_relaunch_rejects_target_or_node_mismatch_and_live_github_clos
     assert_eq!(closed_live["ok"], false, "{closed_live}");
     assert!(closed_live["error"].as_str().unwrap().contains("confirmed closed on GitHub"), "{closed_live}");
     assert!(h.fake.launched().is_empty());
+}
+
+#[tokio::test]
+async fn confirmed_relaunch_resend_refuses_after_github_closes_the_issue() {
+    use inspan::issues::LaunchNewIssueConfirm;
+
+    let h = H::new();
+    map_widgets(&h);
+    result(&h.exec_as(WORKER, REPORT).await);
+    h.app.wf.apply_report_reads(&[read_of("acme/widgets#41", "Acme/widgets", &at(30), false)]).await.unwrap();
+
+    let mut gh_open = github_issue(41, "Still open at submit", &[], T0);
+    gh_open["id"] = json!("I_Acme/widgets#41");
+    h.github.set_issue("Acme/widgets", gh_open);
+
+    h.fake.fault(Rule::on("t3_thread_launch").call(1).fail(Failure::down("T3 restarting")));
+    let first = h
+        .app
+        .wf
+        .launch_new_issue_with(
+            "n1",
+            LaunchNewIssueConfirm {
+                target: Some("Acme/widgets#41".into()),
+                node_id: Some("I_Acme/widgets#41".into()),
+                relaunch: true,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(first["pending"], true, "{first}");
+    assert!(h.fake.launched().is_empty());
+
+    // Issue closes on GitHub before resend runs (S19) -> resend must refuse instead of starting a thread.
+    let mut gh_closed = github_issue(41, "Closed before resend", &[], T0);
+    gh_closed["id"] = json!("I_Acme/widgets#41");
+    gh_closed["state"] = json!("CLOSED");
+    h.github.set_issue("Acme/widgets", gh_closed);
+    h.app.wf.resume_launches().await.unwrap();
+
+    assert!(h.fake.launched().is_empty(), "resend must not launch a thread after GitHub confirms closed");
+    assert!(h.app.store.pending_all().unwrap().is_empty(), "refused resend rolls back pending reservation");
 }
 
 #[tokio::test]
@@ -3509,6 +3591,18 @@ async fn launching_a_transferred_report_archives_the_exact_source_row_and_keeps_
     // n1 (stored under acme/old#41) was archived by exact seq; n2 (stored under acme/widgets#99) was untouched.
     let remaining: Vec<i64> = h.app.store.new_issues().unwrap().into_iter().map(|(seq, _)| seq).collect();
     assert_eq!(remaining, vec![2], "exact source row n1 must archive and leave n2 intact");
+
+    // Retrying a stuck launch for the transferred report must keep new_issue_seq=1 and leave n2 intact (S18).
+    let stuck = h.app.store.pending_all().unwrap().into_iter().find(|p| p.label == "widgets#99").unwrap();
+    assert_eq!(stuck.launch.new_issue_seq, Some(1));
+    let launch_id = stuck.launch_id.clone().unwrap();
+    let mut stuck_thread = thread(stuck.thread.as_deref().unwrap(), "error", T0);
+    stuck_thread["status"] = json!("error");
+    h.fake.put(stuck_thread);
+    let retried = h.app.wf.retry_launch("widgets#99", &launch_id).await.unwrap();
+    assert_eq!(retried["ok"], true, "{retried}");
+    let after_retry: Vec<i64> = h.app.store.new_issues().unwrap().into_iter().map(|(seq, _)| seq).collect();
+    assert_eq!(after_retry, vec![2], "retry must not archive unrelated destination row n2");
 
     // Dropping the unjoined launch returns n1 by node_id under its original seq without clobbering n2.
     let back = h.app.store.new_issue_return_launched("acme/widgets#99", Some("I_moved_41")).unwrap();

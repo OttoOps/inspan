@@ -912,7 +912,10 @@ test("prepared Relaunch stops immediately if the board confirms the issue closed
   expect(seen).toEqual([]);
 });
 
-test("mixed live arrival and backlog update during a hold do not reflow the toolbar or shift Dismiss", async ({ page }) => {
+test("mixed live arrival and backlog update during a hold do not reflow the toolbar or shift Dismiss", async ({ page }, testInfo) => {
+  if (testInfo.project.name === "desktop") {
+    await page.setViewportSize({ width: 450, height: 800 });
+  }
   const seen = await serveActions(page);
   const routed = issue("n6", "acme/widgets", 31, {
     title: "Routed backlog item",

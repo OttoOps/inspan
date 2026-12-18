@@ -1620,6 +1620,10 @@ impl<'a> Prelaunch<'a> {
         Self { new_issue_seq: Some(seq), require_open, ..self }
     }
 
+    pub(crate) fn requiring_open(self) -> Self {
+        Self { require_open: true, ..self }
+    }
+
     pub(crate) fn flow(claim: Option<LaunchClaim<'a>>, epic: Option<EpicLaunch>) -> Prelaunch<'a> {
         Prelaunch { flow: true, ..Self::new(claim, epic) }
     }
@@ -4628,32 +4632,37 @@ impl Wf {
         Some(LaunchClaim { wf: self, id, repo: format!("{owner}/{repo}"), number })
     }
 
-    async fn check_node_at_slug(&self, slug: &str, node: &str) -> NodeAtSlug {
+    async fn check_launch_target_state(&self, slug: &str, node: Option<&str>, require_open: bool) -> NodeAtSlug {
         let Some(issue) = parse_github_issue_only(slug) else { return NodeAtSlug::Same };
         let Some((owner, repo, number)) = issue.github_parts() else { return NodeAtSlug::Same };
-        match crate::github::read_issue_node(&*self.github, owner, repo, number).await {
-            Ok(now) if now.id == node => NodeAtSlug::Same,
-            Ok(_) => NodeAtSlug::Moved(format!("{slug} now points at another issue")),
-            Err(e) => NodeAtSlug::Unknown(format!("reading {slug} from GitHub failed ({})", e.message)),
-        }
-    }
-
-    async fn check_launch_target(&self, slug: &str, node: Option<&str>, require_open: bool) -> Option<(String, bool)> {
-        let issue = parse_github_issue_only(slug)?;
-        let (owner, repo, number) = issue.github_parts()?;
         match crate::github::read_issue_node(&*self.github, owner, repo, number).await {
             Ok(now) => {
                 if let Some(expected) = node
                     && now.id != expected
                 {
-                    return Some((format!("{slug} now points at another issue"), true));
+                    return NodeAtSlug::Moved(format!("{slug} now points at another issue"));
+                }
+                let wanted_repo = format!("{owner}/{repo}");
+                if require_open && (!now.repo.eq_ignore_ascii_case(&wanted_repo) || now.number != number) {
+                    return NodeAtSlug::Moved(format!("{slug} redirected on GitHub to {}#{}", now.repo, now.number));
                 }
                 if require_open && now.closed {
-                    return Some((format!("{slug} was confirmed closed on GitHub"), false));
+                    return NodeAtSlug::Moved(format!("{slug} was confirmed closed on GitHub"));
                 }
-                None
+                NodeAtSlug::Same
             }
-            Err(e) => Some((format!("reading {slug} from GitHub failed ({})", e.message), true)),
+            Err(e) => NodeAtSlug::Unknown(format!("reading {slug} from GitHub failed ({})", e.message)),
+        }
+    }
+
+    async fn check_launch_target(&self, slug: &str, node: Option<&str>, require_open: bool) -> Option<(String, bool)> {
+        match self.check_launch_target_state(slug, node, require_open).await {
+            NodeAtSlug::Same => None,
+            NodeAtSlug::Moved(why) => {
+                let closed = why.ends_with("was confirmed closed on GitHub");
+                Some((why, !closed))
+            }
+            NodeAtSlug::Unknown(why) => Some((why, true)),
         }
     }
 
@@ -4884,7 +4893,18 @@ impl Wf {
             ..Default::default()
         };
         let (mut out, mut steps) = match self
-            .launch_reserved(&label, busy, &title, &project_id, message, &resolved, started, &after, seen.as_ref())
+            .launch_reserved(
+                &label,
+                busy,
+                &title,
+                &project_id,
+                message,
+                &resolved,
+                started,
+                &after,
+                seen.as_ref(),
+                pre.require_open,
+            )
             .await?
         {
             Ok(done) => done,
@@ -4993,7 +5013,7 @@ impl Wf {
             ..Default::default()
         };
         let (out, steps) = match self
-            .launch_reserved(&label, busy, &label, &project_id, message, &resolved, started, &after, None)
+            .launch_reserved(&label, busy, &label, &project_id, message, &resolved, started, &after, None, false)
             .await?
         {
             Ok(done) => done,
@@ -5320,6 +5340,7 @@ impl Wf {
         started: std::time::Instant,
         after: &AfterLaunch,
         seen: Option<&ConfigSeen>,
+        require_open: bool,
     ) -> Result<std::result::Result<(Value, LaunchSteps<'_>), Value>> {
         let model = ModelSelection::from_json(&resolved.selection);
         let mut launch = model.as_ref().ok().map(|model| Launch {
@@ -5332,7 +5353,7 @@ impl Wf {
             client_request_id: None,
         });
         let (request_id, dispatch_namespace, held, overridden) =
-            self.mark_dispatching(label, launch.as_mut(), resolved.pick_hold(), after, seen).await?;
+            self.mark_dispatching(label, launch.as_mut(), resolved.pick_hold(), after, seen, require_open).await?;
         tracing::info!(
             label,
             request = %request_id,
@@ -5466,6 +5487,7 @@ impl Wf {
         pick: Option<PickHold>,
         after: &AfterLaunch,
         seen: Option<&ConfigSeen>,
+        require_open: bool,
     ) -> Result<(String, Option<String>, bool, bool)> {
         let _g = self.lock.lock().await;
         let mut p = self
@@ -5501,6 +5523,8 @@ impl Wf {
             request,
             pick,
             after: (!after.is_empty()).then(|| after.clone()),
+            new_issue_seq: after.new_issue_seq,
+            require_open,
         };
         self.store.pending_put(&p)?;
         Ok((request_id, launch_namespace, true, !p.launch.model_overrides.is_empty()))
@@ -5669,6 +5693,8 @@ impl Wf {
             model_overrides: p.launch.model_overrides,
             stage: Some(LaunchStage::AwaitingJoin),
             client_request_id: p.launch.client_request_id,
+            new_issue_seq: p.launch.new_issue_seq,
+            require_open: p.launch.require_open,
             ..Default::default()
         };
         self.store.pending_put(&p)?;
@@ -5931,15 +5957,28 @@ impl Wf {
                     .issue_node
                     .as_deref()
                     .or_else(|| p.launch.after.as_ref().and_then(|a| a.status_node.as_deref()));
+                let require_open = p.launch.require_open;
                 let moved = match (slug, node) {
-                    (Some(slug), Some(node)) => match self.check_node_at_slug(slug, node).await {
-                        NodeAtSlug::Same => None,
-                        NodeAtSlug::Unknown(why) => {
-                            tracing::warn!(label, request = %request_id, "deferring resend of {label}: {why}");
-                            return;
+                    (Some(slug), Some(node)) => {
+                        match self.check_launch_target_state(slug, Some(node), require_open).await {
+                            NodeAtSlug::Same => None,
+                            NodeAtSlug::Unknown(why) => {
+                                tracing::warn!(label, request = %request_id, "deferring resend of {label}: {why}");
+                                return;
+                            }
+                            NodeAtSlug::Moved(why) => Some(why),
                         }
-                        NodeAtSlug::Moved(why) => Some(why),
-                    },
+                    }
+                    (Some(slug), None) if require_open => {
+                        match self.check_launch_target_state(slug, None, true).await {
+                            NodeAtSlug::Same => None,
+                            NodeAtSlug::Unknown(why) => {
+                                tracing::warn!(label, request = %request_id, "deferring resend of {label}: {why}");
+                                return;
+                            }
+                            NodeAtSlug::Moved(why) => Some(why),
+                        }
+                    }
                     _ => None,
                 };
                 let ticket = &p.launch.model_overrides.ticket;

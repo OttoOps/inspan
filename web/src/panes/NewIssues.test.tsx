@@ -1066,5 +1066,39 @@ describe("Triage pane", () => {
       await waitFor(() => expect(screen.getByRole("button", { name: "Restore 1" })).toBeInTheDocument());
       expect(outside).toHaveFocus();
     });
+
+    it("keeps an earlier unresolved dismissal error when a later dismissal of another report succeeds", async () => {
+      const { user } = await mount(issues(), async (id, step) => {
+        if (step === "dismiss" && id === "n2") throw new Error("store locked");
+        return { ok: true };
+      });
+      await user.click(within(row("n2")).getByRole("checkbox", { name: "Select widgets#22" }));
+      await user.click(screen.getByRole("button", { name: "Dismiss 1 selected report locally" }));
+      await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("widgets#22: store locked"));
+
+      await user.click(screen.getByRole("button", { name: "Clear selection" }));
+      await user.click(within(row("n3")).getByRole("checkbox", { name: "Select gizmo#7" }));
+      await user.click(screen.getByRole("button", { name: "Dismiss 1 selected report locally" }));
+      await waitFor(() => expect(screen.getByRole("button", { name: "Restore 1" })).toBeInTheDocument());
+      expect(screen.getByRole("alert")).toHaveTextContent("widgets#22: store locked");
+      expect(screen.getByRole("button", { name: "Retry failed (1)" })).toBeInTheDocument();
+    });
+
+    it("focuses the restore retry button when immediate Restore fails alongside an existing dismissal error", async () => {
+      const { user } = await mount(issues(), async (id, step) => {
+        if (step === "dismiss" && id === "n2") throw new Error("dismiss locked");
+        if (step === "restore") throw new Error("restore locked");
+        return { ok: true };
+      });
+      await user.click(within(row("n1")).getByRole("checkbox", { name: "Select widgets#21" }));
+      await user.click(within(row("n2")).getByRole("checkbox", { name: "Select widgets#22" }));
+      await user.click(screen.getByRole("button", { name: "Dismiss 2 selected reports locally" }));
+      await waitFor(() => expect(document.querySelector('.ni-batch-err[data-step="dismiss"]')).toBeInTheDocument());
+
+      const restoreBtn = screen.getByRole("button", { name: "Restore 1" });
+      restoreBtn.focus();
+      await user.keyboard("{Enter}");
+      await waitFor(() => expect(document.querySelector('.ni-batch-err[data-step="restore"] button')).toHaveFocus());
+    });
   });
 });
