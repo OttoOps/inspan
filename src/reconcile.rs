@@ -435,8 +435,10 @@ impl Wf {
             }
             self.loose_rechecked(rechecks.iter(), &read_at)?;
         }
-        if unread.is_empty() {
-            self.store.history_checked(&started)?;
+        if unread.is_empty()
+            && let Err(e) = self.store.history_checked(&started)
+        {
+            tracing::warn!("dispatch history: coverage not recorded: {e:#}");
         }
         let claims = self.store.closing_claims()?;
         for row in self.store.pr_seen_all()? {
@@ -1023,7 +1025,13 @@ impl Wf {
         };
         let targets: Vec<&str> = live_tickets.iter().filter(|(_, s)| later(&end, s)).map(|(x, _)| x.as_str()).collect();
         if merged && later(&end, since) {
-            let named: Vec<&str> = targets.iter().copied().chain(code.as_ref().map(|c| c.ticket.as_str())).collect();
+            let named: Vec<String> = targets
+                .iter()
+                .copied()
+                .chain(code.as_ref().map(|c| c.ticket.as_str()))
+                .filter_map(|x| self.board_ticket_of(x))
+                .collect();
+            let named: Vec<&str> = named.iter().map(String::as_str).collect();
             self.record_merge(&t.repo, t.number, o.ended.as_deref(), &named);
         }
         if !later(&end, since) {
@@ -1629,15 +1637,15 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
         sent.status = WaitStatus::Sent;
         sent.failures = 0;
         sent.last_error = None;
-        if !self.store.merge_wait_swap(&sent)? && !self.sentinel(Sentinel::AdvanceIgnoresSwapResult) {
-            return Ok(());
-        }
-        self.reach.hit(if queued.is_some() { ReachPoint::AdvanceEnqueued } else { ReachPoint::AdvanceMerged });
         if queued.is_none() {
             let ticket = w.thread.as_deref().and_then(|x| self.board_ticket_of(x));
             let named: Vec<&str> = ticket.iter().map(String::as_str).collect();
             self.record_merge(&t.repo, t.number, None, &named);
         }
+        if !self.store.merge_wait_swap(&sent)? && !self.sentinel(Sentinel::AdvanceIgnoresSwapResult) {
+            return Ok(());
+        }
+        self.reach.hit(if queued.is_some() { ReachPoint::AdvanceEnqueued } else { ReachPoint::AdvanceMerged });
         if queued.is_some()
             && let Some(mut seen) = self.store.pr_seen_get(&t.repo, t.number)?
         {

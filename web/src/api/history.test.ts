@@ -113,5 +113,8 @@ describe("historyMatches", () => {
     expect(historyMatches(both, done, ctx)).toBe(true);
     expect(historyMatches({ ...both, tickets: [...both.tickets].reverse() }, done, ctx)).toBe(true);
     expect(historyMatches({ ...both, tickets: [both.tickets[0]!] }, done, ctx)).toBe(false);
+    const issues = { ...both, tickets: [{ ...ticket("mcp:open", false), issue: "acme/widgets#50" }, { ...ticket("mcp:shipped", true), issue: "acme/widgets#51" }] };
+    expect(historyMatches(issues, { ...done, q: "widgets#51" }, ctx)).toBe(true);
+    expect(historyMatches(issues, { ...done, q: "widgets#50" }, ctx)).toBe(false);
   });
 });

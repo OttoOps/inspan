@@ -108,7 +108,7 @@ CREATE TABLE IF NOT EXISTS pr_events (
   PRIMARY KEY (repo, pr, event, ticket));
 CREATE TABLE IF NOT EXISTS merges_seen (
   repo TEXT NOT NULL, pr INTEGER NOT NULL, observed_at TEXT NOT NULL, merged_at TEXT,
-  tickets TEXT NOT NULL DEFAULT '[]', PRIMARY KEY (repo, pr));
+  tickets TEXT NOT NULL DEFAULT '[]', legacy INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (repo, pr));
 CREATE INDEX IF NOT EXISTS merges_seen_at ON merges_seen (observed_at);
 CREATE INDEX IF NOT EXISTS links_opened ON links (parent, json_extract(data, '$.opened'));
 CREATE TABLE IF NOT EXISTS pairing_tokens (
@@ -1737,9 +1737,9 @@ impl Store {
             tx.query_row("SELECT value FROM meta WHERE key = ?1", [MERGES_BACKFILLED], |r| r.get(0)).optional()?;
         if done.is_none() {
             tx.execute(
-                "INSERT INTO merges_seen (repo, pr, observed_at, merged_at, tickets)
+                "INSERT INTO merges_seen (repo, pr, observed_at, merged_at, tickets, legacy)
                  SELECT lower(repo), pr, MIN(at), NULL,
-                        json_group_array(DISTINCT ticket) FILTER (WHERE ticket <> ?1)
+                        json_group_array(DISTINCT ticket) FILTER (WHERE ticket <> ?1), 1
                  FROM pr_events WHERE event LIKE 'merged:%'
                  GROUP BY lower(repo), pr
                  ON CONFLICT (repo, pr) DO NOTHING",
@@ -4064,7 +4064,7 @@ impl Store {
             let tx = c.unchecked_transaction()?;
             let mut st = tx.prepare(
                 "SELECT repo, pr, observed_at, merged_at, tickets FROM merges_seen
-                 WHERE observed_at >= ?1 AND observed_at <= ?2
+                 WHERE observed_at >= ?1 AND observed_at <= ?2 AND legacy = 0
                  ORDER BY observed_at DESC, repo, pr LIMIT ?3",
             )?;
             let merges: Vec<(String, i64, String, Option<String>, String)> = st
@@ -4073,7 +4073,7 @@ impl Store {
                 })?
                 .collect::<rusqlite::Result<_>>()?;
             let merge_total: i64 = tx.query_row(
-                "SELECT COUNT(*) FROM merges_seen WHERE observed_at >= ?1 AND observed_at <= ?2",
+                "SELECT COUNT(*) FROM merges_seen WHERE observed_at >= ?1 AND observed_at <= ?2 AND legacy = 0",
                 params![from, to],
                 |r| r.get(0),
             )?;
@@ -4864,9 +4864,10 @@ impl Store {
             save(&tx, &moved)?;
             tx.execute(
                 "UPDATE merges_seen SET tickets =
-                   (SELECT json_group_array(CASE WHEN value = ?1 THEN ?2 ELSE value END) FROM json_each(merges_seen.tickets))
-                 WHERE EXISTS (SELECT 1 FROM json_each(merges_seen.tickets) WHERE value = ?1)",
-                params![old, new],
+                   (SELECT json_group_array(DISTINCT CASE WHEN value = ?1 THEN ?2 ELSE value END) FROM json_each(merges_seen.tickets))
+                 WHERE observed_at >= strftime('%Y-%m-%dT%H:%M:%SZ', ?3, ?4)
+                   AND EXISTS (SELECT 1 FROM json_each(merges_seen.tickets) WHERE value = ?1)",
+                params![old, new, at, format!("-{} minutes", crate::dispatch_history::HISTORY_WINDOW_MINS)],
             )?;
             rebound = true;
         }
@@ -9176,18 +9177,22 @@ mod tests {
         let again = Store::open(dir.path()).unwrap();
         let read = again.dispatch_history("2026-11-17T11:30:00Z", "2026-11-17T13:00:00Z", 10).unwrap();
 
-        assert_eq!(read.merge_total, 2);
-        let seen = |pr: u64, observed: &str, merged: Option<&str>, ticket: &str| MergeSeen {
-            repo: "acme/widgets".into(),
-            pr,
-            observed_at: observed.into(),
-            merged_at: merged.map(String::from),
-            tickets: vec![ticket.into()],
+        assert_eq!((read.merge_total, read.merges.len()), (0, 0), "imported rows only stop replays");
+        let rows: Vec<(String, i64, String, Option<String>, String, i64)> = again
+            .lock()
+            .prepare("SELECT repo, pr, observed_at, merged_at, tickets, legacy FROM merges_seen ORDER BY pr")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let row = |pr: i64, observed: &str, ticket: &str| {
+            ("acme/widgets".to_string(), pr, observed.to_string(), None, format!("[\"{ticket}\"]"), 1)
         };
-        assert_eq!(
-            read.merges,
-            vec![seen(8, "2026-11-17T12:02:00Z", None, "mcp:t2"), seen(7, "2026-11-17T12:01:00Z", None, "mcp:t1"),]
-        );
+        assert_eq!(rows, vec![row(7, "2026-11-17T12:01:00Z", "mcp:t1"), row(8, "2026-11-17T12:02:00Z", "mcp:t2")]);
+        assert!(!again.merge_seen("Acme/Widgets", 7, "2026-11-17T12:40:00Z", None, &["mcp:t1"]).unwrap());
+        let read = again.dispatch_history("2026-11-17T11:30:00Z", "2026-11-17T13:00:00Z", 10).unwrap();
+        assert_eq!(read.merge_total, 0, "a replay of an imported merge is not recent movement");
     }
 
     #[test]
