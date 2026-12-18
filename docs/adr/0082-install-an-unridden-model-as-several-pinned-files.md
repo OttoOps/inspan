@@ -70,6 +70,9 @@ Chosen option 1.
   after it, and inspan never passes `--batched`. Unridden's `serve` takes one
   `--shard` and keeps only the last one given, so the pin test allows a model
   at most one shard; the record, plan and checks still handle a list.
+  Decision and activity cache keys hold the API ID and the primary digest,
+  not the shard's, so a pin that changes only the shard changes the API ID
+  too.
 - **The API model id comes from the installed model.** The worker's startup
   check of `GET /v1/models`, each request's `model`, the check that an answer
   comes from that id, usage records and the activity label cache key all use
