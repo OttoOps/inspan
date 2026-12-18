@@ -4458,8 +4458,36 @@ async fn a_map_watcher_survives_offers_adoptions_drops_migrations_and_restarts()
             "stale launch offer must never bind a PROJ-1 wake to a thread joined on OTHER-9: {msgs:#?}"
         );
         assert!(
-            h.app.store.meta_get(&format!("epic_offer:{watcher}")).unwrap().is_none(),
-            "stale epic_offer meta must be cleaned up"
+            h.app.store.meta_get(&format!("flow_epic_offer:{watcher}")).unwrap().is_none(),
+            "stale flow_epic_offer meta must be cleaned up"
+        );
+    }
+
+    // T7: Stale launch offer with NO open run must not raise a run card when the thread joins OTHER-9.
+    {
+        let h = mapping(8, 2);
+        map(&h, &["PROJ-2"]);
+        child(&h, "PROJ-2", &[]);
+        let launch = h
+            .app
+            .wf
+            .launch_ticket(serde_json::from_value(json!({ "issue": format!("{BASE}/browse/{MAP}") })).unwrap())
+            .await
+            .unwrap();
+        let watcher = launch["thread"].as_str().unwrap().to_string();
+        assert!(
+            h.app.store.meta_get(&format!("flow_epic_offer:{watcher}")).unwrap().is_some(),
+            "expected pending flow_epic_offer meta before join"
+        );
+        h.wf(&watcher, "join", json!({ "parent": BOARD, "label": "OTHER-9", "role": "ticket", "issue": "OTHER-9" }))
+            .await;
+        assert!(
+            h.app.wf.cards().unwrap().iter().all(|c| c.ticket.as_deref() != Some(watcher.as_str())),
+            "stale offer with no open run must not raise a PROJ-1 card on a thread joined on OTHER-9"
+        );
+        assert!(
+            h.app.store.meta_get(&format!("flow_epic_offer:{watcher}")).unwrap().is_none(),
+            "stale flow_epic_offer meta must be deleted"
         );
     }
 
@@ -4549,10 +4577,22 @@ async fn a_map_watcher_survives_offers_adoptions_drops_migrations_and_restarts()
                     "opened": "2026-12-18T00:00:00Z", "lastUp": "2026-12-18T00:00:00Z",
                     "nudges": 0, "escalated": false, "reported": [], "unread": [],
                     "closed": false, "binding": binding,
-                    "identity": {"issue": issue}
+                    "issue": issue
                 })
                 .to_string()
             };
+            conn.execute(
+                "INSERT INTO flow_runs (seq, data) VALUES (1, ?1)",
+                rusqlite::params![
+                    json!({
+                        "target": {"kind": "map", "site": SITE, "key": MAP},
+                        "slots": 1, "state": "active",
+                        "startedAt": "2026-12-18T00:00:00Z", "updatedAt": "2026-12-18T00:00:00Z"
+                    })
+                    .to_string()
+                ],
+            )
+            .unwrap();
             conn.execute(
                 "INSERT INTO links (child, parent, closed, data) VALUES (?1, ?2, 0, ?3)",
                 rusqlite::params!["t-match", BOARD, link_json("t-match", MAP, &format!("{BASE}/browse/{MAP}"), 3)],
@@ -4561,6 +4601,11 @@ async fn a_map_watcher_survives_offers_adoptions_drops_migrations_and_restarts()
             conn.execute(
                 "INSERT INTO links (child, parent, closed, data) VALUES (?1, ?2, 0, ?3)",
                 rusqlite::params!["t-moved", BOARD, link_json("t-moved", "OTHER-9", "OTHER-9", 2)],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO links (child, parent, closed, data) VALUES (?1, ?2, 0, ?3)",
+                rusqlite::params!["t-bare", BOARD, link_json("t-bare", MAP, MAP, 4)],
             )
             .unwrap();
             conn.execute(
@@ -4586,8 +4631,18 @@ async fn a_map_watcher_survives_offers_adoptions_drops_migrations_and_restarts()
             conn.execute(
                 "INSERT INTO outbox (to_id, text, handle, queued, allow_closed) VALUES (?1, ?2, ?3, ?4, 0)",
                 rusqlite::params![
+                    "t-bare",
+                    "[inspan reply from=board msg=m4]\nFlow run run-1 started for Jira map PROJ-1 over 1 child: PROJ-2.",
+                    "m4",
+                    "2026-12-18T00:01:00Z"
+                ],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO outbox (to_id, text, handle, queued, allow_closed) VALUES (?1, ?2, ?3, ?4, 0)",
+                rusqlite::params![
                     "t-moved",
-                    "[inspan reply from=board msg=m3]\nNormal non-map reply.",
+                    "[inspan reply from=worker-1 msg=m3]\nPlease check notes for Jira map PROJ-1 before merging.",
                     "m3",
                     "2026-12-18T00:01:00Z"
                 ],
@@ -4596,11 +4651,92 @@ async fn a_map_watcher_survives_offers_adoptions_drops_migrations_and_restarts()
         }
         let store = inspan::store::Store::open(dir.path()).unwrap();
         let rows = store.outbox_all().unwrap();
-        assert_eq!(rows.len(), 2, "mismatched legacy map wake must be deleted: {rows:#?}");
+        assert_eq!(
+            rows.len(),
+            2,
+            "mismatched and unverified-site legacy map wakes must be deleted, ordinary reply kept: {rows:#?}"
+        );
         assert_eq!(rows[0].handle, "m1");
         assert_eq!(rows[0].target_binding, Some(3));
+        assert!(rows[0].client_request_id.is_some(), "migrated map wake must receive a persisted clientRequestId");
         assert_eq!(rows[1].handle, "m3");
         assert_eq!(rows[1].target_binding, None);
+    }
+
+    // T4: Usage-limit move (Store::rebind) moving a held terminal wake to a fork does not duplicate on recovery.
+    {
+        let h = mapping(8, 2);
+        map(&h, &["PROJ-2"]);
+        child(&h, "PROJ-2", &[]);
+        open_ticket(&h, "t-t4-old", MAP).await;
+        h.tick(1).await;
+        let p = preview(&h, MAP).await;
+        result(&start(&h, MAP, &p["membership"]).await);
+        h.fake.update("t-t4-old", json!({ "status": "running" }));
+        h.app.wf.run_set("run-1", RunAction::Cancel).await.unwrap();
+        assert_eq!(h.app.store.outbox_all().unwrap().iter().filter(|o| o.map_terminal_seq == Some(1)).count(), 1);
+        // Simulate Store::rebind (usage-limit move) from t-t4-old -> t-t4-fork while terminal wake is held.
+        h.fake.put(inspan::fake::thread("t-t4-fork", "running", "2026-12-01T00:00:00Z"));
+        let rebind = inspan::store::Rebind {
+            old: "t-t4-old",
+            new: "t-t4-fork",
+            link: None,
+            board: BOARD,
+            pick: 0,
+            card: None,
+            summary: "moved",
+            at: "2026-12-18T00:05:00Z",
+        };
+        assert!(h.app.store.rebind(&rebind).unwrap());
+        // Recovery runs while the moved terminal row is still held in outbox -> must NOT enqueue a duplicate!
+        h.app.wf.board_tick().await.unwrap();
+        assert_eq!(
+            h.app.store.outbox_all().unwrap().iter().filter(|o| o.map_terminal_seq == Some(1)).count(),
+            1,
+            "usage-limit move must not duplicate held terminal map report: {:#?}",
+            h.app.store.outbox_all().unwrap()
+        );
+    }
+
+    // T2: Spent-card "No flow run" reply enters outbox bound with clientRequestId and drops on rejoin.
+    {
+        let h = mapping(8, 2);
+        map(&h, &["PROJ-2"]);
+        child(&h, "PROJ-2", &[]);
+        let launch = h
+            .app
+            .wf
+            .launch_ticket(serde_json::from_value(json!({ "issue": format!("{BASE}/browse/{MAP}") })).unwrap())
+            .await
+            .unwrap();
+        let watcher = launch["thread"].as_str().unwrap().to_string();
+        h.wf(
+            &watcher,
+            "join",
+            json!({ "parent": BOARD, "label": MAP, "role": "ticket", "issue": format!("{BASE}/browse/{MAP}") }),
+        )
+        .await;
+        h.tick(1).await;
+        h.fake.update(&watcher, json!({ "status": "running" }));
+        // Complete PROJ-2 in Jira so the map offer card is spent; next flow pass closes it and queues bound wake.
+        put(&h, "PROJ-2", &child_text(&[]), true);
+        h.app.wf.flow_next().await.unwrap();
+        let held = h.app.store.outbox_all().unwrap();
+        assert!(
+            held.iter().any(|o| o.to == watcher && o.target_binding.is_some() && o.client_request_id.is_some()),
+            "spent-card reply must be queued with target_binding and client_request_id: {held:#?}"
+        );
+        // Rejoin watcher on OTHER-9 before delivery -> held spent-card wake is dropped on flush.
+        h.wf(&watcher, "join", json!({ "parent": BOARD, "label": "OTHER-9", "role": "ticket", "issue": "OTHER-9" }))
+            .await;
+        h.fake.update(&watcher, json!({ "status": "idle" }));
+        h.tick(1).await;
+        assert!(
+            watcher_msgs(&h, &watcher).iter().all(|m| !m.contains("No flow run for Jira map PROJ-1")),
+            "held spent-card reply must drop after rejoin: {:#?}",
+            watcher_msgs(&h, &watcher)
+        );
+        assert!(h.app.store.outbox_all().unwrap().is_empty());
     }
 
     // R6 + R7: Cancel with fresh full read keeps outside ambiguous references; cancel with stale ticket_epoch

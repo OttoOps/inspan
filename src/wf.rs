@@ -1734,7 +1734,8 @@ impl Wf {
                 } else {
                     None
                 };
-                let (guard, dispatch) = self.lock_recipient(&pre.parent).await?;
+                let lock_target = if pre.parent == BOARD { me } else { &pre.parent };
+                let (guard, dispatch) = self.lock_recipient(lock_target).await?;
                 let routing = self.store.lock_routing().await?;
                 let current = link()?;
                 if current.binding != pre.binding {
@@ -2546,7 +2547,7 @@ impl Wf {
         Ok(json!({"parent": parent, "children": children}))
     }
 
-    async fn lock_recipient(
+    pub(crate) async fn lock_recipient(
         &self,
         to: &str,
     ) -> Result<(tokio::sync::MutexGuard<'_, ()>, Option<crate::store::DispatchGuard>)> {

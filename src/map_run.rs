@@ -568,9 +568,10 @@ pub(crate) fn map_finished_body(
         lines.push(note);
     }
     lines.push(
-        "As the map's watcher, follow the inspan-ticket skill's \"Jira map runs\" section: keep the map open until \
-         every child has an outcome someone accounted for, follow the tracker's approvals for any Jira comment, \
-         transition or close (never substitute a GitHub close for a Jira transition), and hand off once done."
+        "As the map's watcher, check wf.flow.runs() first (in case a later run started while this notice waited) and \
+         follow the inspan-ticket skill's \"Jira map runs\" section: keep the map open until every child has an \
+         outcome someone accounted for, follow the tracker's approvals for any Jira comment, transition or close \
+         (never substitute a GitHub close for a Jira transition), and hand off once done."
             .to_string(),
     );
     lines.join("\n")
@@ -601,9 +602,10 @@ pub(crate) fn map_cancelled_body(
         lines.push(note);
     }
     lines.push(
-        "As the map's watcher, ask the user how to go on with the map's remaining children, as the inspan-ticket \
-         skill's \"Jira map runs\" section says. Keep the map open until every child has an accounted-for outcome, \
-         and follow the tracker's approvals for any Jira writes."
+        "As the map's watcher, check wf.flow.runs() first (in case a later run started while this notice waited), \
+         then ask the user how to go on with the map's remaining children as the inspan-ticket skill's \"Jira map \
+         runs\" section says. Keep the map open until every child has an accounted-for outcome, and follow the \
+         tracker's approvals for any Jira writes."
             .to_string(),
     );
     lines.join("\n")
@@ -1675,17 +1677,18 @@ impl Wf {
         out
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn deliver_map_decisions(
         &self,
         run: &FlowRun,
         map: &JiraRef,
         decisions: &[MapDecision],
         resolved: &[String],
+        expected_ticket: u64,
         expected_generation: Option<u64>,
         require_still_failed: bool,
     ) -> Result<()> {
         let expected_control = run.control_epoch;
-        let expected_ticket = run.ticket_epoch;
         let expected_approvals = run.approvals;
         let now = self.now();
         let reply_cap = self.config().reply_cap;
@@ -1834,8 +1837,6 @@ impl Wf {
                     .iter()
                     .filter_map(|(to, b)| b.map(|binding| format!("{to}#{binding}")))
                     .collect();
-                let before_enqueued = latest.map_terminal_enqueued.clone();
-                latest.map_terminal_enqueued.retain(|k| pending_keys.contains(k));
                 let watchers = self.live_map_watchers(ctx.open_links, map);
                 let replacement: Option<MapReplacement> = ctx.later_runs.iter().find_map(|(lseq, lraw)| {
                     let mut r: FlowRun = serde_json::from_str(lraw).ok()?;
@@ -1874,7 +1875,7 @@ impl Wf {
                 let mut tells: Vec<MapTell> = Vec::new();
                 for l in watchers {
                     let wk = Self::watcher_binding_key(l);
-                    if latest.map_terminal_enqueued.contains(&wk) {
+                    if pending_keys.contains(&wk) {
                         continue;
                     }
                     tells.push(MapTell {
@@ -1883,14 +1884,11 @@ impl Wf {
                         body: body.clone(),
                         map_terminal_seq: Some(seq),
                     });
-                    latest.map_terminal_enqueued.push(wk);
                 }
-                let mutated = latest.map_terminal_enqueued != before_enqueued;
-                if tells.is_empty() && !mutated {
+                if tells.is_empty() {
                     return Ok(card_note.map(|_| (None, Vec::new())));
                 }
-                let next_data = mutated.then(|| serde_json::to_string(&latest)).transpose()?;
-                Ok(Some((next_data, tells)))
+                Ok(Some((None, tells)))
             },
         )?;
         if changed {
@@ -1947,7 +1945,7 @@ impl Wf {
                     })
                 })
                 .collect();
-            self.deliver_map_decisions(&run, &map, &decisions, &[], None, true).await?;
+            self.deliver_map_decisions(&run, &map, &decisions, &[], run.ticket_epoch, None, true).await?;
         }
         Ok(())
     }
@@ -1973,7 +1971,8 @@ impl Wf {
         let (plan, _) = self.plan_map_in(graph, Some(&run), run.slots, 0, &snapshot, serialize);
         let (decisions, resolved) =
             collect_map_decisions(&run, &map, graph, &plan, &ticketed, &open_jira_reqs, |_| false);
-        self.deliver_map_decisions(&run, &map, &decisions, &resolved, expected_generation, false).await
+        self.deliver_map_decisions(&run, &map, &decisions, &resolved, run.ticket_epoch, expected_generation, false)
+            .await
     }
 
     async fn tell_map_started(&self, run: &FlowRun, reused: bool) -> Result<Vec<String>> {
@@ -2170,7 +2169,6 @@ impl Wf {
             map_outcomes: Vec::new(),
             map_excluded: Vec::new(),
             map_removed: Vec::new(),
-            map_terminal_enqueued: Vec::new(),
             slots,
             state: RunState::Active,
             started_at: now.clone(),
@@ -2539,7 +2537,8 @@ impl Wf {
                     read.fresh_for_stall(run, id)
                 });
             let expected_gen = (read.generation > 0).then_some(read.generation);
-            self.deliver_map_decisions(run, &map, &decisions, &resolved, expected_gen, false).await?;
+            self.deliver_map_decisions(run, &map, &decisions, &resolved, read.ticket_epoch, expected_gen, false)
+                .await?;
             room = room.saturating_sub(plan.start.len());
             used += plan.start.len();
             if !plan.start.is_empty() {
@@ -3495,6 +3494,7 @@ impl Wf {
                     }
                     m.dropped = true;
                     m.failed = None;
+                    latest.ticket_epoch = latest.ticket_epoch.saturating_add(1);
                     let nk = notice_key(&member_id);
                     for by_child in latest.map_notices.values_mut() {
                         by_child.remove(&nk);
@@ -3516,7 +3516,7 @@ impl Wf {
         self.flow_event(&format!("Flow run {} {word} {}", run.id(), member.key));
         let mut out = json!({"run": run.summary(), "child": member.key});
         if run.state == RunState::Active {
-            if self.refreshed_maps().iter().all(|r| r.seq != run.seq) {
+            if self.refreshed_maps().iter().all(|r| r.seq != run.seq || r.ticket_epoch != run.ticket_epoch) {
                 self.refresh_map_run(run.seq).await;
             }
             let pick = match Box::pin(self.flow_pick(None)).await {
