@@ -6,9 +6,9 @@ import { useBoardFilter } from "./FilterProvider";
 export function useNeedsTally(): Tally | null {
   const a = useAttention();
   const f = useBoardFilter();
-  const refused = useBoard((s) => s.notices.filter((n) => n.tone === "fail").length);
+  const notices = useBoard((s) => s.notices.filter((n) => n.tone === "fail").length);
   const live = useBoard((s) => s.connection === "live");
-  return useMemo(() => (a ? tallyOf(a, f.card, { refused, live }) : null), [a, f, refused, live]);
+  return useMemo(() => (a ? tallyOf(a, f.card, { notices, live }) : null), [a, f, notices, live]);
 }
 
 export function useNeedsYouCount(): number {

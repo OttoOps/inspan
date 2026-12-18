@@ -35,7 +35,7 @@ import { focusStop } from "../layout/rowNav";
 import { ROOM_EVENT, layoutTop } from "../layout/stackedDispatch";
 import { usePaneSlot } from "../layout/paneSlot";
 import { singleKey } from "../shell/keys";
-import { useAttention } from "./attention";
+import { targetOf, useAttention } from "./attention";
 import { fromLocalInput, localInput, READY_WHEN_MAX, snoozePresets, tomorrowAt, tooLong, useSnoozeSplit, wakeAt, wakeText } from "./snooze";
 import { DictBox, MicButton, useDictSlot, useDictSlots, useOptionalDictation, useOptionalDictSnapshot } from "../voice/Voice";
 
@@ -1658,10 +1658,11 @@ function SnoozedGroup({ cards, now, announce, onBack }: { cards: readonly Placed
             const t = tileText(card, parsed, tree ? ticketTitle(ticketOf(card, tree)) : "");
             const ask = (isMergeGate(card) ? parsed.ask : "") || (t.heading ? t.rest : t.lead === card.id ? "" : t.lead) || parsed.ask;
             const until = wakeAt(card);
+            const target = targetOf(card);
             return (
               <li key={key} className="nc-snz" tabIndex={-1} data-card={card.id} data-key={key}>
                 <span className="nc-snz-what">
-                  <span className="nc-snz-key">{card.label ?? card.id}</span>
+                  <span className="nc-snz-key">{target}</span>
                   {t.heading ? <span className="nc-snz-title">{untok(t.heading)}</span> : null}
                 </span>
                 {ask ? <span className="nc-snz-ask">{untok(ask)}</span> : null}
@@ -1671,7 +1672,7 @@ function SnoozedGroup({ cards, now, announce, onBack }: { cards: readonly Placed
                     Wakes {wakeText(until, Math.max(now, Date.now()))}
                   </span>
                 ) : null}
-                <button type="button" className="nc-btn nc-snz-wake" aria-label={`Wake ${name} now`} aria-disabled={waking.has(key) ? "true" : undefined} onClick={() => wake(card)}>
+                <button type="button" className="nc-btn nc-snz-wake" aria-label={`Wake ${name} now${target !== (card.label ?? card.id) ? `, for ${target}` : ""}`} aria-disabled={waking.has(key) ? "true" : undefined} onClick={() => wake(card)}>
                   Wake now
                 </button>
                 {stuck.has(key) ? (

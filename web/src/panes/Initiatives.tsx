@@ -17,7 +17,8 @@ import { isInspected, useInspector, type InspectTarget } from "./inspect";
 import { usePaneHold } from "./liveEdge";
 import { Mark } from "./Mark";
 import { age, FlowIndex, shortRef } from "./needs";
-import { minsText } from "./tickets";
+import { visibleAttention } from "./attention";
+import { dispatchOf, healthCtx, minsText } from "./tickets";
 import { useDispatch } from "./useDispatch";
 import "./initiatives.css";
 
@@ -40,7 +41,7 @@ function useInitRows(now: number): InitView | null {
   return useMemo(() => {
     if (!view) return null;
     const { board, fx, d } = view;
-    const ctx = { fx, cards: d.attention.due, stallThresholdMins: board.stallThresholdMins, now: view.now };
+    const ctx = healthCtx(d, fx, board.stallThresholdMins, view.now);
     const all = initRows(d, ctx);
     const read = offline === null ? view.now : Math.min(view.now, offline);
     const t3Down = board.service?.t3?.connected === false;
@@ -52,7 +53,9 @@ function useInitRows(now: number): InitView | null {
       const g = groups.get(id);
       return !!g && filter.group(g);
     };
-    return { rows: all.filter((x) => hit(x.id)), all, inv: inv.filter((x) => hit(x.init)), asOf, t3Down, filter };
+    const seen = dispatchOf(board.tree, board.cards, fx, { stallThresholdMins: board.stallThresholdMins, now: view.now, attention: visibleAttention(d.attention, filter.card) });
+    const rows = initRows(seen, healthCtx(seen, fx, board.stallThresholdMins, view.now));
+    return { rows: rows.filter((x) => hit(x.id)), all, inv: inv.filter((x) => hit(x.init)), asOf, t3Down, filter };
   }, [view, now, offline, graph, graphStale, filter]);
 }
 

@@ -412,6 +412,7 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
           </span>
         ) : null}
         {pill ? <Mark state={pill[0]} word={pill[1]} pill /> : null}
+        {r.snoozed.length && pill?.[1] !== "Snoozed" ? <Mark state="wait" word="Snoozed" pill /> : null}
         {act ? (
           <span className="ix-activity" data-activity={act.code} title={`Current activity: ${act.label}`}>
             {act.label}

@@ -8,10 +8,10 @@ import {
   AD_HOC,
   healthOf,
   looseReports,
+  liveRow,
   minsText,
   ownState,
   sinceMins,
-  ticketLive,
   type Dispatch,
   type Health,
   type HealthContext,
@@ -394,11 +394,12 @@ interface Signal {
   w: TreeWorker | null;
 }
 
-function signalOf(r: TicketRow, down: () => number, ctx: InvContext): Signal | null {
-  const asks = (r.cards.length ? r.cards : looseReports(r.t, ctx.cards)).filter((c) => !c.resolved && !c.escalation?.recovered);
+function signalOf(r: TicketRow, down: () => number, ctx: InvContext, open: readonly PlacedCard[]): Signal | null {
+  const own = [...r.cards, ...r.pending, ...r.snoozed];
+  const asks = (own.length ? own : looseReports(r.t, open)).filter((c) => !c.resolved && !c.escalation?.recovered);
   const f = failureOf(r.t);
   if (f) {
-    const mine = [...asks, ...r.snoozed].filter((c) => (f.w ? c.worker?.thread === f.w.thread : true));
+    const mine = asks.filter((c) => (f.w ? c.worker?.thread === f.w.thread : true));
     const ask = mine.find((c) => FAIL_KINDS.has(c.kind) || c.kind === "report") ?? mine[0] ?? null;
     return { ...f, mins: f.w ? minsSince(f.w.upAt, ctx.now) : sinceMins(r.t, ctx.now), ask };
   }
@@ -425,7 +426,7 @@ export function investigations(d: Dispatch, ctx: InvContext): Investigation[] {
     for (const r of g.rows) {
       let down: ReturnType<typeof downstream> | null = null;
       const impact = () => (down ??= downstream(g, [r], ctx));
-      const sig = signalOf(r, () => impact().holds, ctx);
+      const sig = signalOf(r, () => impact().holds, ctx, d.attention.open);
       if (!sig) continue;
       used.add(r.key);
       out.push({
@@ -445,9 +446,9 @@ export function investigations(d: Dispatch, ctx: InvContext): Investigation[] {
         trace: impact().trace,
       });
     }
-    if (ctx.t3Down || g.rows.some((r) => !r.watcher && ticketLive(r.t))) continue;
+    if (ctx.t3Down || g.rows.some((r) => !r.watcher && liveRow(r))) continue;
     const quiet = g.rows
-      .filter((r) => !r.watcher && !used.has(r.key) && !r.cards.length && !r.snoozed.length && r.st === "idle" && !unread(r.t) && !expectedWait(r.t))
+      .filter((r) => !r.watcher && !used.has(r.key) && !r.cards.length && !r.pending.length && !r.snoozed.length && r.st === "idle" && !unread(r.t) && !expectedWait(r.t))
       .map((r) => [r, sinceMins(r.t, ctx.now)] as const)
       .filter((x): x is readonly [TicketRow, number] => x[1] !== null);
     if (!quiet.length) continue;

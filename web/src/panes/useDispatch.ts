@@ -1,9 +1,8 @@
 import { useMemo } from "react";
 import type { BoardState } from "../api/generated/BoardState";
 import { useBoardFilter, type BoardFilter } from "../filter/FilterProvider";
-import { cardKey } from "../api/board";
-import { useBoard } from "../store/react";
-import { useHeldReplies, useWakeClock } from "./attention";
+import { useBoard, useBoardStore } from "../store/react";
+import { sharedAttention, useHeldReplies, useWakeClock, visibleAttention } from "./attention";
 import { FlowIndex } from "./needs";
 import { dispatchOf, type Dispatch } from "./tickets";
 
@@ -24,13 +23,15 @@ export function useDispatch(now: number): DispatchView | null {
   const flow = useBoard((s) => s.flow.data);
   const flowOn = board?.flow === true;
   const fx = useMemo(() => new FlowIndex(flowOn ? flow : null), [flow, flowOn]);
-  const clock = useWakeClock(board?.cards);
+  const store = useBoardStore();
+  const clock = useWakeClock();
   const held = useHeldReplies();
-  const at = Math.max(now, clock);
+  const t = Math.max(now, clock);
   return useMemo(() => {
     if (!board) return null;
-    return { board, fx, now: at, d: dispatchOf(board.tree, board.cards, fx, { stallThresholdMins: board.stallThresholdMins, now: at, held }) };
-  }, [board, fx, at, held]);
+    const attention = sharedAttention(store, board.cards, clock, held);
+    return { board, fx, now: t, d: dispatchOf(board.tree, board.cards, fx, { stallThresholdMins: board.stallThresholdMins, now: t, attention }) };
+  }, [store, board, fx, t, clock, held]);
 }
 
 export function useShownDispatch(now: number): ShownDispatch | null {
@@ -40,7 +41,7 @@ export function useShownDispatch(now: number): ShownDispatch | null {
     if (!view) return null;
     const { board, fx, d, now: at } = view;
     const shown = filter.on
-      ? dispatchOf(board.tree, board.cards, fx, { stallThresholdMins: board.stallThresholdMins, now: at, keep: filter.ticket, held: d.attention.pending.length ? new Set(d.attention.pending.map(cardKey)) : undefined })
+      ? dispatchOf(board.tree, board.cards, fx, { stallThresholdMins: board.stallThresholdMins, now: at, keep: filter.ticket, attention: visibleAttention(d.attention, filter.card) })
       : d;
     return { ...view, shown, filter };
   }, [view, filter]);
