@@ -1342,6 +1342,12 @@ async fn a_failed_record_write_puts_every_moved_file_back() {
     assert_eq!(std::fs::read(f.cached(&f.pair)).unwrap(), f.pair);
     assert_eq!(std::fs::read(f.cached(&f.engram)).unwrap(), f.engram);
 
+    std::fs::write(f.pair_file(), &f.pair).unwrap();
+    let job = f.install("pair").await;
+    assert_eq!(job.stage, JobStage::Failed, "{job:?}");
+    assert_eq!(std::fs::read(f.pair_file()).unwrap(), f.pair, "a verified copy already in place stays there");
+    assert!(!f.engram_file().exists() && f.cached(&f.engram).exists());
+
     std::fs::remove_dir(&staged).unwrap();
     let fetched = f.downloads();
     assert_eq!(f.install("pair").await.stage, JobStage::Done);
@@ -1433,6 +1439,16 @@ async fn models_that_share_a_shard_keep_it_until_the_last_one_goes() {
     let rec = f.record();
     assert_eq!(rec["models"]["twin"]["shards"][0]["file"], rec["models"]["pair"]["shards"][0]["file"]);
     assert!(f.manager.status().await.models.iter().any(|m| m.id == "pair" && m.installed), "pair still verifies");
+
+    std::fs::remove_file(f.engram_file()).unwrap();
+    let fetched = f.downloads();
+    both.install("twin").await.unwrap();
+    assert_eq!(both.wait().await.unwrap().stage, JobStage::Done);
+    assert_eq!(f.fetched()[fetched..], ["/pair-engram.gguf_file"], "repairing twin fetches only the shard");
+    let status = both.status().await;
+    let installed: Vec<&str> = status.models.iter().filter(|m| m.installed).map(|m| m.id.as_str()).collect();
+    assert_eq!(installed, ["pair", "twin"], "the repair restores pair too");
+    assert_eq!(f.record()["active"], "pair", "pair stays the active model");
 
     both.remove_model("pair").await.unwrap();
     assert!(!f.pair_file().exists());

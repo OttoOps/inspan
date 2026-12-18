@@ -354,10 +354,10 @@ export function Unridden({ active, local, pollMs = 1000 }: UnriddenProps) {
               <dd className={short(m, status.free) ? "bad" : undefined}>{room(m, status.free)}</dd>
               <dt>Hardware</dt>
               <dd>{m.hardware}</dd>
-              {memoryLine(m, status.memory) ? (
+              {memoryLine(m, status.memory, status.platform) ? (
                 <>
                   <dt>Memory</dt>
-                  <dd className={m.refused ? "bad" : undefined}>{memoryLine(m, status.memory)}</dd>
+                  <dd className={m.refused ? "bad" : undefined}>{memoryLine(m, status.memory, status.platform)}</dd>
                 </>
               ) : null}
               <dt>License</dt>

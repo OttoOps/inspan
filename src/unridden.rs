@@ -462,6 +462,16 @@ impl ModelRecord {
     fn names(&self, file: &str) -> bool {
         self.file == file || self.shards.iter().any(|s| s.file == file)
     }
+
+    /// Takes the stamp of a file inspan has just put in place, wherever this record names the same file and digest.
+    fn restamp(&mut self, placed: &FileRecord) {
+        if self.file == placed.file && self.sha256 == placed.sha256 {
+            self.stamp = placed.stamp.clone();
+        }
+        for s in self.shards.iter_mut().filter(|s| s.file == placed.file && s.sha256 == placed.sha256) {
+            s.stamp = placed.stamp.clone();
+        }
+    }
 }
 
 fn unique_models<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<String, ModelRecord>, D::Error> {
@@ -1529,15 +1539,20 @@ impl Manager {
         Ok(())
     }
 
-    async fn clear_way(&self, job: &Job, rec: &Record, name: &str, a: &Artifact) -> Result<(), Stop> {
+    /// Checks that `name` in the models folder is free for `a`: empty, a file inspan wrote, or a file that already
+    /// holds `a`. Answers true for the last, which stays where it is.
+    async fn clear_way(&self, job: &Job, rec: &Record, name: &str, a: &Artifact) -> Result<bool, Stop> {
         let to = self.model_path(name);
         match std::fs::symlink_metadata(&to) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
             Err(e) => return Err(anyhow::Error::from(e).context(format!("reading {}", to.display())).into()),
             Ok(_) => {}
         }
-        if self.written(rec, &to) || holds(job, &to, a.size, &a.sha256).await? {
-            return Ok(());
+        if self.written(rec, &to) {
+            return Ok(false);
+        }
+        if holds(job, &to, a.size, &a.sha256).await? {
+            return Ok(true);
         }
         Err(Stop::Failed(anyhow!(
             "{} is in the way, and inspan did not put it there. Move it elsewhere and install again.",
@@ -1572,7 +1587,12 @@ impl Manager {
         let mut moved = Vec::new();
         if plan.fetch_model {
             match self.place(job, &rec, plan, files, &mut moved).await {
-                Ok(record) => old_model = rec.models.insert(plan.model.id.clone(), record),
+                Ok(record) => {
+                    for placed in record.files() {
+                        rec.models.values_mut().for_each(|m| m.restamp(&placed));
+                    }
+                    old_model = rec.models.insert(plan.model.id.clone(), record);
+                }
                 Err(e) => {
                     undo(&moved);
                     return Err(e);
@@ -1605,7 +1625,7 @@ impl Manager {
         rec: &Record,
         plan: &Plan,
         files: &BTreeMap<String, PathBuf>,
-        moved: &mut Vec<(PathBuf, PathBuf)>,
+        moved: &mut Vec<Moved>,
     ) -> Result<ModelRecord, Stop> {
         std::fs::create_dir_all(self.root.join(MODELS)).context("creating the models folder")?;
         let mut placed = Vec::new();
@@ -1619,10 +1639,19 @@ impl Manager {
             if job.cancelled() {
                 return Err(Stop::Cancelled);
             }
-            self.clear_way(job, rec, &f.name, a).await?;
-            std::fs::rename(from, &to).with_context(|| format!("moving {} to {}", a.id, to.display()))?;
-            moved.push((to.clone(), from.clone()));
-            placed.push(FileRecord { file: f.name.clone(), sha256: a.sha256.clone(), size: a.size, stamp: stamp(&to) });
+            if self.clear_way(job, rec, &f.name, a).await? {
+                let _ = std::fs::remove_file(from);
+            } else {
+                std::fs::rename(from, &to).with_context(|| format!("moving {} to {}", a.id, to.display()))?;
+                moved.push(Moved { to: to.clone(), from: from.clone(), stamp: stamp(&to) });
+            }
+            let placed_stamp = stamp(&to);
+            placed.push(FileRecord {
+                file: f.name.clone(),
+                sha256: a.sha256.clone(),
+                size: a.size,
+                stamp: placed_stamp,
+            });
         }
         Ok(ModelRecord::of(placed))
     }
@@ -1794,10 +1823,20 @@ fn disk_name(file: &str, a: &Artifact) -> String {
     format!("{}-{file}", &a.sha256[..12])
 }
 
+/// A file an install moved into the models folder: where it went, where it came from, and its stamp once there.
+struct Moved {
+    to: PathBuf,
+    from: PathBuf,
+    stamp: Option<String>,
+}
+
 /// Puts back every file an install moved, newest first, so a failed commit leaves the models folder as it found it.
-fn undo(moved: &[(PathBuf, PathBuf)]) {
-    for (to, from) in moved.iter().rev() {
-        let _ = std::fs::rename(to, from);
+/// A file someone replaced since the move is no longer the one inspan put there, so it stays where it is.
+fn undo(moved: &[Moved]) {
+    for m in moved.iter().rev() {
+        if identity(&m.stamp).is_some() && identity(&stamp(&m.to)) == identity(&m.stamp) {
+            let _ = std::fs::rename(&m.to, &m.from);
+        }
     }
 }
 
@@ -2039,6 +2078,26 @@ fn gigabytes(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn undo_puts_back_only_the_files_inspan_moved_and_leaves_a_replacement_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let moved: Vec<Moved> = ["primary", "shard"]
+            .iter()
+            .map(|name| {
+                let to = dir.path().join(name);
+                std::fs::write(&to, b"pinned").unwrap();
+                Moved { stamp: stamp(&to), to, from: dir.path().join(format!("{name}.cached")) }
+            })
+            .collect();
+        let replacement = dir.path().join("replacement");
+        std::fs::write(&replacement, b"the user's own file").unwrap();
+        std::fs::rename(&replacement, &moved[0].to).unwrap();
+        undo(&moved);
+        assert_eq!(std::fs::read(&moved[0].to).unwrap(), b"the user's own file");
+        assert!(!moved[0].from.exists(), "a replaced file never goes to the cache, where a retry could delete it");
+        assert!(!moved[1].to.exists() && std::fs::read(&moved[1].from).unwrap() == b"pinned");
+    }
 
     #[test]
     fn only_an_x86_64_libgomp_counts() {

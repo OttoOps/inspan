@@ -590,6 +590,7 @@ describe("Unridden settings", () => {
       shards: ["pair-engram.gguf_file"],
       size: 41_000_000_000,
       required: 41_500_000_000,
+      memory: 21_000_000_000,
       downloads: [
         { id: "model-pair", url: "https://models.example/pair.gguf", size: 20_000_000_000, license: "Apache-2.0" },
         { id: "model-pair-engram", url: "https://models.example/pair-engram.gguf_file", size: 21_000_000_000, license: "Apache-2.0" },
@@ -605,6 +606,7 @@ describe("Unridden settings", () => {
     expect(c.getByText(/Pinned files to download \(2\)/)).toBeInTheDocument();
     expect(c.getByText(/model-pair-engram, 21\.0 GB, Apache-2\.0/)).toBeInTheDocument();
     expect(within(card("Gemma 4 E4B")).queryByText("Files")).toBeNull();
+    expect(c.getByText(/Leave about 20 GiB of host memory free for the shard files the worker keeps there/)).toBeVisible();
 
     const kept = installed("pair");
     kept.models = [model("e4b", { installed: true, downloads: [] }), { ...pair, installed: true, active: true, required: 0, downloads: [] }];

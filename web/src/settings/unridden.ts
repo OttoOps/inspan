@@ -77,9 +77,13 @@ export function refusalHint(refused: string): string {
 
 const GIB = 2 ** 30;
 
-export function memoryLine(m: UnriddenModel, total: number | null): string | null {
+export function memoryLine(m: UnriddenModel, total: number | null, platform: string): string | null {
   if (m.memory === null) return null;
-  const need = `Leave about ${Math.ceil(m.memory / GIB)} GiB free while it runs at the default context`;
+  const gib = Math.ceil(m.memory / GIB);
+  const need =
+    m.shards.length > 0 && !platform.startsWith("macos")
+      ? `Leave about ${gib} GiB of host memory free for the shard files the worker keeps there`
+      : `Leave about ${gib} GiB free while it runs at the default context`;
   return total === null ? `${need}.` : `${need}. This machine has ${Math.floor(total / GIB)} GiB.`;
 }
 
