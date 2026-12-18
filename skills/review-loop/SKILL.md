@@ -312,12 +312,23 @@ async () => wf.reviewDuplicates({ repo: "<owner/name>", pr: <n>, findings: [/* e
 
 Pass `branch` in place of `pr` before the PR opens. Pass every finding from
 every reviewer and every round in the ledger, each with `reviewer`, `round`,
-`id`, `severity`, `evidence` (`reproduced` or `read`), `path`, `line`,
-`blob` (`git rev-parse <reviewed commit>:<path>`), `claim`, `trigger` (its
-"When it shows") and `ref`, and `clipped: true` for any text you cut. It is
-off unless the user turned it on for the repository. `status: "off"` or
+`id`, `severity`, `evidence` (`reproduced` or `read`), `claim`, `trigger`
+(its "When it shows") and `ref`, and `clipped: true` for any text you cut.
+Add `path` (relative to the repository root), `line` and `blob` when the
+finding names a place: `blob` is `git hash-object <path>` of the file as
+that round's reviewer read it, recorded when the round starts, so it holds
+for uncommitted and untracked files too. A finding without all three is
+counted and never compared. Call it from the thread working on the
+repository: inspan checks the thread's project against `repo`. It is off
+unless the user turned it on for the repository. `status: "off"` or
 `"unavailable"`, a throw, or no `execute` tool means you merge by hand, as
 above.
+
+The result comes in pages of 30 pairs. While `next` is a number, call again
+with `offset: next` and the same findings; a reread asks nothing it already
+asked. Return only the fields you need from `execute`, so the output stays
+under its limit. `status: "partial"` means some pairs are still unasked:
+call again later for them.
 
 - A suggestion is a pair to check, not a merge. Read both findings whole and
   merge them only when they describe the same failure under the same
@@ -325,7 +336,8 @@ above.
   `[reproduced]`, and the ledger keeps both original ids, severities and
   refs, and each `disagreements` line.
 - A `held` pair stays two findings unless you show they are one. A
-  `revision` pair is a recurrence after a fix: report it again.
+  `revision` pair is a recurrence after a fix: report it again. A match
+  never shows that the failure's cause is unchanged outside the cited file.
 - A suggestion never drops a finding, lowers a severity, resolves a thread or
   counts as a fix, and the verdict rule above is unchanged.
 

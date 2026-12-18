@@ -16,6 +16,7 @@ use crate::common::{H, err_text, result};
 use crate::typesafe::{Logs, MARKER, key_file};
 
 const FIXTURE: &str = include_str!("../fixtures/review-duplicates-labeled.json");
+const CALLER: &str = "worker:1222";
 
 fn labeled() -> Value {
     serde_json::from_str(FIXTURE).unwrap()
@@ -46,6 +47,7 @@ enum Mode {
     Fail(u16),
     FailAfter(usize),
     Stall,
+    Overloaded,
 }
 
 struct Oracle {
@@ -75,6 +77,11 @@ async fn answer(State(o): State<Arc<Oracle>>, body: Bytes) -> Response {
     let mode = *o.mode.lock().unwrap();
     let fail = match mode {
         Mode::Stall => std::future::pending().await,
+        Mode::Overloaded => {
+            let mut r = (StatusCode::from_u16(529).unwrap(), "{}").into_response();
+            r.headers_mut().insert("retry-after", "1".parse().unwrap());
+            return r;
+        }
         Mode::Oracle => None,
         Mode::Fail(code) => Some(code),
         Mode::FailAfter(k) => (n > k).then_some(529),
@@ -135,8 +142,17 @@ fn scoped(dir: &std::path::Path, repos: &[&str]) -> Config {
     Config { typesafe, ..Config::default() }
 }
 
+fn bind_caller(h: &H, origin: &str) {
+    let mut thread = inspan::fake::thread(CALLER, "running", crate::common::T0);
+    thread["projectId"] = json!("p-widgets");
+    h.fake.put(thread);
+    h.fake.set_projects(vec![inspan::fake::project("p-widgets", "/src/widgets")]);
+    h.remotes.set("/src/widgets", origin);
+}
+
 async fn harness_with_client(config: Config, fixture: &Value) -> (H, Arc<Oracle>, Arc<Client>) {
     let h = H::build(Vec::new(), config);
+    bind_caller(&h, "https://github.com/acme/widgets.git");
     let (o, base) = oracle(fixture).await;
     let client = h.app.wf.set_typesafe_client(Client::with_endpoint(&base));
     (h, o, client)
@@ -152,7 +168,7 @@ fn input(fixture: &Value, findings: &[Value]) -> Value {
 }
 
 async fn call(h: &H, input: &Value) -> Value {
-    result(&h.exec(&format!("async () => wf.reviewDuplicates({input})")).await)
+    result(&h.exec_as(CALLER, &format!("async () => wf.reviewDuplicates({input})")).await)
 }
 
 fn held(out: &Value) -> BTreeMap<(String, String), String> {
@@ -214,9 +230,7 @@ async fn the_labeled_set_groups_true_duplicates_and_holds_the_rest() {
     let fixture = labeled();
     let dir = tempfile::tempdir().unwrap();
     let (h, o) = harness(scoped(dir.path(), &["Acme/Widgets"]), &fixture).await;
-    let before = h.fake.calls();
     let out = call(&h, &input(&fixture, &sent(&fixture))).await;
-    assert_eq!(h.fake.calls(), before, "no T3 call");
     assert_eq!(out["status"], "ok", "{out:#}");
     assert_eq!(out["findings"], 24, "every finding is still counted");
     assert_eq!(suggested(&out), BTreeSet::from([pair("r1:1:S1", "r2:1:S4"), pair("r2:1:S5", "r1:2:S2")]), "{out:#}");
@@ -517,4 +531,93 @@ async fn a_caller_waiting_behind_another_call_returns_within_its_own_deadline() 
     assert_eq!(out["reason"], "timeout");
     assert_eq!(out["asked"], 0);
     assert!(waited < std::time::Duration::from_millis(1500), "{waited:?}");
+}
+
+#[tokio::test]
+async fn the_opt_in_follows_the_calling_threads_repository() {
+    let fixture = labeled();
+    let dir = tempfile::tempdir().unwrap();
+    let (h, o) = harness(scoped(dir.path(), &["acme/widgets"]), &fixture).await;
+    let body = input(&fixture, &sent(&fixture));
+    let anonymous = result(&h.exec(&format!("async () => wf.reviewDuplicates({body})")).await);
+    assert_eq!(anonymous["status"], "off");
+    assert_eq!(anonymous["reason"], "could not confirm the calling thread's repository");
+    bind_caller(&h, "git@github.com:acme/private-thing.git");
+    let elsewhere = call(&h, &body).await;
+    assert_eq!(elsewhere["status"], "off");
+    assert_eq!(elsewhere["reason"], "the calling thread's project is another repository");
+    assert_eq!(o.requests(), 0, "a listed label from another project sends nothing");
+}
+
+#[tokio::test]
+async fn revoking_the_opt_in_during_a_retry_stops_the_resend() {
+    let fixture = labeled();
+    let dir = tempfile::tempdir().unwrap();
+    let (h, o) = harness(scoped(dir.path(), &["acme/widgets"]), &fixture).await;
+    o.set(Mode::Overloaded);
+    let body = input(&fixture, &sent(&fixture));
+    let revoke = async {
+        while o.requests() == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        std::fs::write(h.dir.path().join("inspan-config.json"), "{}").unwrap();
+        h.app.wf.reload_config().await.unwrap();
+    };
+    let (out, ()) = tokio::join!(call(&h, &body), revoke);
+    assert_eq!(o.requests(), 1, "no retry after the opt-in was removed: {out:#}");
+    assert_eq!(out["status"], "unavailable");
+    assert_eq!(out["reason"], "disabled");
+}
+
+#[tokio::test]
+async fn findings_without_a_location_are_counted_and_never_compared() {
+    let fixture = labeled();
+    let dir = tempfile::tempdir().unwrap();
+    let (h, o) = harness(scoped(dir.path(), &["acme/widgets"]), &fixture).await;
+    let mut findings = sent(&fixture);
+    findings.push(json!({ "id": "B1", "reviewer": "r2", "round": 1, "severity": "should",
+                          "claim": "The pull request as a whole adds no test for the retry path." }));
+    findings.push(json!({ "id": "B2", "reviewer": "r1", "round": 1, "severity": "should", "line": 1, "blob": "x",
+                          "path": "https://github.com/acme/widgets/blob/main/src/a.rs",
+                          "claim": "The retry path in this file has no test at all." }));
+    let out = call(&h, &input(&fixture, &findings)).await;
+    assert_eq!(out["status"], "ok", "{out:#}");
+    assert_eq!(out["findings"], 26);
+    assert_eq!(out["unlocated"], 2);
+    for request in o.seen.lock().unwrap().iter() {
+        assert!(!request.to_string().contains("https://github.com/acme"), "{request}");
+    }
+}
+
+#[tokio::test]
+async fn a_large_result_comes_in_pages_that_fit_the_output() {
+    let findings: Vec<Value> = (0..40)
+        .flat_map(|n| {
+            let claim = format!("Handler number {n} drops the retry budget when the upstream answers with status {n}");
+            ["r1", "r2"].map(|r| {
+                json!({ "group": format!("g{n}"), "case": "page", "id": format!("S{n}"), "reviewer": r, "round": 1,
+                        "severity": "should", "path": format!("src/h{n}.rs"), "line": 10, "blob": "v1",
+                        "claim": if r == "r1" { claim.clone() } else { format!("{claim}, as reviewer two saw it") } })
+            })
+        })
+        .collect();
+    let fixture = json!({ "repo": "acme/widgets", "pr": 81, "findings": findings, "mock": [] });
+    let dir = tempfile::tempdir().unwrap();
+    let (h, o) = harness(scoped(dir.path(), &["acme/widgets"]), &fixture).await;
+    let first = call(&h, &input(&fixture, &sent(&fixture))).await;
+    assert_eq!((first["suggestionsTotal"].as_u64(), first["heldTotal"].as_u64()), (Some(12), Some(28)));
+    assert_eq!(first["suggestions"].as_array().unwrap().len(), 12);
+    assert_eq!(first["held"].as_array().unwrap().len(), 18);
+    assert_eq!(first["next"], 30);
+    let mut body = input(&fixture, &sent(&fixture));
+    body["offset"] = json!(30);
+    let asked = o.requests();
+    let second = call(&h, &body).await;
+    assert_eq!(second["cached"], 12);
+    assert_eq!(o.requests(), asked + 12, "a later page also moves the next 12 pairs forward");
+    assert_eq!(second["suggestions"], json!([]));
+    assert_eq!(second["held"].as_array().unwrap().len(), 10);
+    assert_eq!(second["next"], Value::Null);
+    let text = h.exec_as(CALLER, &format!("async () => wf.reviewDuplicates({body})")).await.text;
+    assert!(!text.contains("TRUNCATED"), "a page fits the tool output");
 }

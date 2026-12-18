@@ -8,25 +8,27 @@ use sha2::{Digest, Sha256};
 
 use crate::config::Config;
 use crate::typesafe::{Answer, Ask, NoulCriteria, Question, TypesafeError};
-use crate::upstream::REDACTED;
 use crate::wf::Wf;
 
 pub const RUBRIC: &str = "review-duplicates-1";
 pub const MAX_FINDINGS: usize = 500;
+pub const MAX_SHORTLIST: usize = 512;
 pub const MAX_ASKED: usize = 12;
+pub const PAGE: usize = 30;
 pub const MAX_CLAIM_CHARS: usize = 800;
 pub const MAX_TRIGGER_CHARS: usize = 400;
 pub const SAME_AT: f64 = 0.8;
 pub const UNCERTAIN_AT: f64 = 0.5;
 pub const CONFLICT_AT: f64 = 0.5;
+pub const RESEND_AFTER: Duration = Duration::from_secs(600);
 const LINE_WINDOW: u64 = 30;
 const MIN_OVERLAP: f64 = 0.1;
 const MIN_WORDS: usize = 4;
 const MIN_ATTEMPT: Duration = Duration::from_millis(200);
 const DEADLINE_RESERVE: Duration = Duration::from_millis(250);
-const CACHE_ENTRIES: usize = 2048;
+const CACHE_ENTRIES: usize = 4096;
 const NOTE: &str = "Suggestions only. Confirm each pair yourself against both reports. Keep every finding with its own severity, reference and thread: a suggested pair never lowers a severity, resolves a thread, hides a finding, or shows that a fix shipped.";
-const INPUT_RULE: &str = "wf.reviewDuplicates: the input does not match its signature: repo (owner/name), pr or branch, and findings, each with id, reviewer, round, severity, path, blob and claim";
+const INPUT_RULE: &str = "wf.reviewDuplicates: the input does not match its signature: repo (owner/name), pr or branch, findings (each with id, reviewer, round, severity and claim, and path, line and blob to compare it), and offset";
 
 const SAME: &str = "Report A and report B come from two code reviews of the same file. Do they describe the same failure, \
 triggered under the same conditions, so that one fix would answer both? Two reports on the same line with different \
@@ -43,10 +45,12 @@ pub struct Finding {
     pub severity: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub evidence: Option<String>,
-    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<u64>,
-    pub blob: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blob: Option<String>,
     #[serde(skip_serializing)]
     pub claim: String,
     #[serde(default, skip_serializing)]
@@ -68,6 +72,8 @@ pub struct Input {
     pub findings: Vec<Finding>,
     #[serde(default)]
     pub timeout_ms: Option<u64>,
+    #[serde(default)]
+    pub offset: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -114,12 +120,17 @@ pub struct Outcome {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     pub findings: usize,
+    pub unlocated: usize,
     pub shortlisted: usize,
+    pub capped: usize,
     pub asked: usize,
     pub cached: usize,
     pub distinct: usize,
+    pub suggestions_total: usize,
+    pub held_total: usize,
     pub suggestions: Vec<Suggestion>,
     pub held: Vec<HeldPair>,
+    pub next: Option<usize>,
     pub note: &'static str,
 }
 
@@ -129,12 +140,17 @@ impl Outcome {
             status: Status::Off,
             reason: Some(reason.into()),
             findings,
+            unlocated: 0,
             shortlisted: 0,
+            capped: 0,
             asked: 0,
             cached: 0,
             distinct: 0,
+            suggestions_total: 0,
+            held_total: 0,
             suggestions: Vec::new(),
             held: Vec::new(),
+            next: None,
             note: NOTE,
         }
     }
@@ -150,10 +166,12 @@ struct Judged {
 struct Entries {
     map: HashMap<String, Judged>,
     order: VecDeque<String>,
+    unanswered: HashMap<String, Instant>,
 }
 
 impl Entries {
     fn put(&mut self, key: String, judged: Judged) {
+        self.unanswered.remove(&key);
         if self.map.insert(key.clone(), judged).is_none() {
             self.order.push_back(key);
         }
@@ -162,6 +180,11 @@ impl Entries {
                 self.map.remove(&old);
             }
         }
+    }
+
+    fn sent_without_answer(&mut self, key: &str) -> bool {
+        self.unanswered.retain(|_, at| at.elapsed() < RESEND_AFTER);
+        self.unanswered.contains_key(key)
     }
 }
 
@@ -201,11 +224,24 @@ fn check(input: &Input) -> Result<()> {
         if f.id.is_empty() || !ids.insert((f.reviewer.as_str(), f.round, f.id.as_str())) {
             bail!("wf.reviewDuplicates: finding {i} needs an id unique within its reviewer and round");
         }
-        if f.path.is_empty() || f.blob.is_empty() {
-            bail!("wf.reviewDuplicates: finding {i} needs path and blob");
-        }
     }
     Ok(())
+}
+
+/// A repository-relative path, so a URL, an absolute path or a parent step never reaches TypeSafe.
+fn canonical_path(path: &str) -> bool {
+    !path.is_empty()
+        && !path.starts_with('/')
+        && !path.contains("://")
+        && !path.contains('\\')
+        && !path.chars().any(char::is_control)
+        && path.split('/').all(|s| !s.is_empty() && s != "." && s != "..")
+}
+
+fn located(f: &Finding) -> bool {
+    f.line.is_some()
+        && f.blob.as_deref().is_some_and(|b| !b.is_empty())
+        && f.path.as_deref().is_some_and(canonical_path)
 }
 
 fn words(text: &str) -> BTreeSet<String> {
@@ -219,27 +255,32 @@ fn words(text: &str) -> BTreeSet<String> {
         .collect()
 }
 
-fn overlap(a: &Finding, b: &Finding) -> f64 {
-    let wa = words(&format!("{} {}", a.claim, a.trigger.as_deref().unwrap_or("")));
-    let wb = words(&format!("{} {}", b.claim, b.trigger.as_deref().unwrap_or("")));
-    let union = wa.union(&wb).count();
-    if union == 0 { 0.0 } else { wa.intersection(&wb).count() as f64 / union as f64 }
+fn features(f: &Finding) -> BTreeSet<String> {
+    let bounded = |t: &str, max: usize| t.chars().take(max + 1).collect::<String>();
+    let claim = bounded(&f.claim, MAX_CLAIM_CHARS);
+    let trigger = bounded(f.trigger.as_deref().unwrap_or(""), MAX_TRIGGER_CHARS);
+    words(&format!("{claim} {trigger}"))
 }
 
-fn line_gap(a: &Finding, b: &Finding) -> Option<u64> {
-    Some(a.line?.abs_diff(b.line?))
+fn overlap(wa: &BTreeSet<String>, wb: &BTreeSet<String>) -> f64 {
+    let union = wa.union(wb).count();
+    if union == 0 { 0.0 } else { wa.intersection(wb).count() as f64 / union as f64 }
 }
 
-fn shortlisted(a: &Finding, b: &Finding) -> Option<f64> {
+fn line_gap(a: &Finding, b: &Finding) -> u64 {
+    a.line.unwrap_or(0).abs_diff(b.line.unwrap_or(0))
+}
+
+fn shortlisted(a: &Finding, wa: &BTreeSet<String>, b: &Finding, wb: &BTreeSet<String>) -> Option<f64> {
     if a.path != b.path || (a.reviewer == b.reviewer && a.round == b.round) {
         return None;
     }
     let gap = line_gap(a, b);
-    if gap.is_some_and(|g| g > LINE_WINDOW) {
+    if gap > LINE_WINDOW {
         return None;
     }
-    let shared = overlap(a, b);
-    (gap == Some(0) || shared >= MIN_OVERLAP).then_some(shared)
+    let shared = overlap(wa, wb);
+    (gap == 0 || shared >= MIN_OVERLAP).then_some(shared)
 }
 
 fn is_clipped(f: &Finding) -> bool {
@@ -248,8 +289,8 @@ fn is_clipped(f: &Finding) -> bool {
         t.ends_with("...") || t.ends_with('\u{2026}')
     };
     f.clipped
-        || f.claim.chars().count() > MAX_CLAIM_CHARS
-        || f.trigger.as_deref().is_some_and(|t| t.chars().count() > MAX_TRIGGER_CHARS || ends_cut(t))
+        || f.claim.chars().nth(MAX_CLAIM_CHARS).is_some()
+        || f.trigger.as_deref().is_some_and(|t| t.chars().nth(MAX_TRIGGER_CHARS).is_some() || ends_cut(t))
         || ends_cut(&f.claim)
 }
 
@@ -276,25 +317,33 @@ struct Prepared {
     trigger: Option<String>,
 }
 
+/// Every string a request would carry goes through the service's redaction. Any change at all holds the finding,
+/// so nothing that needed redacting is sent, even in its redacted form.
 fn prepare(f: &Finding, redact: &dyn Fn(String) -> String) -> Result<Prepared, Held> {
-    if sensitive_path(&f.path) {
+    if is_clipped(f) {
+        return Err(Held::Clipped);
+    }
+    if too_short(f) {
+        return Err(Held::Insufficient);
+    }
+    let path = f.path.as_deref().unwrap_or("");
+    if sensitive_path(path) {
         return Err(Held::Sensitive);
     }
-    let clean = |t: &str| {
+    let clean = |t: &str| -> Result<String, Held> {
         let flat = t.split_whitespace().collect::<Vec<_>>().join(" ");
-        let before = flat.matches(REDACTED).count();
-        let out = crate::activity::redact_inline_secrets(&redact(flat));
-        (out.matches(REDACTED).count() > before, out)
+        let out = crate::activity::redact_inline_secrets(&redact(flat.clone()));
+        if out == flat { Ok(flat) } else { Err(Held::Sensitive) }
     };
-    let (hit, claim) = clean(&f.claim);
-    let (hit_trigger, trigger) = match f.trigger.as_deref() {
-        Some(t) if !t.trim().is_empty() => {
-            let (hit, t) = clean(t);
-            (hit, Some(t))
-        }
-        _ => (false, None),
+    if clean(path)? != path {
+        return Err(Held::Sensitive);
+    }
+    let claim = clean(&f.claim)?;
+    let trigger = match f.trigger.as_deref() {
+        Some(t) if !t.trim().is_empty() => Some(clean(t)?),
+        _ => None,
     };
-    if hit || hit_trigger { Err(Held::Sensitive) } else { Ok(Prepared { claim, trigger }) }
+    Ok(Prepared { claim, trigger })
 }
 
 fn cache_key(input: &Input, model: &str, a: &Finding, pa: &Prepared, b: &Finding, pb: &Prepared) -> String {
@@ -307,13 +356,13 @@ fn cache_key(input: &Input, model: &str, a: &Finding, pa: &Prepared, b: &Finding
         Some(n) => format!("pr:{n}"),
         None => format!("branch:{}", input.branch.as_deref().unwrap_or("")),
     };
-    for part in [RUBRIC, model, &input.repo.to_ascii_lowercase(), &identity, &a.path] {
+    for part in [RUBRIC, model, &input.repo.to_ascii_lowercase(), &identity, a.path.as_deref().unwrap_or("")] {
         put(part);
     }
     let side = |f: &Finding, p: &Prepared| {
         format!(
             "{}\u{0}{}\u{0}{}\u{0}{}",
-            f.blob,
+            f.blob.as_deref().unwrap_or(""),
             f.line.map_or(String::new(), |l| l.to_string()),
             p.claim,
             p.trigger.as_deref().unwrap_or("")
@@ -393,11 +442,23 @@ fn label(f: &Finding) -> String {
     format!("{}:{}:{}", f.reviewer, f.round, f.id)
 }
 
+fn same_repo(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b)
+}
+
 impl Wf {
+    /// The GitHub repository of the calling thread's T3 project, so the opt-in applies to where the findings came
+    /// from rather than to a label the caller chose.
+    async fn caller_repo(&self, caller: Option<&str>) -> Option<String> {
+        let thread = self.read_thread(caller.filter(|c| !c.is_empty())?).await.ok()?;
+        let project = thread["projectId"].as_str().filter(|p| !p.is_empty())?;
+        self.project_github_repo_by_id(project).await
+    }
+
     /// Suggests pairs of review findings that may report one failure. It never edits, drops or merges a finding:
     /// the caller keeps the whole list and confirms each pair itself. Off, out of scope, or with TypeSafe
     /// unavailable, it returns no suggestions and the caller reconciles as it would without it.
-    pub async fn review_duplicates(&self, args: Value) -> Result<Outcome> {
+    pub async fn review_duplicates(&self, caller: Option<&str>, args: Value) -> Result<Outcome> {
         let input: Input = serde_json::from_value(if args.is_null() { json!({}) } else { args })
             .map_err(|_| anyhow::anyhow!(INPUT_RULE))?;
         check(&input)?;
@@ -415,90 +476,117 @@ impl Wf {
         if let Some(outer) = crate::sandbox::call_deadline() {
             deadline = deadline.min(outer.checked_sub(DEADLINE_RESERVE).unwrap_or(outer));
         }
+        let wait = deadline.saturating_duration_since(Instant::now());
+        match tokio::time::timeout(wait, self.caller_repo(caller)).await {
+            Ok(Some(repo)) if same_repo(&repo, &input.repo) => {}
+            Ok(Some(_)) => return Ok(Outcome::off(total, "the calling thread's project is another repository")),
+            Ok(None) | Err(_) => {
+                return Ok(Outcome::off(total, "could not confirm the calling thread's repository"));
+            }
+        }
 
         let findings = &input.findings;
-        let mut pairs: Vec<(usize, usize, Option<u64>, f64)> = Vec::new();
-        for i in 0..findings.len() {
-            for j in i + 1..findings.len() {
-                if let Some(shared) = shortlisted(&findings[i], &findings[j]) {
-                    pairs.push((i, j, line_gap(&findings[i], &findings[j]), shared));
+        let mut out = Outcome { status: Status::Ok, ..Outcome::off(total, "") };
+        out.reason = None;
+        let mut by_path: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+        for (i, f) in findings.iter().enumerate() {
+            if located(f) {
+                by_path.entry(f.path.as_deref().unwrap_or("")).or_default().push(i);
+            } else {
+                out.unlocated += 1;
+            }
+        }
+        let feats: Vec<Option<BTreeSet<String>>> = findings.iter().map(|f| located(f).then(|| features(f))).collect();
+        let mut pairs: Vec<(usize, usize, u64, f64)> = Vec::new();
+        let mut late = false;
+        for members in by_path.values() {
+            if Instant::now() >= deadline {
+                late = true;
+                break;
+            }
+            for (k, &i) in members.iter().enumerate() {
+                for &j in &members[k + 1..] {
+                    let (Some(wi), Some(wj)) = (&feats[i], &feats[j]) else { continue };
+                    if let Some(shared) = shortlisted(&findings[i], wi, &findings[j], wj) {
+                        pairs.push((i, j, line_gap(&findings[i], &findings[j]), shared));
+                    }
                 }
             }
         }
-        pairs.sort_by(|x, y| {
-            x.2.unwrap_or(u64::MAX)
-                .cmp(&y.2.unwrap_or(u64::MAX))
-                .then(y.3.total_cmp(&x.3))
-                .then((x.0, x.1).cmp(&(y.0, y.1)))
-        });
+        pairs.sort_by(|x, y| x.2.cmp(&y.2).then(y.3.total_cmp(&x.3)).then((x.0, x.1).cmp(&(y.0, y.1))));
+        out.shortlisted = pairs.len();
+        if pairs.len() > MAX_SHORTLIST {
+            out.capped = pairs.len() - MAX_SHORTLIST;
+            pairs.truncate(MAX_SHORTLIST);
+        }
 
         let redact = self.redactor();
-        let prepared: Vec<Result<Prepared, Held>> = findings
-            .iter()
-            .map(|f| {
-                if is_clipped(f) {
-                    Err(Held::Clipped)
-                } else if too_short(f) {
-                    Err(Held::Insufficient)
-                } else {
-                    prepare(f, &redact)
-                }
-            })
-            .collect();
-
-        let mut out = Outcome { status: Status::Ok, shortlisted: pairs.len(), ..Outcome::off(total, "") };
-        out.reason = None;
+        let mut prepared: HashMap<usize, Result<Prepared, Held>> = HashMap::new();
         let ids = |i: usize, j: usize| [label(&findings[i]), label(&findings[j])];
-        let wait = deadline.saturating_duration_since(Instant::now());
         let mut cache = tokio::time::timeout(wait, self.review_dups.0.lock()).await.ok();
-        let mut failure: Option<String> = cache.is_none().then(|| TypesafeError::Timeout.code().into());
+        let mut failure: Option<String> =
+            if late || cache.is_none() { Some(TypesafeError::Timeout.code().into()) } else { None };
         let mut answered = 0;
+        let mut resend_held = false;
+        let mut suggestions = Vec::new();
+        let mut held = Vec::new();
+        let repo = input.repo.clone();
+        let still_allowed = || in_scope(&self.config(), &repo);
         for (i, j, _, _) in pairs {
             let (a, b) = (&findings[i], &findings[j]);
             let hold = |why| HeldPair { ids: ids(i, j), why };
             if a.blob != b.blob {
-                out.held.push(hold(Held::Revision));
+                held.push(hold(Held::Revision));
                 continue;
             }
-            let (pa, pb) = match (&prepared[i], &prepared[j]) {
+            for k in [i, j] {
+                prepared.entry(k).or_insert_with(|| prepare(&findings[k], &redact));
+            }
+            let (pa, pb) = match (&prepared[&i], &prepared[&j]) {
                 (Err(why), _) | (_, Err(why)) => {
-                    out.held.push(hold(*why));
+                    held.push(hold(*why));
                     continue;
                 }
                 (Ok(pa), Ok(pb)) => (pa, pb),
             };
-            if failure.is_some() {
-                out.held.push(hold(Held::Unavailable));
+            let Some(cache) = cache.as_mut().filter(|_| failure.is_none()) else {
+                held.push(hold(Held::Unavailable));
                 continue;
-            }
+            };
             let now = self.config();
             if !in_scope(&now, &input.repo) {
-                failure = Some("disabled".into());
-                out.held.push(hold(Held::Unavailable));
+                failure = Some(TypesafeError::Disabled.code().into());
+                held.push(hold(Held::Unavailable));
                 continue;
             }
             let key = cache_key(&input, &now.typesafe.model, a, pa, b, pb);
-            let Some(cache) = cache.as_mut() else {
-                out.held.push(hold(Held::Unavailable));
-                continue;
-            };
             let answer = if let Some(hit) = cache.map.get(&key) {
                 out.cached += 1;
                 *hit
+            } else if cache.sent_without_answer(&key) {
+                resend_held = true;
+                held.push(hold(Held::Unavailable));
+                continue;
             } else {
                 if out.asked >= MAX_ASKED {
-                    out.held.push(hold(Held::Cap));
+                    held.push(hold(Held::Cap));
                     continue;
                 }
                 let left = deadline.saturating_duration_since(Instant::now());
                 if left < MIN_ATTEMPT {
                     failure = Some(TypesafeError::Timeout.code().into());
-                    out.held.push(hold(Held::Unavailable));
+                    held.push(hold(Held::Unavailable));
                     continue;
                 }
                 out.asked += 1;
                 let asked = self
-                    .typesafe_call(now.typesafe.clone(), ask_for(a, pa, b, pb, left), Some(RUBRIC), false)
+                    .typesafe_call_gated(
+                        now.typesafe.clone(),
+                        ask_for(a, pa, b, pb, left),
+                        Some(RUBRIC),
+                        false,
+                        Some(&still_allowed),
+                    )
                     .await
                     .and_then(|r| {
                         judged(&r.answers).ok_or(TypesafeError::BadResponse { detail: "missing noul answers".into() })
@@ -509,24 +597,27 @@ impl Wf {
                         judged
                     }
                     Err(e) => {
+                        if matches!(e, TypesafeError::Timeout | TypesafeError::Transport { .. }) {
+                            cache.unanswered.insert(key, Instant::now());
+                        }
                         failure = Some(e.code().into());
-                        out.held.push(hold(Held::Unavailable));
+                        held.push(hold(Held::Unavailable));
                         continue;
                     }
                 }
             };
             answered += 1;
-            if answer.conflict >= CONFLICT_AT && answer.same >= UNCERTAIN_AT {
-                out.held.push(hold(Held::Conflicting));
+            if answer.conflict >= CONFLICT_AT {
+                held.push(hold(Held::Conflicting));
             } else if answer.same >= SAME_AT {
-                out.suggestions.push(Suggestion {
+                suggestions.push(Suggestion {
                     ids: ids(i, j),
                     same: (answer.same * 100.0).round() / 100.0,
                     findings: [a.clone(), b.clone()],
                     disagreements: disagreements(a, b),
                 });
             } else if answer.same >= UNCERTAIN_AT {
-                out.held.push(hold(Held::Uncertain));
+                held.push(hold(Held::Uncertain));
             } else {
                 out.distinct += 1;
             }
@@ -534,11 +625,29 @@ impl Wf {
         if let Some(code) = failure {
             out.status = if answered > 0 { Status::Partial } else { Status::Unavailable };
             out.reason = Some(code);
-        } else if out.held.iter().any(|h| h.why == Held::Cap) {
+        } else if resend_held {
             out.status = Status::Partial;
-            out.reason = Some(format!("asked at most {MAX_ASKED} pairs in one call; call again for the rest"));
+            out.reason = Some(format!(
+                "a request for a pair ended without an answer, so it is not sent again for {} minutes",
+                RESEND_AFTER.as_secs() / 60
+            ));
+        } else if out.capped > 0 || held.iter().any(|h| h.why == Held::Cap) {
+            out.status = Status::Partial;
+            out.reason = Some(format!(
+                "asked at most {MAX_ASKED} new pairs of the closest {MAX_SHORTLIST}; call again for the rest"
+            ));
         }
-        out.held.sort_by(|x, y| x.why.cmp(&y.why).then(x.ids.cmp(&y.ids)));
+        held.sort_by(|x, y| x.why.cmp(&y.why).then(x.ids.cmp(&y.ids)));
+        out.suggestions_total = suggestions.len();
+        out.held_total = held.len();
+        let from = input.offset.unwrap_or(0);
+        let to = from.saturating_add(PAGE);
+        let records = suggestions.len() + held.len();
+        out.next = (to < records).then_some(to);
+        let split = suggestions.len();
+        out.suggestions = suggestions.into_iter().skip(from).take(PAGE).collect();
+        let left_on_page = PAGE - out.suggestions.len();
+        out.held = held.into_iter().skip(from.saturating_sub(split)).take(left_on_page).collect();
         Ok(out)
     }
 }
@@ -554,9 +663,9 @@ mod tests {
             round: 1,
             severity: "should".into(),
             evidence: Some("read".into()),
-            path: "src/a.rs".into(),
+            path: Some("src/a.rs".into()),
             line,
-            blob: "b1".into(),
+            blob: Some("b1".into()),
             claim: claim.into(),
             trigger: None,
             reference: None,
@@ -564,31 +673,49 @@ mod tests {
         }
     }
 
+    fn listed(a: &Finding, b: &Finding) -> bool {
+        shortlisted(a, &features(a), b, &features(b)).is_some()
+    }
+
     #[test]
     fn the_shortlist_needs_the_same_path_a_near_line_and_shared_behavior() {
         let a = f("S1", "r1", Some(40), "the retry loop drops the last page of review threads");
         let b = f("S2", "r2", Some(44), "review threads past the first page are dropped by the retry");
-        assert!(shortlisted(&a, &b).is_some());
-        let far = Finding { line: Some(400), ..b.clone() };
-        assert!(shortlisted(&a, &far).is_none());
-        let other_file = Finding { path: "src/b.rs".into(), ..b.clone() };
-        assert!(shortlisted(&a, &other_file).is_none());
-        let same_reviewer = Finding { reviewer: "r1".into(), ..b.clone() };
-        assert!(shortlisted(&a, &same_reviewer).is_none());
-        let unrelated = f("S3", "r2", Some(45), "the log message misspells the word thread");
-        assert!(shortlisted(&a, &unrelated).is_none());
-        let same_line = f("S4", "r2", Some(40), "integer overflow on huge counts");
-        assert!(shortlisted(&a, &same_line).is_some(), "the same line is always compared");
+        assert!(listed(&a, &b));
+        assert!(!listed(&a, &Finding { line: Some(400), ..b.clone() }));
+        assert!(!listed(&a, &Finding { path: Some("src/b.rs".into()), ..b.clone() }));
+        assert!(!listed(&a, &Finding { reviewer: "r1".into(), ..b.clone() }));
+        assert!(!listed(&a, &f("S3", "r2", Some(45), "the log message misspells the word thread")));
+        assert!(listed(&a, &f("S4", "r2", Some(40), "integer overflow on huge counts")), "the same line is compared");
+    }
+
+    #[test]
+    fn a_finding_without_a_location_is_never_compared() {
+        let base = f("S1", "r", Some(1), "the loop drops the last page");
+        assert!(located(&base));
+        for unlocated in [
+            Finding { line: None, ..base.clone() },
+            Finding { blob: None, ..base.clone() },
+            Finding { path: None, ..base.clone() },
+            Finding { path: Some("https://github.com/o/r/blob/main/a.rs".into()), ..base.clone() },
+            Finding { path: Some("/home/me/a.rs".into()), ..base.clone() },
+            Finding { path: Some("../a.rs".into()), ..base.clone() },
+        ] {
+            assert!(!located(&unlocated), "{:?}", unlocated.path);
+        }
     }
 
     #[test]
     fn clipped_short_and_sensitive_findings_are_held_locally() {
         let id = |s: String| s;
-        assert!(is_clipped(&f("S1", "r", None, &"x ".repeat(MAX_CLAIM_CHARS))));
-        assert!(is_clipped(&f("S1", "r", None, "the loop drops the last page and...")));
-        assert!(is_clipped(&Finding { clipped: true, ..f("S1", "r", None, "a full claim with words") }));
-        assert!(too_short(&f("S1", "r", None, "bad loop")));
-        assert!(!too_short(&f("S1", "r", None, "the loop drops pages")));
+        let held = |x: &Finding| prepare(x, &id).err();
+        assert_eq!(held(&f("S1", "r", None, &"x ".repeat(MAX_CLAIM_CHARS))), Some(Held::Clipped));
+        assert_eq!(held(&f("S1", "r", None, "the loop drops the last page and...")), Some(Held::Clipped));
+        assert_eq!(
+            held(&Finding { clipped: true, ..f("S1", "r", None, "a full claim with words") }),
+            Some(Held::Clipped)
+        );
+        assert_eq!(held(&f("S1", "r", None, "bad loop")), Some(Held::Insufficient));
         for path in [
             ".env",
             "deploy/.env.local",
@@ -602,22 +729,33 @@ mod tests {
         assert!(!sensitive_path("src/review_duplicates.rs"));
         let token =
             f("S1", "r", None, "the header sends Authorization: Bearer abcdefghijklmnopqrstuvwxyz0123456789 in logs");
-        assert!(matches!(prepare(&token, &id), Err(Held::Sensitive)));
-        let plain = f("S1", "r", None, "the loop drops the last page of review threads");
-        assert!(prepare(&plain, &id).is_ok());
+        assert_eq!(held(&token), Some(Held::Sensitive));
+        let query = f("S1", "r", None, "the client calls https://api.example.com/v1?token=abc123 on every retry");
+        assert_eq!(held(&query), Some(Held::Sensitive), "a removed query holds the finding too");
+        let known = |s: String| s.replace("hunter2", "[redacted]");
+        let named =
+            Finding { path: Some("src/hunter2.rs".into()), ..f("S1", "r", None, "the loop drops the last page") };
+        assert_eq!(prepare(&named, &known).err(), Some(Held::Sensitive), "the path is checked too");
+        assert!(prepare(&f("S1", "r", None, "the loop drops the last page of review threads"), &id).is_ok());
     }
 
     #[test]
     fn the_cache_key_changes_with_the_pr_and_the_revision_but_not_the_order() {
-        let input =
-            |pr| Input { repo: "o/r".into(), pr: Some(pr), branch: None, findings: Vec::new(), timeout_ms: None };
+        let input = |pr| Input {
+            repo: "o/r".into(),
+            pr: Some(pr),
+            branch: None,
+            findings: Vec::new(),
+            timeout_ms: None,
+            offset: None,
+        };
         let a = f("S1", "r1", Some(1), "the loop drops the last page");
         let b = f("S2", "r2", Some(2), "the last page is dropped by the loop");
         let p = |x: &Finding| Prepared { claim: x.claim.clone(), trigger: None };
         let k = cache_key(&input(1), "jev-1.16.0", &a, &p(&a), &b, &p(&b));
         assert_eq!(k, cache_key(&input(1), "jev-1.16.0", &b, &p(&b), &a, &p(&a)));
         assert_ne!(k, cache_key(&input(2), "jev-1.16.0", &a, &p(&a), &b, &p(&b)));
-        let moved = Finding { blob: "b2".into(), ..a.clone() };
+        let moved = Finding { blob: Some("b2".into()), ..a.clone() };
         assert_ne!(k, cache_key(&input(1), "jev-1.16.0", &moved, &p(&moved), &b, &p(&b)));
         assert_ne!(k, cache_key(&input(1), "jev-1.17.0", &a, &p(&a), &b, &p(&b)));
         assert!(!k.contains("loop"));
@@ -635,5 +773,16 @@ mod tests {
         let d = disagreements(&a, &b);
         assert_eq!(d.len(), 5, "{d:?}");
         assert!(d[0].contains("S1 should") && d[0].contains("S2 blocker"));
+    }
+
+    #[test]
+    fn an_unanswered_send_is_not_resent_until_it_expires() {
+        let mut e = Entries::default();
+        e.unanswered.insert("k".into(), Instant::now());
+        assert!(e.sent_without_answer("k"));
+        e.unanswered.insert("old".into(), Instant::now().checked_sub(RESEND_AFTER + Duration::from_secs(1)).unwrap());
+        assert!(!e.sent_without_answer("old"));
+        e.put("k".into(), Judged { same: 0.1, conflict: 0.1 });
+        assert!(!e.sent_without_answer("k"));
     }
 }

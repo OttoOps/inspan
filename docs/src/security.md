@@ -448,11 +448,12 @@ board asks no model.
 - **Duplicate review findings.** [`wf.reviewDuplicates`](globals.md#wfreviewduplicates)
   is the one `wf` call that sends `execute` content to TypeSafe, and only for
   a repository listed in `typesafe.reviewDuplicates`, a separate opt-in that
-  is empty by default. It asks fixed questions about a pair of findings: the
+  is empty by default, from a thread whose T3 project is that repository. It
+  checks the opt-in again before each request and retry. It asks fixed questions about a pair of findings: the
   code passes findings, never a question, a URL, a header or a model. Inspan
-  sends only each finding's path, line, claim and trigger, after redaction,
-  and holds a pair unsent when a path looks like a secrets file or the text
-  needed redacting. Its cache keys hold digests, never the text, and its log
+  sends only each finding's repository-relative path, line, claim and
+  trigger, and holds a pair unsent when a path looks like a secrets file or
+  redaction would change any of those strings. Its cache keys hold digests, never the text, and its log
   lines and usage records hold no finding text.
 
 ## Unridden install

@@ -130,7 +130,7 @@
       "trigger": "An older and a newer inspan share one database." }
   ],
   "mock": [
-    { "a": "r1:1:S7", "b": "r2:1:S3", "same": 0.7, "conflict": 0.9 },
+    { "a": "r1:1:S7", "b": "r2:1:S3", "same": 0.3, "conflict": 0.9 },
     { "a": "r1:1:S12", "b": "r2:1:S10", "same": 0.62, "conflict": 0.1 }
   ]
 }

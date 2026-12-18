@@ -1091,7 +1091,7 @@ impl Wf {
                 }
                 return Ok(serde_json::to_value(self.pick_with(&a.pool, &drivers, &families, &needs).await?)?);
             }
-            "reviewDuplicates" => return Ok(serde_json::to_value(self.review_duplicates(args).await?)?),
+            "reviewDuplicates" => return Ok(serde_json::to_value(self.review_duplicates(caller, args).await?)?),
             "picked" => {
                 let a: PickedArgs = parse(method, args)?;
                 return self.picked(a.pick, &a.thread);
