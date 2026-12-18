@@ -3658,6 +3658,7 @@ struct JiraState {
     bound: BTreeMap<String, crate::jira::Bound>,
     rebound: BTreeMap<String, crate::jira::Bound>,
     hold_after_view: BTreeSet<String>,
+    hold_after_key: BTreeSet<(String, String)>,
     hold_after_search: BTreeSet<String>,
     armed: BTreeSet<String>,
     held: bool,
@@ -3709,6 +3710,12 @@ impl FakeJira {
     pub fn hold_bind_after_next_view(&self, site: &str) -> Arc<tokio::sync::Notify> {
         let mut st = self.st();
         st.hold_after_view.insert(site.to_string());
+        st.release.clone()
+    }
+
+    pub fn hold_bind_after_key(&self, site: &str, key: &str) -> Arc<tokio::sync::Notify> {
+        let mut st = self.st();
+        st.hold_after_key.insert((site.to_string(), key.to_string()));
         st.release.clone()
     }
 
@@ -3792,7 +3799,7 @@ impl crate::jira::Jira for FakeJira {
             if let Some(bound) = st.rebound.remove(to.site) {
                 st.bound.insert(to.site.to_string(), bound);
             }
-            if st.hold_after_view.remove(to.site) {
+            if st.hold_after_view.remove(to.site) || st.hold_after_key.remove(&(to.site.to_string(), key.to_string())) {
                 st.armed.insert(to.site.to_string());
             }
             if st.down.contains(to.site) {

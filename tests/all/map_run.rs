@@ -1386,3 +1386,105 @@ async fn jira_map_backlink_timeout_preserves_parent_read_as_partial_offer() {
     assert_eq!(cards.len(), 1, "timed-out backlink discovery must still offer a partial card with retry");
     assert_eq!(cards[0].options, vec!["split serially"]);
 }
+
+#[tokio::test]
+async fn jira_map_child_timeout_retains_completed_children_and_card_uses_exact_project_id() {
+    // 1. S16: child-read timeout retains completed child PROJ-2 while naming missing PROJ-3
+    let h = mapping(8, 2);
+    map(&h, &["PROJ-2", "PROJ-3"]);
+    child(&h, "PROJ-2", &[]);
+    child(&h, "PROJ-3", &[]);
+    h.app.wf.set_epic_preview_budget(std::time::Duration::from_millis(80));
+    let release = h.jira.hold_bind_after_key(SITE, "PROJ-3");
+    let out = h.exec("async () => wf.launchTicket({ issue: 'PROJ-1' })").await;
+    release.notify_waiters();
+    let res = result(&out);
+    assert_eq!(res["ok"], true, "{res:#}");
+    let prev = &res["epicRun"]["preview"];
+    assert_eq!(prev["children"], json!(1), "completed child must be retained: {prev:#}");
+    assert_eq!(keys(&prev["start"]), ["PROJ-2"], "{prev:#}");
+    assert_eq!(prev["membershipConfirmed"], json!(false), "{prev:#}");
+    assert!(
+        prev["missing"].as_array().is_some_and(|m| m.iter().any(|s| s.as_str().is_some_and(|t| t.contains("PROJ-3")))),
+        "timed-out candidate must be named in missing: {prev:#}"
+    );
+
+    // 2. S12: card's stored project ID never falls back to another project with that ID as its title
+    let h2 = mapping(8, 2);
+    map(&h2, &["PROJ-2"]);
+    child(&h2, "PROJ-2", &[]);
+    let s = crate::board::start(h2).await;
+    let csrf = s.csrf();
+    let r = s.post("/api/launch", json!({ "issues": ["PROJ-1"] }), Some(&csrf), Some(&s.base)).await;
+    let body: Value = r.json().await.unwrap();
+    let watcher = body["results"][0]["thread"].as_str().unwrap().to_string();
+    let brief = s.h.fake.launched()[0]["message"].as_str().unwrap().to_string();
+    let join_call = brief.lines().find(|l| l.starts_with("async () =>")).unwrap().to_string();
+    s.h.exec_as(&watcher, &join_call).await;
+    let card = s.h.app.wf.cards().unwrap().remove(0);
+    assert_eq!(card.run.as_ref().unwrap().project.as_deref(), Some("p-widgets"));
+
+    // Delete p-widgets and add an imposter project whose title is "p-widgets"
+    let mut imposter = project("p-imposter", "/src/imposter");
+    imposter["title"] = json!("p-widgets");
+    s.h.fake.set_projects(vec![imposter]);
+
+    let start = s
+        .post(
+            "/api/flow/runs",
+            json!({
+                "epic": "PROJ-1",
+                "slots": 2,
+                "membership": body["results"][0]["epicRun"]["preview"]["membership"],
+                "card": card.id,
+                "at": card.at,
+            }),
+            Some(&csrf),
+            Some(&s.base),
+        )
+        .await;
+    assert_eq!(start.status(), 400);
+    assert!(start.text().await.unwrap().contains("no T3 project with id"));
+    assert_eq!(s.h.app.wf.cards().unwrap().len(), 1, "card stays open when exact project id is gone");
+    assert_eq!(s.h.fake.launched().len(), 1, "must not launch children into imposter project");
+
+    // 3. S2: reload making routing ambiguous mid-preview clarifies instead of returning an error card
+    let h3 = mapping(8, 2);
+    let mut wa = project("p-widgets-a", "/src/widgets-a");
+    wa["title"] = json!("Widgets");
+    let mut wb = project("p-widgets-b", "/src/widgets-b");
+    wb["title"] = json!("Widgets");
+    h3.fake.set_projects(vec![project("p-widgets", "/src/widgets"), wa, wb]);
+    map(&h3, &["PROJ-2"]);
+    child(&h3, "PROJ-2", &[]);
+    let file = h3.dir.path().join("inspan-config.json");
+    std::fs::write(
+        &file,
+        json!({
+            "maxTicketsTotal": 8,
+            "flow": { "maxTickets": 2, "launch": "ask" },
+            "trackers": {
+                "jira": { "PROJ": { "project": "Widgets", "site": SITE } },
+                "sites": { SITE: { "cli": "jira-acme", "config": "~/.config/.jira/acme.yml" } }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    h3.app.wf.set_config_path(file);
+    let s3 = crate::board::start(h3).await;
+    let csrf3 = s3.csrf();
+    let release3 = s3.h.jira.hold_bind_after_next_view(SITE);
+    let (resp3, ()) =
+        tokio::join!(s3.post("/api/launch", json!({ "issues": ["PROJ-1"] }), Some(&csrf3), Some(&s3.base)), async {
+            while !s3.h.jira.bind_held() {
+                tokio::task::yield_now().await;
+            }
+            s3.h.app.wf.reload_config().await.unwrap();
+            release3.notify_waiters();
+        });
+    assert_eq!(resp3.status(), 200);
+    let body3: Value = resp3.json().await.unwrap();
+    assert_eq!(body3["results"][0]["resolution"], "clarify", "{body3:#}");
+    assert!(s3.h.app.wf.cards().unwrap().is_empty(), "clarified reload must leave no stray error card");
+}

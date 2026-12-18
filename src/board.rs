@@ -1559,8 +1559,17 @@ pub(crate) struct Claimed {
 }
 
 enum ClaimTarget {
-    Github { repo: String, number: u64 },
-    Jira { raw: String, project_id: String, map_ref: Option<crate::jira::JiraRef>, seen: ConfigSeen },
+    Github {
+        repo: String,
+        number: u64,
+    },
+    Jira {
+        raw: String,
+        project_id: String,
+        map_ref: Option<crate::jira::JiraRef>,
+        projects: Vec<Value>,
+        seen: ConfigSeen,
+    },
 }
 
 pub(crate) struct LaunchClaim<'a> {
@@ -1594,10 +1603,10 @@ impl LaunchClaim<'_> {
                     }
                 }
             }
-            ClaimTarget::Jira { raw, project_id, .. } => {
+            ClaimTarget::Jira { raw, project_id, projects, .. } => {
                 let own = Own { claim: Some(self.id), swap: None };
                 let deadline = tokio::time::Instant::now() + budget;
-                Box::pin(self.wf.map_launch(raw, Some(project_id.as_str()), own, Some(deadline))).await
+                Box::pin(self.wf.map_launch(raw, Some(project_id.as_str()), projects, own, Some(deadline))).await
             }
         }
     }
@@ -1615,6 +1624,7 @@ pub(crate) struct Prelaunch<'a> {
     epic: Option<EpicLaunch>,
     flow: bool,
     retry_on_config_move: bool,
+    exact_project_id: bool,
     swap: Option<&'a Swap>,
     run_cap: Option<RunCap>,
     new_issue_seq: Option<i64>,
@@ -1635,6 +1645,7 @@ impl<'a> Prelaunch<'a> {
             epic,
             flow: false,
             retry_on_config_move: false,
+            exact_project_id: false,
             swap: None,
             models: ModelOverrides::default(),
             run_cap: None,
@@ -1659,6 +1670,10 @@ impl<'a> Prelaunch<'a> {
 
     pub(crate) fn retry_config_move(self, retry: bool) -> Self {
         Self { retry_on_config_move: retry, ..self }
+    }
+
+    pub(crate) fn exact_project_id(self, exact: bool) -> Self {
+        Self { exact_project_id: exact, ..self }
     }
 
     pub(crate) fn flow(claim: Option<LaunchClaim<'a>>, epic: Option<EpicLaunch>) -> Prelaunch<'a> {
@@ -1774,6 +1789,10 @@ pub(crate) enum ProjectPick {
     One(Value),
     Ambiguous(Vec<Value>),
     Missing,
+}
+
+pub(crate) fn pick_project_id(projects: &[Value], id: &str) -> Option<Value> {
+    projects.iter().find(|p| p["id"].as_str() == Some(id)).cloned()
 }
 
 pub(crate) fn pick_project_strict(projects: Vec<Value>, wanted: &str) -> ProjectPick {
@@ -3359,7 +3378,7 @@ impl Wf {
         id: &str,
         want: &CardRef<'_>,
         args: &RunArgs,
-    ) -> Result<(i64, Option<String>)> {
+    ) -> Result<crate::flow_run::RunCardClaim> {
         let target = args.target()?;
         let req_project = match &target {
             crate::flow_run::RunTarget::Epic { epic } if crate::map_preview::is_jira_map(epic) => {
@@ -3396,7 +3415,7 @@ impl Wf {
         {
             bail!("board card {id:?} is for T3 project {card_proj:?}, not {req_proj:?}");
         }
-        Ok((card.seq, rc.project.clone()))
+        Ok(crate::flow_run::RunCardClaim { seq: card.seq, project_id: rc.project.clone() })
     }
 
     pub async fn answer(&self, id: &str, text: &str) -> Result<Value> {
@@ -3434,14 +3453,10 @@ impl Wf {
             && text.eq_ignore_ascii_case(START_RUN)
         {
             drop(g);
-            let args = RunArgs {
-                lane: None,
-                epic: Some(rc.epic),
-                slots: None,
-                membership: rc.membership,
-                project: rc.project,
-            };
-            let started = self.run_start_claiming(args, Some(card.seq)).await?;
+            let args =
+                RunArgs { lane: None, epic: Some(rc.epic), slots: None, membership: rc.membership, project: None };
+            let claim = crate::flow_run::RunCardClaim { seq: card.seq, project_id: rc.project };
+            let started = self.run_start_claiming(args, Some(claim)).await?;
             return Ok(json!({"card": card.id, "started": started}));
         }
         if let Some(act) = card.escalation.as_ref().and(EscalateAct::parse(text)) {
@@ -4112,9 +4127,16 @@ impl Wf {
         &self,
         issue: &Issue,
         wanted: Option<&str>,
+        exact_id: bool,
         projects: &[Value],
     ) -> Result<ProjectMatch> {
         if let Some(w) = wanted {
+            if exact_id {
+                return match pick_project_id(projects, w) {
+                    Some(p) => Ok(ProjectMatch::Found(p)),
+                    None => Err(anyhow!("no T3 project with id {w:?}")),
+                };
+            }
             return match pick_project_strict(projects.to_vec(), w) {
                 ProjectPick::One(p) => Ok(ProjectMatch::Found(p)),
                 ProjectPick::Ambiguous(projects) => {
@@ -4148,9 +4170,18 @@ impl Wf {
     }
 
     pub(crate) async fn find_project(&self, issue: &Issue, wanted: Option<&str>) -> Result<ProjectMatch> {
+        self.find_project_with(issue, wanted, false).await
+    }
+
+    pub(crate) async fn find_project_with(
+        &self,
+        issue: &Issue,
+        wanted: Option<&str>,
+        exact_id: bool,
+    ) -> Result<ProjectMatch> {
         let projects = self.projects().await?;
         if issue.tracker == Tracker::Jira {
-            return self.find_jira_project_in(issue, wanted, &projects);
+            return self.find_jira_project_in(issue, wanted, exact_id, &projects);
         }
         if let Some(w) = wanted {
             return match pick_project_strict(projects, w) {
@@ -4816,7 +4847,8 @@ impl Wf {
                 let mut seen = self.config.subscribe();
                 seen.borrow_and_update();
                 let wanted = project.map(str::trim).filter(|s| !s.is_empty());
-                let project = match self.find_project(&routing, wanted).await {
+                let Ok(projects) = self.projects().await else { return Ok(None) };
+                let project = match self.find_jira_project_in(&routing, wanted, false, &projects) {
                     Ok(ProjectMatch::Found(p)) => p,
                     _ => return Ok(None),
                 };
@@ -4834,7 +4866,8 @@ impl Wf {
                 {
                     return Ok(None);
                 }
-                let target = ClaimTarget::Jira { raw: issue.reference().to_string(), project_id, map_ref, seen };
+                let target =
+                    ClaimTarget::Jira { raw: issue.reference().to_string(), project_id, map_ref, projects, seen };
                 Ok(Some(self.push_claim_target(&mut self.claims(), &issue, None, target)))
             }
             Tracker::Gitlab => Ok(None),
@@ -5024,7 +5057,7 @@ impl Wf {
         let effort_arg = nonempty(a.effort);
         let profile_arg = a.profile.map(|p| p.trim().to_string());
         let note = a.note;
-        let found = match self.find_project(&routing, wanted.as_deref()).await {
+        let found = match self.find_project_with(&routing, wanted.as_deref(), pre.exact_project_id).await {
             Ok(_) if seen.as_ref().is_some_and(config_moved) => {
                 let text = format!("Cannot launch {err_label}: {CONFIG_MOVED}");
                 if pre.retry_on_config_move && claimed_jira.is_some() {

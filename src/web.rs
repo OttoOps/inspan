@@ -1213,6 +1213,10 @@ async fn launch_line(web: &Web, e: &LaunchEntry) -> Option<Value> {
     let parsed_launch = parse_launch_issue(&e.issue);
     let canonical = parse_issue(&e.issue).is_none().then(|| parsed_launch.as_ref().map(Issue::slug)).flatten();
     let line = canonical.as_deref().unwrap_or(&e.issue);
+    let jira_auto = parsed_launch
+        .as_ref()
+        .filter(|i| i.tracker == Tracker::Jira && e.project.is_none() && e.answer.is_none())
+        .cloned();
     let (issue, project, resolution) = if let Some(jira) = parsed_launch.filter(|i| i.tracker == Tracker::Jira) {
         match wf.resolve_jira_launch(&jira, e.project.as_deref(), e.answer.as_deref()).await {
             Ok(LaunchLine::Resolved { issue, project }) => {
@@ -1261,6 +1265,16 @@ async fn launch_line(web: &Web, e: &LaunchEntry) -> Option<Value> {
         Ok(v) => v,
         Err(e) => json!({"ok": false, "error": web.app.t3.redact(format!("{e:#}"))}),
     };
+    if r["ok"] == false
+        && let Some(jira) = jira_auto
+        && r["error"].as_str().is_some_and(crate::map_run::is_routing_error)
+        && let Ok(LaunchLine::Clarify { question, options }) = wf.resolve_jira_launch(&jira, None, None).await
+    {
+        if let Some(card_id) = r["card"].as_str() {
+            let _ = wf.dismiss(card_id).await;
+        }
+        return Some(launch_line::clarify(&question, &options));
+    }
     r["resolution"] = json!(resolution);
     if resolution == "shorthand" {
         r["resolved"] = json!(issue);
@@ -1651,21 +1665,21 @@ async fn post_flow_run_start(State(web): State<Web>, raw: Bytes) -> Response {
         return error(StatusCode::BAD_REQUEST, "at and token require card");
     }
     let mut args = RunArgs { lane: b.lane, epic: b.epic, slots: b.slots, membership: b.membership, project: b.project };
-    let card_seq = if let Some(id) = card_id {
+    let card_claim = if let Some(id) = card_id {
         let want = CardRef { at: b.at.as_deref(), token: b.token.as_deref() };
         match web.app.wf.resolve_run_card(id, &want, &args).await {
-            Ok((seq, card_project)) => {
-                if let Some(p) = card_project {
-                    args.project = Some(p);
+            Ok(claim) => {
+                if claim.project_id.is_some() {
+                    args.project = None;
                 }
-                Some(seq)
+                Some(claim)
             }
             Err(e) => return failed(&web.app, e),
         }
     } else {
         None
     };
-    match web.app.wf.run_start_claiming(args, card_seq).await {
+    match web.app.wf.run_start_claiming(args, card_claim).await {
         Ok(v) => json_ok(StatusCode::OK, web.app.redact_value(v)),
         Err(e) => failed(&web.app, e),
     }
