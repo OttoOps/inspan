@@ -666,6 +666,13 @@ pub(crate) enum LaunchTargetCommit {
     Refused(String),
 }
 
+#[derive(Clone, Debug, Default)]
+pub(crate) struct PendingExpect<'a> {
+    pub launch_id: Option<&'a str>,
+    pub stage: Option<LaunchStage>,
+    pub thread: Option<Option<&'a str>>,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PendingLaunch {
@@ -2117,13 +2124,15 @@ impl Store {
         launched_by: Option<&str>,
         build: impl FnOnce(Option<Link>, Option<&Pending>) -> Bind,
     ) -> Result<Bind> {
-        self.link_bind_launched_jira(child, clear_pending, launch_id, launched_by, |_| None, build)
+        self.link_bind_launched_jira(child, clear_pending, None, launch_id, launched_by, |_| None, build)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn link_bind_launched_jira(
         &self,
         child: &str,
         clear_pending: bool,
+        pending_label: Option<&str>,
         launch_id: Option<&str>,
         launched_by: Option<&str>,
         jira_of: impl FnOnce(&Link) -> Option<(crate::jira::JiraRef, String)>,
@@ -2158,6 +2167,26 @@ impl Store {
         let mut bind = build(current, launch.as_ref());
         let mut flow_changed = false;
         if let Bind::Saved(ln) = &mut bind {
+            if clear_pending && let Some(id) = launch_id {
+                let retire_lbl = pending_label.unwrap_or(&ln.label);
+                let row: Option<Pending> = tx
+                    .query_row(
+                        "SELECT data FROM pending WHERE parent = ?1 AND label = ?2",
+                        params![ln.parent, retire_lbl],
+                        |r| r.get::<_, String>(0),
+                    )
+                    .optional()?
+                    .map(|s| serde_json::from_str(&s))
+                    .transpose()?;
+                if let Some(p) = row.as_ref() {
+                    if p.launch_id.as_deref() != Some(id) {
+                        bail!("wf.join: the launch ID does not match the pending launch of {}", p.label);
+                    }
+                    if p.thread.as_deref().is_some_and(|t| t != child) {
+                        bail!("wf.join: the launch ID belongs to another thread, not {child}");
+                    }
+                }
+            }
             ln.opened_seq = match prior {
                 Some((parent, kept)) if parent == ln.parent => kept,
                 _ => Some(tx.query_row(
@@ -2167,11 +2196,13 @@ impl Store {
                 )?),
             };
             if ln.role == "worker" {
-                ln.parent_binding = tx.query_row(
-                    "SELECT coalesce(json_extract(data, '$.binding'), 0) FROM links WHERE child = ?1 AND closed = 0",
-                    [&ln.parent],
-                    |r| r.get(0),
-                ).optional()?;
+                ln.parent_binding = tx
+                    .query_row(
+                        "SELECT coalesce(json_extract(data, '$.binding'), 0) FROM links WHERE child = ?1 AND closed = 0",
+                        [&ln.parent],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
             }
             tx.execute(
                 "INSERT INTO links (child, parent, closed, data) VALUES (?1, ?2, ?3, ?4)
@@ -2186,7 +2217,7 @@ impl Store {
             if let Some(p) = &launch {
                 retire_pending(&tx, &p.parent, &p.label, ln, launch_id)?;
             } else if clear_pending {
-                retire_pending(&tx, &ln.parent, &ln.label, ln, launch_id)?;
+                retire_pending(&tx, &ln.parent, pending_label.unwrap_or(&ln.label), ln, launch_id)?;
             }
             if ln.parent == crate::board::BOARD
                 && !ln.closed
@@ -2203,33 +2234,39 @@ impl Store {
         Ok(bind)
     }
 
-    pub(crate) fn pending_put_map_guard(&self, row: &Pending, guard: &MapLaunchGuard, now: &str) -> Result<MapReserve> {
+    pub(crate) fn pending_put_map_guard(
+        &self,
+        row: &Pending,
+        guard: &MapLaunchGuard,
+        now: &str,
+        matches_child: impl Fn(&str) -> bool,
+    ) -> Result<MapReserve> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let exists: Option<i64> = tx
-            .query_row("SELECT 1 FROM pending WHERE parent = ?1 AND label = ?2", params![row.parent, row.label], |r| {
-                r.get(0)
-            })
-            .optional()?;
-        if exists.is_some() {
-            return Ok(MapReserve::Stale(format!("{} is already launching on the board", row.label)));
-        }
-        if let Some(issue) = row.identity.issue.as_deref() {
-            let open_or_pending: Option<i64> = tx
-                .query_row(
-                    "SELECT 1 FROM pending WHERE parent = ?1 AND lower(json_extract(data, '$.identity.issue')) = lower(?2)
-                     UNION ALL
-                     SELECT 1 FROM links WHERE parent = ?1 AND closed = 0 AND lower(json_extract(data, '$.identity.issue')) = lower(?2)
-                     LIMIT 1",
-                    params![row.parent, issue],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            if open_or_pending.is_some() {
+        let pending_rows: Vec<String> = {
+            let mut st = tx.prepare("SELECT data FROM pending WHERE parent = ?1")?;
+            st.query_map([&row.parent], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
+        };
+        for raw in pending_rows {
+            let existing: Pending = serde_json::from_str(&raw)?;
+            if existing.label == row.label {
+                return Ok(MapReserve::Stale(format!("{} is already launching on the board", row.label)));
+            }
+            if matches_child(existing.identity.issue.as_deref().unwrap_or(&existing.label)) {
                 return Ok(MapReserve::Stale(format!(
-                    "{} already has an open or launching ticket on the board",
+                    "{} already has a launching ticket on the board",
                     guard.child_key
                 )));
+            }
+        }
+        let open_links: Vec<String> = {
+            let mut st = tx.prepare("SELECT data FROM links WHERE parent = ?1 AND closed = 0")?;
+            st.query_map([&row.parent], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
+        };
+        for raw in open_links {
+            let existing: Link = serde_json::from_str(&raw)?;
+            if matches_child(existing.identity.issue.as_deref().unwrap_or(&existing.label)) {
+                return Ok(MapReserve::Stale(format!("{} already has an open ticket on the board", guard.child_key)));
             }
         }
         let run_raw: Option<String> =
@@ -2328,7 +2365,10 @@ impl Store {
         let Some(mut p) = raw.map(|s| serde_json::from_str::<Pending>(&s)).transpose()? else {
             return Ok(LaunchTargetCommit::Gone);
         };
-        if p.launch.client_request_id.as_deref() != Some(request) || p.launch.stage != Some(LaunchStage::Dispatching) {
+        if p.launch.client_request_id.as_deref() != Some(request)
+            || p.launch.stage != Some(LaunchStage::Dispatching)
+            || !p.launch.awaiting_post
+        {
             return Ok(LaunchTargetCommit::Gone);
         }
         let mut flow_changed = false;
@@ -2421,15 +2461,16 @@ impl Store {
     }
 
     pub fn pending_remove_with_report(&self, parent: &str, label: &str, restore_seq: Option<i64>) -> Result<bool> {
-        self.pending_remove_with_map(parent, label, restore_seq, None, None)
+        self.pending_remove_matched(parent, label, restore_seq, PendingExpect::default(), |_| None, None)
     }
 
-    pub(crate) fn pending_remove_with_map(
+    pub(crate) fn pending_remove_matched(
         &self,
         parent: &str,
         label: &str,
         restore_seq: Option<i64>,
-        jira: Option<(&crate::jira::JiraRef, &str)>,
+        expect: PendingExpect<'_>,
+        jira_of: impl FnOnce(&Pending) -> Option<(crate::jira::JiraRef, String)>,
         now: Option<&str>,
     ) -> Result<bool> {
         let mut conn = self.lock();
@@ -2441,30 +2482,42 @@ impl Store {
             .optional()?
             .map(|s| serde_json::from_str(&s))
             .transpose()?;
+        let Some(p) = existing else {
+            return Ok(false);
+        };
+        if let Some(lid) = expect.launch_id
+            && p.launch_id.as_deref() != Some(lid)
+        {
+            return Ok(false);
+        }
+        if let Some(stage) = expect.stage
+            && p.launch.stage != Some(stage)
+        {
+            return Ok(false);
+        }
+        if let Some(thread) = expect.thread
+            && p.thread.as_deref() != thread
+        {
+            return Ok(false);
+        }
         let deleted = tx.execute("DELETE FROM pending WHERE parent = ?1 AND label = ?2", params![parent, label])? > 0;
         let mut flow_changed = false;
         if deleted {
             if let Some(seq) = restore_seq {
                 let _ = return_launched_seq_in(&tx, seq)?;
             }
-            if let Some(p) = existing.as_ref() {
-                if let Some((id, ts)) = jira {
-                    Self::forget_jira_read_in_tx(&tx, &id.site, &id.key)?;
-                    flow_changed |= Self::bump_jira_map_runs_in_tx(
-                        &tx,
-                        id,
-                        ts,
-                        p.thread.as_deref(),
-                        p.launch_id.as_deref(),
-                        false,
-                    )? > 0;
-                }
-                if p.thread.is_none()
-                    && let Some(guard) = p.launch.map_run.as_ref()
-                {
-                    let ts = now.or_else(|| jira.map(|(_, t)| t)).unwrap_or(&p.at);
-                    flow_changed |= Self::clear_map_intent_in_tx(&tx, guard, None, ts)?;
-                }
+            let jira = jira_of(&p);
+            if let Some((id, ts)) = jira.as_ref() {
+                Self::forget_jira_read_in_tx(&tx, &id.site, &id.key)?;
+                flow_changed |=
+                    Self::bump_jira_map_runs_in_tx(&tx, id, ts, p.thread.as_deref(), p.launch_id.as_deref(), false)?
+                        > 0;
+            }
+            if p.thread.is_none()
+                && let Some(guard) = p.launch.map_run.as_ref()
+            {
+                let ts = now.or_else(|| jira.as_ref().map(|(_, t)| t.as_str())).unwrap_or(&p.at);
+                flow_changed |= Self::clear_map_intent_in_tx(&tx, guard, None, ts)?;
             }
         }
         self.commit(tx)?;
@@ -2520,9 +2573,10 @@ impl Store {
         request_id: Option<&str>,
         restore_seq: Option<i64>,
     ) -> Result<bool> {
-        self.pending_refund_with_map(parent, label, request_id, restore_seq, None, "")
+        self.pending_refund_with_map(parent, label, request_id, restore_seq, None, false, "")
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn pending_refund_with_map(
         &self,
         parent: &str,
@@ -2530,6 +2584,7 @@ impl Store {
         request_id: Option<&str>,
         restore_seq: Option<i64>,
         map_failed: Option<&str>,
+        require_unsent: bool,
         now: &str,
     ) -> Result<bool> {
         let mut conn = self.lock();
@@ -2541,6 +2596,11 @@ impl Store {
             .optional()?;
         let Some(row) = raw.map(|s| serde_json::from_str::<Pending>(&s)).transpose()? else { return Ok(false) };
         if row.launch.client_request_id.as_deref() != request_id {
+            return Ok(false);
+        }
+        if row.thread.is_some()
+            || (require_unsent && row.launch.stage == Some(LaunchStage::Dispatching) && !row.launch.awaiting_post)
+        {
             return Ok(false);
         }
         if let Some(h) = &row.launch.pick {
@@ -2611,6 +2671,18 @@ impl Store {
         note: &str,
         at: &str,
     ) -> Result<Option<DroppedLaunch>> {
+        self.pending_swap_jira(board, seen, new, note, at, None)
+    }
+
+    pub(crate) fn pending_swap_jira(
+        &self,
+        board: &str,
+        seen: &Pending,
+        new: &Pending,
+        note: &str,
+        at: &str,
+        jira: Option<&crate::jira::JiraRef>,
+    ) -> Result<Option<DroppedLaunch>> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let Some(dropped) = drop_pending_in(&tx, board, seen, note, at)? else { return Ok(None) };
@@ -2618,7 +2690,27 @@ impl Store {
             "INSERT INTO pending (parent, label, data) VALUES (?1, ?2, ?3)",
             params![new.parent, new.label, serde_json::to_string(new)?],
         )?;
+        let mut flow_changed = false;
+        if let Some(id) = jira {
+            Self::forget_jira_read_in_tx(&tx, &id.site, &id.key)?;
+            flow_changed |= Self::bump_jira_map_runs_in_tx(
+                &tx,
+                id,
+                at,
+                dropped.pending.thread.as_deref(),
+                dropped.pending.launch_id.as_deref(),
+                false,
+            )? > 0;
+        }
+        if dropped.pending.thread.is_none()
+            && let Some(guard) = dropped.pending.launch.map_run.as_ref()
+        {
+            flow_changed |= Self::clear_map_intent_in_tx(&tx, guard, None, at)?;
+        }
         self.commit(tx)?;
+        if flow_changed {
+            self.flow_rev_lost.store(false, std::sync::atomic::Ordering::SeqCst);
+        }
         Ok(Some(dropped))
     }
 
@@ -5251,12 +5343,91 @@ impl Store {
         {
             tx.execute("UPDATE flow_runs SET data = ?2 WHERE seq = ?1", params![seq, data])?;
             changed = true;
-        }
-        if clear_refresh {
-            tx.execute("DELETE FROM map_refresh WHERE run_seq = ?1", [seq])?;
-        }
-        if changed {
+            if clear_refresh {
+                tx.execute("DELETE FROM map_refresh WHERE run_seq = ?1", [seq])?;
+            }
             tx.execute(BUMP_FLOW_REV, [FLOW_REV])?;
+        }
+        tx.commit()?;
+        if changed {
+            self.flow_rev_lost.store(false, std::sync::atomic::Ordering::SeqCst);
+        }
+        Ok(changed)
+    }
+
+    pub(crate) fn flow_run_finish_map(
+        &self,
+        seq: i64,
+        read_control_epoch: u64,
+        read_generation: u64,
+        edit: impl FnOnce(&str) -> Result<Option<String>>,
+    ) -> Result<bool> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let current: Option<String> =
+            tx.query_row("SELECT data FROM flow_runs WHERE seq = ?1", [seq], |r| r.get(0)).optional()?;
+        let Some(current) = current else {
+            return Ok(false);
+        };
+        let refresh_raw: Option<String> =
+            tx.query_row("SELECT data FROM map_refresh WHERE run_seq = ?1", [seq], |r| r.get(0)).optional()?;
+        if let Some(raw) = refresh_raw
+            && let Ok(v) = serde_json::from_str::<Value>(&raw)
+            && v["controlEpoch"].as_u64() == Some(read_control_epoch)
+        {
+            let stored_gen = v["generation"].as_u64().unwrap_or(0);
+            if stored_gen > read_generation || v.get("graph").is_none() || v["graph"].is_null() {
+                return Ok(false);
+            }
+        }
+        let next = edit(&current)?;
+        let mut changed = false;
+        if let Some(data) = next
+            && data != current
+        {
+            tx.execute("UPDATE flow_runs SET data = ?2 WHERE seq = ?1", params![seq, data])?;
+            tx.execute("DELETE FROM map_refresh WHERE run_seq = ?1", [seq])?;
+            tx.execute(BUMP_FLOW_REV, [FLOW_REV])?;
+            changed = true;
+        }
+        tx.commit()?;
+        if changed {
+            self.flow_rev_lost.store(false, std::sync::atomic::Ordering::SeqCst);
+        }
+        Ok(changed)
+    }
+
+    pub(crate) fn flow_run_edit_with_board(
+        &self,
+        seq: i64,
+        forget_jira: Option<&crate::jira::JiraRef>,
+        edit: impl FnOnce(&str, &[Link], &[Pending]) -> Result<Option<String>>,
+    ) -> Result<bool> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let current: Option<String> =
+            tx.query_row("SELECT data FROM flow_runs WHERE seq = ?1", [seq], |r| r.get(0)).optional()?;
+        let Some(current) = current else {
+            return Ok(false);
+        };
+        let open_links =
+            Self::decode_links(Self::link_rows(&tx, "WHERE parent = ?1 AND closed = 0", [crate::board::BOARD])?)?;
+        let pending_raw: Vec<String> = {
+            let mut st = tx.prepare("SELECT data FROM pending WHERE parent = ?1")?;
+            st.query_map([crate::board::BOARD], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
+        };
+        let pending: Vec<Pending> = pending_raw.iter().map(|s| Ok(serde_json::from_str(s)?)).collect::<Result<_>>()?;
+        let next = edit(&current, &open_links, &pending)?;
+        let mut changed = false;
+        if let Some(data) = next
+            && data != current
+        {
+            tx.execute("UPDATE flow_runs SET data = ?2 WHERE seq = ?1", params![seq, data])?;
+            if let Some(id) = forget_jira {
+                Self::forget_jira_read_in_tx(&tx, &id.site, &id.key)?;
+            }
+            tx.execute(BUMP_FLOW_REV, [FLOW_REV])?;
+            changed = true;
         }
         tx.commit()?;
         if changed {
@@ -5355,6 +5526,9 @@ impl Store {
                 }
             } else if m.intent.as_ref().is_some_and(|i| match_intent == Some(i.launch_id.as_str())) {
                 m.intent = None;
+                if m.thread.is_none() {
+                    m.launched = false;
+                }
             }
             run.ticket_epoch = run.ticket_epoch.saturating_add(1);
             run.updated_at = now.to_string();
@@ -7812,5 +7986,153 @@ mod tests {
                 )
                 .unwrap();
         }
+    }
+
+    #[test]
+    fn map_run_store_guards_enforce_canonical_match_target_freeze_stage_and_generation() {
+        use serde_json::json;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("store.db")).unwrap();
+        let site = "jira.acme.example/jira";
+        let url = format!("https://{site}/browse/PROJ-2");
+        let run = json!({
+            "target": {"kind": "map", "site": site, "key": "PROJ-1"},
+            "members": [],
+            "jira": [{"site": site, "key": "PROJ-2", "url": url}],
+            "slots": 1,
+            "state": "active",
+            "controlEpoch": 0,
+            "ticketEpoch": 0,
+            "startedAt": "2026-12-17T00:00:00Z",
+            "updatedAt": "2026-12-17T00:00:00Z",
+        });
+        let seq = store.flow_run_add(&run.to_string()).unwrap();
+
+        // S13: An existing board pending row with flattened $.issue under a different label blocks reservation.
+        let other = Pending {
+            parent: crate::board::BOARD.into(),
+            label: "PROJ-2 (external)".into(),
+            role: "ticket".into(),
+            params: LinkParams { down: 45, miss: 2, stall: 240 },
+            at: "2026-12-17T00:00:00Z".into(),
+            reported: false,
+            thread: None,
+            link: None,
+            project: None,
+            identity: Identity { issue: Some(url.clone()), ..Default::default() },
+            brief: None,
+            nudged: None,
+            unlinked: false,
+            launch: PendingLaunch::default(),
+            launch_id: Some("ext-1".into()),
+            profile: None,
+        };
+        store.pending_put(&other).unwrap();
+        let guard = MapLaunchGuard {
+            run_seq: seq,
+            control_epoch: 0,
+            child_site: site.into(),
+            child_key: "PROJ-2".into(),
+            intent_launch_id: "lid-1".into(),
+        };
+        let row = Pending {
+            parent: crate::board::BOARD.into(),
+            label: "PROJ-2".into(),
+            role: "ticket".into(),
+            params: LinkParams { down: 45, miss: 2, stall: 240 },
+            at: "2026-12-17T00:00:01Z".into(),
+            reported: false,
+            thread: None,
+            link: None,
+            project: None,
+            identity: Identity { issue: Some(url.clone()), ..Default::default() },
+            brief: None,
+            nudged: None,
+            unlinked: false,
+            launch: PendingLaunch {
+                stage: Some(LaunchStage::Preparing),
+                client_request_id: Some("req-1".into()),
+                map_run: Some(guard.clone()),
+                ..Default::default()
+            },
+            launch_id: Some("lid-1".into()),
+            profile: None,
+        };
+        let res = store.pending_put_map_guard(&row, &guard, "2026-12-17T00:00:01Z", |raw| raw == url).unwrap();
+        assert!(matches!(res, MapReserve::Stale(_)), "flattened $.issue under another label must block reservation");
+
+        // Remove external row -> reservation succeeds.
+        store.pending_remove(crate::board::BOARD, &other.label).unwrap();
+        assert_eq!(
+            store.pending_put_map_guard(&row, &guard, "2026-12-17T00:00:02Z", |raw| raw == url).unwrap(),
+            MapReserve::Reserved
+        );
+
+        // Advance to Dispatching(awaiting_post: true).
+        let mut dispatching = row.clone();
+        dispatching.launch.stage = Some(LaunchStage::Dispatching);
+        dispatching.launch.awaiting_post = true;
+        store.pending_put(&dispatching).unwrap();
+
+        // S14: Stale Preparing cleanup must refuse to delete a row that advanced to Dispatching.
+        assert!(
+            !store
+                .pending_remove_matched(
+                    crate::board::BOARD,
+                    "PROJ-2",
+                    None,
+                    PendingExpect { launch_id: Some("lid-1"), stage: Some(LaunchStage::Preparing), thread: Some(None) },
+                    |_| None,
+                    Some("2026-12-17T00:00:03Z"),
+                )
+                .unwrap()
+        );
+        assert!(store.pending_exists(crate::board::BOARD, "PROJ-2").unwrap());
+
+        // S1: First pending_launch_target succeeds and freezes target; second attempt returns Gone.
+        assert_eq!(
+            store
+                .pending_launch_target("PROJ-2", "req-1", Some("ns-1"), Some("mcp:launch:1"), "2026-12-17T00:00:04Z")
+                .unwrap(),
+            LaunchTargetCommit::Ready
+        );
+        assert_eq!(
+            store
+                .pending_launch_target("PROJ-2", "req-1", Some("ns-2"), Some("mcp:launch:2"), "2026-12-17T00:00:05Z")
+                .unwrap(),
+            LaunchTargetCommit::Gone,
+            "second pre-POST commit must not overwrite frozen target"
+        );
+
+        // S2: require_unsent refund must refuse to delete a row whose awaiting_post is already false.
+        assert!(
+            !store
+                .pending_refund_with_map(
+                    crate::board::BOARD,
+                    "PROJ-2",
+                    Some("req-1"),
+                    None,
+                    None,
+                    true,
+                    "2026-12-17T00:00:06Z",
+                )
+                .unwrap()
+        );
+        assert!(store.pending_exists(crate::board::BOARD, "PROJ-2").unwrap());
+
+        // S17: flow_run_finish_map rejects completion when a newer refresh generation or cleared graph exists.
+        store
+            .map_refresh_edit_checked(seq, |_, _| {
+                Ok(Some(Some(json!({"controlEpoch": 0, "generation": 2}).to_string())))
+            })
+            .unwrap();
+        let finished = store
+            .flow_run_finish_map(seq, 0, 1, |raw| {
+                let mut v: Value = serde_json::from_str(raw)?;
+                v["state"] = json!("done");
+                Ok(Some(v.to_string()))
+            })
+            .unwrap();
+        assert!(!finished, "older refresh generation must not finish a run superseded by a newer refresh");
     }
 }

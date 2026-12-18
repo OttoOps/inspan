@@ -28,7 +28,7 @@ use crate::map_preview::{
     ticket_ref,
 };
 use crate::map_refresh::MapRead;
-use crate::store::{Identity, JiraKind, LaunchStage, Link, MapLaunchGuard, Pending, PendingLaunch};
+use crate::store::{Identity, LaunchStage, Link, MapLaunchGuard, Pending, PendingLaunch};
 use crate::wf::Wf;
 
 fn default_true() -> bool {
@@ -41,6 +41,8 @@ pub(crate) struct IntentScan {
     seen_cursors: HashSet<String>,
     checked_threads: HashSet<String>,
     inconclusive: Option<String>,
+    first_total: Option<u64>,
+    prev_last_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -982,10 +984,14 @@ impl Wf {
                 None => (None, self.projects().await.unwrap_or_default()),
             },
         };
-        let before: Vec<(i64, u32)> =
-            self.flow_runs()?.into_iter().filter(FlowRun::holds).map(|r| (r.seq, r.approvals)).collect();
+        let before: Vec<(i64, RunState, u64, u32)> = self
+            .flow_runs()?
+            .into_iter()
+            .filter(FlowRun::holds)
+            .map(|r| (r.seq, r.state, r.control_epoch, r.approvals))
+            .collect();
         let epoch = self.map_refresh.epoch();
-        let generation = self.store.next_map_refresh_gen().unwrap_or(0);
+        let generation = self.store.next_map_refresh_gen().ok().filter(|g| *g > 0);
         let read_at = tokio::time::Instant::now();
         let read_at_secs = self.clock.now().as_second();
         let open = self.ticketed_now()?;
@@ -1013,7 +1019,20 @@ impl Wf {
                     map.key
                 );
             }
-            let was = before.iter().find(|(seq, _)| *seq == run.seq).map(|(_, n)| *n);
+            let prev = before.iter().find(|(seq, ..)| *seq == run.seq).copied();
+            if let Some((_, prev_state, prev_control, _)) = prev
+                && (prev_state != run.state || prev_control != run.control_epoch)
+            {
+                bail!(
+                    "flow run {} for {target} was paused, resumed, or changed while reading Jira; preview and start it \
+                     again",
+                    run.id()
+                );
+            }
+            if prev.is_none() && run.control_epoch > 0 {
+                bail!("flow run {} for {target} changed while reading Jira; preview and start it again", run.id());
+            }
+            let was = prev.map(|(_, _, _, n)| n);
             if was != Some(run.approvals) && run.membership.as_deref() != Some(fingerprint.as_str()) {
                 bail!(
                     "another start approved a different membership for {target} while this one read Jira, so no run \
@@ -1177,7 +1196,9 @@ impl Wf {
             }
         }
         self.remember_map(run.seq, &graph, read_at.into_std());
-        if run.state == RunState::Active {
+        if run.state == RunState::Active
+            && let Some(generation) = generation
+        {
             self.keep_map_read(
                 run.seq,
                 epoch,
@@ -1316,7 +1337,7 @@ impl Wf {
                 let graph_children: HashSet<JiraRef> = graph.children.iter().map(|c| MapMember::of(c).id()).collect();
                 let now = self.now();
                 let mut finished = false;
-                self.store.flow_run_edit(run.seq, true, |raw| {
+                self.store.flow_run_finish_map(run.seq, read.control_epoch, read.generation, |raw| {
                     let mut latest: FlowRun = serde_json::from_str(raw)?;
                     latest.seq = run.seq;
                     let latest_settled = latest
@@ -2073,15 +2094,32 @@ impl Wf {
         let mut scan =
             self.intent_scans.lock().unwrap_or_else(|e| e.into_inner()).remove(&intent.launch_id).unwrap_or_default();
         for _ in 0..10 {
+            let numeric_overlap = scan
+                .cursor
+                .as_deref()
+                .and_then(|c| c.parse::<u64>().ok())
+                .filter(|&off| off >= 1 && scan.prev_last_id.is_some());
+            let query_cursor = match numeric_overlap {
+                Some(off) => Some((off - 1).to_string()),
+                None => scan.cursor.clone(),
+            };
             let query = ListThreads {
                 project_id: intent.project.clone(),
                 statuses: Vec::new(),
                 limit: Some(100),
-                cursor: scan.cursor.clone(),
+                cursor: query_cursor,
                 include_subagents: false,
             };
             let page = match self.harness().list_threads(&query).await {
                 Ok(page) => page,
+                Err(HarnessError::Tool(m)) if scan.cursor.is_some() => {
+                    tracing::warn!(
+                        key = %member.key,
+                        "flow: T3 rejected scan cursor while recovering {}, restarting next pass: {m}",
+                        member.key
+                    );
+                    return IntentCheck::Pending;
+                }
                 Err(e) => {
                     tracing::warn!(
                         key = %member.key,
@@ -2097,7 +2135,38 @@ impl Wf {
                     return IntentCheck::Pending;
                 }
             };
-            for th in &page.items {
+            let Some(page_total) = page.total else {
+                tracing::warn!(
+                    key = %member.key,
+                    "flow: T3 thread list omitted total while recovering {}, holding intent",
+                    member.key
+                );
+                return IntentCheck::Pending;
+            };
+            if let Some(first_total) = scan.first_total {
+                if page_total != first_total {
+                    tracing::warn!(
+                        key = %member.key,
+                        "flow: T3 thread list total changed during recovery scan ({first_total} -> {page_total}), restarting next pass"
+                    );
+                    return IntentCheck::Pending;
+                }
+            } else {
+                scan.first_total = Some(page_total);
+            }
+            let items = if numeric_overlap.is_some() {
+                if page.items.first().map(|t| t.id.as_str()) != scan.prev_last_id.as_deref() {
+                    tracing::warn!(
+                        key = %member.key,
+                        "flow: T3 thread list shifted during recovery scan, restarting next pass"
+                    );
+                    return IntentCheck::Pending;
+                }
+                &page.items[1..]
+            } else {
+                &page.items[..]
+            };
+            for th in items {
                 if known_other.contains(&th.id) || scan.checked_threads.contains(&th.id) {
                     continue;
                 }
@@ -2141,9 +2210,20 @@ impl Wf {
                 }
             }
             match page.next_cursor {
-                Some(next) if scan.seen_cursors.insert(next.clone()) => scan.cursor = Some(next),
-                Some(_) => {
-                    return IntentCheck::Pending;
+                Some(next) => {
+                    let non_advancing = scan
+                        .cursor
+                        .as_deref()
+                        .and_then(|cur| cur.parse::<u64>().ok())
+                        .zip(next.parse::<u64>().ok())
+                        .is_some_and(|(cur, nxt)| nxt <= cur);
+                    if non_advancing || !scan.seen_cursors.insert(next.clone()) {
+                        return IntentCheck::Pending;
+                    }
+                    if let Some(last) = page.items.last() {
+                        scan.prev_last_id = Some(last.id.clone());
+                    }
+                    scan.cursor = Some(next);
                 }
                 None => {
                     return if scan.inconclusive.is_some() { IntentCheck::Pending } else { IntentCheck::Absent };
@@ -2213,7 +2293,12 @@ impl Wf {
         }
         let now = self.now();
         let mut updated: Option<FlowRun> = None;
-        self.store.flow_run_edit(run.seq, false, |raw_run| {
+        let forget_jira = (action == RunChildAction::Retry).then_some(&member_id);
+        self.store.flow_run_edit_with_board(run.seq, forget_jira, |raw_run, open_links, pending| {
+            let ticketed = self.ticketed_jira(open_links, pending);
+            if ticketed.contains(&member_id) {
+                bail!("{} has an open ticket or launch under way, so it cannot be {word}", member.key);
+            }
             let mut latest: FlowRun = serde_json::from_str(raw_run)?;
             latest.seq = run.seq;
             let run_id = latest.id();
@@ -2256,9 +2341,6 @@ impl Wf {
             updated = Some(latest);
             Ok(Some(serialized))
         })?;
-        if action == RunChildAction::Retry {
-            let _ = self.forget_connector(JiraKind::Read, &member_id);
-        }
         drop(held);
         let run = updated.unwrap_or(run);
         self.changed();

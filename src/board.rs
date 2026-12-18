@@ -5843,10 +5843,18 @@ impl Wf {
                 let _ = swap.dropped.set(dropped);
             }
             None => match &map_guard {
-                Some(guard) => match self.store.pending_put_map_guard(&row, guard, &self.now())? {
-                    crate::store::MapReserve::Reserved => {}
-                    crate::store::MapReserve::Stale(why) => return Ok(Err(Unreserved::Launching(why))),
-                },
+                Some(guard) => {
+                    let wanted = crate::map_preview::ticket_ref(&crate::jira::JiraRef {
+                        site: guard.child_site.clone(),
+                        key: guard.child_key.clone(),
+                    });
+                    match self.store.pending_put_map_guard(&row, guard, &self.now(), |raw| {
+                        self.jira_ticket(raw).as_ref() == Some(&wanted)
+                    })? {
+                        crate::store::MapReserve::Reserved => {}
+                        crate::store::MapReserve::Stale(why) => return Ok(Err(Unreserved::Launching(why))),
+                    }
+                }
                 None => self.store.pending_put(&row)?,
             },
         }
@@ -5949,7 +5957,15 @@ impl Wf {
                         })
                     });
                     let restore_seq = row.as_ref().and_then(|p| self.report_seq_to_restore(p));
-                    self.store.pending_refund_with_map(BOARD, label, Some(&request_id), restore_seq, None, &self.now())
+                    self.store.pending_refund_with_map(
+                        BOARD,
+                        label,
+                        Some(&request_id),
+                        restore_seq,
+                        None,
+                        true,
+                        &self.now(),
+                    )
                 };
                 if let Err(e) = retired {
                     tracing::warn!(label, "launch of {label}: rolling back its pending reservation failed: {e:#}");
@@ -5979,7 +5995,15 @@ impl Wf {
                         })
                     });
                     let restore_seq = row.as_ref().and_then(|p| self.report_seq_to_restore(p));
-                    self.store.pending_refund_with_map(BOARD, label, Some(&request_id), restore_seq, None, &self.now())
+                    self.store.pending_refund_with_map(
+                        BOARD,
+                        label,
+                        Some(&request_id),
+                        restore_seq,
+                        None,
+                        false,
+                        &self.now(),
+                    )
                 };
                 match retired {
                     Ok(true) => {
@@ -6391,8 +6415,21 @@ impl Wf {
                     Some(LaunchStage::Preparing) if !self.launching_set().contains(&key) => {
                         let restore_seq = self.report_seq_to_restore(&p);
                         let now = self.now();
-                        self.store.pending_remove_with_map(BOARD, &p.label, restore_seq, None, Some(&now))?;
-                        stale.push(p);
+                        let removed = self.store.pending_remove_matched(
+                            BOARD,
+                            &p.label,
+                            restore_seq,
+                            crate::store::PendingExpect {
+                                launch_id: p.launch_id.as_deref(),
+                                stage: Some(LaunchStage::Preparing),
+                                thread: Some(None),
+                            },
+                            |_| None,
+                            Some(&now),
+                        )?;
+                        if removed {
+                            stale.push(p);
+                        }
                     }
                     Some(LaunchStage::Dispatching) if p.launch.request.is_some() => {
                         live_scans.insert(Self::resend_scan_key(&p));
@@ -6772,6 +6809,7 @@ impl Wf {
                         p.launch.client_request_id.as_deref(),
                         restore_seq,
                         None,
+                        p.launch.awaiting_post,
                         &self.now(),
                     )
                 };
@@ -7330,7 +7368,15 @@ impl Wf {
         let retired = {
             let _g = self.lock.lock().await;
             let restore_seq = self.report_seq_to_restore(p);
-            self.store.pending_refund_with_map(BOARD, label, request_id, restore_seq, Some(why), &self.now())
+            self.store.pending_refund_with_map(
+                BOARD,
+                label,
+                request_id,
+                restore_seq,
+                Some(why),
+                p.launch.awaiting_post,
+                &self.now(),
+            )
         };
         match retired {
             Ok(true) => {}
