@@ -5,6 +5,7 @@
   "asOf": "2026-11-17T13:25:00Z",
   "recordedSince": "2026-11-17T12:00:00Z",
   "observedThrough": "2026-11-17T13:12:00Z",
+  "staleAfter": "2026-11-17T13:42:00Z",
   "gaps": [],
   "merges": {
     "total": 1,

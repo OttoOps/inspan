@@ -223,15 +223,23 @@ export function feedDesc(f: FeedEntry, ctx: FilterCtx): Desc {
   };
 }
 
-export function historyDesc(e: HistoryEvent, ctx: FilterCtx): Desc {
-  const known = e.tickets.find((t) => !t.missing);
-  const t = known ? (ctx.tix.get(known.thread) ?? ctx.settled.get(known.thread)) : undefined;
-  const refs = e.tickets.flatMap((r) => [r.label, r.issue, r.initiative]);
-  return {
-    place: placeOf(e) ?? placeOf(t),
-    phase: ticketPhase(known?.thread, ctx) ?? (known?.done ? "done" : null),
-    text: [e.kind, e.pr?.reference, e.pr ? `#${e.pr.number}` : null, e.repo, record(e.project)?.title, ...refs, t?.title, t?.humanTitle, t?.issueTitle],
-  };
+export function historyDescs(e: HistoryEvent, ctx: FilterCtx): Desc[] {
+  const refs = e.tickets.flatMap((r) => [r.thread, r.label, r.issue, r.initiative]);
+  const base = [e.kind, e.pr?.reference, e.pr ? `#${e.pr.number}` : null, e.repo, record(e.project)?.title, ...refs];
+  const known = e.tickets.filter((r) => !r.missing);
+  if (!known.length) return [{ place: placeOf(e), phase: null, text: base }];
+  return known.map((r) => {
+    const t = ctx.tix.get(r.thread) ?? ctx.settled.get(r.thread);
+    return {
+      place: (e.kind === "merge" ? placeOf(e) : null) ?? placeOf(t) ?? placeOf(e),
+      phase: ticketPhase(r.thread, ctx) ?? (r.done ? "done" : null),
+      text: [...base, t?.title, t?.humanTitle, t?.issueTitle],
+    };
+  });
+}
+
+export function historyMatches(e: HistoryEvent, f: Filter, ctx: FilterCtx): boolean {
+  return historyDescs(e, ctx).some((d) => matches(d, f, ctx.known));
 }
 
 export function settledDesc(it: SettledItem): Desc {

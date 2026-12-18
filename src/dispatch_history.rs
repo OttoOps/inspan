@@ -4,7 +4,6 @@ use serde_json::{Value, json};
 use crate::board::BOARD;
 use crate::clock::{iso, parse_ts, plus_minutes};
 use crate::codehost::{ChangeRef, Forge};
-use crate::reconcile::LAST_CHECK;
 use crate::store::{HistoryRead, Link, MergeSeen};
 use crate::wf::Wf;
 
@@ -26,6 +25,7 @@ pub enum HistoryStatus {
 pub enum HistoryGapKind {
     Recording,
     Watcher,
+    Lost,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
@@ -99,6 +99,7 @@ pub struct DispatchHistory {
     pub as_of: String,
     pub recorded_since: Option<String>,
     pub observed_through: Option<String>,
+    pub stale_after: Option<String>,
     pub gaps: Vec<HistoryGap>,
     pub merges: HistoryCount,
     pub starts: HistoryCount,
@@ -108,6 +109,32 @@ pub struct DispatchHistory {
 }
 
 impl DispatchHistory {
+    pub(crate) fn redact(&mut self, redact: &dyn Fn(String) -> String) {
+        let text = |s: &mut String| *s = redact(std::mem::take(s));
+        let opt = |s: &mut Option<String>| {
+            if let Some(v) = s.as_mut() {
+                *v = redact(std::mem::take(v));
+            }
+        };
+        for e in &mut self.events {
+            e.repo = crate::wf::redact_board_json(std::mem::take(&mut e.repo), redact);
+            e.project = crate::wf::redact_board_json(std::mem::take(&mut e.project), redact);
+            if let Some(pr) = e.pr.as_mut() {
+                text(&mut pr.repo);
+                text(&mut pr.reference);
+                text(&mut pr.url);
+            }
+            for t in &mut e.tickets {
+                text(&mut t.thread);
+                opt(&mut t.label);
+                opt(&mut t.issue);
+                opt(&mut t.part);
+                opt(&mut t.initiative);
+            }
+        }
+        opt(&mut self.error);
+    }
+
     fn unavailable(from: String, as_of: String, error: String) -> DispatchHistory {
         DispatchHistory {
             status: HistoryStatus::Unavailable,
@@ -116,6 +143,7 @@ impl DispatchHistory {
             as_of,
             recorded_since: None,
             observed_through: None,
+            stale_after: None,
             gaps: Vec::new(),
             merges: HistoryCount::default(),
             starts: HistoryCount::default(),
@@ -171,8 +199,8 @@ impl Wf {
     }
 
     fn history_of(&self, read: HistoryRead, from: String, as_of: String) -> DispatchHistory {
-        let observed_through = self.store.meta_get(LAST_CHECK).ok().flatten();
-        let gaps = self.history_gaps(&from, read.recorded_since.as_deref(), observed_through.as_deref());
+        let stale_after = self.history_stale_after(read.checked.as_deref());
+        let gaps = self.history_gaps(&from, &read, stale_after.as_deref());
         let merges = HistoryCount { total: read.merge_total, shown: read.merges.len() };
         let starts = HistoryCount { total: read.start_total, shown: read.starts.len() };
         let mut events: Vec<HistoryEvent> = read
@@ -188,7 +216,8 @@ impl Wf {
             from,
             as_of,
             recorded_since: read.recorded_since,
-            observed_through,
+            observed_through: read.checked,
+            stale_after,
             gaps,
             merges,
             starts,
@@ -198,20 +227,53 @@ impl Wf {
         }
     }
 
-    fn history_gaps(&self, from: &str, recorded: Option<&str>, checked: Option<&str>) -> Vec<HistoryGap> {
+    fn history_stale_after(&self, checked: Option<&str>) -> Option<String> {
+        let config = self.config();
+        if config.board.reconcile_idle_minutes == 0 {
+            return None;
+        }
+        let every = config.board.reconcile_idle_minutes.max(config.watcher_interval_secs.max(60) / 60);
+        checked.and_then(parse_ts).map(|t| iso(plus_minutes(t, 3.0 * every as f64)))
+    }
+
+    fn history_gaps(&self, from: &str, read: &HistoryRead, stale_after: Option<&str>) -> Vec<HistoryGap> {
         let mut gaps = Vec::new();
+        let recorded = read.recorded_since.as_deref();
         if recorded.is_none_or(|r| r > from) {
             gaps.push(HistoryGap { kind: HistoryGapKind::Recording, since: recorded.map(String::from) });
         }
-        let config = self.config();
-        let every = config.board.reconcile_idle_minutes.max(config.watcher_interval_secs.max(60) / 60);
-        let stale = checked.and_then(parse_ts).is_none_or(|t| {
-            plus_minutes(t, 3.0 * every as f64) < self.clock.now() || config.board.reconcile_idle_minutes == 0
-        });
-        if stale {
-            gaps.push(HistoryGap { kind: HistoryGapKind::Watcher, since: checked.map(String::from) });
+        if stale_after.is_none_or(|s| s < iso(self.clock.now()).as_str()) {
+            gaps.push(HistoryGap { kind: HistoryGapKind::Watcher, since: read.checked.clone() });
+        }
+        if let Some(lost) = read.lost.as_deref().filter(|l| *l >= from) {
+            gaps.push(HistoryGap { kind: HistoryGapKind::Lost, since: Some(lost.into()) });
         }
         gaps
+    }
+
+    pub(crate) fn record_merge(&self, repo: &str, pr: u64, merged_at: Option<&str>, tickets: &[&str]) {
+        let now = self.now();
+        match self.store.merge_seen(repo, pr, &now, merged_at, tickets) {
+            Ok(true) => {
+                self.changed();
+            }
+            Ok(false) => {}
+            Err(e) => {
+                tracing::warn!("recording the merge of {repo}#{pr} for dispatch history failed: {e:#}");
+                if let Err(e) = self.store.history_lost(&now) {
+                    tracing::warn!("marking dispatch history incomplete failed: {e:#}");
+                }
+            }
+        }
+    }
+
+    pub(crate) fn board_ticket_of(&self, thread: &str) -> Option<String> {
+        let ln = self.store.link_get(thread).ok().flatten()?;
+        if ln.parent == BOARD {
+            return Some(ln.child);
+        }
+        let up = self.store.link_get(&ln.parent).ok().flatten()?;
+        (up.parent == BOARD).then_some(up.child)
     }
 
     fn merge_event(&self, m: &MergeSeen, read: &HistoryRead) -> HistoryEvent {
@@ -248,7 +310,7 @@ impl Wf {
     fn start_event(&self, l: &Link) -> HistoryEvent {
         let (repo, project) = self.place_of(&l.child);
         HistoryEvent {
-            id: format!("start:{}", l.child),
+            id: format!("start:{}", l.launch_id.as_deref().unwrap_or(&l.child)),
             kind: HistoryKind::Start,
             observed_at: l.opened.clone(),
             merged_at: None,

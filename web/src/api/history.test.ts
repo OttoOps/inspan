@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { filterCtx, matches, NO_FILTER, historyDesc } from "../filter/match";
+import { filterCtx, NO_FILTER, historyMatches } from "../filter/match";
 import { boardState, dispatchHistory } from "../test/fixtures";
 import fixture from "./fixtures/dispatch-history.json";
 import type { DispatchHistory } from "./generated/DispatchHistory";
@@ -51,7 +51,7 @@ describe("the Rust dispatch history contract", () => {
 describe("liveHistory", () => {
   it("tells an empty hour, partial history and an unavailable read apart", () => {
     expect(liveHistory(dispatchHistory(), Date.parse("2026-12-01T10:00:00Z"))).toMatchObject({ status: "complete", merges: { count: 0, exact: true } });
-    const young = dispatchHistory({ status: "partial", gaps: [{ kind: "recording", since: "2026-12-01T09:30:00Z" }] });
+    const young = dispatchHistory({ status: "partial", staleAfter: "2026-12-01T10:40:00Z", gaps: [{ kind: "recording", since: "2026-12-01T09:30:00Z" }] });
     expect(liveHistory(young, Date.parse("2026-12-01T10:00:00Z")).status).toBe("partial");
     expect(liveHistory(young, Date.parse("2026-12-01T10:31:00Z")).status).toBe("complete");
     const watcher = dispatchHistory({ status: "partial", gaps: [{ kind: "watcher", since: null }] });
@@ -59,6 +59,25 @@ describe("liveHistory", () => {
     const down = liveHistory(dispatchHistory({ status: "unavailable", error: "store read failed" }), Date.parse("2026-12-01T10:00:00Z"));
     expect(down).toMatchObject({ status: "unavailable", merges: { count: 0, exact: false }, error: "store read failed" });
     expect(liveHistory(undefined, 0).status).toBe("unavailable");
+  });
+
+  it("marks a snapshot partial once the watcher's coverage goes stale", () => {
+    const h = dispatchHistory();
+
+    expect(liveHistory(h, Date.parse("2026-12-01T10:28:00Z")).status).toBe("complete");
+    const late = liveHistory(h, Date.parse("2026-12-01T10:29:00Z"));
+    expect(late.status).toBe("partial");
+    expect(late.gaps).toEqual([{ kind: "watcher", since: h.observedThrough }]);
+    expect(liveHistory(dispatchHistory({ staleAfter: null }), Date.parse(h.asOf)).gaps).toEqual([{ kind: "watcher", since: h.observedThrough }]);
+  });
+
+  it("keeps an event through the second the server's window would still include it", () => {
+    const e = merge(7, "2026-12-01T09:30:00Z");
+    const h = dispatchHistory({ staleAfter: "2026-12-01T11:00:00Z", merges: { total: 1, shown: 1 }, events: [e] });
+    const edge = Date.parse(e.observedAt) + min(60);
+
+    expect(liveHistory(h, edge + 999).merges).toEqual({ count: 1, exact: true });
+    expect(liveHistory(h, edge + 1000).merges).toEqual({ count: 0, exact: true });
   });
 
   it("keeps totals honest while details are truncated", () => {
@@ -73,15 +92,26 @@ describe("liveHistory", () => {
   });
 });
 
-describe("historyDesc", () => {
+describe("historyMatches", () => {
   it("applies the board's project and text filters", () => {
     const ctx = filterCtx(boardState(), new Set());
     const e = RUST.events[2]!;
     const other = merge(9, RUST.events[2]!.observedAt);
 
-    expect(matches(historyDesc(e, ctx), { ...NO_FILTER, projects: new Set(["acme/widgets"]) }, ctx.known)).toBe(true);
-    expect(matches(historyDesc({ ...other, repo: "acme/gadgets" }, ctx), { ...NO_FILTER, projects: new Set(["acme/widgets"]) }, ctx.known)).toBe(false);
-    expect(matches(historyDesc(e, ctx), { ...NO_FILTER, q: "widgets#41" }, ctx.known)).toBe(true);
-    expect(matches(historyDesc(other, ctx), { ...NO_FILTER, q: "widgets#41" }, ctx.known)).toBe(false);
+    expect(historyMatches(e, { ...NO_FILTER, projects: new Set(["acme/widgets"]) }, ctx)).toBe(true);
+    expect(historyMatches({ ...other, repo: "acme/gadgets" }, { ...NO_FILTER, projects: new Set(["acme/widgets"]) }, ctx)).toBe(false);
+    expect(historyMatches(e, { ...NO_FILTER, q: "widgets#41" }, ctx)).toBe(true);
+    expect(historyMatches(other, { ...NO_FILTER, q: "widgets#41" }, ctx)).toBe(false);
+  });
+
+  it("matches a merge by any ticket it names, whatever their order", () => {
+    const ctx = filterCtx(boardState(), new Set());
+    const ticket = (thread: string, done: boolean) => ({ thread, missing: false, label: null, issue: null, part: null, initiative: null, done });
+    const both = { ...merge(9, RUST.events[2]!.observedAt), tickets: [ticket("mcp:open", false), ticket("mcp:shipped", true)] };
+    const done = { ...NO_FILTER, statuses: new Set(["done"]) };
+
+    expect(historyMatches(both, done, ctx)).toBe(true);
+    expect(historyMatches({ ...both, tickets: [...both.tickets].reverse() }, done, ctx)).toBe(true);
+    expect(historyMatches({ ...both, tickets: [both.tickets[0]!] }, done, ctx)).toBe(false);
   });
 });

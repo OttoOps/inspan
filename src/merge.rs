@@ -205,7 +205,6 @@ impl Wf {
         if let Some(c) = at.caller {
             self.store.pr_event_mark(&at.out.repo, at.out.pr, &format!("merged:{commit}"), c, &self.now())?;
         }
-        self.store.merge_seen(&at.out.repo, at.out.pr, &self.now(), None, at.caller.as_slice())?;
         Ok(())
     }
 
@@ -472,6 +471,9 @@ impl Wf {
                     self.retire_merge_wait(wait)?;
                 }
                 self.merged_at(at, commit.as_deref().unwrap_or_default())?;
+                let ticket = at.caller.and_then(|c| self.board_ticket_of(c));
+                let named: Vec<&str> = ticket.iter().map(String::as_str).collect();
+                self.record_merge(&out.repo, out.pr, None, &named);
                 let extra = match ours {
                     true => json!({"commit": commit, "method": method.to_lowercase()}),
                     false => json!({"commit": commit}),

@@ -3847,6 +3847,26 @@ async fn history_tells_empty_partial_and_unavailable_apart() {
 }
 
 #[tokio::test]
+async fn a_merge_check_that_could_not_read_every_pr_does_not_extend_coverage() {
+    let h = setup(merge_and_deploy());
+    ticket_and_worker(&h, "1/2", Some(pr_format())).await;
+    open_pr(&h, HEAD, GOOD, &["src/lib.rs"]);
+    assert_eq!(pr_event(&h, ready(HEAD)).await["status"], "gated");
+    h.app.wf.reconcile().await.unwrap();
+    h.clock.set(&at(30));
+    h.github.fault(Rule::on("reconcile.pr").pr(REPO, 7).fail(Failure::refused("something went wrong")));
+    h.github.fault(Rule::on("read").fail(Failure::refused("something went wrong")));
+
+    let _ = h.app.wf.reconcile().await;
+
+    assert_eq!(history(&h)["observedThrough"], T0);
+    h.github.clear_faults();
+    h.clock.set(&at(31));
+    h.app.wf.reconcile().await.unwrap();
+    assert_eq!(history(&h)["observedThrough"], at(31));
+}
+
+#[tokio::test]
 async fn a_merge_that_predates_tracking_is_not_recent_movement() {
     let h = setup(merge_and_deploy());
     h.clock.set(&at(30));

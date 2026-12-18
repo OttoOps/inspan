@@ -17,7 +17,7 @@ import {
   extOf,
   feedDesc,
   filterCtx,
-  historyDesc,
+  historyMatches,
   filtering,
   groupMatches,
   matches,
@@ -133,7 +133,7 @@ export function useBoardFilter(): BoardFilter {
       newIssue: (i) => matches(newDesc(i), filter, ctx.known),
       flowIssue: (i, phase) => matches(flowIssueDesc(i, phase), filter, ctx.known),
       feed: (f) => matches(feedDesc(f, ctx), filter, ctx.known),
-      history: (e) => matches(historyDesc(e, ctx), filter, ctx.known),
+      history: (e) => historyMatches(e, filter, ctx),
       settled: (it) => matches(settledDesc(it), filter, ctx.known),
       count: (n, total) => shownCount(n, total, true),
     };

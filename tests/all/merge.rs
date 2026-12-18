@@ -1,6 +1,6 @@
 use crate::common::*;
 use inspan::board::BOARD;
-use inspan::fake::{Failure, Rule, check_run, github_pr};
+use inspan::fake::{Failure, Rule, check_run, github_pr, thread};
 use inspan::github::{errors, gh_response};
 use serde_json::{Value, json};
 
@@ -464,6 +464,8 @@ async fn a_blocked_pr_without_a_merge_queue_waits_and_merges_once_github_allows(
     h.app.wf.reconcile().await.unwrap();
     assert!(mutations(&h).contains(&"mergePullRequest".to_string()), "{:?}", mutations(&h));
     assert_eq!(h.github.pr(REPO, 8)["state"], "MERGED");
+    let history = h.app.wf.snapshot().unwrap()["history"].clone();
+    assert_eq!(history["merges"]["total"], 1, "a merge that lands from the wait counts: {history:#}");
 }
 
 #[tokio::test]
@@ -481,4 +483,36 @@ async fn an_unstable_pr_whose_checks_are_missing_or_not_for_its_head_is_not_merg
     }
     assert!(h.app.store.merge_waits().unwrap().is_empty());
     assert!(mutations(&h).is_empty());
+}
+
+#[tokio::test]
+async fn only_a_merge_inspan_makes_enters_the_history_and_only_board_tickets_are_named() {
+    let h = H::new();
+    h.fake.put(thread(TICKET, "idle", T0));
+    h.wf(TICKET, "join", json!({"parent": BOARD, "role": "ticket", "label": "widgets#41"})).await;
+    h.github.set_pr(REPO, 8, github_pr(HEAD, "CLEAN", false));
+    h.github.set_pr(REPO, 9, github_pr(HEAD, "CLEAN", false));
+    let mut old = github_pr(HEAD, "UNKNOWN", true);
+    old["state"] = json!("MERGED");
+    old["mergeCommit"] = json!({"oid": MOVED});
+    h.github.set_pr(REPO, 7, old);
+
+    assert_eq!(merge(&h, args(8)).await["status"], "merged");
+    assert_eq!(merge(&h, args(7)).await["status"], "merged");
+    let code = format!("async () => wf.merge({})", args(9));
+    assert_eq!(result(&h.exec_as("mcp:loose", &code).await)["status"], "merged");
+
+    let history = h.app.wf.snapshot().unwrap()["history"].clone();
+    let merges: Vec<(Value, Value)> = history["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "merge")
+        .map(|e| (e["pr"]["number"].clone(), e["tickets"].clone()))
+        .collect();
+    assert_eq!(merges.len(), 2, "{history:#}");
+    assert!(merges.contains(&(json!(9), json!([]))), "an unlinked caller is no ticket: {history:#}");
+    let named = merges.iter().find(|(n, _)| n == &json!(8)).unwrap();
+    assert_eq!(named.1[0]["thread"], TICKET);
+    assert_eq!(named.1[0]["missing"], false);
 }

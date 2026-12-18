@@ -11065,6 +11065,7 @@ fn redact_board_state(state: &mut BoardState, redact: &dyn Fn(String) -> String)
     rv(&mut state.service.update);
     rv(&mut state.service.skills);
     rv(&mut state.routing);
+    state.history.redact(redact);
     for session in &mut state.theme_sessions {
         for turn in &mut session.turns {
             turn.text = redact(std::mem::take(&mut turn.text));
