@@ -46,7 +46,7 @@ describe("layout documents", () => {
     expect(readLayout(doc({ inspan: { schema: 1, hidden: ["needs", "prs"] } }), IDS)?.inspan.hidden).toEqual(["prs"]);
   });
 
-  it("saves a folded pane at its expanded size, taken from its largest sibling", () => {
+  it("saves a folded pane at its expanded size, taken from the nearest siblings first as an expand takes it", () => {
     const leaf = (views: string[], size: number) => ({ type: "leaf", data: { views }, size });
     const root = {
       type: "branch",
@@ -76,6 +76,24 @@ describe("layout documents", () => {
     ]);
     expect(nested.data.map((n) => n.size)).toEqual([250, 400]);
     expect((nested.data[1] as { data: { size: number }[] }).data.map((n) => n.size)).toEqual([754, 446]);
+
+    const tall = {
+      type: "branch",
+      data: [leaf(["needs"], 530), leaf(["initiatives"], 580), { type: "branch", data: [leaf(["issues"], 700), leaf(["prs"], 500)], size: 42 }],
+    };
+    const least = () => 96;
+    unfold(tall, [
+      { id: "issues", size: 300, row: true },
+      { id: "prs", size: 300, row: true },
+    ], least);
+    expect(tall.data.map((n) => n.size)).toEqual([530, 322, 300]);
+
+    const squeezed = {
+      type: "branch",
+      data: [leaf(["needs"], 530), leaf(["initiatives"], 200), { type: "branch", data: [leaf(["issues"], 700), leaf(["prs"], 500)], size: 42 }],
+    };
+    unfold(squeezed, [{ id: "issues", size: 300, row: true }], least);
+    expect(squeezed.data.map((n) => n.size)).toEqual([376, 96, 300]);
   });
 
   it("compares documents regardless of key order", () => {

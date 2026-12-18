@@ -41,6 +41,16 @@ export function headerRoom(slot: HTMLElement, squeeze = false): number {
   return Math.floor(bar.clientWidth - taken);
 }
 
+function roomUnder(pane: HTMLElement | null, news: HTMLElement): boolean {
+  if (!pane || pane.matches("[data-short]")) return true;
+  const style = getComputedStyle(pane);
+  const box = pane.getBoundingClientRect();
+  let bottom = box.top;
+  for (const child of pane.children) if (child !== news && child instanceof HTMLElement && child.offsetParent !== null) bottom = Math.max(bottom, child.getBoundingClientRect().bottom);
+  const need = news.getBoundingClientRect().height + (parseFloat(style.rowGap) || 0);
+  return box.bottom - (parseFloat(style.paddingBottom) || 0) - bottom >= need - 0.5;
+}
+
 export interface SlotRoom {
   slot: HTMLElement | null;
   extra: boolean;
@@ -57,6 +67,7 @@ export function useSlotRoom(anchor: RefObject<HTMLElement | null>, held: boolean
   const [room, setRoom] = useState(true);
   const [spare, setSpare] = useState(true);
   const [ahead, setAhead] = useState(true);
+  const aheadNow = useRef(true);
   const need = useRef(0);
   const [news, newsRef] = useState<HTMLButtonElement | null>(null);
   const barWidth = useRef(-1);
@@ -90,8 +101,11 @@ export function useSlotRoom(anchor: RefObject<HTMLElement | null>, held: boolean
       const base = need.current + reserve;
       const squeezed = headerRoom(slot, true);
       if (!fixed) setRoom(headerRoom(slot) >= base);
-      if (measure) setSpare(!news || squeezed >= base + extra);
-      if (measure && !inUse) setAhead(squeezed >= base + newsWidth + gap);
+      if (measure && !inUse) {
+        aheadNow.current = squeezed >= base + newsWidth + gap;
+        setAhead(aheadNow.current);
+      }
+      if (measure) setSpare(!news || squeezed >= base + extra || (!!inUse && aheadNow.current && !roomUnder(anchor.current, news)));
     };
     check();
     let visible = slot.offsetParent !== null;

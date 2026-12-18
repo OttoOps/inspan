@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { boardState, liveStream, pane, serveBoard, slot, watchCsp } from "./board";
+import { boardState, gateCards, liveStream, pane, serveBoard, slot, watchCsp } from "./board";
 import { BLOCKER, evidenceBoard } from "./evidence";
 
 test.use({ launchOptions: { ignoreDefaultArgs: ["--hide-scrollbars"] } });
@@ -230,5 +230,44 @@ for (const l of LISTS) {
     await frames(page, 5);
     expect(await list.boundingBox()).toEqual(before.list);
     expect(await list.evaluate(gap)).toBeLessThanOrEqual(1);
+  });
+}
+
+for (const l of LISTS) {
+  test(`a held ${l.id} list keeps its height when a gate crowds the title bar at the fit threshold`, async ({ page }) => {
+    await page.setViewportSize({ width: 1400, height: 900 });
+    const first = { ...boardState(), tree: Array.from({ length: 18 }, (_, i) => item(i + 10)) };
+    const emit = await liveStream(page, first);
+    await serveBoard(page, first);
+    await page.goto("./");
+    const box = pane(page, l.id);
+    const list = box.locator(l.list);
+    const head = box.locator(".ix-hd").first();
+    if (l.id === "issues" && (await head.getAttribute("aria-expanded")) === "false") await head.click();
+    const below = () => box.locator(".ix-pane, .pr-pane").evaluate((el) => el.hasAttribute("data-news-below"));
+    await expect(list.locator(l.row).nth(4)).toBeVisible();
+    await page.mouse.move(0, 0);
+    let fits = Math.floor((await box.boundingBox())!.width);
+    let tight = 200;
+    const at = async (w: number) => {
+      await slot(page, l.id, w);
+      await frames(page, 3);
+      return !(await below());
+    };
+    while (fits - tight > 1) {
+      const mid = Math.floor((fits + tight) / 2);
+      if (await at(mid)) fits = mid;
+      else tight = mid;
+    }
+    expect(await at(fits)).toBe(true);
+    await list.locator(l.row).nth(3).hover();
+    await frames(page, 5);
+    const before = await list.boundingBox();
+    const gate = { ...gateCards(1)[0], ticket: "th-10", label: "ledger#10", text: "Merge https://github.com/acme/ledger/pull/10 at d4db97c?" };
+    await emit({ ...first, rev: 2, cards: [gate], tree: [item(99), ...first.tree] });
+    await expect(page.getByRole("button", { name: `Show 1 new in ${l.title}` })).toBeVisible();
+    await expect(box.locator(".pane-bar")).toContainText(l.id === "prs" ? "1 merge gate" : "1 needs you");
+    await frames(page, 5);
+    expect(await list.boundingBox()).toEqual(before);
   });
 }

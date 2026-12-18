@@ -902,6 +902,38 @@ test.describe("Initiatives takes the height you give it", () => {
     expect(await height(page, "needs")).toBeCloseTo(needs, 0);
   });
 
+  test("a drag while Issues and PRs are folded saves the heights their expand gives back", async ({ page }) => {
+    await openWork(page, 1400, 1200, 0);
+    await page.getByRole("button", { name: "Collapse Issues in progress" }).click();
+    await page.getByRole("button", { name: "Collapse PRs in progress" }).click();
+    await page.mouse.move(0, 0);
+    await settled(page);
+    const sash = page.getByRole("separator", { name: "Resize Needs you and Initiatives" });
+    const b = await box(sash);
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2 + 600, { steps: 8 });
+    await page.mouse.up();
+    await page.mouse.move(0, 0);
+    await settled(page);
+    expect(await height(page, "needs")).toBeGreaterThan(await height(page, "initiatives"));
+    await savedLast(page);
+    await page.getByRole("button", { name: "Expand PRs in progress" }).click();
+    await page.getByRole("button", { name: "Expand Issues in progress" }).click();
+    await page.mouse.move(0, 0);
+    await settled(page);
+    const shown = { needs: await height(page, "needs"), initiatives: await height(page, "initiatives"), issues: await height(page, "issues") };
+
+    await page.reload();
+    await ready(page);
+    await page.mouse.move(0, 0);
+    await settled(page);
+    await expect(pane(page, "issues")).not.toHaveAttribute("data-folded");
+    expect(await height(page, "needs")).toBeCloseTo(shown.needs, 0);
+    expect(await height(page, "initiatives")).toBeCloseTo(shown.initiatives, 0);
+    expect(await height(page, "issues")).toBeCloseTo(shown.issues, 0);
+  });
+
   test("maximize, restore, a saved preset and Reset keep or drop a deliberate Initiatives height as they should", async ({ page }) => {
     await openWork(page, 1400, 900, 0);
     const start = await height(page, "initiatives");

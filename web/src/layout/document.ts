@@ -49,7 +49,7 @@ function pathTo(node: GridNode, id: string): GridNode[] | null {
   return null;
 }
 
-export function unfold(root: GridNode, folds: readonly FoldedSize[]): void {
+export function unfold(root: GridNode, folds: readonly FoldedSize[], least: (node: GridNode, depth: number) => number = () => 0): void {
   const done = new Set<GridNode>();
   for (const fold of folds) {
     const path = pathTo(root, fold.id);
@@ -57,20 +57,34 @@ export function unfold(root: GridNode, folds: readonly FoldedSize[]): void {
     const target = path?.[at];
     const parent = path?.[at - 1];
     if (!target || !parent || done.has(target) || typeof target.size !== "number") continue;
-    const siblings = (parent.data as GridNode[]).filter((n) => n !== target && typeof n.size === "number");
-    const donor = siblings.reduce<GridNode | null>((best, n) => ((n.size ?? 0) > (best?.size ?? 0) ? n : best), null);
-    const delta = fold.size - target.size;
-    if (!donor || (donor.size ?? 0) - delta <= 0) continue;
+    const donors = (parent.data as GridNode[]).filter((n) => n !== target && typeof n.size === "number").reverse();
+    const spare = (n: GridNode) => Math.max(0, (n.size ?? 0) - least(n, at));
+    let delta = fold.size - target.size;
+    if (!donors.length || delta > donors.reduce((sum, n) => sum + spare(n), 0)) continue;
     done.add(target);
     target.size = fold.size;
-    donor.size = (donor.size ?? 0) - delta;
+    for (const n of donors) {
+      const give = delta < 0 ? delta : Math.min(delta, spare(n));
+      n.size = (n.size ?? 0) - give;
+      delta -= give;
+      if (delta === 0) break;
+    }
   }
+}
+
+function paneIdsUnder(node: GridNode): string[] {
+  if (node.type === "leaf") return isObject(node.data) && Array.isArray(node.data.views) ? node.data.views.filter((v): v is string => typeof v === "string") : [];
+  return (Array.isArray(node.data) ? (node.data as GridNode[]) : []).flatMap(paneIdsUnder);
 }
 
 export function serializeLayout(api: DockviewApi, paneIds: readonly string[], folds: readonly FoldedSize[] = []): LayoutDoc {
   const doc = structuredClone(api.toJSON());
   const { maximizedNode: _maximized, ...grid } = doc.grid as SerializedDockview["grid"] & { maximizedNode?: unknown };
-  unfold(grid.root as unknown as GridNode, folds);
+  const across = String(grid.orientation) === "HORIZONTAL";
+  unfold(grid.root as unknown as GridNode, folds, (node, depth) => {
+    const axis = (depth % 2 === 1) === across ? "minimumWidth" : "minimumHeight";
+    return Math.max(0, ...paneIdsUnder(node).map((id) => api.getPanel(id)?.group[axis] ?? 0));
+  });
   const shown = new Set(api.panels.map((p) => p.id));
   return { ...doc, grid, inspan: { schema: DOC_SCHEMA, hidden: paneIds.filter((id) => !shown.has(id)) } };
 }
