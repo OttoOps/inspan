@@ -242,7 +242,20 @@ pub(crate) struct MapPass {
     serialize: bool,
 }
 
-pub(crate) type MapReads = Vec<(i64, JiraMapGraph)>;
+pub(crate) struct MapOfferRead {
+    pub seq: i64,
+    pub at: String,
+    pub project: Option<String>,
+    pub graph: JiraMapGraph,
+    pub map: JiraRef,
+}
+
+#[derive(Default)]
+pub(crate) struct MapReads {
+    pub reads: Vec<(i64, JiraMapGraph)>,
+    pub projects: Vec<Value>,
+    pub offers: Vec<MapOfferRead>,
+}
 
 const MAP_READS_PER_PICK: std::time::Duration = std::time::Duration::from_secs(20);
 const MAPS_AT_ONCE: usize = 4;
@@ -302,9 +315,15 @@ fn map_nothing_left_why(skipped: &[MapEntry]) -> String {
 
 pub(crate) fn map_spent(graph: &JiraMapGraph, plan: &MapPlan) -> Option<String> {
     let empty = plan.start.is_empty() && plan.wait.is_empty();
-    let settled = plan.skipped.iter().all(|e| !matches!(e.reason, Some("unread" | "blockerUnread" | "unrouted")));
+    let settled = plan.skipped.iter().all(|e| matches!(e.reason, Some("closed" | "running" | "inRun")));
     (empty && graph.verdict == Verdict::Complete && map_read_in_full(graph) && settled)
         .then(|| map_nothing_left_why(&plan.skipped))
+}
+
+fn is_routing_error(msg: &str) -> bool {
+    msg.contains("matches several T3 projects")
+        || msg.contains("no T3 project is mapped")
+        || (msg.contains("maps to T3 project") && msg.contains("was not found"))
 }
 
 fn read_in_full(graph: &JiraMapGraph, map: &JiraRef) -> Result<()> {
@@ -564,7 +583,15 @@ impl Wf {
     }
 
     pub(crate) async fn read_map(&self, raw: &str) -> Result<(JiraMapGraph, JiraRef)> {
-        let graph = self.jira_map_graph(raw, None).await?;
+        self.read_map_until(raw, None).await
+    }
+
+    pub(crate) async fn read_map_until(
+        &self,
+        raw: &str,
+        deadline: Option<tokio::time::Instant>,
+    ) -> Result<(JiraMapGraph, JiraRef)> {
+        let graph = self.jira_map_graph_until(raw, None, deadline).await?;
         let Some(site) = graph.site.clone().filter(|_| graph.verdict != Verdict::Inaccessible) else {
             let why = graph.read.detail.as_deref().unwrap_or("Jira gave no answer");
             bail!("the Jira map {raw:?} could not be read: {why}");
@@ -630,7 +657,13 @@ impl Wf {
         self.map_unrouted_in(graph, map, selected_project, &projects)
     }
 
-    pub(crate) async fn map_launch(&self, raw: &str, project: Option<&str>, own: Own<'_>) -> Option<EpicLaunch> {
+    pub(crate) async fn map_launch(
+        &self,
+        raw: &str,
+        project: Option<&str>,
+        own: Own<'_>,
+        deadline: Option<tokio::time::Instant>,
+    ) -> Option<EpicLaunch> {
         let cfg = self.epic_flow()?;
         let target = match crate::jira::resolve(raw, &self.config().trackers) {
             Ok(Resolved::Found(t)) => t,
@@ -646,7 +679,7 @@ impl Wf {
                 return None;
             }
         }
-        let (graph, map) = match self.read_map(&target.url).await {
+        let (graph, map) = match self.read_map_until(&target.url, deadline).await {
             Ok(read) => read,
             Err(e) => return Some(EpicLaunch::MapUnread(format!("{e:#}"))),
         };
@@ -833,6 +866,15 @@ impl Wf {
         let target = RunTarget::Map { site: map.site.clone(), key: map.key.clone() };
         let existing = runs.iter().find(|r| r.holds() && r.map().as_ref() == Some(&map)).cloned();
         if let Some(run) = &existing {
+            if let (Some(run_proj), Some(req_proj)) = (run.project.as_deref(), selected_project.as_deref())
+                && run_proj != req_proj
+            {
+                bail!(
+                    "flow run {} for {} is already pinned to T3 project {run_proj:?}, not {req_proj:?}",
+                    run.id(),
+                    map.key
+                );
+            }
             let was = before.iter().find(|(seq, _)| *seq == run.seq).map(|(_, n)| *n);
             if was != Some(run.approvals) && run.membership.as_deref() != Some(fingerprint.as_str()) {
                 bail!(
@@ -891,7 +933,7 @@ impl Wf {
             let mut closed = false;
             if let (Some(seq), Some(spent)) = (card, map_spent(&graph, &plan)) {
                 let _g = self.lock.lock().await;
-                closed = self.close_spent_run_card(seq, &spent).await?;
+                closed = self.close_spent_run_card(seq, None, &spent).await?;
             }
             let tail = if closed { "; its run card is closed" } else { "" };
             bail!("nothing to run: every child of {target} is skipped ({why}){tail}");
@@ -949,7 +991,7 @@ impl Wf {
             Ok(runs) => runs,
             Err(e) => {
                 tracing::warn!("flow: listing runs for their Jira maps failed: {e:#}");
-                return Vec::new();
+                return MapReads::default();
             }
         };
         let deadline = tokio::time::Instant::now() + MAP_READS_PER_PICK;
@@ -957,6 +999,19 @@ impl Wf {
         let mut maps: Vec<(FlowRun, JiraRef)> =
             runs.into_iter().filter(FlowRun::holds).filter_map(|r| r.map().map(|map| (r, map))).collect();
         maps.sort_by_key(|(r, _)| r.state != RunState::Active);
+        let offer_cards: Vec<(i64, String, String, Option<String>)> = self
+            .cards()
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|c| {
+                let rc = c.run?;
+                (rc.site.is_some() && rc.key.is_some()).then_some((c.seq, c.at, rc.epic, rc.project))
+            })
+            .collect();
+        if maps.is_empty() && offer_cards.is_empty() {
+            return MapReads::default();
+        }
+        let projects = self.projects().await.unwrap_or_default();
         let mut reads: Vec<_> = stream::iter(maps.into_iter().enumerate())
             .map(|(at, (run, map))| async move {
                 let started = Instant::now();
@@ -967,13 +1022,13 @@ impl Wf {
             .collect()
             .await;
         reads.sort_by_key(|(at, ..)| *at);
-        let mut out = Vec::new();
+        let mut run_reads = Vec::new();
         for (_, run, map, started, read) in reads {
             match read {
                 Ok(Ok((graph, read))) if read == map => {
                     self.remember_map(run.seq, &graph, started);
                     if run.state == RunState::Active {
-                        out.push((run.seq, graph));
+                        run_reads.push((run.seq, graph));
                     }
                 }
                 Ok(Ok(_)) => {
@@ -986,7 +1041,24 @@ impl Wf {
                 ),
             }
         }
-        out
+        let mut offer_reads: Vec<_> = stream::iter(offer_cards.into_iter().enumerate())
+            .map(|(idx, (seq, at, epic, project))| async move {
+                let read = tokio::time::timeout_at(deadline, self.read_map(&epic)).await;
+                (idx, seq, at, epic, project, read)
+            })
+            .buffer_unordered(MAPS_AT_ONCE)
+            .collect()
+            .await;
+        offer_reads.sort_by_key(|(idx, ..)| *idx);
+        let mut offers = Vec::new();
+        for (_, seq, at, epic, project, read) in offer_reads {
+            match read {
+                Ok(Ok((graph, map))) => offers.push(MapOfferRead { seq, at, project, graph, map }),
+                Ok(Err(e)) => tracing::warn!("flow: reading Jira map {epic} for its run card failed: {e:#}"),
+                Err(_) => tracing::warn!("flow: reading Jira map {epic} for its run card ran past the pick's deadline"),
+            }
+        }
+        MapReads { reads: run_reads, projects, offers }
     }
 
     pub(crate) fn plan_map_runs(
@@ -995,16 +1067,18 @@ impl Wf {
         mut room: usize,
         serialize: bool,
     ) -> Result<(Vec<MapPass>, usize)> {
-        if reads.is_empty() {
+        if reads.reads.is_empty() {
             return Ok((Vec::new(), 0));
         }
         let runs = self.flow_runs()?;
         let (open_links, pending) = self.store.open_links_and_pending()?;
-        let snapshot = Snapshot { runs: &runs, open_links: &open_links, pending: &pending, unrouted: None };
         let (mut out, mut used) = (Vec::new(), 0);
-        for (seq, graph) in reads {
+        for (seq, graph) in &reads.reads {
             let Some(run) = runs.iter().find(|r| r.seq == *seq && r.state == RunState::Active) else { continue };
             let Some(map) = run.map() else { continue };
+            let unrouted = self.map_unrouted_in(graph, &map, run.project.as_deref(), &reads.projects);
+            let snapshot =
+                Snapshot { runs: &runs, open_links: &open_links, pending: &pending, unrouted: Some(&unrouted) };
             let (plan, _) = self.plan_map_in(graph, Some(run), run.slots, room, &snapshot, serialize);
             let approved = run.membership.as_deref() == Some(membership(&map, &graph.children).as_str());
             if approved && read_in_full(graph, &map).is_ok() && settled(run, &plan, graph) {
@@ -1215,6 +1289,12 @@ impl Wf {
                 }
                 Ok((r, _)) if r["error"].as_str().is_some_and(|m| m.contains(CONFIG_MOVED)) => {
                     self.flow_event(&format!("{by} deferred {}: the config changed while it launched", e.key));
+                    v["launched"] = r;
+                    None
+                }
+                Ok((r, _)) if r["error"].as_str().is_some_and(is_routing_error) => {
+                    let why = r["error"].as_str().unwrap_or("project routing failed");
+                    self.flow_event(&format!("{by} deferred {} until its project routing resolves: {why}", e.key));
                     v["launched"] = r;
                     None
                 }

@@ -148,16 +148,23 @@ fn disambiguate_options(options: &mut [LaunchOption]) {
     }
 }
 
-fn jira_options(projects: &[Value], slug: &str) -> Vec<LaunchOption> {
-    let mut options: Vec<LaunchOption> = projects
-        .iter()
-        .filter_map(|p| {
-            let project = p["id"].as_str().filter(|id| !id.is_empty())?.to_string();
-            Some(LaunchOption { project, title: project_name(p), issue: slug.to_string() })
-        })
-        .collect();
+fn jira_option_named(o: &LaunchOption, raw_title: &str, name: &str) -> bool {
+    o.project.eq_ignore_ascii_case(name)
+        || o.title.trim().eq_ignore_ascii_case(name)
+        || raw_title.trim().eq_ignore_ascii_case(name)
+}
+
+fn jira_options_with_raw(projects: &[Value], slug: &str) -> Vec<(LaunchOption, String)> {
+    let mut options: Vec<LaunchOption> = Vec::new();
+    let mut raw_titles: Vec<String> = Vec::new();
+    for p in projects {
+        let Some(project) = p["id"].as_str().filter(|id| !id.is_empty()).map(String::from) else { continue };
+        let raw = project_name(p);
+        raw_titles.push(raw.clone());
+        options.push(LaunchOption { project, title: raw, issue: slug.to_string() });
+    }
     disambiguate_options(&mut options);
-    options
+    options.into_iter().zip(raw_titles).collect()
 }
 
 impl Wf {
@@ -231,8 +238,10 @@ impl Wf {
             if projects.is_empty() {
                 return Ok(LaunchLine::Unresolved("no active T3 projects found".into()));
             }
-            let options = jira_options(&projects, &slug);
-            let mut narrowed: Vec<LaunchOption> = options.iter().filter(|o| option_named(o, reply)).cloned().collect();
+            let with_raw = jira_options_with_raw(&projects, &slug);
+            let mut narrowed: Vec<LaunchOption> =
+                with_raw.iter().filter(|(o, raw)| jira_option_named(o, raw, reply)).map(|(o, _)| o.clone()).collect();
+            let options: Vec<LaunchOption> = with_raw.into_iter().map(|(o, _)| o).collect();
             if narrowed.len() == 1 {
                 let o = narrowed.remove(0);
                 return Ok(LaunchLine::Resolved { issue: o.issue, project: o.project });
@@ -248,25 +257,29 @@ impl Wf {
                 options,
             });
         }
-        let (question, mut options) = match self.find_project(issue, wanted).await? {
+        let (question, mut options, raw_titles) = match self.find_project(issue, wanted).await? {
             ProjectMatch::Found(p) => {
                 let project = p["id"].as_str().unwrap_or_default().to_string();
                 return Ok(LaunchLine::Resolved { issue: slug, project });
             }
-            ProjectMatch::Ambiguous { wanted, projects, .. } => (
-                format!("{wanted:?} matches several T3 projects. Which one is {label} in?"),
-                jira_options(&projects, &slug),
-            ),
+            ProjectMatch::Ambiguous { wanted, projects, .. } => {
+                let pairs = jira_options_with_raw(&projects, &slug);
+                let (opts, raws): (Vec<_>, Vec<_>) = pairs.into_iter().unzip();
+                (format!("{wanted:?} matches several T3 projects. Which one is {label} in?"), opts, raws)
+            }
             ProjectMatch::MappedMissing { source, wanted } => {
                 let projects = self.projects().await?;
                 if projects.is_empty() {
                     return Ok(LaunchLine::Unresolved("no active T3 projects found".into()));
                 }
+                let pairs = jira_options_with_raw(&projects, &slug);
+                let (opts, raws): (Vec<_>, Vec<_>) = pairs.into_iter().unzip();
                 (
                     format!(
                         "{source} maps to T3 project {wanted:?}, which was not found. Which project is {label} in?"
                     ),
-                    jira_options(&projects, &slug),
+                    opts,
+                    raws,
                 )
             }
             ProjectMatch::Missing => {
@@ -274,7 +287,9 @@ impl Wf {
                 if projects.is_empty() {
                     return Ok(LaunchLine::Unresolved("no active T3 projects found".into()));
                 }
-                (format!("Which project is {label} in?"), jira_options(&projects, &slug))
+                let pairs = jira_options_with_raw(&projects, &slug);
+                let (opts, raws): (Vec<_>, Vec<_>) = pairs.into_iter().unzip();
+                (format!("Which project is {label} in?"), opts, raws)
             }
             ProjectMatch::OriginUnavailable => {
                 return Ok(LaunchLine::Unresolved(
@@ -283,7 +298,12 @@ impl Wf {
             }
         };
         if let Some(reply) = answer {
-            let mut narrowed: Vec<LaunchOption> = options.iter().filter(|o| option_named(o, reply)).cloned().collect();
+            let mut narrowed: Vec<LaunchOption> = options
+                .iter()
+                .zip(&raw_titles)
+                .filter(|(o, raw)| jira_option_named(o, raw, reply))
+                .map(|(o, _)| o.clone())
+                .collect();
             if narrowed.len() == 1 {
                 let o = narrowed.remove(0);
                 return Ok(LaunchLine::Resolved { issue: o.issue, project: o.project });

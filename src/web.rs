@@ -1215,7 +1215,10 @@ async fn launch_line(web: &Web, e: &LaunchEntry) -> Option<Value> {
     let line = canonical.as_deref().unwrap_or(&e.issue);
     let (issue, project, resolution) = if let Some(jira) = parsed_launch.filter(|i| i.tracker == Tracker::Jira) {
         match wf.resolve_jira_launch(&jira, e.project.as_deref(), e.answer.as_deref()).await {
-            Ok(LaunchLine::Resolved { issue, project }) => (issue, Some(project), "ref"),
+            Ok(LaunchLine::Resolved { issue, project }) => {
+                let explicit = e.project.is_some() || e.answer.is_some();
+                (issue, explicit.then_some(project), "ref")
+            }
             Ok(LaunchLine::Clarify { question, options }) => return Some(launch_line::clarify(&question, &options)),
             Ok(LaunchLine::Unresolved(reason)) => {
                 return Some(json!({"ok": false, "resolution": "unresolved", "error": reason}));
@@ -1652,8 +1655,8 @@ async fn post_flow_run_start(State(web): State<Web>, raw: Bytes) -> Response {
         let want = CardRef { at: b.at.as_deref(), token: b.token.as_deref() };
         match web.app.wf.resolve_run_card(id, &want, &args).await {
             Ok((seq, card_project)) => {
-                if args.project.is_none() {
-                    args.project = card_project;
+                if let Some(p) = card_project {
+                    args.project = Some(p);
                 }
                 Some(seq)
             }
