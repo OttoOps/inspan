@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.109.0](https://github.com/OttoOps/inspan/compare/v0.108.0...v0.109.0) - 2026-12-18
+
+### Added
+
+- run Unridden 0.5.0 on Apple Silicon Macs
+- recover Jira map runs across a restart
+- *(web)* set up Local (Unridden) in Settings
+- list Unridden downloads and cancel by job
+
+### Fixed
+
+- keep the exit watch on unreadable /proc
+- launch the socket on the resolved path
+- check the launch spec's pins and real path
+- check ACLs on the socket path and pins
+- refuse foreign runtimes and inherited ACLs
+- harden macOS launch and drain checks
+- address PR review findings on recovery
+- close round-5 map launch and bind races
+- close round-4 map launch and card races
+- close round-3 map recovery and reauth races
+- close round-2 map recovery race conditions
+- harden map run launch guards and recovery
+
+### Other
+
+- cover Local on Apple Silicon Macs
+- set up Local (Unridden) from Settings
+
 ## [0.108.0](https://github.com/OttoOps/inspan/compare/v0.107.0...v0.108.0) - 2026-12-18
 
 ### Added
