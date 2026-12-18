@@ -47,6 +47,7 @@ struct State {
     projects: Vec<Value>,
     providers: Vec<Value>,
     launched: Vec<Value>,
+    linked_prs: Vec<Value>,
     organized: Vec<Value>,
     interrupted: Vec<Value>,
     configured: Vec<Value>,
@@ -240,25 +241,36 @@ impl crate::harness::Harness for LimitedHarness {
             }
         }
     }
+
+    fn link_pull_request<'a>(&'a self, thread_id: &'a str, url: &'a str) -> BoxFut<'a, crate::harness::Result<()>> {
+        self.inner.link_pull_request(thread_id, url)
+    }
 }
 
 #[derive(Default)]
-pub struct FakeRemotes(Mutex<BTreeMap<String, crate::board::Origin>>);
+pub struct FakeRemotes {
+    origins: Mutex<BTreeMap<String, crate::board::Origin>>,
+    worktrees: Mutex<BTreeMap<String, Vec<String>>>,
+}
 
 impl FakeRemotes {
     pub fn set(&self, root: &str, url: &str) {
-        self.0.lock().unwrap().insert(root.into(), crate::board::Origin::Url(url.into()));
+        self.origins.lock().unwrap().insert(root.into(), crate::board::Origin::Url(url.into()));
     }
 
     pub fn set_unavailable(&self, root: &str) {
-        self.0.lock().unwrap().insert(root.into(), crate::board::Origin::Unavailable);
+        self.origins.lock().unwrap().insert(root.into(), crate::board::Origin::Unavailable);
+    }
+
+    pub fn set_worktree_branches(&self, root: &str, branches: Vec<String>) {
+        self.worktrees.lock().unwrap().insert(root.into(), branches);
     }
 }
 
 impl crate::board::Remotes for FakeRemotes {
     fn origin<'a>(&'a self, root: &'a str) -> BoxFut<'a, Option<String>> {
         Box::pin(async move {
-            match self.0.lock().unwrap().get(root).cloned() {
+            match self.origins.lock().unwrap().get(root).cloned() {
                 Some(crate::board::Origin::Url(url)) => Some(url),
                 _ => None,
             }
@@ -266,7 +278,11 @@ impl crate::board::Remotes for FakeRemotes {
     }
 
     fn origin_lookup<'a>(&'a self, root: &'a str) -> BoxFut<'a, crate::board::Origin> {
-        Box::pin(async move { self.0.lock().unwrap().get(root).cloned().unwrap_or(crate::board::Origin::Absent) })
+        Box::pin(async move { self.origins.lock().unwrap().get(root).cloned().unwrap_or(crate::board::Origin::Absent) })
+    }
+
+    fn worktree_branches<'a>(&'a self, root: &'a str) -> BoxFut<'a, Vec<String>> {
+        Box::pin(async move { self.worktrees.lock().unwrap().get(root).cloned().unwrap_or_default() })
     }
 }
 
@@ -664,6 +680,10 @@ impl FakeT3 {
         self.st().sent.clone()
     }
 
+    pub fn linked_prs(&self) -> Vec<Value> {
+        self.st().linked_prs.clone()
+    }
+
     pub fn configured(&self) -> Vec<Value> {
         self.st().configured.clone()
     }
@@ -768,6 +788,7 @@ impl FakeT3 {
             "t3_thread_list" => {
                 let wanted: Option<Vec<&str>> =
                     args["statuses"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect());
+                let project_id = args["projectId"].as_str();
                 let limit = args["limit"].as_u64().unwrap_or(u64::MAX) as usize;
                 let start = args["cursor"].as_u64().unwrap_or(0) as usize;
                 let subagents = args["includeSubagents"].as_bool().unwrap_or(false);
@@ -775,6 +796,7 @@ impl FakeT3 {
                     .threads
                     .values()
                     .filter(|t| t["archived"] != true)
+                    .filter(|t| project_id.is_none_or(|p| t["projectId"].as_str() == Some(p)))
                     .filter(|t| wanted.as_ref().is_none_or(|w| w.contains(&t["status"].as_str().unwrap_or(""))))
                     .filter(|t| subagents || t["relationshipToParent"] != "subagent")
                     .collect();
@@ -879,6 +901,14 @@ impl FakeT3 {
                 if let Some(p) = args.get("projectId").filter(|v| !v.is_null()) {
                     th["projectId"] = p.clone();
                 }
+                if let Some(ws) = args.get("workspaceStrategy").filter(|v| v.is_object()) {
+                    if let Some(b) = ws["branch"].as_str().filter(|s| !s.is_empty()) {
+                        th["branch"] = json!(b);
+                        th["worktreePath"] = json!(format!("/fake/worktrees/{id}"));
+                    } else if let Some(wp) = ws["worktreePath"].as_str().filter(|s| !s.is_empty()) {
+                        th["worktreePath"] = json!(wp);
+                    }
+                }
                 th["providerInstanceId"] = args["modelSelection"]["instanceId"].clone();
                 th["model"] = args["modelSelection"]["model"].clone();
                 st.threads.insert(id.clone(), th);
@@ -904,6 +934,31 @@ impl FakeT3 {
                     st.launch_requests.insert((session, request.to_string()), out.clone());
                 }
                 Ok(out)
+            }
+            "link_pull_request" => {
+                let id = args["threadId"].as_str().unwrap_or_default().to_string();
+                let url = args["url"].as_str().unwrap_or_default().to_string();
+                if !st.threads.contains_key(&id) {
+                    return Err(T3Error::Tool(format!("link_pull_request: thread {id} not found")));
+                }
+                st.linked_prs.push(args.clone());
+                if !url.is_empty() {
+                    let entry = st.prs.entry(id.clone()).or_default();
+                    if !entry.iter().any(|p| p["url"].as_str() == Some(url.as_str())) {
+                        let pr = if let Some((o, r, n)) = crate::reconcile::pr_refs(&url).into_iter().next() {
+                            pull_request(&format!("{o}/{r}"), n, "open")
+                        } else if let Some((host, rest)) = url.split_once("://").and_then(|(_, s)| s.split_once('/'))
+                            && let Some((path, tail)) = rest.split_once("/-/merge_requests/")
+                            && let Some(n) = tail.split('/').next().and_then(|s| s.parse::<u64>().ok())
+                        {
+                            merge_request(host, path, n, "open")
+                        } else {
+                            json!({"url": url, "state": "open"})
+                        };
+                        entry.push(pr);
+                    }
+                }
+                Ok(json!({"threadId": id, "url": url}))
             }
             "t3_thread_transfer" if args["action"] == "fork" => {
                 let id = args["threadId"].as_str().unwrap_or_default();

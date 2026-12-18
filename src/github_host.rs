@@ -16,7 +16,8 @@ use crate::t3::BoxFut;
 const BATCH: usize = 100;
 const SETTLED: &[&str] = &["SUCCESS", "CANCELLED", "SKIPPED", "NEUTRAL"];
 
-const PR_FIELDS: &str = "fragment F on PullRequest { id state isDraft headRefOid mergeStateStatus reviewDecision \
+const PR_FIELDS: &str = "fragment F on PullRequest { id state isDraft headRefOid headRefName baseRefName \
+isCrossRepository author { __typename login } mergeStateStatus reviewDecision \
 isMergeQueueEnabled isInMergeQueue mergeQueueEntry { position } mergeCommit { oid } mergedAt closedAt \
 timelineItems(last: 1, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) { nodes { ... on RemovedFromMergeQueueEvent { \
 reason createdAt } } } closingIssuesReferences(first: 10) { nodes { number repository { nameWithOwner } } } }";
@@ -24,9 +25,11 @@ const THREAD_FIELDS: &str = "fragment T on PullRequest { reviewThreads(first: 10
 baseRef { refUpdateRule { requiresConversationResolution } rules(first: 20) { pageInfo { hasNextPage } \
 nodes { type parameters { ... on PullRequestParameters { requiredReviewThreadResolution } } } } } }";
 const VIEW_PR: &str = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { \
-viewerDefaultMergeMethod pullRequest(number: $number) { id state isDraft headRefOid mergeStateStatus reviewDecision body \
+viewerDefaultMergeMethod pullRequest(number: $number) { id state isDraft headRefOid headRefName baseRefName \
+isCrossRepository mergeStateStatus reviewDecision body \
 author { __typename login } \
 isMergeQueueEnabled isInMergeQueue mergeQueueEntry { position } mergeCommit { oid } \
+closingIssuesReferences(first: 10) { nodes { number repository { nameWithOwner } } } \
 latestOpinionatedReviews(first: 100) { nodes { state author { login } commit { oid } } } \
 files(first: 100) { pageInfo { hasNextPage } nodes { path } }";
 const ENQUEUE_PR: &str = "mutation($id: ID!, $head: GitObjectID!) { enqueuePullRequest(input: { \
@@ -166,6 +169,10 @@ fn change(repo: &Value) -> std::result::Result<Change, String> {
         method: repo["viewerDefaultMergeMethod"].as_str().map(String::from),
         closing_issue: closing_issue(pr),
         blocking_threads: blocking_threads(&repo["threads"]),
+        head_branch: pr["headRefName"].as_str().filter(|s| !s.is_empty()).map(String::from),
+        base_branch: pr["baseRefName"].as_str().filter(|s| !s.is_empty()).map(String::from),
+        is_fork: pr["isCrossRepository"].as_bool(),
+        author: author(pr),
     })
 }
 

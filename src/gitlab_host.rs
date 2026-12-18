@@ -245,6 +245,22 @@ impl GitlabHost {
             method: Some(if mr["squashOnMerge"] == true { "SQUASH" } else { "MERGE" }.into()),
             closing_issue: None,
             blocking_threads: None,
+            head_branch: full
+                .and_then(|f| f["source_branch"].as_str())
+                .or_else(|| mr["sourceBranch"].as_str())
+                .filter(|s| !s.is_empty())
+                .map(String::from),
+            base_branch: full
+                .and_then(|f| f["target_branch"].as_str())
+                .or_else(|| mr["targetBranch"].as_str())
+                .filter(|s| !s.is_empty())
+                .map(String::from),
+            is_fork: full.and_then(|f| {
+                let src = f["source_project_id"].as_u64()?;
+                let dst = f["target_project_id"].as_u64()?;
+                Some(src != dst)
+            }),
+            author: None,
         })
     }
 

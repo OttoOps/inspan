@@ -715,6 +715,7 @@ impl Wf {
             message: None,
             runtime_mode: Some("approval-required".into()),
             interaction_mode: Some("plan".into()),
+            workspace_strategy: None,
             client_request_id: Some(format!("inspan-triage-{}", random_id())),
         };
         let mut data = json!({

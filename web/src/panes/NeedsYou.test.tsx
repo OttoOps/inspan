@@ -3823,4 +3823,169 @@ describe("Needs you decision target", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(full).toHaveFocus();
   });
+
+  it("renders eligible unticketed loose PR cards with cause-specific fix actions, visible Dismiss, and compact text", async () => {
+    const url = "https://github.com/acme/widgets/pull/7";
+    const { api, user } = await mount(
+      boardState({
+        cards: [
+          card({
+            id: "lc1",
+            kind: "report",
+            label: "github",
+            ticket: null,
+            link: null,
+            repo: "acme/widgets",
+            prUrl: url,
+            options: ["Rebase & resolve"],
+            text: `acme/widgets#7 conflicts with its base branch at 1111111: rebase it on its base branch, here: ${url}`,
+            loosePr: {
+              cause: "conflict",
+              repo: "acme/widgets",
+              number: 7,
+              head: "1111111111111111111111111111111111111111",
+              branch: "feat/fix-7",
+              baseBranch: "main",
+              action: "Rebase & resolve",
+            },
+          }),
+          card({
+            id: "lc2",
+            token: "t2",
+            kind: "report",
+            label: "github",
+            ticket: null,
+            link: null,
+            repo: "acme/widgets",
+            prUrl: "https://github.com/acme/widgets/pull/8",
+            options: ["Fix checks"],
+            text: "acme/widgets#8 fails a check that counts at 2222222: fix the failing check, here: https://github.com/acme/widgets/pull/8",
+            loosePr: {
+              cause: "checks",
+              repo: "acme/widgets",
+              number: 8,
+              head: "2222222222222222222222222222222222222222",
+              branch: "feat/fix-8",
+              baseBranch: "main",
+              action: "Fix checks",
+            },
+          }),
+          card({
+            id: "lc3",
+            token: "t3",
+            kind: "report",
+            label: "github",
+            ticket: null,
+            link: null,
+            repo: "acme/widgets",
+            prUrl: "https://github.com/acme/widgets/pull/9",
+            options: ["Address review"],
+            text: "acme/widgets#9 has unresolved review threads that block its merge at 3333333: resolve the review threads, here: https://github.com/acme/widgets/pull/9",
+            loosePr: {
+              cause: "threads",
+              repo: "acme/widgets",
+              number: 9,
+              head: "3333333333333333333333333333333333333333",
+              branch: "feat/fix-9",
+              baseBranch: "main",
+              action: "Address review",
+            },
+          }),
+        ],
+      }),
+    );
+
+    const t1 = tile("lc1");
+    expect(within(target("lc1")).getByRole("link", { name: "Open PR acme/widgets#7" })).toHaveAttribute("href", url);
+    expect(t1).toHaveTextContent("Conflicts with base branch at 1111111");
+    expect(t1).toHaveTextContent("Rebase on main, or dismiss.");
+    expect(t1.textContent).not.toContain("no ticket tracks it");
+    expect(t1.textContent).not.toContain("wf.merge");
+    const fixBtn = within(t1).getByRole("button", { name: "Rebase & resolve, reply to lc1 github" });
+    const dismissBtn = within(t1).getByRole("button", { name: "Dismiss lc1 github" });
+    expect(fixBtn).toBeVisible();
+    expect(dismissBtn).toBeVisible();
+
+    expect(tile("lc2")).toHaveTextContent("Failing required check at 2222222");
+    expect(within(tile("lc2")).getByRole("button", { name: "Fix checks, reply to lc2 github" })).toBeVisible();
+    expect(tile("lc3")).toHaveTextContent("Unresolved review threads at 3333333");
+    expect(within(tile("lc3")).getByRole("button", { name: "Address review, reply to lc3 github" })).toBeVisible();
+
+    await user.click(fixBtn);
+    await tick(5100);
+    expect(api.answerCard).toHaveBeenCalledTimes(1);
+    expect(api.answerCard).toHaveBeenCalledWith(expect.objectContaining({ id: "lc1" }), { text: "Rebase & resolve" });
+
+    await user.click(within(tile("lc2")).getByRole("button", { name: "Dismiss lc2 github" }));
+    await tick(5100);
+    expect(api.dismissCard).toHaveBeenCalledTimes(1);
+    expect(api.dismissCard).toHaveBeenCalledWith(expect.objectContaining({ id: "lc2" }));
+  });
+
+  it("degrades gracefully for ineligible loose PR cards, keeping the PR link, explanation, and visible Dismiss button", async () => {
+    const url = "https://github.com/acme/widgets/pull/14";
+    const { api, user } = await mount(
+      boardState({
+        cards: [
+          card({
+            id: "fork1",
+            kind: "report",
+            label: "github",
+            ticket: null,
+            link: null,
+            repo: "acme/widgets",
+            prUrl: url,
+            options: [],
+            text: `acme/widgets#14 conflicts with its base branch at 1111111: rebase it on its base branch, here: ${url}`,
+            loosePr: {
+              cause: "conflict",
+              repo: "acme/widgets",
+              number: 14,
+              head: "1111111111111111111111111111111111111111",
+              branch: "external-fix",
+              baseBranch: "main",
+              reason: "Fork PR: act on GitHub or dismiss.",
+            },
+          }),
+          card({
+            id: "app1",
+            token: "t2",
+            kind: "report",
+            label: "github",
+            ticket: null,
+            link: null,
+            repo: "acme/widgets",
+            prUrl: "https://github.com/acme/widgets/pull/15",
+            options: [],
+            text: "acme/widgets#15 fails a check that counts at 2222222: fix the failing check, here: https://github.com/acme/widgets/pull/15",
+            loosePr: {
+              cause: "checks",
+              repo: "acme/widgets",
+              number: 15,
+              head: "2222222222222222222222222222222222222222",
+              reason: "GitHub App does not cover this repo; act on GitHub or dismiss.",
+            },
+          }),
+        ],
+      }),
+    );
+
+    const t1 = tile("fork1");
+    expect(within(target("fork1")).getByRole("link", { name: "Open PR acme/widgets#14" })).toHaveAttribute("href", url);
+    expect(t1).toHaveTextContent("Conflicts with base branch at 1111111");
+    expect(t1).toHaveTextContent("Fork PR: act on GitHub or dismiss.");
+    expect(within(t1).queryByRole("button", { name: /Rebase & resolve/ })).not.toBeInTheDocument();
+    const dismissBtn = within(t1).getByRole("button", { name: "Dismiss fork1 github" });
+    expect(dismissBtn).toBeVisible();
+
+    const t2 = tile("app1");
+    expect(t2).toHaveTextContent("GitHub App does not cover this repo; act on GitHub or dismiss.");
+    expect(within(t2).queryByRole("button", { name: /Fix checks/ })).not.toBeInTheDocument();
+    expect(within(t2).getByRole("button", { name: "Dismiss app1 github" })).toBeVisible();
+
+    await user.click(dismissBtn);
+    await tick(5100);
+    expect(api.dismissCard).toHaveBeenCalledTimes(1);
+    expect(api.dismissCard).toHaveBeenCalledWith(expect.objectContaining({ id: "fork1" }));
+  });
 });

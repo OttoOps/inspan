@@ -17,7 +17,7 @@ import type { PaneSummary } from "../layout/registry";
 import { placeMenu, useMenuDismiss, useRowMenu, type MenuSpec } from "../shell/RowMenu";
 import { useBoard, useBoardStore } from "../store/react";
 import type { CardSend, DraftMode, KeptDraft } from "../store/store";
-import { age, answerable, bottleneckOf, cardName, cardOptions, decisionOf, dismissable, optNo, escalationFacts, escalationHead, opensThread, FlowIndex, isFail, isMergeGate, keepCausesTogether, parseAsk, plain, refKey, replyable, safeUrl, shortRef, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, tilePr, pillTakes, sameCause, toneOf, type SameCause, type TilePr, untok, type Ask } from "./needs";
+import { age, answerable, bottleneckOf, cardName, cardOptions, decisionOf, dismissable, optNo, escalationFacts, escalationHead, looseTileSummary, opensThread, FlowIndex, isFail, isMergeGate, keepCausesTogether, parseAsk, plain, refKey, replyable, safeUrl, shortRef, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, tilePr, pillTakes, sameCause, toneOf, type SameCause, type TilePr, untok, type Ask } from "./needs";
 import { AGE_TICK_MS, useDeadline, useNow } from "./hooks";
 import { baselineAsks, flushAskFolds, foldKey, useAskFold } from "./askFold";
 import { splitLabel } from "./markdown";
@@ -75,6 +75,10 @@ export interface TileText {
 }
 
 export function tileText(card: PlacedCard, ask: Ask, title: string): TileText {
+  const loose = looseTileSummary(card);
+  if (loose) {
+    return { heading: "", lead: loose.lead, rest: loose.rest, said: `${loose.lead}. ${loose.rest}` };
+  }
   const heading = title || splitLabel(card.label)?.title || "";
   const short = card.escalation ? escalationHead(card) : tileAsk(card, ask.ask || "");
   const lead = heading || short || ask.detail || card.id;
@@ -774,6 +778,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   const canDiscuss = discussable(card);
   const options = answerable(card) ? cardOptions(stale ? { ...card, link: null } : card) : [];
   const primary = options.length === 0 && card.kind !== "report" && !!card.ticket;
+  const showDismiss = !!card.loosePr && dismissable(card);
   const tkey = tileKey(card.label);
   const kind = tileKind(card);
   const decision = useDecision(card);
@@ -782,7 +787,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   const actBox = useRef<HTMLDivElement>(null);
   const openMore: Opener = useRef(null);
   const [chipOpen, setChipOpen] = useState(false);
-  const rowFit = useRowFit(actBox, `${waiting}\n${primary}\n${card.run?.epic ?? ""}\n${options.join("\n")}`);
+  const rowFit = useRowFit(actBox, `${waiting}\n${primary}\n${showDismiss}\n${card.loosePr?.action ?? ""}\n${card.loosePr?.reason ?? ""}\n${card.run?.epic ?? ""}\n${options.join("\n")}`);
   const fit = rowFit.answers;
   const optWhys = useAnswerWhy(options, card.text, stale ? null : card.handle, store.readMessage);
   const detail = useAnswerDetail({
@@ -1081,7 +1086,9 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
       ? `${sent ? "Dismissed" : "Dismissing"} ${card.id}`
       : send.kind === "discuss"
         ? `${sent ? "Asked" : "Asking"} ${who} ${quote(send.text)}`
-        : `${sent ? "Sent" : "Sending"} ${quote(send.text)} to ${who}`;
+        : card.loosePr
+          ? `${sent ? "Started" : "Starting"} ${quote(send.text)} for ${card.loosePr.repo}#${card.loosePr.number}`
+          : `${sent ? "Sent" : "Sending"} ${quote(send.text)} to ${who}`;
   const undoName = !send ? "" : send.kind === "dismiss" ? `dismiss of ${card.id}` : `${send.kind === "discuss" ? "question" : "reply"} ${quote(send.text)} to ${card.id}`;
 
   const items: MenuItem[] = [
@@ -1173,7 +1180,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
           }}
         >
           <button type="button" className="nc-what" aria-expanded={whole} data-open={whole ? "true" : undefined} onClick={() => setWhole((v) => !v)}>
-            {sent ? `${what}. Waiting for the ticket.` : what}
+            {sent ? `${what}. ${card.loosePr ? "Waiting for the board." : "Waiting for the ticket."}` : what}
           </button>
           {send.phase === "waiting" ? (
             <button
@@ -1190,7 +1197,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
         </div>
       ) : (
         <div className="nc-act" data-fit-keep="" ref={actBox}>
-          {options.length || primary ? (
+          {options.length || primary || showDismiss ? (
             <span className="nc-opts">
               {options.map((o, i) =>
                 opensThread(card, o) && link ? (
@@ -1231,6 +1238,19 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
               {primary ? (
                 <button type="button" className="nc-btn nc-answer" aria-label={`Reply with decision to ${name}`} aria-expanded={box === "reply"} onClick={openReply}>
                   <span className="nc-opt-text">Reply with decision</span>
+                </button>
+              ) : null}
+              {showDismiss ? (
+                <button
+                  type="button"
+                  className="nc-btn nc-dismiss"
+                  aria-label={`Dismiss ${name}`}
+                  aria-disabled={blocked ? "true" : undefined}
+                  onClick={() => {
+                    if (!blocked) start("dismiss", "");
+                  }}
+                >
+                  Dismiss
                 </button>
               ) : null}
             </span>
@@ -1350,13 +1370,13 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
         </p>
       ) : null}
       <RefTab.Provider value={-1}>
-        <p className="nc-title nc-open" title={heading ? untok(lead) : plain(card.text)} onClick={openDetails}>
+        <p className="nc-title nc-open" data-loose={card.loosePr ? "" : undefined} title={heading ? untok(lead) : plain(card.text)} onClick={openDetails}>
           <RefText text={lead} />
         </p>
       </RefTab.Provider>
       <div className="nc-body">
         <RefTab.Provider value={-1}>
-          <p className="nc-q nc-open" data-esc={card.escalation ? "" : undefined} title={rest && !parked ? plain(card.text) : undefined} onClick={openDetails}>
+          <p className="nc-q nc-open" data-esc={card.escalation ? "" : undefined} data-loose={card.loosePr ? "" : undefined} title={rest && !parked ? plain(card.text) : undefined} onClick={openDetails}>
             {parked && failed ? (
               <>
                 {replying ? (

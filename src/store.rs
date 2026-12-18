@@ -4891,6 +4891,32 @@ impl Store {
         Ok(())
     }
 
+    pub fn waiting_update_loose_pr(
+        &self,
+        owner: &str,
+        seq: i64,
+        loose_pr: &Value,
+        options: &[String],
+        context: Option<&str>,
+    ) -> Result<bool> {
+        let opts = serde_json::to_string(options)?;
+        let n = self.with(|c| {
+            c.execute(
+                "UPDATE waiting
+                 SET data = json_set(
+                     data,
+                     '$.loosePr', json(?3),
+                     '$.options', json(?4),
+                     '$.context', ?5,
+                     '$.moves', COALESCE(json_extract(data, '$.moves'), 0) + 1
+                 )
+                 WHERE owner = ?1 AND seq = ?2 AND resolved_at IS NULL",
+                params![owner, seq, loose_pr.to_string(), opts, context],
+            )
+        })?;
+        Ok(n > 0)
+    }
+
     pub fn waiting_snooze(&self, owner: &str, seq: i64, snooze: Option<(&str, Option<&str>)>) -> Result<bool> {
         let (until, ready_when) = snooze.map_or((None, None), |(u, r)| (Some(u), r));
         let patch = serde_json::json!({"snoozedUntil": until, "readyWhen": ready_when});

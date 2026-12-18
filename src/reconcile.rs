@@ -722,6 +722,11 @@ impl Wf {
             o
         };
         self.name_workers(t, &o).await?;
+        let loose_elig = if t.loose_only() && o.state == State::Open && crate::loose_action::has_loose_cause(&o) {
+            Some(self.loose_fix_eligibility(&t.repo, t.number, &o).await)
+        } else {
+            None
+        };
         let asked =
             o.state == State::Open && o.review_decision.as_deref() == Some(CHANGES_REQUESTED) && !t.loose_only();
         let fetched = if asked { Some(self.host.requested_changes(&t.change()).await) } else { None };
@@ -869,7 +874,7 @@ impl Wf {
             {
                 moved |= self.store.loose_pr_clear_head(&t.repo, t.number, h, at)?;
             }
-            self.loose_cards(t, &o, pass)?;
+            self.loose_cards(t, &o, loose_elig.as_ref(), pass)?;
             if moved {
                 self.changed();
             }
@@ -1716,9 +1721,25 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
         approval: Option<&str>,
         pass: &mut Pass,
     ) -> Result<()> {
+        self.raise_with_loose(t, ticket, kind, ask, pr, None, event, approval, pass)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn raise_with_loose(
+        &self,
+        t: &Tracked,
+        ticket: Option<&str>,
+        kind: &str,
+        ask: &Ask,
+        pr: CardPr,
+        loose_meta: Option<&crate::loose_action::CardLoose>,
+        event: Option<&str>,
+        approval: Option<&str>,
+        pass: &mut Pass,
+    ) -> Result<()> {
         let link = ticket.map(|x| self.store.link_get(x)).transpose()?.flatten().filter(|l| !l.closed);
         let unticketed = no_ticket(t.forge());
-        let act = if link.is_some() { ask.reply } else { &unticketed };
+        let act = if link.is_some() || pr.loose.is_some() { ask.reply } else { &unticketed };
         let from = t.sender();
         let url = t.url(&*self.host);
         let action = action_line(&ask.what, act, &url);
@@ -1771,14 +1792,15 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
             }
             None => {
                 let handle = self.store.msg_new(from, BOARD, "report", &body, &self.now())?;
-                self.card_add(NewCard {
+                let options = loose_meta.and_then(|l| l.action.clone()).map(|a| vec![a]).unwrap_or_default();
+                let new_card = NewCard {
                     kind: "report",
                     label: Some(from),
                     ticket: None,
                     link: None,
                     body: &body,
                     handle: Some(&handle),
-                    options: Some(Vec::new()),
+                    options: Some(options),
                     pr: Some(pr),
                     approval,
                     offer: None,
@@ -1786,7 +1808,15 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
                     blocker: crate::board::Blocker::default(),
                     escalation: None,
                     watch: None,
-                })?;
+                };
+                match loose_meta {
+                    Some(loose) => {
+                        self.card_add_loose(new_card, loose)?;
+                    }
+                    None => {
+                        self.card_add(new_card)?;
+                    }
+                }
                 mark(ticket.unwrap_or(BOARD))
             }
         }
@@ -1825,7 +1855,13 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
     /// Raise one report card per head and cause for a loose pull request that conflicts with its
     /// base, fails a check that counts or has review threads its base requires resolved, and
     /// resolve it once a read shows the cause cleared, the head moved or the row ended. A loose pull request gets no merge gate and no merge card.
-    fn loose_cards(&self, t: &Tracked, o: &Change, pass: &mut Pass) -> Result<()> {
+    fn loose_cards(
+        &self,
+        t: &Tracked,
+        o: &Change,
+        loose_elig: Option<&crate::loose_action::LooseEligibility>,
+        pass: &mut Pass,
+    ) -> Result<()> {
         let row = self.store.loose_pr_get(&t.repo, t.number)?.filter(|l| l.ended_at.is_none());
         let owned = t.owned || (row.is_some() && self.claimed_this_pass(t, pass)?);
         let live = row.as_ref().filter(|_| o.state == State::Open && !owned);
@@ -1866,30 +1902,14 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
                 continue;
             }
             let ticket = self.loose_ticket(row)?;
-            let open = self.cards()?;
-            let event = format!("loose-{key}:{}", o.head.to_ascii_lowercase());
-            match open.iter().find(|c| mine(c) && at_head(c)) {
-                Some(c) if c.ticket == ticket => continue,
-                Some(c) => {
-                    let to = ticket.as_deref().and_then(|x| self.store.link_get(x).ok().flatten()).map(|l| l.label);
-                    let note = format!("moved to {}", to.as_deref().unwrap_or("the board"));
-                    let left = (t.repo.as_str(), t.number, event.as_str(), c.ticket.as_deref().unwrap_or(BOARD));
-                    if self.store.waiting_resolve_unmarking(BOARD, c.seq, &note, &self.now(), left)? {
-                        self.changed();
-                    }
-                }
-                None if self.store.pr_event_seen(&t.repo, t.number, &event, ticket.as_deref().unwrap_or(BOARD))? => {
-                    continue;
-                }
-                None => {
-                    let free = crate::wf::waiting_ids().len().saturating_sub(open.len());
-                    let loose = open.iter().filter(|c| loose_card(c)).count();
-                    if loose >= LOOSE_CARDS_MAX || free <= LOOSE_CARDS_LEAVE_FREE {
-                        tracing::info!(pr = %t.label(), "loose pull request card held back: the board is short of card slots");
-                        continue;
-                    }
-                }
-            }
+            let loose_meta = if ticket.is_none()
+                && let Some(cause_kind) = crate::loose_action::LooseCause::parse(key)
+                && let Some(elig) = loose_elig
+            {
+                Some(self.build_card_loose(cause_kind, &t.repo, t.number, o, elig))
+            } else {
+                None
+            };
             let (cause, reply) = match key {
                 "conflict" => {
                     (format!("conflicts with its base branch at {}", short(&o.head)), "rebase it on its base branch")
@@ -1913,15 +1933,65 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
                 (_, Some(l)) => format!(" It was opened from {l}."),
                 (_, None) => String::new(),
             };
-            let ask = Ask {
-                what: format!("{} {cause}", t.label()),
-                reply,
-                context: format!(
-                    "No worker tracks this pull request, so the board only reports it and holds no merge for it.{failed}{from}"
+            let action_note = match loose_meta.as_ref() {
+                Some(l) if l.action.is_some() => format!(
+                    " Use \"{}\" to route to an existing ticket or launch a focused fix thread on the PR branch, or dismiss this card.",
+                    l.action.as_deref().unwrap_or_default()
                 ),
+                Some(l) if l.reason.is_some() => format!(" {}", l.reason.as_deref().unwrap_or_default()),
+                _ => String::new(),
             };
+            let context = format!(
+                "No worker tracks this pull request, so the board only reports it and holds no merge for it.{failed}{from}{action_note}"
+            );
+            let open = self.cards()?;
+            let event = format!("loose-{key}:{}", o.head.to_ascii_lowercase());
+            match open.iter().find(|c| mine(c) && at_head(c)) {
+                Some(c) if c.ticket == ticket => {
+                    if ticket.is_none()
+                        && let Some(new_loose) = &loose_meta
+                        && c.loose_pr.as_ref() != Some(new_loose)
+                    {
+                        let opts: Vec<String> = new_loose.action.clone().into_iter().collect();
+                        if self.store.waiting_update_loose_pr(BOARD, c.seq, &json!(new_loose), &opts, Some(&context))? {
+                            self.changed();
+                        }
+                    }
+                    continue;
+                }
+                Some(c) => {
+                    let to = ticket.as_deref().and_then(|x| self.store.link_get(x).ok().flatten()).map(|l| l.label);
+                    let note = format!("moved to {}", to.as_deref().unwrap_or("the board"));
+                    let left = (t.repo.as_str(), t.number, event.as_str(), c.ticket.as_deref().unwrap_or(BOARD));
+                    if self.store.waiting_resolve_unmarking(BOARD, c.seq, &note, &self.now(), left)? {
+                        self.changed();
+                    }
+                }
+                None if self.store.pr_event_seen(&t.repo, t.number, &event, ticket.as_deref().unwrap_or(BOARD))? => {
+                    continue;
+                }
+                None => {
+                    let free = crate::wf::waiting_ids().len().saturating_sub(open.len());
+                    let loose = open.iter().filter(|c| loose_card(c)).count();
+                    if loose >= LOOSE_CARDS_MAX || free <= LOOSE_CARDS_LEAVE_FREE {
+                        tracing::info!(pr = %t.label(), "loose pull request card held back: the board is short of card slots");
+                        continue;
+                    }
+                }
+            }
+            let ask = Ask { what: format!("{} {cause}", t.label()), reply, context };
             let pr = CardPr { loose: Some(key.into()), ..t.pr(&o.head) };
-            self.raise(t, ticket.as_deref(), "report", &ask, pr, Some(&event), None, pass)?;
+            self.raise_with_loose(
+                t,
+                ticket.as_deref(),
+                "report",
+                &ask,
+                pr,
+                loose_meta.as_ref(),
+                Some(&event),
+                None,
+                pass,
+            )?;
             pass.actions.push(format!("{} {cause}", t.label()));
         }
         Ok(())

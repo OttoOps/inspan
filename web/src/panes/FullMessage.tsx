@@ -315,6 +315,9 @@ function FullMessage({
               {blocked === "offline" ? "The board is offline. Answers wait until it reconnects." : "A reply to this card is already being sent."}
             </p>
           ) : null}
+          {!options.length && card.loosePr?.reason ? (
+            <p className="nc-dlg-meta">{card.loosePr.reason}</p>
+          ) : null}
           {!ok && !esc && full.detail ? <p className="nc-dlg-meta">
               <RefText text={full.detail} />
             </p> : null}

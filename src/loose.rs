@@ -33,7 +33,7 @@ pub(crate) struct BoardAuthors {
 }
 
 impl BoardAuthors {
-    fn wrote(&self, author: Option<&Author>) -> bool {
+    pub(crate) fn wrote(&self, author: Option<&Author>) -> bool {
         match author {
             Some(a) if a.bot => self.bot.as_deref().is_some_and(|b| b.eq_ignore_ascii_case(&a.login)),
             Some(a) => a.login.eq_ignore_ascii_case(&self.viewer),
@@ -529,7 +529,7 @@ impl Wf {
     /// The logins the board's own pull requests carry, read once and kept: the viewer of the
     /// service's own `gh` login, and the bot login of the configured GitHub App, read again only
     /// when the App's config changes or an earlier read failed.
-    async fn board_authors(&self) -> Result<BoardAuthors> {
+    pub(crate) async fn board_authors(&self) -> Result<BoardAuthors> {
         let app = self.config().github_app.clone();
         let app_key = app.as_ref().map(|a| format!("{}@{}", a.app_id.key(), a.api()));
         let cached = self.board_authors.lock().unwrap_or_else(|e| e.into_inner()).clone();

@@ -110,6 +110,25 @@ pub enum Place {
     Scratch,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum WorkspaceStrategy {
+    Root,
+    #[serde(rename_all = "camelCase")]
+    ExistingWorktree {
+        worktree_path: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    Worktree {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        branch: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base_ref: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        start_from_origin: Option<bool>,
+    },
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "LaunchWire", into = "LaunchWire")]
 pub struct Launch {
@@ -119,6 +138,7 @@ pub struct Launch {
     pub message: Option<String>,
     pub runtime_mode: Option<String>,
     pub interaction_mode: Option<String>,
+    pub workspace_strategy: Option<WorkspaceStrategy>,
     pub client_request_id: Option<String>,
 }
 
@@ -137,6 +157,8 @@ struct LaunchWire {
     runtime_mode: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     interaction_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    workspace_strategy: Option<WorkspaceStrategy>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     client_request_id: Option<String>,
 }
@@ -157,6 +179,7 @@ impl TryFrom<LaunchWire> for Launch {
             message: w.message,
             runtime_mode: w.runtime_mode,
             interaction_mode: w.interaction_mode,
+            workspace_strategy: w.workspace_strategy,
             client_request_id: w.client_request_id,
         })
     }
@@ -176,6 +199,7 @@ impl From<Launch> for LaunchWire {
             message: l.message,
             runtime_mode: l.runtime_mode,
             interaction_mode: l.interaction_mode,
+            workspace_strategy: l.workspace_strategy,
             client_request_id: l.client_request_id,
         }
     }
@@ -285,6 +309,10 @@ pub trait Harness: Send + Sync {
 
     fn launch_namespace(&self) -> Option<String> {
         None
+    }
+
+    fn link_pull_request<'a>(&'a self, _thread_id: &'a str, _url: &'a str) -> BoxFut<'a, Result<()>> {
+        Box::pin(async { Err(HarnessError::Unsupported("linking a pull request to a thread")) })
     }
 }
 

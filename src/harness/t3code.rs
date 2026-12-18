@@ -416,6 +416,13 @@ impl Harness for T3CodeHarness {
     fn launch_namespace(&self) -> Option<String> {
         self.t3.session_id()
     }
+
+    fn link_pull_request<'a>(&'a self, thread_id: &'a str, url: &'a str) -> BoxFut<'a, Result<()>> {
+        Box::pin(async move {
+            let args = json!({"threadId": thread_id, "url": url});
+            self.call("link_pull_request", args).await.map(drop)
+        })
+    }
 }
 
 #[cfg(test)]
@@ -614,6 +621,7 @@ mod tests {
             message: Some("go".into()),
             runtime_mode: Some("full-access".into()),
             interaction_mode: None,
+            workspace_strategy: None,
             client_request_id: Some("req-1".into()),
         };
 
@@ -625,6 +633,17 @@ mod tests {
             ..launch.clone()
         };
         h.launch_thread(&scratch).await.unwrap();
+        let worktree = Launch {
+            workspace_strategy: Some(crate::harness::WorkspaceStrategy::Worktree {
+                branch: Some("fix/7".into()),
+                base_ref: Some("origin/fix/7".into()),
+                start_from_origin: Some(true),
+            }),
+            client_request_id: Some("req-wt".into()),
+            ..launch.clone()
+        };
+        let wt_launched = h.launch_thread(&worktree).await.unwrap();
+        h.link_pull_request(&wt_launched.thread_id, "https://github.com/acme/widgets/pull/7").await.unwrap();
 
         assert_eq!(launched.thread_id, "launch:1");
         assert_eq!(launched.link.as_deref(), Some("https://t3/launch:1"));
@@ -639,6 +658,14 @@ mod tests {
         );
         assert_eq!(sent[1]["scratch"], true);
         assert!(sent[1].get("projectId").is_none() && sent[1].get("message").is_none());
+        assert_eq!(
+            sent[2]["workspaceStrategy"],
+            json!({"type": "worktree", "branch": "fix/7", "baseRef": "origin/fix/7", "startFromOrigin": true})
+        );
+        assert_eq!(
+            fake.linked_prs(),
+            [json!({"threadId": wt_launched.thread_id, "url": "https://github.com/acme/widgets/pull/7"})]
+        );
     }
 
     #[test]
@@ -744,6 +771,7 @@ mod tests {
             message: None,
             runtime_mode: None,
             interaction_mode: None,
+            workspace_strategy: None,
             client_request_id: None,
         };
         let err = h.launch_thread(&launch).await.unwrap_err();
