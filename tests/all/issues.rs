@@ -3907,3 +3907,51 @@ async fn launch_stops_when_issue_closes_while_waiting_on_board_lock() {
     assert!(out["error"].as_str().unwrap().contains("confirmed closed on GitHub"), "{out}");
     assert!(h.fake.launched().is_empty(), "must not dispatch to T3 when issue closes during board lock wait");
 }
+
+#[tokio::test]
+async fn retiring_a_launch_restores_its_report_when_another_ticket_holds_the_same_slug_for_another_node() {
+    let h = H::new();
+    map_widgets(&h);
+
+    // A report at Acme/widgets#41 is verified with node ID I_Acme/widgets#41.
+    result(&h.exec_as(WORKER, REPORT).await);
+    h.app.wf.apply_report_reads(&[read_of("acme/widgets#41", "Acme/widgets", &at(30), false)]).await.unwrap();
+
+    // Another open ticket on the board holds the same slug for an older node ID (I_old_41).
+    h.fake.put(thread("t-old", "running", T0));
+    h.wf(
+        "t-old",
+        "join",
+        json!({"parent": BOARD, "label": "widgets#41", "role": "ticket", "issue": "Acme/widgets#41"}),
+    )
+    .await;
+    let mut old_link = h.app.store.link_get("t-old").unwrap().unwrap();
+    old_link.identity.issue_node = Some("I_old_41".into());
+    h.app.store.link_save(&old_link).unwrap();
+
+    let mut gh_open = github_issue(41, "New issue at reused slug", &[], T0);
+    gh_open["id"] = json!("I_Acme/widgets#41");
+    h.github.set_issue("Acme/widgets", gh_open);
+
+    let out = h.app.wf.launch_new_issue("n1").await.unwrap();
+    assert_eq!(out["ok"], true, "{out}");
+    assert!(h.app.store.new_issues().unwrap().is_empty(), "n1 should be archived on launch");
+
+    // Simulate a restart while the replacement launch is still in Preparing; retiring it must restore n1.
+    let mut pending = h
+        .app
+        .store
+        .pending_all()
+        .unwrap()
+        .into_iter()
+        .find(|p| p.identity.issue_node.as_deref() == Some("I_Acme/widgets#41"))
+        .unwrap();
+    pending.thread = None;
+    pending.link = None;
+    pending.launch.stage = Some(inspan::store::LaunchStage::Preparing);
+    h.app.store.pending_put(&pending).unwrap();
+
+    h.app.wf.resume_launches().await.unwrap();
+    let restored: Vec<i64> = h.app.store.new_issues().unwrap().into_iter().map(|(seq, _)| seq).collect();
+    assert_eq!(restored, vec![1], "n1 must be restored because t-old holds a different node ID");
+}

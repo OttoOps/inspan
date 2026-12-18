@@ -27,7 +27,10 @@
 .ni-flip[aria-pressed="true"] { background: var(--code-bg); color: var(--fg); }
 .ni-fn { font: 700 11.5px/1 var(--mono); color: var(--fg-2); }
 
-.ni-bars { flex: none; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.ni-bars {
+  flex: 0 1 auto; display: flex; flex-direction: column; gap: 8px;
+  min-width: 0; max-height: 55%; overflow-y: auto; overscroll-behavior: contain;
+}
 .ni-scope {
   flex: none; margin: 0;
   color: var(--fg-2); font: 500 12px/17px var(--sans);
@@ -55,7 +58,11 @@
 }
 .ni-err-body { flex: 1 1 24ch; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .ni-err-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
-.ni-err-list { margin: 0; padding-left: 18px; font-size: 12px; line-height: 17px; }
+.ni-err-list {
+  margin: 0; padding-left: 18px;
+  max-height: min(6.5rem, 18vh); overflow-y: auto; overscroll-behavior: contain;
+  font-size: 12px; line-height: 17px;
+}
 .ni-err-id { font: 700 12px/1 var(--mono); }
 
 .ni-list {

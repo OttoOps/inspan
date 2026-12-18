@@ -946,3 +946,41 @@ test("mixed live arrival and backlog update during a hold do not reflow the tool
   await page.mouse.up();
   await expect.poll(() => seen.map((r) => new URL(r.url()).pathname)).toEqual(["/api/new-issues/n2/dismiss"]);
 });
+
+test("many batch dismissal errors scroll inside the alert and keep the report list, deselection, and Retry reachable", async ({ page }) => {
+  const many = Array.from({ length: 24 }, (_, idx) =>
+    issue(`n${idx + 1}`, "acme/widgets", 100 + idx, { title: `Batch failure report ${idx + 1}` }),
+  );
+  const s = counted({ ...state(), newIssues: many, dismissedIssues: [] });
+  await serveBoard(page, s);
+  await page.route("**/api/new-issues/*/dismiss", (route) =>
+    route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "store locked" }) }),
+  );
+  await page.goto("#issues");
+
+  const root = pane(page, "newIssues");
+  await expect(root.locator(".ni-row")).toHaveCount(24);
+  await row(page, "n1").getByRole("checkbox", { name: "Select widgets#100" }).click();
+  await root.getByRole("button", { name: "Select visible (24)" }).click();
+  const dismissBtn = root.getByRole("button", { name: "Dismiss 24 selected reports locally" });
+  await dismissBtn.focus();
+  await page.keyboard.press("Enter");
+
+  const retryBtn = root.getByRole("button", { name: "Retry failed (24)" });
+  await expect(retryBtn).toBeVisible();
+  await expect(retryBtn).toBeFocused();
+
+  const errList = root.locator(".ni-err-list");
+  const errMetrics = await errList.evaluate((el) => ({ scrollH: el.scrollHeight, clientH: el.clientHeight }));
+  expect(errMetrics.scrollH).toBeGreaterThan(errMetrics.clientH);
+
+  const listBox = await root.locator(".ni-list").boundingBox();
+  expect(listBox).not.toBeNull();
+  expect(listBox!.height).toBeGreaterThanOrEqual(120);
+
+  // Operator can still deselect a failed row directly in the report list while the alert is open.
+  const chk1 = row(page, "n1").getByRole("checkbox", { name: "Select widgets#100" });
+  await chk1.click();
+  await expect(chk1).not.toBeChecked();
+  await expect(root.getByRole("button", { name: "Dismiss 23 selected reports locally" })).toBeVisible();
+});
