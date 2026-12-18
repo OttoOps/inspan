@@ -1,4 +1,5 @@
 import type { GraphNode } from "../api/generated/GraphNode";
+import { cardKey } from "../api/board";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { FAIL_KINDS, knownCardWord, refKey, rootTail, shortRef, type FlowIndex } from "./needs";
 import { routeOf } from "./prs";
@@ -27,6 +28,7 @@ export const HEALTH: Record<string, [Mark, string]> = {
   blocked_on_operator: ["fail", "Blocked on you"],
   needs_you: ["need", "Needs you"],
   stalled: ["pause", "Stalled"],
+  snoozed: ["idle", "Snoozed"],
   advancing: ["adv", "Advancing"],
   idle: ["idle", "Idle"],
   done: ["idle", "Done"],
@@ -161,22 +163,31 @@ function joinRefs(refs: string[]): string {
 
 function asksOf(g: TicketGroup): InitAsk[] {
   const carded = g.rows.filter((r) => r.cards.length).sort((a, b) => Number(b.st === "blocked") - Number(a.st === "blocked"));
-  return carded.flatMap((r) => r.cards.map((card, i) => ({ card, target: r.t.label, nth: r.cards.length > 1 ? i + 1 : 0 })));
+  const seen = new Set<string>();
+  return carded.flatMap((r) => r.cards.flatMap((card, i) => (seen.has(cardKey(card)) || !seen.add(cardKey(card)) ? [] : [{ card, target: r.t.label, nth: r.cards.length > 1 ? i + 1 : 0 }])));
+}
+
+export function snoozedOf(g: TicketGroup): PlacedCard[] {
+  const seen = new Set<string>();
+  return g.rows.flatMap((r) => r.snoozed).filter((c) => !seen.has(cardKey(c)) && !!seen.add(cardKey(c)));
 }
 
 function attentionOf(g: TicketGroup, health: Health, ctx: InitContext, asks: readonly InitAsk[] | null = null): InitRow["attention"] {
   const facts: string[] = [];
   let tone: InitRow["attention"]["tone"] = "";
   const carded = g.rows.filter((r) => r.cards.length).sort((a, b) => Number(b.st === "blocked") - Number(a.st === "blocked"));
+  const seen = new Set<string>();
   if (!asks) {
     for (const r of carded) {
+      if (r.cards.every((c) => seen.has(cardKey(c)))) continue;
+      for (const c of r.cards) seen.add(cardKey(c));
       const first = r.cards[0];
       facts.push(`${r.t.label} ${(first ? (knownCardWord(first) ?? "card") : "card").toLowerCase()}`);
     }
     if (carded.some((r) => r.st === "blocked")) tone = "a-blk";
   }
   if (health.state === "stalled") {
-    const quiet = g.rows.filter((r) => !r.watcher && (r.st === "idle" || r.st === "pause")).map((r) => r.t.issue || r.t.label);
+    const quiet = g.rows.filter((r) => !r.watcher && !r.snoozed.length && (r.st === "idle" || r.st === "pause")).map((r) => r.t.issue || r.t.label);
     facts.push(`Silent ${minsText(health.mins ?? 0)}${quiet.length ? ` (${joinRefs(quiet)})` : ""} · no card`);
     tone = tone || "a-stall";
   }
@@ -184,9 +195,11 @@ function attentionOf(g: TicketGroup, health: Health, ctx: InitContext, asks: rea
     if (i.id === g.id) continue;
     for (const e of i.crossGroupEdgesOut ?? []) if (e.toInitiativeId === g.id) facts.push(`${shortRef(e.toIssue)} held by ${shortRef(e.fromIssue)}`);
   }
+  const waits = snoozedOf(g).length;
+  if (waits) facts.push(`${waits} snoozed`);
   if (health.state !== "stalled") {
     for (const r of g.rows) {
-      if (r.watcher || (r.st !== "idle" && r.st !== "pause") || r.cards.length) continue;
+      if (r.watcher || (r.st !== "idle" && r.st !== "pause") || r.cards.length || r.snoozed.length) continue;
       const m = sinceMins(r.t, ctx.now);
       facts.push(`${r.t.label} ${TALLY[r.st] ?? r.st}${m !== null ? ` ${minsText(m)}` : ""}`);
     }
@@ -385,7 +398,7 @@ function signalOf(r: TicketRow, down: () => number, ctx: InvContext): Signal | n
   const asks = (r.cards.length ? r.cards : looseReports(r.t, ctx.cards)).filter((c) => !c.resolved && !c.escalation?.recovered);
   const f = failureOf(r.t);
   if (f) {
-    const mine = asks.filter((c) => (f.w ? c.worker?.thread === f.w.thread : true));
+    const mine = [...asks, ...r.snoozed].filter((c) => (f.w ? c.worker?.thread === f.w.thread : true));
     const ask = mine.find((c) => FAIL_KINDS.has(c.kind) || c.kind === "report") ?? mine[0] ?? null;
     return { ...f, mins: f.w ? minsSince(f.w.upAt, ctx.now) : sinceMins(r.t, ctx.now), ask };
   }
@@ -434,7 +447,7 @@ export function investigations(d: Dispatch, ctx: InvContext): Investigation[] {
     }
     if (ctx.t3Down || g.rows.some((r) => !r.watcher && ticketLive(r.t))) continue;
     const quiet = g.rows
-      .filter((r) => !r.watcher && !used.has(r.key) && !r.cards.length && r.st === "idle" && !unread(r.t) && !expectedWait(r.t))
+      .filter((r) => !r.watcher && !used.has(r.key) && !r.cards.length && !r.snoozed.length && r.st === "idle" && !unread(r.t) && !expectedWait(r.t))
       .map((r) => [r, sinceMins(r.t, ctx.now)] as const)
       .filter((x): x is readonly [TicketRow, number] => x[1] !== null);
     if (!quiet.length) continue;

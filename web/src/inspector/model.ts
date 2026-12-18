@@ -712,7 +712,7 @@ export function hitLabel(h: Hit): string {
 }
 
 export function initRowOf(g: TicketGroup, c: Ctx): InitRow | null {
-  return initRows(c.d, { fx: c.fx, cards: c.board.cards, stallThresholdMins: c.board.stallThresholdMins, now: c.now }).find((x) => x.id === g.id) ?? null;
+  return initRows(c.d, { fx: c.fx, cards: c.d.attention.due, stallThresholdMins: c.board.stallThresholdMins, now: c.now }).find((x) => x.id === g.id) ?? null;
 }
 
 export const slotsText = (x: InitRow) => `${x.slots} ${x.slots === 1 ? "slot" : "slots"}${x.watchers ? " + watcher" : ""}`;
@@ -748,7 +748,7 @@ export interface ZoomTicket {
 export type ZoomItem = { sub: { ref: string; title: string }; r?: undefined } | (ZoomTicket & { sub?: undefined });
 
 export function zoomTickets(g: TicketGroup, c: Ctx): ZoomItem[] {
-  const L = issueLayout(c.d, "initiative", { fx: c.fx, cards: c.board.cards, tree: c.board.tree });
+  const L = issueLayout(c.d, "initiative", { fx: c.fx, cards: c.d.attention.due, tree: c.board.tree });
   const ig: IssueGroup | undefined = L.groups.find((x) => x.id === g.id);
   if (!ig) return [];
   const lead = ig.items.find((x) => x.r?.watcher)?.r;
@@ -757,7 +757,7 @@ export function zoomTickets(g: TicketGroup, c: Ctx): ZoomItem[] {
     if (x.sub) return [{ sub: { ref: x.sub.ref, title: x.sub.title } }];
     const r = x.r;
     if (!r.t.thread) return [];
-    const pill = r.watcher && !r.cards.length && leadPill ? leadPill : ticketPill(r.t, r.cards, ticketState(r.t, r.cards));
+    const pill = r.watcher && !r.cards.length && leadPill ? leadPill : ticketPill(r.t, r.cards, ticketState(r.t, r.cards), r.snoozed);
     return [{ r, rel: r.rel, pill }];
   });
 }

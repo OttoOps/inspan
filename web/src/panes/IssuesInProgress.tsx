@@ -194,7 +194,7 @@ export function ticketMenu(row: HTMLElement): MenuSpec | null {
 }
 
 function useLayoutView(view: ShownDispatch | null, by: TixBy): IssueLayout | null {
-  return useMemo(() => (view ? issueLayout(view.shown, by, { fx: view.fx, cards: view.board.cards, tree: view.board.tree }) : null), [view, by]);
+  return useMemo(() => (view ? issueLayout(view.shown, by, { fx: view.fx, cards: view.shown.attention.due, tree: view.board.tree }) : null), [view, by]);
 }
 
 function actionKey(a: TicketAction): string {
@@ -327,7 +327,7 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
   const tag = joinTag(t);
   const chip = prChip(t.pr);
   const carded = cards.length > 0;
-  const pill = d?.inherit ?? (carded ? execPill(t) : ticketPill(t, cards, st));
+  const pill = d?.inherit ?? (carded ? execPill(t) : ticketPill(t, cards, st, r.snoozed));
   const route = routeOf(t);
   const pa = pendingActs(t);
   const at = rowAt(t, cards);

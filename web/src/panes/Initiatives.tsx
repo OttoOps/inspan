@@ -40,9 +40,9 @@ function useInitRows(now: number): InitView | null {
   return useMemo(() => {
     if (!view) return null;
     const { board, fx, d } = view;
-    const ctx = { fx, cards: board.cards, stallThresholdMins: board.stallThresholdMins, now };
+    const ctx = { fx, cards: d.attention.due, stallThresholdMins: board.stallThresholdMins, now: view.now };
     const all = initRows(d, ctx);
-    const read = offline === null ? now : Math.min(now, offline);
+    const read = offline === null ? view.now : Math.min(view.now, offline);
     const t3Down = board.service?.t3?.connected === false;
     const inv = investigations(d, { ...ctx, now: read, graph, graphStale, graphGroups: board.flow === true, t3Down });
     const asOf = offline === null ? null : read;

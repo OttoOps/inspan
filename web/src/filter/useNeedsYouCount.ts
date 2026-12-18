@@ -1,9 +1,16 @@
 import { useMemo } from "react";
-import { useSnoozeSplit } from "../panes/snooze";
+import { tallyOf, useAttention, type Tally } from "../panes/attention";
+import { useBoard } from "../store/react";
 import { useBoardFilter } from "./FilterProvider";
 
-export function useNeedsYouCount(): number {
-  const { awake } = useSnoozeSplit();
+export function useNeedsTally(): Tally | null {
+  const a = useAttention();
   const f = useBoardFilter();
-  return useMemo(() => (awake ? awake.filter(f.card).length : 0), [awake, f]);
+  const refused = useBoard((s) => s.notices.filter((n) => n.tone === "fail").length);
+  const live = useBoard((s) => s.connection === "live");
+  return useMemo(() => (a ? tallyOf(a, f.card, { refused, live }) : null), [a, f, refused, live]);
+}
+
+export function useNeedsYouCount(): number {
+  return useNeedsTally()?.due ?? 0;
 }
