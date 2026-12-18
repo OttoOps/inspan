@@ -4364,6 +4364,7 @@ impl Store {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn waiting_update_loose_pr(
         &self,
         owner: &str,
@@ -4371,10 +4372,29 @@ impl Store {
         loose_pr: &Value,
         options: &[String],
         context: Option<&str>,
+        text: Option<&str>,
+        handle: Option<&str>,
+        body: Option<&str>,
     ) -> Result<bool> {
         let opts = serde_json::to_string(options)?;
-        let n = self.with(|c| {
-            c.execute(
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        let n = if let Some(t) = text {
+            tx.execute(
+                "UPDATE waiting
+                 SET text = ?6,
+                     data = json_set(
+                         data,
+                         '$.loosePr', json(?3),
+                         '$.options', json(?4),
+                         '$.context', ?5,
+                         '$.moves', COALESCE(json_extract(data, '$.moves'), 0) + 1
+                     )
+                 WHERE owner = ?1 AND seq = ?2 AND resolved_at IS NULL",
+                params![owner, seq, loose_pr.to_string(), opts, context, t],
+            )?
+        } else {
+            tx.execute(
                 "UPDATE waiting
                  SET data = json_set(
                      data,
@@ -4385,8 +4405,15 @@ impl Store {
                  )
                  WHERE owner = ?1 AND seq = ?2 AND resolved_at IS NULL",
                 params![owner, seq, loose_pr.to_string(), opts, context],
-            )
-        })?;
+            )?
+        };
+        if n > 0
+            && let (Some(h), Some(b)) = (handle, body)
+            && let Some(msg_seq) = handle_seq(h)
+        {
+            tx.execute("UPDATE messages SET body = ?2 WHERE seq = ?1", params![msg_seq, b])?;
+        }
+        self.commit(tx)?;
         Ok(n > 0)
     }
 

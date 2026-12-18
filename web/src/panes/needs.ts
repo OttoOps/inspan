@@ -313,9 +313,7 @@ export function looseTileSummary(card: Pick<PlacedCard, "loosePr">): { lead: str
   const rest = l.reason
     ? l.reason
     : l.cause === "conflict"
-      ? l.baseBranch
-        ? `Rebase on ${l.baseBranch}, or dismiss.`
-        : "Rebase on base branch, or dismiss."
+      ? "Rebase on base branch, or dismiss."
       : l.cause === "checks"
         ? "Fix failing check, or dismiss."
         : "Resolve review threads, or dismiss.";

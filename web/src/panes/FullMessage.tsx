@@ -315,6 +315,17 @@ function FullMessage({
               {blocked === "offline" ? "The board is offline. Answers wait until it reconnects." : "A reply to this card is already being sent."}
             </p>
           ) : null}
+          {card.loosePr?.branch ? (
+            <p className="nc-dlg-meta">
+              Branch: <code>{card.loosePr.branch}</code>
+              {card.loosePr.baseBranch ? (
+                <>
+                  {" -> "}
+                  <code>{card.loosePr.baseBranch}</code>
+                </>
+              ) : null}
+            </p>
+          ) : null}
           {!options.length && card.loosePr?.reason ? (
             <p className="nc-dlg-meta">{card.loosePr.reason}</p>
           ) : null}

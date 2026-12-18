@@ -1950,11 +1950,26 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
                 Some(c) if c.ticket == ticket => {
                     if ticket.is_none()
                         && let Some(new_loose) = &loose_meta
-                        && c.loose_pr.as_ref() != Some(new_loose)
                     {
-                        let opts: Vec<String> = new_loose.action.clone().into_iter().collect();
-                        if self.store.waiting_update_loose_pr(BOARD, c.seq, &json!(new_loose), &opts, Some(&context))? {
-                            self.changed();
+                        let stale_text = c.text.contains("no ticket tracks it") || c.text.contains("wf.merge");
+                        if c.loose_pr.as_ref() != Some(new_loose) || stale_text {
+                            let url = t.url(&*self.host);
+                            let action = action_line(&format!("{} {cause}", t.label()), reply, &url);
+                            let body = format!("{action}\n\n{context}");
+                            let new_text = crate::board::card_text(&self.redact(body.clone()));
+                            let opts: Vec<String> = new_loose.action.clone().into_iter().collect();
+                            if self.store.waiting_update_loose_pr(
+                                BOARD,
+                                c.seq,
+                                &json!(new_loose),
+                                &opts,
+                                Some(&context),
+                                Some(&new_text),
+                                c.handle.as_deref(),
+                                Some(&body),
+                            )? {
+                                self.changed();
+                            }
                         }
                     }
                     continue;

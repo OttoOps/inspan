@@ -86,12 +86,48 @@ pub trait Remotes: Send + Sync {
         })
     }
 
+    fn origin_push<'a>(&'a self, root: &'a str) -> BoxFut<'a, Origin> {
+        self.origin_lookup(root)
+    }
+
     fn worktree_branches<'a>(&'a self, _root: &'a str) -> BoxFut<'a, Vec<String>> {
         Box::pin(async { Vec::new() })
     }
 }
 
 pub struct GitRemotes;
+
+impl GitRemotes {
+    async fn git_remote_url(root: &str, push: bool) -> Origin {
+        let mut args = vec!["-C", root, "remote", "get-url"];
+        if push {
+            args.push("--push");
+        }
+        args.push("origin");
+        let run = tokio::process::Command::from(crate::platform::git())
+            .args(&args)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("LC_ALL", "C")
+            .stdin(Stdio::null())
+            .kill_on_drop(true)
+            .output();
+        let Ok(Ok(out)) = tokio::time::timeout(Duration::from_secs(5), run).await else {
+            return Origin::Unavailable;
+        };
+        if out.status.success() {
+            let url = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            return if url.is_empty() { Origin::Absent } else { Origin::Url(url) };
+        }
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if (out.status.code() == Some(2) && stderr.contains("No such remote"))
+            || stderr.contains("not a git repository")
+        {
+            Origin::Absent
+        } else {
+            Origin::Unavailable
+        }
+    }
+}
 
 impl Remotes for GitRemotes {
     fn origin<'a>(&'a self, root: &'a str) -> BoxFut<'a, Option<String>> {
@@ -104,53 +140,52 @@ impl Remotes for GitRemotes {
     }
 
     fn origin_lookup<'a>(&'a self, root: &'a str) -> BoxFut<'a, Origin> {
+        Box::pin(async move { Self::git_remote_url(root, false).await })
+    }
+
+    fn origin_push<'a>(&'a self, root: &'a str) -> BoxFut<'a, Origin> {
+        Box::pin(async move { Self::git_remote_url(root, true).await })
+    }
+
+    fn worktree_branches<'a>(&'a self, root: &'a str) -> BoxFut<'a, Vec<String>> {
         Box::pin(async move {
-            let run = tokio::process::Command::from(crate::platform::git())
-                .args(["-C", root, "remote", "get-url", "origin"])
+            let mut out_branches = Vec::new();
+            let refs = tokio::process::Command::from(crate::platform::git())
+                .args(["-C", root, "for-each-ref", "--format=%(refname:short)", "refs/heads"])
                 .env("GIT_TERMINAL_PROMPT", "0")
                 .env("LC_ALL", "C")
                 .stdin(Stdio::null())
                 .kill_on_drop(true)
                 .output();
-            let Ok(Ok(out)) = tokio::time::timeout(Duration::from_secs(5), run).await else {
-                return Origin::Unavailable;
-            };
-            if out.status.success() {
-                let url = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                return if url.is_empty() { Origin::Absent } else { Origin::Url(url) };
-            }
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            if (out.status.code() == Some(2) && stderr.contains("No such remote"))
-                || stderr.contains("not a git repository")
+            if let Ok(Ok(out)) = tokio::time::timeout(Duration::from_secs(5), refs).await
+                && out.status.success()
             {
-                Origin::Absent
-            } else {
-                Origin::Unavailable
+                for line in String::from_utf8_lossy(&out.stdout).lines() {
+                    let b = line.trim();
+                    if !b.is_empty() {
+                        out_branches.push(b.to_string());
+                    }
+                }
             }
-        })
-    }
-
-    fn worktree_branches<'a>(&'a self, root: &'a str) -> BoxFut<'a, Vec<String>> {
-        Box::pin(async move {
-            let run = tokio::process::Command::from(crate::platform::git())
+            let wt = tokio::process::Command::from(crate::platform::git())
                 .args(["-C", root, "worktree", "list", "--porcelain"])
                 .env("GIT_TERMINAL_PROMPT", "0")
                 .env("LC_ALL", "C")
                 .stdin(Stdio::null())
                 .kill_on_drop(true)
                 .output();
-            let Ok(Ok(out)) = tokio::time::timeout(Duration::from_secs(5), run).await else {
-                return Vec::new();
-            };
-            if !out.status.success() {
-                return Vec::new();
+            if let Ok(Ok(out)) = tokio::time::timeout(Duration::from_secs(5), wt).await
+                && out.status.success()
+            {
+                for line in String::from_utf8_lossy(&out.stdout).lines() {
+                    if let Some(b) = line.strip_prefix("branch refs/heads/").map(str::trim).filter(|s| !s.is_empty())
+                        && !out_branches.iter().any(|existing| existing == b)
+                    {
+                        out_branches.push(b.to_string());
+                    }
+                }
             }
-            String::from_utf8_lossy(&out.stdout)
-                .lines()
-                .filter_map(|line| line.strip_prefix("branch refs/heads/"))
-                .map(|b| b.trim().to_string())
-                .filter(|b| !b.is_empty())
-                .collect()
+            out_branches
         })
     }
 }
@@ -960,7 +995,7 @@ impl Card {
     }
 }
 
-fn same_card(card: &Card, id: &str, want: &CardRef) -> Result<()> {
+pub(crate) fn same_card(card: &Card, id: &str, want: &CardRef) -> Result<()> {
     let stale_at = want.at.is_some_and(|at| at != card.at);
     let stale_token = want.token.is_some_and(|t| t != card.token);
     if !stale_at && stale_token {
@@ -3560,7 +3595,7 @@ impl Wf {
             && let Some(loose) = card.loose_pr.clone()
         {
             drop(g);
-            return self.answer_loose_card(&card, &loose, text).await;
+            return self.answer_loose_card(&card, &loose, text, want).await;
         }
         let ticket = card
             .ticket
@@ -10472,7 +10507,7 @@ fn options_digest(shown: &[String]) -> String {
     h.finalize()[..8].iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn bind_card_token(card: &mut Card, redact: &dyn Fn(String) -> String) {
+pub(crate) fn bind_card_token(card: &mut Card, redact: &dyn Fn(String) -> String) {
     if is_command_card(card) {
         return;
     }

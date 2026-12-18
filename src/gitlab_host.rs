@@ -12,6 +12,7 @@ use crate::t3::BoxFut;
 
 const BATCH: usize = 10;
 const MR_FIELDS: &str = "id state draft diffHeadSha detailedMergeStatus mergedAt squashOnMerge mergeCommitSha \
+sourceBranch targetBranch sourceProject { fullPath } targetProject { fullPath } \
 headPipeline { status ref } mergeTrainCar { status index }";
 const QUEUED: &[&str] = &["idle", "fresh", "stale", "merging"];
 const PENDING: &[&str] =
@@ -244,6 +245,7 @@ impl GitlabHost {
             removal: None,
             method: Some(if mr["squashOnMerge"] == true { "SQUASH" } else { "MERGE" }.into()),
             closing_issue: None,
+            closing_issues: Vec::new(),
             blocking_threads: None,
             head_branch: full
                 .and_then(|f| f["source_branch"].as_str())
@@ -255,11 +257,17 @@ impl GitlabHost {
                 .or_else(|| mr["targetBranch"].as_str())
                 .filter(|s| !s.is_empty())
                 .map(String::from),
-            is_fork: full.and_then(|f| {
-                let src = f["source_project_id"].as_u64()?;
-                let dst = f["target_project_id"].as_u64()?;
-                Some(src != dst)
-            }),
+            is_fork: full
+                .and_then(|f| {
+                    let src = f["source_project_id"].as_u64()?;
+                    let dst = f["target_project_id"].as_u64()?;
+                    Some(src != dst)
+                })
+                .or_else(|| {
+                    let src = mr["sourceProject"]["fullPath"].as_str().filter(|s| !s.is_empty())?;
+                    let dst = mr["targetProject"]["fullPath"].as_str().filter(|s| !s.is_empty())?;
+                    Some(!src.eq_ignore_ascii_case(dst))
+                }),
             author: None,
         })
     }
