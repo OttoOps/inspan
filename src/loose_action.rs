@@ -1452,7 +1452,7 @@ impl Wf {
                 header("reply", BOARD, &handle, None),
                 capped(&body, &handle, self.config().reply_cap)
             );
-            let out = self.send_wake(&ln.child, &msg, &handle).await?;
+            let out = self.send_wake_to(&ln, &msg, &handle).await?;
             if out["delivery"] != "noted" {
                 let _g = self.lock.lock().await;
                 self.store.waiting_resolve_replied(

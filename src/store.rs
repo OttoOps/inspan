@@ -220,6 +220,20 @@ fn task_binding_key(thread: &str) -> String {
     format!("task_binding:{thread}")
 }
 
+const STAMP_OUTBOX_BINDING: &str = "CREATE TRIGGER IF NOT EXISTS stamp_outbox_binding AFTER INSERT ON outbox
+WHEN NEW.to_binding IS NULL
+BEGIN
+  UPDATE outbox SET to_binding = (SELECT coalesce(json_extract(data, '$.binding'), 0) FROM links WHERE child = NEW.to_id)
+   WHERE id = NEW.id;
+END;";
+
+const STALE_FOR: &str = "to_id = ?1 AND to_binding < (SELECT CAST(value AS INTEGER) FROM meta WHERE key = ?2)";
+
+fn drop_stale(tx: &rusqlite::Transaction, thread: &str) -> Result<()> {
+    tx.execute(&format!("DELETE FROM outbox WHERE {STALE_FOR}"), params![thread, task_binding_key(thread)])?;
+    Ok(())
+}
+
 fn retire_pending(
     tx: &rusqlite::Transaction,
     parent: &str,
@@ -1709,6 +1723,7 @@ impl Store {
             }
             tx.commit()?;
         }
+        conn.execute_batch(STAMP_OUTBOX_BINDING)?;
         if !conn.column_exists(None, "launched_reports", "seq")? {
             let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
             if !tx.column_exists(None, "launched_reports", "seq")? {
@@ -4529,10 +4544,7 @@ impl Store {
 
     pub(crate) fn outbox_stale_ids_to(&self, to: &str) -> Result<std::collections::HashSet<i64>> {
         self.with(|c| {
-            let mut st = c.prepare(
-                "SELECT id FROM outbox WHERE to_id = ?1
-                 AND to_binding < (SELECT CAST(value AS INTEGER) FROM meta WHERE key = ?2)",
-            )?;
+            let mut st = c.prepare(&format!("SELECT id FROM outbox WHERE {STALE_FOR}"))?;
             st.query_map(params![to, task_binding_key(to)], |r| r.get(0))?.collect()
         })
     }
@@ -4978,18 +4990,19 @@ impl Store {
                 params![seq, d.to_string(), link, relink, was_ticket, d["worker"]["link"].as_str()],
             )?;
         }
+        drop_stale(&tx, old)?;
+        if moved_binding.is_some() {
+            drop_stale(&tx, new)?;
+            tx.execute(
+                "INSERT OR REPLACE INTO meta (key, value) SELECT ?2, value FROM meta WHERE key = ?1",
+                params![task_binding_key(old), task_binding_key(new)],
+            )?;
+        }
         tx.execute(
             "UPDATE outbox SET to_id = ?2, to_binding = CASE WHEN ?3 THEN to_binding END
              WHERE to_id = ?1 AND (?3 OR target_binding IS NULL)",
             params![old, new, moved_binding.is_some()],
         )?;
-        if moved_binding.is_some() {
-            tx.execute("DELETE FROM meta WHERE key = ?1", [task_binding_key(new)])?;
-            tx.execute(
-                "UPDATE meta SET key = ?2 WHERE key = ?1",
-                params![task_binding_key(old), task_binding_key(new)],
-            )?;
-        }
         let mut flow_changed = false;
         if let Some(b) = moved_binding {
             let old_wk = format!("{old}#{b}");
@@ -5136,6 +5149,7 @@ impl Store {
                     [to],
                 )?;
             }
+            drop_stale(&tx, from)?;
             tx.execute(
                 "UPDATE outbox SET to_id = ?2, adopted_from = ?1, to_binding = NULL WHERE to_id = ?1 AND target_binding IS NULL",
                 params![from, to],
@@ -6005,8 +6019,12 @@ impl Store {
             return Ok(false);
         }
         tx.execute(
-            "INSERT INTO outbox (to_id, text, handle, queued, allow_closed) VALUES (?1, ?2, ?3, ?4, 0)",
-            params![wake.to, wake.text, wake.handle, wake.queued],
+            &format!(
+                "INSERT INTO outbox (to_id, text, handle, queued, allow_closed, to_binding)
+                 SELECT ?1, ?2, ?3, ?4, 0, json_extract(data, '$.binding') FROM {} WHERE seq = ?5",
+                kind.requests()
+            ),
+            params![wake.to, wake.text, wake.handle, wake.queued, seq],
         )?;
         self.commit(tx)?;
         Ok(true)

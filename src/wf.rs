@@ -1621,16 +1621,26 @@ impl Wf {
                 let task_of = |l: &Link| {
                     l.identity
                         .issue
-                        .as_deref()
-                        .and_then(crate::board::parse_issue_only)
-                        .or_else(|| crate::board::parse_issue_only(&l.label))
+                        .clone()
+                        .or_else(|| crate::board::parse_issue_only(&l.label).is_some().then(|| l.label.clone()))
                 };
-                let same_issue = |x: crate::board::Issue, y: crate::board::Issue| {
+                let same_issue = |x: String, y: String| {
+                    if let (Some(p), Some(q)) = (self.jira_ticket(&x), self.jira_ticket(&y)) {
+                        return crate::store::map_target_id(&p) == crate::store::map_target_id(&q);
+                    }
+                    let (Some(x), Some(y)) = (crate::board::parse_issue_only(&x), crate::board::parse_issue_only(&y))
+                    else {
+                        return x.eq_ignore_ascii_case(&y);
+                    };
                     let ci = |p: &str, q: &str| p.eq_ignore_ascii_case(q);
+                    let site = |i: &crate::board::Issue| {
+                        i.url.clone().map(|u| u.rsplit_once("/browse/").map_or(u.clone(), |(site, _)| site.to_string()))
+                    };
                     x.tracker == y.tracker
                         && ci(&x.scope, &y.scope)
                         && ci(&x.key, &y.key)
                         && x.host.as_deref().zip(y.host.as_deref()).is_none_or(|(p, q)| ci(p, q))
+                        && site(&x).zip(site(&y)).is_none_or(|(p, q)| ci(&p, &q))
                 };
                 let same_task = old.as_ref().is_some_and(|o| {
                     !auto
@@ -2732,8 +2742,18 @@ impl Wf {
         self.flush_outbox(Some(to), !self.watcher_alive(), None).await.map(|_| ())
     }
 
-    pub(crate) async fn send_wake(&self, to: &str, text: &str, handle: &str) -> Result<Value> {
-        self.send_wake_inner(to, None, text, handle, false).await
+    pub(crate) async fn send_wake_to(&self, ln: &Link, text: &str, handle: &str) -> Result<Value> {
+        self.send_wake_bound(&ln.child, Some(ln.binding), text, handle).await
+    }
+
+    pub(crate) async fn send_wake_bound(
+        &self,
+        to: &str,
+        to_binding: Option<i64>,
+        text: &str,
+        handle: &str,
+    ) -> Result<Value> {
+        self.send_wake_inner(to, to_binding, text, handle, false).await
     }
 
     async fn send_wake_inner(
@@ -2854,9 +2874,14 @@ impl Wf {
                 let stale = self.store.outbox_stale_ids_to(&to)?;
                 let (drop, keep): (Vec<_>, Vec<_>) = items.into_iter().partition(|i| stale.contains(&i.id));
                 if !drop.is_empty() {
+                    let had_decision = drop.iter().any(|i| i.map_decision_meta.is_some());
                     let removed = self.store.outbox_ack(&to, &drop)?;
                     if !removed.is_empty() {
                         f.dropped.push((to.clone(), removed));
+                        if had_decision {
+                            self.flow_soon();
+                            self.kick_watcher();
+                        }
                     }
                 }
                 if keep.is_empty() {
@@ -3456,7 +3481,7 @@ impl Wf {
             client_request_id: None,
         };
         if self.harness().send(&send).await.is_err() {
-            self.store.outbox_push(&ln.child, &text, &handle, &now)?;
+            self.store.outbox_push_routed(&ln.child, Some(ln.binding), &text, &handle, &now, false)?;
         }
         Ok(())
     }
