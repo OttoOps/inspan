@@ -3404,14 +3404,21 @@ impl Wf {
         let Some(rc) = card.run.as_ref() else {
             bail!("board card {id:?} is not a flow run offer");
         };
-        let matches = match &target {
+        let (matches, map_url) = match &target {
             crate::flow_run::RunTarget::Epic { epic } if rc.site.is_some() && rc.key.is_some() => {
-                self.jira_ticket(epic).is_some_and(|map| self.run_card_is_map(rc, &map))
+                match self.jira_ticket(epic).filter(|map| self.run_card_is_map(rc, map)) {
+                    Some(map) => {
+                        let url = crate::map_preview::browse(&map);
+                        (true, Some(if url.is_empty() { rc.epic.clone() } else { url }))
+                    }
+                    None => (false, None),
+                }
             }
-            crate::flow_run::RunTarget::Epic { epic } => {
-                self.epic_canon_key(epic).ok().zip(self.epic_canon_key(&rc.epic).ok()).is_some_and(|(a, b)| a == b)
-            }
-            _ => false,
+            crate::flow_run::RunTarget::Epic { epic } => (
+                self.epic_canon_key(epic).ok().zip(self.epic_canon_key(&rc.epic).ok()).is_some_and(|(a, b)| a == b),
+                None,
+            ),
+            _ => (false, None),
         };
         if !matches {
             bail!("board card {id:?} is for a different flow run");
@@ -3421,7 +3428,7 @@ impl Wf {
         {
             bail!("board card {id:?} is for T3 project {card_proj:?}, not {req_proj:?}");
         }
-        Ok(crate::flow_run::RunCardClaim { seq: card.seq, project_id: rc.project.clone() })
+        Ok(crate::flow_run::RunCardClaim { seq: card.seq, project_id: rc.project.clone(), map_url })
     }
 
     pub async fn answer(&self, id: &str, text: &str) -> Result<Value> {
@@ -3459,9 +3466,18 @@ impl Wf {
             && text.eq_ignore_ascii_case(START_RUN)
         {
             drop(g);
-            let args =
-                RunArgs { lane: None, epic: Some(rc.epic), slots: None, membership: rc.membership, project: None };
-            let claim = crate::flow_run::RunCardClaim { seq: card.seq, project_id: rc.project };
+            let map_url = rc.site.zip(rc.key).map(|(site, key)| {
+                let url = crate::map_preview::browse(&crate::jira::JiraRef { site, key });
+                if url.is_empty() { rc.epic.clone() } else { url }
+            });
+            let args = RunArgs {
+                lane: None,
+                epic: Some(map_url.clone().unwrap_or(rc.epic)),
+                slots: None,
+                membership: rc.membership,
+                project: None,
+            };
+            let claim = crate::flow_run::RunCardClaim { seq: card.seq, project_id: rc.project, map_url };
             let started = self.run_start_claiming(args, Some(claim)).await?;
             return Ok(json!({"card": card.id, "started": started}));
         }

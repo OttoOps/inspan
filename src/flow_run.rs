@@ -1173,6 +1173,7 @@ enum Late {
 pub(crate) struct RunCardClaim {
     pub seq: i64,
     pub project_id: Option<String>,
+    pub map_url: Option<String>,
 }
 
 impl Wf {
