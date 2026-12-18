@@ -472,6 +472,10 @@ weights that inspan later runs on this machine, so every download is pinned.
 - **Settings checks.** The routes under `/api/settings/unridden` have the
   CSRF, origin and owner checks of every [settings route](#board-settings).
   A remote change is logged with the Tailscale login.
+  [Settings](board.md#local-model-unridden) uses only these routes for the
+  local model: picking Local, installing, testing or removing it never calls
+  the TypeSafe key routes or sends a hosted request. It shows each download's
+  URL as text, not a link, and asks before it switches or removes a model.
 - **Only its own files.** The install writes only to the `unridden` folder of
   the state directory, and one install runs at a time across every inspan
   process that shares it. It overwrites a file at a model's name only when

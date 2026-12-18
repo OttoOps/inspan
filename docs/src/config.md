@@ -1611,9 +1611,13 @@ records the choice. Settings edits it under **Decisions**.
 
 #### Installing Unridden
 
-Inspan installs Unridden itself, on the machine that runs inspan, through the
-[Settings API](board.md#unridden-install). It needs no TypeSafe account,
-checkout or terminal command. Pick one of these models:
+Inspan installs Unridden itself, on the machine that runs inspan. It needs no
+TypeSafe account, checkout or terminal command: in Settings, under
+**Decisions**, pick **Local (Unridden)** as the provider, then use
+[Local model (Unridden)](board.md#local-model-unridden) to download and
+install a model, start the worker, test it, and save the settings. Scripts can
+use the [Settings API](board.md#unridden-install) instead. Pick one of these
+models:
 
 | Model | Download | License | Needs |
 |---|---|---|---|
@@ -1648,10 +1652,16 @@ space, the glibc version or whether `libgomp.so.1` is there.
 - **Where.** Everything lives in the `unridden` folder of inspan's
   [state directory](#state), with an `install.json` that records
   what inspan installed.
-- **Removing.** Removing a model deletes its file, unless something other than
-  inspan has replaced it. Removing Unridden deletes the runtime, the recorded
-  models, unfinished downloads and the record. Neither touches a file inspan
-  didn't write, and an install stops, without overwriting it, when such a file
+- **Removing.** Removing a model deletes the file inspan recorded, as long as
+  it is unchanged since inspan wrote it or still matches its sha256. Removing
+  Unridden deletes the runtime folders and everything in them, downloads
+  finished or not, staging folders, each recorded model unchanged since
+  inspan wrote it, a file at a model's name whose bytes match its pin, the
+  record, and, in each run folder inspan made for the worker there or in the
+  system's temporary folder, the socket and the log, then the folder once
+  empty. That run-folder cleanup is best effort: a socket or log inspan
+  cannot delete stays behind, and the removal still succeeds. Neither touches
+  any other file inspan didn't write, and an install stops, without overwriting it, when such a file
   sits where its weights go. If a removal fails, repeating it finishes the
   job. If `install.json` is damaged, installing, switching and removing a
   model stop with an error and leave the folder as it is, and removing
@@ -1668,8 +1678,9 @@ Once a model is installed, inspan runs Unridden's decision worker itself, on
 the machine that runs inspan. It starts one worker process for the active
 model, talks to it over a Unix socket that only your user can open, and stops
 only that process. The worker serves Unridden's v1 decision API, never its
-experimental snapshot routes. Settings shows the worker in a later release;
-until then the [worker routes](board.md#unridden-worker) drive it. Today
+experimental snapshot routes. Settings shows the worker and starts, stops,
+unloads and tests it under [Local model (Unridden)](board.md#local-model-unridden),
+and the [worker routes](board.md#unridden-worker) do the same for scripts. Today
 activity labeling (`decisions.activity`) is the board feature that asks it;
 its labels are kept under the installed model's weights, so after a switch
 to the other model the board shows only the labels that model gave.
@@ -1705,7 +1716,14 @@ to the other model the board shows only the labels that model gave.
   to its own rules. Each answer is recorded under the `unridden` service with
   the weights' sha256 and the feature's rubric version.
 - **Offline.** Running needs no network. Once a model is installed,
-  decisions work with the machine offline.
+  decisions work with the machine offline, and Settings can start, test, stop
+  and remove it offline too.
+- **No fallback.** Local never falls back to Hosted. While no model is ready,
+  or the worker can't answer, each question fails and the feature uses its
+  own rules; nothing is sent to TypeSafe in its place.
+- **Cleaning up.** **Remove** on a model card, or **Remove Unridden**, in
+  Settings deletes what inspan installed, as [Removing](#installing-unridden)
+  says. Picking another provider doesn't delete anything.
 - **Switching, unloading and stopping.** `PUT /api/settings/unridden/active`
   makes another installed model active and restarts a running worker on it.
   An unload stops the worker to free its memory, and the next question starts
