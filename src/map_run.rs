@@ -240,6 +240,7 @@ pub(crate) struct MapPass {
     start: Vec<MapEntry>,
     graph: JiraMapGraph,
     serialize: bool,
+    unrouted: HashMap<JiraRef, String>,
 }
 
 pub(crate) struct MapOfferRead {
@@ -303,7 +304,7 @@ fn jira_project_key(key: &str) -> Option<&str> {
 }
 
 fn same_jira_project(map: &JiraRef, site: &str, key: &str) -> bool {
-    map.site.eq_ignore_ascii_case(site)
+    map.site == site
         && jira_project_key(&map.key).zip(jira_project_key(key)).is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
 }
 
@@ -884,7 +885,7 @@ impl Wf {
             }
             None => match self.resolve_map_project(project).await? {
                 Some((id, projects)) => (Some(id), projects),
-                None => (None, Vec::new()),
+                None => (None, self.projects().await.unwrap_or_default()),
             },
         };
         let before: Vec<(i64, u32)> =
@@ -998,6 +999,7 @@ impl Wf {
             start: plan.start.clone(),
             graph: graph.clone(),
             serialize: cfg.serialize_file_conflicts,
+            unrouted,
         };
         let preview = map_preview_of(graph, map, run.slots, free, plan);
         let (mut picked, mut steps) = (Vec::new(), Vec::new());
@@ -1147,7 +1149,7 @@ impl Wf {
             used += plan.start.len();
             if !plan.start.is_empty() {
                 let map_url = graph.url.clone().unwrap_or_else(|| browse(&map));
-                out.push(MapPass { seq: *seq, map_url, start: plan.start, graph: graph.clone(), serialize });
+                out.push(MapPass { seq: *seq, map_url, start: plan.start, graph: graph.clone(), serialize, unrouted });
             }
         }
         Ok((out, used))
@@ -1268,7 +1270,8 @@ impl Wf {
                 picked.push(v);
                 continue;
             }
-            let snapshot = Snapshot { runs: &runs, open_links: &open_links, pending: &pending, unrouted: None };
+            let snapshot =
+                Snapshot { runs: &runs, open_links: &open_links, pending: &pending, unrouted: Some(&pass.unrouted) };
             let (now, _) = self.plan_map_in(&pass.graph, Some(&run), usize::MAX, usize::MAX, &snapshot, pass.serialize);
             if !now.start.iter().any(|s| s.site == e.site && s.key == e.key) {
                 let held = now.wait.iter().chain(&now.skipped).find(|s| s.site == e.site && s.key == e.key);
