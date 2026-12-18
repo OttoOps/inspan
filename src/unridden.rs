@@ -24,6 +24,7 @@ const MODELS: &str = "models";
 const DOWNLOADS: &str = "downloads";
 const STAGING: &str = "staging";
 const RUN: &str = "run";
+const WORKER: &str = "worker";
 const MIB: u64 = 1024 * 1024;
 const ARCHIVE_ROOM: u64 = 3;
 const PYTHON_ROOM: u64 = 512 * MIB;
@@ -504,6 +505,18 @@ impl Manager {
         self.load_record().unwrap_or_default()
     }
 
+    /// The lease a running worker holds on this folder, so a second inspan service on the same folder neither starts
+    /// another worker nor removes files one is using. `None` when someone holds it.
+    pub(crate) fn worker_lease(&self) -> Result<Option<std::fs::File>> {
+        std::fs::create_dir_all(&self.root).with_context(|| format!("creating {}", self.root.display()))?;
+        let file = crate::steps::open_lock_beside(&self.root.join(WORKER))?;
+        match file.try_lock() {
+            Ok(()) => Ok(Some(file)),
+            Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+            Err(std::fs::TryLockError::Error(e)) => Err(anyhow::Error::from(e).context("locking the Unridden worker")),
+        }
+    }
+
     async fn try_lock(&self) -> Result<Option<FolderLock>> {
         std::fs::create_dir_all(&self.root).with_context(|| format!("creating {}", self.root.display()))?;
         let file = crate::steps::open_lock_beside(&self.record_path())?;
@@ -911,7 +924,9 @@ impl Manager {
         {
             let _ = std::fs::remove_dir_all(self.runtime_dir(name));
         }
-        committed?;
+        if let Some(old) = committed? {
+            self.retire_runtime(&old).await;
+        }
         for a in plan.runtime.iter().flat_map(|(_, a)| a.iter()) {
             let _ = std::fs::remove_file(self.root.join(DOWNLOADS).join(&a.sha256));
         }
@@ -1203,7 +1218,7 @@ impl Manager {
         plan: &Plan,
         built: Option<&(String, RuntimeRecord)>,
         files: &BTreeMap<String, PathBuf>,
-    ) -> Result<(), Stop> {
+    ) -> Result<Option<String>, Stop> {
         let _g = self.record_lock.lock().await;
         if job.cancelled() {
             return Err(Stop::Cancelled);
@@ -1239,12 +1254,24 @@ impl Manager {
         if let Some(old) = old_model.filter(|old| rec.models.values().all(|m| m.file != old.file)) {
             let _ = self.remove_written(&old).await;
         }
-        if let (Some((name, _)), Some(old)) = (built, old_runtime)
-            && *name != old.dir
-        {
-            let _ = std::fs::remove_dir_all(self.runtime_dir(&old.dir));
-        }
-        Ok(())
+        Ok(built.zip(old_runtime).filter(|((name, _), old)| *name != old.dir).map(|(_, old)| old.dir))
+    }
+
+    /// Deletes a runtime an install replaced. A worker inspan runs on it stops first, and the next question starts
+    /// one on the new runtime. While another service's worker holds the lease, the old runtime stays, and the next
+    /// removal of Unridden deletes it.
+    async fn retire_runtime(&self, dir: &str) {
+        let _ops = self.runtime.hold().await;
+        let path = self.runtime_dir(dir);
+        self.runtime.stop_runtime(&path).await;
+        let _lease = match self.runtime.running() {
+            true => None,
+            false => match self.worker_lease() {
+                Ok(Some(lease)) => Some(lease),
+                _ => return,
+            },
+        };
+        let _ = std::fs::remove_dir_all(path);
     }
 
     pub async fn activate(&self, model: &str) -> Result<UnriddenStatus, Refused> {
@@ -1298,6 +1325,10 @@ impl Manager {
                 return Err(Refused::NotInstalled(model.into()));
             };
             self.runtime.stop_model(Some(model)).await;
+            let _lease = match self.runtime.running() {
+                true => None,
+                false => Some(self.worker_lease()?.ok_or(Refused::Busy)?),
+            };
             self.remove_written(&m).await?;
             if rec.active.as_deref() == Some(model) {
                 rec.active = None;
@@ -1327,6 +1358,10 @@ impl Manager {
                 return Err(Refused::Busy);
             };
             self.runtime.stop_model(None).await;
+            let Some(_lease) = self.worker_lease()? else {
+                return Err(Refused::Busy);
+            };
+            self.runtime.forget_last_dir();
             for m in self.read_record().models.values() {
                 self.remove_written(m).await?;
             }

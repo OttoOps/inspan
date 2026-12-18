@@ -26,6 +26,7 @@ const MAX_ANSWER_BYTES: usize = 4 * 1024 * 1024 + 64 * 1024;
 const STOP_GRACE: Duration = Duration::from_secs(10);
 const HEALTH_EVERY: Duration = Duration::from_millis(200);
 const PROBE_DEADLINE: Duration = Duration::from_secs(10);
+const BACKEND_EVERY: Duration = Duration::from_millis(500);
 const DEFAULT_TIMEOUT_SECS: u64 = 30;
 const DEFAULT_STARTUP_SECS: u64 = 600;
 const WORKER_ENV: &[&str] = &["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "XDG_RUNTIME_DIR"];
@@ -275,6 +276,48 @@ pub(crate) fn parse_gpus(out: &str) -> Vec<Gpu> {
         .collect()
 }
 
+const MEMORY_MARGIN: u64 = 1 << 30;
+
+/// The lowest memory limit, `memory.max` or `memory.high`, of inspan's cgroup and every cgroup above it, on Linux
+/// with cgroup v2. The worker runs in inspan's cgroup, so that limit is its limit too.
+#[cfg(target_os = "linux")]
+fn memory_limit() -> Option<u64> {
+    let own = std::fs::read_to_string("/proc/self/cgroup").ok()?;
+    let path = own.lines().find_map(|l| l.strip_prefix("0::"))?.trim().to_string();
+    let root = Path::new("/sys/fs/cgroup");
+    let mut dir = root.join(path.trim_start_matches('/'));
+    let mut lowest: Option<u64> = None;
+    loop {
+        for file in ["memory.max", "memory.high"] {
+            if let Some(n) = std::fs::read_to_string(dir.join(file)).ok().and_then(|v| v.trim().parse::<u64>().ok()) {
+                lowest = Some(lowest.map_or(n, |l| l.min(n)));
+            }
+        }
+        if dir == root || !dir.pop() {
+            return lowest;
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn memory_limit() -> Option<u64> {
+    None
+}
+
+/// Refuses a CPU start whose weights can't fit under inspan's memory limit with room to run.
+fn memory_refusal(limit: Option<u64>, model: &Path) -> Option<String> {
+    let limit = limit?;
+    let need = std::fs::metadata(model).ok()?.len().saturating_add(MEMORY_MARGIN);
+    (limit < need).then(|| {
+        format!(
+            "the CPU worker needs about {} GiB of memory, and inspan runs under a {:.1} GiB limit, which the worker \
+             shares; raise MemoryHigh and MemoryMax for the inspan service, or run the worker on a GPU",
+            need.div_ceil(1 << 30),
+            limit as f64 / f64::from(1u32 << 30)
+        )
+    })
+}
+
 /// The worker's command line and environment. The environment is cleared, so the worker never sees the TypeSafe
 /// key or any other secret inspan holds.
 pub(crate) fn command_line(
@@ -341,6 +384,7 @@ struct Process {
     limits: Mutex<Option<WorkerLimits>>,
     stop: watch::Sender<bool>,
     exit: watch::Sender<Option<String>>,
+    lease: Mutex<Option<std::fs::File>>,
 }
 
 impl Process {
@@ -376,6 +420,8 @@ pub struct Runtime {
     serving: tokio::sync::Mutex<()>,
     launches: AtomicU64,
     last_dir: Mutex<Option<PathBuf>>,
+    lingering: Mutex<Option<(u32, std::fs::File)>>,
+    closing: std::sync::atomic::AtomicBool,
 }
 
 impl Runtime {
@@ -405,9 +451,43 @@ impl Runtime {
         }
     }
 
+    /// Removes the folder of this runtime's last launch, wherever it was made. The caller holds [`Runtime::hold`]
+    /// and no worker runs.
+    pub(crate) fn forget_last_dir(&self) {
+        if let Some(dir) = self.last_dir.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            clear_launch_dir(&dir);
+        }
+    }
+
+    /// A process group a stop could not end, with the worker lease it still holds. It blocks the next start until
+    /// the group is gone.
+    fn lingers(&self) -> Option<u32> {
+        let mut slot = self.lingering.lock().unwrap_or_else(|e| e.into_inner());
+        match slot.as_ref() {
+            Some((group, _)) if group_has_others(*group) => Some(*group),
+            _ => {
+                *slot = None;
+                None
+            }
+        }
+    }
+
     /// Holds off every start, stop and switch until the guard drops.
     pub(crate) async fn hold(&self) -> tokio::sync::MutexGuard<'_, ()> {
         self.ops.lock().await
+    }
+
+    /// Whether this runtime has a worker, which then holds the folder's worker lease.
+    pub(crate) fn running(&self) -> bool {
+        self.snapshot().1.is_some()
+    }
+
+    /// Stops the worker when it runs on the runtime at `path`. The caller holds [`Runtime::hold`].
+    pub(crate) async fn stop_runtime(&self, path: &Path) {
+        let (_, current) = self.snapshot();
+        if current.is_some_and(|p| p.runtime == path) {
+            self.stop_current(Phase::Idle).await;
+        }
     }
 
     /// Stops the worker when it runs `model`, or any model for `None`. The caller holds [`Runtime::hold`].
@@ -467,13 +547,25 @@ impl Manager {
         }
     }
 
-    /// Starts the worker in the background. Loading and checking it happen outside any decision's deadline.
+    /// Starts the worker in the background. Loading and checking it happen outside any decision's deadline. A
+    /// worker already running on a model or runtime that is no longer active, or whose backend stopped, is
+    /// replaced.
     pub async fn start_worker(self: &Arc<Self>, cfg: &UnriddenRunConfig) -> UnriddenWorker {
         let (m, cfg) = (self.clone(), cfg.clone());
         detach(async move {
             let _ops = m.runtime().ops.lock().await;
-            if m.runtime().snapshot().1.is_none() {
-                m.launch(&cfg).await;
+            let stale = |p: &Process| m.launch_spec().is_some_and(|spec| !runs(&spec, p));
+            match m.runtime().snapshot() {
+                (_, None) => m.launch(&cfg).await,
+                (_, Some(p)) if stale(&p) => {
+                    m.runtime().stop_current(Phase::Idle).await;
+                    m.launch(&cfg).await;
+                }
+                (Phase::Ready, Some(p)) if !backend_up(&p).await => {
+                    m.runtime().stop_current(Phase::Idle).await;
+                    m.launch(&cfg).await;
+                }
+                _ => {}
             }
         })
         .await;
@@ -537,11 +629,17 @@ impl Manager {
         .await
     }
 
+    /// Stops the worker for good: after this no request can start another.
     pub async fn shutdown_worker(self: &Arc<Self>) {
-        self.stop_as(Phase::Idle).await;
+        self.runtime().closing.store(true, Ordering::SeqCst);
+        self.stop_as(Phase::Stopped).await;
     }
 
     async fn launch(self: &Arc<Self>, cfg: &UnriddenRunConfig) {
+        if self.runtime().closing.load(Ordering::SeqCst) {
+            self.runtime().set(|s| s.phase = Phase::Stopped);
+            return;
+        }
         match self.spawn_worker(cfg).await {
             Spawned::Started(p) => {
                 self.runtime().set(|s| {
@@ -571,6 +669,26 @@ impl Manager {
         let device = match pick_device(spec.installed.flavor, &cfg.device, gpus.as_deref(), self.cuda_archs()) {
             Ok(d) => d,
             Err(why) => return Spawned::Refused(why),
+        };
+        if device == Device::Cpu
+            && let Some(why) = memory_refusal(memory_limit(), &spec.model_path)
+        {
+            return Spawned::Refused(why);
+        }
+        if let Some(group) = self.runtime().lingers() {
+            return Spawned::Refused(format!(
+                "process group {group} from the last Unridden worker is still running after SIGKILL; inspan starts \
+                 no other worker until it exits"
+            ));
+        }
+        let lease = match self.worker_lease() {
+            Ok(Some(lease)) => lease,
+            Ok(None) => {
+                return Spawned::Refused(
+                    "another inspan service runs the Unridden worker from this folder, or is removing it".into(),
+                );
+            }
+            Err(e) => return Spawned::Refused(format!("could not lock the Unridden worker: {e:#}")),
         };
         let launch_id = self.runtime().launches.fetch_add(1, Ordering::Relaxed) + 1;
         let last = self.runtime().last_dir.lock().unwrap_or_else(|e| e.into_inner()).take();
@@ -603,6 +721,7 @@ impl Manager {
             limits: Mutex::new(None),
             stop: watch::channel(false).0,
             exit: watch::channel(None).0,
+            lease: Mutex::new(Some(lease)),
         });
         tokio::spawn(supervise(self.clone(), process.clone(), child, log));
         Spawned::Started(process)
@@ -662,6 +781,12 @@ impl Manager {
             }
         };
         if !runs(&spec, &p) {
+            if !autostart {
+                return Asked::refused(DecideError::unavailable(format!(
+                    "the running worker is not on the active model, {}; start it again to switch",
+                    spec.installed.model
+                )));
+            }
             tokio::spawn(self.clone().restart_if(p.launch_id, cfg.clone()));
             return Asked::refused(DecideError::unavailable(format!(
                 "the local model is restarting on {}",
@@ -701,7 +826,8 @@ impl Manager {
                 Err(DecideError::Unavailable { reason })
             }
             Err(DecideError::Timeout) => {
-                tokio::spawn(self.clone().check_backend(p.clone()));
+                let watch_until = began + Duration::from_secs(cfg.timeout_secs) + PROBE_DEADLINE;
+                tokio::spawn(self.clone().check_backend(p.clone(), watch_until));
                 Err(DecideError::Timeout)
             }
             Ok(_) if tokio::time::Instant::now() > deadline => Err(DecideError::Timeout),
@@ -723,15 +849,23 @@ impl Manager {
         }
     }
 
-    /// After a timeout, asks the worker whether its model backend still runs. Unridden's worker ends its backend
-    /// when a decision outlasts its own request timeout and then answers every call with 529, so a launch whose
-    /// health check fails that way is stopped and Settings can start it again.
-    async fn check_backend(self: Arc<Self>, p: Arc<Process>) {
-        let health = tokio::time::timeout(PROBE_DEADLINE, http(&p.socket, "GET", "/health", None)).await;
-        if let Ok(Ok((status, _))) = health
-            && status != 200
-        {
-            self.fail_if(p.launch_id, BACKEND_DOWN.into()).await;
+    /// After a timeout, watches the worker's health until its own request timeout has passed. Unridden's worker
+    /// ends its backend when a decision outlasts that timeout, which can be well after the feature gave up, and then
+    /// answers every call with 529, so a launch whose health turns that way is stopped and Settings can start it
+    /// again.
+    async fn check_backend(self: Arc<Self>, p: Arc<Process>, until: Instant) {
+        loop {
+            if self.runtime().current_launch() != Some(p.launch_id) || p.exited().is_some() {
+                return;
+            }
+            if !backend_up(&p).await {
+                self.fail_if(p.launch_id, BACKEND_DOWN.into()).await;
+                return;
+            }
+            if Instant::now() >= until {
+                return;
+            }
+            tokio::time::sleep(BACKEND_EVERY).await;
         }
     }
 
@@ -760,6 +894,13 @@ impl Manager {
 const WRONG_WEIGHTS: &str = "the worker answered with weights other than the pinned digest, so inspan stopped it";
 const BACKEND_DOWN: &str =
     "the worker's model backend stopped, so inspan stopped the worker; start it again in Settings";
+
+/// Whether the worker's model backend answers. Only an HTTP answer other than 200 counts as down: a probe that
+/// times out or can't connect says nothing new, and an exit is the supervisor's to report.
+async fn backend_up(p: &Process) -> bool {
+    let health = tokio::time::timeout(PROBE_DEADLINE, http(&p.socket, "GET", "/health", None)).await;
+    !matches!(health, Ok(Ok((status, _))) if status != 200)
+}
 
 fn runs(spec: &LaunchSpec, p: &Process) -> bool {
     spec.installed.weights == p.weights && spec.runtime == p.runtime
@@ -887,16 +1028,39 @@ fn request_body(
         }
     }
     let questions: BTreeMap<String, Question> = questions.into_iter().map(|(n, q)| (n, Question::from(q))).collect();
-    let body = serde_json::to_vec(&json!({ "model": API_MODEL, "state": state, "questions": questions }))
-        .map_err(|_| unsupported("the request could not be written as JSON"))?;
-    if body.len() as u64 > limits.request_bytes {
-        return Err(unsupported(format!(
-            "the request is {} bytes, over the worker's limit of {}",
-            body.len(),
-            limits.request_bytes
-        )));
+    let cap = usize::try_from(limits.request_bytes).unwrap_or(usize::MAX);
+    let mut body = Capped { bytes: Vec::new(), cap, over: false };
+    let request = json!({ "model": API_MODEL, "state": state, "questions": questions });
+    match serde_json::to_writer(&mut body, &request) {
+        Ok(()) => Ok(body.bytes),
+        Err(_) if body.over => {
+            Err(unsupported(format!("the request is over the worker's limit of {} bytes", limits.request_bytes)))
+        }
+        Err(_) => Err(unsupported("the request could not be written as JSON")),
     }
-    Ok(body)
+}
+
+/// A buffer that refuses to grow past the worker's request limit, so an oversized state is never written out in
+/// full.
+struct Capped {
+    bytes: Vec<u8>,
+    cap: usize,
+    over: bool,
+}
+
+impl std::io::Write for Capped {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if self.bytes.len() + buf.len() > self.cap {
+            self.over = true;
+            return Err(std::io::Error::other("over the request limit"));
+        }
+        self.bytes.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 #[derive(Debug)]
@@ -1051,17 +1215,39 @@ pub(crate) fn launch_dir_pid(name: &str) -> Option<u32> {
     (launch_ok && salt_ok).then_some(pid)
 }
 
-/// Removes what a launch put in its folder, the socket and the log, and then the folder if that left it empty.
+/// Removes what a launch put in its folder, the socket and the log, and then the folder if that left it empty. It
+/// touches only a real folder, not a link, that this user owns and nobody else can open, as every launch makes.
 pub(crate) fn clear_launch_dir(dir: &Path) {
+    if !launch_dir_owned(dir) {
+        return;
+    }
     for name in [SOCKET, LOG] {
         let _ = std::fs::remove_file(dir.join(name));
     }
     let _ = std::fs::remove_dir(dir);
 }
 
+#[cfg(unix)]
+fn launch_dir_owned(dir: &Path) -> bool {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    std::fs::symlink_metadata(dir).is_ok_and(|m| {
+        // SAFETY: geteuid takes nothing and can't fail.
+        let me = unsafe { libc::geteuid() };
+        m.file_type().is_dir() && m.uid() == me && m.permissions().mode() & 0o077 == 0
+    })
+}
+
+#[cfg(not(unix))]
+fn launch_dir_owned(dir: &Path) -> bool {
+    std::fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_dir())
+}
+
 /// Clears the launch folders that inspan processes which are gone left behind.
 fn sweep_launch_dirs(root: &Path) {
     for (parent, prefix) in [(root.join(RUN), ""), (std::env::temp_dir(), FAR)] {
+        if std::fs::symlink_metadata(&parent).is_ok_and(|m| m.file_type().is_symlink()) {
+            continue;
+        }
         let Ok(all) = std::fs::read_dir(&parent) else { continue };
         for entry in all.flatten() {
             let name = entry.file_name();
@@ -1176,9 +1362,14 @@ async fn supervise(m: Arc<Manager>, p: Arc<Process>, mut child: tokio::process::
             leader.exited(&mut child).await;
         }
     }
-    leader.drain(&child).await;
+    let drained = leader.drain(&child).await;
+    let group = child.id();
     let status = child.wait().await;
     let _ = std::fs::remove_file(&p.socket);
+    let lease = p.lease.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if let (false, Some(group), Some(lease)) = (drained, group, lease) {
+        *m.runtime().lingering.lock().unwrap_or_else(|e| e.into_inner()) = Some((group, lease));
+    }
     let why = match status {
         Ok(s) => format!("the worker exited ({s}); its log is {}", log.display()),
         Err(e) => format!("could not wait for the worker: {e}"),
@@ -1215,6 +1406,11 @@ impl Leader {
             // SAFETY: the OwnedFd keeps that one descriptor open for as long as the AsyncFd holds it.
             unsafe { tokio::io::unix::AsyncFd::register_with_interest(owned, tokio::io::Interest::READABLE) }.ok()
         });
+        if fd.is_none() {
+            tracing::warn!(
+                "no pidfd for the Unridden worker, so a stop waits only for the process inspan started, not its group"
+            );
+        }
         Leader { fd }
     }
 
@@ -1233,21 +1429,21 @@ impl Leader {
     }
 
     /// Once the leader has exited, waits for the rest of its group, sending SIGTERM and then SIGKILL after the
-    /// grace period.
-    async fn drain(&self, child: &tokio::process::Child) {
+    /// grace period. Answers false when a process in the group outlived both.
+    async fn drain(&self, child: &tokio::process::Child) -> bool {
         #[cfg(target_os = "linux")]
         if self.fd.is_some() {
-            let Some(group) = child.id() else { return };
+            let Some(group) = child.id() else { return true };
             if !group_has_others(group) {
-                return;
+                return true;
             }
             signal_group(child, Signal::Term);
             let began = Instant::now();
             let mut killed = false;
             while group_has_others(group) {
                 if began.elapsed() >= STOP_GRACE * 2 {
-                    tracing::warn!("a process in the Unridden worker's group did not exit after SIGKILL");
-                    break;
+                    tracing::warn!("a process in the Unridden worker's group {group} did not exit after SIGKILL");
+                    return false;
                 }
                 if !killed && began.elapsed() >= STOP_GRACE {
                     signal_group(child, Signal::Kill);
@@ -1257,7 +1453,13 @@ impl Leader {
             }
         }
         let _ = child;
+        true
     }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn group_has_others(_: u32) -> bool {
+    false
 }
 
 /// Whether a live process other than the group's leader is still in process group `group`.
@@ -1604,6 +1806,40 @@ mod tests {
         for not_ours in ["4242-7-0a1b2c3", "4242--0a1b2c3d", "x-7-0a1b2c3d", "4242-7-0a1b2c3g", "worker.log", "4242"] {
             assert_eq!(launch_dir_pid(not_ours), None, "{not_ours}");
         }
+    }
+
+    #[test]
+    fn a_cpu_start_is_refused_when_the_weights_cannot_fit_under_the_memory_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let model = dir.path().join("m.gguf");
+        std::fs::File::create(&model).unwrap().set_len(2 << 30).unwrap();
+        let why = memory_refusal(Some(1536 << 20), &model).unwrap();
+        assert!(why.contains("3 GiB") && why.contains("1.5 GiB") && why.contains("MemoryMax"), "{why}");
+        assert_eq!(memory_refusal(Some(8 << 30), &model), None);
+        assert_eq!(memory_refusal(None, &model), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_a_private_launch_folder_is_cleared() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let elsewhere = root.path().join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        std::fs::set_permissions(&elsewhere, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::write(elsewhere.join(LOG), "keep").unwrap();
+        let link = root.path().join("4242-1-0a1b2c3d");
+        std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
+        clear_launch_dir(&link);
+        assert!(elsewhere.join(LOG).exists(), "a link is never followed");
+        let open = root.path().join("4242-2-0a1b2c3d");
+        std::fs::create_dir(&open).unwrap();
+        std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(open.join(LOG), "keep").unwrap();
+        clear_launch_dir(&open);
+        assert!(open.join(LOG).exists(), "a folder others can open is not one inspan made");
+        clear_launch_dir(&elsewhere);
+        assert!(!elsewhere.exists());
     }
 
     #[test]

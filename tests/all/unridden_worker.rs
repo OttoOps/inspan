@@ -98,9 +98,13 @@ fn running(pid: u32) -> bool {
 }
 
 async fn until(f: &Fixture, state: WorkerState) -> UnriddenWorker {
+    until_view(&f.manager, state).await
+}
+
+async fn until_view(m: &inspan::unridden::Manager, state: WorkerState) -> UnriddenWorker {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
-        let view = f.manager.worker();
+        let view = m.worker();
         if view.state == state {
             return view;
         }
@@ -396,9 +400,12 @@ async fn a_backend_that_stops_retires_the_launch_so_settings_can_start_it_again(
     let l = Local::new(UnriddenRunConfig::default()).await;
     let f = &l.f;
     ready(&l).await;
-    control(f, json!({ "delayMs": 3000, "healthStatus": 529 }));
+    control(f, json!({ "delayMs": 3000 }));
     let short = Decide { deadline: Some(Duration::from_millis(300)), ..ask() };
     assert_eq!(f.h.app.wf.decide(short).await.unwrap_err(), DecideError::Timeout);
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert_eq!(f.manager.worker().state, WorkerState::Ready, "the backend still answers after the feature gave up");
+    control(f, json!({ "delayMs": 3000, "healthStatus": 529 }));
     let view = until(f, WorkerState::Unavailable).await;
     assert!(view.reason.unwrap().contains("backend stopped"));
 
@@ -425,4 +432,39 @@ async fn an_answer_that_skips_a_question_is_refused() {
     let e = f.h.app.wf.decide(Decide { questions, ..ask() }).await.unwrap_err();
     assert!(e.to_string().contains("does not match"), "{e}");
     l.no_hosted_request();
+}
+
+#[tokio::test]
+async fn a_second_service_on_the_folder_neither_starts_a_worker_nor_removes_files_one_uses() {
+    let l = Local::new(UnriddenRunConfig::default()).await;
+    let f = &l.f;
+    let view = ready(&l).await;
+    let other = f.twin(f.manifest.clone());
+    other.start_worker(&UnriddenRunConfig::default()).await;
+    let refused = until_view(&other, WorkerState::Unavailable).await;
+    assert!(refused.reason.unwrap().contains("another inspan service"), "one worker per folder");
+    assert!(matches!(other.remove_all().await, Err(inspan::unridden::Refused::Busy)));
+    assert!(matches!(other.remove_model("small").await, Err(inspan::unridden::Refused::Busy)));
+    assert!(alive(view.pid.unwrap()), "the other service left the running worker alone");
+    assert_eq!(f.install("large").await.stage, JobStage::Done);
+    f.manager.remove_model("large").await.unwrap();
+    assert!(alive(view.pid.unwrap()), "removing a model the worker doesn't run leaves it running");
+    assert_eq!(lines(f, "launches.jsonl").len(), 1);
+    f.manager.unload_worker().await;
+    other.remove_all().await.unwrap();
+}
+
+#[tokio::test]
+async fn after_shutdown_nothing_starts_the_worker_and_test_never_restarts_it() {
+    let l = Local::new(UnriddenRunConfig::default()).await;
+    let f = &l.f;
+    ready(&l).await;
+    let cfg = f.h.app.wf.unridden_run_config();
+    f.manager.shutdown_worker().await;
+    assert_eq!(f.manager.worker().state, WorkerState::Stopped);
+    f.manager.start_worker(&cfg).await;
+    assert_eq!(f.h.app.wf.decide(ask()).await.unwrap_err().code(), "unavailable");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(f.manager.worker().state, WorkerState::Stopped);
+    assert_eq!(lines(f, "launches.jsonl").len(), 1, "no launch after shutdown");
 }
