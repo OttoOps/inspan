@@ -516,3 +516,18 @@ async fn only_a_merge_inspan_makes_enters_the_history_and_only_board_tickets_are
     assert_eq!(named.1[0]["thread"], TICKET);
     assert_eq!(named.1[0]["missing"], false);
 }
+
+#[tokio::test]
+async fn a_waiting_pr_merged_elsewhere_still_enters_the_history_when_wf_merge_finds_it() {
+    let h = H::new();
+    h.github.set_pr(REPO, 8, github_pr(HEAD, "BLOCKED", false));
+    h.github.set_checks(REPO, 8, json!([check_run("build", "SUCCESS")]));
+    assert_eq!(merge(&h, args(8)).await["status"], "waiting");
+    h.github.update_pr(REPO, 8, json!({"state": "MERGED", "mergeCommit": {"oid": MOVED}}));
+
+    assert_eq!(merge(&h, args(8)).await["status"], "merged");
+
+    assert!(h.app.store.merge_waits().unwrap().is_empty());
+    let history = h.app.wf.snapshot().unwrap()["history"].clone();
+    assert_eq!(history["merges"]["total"], 1, "{history:#}");
+}

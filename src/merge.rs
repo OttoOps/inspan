@@ -334,6 +334,9 @@ impl Wf {
                 let _g = self.lock.lock().await;
                 if let Some(wait) = &prior.wait {
                     self.retire_merge_wait(wait)?;
+                    let ticket = wait.thread.as_deref().and_then(|x| self.board_ticket_of(x));
+                    let named: Vec<&str> = ticket.iter().map(String::as_str).collect();
+                    self.record_merge(&out.repo, out.pr, pr.ended.as_deref(), &named);
                 }
                 if now != head {
                     return Ok(Some(out.refused(format!("already merged, at head {now}"))));

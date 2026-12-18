@@ -224,16 +224,20 @@ export function feedDesc(f: FeedEntry, ctx: FilterCtx): Desc {
 }
 
 export function historyDescs(e: HistoryEvent, ctx: FilterCtx): Desc[] {
-  const base = [e.kind, e.pr?.reference, e.pr ? `#${e.pr.number}` : null, e.repo, record(e.project)?.title];
-  const known = e.tickets.filter((r) => !r.missing);
-  const missing = e.tickets.filter((r) => r.missing).flatMap((r) => [r.thread, r.label, r.issue, r.initiative]);
-  if (!known.length) return [{ place: placeOf(e), phase: null, text: [...base, ...missing] }];
-  return known.map((r) => {
+  const base = [e.kind, e.pr?.reference, e.pr ? `#${e.pr.number}` : null, e.repo];
+  const project = record(e.project)?.title;
+  if (!e.tickets.length) return [{ place: placeOf(e), phase: null, text: [...base, project] }];
+  const lead = e.tickets.find((r) => !r.missing);
+  const own = placeOf({ repo: e.repo });
+  return e.tickets.map((r) => {
+    const refs = [r.thread, r.label, r.issue, r.initiative];
+    if (r.missing) return { place: own, phase: null, text: [...base, ...refs] };
     const t = ctx.tix.get(r.thread) ?? ctx.settled.get(r.thread);
+    const first = r === lead;
     return {
-      place: placeOf(t) ?? placeOf(e),
+      place: placeOf(t) ?? (first ? placeOf(e) : own),
       phase: ticketPhase(r.thread, ctx) ?? (r.done ? "done" : null),
-      text: [...base, r.thread, r.label, r.issue, r.initiative, t?.title, t?.humanTitle, t?.issueTitle],
+      text: [...base, first ? project : null, ...refs, t?.title, t?.humanTitle, t?.issueTitle],
     };
   });
 }
