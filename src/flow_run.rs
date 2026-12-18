@@ -1901,17 +1901,19 @@ impl Wf {
     ) -> Result<Vec<String>> {
         let target = run.epic().map(String::from).unwrap_or_else(|| run.target.to_string());
         let (tickets, cards) = self.epic_watchers(run, renames)?;
+        let bindings =
+            tickets.iter().map(|t| Ok(self.store.link_get(t)?.map(|l| l.binding))).collect::<Result<Vec<_>>>()?;
         for c in cards.iter().filter(|_| note.is_some()) {
             self.store.waiting_resolve_seq(BOARD, c.seq, note, &self.now())?;
         }
-        for t in &tickets {
+        for (t, binding) in tickets.iter().zip(bindings) {
             let handle = self.store.msg_new(BOARD, t, "reply", body, &self.now())?;
             let msg = format!(
                 "{}\n{}",
                 crate::wf::header("reply", BOARD, &handle, None),
                 crate::wf::capped(body, &handle, self.config().reply_cap)
             );
-            if let Err(e) = self.send_wake(t, &msg, &handle).await {
+            if let Err(e) = self.send_wake_bound(t, binding, &msg, &handle).await {
                 tracing::warn!("flow: telling {t} about {target}'s run failed: {e:#}");
             }
         }

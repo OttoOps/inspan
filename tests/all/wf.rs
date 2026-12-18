@@ -734,6 +734,66 @@ async fn a_reply_routed_before_a_rejoin_but_queued_after_it_is_dropped() {
 }
 
 #[tokio::test]
+async fn a_reply_routed_before_a_same_task_rejoin_still_arrives() {
+    let h = H::new();
+    let issue = json!({"label": "w", "issue": "acme/widgets#41"});
+    hold_a_wake_then_rejoin(&h, issue.clone(), issue).await;
+    let routed = link(&h, WORKER).binding - 1;
+    let late = "[inspan reply from=parent msg=m90]\nlate: merge #41";
+    h.app.store.outbox_push_routed(WORKER, Some(routed), late, "m90", T0, false).unwrap();
+    h.wf(TICKET, "reply", json!({"to": WORKER, "body": "fresh: and #41 again"})).await;
+    let msg = h.last_message();
+    assert!(msg.contains("stale: merge #41") && msg.contains("late: merge #41"), "{msg}");
+    assert!(msg.contains("fresh: and #41 again"), "{msg}");
+}
+
+#[tokio::test]
+async fn an_unrouted_wake_queued_before_a_rejoin_for_a_new_task_is_dropped() {
+    let h = H::new();
+    let issue = |n: u32| json!({"label": "w", "issue": format!("acme/widgets#{n}")});
+    h.wf(TICKET, "init", json!({"role": "ticket", "root": true})).await;
+    let join = |n: u32| {
+        let mut args = issue(n);
+        args["parent"] = json!(TICKET);
+        args["role"] = json!("worker");
+        args
+    };
+    h.wf(WORKER, "join", join(41)).await;
+    h.app.store.meta_set(LAST_PASS, T0).unwrap();
+    h.fake.update(WORKER, json!({"status": "running"}));
+    h.app.store.outbox_push(WORKER, "[inspan reply from=board msg=m91]\nold: board answer", "m91", T0).unwrap();
+    h.wf(WORKER, "join", join(42)).await;
+    h.fake.update(WORKER, json!({"status": "idle", "updatedAt": at(1)}));
+    h.wf(TICKET, "reply", json!({"to": WORKER, "body": "fresh: start #42"})).await;
+    let to_worker = sent_to_worker(&h);
+    assert_eq!(to_worker.len(), 1, "{to_worker:?}");
+    assert!(!to_worker[0].contains("old: board answer"), "{to_worker:?}");
+}
+
+#[tokio::test]
+async fn adopting_from_a_thread_that_rejoined_does_not_revive_its_stale_wake() {
+    let h = H::new();
+    let issue = |n: u32| json!({"label": "w", "issue": format!("acme/widgets#{n}")});
+    hold_a_wake_then_rejoin(&h, issue(41), issue(42)).await;
+    h.wf(BOSS, "init", json!({"role": "ticket", "root": true})).await;
+    h.wf(BOSS, "adopt", json!({"from": WORKER})).await;
+    let left: Vec<String> = h.app.store.outbox_all().unwrap().into_iter().map(|o| o.text).collect();
+    assert!(left.iter().all(|t| !t.contains("stale")), "{left:?}");
+    assert!(h.sent().iter().all(|s| !s["message"].as_str().unwrap().contains("stale")));
+}
+
+#[tokio::test]
+async fn a_rejoin_to_the_same_key_on_another_jira_site_drops_the_held_wake() {
+    let h = H::new();
+    let site = |path: &str| json!({"label": format!("https://jira.example.test/{path}/browse/PROJ-41")});
+    hold_a_wake_then_rejoin(&h, site("one"), site("two")).await;
+    h.wf(TICKET, "reply", json!({"to": WORKER, "body": "fresh: start two/PROJ-41"})).await;
+    let to_worker = sent_to_worker(&h);
+    assert_eq!(to_worker.len(), 1, "{to_worker:?}");
+    assert!(!to_worker[0].contains("stale"), "{to_worker:?}");
+}
+
+#[tokio::test]
 async fn a_rejoin_that_continues_the_task_keeps_its_held_wake() {
     let h = H::new();
     let issue = json!({"label": "w", "issue": "acme/widgets#41"});

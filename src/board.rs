@@ -3689,7 +3689,8 @@ impl Wf {
         {
             return Ok(out);
         }
-        if let Some(ln) = self.store.link_get(&ticket)?.filter(|l| l.closed) {
+        let ticket_link = self.store.link_get(&ticket)?;
+        if let Some(ln) = ticket_link.as_ref().filter(|l| l.closed) {
             bail!("card {id}'s ticket ({}) is closed; dismiss it instead", ln.label);
         }
         let body = match &card.worker {
@@ -3706,7 +3707,7 @@ impl Wf {
         let handle = self.store.msg_new(BOARD, &ticket, "reply", &body, &self.now())?;
         let msg =
             format!("{}\n{}", header("reply", BOARD, &handle, None), capped(&body, &handle, self.config().reply_cap));
-        let mut out = self.send_wake(&ticket, &msg, &handle).await?;
+        let mut out = self.send_wake_bound(&ticket, ticket_link.map(|l| l.binding), &msg, &handle).await?;
         if out["delivery"] == "noted" {
             bail!("card {id}'s ticket is closed; dismiss it instead");
         }
@@ -4268,7 +4269,7 @@ impl Wf {
         let handle = self.store.msg_new(BOARD, &w.thread, "reply", &body, &self.now())?;
         let msg =
             format!("{}\n{}", header("reply", BOARD, &handle, None), capped(&body, &handle, self.config().reply_cap));
-        let mut out = self.send_wake(&w.thread, &msg, &handle).await?;
+        let mut out = self.send_wake_to(&wl, &msg, &handle).await?;
         if out["delivery"] == "noted" {
             return Ok(None);
         }
