@@ -315,6 +315,11 @@ evidence, and record both labels in the ledger.
 Update the ledger. Re-run checks and `git diff --shortstat <base>`. If
 review grew the diff, cut first. Do not agree just to end the loop.
 
+Commit a round's fixes as `fix: address review round <N> findings`. A
+rebase merge carries every commit to the default branch, and release-plz
+drops subjects that name a review round or review findings, so these stay
+out of the release notes.
+
 ## 5. Next round
 
 Start one only if budget remains and a blocker or should is open, behavior
