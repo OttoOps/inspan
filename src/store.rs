@@ -54,7 +54,7 @@ CREATE TABLE IF NOT EXISTS outbox (
   id INTEGER PRIMARY KEY AUTOINCREMENT, to_id TEXT NOT NULL, text TEXT NOT NULL,
   handle TEXT NOT NULL, queued TEXT NOT NULL, allow_closed INTEGER NOT NULL DEFAULT 0, adopted_from TEXT,
   target_binding INTEGER, target_map TEXT, client_request_id TEXT, map_terminal_seq INTEGER,
-  map_decision_meta TEXT);
+  map_decision_meta TEXT, to_binding INTEGER);
 CREATE TABLE IF NOT EXISTS waiting (
   seq INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, id TEXT NOT NULL, text TEXT NOT NULL,
   from_label TEXT, link TEXT, opened_at TEXT NOT NULL, resolved_at TEXT, note TEXT);
@@ -214,6 +214,10 @@ fn drop_pending_in(
         }
     }
     Ok(Some(DroppedLaunch { pending, picks, cards }))
+}
+
+fn task_binding_key(thread: &str) -> String {
+    format!("task_binding:{thread}")
 }
 
 fn retire_pending(
@@ -1698,6 +1702,13 @@ impl Store {
             }
             tx.commit()?;
         }
+        if !conn.column_exists(None, "outbox", "to_binding")? {
+            let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+            if !tx.column_exists(None, "outbox", "to_binding")? {
+                tx.execute_batch("ALTER TABLE outbox ADD COLUMN to_binding INTEGER")?;
+            }
+            tx.commit()?;
+        }
         if !conn.column_exists(None, "launched_reports", "seq")? {
             let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
             if !tx.column_exists(None, "launched_reports", "seq")? {
@@ -2478,6 +2489,7 @@ impl Store {
             bail!("wf.join: the label or launch ID does not match the pending launch of {}", p.label);
         }
         let prior = current.as_ref().map(|c| (c.parent.clone(), c.opened_seq));
+        let old_binding = current.as_ref().map(|c| c.binding);
         let mut bind = build(current, launch.as_ref());
         let new_task = matches!(bind, Bind::NewTask(_));
         let mut flow_changed = false;
@@ -2524,10 +2536,15 @@ impl Store {
                  ON CONFLICT (child) DO UPDATE SET parent = excluded.parent, closed = excluded.closed, data = excluded.data",
                 params![ln.child, ln.parent, ln.closed as i64, serde_json::to_string(ln)?],
             )?;
-            if new_task {
+            if new_task && let Some(old) = old_binding {
                 tx.execute(
-                    "DELETE FROM outbox WHERE to_id = ?1 AND target_binding IS NULL AND target_map IS NULL",
-                    [&ln.child],
+                    "UPDATE outbox SET to_binding = ?2
+                     WHERE to_id = ?1 AND to_binding IS NULL AND target_binding IS NULL AND target_map IS NULL",
+                    params![ln.child, old],
+                )?;
+                tx.execute(
+                    "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
+                    params![task_binding_key(&ln.child), ln.binding.to_string()],
                 )?;
             }
             tx.execute(
@@ -4489,13 +4506,35 @@ impl Store {
     }
 
     pub fn outbox_push_with(&self, to: &str, text: &str, handle: &str, queued: &str, allow_closed: bool) -> Result<()> {
+        self.outbox_push_routed(to, None, text, handle, queued, allow_closed)
+    }
+
+    pub fn outbox_push_routed(
+        &self,
+        to: &str,
+        to_binding: Option<i64>,
+        text: &str,
+        handle: &str,
+        queued: &str,
+        allow_closed: bool,
+    ) -> Result<()> {
         self.with(|c| {
             c.execute(
-                "INSERT INTO outbox (to_id, text, handle, queued, allow_closed) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![to, text, handle, queued, allow_closed as i64],
+                "INSERT INTO outbox (to_id, text, handle, queued, allow_closed, to_binding) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![to, text, handle, queued, allow_closed as i64, to_binding],
             )
         })?;
         Ok(())
+    }
+
+    pub(crate) fn outbox_stale_ids_to(&self, to: &str) -> Result<std::collections::HashSet<i64>> {
+        self.with(|c| {
+            let mut st = c.prepare(
+                "SELECT id FROM outbox WHERE to_id = ?1
+                 AND to_binding < (SELECT CAST(value AS INTEGER) FROM meta WHERE key = ?2)",
+            )?;
+            st.query_map(params![to, task_binding_key(to)], |r| r.get(0))?.collect()
+        })
     }
 
     pub fn outbox_all(&self) -> Result<Vec<OutboxItem>> {
@@ -4940,9 +4979,17 @@ impl Store {
             )?;
         }
         tx.execute(
-            "UPDATE outbox SET to_id = ?2 WHERE to_id = ?1 AND (?3 OR target_binding IS NULL)",
+            "UPDATE outbox SET to_id = ?2, to_binding = CASE WHEN ?3 THEN to_binding END
+             WHERE to_id = ?1 AND (?3 OR target_binding IS NULL)",
             params![old, new, moved_binding.is_some()],
         )?;
+        if moved_binding.is_some() {
+            tx.execute("DELETE FROM meta WHERE key = ?1", [task_binding_key(new)])?;
+            tx.execute(
+                "UPDATE meta SET key = ?2 WHERE key = ?1",
+                params![task_binding_key(old), task_binding_key(new)],
+            )?;
+        }
         let mut flow_changed = false;
         if let Some(b) = moved_binding {
             let old_wk = format!("{old}#{b}");
@@ -5090,7 +5137,7 @@ impl Store {
                 )?;
             }
             tx.execute(
-                "UPDATE outbox SET to_id = ?2, adopted_from = ?1 WHERE to_id = ?1 AND target_binding IS NULL",
+                "UPDATE outbox SET to_id = ?2, adopted_from = ?1, to_binding = NULL WHERE to_id = ?1 AND target_binding IS NULL",
                 params![from, to],
             )?;
         }

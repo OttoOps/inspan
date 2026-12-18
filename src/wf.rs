@@ -1620,8 +1620,30 @@ impl Wf {
                 if provisional && !rows.iter().any(|p| crate::board::provisional_models(&link, p)) {
                     link.auto_init = Some(false);
                 }
-                let same_task = continuing.is_some_and(|o| {
-                    (o.identity.issue.is_some() && link.identity.issue.is_some()) || o.label == link.label
+                let task_of = |l: &Link| {
+                    l.identity
+                        .issue
+                        .as_deref()
+                        .and_then(crate::board::parse_issue_only)
+                        .or_else(|| crate::board::parse_issue_only(&l.label))
+                };
+                let same_issue = |x: crate::board::Issue, y: crate::board::Issue| {
+                    let ci = |p: &str, q: &str| p.eq_ignore_ascii_case(q);
+                    x.tracker == y.tracker
+                        && ci(&x.scope, &y.scope)
+                        && ci(&x.key, &y.key)
+                        && x.host.as_deref().zip(y.host.as_deref()).is_none_or(|(p, q)| ci(p, q))
+                };
+                let same_task = old.as_ref().is_some_and(|o| {
+                    !auto
+                        && o.role == link.role
+                        && (a.launch_id.as_ref().is_none_or(|id| Some(id) == o.launch_id.as_ref())
+                            || o.launch_id == link.launch_id)
+                        && crate::board::identities_compatible(&o.identity, &link.identity)
+                        && match (task_of(o), task_of(&link)) {
+                            (Some(was), Some(now)) => same_issue(was, now),
+                            _ => o.label == link.label,
+                        }
                 });
                 if rebinding && !same_task { Bind::NewTask(link) } else { Bind::Saved(link) }
             },
@@ -2315,7 +2337,7 @@ impl Wf {
         if allow_closed {
             self.reach.hit(ReachPoint::ReplyReopenedClosed);
         }
-        let mut out = self.send_wake_inner(&ln.child, &text, &handle, allow_closed).await?;
+        let mut out = self.send_wake_inner(&ln.child, Some(ln.binding), &text, &handle, allow_closed).await?;
         if let Some(card) = settles.filter(|_| out["delivery"] != "noted") {
             let label = self.store.link_get(me)?.map(|l| l.label).unwrap_or_else(|| me.to_string());
             if self.settle_relayed(&card, &label)? {
@@ -2713,11 +2735,18 @@ impl Wf {
     }
 
     pub(crate) async fn send_wake(&self, to: &str, text: &str, handle: &str) -> Result<Value> {
-        self.send_wake_inner(to, text, handle, false).await
+        self.send_wake_inner(to, None, text, handle, false).await
     }
 
-    async fn send_wake_inner(&self, to: &str, text: &str, handle: &str, allow_closed: bool) -> Result<Value> {
-        self.store.outbox_push_with(to, text, handle, &self.now(), allow_closed)?;
+    async fn send_wake_inner(
+        &self,
+        to: &str,
+        to_binding: Option<i64>,
+        text: &str,
+        handle: &str,
+        allow_closed: bool,
+    ) -> Result<Value> {
+        self.store.outbox_push_routed(to, to_binding, text, handle, &self.now(), allow_closed)?;
         self.deliver_queued(to, handle).await
     }
 
@@ -2726,7 +2755,7 @@ impl Wf {
         let f = self.flush_outbox(Some(to), force, None).await?;
         if f.dropped.iter().any(|(_, hs)| hs.iter().any(|h| h == handle)) {
             return Ok(json!({"handle": handle, "delivery": "noted",
-                "detail": "the recipient's link is closed; wake dropped"}));
+                "detail": "the recipient's link closed or it rejoined for another task; wake dropped"}));
         }
         if f.sent.iter().any(|(_, hs)| hs.iter().any(|h| h == handle)) {
             return Ok(json!({"handle": handle, "delivery": "sent"}));
@@ -2823,6 +2852,20 @@ impl Wf {
             };
             let held = !force && self.read_thread(&to).await.is_ok_and(|th| hold(&th, &items[0]));
             let _dispatch = self.store.lock_dispatch(&to).await?;
+            if !self.sentinel(Sentinel::OutboxNoPurge) {
+                let stale = self.store.outbox_stale_ids_to(&to)?;
+                let (drop, keep): (Vec<_>, Vec<_>) = items.into_iter().partition(|i| stale.contains(&i.id));
+                if !drop.is_empty() {
+                    let removed = self.store.outbox_ack(&to, &drop)?;
+                    if !removed.is_empty() {
+                        f.dropped.push((to.clone(), removed));
+                    }
+                }
+                if keep.is_empty() {
+                    continue;
+                }
+                items = keep;
+            }
             if !self.sentinel(Sentinel::OutboxNoPurge)
                 && let Some(retired) = self.store.link_get(&to)?.filter(|l| l.closed)
             {
