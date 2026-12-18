@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.105.0](https://github.com/OttoOps/inspan/compare/v0.104.0...v0.105.0) - 2026-12-18
+
+### Added
+
+- show Jira map runs on the board
+
+### Fixed
+
+- show decisions on skipped map children
+- sync skills before the update restart
+- ignore the release stamp in skills drift
+
+### Other
+
+- show Jira map runs in the run list
+- say skills drift ignores the release stamp
+
 ## [0.104.0](https://github.com/OttoOps/inspan/compare/v0.103.0...v0.104.0) - 2026-12-17
 
 ### Added
