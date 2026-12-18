@@ -87,11 +87,50 @@ pub trait Jira: Send + Sync {
         after: Option<&'a str>,
         config: &'a Snapshot,
     ) -> BoxFut<'a, Fetched>;
+    fn tenant<'a>(&'a self, site: &'a str) -> BoxFut<'a, Option<String>>;
 }
 
 pub struct JiraCli;
 
+const TENANT_DEADLINE: Duration = Duration::from_secs(5);
+const MAX_TENANT: usize = 4 << 10;
+
+pub(crate) fn tenant_url(site: &str) -> String {
+    format!("https://{site}/_edge/tenant_info")
+}
+
+pub(crate) fn cloud_id(raw: &str) -> Option<String> {
+    let ok = !raw.is_empty() && raw.len() <= 64 && raw.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    ok.then(|| raw.to_ascii_lowercase())
+}
+
+async fn fetch_tenant(site: &str) -> Option<String> {
+    let client = reqwest::Client::builder()
+        .timeout(TENANT_DEADLINE)
+        .redirect(reqwest::redirect::Policy::none())
+        .https_only(true)
+        .build()
+        .ok()?;
+    let mut res = client.get(tenant_url(site)).send().await.ok()?;
+    if res.status() != reqwest::StatusCode::OK {
+        return None;
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = res.chunk().await.ok()? {
+        body.extend_from_slice(&chunk);
+        if body.len() > MAX_TENANT {
+            return None;
+        }
+    }
+    let info: Value = serde_json::from_slice(&body).ok()?;
+    cloud_id(info["cloudId"].as_str()?)
+}
+
 impl Jira for JiraCli {
+    fn tenant<'a>(&'a self, site: &'a str) -> BoxFut<'a, Option<String>> {
+        Box::pin(fetch_tenant(site))
+    }
+
     fn bind<'a>(&'a self, to: Access<'a>) -> BoxFut<'a, Bound> {
         Box::pin(async move {
             let read = tokio::time::timeout(CONFIG_DEADLINE, read_config(to.config)).await;

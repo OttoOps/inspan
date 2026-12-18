@@ -3874,6 +3874,8 @@ struct JiraState {
     page_answers: BTreeMap<(String, Option<String>), crate::jira::Fetched>,
     unbounded: BTreeSet<String>,
     page_size: BTreeMap<String, usize>,
+    tenants: BTreeMap<String, String>,
+    tenant_calls: Vec<String>,
 }
 
 #[derive(Default)]
@@ -3967,12 +3969,33 @@ impl FakeJira {
         self.st().page_size.insert(site.to_string(), size);
     }
 
+    pub fn put_tenant(&self, site: &str, cloud_id: Option<&str>) {
+        let mut st = self.st();
+        match cloud_id {
+            Some(id) => st.tenants.insert(site.to_string(), id.to_string()),
+            None => st.tenants.remove(site),
+        };
+    }
+
+    pub fn tenant_calls(&self) -> Vec<String> {
+        self.st().tenant_calls.clone()
+    }
+
     pub fn forget_page_answers(&self, site: &str) {
         self.st().page_answers.retain(|(s, _), _| s != site);
     }
 }
 
 impl crate::jira::Jira for FakeJira {
+    fn tenant<'a>(&'a self, site: &'a str) -> BoxFut<'a, Option<String>> {
+        let found = {
+            let mut st = self.st();
+            st.tenant_calls.push(site.to_string());
+            st.tenants.get(site).cloned()
+        };
+        Box::pin(async move { found })
+    }
+
     fn bind<'a>(&'a self, to: crate::jira::Access<'a>) -> BoxFut<'a, crate::jira::Bound> {
         let hold = {
             let mut st = self.st();

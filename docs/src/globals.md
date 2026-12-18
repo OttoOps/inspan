@@ -1895,6 +1895,16 @@ site. The answer carries exactly one of these:
   that site, which reads as `noAccess`, or `"failed"` when the connector
   failed, which reads as `unreachable`.
 
+For a Jira Cloud site, `<name>.atlassian.net`, the answer may also carry
+`cloudId`: the Atlassian cloud id the connector used for the site. The wake
+for a Cloud site asks for it. Every cloud id an answer names, through
+`cloudId` or through a `self` URL on Atlassian's API gateway
+(`https://api.atlassian.com/ex/jira/<cloud id>/...`), must be the site's own.
+The service learns a site's cloud id from `https://<site>/_edge/tenant_info`
+the first time an answer names one, keeps it in its database, and looks the
+site up again only when an answer names a different one
+([ADR 0082](https://github.com/OttoOps/inspan/blob/main/docs/adr/0082-bind-a-jira-cloud-site-to-its-cloud-id.md)).
+
 An accepted answer returns `{ status: "accepted", request, read }`, where
 `read` is the service's read of the ticket, judged as it judges a jira-cli
 read: an answer for another key is `moved`. An answer with no `self` URL is
@@ -1907,11 +1917,12 @@ the thread has rejoined since it was asked:
 
 | `reason` | Why |
 |---|---|
-| `malformed` | Not exactly one of `issue`, `httpStatus` and `error`, an `issue` with no `key`, a `httpStatus` outside 100 to 599, a `truncated` without `issue` or naming another field, or `issues` or `isLast`, which answer a [search request](#answering-a-search-request). |
+| `malformed` | Not exactly one of `issue`, `httpStatus` and `error`, an `issue` with no `key`, a `httpStatus` outside 100 to 599, a `truncated` without `issue` or naming another field, a `cloudId` that is not at most 64 letters, digits and dashes, or `issues` or `isLast`, which answer a [search request](#answering-a-search-request). |
 | `tooLarge` | `issue` is over 1 MiB as JSON. |
 | `unknownRequest` | No open request has that id: it was answered or dropped, or never made. |
 | `notAsked` | The request asked another thread, and only that thread can answer it; or the thread's link closed or it rejoined since it was asked, which drops the request. |
-| `wrongSite` | `site` isn't the request's site, or the issue's `self` URL is on another site or names no Jira REST issue. Atlassian's API gateway (`https://api.atlassian.com/ex/jira/<cloud id>/...`) counts as the site only for a Jira Cloud site, `<name>.atlassian.net`. |
+| `wrongSite` | `site` isn't the request's site, or the issue's `self` URL is on another site or names no Jira REST issue. Atlassian's API gateway (`https://api.atlassian.com/ex/jira/<cloud id>/...`) counts as the site only for a Jira Cloud site, `<name>.atlassian.net`, and only when its cloud id is the site's. A `cloudId` that isn't the site's, or any `cloudId` for a site that is not Jira Cloud, is refused too. |
+| `unverifiedSite` | The answer names a cloud id, and the service couldn't learn the Cloud site's cloud id from its `tenant_info`, so it can't tell whether the answer came from that site. Answer again later, or with `self` URLs on the site itself. |
 | `wrongRef` | `ref` doesn't name the request's ticket on its site, or the issue's `self` URL names another issue than its `key` or `id`. A `self` URL that names the issue by number needs the answer's `id`. |
 
 An argument the call doesn't know throws, so an answer can't carry anything
@@ -1958,13 +1969,21 @@ answer carries one of these:
   `denied` and `inaccessible` and drops them. With no issues, the answer reads
   as the failure alone.
 
+On a Jira Cloud site the answer may carry `cloudId`, checked as for a read
+request, and every gateway `self` URL among the issues must name the site's
+cloud id. An empty search names no issue, so nothing else in it shows which
+Cloud tenant ran it: on a Cloud site, an empty answer with `isLast: true` is
+`complete` only with a `cloudId` that matches the site's, and `partial` with a
+`candidates` gap without one. On other sites an empty search with `isLast:
+true` is `complete`.
+
 An accepted answer returns `{ status: "accepted", request, search }`.
 `search` is the service's result: the map's `site`, `key`, `url`, `project`
 and `jql`, a `verdict` with its `reason`, `detail` and `gaps` as a read has
 them, and `candidates`, each issue once by key (`key`, `url`, `summary`,
 `status`), without the map itself. A search is `complete` only when the
 answer says `isLast` and the service kept every candidate it
-found; it keeps at most 200, and past that the search is `partial` with a
+found, and, for an empty search on a Cloud site, names the site's cloud id; it keeps at most 200, and past that the search is `partial` with a
 `candidates` gap. A candidate only names the map somewhere in its
 description: whoever reads the search reads each candidate to confirm its
 parent. The request closes, and searches for that map serve the answer for 5
@@ -1977,9 +1996,10 @@ is refused for, read for a search as follows:
 
 | `reason` | Why |
 |---|---|
-| `malformed` | None of `issues`, `httpStatus` and `error`, or both `httpStatus` and `error`; `isLast` missing with `issues` or given without them; `isLast: true` or `error: "noConnector"` beside `issues` with a failure; an issue with no `key`; or `issue` or `truncated`, which answer a read request. |
+| `malformed` | None of `issues`, `httpStatus` and `error`, or both `httpStatus` and `error`; `isLast` missing with `issues` or given without them; `isLast: true` or `error: "noConnector"` beside `issues` with a failure; an issue with no `key`; a `cloudId` that is not at most 64 letters, digits and dashes; or `issue` or `truncated`, which answer a read request. |
 | `tooLarge` | `issues` is over 1 MiB as JSON. |
-| `wrongSite` | An issue's `self` URL is on another site or names no Jira REST issue. |
+| `wrongSite` | An issue's `self` URL is on another site or names no Jira REST issue, or a cloud id the answer names isn't the Cloud site's. |
+| `unverifiedSite` | The answer names a cloud id, and the service couldn't learn the Cloud site's own. |
 | `wrongRef` | `ref` doesn't name the map, or an issue's `self` URL names another issue than its `key` or `id`. |
 | `wrongProject` | An issue's key is not in the map's project, the only one the search covers. |
 | `unknownRequest` | No open search request has that id. |

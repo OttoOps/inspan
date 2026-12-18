@@ -1367,7 +1367,12 @@ no one, so a mistake in it stays visible.
    URL is on another site or names no Jira issue or another one, that comes
    from another thread or runs over the bound, and applies nothing from it. Atlassian's API
    gateway (`api.atlassian.com/ex/jira/<cloud id>`) counts as the site only
-   for a Jira Cloud site, `<name>.atlassian.net`.
+   for a Jira Cloud site, `<name>.atlassian.net`, and only when its cloud id
+   is the site's. The service learns that from the site's public
+   `https://<site>/_edge/tenant_info` the first time an answer names a cloud
+   id, keeps it in its database, and refuses a gateway answer while it can't
+   learn it
+   ([ADR 0082](https://github.com/OttoOps/inspan/blob/main/docs/adr/0082-bind-a-jira-cloud-site-to-its-cloud-id.md)).
 4. An accepted answer closes the request. The service keeps it in its
    database, for up to 256 tickets, and reads of that ticket serve it to any
    caller, in any inspan process, for 5 minutes. After that, the next read on
@@ -1406,6 +1411,10 @@ reload or a change to the CLI's own config file during any page stops the
 search there as `partial`. A search through the CLI
 keeps nothing, so a Jira it can't reach makes it `inaccessible`, never
 `stale`.
+
+An empty search answered through a connector for a Jira Cloud site is
+`complete` only when the answer names the site's cloud id, since an empty
+answer has no issue to show which Cloud tenant it came from.
 
 #### A map's children and dependencies
 
