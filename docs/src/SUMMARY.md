@@ -19,6 +19,7 @@
 
 - [API reference](api.md)
 - [Upstreams contract](upstreams-contract.md)
+- [Local model install checks](unridden-checks.md)
 
 # Project
 

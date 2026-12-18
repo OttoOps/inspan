@@ -2023,7 +2023,9 @@ Rosetta, a Mac older than macOS 14, or a Linux without OpenMP's
   until the worker is ready.
 
 Save the settings to make Local the provider. The install, the worker and the
-test don't wait for Save, and Save doesn't change them.
+test don't wait for Save, and Save doesn't change them. See
+[Local model install checks](unridden-checks.md) for measured install times,
+start times, latency, and memory on an RTX 5090 and an M4 Pro Mac.
 
 ### This browser
 
