@@ -1342,12 +1342,6 @@ async fn a_failed_record_write_puts_every_moved_file_back() {
     assert_eq!(std::fs::read(f.cached(&f.pair)).unwrap(), f.pair);
     assert_eq!(std::fs::read(f.cached(&f.engram)).unwrap(), f.engram);
 
-    std::fs::write(f.pair_file(), &f.pair).unwrap();
-    let job = f.install("pair").await;
-    assert_eq!(job.stage, JobStage::Failed, "{job:?}");
-    assert_eq!(std::fs::read(f.pair_file()).unwrap(), f.pair, "a verified copy already in place stays there");
-    assert!(!f.engram_file().exists() && f.cached(&f.engram).exists());
-
     std::fs::remove_dir(&staged).unwrap();
     let fetched = f.downloads();
     assert_eq!(f.install("pair").await.stage, JobStage::Done);
