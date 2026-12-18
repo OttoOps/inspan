@@ -1568,10 +1568,21 @@ async fn loose_pr_action_handles_port_mismatch_unavailable_refs_waiting_ready_an
         assert_eq!(out8["launched"], true);
         assert_eq!(h.fake.launched().len(), 2);
 
-        // Retrying PR #7 STILL links launch:1 without launching a duplicate (3rd) thread.
+        // While PR #8 occupies the single ticket slot, retrying PR #7 (and background reconcile)
+        // must NOT exceed maxTicketsTotal=1 and must NOT launch a duplicate thread.
+        let cap_err = h.app.wf.answer_at(&c7.id, "Rebase & resolve", &CardRef::default()).await.unwrap_err();
+        assert!(cap_err.to_string().contains("maxTicketsTotal"), "{cap_err}");
+        assert_eq!(h.fake.launched().len(), 2);
+        board_pass(&h, 3).await;
+        assert!(h.app.store.link_get("launch:1").unwrap().is_none(), "background recovery must respect cap");
+
+        // Once PR #8's ticket closes and frees the slot, retrying PR #7 links launch:1 with no duplicate.
+        let tid8 = out8["threadId"].as_str().unwrap();
+        h.fake.update(tid8, json!({"status": "idle"}));
+        h.app.wf.close_ticket(tid8, false).await.unwrap();
         let out7 = h.app.wf.answer_at(&c7.id, "Rebase & resolve", &CardRef::default()).await.unwrap();
         assert_eq!(out7["threadId"], json!("launch:1"));
-        assert_eq!(h.fake.launched().len(), 2, "must reuse launch:1 after slot release");
+        assert_eq!(h.fake.launched().len(), 2, "must reuse launch:1 after slot opens");
     }
 
     // 5. Dismissing a loose card with a preparing reservation releases its ticket slot (S18).
@@ -1667,5 +1678,68 @@ async fn loose_pr_action_handles_port_mismatch_unavailable_refs_waiting_ready_an
         assert_eq!(launched.len(), 2, "should retry once with fallback branch after failed prep");
         assert_eq!(launched[0]["workspaceStrategy"]["branch"], json!("feat/fix-7"));
         assert_eq!(launched[1]["workspaceStrategy"]["branch"], json!("fix/pr-7-conflict"));
+    }
+
+    // 8. Deferred background failure cleaned up by board_tick remembers the failed branch for next click (S1).
+    {
+        let h = H::new();
+        bind_project(&h, "proj-widgets", "/repos/widgets", REPO);
+        report_issue(&h, SOLO).await;
+        h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
+        h.github.set_pr(REPO, 7, authored_pr(HEAD, "DIRTY", "feat/fix-7", board_user_author()));
+        board_pass(&h, 1).await;
+        let c = pr_cards(&h).pop().unwrap();
+
+        h.fake.set_launch_initial_status(Some("preparing"));
+        let _ = h.app.wf.answer_at(&c.id, "Rebase & resolve", &CardRef::default()).await.unwrap_err();
+        // Background prep fails and T3 drops the failed thread before board_tick runs.
+        h.fake.remove("launch:1");
+        board_pass(&h, 5).await;
+
+        // Next click must avoid the previously failed branch even though T3 no longer lists it.
+        h.fake.set_launch_initial_status(None);
+        let out = h.app.wf.answer_at(&c.id, "Rebase & resolve", &CardRef::default()).await.unwrap();
+        assert_eq!(out["launched"], true);
+        assert_eq!(out["branch"], json!("fix/pr-7-conflict"));
+    }
+
+    // 9. Clicking the original cause while another cause is pending in pending_extra_sends still delivers it (S6).
+    {
+        let h = H::new();
+        bind_project(&h, "proj-widgets", "/repos/widgets", REPO);
+        report_issue(&h, SOLO).await;
+        h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
+        let mut pr = authored_pr(HEAD, "DIRTY", "feat/fix-7", board_user_author());
+        let mut failed_check = check_run("cargo-test", "FAILURE");
+        failed_check["isRequired"] = json!(true);
+        pr["commits"] = json!({"nodes": [{"commit": {"oid": HEAD, "statusCheckRollup": {"contexts": {
+            "pageInfo": {"hasNextPage": false},
+            "nodes": [failed_check]
+        }}}}]});
+        h.github.set_pr(REPO, 7, pr);
+        board_pass(&h, 1).await;
+        let cards = pr_cards(&h);
+        let conflict = cards.iter().find(|c| c.loose_pr.as_ref().unwrap().cause.as_str() == "conflict").unwrap();
+        let checks = cards.iter().find(|c| c.loose_pr.as_ref().unwrap().cause.as_str() == "checks").unwrap();
+
+        h.fake.fail_tool("link_pull_request");
+        let _ = h.app.wf.answer_at(&conflict.id, "Rebase & resolve", &CardRef::default()).await.unwrap_err();
+        h.fake.clear_faults_on("link_pull_request");
+
+        h.fake.fail_tool("t3_thread_send");
+        let _ = h.app.wf.answer_at(&checks.id, "Fix checks", &CardRef::default()).await.unwrap_err();
+        h.fake.clear_faults_on("t3_thread_send");
+
+        // Now user clicks the ORIGINAL cause (conflict) -> must still drain the pending checks send!
+        let out = h.app.wf.answer_at(&conflict.id, "Rebase & resolve", &CardRef::default()).await.unwrap();
+        assert_eq!(out["threadId"], json!("launch:1"));
+        assert!(
+            h.fake.sent().iter().any(|m| {
+                m["threadId"] == "launch:1" && m["message"].as_str().unwrap_or("").contains("failing required checks")
+            }),
+            "original-cause click must drain pending extra send: {:?}",
+            h.fake.sent()
+        );
+        assert!(pr_cards(&h).is_empty());
     }
 }
