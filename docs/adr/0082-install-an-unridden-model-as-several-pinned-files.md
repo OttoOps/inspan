@@ -47,8 +47,11 @@ Chosen option 1.
   `downloads/`, and a retry starts from there.
 - **Commit all or nothing.** The install moves each fetched file into
   `models/` and then writes the record. If any move or the record write
-  fails, every file moved so far goes back to `downloads/`, newest first.
-  The record stays as it was, and so does the active model. A file in the way
+  fails, every file moved so far goes back to `downloads/`, newest first,
+  unless someone replaced or changed it since the move, in which case it
+  stays. The record stays as it was, and so does the active model. As with
+  ADR 0076's adoption, a verified copy already at a file's name ends up in
+  `downloads/` after a failed commit, with its bytes kept for the retry. A file in the way
   of any of the model's files stops the install before anything downloads.
   If a file appears in the way during the download, the commit stops there
   and moves back what it had already moved. ADR 0076's rules for overwriting,
