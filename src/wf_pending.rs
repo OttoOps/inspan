@@ -65,7 +65,15 @@ impl Wf {
                 return None;
             }
         }
-        match self.store.new_issue_return_launched(&issue_key(&issue), p.identity.issue_node.as_deref()) {
+        let restored = match p.launch.new_issue_seq {
+            Some(seq) => match self.store.new_issue_return_launched_seq(seq) {
+                Ok(Some(hit)) => Ok(Some(hit)),
+                Ok(None) => self.store.new_issue_return_launched(&issue_key(&issue), p.identity.issue_node.as_deref()),
+                Err(e) => Err(e),
+            },
+            None => self.store.new_issue_return_launched(&issue_key(&issue), p.identity.issue_node.as_deref()),
+        };
+        match restored {
             Ok(Some((seq, _))) => {
                 self.changed();
                 Some(format!("n{seq}"))
@@ -87,7 +95,11 @@ impl Wf {
         let swap = Swap::new(self.stuck_launch(label, launch_id).await?);
         let held = self.hold_stuck(&swap).await?;
         let seen = swap.stuck();
-        let node = self.node_still_at_slug(seen).await?;
+        let node = if seen.launch.new_issue_seq.is_some() || seen.launch.require_open {
+            seen.identity.issue_node.clone()
+        } else {
+            self.node_still_at_slug(seen).await?
+        };
         let slug = seen.identity.issue.clone().unwrap_or_default();
         let claim = self.claim_held_launch(&slug, node.as_deref())?;
         let epic = match &claim {
@@ -164,7 +176,7 @@ impl Wf {
         }
     }
 
-    fn slug_held_elsewhere(&self, row: &Pending, slug: &str) -> Result<bool> {
+    pub(crate) fn slug_held_elsewhere(&self, row: &Pending, slug: &str) -> Result<bool> {
         let links = self.store.children(BOARD, true)?;
         let pending = self.store.pending_all()?;
         let others = pending.iter().filter(|p| p.parent == BOARD && p.launch_id != row.launch_id);
