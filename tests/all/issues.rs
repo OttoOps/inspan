@@ -3276,3 +3276,88 @@ async fn launch_again_resend_recovers_after_a_transient_github_outage() {
     assert!(h.fake.launched()[0]["message"].as_str().unwrap().contains("finish the docs"));
     assert_eq!(h.github.issue_status("Acme/widgets", 41).as_deref(), Some("In progress"));
 }
+
+#[tokio::test]
+async fn launch_new_issue_refuses_closed_routed_dismissed_and_unverified_ended_reports() {
+    const HEAD: &str = "1111111111111111111111111111111111111111";
+    let h = H::new();
+    map_widgets(&h);
+    result(&h.exec_as(WORKER, REPORT).await);
+
+    // Confirmed closed -> refused.
+    h.app.wf.apply_report_reads(&[read_of("acme/widgets#41", "Acme/widgets", &at(30), true)]).await.unwrap();
+    let r = h.app.wf.launch_new_issue("n1").await.unwrap();
+    assert_eq!(r["ok"], false, "{r}");
+    assert!(r["error"].as_str().unwrap().contains("closed"), "{r}");
+    assert!(h.fake.launched().is_empty());
+
+    // Dismissed -> refused.
+    h.app.wf.dismiss_new_issue("n1").await.unwrap();
+    let r = h.app.wf.launch_new_issue("n1").await.unwrap();
+    assert_eq!(r["ok"], false, "{r}");
+    assert!(r["error"].as_str().unwrap().contains("dismissed"), "{r}");
+    assert!(h.fake.launched().is_empty());
+    h.app.wf.restore_new_issue("n1").await.unwrap();
+
+    // Open with a standalone merged PR -> allowed only with current open state, refused when stale.
+    const SOLO: &str = "mcp:solo-relaunch";
+    h.fake.put(thread(SOLO, "idle", T0));
+    result(&h.exec_as(SOLO, "async () => wf.issue({ url: 'Acme/widgets#42' })").await);
+    h.github.set_pr("acme/widgets", 19, github_pr(HEAD, "CLEAN", false));
+    h.wf(SOLO, "pr", json!({"event": "opened", "repo": "acme/widgets", "pr": 19, "head": HEAD})).await;
+    h.app.wf.reconcile().await.unwrap();
+    // Routed to open standalone PR -> refused.
+    let r = h.app.wf.launch_new_issue("n2").await.unwrap();
+    assert_eq!(r["ok"], false, "{r}");
+    assert!(h.fake.launched().is_empty());
+
+    // Standalone PR merges while issue is still open (unverified -> refused; verified open -> allowed).
+    let mut merged = github_pr(HEAD, "CLEAN", false);
+    merged["state"] = json!("MERGED");
+    h.github.set_pr("acme/widgets", 19, merged);
+    h.clock.set(&at(5));
+    h.app.wf.reconcile().await.unwrap();
+    let r = h.app.wf.launch_new_issue("n2").await.unwrap();
+    assert_eq!(r["ok"], false, "{r}");
+    assert!(r["error"].as_str().unwrap().contains("current open state"), "{r}");
+    assert!(h.fake.launched().is_empty());
+
+    let mut gh42 = github_issue(42, "Follow-up", &[], T0);
+    gh42["id"] = json!("I_Acme/widgets#42");
+    h.github.set_issue("Acme/widgets", gh42);
+    h.app.wf.apply_report_reads(&[read_of("acme/widgets#42", "Acme/widgets", &at(35), false)]).await.unwrap();
+    let r = h.app.wf.launch_new_issue("n2").await.unwrap();
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(h.fake.launched().len(), 1);
+}
+
+#[tokio::test]
+async fn standalone_pr_evidence_stays_on_report_after_merge_and_after_issue_close() {
+    const SOLO: &str = "mcp:solo-cover";
+    const HEAD: &str = "1111111111111111111111111111111111111111";
+    let h = H::new();
+    h.fake.put(thread(SOLO, "idle", T0));
+    result(&h.exec_as(SOLO, "async () => wf.issue({ url: 'Acme/widgets#44' })").await);
+    h.github.set_pr("acme/widgets", 9, github_pr(HEAD, "CLEAN", false));
+    h.wf(SOLO, "pr", json!({"event": "opened", "repo": "acme/widgets", "pr": 9, "head": HEAD})).await;
+    h.app.wf.reconcile().await.unwrap();
+
+    // Open standalone PR + issue confirmed closed -> PR URL stays in coveredBy.
+    h.app.wf.apply_report_reads(&[read_of("acme/widgets#44", "Acme/widgets", &at(20), true)]).await.unwrap();
+    let closed_entry = entry(&h, "Acme/widgets", 44);
+    assert_eq!(closed_entry["disposition"], "closed", "{closed_entry}");
+    assert_eq!(closed_entry["coveredBy"][0]["kind"], "pr", "{closed_entry}");
+    assert_eq!(closed_entry["coveredBy"][0]["pr"]["url"], "https://github.com/acme/widgets/pull/9", "{closed_entry}");
+
+    // Standalone PR merges while issue reopens -> merged PR URL stays in coveredBy for Review status.
+    let mut merged = github_pr(HEAD, "CLEAN", false);
+    merged["state"] = json!("MERGED");
+    h.github.set_pr("acme/widgets", 9, merged);
+    h.clock.set(&at(25));
+    h.app.wf.reconcile().await.unwrap();
+    h.app.wf.apply_report_reads(&[read_of("acme/widgets#44", "Acme/widgets", &at(30), false)]).await.unwrap();
+    let open_entry = entry(&h, "Acme/widgets", 44);
+    assert_eq!(open_entry["disposition"], "triage", "{open_entry}");
+    assert_eq!(open_entry["coveredBy"][0]["kind"], "merged", "{open_entry}");
+    assert_eq!(open_entry["coveredBy"][0]["pr"]["url"], "https://github.com/acme/widgets/pull/9", "{open_entry}");
+}

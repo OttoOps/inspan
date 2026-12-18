@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { flushSync } from "react-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { IssueReply } from "../api/board";
@@ -895,6 +895,128 @@ describe("Triage pane", () => {
       expect(reveal).toHaveBeenCalledWith("runs");
       await user.click(within(row("n10")).getByRole("button", { name: "Follow widgets#35 in the flow queue" }));
       expect(reveal).toHaveBeenCalledWith("flow");
+    });
+
+    it("retires a held View PR link when its target repo URL changes while its PR number stays identical", async () => {
+      const closedPr = (url: string) =>
+        newIssue("n5", "acme/widgets", 50, {
+          title: "Closed with PR",
+          disposition: "closed",
+          reason: "closed",
+          why: "Closed on GitHub.",
+          github: { ...newIssue("x").github, state: "closed", checkedAt: "2026-12-01T10:00:00Z", closedAt: "2026-12-01T09:50:00Z" },
+          coveredBy: [
+            {
+              kind: "merged",
+              ticket: "widgets#50",
+              ticketThread: "tt-50",
+              worker: "widgets#50 PR 1/1",
+              thread: "w-50",
+              link: null,
+              status: "closed",
+              pr: { number: 88, url, state: "merged" },
+            },
+          ],
+        });
+      const { user, push } = await mount(issues({ newIssues: [closedPr("https://github.com/acme/repo-a/pull/88")] }));
+      await user.click(seg(/^Closed/));
+      const prLink = within(row("n5")).getByRole("link", { name: "View PR #88 for widgets#50 on GitHub" });
+      expect(prLink).toHaveAttribute("href", "https://github.com/acme/repo-a/pull/88");
+      fireEvent.pointerEnter(document.querySelector(".ni-pane")!);
+      await push(issues({ newIssues: [closedPr("https://github.com/acme/repo-b/pull/88")] }));
+      expect(row("n5")).toHaveAttribute("data-stale", "");
+      const staleLink = within(row("n5")).getByRole("link", { name: /View PR #88.*It changed while you were here/ });
+      expect(staleLink).toHaveAttribute("aria-disabled", "true");
+      expect(staleLink).not.toHaveAttribute("href");
+    });
+
+    it("excludes an in-flight individual dismissal from batch scope instead of reporting false success", async () => {
+      let rejectSingle!: (e: Error) => void;
+      const pending = new Promise<IssueReply>((_, rej) => {
+        rejectSingle = rej;
+      });
+      const calls: string[] = [];
+      const { user } = await mount(issues(), (id, step) => {
+        calls.push(`${step}:${id}`);
+        return pending;
+      });
+      await user.click(within(row("n1")).getByRole("checkbox", { name: "Select widgets#21" }));
+      await user.click(within(row("n1")).getByRole("button", { name: "Dismiss widgets#21" }));
+      const selbar = screen.getByRole("region", { name: "Selection actions" });
+      expect(selbar).toHaveTextContent("1 selected report already in progress and excluded.");
+      const batchBtn = within(selbar).getByRole("button", { name: "Dismiss 0 selected reports locally" });
+      expect(batchBtn).toHaveAttribute("aria-disabled", "true");
+      await user.click(batchBtn);
+      expect(calls).toEqual(["dismiss:n1"]);
+      expect(screen.queryByRole("button", { name: /^Restore \d+/ })).toBeNull();
+      rejectSingle(new Error("store busy"));
+      await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("store busy"));
+      expect(screen.queryByRole("button", { name: /^Restore \d+/ })).toBeNull();
+      expect(within(row("n1")).getByRole("checkbox", { name: "Select widgets#21" })).toBeChecked();
+      expect(within(selbar).getByRole("button", { name: "Dismiss 1 selected report locally" })).not.toHaveAttribute("aria-disabled");
+    });
+
+    it("keeps immediate Restore for successful dismissals during partial failure and merges retries", async () => {
+      let failN2 = true;
+      const { user } = await mount(issues(), async (id, step) => {
+        if (step === "dismiss" && id === "n2" && failN2) throw new Error("temporary lock");
+        return { ok: true };
+      });
+      await user.click(within(row("n1")).getByRole("checkbox", { name: "Select widgets#21" }));
+      await user.click(within(row("n2")).getByRole("checkbox", { name: "Select widgets#22" }));
+      await user.click(screen.getByRole("button", { name: "Dismiss 2 selected reports locally" }));
+      await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("widgets#22: temporary lock"));
+      // Successful n1 is immediately restorable alongside the retry alert.
+      expect(screen.getByRole("button", { name: "Restore 1" })).toBeInTheDocument();
+
+      failN2 = false;
+      await user.click(screen.getByRole("button", { name: "Retry failed (1)" }));
+      await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+      expect(screen.getByRole("button", { name: "Restore 2" })).toBeInTheDocument();
+    });
+
+    it("keeps a failed immediate Restore error and Retry button across unrelated board updates", async () => {
+      const s0 = issues();
+      const { user, push } = await mount(s0, async (_id, step) => {
+        if (step === "restore") throw new Error("restore conflict");
+        return { ok: true };
+      });
+      await user.click(within(row("n1")).getByRole("checkbox", { name: "Select widgets#21" }));
+      await user.click(screen.getByRole("button", { name: "Dismiss 1 selected report locally" }));
+      const dismissedN1 = { ...s0.newIssues[0]!, dismissed: true, dismissedAt: "2026-12-01T10:35:00Z", disposition: "dismissed" as const, reason: "dismissed" as const };
+      const afterDismiss = issues({ newIssues: s0.newIssues.slice(1), dismissedIssues: [dismissedN1, ...s0.dismissedIssues] });
+      await push(afterDismiss);
+
+      await user.click(screen.getByRole("button", { name: "Restore 1" }));
+      await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("widgets#21: restore conflict"));
+      // Unrelated board update while still viewing Triage keeps the failed Restore alert actionable.
+      await push({ ...afterDismiss, rev: 99 });
+      expect(screen.getByRole("alert")).toHaveTextContent("widgets#21: restore conflict");
+      expect(screen.getByRole("button", { name: "Retry failed (1)" })).toBeInTheDocument();
+    });
+
+    it("moves keyboard focus to Restore after batch dismissal instead of dropping to document.body", async () => {
+      const { user } = await mount(issues());
+      within(row("n1")).getByRole("button", { name: /Add retry/ }).focus();
+      await user.keyboard("x");
+      const dismissBtn = screen.getByRole("button", { name: "Dismiss 1 selected report locally" });
+      dismissBtn.focus();
+      await user.keyboard("{Enter}");
+      await waitFor(() => expect(screen.getByRole("button", { name: "Restore 1" })).toHaveFocus());
+    });
+
+    it("distinguishes existing backlog reports entering a held view from new live arrivals", async () => {
+      const routedBacklog = routedTo("n6", 31, { kind: "worker", label: "widgets#31 PR 1/1", thread: "w-31" }, "Worker widgets#31 PR 1/1 under widgets#31 is on it.");
+      const s0 = issues({ newIssues: [...issues().newIssues, routedBacklog] });
+      const { user, push } = await mount(s0);
+      fireEvent.pointerEnter(document.querySelector(".ni-pane")!);
+      const nowUncovered = { ...routedBacklog, disposition: "triage" as const, reason: "coverageEnded" as const, why: "Worker finished.", route: null };
+      await push(issues({ newIssues: [...issues().newIssues, nowUncovered] }));
+      const more = screen.getByRole("button", { name: "Show 1 updated report in Triage" });
+      expect(more).toHaveTextContent("1 updated");
+      await user.click(more);
+      expect(row("n6")).toBeInTheDocument();
+      expect(row("n6")).not.toHaveAttribute("data-live");
     });
   });
 });

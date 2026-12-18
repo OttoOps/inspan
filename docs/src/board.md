@@ -3036,9 +3036,9 @@ new issue gets its own entry.
 - **Dismiss** takes an entry off the list without touching GitHub. Dismissed
   entries stay in the store, and **Restore** puts one back.
 
-A worker that already took an entry's issue does not take it off the list.
-Instead, the entry's `coveredBy` in `/api/state` names each worker whose
-`issue` is that issue, best first:
+A worker or standalone thread that already took an entry's issue does not take
+it off the list. Instead, the entry's `coveredBy` in `/api/state` names each
+worker or standalone pull request whose `issue` is that issue, best first:
 
 | `kind` | Means |
 |---|---|
@@ -3220,23 +3220,24 @@ issue, after its pull request closes or its worker or ticket finishes, or
 after you restore it. A Needs you card about the issue routes the entry to
 that card, so the same question doesn't wait in two places.
 
-On the page, the Triage tab (`#issues`, shortcut `2` or `g n`) counts
-`counts.newIssues`, the `triage` entries, so a routed or closed entry never
-adds to it. The view opens on To triage, and Unverified, Routed, Closed and
-All show the other entries, each button with its count (or `matched/total`
-when filtered). The heading counts `counts.newIssues` too, whichever button
-is picked, and while a search filters the list it counts the matching entries
-to triage out of that total. Dismissed entries keep their own list behind
-Show dismissed, with Restore. Each non-dismissed row shows its status pill,
-age, filing thread and `why` sentence, cut to one line with the whole
-sentence in its tooltip, and the inspector shows the full status, GitHub
+On the page, the Triage tab (`#issues`, shortcut `2` or `g n`) always shows the
+global `counts.newIssues`, the `triage` entries, so a routed or closed entry
+never adds to it. The view opens on To triage, and Unverified, Routed, Closed
+and All show the other entries, each button with its count (or `matched/total`
+when filtered). The pane heading counts `counts.newIssues` too, whichever button
+is picked, and while a search filters the list it shows the matching entries to
+triage out of that global total, with the scope line explaining filtered versus
+global counts and live arrivals versus backlog. Dismissed entries keep their own
+list behind Show dismissed, with Restore. Each non-dismissed row shows its
+status pill, age, filing thread and `why` sentence, cut to one line with the
+whole sentence in its tooltip, and the inspector shows the full status, GitHub
 verification state and `why`. Row, context menu and inspector follow the same
 action rules:
 
 | State | Primary action | Goes to |
 |---|---|---|
 | Clean uncovered `triage` (`open`, `reopened`, `unchecked`) | Launch | starts a ticket for the report |
-| `triage` with `coverageEnded`, `coveredBy` evidence, `unverified` or stale check | Review status | opens the inspector; if GitHub confirms current open state and an explicit `owner/repo#n` target, the inspector offers `Relaunch…` through Launch |
+| `triage` with `coverageEnded`, `coveredBy` evidence, `unverified` or stale check | Review status | opens the inspector; if GitHub confirms current open state and an explicit `owner/repo#n` target, the inspector offers an inline `Relaunch…` confirmation bound to the report and its verified GitHub issue identity, which stops if the issue closes or changes before dispatch |
 | `routed` (`pr`) or `closed` with a PR cover | View PR #N | the pull request on GitHub |
 | `routed` (`worker`, `ticket`, `card`, `run`, `queue`) | Follow work | the ticket in the inspector, worker thread in T3, Needs you card, Flow run or Flow queue |
 | `closed` without a PR or worker cover | *(none)* | Dismiss is the only row action; never offers Launch |

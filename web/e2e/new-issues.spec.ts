@@ -226,8 +226,9 @@ test("launches clean triage items, shows Review status on open-with-merged-PR, a
   const dlg = page.getByRole("dialog", { name: "Wire the export button" });
   await expect(dlg).toBeVisible();
   await expect(dlg.getByRole("link", { name: "View PR #88 for widgets#22 on GitHub" })).toHaveText("View PR #88");
-  await dlg.getByRole("button", { name: "Relaunch acme/widgets#22 in Launch" }).click();
-  await expect(page.locator("#issues")).toHaveValue("acme/widgets#22");
+  await dlg.getByRole("button", { name: "Relaunch acme/widgets#22" }).click();
+  await expect(dlg.getByRole("button", { name: "Confirm relaunch acme/widgets#22" })).toBeVisible();
+  await dlg.getByRole("button", { name: "Cancel" }).click();
   await page.keyboard.press("Escape");
 
   fail = true;
@@ -329,13 +330,16 @@ test("selects reviewed items, handles partial dismissal failure and recovers via
   await expect(alert).toContainText("widgets#22: store locked");
   await expect(row(page, "n2")).toHaveAttribute("data-failed", "");
   await expect(row(page, "n2").getByRole("checkbox", { name: "Select widgets#22" })).toBeChecked();
+  // Successful dismissal stays immediately restorable alongside partial failure retry.
+  await expect(p.locator(".ni-done")).toContainText("Dismissed 1 report locally. GitHub issues were not changed.");
+  await expect(p.locator(".ni-done").getByRole("button", { name: "Restore 1" })).toBeVisible();
 
   failN2 = false;
   await alert.getByRole("button", { name: "Retry failed (1)" }).click();
   await expect(alert).toHaveCount(0);
-  await expect(p.locator(".ni-done")).toContainText("Dismissed 1 report locally. GitHub issues were not changed.");
-  await p.locator(".ni-done").getByRole("button", { name: "Restore 1" }).click();
-  await expect(seen).toEqual(["dismiss:n1", "dismiss:n2", "dismiss:n2", "restore:n2"]);
+  await expect(p.locator(".ni-done")).toContainText("Dismissed 2 reports locally. GitHub issues were not changed.");
+  await p.locator(".ni-done").getByRole("button", { name: "Restore 2" }).click();
+  await expect(seen).toEqual(["dismiss:n1", "dismiss:n2", "dismiss:n2", "restore:n1", "restore:n2"]);
 });
 
 test("row context menu runs aligned actions by mouse and keyboard", async ({ page }) => {
@@ -405,7 +409,7 @@ test("inspector aligns with row and menu across clean, open-with-merged-PR, and 
   const d2 = page.getByRole("dialog", { name: "Wire the export button" });
   await expect(d2.getByRole("heading", { name: /Previous coverage/ })).toBeVisible();
   await expect(d2.getByRole("button", { name: /^Launch/ })).toHaveCount(0);
-  await expect(d2.getByRole("button", { name: "Relaunch acme/widgets#22 in Launch" })).toBeVisible();
+  await expect(d2.getByRole("button", { name: "Relaunch acme/widgets#22" })).toBeVisible();
   await page.keyboard.press("Escape");
 
   await pane(page, "newIssues").getByRole("button", { name: "Show 1 dismissed issue" }).click();
@@ -850,5 +854,60 @@ test("the dismissed list stays put under the pointer when another client restore
   await p.getByRole("button", { name: "Repository" }).focus();
   await page.getByRole("tablist", { name: "Board views" }).getByRole("tab", { name: /Triage/ }).focus();
   await expect(p.getByRole("list", { name: "Triage" })).toBeVisible();
+  expect(seen).toEqual([]);
+});
+
+test("closing the only selected report during a pointer hold keeps the list stationary so Dismiss hits the aimed row", async ({ page }) => {
+  const seen = await serveActions(page);
+  const emit = await liveStream(page, state());
+  await openIssues(page);
+  await row(page, "n1").getByRole("checkbox", { name: "Select widgets#21" }).click();
+  await expect(pane(page, "newIssues").getByRole("region", { name: "Selection actions" })).toBeVisible();
+
+  const target = row(page, "n2").getByRole("button", { name: "Dismiss widgets#22" });
+  await target.scrollIntoViewIfNeeded();
+  const box = await target.boundingBox();
+  if (!box) throw new Error("no box");
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+
+  // Live update confirms n1 closed while pointer holds over n2's Dismiss button.
+  const s = state();
+  const closedN1 = {
+    ...s.newIssues[0]!,
+    disposition: "closed",
+    reason: "closed",
+    why: "Closed on GitHub.",
+    github: { ...s.newIssues[0]!.github, state: "closed", closedAt: new Date().toISOString() },
+  };
+  await emit(counted({ ...s, newIssues: [closedN1, ...s.newIssues.slice(1)] }));
+  await expect(row(page, "n1")).toHaveAttribute("data-gone", "");
+  await expect(pane(page, "newIssues").getByRole("region", { name: "Selection actions" })).toHaveCount(0);
+  expect(await target.boundingBox()).toEqual(box);
+
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect.poll(() => seen.map((r) => new URL(r.url()).pathname)).toEqual(["/api/new-issues/n2/dismiss"]);
+});
+
+test("prepared Relaunch stops immediately if the board confirms the issue closed before submit", async ({ page }) => {
+  const seen = await serveActions(page);
+  const emit = await liveStream(page, state());
+  await openIssues(page);
+  await row(page, "n2").getByRole("button", { name: "Review status of widgets#22" }).click();
+  const dlg = page.getByRole("dialog", { name: "Wire the export button" });
+  await dlg.getByRole("button", { name: "Relaunch acme/widgets#22" }).click();
+  await expect(dlg.getByRole("button", { name: "Confirm relaunch acme/widgets#22" })).toBeVisible();
+
+  const s = state();
+  const closedN2 = {
+    ...s.newIssues[1]!,
+    disposition: "closed",
+    reason: "closed",
+    why: "Closed on GitHub.",
+    github: { ...s.newIssues[1]!.github, state: "closed", closedAt: new Date().toISOString() },
+  };
+  await emit(counted({ ...s, newIssues: [s.newIssues[0]!, closedN2, s.newIssues[2]!] }));
+  await expect(dlg.getByRole("button", { name: /^Confirm relaunch/ })).toHaveCount(0);
+  await expect(dlg.getByText(/Relaunch stopped: acme\/widgets#22 was confirmed closed on GitHub\./)).toBeVisible();
   expect(seen).toEqual([]);
 });

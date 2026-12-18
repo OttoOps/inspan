@@ -14,9 +14,8 @@ import { Markdown } from "../panes/Markdown";
 import { RefTime } from "../panes/RefChip";
 import { useSnoozeSplit } from "../panes/snooze";
 import { mdBlocks } from "../panes/markdown";
-import { actKey, coverOf, coversOf, DONE_WORD, newLabels, statusOf } from "../panes/newIssues";
+import { actKey, coverOf, coverPr, coversOf, DONE_WORD, newLabels, statusOf } from "../panes/newIssues";
 import { CoverBadge, RouteAct } from "../panes/NewIssues";
-import { useOptionalComposer } from "../launch/ComposerProvider";
 import { age, FlowIndex, safeUrl, shortRef } from "../panes/needs";
 import { livePr, prKey, prTitle, shortLabel } from "../panes/prs";
 import { ticketState, titleOf, workerState, type Ticket } from "../panes/tickets";
@@ -729,6 +728,13 @@ function TraceBtn({ id }: { id: string }) {
 
 const WHY_TITLE: Readonly<Record<NewIssueView["disposition"], string>> = { triage: "Why it waits", routed: "Where its work is", closed: "Closed", dismissed: "Dismissed" };
 
+interface PreparedRelaunch {
+  id: string;
+  target: string;
+  nodeId: string | null;
+  stoppedWhy: string | null;
+}
+
 function NewBody({ i, env }: { i: NewIssueView; env: Env }) {
   const L = newLabels(i);
   const st = statusOf(i);
@@ -738,7 +744,38 @@ function NewBody({ i, env }: { i: NewIssueView; env: Env }) {
   const who = i.threadTitle || "an unknown thread";
   const disposition = i.dismissed ? "dismissed" : i.disposition;
   const launching = env.issueBusy.includes(actKey(i.id, "launch"));
-  const launchRef = useOptionalComposer()?.launchRef;
+  const [prep, setPrep] = useState<PreparedRelaunch | null>(null);
+  const relaunchBtn = useRef<HTMLButtonElement>(null);
+  const confirmBtn = useRef<HTMLButtonElement>(null);
+  const nodeId = i.github?.nodeId ?? null;
+  const activePrep = prep && prep.id === i.id ? prep : null;
+  const liveValid =
+    activePrep !== null &&
+    L.canRelaunch &&
+    L.relaunchTarget === activePrep.target &&
+    nodeId === activePrep.nodeId;
+  const liveStopWhy =
+    activePrep === null || liveValid
+      ? null
+      : disposition === "closed"
+        ? `${activePrep.target} was confirmed closed on GitHub.`
+        : disposition === "dismissed"
+          ? `${activePrep.target} was dismissed.`
+          : disposition === "routed"
+            ? `${activePrep.target} is already covered by active work.`
+            : nodeId !== activePrep.nodeId
+              ? `${activePrep.target} no longer matches the verified GitHub issue identity.`
+              : L.relaunchTarget !== activePrep.target
+                ? `The verified target changed from ${activePrep.target} to ${L.relaunchTarget ?? "unknown"}.`
+                : (L.relaunchBlocked ?? "GitHub no longer confirms a current open state.");
+  const prepStopWhy = activePrep?.stoppedWhy ?? liveStopWhy;
+  const prepValid = activePrep !== null && !prepStopWhy;
+  const prepStopped = activePrep !== null && prepStopWhy !== null;
+  useEffect(() => {
+    if (activePrep && !activePrep.stoppedWhy && liveStopWhy) {
+      setPrep((prev) => (prev && prev.id === activePrep.id ? { ...prev, stoppedWhy: liveStopWhy } : prev));
+    }
+  }, [activePrep, liveStopWhy]);
   const ghState = i.github?.state ?? "unknown";
   const ghParts: ReactNode[] = [
     `GitHub: ${ghState}`,
@@ -778,26 +815,88 @@ function NewBody({ i, env }: { i: NewIssueView; env: Env }) {
             {launching ? "Launching..." : L.launch}
           </Btn>
         ) : null}
-        {L.canRelaunch && L.relaunchTarget && launchRef ? (
-          <Btn
-            label={`Relaunch ${L.relaunchTarget} in Launch`}
-            title={`Open Launch with explicit target ${L.relaunchTarget}`}
-            onClick={() => launchRef(L.relaunchTarget!, null)}
+        {L.canRelaunch && L.relaunchTarget ? (
+          <button
+            ref={relaunchBtn}
+            type="button"
+            className="insp-btn"
+            aria-expanded={prepValid}
+            aria-label={`Relaunch ${L.relaunchTarget}`}
+            title={`Confirm relaunch for explicit target ${L.relaunchTarget}`}
+            onClick={() => {
+              if (!L.canRelaunch || !L.relaunchTarget) return;
+              if (prepValid) {
+                setPrep(null);
+              } else {
+                setPrep({ id: i.id, target: L.relaunchTarget, nodeId, stoppedWhy: null });
+                requestAnimationFrame(() => confirmBtn.current?.focus());
+              }
+            }}
           >
             Relaunch…
-          </Btn>
+          </button>
         ) : null}
         <Btn label={L.flipSaid} busy={env.issueBusy.includes(actKey(i.id, L.flipStep))} onClick={() => env.issue(i, L.flipStep, L.flipSaid)}>
           {L.flip}
         </Btn>
       </div>
+      {prepValid ? (
+        <div className="insp-relaunch" role="region" aria-label={`Confirm relaunch of ${activePrep.target}`}>
+          <p className="insp-meta">
+            Relaunch verified open issue <span className="insp-chip">{activePrep.target}</span> as a new ticket?
+            {activePrep.nodeId ? " GitHub issue identity is rechecked before dispatch." : ""}
+          </p>
+          <div className="insp-acts">
+            <button
+              ref={confirmBtn}
+              type="button"
+              className="insp-btn insp-primary"
+              aria-disabled={launching || undefined}
+              aria-busy={launching || undefined}
+              onClick={() => {
+                if (launching || !prepValid || !L.canRelaunch || L.relaunchTarget !== activePrep.target) return;
+                env.issue(i, "launch", `Relaunch ${activePrep.target}`);
+              }}
+            >
+              {launching ? "Relaunching..." : `Confirm relaunch ${activePrep.target}`}
+            </button>
+            <button
+              type="button"
+              className="insp-btn"
+              disabled={launching}
+              onClick={(e) => {
+                (relaunchBtn.current ?? e.currentTarget.closest<HTMLElement>(".insp")?.querySelector<HTMLElement>("h2"))?.focus();
+                setPrep(null);
+              }}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : prepStopped ? (
+        <div className="insp-relaunch insp-relaunch-stopped" role="status">
+          <p className="insp-meta">Relaunch stopped: {prepStopWhy}</p>
+          <div className="insp-acts">
+            <button
+              type="button"
+              className="insp-btn"
+              onClick={(e) => {
+                (relaunchBtn.current ?? e.currentTarget.closest<HTMLElement>(".insp")?.querySelector<HTMLElement>("h2"))?.focus();
+                setPrep(null);
+              }}
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      ) : null}
       {i.why || i.github ? (
         <Sec uid={env.uid} name="why" title={WHY_TITLE[disposition]}>
           {i.why ? <p className="insp-meta">{i.why}</p> : null}
           {!i.dismissed ? <Meta parts={ghParts} /> : null}
           {L.canRelaunch && L.relaunchTarget ? (
             <p className="insp-meta">
-              Verified open on GitHub as <span className="insp-chip">{L.relaunchTarget}</span>. Relaunch opens Launch with that explicit target.
+              Verified open on GitHub as <span className="insp-chip">{L.relaunchTarget}</span>. Relaunch starts a new ticket for that explicit target after confirmation.
             </p>
           ) : L.relaunchBlocked ? (
             <p className="insp-meta">{L.relaunchBlocked}</p>
@@ -808,7 +907,7 @@ function NewBody({ i, env }: { i: NewIssueView; env: Env }) {
         <Sec uid={env.uid} name="cover" title={disposition === "routed" ? "Covered by" : "Previous coverage"} n={covers.length}>
           <ul className="insp-list insp-cover">
             {covers.map((c) => (
-              <li key={`${c.kind}:${c.thread}`} className="insp-w">
+              <li key={`${c.kind}:${c.thread}:${coverPr(c)?.number ?? ""}`} className="insp-w">
                 <CoverBadge c={c} label={i.label} />
                 <span className="insp-meta">{coverOf(c)?.said}</span>
               </li>
