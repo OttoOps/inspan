@@ -205,6 +205,7 @@ impl Wf {
         if let Some(c) = at.caller {
             self.store.pr_event_mark(&at.out.repo, at.out.pr, &format!("merged:{commit}"), c, &self.now())?;
         }
+        self.store.merge_seen(&at.out.repo, at.out.pr, &self.now(), None, at.caller.as_slice())?;
         Ok(())
     }
 

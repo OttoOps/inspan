@@ -1,5 +1,6 @@
 import type { BoardLayouts } from "../api/generated/BoardLayouts";
 import type { BoardState } from "../api/generated/BoardState";
+import type { DispatchHistory } from "../api/generated/DispatchHistory";
 import type { FlowView } from "../api/generated/FlowView";
 import type { NewIssueView } from "../api/generated/NewIssueView";
 import type { PlacedCard } from "../api/generated/PlacedCard";
@@ -71,6 +72,25 @@ export function boardState(overrides: Partial<BoardState> = {}): BoardState {
     },
     routing: null,
     themeSessions: [],
+    history: dispatchHistory(),
+    ...overrides,
+  };
+}
+
+export function dispatchHistory(overrides: Partial<DispatchHistory> = {}): DispatchHistory {
+  return {
+    status: "complete",
+    windowMins: 60,
+    from: "2026-12-01T09:00:00Z",
+    asOf: "2026-12-01T10:00:00Z",
+    recordedSince: "2026-12-01T08:00:00Z",
+    observedThrough: "2026-12-01T09:58:00Z",
+    gaps: [],
+    merges: { total: 0, shown: 0 },
+    starts: { total: 0, shown: 0 },
+    truncated: false,
+    events: [],
+    error: null,
     ...overrides,
   };
 }

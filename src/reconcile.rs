@@ -377,6 +377,7 @@ impl Wf {
             return Ok(Some(Vec::new()));
         }
         self.store.meta_set(LAST_CHECK, &self.now())?;
+        self.store.history_started(&self.now())?;
         self.learn_card_prs()?;
         let mut failed = Vec::new();
         match self.learn_closing_prs().await {
@@ -1018,6 +1019,10 @@ impl Wf {
             format!("{} was closed on {forge} without merging, {when}. {}", t.label(), t.url(&*self.host))
         };
         let targets: Vec<&str> = live_tickets.iter().filter(|(_, s)| later(&end, s)).map(|(x, _)| x.as_str()).collect();
+        if merged && later(&end, since) {
+            let named: Vec<&str> = targets.iter().copied().chain(code.as_ref().map(|c| c.ticket.as_str())).collect();
+            self.store.merge_seen(&t.repo, t.number, &self.now(), o.ended.as_deref(), &named)?;
+        }
         if !later(&end, since) {
             self.reach.hit(if merged {
                 ReachPoint::MergeEventPredatesTracking

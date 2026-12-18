@@ -106,6 +106,11 @@ CREATE TABLE IF NOT EXISTS slot_resolutions (
 CREATE TABLE IF NOT EXISTS pr_events (
   repo TEXT NOT NULL, pr INTEGER NOT NULL, event TEXT NOT NULL, ticket TEXT NOT NULL, at TEXT NOT NULL,
   PRIMARY KEY (repo, pr, event, ticket));
+CREATE TABLE IF NOT EXISTS merges_seen (
+  repo TEXT NOT NULL, pr INTEGER NOT NULL, observed_at TEXT NOT NULL, merged_at TEXT,
+  tickets TEXT NOT NULL DEFAULT '[]', PRIMARY KEY (repo, pr));
+CREATE INDEX IF NOT EXISTS merges_seen_at ON merges_seen (observed_at);
+CREATE INDEX IF NOT EXISTS links_opened ON links (parent, json_extract(data, '$.opened'));
 CREATE TABLE IF NOT EXISTS pairing_tokens (
   token_hash TEXT PRIMARY KEY, label TEXT, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, used_at TEXT);
 CREATE INDEX IF NOT EXISTS pairing_tokens_expires ON pairing_tokens (expires_at);
@@ -1052,6 +1057,29 @@ pub struct PrSeen {
     pub rev: u64,
 }
 
+const MERGES_BACKFILLED: &str = "merges_seen_backfilled";
+pub const HISTORY_SINCE: &str = "history_since";
+const MERGE_TICKETS: usize = 8;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MergeSeen {
+    pub repo: String,
+    pub pr: u64,
+    pub observed_at: String,
+    pub merged_at: Option<String>,
+    pub tickets: Vec<String>,
+}
+
+#[derive(Debug, Default)]
+pub struct HistoryRead {
+    pub merges: Vec<MergeSeen>,
+    pub merge_total: usize,
+    pub starts: Vec<Link>,
+    pub start_total: usize,
+    pub tickets: BTreeMap<String, Link>,
+    pub recorded_since: Option<String>,
+}
+
 pub struct Tell<'a> {
     pub from: &'a str,
     pub to: &'a str,
@@ -1690,12 +1718,35 @@ impl Store {
                 conn.execute_batch(&format!("ALTER TABLE asks ADD COLUMN {column} TEXT"))?;
             }
         }
+        Self::backfill_merges_seen(conn)?;
         conn.execute(
             "UPDATE pending SET data = json_set(data, '$.launchId', ?1 || lower(hex(randomblob(12))))
              WHERE json_extract(data, '$.launchId') IS NULL",
             [LEGACY_LAUNCH_ID],
         )?;
         Self::upgrade_escalate_cards(conn)
+    }
+
+    fn backfill_merges_seen(conn: &Connection) -> Result<()> {
+        let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+        let done: Option<String> =
+            tx.query_row("SELECT value FROM meta WHERE key = ?1", [MERGES_BACKFILLED], |r| r.get(0)).optional()?;
+        if done.is_none() {
+            tx.execute(
+                "INSERT INTO merges_seen (repo, pr, observed_at, merged_at, tickets)
+                 SELECT lower(repo), pr, MIN(at),
+                        MIN(CASE WHEN substr(event, 8) GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T*Z'
+                                 THEN substr(event, 8) END),
+                        json_group_array(DISTINCT ticket) FILTER (WHERE ticket <> ?1)
+                 FROM pr_events WHERE event LIKE 'merged:%'
+                 GROUP BY lower(repo), pr
+                 ON CONFLICT (repo, pr) DO NOTHING",
+                [crate::board::BOARD],
+            )?;
+            tx.execute("INSERT INTO meta (key, value) VALUES (?1, '1')", [MERGES_BACKFILLED])?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     fn upgrade_escalate_cards(conn: &Connection) -> Result<()> {
@@ -3936,6 +3987,119 @@ impl Store {
     pub fn pr_merge_commits(&self, repo: &str, pr: u64) -> Result<Vec<String>> {
         let sql = "SELECT substr(event, 8) FROM pr_events WHERE repo = ?1 AND pr = ?2 AND event LIKE 'merged:%' ORDER BY rowid";
         self.with(|c| c.prepare(sql)?.query_map(params![repo, pr as i64], |r| r.get(0))?.collect())
+    }
+
+    pub fn merge_seen(
+        &self,
+        repo: &str,
+        pr: u64,
+        observed_at: &str,
+        merged_at: Option<&str>,
+        tickets: &[&str],
+    ) -> Result<()> {
+        let repo = repo.to_ascii_lowercase();
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let old: Option<(String, Option<String>, String)> = tx
+            .query_row(
+                "SELECT observed_at, merged_at, tickets FROM merges_seen WHERE repo = ?1 AND pr = ?2",
+                params![repo, pr as i64],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        let mut held: Vec<String> = old.as_ref().map_or(Ok(Vec::new()), |o| serde_json::from_str(&o.2))?;
+        for t in tickets.iter().filter(|t| **t != crate::board::BOARD && !t.is_empty()) {
+            if held.len() < MERGE_TICKETS && !held.iter().any(|h| h == t) {
+                held.push((*t).to_string());
+            }
+        }
+        let observed = match &old {
+            Some((was, _, _)) if was.as_str() <= observed_at => was.clone(),
+            _ => observed_at.to_string(),
+        };
+        let merged = old.as_ref().and_then(|o| o.1.clone()).or_else(|| merged_at.map(String::from));
+        tx.execute(
+            "INSERT INTO merges_seen (repo, pr, observed_at, merged_at, tickets) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT (repo, pr) DO UPDATE SET observed_at = excluded.observed_at,
+               merged_at = excluded.merged_at, tickets = excluded.tickets",
+            params![repo, pr as i64, observed, merged, serde_json::to_string(&held)?],
+        )?;
+        self.commit(tx)
+    }
+
+    pub fn history_started(&self, at: &str) -> Result<()> {
+        self.with(|c| {
+            c.execute("INSERT OR IGNORE INTO meta (key, value) VALUES (?1, ?2)", params![HISTORY_SINCE, at])
+        })?;
+        Ok(())
+    }
+
+    pub fn dispatch_history(&self, from: &str, to: &str, cap: usize) -> Result<HistoryRead> {
+        let board = crate::board::BOARD;
+        let (merges, merge_total, start_raws, start_total, since, refs) = self.with(|c| {
+            let mut st = c.prepare(
+                "SELECT repo, pr, observed_at, merged_at, tickets FROM merges_seen
+                 WHERE observed_at >= ?1 AND observed_at <= ?2
+                 ORDER BY observed_at DESC, repo, pr LIMIT ?3",
+            )?;
+            let merges: Vec<(String, i64, String, Option<String>, String)> = st
+                .query_map(params![from, to, cap as i64], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+                })?
+                .collect::<rusqlite::Result<_>>()?;
+            let merge_total: i64 = c.query_row(
+                "SELECT COUNT(*) FROM merges_seen WHERE observed_at >= ?1 AND observed_at <= ?2",
+                params![from, to],
+                |r| r.get(0),
+            )?;
+            let mut st = c.prepare(
+                "SELECT data FROM links WHERE parent = ?1
+                   AND json_extract(data, '$.opened') >= ?2 AND json_extract(data, '$.opened') <= ?3
+                 ORDER BY json_extract(data, '$.opened') DESC, child LIMIT ?4",
+            )?;
+            let starts: Vec<String> =
+                st.query_map(params![board, from, to, cap as i64], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+            let start_total: i64 = c.query_row(
+                "SELECT COUNT(*) FROM links WHERE parent = ?1
+                   AND json_extract(data, '$.opened') >= ?2 AND json_extract(data, '$.opened') <= ?3",
+                params![board, from, to],
+                |r| r.get(0),
+            )?;
+            let since: Option<String> =
+                c.query_row("SELECT value FROM meta WHERE key = ?1", [HISTORY_SINCE], |r| r.get(0)).optional()?;
+            let mut refs = Vec::new();
+            let mut st = c.prepare("SELECT data FROM links WHERE child = ?1")?;
+            for (.., tickets) in &merges {
+                for t in serde_json::from_str::<Vec<String>>(tickets).unwrap_or_default() {
+                    if let Some(raw) = st.query_row([&t], |r| r.get::<_, String>(0)).optional()? {
+                        refs.push(raw);
+                    }
+                }
+            }
+            Ok((merges, merge_total, starts, start_total, since, refs))
+        })?;
+        let merges = merges
+            .into_iter()
+            .map(|(repo, pr, observed_at, merged_at, tickets)| {
+                Ok(MergeSeen {
+                    repo,
+                    pr: pr as u64,
+                    observed_at,
+                    merged_at,
+                    tickets: serde_json::from_str(&tickets)
+                        .with_context(|| format!("merges_seen tickets for #{pr} are not a JSON list"))?,
+                })
+            })
+            .collect::<Result<_>>()?;
+        let tickets = Self::decode_links(refs)?.into_iter().map(|l| (l.child.clone(), l)).collect();
+        Ok(HistoryRead {
+            merges,
+            merge_total: merge_total as usize,
+            starts: Self::decode_links(start_raws)?,
+            start_total: start_total as usize,
+            tickets,
+            recorded_since: since,
+        })
     }
 
     pub fn pr_event_mark(&self, repo: &str, pr: u64, event: &str, ticket: &str, at: &str) -> Result<bool> {
@@ -8957,6 +9121,47 @@ mod tests {
         assert_eq!(racer.join().unwrap(), held);
         let rows: i64 = holder.lock().query_row("SELECT count(*) FROM messages", [], |r| r.get(0)).unwrap();
         assert_eq!(rows, 1);
+    }
+
+    #[test]
+    fn an_upgrade_backfills_merge_observations_from_pr_events_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let mark = |repo: &str, pr: u64, event: &str, ticket: &str, at: &str| {
+            store.pr_event_mark(repo, pr, event, ticket, at).unwrap();
+        };
+        mark("Acme/Widgets", 7, "merged:abc", "mcp:t1", "2026-11-17T12:05:00Z");
+        mark("acme/widgets", 7, "merged:abc", crate::board::BOARD, "2026-11-17T12:01:00Z");
+        mark("acme/widgets", 8, "merged:2026-11-17T11:59:00Z", "mcp:t2", "2026-11-17T12:02:00Z");
+        mark("acme/widgets", 9, "closed:2026-11-17T12:00:00Z", "mcp:t3", "2026-11-17T12:03:00Z");
+        mark("acme/widgets", 10, "merged-in-code", "mcp:t4", "2026-11-17T12:04:00Z");
+        store
+            .lock()
+            .execute_batch("DELETE FROM merges_seen; DELETE FROM meta WHERE key = 'merges_seen_backfilled';")
+            .unwrap();
+        drop(store);
+
+        let reopened = Store::open(dir.path()).unwrap();
+        reopened.lock().execute("UPDATE pr_events SET at = '2026-11-17T11:00:00Z'", []).unwrap();
+        drop(reopened);
+        let again = Store::open(dir.path()).unwrap();
+        let read = again.dispatch_history("2026-11-17T11:30:00Z", "2026-11-17T13:00:00Z", 10).unwrap();
+
+        assert_eq!(read.merge_total, 2);
+        let seen = |pr: u64, observed: &str, merged: Option<&str>, ticket: &str| MergeSeen {
+            repo: "acme/widgets".into(),
+            pr,
+            observed_at: observed.into(),
+            merged_at: merged.map(String::from),
+            tickets: vec![ticket.into()],
+        };
+        assert_eq!(
+            read.merges,
+            vec![
+                seen(8, "2026-11-17T12:02:00Z", Some("2026-11-17T11:59:00Z"), "mcp:t2"),
+                seen(7, "2026-11-17T12:01:00Z", None, "mcp:t1"),
+            ]
+        );
     }
 
     #[test]

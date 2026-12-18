@@ -2321,6 +2321,7 @@ pub struct BoardState {
     pub service: ServiceView,
     pub routing: Value,
     pub theme_sessions: Vec<crate::board_theme_sessions::ThemeSession>,
+    pub history: crate::dispatch_history::DispatchHistory,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -2889,7 +2890,7 @@ impl Wf {
         (json!(repo), project)
     }
 
-    fn place_of(&self, thread: &str) -> (Value, Value) {
+    pub(crate) fn place_of(&self, thread: &str) -> (Value, Value) {
         let ln = self.store.link_get(thread).ok().flatten();
         let live = self.live_of(thread).unwrap_or(Value::Null);
         self.place(ln.as_ref().and_then(|l| l.project.as_deref()), &live)
@@ -9738,6 +9739,7 @@ impl Wf {
             service: self.service_state(),
             routing: self.routing_view(),
             theme_sessions: self.theme_sessions()?,
+            history: self.dispatch_history(),
         })
     }
 

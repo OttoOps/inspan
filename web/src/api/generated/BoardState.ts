@@ -2,6 +2,7 @@
 import type { BoardContext } from "./BoardContext";
 import type { Capacity } from "./Capacity";
 import type { CauseGroup } from "./CauseGroup";
+import type { DispatchHistory } from "./DispatchHistory";
 import type { NewIssueView } from "./NewIssueView";
 import type { PlacedCard } from "./PlacedCard";
 import type { ServiceView } from "./ServiceView";
@@ -10,4 +11,4 @@ import type { StateCounts } from "./StateCounts";
 import type { ThemeSession } from "./ThemeSession";
 import type { JsonValue } from "./serde_json/JsonValue";
 
-export type BoardState = { rev: number, cards: Array<PlacedCard>, causes: Array<CauseGroup>, tree: Array<JsonValue>, feed: Array<JsonValue>, asks: Array<JsonValue>, settled: Settled, contexts: Array<BoardContext>, newIssues: Array<NewIssueView>, dismissedIssues: Array<NewIssueView>, loosePrs: Array<JsonValue>, flow: boolean, flowTriage: JsonValue, counts: StateCounts, flowMaxTickets: number | null, maxTicketsTotal: number, maxActiveWork: number, openTickets: number, capacity: Capacity, stallThresholdMins: number, service: ServiceView, routing: JsonValue, themeSessions: Array<ThemeSession>, };
+export type BoardState = { rev: number, cards: Array<PlacedCard>, causes: Array<CauseGroup>, tree: Array<JsonValue>, feed: Array<JsonValue>, asks: Array<JsonValue>, settled: Settled, contexts: Array<BoardContext>, newIssues: Array<NewIssueView>, dismissedIssues: Array<NewIssueView>, loosePrs: Array<JsonValue>, flow: boolean, flowTriage: JsonValue, counts: StateCounts, flowMaxTickets: number | null, maxTicketsTotal: number, maxActiveWork: number, openTickets: number, capacity: Capacity, stallThresholdMins: number, service: ServiceView, routing: JsonValue, themeSessions: Array<ThemeSession>, history: DispatchHistory, };
