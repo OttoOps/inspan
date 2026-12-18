@@ -141,7 +141,7 @@ parent and a child, and the service keeps every link and message in its store.
   brief may give it with no `format`. With it,
   the service merges the PR on the board's answer to its merge card
   ([The board's merge answer](#the-boards-merge-answer)).
-- `wf.send({kind, body, ask?, cause?, gate?, wake?, options?, readyAt?, readyWhen?})`, kinds `note | event | gate |
+- `wf.send({kind, body, ask?, cause?, gate?, wake?, options?, readyAt?, readyWhen?, plan?})`, kinds `note | event | gate |
   blocker | report | handoff | closed`, to the caller's parent. Returns
   `{handle, delivery}`: `noted`, `sent`, `queued` (the parent is mid-turn, or
   delivery failed; the watcher retries), or `board` when the parent is the
@@ -159,6 +159,12 @@ parent and a child, and the service keeps every link and message in its store.
   board card's buttons in place of the ones parsed from the body. The limits
   and the parsing rules are in [Reply buttons](board.md#reply-buttons). A bad
   entry fails the send. A thread parent gets only the body.
+- `plan`, on a `gate` only, is a plan id from [`wf.split`](#wfsplit) that
+  this ticket made. It binds the plan to the gate: the board shows it in the
+  card's Full message and in the ticket's drawer, and a thread parent gets
+  it written out under the body. A later message from the thread does not
+  change it. Any other kind, an unknown id, or another ticket's plan fails
+  the send.
 - `ask`, on a `blocker` only, is the decision as one question of 1 to 300
   characters on one line, with the choices named. inspan stores and sends
   the blocker with `**ACTION NEEDED:** <ask>` as its first line, then a
@@ -672,6 +678,63 @@ async () => {
   return wf.picked({ pick: p.pick, thread: r.threadId });
 }
 ```
+
+### wf.split
+
+`wf.split({ prs, settings, approval, repo? })` resolves a ticket's PR split
+for its approval gate and stores it as a plan. Every model and setting comes
+from the workflow data, the same that `wf.slot` resolves, and no pool
+member is picked.
+
+- `prs` lists 1 to 20 PRs in merge order, each `{ title, branch, scope,
+  acceptance, subIssue?, dependsOn?, profile?, files?, passes? }`. `profile`
+  names the PR's [work profile](config.md#work-profiles), else the ticket's
+  link profile or a route that `files` matches applies. An unknown profile
+  falls back to the base slots and adds a warning. `files` also filters the
+  delivery stages. `passes` is the PR's own `Passes:` line.
+- `settings` takes `tracker`, `mergeMethod`, `checks` and `commits`, and
+  optionally `prFormat`, `identity` and `inProgressLabel`. Each is a string,
+  or `{ value, inferred: true }` for one the ticket inferred.
+- `approval` lists what approval writes or starts. The plan adds the first
+  launch, `starts PR 1 of N: <title>`.
+
+It returns `{ id, markdown, plan }`. Pass `id` as `plan` on the approval
+gate's `wf.send`, and show `markdown` in the thread. The plan holds:
+
+- `prs`, numbered in merge order, each with its planned `worker` and
+  `reviewer`, `review` skill, `passes`, publishing passes, and `differs`,
+  which names what is not the same for every PR.
+- `lead`, the ticket's own running model, effort and instance, read from T3.
+- `worker` and `reviewer`, set when every PR shares them, else `null`.
+- Each model's `state` (`running`, `planned`, `deferred`, `unavailable` or
+  `none`), `model`, `effort`, `instance`, exact `pool`, and `source`: what
+  selected it, such as `one-off request (this launch only)`,
+  `profile docs (named for this PR)`, `repo setting (.inspan.json)`,
+  `user setting` or `default`. `fallback` says why a choice was not
+  applied, `warning` flags a reviewer that may share the worker's model
+  family, and `detail` says who picks a deferred choice and when: the
+  review skill's own default, or a reviewer list that waits for the
+  worker's model family.
+- `settings`, labeled lines in a fixed order: Tracker, Merge method,
+  Delivery and gates, Checks, Passes, Review, Commits, then PR format,
+  Identity and In-progress label when given. `how` is `explicit`,
+  `inferred`, `default`, or the workflow config layer it came from.
+- `approval`, `warnings`, and `launches`.
+
+`wf.split.launched({ plan, pr, thread, pick? })` checks a launched worker
+against the plan. It reads the thread's model, effort and instance from T3,
+and the pool pick (`pick`, else the one recorded for the thread) with its
+reason and every member it skipped, such as one held at its reserve. It
+stores the launch on the plan, where the board shows it under its PR, and
+returns `{ plan, pr, thread, link, model, effort, instance, pool, pick,
+skipped, differences, notes, asPlanned, line }`. `differences` names each
+way the launch differs from the plan; `line` is a one-line report for the
+thread and the board. Both name accounts and instances: keep them out of
+issue and PR comments. A plan of another ticket, a PR number outside the
+plan, or a pick that launched another thread fails.
+
+The board serves the plan at `GET /api/plans/<id>`, redacted as its
+state is.
 
 ### wf.pr
 
