@@ -234,7 +234,7 @@ export function PrsInProgress() {
   const [menuOn, menu] = useRowMenu(".pr-row", prMenu);
   const jump = useAskJump(setSaid);
   const hold = usePaneHold<HTMLDivElement, HTMLDivElement, HTMLElement>(false);
-  const { slot, extra, newsRef } = useSlotRoom(pane, hold.held);
+  const { slot, extra, below, newsRef } = useSlotRoom(pane, hold.held);
   const holdRef = hold.body.ref;
   const chromeRef = hold.also.ref;
   const paneRef = useCallback(
@@ -391,6 +391,7 @@ export function PrsInProgress() {
       data-fit=""
       data-filter={mode}
       data-short={short ? "" : undefined}
+      data-news-below={below ? "" : undefined}
       onFocus={track}
       onBlur={untrack}
       onPointerEnter={onPointerEnter}

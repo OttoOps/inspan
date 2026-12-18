@@ -80,8 +80,10 @@ test("every border resizes with the mouse", async ({ page }) => {
 });
 
 test("borders clamp at the panes' bounds", async ({ page }) => {
-  await drag(page, page.getByRole("separator", { name: INIT_ROW }), 0, 400);
-  expect((await box(pane(page, "initiatives"))).height).toBeLessThanOrEqual(320);
+  const needs = await box(pane(page, "needs"));
+  await drag(page, page.getByRole("separator", { name: INIT_ROW }), 0, 900);
+  expect((await box(page.locator(".dv-groupview").filter({ has: pane(page, "issues") }))).height).toBeCloseTo(120, 0);
+  expect((await box(pane(page, "needs"))).height).toBeCloseTo(needs.height, 0);
   await drag(page, page.getByRole("separator", { name: ISSUES_PRS }), 2000, 0);
   expect((await box(pane(page, "prs"))).width).toBeGreaterThanOrEqual(150);
 });
@@ -169,12 +171,13 @@ test("a pane maximizes in place and Esc restores it with its scroll kept", async
   await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBe(240);
 });
 
-test("a pane with a height cap fills the workbench when maximized", async ({ page }) => {
+test("Initiatives fills the workbench when maximized and gets its height back on Restore", async ({ page }) => {
   const dock = await box(page.locator(".bench-dock"));
+  const before = await box(pane(page, "initiatives"));
   await page.getByRole("button", { name: "Maximize Initiatives" }).click();
   expect((await box(pane(page, "initiatives"))).height).toBeGreaterThan(dock.height - 40);
   await page.keyboard.press("Escape");
-  expect((await box(pane(page, "initiatives"))).height).toBeLessThanOrEqual(320);
+  expect((await box(pane(page, "initiatives"))).height).toBeCloseTo(before.height, 0);
 });
 
 test("collapsing both panes of a row folds the row and returns its height", async ({ page }) => {
@@ -187,9 +190,10 @@ test("collapsing both panes of a row folds the row and returns its height", asyn
     await expect(pane(page, id)).toHaveAttribute("data-folded", "height");
     expect((await box(pane(page, id))).height).toBe(COLLAPSED_FRAME);
   }
-  const grown = (await box(pane(page, "needs"))).height;
-  expect(grown).toBeGreaterThan(needs.height + 20);
-  expect(grown + (await box(pane(page, "initiatives"))).height).toBeGreaterThan(needs.height + initiatives.height + prs.height - COLLAPSED_FRAME - 8);
+  const grown = (await box(pane(page, "initiatives"))).height;
+  expect(grown).toBeGreaterThan(initiatives.height + 20);
+  expect((await box(pane(page, "needs"))).height).toBeGreaterThanOrEqual(needs.height - 1);
+  expect(grown + (await box(pane(page, "needs"))).height).toBeGreaterThan(needs.height + initiatives.height + prs.height - COLLAPSED_FRAME - 8);
   expect((await box(pane(page, "needs"))).width).toBeCloseTo(needs.width, 0);
 
   await page.getByRole("button", { name: "Expand PRs in progress" }).click();

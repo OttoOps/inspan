@@ -236,15 +236,14 @@ describe("Workbench", () => {
     expect(screen.getByRole("button", { name: "Collapse PRs in progress" })).toBeEnabled();
   });
 
-  it("never leaves only a height-capped pane open", async () => {
+  it("lets Initiatives take the whole height and keeps it as the last open pane", async () => {
     const user = userEvent.setup();
     renderWorkbench();
     await user.click(screen.getByRole("button", { name: "Collapse Needs you" }));
     await user.click(screen.getByRole("button", { name: "Collapse Issues in progress" }));
-    expect(screen.getByRole("button", { name: "Collapse PRs in progress" })).toBeDisabled();
-    await user.click(screen.getByRole("button", { name: "Expand Needs you" }));
     await user.click(screen.getByRole("button", { name: "Collapse PRs in progress" }));
-    expect(screen.getByRole("button", { name: "Collapse Needs you" })).toBeDisabled();
+    expect(pane("prs")).toHaveAttribute("data-folded", "height");
+    expect(screen.getByRole("button", { name: "Collapse Initiatives" })).toBeDisabled();
   });
 
   it("maximizes a pane and restores it on Esc", async () => {

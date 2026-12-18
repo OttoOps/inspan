@@ -162,3 +162,73 @@ test("keeps a retitled row's height while Issues in progress holds and its scrol
   expect((await geom()).w).toBeGreaterThan(dims.w);
   expect((await below.boundingBox())?.y).toBe(before?.y);
 });
+
+const LISTS = [
+  { id: "issues", title: "Issues in progress", list: ".ix-list", row: ".ix-row", news: ".ix-new", focus: ".ix-t" },
+  { id: "prs", title: "PRs in progress", list: ".pr-list", row: ".pr-row", news: ".pr-new", focus: ".pr-t" },
+] as const;
+
+function gap(list: Element): number {
+  const body = list.closest(".pane-body")!;
+  const pad = parseFloat(getComputedStyle(body).paddingBottom);
+  return body.getBoundingClientRect().bottom - pad - list.getBoundingClientRect().bottom;
+}
+
+for (const l of LISTS) {
+  test(`the ${l.id} list fills its pane with no held updates`, async ({ page }) => {
+    await page.setViewportSize({ width: 1400, height: 900 });
+    const first = { ...boardState(), tree: Array.from({ length: 18 }, (_, i) => item(i + 10)) };
+    await liveStream(page, first);
+    await serveBoard(page, first);
+    await page.goto("./");
+    const list = pane(page, l.id).locator(l.list);
+    const head = pane(page, l.id).locator(".ix-hd").first();
+    if (l.id === "issues" && (await head.getAttribute("aria-expanded")) === "false") await head.click();
+    await expect(list.locator(l.row).nth(6)).toBeVisible();
+    await page.mouse.move(0, 0);
+    await frames(page, 5);
+    expect(await list.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+    expect(await list.evaluate(gap)).toBeLessThanOrEqual(1);
+  });
+
+  test(`held updates in the ${l.id} list show in its title bar without moving rows, scroll or focus`, async ({ page }) => {
+    await page.setViewportSize({ width: 1400, height: 900 });
+    const first = { ...boardState(), tree: Array.from({ length: 18 }, (_, i) => item(i + 10)) };
+    const emit = await liveStream(page, first);
+    await serveBoard(page, first);
+    await page.goto("./");
+    const box = pane(page, l.id);
+    const list = box.locator(l.list);
+    const head = box.locator(".ix-hd").first();
+    if (l.id === "issues" && (await head.getAttribute("aria-expanded")) === "false") await head.click();
+    await expect(list.locator(l.row).nth(6)).toBeVisible();
+    await list.evaluate((el) => {
+      el.scrollTop = 40;
+    });
+    const row = list.locator(l.row).nth(4);
+    await row.locator(l.focus).first().focus();
+    await row.hover();
+    await frames(page, 5);
+    const before = { row: await row.boundingBox(), list: await list.boundingBox(), top: await list.evaluate((el) => el.scrollTop) };
+    expect(before.top).toBe(40);
+
+    await emit({ ...first, rev: 2, tree: [item(99), ...first.tree] });
+    const news = page.getByRole("button", { name: `Show 1 new in ${l.title}` });
+    await expect(news).toBeVisible();
+    await expect(box.locator(`.pane-slot ${l.news}`)).toHaveCount(1);
+    await frames(page, 5);
+    expect(await row.boundingBox()).toEqual(before.row);
+    expect(await list.boundingBox()).toEqual(before.list);
+    expect(await list.evaluate((el) => el.scrollTop)).toBe(40);
+    await expect(row.locator(l.focus).first()).toBeFocused();
+    expect(await list.evaluate(gap)).toBeLessThanOrEqual(1);
+
+    await news.click();
+    await expect(news).toHaveCount(0);
+    await expect(list.locator(`${l.row}[data-key*="99"]`)).toHaveCount(1);
+    await page.mouse.move(0, 0);
+    await frames(page, 5);
+    expect(await list.boundingBox()).toEqual(before.list);
+    expect(await list.evaluate(gap)).toBeLessThanOrEqual(1);
+  });
+}

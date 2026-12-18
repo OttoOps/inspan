@@ -166,9 +166,14 @@ pointer left on one only when it moves again. While
 the pointer or focus is in Needs you, it grows at once but shrinks only
 when the pointer and the focused control stay inside it. While
 a pane is folded or maximized, or while you edit the layout, the height
-stays as it is. Drag the line between two panes to resize them. Once you
+stays as it is. Drag the line between two panes to resize them. The panes
+on either side of the line trade height, and the next line moves only once
+the pane you drag toward reaches its minimum height, so you can drag
+Initiatives as tall as the panes below allow, well past the 168 px Stacked
+Dispatch picks for it. Once you
 resize, hide or show a pane, or open or save a preset of your own, Needs you
-keeps the height it has. **Reset** on Stacked Dispatch fits it again, and on
+and Initiatives keep the heights they have, through a reload, Maximize and
+Restore, and folding and expanding other panes. **Reset** on Stacked Dispatch fits it again, and on
 a preset you saved puts back its saved sizes. Triage fills the window as
 one pane, and Queue & Graph stacks its panels and scrolls as one page.
 Activity & Settled sets Activity and Finished side by side when the window
@@ -178,7 +183,9 @@ the view scrolls as one page.
 
 Each Dispatch pane has Collapse and Maximize buttons in its header, in both
 layouts. A folded pane shrinks to its header, which keeps its title and live
-count, and its neighbors take the room. The header gives each count once:
+count, and its neighbors take the room. In Stacked Dispatch, folding
+Issues in progress and PRs in progress gives their room to Initiatives and
+leaves Needs you as it was. The header gives each count once:
 its words add only what the count does not say, such as `2 need you`,
 `1 failed` or `2 merge gates`, and a pane with nothing to flag shows its
 count alone. Only the Needs you count fills amber, because it counts
@@ -1303,7 +1310,9 @@ heights alone. A group whose card resolves folds only after
 you leave the list. New tickets wait behind "Show N new" beside the group-by
 buttons in the title bar. The pane shortens its title to make room. If the
 button still won't fit, it appears below the list so the group-by buttons
-stay put. As in Needs you,
+stay put. The list runs to the bottom of the pane while the title bar has
+room for the button, and keeps a strip free below the list for it only when
+the button would have to appear there. As in Needs you,
 switching to another window or hiding the tab lets go of the pointer and
 focus left here, and in PRs in progress, Activity and Finished, until the pointer moves over
 the list again or you come back to the window. When a live update
