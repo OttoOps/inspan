@@ -866,11 +866,17 @@ impl Manager {
         self.status().await
     }
 
+    /// Deletes runtimes no record names. A worker may still run on one, so this runs only when this service's own
+    /// worker runs, or the worker lease shows no worker anywhere, and never deletes the runtime a worker here uses.
     fn sweep(&self, rec: &Record) {
         let keep = rec.runtime.as_ref().map(|r| r.dir.clone());
         let current = self.current().map(|j| j.view().id);
+        let running = self.runtime.running();
+        let lease = if running { None } else { self.worker_lease().ok().flatten() };
+        let free = running || lease.is_some();
         for name in managed(&self.root.join(RUNTIME), runtime_name).unwrap_or_default() {
-            if Some(&name) != keep.as_ref() && current.as_ref().is_none_or(|id| !name.ends_with(id.as_str())) {
+            let unused = Some(&name) != keep.as_ref() && !self.runtime.runs_on(&self.runtime_dir(&name));
+            if free && unused && current.as_ref().is_none_or(|id| !name.ends_with(id.as_str())) {
                 let _ = std::fs::remove_dir_all(self.runtime_dir(&name));
             }
         }
@@ -1383,7 +1389,7 @@ impl Manager {
                 remove_file(&self.root.join(DOWNLOADS).join(name))?;
             }
             for name in managed(&self.root.join(RUN), |n| launch_dir_pid(n).is_some())? {
-                clear_launch_dir(&self.root.join(RUN).join(name));
+                clear_launch_dir(&self.root.join(RUN), &name);
             }
             remove_file(&self.record_path())?;
             for dir in [MODELS, RUNTIME, STAGING, DOWNLOADS, RUN] {
@@ -1410,10 +1416,6 @@ impl crate::wf::Wf {
             *slot = Some(Arc::new(Manager::new(dir.join(FOLDER))));
         }
         slot.clone()
-    }
-
-    pub(crate) fn unridden_started(&self) -> Option<Arc<Manager>> {
-        self.unridden.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub fn unridden_installed(&self) -> Option<Installed> {

@@ -277,6 +277,8 @@ pub(crate) fn parse_gpus(out: &str) -> Vec<Gpu> {
 }
 
 const MEMORY_MARGIN: u64 = 1 << 30;
+const CONTEXT_BYTES: u64 = 256 * 1024;
+const DEFAULT_CONTEXT: u32 = 2048;
 
 /// The lowest memory limit, `memory.max` or `memory.high`, of inspan's cgroup and every cgroup above it, on Linux
 /// with cgroup v2. The worker runs in inspan's cgroup, so that limit is its limit too.
@@ -304,10 +306,12 @@ fn memory_limit() -> Option<u64> {
     None
 }
 
-/// Refuses a CPU start whose weights can't fit under inspan's memory limit with room to run.
-fn memory_refusal(limit: Option<u64>, model: &Path) -> Option<String> {
+/// Refuses a CPU start whose weights and context can't fit under inspan's memory limit with room to run. The
+/// context is counted at 256 KiB a token, a little over Unridden's figure of about 0.21 MiB for the 26B model.
+fn memory_refusal(limit: Option<u64>, model: &Path, context_tokens: u32) -> Option<String> {
     let limit = limit?;
-    let need = std::fs::metadata(model).ok()?.len().saturating_add(MEMORY_MARGIN);
+    let context = u64::from(context_tokens).saturating_mul(CONTEXT_BYTES);
+    let need = std::fs::metadata(model).ok()?.len().saturating_add(context).saturating_add(MEMORY_MARGIN);
     (limit < need).then(|| {
         format!(
             "the CPU worker needs about {} GiB of memory, and inspan runs under a {:.1} GiB limit, which the worker \
@@ -385,6 +389,8 @@ struct Process {
     stop: watch::Sender<bool>,
     exit: watch::Sender<Option<String>>,
     lease: Mutex<Option<std::fs::File>>,
+    dir: Arc<LaunchDir>,
+    timeout_secs: u64,
 }
 
 impl Process {
@@ -419,8 +425,7 @@ pub struct Runtime {
     ops: tokio::sync::Mutex<()>,
     serving: tokio::sync::Mutex<()>,
     launches: AtomicU64,
-    last_dir: Mutex<Option<PathBuf>>,
-    lingering: Mutex<Option<(u32, std::fs::File)>>,
+    last_dir: Mutex<Option<Arc<LaunchDir>>>,
     closing: std::sync::atomic::AtomicBool,
 }
 
@@ -455,21 +460,13 @@ impl Runtime {
     /// and no worker runs.
     pub(crate) fn forget_last_dir(&self) {
         if let Some(dir) = self.last_dir.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            clear_launch_dir(&dir);
+            dir.clear();
         }
     }
 
-    /// A process group a stop could not end, with the worker lease it still holds. It blocks the next start until
-    /// the group is gone.
-    fn lingers(&self) -> Option<u32> {
-        let mut slot = self.lingering.lock().unwrap_or_else(|e| e.into_inner());
-        match slot.as_ref() {
-            Some((group, _)) if group_has_others(*group) => Some(*group),
-            _ => {
-                *slot = None;
-                None
-            }
-        }
+    /// Whether this runtime's worker runs on the runtime at `path`.
+    pub(crate) fn runs_on(&self, path: &Path) -> bool {
+        self.snapshot().1.is_some_and(|p| p.runtime == path)
     }
 
     /// Holds off every start, stop and switch until the guard drops.
@@ -561,7 +558,7 @@ impl Manager {
                     m.runtime().stop_current(Phase::Idle).await;
                     m.launch(&cfg).await;
                 }
-                (Phase::Ready, Some(p)) if !backend_up(&p).await => {
+                (Phase::Ready, Some(p)) if !healthy(&p).await => {
                     m.runtime().stop_current(Phase::Idle).await;
                     m.launch(&cfg).await;
                 }
@@ -671,42 +668,37 @@ impl Manager {
             Err(why) => return Spawned::Refused(why),
         };
         if device == Device::Cpu
-            && let Some(why) = memory_refusal(memory_limit(), &spec.model_path)
+            && let Some(why) =
+                memory_refusal(memory_limit(), &spec.model_path, cfg.context_tokens.unwrap_or(DEFAULT_CONTEXT))
         {
             return Spawned::Refused(why);
-        }
-        if let Some(group) = self.runtime().lingers() {
-            return Spawned::Refused(format!(
-                "process group {group} from the last Unridden worker is still running after SIGKILL; inspan starts \
-                 no other worker until it exits"
-            ));
         }
         let lease = match self.worker_lease() {
             Ok(Some(lease)) => lease,
             Ok(None) => {
                 return Spawned::Refused(
-                    "another inspan service runs the Unridden worker from this folder, or is removing it".into(),
+                    "the Unridden worker lock on this folder is held: another inspan service runs a worker from it \
+                     or is removing it, or a process from the last worker has not exited"
+                        .into(),
                 );
             }
             Err(e) => return Spawned::Refused(format!("could not lock the Unridden worker: {e:#}")),
         };
         let launch_id = self.runtime().launches.fetch_add(1, Ordering::Relaxed) + 1;
-        let last = self.runtime().last_dir.lock().unwrap_or_else(|e| e.into_inner()).take();
-        if let Some(old) = last {
-            clear_launch_dir(&old);
-        }
-        let dir = match socket_dir(self.root(), launch_id) {
-            Ok(d) => d,
+        self.runtime().forget_last_dir();
+        let dir = match launch_dir(self.root(), launch_id) {
+            Ok(d) => Arc::new(d),
             Err(e) => return Spawned::Refused(format!("could not make the worker's socket folder: {e:#}")),
         };
         *self.runtime().last_dir.lock().unwrap_or_else(|e| e.into_inner()) = Some(dir.clone());
-        let socket = dir.join(SOCKET);
+        let socket = dir.path.join(SOCKET);
         let (argv, env) = command_line(&spec, &device, cfg, &socket);
-        let log = dir.join(LOG);
-        let child = match spawn(&argv, &env, &spec.runtime.join("source"), &log) {
+        let log = dir.path.join(LOG);
+        let spawned = dir.open_log().and_then(|out| spawn(&argv, &env, &spec.runtime.join("source"), out, &lease));
+        let child = match spawned {
             Ok(c) => c,
             Err(e) => {
-                clear_launch_dir(&dir);
+                dir.clear();
                 return Spawned::Refused(format!("could not run {}: {e}", argv[0]));
             }
         };
@@ -722,6 +714,8 @@ impl Manager {
             stop: watch::channel(false).0,
             exit: watch::channel(None).0,
             lease: Mutex::new(Some(lease)),
+            dir,
+            timeout_secs: cfg.timeout_secs,
         });
         tokio::spawn(supervise(self.clone(), process.clone(), child, log));
         Spawned::Started(process)
@@ -797,11 +791,15 @@ impl Manager {
             return Asked::refused(DecideError::unavailable("the local model is still starting"));
         };
         let kinds: BTreeMap<String, &'static str> = questions.iter().map(|(n, q)| (n.clone(), query_kind(q))).collect();
-        let body = match request_body(state, questions, &limits) {
+        let Ok(_serving) = self.runtime().serving.try_lock() else { return Asked::refused(DecideError::Busy) };
+        if tokio::time::Instant::now() >= deadline {
+            return Asked::refused(DecideError::Timeout);
+        }
+        let body = match request_body(&state, questions, &limits) {
             Ok(b) => b,
             Err(e) => return Asked::refused(e),
         };
-        let Ok(_serving) = self.runtime().serving.try_lock() else { return Asked::refused(DecideError::Busy) };
+        drop(state);
         if tokio::time::Instant::now() >= deadline {
             return Asked::refused(DecideError::Timeout);
         }
@@ -826,7 +824,7 @@ impl Manager {
                 Err(DecideError::Unavailable { reason })
             }
             Err(DecideError::Timeout) => {
-                let watch_until = began + Duration::from_secs(cfg.timeout_secs) + PROBE_DEADLINE;
+                let watch_until = began + Duration::from_secs(p.timeout_secs) + PROBE_DEADLINE;
                 tokio::spawn(self.clone().check_backend(p.clone(), watch_until));
                 Err(DecideError::Timeout)
             }
@@ -900,6 +898,13 @@ const BACKEND_DOWN: &str =
 async fn backend_up(p: &Process) -> bool {
     let health = tokio::time::timeout(PROBE_DEADLINE, http(&p.socket, "GET", "/health", None)).await;
     !matches!(health, Ok(Ok((status, _))) if status != 200)
+}
+
+/// Whether the worker answers its health check with 200. A Start from Settings replaces a worker that doesn't,
+/// whether its backend stopped or it can't be reached at all.
+async fn healthy(p: &Process) -> bool {
+    let health = tokio::time::timeout(PROBE_DEADLINE, http(&p.socket, "GET", "/health", None)).await;
+    matches!(health, Ok(Ok((200, _))))
 }
 
 fn runs(spec: &LaunchSpec, p: &Process) -> bool {
@@ -977,7 +982,7 @@ fn unsupported(detail: impl Into<String>) -> DecideError {
 /// Builds the v1 request and refuses, before anything is sent, a request the loaded model can't take. The
 /// details name counts and limits, never the request's text.
 fn request_body(
-    state: Value,
+    state: &Value,
     questions: BTreeMap<String, Query>,
     limits: &WorkerLimits,
 ) -> Result<Vec<u8>, DecideError> {
@@ -1030,7 +1035,7 @@ fn request_body(
     let questions: BTreeMap<String, Question> = questions.into_iter().map(|(n, q)| (n, Question::from(q))).collect();
     let cap = usize::try_from(limits.request_bytes).unwrap_or(usize::MAX);
     let mut body = Capped { bytes: Vec::new(), cap, over: false };
-    let request = json!({ "model": API_MODEL, "state": state, "questions": questions });
+    let request = Request { model: API_MODEL, state, questions: &questions };
     match serde_json::to_writer(&mut body, &request) {
         Ok(()) => Ok(body.bytes),
         Err(_) if body.over => {
@@ -1038,6 +1043,14 @@ fn request_body(
         }
         Err(_) => Err(unsupported("the request could not be written as JSON")),
     }
+}
+
+/// The v1 request, borrowing the state so it is written straight into the capped buffer and never copied.
+#[derive(Serialize)]
+struct Request<'a> {
+    model: &'static str,
+    state: &'a Value,
+    questions: &'a BTreeMap<String, Question>,
 }
 
 /// A buffer that refuses to grow past the worker's request limit, so an oversized state is never written out in
@@ -1161,7 +1174,7 @@ async fn ready(p: &Process, startup: Duration) -> Result<WorkerLimits, String> {
     };
     let (state, questions) = synthetic();
     let kinds: BTreeMap<String, &'static str> = questions.iter().map(|(n, q)| (n.clone(), query_kind(q))).collect();
-    let body = request_body(state, questions, &limits).map_err(|e| e.to_string())?;
+    let body = request_body(&state, questions, &limits).map_err(|e| e.to_string())?;
     let left = deadline.saturating_duration_since(Instant::now());
     let warm = tokio::time::timeout(left, http(&p.socket, "POST", "/v1/decisions?diagnostics=true", Some(&body))).await;
     match warm {
@@ -1215,31 +1228,141 @@ pub(crate) fn launch_dir_pid(name: &str) -> Option<u32> {
     (launch_ok && salt_ok).then_some(pid)
 }
 
-/// Removes what a launch put in its folder, the socket and the log, and then the folder if that left it empty. It
-/// touches only a real folder, not a link, that this user owns and nobody else can open, as every launch makes.
-pub(crate) fn clear_launch_dir(dir: &Path) {
-    if !launch_dir_owned(dir) {
-        return;
-    }
-    for name in [SOCKET, LOG] {
-        let _ = std::fs::remove_file(dir.join(name));
-    }
-    let _ = std::fs::remove_dir(dir);
+/// One launch's private folder, held open. Every file inspan makes or removes in it goes through the open folder
+/// and its open parent, so cleanup acts on the folder inspan made even when a path above it is later swapped for a
+/// link.
+pub(crate) struct LaunchDir {
+    path: PathBuf,
+    #[cfg(unix)]
+    parent: std::os::fd::OwnedFd,
+    #[cfg(unix)]
+    name: std::ffi::CString,
+    #[cfg(unix)]
+    dir: std::os::fd::OwnedFd,
 }
 
 #[cfg(unix)]
-fn launch_dir_owned(dir: &Path) -> bool {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    std::fs::symlink_metadata(dir).is_ok_and(|m| {
+fn last_error<T>(ok: bool, value: T) -> std::io::Result<T> {
+    if ok { Ok(value) } else { Err(std::io::Error::last_os_error()) }
+}
+
+#[cfg(unix)]
+fn c_name(name: &std::ffi::OsStr) -> std::io::Result<std::ffi::CString> {
+    use std::os::unix::ffi::OsStrExt;
+    std::ffi::CString::new(name.as_bytes()).map_err(std::io::Error::other)
+}
+
+/// Opens a folder, refusing a link in its last step. `at` is the folder `name` is relative to, or the working
+/// folder.
+#[cfg(unix)]
+fn open_dir(at: Option<&std::os::fd::OwnedFd>, name: &std::ffi::CStr) -> std::io::Result<std::os::fd::OwnedFd> {
+    use std::os::fd::{AsRawFd, FromRawFd};
+    let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    // SAFETY: `name` is a valid C string and `at` an open descriptor or AT_FDCWD; the call returns a new descriptor.
+    let fd = unsafe { libc::openat(at.map_or(libc::AT_FDCWD, |f| f.as_raw_fd()), name.as_ptr(), flags) };
+    // SAFETY: a non-negative result is a descriptor the kernel just opened for this call alone.
+    last_error(fd >= 0, fd).map(|fd| unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) })
+}
+
+#[cfg(unix)]
+impl LaunchDir {
+    fn create(parent: &Path, name: &str) -> std::io::Result<LaunchDir> {
+        use std::os::fd::AsRawFd;
+        let up = open_dir(None, &c_name(parent.as_os_str())?)?;
+        let cname = c_name(name.as_ref())?;
+        // SAFETY: both arguments are valid for the call, and mkdirat creates the folder or fails.
+        let made = unsafe { libc::mkdirat(up.as_raw_fd(), cname.as_ptr(), 0o700) } == 0;
+        last_error(made, ())?;
+        let dir = open_dir(Some(&up), &cname)?;
+        Ok(LaunchDir { path: parent.join(name), parent: up, name: cname, dir })
+    }
+
+    /// Opens an earlier launch's folder: a real folder, not a link, that this user owns and nobody else can open,
+    /// as every launch makes.
+    fn open(parent: &Path, name: &str) -> std::io::Result<LaunchDir> {
+        use std::os::fd::AsRawFd;
+        let up = open_dir(None, &c_name(parent.as_os_str())?)?;
+        let cname = c_name(name.as_ref())?;
+        let dir = open_dir(Some(&up), &cname)?;
+        // SAFETY: an all-zero stat is a valid value for fstat to fill in.
+        let mut st: libc::stat = unsafe { std::mem::zeroed() };
+        // SAFETY: `dir` is open and `st` is writable.
+        last_error(unsafe { libc::fstat(dir.as_raw_fd(), &mut st) } == 0, ())?;
         // SAFETY: geteuid takes nothing and can't fail.
-        let me = unsafe { libc::geteuid() };
-        m.file_type().is_dir() && m.uid() == me && m.permissions().mode() & 0o077 == 0
-    })
+        let mine = st.st_uid == unsafe { libc::geteuid() } && st.st_mode & 0o077 == 0;
+        if !mine {
+            return Err(std::io::Error::other(format!(
+                "{} is not a launch folder inspan made",
+                parent.join(name).display()
+            )));
+        }
+        Ok(LaunchDir { path: parent.join(name), parent: up, name: cname, dir })
+    }
+
+    fn open_log(&self) -> std::io::Result<std::fs::File> {
+        use std::os::fd::{AsRawFd, FromRawFd};
+        let flags = libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+        let name = c_name(LOG.as_ref())?;
+        // SAFETY: the folder is open and the name a valid C string; O_EXCL makes this a new file.
+        let fd = unsafe { libc::openat(self.dir.as_raw_fd(), name.as_ptr(), flags, 0o600 as libc::c_uint) };
+        // SAFETY: a non-negative result is a descriptor the kernel just opened for this call alone.
+        last_error(fd >= 0, fd).map(|fd| unsafe { std::fs::File::from_raw_fd(fd) })
+    }
+
+    fn remove(&self, file: &str) {
+        use std::os::fd::AsRawFd;
+        if let Ok(name) = c_name(file.as_ref()) {
+            // SAFETY: the folder is open and the name a valid C string; unlinkat never follows a link.
+            unsafe { libc::unlinkat(self.dir.as_raw_fd(), name.as_ptr(), 0) };
+        }
+    }
+
+    /// Removes the socket and the log, then the folder if that left it empty.
+    pub(crate) fn clear(&self) {
+        use std::os::fd::AsRawFd;
+        self.remove(SOCKET);
+        self.remove(LOG);
+        // SAFETY: the parent is open and the name a valid C string; AT_REMOVEDIR removes only an empty folder.
+        unsafe { libc::unlinkat(self.parent.as_raw_fd(), self.name.as_ptr(), libc::AT_REMOVEDIR) };
+    }
 }
 
 #[cfg(not(unix))]
-fn launch_dir_owned(dir: &Path) -> bool {
-    std::fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_dir())
+impl LaunchDir {
+    fn create(parent: &Path, name: &str) -> std::io::Result<LaunchDir> {
+        std::fs::create_dir(parent.join(name))?;
+        Ok(LaunchDir { path: parent.join(name) })
+    }
+
+    fn open(parent: &Path, name: &str) -> std::io::Result<LaunchDir> {
+        let path = parent.join(name);
+        if std::fs::symlink_metadata(&path)?.file_type().is_dir() {
+            Ok(LaunchDir { path })
+        } else {
+            Err(std::io::Error::other("not a folder"))
+        }
+    }
+
+    fn open_log(&self) -> std::io::Result<std::fs::File> {
+        std::fs::File::create_new(self.path.join(LOG))
+    }
+
+    fn remove(&self, file: &str) {
+        let _ = std::fs::remove_file(self.path.join(file));
+    }
+
+    pub(crate) fn clear(&self) {
+        self.remove(SOCKET);
+        self.remove(LOG);
+        let _ = std::fs::remove_dir(&self.path);
+    }
+}
+
+/// Clears the launch folder `name` under `parent` when it is one inspan made.
+pub(crate) fn clear_launch_dir(parent: &Path, name: &str) {
+    if let Ok(dir) = LaunchDir::open(parent, name) {
+        dir.clear();
+    }
 }
 
 /// Clears the launch folders that inspan processes which are gone left behind.
@@ -1250,12 +1373,10 @@ fn sweep_launch_dirs(root: &Path) {
         }
         let Ok(all) = std::fs::read_dir(&parent) else { continue };
         for entry in all.flatten() {
-            let name = entry.file_name();
-            let Some(pid) = name.to_str().and_then(|n| n.strip_prefix(prefix)).and_then(launch_dir_pid) else {
-                continue;
-            };
-            if !process_alive(pid) && entry.file_type().is_ok_and(|t| t.is_dir()) {
-                clear_launch_dir(&entry.path());
+            let Some(name) = entry.file_name().to_str().map(str::to_string) else { continue };
+            let Some(pid) = name.strip_prefix(prefix).and_then(launch_dir_pid) else { continue };
+            if !process_alive(pid) {
+                clear_launch_dir(&parent, &name);
             }
         }
     }
@@ -1275,50 +1396,29 @@ fn process_alive(_: u32) -> bool {
 
 /// Makes a new private folder for one launch's socket and log. The folder is created here, so nothing in it can
 /// belong to anyone else.
-fn socket_dir(root: &Path, launch_id: u64) -> std::io::Result<PathBuf> {
+fn launch_dir(root: &Path, launch_id: u64) -> std::io::Result<LaunchDir> {
     sweep_launch_dirs(root);
     let mut salt = [0u8; 4];
     getrandom::fill(&mut salt).map_err(|e| std::io::Error::other(e.to_string()))?;
     let name = format!("{}-{launch_id}-{:08x}", std::process::id(), u32::from_le_bytes(salt));
     let run = root.join(RUN);
-    let near = run.join(&name);
-    let dir = if near.join(SOCKET).as_os_str().len() <= MAX_SOCKET_PATH {
+    if run.join(&name).join(SOCKET).as_os_str().len() <= MAX_SOCKET_PATH {
         std::fs::create_dir_all(&run)?;
-        if std::fs::symlink_metadata(&run)?.file_type().is_symlink() {
-            return Err(std::io::Error::other(format!("{} is a link", run.display())));
-        }
-        near
+        LaunchDir::create(&run, &name)
     } else {
-        std::env::temp_dir().join(format!("{FAR}{name}"))
-    };
-    private_dir(&dir)?;
-    Ok(dir)
+        LaunchDir::create(&std::env::temp_dir(), &format!("{FAR}{name}"))
+    }
 }
 
-#[cfg(unix)]
-fn private_dir(dir: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::DirBuilderExt;
-    std::fs::DirBuilder::new().mode(0o700).create(dir)
-}
-
-#[cfg(not(unix))]
-fn private_dir(dir: &Path) -> std::io::Result<()> {
-    std::fs::create_dir(dir)
-}
-
-#[cfg(unix)]
-fn open_log(path: &Path) -> std::io::Result<std::fs::File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(path)
-}
-
-#[cfg(not(unix))]
-fn open_log(path: &Path) -> std::io::Result<std::fs::File> {
-    std::fs::File::create_new(path)
-}
-
-fn spawn(argv: &[String], env: &[(String, String)], cwd: &Path, log: &Path) -> std::io::Result<tokio::process::Child> {
-    let out = open_log(log)?;
+/// Starts the worker. The child inherits the worker lease's descriptor, so the folder stays locked for as long as
+/// the worker, or anything it started that kept the descriptor, still runs, even after inspan itself is gone.
+fn spawn(
+    argv: &[String],
+    env: &[(String, String)],
+    cwd: &Path,
+    out: std::fs::File,
+    lease: &std::fs::File,
+) -> std::io::Result<tokio::process::Child> {
     let mut cmd = tokio::process::Command::new(&argv[0]);
     cmd.args(&argv[1..])
         .current_dir(cwd)
@@ -1329,22 +1429,32 @@ fn spawn(argv: &[String], env: &[(String, String)], cwd: &Path, log: &Path) -> s
         .stderr(out)
         .kill_on_drop(true);
     #[cfg(unix)]
-    cmd.process_group(0);
-    #[cfg(target_os = "linux")]
-    // SAFETY: prctl is async-signal-safe and touches no memory the parent shares; it only asks the kernel to end
-    // the worker when inspan exits.
-    unsafe {
-        cmd.pre_exec(|| {
-            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
-            Ok(())
-        });
+    {
+        use std::os::fd::AsRawFd;
+        let lease = lease.as_raw_fd();
+        cmd.process_group(0);
+        // SAFETY: fcntl and prctl are async-signal-safe and touch no memory the parent shares. fcntl lets the lease's
+        // descriptor survive exec; prctl asks the kernel to end the worker when inspan exits.
+        unsafe {
+            cmd.pre_exec(move || {
+                if libc::fcntl(lease, libc::F_SETFD, 0) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                #[cfg(target_os = "linux")]
+                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+                Ok(())
+            });
+        }
     }
+    #[cfg(not(unix))]
+    let _ = lease;
     cmd.spawn()
 }
 
 /// Waits on the child inspan started and on the process group it leads. The child stays unreaped until the
 /// rest of its group has exited, so the group id can't be reused, and every signal inspan sends goes to that group
-/// alone. A stop sends SIGTERM to the group and SIGKILL after a grace period.
+/// alone. A stop sends SIGTERM to the group, SIGKILL after a grace period, and reports the worker gone after a
+/// second grace period even if the child never exits; this task then keeps waiting to reap it, holding the lease.
 async fn supervise(m: Arc<Manager>, p: Arc<Process>, mut child: tokio::process::Child, log: PathBuf) {
     let mut stop = p.stop.subscribe();
     let stopped = async move {
@@ -1355,25 +1465,41 @@ async fn supervise(m: Arc<Manager>, p: Arc<Process>, mut child: tokio::process::
         () = leader.exited(&mut child) => false,
         () = stopped => true,
     };
+    let mut stuck = false;
     if asked {
         signal_group(&child, Signal::Term);
         if tokio::time::timeout(STOP_GRACE, leader.exited(&mut child)).await.is_err() {
             signal_group(&child, Signal::Kill);
-            leader.exited(&mut child).await;
+            stuck = tokio::time::timeout(STOP_GRACE, leader.exited(&mut child)).await.is_err();
         }
     }
-    let drained = leader.drain(&child).await;
-    let group = child.id();
-    let status = child.wait().await;
-    let _ = std::fs::remove_file(&p.socket);
-    let lease = p.lease.lock().unwrap_or_else(|e| e.into_inner()).take();
-    if let (false, Some(group), Some(lease)) = (drained, group, lease) {
-        *m.runtime().lingering.lock().unwrap_or_else(|e| e.into_inner()) = Some((group, lease));
+    if stuck {
+        let why = format!(
+            "the worker did not exit after SIGKILL, and inspan starts no other worker until it does; its log is {}",
+            log.display()
+        );
+        tracing::warn!("{why}");
+        finish(&m, &p, why);
+        leader.exited(&mut child).await;
     }
-    let why = match status {
-        Ok(s) => format!("the worker exited ({s}); its log is {}", log.display()),
-        Err(e) => format!("could not wait for the worker: {e}"),
-    };
+    leader.drain(&child).await;
+    let status = child.wait().await;
+    p.dir.remove(SOCKET);
+    drop(p.lease.lock().unwrap_or_else(|e| e.into_inner()).take());
+    if !stuck {
+        finish(
+            &m,
+            &p,
+            match status {
+                Ok(s) => format!("the worker exited ({s}); its log is {}", log.display()),
+                Err(e) => format!("could not wait for the worker: {e}"),
+            },
+        );
+    }
+}
+
+/// Reports a launch gone: an exit nobody asked for marks it failed, and anyone waiting on the stop is released.
+fn finish(m: &Manager, p: &Process, why: String) {
     if !*p.stop.borrow() {
         tracing::warn!("{why}");
         let rt = m.runtime();
@@ -1455,11 +1581,6 @@ impl Leader {
         let _ = child;
         true
     }
-}
-
-#[cfg(not(target_os = "linux"))]
-fn group_has_others(_: u32) -> bool {
-    false
 }
 
 /// Whether a live process other than the group's leader is still in process group `group`.
@@ -1736,12 +1857,12 @@ mod tests {
             (json!(secret), one(Query::Noul { instructions: None, yes: None, no: None }), "instructions or criteria"),
             (json!(secret.repeat(40)), one(choice(2)), "over the worker's limit"),
         ] {
-            let e = request_body(state, questions, &limits()).unwrap_err();
+            let e = request_body(&state, questions, &limits()).unwrap_err();
             assert_eq!(e.code(), "unsupported");
             assert!(e.to_string().contains(says), "{e}");
             assert!(!e.to_string().contains(secret), "{e}");
         }
-        let ok = request_body(json!("s"), one(choice(2)), &limits()).unwrap();
+        let ok = request_body(&json!("s"), one(choice(2)), &limits()).unwrap();
         let sent: Value = serde_json::from_slice(&ok).unwrap();
         assert_eq!(sent["model"], API_MODEL);
         assert_eq!(sent["questions"]["q"]["type"], "choice");
@@ -1813,10 +1934,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let model = dir.path().join("m.gguf");
         std::fs::File::create(&model).unwrap().set_len(2 << 30).unwrap();
-        let why = memory_refusal(Some(1536 << 20), &model).unwrap();
-        assert!(why.contains("3 GiB") && why.contains("1.5 GiB") && why.contains("MemoryMax"), "{why}");
-        assert_eq!(memory_refusal(Some(8 << 30), &model), None);
-        assert_eq!(memory_refusal(None, &model), None);
+        let why = memory_refusal(Some(1536 << 20), &model, 2048).unwrap();
+        assert!(why.contains("4 GiB") && why.contains("1.5 GiB") && why.contains("MemoryMax"), "{why}");
+        assert_eq!(memory_refusal(Some(8 << 30), &model, 2048), None);
+        assert!(memory_refusal(Some(8 << 30), &model, 131_072).is_some(), "a long context needs its own memory");
+        assert_eq!(memory_refusal(None, &model, 2048), None);
     }
 
     #[cfg(unix)]
@@ -1828,18 +1950,28 @@ mod tests {
         std::fs::create_dir(&elsewhere).unwrap();
         std::fs::set_permissions(&elsewhere, std::fs::Permissions::from_mode(0o700)).unwrap();
         std::fs::write(elsewhere.join(LOG), "keep").unwrap();
-        let link = root.path().join("4242-1-0a1b2c3d");
-        std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
-        clear_launch_dir(&link);
+        std::os::unix::fs::symlink(&elsewhere, root.path().join("4242-1-0a1b2c3d")).unwrap();
+        clear_launch_dir(root.path(), "4242-1-0a1b2c3d");
         assert!(elsewhere.join(LOG).exists(), "a link is never followed");
         let open = root.path().join("4242-2-0a1b2c3d");
         std::fs::create_dir(&open).unwrap();
         std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::fs::write(open.join(LOG), "keep").unwrap();
-        clear_launch_dir(&open);
+        clear_launch_dir(root.path(), "4242-2-0a1b2c3d");
         assert!(open.join(LOG).exists(), "a folder others can open is not one inspan made");
-        clear_launch_dir(&elsewhere);
-        assert!(!elsewhere.exists());
+
+        let parent = root.path().join("run");
+        std::fs::create_dir(&parent).unwrap();
+        let made = LaunchDir::create(&parent, "4242-3-0a1b2c3d").unwrap();
+        made.open_log().unwrap();
+        let moved = root.path().join("moved");
+        std::fs::rename(&parent, &moved).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &parent).unwrap();
+        std::fs::create_dir(elsewhere.join("4242-3-0a1b2c3d")).unwrap();
+        std::fs::write(elsewhere.join("4242-3-0a1b2c3d").join(LOG), "keep").unwrap();
+        made.clear();
+        assert!(elsewhere.join("4242-3-0a1b2c3d").join(LOG).exists(), "cleanup follows the folder, not the path");
+        assert!(!moved.join("4242-3-0a1b2c3d").exists(), "the folder inspan made is gone");
     }
 
     #[test]
