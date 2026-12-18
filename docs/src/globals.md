@@ -806,6 +806,52 @@ request past 10 on the board for that thread, or 200 in all, is refused.
 A thread with no link and no reported issue gets an error telling it to tell
 the user about the pull request directly.
 
+### wf.reviewDuplicates
+
+```js
+async () => wf.reviewDuplicates({
+  repo: "acme/widgets",
+  pr: 81,
+  findings: [
+    { id: "S1", reviewer: "r1", round: 1, severity: "blocker", evidence: "reproduced",
+      path: "src/github_host.rs", line: 204, blob: "<git rev-parse HEAD:src/github_host.rs>",
+      claim: "The thread read stops after 100 threads.", trigger: "A PR with over 100 threads.",
+      ref: "<link to the finding>" },
+    // ...every finding from every reviewer and round
+  ],
+})
+```
+
+Suggests pairs of review findings that may report one failure, across
+reviewers and rounds, for the caller to confirm. It is off unless
+[`typesafe.enabled`](config.md#typesafe) is on and `typesafe.reviewDuplicates`
+lists `repo`; then it returns `{ status: "off", reason }`, sends nothing and
+reads no key. Pass `pr`, or `branch` before the pull request opens, and each
+finding's `blob`, the content revision of its path
+(`git rev-parse <commit>:<path>`). At most 500 findings; ids are unique within
+a reviewer and round. `timeoutMs` shortens the call's deadline, which is
+otherwise `typesafe.timeoutSecs` and the run's own `timeout_ms`.
+
+It returns `{ status, reason?, findings, shortlisted, asked, cached, distinct, suggestions, held, note }`:
+
+- `status` is `ok`, `partial` (some pairs answered, then TypeSafe failed or
+  the 12-pair cap was reached; call again for the rest) or `unavailable`
+  (nothing answered), with `reason` the [error code](config.md#typesafe).
+- `suggestions` lists each likely pair as `ids` (`reviewer:round:id`), `same`
+  (the noul answer), both `findings` as passed with their severity, evidence,
+  line, blob and `ref` but without their text, and `disagreements`, one line
+  for each of severity, evidence, line, reviewer and round that differ.
+- `held` lists each shortlisted pair that is neither suggested nor distinct,
+  with `why`: `revision`, `clipped`, `insufficient`, `sensitive`,
+  `conflicting`, `uncertain`, `unavailable` or `cap`. Only `conflicting`,
+  `uncertain` and `unavailable` pairs reached TypeSafe or the cache.
+- `distinct` counts pairs TypeSafe answered as different failures.
+
+It never changes the findings: `findings` is the count passed, every finding
+stays the caller's to report, and `note` says so. See
+[Duplicate review findings](config.md#duplicate-review-findings) for what is
+sent and when.
+
 ### wf.merge
 
 `wf.merge` reads the pull request in one GraphQL query, then does one of these.

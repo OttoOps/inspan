@@ -439,6 +439,12 @@ through `gh`, `glab`, `wf.merge`, or T3's merge button or PR action.
       (`wf.send({ kind: "gate", gate: "review", ... })`) quoting the verified
       notice so a maintainer can apply `ai-review-skip` or merge on the forge,
       and end the turn.
+  - To spot repeats across rounds and reviewers, you may pass every finding
+    from every page of the bot's reviews, with your review-loop ledger, to
+    `wf.reviewDuplicates` as `review-loop` step 4 says. Answer and resolve
+    each thread on its own all the same: a suggested pair never resolves a
+    thread, changes a severity or counts as a fix, and the `inspan-merger`
+    checks don't read it.
   - Do not change code for a Minor, Trivial or nitpick finding. Reply in
     one line that it is advisory and not fixed, then resolve the thread.
     A finding with no severity counts as Minor unless it names data loss,

@@ -70,6 +70,10 @@ In scope, for example:
 - `execute` code calling TypeSafe while `typesafe.enabled` or
   `typesafe.sandbox` is off, or choosing the URL, a header or the key
   reference of a `typesafe.ask` request.
+- `wf.reviewDuplicates` sending finding text to TypeSafe for a repository
+  `typesafe.reviewDuplicates` does not list, sending a held (sensitive,
+  clipped or cross-revision) pair, or reusing an answer across pull requests
+  or content revisions.
 - Resource exhaustion that gets past the configured CPU, memory, timeout and
   output limits.
 
