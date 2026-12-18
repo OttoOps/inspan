@@ -8,7 +8,7 @@ import { IssuesInProgress } from "../panes/IssuesInProgress";
 import { isInspected, useInspector, type InspectTarget } from "../panes/inspect";
 import { modalOpen } from "../shell/keys";
 import { stubShowModal } from "../test/dialog";
-import { boardState, card, flowView, newIssue } from "../test/fixtures";
+import { boardState, card, flowView, newIssue, splitPlan } from "../test/fixtures";
 import { flowWith, minsAgo, mountPane, node, NOW, pr, rollup, ticket, worker } from "../test/tickets";
 import { ComposerProvider, useComposer } from "../launch/ComposerProvider";
 import { VoiceProvider } from "../voice/Voice";
@@ -681,6 +681,54 @@ describe("Inspector drawer", () => {
     expect(api.message).toHaveBeenCalledWith("h-1");
     expect(latest).toHaveTextContent("The start of a long handoff, and the rest of it.");
     expect(latest).not.toHaveTextContent("Loading");
+  });
+
+  it("reads an answered ticket's split plan and reloads it when a launch is reported", async () => {
+    const plan = splitPlan();
+    const launched = splitPlan({
+      launches: [
+        {
+          pr: 1,
+          thread: "th-w1",
+          link: "https://t3.example/thread/th-w1",
+          at: "2026-12-01T10:05:00Z",
+          atLocal: "2026-12-01 03:05",
+          model: "opus",
+          effort: "high",
+          instance: "claude-2",
+          pool: "fleet",
+          pick: "most headroom",
+          skipped: ["`claude`: held at its 30% reserve with 20% left"],
+          differences: ["instance claude-2, not claude"],
+          notes: [],
+        },
+      ],
+    });
+    const tree = [ticket(12, { status: "running", plan: { id: "p7", at: plan.at, prs: 2, launches: 0 } })];
+    const { user, api, emit } = await mount({ tree }, { openers: [[{ kind: "ticket", key: "th-12", worker: null }, "open"]] });
+    vi.mocked(api.plan).mockResolvedValueOnce(plan).mockResolvedValueOnce(launched);
+    await user.click(screen.getByRole("button", { name: "open" }));
+    const sec = within(drawer()).getByRole("region", { name: /Split plan/ });
+    await settle();
+    expect(api.plan).toHaveBeenCalledWith("p7");
+    expect(within(sec).getByRole("list", { name: "PRs in merge order" }).children).toHaveLength(2);
+    expect(sec).not.toHaveTextContent("Launched");
+    await emit(boardState({ rev: 2, tree: [ticket(12, { status: "running", plan: { id: "p7", at: plan.at, prs: 2, launches: 1 } })] }));
+    await settle();
+    expect(api.plan).toHaveBeenCalledTimes(2);
+    const pr1 = within(sec).getByRole("list", { name: "PRs in merge order" }).children[0] as HTMLElement;
+    expect(pr1).toHaveTextContent("Launchedopus, effort high on claude-2, picked from pool fleet (most headroom); skipped claude: held at its 30% reserve with 20% left");
+    expect(pr1).toHaveTextContent("Differs from the plan: instance claude-2, not claude");
+    expect(within(pr1).getByRole("link", { name: "Open the PR 1 worker thread" })).toHaveAttribute("href", "https://t3.example/thread/th-w1");
+  });
+
+  it("says when a ticket's split plan does not load", async () => {
+    const tree = [ticket(12, { plan: { id: "p7", prs: 1, launches: 0 } })];
+    const { user, api } = await mount({ tree }, { openers: [[{ kind: "ticket", key: "th-12", worker: null }, "open"]] });
+    vi.mocked(api.plan).mockRejectedValueOnce(new Error("no split plan"));
+    await user.click(screen.getByRole("button", { name: "open" }));
+    await settle();
+    expect(within(drawer()).getByRole("region", { name: /Split plan/ })).toHaveTextContent("The split plan for widgets#12 did not load: no split plan");
   });
 
   it("renders the latest message and a card message as Markdown", async () => {

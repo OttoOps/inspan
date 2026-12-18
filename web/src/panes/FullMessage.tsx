@@ -11,6 +11,7 @@ import { Lines, Markdown } from "./Markdown";
 import { useInspector } from "./inspect";
 import { CardGo, RefLeave, RefText, RefTime } from "./RefChip";
 import { CauseLine, ThreadLink, tileText, type TileText } from "./NeedsYou";
+import { SplitSummary } from "./SplitSummary";
 import { AGE_TICK_MS, useNow } from "./hooks";
 import "./needs.css";
 
@@ -345,6 +346,12 @@ function FullMessage({
             <h3>Same cause</h3>
             <CauseLine group={group} />
             <p className="nc-dlg-meta">Each card is answered on its own, so each thread gets only its own answer.</p>
+          </section>
+        ) : null}
+        {card.plan ? (
+          <section aria-label="Split plan">
+            <h3>Split plan</h3>
+            <SplitSummary plan={card.plan} />
           </section>
         ) : null}
         {card.handle && !(ok && !raw && parts.blocks.length === 0) ? (
