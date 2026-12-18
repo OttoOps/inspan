@@ -1485,3 +1485,187 @@ async fn loose_pr_without_github_app_coverage_degrades_gracefully() {
     assert_eq!(refreshed.loose_pr.as_ref().unwrap().action.as_deref(), Some("Rebase & resolve"));
     server.abort();
 }
+
+#[tokio::test]
+async fn loose_pr_action_handles_port_mismatch_unavailable_refs_waiting_ready_and_slot_release() {
+    // 1. Push URL on a different HTTPS port is rejected (S2).
+    {
+        let h = H::new();
+        bind_project(&h, "proj-widgets", "/repos/widgets", REPO);
+        h.remotes.set_push_urls("/repos/widgets", vec![format!("https://github.com:8443/{REPO}.git")]);
+        report_issue(&h, SOLO).await;
+        h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
+        h.github.set_pr(REPO, 7, authored_pr(HEAD, "DIRTY", "feat/fix-7", board_user_author()));
+        board_pass(&h, 1).await;
+        let c = pr_cards(&h).pop().unwrap();
+        assert!(c.options.is_empty());
+        assert!(c.loose_pr.as_ref().unwrap().reason.as_deref().unwrap_or_default().contains("push URL"));
+    }
+
+    // 2. Failed local ref inspection fails closed (S16).
+    {
+        let h = H::new();
+        bind_project(&h, "proj-widgets", "/repos/widgets", REPO);
+        h.remotes.set_worktree_branches_unavailable("/repos/widgets");
+        report_issue(&h, SOLO).await;
+        h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
+        h.github.set_pr(REPO, 7, authored_pr(HEAD, "DIRTY", "feat/fix-7", board_user_author()));
+        board_pass(&h, 1).await;
+        let c = pr_cards(&h).pop().unwrap();
+        assert!(c.options.is_empty());
+        assert!(
+            c.loose_pr.as_ref().unwrap().reason.as_deref().unwrap_or_default().contains("Could not inspect local git"),
+            "{:?}",
+            c.loose_pr
+        );
+    }
+
+    // 3. Thread in "waiting" status with an attached worktreePath is ready (S5).
+    {
+        let h = H::new();
+        bind_project(&h, "proj-widgets", "/repos/widgets", REPO);
+        report_issue(&h, SOLO).await;
+        h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
+        h.github.set_pr(REPO, 7, authored_pr(HEAD, "DIRTY", "feat/fix-7", board_user_author()));
+        board_pass(&h, 1).await;
+        let c = pr_cards(&h).pop().unwrap();
+
+        h.fake.set_launch_initial_status(Some("waiting"));
+        let out = h.app.wf.answer_at(&c.id, "Rebase & resolve", &CardRef::default()).await.unwrap();
+        assert_eq!(out["launched"], true);
+        assert_eq!(h.fake.linked_prs().len(), 1);
+        assert!(h.app.store.link_get("launch:1").unwrap().is_some());
+        assert!(pr_cards(&h).is_empty());
+    }
+
+    // 4. Permanent link_pull_request refusal releases the ticket slot while keeping thread_id for safe retry (S18).
+    {
+        let cfg = inspan::config::Config::from_value(json!({"maxTicketsTotal": 1})).unwrap();
+        let h = H::build(Vec::new(), cfg);
+        bind_project(&h, "proj-widgets", "/repos/widgets", REPO);
+        report_issue(&h, SOLO).await;
+        h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open"), pull_request(REPO, 8, "open")]);
+        let mut pr8 = authored_pr(HEAD, "DIRTY", "feat/fix-8", board_user_author());
+        pr8["number"] = json!(8);
+        pr8["url"] = json!("https://github.com/acme/widgets/pull/8");
+        h.github.set_pr(REPO, 7, authored_pr(HEAD, "DIRTY", "feat/fix-7", board_user_author()));
+        h.github.set_pr(REPO, 8, pr8);
+        board_pass(&h, 1).await;
+        let cards: Vec<Card> = h.app.wf.cards().unwrap().into_iter().filter(|c| c.loose_pr.is_some()).collect();
+        let c7 = cards.iter().find(|c| c.loose_pr.as_ref().unwrap().number == 7).unwrap();
+        let c8 = cards.iter().find(|c| c.loose_pr.as_ref().unwrap().number == 8).unwrap();
+
+        // Permanent Tool error on link_pull_request for PR #7.
+        h.fake
+            .fault(inspan::fake::Rule::on("link_pull_request").fail(inspan::fake::Failure::refused("cannot link PR")));
+        let err = h.app.wf.answer_at(&c7.id, "Rebase & resolve", &CardRef::default()).await.unwrap_err();
+        assert!(err.to_string().contains("retry to link it without launching a duplicate"), "{err}");
+        assert_eq!(h.fake.launched().len(), 1);
+
+        // Slot was released, so PR #8 is NOT blocked by maxTicketsTotal=1 once linking works again!
+        h.fake.clear_faults_on("link_pull_request");
+        let out8 = h.app.wf.answer_at(&c8.id, "Rebase & resolve", &CardRef::default()).await.unwrap();
+        assert_eq!(out8["launched"], true);
+        assert_eq!(h.fake.launched().len(), 2);
+
+        // Retrying PR #7 STILL links launch:1 without launching a duplicate (3rd) thread.
+        let out7 = h.app.wf.answer_at(&c7.id, "Rebase & resolve", &CardRef::default()).await.unwrap();
+        assert_eq!(out7["threadId"], json!("launch:1"));
+        assert_eq!(h.fake.launched().len(), 2, "must reuse launch:1 after slot release");
+    }
+
+    // 5. Dismissing a loose card with a preparing reservation releases its ticket slot (S18).
+    {
+        let cfg = inspan::config::Config::from_value(json!({"maxTicketsTotal": 1})).unwrap();
+        let h = H::build(Vec::new(), cfg);
+        bind_project(&h, "proj-widgets", "/repos/widgets", REPO);
+        report_issue(&h, SOLO).await;
+        h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open"), pull_request(REPO, 8, "open")]);
+        let mut pr8 = authored_pr(HEAD, "DIRTY", "feat/fix-8", board_user_author());
+        pr8["number"] = json!(8);
+        pr8["url"] = json!("https://github.com/acme/widgets/pull/8");
+        h.github.set_pr(REPO, 7, authored_pr(HEAD, "DIRTY", "feat/fix-7", board_user_author()));
+        h.github.set_pr(REPO, 8, pr8);
+        board_pass(&h, 1).await;
+        let cards: Vec<Card> = h.app.wf.cards().unwrap().into_iter().filter(|c| c.loose_pr.is_some()).collect();
+        let c7 = cards.iter().find(|c| c.loose_pr.as_ref().unwrap().number == 7).unwrap();
+        let c8 = cards.iter().find(|c| c.loose_pr.as_ref().unwrap().number == 8).unwrap();
+
+        h.fake.set_launch_initial_status(Some("preparing"));
+        let _ = h.app.wf.answer_at(&c7.id, "Rebase & resolve", &CardRef::default()).await.unwrap_err();
+        // While c7 holds the slot, c8 is blocked by maxTicketsTotal=1.
+        let blocked = h.app.wf.answer_at(&c8.id, "Rebase & resolve", &CardRef::default()).await.unwrap_err();
+        assert!(blocked.to_string().contains("maxTicketsTotal"), "{blocked}");
+
+        // Dismissing c7 releases the slot so c8 can launch.
+        h.app.wf.dismiss_at(&c7.id, &CardRef::default()).await.unwrap();
+        h.fake.set_launch_initial_status(None);
+        let out8 = h.app.wf.answer_at(&c8.id, "Rebase & resolve", &CardRef::default()).await.unwrap();
+        assert_eq!(out8["launched"], true);
+    }
+
+    // 6. Background finalization delivers a persisted pending_extra_send before resolving cards (S6).
+    {
+        let h = H::new();
+        bind_project(&h, "proj-widgets", "/repos/widgets", REPO);
+        report_issue(&h, SOLO).await;
+        h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
+        let mut pr = authored_pr(HEAD, "DIRTY", "feat/fix-7", board_user_author());
+        let mut failed_check = check_run("cargo-test", "FAILURE");
+        failed_check["isRequired"] = json!(true);
+        pr["commits"] = json!({"nodes": [{"commit": {"oid": HEAD, "statusCheckRollup": {"contexts": {
+            "pageInfo": {"hasNextPage": false},
+            "nodes": [failed_check]
+        }}}}]});
+        h.github.set_pr(REPO, 7, pr);
+        board_pass(&h, 1).await;
+        let cards = pr_cards(&h);
+        let conflict = cards.iter().find(|c| c.loose_pr.as_ref().unwrap().cause.as_str() == "conflict").unwrap();
+        let checks = cards.iter().find(|c| c.loose_pr.as_ref().unwrap().cause.as_str() == "checks").unwrap();
+
+        // Launch conflict thread, fail linking so it stays pending.
+        h.fake.fail_tool("link_pull_request");
+        let _ = h.app.wf.answer_at(&conflict.id, "Rebase & resolve", &CardRef::default()).await.unwrap_err();
+        h.fake.clear_faults_on("link_pull_request");
+
+        // User clicks Fix checks -> links thread, persists pending_extra_send, but t3_thread_send fails once.
+        h.fake.fail_tool("t3_thread_send");
+        let err = h.app.wf.answer_at(&checks.id, "Fix checks", &CardRef::default()).await.unwrap_err();
+        assert!(err.to_string().contains("could not deliver"), "{err}");
+        assert_eq!(pr_cards(&h).len(), 2, "cards stay open while extra send is pending");
+
+        // Once t3_thread_send recovers, background board_tick delivers the extra send and resolves both cards.
+        h.fake.clear_faults_on("t3_thread_send");
+        board_pass(&h, 5).await;
+        assert!(
+            h.fake.sent().iter().any(|m| {
+                m["threadId"] == "launch:1" && m["message"].as_str().unwrap_or("").contains("failing required checks")
+            }),
+            "background finalization must deliver persisted extra send: {:?}",
+            h.fake.sent()
+        );
+        assert!(h.app.store.link_get("launch:1").unwrap().is_some());
+        assert!(pr_cards(&h).is_empty());
+    }
+
+    // 7. Immediate background preparation failure retries with fallback branch (S1).
+    {
+        let h = H::new();
+        bind_project(&h, "proj-widgets", "/repos/widgets", REPO);
+        report_issue(&h, SOLO).await;
+        h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
+        h.github.set_pr(REPO, 7, authored_pr(HEAD, "DIRTY", "feat/fix-7", board_user_author()));
+        board_pass(&h, 1).await;
+        let c = pr_cards(&h).pop().unwrap();
+
+        // First launch returns failed status (e.g. worktree branch collision during background prep),
+        // second launch succeeds on fallback branch.
+        h.fake.set_launch_initial_status(Some("failed"));
+        let err = h.app.wf.answer_at(&c.id, "Rebase & resolve", &CardRef::default()).await.unwrap_err();
+        assert!(err.to_string().contains("failed"), "{err}");
+        let launched = h.fake.launched();
+        assert_eq!(launched.len(), 2, "should retry once with fallback branch after failed prep");
+        assert_eq!(launched[0]["workspaceStrategy"]["branch"], json!("feat/fix-7"));
+        assert_eq!(launched[1]["workspaceStrategy"]["branch"], json!("fix/pr-7-conflict"));
+    }
+}

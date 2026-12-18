@@ -252,7 +252,7 @@ impl crate::harness::Harness for LimitedHarness {
 pub struct FakeRemotes {
     origins: Mutex<BTreeMap<String, crate::board::Origin>>,
     push_origins: Mutex<BTreeMap<String, crate::board::PushOrigins>>,
-    worktrees: Mutex<BTreeMap<String, Vec<String>>>,
+    worktrees: Mutex<BTreeMap<String, Option<Vec<String>>>>,
 }
 
 impl FakeRemotes {
@@ -277,7 +277,11 @@ impl FakeRemotes {
     }
 
     pub fn set_worktree_branches(&self, root: &str, branches: Vec<String>) {
-        self.worktrees.lock().unwrap().insert(root.into(), branches);
+        self.worktrees.lock().unwrap().insert(root.into(), Some(branches));
+    }
+
+    pub fn set_worktree_branches_unavailable(&self, root: &str) {
+        self.worktrees.lock().unwrap().insert(root.into(), None);
     }
 }
 
@@ -308,8 +312,13 @@ impl crate::board::Remotes for FakeRemotes {
         })
     }
 
-    fn worktree_branches<'a>(&'a self, root: &'a str) -> BoxFut<'a, Vec<String>> {
-        Box::pin(async move { self.worktrees.lock().unwrap().get(root).cloned().unwrap_or_default() })
+    fn worktree_branches<'a>(&'a self, root: &'a str) -> BoxFut<'a, Option<Vec<String>>> {
+        Box::pin(async move {
+            match self.worktrees.lock().unwrap().get(root) {
+                Some(v) => v.clone(),
+                None => Some(Vec::new()),
+            }
+        })
     }
 }
 
