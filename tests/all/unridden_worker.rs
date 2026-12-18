@@ -74,7 +74,9 @@ fn link_fake(f: &Fixture) {
 }
 
 fn control(f: &Fixture, v: Value) {
-    std::fs::write(bin(f).join("fake.json"), v.to_string()).unwrap();
+    let next = bin(f).join("fake.json.next");
+    std::fs::write(&next, v.to_string()).unwrap();
+    std::fs::rename(next, bin(f).join("fake.json")).unwrap();
 }
 
 fn lines(f: &Fixture, file: &str) -> Vec<Value> {

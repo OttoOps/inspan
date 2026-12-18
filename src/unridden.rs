@@ -517,6 +517,18 @@ impl Manager {
         }
     }
 
+    /// [`Manager::worker_lease`], tried a few times over a moment, since a process that inspan is just starting
+    /// holds a copy of every descriptor until it runs its program.
+    pub(crate) async fn take_worker_lease(&self) -> Result<Option<std::fs::File>> {
+        for _ in 1..LOCK_TRIES {
+            if let Some(lease) = self.worker_lease()? {
+                return Ok(Some(lease));
+            }
+            tokio::time::sleep(LOCK_PAUSE).await;
+        }
+        self.worker_lease()
+    }
+
     async fn try_lock(&self) -> Result<Option<FolderLock>> {
         std::fs::create_dir_all(&self.root).with_context(|| format!("creating {}", self.root.display()))?;
         let file = crate::steps::open_lock_beside(&self.record_path())?;
@@ -1269,13 +1281,11 @@ impl Manager {
         let _ops = self.runtime.hold().await;
         let path = self.runtime_dir(dir);
         self.runtime.stop_runtime(&path).await;
-        let _lease = match self.runtime.running() {
-            true => None,
-            false => match self.worker_lease() {
-                Ok(Some(lease)) => Some(lease),
-                _ => return,
-            },
+        let lease = match self.runtime.lease() {
+            Some(lease) => Some(lease),
+            None => self.take_worker_lease().await.ok().flatten(),
         };
+        let Some(_lease) = lease else { return };
         let _ = std::fs::remove_dir_all(path);
     }
 
@@ -1330,9 +1340,9 @@ impl Manager {
                 return Err(Refused::NotInstalled(model.into()));
             };
             self.runtime.stop_model(Some(model)).await;
-            let _lease = match self.runtime.running() {
-                true => None,
-                false => Some(self.worker_lease()?.ok_or(Refused::Busy)?),
+            let _lease = match self.runtime.lease() {
+                Some(lease) => lease,
+                None => self.take_worker_lease().await?.ok_or(Refused::Busy)?,
             };
             self.remove_written(&m).await?;
             if rec.active.as_deref() == Some(model) {
@@ -1363,7 +1373,7 @@ impl Manager {
                 return Err(Refused::Busy);
             };
             self.runtime.stop_model(None).await;
-            let Some(_lease) = self.worker_lease()? else {
+            let Some(_lease) = self.take_worker_lease().await? else {
                 return Err(Refused::Busy);
             };
             self.runtime.forget_last_dir();
