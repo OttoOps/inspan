@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: "superseded by ADR 0081 for watching the worker's exit and group off Linux, the device values, and where a too-long socket path goes; the rest stands"
 date: 2026-12-17
 ---
 

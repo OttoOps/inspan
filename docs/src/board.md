@@ -1962,14 +1962,17 @@ is ready, each board question fails as unavailable and the feature uses its
 own rules, never Hosted.
 
 The section names the machine it installs on, which is the one this board's
-inspan runs on, its platform, the install folder and its free disk space. On a
-machine Unridden can't run on, such as a Mac until Unridden publishes a macOS
-bundle, or a Linux without OpenMP's `libgomp.so.1`, it says why and what to
-do, and its install buttons are off.
+inspan runs on, its platform, the install folder and its free disk space. It
+installs on Linux x86-64 and on a Mac with Apple Silicon (`macos-arm64`). On a
+machine Unridden can't run on, such as an Intel Mac, an x86-64 inspan under
+Rosetta, a Mac older than macOS 14, or a Linux without OpenMP's
+`libgomp.so.1`, it says why and what to do, and its install buttons are off.
 
 - **Model cards.** One card for each model inspan pins: Gemma 4 E4B (about
   5.13 GB) and Gemma 4 26B-A4B (about 17 GB). Each shows its download size,
-  the disk space an install needs now, the hardware it runs on, its license,
+  the disk space an install needs now, the hardware it runs on (on a Mac, the
+  Apple GPU through Metal), on a Mac the memory to leave free for it beside
+  the Mac's own memory, its license,
   its source URL, and, under **Pinned files to download**, each pinned file
   the install would download with its size and license, leaving out files
   already downloaded. An interrupted install can also reuse a whole partial
@@ -1985,7 +1988,10 @@ do, and its install buttons are off.
   as checking the network (a retry resumes the download) or that a file didn't
   match its pinned checksum and was deleted, and **Retry** starts it again. A
   card whose install doesn't fit the free disk space says so, and its button
-  is off. The runtime line shows the installed Unridden version and worker
+  is off. On a Mac whose memory can't hold a model with 8 GiB to spare for
+  macOS and your apps, that card says how much memory it needs, names the
+  model that fits, and its button is off: a 24 GB Mac installs E4B and not
+  26B-A4B. The runtime line shows the installed Unridden version and worker
   flavor. When a model is installed but the next install would build the
   runtime, because it is missing, damaged or built for another worker flavor
   than this machine now needs, **Repair runtime** builds it again and keeps
@@ -5119,11 +5125,12 @@ install's status:
 | `machine`, `platform` | The host name and platform, such as `linux-x64`, that the install runs on |
 | `supported`, `refused` | Whether this machine can install Unridden, and why not |
 | `folder` | The folder inspan installs into |
-| `version`, `flavor` | The pinned Unridden version, and the worker flavor (`cpu`, `cuda12` or `cuda13`) an install would pick here |
+| `version`, `flavor` | The pinned Unridden version, and the worker flavor (`cpu`, `cuda12`, `cuda13` or `metal`) an install would pick here |
 | `free` | Free disk space in that folder, in bytes, or `null` |
+| `memory` | This Mac's physical memory, in bytes, or `null` elsewhere and when inspan can't read it |
 | `runtime` | The installed runtime's `{version, flavor}`, or `null` |
 | `active` | The active model's id, or `null` |
-| `models` | Each model's `id`, `name`, `file`, `size`, `required` (the disk space an install needs now), `license`, `source` URL, `sha256`, `hardware`, `downloads` (each pinned file an install of it would download now, as `{id, url, size, license}`: the runtime's files when the runtime isn't installed and the model's own file when it isn't, leaving out files already fully downloaded, and none on a machine that can't install; building the runtime also downloads CPython and the packages `uv.lock` pins, which this list doesn't name), `installed` and `active` |
+| `models` | Each model's `id`, `name`, `file`, `size`, `required` (the disk space an install needs now), `license`, `source` URL, `sha256`, `hardware` (for this platform), `memory` (the bytes to leave free for it while it runs on a Mac's GPU, or `null` where Unridden has not measured it), `refused` (why it won't fit this machine's memory, naming the model that does, or `null`), `downloads` (each pinned file an install of it would download now, as `{id, url, size, license}`: the runtime's files when the runtime isn't installed and the model's own file when it isn't, leaving out files already fully downloaded, and none on a machine that can't install; building the runtime also downloads CPython and the packages `uv.lock` pins, which this list doesn't name), `installed` and `active` |
 | `job` | The latest install: `{id, model, stage, artifact, done, total, error, note}`, with `stage` one of `downloading`, `verifying`, `unpacking`, `installing`, `done`, `failed` or `cancelled`, or `null` |
 | `removable` | Whether removing Unridden may delete anything: a record, a file of a pinned model's size at its name, a runtime or staging folder, or a download, such as the partial downloads a failed install leaves |
 | `buildsRuntime` | Whether the next install builds the runtime: none is installed, a part of it is missing, or it was built for another worker flavor or other pins than this machine now needs. `false` when the platform is refused |
@@ -5131,7 +5138,7 @@ install's status:
 `POST /api/settings/unridden/install` `{"model": "e4b"}` starts an install in
 the background and answers 202 with its `job`. Poll `GET` for progress. It
 answers 404 for an unknown model, 409 while another install runs, 422 for a
-platform Unridden doesn't support or a managed folder that is on another disk
+platform Unridden doesn't support, a model the Mac's memory can't hold, or a managed folder that is on another disk
 or that inspan can't read and write, and 507 when the disk is too full, each
 before anything is downloaded. `POST /api/settings/unridden/cancel` stops the
 running install and waits for it to clean up. With `{"job": "<id>"}` it
@@ -5156,7 +5163,7 @@ answers with the worker's state:
 | `state` | `installed` (not running), `starting`, `ready`, `unavailable` or `stopped` |
 | `reason` | Why it is `unavailable`, such as Unridden not being installed, a start that failed, or the worker exiting, or `null` |
 | `model`, `weights` | The model it runs, or would run, and that model's pinned sha256 |
-| `device` | Where it runs: `cpu`, or the GPU's index and name, or `null` when it isn't running |
+| `device` | Where it runs: `cpu`, the GPU's index and name, `Apple GPU (Metal)` on a Mac, or `null` when it isn't running |
 | `pid` | The worker process inspan started, or `null` |
 | `limits` | Once ready, the model's `{questions, options, scoreLevels, contextTokens, requestBytes}`, or `null` |
 

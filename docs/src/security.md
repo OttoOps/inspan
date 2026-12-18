@@ -466,9 +466,13 @@ weights that inspan later runs on this machine, so every download is pinned.
   `TAR_OPTIONS` can't change how an archive unpacks.
 - **No run, no key.** The install never runs the worker or loads a model, and
   never reads the TypeSafe key. A platform with no published worker bundle,
-  such as a Mac today, is refused before anything is downloaded, and nothing
-  hosted is used in its place. So is a machine where inspan can't confirm the
-  glibc version, `libgomp.so.1` or the free space.
+  such as an Intel Mac, is refused before anything is downloaded, and nothing
+  hosted is used in its place. So is a Linux machine where inspan can't
+  confirm the glibc version or `libgomp.so.1`, a Mac where it can't read the
+  macOS version or the memory size, and any machine where it can't read the
+  free space. An Apple Silicon Mac gets the `metal` worker and the
+  `aarch64-apple-darwin` `uv`, each pinned like the Linux files, and the
+  install runs no `nvidia-smi` there.
 - **Settings checks.** The routes under `/api/settings/unridden` have the
   CSRF, origin and owner checks of every [settings route](#board-settings).
   A remote change is logged with the Tailscale login.
@@ -507,20 +511,27 @@ reads board questions, so inspan limits who can reach it and what it can see.
 
 - **Private transport.** The worker listens on a Unix socket in a new folder
   of mode 0700, under `unridden/run` in the state directory or, when that
-  path is too long for a socket, under the temporary folder, used only when
-  it and every folder above it belong to root or your user and no other user
-  can rename entries in them. It opens no port. The socket goes when the
+  path is too long for a socket, under the temporary folder or `/tmp`, used
+  only when it and every folder above it belong to root or your user and no
+  other user can rename entries in them. On a Mac, `/tmp` is the sticky
+  `/private/tmp`. It opens no port. The socket goes when the
   worker stops; the folder and its `worker.log` stay until the next start or
   until Unridden is removed.
 - **Only its own process.** Inspan starts the worker in a process group of
   its own and stops only that group, and only while the process it started
-  has not been reaped, so the group can't be anyone else's. On Linux it reaps
-  that process only after the rest of the group has exited. It never looks
+  has not been reaped, so the group can't be anyone else's. It learns the
+  process exited from a pidfd on Linux and a kqueue on macOS, neither of
+  which reaps it, and on both it reaps that process only after the rest of
+  the group has exited. macOS has no cgroups, so the process group, the
+  unreaped leader and the folder lock are what bound a stop there. It never looks
   for a worker by name, port or pid file, and leaves any other process alone.
   A running worker holds a lock on the `unridden` folder, and the worker
   process holds it too, so another inspan service sharing the folder neither
   starts a second worker nor deletes files the worker uses, even after the
-  inspan that started it dies.
+  inspan that started it dies. On Linux the worker is also sent SIGTERM when
+  inspan dies. macOS has no such signal, so there a worker outlives an
+  inspan that was killed, still holding the lock, until you stop it as
+  [Running Unridden](config.md#running-unridden) says.
 - **No key, no fallback.** The worker gets a cleared environment with no
   inspan or TypeSafe variable, and the local provider holds no TypeSafe
   config. A question the worker can't answer, or answers late, fails back to
