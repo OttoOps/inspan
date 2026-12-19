@@ -6895,6 +6895,12 @@ impl Wf {
     }
 
     fn map_run_guard_refusal(&self, guard: &crate::store::MapLaunchGuard, awaiting_post: bool) -> Option<String> {
+        if !guard.cloud_checked {
+            return Some(format!(
+                "flow run run-{}'s launch was planned from a map graph saved before cloud ids were checked",
+                guard.run_seq
+            ));
+        }
         let raw = match self.store.flow_run_get(guard.run_seq) {
             Ok(Some(raw)) => raw,
             Ok(None) => return Some(format!("flow run run-{} is gone", guard.run_seq)),
@@ -6909,12 +6915,6 @@ impl Wf {
         run.seq = guard.run_seq;
         if run.state != crate::flow_run::RunState::Active || run.control_epoch != guard.control_epoch {
             return Some(format!("flow run {} was paused, cancelled, or changed before launch", run.id()));
-        }
-        if !guard.cloud_checked {
-            return Some(format!(
-                "flow run {}'s launch was planned from a map graph saved before cloud ids were checked",
-                run.id()
-            ));
         }
         if let Some(gen_id) = guard.refresh_generation {
             match self.store.map_refresh_get(guard.run_seq) {

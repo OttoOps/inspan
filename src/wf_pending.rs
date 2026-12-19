@@ -91,7 +91,14 @@ impl Wf {
     }
 
     async fn retry_launch_inline(&self, label: &str, launch_id: &str) -> Result<Value> {
-        let swap = Swap::new(self.stuck_launch(label, launch_id).await?);
+        let stuck = self.stuck_launch(label, launch_id).await?;
+        if stuck.launch.map_run.as_ref().is_some_and(|g| !g.cloud_checked) {
+            bail!(
+                "cannot retry {label}: its map run planned it from a map graph saved before cloud ids were checked; \
+                 drop it, and the run's next pick checks the child again"
+            );
+        }
+        let swap = Swap::new(stuck);
         let held = self.hold_stuck(&swap).await?;
         let seen = swap.stuck();
         let node = if seen.launch.new_issue_seq.is_some() || seen.launch.require_open {
