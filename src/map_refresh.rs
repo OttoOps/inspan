@@ -131,6 +131,12 @@ fn lift_holds(held: &mut Vec<Hold>, read_in_full: &[JiraRef], generation: u64) {
     held.retain(|h| h.at >= generation || !read_in_full.iter().any(|r| ticket_ref(r) == ticket_ref(&h.issue)));
 }
 
+fn drop_lifted(held: &mut Vec<Hold>, saved: &PersistedRefresh) {
+    held.retain(|h| {
+        h.at >= saved.generation || saved.held.iter().any(|s| ticket_ref(&s.issue) == ticket_ref(&h.issue))
+    });
+}
+
 fn held_issues(held: &[Hold]) -> Vec<JiraRef> {
     held.iter().map(|h| h.issue.clone()).collect()
 }
@@ -372,13 +378,6 @@ impl MapRefresh {
                 continue;
             }
             let seen_gen = st.generation.get(&run.seq).copied().unwrap_or(0);
-            let unseen: Vec<Hold> = saved.held.iter().filter(|h| h.at > seen_gen).cloned().collect();
-            if !unseen.is_empty() {
-                merge_holds(st.held.entry(run.seq).or_default(), &unseen);
-                if let Some(kept) = st.graphs.get_mut(&run.seq).filter(|r| r.control_epoch == run.control_epoch) {
-                    hold_on(&mut kept.graph.blind, &held_issues(&unseen));
-                }
-            }
             if let Some(c) = &saved.closed {
                 let replace = st.closed.get(&run.seq).is_none_or(|cur| {
                     cur.control_epoch != run.control_epoch || cur.ticket_epoch != c.ticket_epoch || c.at > cur.at_secs
@@ -435,6 +434,19 @@ impl MapRefresh {
                     }
                     None => {}
                 }
+            }
+            let mut held = st.held.remove(&run.seq).unwrap_or_default();
+            if saved.generation > seen_gen {
+                drop_lifted(&mut held, saved);
+                merge_holds(&mut held, &saved.held);
+            } else {
+                merge_holds(&mut held, &saved.held.iter().filter(|h| h.at > seen_gen).cloned().collect::<Vec<_>>());
+            }
+            if let Some(kept) = st.graphs.get_mut(&run.seq).filter(|r| r.control_epoch == run.control_epoch) {
+                hold_on(&mut kept.graph.blind, &held_issues(&held));
+            }
+            if !held.is_empty() {
+                st.held.insert(run.seq, held);
             }
         }
     }
@@ -585,7 +597,11 @@ impl MapRefresh {
     }
 
     fn held(&self, seq: i64) -> Vec<JiraRef> {
-        self.state.lock().unwrap().held.get(&seq).map(|h| held_issues(h)).unwrap_or_default()
+        held_issues(&self.holds(seq))
+    }
+
+    fn holds(&self, seq: i64) -> Vec<Hold> {
+        self.state.lock().unwrap().held.get(&seq).cloned().unwrap_or_default()
     }
 
     pub(crate) fn forget(&self, seq: i64) {
@@ -853,7 +869,7 @@ impl Wf {
     }
 
     pub(crate) fn map_holds(&self, run: &FlowRun) -> Vec<JiraRef> {
-        let mut held = self.map_refresh.held(run.seq);
+        let mut held = self.map_refresh.holds(run.seq);
         let saved = self
             .store
             .map_refresh_get(run.seq)
@@ -862,9 +878,10 @@ impl Wf {
             .and_then(|raw| serde_json::from_str::<PersistedRefresh>(&raw).ok())
             .filter(|s| s.control_epoch == run.control_epoch);
         if let Some(saved) = saved {
-            hold_on(&mut held, &held_issues(&saved.held));
+            drop_lifted(&mut held, &saved);
+            merge_holds(&mut held, &saved.held);
         }
-        held
+        held_issues(&held)
     }
 
     fn persist_map_closed(&self, seq: i64, control_epoch: u64, ticket_epoch: u64, persisted: &PersistedRefresh) {
@@ -1328,6 +1345,16 @@ mod tests {
         assert_eq!(refresh.held(1), Vec::new(), "a stale row does not undo a newer refresh's lift");
         refresh.hydrate(&runs, &row(5), 1_700_000_000);
         assert_eq!(refresh.held(1), vec![denied.clone()], "a hold placed after that refresh comes back");
+
+        let lifted = |generation: u64| {
+            let saved = PersistedRefresh { control_epoch: 1, generation, graph: None, closed: None, held: Vec::new() };
+            vec![(1, serde_json::to_string(&saved).unwrap())]
+        };
+        refresh.hydrate(&runs, &lifted(6), 1_700_000_000);
+        assert_eq!(refresh.held(1), Vec::new(), "another process's newer refresh lifted the hold");
+        assert!(refresh.hold(1, 1, &denied, 8));
+        refresh.hydrate(&runs, &lifted(7), 1_700_000_000);
+        assert_eq!(refresh.held(1), vec![denied.clone()], "a denial after that refresh stays held");
     }
 
     #[test]

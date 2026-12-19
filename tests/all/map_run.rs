@@ -6555,6 +6555,50 @@ async fn an_approved_blocker_that_leaves_the_map_but_still_blocks_a_child_holds_
 }
 
 #[tokio::test]
+async fn an_approved_blocker_that_stops_naming_the_map_but_still_blocks_a_child_holds_it() {
+    let h = mapping(8, 2);
+    let [a, b] = ["PROJ-2", "PROJ-3"];
+    map(&h, &[a, b]);
+    blocking(&h, a, b, false);
+    child(&h, b, &[]);
+    let p = preview(&h, MAP).await;
+    result(&start(&h, MAP, &p["membership"]).await);
+    assert_eq!(launched(&h), [a]);
+
+    let mut orphan = issue(a, "No parent named here", "To Do", "new");
+    orphan["fields"]["issuelinks"] = json!([{
+        "type": { "name": "Blocks", "inward": "is blocked by", "outward": "blocks" },
+        "outwardIssue": { "key": b, "fields": { "summary": format!("Ticket {b}"),
+                          "status": { "name": "To Do", "statusCategory": { "key": "new" } } } }
+    }]);
+    h.jira.put(SITE, orphan);
+    pick(&h).await;
+    assert_eq!(launched(&h), [a], "the map still lists A, which names no parent but still blocks B");
+    let p = preview(&h, MAP).await;
+    assert_eq!(entry(&p, "skipped", b)["on"], json!([a]), "{p:#}");
+    assert_no_github_writes(&h);
+}
+
+#[tokio::test]
+async fn a_map_whose_backlink_search_jira_refuses_starts_nothing_until_it_answers() {
+    let h = mapping(8, 2);
+    let [a, b] = ["PROJ-2", "PROJ-3"];
+    map(&h, &[a, b]);
+    child(&h, a, &[]);
+    child(&h, b, &[]);
+    h.jira.answer_page(SITE, None, inspan::jira::Fetched::Status(403));
+    let p = preview(&h, MAP).await;
+    assert_eq!(keys(&p["start"]), Vec::<&str>::new(), "{p:#}");
+    let why = entry(&p, "wait", a)["why"].as_str().unwrap_or_default().to_string();
+    assert!(why.starts_with("Waits for Jira to answer the search for issues that link to"), "{p:#}");
+
+    h.jira.forget_page_answers(SITE);
+    let p = preview(&h, MAP).await;
+    assert_eq!(keys(&p["start"]), [a, b], "{p:#}");
+    assert_no_github_writes(&h);
+}
+
+#[tokio::test]
 async fn a_child_jira_denies_at_its_own_launch_stops_the_maps_pass() {
     let h = mapping(8, 3);
     let [a, x, e] = ["PROJ-2", "PROJ-3", "PROJ-4"];

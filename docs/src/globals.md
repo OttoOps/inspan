@@ -1307,7 +1307,8 @@ issue, so a link only the blocker's read shows is lost when that read is
 incomplete. While any candidate's read has its links left out or cut, or
 has no issue at all (Jira answered 401, 403 or 404, cut its answer, or the
 read timed out), or the map or its backlink search has more candidates than
-the preview reads, no child of the map starts
+the preview reads, or Jira refused or could not answer the backlink search,
+no child of the map starts
 ([ADR 0085](https://github.com/OttoOps/inspan/blob/main/docs/adr/0085-hold-a-jira-map-while-a-read-could-hide-a-blocker.md)):
 each child that would start, or wait for a slot, waits as `waiting`, its
 `on` naming the issues whose reads are incomplete. That holds siblings with

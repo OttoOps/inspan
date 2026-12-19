@@ -394,6 +394,7 @@ struct Builder<'a> {
     diagnostics: Vec<Diagnostic>,
     unsure: Vec<JiraRef>,
     blind: Vec<JiraRef>,
+    outside: Vec<(JiraRef, Vec<IssueLink>)>,
 }
 
 pub(crate) fn hides_links(read: &JiraRead) -> bool {
@@ -410,6 +411,7 @@ impl<'a> Builder<'a> {
             diagnostics: Vec::new(),
             unsure: Vec::new(),
             blind: Vec::new(),
+            outside: Vec::new(),
         }
     }
 
@@ -533,6 +535,7 @@ impl<'a> Builder<'a> {
             if read.verdict != Verdict::Complete || !read.gaps.is_empty() {
                 self.unsure.push(cand.id.clone());
             }
+            self.outside.push((cand.id.clone(), ticket.links.clone()));
             return None;
         }
         let child = MapChild {
@@ -594,6 +597,14 @@ impl<'a> Builder<'a> {
                         self.depend(&ids, &mut w, &other, &m.id, EdgeVia::Link)
                     }
                     _ => {}
+                }
+            }
+        }
+        for (id, links) in std::mem::take(&mut self.outside) {
+            for link in links.iter().filter(|l| link_role(l) == Some(LinkRole::Blocks)) {
+                let other = JiraRef { site: id.site.clone(), key: link.issue.key.clone() };
+                if ids.contains(&other) {
+                    self.depend(&ids, &mut w, &other, &id, EdgeVia::Link);
                 }
             }
         }
