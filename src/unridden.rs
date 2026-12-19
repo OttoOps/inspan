@@ -682,6 +682,10 @@ impl Manager {
         }
     }
 
+    pub(crate) fn render_day(&self) -> jiff::civil::Date {
+        crate::unridden_run::render_day(|| self.launch_spec().map(|spec| spec.runtime.join("worker")))
+    }
+
     /// Reads `decisions.unridden.device` from `config` from now on, so the quants it offers follow the device the
     /// worker runs on. Unbound, it assumes `auto`.
     pub fn bound(mut self, config: watch::Receiver<Arc<Config>>) -> Manager {
@@ -2293,7 +2297,7 @@ fn without_query(text: &str) -> String {
         .join(" ")
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 

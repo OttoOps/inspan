@@ -53,6 +53,9 @@ struct PortArgs {
 
 #[derive(Subcommand)]
 enum Cmd {
+    #[cfg(all(unix, feature = "unridden"))]
+    #[command(hide = true)]
+    UnriddenWorker(inspan::unridden_prepared::Worker),
     /// Serve MCP over HTTP on 127.0.0.1, with the link watcher
     Serve {
         #[command(flatten)]
@@ -1623,6 +1626,10 @@ async fn run_setup(cmd: SetupCmd) -> Result<ExitCode> {
 
 async fn run(cli: Cli) -> Result<ExitCode> {
     match cli.cmd {
+        #[cfg(all(unix, feature = "unridden"))]
+        Cmd::UnriddenWorker(worker) => {
+            worker.serve().await?;
+        }
         Cmd::Serve { port, state, no_watcher, log_file } => {
             let takeover = state.state_dir.is_none().then(take_over_legacy_state);
             init_logging(log_file.as_deref())?;

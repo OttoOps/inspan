@@ -789,3 +789,349 @@ async fn each_model_answers_under_its_own_api_id_and_a_sharded_one_starts_with_i
     l.no_hosted_request();
     f.manager.shutdown_worker().await;
 }
+
+#[tokio::test]
+async fn requesting_prepared_activity_on_a_legacy_install_still_uses_v1() {
+    let l = Local::build(UnriddenRunConfig { prepared_activity: true, ..Default::default() }, true).await;
+    let f = &l.f;
+    ready(&l).await;
+    crate::board::join_board(&f.h, "t1", "widgets#12").await;
+    let h = f.h.app.store.msg_new("t1", "board", "note", "Running tests", crate::common::T0).unwrap();
+    let wf = &f.h.app.wf;
+    wf.classify_activity_for_test(&h, inspan::activity::RUBRIC);
+    wf.wait_activity_idle().await;
+    assert_eq!(wf.activity_metrics().labeled, 1);
+    assert_eq!(wf.api_usage("unridden", None).unwrap().rubrics.get(inspan::activity::RUBRIC), Some(&1));
+    assert_eq!(lines(f, "requests.jsonl").len(), 2);
+    l.no_hosted_request();
+    f.manager.shutdown_worker().await;
+}
+
+#[cfg(feature = "unridden")]
+mod linked {
+    use super::*;
+
+    async fn prepared_local() -> (Local, PathBuf) {
+        use sha2::{Digest, Sha256};
+
+        let run = UnriddenRunConfig {
+            prepared_activity: true,
+            device: "cpu".into(),
+            launcher: vec![
+                "sh".into(),
+                "-c".into(),
+                r#"shift; exec "$0" "$@""#.into(),
+                env!("CARGO_BIN_EXE_inspan").into(),
+            ],
+            ..Default::default()
+        };
+        let mut l = Local::build(run, true).await;
+        let f = &mut l.f;
+        for model in &mut f.manifest.models {
+            model.api_model = "local-muse-glimmer-unridden-v1".into();
+        }
+        f.h.app.wf.set_unridden(inspan::unridden::Manager::with(f.root(), f.manifest.clone(), f.host.clone()));
+        f.manager = f.h.app.wf.unridden().unwrap();
+        let dir = f.root().join("runtime").join(&f.runtimes()[0]).join("worker");
+        let exe = dir.join("build/unridden-worker");
+        std::fs::copy(env!("CARGO_BIN_EXE_inspan-fake-unridden"), &exe).unwrap();
+        let sha = |data: &[u8]| Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let files = json!({"libggml.so":sha(b"so")});
+        let manifest = json!({
+            "schema_version":2,"executable":"build/unridden-worker","runtime_dir":"runtime",
+            "llama_revision":"fixture", "executable_sha256":sha(&std::fs::read(exe).unwrap()),
+            "runtime_sha256":files,"runtime_bundle_sha256":sha(files.to_string().as_bytes()),
+            "execution_mode":"full","callbacks_enabled":false,"generated_tokens":0,
+            "prepared_capability":"rubric-prefix-v1"
+        });
+        std::fs::write(dir.join("build.json"), manifest.to_string()).unwrap();
+        crate::board::join_board(&f.h, "t1", "widgets#12").await;
+        (l, dir)
+    }
+
+    fn native_events(dir: &std::path::Path) -> Vec<Value> {
+        std::fs::read_to_string(dir.join("events.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect()
+    }
+
+    fn enqueue(f: &Fixture, text: &str) -> String {
+        let handle = f.h.app.store.msg_new("t1", "board", "note", text, crate::common::T0).unwrap();
+        f.h.app.wf.classify_activity_for_test(&handle, inspan::activity::RUBRIC);
+        handle
+    }
+
+    async fn classify(f: &Fixture, text: &str) -> Value {
+        let handle = enqueue(f, text);
+        let wf = &f.h.app.wf;
+        wf.wait_activity_idle().await;
+        wf.feed(50).unwrap().into_iter().find(|m| m["handle"] == handle).unwrap()["activity"].clone()
+    }
+
+    #[tokio::test]
+    async fn prepared_activity_compiles_once_isolates_notes_and_recovers_after_eviction() {
+        let (l, dir) = prepared_local().await;
+        let f = &l.f;
+        let wf = &f.h.app.wf;
+        ready(&l).await;
+        let first = "Running tests on 日本語 input with token=do-not-retain";
+        let second = "Implementing the new parser";
+        for (text, label) in
+            [(first, "testing"), (second, "implementation"), (second, "implementation"), (first, "testing")]
+        {
+            assert_eq!(classify(f, text).await, label);
+        }
+        let events = native_events(&dir);
+        assert_eq!(events.len(), 7);
+        let calls = &events[3..];
+        assert!(calls[0]["handle"].is_string());
+        assert_eq!(calls[0]["warm"], false);
+        assert!(calls[1..].iter().all(|c| c["warm"] == true));
+        assert!(
+            calls.iter().all(|c| c["prefix"] == calls[0]["prefix"]
+                && c["handle"] == calls[0]["handle"]
+                && c["leaked"] == false)
+        );
+        assert_eq!(calls[0]["prompt"], calls[3]["prompt"]);
+        assert_eq!(calls[1]["prompt"], calls[2]["prompt"]);
+        assert_ne!(calls[0]["prompt"], calls[1]["prompt"]);
+        let usage = wf.api_usage("unridden", None).unwrap();
+        assert_eq!((usage.calls, usage.input_tokens), (4, 20 + 3 * 8));
+        assert!(usage.rubrics.keys().all(|r| r.starts_with("activity-p1-")));
+
+        std::fs::write(dir.join("control.json"), r#"{"evict":true}"#).unwrap();
+        assert_eq!(classify(f, second).await, "implementation");
+        assert_eq!(native_events(&dir).last().unwrap()["warm"], false);
+        std::fs::remove_file(dir.join("control.json")).unwrap();
+        assert_eq!(classify(f, first).await, "testing");
+        assert_eq!(native_events(&dir).last().unwrap()["warm"], true);
+
+        let mut modified = inspan::activity::build_query(second, inspan::activity::RUBRIC, Duration::from_secs(3));
+        let Query::Choice { criteria, .. } = modified.questions.get_mut("activity").unwrap() else { panic!() };
+        let first_key = criteria.shift_remove("implementation").unwrap();
+        criteria.insert("implementation".into(), first_key);
+        let answer = wf.decide(modified).await.unwrap();
+        let Verdict::Choice { choice, probabilities, .. } = &answer.answers["activity"] else { panic!() };
+        assert_eq!(choice, "testing");
+        assert_eq!(probabilities.len(), 6);
+        assert_ne!(answer.key.rubric, usage.rubrics.keys().next().unwrap().as_str());
+        assert!(native_events(&dir).last().unwrap()["handle"].is_null());
+        assert_eq!(classify(f, second).await, "implementation");
+        assert_eq!(native_events(&dir).last().unwrap()["warm"], false);
+
+        assert!(classify(f, "Handling a forbidden <|turn> marker").await.is_null());
+        assert_eq!(native_events(&dir).last().unwrap()["invalidated"], calls[0]["handle"]);
+        assert_eq!(classify(f, first).await, "testing");
+        assert_ne!(native_events(&dir).last().unwrap()["handle"], calls[0]["handle"]);
+        assert_eq!(wf.api_usage("unridden", None).unwrap().outcomes.get("unsupported"), Some(&1));
+        l.no_hosted_request();
+        f.manager.shutdown_worker().await;
+    }
+
+    fn label(f: &Fixture, handle: &str) -> Value {
+        f.h.app.wf.feed(50).unwrap().into_iter().find(|m| m["handle"] == handle).unwrap()["activity"].clone()
+    }
+
+    async fn until_calls(f: &Fixture, n: u64) {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while f.h.app.wf.api_usage("unridden", None).unwrap().calls < n {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        f.h.app.wf.wait_activity_idle().await;
+    }
+
+    #[tokio::test]
+    async fn prepared_activity_relabels_quiet_notes_once_after_the_render_day_turns() {
+        let (l, dir) = prepared_local().await;
+        let f = &l.f;
+        let wf = &f.h.app.wf;
+        ready(&l).await;
+        let handle =
+            f.h.app.store.msg_new("t1", "board", "note", "Running tests before midnight", crate::common::T0).unwrap();
+        let tailer = wf.follow_activity_for_test();
+        until_calls(f, 1).await;
+        assert_eq!(label(f, &handle), "testing");
+        tokio::time::sleep(Duration::from_millis(2500)).await;
+        wf.wait_activity_idle().await;
+        assert_eq!(wf.api_usage("unridden", None).unwrap().calls, 1);
+
+        std::fs::write(dir.join("day-shift"), "1").unwrap();
+        until_calls(f, 2).await;
+        assert_eq!(label(f, &handle), "testing");
+        let usage = wf.api_usage("unridden", None).unwrap();
+        assert_eq!(usage.rubrics.len(), 2);
+        assert!(usage.rubrics.keys().all(|r| r.starts_with("activity-p1-")));
+        tokio::time::sleep(Duration::from_millis(2500)).await;
+        wf.wait_activity_idle().await;
+        assert_eq!(wf.api_usage("unridden", None).unwrap().calls, 2);
+        tailer.abort();
+        l.no_hosted_request();
+        f.manager.shutdown_worker().await;
+    }
+
+    #[tokio::test]
+    async fn prepared_activity_retries_a_rollover_scan_that_failed() {
+        let (l, dir) = prepared_local().await;
+        let f = &l.f;
+        let wf = &f.h.app.wf;
+        ready(&l).await;
+        let handle =
+            f.h.app.store.msg_new("t1", "board", "note", "Running tests before a bad read", crate::common::T0).unwrap();
+        let tailer = wf.follow_activity_for_test();
+        until_calls(f, 1).await;
+        let db = rusqlite::Connection::open(f.h.app.store.path()).unwrap();
+        db.execute_batch("ALTER TABLE activity_labels RENAME TO activity_labels_hidden").unwrap();
+        let errors = wf.activity_metrics().errors;
+        std::fs::write(dir.join("day-shift"), "1").unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while wf.activity_metrics().errors == errors {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        db.execute_batch("ALTER TABLE activity_labels_hidden RENAME TO activity_labels").unwrap();
+        until_calls(f, 2).await;
+        assert_eq!(label(f, &handle), "testing");
+        tailer.abort();
+        l.no_hosted_request();
+        f.manager.shutdown_worker().await;
+    }
+
+    #[tokio::test]
+    async fn prepared_activity_requeues_a_call_that_crosses_the_render_day() {
+        let (l, dir) = prepared_local().await;
+        let f = &l.f;
+        let wf = &f.h.app.wf;
+        ready(&l).await;
+        let tailer = wf.follow_activity_for_test();
+        wf.wait_activity_idle().await;
+        let file = dir.join("control.json");
+        std::fs::write(&file, r#"{"delay":1500}"#).unwrap();
+        let count = native_events(&dir).len();
+        let handle = enqueue(f, "Running tests across midnight");
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while native_events(&dir).len() <= count {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        std::fs::write(dir.join("day-shift"), "1").unwrap();
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+        std::fs::remove_file(&file).unwrap();
+        until_calls(f, 2).await;
+        let usage = wf.api_usage("unridden", None).unwrap();
+        assert_eq!(usage.outcomes.get("stale"), Some(&1));
+        assert_eq!(usage.outcomes.get("ok"), Some(&1));
+        assert_eq!(label(f, &handle), "testing");
+        tailer.abort();
+        l.no_hosted_request();
+        f.manager.shutdown_worker().await;
+    }
+
+    #[tokio::test]
+    async fn dropping_an_activity_call_does_not_publish_the_note_or_wedge_the_worker() {
+        let (l, dir) = prepared_local().await;
+        let f = &l.f;
+        let wf = &f.h.app.wf;
+        ready(&l).await;
+        std::fs::write(dir.join("control.json"), r#"{"delay":500}"#).unwrap();
+        let handle = enqueue(f, "Running tests before opting out");
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while native_events(&dir).len() < 4 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        std::fs::write(
+            f.h.dir.path().join("inspan-config.json"),
+            json!({"decisions":{"provider":"unridden","activity":false,"unridden":wf.unridden_run_config()}})
+                .to_string(),
+        )
+        .unwrap();
+        wf.reload_config().await.unwrap();
+        wf.wait_activity_idle().await;
+        assert_eq!(wf.activity_metrics().stale_discarded, 1);
+        assert_eq!(wf.activity_metrics().labeled, 0);
+        assert_eq!(wf.api_usage("unridden", None).unwrap().calls, 0);
+        assert!(wf.feed(50).unwrap().iter().find(|m| m["handle"] == handle).unwrap()["activity"].is_null());
+        std::fs::remove_file(dir.join("control.json")).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                match wf.decide(ask()).await {
+                    Ok(_) => break,
+                    Err(DecideError::Busy) => tokio::time::sleep(Duration::from_millis(20)).await,
+                    other => panic!("{other:?}"),
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(f.manager.worker().state, WorkerState::Ready);
+        l.no_hosted_request();
+        f.manager.shutdown_worker().await;
+    }
+
+    #[tokio::test]
+    async fn prepared_activity_rejects_incompatible_workers_and_stale_answers() {
+        let (l, dir) = prepared_local().await;
+        let f = &l.f;
+        let wf = &f.h.app.wf;
+        let cfg = wf.unridden_run_config();
+        let file = dir.join("control.json");
+        std::fs::write(&file, r#"{"omitCapability":true}"#).unwrap();
+        f.manager.start_worker(&cfg).await;
+        until(f, WorkerState::Unavailable).await;
+        assert!(native_events(&dir).is_empty());
+        std::fs::remove_file(&file).unwrap();
+        ready(&l).await;
+        assert_eq!(classify(f, "Running tests before a restart").await, "testing");
+        let old = native_events(&dir).last().unwrap()["handle"].clone();
+
+        std::fs::write(&file, r#"{"delay":500}"#).unwrap();
+        wf.set_activity_deadline(Some(Duration::from_millis(100)));
+        assert!(classify(f, "Running tests that exceed the budget").await.is_null());
+        assert_eq!(wf.activity_metrics().timeouts, 1);
+        wf.set_activity_deadline(None);
+        std::fs::remove_file(&file).unwrap();
+        f.manager.unload_worker().await;
+        ready(&l).await;
+        assert_eq!(classify(f, "Running tests after restarting").await, "testing");
+        let new = native_events(&dir).last().unwrap().clone();
+        assert_ne!(old, new["handle"]);
+        assert_eq!(new["warm"], false);
+
+        std::fs::write(&file, r#"{"wrongHandle":true}"#).unwrap();
+        assert!(classify(f, "Implementing a new feature").await.is_null());
+        until(f, WorkerState::Unavailable).await;
+        std::fs::remove_file(&file).unwrap();
+        ready(&l).await;
+        assert_eq!(f.install("large").await.stage, JobStage::Done);
+        std::fs::write(&file, r#"{"delay":600}"#).unwrap();
+        let count = native_events(&dir).len();
+        enqueue(f, "Running tests during replacement");
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while native_events(&dir).len() <= count {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        f.manager.switch_worker("large", &cfg).await.unwrap();
+        wf.wait_activity_idle().await;
+        assert_eq!(wf.api_usage("unridden", None).unwrap().outcomes.get("stale"), Some(&1));
+        std::fs::remove_file(&file).unwrap();
+        until(f, WorkerState::Ready).await;
+        assert_eq!(classify(f, "Running tests with replacement").await, "testing");
+        assert_eq!(native_events(&dir).last().unwrap()["warm"], false);
+        l.no_hosted_request();
+        f.manager.shutdown_worker().await;
+    }
+}

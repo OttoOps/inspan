@@ -8,9 +8,16 @@
 //! given `--batched`, with 3 when a `--shard` file is missing, and with 4 when given more than one `--shard`, which
 //! Unridden's serve would quietly drop to the last.
 
+#[cfg(all(unix, feature = "unridden"))]
+mod native_unridden;
+
 #[cfg(unix)]
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
+    #[cfg(feature = "unridden")]
+    if std::env::args().any(|a| a == "--runtime-dir") {
+        return native_unridden::run(&std::env::args().collect::<Vec<_>>());
+    }
     fake::main().await;
 }
 

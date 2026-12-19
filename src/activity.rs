@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::config::Config;
-use crate::decide::{Decide, DecideError, Decision, DecisionProvider, Query, Verdict};
+use crate::decide::{Decide, DecideError, Decision, DecisionProvider, FixedRubric, Query, Verdict};
 use crate::store::{ActivityWrite, MAX_RETAINED_MESSAGES, handle_seq};
 use crate::t3::truncate_chars;
 use crate::typesafe::TypesafeError;
@@ -22,7 +22,7 @@ pub const MIN_CONFIDENCE: f64 = 0.60;
 pub const MIN_TOP_PROB: f64 = 0.55;
 pub const MIN_MARGIN: f64 = 0.15;
 
-const QUESTION_NAME: &str = "activity";
+pub(crate) const QUESTION_NAME: &str = "activity";
 const UNCLEAR_CHOICE: &str = "unclear";
 
 const SECRET_PREFIXES: &[&str] =
@@ -119,6 +119,7 @@ pub struct ActivityMetrics {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ActivitySpec {
     provider: DecisionProvider,
+    prepared: Option<crate::unridden_run::UnriddenRunConfig>,
     configured_model: String,
     base_url: Option<String>,
     api_key: Option<String>,
@@ -140,6 +141,7 @@ struct ActivityState {
     queue: BTreeSet<ActivityJob>,
     scanning: bool,
     alias_rescan: bool,
+    rendered: Option<jiff::civil::Date>,
     /// Monotonic generation incremented on every effective activity spec change (prevents ABA).
     spec_gen: u64,
     metrics: ActivityMetrics,
@@ -239,6 +241,7 @@ impl ActivityRunner {
         state.queue.clear();
         state.scanning = false;
         state.alias_rescan = false;
+        state.rendered = None;
     }
 
     pub(crate) fn apply_config_change(&self, prev: &Config, next: &Config, publish: impl FnOnce()) -> bool {
@@ -275,6 +278,7 @@ fn configured_spec(config: &Config, rubric: &str) -> Option<ActivitySpec> {
         DecisionProvider::Typesafe => config.typesafe.enabled.then(|| ActivitySpec::hosted(&config.typesafe, rubric)),
         DecisionProvider::Unridden => Some(ActivitySpec {
             provider: DecisionProvider::Unridden,
+            prepared: config.decisions.unridden.prepared_activity.then(|| config.decisions.unridden.clone()),
             configured_model: "unridden".into(),
             base_url: None,
             api_key: None,
@@ -288,6 +292,7 @@ impl ActivitySpec {
     fn hosted(config: &crate::typesafe::TypesafeConfig, rubric: &str) -> Self {
         Self {
             provider: DecisionProvider::Typesafe,
+            prepared: None,
             configured_model: config.model.clone(),
             base_url: Some(config.base_url.clone()),
             api_key: config.api_key.clone(),
@@ -311,7 +316,7 @@ pub fn active_key(config: &Config, rubric: &str) -> Option<DecisionKey> {
     })
 }
 
-pub fn build_query(excerpt: &str, rubric: &str, deadline: Duration) -> Decide {
+pub(crate) fn questions() -> BTreeMap<String, Query> {
     let mut criteria = Map::new();
     criteria.insert(
         "implementation".into(),
@@ -346,12 +351,11 @@ pub fn build_query(excerpt: &str, rubric: &str, deadline: Duration) -> Decide {
          classify the current step. Choose \"unclear\" if the evidence is weak or ambiguous."
     );
     let query = Query::Choice { instructions: Some(instructions), criteria };
-    Decide {
-        state: json!(excerpt),
-        questions: BTreeMap::from([(QUESTION_NAME.to_string(), query)]),
-        rubric: rubric.into(),
-        deadline: Some(deadline),
-    }
+    BTreeMap::from([(QUESTION_NAME.to_string(), query)])
+}
+
+pub fn build_query(excerpt: &str, rubric: &str, deadline: Duration) -> Decide {
+    Decide { state: json!(excerpt), questions: questions(), rubric: rubric.into(), deadline: Some(deadline) }
 }
 
 pub fn decide_label(decision: &Decision) -> Option<ActivityLabel> {
@@ -823,7 +827,13 @@ impl Wf {
     }
 
     fn resolved_key(&self, spec: &ActivitySpec) -> Option<DecisionKey> {
+        self.resolve(spec).map(|(key, _)| key)
+    }
+
+    fn resolve(&self, spec: &ActivitySpec) -> Option<(DecisionKey, Option<jiff::civil::Date>)> {
+        let mut day = None;
         let mut weights = None;
+        let mut rubric = spec.rubric.clone();
         let model = match spec.provider {
             DecisionProvider::Off => return None,
             DecisionProvider::Typesafe => {
@@ -834,12 +844,30 @@ impl Wf {
                 }
             }
             DecisionProvider::Unridden => {
-                let installed = self.unridden_installed()?;
+                let manager = self.unridden()?;
+                let launch = manager.launch_spec()?;
+                if let Some(prepared) = spec.prepared.as_ref().and_then(|cfg| launch.prepared(cfg)) {
+                    let today = manager.render_day();
+                    rubric = prepared.version(&rubric, today);
+                    day = Some(today);
+                }
+                let installed = launch.installed;
                 weights = Some(installed.weights);
                 installed.api_model
             }
         };
-        Some(DecisionKey { provider: spec.provider.as_str().into(), model, weights, rubric: spec.rubric.clone() })
+        Some((DecisionKey { provider: spec.provider.as_str().into(), model, weights, rubric }, day))
+    }
+
+    fn render_day(&self) -> jiff::civil::Date {
+        self.unridden().map_or_else(|| crate::unridden_run::render_day(|| None), |manager| manager.render_day())
+    }
+
+    fn roll_activity_day(self: &Arc<Self>) {
+        let mut state = self.activity.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if state.rendered.is_some_and(|day| day != self.render_day()) {
+            self.start_activity_scan(&mut state, false);
+        }
     }
 
     pub(crate) async fn activity_attempt(
@@ -887,6 +915,7 @@ impl Wf {
             {
                 continue;
             }
+            self.roll_activity_day();
             let Ok(notes) = self.store.activity_since(after) else { continue };
             let Some(&newest) = notes.first() else { continue };
             let mut state = self.activity.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -927,7 +956,9 @@ impl Wf {
         state.scanning = true;
         let wf = self.clone();
         tokio::spawn(async move {
-            let key = wf.active_activity_cache_key();
+            let resolved = configured_spec(&wf.config(), RUBRIC).and_then(|spec| wf.resolve(&spec));
+            let day = resolved.as_ref().and_then(|(_, day)| *day);
+            let key = resolved.map(|(key, _)| key.cache_key());
             let result = wf.store.missing_activity(key.as_deref());
             let mut state = wf.activity.inner.lock().unwrap_or_else(|e| e.into_inner());
             if state.spec_gen != generation {
@@ -936,6 +967,7 @@ impl Wf {
             state.scanning = false;
             match result {
                 Ok(seqs) => {
+                    state.rendered = day;
                     for seq in seqs {
                         state.enqueue(seq, RUBRIC, pin_alias);
                     }
@@ -951,6 +983,14 @@ impl Wf {
 
     pub(crate) fn maybe_classify_activity(&self, handle: &str) {
         self.enqueue_activity(handle, RUBRIC);
+    }
+
+    #[cfg(any(test, feature = "test-faults"))]
+    pub fn follow_activity_for_test(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
+        let after = self.store.latest_message_seq().unwrap_or_default();
+        self.backfill_activity();
+        let wf = self.clone();
+        tokio::spawn(async move { wf.follow_local_activity(after).await })
     }
 
     #[cfg(any(test, feature = "test-faults"))]
@@ -977,11 +1017,15 @@ impl Wf {
             && let Some(job) = state.queue.pop_last()
         {
             state.in_flight.insert(job);
+            let day = state.rendered.map(|_| self.render_day());
             let wf = self.clone();
             tokio::spawn(async move {
                 wf.process_activity_job(job).await;
                 let mut state = wf.activity.inner.lock().unwrap_or_else(|e| e.into_inner());
                 state.in_flight.remove(&job);
+                if day.is_some_and(|day| day != wf.render_day()) && job.spec_gen == state.spec_gen {
+                    state.enqueue(job.seq, job.rubric, job.pin_alias);
+                }
                 wf.start_activity_workers(&mut state);
             });
         }
@@ -1050,7 +1094,6 @@ impl Wf {
             }
         }
         let deadline = self.activity.deadline();
-        let ask = build_query(&excerpt, job.rubric, deadline);
         {
             let mut state = self.activity.inner.lock().unwrap_or_else(|e| e.into_inner());
             state.metrics.eligible_notes += 1;
@@ -1063,7 +1106,7 @@ impl Wf {
                 tracing::debug!(handle = %handle, outcome = "config_cancelled", "activity classification cancelled");
                 return;
             }
-            res = self.decide_activity(&cfg, ask, pin) => res,
+            res = self.decide_fixed(&cfg, FixedRubric::Activity, excerpt, job.rubric, deadline, pin) => res,
         };
         match result {
             Ok(decision) => {

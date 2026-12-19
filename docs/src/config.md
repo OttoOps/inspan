@@ -2095,6 +2095,7 @@ the worker's next start:
 
 | Key | Default | Does |
 |---|---|---|
+| `preparedActivity` | `false` | Opt into the rubric-first activity prompt on a linked Rust build with a compatible Glimmer worker. See [Prepared activity](#prepared-activity). |
 | `device` | `auto` | Where the worker runs. `auto` uses the first GPU `nvidia-smi` lists, which is the one the install picked the worker's flavor for, the Apple GPU for the `metal` worker, or the CPU for the `cpu` worker. On Linux, a GPU index as `nvidia-smi` lists it, such as `"1"`, or a GPU UUID picks another GPU, and inspan refuses to start on a GPU the installed worker wasn't built for. Those two forms name NVIDIA GPUs, so on a Mac inspan refuses to start with them and says to use `auto` or `cpu`. `cpu` runs the model on the CPU, slowly. Inspan passes the chosen NVIDIA GPU to the worker by its UUID in `CUDA_VISIBLE_DEVICES`, because `nvidia-smi`'s index and CUDA's device number can differ. |
 | `launcher` | `[]` | Words put in front of the worker's command, such as a wrapper that queues GPU jobs on a shared machine: `["gpu-queue", "run", "--"]`. Inspan stops the wrapper and everything it starts together. |
 | `contextTokens` | Unridden's 2048 | The model's context, 256 to 131072 tokens. A longer one fits a longer state and uses more memory. |
@@ -2125,6 +2126,49 @@ folder, and removing Unridden removes them all. Inspan clears only a real
 folder this user owns with mode 0700, never a link.
 [ADR 0077](https://github.com/OttoOps/inspan/blob/main/docs/adr/0077-supervise-one-unridden-worker-over-a-private-unix-socket.md)
 records how inspan runs it.
+
+#### Prepared activity
+
+Inspan compiles the fixed activity and Ask questions once per local worker
+([ADR 0087](https://github.com/OttoOps/inspan/blob/main/docs/adr/0087-prepare-local-decision-rubrics-per-worker.md)).
+Each note or question still gets a new decision. The default worker receives
+the same v1 request, with the same option order and size limits.
+
+`decisions.unridden.preparedActivity` also allows a compatible worker to
+reuse the model prefix for the six activity options. This requires local
+decisions, activity labeling, a build linked with the Rust library, and a
+Glimmer worker advertising `rubric-prefix-v1`. Standard builds and the
+currently pinned bundles keep using v1. A worker that advertises this
+capability in its bundle but fails to confirm it during startup is rejected.
+
+The opt-in prompt puts the rubric before the redacted note, which can
+change probabilities. It keeps the normal abstention thresholds. Labels
+are stored separately by layout and render day because the Glimmer template
+includes the date. When the day turns, Inspan relabels the recent notes once
+in the background, even if no new note arrives. A call that crosses midnight
+is discarded and asked again under the new day. No note or answer becomes part of the reusable prefix.
+The worker keeps one handle and drops it on replacement. A change to
+prepared mode takes effect on Start or when the next uncached activity
+note needs the worker. No hosted service is called.
+
+On Unix, build with `cargo build --locked --features unridden` to link
+the Rust library
+([ADR 0088](https://github.com/OttoOps/inspan/blob/main/docs/adr/0088-link-unridden-from-a-pinned-git-revision.md)). Cargo fetches the pinned release tag from the
+[Unridden repository](https://github.com/OttoOps/unridden). The feature
+does not install a model or change the worker bundle. Run
+`tests/support/check-unridden.sh` from the Inspan repository to exercise
+the linked provider with a synthetic CPU backend.
+
+For a smoke test with an existing compatible bundle, set
+`INSPAN_SMOKE_BIN` to a writable output file before running that check.
+With `jq` installed, the check also saves the linked test executable there.
+Keep the variable set and run
+`tests/support/smoke-unridden.sh cpu <build.json> <model.gguf> <model-sha256>`.
+Use `gpu` in place of `cpu` for an allocated GPU. No listener starts. The
+test runs two synthetic notes through the activity handler, invalidates
+the prefix and repeats both notes. It prints `INSPAN_PREPARED_OK` after
+checking reuse, identical prompt hashes, logits and typed answers for
+each note on cold and warm calls.
 
 ### Harness
 
