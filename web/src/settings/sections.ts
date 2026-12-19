@@ -477,6 +477,11 @@ function decisions(m: ConfModel): Item[] {
         preset: false,
         help: "Label new and saved progress notes in Activity and Issues in progress. This includes all retained notes from closed tickets. Hosted can bill for each eligible note without a saved decision for the selected model version and rubric. Changing models can incur new charges for previously labeled notes.",
       }),
+      toggle(sec, ["decisions", "replies"], {
+        label: "Check ambiguous card replies",
+        preset: false,
+        help: "Before a free-text reply answers a card or relaunches a finished ticket, ask the decision provider whether it asks, comments or decides, for about a second at most. Buttons, Discuss and, on cards with a ticket, hold and merge words never ask. When off, failed or slow, the board's own rules apply. Hosted bills each check.",
+      }),
       toggle(sec, ["decisions", "ask"], {
         label: "Answer common Ask questions on the board",
         preset: false,

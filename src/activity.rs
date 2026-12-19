@@ -442,7 +442,7 @@ fn simplify_tokens(text: &str) -> String {
     out
 }
 
-fn redact_inline_secrets(text: &str) -> String {
+pub(crate) fn redact_inline_secrets(text: &str) -> String {
     let text = redact_pem_blocks(text);
     let text = redact_urls(&text);
     let text = redact_kv_and_headers(&text);

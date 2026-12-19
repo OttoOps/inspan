@@ -32,8 +32,9 @@ impl DecisionProvider {
 }
 
 /// `provider` unset follows `typesafe.enabled`, so a config from before the setting keeps its behavior.
-/// `activity` is a separate default-off opt-in for labeling current activity from progress notes, and `ask` one
-/// for answering common read-only Ask questions from board data with no thread.
+/// `activity`, `replies` and `ask` are separate default-off opt-ins: labeling current activity from progress
+/// notes, checking ambiguous board card replies before they resolve a card or relaunch a ticket, and answering
+/// common read-only Ask questions from board data with no thread.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DecisionsConfig {
@@ -41,6 +42,8 @@ pub struct DecisionsConfig {
     pub provider: Option<DecisionProvider>,
     #[serde(default)]
     pub activity: bool,
+    #[serde(default)]
+    pub replies: bool,
     #[serde(default)]
     pub ask: bool,
     #[serde(default, skip_serializing_if = "UnriddenRunConfig::is_default")]

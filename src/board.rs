@@ -979,6 +979,7 @@ fn d_str<'a>(d: &'a Option<Value>, key: &str) -> Option<&'a str> {
 enum Asked {
     Discuss,
     Typed,
+    Comment,
 }
 const MAX_CARD_REPLY: usize = 8000;
 
@@ -3575,6 +3576,17 @@ impl Wf {
     }
 
     pub async fn answer_at(&self, id: &str, text: &str, want: &CardRef<'_>) -> Result<Value> {
+        self.answer_expecting(id, text, want, None, None).await
+    }
+
+    async fn answer_expecting(
+        &self,
+        id: &str,
+        text: &str,
+        want: &CardRef<'_>,
+        expect: Option<&crate::reply_check::Probe>,
+        confirm: Option<&str>,
+    ) -> Result<Value> {
         let text = text.trim();
         if text.is_empty() {
             bail!("wf.answer: empty answer text");
@@ -3584,6 +3596,9 @@ impl Wf {
         }
         let g = self.lock.lock().await;
         let redact = self.redactor();
+        if let Some(probe) = expect {
+            self.probe_holds(probe, want)?;
+        }
         let mut card = self
             .cards()?
             .into_iter()
@@ -3591,6 +3606,9 @@ impl Wf {
             .ok_or_else(|| anyhow!("no open board card {id:?}; wf.cards() lists the open ones"))?;
         bind_card_token(&mut card, &redact);
         same_card(&card, id, want)?;
+        if let Some(check) = confirm {
+            self.target_holds(&card, check)?;
+        }
         if let Some(pick) = card.flow.clone() {
             drop(g);
             let text = text.to_string();
@@ -3707,12 +3725,29 @@ impl Wf {
     }
 
     pub async fn discuss_at(&self, id: &str, text: &str, want: &CardRef<'_>) -> Result<Value> {
+        self.discuss_confirmed(id, text, want, None).await
+    }
+
+    /// `confirm` is the `check` of the clarification whose **Ask as a question** sent this.
+    pub async fn discuss_confirmed(
+        &self,
+        id: &str,
+        text: &str,
+        want: &CardRef<'_>,
+        confirm: Option<&str>,
+    ) -> Result<Value> {
         let text = text.trim();
         if text.is_empty() {
             bail!("discuss: empty question text");
         }
         if text.chars().count() > MAX_TEXT {
             bail!("discuss: the question is over {MAX_TEXT} chars");
+        }
+        if confirm.is_some() && (want.at.is_none() || want.token.is_none()) {
+            bail!(
+                "discuss: send a prompted question with the card's at and token and the check its clarification \
+                 gave, so it reaches only the card you saw"
+            );
         }
         let _g = self.lock.lock().await;
         let redact = self.redactor();
@@ -3723,6 +3758,9 @@ impl Wf {
             .ok_or_else(|| anyhow!("no open board card {id:?}; wf.cards() lists the open ones"))?;
         bind_card_token(&mut card, &redact);
         same_card(&card, id, want)?;
+        if let Some(check) = confirm {
+            self.target_holds(&card, check)?;
+        }
         let ticket = card
             .ticket
             .clone()
@@ -3730,6 +3768,206 @@ impl Wf {
             .ok_or_else(|| anyhow!("card {id} has no ticket thread to discuss it with"))?;
         self.refuse_stale_loose(&card)?;
         self.discuss_card(&card, &ticket, text, Asked::Discuss).await
+    }
+
+    /// The board's reply route. A reply the board's own rules leave to free text is checked first when
+    /// `decisions.replies` is on; `decision` skips the check because the user confirmed the reply is their answer.
+    /// `confirm` is the `check` of the clarification the user confirmed, sent with `decision: true`.
+    pub async fn answer_reply(
+        &self,
+        id: &str,
+        text: &str,
+        want: &CardRef<'_>,
+        decision: bool,
+        confirm: Option<&str>,
+    ) -> Result<Value> {
+        let trimmed = text.trim();
+        if decision {
+            let (Some(_), Some(_), Some(check)) = (want.at, want.token, confirm) else {
+                bail!(
+                    "wf.answer: send a confirmed reply with the card's at and token and the check its clarification \
+                     gave, so it answers only the card you saw"
+                );
+            };
+            return self.answer_expecting(id, text, want, None, Some(check)).await;
+        }
+        if trimmed.is_empty() || trimmed.chars().count() > MAX_TEXT {
+            return self.answer_at(id, text, want).await;
+        }
+        use crate::reply_check::Probed;
+        let probe = match self.reply_probe(id, trimmed, want).await? {
+            Probed::Rules => return self.answer_at(id, text, want).await,
+            Probed::Seen { at, token, check } => {
+                let seen = CardRef { at: Some(&at), token: Some(&token) };
+                return self.answer_expecting(id, text, &seen, None, check.as_deref()).await;
+            }
+            Probed::Check(probe) => probe,
+        };
+        let verdict = self.check_reply(&probe).await;
+        let pinned = CardRef { at: Some(&probe.at), token: Some(&probe.token) };
+        let Some(verdict) = verdict else {
+            return self.answer_expecting(id, &probe.text, &pinned, Some(&probe), None).await;
+        };
+        self.answer_checked(&probe, &pinned, verdict).await
+    }
+
+    /// Run under the workflow lock: the card still has the buttons and the ticket or worker it had when inspan
+    /// read the reply. A move to another thread keeps the card's time and token, so only this tells it apart.
+    fn target_holds(&self, card: &Card, check: &str) -> Result<()> {
+        if card_target(card).is_some_and(|t| crate::reply_check::confirm_key(&card.options, &t) == check) {
+            return Ok(());
+        }
+        self.reply_stale();
+        bail!("card {} changed while inspan read your reply, so nothing was done; read it again first", card.id)
+    }
+
+    /// Run under the workflow lock: the card the check read is still open as it was, with the same options and
+    /// the same target, or nothing is done.
+    fn probe_holds(&self, probe: &crate::reply_check::Probe, pinned: &CardRef<'_>) -> Result<Card> {
+        use crate::reply_check::Target;
+        let id = probe.id.as_str();
+        let redact = self.redactor();
+        let current = self.cards()?.into_iter().find(|c| c.id == id).map(|mut c| {
+            bind_card_token(&mut c, &redact);
+            c
+        });
+        let holds = current.as_ref().is_some_and(|card| {
+            same_card(card, id, pinned).is_ok()
+                && card.options == probe.options
+                && match &probe.target {
+                    Target::OpenIssue(open) => card.open_issue.as_ref() == Some(open),
+                    Target::Ticket { ticket, worker } => {
+                        card.ticket.as_ref() == Some(ticket)
+                            && card.worker.as_ref().map(|w| &w.thread) == worker.as_ref()
+                    }
+                }
+        });
+        match current.filter(|_| holds) {
+            Some(card) => Ok(card),
+            None => {
+                self.reply_stale();
+                bail!("card {id} changed while inspan read your reply, so nothing was done; read it again first")
+            }
+        }
+    }
+
+    async fn reply_probe(&self, id: &str, text: &str, want: &CardRef<'_>) -> Result<crate::reply_check::Probed> {
+        use crate::reply_check::{Probe, Probed, Target};
+        if !crate::reply_check::enabled(&self.config()) {
+            return Ok(Probed::Rules);
+        }
+        let _g = self.lock.lock().await;
+        let redact = self.redactor();
+        let mut card = self
+            .cards()?
+            .into_iter()
+            .find(|c| c.id == id)
+            .ok_or_else(|| anyhow!("no open board card {id:?}; wf.cards() lists the open ones"))?;
+        bind_card_token(&mut card, &redact);
+        same_card(&card, id, want)?;
+        let check = card_target(&card).map(|t| crate::reply_check::confirm_key(&card.options, &t));
+        let seen = Probed::Seen { at: card.at.clone(), token: card.token.clone(), check };
+        if card.flow.is_some() || card.offer.is_some() {
+            return Ok(seen);
+        }
+        if card.run.is_some() && text.eq_ignore_ascii_case(START_RUN) {
+            return Ok(seen);
+        }
+        if card.escalation.as_ref().and(EscalateAct::parse(text)).is_some() {
+            return Ok(seen);
+        }
+        let target = if let Some(open) = card.open_issue.clone() {
+            let fixed = [crate::open_issue::CLOSED_IT, crate::open_issue::LAUNCH_AGAIN];
+            if fixed.iter().any(|f| text.eq_ignore_ascii_case(f)) || text.trim_end().ends_with('?') {
+                return Ok(seen);
+            }
+            Target::OpenIssue(open)
+        } else {
+            let Some(ticket) = card.ticket.clone() else { return Ok(seen) };
+            if is_merge_word(text)
+                || crate::merge_answer::merge_command(&card, text)
+                || picks_option(&card.options, text)
+                || matched_option_with(&card.options, text, &redact).is_some()
+                || is_question(&card.options, text)
+            {
+                return Ok(seen);
+            }
+            Target::Ticket { ticket, worker: card.worker.as_ref().map(|w| w.thread.clone()) }
+        };
+        let clipped = self.clipped_tail_redactor();
+        let scrub = |t: String| crate::activity::redact_inline_secrets(&redact(t));
+        let summary = |t: String| crate::activity::redact_inline_secrets(&clipped(t));
+        let answers = |o: &&String| card.escalation.is_none() || o.as_str() != crate::escalate::OPEN_THREAD;
+        let redacted: Vec<String> = redacted_options(&card.options, &redact);
+        let raw: Vec<String> = if is_command_card(&card) { card.options.clone() } else { redacted.clone() };
+        let shown: Vec<String> =
+            raw.iter().zip(&card.options).filter(|(_, o)| answers(o)).map(|(r, _)| r.clone()).collect();
+        let sent: Vec<String> = redacted
+            .iter()
+            .zip(&card.options)
+            .filter(|(_, o)| answers(o))
+            .map(|(r, _)| crate::activity::redact_inline_secrets(r))
+            .collect();
+        let ask = card.ask.clone().map(summary);
+        let reply = scrub(text.to_string());
+        let ask = crate::reply_check::short_ask(ask.as_deref(), &summary(card.text.clone()));
+        let mentions = crate::reply_check::mentions_credential;
+        let raw = [Some(text), card.ask.as_deref(), Some(card.text.as_str())];
+        if raw.into_iter().flatten().any(mentions)
+            || card.options.iter().any(|o| mentions(o))
+            || mentions(&reply)
+            || mentions(&ask)
+            || sent.iter().any(|o| mentions(o))
+        {
+            tracing::debug!(card = %card.id, outcome = "credential", "card reply check skipped");
+            return Ok(seen);
+        }
+        Ok(Probed::Check(Box::new(Probe {
+            id: card.id.clone(),
+            at: card.at.clone(),
+            token: card.token.clone(),
+            options: card.options.clone(),
+            sent,
+            shown,
+            target,
+            ask,
+            reply,
+            text: text.to_string(),
+        })))
+    }
+
+    async fn answer_checked(
+        &self,
+        probe: &crate::reply_check::Probe,
+        pinned: &CardRef<'_>,
+        verdict: crate::reply_check::ReplyVerdict,
+    ) -> Result<Value> {
+        use crate::reply_check::{ReplyKind, Target};
+        let id = probe.id.as_str();
+        let text = probe.text.clone();
+        let g = self.lock.lock().await;
+        let card = self.probe_holds(probe, pinned)?;
+        match (&probe.target, verdict.kind) {
+            (Target::Ticket { ticket, .. }, ReplyKind::Question | ReplyKind::Comment) => {
+                self.refuse_stale_loose(&card)?;
+                let comment = verdict.kind == ReplyKind::Comment;
+                let mut out = self
+                    .discuss_card(&card, ticket, &text, if comment { Asked::Comment } else { Asked::Typed })
+                    .await?;
+                if comment {
+                    out["comment"] = json!(true);
+                }
+                Ok(out)
+            }
+            (_, ReplyKind::Decision) if verdict.suggest.is_none() => {
+                drop(g);
+                self.answer_expecting(id, &text, pinned, Some(probe), None).await
+            }
+            (Target::Ticket { .. }, ReplyKind::Decision | ReplyKind::Unclear) => {
+                Ok(crate::reply_check::clarify(probe, &verdict, true))
+            }
+            (Target::OpenIssue(_), _) => Ok(crate::reply_check::clarify(probe, &verdict, false)),
+        }
     }
 
     fn refuse_stale_loose(&self, card: &Card) -> Result<()> {
@@ -3766,6 +4004,7 @@ impl Wf {
         let mode = match how {
             Asked::Discuss => " with Discuss, so it is a question, never a decision",
             Asked::Typed => " in a typed reply that reads as a question",
+            Asked::Comment => " in a typed reply that comments without deciding, so it is not an answer yet",
         };
         let body = format!(
             "The user asks about {about}{mode}: {}\n\
@@ -10946,6 +11185,15 @@ fn options_digest(shown: &[String]) -> String {
         h.update(o.as_bytes());
     }
     h.finalize()[..8].iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn card_target(card: &Card) -> Option<crate::reply_check::Target> {
+    use crate::reply_check::Target;
+    if let Some(open) = card.open_issue.clone() {
+        return Some(Target::OpenIssue(open));
+    }
+    let ticket = card.ticket.clone()?;
+    Some(Target::Ticket { ticket, worker: card.worker.as_ref().map(|w| w.thread.clone()) })
 }
 
 pub(crate) fn bind_card_token(card: &mut Card, redact: &dyn Fn(String) -> String) {

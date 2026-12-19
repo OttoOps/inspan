@@ -1006,6 +1006,107 @@ describe("Needs you pane", () => {
       expect(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" })).not.toHaveAttribute("aria-disabled");
     });
 
+    const unclear = { card: "c1", clarify: { kind: "unclear", prompt: "inspan could not tell whether your reply answers this card or asks about it.", suggest: "hold", discuss: true, check: "k1" } };
+
+    it("asks before sending a reply the service could not read, and sends it only as the user confirms", async () => {
+      const answerCard = vi.fn().mockResolvedValueOnce(unclear).mockResolvedValue({ ok: true });
+      const { api, user } = await mount(boardState({ cards: [card()] }), { api: { answerCard } });
+      await pick(user, "c1 widgets#12", "Reply in your own words to c1 widgets#12");
+      await user.type(screen.getByRole("textbox", { name: "Reply to c1 widgets#12" }), "the canary thing{Enter}");
+      await tick(5000);
+      const prompt = screen.getByRole("group", { name: /^Check your reply to/ });
+      expect(within(prompt).getByText(unclear.clarify.prompt)).toBeInTheDocument();
+      expect(within(prompt).getByText("It may mean “hold”: press that button on the card to choose it.")).toBeInTheDocument();
+      expect(within(prompt).queryByRole("button", { name: /hold/ })).toBeNull();
+      expect(within(prompt).getByRole("button", { name: "Ask as a question" })).toBeInTheDocument();
+      expect(screen.getByRole("article")).toBeInTheDocument();
+      await user.click(within(prompt).getByRole("button", { name: "Send as my answer" }));
+      await tick(6000);
+      expect(answerCard).toHaveBeenCalledTimes(2);
+      expect(answerCard.mock.calls[1]![1]).toEqual({ text: "the canary thing", decision: true, check: "k1" });
+      expect(api.discussCard).not.toHaveBeenCalled();
+    });
+
+    it("drops the prompt once the reply is edited, so a confirmation never sends older words", async () => {
+      const answerCard = vi.fn().mockResolvedValueOnce(unclear).mockResolvedValue({ ok: true });
+      const { user } = await mount(boardState({ cards: [card()] }), { api: { answerCard } });
+      await pick(user, "c1 widgets#12", "Reply in your own words to c1 widgets#12");
+      await user.type(screen.getByRole("textbox", { name: "Reply to c1 widgets#12" }), "the canary thing{Enter}");
+      await tick(5000);
+      expect(screen.getByRole("group", { name: /^Check your reply to/ })).toBeInTheDocument();
+      await user.type(screen.getByRole("textbox", { name: "Reply to c1 widgets#12" }), " stays");
+      expect(screen.queryByRole("group", { name: /^Check your reply to/ })).toBeNull();
+    });
+
+    it.each([
+      ["changed", "the canary thing now"],
+      ["erased", ""],
+    ])("drops a late prompt for words the user already %s", async (_, edit) => {
+      let answer: (v: unknown) => void = () => {};
+      const answerCard = vi.fn().mockImplementationOnce(() => new Promise((r) => (answer = r))).mockResolvedValue({ ok: true });
+      const { user, store } = await mount(boardState({ cards: [card()] }), { api: { answerCard } });
+      await pick(user, "c1 widgets#12", "Reply in your own words to c1 widgets#12");
+      await user.type(screen.getByRole("textbox", { name: "Reply to c1 widgets#12" }), "the canary thing{Enter}");
+      await tick(5000);
+      act(() => store.setDraft(cardKey(card()), edit));
+      await act(async () => answer(unclear));
+      await tick(0);
+      expect(screen.queryByRole("group", { name: /^Check your reply to/ })).toBeNull();
+    });
+
+    it("names a suggested button only when the card shows it", async () => {
+      const ghost = { card: "c1", clarify: { ...unclear.clarify, suggest: "Open thread" } };
+      const answerCard = vi.fn().mockResolvedValueOnce(ghost).mockResolvedValue({ ok: true });
+      const { user } = await mount(boardState({ cards: [card()] }), { api: { answerCard } });
+      await pick(user, "c1 widgets#12", "Reply in your own words to c1 widgets#12");
+      await user.type(screen.getByRole("textbox", { name: "Reply to c1 widgets#12" }), "the canary thing{Enter}");
+      await tick(5000);
+      const prompt = screen.getByRole("group", { name: /^Check your reply to/ });
+      expect(within(prompt).queryByText(/It may mean/)).toBeNull();
+    });
+
+    it("keeps the prompt when its confirmation is undone", async () => {
+      const answerCard = vi.fn().mockResolvedValueOnce(unclear).mockResolvedValue({ ok: true });
+      const { user } = await mount(boardState({ cards: [card()] }), { api: { answerCard } });
+      await pick(user, "c1 widgets#12", "Reply in your own words to c1 widgets#12");
+      await user.type(screen.getByRole("textbox", { name: "Reply to c1 widgets#12" }), "the canary thing{Enter}");
+      await tick(5000);
+      await user.click(screen.getByRole("button", { name: "Send as my answer" }));
+      expect(screen.queryByRole("group", { name: /^Check your reply to/ })).toBeNull();
+      await user.click(screen.getByRole("button", { name: /^Undo/ }));
+      await tick(6000);
+      expect(answerCard).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole("group", { name: /^Check your reply to/ })).toBeInTheDocument();
+    });
+
+    it("asks the reply as a question from the prompt", async () => {
+      const answerCard = vi.fn().mockResolvedValueOnce(unclear).mockResolvedValue({ ok: true });
+      const { api, user } = await mount(boardState({ cards: [card()] }), { api: { answerCard } });
+      await pick(user, "c1 widgets#12", "Reply in your own words to c1 widgets#12");
+      await user.type(screen.getByRole("textbox", { name: "Reply to c1 widgets#12" }), "the canary thing{Enter}");
+      await tick(5000);
+      expect(answerCard).toHaveBeenCalledTimes(1);
+      await user.click(screen.getByRole("button", { name: "Ask as a question" }));
+      await tick(6000);
+      expect(api.discussCard).toHaveBeenCalledWith(expect.objectContaining({ id: "c1" }), { text: "the canary thing", check: "k1" });
+      expect(screen.queryByRole("group", { name: /^Check your reply to/ })).toBeNull();
+    });
+
+    it("offers a finished ticket's card a relaunch with the reply, and no discussion", async () => {
+      const ask = { card: "c1", clarify: { kind: "question", prompt: "This ticket has finished, so no thread can answer that.", suggest: null, discuss: false, check: "k2" } };
+      const answerCard = vi.fn().mockResolvedValueOnce(ask).mockResolvedValue({ ok: true });
+      const finished = card({ options: ["closed it", "launch again"], openIssue: { issue: "Acme/widgets#41", ticket: "t1" } });
+      const { user } = await mount(boardState({ cards: [finished] }), { api: { answerCard } });
+      await pick(user, "c1 widgets#12", "Reply in your own words to c1 widgets#12");
+      await user.type(screen.getByRole("textbox", { name: "Reply to c1 widgets#12" }), "Why is this still open{Enter}");
+      await tick(5000);
+      const prompt = screen.getByRole("group", { name: /^Check your reply to/ });
+      expect(within(prompt).queryByRole("button", { name: "Ask as a question" })).toBeNull();
+      await user.click(within(prompt).getByRole("button", { name: "Launch with my reply" }));
+      await tick(6000);
+      expect(answerCard.mock.calls[1]![1]).toEqual({ text: "Why is this still open", decision: true, check: "k2" });
+    });
+
     const openAll = async (user: ReturnType<typeof userEvent.setup>) => {
       const row = screen.getByRole("button", { name: /questions? asked/ });
       if (row.getAttribute("aria-expanded") === "false") await user.click(row);

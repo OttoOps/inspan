@@ -777,6 +777,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   const waiting = send !== null && send.phase !== "failed";
   const blocked = offline || waiting || stale;
   const canDiscuss = discussable(card);
+  const clarify = useBoard((s) => s.clarify.find((c) => c.key === key && c.inst === cardInstance(card)) ?? null);
   const options = answerable(card) ? cardOptions(stale ? { ...card, link: null } : card) : [];
   const primary = options.length === 0 && card.kind !== "report" && !!card.ticket;
   const showDismiss = !!card.loosePr && dismissable(card);
@@ -878,11 +879,11 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
     else root.current?.querySelector<HTMLElement>(".nc-act button")?.focus();
   });
 
-  const start = (kind: TileSend, text: string) => {
+  const start = (kind: TileSend, text: string, confirm?: string) => {
     if (blocked) return;
     actHeight.current = root.current?.querySelector<HTMLElement>(".nc-act")?.getBoundingClientRect().height ?? 0;
     setWhole(false);
-    const pending = kind === "answer" ? store.answerCard(card, text) : kind === "discuss" ? store.discussCard(card, text) : store.dismissCard(card);
+    const pending = kind === "answer" ? store.answerCard(card, text, confirm) : kind === "discuss" ? store.discussCard(card, text, confirm) : store.dismissCard(card);
     if (!pending) return;
     if (root.current?.contains(document.activeElement) || document.activeElement === document.body) refocus.current = "undo";
     const secs = `${undoSecs} ${undoSecs === 1 ? "second" : "seconds"}`;
@@ -1440,6 +1441,22 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
           ) : null}
         </span>
       </div>
+      {clarify && !stale && !waiting ? (
+        <div className="nc-clarify" role="group" aria-label={`Check your reply to ${who}`}>
+          <p className="nc-clarify-text">{clarify.prompt}</p>
+          {clarify.suggest && options.includes(clarify.suggest) ? <p className="nc-clarify-text">{`It may mean ${quote(clarify.suggest)}: press that button on the card to choose it.`}</p> : null}
+          <div className="nc-clarify-acts">
+            <button type="button" className="nc-btn nc-answer" onClick={() => start("answer", clarify.text, clarify.check)}>
+              {card.openIssue ? "Launch with my reply" : "Send as my answer"}
+            </button>
+            {clarify.discuss && canDiscuss ? (
+              <button type="button" className="nc-btn nc-quiet" onClick={() => start("discuss", clarify.text, clarify.check)}>
+                Ask as a question
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
       <AskedThread fold={foldKey(card.token)} asked={card.asked ?? []} now={now} who={who} />
     </article>
     </RefTime>

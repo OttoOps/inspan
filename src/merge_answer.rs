@@ -137,6 +137,18 @@ fn listed(ids: &[&str]) -> String {
     }
 }
 
+/// The bare words `merge_job` acts on as merge commands rather than forwarding them: `hold` and `fix` on a merge
+/// gate, `requeue` on an approved card, and `ok` on an approved report.
+pub(crate) fn merge_command(card: &Card, text: &str) -> bool {
+    let Some(p) = card.pr.as_ref().filter(|_| card.worker.is_none()) else { return false };
+    match text.trim().to_ascii_lowercase().as_str() {
+        "hold" | "fix" => card.kind == "gate" && p.merge_gate,
+        "requeue" => card.approval.is_some(),
+        "ok" => card.approval.is_some() && card.kind == "report",
+        _ => false,
+    }
+}
+
 impl Wf {
     pub(crate) fn answered_get(&self, repo: &str, pr: u64) -> Result<Option<Answered>> {
         Ok(self.store.meta_get(&key(repo, pr))?.and_then(|s| serde_json::from_str(&s).ok()))

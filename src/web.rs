@@ -982,6 +982,10 @@ struct TextBody {
     at: Option<String>,
     #[serde(default)]
     token: Option<String>,
+    #[serde(default)]
+    decision: bool,
+    #[serde(default)]
+    check: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -997,7 +1001,8 @@ async fn answer(State(web): State<Web>, Path(id): Path<String>, raw: Bytes) -> R
         Ok(b) => b,
         Err(e) => return error(StatusCode::BAD_REQUEST, e),
     };
-    match web.app.wf.answer_at(&id, &b.text, &CardRef { at: b.at.as_deref(), token: b.token.as_deref() }).await {
+    let want = CardRef { at: b.at.as_deref(), token: b.token.as_deref() };
+    match web.app.wf.answer_reply(&id, &b.text, &want, b.decision, b.check.as_deref()).await {
         Ok(v) => json_ok(StatusCode::OK, v),
         Err(e) => failed(&web.app, e),
     }
@@ -1008,7 +1013,8 @@ async fn discuss(State(web): State<Web>, Path(id): Path<String>, raw: Bytes) -> 
         Ok(b) => b,
         Err(e) => return error(StatusCode::BAD_REQUEST, e),
     };
-    match web.app.wf.discuss_at(&id, &b.text, &CardRef { at: b.at.as_deref(), token: b.token.as_deref() }).await {
+    let want = CardRef { at: b.at.as_deref(), token: b.token.as_deref() };
+    match web.app.wf.discuss_confirmed(&id, &b.text, &want, b.check.as_deref()).await {
         Ok(v) => json_ok(StatusCode::OK, v),
         Err(e) => failed(&web.app, e),
     }

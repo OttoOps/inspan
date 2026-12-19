@@ -1584,6 +1584,7 @@ is set to.
 |---|---|---|
 | `provider` | unset | Picks the board decision model: `off`, `typesafe` or `unridden`. When unset or `null`, follows `typesafe.enabled` (`typesafe` while `true`, `off` while `false`). |
 | `activity` | `false` | Separate opt-in that classifies each eligible board progress note into a current activity label (`implementation`, `testing`, `review`, `waiting for CI`, `addressing feedback`, or `unclear` to omit). Off by default, even when `typesafe.enabled` is `true`. |
+| `replies` | `false` | Separate opt-in that checks a free-text card reply before it answers a card or relaunches a finished ticket, as [Ambiguous card replies](board.md#ambiguous-card-replies) describes. Off by default, even when `typesafe.enabled` is `true`. |
 | `ask` | `false` | Separate opt-in that answers common read-only [Ask](board.md#settings) questions from the board's own data, with no T3 thread. See [Local Ask answers](#local-ask-answers). Off by default, even when `typesafe.enabled` is `true`. |
 
 | Provider | Does |
@@ -1591,6 +1592,18 @@ is set to.
 | `off` | The board asks no model. A board feature uses its own rules. |
 | `typesafe` | The board asks TypeSafe's Jev model with the `typesafe` section's key, host and timeout. It needs `typesafe.enabled`, and without it each question fails with `disabled`. It doesn't need `typesafe.sandbox`. |
 | `unridden` | The board asks a local Unridden model on the machine that runs inspan, through the worker inspan [installs](#installing-unridden) and [runs](#running-unridden). It never reads or sends the TypeSafe key. A question it can't answer in time fails with `unavailable`, `busy`, `timeout`, `stale` or `unsupported`, the feature uses its own rules, and nothing is sent to TypeSafe in its place. |
+
+When you enable `decisions.replies`, each check sends the provider only the
+card's short ask (up to 300 characters), the answers its buttons show, and the
+reply (up to 2,000 characters), all redacted, including credentials typed
+into the text. Text with a credential field such as `password:`,
+`**API key:**` or `API_TOKEN=`, a key block, or a credential word on the same
+line as an opaque value or a UUID (up to 40 characters before the value, or 30
+after it) is never sent, and the board uses its own rules for it. This is a
+short list of common shapes, not a guarantee: don't paste credentials into a
+card reply. Inspan never logs the reply or the ask. A check gives the provider
+850 ms and waits no more than 1.25 seconds, outside every workflow lock. When the check is off, has no active provider, fails or runs out of time, the
+board uses its own rules, as it does with the setting off.
 
 When you enable `decisions.activity`, the board checks **all retained progress
 notes**, including notes from closed tickets and notes older than the Activity
@@ -1799,10 +1812,14 @@ model, talks to it over a Unix socket that only your user can open, and stops
 only that process. The worker serves Unridden's v1 decision API, never its
 experimental snapshot routes. Settings shows the worker and starts, stops,
 unloads and tests it under [Local model (Unridden)](board.md#local-model-unridden),
-and the [worker routes](board.md#unridden-worker) do the same for scripts. Today
-activity labeling (`decisions.activity`) is the board feature that asks it;
-its labels are kept under the installed model's weights, so after a switch
-to the other model the board shows only the labels that model gave.
+and the [worker routes](board.md#unridden-worker) do the same for scripts.
+Three board features ask it when `decisions.provider` is `"unridden"`:
+activity labeling (`decisions.activity`), reply checks (`decisions.replies`)
+and local Ask answers (`decisions.ask`).
+Activity labels are kept under the installed model's weights, so after a
+switch to the other model the board shows only the labels that model gave. A
+reply check that arrives while the worker is still starting fails with
+`unavailable` at once, and the board answers that reply by its own rules.
 
 - **Starting.** The first question after inspan starts, or after an unload,
   starts the worker in the background and fails with `unavailable` at once,
