@@ -13,7 +13,8 @@ use inspan::server;
 use inspan::t3::BoxFut;
 use inspan::unridden::{Host, JobStage, Manager, Probe, Refused};
 use inspan::unridden_pins::{
-    Artifact, Flavor, GEMMA_API_MODEL, GIB, LINUX_X64, MACOS_ARM64, MACOS_X64, Manifest, Model, Runtime, Shard, Worker,
+    Artifact, Flavor, GEMMA_API_MODEL, GIB, HardwareRequirement, LINUX_X64, MACOS_ARM64, MACOS_X64, Manifest, Model,
+    NVFP4, Quant, Runtime, Shard, UD_Q4_K_XL, Worker,
 };
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -175,6 +176,26 @@ env > \"$UV_PROJECT_ENVIRONMENT/env\"
 const INTEL_MAC: &str = "Apple Silicon (macos-arm64) only";
 pub(crate) const PAIR_API: &str = "local-pair-unridden-v1";
 pub(crate) const ENGRAM: &str = "pair-engram.gguf_file";
+pub(crate) const DUO_API: &str = "local-duo-unridden-v1";
+
+fn ud(file: &str, metal_memory: u64, artifact: Artifact, shards: Vec<Shard>) -> Quant {
+    Quant {
+        id: UD_Q4_K_XL.into(),
+        name: "UD-Q4_K_XL".into(),
+        file: file.into(),
+        requires: HardwareRequirement::Any,
+        metal_memory: Some(metal_memory),
+        artifact,
+        shards,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Extra {
+    None,
+    Sharded,
+    Quanted,
+}
 
 pub(crate) struct Fixture {
     pub(crate) h: H,
@@ -186,6 +207,8 @@ pub(crate) struct Fixture {
     large: Vec<u8>,
     pub(crate) pair: Vec<u8>,
     pub(crate) engram: Vec<u8>,
+    pub(crate) nvfp4: Vec<u8>,
+    pub(crate) duo_ud: Vec<u8>,
 }
 
 impl Fixture {
@@ -194,16 +217,23 @@ impl Fixture {
     }
 
     pub(crate) async fn with(config: Config) -> Fixture {
-        Fixture::build(config, false).await
+        Fixture::build(config, Extra::None).await
     }
 
     /// The fixture with a third model, `pair`, whose primary GGUF needs a shard beside it and that answers as
     /// [`PAIR_API`].
     pub(crate) async fn sharded(config: Config) -> Fixture {
-        Fixture::build(config, true).await
+        Fixture::build(config, Extra::Sharded).await
     }
 
-    async fn build(config: Config, sharded: bool) -> Fixture {
+    /// The fixture with a third model, `duo`, in two quants: NVFP4 for compute capability 10.0 or newer under the
+    /// CUDA worker, preferred, and UD-Q4_K_XL for any device. It answers as [`DUO_API`].
+    pub(crate) async fn quanted(config: Config) -> Fixture {
+        Fixture::build(config, Extra::Quanted).await
+    }
+
+    async fn build(config: Config, extra: Extra) -> Fixture {
+        let sharded = extra == Extra::Sharded;
         let h = H::build(Vec::new(), config);
         let (release, base) = release_host().await;
         let source = tarball(&[("unridden-c/uv.lock", b"lock", false)], &["unridden-c"]);
@@ -217,11 +247,13 @@ impl Fixture {
             }
             tarball(&files, &if exe { vec!["build.json", "build", "runtime"] } else { vec!["build.json", "runtime"] })
         };
-        let (cpu, cuda, metal) = (worker(true), worker(false), worker(true));
+        let (cpu, cuda, cuda12, metal) = (worker(true), worker(false), worker(true), worker(true));
         let small: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
         let large: Vec<u8> = (0..300_000u32).map(|i| (i % 241) as u8).collect();
         let pair: Vec<u8> = (0..150_000u32).map(|i| (i % 239) as u8).collect();
         let engram: Vec<u8> = (0..250_000u32).map(|i| (i % 233) as u8).collect();
+        let nvfp4: Vec<u8> = (0..180_000u32).map(|i| (i % 229) as u8).collect();
+        let duo_ud: Vec<u8> = (0..170_000u32).map(|i| (i % 227) as u8).collect();
         let art = |id: &str, path: &str, bytes: &[u8]| {
             release.put(path, bytes.to_vec());
             Artifact {
@@ -239,7 +271,7 @@ impl Fixture {
                 python: "3.12".into(),
                 glibc: Some((2, 39)),
                 macos: Some((14, 0)),
-                cuda_archs: vec![(8, 9)],
+                cuda_archs: vec![(8, 9), (12, 0)],
                 source: art("source", "/source.tar.gz", &source),
                 uv: vec![
                     (LINUX_X64.into(), art("uv", "/uv.tar.gz", &uv)),
@@ -250,6 +282,11 @@ impl Fixture {
                         platform: LINUX_X64.into(),
                         flavor: Flavor::Cpu,
                         artifact: art("worker-cpu", "/worker-cpu.tar.gz", &cpu),
+                    },
+                    Worker {
+                        platform: LINUX_X64.into(),
+                        flavor: Flavor::Cuda12,
+                        artifact: art("worker-cuda12", "/worker-cuda12.tar.gz", &cuda12),
                     },
                     Worker {
                         platform: LINUX_X64.into(),
@@ -268,42 +305,53 @@ impl Fixture {
                     id: "small".into(),
                     name: "Small".into(),
                     api_model: GEMMA_API_MODEL.into(),
-                    file: "small.gguf".into(),
                     hardware: "any".into(),
                     metal_hardware: "metal small".into(),
-                    metal_memory: 6 * GIB,
-                    artifact: art("model-small", "/small.gguf", &small),
-                    shards: Vec::new(),
+                    quants: vec![ud("small.gguf", 6 * GIB, art("model-small", "/small.gguf", &small), Vec::new())],
                 },
                 Model {
                     id: "large".into(),
                     name: "Large".into(),
                     api_model: GEMMA_API_MODEL.into(),
-                    file: "large.gguf".into(),
                     hardware: "any".into(),
                     metal_hardware: "metal large".into(),
-                    metal_memory: 18 * GIB,
-                    artifact: art("model-large", "/large.gguf", &large),
-                    shards: Vec::new(),
+                    quants: vec![ud("large.gguf", 18 * GIB, art("model-large", "/large.gguf", &large), Vec::new())],
                 },
             ],
             refused: vec![(MACOS_X64.into(), format!("Unridden publishes its macOS worker for {INTEL_MAC}; Rosetta"))],
         };
         let mut manifest = manifest;
         if sharded {
+            let engram =
+                Shard { file: ENGRAM.into(), artifact: art("model-pair-engram", "/pair-engram.gguf_file", &engram) };
             manifest.models.push(Model {
                 id: "pair".into(),
                 name: "Pair".into(),
                 api_model: PAIR_API.into(),
-                file: "pair.gguf".into(),
                 hardware: "any".into(),
                 metal_hardware: "metal pair".into(),
-                metal_memory: 4 * GIB,
-                artifact: art("model-pair", "/pair.gguf", &pair),
-                shards: vec![Shard {
-                    file: ENGRAM.into(),
-                    artifact: art("model-pair-engram", "/pair-engram.gguf_file", &engram),
-                }],
+                quants: vec![ud("pair.gguf", 4 * GIB, art("model-pair", "/pair.gguf", &pair), vec![engram])],
+            });
+        }
+        if extra == Extra::Quanted {
+            manifest.models.push(Model {
+                id: "duo".into(),
+                name: "Duo".into(),
+                api_model: DUO_API.into(),
+                hardware: "any".into(),
+                metal_hardware: "metal duo".into(),
+                quants: vec![
+                    Quant {
+                        id: NVFP4.into(),
+                        name: "NVFP4".into(),
+                        file: "duo-nvfp4.gguf".into(),
+                        requires: HardwareRequirement::CudaCompute { major: 10, minor: 0 },
+                        metal_memory: None,
+                        artifact: art("model-duo-nvfp4", "/duo-nvfp4.gguf", &nvfp4),
+                        shards: Vec::new(),
+                    },
+                    ud("duo-ud.gguf", 8 * GIB, art("model-duo-ud", "/duo-ud.gguf", &duo_ud), Vec::new()),
+                ],
             });
         }
         let host = Arc::new(FakeHost {
@@ -322,7 +370,7 @@ impl Fixture {
         });
         h.app.wf.set_unridden(Manager::with(h.dir.path().join("unridden"), manifest.clone(), host.clone()));
         let manager = h.app.wf.unridden().unwrap();
-        Fixture { h, release, host, manager, manifest, small, large, pair, engram }
+        Fixture { h, release, host, manager, manifest, small, large, pair, engram, nvfp4, duo_ud }
     }
 
     pub(crate) fn root(&self) -> PathBuf {
@@ -330,7 +378,11 @@ impl Fixture {
     }
 
     pub(crate) async fn install(&self, model: &str) -> inspan::unridden::UnriddenJob {
-        self.manager.install(model).await.unwrap();
+        self.install_quant(model, None).await
+    }
+
+    pub(crate) async fn install_quant(&self, model: &str, quant: Option<&str>) -> inspan::unridden::UnriddenJob {
+        self.manager.install(model, quant).await.unwrap();
         self.manager.wait().await.unwrap()
     }
 
@@ -544,7 +596,7 @@ async fn an_unsupported_platform_is_refused_before_any_download() {
     let f = Fixture::new().await;
     for (platform, says) in [(MACOS_X64, INTEL_MAC), ("windows-x64", "publishes no worker bundle for windows-x64")] {
         f.host.set(|p| p.platform = platform.into());
-        let refused = f.manager.install("large").await.unwrap_err();
+        let refused = f.manager.install("large", None).await.unwrap_err();
         assert!(matches!(&refused, Refused::Unsupported(why) if why.contains(says)), "{refused}");
         let status = f.manager.status().await;
         assert!(!status.supported && status.refused.unwrap().contains(says));
@@ -555,28 +607,36 @@ async fn an_unsupported_platform_is_refused_before_any_download() {
         p.platform = LINUX_X64.into();
         p.glibc = Some((2, 35));
     });
-    assert!(matches!(f.manager.install("small").await, Err(Refused::Unsupported(why)) if why.contains("glibc 2.39")));
+    assert!(
+        matches!(f.manager.install("small", None).await, Err(Refused::Unsupported(why)) if why.contains("glibc 2.39"))
+    );
     f.host.set(|p| {
         p.glibc = Some((2, 39));
         p.libgomp = Some(false);
     });
-    assert!(matches!(f.manager.install("small").await, Err(Refused::Unsupported(why)) if why.contains("libgomp")));
+    assert!(
+        matches!(f.manager.install("small", None).await, Err(Refused::Unsupported(why)) if why.contains("libgomp"))
+    );
     f.host.set(|p| p.libgomp = None);
     assert!(
-        matches!(f.manager.install("small").await, Err(Refused::Unsupported(why)) if why.contains("could not confirm"))
+        matches!(f.manager.install("small", None).await, Err(Refused::Unsupported(why)) if why.contains("could not confirm"))
     );
     f.host.set(|p| {
         p.libgomp = Some(true);
         p.glibc = None;
     });
-    assert!(matches!(f.manager.install("small").await, Err(Refused::Unsupported(why)) if why.contains("musl")));
+    assert!(matches!(f.manager.install("small", None).await, Err(Refused::Unsupported(why)) if why.contains("musl")));
     f.host.set(|p| {
         p.glibc = Some((2, 39));
         p.free = None;
     });
-    assert!(matches!(f.manager.install("small").await, Err(Refused::NoSpace(why)) if why.contains("could not read")));
+    assert!(
+        matches!(f.manager.install("small", None).await, Err(Refused::NoSpace(why)) if why.contains("could not read"))
+    );
     f.host.set(|p| p.free = Some(100_000));
-    assert!(matches!(f.manager.install("small").await, Err(Refused::NoSpace(why)) if why.contains("free disk space")));
+    assert!(
+        matches!(f.manager.install("small", None).await, Err(Refused::NoSpace(why)) if why.contains("free disk space"))
+    );
     assert_eq!(f.downloads(), 0, "nothing was fetched");
     assert!(!f.root().join("install.json").exists() && !f.root().join("downloads").exists(), "nothing was written");
 }
@@ -587,7 +647,7 @@ async fn a_cancelled_install_stops_and_a_second_install_waits_its_turn() {
     let f = Fixture::new().await;
     assert_eq!(f.install("small").await.stage, JobStage::Done);
     f.release.mode("/large.gguf", Mode::Hold);
-    let id = f.manager.install("large").await.unwrap().job.unwrap().id;
+    let id = f.manager.install("large", None).await.unwrap().job.unwrap().id;
     for _ in 0..200 {
         let job = f.manager.status().await.job.unwrap();
         if job.done > 0 && job.artifact.as_deref() == Some("model-large") {
@@ -595,7 +655,7 @@ async fn a_cancelled_install_stops_and_a_second_install_waits_its_turn() {
         }
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
-    assert!(matches!(f.manager.install("small").await, Err(Refused::Busy)));
+    assert!(matches!(f.manager.install("small", None).await, Err(Refused::Busy)));
     assert!(matches!(f.manager.remove_all().await, Err(Refused::Busy)));
     assert!(matches!(f.manager.cancel(Some("an-older-job")).await, Err(Refused::NotRunning(_))));
     assert!(f.manager.status().await.job.unwrap().stage == JobStage::Downloading, "a stale cancel stops nothing");
@@ -801,12 +861,12 @@ async fn a_damaged_record_stops_installs_and_keeps_the_runtime() {
     let twice = br#"{"runtime":null,"models":{"small":{"file":"a","sha256":"b","size":1,"stamp":null},"small":{"file":"c","sha256":"d","size":1,"stamp":null}},"active":null}"#;
     for damaged in [&b"{}"[..], br#"{"models":{},"active":null}"#, &twice[..], br#"{"runtime":null,"models":{},"active":null,"runtime":null}"#, br#"{"runtime":{"version":"0.4.0","commit":"c","flavor":"cpu","dir":"../x","source":"s","uv":"u","worker":"w"},"models":{},"active":null}"#, br#"{"runtime":{"version":"0.4.0","commit":"c","flavor":"cpu","dir":"backup","source":"s","uv":"u","worker":"w"},"models":{},"active":null}"#, br#"{"runtime":null,"models":{"small":{"file":"a","sha256":"b","size":1}},"active":null}"#] {
         std::fs::write(f.root().join("install.json"), damaged).unwrap();
-        let refused = f.manager.install("large").await.unwrap_err();
+        let refused = f.manager.install("large", None).await.unwrap_err();
         assert!(refused.to_string().contains("is damaged"), "{refused}");
         assert_eq!(f.runtimes(), runtime);
     }
     std::fs::write(f.root().join("install.json"), b"{ not json").unwrap();
-    let refused = f.manager.install("large").await.unwrap_err();
+    let refused = f.manager.install("large", None).await.unwrap_err();
     assert!(refused.to_string().contains("is damaged"), "{refused}");
     assert!(matches!(f.manager.activate("small").await, Err(Refused::Failed(_))));
     assert!(matches!(f.manager.remove_model("small").await, Err(Refused::Failed(_))));
@@ -867,11 +927,11 @@ async fn a_new_pin_installs_beside_the_old_weights_and_retires_them() {
     let newer: Vec<u8> = f.small.iter().map(|b| b.wrapping_add(1)).collect();
     f.release.put("/small-2.gguf", newer.clone());
     let mut manifest = f.manifest.clone();
-    let pin = &mut manifest.models[0].artifact;
+    let pin = &mut manifest.models[0].quants[0].artifact;
     pin.url = pin.url.replace("/small.gguf", "/small-2.gguf");
     pin.sha256 = sha(&newer);
     let upgraded = f.twin(manifest);
-    upgraded.install("small").await.unwrap();
+    upgraded.install("small", None).await.unwrap();
     assert_eq!(upgraded.wait().await.unwrap().stage, JobStage::Done);
     assert_eq!(upgraded.installed().unwrap().weights, sha(&newer));
     assert!(!f.small_file().exists(), "the old pin's file is retired once the record names the new one");
@@ -884,17 +944,17 @@ async fn a_second_service_on_the_same_folder_waits_for_the_install() {
     let f = Fixture::new().await;
     assert_eq!(f.install("small").await.stage, JobStage::Done);
     f.release.mode("/large.gguf", Mode::Hold);
-    f.manager.install("large").await.unwrap();
+    f.manager.install("large", None).await.unwrap();
     let other = f.twin(f.manifest.clone());
-    assert!(matches!(other.install("large").await, Err(Refused::Busy)));
+    assert!(matches!(other.install("large", None).await, Err(Refused::Busy)));
     assert!(matches!(other.remove_all().await, Err(Refused::Busy)));
     assert!(matches!(other.activate("small").await, Err(Refused::Busy)));
     f.manager.cancel(None).await.unwrap();
     assert!(other.activate("small").await.is_ok(), "the folder is free once the install ends");
     other.remove_all().await.unwrap();
     assert!(f.root().join(".install.json.inspan-lock").exists(), "the lock file outlives a removal");
-    other.install("large").await.unwrap();
-    assert!(matches!(f.manager.install("small").await, Err(Refused::Busy)), "one lock, not two");
+    other.install("large", None).await.unwrap();
+    assert!(matches!(f.manager.install("small", None).await, Err(Refused::Busy)), "one lock, not two");
     assert_eq!(other.cancel(None).await.unwrap().job.unwrap().stage, JobStage::Cancelled);
 }
 
@@ -936,23 +996,25 @@ async fn a_mac_short_on_memory_is_steered_to_the_model_that_fits() {
     assert!(why.contains("Install Small instead"), "{why}");
     assert!(large.downloads.is_empty() && large.required == 0, "a model that can't run offers no install");
     assert!(!small.downloads.is_empty() && small.required > 0);
-    let refused = f.manager.install("large").await.unwrap_err();
+    let refused = f.manager.install("large", None).await.unwrap_err();
     assert!(matches!(&refused, Refused::Unsupported(w) if w == why), "{refused}");
 
     f.on_a_mac(8 * GIB);
     let status = f.manager.status().await;
     assert!(status.models.iter().all(|m| m.refused.as_deref().is_some_and(|w| w.contains("Neither local model"))));
     f.host.set(|p| p.memory = None);
-    let refused = f.manager.install("small").await.unwrap_err();
+    let refused = f.manager.install("small", None).await.unwrap_err();
     assert!(refused.to_string().contains("could not read this machine's memory size"), "{refused}");
 
     f.on_a_mac(32 * GIB);
     assert!(f.manager.status().await.models.iter().all(|m| m.refused.is_none()), "32 GiB fits both");
     f.host.set(|p| p.macos = Some((13, 6)));
-    let refused = f.manager.install("small").await.unwrap_err();
+    let refused = f.manager.install("small", None).await.unwrap_err();
     assert!(refused.to_string().contains("needs macOS 14.0 or newer, and this Mac runs 13.6"), "{refused}");
     f.host.set(|p| p.macos = None);
-    assert!(f.manager.install("small").await.unwrap_err().to_string().contains("could not read this Mac's macOS"));
+    assert!(
+        f.manager.install("small", None).await.unwrap_err().to_string().contains("could not read this Mac's macOS")
+    );
     assert_eq!(f.downloads(), 0, "nothing was fetched");
 
     f.host.set(|p| {
@@ -1119,10 +1181,10 @@ async fn a_folder_inspan_cannot_use_stops_the_install_before_any_download() {
     for name in ["models", "downloads", "runtime", "staging"] {
         let dir = f.root().join(name);
         std::fs::write(&dir, b"a file").unwrap();
-        assert!(matches!(f.manager.install("small").await, Err(Refused::Unsupported(_))), "{name} is a file");
+        assert!(matches!(f.manager.install("small", None).await, Err(Refused::Unsupported(_))), "{name} is a file");
         std::fs::remove_file(&dir).unwrap();
         std::os::unix::fs::symlink(f.root().join("gone"), &dir).unwrap();
-        assert!(matches!(f.manager.install("small").await, Err(Refused::Unsupported(_))), "{name} dangles");
+        assert!(matches!(f.manager.install("small", None).await, Err(Refused::Unsupported(_))), "{name} dangles");
         std::fs::remove_file(&dir).unwrap();
     }
     for name in ["models", "downloads", "runtime", "staging"] {
@@ -1130,7 +1192,7 @@ async fn a_folder_inspan_cannot_use_stops_the_install_before_any_download() {
         std::fs::create_dir_all(&dir).unwrap();
         for locked in [0o000, 0o555] {
             std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(locked)).unwrap();
-            let refused = f.manager.install("small").await;
+            let refused = f.manager.install("small", None).await;
             std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
             assert!(matches!(refused, Err(Refused::Unsupported(_))), "{name} at mode {locked:o}");
         }
@@ -1224,7 +1286,7 @@ async fn only_the_models_folder_may_be_a_link() {
         let elsewhere = f.root().join(format!("elsewhere-{name}"));
         std::fs::create_dir_all(&elsewhere).unwrap();
         std::os::unix::fs::symlink(&elsewhere, f.root().join(name)).unwrap();
-        assert!(matches!(f.manager.install("small").await, Err(Refused::Unsupported(_))), "{name}");
+        assert!(matches!(f.manager.install("small", None).await, Err(Refused::Unsupported(_))), "{name}");
         std::fs::remove_file(f.root().join(name)).unwrap();
     }
     assert_eq!(f.downloads(), 0);
@@ -1362,7 +1424,7 @@ async fn a_user_file_at_a_shard_name_stops_the_install_and_rolls_back_files_alre
     std::fs::remove_file(f.engram_file()).unwrap();
 
     f.release.mode("/pair-engram.gguf_file", Mode::Slow(400));
-    f.manager.install("pair").await.unwrap();
+    f.manager.install("pair", None).await.unwrap();
     until_fetching(&f, "model-pair-engram").await;
     std::fs::write(f.engram_file(), b"user weights").unwrap();
     let job = f.manager.wait().await.unwrap();
@@ -1420,14 +1482,15 @@ async fn models_that_share_a_shard_keep_it_until_the_last_one_goes() {
     let mut manifest = f.manifest.clone();
     let mut other = manifest.models[2].clone();
     other.id = "twin".into();
-    other.file = "twin.gguf".into();
-    other.artifact.url = other.artifact.url.replace("/pair.gguf", "/twin.gguf");
-    other.artifact.sha256 = sha(&twin);
-    other.artifact.size = twin.len() as u64;
+    let q = &mut other.quants[0];
+    q.file = "twin.gguf".into();
+    q.artifact.url = q.artifact.url.replace("/pair.gguf", "/twin.gguf");
+    q.artifact.sha256 = sha(&twin);
+    q.artifact.size = twin.len() as u64;
     manifest.models.push(other);
     let both = f.twin(manifest);
     let fetched = f.downloads();
-    both.install("twin").await.unwrap();
+    both.install("twin", None).await.unwrap();
     assert_eq!(both.wait().await.unwrap().stage, JobStage::Done);
     assert_eq!(f.fetched()[fetched..], ["/twin.gguf"], "the shard on disk is shared, not fetched again");
     let rec = f.record();
@@ -1436,7 +1499,7 @@ async fn models_that_share_a_shard_keep_it_until_the_last_one_goes() {
 
     std::fs::remove_file(f.engram_file()).unwrap();
     let fetched = f.downloads();
-    both.install("twin").await.unwrap();
+    both.install("twin", None).await.unwrap();
     assert_eq!(both.wait().await.unwrap().stage, JobStage::Done);
     assert_eq!(f.fetched()[fetched..], ["/pair-engram.gguf_file"], "repairing twin fetches only the shard");
     let status = both.status().await;
@@ -1459,7 +1522,7 @@ async fn the_disk_check_counts_every_file_of_a_sharded_model() {
     assert_eq!(f.install("small").await.stage, JobStage::Done);
     let both = (f.pair.len() + f.engram.len()) as u64;
     f.host.set(|p| p.free = Some(both - 1));
-    let refused = f.manager.install("pair").await.unwrap_err();
+    let refused = f.manager.install("pair", None).await.unwrap_err();
     assert!(matches!(&refused, Refused::NoSpace(why) if why.contains("Pair")), "{refused}");
     f.host.set(|p| p.free = Some(both));
     let fetched = f.downloads();
@@ -1481,7 +1544,7 @@ async fn host_memory_counts_the_shards_on_linux_and_in_unified_memory_on_a_mac()
     assert!(why.contains("for the shard files the worker keeps in host memory") && why.contains("has 8 GiB"), "{why}");
     assert!(why.contains("Install Small instead"), "a model with no host-memory need fits: {why}");
     assert!(model(&status, "small").refused.is_none() && model(&status, "small").memory.is_none());
-    assert!(matches!(f.manager.install("pair").await, Err(Refused::Unsupported(w)) if w == why));
+    assert!(matches!(f.manager.install("pair", None).await, Err(Refused::Unsupported(w)) if w == why));
     f.host.set(|p| p.memory = Some(9 * GIB));
     assert!(model(&f.manager.status().await, "pair").refused.is_none());
     f.host.set(|p| p.memory = None);
@@ -1497,4 +1560,229 @@ async fn host_memory_counts_the_shards_on_linux_and_in_unified_memory_on_a_mac()
     f.on_a_mac(13 * GIB);
     assert!(model(&f.manager.status().await, "pair").refused.is_none());
     assert_eq!(f.downloads(), 0);
+}
+
+fn blackwell(p: &mut Probe) {
+    p.driver = Some((570, 1));
+    p.compute = Some((12, 0));
+}
+
+fn on_device(device: &str) -> Config {
+    let unridden = inspan::unridden_run::UnriddenRunConfig { device: device.into(), ..Default::default() };
+    Config { decisions: DecisionsConfig { unridden, ..Default::default() }, ..Config::default() }
+}
+
+fn duo(s: &inspan::unridden::UnriddenStatus) -> inspan::unridden::UnriddenModel {
+    s.models.iter().find(|m| m.id == "duo").unwrap().clone()
+}
+
+fn gpu(index: u32, compute: (u32, u32)) -> inspan::unridden_run::Gpu {
+    inspan::unridden_run::Gpu {
+        index,
+        uuid: format!("GPU-{index}"),
+        compute: Some(compute),
+        name: format!("NVIDIA GPU {index}"),
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_blackwell_gpu_installs_nvfp4_and_an_override_swaps_in_ud_q4_k_xl() {
+    let f = Fixture::quanted(Config::default()).await;
+    f.host.set(blackwell);
+    let status = f.manager.status().await;
+    assert_eq!(status.flavor, Some(Flavor::Cuda12));
+    let before = duo(&status);
+    assert_eq!((before.quant.as_str(), before.recommended.as_deref()), (NVFP4, Some(NVFP4)));
+    assert_eq!(before.sha256, sha(&f.nvfp4), "the card describes the quant inspan would install");
+    assert!(before.quants.iter().all(|q| q.refused.is_none() && !q.installed), "{:?}", before.quants);
+    assert!(before.downloads.iter().any(|d| d.id == "model-duo-nvfp4"));
+
+    let job = f.install("duo").await;
+    assert_eq!((job.stage, job.quant.as_str()), (JobStage::Done, NVFP4), "{job:?}");
+    assert_eq!(f.record()["models"]["duo"]["quant"], NVFP4);
+    assert_eq!(f.manager.installed().unwrap().weights, sha(&f.nvfp4));
+    let nvfp4_file = f.model(&f.nvfp4, "duo-nvfp4");
+    assert_eq!(std::fs::read(&nvfp4_file).unwrap(), f.nvfp4);
+    let fetched = f.downloads();
+    assert_eq!(f.install("duo").await.note.as_deref(), Some("Duo NVFP4 is already installed"));
+    assert_eq!(f.downloads(), fetched);
+
+    let job = f.install_quant("duo", Some(UD_Q4_K_XL)).await;
+    assert_eq!((job.stage, job.quant.as_str()), (JobStage::Done, UD_Q4_K_XL), "{job:?}");
+    assert_eq!(f.record()["models"]["duo"]["quant"], UD_Q4_K_XL);
+    assert_eq!(f.manager.installed().unwrap().weights, sha(&f.duo_ud));
+    assert!(!nvfp4_file.exists(), "the quant it replaced is removed");
+    let after = duo(&f.manager.status().await);
+    assert_eq!((after.quant.as_str(), after.recommended.as_deref()), (UD_Q4_K_XL, Some(NVFP4)));
+    let installed: Vec<&str> = after.quants.iter().filter(|q| q.installed).map(|q| q.id.as_str()).collect();
+    assert_eq!(installed, [UD_Q4_K_XL]);
+
+    let fetched = f.downloads();
+    let kept = f.install("duo").await;
+    assert_eq!(
+        kept.note.as_deref(),
+        Some("Duo UD-Q4_K_XL is already installed"),
+        "an override outlives a plain install"
+    );
+    assert_eq!(f.downloads(), fetched);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn every_other_host_picks_ud_q4_k_xl_and_nvfp4_is_refused_before_any_download() {
+    struct Host {
+        what: &'static str,
+        config: Config,
+        set: fn(&mut Probe),
+        gpus: Option<Vec<inspan::unridden_run::Gpu>>,
+        says: &'static str,
+    }
+    let hosts = [
+        Host {
+            what: "a pre-Blackwell GPU",
+            config: Config::default(),
+            set: |p| {
+                p.driver = Some((590, 1));
+                p.compute = Some((8, 9));
+            },
+            gpus: None,
+            says: "compute capability 8.9",
+        },
+        Host {
+            what: "an unknown compute capability",
+            config: Config::default(),
+            set: |p| p.driver = Some((590, 1)),
+            gpus: None,
+            says: "runs on the CPU",
+        },
+        Host { what: "the CPU", config: Config::default(), set: |_| {}, gpus: None, says: "runs on the CPU" },
+        Host { what: "device cpu", config: on_device("cpu"), set: blackwell, gpus: None, says: "runs on the CPU" },
+        Host {
+            what: "a named pre-Blackwell GPU",
+            config: on_device("1"),
+            set: blackwell,
+            gpus: Some(vec![gpu(0, (12, 0)), gpu(1, (8, 9))]),
+            says: "compute capability 8.9",
+        },
+        Host {
+            what: "a named GPU nvidia-smi does not list",
+            config: on_device("4"),
+            set: blackwell,
+            gpus: Some(vec![gpu(0, (12, 0))]),
+            says: "runs on the CPU",
+        },
+        Host {
+            what: "an Apple Silicon Mac",
+            config: Config::default(),
+            set: |p| {
+                p.platform = MACOS_ARM64.into();
+                p.glibc = None;
+                p.libgomp = None;
+                p.macos = Some((15, 4));
+                p.memory = Some(64 * GIB);
+            },
+            gpus: None,
+            says: "the Apple GPU",
+        },
+    ];
+    for host in hosts {
+        let f = Fixture::quanted(host.config).await;
+        f.host.set(host.set);
+        *f.host.gpus.lock().unwrap() = host.gpus;
+        let d = duo(&f.manager.status().await);
+        assert_eq!((d.quant.as_str(), d.recommended.as_deref()), (UD_Q4_K_XL, Some(UD_Q4_K_XL)), "{}", host.what);
+        let nvfp4 = d.quants.iter().find(|q| q.id == NVFP4).unwrap();
+        let why = nvfp4.refused.as_deref().unwrap_or_default();
+        assert!(why.contains("compute capability 10.0") && why.contains(host.says), "{}: {why}", host.what);
+        assert!(nvfp4.downloads.is_empty() && nvfp4.required == 0, "{}", host.what);
+        let refused = f.manager.install("duo", Some(NVFP4)).await.unwrap_err();
+        let Refused::Unsupported(why) = refused else { panic!("{}: {refused}", host.what) };
+        assert!(why.contains("UD-Q4_K_XL runs here") && why.contains("Nothing was downloaded"), "{}: {why}", host.what);
+        assert_eq!(f.downloads(), 0, "{}: nothing is fetched for a refused quant", host.what);
+    }
+
+    let f = Fixture::quanted(Config::default()).await;
+    let job = f.install("duo").await;
+    assert_eq!((job.stage, job.quant.as_str()), (JobStage::Done, UD_Q4_K_XL), "{job:?}");
+    assert!(!f.fetched().iter().any(|p| p == "/duo-nvfp4.gguf"));
+    assert!(
+        matches!(f.manager.install("duo", Some("fp8")).await, Err(Refused::UnknownQuant(m, q)) if m == "duo" && q == "fp8")
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_quant_the_host_no_longer_runs_is_not_made_active_or_started() {
+    let f = Fixture::quanted(Config::default()).await;
+    f.host.set(blackwell);
+    assert_eq!(f.install("duo").await.stage, JobStage::Done);
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    f.manager.activate("small").await.unwrap();
+    f.host.set(|p| p.compute = Some((8, 9)));
+    let refused = f.manager.activate("duo").await.unwrap_err();
+    let Refused::Unsupported(why) = refused else { panic!("{refused}") };
+    assert!(why.contains("Duo NVFP4 needs") && why.contains("Duo was not made active"), "{why}");
+    let status = f.manager.status().await;
+    assert_eq!(status.active.as_deref(), Some("small"));
+    let d = duo(&status);
+    assert!(d.installed && d.quant == NVFP4 && d.refused.as_deref().is_some_and(|w| w.contains("8.9")), "{d:?}");
+
+    f.host.set(blackwell);
+    f.manager.activate("duo").await.unwrap();
+    let on_cpu = inspan::unridden_run::UnriddenRunConfig { device: "cpu".into(), ..Default::default() };
+    let worker = f.manager.start_worker(&on_cpu).await;
+    let why = worker.reason.unwrap_or_default();
+    assert_eq!(worker.state, inspan::unridden_run::WorkerState::Unavailable, "{why}");
+    assert!(why.contains("Duo NVFP4 needs") && why.contains("run on the CPU"), "{why}");
+    *f.host.gpus.lock().unwrap() = Some(vec![gpu(0, (8, 9))]);
+    let worker = f.manager.start_worker(&inspan::unridden_run::UnriddenRunConfig::default()).await;
+    let why = worker.reason.unwrap_or_default();
+    assert!(why.contains("compute capability 8.9"), "the GPU the worker would take can't run NVFP4: {why}");
+    assert!(f.manager.worker().pid.is_none(), "no worker process started");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_record_from_before_quants_still_loads_as_the_quant_it_holds() {
+    let f = Fixture::new().await;
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    let mut record = f.record();
+    assert_eq!(record["models"]["small"]["quant"], UD_Q4_K_XL);
+    record["models"]["small"].as_object_mut().unwrap().remove("quant");
+    std::fs::write(f.root().join("install.json"), serde_json::to_vec_pretty(&record).unwrap()).unwrap();
+    let status = f.manager.status().await;
+    let small = status.models.iter().find(|m| m.id == "small").unwrap();
+    assert!(small.installed && small.active && small.quant == UD_Q4_K_XL, "{small:?}");
+    assert_eq!(f.manager.installed().unwrap().weights, sha(&f.small));
+    let fetched = f.downloads();
+    assert_eq!(f.install("small").await.note.as_deref(), Some("Small is already installed"));
+    assert_eq!(f.downloads(), fetched);
+    assert_eq!(f.install("large").await.stage, JobStage::Done);
+    assert!(
+        f.record()["models"]["small"].get("quant").is_none(),
+        "an untouched record entry is written back as it was"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_install_route_takes_an_optional_quant() {
+    let b = Board::on(Fixture::quanted(Config::default()).await).await;
+    let (_, view) = b.send("GET", "/api/settings/unridden", None).await;
+    let duo = view["models"].as_array().unwrap().iter().find(|m| m["id"] == "duo").unwrap().clone();
+    assert_eq!((duo["quant"].clone(), duo["recommended"].clone()), (json!(UD_Q4_K_XL), json!(UD_Q4_K_XL)));
+    assert_eq!(duo["quants"].as_array().unwrap().len(), 2);
+    let install = |body| b.send("POST", "/api/settings/unridden/install", Some(body));
+    let (status, why) = install(json!({ "model": "duo", "quant": NVFP4 })).await;
+    assert_eq!(status, 422, "{why}");
+    assert!(why["error"].as_str().unwrap().contains("compute capability 10.0"), "{why}");
+    assert_eq!(install(json!({ "model": "duo", "quant": "fp8" })).await.0, 404);
+    assert_eq!(install(json!({ "model": "duo", "quant": NVFP4, "device": "1" })).await.0, 400);
+    assert_eq!(install(json!({ "model": "duo", "quant": 4 })).await.0, 400);
+    assert_eq!(b.f.downloads(), 0);
+    let (status, started) = install(json!({ "model": "duo", "quant": null })).await;
+    assert_eq!(status, 202, "{started}");
+    assert_eq!(started["job"]["quant"], UD_Q4_K_XL);
+    assert_eq!(b.f.manager.wait().await.unwrap().stage, JobStage::Done);
 }

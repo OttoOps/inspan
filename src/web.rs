@@ -2524,7 +2524,7 @@ fn unridden_refused(app: &App, e: crate::unridden::Refused) -> Response {
         Refused::Busy | Refused::NotRunning(_) => StatusCode::CONFLICT,
         Refused::Unsupported(_) => StatusCode::UNPROCESSABLE_ENTITY,
         Refused::NoSpace(_) => StatusCode::INSUFFICIENT_STORAGE,
-        Refused::UnknownModel(_) | Refused::NotInstalled(_) => StatusCode::NOT_FOUND,
+        Refused::UnknownModel(_) | Refused::UnknownQuant(..) | Refused::NotInstalled(_) => StatusCode::NOT_FOUND,
         Refused::Failed(_) => StatusCode::INTERNAL_SERVER_ERROR,
     };
     error(status, app.redact(e.to_string()))
@@ -2569,9 +2569,14 @@ async fn post_unridden_install(
     raw: Bytes,
 ) -> Response {
     let Some(m) = web.app.wf.unridden() else { return no_unridden() };
-    let Some(model) = unridden_model(&raw) else { return bad_unridden_body() };
+    let Ok(body) = serde_json::from_slice::<crate::unridden::UnriddenInstallBody>(&raw) else {
+        return error(
+            StatusCode::BAD_REQUEST,
+            r#"bad request body: send {"model": "<model id>"} or {"model": "<model id>", "quant": "<quant id>"}"#,
+        );
+    };
     let before = m.installed().map(|i| i.weights);
-    let done = m.install(&model).await;
+    let done = m.install(&body.model, body.quant.as_deref()).await;
     if done.is_ok() {
         let wf = web.app.wf.clone();
         tokio::spawn(async move {

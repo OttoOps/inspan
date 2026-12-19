@@ -744,7 +744,7 @@ async fn each_model_answers_under_its_own_api_id_and_a_sharded_one_starts_with_i
     let l = Local::sharded().await;
     let f = &l.f;
     assert_eq!(f.install("pair").await.stage, JobStage::Done);
-    let pair_sha = f.manifest.model("pair").unwrap().artifact.sha256.clone();
+    let pair_sha = f.manifest.model("pair").unwrap().quants[0].artifact.sha256.clone();
     control(f, json!({ "apiModels": { pair_sha.clone(): PAIR_API } }));
     let small = ready(&l).await;
     let gemma = f.h.app.wf.decide(ask()).await.unwrap();
