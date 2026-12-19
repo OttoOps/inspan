@@ -91,7 +91,7 @@ function watchGestures(root: HTMLElement, api: DockviewApi, begin: () => void, c
   let start: { at: number; across: boolean } | null = null;
   const down = (e: PointerEvent) => {
     const sash = e.target instanceof Element ? e.target.closest(".dv-sash") : null;
-    if (!sash) return;
+    if (!sash || e.button !== 0) return;
     const across = sash.closest(".dv-split-view-container")?.classList.contains("dv-horizontal") ?? false;
     start = { at: across ? e.clientX : e.clientY, across };
     begin();
@@ -117,6 +117,7 @@ function watchGestures(root: HTMLElement, api: DockviewApi, begin: () => void, c
   const doc = root.ownerDocument;
   doc.addEventListener("pointerup", up);
   doc.addEventListener("pointercancel", cancel);
+  doc.addEventListener("contextmenu", cancel, true);
   const mutate = api.onDidMutateLayout((e) => {
     if (e.origin === "user" && e.kind !== "maximize") changed();
   });
@@ -125,6 +126,7 @@ function watchGestures(root: HTMLElement, api: DockviewApi, begin: () => void, c
     root.removeEventListener("keydown", key, true);
     doc.removeEventListener("pointerup", up);
     doc.removeEventListener("pointercancel", cancel);
+    doc.removeEventListener("contextmenu", cancel, true);
     mutate.dispose();
   };
 }
