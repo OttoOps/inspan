@@ -10145,9 +10145,7 @@ mod tests {
         assert!(store.outbox_stale_ids_to(&worker.child).unwrap().is_empty());
     }
 
-    #[test]
-    fn a_move_that_drops_a_stale_discuss_wake_remembers_it_and_takes_its_question_off_the_card() {
-        let store = Store::open_memory().unwrap();
+    fn card_with_a_stale_and_a_fresh_question(store: &Store) -> (i64, String, String) {
         let mut source = worker_link();
         source.child = "source".into();
         source.binding = 2;
@@ -10156,22 +10154,50 @@ mod tests {
         let item = WaitingItem { id: "a1".into(), text: "gate".into(), from: None, link: None, at: "t".into() };
         store.waiting_insert("board", &item, Some(&serde_json::json!({"kind": "gate"}))).unwrap();
         let seq = store.waiting_data("board", false).unwrap()[0].3;
-        let stale = Stamp { binding: 1, epoch: 0 };
-        let tell = Tell { from: "board", to: "source", stamp: Some(stale), kind: "reply", body: "why?" };
-        let push = |asked: &mut Vec<Value>| {
-            asked.push(serde_json::json!({"id": "a1", "text": "why?"}));
-            Ok(())
+        let ask = |id: &str, binding: i64| {
+            let tell =
+                Tell { from: "board", to: "source", stamp: Some(Stamp { binding, epoch: 0 }), kind: "reply", body: id };
+            let push = |asked: &mut Vec<Value>| {
+                asked.push(serde_json::json!({"id": id, "text": id}));
+                Ok(())
+            };
+            store.waiting_ask_telling("board", seq, push, tell, "t", |h| h.to_string()).unwrap().unwrap()
         };
-        let handle = store.waiting_ask_telling("board", seq, push, tell, "t", |h| h.to_string()).unwrap().unwrap();
-        move_activity_ticket(&store, "source", "fork", "2026-11-17T12:00:05Z");
-        assert!(store.outbox_all().unwrap().is_empty());
-        assert!(store.outbox_was_dropped(&handle).unwrap());
-        let asked: Option<String> = store
+        (seq, ask("stale", 1), ask("fresh", 2))
+    }
+
+    fn asked_ids(store: &Store, seq: i64) -> Vec<String> {
+        let raw: String = store
             .with(|c| {
                 c.query_row("SELECT json_extract(data, '$.asked') FROM waiting WHERE seq = ?1", [seq], |r| r.get(0))
             })
             .unwrap();
-        assert_eq!(asked.as_deref(), Some("[]"));
+        let asked: Vec<Value> = serde_json::from_str(&raw).unwrap();
+        asked.iter().map(|a| a["id"].as_str().unwrap().to_string()).collect()
+    }
+
+    #[test]
+    fn a_move_that_drops_a_stale_discuss_wake_remembers_it_and_takes_its_question_off_the_card() {
+        let store = Store::open_memory().unwrap();
+        let (seq, stale, fresh) = card_with_a_stale_and_a_fresh_question(&store);
+        move_activity_ticket(&store, "source", "fork", "2026-11-17T12:00:05Z");
+        assert!(store.outbox_was_dropped(&stale).unwrap());
+        assert!(!store.outbox_was_dropped(&fresh).unwrap());
+        let left: Vec<(String, String)> = store.outbox_all().unwrap().into_iter().map(|i| (i.to, i.handle)).collect();
+        assert_eq!(left, [("fork".to_string(), fresh)]);
+        assert_eq!(asked_ids(&store, seq), ["fresh"]);
+    }
+
+    #[test]
+    fn adoption_that_drops_a_stale_discuss_wake_remembers_it_and_takes_its_question_off_the_card() {
+        let store = Store::open_memory().unwrap();
+        let (seq, stale, fresh) = card_with_a_stale_and_a_fresh_question(&store);
+        store.adopt_links("source", "heir", Vec::new(), "2026-11-17T12:00:05Z", Default::default()).unwrap();
+        assert!(store.outbox_was_dropped(&stale).unwrap());
+        assert!(!store.outbox_was_dropped(&fresh).unwrap());
+        let left: Vec<(String, String)> = store.outbox_all().unwrap().into_iter().map(|i| (i.to, i.handle)).collect();
+        assert_eq!(left, [("heir".to_string(), fresh)]);
+        assert_eq!(asked_ids(&store, seq), ["fresh"]);
     }
 
     fn ask_jira(store: &Store, ln: &Link) -> JiraRequest {
