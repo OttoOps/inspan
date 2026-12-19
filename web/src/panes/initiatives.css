@@ -136,10 +136,12 @@
 .ini-g-n { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--fg-2); }
 .ini-g-n b { color: var(--fg); font-weight: 600; }
 .ini-g-state { color: var(--fg-2); }
-.ini-glance td.ini-g-state { display: flex; align-items: center; }
+.ini-glance td.ini-g-state { --ini-g-stub: min(2.25em, 30%); display: flex; align-items: center; }
 .ini-g-state > * { flex: 0 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ini-g-state > .ini-g-sig { flex-shrink: 1; min-width: min(10em, 70%); }
-.ini-g-state > .ini-ask { flex-shrink: 1; min-width: min(4em, 30%); }
+.ini-g-state > .ini-g-sig { flex: none; max-width: 100%; }
+.ini-g-state > .ini-g-sig:has(~ .ini-ask) { max-width: calc(100% - var(--ini-g-stub)); }
+.ini-g-state > .ini-g-ref { flex-shrink: 10; }
+.ini-g-state > .ini-ask { flex-shrink: 1; min-width: var(--ini-g-stub); }
 .ini-g-state > * + *::before { content: "·"; display: inline-block; margin: 0 6px; color: var(--fg-3); text-decoration: none; }
 .ini-g-sig .mark { vertical-align: -2px; }
 .ini-g-sig.a-blk .mark { color: var(--fail); }
@@ -195,7 +197,7 @@
   .ini-tab .ini-c-att:empty { display: none; }
   .ini-tab tr.ini-gone { display: block; padding: 6px 8px; border-bottom: 1px solid var(--border); }
   .ini-tab tr.ini-gone > td { display: block; padding: 0; border: 0; }
-  .ini-glance { --ini-g-cols: minmax(0, 1fr) 14px 76px minmax(0, 0.9fr) 32px; }
+  .ini-glance { --ini-g-cols: minmax(0, 1fr) 14px 76px minmax(0, 1.4fr) 32px; }
   .ini-glance .ini-g-health .mark-w { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .ini-g-done .ini-bar, .ini-g-w { display: none; }
 }
