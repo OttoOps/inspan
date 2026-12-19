@@ -195,7 +195,7 @@ fn criteria(pairs: &[(&str, &str)]) -> Map<String, Value> {
 
 /// The classification sent to the decision provider: the question as `state`, and fixed intent and scope
 /// definitions. Nothing from the board goes with it.
-pub fn build_query(question: &str, deadline: Duration) -> Decide {
+pub(crate) fn questions() -> BTreeMap<String, Query> {
     let intent = Query::Choice {
         instructions: Some(json!(
             "Classify a user's request to their work board. Choose a listed question only when the whole request \
@@ -228,12 +228,11 @@ pub fn build_query(question: &str, deadline: Duration) -> Decide {
             ),
         ]),
     };
-    Decide {
-        state: json!(question),
-        questions: BTreeMap::from([(INTENT.to_string(), intent), (SCOPE.to_string(), scope)]),
-        rubric: RUBRIC.into(),
-        deadline: Some(deadline),
-    }
+    BTreeMap::from([(INTENT.to_string(), intent), (SCOPE.to_string(), scope)])
+}
+
+pub fn build_query(question: &str, deadline: Duration) -> Decide {
+    Decide { state: json!(question), questions: questions(), rubric: RUBRIC.into(), deadline: Some(deadline) }
 }
 
 fn confident(verdict: Option<&Verdict>) -> Result<&str, Fallback> {
@@ -865,10 +864,13 @@ impl Wf {
         if names_an_action(question) {
             return Err(Fallback::Action);
         }
-        let decision = self.decide_in(config, build_query(question, DEADLINE)).await.map_err(|e| {
-            tracing::info!(code = e.code(), "board question: the decision provider gave no classification");
-            Fallback::Failed
-        })?;
+        let decision = self
+            .decide_fixed(config, crate::decide::FixedRubric::Ask, question.into(), RUBRIC, DEADLINE, None)
+            .await
+            .map_err(|e| {
+                tracing::info!(code = e.code(), "board question: the decision provider gave no classification");
+                Fallback::Failed
+            })?;
         classify(&decision)
     }
 
