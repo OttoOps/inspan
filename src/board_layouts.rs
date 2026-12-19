@@ -17,6 +17,7 @@ pub const BUILTIN_PRESETS: &[(&str, &str)] = &[
     ("stacked-dispatch", "Stacked Dispatch"),
     ("classic-3-column", "Classic 3-Column"),
     ("split-triage", "Split Triage"),
+    ("glance", "Glance"),
 ];
 const MAX_ID: usize = 64;
 const MAX_NAME: usize = 60;
@@ -322,9 +323,11 @@ impl Wf {
         let at = self.now();
         let created = self.store.board_layout_put(PRESET, id, &data, &at, |rows| {
             let presets: Vec<&LayoutRow> = rows.iter().filter(|r| r.kind == PRESET).collect();
+            let had = presets.iter().find(|r| r.id == id).and_then(|r| read_preset(r)).map(|p| p.name);
             let taken = BUILTIN_PRESETS
                 .iter()
                 .map(|(_, n)| n.to_string())
+                .filter(|n| !had.as_deref().is_some_and(|h| same_name(h, n)))
                 .chain(presets.iter().filter(|r| r.id != id).filter_map(|r| read_preset(r)).map(|p| p.name));
             if let Some(other) = taken.into_iter().find(|n| same_name(n, &name)) {
                 return Err(LayoutError::Taken(format!("a layout preset named {other:?} exists")));

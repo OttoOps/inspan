@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { ROOM_EVENT, fitHeight, measureFit, planStack, setRoom } from "./stackedDispatch";
+import { ROOM_EVENT, fitHeight, glanceCap, measureFit, planGlance, planStack, setRoom } from "./stackedDispatch";
 
 describe("fitHeight", () => {
   it("takes the whole content when it fits the room", () => {
@@ -94,5 +94,26 @@ describe("planStack", () => {
 
   it("sizes Needs you alone when Initiatives is hidden", () => {
     expect(planStack({ height: 747, needs, initiatives: null, work: 224 })).toEqual({ needs: 356, initiatives: 0 });
+  });
+});
+
+describe("planGlance", () => {
+  it("gives Needs you one line's height and Initiatives the rest when nothing is due", () => {
+    expect(planGlance({ height: 800, needs: { natural: 92, rows: [], first: 92 }, least: 96 })).toEqual({ needs: 92, initiatives: 708 });
+  });
+
+  it("fits the whole top ask when it fits under the cap", () => {
+    expect(planGlance({ height: 800, needs: { natural: 310, rows: [270], first: 270, keep: 220 }, least: 96 })).toEqual({ needs: 310, initiatives: 490 });
+  });
+
+  it("stops at whole rows under the cap when Show all lists every ask", () => {
+    const needs = { natural: 1200, rows: [270, 450, 630], first: 270, keep: 220 };
+    expect(glanceCap(800, 96)).toBe(480);
+    expect(planGlance({ height: 800, needs, least: 96 })).toEqual({ needs: 450, initiatives: 350 });
+  });
+
+  it("keeps the answers of a tall first ask above the cap but leaves Initiatives its minimum", () => {
+    expect(planGlance({ height: 500, needs: { natural: 520, rows: [500], first: 500, keep: 340 }, least: 96 })).toEqual({ needs: 340, initiatives: 160 });
+    expect(planGlance({ height: 400, needs: { natural: 520, rows: [500], first: 500, keep: 340 }, least: 96 })).toEqual({ needs: 304, initiatives: 96 });
   });
 });

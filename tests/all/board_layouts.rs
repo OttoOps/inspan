@@ -43,7 +43,10 @@ async fn board_layouts_start_from_the_built_in_presets() {
     assert_eq!(v["version"], 1);
     assert_eq!(v["defaultPreset"], "stacked-dispatch");
     assert_eq!(v["maxBytes"], 256 * 1024);
-    assert_eq!(preset_ids(&v), [json!("stacked-dispatch"), json!("classic-3-column"), json!("split-triage")]);
+    assert_eq!(
+        preset_ids(&v),
+        [json!("stacked-dispatch"), json!("classic-3-column"), json!("split-triage"), json!("glance")]
+    );
     assert!(v["presets"].as_array().unwrap().iter().all(|p| p["builtin"] == true && p["layout"].is_null()), "{v}");
     let buckets: Vec<Value> = v["buckets"].as_array().unwrap().iter().map(|b| b["bucket"].clone()).collect();
     assert_eq!(buckets, [json!("phone"), json!("tablet"), json!("desktop"), json!("ultrawide")]);
@@ -98,8 +101,9 @@ async fn board_layouts_round_trip_presets_and_bucket_layouts_across_a_restart() 
     let csrf = s.csrf();
     let v = s.get("/api/board/layouts").await;
     assert_eq!(v, before);
-    assert_eq!(preset_ids(&v)[3], "focus");
-    assert_eq!(v["presets"][3], updated["preset"]);
+    let builtins = inspan::board_layouts::BUILTIN_PRESETS.len();
+    assert_eq!(preset_ids(&v)[builtins], "focus");
+    assert_eq!(v["presets"][builtins], updated["preset"]);
     assert_eq!(bucket(&v, "desktop")["layout"], dock("issues"));
     assert_eq!(bucket(&v, "phone")["active"], "split-triage");
     assert_eq!(bucket(&v, "tablet")["active"], "stacked-dispatch");
@@ -107,7 +111,7 @@ async fn board_layouts_round_trip_presets_and_bucket_layouts_across_a_restart() 
     let (code, gone) = layout(&s, Method::DELETE, "focus", None, Some(&csrf)).await;
     assert_eq!((code, &gone), (200, &json!({"deleted": "focus"})));
     let v = s.get("/api/board/layouts").await;
-    assert_eq!(preset_ids(&v).len(), 3);
+    assert_eq!(preset_ids(&v).len(), inspan::board_layouts::BUILTIN_PRESETS.len());
     let desk = bucket(&v, "desktop");
     assert_eq!((&desk["active"], &desk["layout"]), (&json!("stacked-dispatch"), &dock("issues")));
 
@@ -211,7 +215,7 @@ async fn board_layout_routes_check_the_token_the_origin_and_the_input() {
     let (code, r) = layout(&s, Method::PUT, "big", Some(over), Some(&csrf)).await;
     assert_eq!((code, &r["error"]), (400, &json!("a layout is at most 262144 bytes")));
 
-    for id in ["stacked-dispatch", "split-triage"] {
+    for id in ["stacked-dispatch", "split-triage", "glance"] {
         let (code, r) = layout(&s, Method::PUT, id, Some(ok.clone()), Some(&csrf)).await;
         assert_eq!(code, 403, "{r}");
         assert!(r["error"].as_str().unwrap().contains("built-in layout preset and cannot be changed"), "{r}");
@@ -284,7 +288,7 @@ async fn stored_layouts_that_are_corrupt_or_outdated_fall_back_to_the_defaults()
     let v = s.get("/api/board/layouts").await;
     assert_eq!(
         preset_ids(&v),
-        [json!("stacked-dispatch"), json!("classic-3-column"), json!("split-triage"), json!("good")]
+        [json!("stacked-dispatch"), json!("classic-3-column"), json!("split-triage"), json!("glance"), json!("good")]
     );
     assert_eq!(
         v["discarded"],
@@ -361,4 +365,47 @@ async fn a_bucket_can_only_follow_a_preset_scoped_to_it_or_to_none() {
     let moved = json!({"version": 1, "name": "Wide", "bucket": "desktop", "layout": dock("prs")});
     assert_eq!(layout(&s, Method::PUT, "wide", Some(moved), Some(&csrf)).await.0, 200);
     assert_eq!(bucket(&s.get("/api/board/layouts").await, "ultrawide")["active"], "stacked-dispatch");
+}
+
+const LAYOUTS_FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/web/src/api/fixtures/board-layouts.json");
+
+#[tokio::test]
+async fn the_board_and_its_fixture_list_the_same_built_in_presets() {
+    let s = start(H::new()).await;
+    let v = s.get("/api/board/layouts").await;
+    let mut text = serde_json::to_string_pretty(&v).unwrap();
+    text.push('\n');
+    if std::env::var_os("INSPAN_WRITE_BINDINGS").is_some() {
+        std::fs::write(LAYOUTS_FIXTURE, &text).unwrap();
+    } else {
+        let want = std::fs::read_to_string(LAYOUTS_FIXTURE).unwrap_or_default();
+        assert!(
+            want == text,
+            "web/src/api/fixtures/board-layouts.json no longer matches GET /api/board/layouts; regenerate it with \
+             `INSPAN_WRITE_BINDINGS=1 cargo test --test all the_board_and_its_fixture`"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_bucket_follows_the_glance_preset_and_a_preset_saved_as_glance_earlier_keeps_its_name() {
+    let s = start(H::new()).await;
+    let csrf = s.csrf();
+    let (code, r) =
+        layout(&s, Method::PUT, "desktop", Some(json!({"version": 1, "preset": "glance"})), Some(&csrf)).await;
+    assert_eq!(code, 201, "{r}");
+    assert_eq!(bucket(&s.get("/api/board/layouts").await, "desktop")["active"], "glance");
+
+    let mine = json!({"version": 1, "name": "Glance", "layout": dock("prs")}).to_string();
+    s.h.app.store.board_layout_put("preset", "glance-mine1", &mine, T0, |_| Ok::<(), ()>(())).unwrap().unwrap();
+    let v = s.get("/api/board/layouts").await;
+    assert_eq!(v["discarded"], json!([]));
+    assert_eq!(v["presets"].as_array().unwrap().last().unwrap()["id"], "glance-mine1");
+
+    let again = json!({"version": 1, "name": "glance", "layout": dock("needs")});
+    let (code, r) = layout(&s, Method::PUT, "glance-mine1", Some(again), Some(&csrf)).await;
+    assert_eq!(code, 200, "{r}");
+    let fresh = json!({"version": 1, "name": "Glance", "layout": dock("prs")});
+    let (code, r) = layout(&s, Method::PUT, "other", Some(fresh), Some(&csrf)).await;
+    assert_eq!((code, &r["error"]), (409, &json!("a layout preset named \"Glance\" exists")));
 }

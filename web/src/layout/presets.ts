@@ -1,5 +1,5 @@
-import { DEFAULT_PRESET } from "../api/layouts";
-import { ISSUES_SHARE, placeSlots, stackedDispatch, type Arrangement } from "./stackedDispatch";
+import { DEFAULT_PRESET, GLANCE_PRESET } from "../api/layouts";
+import { glanceDispatch, ISSUES_SHARE, placeSlots, stackedDispatch, type Arrangement } from "./stackedDispatch";
 
 export interface BuiltinPreset {
   id: string;
@@ -38,4 +38,5 @@ export const BUILTIN_ARRANGEMENTS: readonly BuiltinPreset[] = [
   { id: DEFAULT_PRESET, name: "Stacked Dispatch", arrangement: stackedDispatch },
   { id: "classic-3-column", name: "Classic 3-Column", arrangement: classicThreeColumn },
   { id: "split-triage", name: "Split Triage", arrangement: splitTriage },
+  { id: GLANCE_PRESET, name: "Glance", arrangement: glanceDispatch },
 ];

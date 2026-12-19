@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { expect, type Locator, type Page, type Route } from "@playwright/test";
 
 export function boardState(cards: unknown[] = []) {
@@ -64,11 +65,7 @@ export async function serveBoard(page: Page, state: unknown): Promise<void> {
   await page.route(/\/api\/board\/layouts/, (route) => layouts.handle(route));
 }
 
-const BUILTINS = [
-  ["stacked-dispatch", "Stacked Dispatch"],
-  ["classic-3-column", "Classic 3-Column"],
-  ["split-triage", "Split Triage"],
-] as const;
+const SERVED = JSON.parse(readFileSync(new URL("../src/api/fixtures/board-layouts.json", import.meta.url), "utf8")) as { defaultPreset: string; presets: SavedPreset[] };
 
 export interface SavedBucket {
   bucket: string;
@@ -94,13 +91,10 @@ export class FakeLayouts {
   list() {
     return {
       version: 1,
-      defaultPreset: "stacked-dispatch",
+      defaultPreset: SERVED.defaultPreset,
       maxBytes: 262144,
       buckets: [...this.buckets.values()],
-      presets: [
-        ...BUILTINS.map(([id, name]) => ({ id, name, builtin: true, bucket: null, layout: null, updatedAt: null })),
-        ...this.presets.values(),
-      ],
+      presets: [...SERVED.presets, ...this.presets.values()],
       discarded: [],
     };
   }

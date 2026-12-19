@@ -13,3 +13,9 @@ export function useWorkbenchValue<T>(select: (controller: WorkbenchController) =
   const controller = useWorkbench();
   return useSyncExternalStore(controller.subscribe, () => select(controller));
 }
+
+export const GlanceContext = createContext(false);
+
+export function useGlance(): boolean {
+  return useContext(GlanceContext);
+}

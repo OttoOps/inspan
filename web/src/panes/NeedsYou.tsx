@@ -35,7 +35,9 @@ import { focusStop } from "../layout/rowNav";
 import { ROOM_EVENT, layoutTop } from "../layout/stackedDispatch";
 import { usePaneSlot } from "../layout/paneSlot";
 import { singleKey } from "../shell/keys";
-import { targetOf, useAttention } from "./attention";
+import { useGlance } from "../layout/context";
+import { useNeedsTally } from "../filter/useNeedsYouCount";
+import { targetOf, useAttention, type Tally } from "./attention";
 import { fromLocalInput, localInput, READY_WHEN_MAX, snoozePresets, tomorrowAt, tooLong, useSnoozeSplit, wakeAt, wakeText } from "./snooze";
 import { DictBox, MicButton, useDictSlot, useDictSlots, useOptionalDictation, useOptionalDictSnapshot } from "../voice/Voice";
 
@@ -1611,7 +1613,7 @@ export function snoozedHeadFor(root: ParentNode, key: string): HTMLElement | nul
   return group.querySelector<HTMLElement>('.nc-snz-head[aria-expanded="false"]');
 }
 
-function SnoozedGroup({ cards, now, announce, onBack }: { cards: readonly PlacedCard[]; now: number; announce: Announce; onBack: (key: string) => boolean }) {
+function SnoozedGroup({ cards, now, announce, onBack, inline = false }: { cards: readonly PlacedCard[]; now: number; announce: Announce; onBack: (key: string) => boolean; inline?: boolean }) {
   const store = useBoardStore();
   const tree = useBoard((s) => s.board?.tree);
   const [open, setOpen] = useState(false);
@@ -1661,10 +1663,18 @@ function SnoozedGroup({ cards, now, announce, onBack }: { cards: readonly Placed
     });
   };
   return (
-    <section ref={section} className="nc-snoozed" aria-label="Snoozed cards" data-keys={JSON.stringify(keys)}>
+    <section ref={section} className="nc-snoozed" aria-label="Snoozed cards" data-keys={JSON.stringify(keys)} data-inline={inline ? "" : undefined}>
       <button ref={head} type="button" className="nc-btn nc-quiet nc-snz-head" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen((o) => !o)}>
         <Icon name={open ? "collapse" : "expand"} small />
-        Snoozed <span className="num">({cards.length})</span>
+        {inline ? (
+          <>
+            <span className="num">{cards.length}</span> snoozed
+          </>
+        ) : (
+          <>
+            Snoozed <span className="num">({cards.length})</span>
+          </>
+        )}
       </button>
       {open ? (
         <ul ref={list} id={id} className="nc-snz-list" aria-label="Snoozed">
@@ -1706,6 +1716,42 @@ function SnoozedGroup({ cards, now, announce, onBack }: { cards: readonly Placed
   );
 }
 
+interface GlanceSay {
+  icon: IconName;
+  text: string;
+  clear: boolean;
+}
+
+export function glanceSay(t: Tally | null, o: { offline: boolean; shown: number; hiddenAll: number; refused: number }): GlanceSay {
+  if (!t) return { icon: "warning", text: "Loading the board", clear: false };
+  const parts = [o.offline ? "Board offline" : ""];
+  if (o.shown) {
+    parts.push(t.due ? `${t.due} due` : "Nothing due");
+    if (t.pending) parts.push(plural(t.pending, "reply pending", "replies pending"));
+  } else if (o.offline) parts[0] = "Board offline: can't confirm what needs you";
+  else if (t.hidden) parts.push(`${t.hidden} due, hidden by the filter`);
+  else if (o.hiddenAll) parts.push(`Nothing due · ${plural(o.hiddenAll, "reply pending", "replies pending")}, hidden by the filter`);
+  else if (o.refused) parts.push(`Nothing due · ${plural(o.refused, "reply", "replies")} not sent`);
+  else parts.push("Nothing needs you now");
+  if (o.shown && t.hidden) parts.push(`${t.hidden} hidden by the filter`);
+  const clear = !o.shown && !o.offline && !t.hidden && !o.hiddenAll && !o.refused;
+  const icon: IconName = clear ? "clear" : o.offline || t.hidden || o.hiddenAll ? "warning" : o.refused ? "blocker" : "gate";
+  return { icon, text: parts.filter(Boolean).join(" · "), clear };
+}
+
+function GlanceLine({ tally, offline, shown, hiddenAll, refused, free, snoozed }: { tally: Tally | null; offline: boolean; shown: number; hiddenAll: number; refused: number; free: Record<string, string>; snoozed: ReactNode }) {
+  const say = glanceSay(tally, { offline, shown, hiddenAll, refused });
+  return (
+    <div className="nc-glance" data-clear={say.clear ? "" : undefined}>
+      <p className={shown ? "nc-glance-say" : say.clear ? "nc-glance-say all-clear" : "nc-glance-say nc-none"} role="status" tabIndex={shown ? undefined : -1} {...free}>
+        <Icon name={say.icon} small />
+        <span className="all-clear-text">{say.text}</span>
+      </p>
+      {snoozed}
+    </div>
+  );
+}
+
 export function NeedsYou() {
   const board = useBoard((s) => s.board);
   const flow = useBoard((s) => s.flow.data);
@@ -1715,6 +1761,9 @@ export function NeedsYou() {
   const [said, setSaid] = useState("");
   const notices = useBoard((s) => s.notices);
   const store = useBoardStore();
+  const glance = useGlance();
+  const tally = useNeedsTally();
+  const limit = glance ? 1 : TILE_LIMIT;
 
   const announce = useCallback<Announce>((text) => setSaid(text), []);
   const open = useOpenFull();
@@ -1894,9 +1943,11 @@ export function NeedsYou() {
   const opening = slots.filter((x) => "card" in x && baselineAsks(x.card.token, x.card.asked ?? [])).length > 0;
   if (opening && !firsts.current) firsts.current = boxesOf(hold.list.el());
   const keyed = new Set(slots.map((x) => x.key));
-  const pinned = (x: Slot) => "card" in x && (x.stale || holding.has(x.key) || store.draft(x.key) !== "" || sends.some((s) => s.id === x.card.id && s.inst === cardInstance(x.card)));
+  const sentFor = (x: Slot) => ("card" in x ? sends.find((s) => s.id === x.card.id && s.inst === cardInstance(x.card)) : undefined);
+  const pinned = (x: Slot) => "card" in x && (x.stale || holding.has(x.key) || store.draft(x.key) !== "" || !!sentFor(x));
   const wasListed = listedKeys.current;
-  const short = slots.length > TILE_LIMIT ? slots.filter((x, i) => i < TILE_LIMIT || pinned(x) || ("gone" in x && wasListed.has(x.key))) : slots;
+  const top = glance ? (slots.find((x) => "card" in x && !x.stale && (sentFor(x)?.phase ?? "failed") === "failed") ?? slots[0]) : undefined;
+  const short = slots.length > limit ? slots.filter((x, i) => (top ? x === top : i < limit) || pinned(x) || ("gone" in x && wasListed.has(x.key))) : slots;
   const listed = whole ? slots : short;
   const hidden = slots.filter((x) => !listed.includes(x)).flatMap((x) => ("card" in x ? [x.key] : x.changed ? shown.filter((y) => y.card.id === x.id && !keyed.has(cardKey(y.card))).map((y) => cardKey(y.card)) : []));
   const canFold = short.length < slots.length;
@@ -1951,7 +2002,7 @@ export function NeedsYou() {
   };
   const showHeld = () => {
     const next = shown.map((x) => cardKey(x.card));
-    if (arrivals.some((c) => next.indexOf(cardKey(c)) >= TILE_LIMIT)) setWhole(true);
+    if (arrivals.some((c) => next.indexOf(cardKey(c)) >= limit)) setWhole(true);
     hold.list.toTop();
     request("card");
   };
@@ -2029,7 +2080,7 @@ export function NeedsYou() {
     if (!onStatus.current || (a && a !== document.body)) return;
     pane.current?.querySelector<HTMLElement>("article.nc, .nc-gone, .all-clear, .nc-none")?.focus({ preventScroll: true });
   });
-  const preview = !whole && allOn.current;
+  const preview = !glance && !whole && allOn.current;
   const columns = useDecisionColumns(pane, preview);
   const pinNext = usePinnedNext(pane, preview);
   const stripSlot = usePaneSlot(pane, STRIP_ROOM, false);
@@ -2168,7 +2219,7 @@ export function NeedsYou() {
   const goneOnly = !kept.length && slots.every((x) => "gone" in x && !x.changed && !store.draft(x.key));
   const freeMark = { [HOLD_FREE]: "" };
   const rows: (Slot | "fold")[] = [...listed];
-  if (allOn.current) rows.splice(whole ? rows.length : columns, 0, "fold");
+  if (allOn.current) rows.splice(whole || glance ? rows.length : columns, 0, "fold");
   const jump = (key: string) => {
     if (!backTo(key)) return;
     if (unlistedKey(key)) setWhole(true);
@@ -2198,7 +2249,7 @@ export function NeedsYou() {
       </div>
     ) : null;
   return (
-    <div ref={pane} className="nc-pane" data-fit="" onFocus={trackFocus} onBlur={untrack}>
+    <div ref={pane} className="nc-pane" data-fit="" data-glance={glance ? "" : undefined} onFocus={trackFocus} onBlur={untrack}>
       <p className="sr" role="status" aria-live="polite">
         {said}
       </p>
@@ -2214,13 +2265,14 @@ export function NeedsYou() {
             </p>
           );
         })}
+        {glance ? <GlanceLine tally={tally} offline={offline} shown={slots.length} hiddenAll={all.length - sorted.length} refused={fails.length} free={slots.length ? {} : freeMark} snoozed={<SnoozedGroup cards={snoozed} now={now} announce={announce} onBack={backTo} inline />} /> : null}
         {strip && !stripSlot ? strip : null}
         {slots.length ? (
             <ul ref={hold.list.ref} id={listId} className="nc-list" aria-label="Needs you" data-pin={pinNext ? "" : undefined} {...menuOn} onClickCapture={guardClick}>
               {rows.map((x) => {
                 if (x === "fold") {
                   return (
-                    <li key="fold" role="none" className={whole ? "nc-fold" : "nc-inline-next"}>
+                    <li key="fold" role="none" className={whole || glance ? "nc-fold" : "nc-inline-next"}>
                       <div className="nc-next" role="group" aria-label={whole ? undefined : "Up next"}>
                         {preview ? <span className="nc-next-head">Up next</span> : null}
                         {upNext.map((item) => <DecisionJump key={item.key} slot={item} now={now} jump={jump} />)}
@@ -2295,7 +2347,7 @@ export function NeedsYou() {
                 );
               })}
             </ul>
-        ) : all.length > arrivals.length ? (
+        ) : glance ? null : all.length > arrivals.length ? (
           <p className="pane-note nc-none" role="status" tabIndex={-1} {...freeMark}>
             No cards match the filter.
           </p>
@@ -2305,8 +2357,8 @@ export function NeedsYou() {
             <span className="all-clear-text">All clear. Nothing is waiting on you.</span>
           </p>
         )}
-        {!slots.length && !all.length && filter.on ? <p className="pane-note nc-none">No cards match the filter.</p> : null}
-        <SnoozedGroup cards={snoozed} now={now} announce={announce} onBack={backTo} />
+        {!glance && !slots.length && !all.length && filter.on ? <p className="pane-note nc-none">No cards match the filter.</p> : null}
+        {glance ? null : <SnoozedGroup cards={snoozed} now={now} announce={announce} onBack={backTo} />}
         {kept.length ? (
           <ul className="nc-kept-list" aria-label="Kept drafts">
             {kept.map((d) => (
@@ -2331,8 +2383,11 @@ export function useNeedsYouSummary(): PaneSummary {
   const a = useAttention();
   const refused = useBoard((s) => s.notices.filter((n) => n.tone === "fail").length);
   const filter = useBoardFilter();
+  const glance = useGlance();
+  const offline = useBoard((s) => s.connection !== "live");
   return useMemo(() => {
     if (!a) return { count: null, text: "Loading", urgency: null };
+    if (glance && offline && !a.due.some(filter.card)) return { count: null, text: "Offline", urgency: null };
     const cards = a.due.filter(filter.card);
     const count = filter.count(cards.length, a.due.length);
     if (refused > 0) return { count, text: `${refused} to check`, urgency: "blocker" };
@@ -2343,5 +2398,5 @@ export function useNeedsYouSummary(): PaneSummary {
     const pending = a.pending.filter(filter.card).length;
     if (pending > 0) return { count, text: pending === 1 ? "1 reply pending" : `${pending} replies pending`, urgency: null };
     return { count, text: "All clear", urgency: "clear" };
-  }, [a, filter, refused]);
+  }, [a, filter, refused, glance, offline]);
 }

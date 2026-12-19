@@ -8,6 +8,7 @@ import type { PlanModel } from "../api/generated/PlanModel";
 import type { PlanPr } from "../api/generated/PlanPr";
 import type { SplitPlan } from "../api/generated/SplitPlan";
 import type { UsageStats } from "../api/generated/UsageStats";
+import served from "../api/fixtures/board-layouts.json";
 
 export function card(overrides: Partial<PlacedCard> = {}): PlacedCard {
   return {
@@ -145,14 +146,10 @@ export function usageStats(overrides: Partial<UsageStats> = {}): UsageStats {
 export function boardLayouts(overrides: Partial<BoardLayouts> = {}): BoardLayouts {
   return {
     version: 1,
-    defaultPreset: "stacked-dispatch",
-    maxBytes: 262144,
+    defaultPreset: served.defaultPreset,
+    maxBytes: served.maxBytes,
     buckets: [],
-    presets: [
-      { id: "stacked-dispatch", name: "Stacked Dispatch", builtin: true, bucket: null, layout: null, updatedAt: null },
-      { id: "classic-3-column", name: "Classic 3-Column", builtin: true, bucket: null, layout: null, updatedAt: null },
-      { id: "split-triage", name: "Split Triage", builtin: true, bucket: null, layout: null, updatedAt: null },
-    ],
+    presets: structuredClone(served.presets),
     discarded: [],
     ...overrides,
   };
