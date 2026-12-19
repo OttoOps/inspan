@@ -946,15 +946,18 @@ async fn a_failed_read_of_the_launched_fix_thread_shows_its_own_error() {
     assert!(pr_cards(&h).is_empty());
 }
 
-fn pr_with_failing_check(head: &str, merge_state: &str) -> Value {
+fn pr_with_check(head: &str, merge_state: &str, mut check: Value) -> Value {
     let mut pr = authored_pr(head, merge_state, "feat/fix-7", board_user_author());
-    let mut failed_check = check_run("cargo-test", "FAILURE");
-    failed_check["isRequired"] = json!(true);
+    check["isRequired"] = json!(true);
     pr["commits"] = json!({"nodes": [{"commit": {"oid": head, "statusCheckRollup": {"contexts": {
         "pageInfo": {"hasNextPage": false},
-        "nodes": [failed_check]
+        "nodes": [check]
     }}}}]});
     pr
+}
+
+fn pr_with_failing_check(head: &str, merge_state: &str) -> Value {
+    pr_with_check(head, merge_state, check_run("cargo-test", "FAILURE"))
 }
 
 async fn conflict_and_checks_cards(h: &H) -> (Card, Card) {
@@ -1192,6 +1195,78 @@ async fn a_stalled_background_link_is_abandoned_and_retried() {
     tokio::time::sleep(std::time::Duration::from_secs(80)).await;
     assert_eq!(stall.count(), 1);
     assert_eq!(h.fake.linked_prs(), vec![json!({"threadId": "launch:1", "url": URL})]);
+    assert!(h.app.store.link_get("launch:1").unwrap().is_some());
+    assert!(pr_cards(&h).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_accepted_checks_instruction_survives_a_rerun_of_its_check() {
+    let h = H::new();
+    let (conflict, checks) = conflict_and_checks_cards(&h).await;
+    h.fake.set_launch_initial_status(Some("preparing"));
+    h.app.wf.answer_at(&conflict.id, "Rebase & resolve", &CardRef::default()).await.unwrap();
+    h.app.wf.answer_at(&checks.id, "Fix checks", &CardRef::default()).await.unwrap();
+    h.fake.update("launch:1", json!({"status": "failed"}));
+    board_pass(&h, 2).await;
+    assert_eq!(error_cards(&h).len(), 1);
+
+    let rerun = json!({"__typename": "CheckRun", "name": "cargo-test", "status": "IN_PROGRESS"});
+    h.github.set_pr(REPO, 7, pr_with_check(HEAD, "DIRTY", rerun));
+    h.fake.set_launch_initial_status(None);
+    let out = h.app.wf.answer_at(&conflict.id, "Rebase & resolve", &CardRef::default()).await.unwrap();
+    assert_eq!(out["threadId"], json!("launch:2"));
+    assert!(sent_checks_task(&h, "launch:2"), "{:?}", h.fake.sent());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_slow_read_that_started_before_the_last_probe_gets_one_more_read() {
+    let h = H::new();
+    let c = conflict_card(&h).await;
+    h.fake.set_launch_initial_status(Some("preparing"));
+    let slow = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_read").target("launch:1").call(7).gate_after_effect(&slow));
+
+    let want = CardRef::default();
+    let answer = h.app.wf.answer_at(&c.id, "Rebase & resolve", &want);
+    tokio::pin!(answer);
+    tokio::select! {
+        result = &mut answer => panic!("answer returned before the seventh read: {result:?}"),
+        _ = slow.arrived() => {}
+    }
+    tokio::select! {
+        result = &mut answer => panic!("answer returned during the slow read: {result:?}"),
+        _ = tokio::time::sleep(std::time::Duration::from_millis(550)) => {}
+    }
+    h.fake.update("launch:1", json!({"status": "running"}));
+    slow.release();
+    let out = answer.await.unwrap();
+    assert_eq!(out["preparing"], Value::Null, "{out}");
+    assert!(h.app.store.link_get("launch:1").unwrap().is_some());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_queued_instruction_whose_send_is_slow_to_answer_is_sent_once() {
+    let h = H::new();
+    let (conflict, checks) = conflict_and_checks_cards(&h).await;
+    h.fake.set_launch_initial_status(Some("preparing"));
+    h.app.wf.answer_at(&conflict.id, "Rebase & resolve", &CardRef::default()).await.unwrap();
+    h.app.wf.answer_at(&checks.id, "Fix checks", &CardRef::default()).await.unwrap();
+
+    let slow = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_send").call(1).gate_after_effect(&slow));
+    h.fake.update("launch:1", json!({"status": "running"}));
+    tokio::time::sleep(std::time::Duration::from_secs(45)).await;
+    assert_eq!(slow.count(), 1);
+    slow.release();
+    tokio::time::sleep(std::time::Duration::from_secs(45)).await;
+
+    let checks_sends = h
+        .fake
+        .sent()
+        .iter()
+        .filter(|m| m["message"].as_str().unwrap_or("").contains("failing required checks"))
+        .count();
+    assert_eq!(checks_sends, 1, "{:?}", h.fake.sent());
     assert!(h.app.store.link_get("launch:1").unwrap().is_some());
     assert!(pr_cards(&h).is_empty());
 }
