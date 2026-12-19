@@ -51,7 +51,7 @@ export function quantName(s: UnriddenStatus | null, model: string | null, quant:
 export function forQuant(m: UnriddenModel, quant: string): UnriddenModel {
   const q = quant === m.quant ? undefined : m.quants.find((x) => x.id === quant);
   if (!q) return m;
-  return { ...m, file: q.file, shards: q.shards, size: q.size, required: q.required, license: q.license, source: q.source, sha256: q.sha256, memory: q.memory, refused: q.refused, downloads: q.downloads };
+  return { ...m, file: q.file, shards: q.shards, size: q.size, required: q.required, license: q.license, source: q.source, sha256: q.sha256, memory: q.memory, refused: q.refused, downloads: q.downloads, installed: q.installed };
 }
 
 export function quantOption(m: UnriddenModel, q: UnriddenQuant): string {

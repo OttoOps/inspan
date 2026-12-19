@@ -206,7 +206,7 @@ pub(crate) enum Device {
 }
 
 impl Device {
-    fn capabilities(&self) -> HardwareCapabilities {
+    pub(crate) fn capabilities(&self) -> HardwareCapabilities {
         match self {
             Device::Cpu => HardwareCapabilities::cpu(),
             Device::Gpu { compute, .. } => HardwareCapabilities::cuda(*compute),

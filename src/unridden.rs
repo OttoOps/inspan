@@ -16,7 +16,9 @@ use crate::t3::BoxFut;
 use crate::unridden_pins::{
     Artifact, Flavor, GIB, HardwareCapabilities, MACOS_ARM64, Manifest, Model, Quant, host_platform,
 };
-use crate::unridden_run::{Gpu, LaunchSpec, Runtime, clear_far_launch_dirs, clear_launch_dir, detach, launch_dir_pid};
+use crate::unridden_run::{
+    Gpu, LaunchSpec, Runtime, clear_far_launch_dirs, clear_launch_dir, detach, launch_dir_pid, pick_device,
+};
 
 pub const LOCK_TRIES: u32 = 20;
 const LOCK_PAUSE: std::time::Duration = std::time::Duration::from_millis(10);
@@ -308,7 +310,9 @@ impl From<&Artifact> for UnriddenDownload {
 }
 
 /// One quant of a model as Settings shows it. `refused` says why this machine can't install it: its device can't
-/// run the quant, or the machine lacks the memory it needs.
+/// run the quant, or the machine lacks the memory it needs. `runs` says whether the worker's device can run it, which
+/// for the installed quant is the device of the installed worker, so a model whose quant doesn't run can't be made
+/// active.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -324,6 +328,7 @@ pub struct UnriddenQuant {
     pub sha256: String,
     pub memory: Option<u64>,
     pub refused: Option<String>,
+    pub runs: bool,
     pub downloads: Vec<UnriddenDownload>,
     pub installed: bool,
 }
@@ -787,29 +792,21 @@ impl Manager {
         }
     }
 
-    /// What the device the worker would run on can do: under the CUDA worker, the GPU `decisions.unridden.device`
-    /// names, or for `auto` the first one nvidia-smi lists, when the worker was built for it; under the Metal
-    /// worker, the Apple GPU; otherwise the CPU.
-    async fn capabilities(&self, probe: &Probe) -> HardwareCapabilities {
-        let device = self.device();
-        let cuda = |cc: Option<Version>| match cc {
-            Some(cc) if self.manifest.runtime.cuda_archs.contains(&cc) => HardwareCapabilities::cuda(cc),
-            _ => HardwareCapabilities::cpu(),
+    /// What the device a worker of `flavor` would run on can do, picked the way a launch picks it: under the CUDA
+    /// worker, the GPU `decisions.unridden.device` names, or for `auto` the first one nvidia-smi lists, when the
+    /// worker was built for it; under the Metal worker, the Apple GPU; otherwise the CPU.
+    async fn capabilities(&self, flavor: Flavor) -> HardwareCapabilities {
+        let gpus = match flavor {
+            Flavor::Cuda12 | Flavor::Cuda13 => self.host.gpus().await,
+            _ => None,
         };
-        match self.flavor(probe) {
-            _ if device == "cpu" => HardwareCapabilities::cpu(),
-            Flavor::Metal if device == "auto" => HardwareCapabilities::metal(),
-            Flavor::Cuda12 | Flavor::Cuda13 if device == "auto" => cuda(probe.compute),
-            Flavor::Cuda12 | Flavor::Cuda13 => {
-                let gpus = self.host.gpus().await.unwrap_or_default();
-                cuda(
-                    gpus.into_iter()
-                        .find(|g| g.index.to_string() == device || g.uuid == device)
-                        .and_then(|g| g.compute),
-                )
-            }
-            _ => HardwareCapabilities::cpu(),
-        }
+        pick_device(flavor, &self.device(), gpus.as_deref(), &self.manifest.runtime.cuda_archs)
+            .map_or_else(|_| HardwareCapabilities::cpu(), |d| d.capabilities())
+    }
+
+    /// The flavor of the worker a launch starts: the installed runtime's, or else the one an install would build.
+    fn live_flavor(&self, rec: &Record, probe: &Probe) -> Flavor {
+        self.runtime_ready(rec).map_or_else(|| self.flavor(probe), |rt| rt.flavor)
     }
 
     fn write_record(&self, rec: &Record) -> Result<()> {
@@ -1132,10 +1129,15 @@ impl Manager {
 
     pub async fn status(&self) -> UnriddenStatus {
         let probe = self.host.probe(&self.root).await;
-        let caps = self.capabilities(&probe).await;
         let rec = self.read_record();
+        let flavor = self.flavor(&probe);
+        let caps = self.capabilities(flavor).await;
+        let live_flavor = self.live_flavor(&rec, &probe);
+        let live = if live_flavor == flavor { caps } else { self.capabilities(live_flavor).await };
         let refused = self.refusal(&probe);
         let quant_view = |m: &Model, q: &Quant, ready: Option<&Quant>| {
+            let installed = ready.is_some_and(|r| r.id == q.id);
+            let caps = if installed { live } else { caps };
             let too_big = refused
                 .is_none()
                 .then(|| Self::hardware_refusal(m, q, caps).or_else(|| self.memory_refusal(m, q, &probe, caps)))
@@ -1159,7 +1161,8 @@ impl Manager {
                 sha256: q.artifact.sha256.clone(),
                 memory: q.memory(&probe.platform),
                 refused: too_big,
-                installed: ready.is_some_and(|r| r.id == q.id),
+                runs: caps.meets(q.requires),
+                installed,
             }
         };
         let models = self
@@ -1231,8 +1234,8 @@ impl Manager {
     }
 
     /// Installs `quant` of `model` and makes it active when no other installed model is. Without `quant`, it keeps
-    /// the quant already installed when the worker's device runs it, or else picks one for that device. It refuses a
-    /// quant that device can't run before downloading anything.
+    /// the quant the record names when the worker's device runs it, repairing its files if need be, or else picks one
+    /// for that device. It refuses a quant that device can't run before downloading anything.
     pub async fn install(self: &Arc<Self>, model: &str, quant: Option<&str>) -> Result<UnriddenStatus, Refused> {
         let pin = self.manifest.model(model).cloned().ok_or_else(|| Refused::UnknownModel(model.into()))?;
         let asked = match quant {
@@ -1246,27 +1249,7 @@ impl Manager {
         if let Some(why) = self.refusal(&probe) {
             return Err(Refused::Unsupported(why));
         }
-        let caps = self.capabilities(&probe).await;
-        let quant = match asked {
-            Some(q) => q,
-            None => {
-                let rec = self.read_record();
-                let kept = self.ready_quant(&rec, &pin).filter(|q| caps.meets(q.requires));
-                kept.or_else(|| pin.pick(caps)).cloned().ok_or_else(|| {
-                    Refused::Unsupported(format!(
-                        "no quant of {} runs on {} here. Nothing was downloaded.",
-                        pin.name,
-                        caps.describe()
-                    ))
-                })?
-            }
-        };
-        if let Some(why) = Self::hardware_refusal(&pin, &quant, caps) {
-            return Err(Refused::Unsupported(format!("{why} Nothing was downloaded.")));
-        }
-        if let Some(why) = self.memory_refusal(&pin, &quant, &probe, caps) {
-            return Err(Refused::Unsupported(why));
-        }
+        let caps = self.capabilities(self.flavor(&probe)).await;
         let Some(free) = probe.free else {
             return Err(Refused::NoSpace(format!(
                 "inspan could not read the free disk space in {}, so it downloaded nothing",
@@ -1284,6 +1267,25 @@ impl Manager {
             )));
         };
         let rec = self.load_record()?;
+        let quant = match asked {
+            Some(q) => q,
+            None => {
+                let kept = rec.models.get(&pin.id).and_then(|m| m.quant(&pin)).filter(|q| caps.meets(q.requires));
+                kept.or_else(|| pin.pick(caps)).cloned().ok_or_else(|| {
+                    Refused::Unsupported(format!(
+                        "no quant of {} runs on {} here. Nothing was downloaded.",
+                        pin.name,
+                        caps.describe()
+                    ))
+                })?
+            }
+        };
+        if let Some(why) = Self::hardware_refusal(&pin, &quant, caps) {
+            return Err(Refused::Unsupported(format!("{why} Nothing was downloaded.")));
+        }
+        if let Some(why) = self.memory_refusal(&pin, &quant, &probe, caps) {
+            return Err(Refused::Unsupported(why));
+        }
         for dir in [DOWNLOADS, RUNTIME, STAGING].map(|d| self.root.join(d)) {
             if linked(&dir) {
                 return Err(Refused::Unsupported(format!(
@@ -1453,7 +1455,12 @@ impl Manager {
             Some((flavor, archives)) => Some(self.build(job, *flavor, archives, &files).await?),
             None => None,
         };
-        let committed = self.commit(job, &plan, built.as_ref(), &files).await;
+        let committed = match self.no_longer_runs(&plan).await {
+            Some(why) => Err(Stop::Failed(anyhow!(
+                "{why} Nothing was replaced, and the downloaded files are kept for the next install."
+            ))),
+            None => self.commit(job, &plan, built.as_ref(), &files).await,
+        };
         if committed.is_err()
             && let Some((name, _)) = &built
         {
@@ -1839,6 +1846,19 @@ impl Manager {
         Ok(ModelRecord { quant: Some(plan.quant.id.clone()), ..ModelRecord::of(placed) })
     }
 
+    /// Why the quant `plan` installs no longer runs on the device its worker would take, as when
+    /// `decisions.unridden.device` changed while the files downloaded.
+    async fn no_longer_runs(&self, plan: &Plan) -> Option<String> {
+        if !plan.fetch_model {
+            return None;
+        }
+        let flavor = match &plan.runtime {
+            Some((flavor, _)) => *flavor,
+            None => self.live_flavor(&self.read_record(), &self.host.probe(&self.root).await),
+        };
+        Self::hardware_refusal(&plan.model, &plan.quant, self.capabilities(flavor).await)
+    }
+
     /// Deletes a runtime an install replaced. A worker inspan runs on it stops first, and the next question starts
     /// one on the new runtime. While another service's worker holds the lease, the old runtime stays, and the next
     /// removal of Unridden deletes it.
@@ -1854,10 +1874,11 @@ impl Manager {
         let _ = std::fs::remove_dir_all(path);
     }
 
-    /// Makes `model` active, unless the worker's device can't run the quant it is installed as.
+    /// Makes `model` active, unless the device the installed worker would run on can't run the quant it is installed
+    /// as.
     pub async fn activate(&self, model: &str) -> Result<UnriddenStatus, Refused> {
         let pin = self.manifest.model(model).ok_or_else(|| Refused::UnknownModel(model.into()))?;
-        let caps = self.capabilities(&self.host.probe(&self.root).await).await;
+        let probe = self.host.probe(&self.root).await;
         {
             let _g = self.record_lock.lock().await;
             let Some(_folder) = self.try_lock().await? else {
@@ -1867,6 +1888,7 @@ impl Manager {
             let Some(quant) = self.ready_quant(&rec, pin) else {
                 return Err(Refused::NotInstalled(model.into()));
             };
+            let caps = self.capabilities(self.live_flavor(&rec, &probe)).await;
             if let Some(why) = Self::hardware_refusal(pin, quant, caps) {
                 return Err(Refused::Unsupported(format!("{why} {} was not made active.", pin.name)));
             }

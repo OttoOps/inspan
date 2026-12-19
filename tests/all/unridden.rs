@@ -1567,6 +1567,11 @@ fn blackwell(p: &mut Probe) {
     p.compute = Some((12, 0));
 }
 
+fn on_blackwell(f: &Fixture) {
+    f.host.set(blackwell);
+    *f.host.gpus.lock().unwrap() = Some(vec![gpu(0, (12, 0))]);
+}
+
 fn on_device(device: &str) -> Config {
     let unridden = inspan::unridden_run::UnriddenRunConfig { device: device.into(), ..Default::default() };
     Config { decisions: DecisionsConfig { unridden, ..Default::default() }, ..Config::default() }
@@ -1589,7 +1594,7 @@ fn gpu(index: u32, compute: (u32, u32)) -> inspan::unridden_run::Gpu {
 #[tokio::test]
 async fn a_blackwell_gpu_installs_nvfp4_and_an_override_swaps_in_ud_q4_k_xl() {
     let f = Fixture::quanted(Config::default()).await;
-    f.host.set(blackwell);
+    on_blackwell(&f);
     let status = f.manager.status().await;
     assert_eq!(status.flavor, Some(Flavor::Cuda12));
     let before = duo(&status);
@@ -1646,8 +1651,15 @@ async fn every_other_host_picks_ud_q4_k_xl_and_nvfp4_is_refused_before_any_downl
                 p.driver = Some((590, 1));
                 p.compute = Some((8, 9));
             },
-            gpus: None,
+            gpus: Some(vec![gpu(0, (8, 9))]),
             says: "compute capability 8.9",
+        },
+        Host {
+            what: "a Blackwell GPU nvidia-smi lists no device for",
+            config: Config::default(),
+            set: blackwell,
+            gpus: None,
+            says: "runs on the CPU",
         },
         Host {
             what: "an unknown compute capability",
@@ -1715,11 +1727,12 @@ async fn every_other_host_picks_ud_q4_k_xl_and_nvfp4_is_refused_before_any_downl
 #[tokio::test]
 async fn a_quant_the_host_no_longer_runs_is_not_made_active_or_started() {
     let f = Fixture::quanted(Config::default()).await;
-    f.host.set(blackwell);
+    on_blackwell(&f);
     assert_eq!(f.install("duo").await.stage, JobStage::Done);
     assert_eq!(f.install("small").await.stage, JobStage::Done);
     f.manager.activate("small").await.unwrap();
     f.host.set(|p| p.compute = Some((8, 9)));
+    *f.host.gpus.lock().unwrap() = Some(vec![gpu(0, (8, 9))]);
     let refused = f.manager.activate("duo").await.unwrap_err();
     let Refused::Unsupported(why) = refused else { panic!("{refused}") };
     assert!(why.contains("Duo NVFP4 needs") && why.contains("Duo was not made active"), "{why}");
@@ -1727,8 +1740,9 @@ async fn a_quant_the_host_no_longer_runs_is_not_made_active_or_started() {
     assert_eq!(status.active.as_deref(), Some("small"));
     let d = duo(&status);
     assert!(d.installed && d.quant == NVFP4 && d.refused.as_deref().is_some_and(|w| w.contains("8.9")), "{d:?}");
+    assert!(!d.quants.iter().find(|q| q.id == NVFP4).unwrap().runs);
 
-    f.host.set(blackwell);
+    on_blackwell(&f);
     f.manager.activate("duo").await.unwrap();
     let on_cpu = inspan::unridden_run::UnriddenRunConfig { device: "cpu".into(), ..Default::default() };
     let worker = f.manager.start_worker(&on_cpu).await;
@@ -1740,6 +1754,71 @@ async fn a_quant_the_host_no_longer_runs_is_not_made_active_or_started() {
     let why = worker.reason.unwrap_or_default();
     assert!(why.contains("compute capability 8.9"), "the GPU the worker would take can't run NVFP4: {why}");
     assert!(f.manager.worker().pid.is_none(), "no worker process started");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn activation_judges_the_installed_worker_not_the_one_an_install_would_build() {
+    let f = Fixture::quanted(Config::default()).await;
+    on_blackwell(&f);
+    assert_eq!(f.install("duo").await.stage, JobStage::Done);
+    f.host.set(|p| {
+        p.driver = None;
+        p.compute = None;
+    });
+    *f.host.gpus.lock().unwrap() = None;
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    f.manager.activate("small").await.unwrap();
+    assert_eq!(f.manager.status().await.runtime.map(|r| r.flavor), Some(Flavor::Cpu));
+
+    on_blackwell(&f);
+    let refused = f.manager.activate("duo").await.unwrap_err();
+    let Refused::Unsupported(why) = refused else { panic!("{refused}") };
+    assert!(why.contains("Duo NVFP4 needs") && why.contains("runs on the CPU"), "{why}");
+    let status = f.manager.status().await;
+    assert_eq!(status.active.as_deref(), Some("small"));
+    let d = duo(&status);
+    assert!(!d.quants.iter().find(|q| q.id == NVFP4).unwrap().runs, "{d:?}");
+    assert_eq!(d.recommended.as_deref(), Some(NVFP4), "an install would build the CUDA worker again");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_device_change_during_a_swap_keeps_the_working_quant() {
+    let f = Fixture::quanted(Config::default()).await;
+    on_blackwell(&f);
+    assert_eq!(f.install_quant("duo", Some(UD_Q4_K_XL)).await.stage, JobStage::Done);
+    let ud_file = f.model(&f.duo_ud, "duo-ud");
+    f.release.mode("/duo-nvfp4.gguf", Mode::Slow(1500));
+    f.manager.install("duo", Some(NVFP4)).await.unwrap();
+    let file = f.h.dir.path().join("inspan-config.json");
+    std::fs::write(&file, json!({ "decisions": { "unridden": { "device": "cpu" } } }).to_string()).unwrap();
+    f.h.app.wf.set_config_path(file);
+    f.h.app.wf.reload_config().await.unwrap();
+
+    let job = f.manager.wait().await.unwrap();
+    let why = job.error.unwrap_or_default();
+    assert_eq!(job.stage, JobStage::Failed, "{why}");
+    assert!(why.contains("Duo NVFP4 needs") && why.contains("Nothing was replaced"), "{why}");
+    assert_eq!(f.record()["models"]["duo"]["quant"], UD_Q4_K_XL);
+    assert_eq!(std::fs::read(&ud_file).unwrap(), f.duo_ud, "the working quant stays on disk");
+    assert_eq!(f.manager.installed().unwrap().weights, sha(&f.duo_ud));
+    assert!(f.cached(&f.nvfp4).exists(), "the download is kept for the next install");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_plain_repair_keeps_a_manual_quant_whose_files_need_repair() {
+    let f = Fixture::quanted(Config::default()).await;
+    on_blackwell(&f);
+    assert_eq!(f.install_quant("duo", Some(UD_Q4_K_XL)).await.stage, JobStage::Done);
+    let ud_file = f.model(&f.duo_ud, "duo-ud");
+    std::fs::remove_file(&ud_file).unwrap();
+    assert!(!duo(&f.manager.status().await).installed);
+    let job = f.install("duo").await;
+    assert_eq!((job.stage, job.quant.as_str()), (JobStage::Done, UD_Q4_K_XL), "{job:?}");
+    assert_eq!(std::fs::read(&ud_file).unwrap(), f.duo_ud);
+    assert!(!f.fetched().iter().any(|p| p == "/duo-nvfp4.gguf"));
 }
 
 #[cfg(unix)]
