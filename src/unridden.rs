@@ -812,13 +812,27 @@ impl Manager {
     }
 
     fn write_record(&self, rec: &Record) -> Result<()> {
+        self.write_record_on(rec, None).map(|_| ())
+    }
+
+    /// Writes `rec`, and with `device` renames it into place only while `decisions.unridden.device` still reads
+    /// `device`. It holds the live config across the rename, so a reload can't publish another device in between,
+    /// and answers `false`, writing nothing, when the device changed.
+    fn write_record_on(&self, rec: &Record, device: Option<&str>) -> Result<bool> {
         std::fs::create_dir_all(&self.root).with_context(|| format!("creating {}", self.root.display()))?;
         let staged = self.root.join(format!("{RECORD}.{}", std::process::id()));
         let bytes = serde_json::to_vec_pretty(rec)?;
         let written = std::fs::File::create(&staged)
             .and_then(|mut f| std::io::Write::write_all(&mut f, &bytes).and_then(|()| f.sync_all()))
-            .and_then(|()| std::fs::rename(&staged, self.record_path()));
-        if written.is_err() {
+            .and_then(|()| {
+                let config = self.config.as_ref().map(|c| c.borrow());
+                let now = config.as_ref().map_or("auto", |c| c.decisions.unridden.device.as_str());
+                if device.is_some_and(|d| d != now) {
+                    return Ok(false);
+                }
+                std::fs::rename(&staged, self.record_path()).map(|()| true)
+            });
+        if !matches!(written, Ok(true)) {
             let _ = std::fs::remove_file(&staged);
         }
         written.with_context(|| format!("writing {}", self.record_path().display()))
@@ -1811,12 +1825,21 @@ impl Manager {
         if !self.active_ready(&rec) && refusal.is_none() {
             rec.active = Some(plan.model.id.clone());
         }
-        if let Err(e) = self.write_record(&rec) {
-            undo(&moved);
-            return Err(e.into());
+        match self.write_record_on(&rec, Some(&device)) {
+            Ok(true) => {}
+            Ok(false) => {
+                undo(&moved);
+                return Err(Stop::Failed(anyhow!(
+                    "decisions.unridden.device changed during the install, so inspan changed nothing, and the \
+                     downloaded files are kept for the next install. Install again to install for the new device."
+                )));
+            }
+            Err(e) => {
+                undo(&moved);
+                return Err(e.into());
+            }
         }
-        let same_device = self.device() == device;
-        for old in old_model.iter().flat_map(ModelRecord::files).filter(|_| same_device) {
+        for old in old_model.iter().flat_map(ModelRecord::files) {
             if !Self::named(&rec, &old.file) {
                 let _ = self.remove_written(&old).await;
             }

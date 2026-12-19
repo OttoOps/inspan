@@ -65,9 +65,7 @@ Chosen option 2.
 - **One quant per model at a time.** Installing another quant of an
   installed model fetches its files and then replaces the record entry. The
   old quant's files go once nothing else names them, under ADR 0082's rules
-  for replacing a model's files. When `decisions.unridden.device` changed
-  while the record was written, they stay on disk, and a later install of
-  that quant reuses them without downloading again.
+  for replacing a model's files.
 - **The record names the quant, and old records still load.** A model's
   entry in `install.json` gains `quant`, written for every new install. An
   entry without it holds the quant whose primary GGUF digest it names, so
@@ -79,7 +77,9 @@ Chosen option 2.
   worker. The second check runs after the new files are moved into place and
   before the record changes, so it catches a device change during the
   download: the install puts the files back and fails, and the installed quant
-  and the downloaded files stay. An install never makes a model active whose
+  and the downloaded files stay. The new record goes into place only while
+  `decisions.unridden.device` still reads what that check read, with the live
+  config held across the rename, so a reload can't slip in between. An install never makes a model active whose
   quant the device can't run. The
   activation and start checks use the device of the installed worker, so a
   model installed as NVFP4 isn't made active or started when
