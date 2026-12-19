@@ -1297,6 +1297,7 @@ pub(crate) struct ResolvedLaunch {
     pub(crate) source: String,
     pub(crate) picked: Option<HeldPick>,
     pub(crate) profile: Option<String>,
+    pub(crate) chain: Option<String>,
 }
 
 impl ResolvedLaunch {
@@ -4986,6 +4987,7 @@ impl Wf {
                 source: "board".into(),
                 picked: Some(p),
                 profile: None,
+                chain: None,
             });
         }
         let exact_instance = ask.instance_id.is_some();
@@ -5045,7 +5047,16 @@ impl Wf {
             bail!("T3 offers no enabled provider with model {model}");
         };
         let effort_out = effort_from_selection(&selection);
-        Ok(ResolvedLaunch { selection, instance_id, model, effort: effort_out, source, picked: None, profile: None })
+        Ok(ResolvedLaunch {
+            selection,
+            instance_id,
+            model,
+            effort: effort_out,
+            source,
+            picked: None,
+            profile: None,
+            chain: None,
+        })
     }
 
     pub(crate) async fn resolve_ticket_model(
@@ -5079,6 +5090,7 @@ impl Wf {
                     source: "launch".into(),
                     picked: None,
                     profile: None,
+                    chain: None,
                 }
             }
         };
@@ -5096,6 +5108,7 @@ impl Wf {
             source,
             picked: Some(p),
             profile: None,
+            chain: None,
         })
     }
 
@@ -5130,10 +5143,14 @@ impl Wf {
             .iter()
             .find(|m| m.role == "ticket")
             .filter(|m| m.spec.is_some() || m.chain.is_some() || !m.source.starts_with("profile "));
+        let mut chain = None;
         let ticket_slot = match ticket_slot {
             Some(slot) if slot.chain.is_some() && slot.source != "default" => {
-                match self.settle_slot_with(slot, effort_arg.filter(|_| model_arg.is_none())).await {
-                    Ok(settled) => Some(settled),
+                match self.settle_slot_why(slot, effort_arg.filter(|_| model_arg.is_none())).await {
+                    Ok((settled, why)) => {
+                        chain = why.filter(|_| model_arg.is_none());
+                        Some(settled)
+                    }
                     Err(_) if model_arg.is_some() => Some(slots::ModelSlot { spec: None, chain: None, ..slot.clone() }),
                     Err(e) => bail!("models.ticket ({}): {e}", slot.source),
                 }
@@ -5202,7 +5219,7 @@ impl Wf {
             }
         };
 
-        match (model_arg, effort_arg) {
+        let launched: Result<ResolvedLaunch> = async { match (model_arg, effort_arg) {
             (None, None) => match base {
                 BaseSpec::Pool { pool, source } => self.resolve_launch_pool(&pool, source).await,
                 BaseSpec::Model { provider, model, effort, source, exact_instance } => {
@@ -5247,6 +5264,7 @@ impl Wf {
                         source: "default".into(),
                         picked: None,
                         profile: None,
+                        chain: None,
                     })
                 }
             },
@@ -5322,6 +5340,7 @@ impl Wf {
                             source: "argument".into(),
                             picked: Some(p),
                             profile: None,
+                            chain: None,
                         });
                     }
                     let model = cfg.model.clone().unwrap_or_default();
@@ -5337,7 +5356,9 @@ impl Wf {
                     .await
                 }
             },
-        }
+        } }
+        .await;
+        launched.map(|l| ResolvedLaunch { chain, ..l })
     }
 
     pub(crate) fn note_pool_launch(&self, out: &mut Value, picked: &Picked, what: &str, thread: &str) {
@@ -6729,7 +6750,7 @@ impl Wf {
             )?;
         drop(lock_guard);
         let lead = json!({"source": resolved.source, "instanceId": resolved.instance_id,
-            "model": resolved.model, "effort": resolved.effort, "at": self.now()});
+            "model": resolved.model, "effort": resolved.effort, "chain": resolved.chain, "at": self.now()});
         if let Err(e) = self.store.ticket_launch_put(launch_id, &lead) {
             tracing::warn!(label, "launch of {label}: recording its model source failed: {e:#}");
         }

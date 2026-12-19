@@ -67,6 +67,7 @@ fn record(at: &str) -> PickRecord {
         thread: None,
         moved_from: None,
         tags: None,
+        effort: None,
     }
 }
 

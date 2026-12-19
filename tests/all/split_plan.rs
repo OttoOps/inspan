@@ -326,7 +326,7 @@ async fn a_launch_report_names_the_reserve_skip_and_any_difference_from_the_plan
     let code = format!(
         r#"async () => {{
         const p = await wf.pick({{ pool: "opus" }});
-        const {{ brief }} = await wf.openChild({{ role: "worker", label: "widgets#30 PR 1/1", part: "1/1" }});
+        const {{ brief }} = await wf.openChild({{ role: "worker", label: "widgets#30 PR 1/1", part: "1/1", plan: "{id}" }});
         const r = await t3.call("t3_thread_launch", {{ projectId: "p", title: "w", message: brief, modelSelection: p.modelSelection, workspaceStrategy: {{ type: "worktree", branch: "feat/12-one" }} }});
         await wf.picked({{ pick: p.pick, thread: r.threadId }});
         return wf.split.launched({{ plan: "{id}", pr: 1, thread: r.threadId, pick: p.pick }});
@@ -347,10 +347,13 @@ async fn a_launch_report_names_the_reserve_skip_and_any_difference_from_the_plan
         "{line}"
     );
     assert!(line.contains("skipped `second`: held at its 30% reserve with 20% left. As planned."), "{line}");
+    assert!(line.contains("unverified: T3 has not reported a run's executed model yet"), "{line}");
+    let pick = s.h.app.store.pick_by_thread(first["thread"].as_str().unwrap()).unwrap().unwrap();
+    assert_eq!(pick.effort.as_deref(), Some("high"));
 
     let code = format!(
         r#"async () => {{
-        const {{ brief }} = await wf.openChild({{ role: "worker", label: "widgets#30 PR 1/1 again", part: "1/1" }});
+        const {{ brief }} = await wf.openChild({{ role: "worker", label: "widgets#30 PR 1/1 again", part: "1/1", plan: "{id}" }});
         const r = await t3.call("t3_thread_launch", {{ projectId: "p", title: "w2", message: brief, modelSelection: {{ instanceId: "first", model: "saved" }}, workspaceStrategy: {{ type: "worktree", branch: "feat/12-one" }} }});
         return wf.split.launched({{ plan: "{id}", pr: 1, thread: r.threadId }});
     }}"#
@@ -369,10 +372,16 @@ async fn a_launch_report_names_the_reserve_skip_and_any_difference_from_the_plan
     let stored = s.get(&format!("/api/plans/{id}")).await;
     assert_eq!(stored["launches"].as_array().unwrap().len(), 2, "{stored}");
     let w2 = stored["launches"][1]["thread"].as_str().unwrap().to_string();
+    let reported = stored["launches"][1]["at"].clone();
+    s.h.clock.advance_minutes(1);
+    let same = format!("async () => wf.split.launched({{ plan: \"{id}\", pr: 1, thread: \"{w2}\" }})");
+    result(&s.h.exec_as("t:pool", &same).await);
+    let stored = s.get(&format!("/api/plans/{id}")).await;
+    assert_eq!(stored["launches"][1]["at"], reported, "an identical retry keeps when the reading was first reported");
     let state = s.get("/api/state").await;
     let t = state["tree"].as_array().unwrap().iter().find(|t| t["thread"] == "t:pool").unwrap();
     assert_eq!(t["plan"]["launches"], 2);
-    assert_eq!(t["plan"]["rev"], 2);
+    assert_eq!(t["plan"]["rev"], 3);
 
     let mut fixed = s.h.fake.thread(&w2).unwrap();
     fixed["model"] = json!("special");
@@ -384,14 +393,15 @@ async fn a_launch_report_names_the_reserve_skip_and_any_difference_from_the_plan
     let stored = s.get(&format!("/api/plans/{id}")).await;
     assert_eq!(stored["launches"].as_array().unwrap().len(), 2, "{stored}");
     let notes = stored["launches"][1]["notes"].to_string();
-    assert!(notes.contains("as saved on `first`"), "{notes}");
+    let first_local = stored["launches"][0]["atLocal"].as_str().unwrap();
+    assert!(notes.contains(&format!("first reported at {first_local} as saved on `first`")), "{notes}");
     let retry = format!("async () => wf.split.launched({{ plan: \"{id}\", pr: 1, thread: \"{w2}\" }})");
     result(&s.h.exec_as("t:pool", &retry).await);
     let stored = s.get(&format!("/api/plans/{id}")).await;
     assert_eq!(stored["launches"][1]["notes"].to_string(), notes, "a retry keeps the first reading");
     let state = s.get("/api/state").await;
     let t = state["tree"].as_array().unwrap().iter().find(|t| t["thread"] == "t:pool").unwrap();
-    assert_eq!(t["plan"]["rev"], 4);
+    assert_eq!(t["plan"]["rev"], 5);
 
     let stray = refused(
         &s,
@@ -410,6 +420,11 @@ async fn a_launch_report_names_the_reserve_skip_and_any_difference_from_the_plan
         return (await t3.call("t3_thread_launch", { projectId: "p", title: "o", message: brief, modelSelection: { instanceId: "first", model: "saved" } })).threadId;
     }"#;
     let theirs = result(&s.h.exec_as("t:other", code).await);
+    let borrowed = format!(
+        "async () => wf.openChild({{ role: \"worker\", label: \"widgets#31 PR 1/1 b\", part: \"1/1\", plan: \"{id}\" }})"
+    );
+    let borrowed = err_text(&s.h.exec_as("t:other", &borrowed).await).to_string();
+    assert!(borrowed.contains("belongs to another ticket"), "{borrowed}");
     let theirs = theirs.as_str().unwrap();
     let other =
         refused(&s, format!("async () => wf.split.launched({{ plan: \"{id}\", pr: 1, thread: \"{theirs}\" }})")).await;
@@ -425,18 +440,39 @@ async fn a_launch_report_names_the_reserve_skip_and_any_difference_from_the_plan
     )
     .await;
     assert!(unbound.contains("report it with wf.picked first"), "{unbound}");
-    let elsewhere = refused(
-        &s,
-        format!(
-            r#"async () => {{
-        const {{ brief }} = await wf.openChild({{ role: "worker", label: "widgets#30 PR 1/1 elsewhere", part: "1/1" }});
-        const r = await t3.call("t3_thread_launch", {{ projectId: "p", title: "e", message: brief, modelSelection: {{ instanceId: "third", model: "special" }}, workspaceStrategy: {{ type: "worktree", branch: "feat/other" }} }});
-        return wf.split.launched({{ plan: "{id}", pr: 1, thread: r.threadId }});
+    let code = format!(
+        r#"async () => {{
+        const {{ brief }} = await wf.openChild({{ role: "worker", label: "widgets#30 PR 1/1 elsewhere", part: "1/1", plan: "{id}" }});
+        const r = await t3.call("t3_thread_launch", {{ projectId: "p", title: "e", message: brief, modelSelection: {{ instanceId: "third", model: "special", options: [{{ id: "effort", value: "high" }}] }}, workspaceStrategy: {{ type: "worktree", branch: "feat/12-one-docs" }} }});
+        return {{ thread: r.threadId, report: await wf.split.launched({{ plan: "{id}", pr: 1, thread: r.threadId }}) }};
     }}"#
-        ),
-    )
-    .await;
-    assert!(elsewhere.contains("works on branch feat/other, not PR 1's branch feat/12-one"), "{elsewhere}");
+    );
+    let elsewhere = result(&s.h.exec_as("t:pool", &code).await);
+    let w3 = elsewhere["thread"].as_str().unwrap().to_string();
+    assert_eq!(
+        elsewhere["report"]["differences"],
+        json!([
+            "planned pool `opus`, but no pool pick was reported for this launch",
+            "works on branch feat/12-one-docs, planned feat/12-one"
+        ])
+    );
+    let run = |executed: &str| {
+        json!({"runId": "run:e:1", "ordinal": 1, "status": "running", "providerInstanceId": "third",
+               "model": "special", "executedModel": executed, "requestedAt": T0})
+    };
+    let report = format!("async () => wf.split.launched({{ plan: \"{id}\", pr: 1, thread: \"{w3}\" }})");
+    s.h.fake.set_runs(&w3, vec![run("special-20261201")]);
+    let dated = result(&s.h.exec_as("t:pool", &report).await);
+    assert_eq!(dated["differences"].as_array().unwrap().len(), 2, "{dated}");
+    assert!(!dated["line"].as_str().unwrap().contains("unverified"), "{dated}");
+    s.h.fake.set_runs(&w3, vec![run("other-model")]);
+    let swapped = result(&s.h.exec_as("t:pool", &report).await);
+    assert!(
+        swapped["differences"]
+            .to_string()
+            .contains("configured for special, but T3 reports its run executed other-model"),
+        "{swapped}"
+    );
     let partless = refused(
         &s,
         format!(
@@ -448,7 +484,13 @@ async fn a_launch_report_names_the_reserve_skip_and_any_difference_from_the_plan
         ),
     )
     .await;
-    assert!(partless.contains("without part n/N"), "{partless}");
+    assert!(
+        partless.contains(&format!("was not launched for plan {id}; pass plan: \"{id}\" and part: \"1/1\"")),
+        "{partless}"
+    );
+    let unparted = format!("async () => wf.openChild({{ role: \"worker\", label: \"widgets#30 x\", plan: \"{id}\" }})");
+    let unparted = err_text(&s.h.exec_as("t:pool", &unparted).await).to_string();
+    assert!(unparted.contains("has 1 PRs, so part must be n/1"), "{unparted}");
     s.h.clock.advance_minutes(1);
     let later = split(
         &s,
@@ -459,21 +501,23 @@ async fn a_launch_report_names_the_reserve_skip_and_any_difference_from_the_plan
     let later = later["id"].as_str().unwrap();
     let earlier =
         refused(&s, format!("async () => wf.split.launched({{ plan: \"{later}\", pr: 1, thread: \"{w2}\" }})")).await;
-    assert!(earlier.contains("was launched before plan"), "{earlier}");
+    assert!(earlier.contains(&format!("was not launched for plan {later}")), "{earlier}");
     let mut quiet = thread("w:quiet", "running", T0);
     quiet["projectId"] = json!("p");
     s.h.fake.put(quiet);
-    let code = r#"async () => {
-        const { brief } = await wf.openChild({ role: "worker", label: "widgets#30 PR 1/1 quiet", part: "1/1" });
+    let code = format!(
+        r#"async () => {{
+        const {{ brief }} = await wf.openChild({{ role: "worker", label: "widgets#30 PR 1/1 quiet", part: "1/1", plan: "{id}" }});
         return brief;
-    }"#;
-    let brief = result(&s.h.exec_as("t:pool", code).await);
+    }}"#
+    );
+    let brief = result(&s.h.exec_as("t:pool", &code).await);
     let target = inspan::wf::join_target(brief.as_str().unwrap()).unwrap();
     s.h.app.wf.note_launch(&target.0, &target.1, &json!({"threadId": "w:quiet"})).await.unwrap();
     let unread =
         refused(&s, format!("async () => wf.split.launched({{ plan: \"{id}\", pr: 1, thread: \"w:quiet\" }})")).await;
     assert!(unread.contains("does not report thread w:quiet's model yet"), "{unread}");
-    assert_eq!(s.get(&format!("/api/plans/{id}")).await["launches"].as_array().unwrap().len(), 2);
+    assert_eq!(s.get(&format!("/api/plans/{id}")).await["launches"].as_array().unwrap().len(), 3);
     let code = format!("async () => wf.split.launched({{ plan: \"{id}\", pr: 2, thread: \"x\" }})");
     let wrong = err_text(&s.h.exec_as("t:pool", &code).await).to_string();
     assert!(wrong.contains("has PRs 1 to 1, not 2"), "{wrong}");
@@ -559,18 +603,24 @@ async fn the_plan_names_each_providers_running_lead_and_a_deferred_reviewer() {
     assert!(md.contains("   - **Reviewer (deferred):** the review skill's own default: review-loop picks it"), "{md}");
 
     let id = plans[0]["id"].as_str().unwrap();
-    let code = r#"async () => {
-        const p = await wf.pick({ pool: "mix" });
-        const { brief } = await wf.openChild({ role: "worker", label: "widgets#40 PR 2/2", part: "2/2" });
-        const r = await t3.call("t3_thread_launch", { projectId: "p", title: "m", message: brief, modelSelection: p.modelSelection, workspaceStrategy: { type: "worktree", branch: "feat/x-mixed" } });
-        await wf.picked({ pick: p.pick, thread: r.threadId });
-        return { thread: r.threadId, pick: p.pick, model: p.modelSelection.model, instance: p.instanceId };
-    }"#;
-    let launched = result(&s.h.exec_as("t:claude", code).await);
+    let code = format!(
+        r#"async () => {{
+        const p = await wf.pick({{ pool: "mix" }});
+        const {{ brief }} = await wf.openChild({{ role: "worker", label: "widgets#40 PR 2/2", part: "2/2", plan: "{id}" }});
+        const r = await t3.call("t3_thread_launch", {{ projectId: "p", title: "m", message: brief, modelSelection: p.modelSelection, workspaceStrategy: {{ type: "worktree", branch: "feat/x-mixed" }} }});
+        await wf.picked({{ pick: p.pick, thread: r.threadId }});
+        return {{ thread: r.threadId, pick: p.pick, model: p.modelSelection.model, instance: p.instanceId }};
+    }}"#
+    );
+    let launched = result(&s.h.exec_as("t:claude", &code).await);
     let thread = launched["thread"].as_str().unwrap();
+    let as_first = format!("async () => wf.split.launched({{ plan: \"{id}\", pr: 1, thread: \"{thread}\" }})");
+    let as_first = err_text(&s.h.exec_as("t:claude", &as_first).await).to_string();
+    assert!(as_first.contains(&format!("was launched for PR 2 of plan {id}, not PR 1")), "{as_first}");
     let mut th = s.h.fake.thread(thread).unwrap();
     th["model"] = json!("something-else");
     th["modelOptions"] = json!([]);
+    th.as_object_mut().unwrap().remove("providerInstanceId");
     s.h.fake.put(th);
     let code = format!(
         "async () => wf.split.launched({{ plan: \"{id}\", pr: 2, thread: \"{thread}\", pick: {} }})",
@@ -587,6 +637,13 @@ async fn the_plan_names_each_providers_running_lead_and_a_deferred_reviewer() {
     );
     assert!(
         diff.contains("inspan picked effort high from pool `mix`, but the thread runs an unreported effort"),
+        "{diff}"
+    );
+    assert!(
+        diff.contains(&format!(
+            "T3 did not report the thread's instance; inspan picked `{}`",
+            launched["instance"].as_str().unwrap()
+        )),
         "{diff}"
     );
     assert_eq!(report["asPlanned"], false);
@@ -638,6 +695,61 @@ async fn a_worker_with_no_model_to_pass_is_planned_on_the_tickets_own_model() {
     assert!(fallback.contains("profile \"removed\" is no longer configured"), "{}", out["plan"]);
     assert!(fallback.contains("PR 1 uses the base slots"), "{fallback}");
     assert_eq!(out["plan"]["warnings"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_worker_model_inspan_cannot_resolve_is_planned_on_the_tickets_own_model() {
+    let s = board(
+        json!({}),
+        vec![provider("codex", "codex", &["gpt-6.2-sol"])],
+        json!({"models": {"worker": {"provider": "codex", "model": "gpt-6.2-sol", "effort": "high"}}}),
+        json!({}),
+    )
+    .await;
+    ticket_on(&s, "t:blind", "PROJ-11", "codex", "gpt-6.2-sol", "xhigh").await;
+    s.h.fake.fail_tool("orchestrator_capabilities");
+    let out = split(
+        &s,
+        "t:blind",
+        json!({"prs": [one_pr("feat: blind")], "settings": settings("jira"), "approval": ["starts the work"]}),
+    )
+    .await;
+    let worker = &out["plan"]["prs"][0]["worker"];
+    assert_eq!((worker["state"].as_str(), worker["effort"].as_str()), (Some("planned"), Some("xhigh")), "{worker}");
+    assert!(
+        worker["fallback"].as_str().unwrap().starts_with(
+            "inspan could not match gpt-6.2-sol, effort high to a model T3 offers, so the ticket passes its own \
+             model at launch"
+        ),
+        "{worker}"
+    );
+}
+
+#[tokio::test]
+async fn a_ticket_launched_from_a_model_list_names_the_entries_it_skipped() {
+    let s = board(
+        json!({}),
+        vec![provider("first", "claudeAgent", &["saved"])],
+        json!({"models": {"ticket": [{"provider": "gone", "model": "lost"}, {"provider": "first", "model": "saved"}]}}),
+        json!({}),
+    )
+    .await;
+    let r = s.post("/api/launch", json!({"issues": ["acme/widgets#14"]}), Some(&s.csrf()), None).await;
+    let launched = r.json::<Value>().await.unwrap()["results"][0].take();
+    assert_eq!(launched["ok"], true, "{launched}");
+    let ticket = launched["thread"].as_str().unwrap().to_string();
+    join_board(&s.h, &ticket, launched["label"].as_str().unwrap()).await;
+    let out = split(
+        &s,
+        &ticket,
+        json!({"prs": [one_pr("feat: listed")], "settings": settings("github-issues"), "approval": ["starts it"]}),
+    )
+    .await;
+    let lead = &out["plan"]["lead"];
+    assert_eq!(lead["source"], "user setting", "{lead}");
+    let detail = lead["detail"].as_str().unwrap_or_default();
+    assert!(detail.starts_with("its model list chose "), "{lead}");
+    assert!(detail.contains("skipped"), "{lead}");
 }
 
 #[tokio::test]

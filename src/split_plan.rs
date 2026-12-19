@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 
 use crate::clock::local_clock;
 use crate::family::model_family;
+use crate::harness::ReadThread;
 use crate::slots::EFFORT_OPTIONS;
 use crate::store::{LaunchModel, PickRecord};
 use crate::wf::{NO_CALLER, Wf};
@@ -14,6 +15,8 @@ const MAX_PRS: usize = 20;
 const MAX_TEXT: usize = 2000;
 const MAX_LINE: usize = 300;
 const MAX_RESULT_BYTES: usize = 16_000;
+const MAX_RESERVED: usize = 100;
+const RUN_LIMIT: u32 = 5;
 const ONE_OFF: &str = "one-off request (this launch only)";
 
 #[derive(Deserialize)]
@@ -298,13 +301,29 @@ impl Wf {
     }
 
     async fn running_model(&self, thread: &str) -> Running {
-        let read = self.read_thread(thread).await.ok().unwrap_or(Value::Null);
+        let ask = ReadThread { run_limit: Some(RUN_LIMIT), ..ReadThread::latest(thread) };
+        let read = self.harness().read_thread(&ask).await.ok();
+        let th = read.as_ref().map(|r| &r.thread);
         let live = self.harness().thread_model(thread).await.ok().flatten();
         let (instance, model, effort) = match live.and_then(|m| serde_json::to_value(m).ok()) {
             Some(sel) => (s(&sel["instanceId"]), s(&sel["model"]), effort_of(&sel["options"])),
-            None => (s(&read["providerInstanceId"]), s(&read["model"]), None),
+            None => (th.and_then(|t| t.provider_instance_id.clone()), th.and_then(|t| t.model.clone()), None),
         };
-        Running { instance, model, effort, link: s(&read["link"]), branch: s(&read["branch"]) }
+        let executed = read.as_ref().and_then(|r| {
+            r.recent_runs
+                .iter()
+                .filter(|x| x.executed_model.is_some())
+                .max_by(|a, b| a.requested_at.cmp(&b.requested_at))
+                .and_then(|x| x.executed_model.clone())
+        });
+        Running {
+            instance,
+            model,
+            effort,
+            executed,
+            link: th.and_then(|t| t.link.clone()),
+            branch: th.and_then(|t| t.branch.clone()),
+        }
     }
 
     async fn family_of(&self, entry: &Value) -> (Option<String>, Option<String>) {
@@ -409,6 +428,14 @@ impl Wf {
             m.instance = lead.instance.clone();
             m.pool = None;
             m.detail = Some("no worker model is set, so the ticket passes its own model at launch".into());
+            if entry["spec"].is_object() && entry["problem"].is_null() {
+                m.state = "planned".into();
+                m.detail = None;
+                m.fallback = Some(format!(
+                    "inspan could not match {} to a model T3 offers, so the ticket passes its own model at launch",
+                    spec_text(&entry["spec"])
+                ));
+            }
         }
         if launch && let Some(base) = inherited {
             let was = format!(
@@ -500,6 +527,9 @@ impl Wf {
                 };
                 let (want, want_on) = (l["model"].as_str(), l["instanceId"].as_str());
                 let want_effort = l["effort"].as_str();
+                if let Some(c) = l["chain"].as_str() {
+                    m.detail = Some(format!("its model list {c}"));
+                }
                 let differs = |want: Option<&str>, got: Option<&str>| want.is_some() && want != got;
                 if model.is_some()
                     && (differs(want, model.as_deref())
@@ -712,6 +742,16 @@ impl Wf {
                 o.remove("warning");
             }
             let mut reviewer = self.planned_reviewer(&reviewer_entry, profile, n, &review, known);
+            if !known && reviewer.state != "none" && !reviewer_entry["chain"].is_array() {
+                let again = format!(
+                    "PR {n}'s worker resolves its review again on the account inspan picks, so it can differ from this \
+                     plan"
+                );
+                reviewer.detail = Some(match reviewer.detail.take() {
+                    Some(d) => format!("{d}; {again}"),
+                    None => again,
+                });
+            }
             let fixed = reviewer_entry["spec"]["provider"].is_string() || reviewer_entry["spec"]["pool"].is_string();
             if worker_instance.is_none() && !fixed && reviewer.instance.is_some() {
                 reviewer.instance = None;
@@ -793,6 +833,7 @@ impl Wf {
         if ticket != me {
             bail!("wf.split.launched: plan {} belongs to another ticket", plan_id(seq));
         }
+        let reserved = data["reserved"].clone();
         let plan = load(seq, data)?;
         let Some(pr) = (a.pr as usize).checked_sub(1).and_then(|i| plan.prs.get(i)) else {
             bail!("wf.split.launched: plan {} has PRs 1 to {}, not {}", plan.id, plan.prs.len(), a.pr);
@@ -801,27 +842,31 @@ impl Wf {
         if thread.is_empty() {
             bail!("wf.split.launched: empty thread");
         }
-        let (part, since) = self.worker_part(me, thread)?;
-        let n_of = part.as_deref().and_then(|p| {
-            let (n, of) = p.split_once('/')?;
-            Some((n.trim().parse::<usize>().ok()?, of.trim().parse::<usize>().ok()?))
-        });
-        match (part.as_deref(), n_of) {
-            (None, _) => bail!(
-                "wf.split.launched: thread {thread} was launched without part n/N, so it is not one of this split's \
-                 workers"
-            ),
-            (Some(p), Some((n, of))) if n == pr.n as usize && of == plan.prs.len() => {
-                let _ = p;
+        let (launch_id, known_link) = self.worker_launch(me, thread)?;
+        let held = reserved
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|r| launch_id.as_deref().is_some_and(|id| r["launchId"] == id))
+            .filter_map(|r| r["pr"].as_u64())
+            .collect::<Vec<_>>();
+        if !held.contains(&u64::from(pr.n)) {
+            match held.first() {
+                Some(other) => bail!(
+                    "wf.split.launched: thread {thread} was launched for PR {other} of plan {}, not PR {}",
+                    plan.id,
+                    pr.n
+                ),
+                None => bail!(
+                    "wf.split.launched: thread {thread} was not launched for plan {}; pass plan: \"{}\" and part: \
+                     \"{}/{}\" to wf.openChild when you launch PR {}'s worker",
+                    plan.id,
+                    plan.id,
+                    pr.n,
+                    plan.prs.len(),
+                    pr.n
+                ),
             }
-            (Some(p), _) => bail!(
-                "wf.split.launched: thread {thread} is part {p} of this ticket, not PR {} of {}",
-                pr.n,
-                plan.prs.len()
-            ),
-        }
-        if since < plan.at {
-            bail!("wf.split.launched: thread {thread} was launched before plan {}, for an earlier split", plan.id);
         }
         let pick = match a.pick {
             Some(n) => {
@@ -837,10 +882,7 @@ impl Wf {
             }
             None => self.store.pick_by_thread(thread)?,
         };
-        let Running { instance, model, effort, link, branch } = self.running_model(thread).await;
-        if let Some(b) = branch.as_deref().filter(|b| *b != pr.branch) {
-            bail!("wf.split.launched: thread {thread} works on branch {b}, not PR {}'s branch {}", pr.n, pr.branch);
-        }
+        let Running { instance, model, effort, executed, link, branch } = self.running_model(thread).await;
         if model.is_none() {
             bail!(
                 "wf.split.launched: T3 does not report thread {thread}'s model yet, so the launch is not checked; \
@@ -851,7 +893,7 @@ impl Wf {
         let mut launch = PlanLaunch {
             pr: pr.n,
             thread: thread.to_string(),
-            link,
+            link: link.or(known_link),
             at_local: local_clock(&at),
             at,
             model,
@@ -864,17 +906,38 @@ impl Wf {
             notes: Vec::new(),
         };
         launch.differences = compare(&pr.worker, &launch);
-        if branch.is_none() {
-            launch.notes.push("T3 did not report the launched thread's branch".into());
+        match branch.as_deref() {
+            Some(b) if b != pr.branch => launch.differences.push(format!("works on branch {b}, planned {}", pr.branch)),
+            Some(_) => {}
+            None => launch.notes.push("T3 did not report the launched thread's branch".into()),
         }
         if let Some(p) = &pick {
             launch.differences.extend(self.against_pick(p, &pr.worker, &launch));
+        }
+        let configured = launch.model.clone().unwrap_or_default();
+        match executed {
+            Some(e) if !same_model(&configured, &e) => {
+                launch.differences.push(format!("configured for {configured}, but T3 reports its run executed {e}"))
+            }
+            Some(_) => {}
+            None => launch.notes.push(
+                "unverified: T3 has not reported a run's executed model yet, so this is the thread's configured \
+                 selection"
+                    .into(),
+            ),
+        }
+        if let Some(f) = &pr.worker.fallback {
+            launch.notes.push(format!("the plan noted: {f}"));
         }
         let mut kept = launch;
         let updated = self.store.split_plan_update(seq, move |d| {
             let mut launches: Vec<PlanLaunch> = serde_json::from_value(d["launches"].clone()).unwrap_or_default();
             if let Some(i) = launches.iter().position(|l| l.pr == kept.pr && l.thread == kept.thread) {
                 let was = launches.remove(i);
+                if reading(&was) == reading(&kept) {
+                    kept.at.clone_from(&was.at);
+                    kept.at_local.clone_from(&was.at_local);
+                }
                 let first = was.notes.iter().find(|n| n.starts_with(FIRST_READING)).cloned().or_else(|| {
                     (reading(&was) != reading(&kept))
                         .then(|| format!("{FIRST_READING}{} as {}", was.at_local, reading_text(&was)))
@@ -906,6 +969,9 @@ impl Wf {
                 got.instance.as_deref().unwrap_or_default()
             ));
         }
+        if got.instance.is_none() && planned.instance.is_none() {
+            diff.push(format!("T3 did not report the thread's instance; inspan picked `{}`", p.instance_id));
+        }
         if planned.model.as_deref() != Some(p.model.as_str()) && got.model.as_deref() != Some(p.model.as_str()) {
             diff.push(format!(
                 "inspan picked {} from pool `{}`, but the thread runs {}",
@@ -915,15 +981,17 @@ impl Wf {
             ));
         }
         let config = self.config();
-        let want = config.pools.get(&p.pool).and_then(|c| {
-            c.members
-                .iter()
-                .find(|m| m.instance_id == p.instance_id)
-                .and_then(|m| m.effort.clone())
-                .or(c.effort.clone())
+        let want = p.effort.clone().or_else(|| {
+            config.pools.get(&p.pool).and_then(|c| {
+                c.members
+                    .iter()
+                    .find(|m| m.instance_id == p.instance_id)
+                    .and_then(|m| m.effort.clone())
+                    .or(c.effort.clone())
+            })
         });
-        if planned.effort.is_none()
-            && let Some(want) = want
+        if let Some(want) = want
+            && planned.effort.as_deref() != Some(want.as_str())
             && got.effort.as_deref() != Some(want.as_str())
         {
             diff.push(format!(
@@ -935,22 +1003,65 @@ impl Wf {
         diff
     }
 
-    fn worker_part(&self, me: &str, thread: &str) -> Result<(Option<String>, String)> {
+    fn worker_launch(&self, me: &str, thread: &str) -> Result<(Option<String>, Option<String>)> {
         let not_mine = || anyhow!("wf.split.launched: thread {thread} is not a worker this ticket launched");
         if let Some(l) = self.store.link_get(thread)? {
             if l.parent != me {
                 return Err(not_mine());
             }
-            return Ok((l.identity.part, l.opened));
+            return Ok((l.launch_id, l.link));
         }
         match self.store.pending_all()?.into_iter().find(|p| p.thread.as_deref() == Some(thread)) {
-            Some(p) if p.parent == me => Ok((p.identity.part, p.at)),
+            Some(p) if p.parent == me => Ok((p.launch_id, p.link)),
             Some(_) => Err(not_mine()),
             None => bail!(
                 "wf.split.launched: thread {thread} has no link to this ticket yet: launch it through execute with \
                  the brief from wf.openChild, or call again once it has joined"
             ),
         }
+    }
+
+    pub(crate) fn split_reserve_check(
+        &self,
+        me: &str,
+        role: &str,
+        plan: &str,
+        part: Option<&str>,
+    ) -> Result<(i64, u32)> {
+        let seq =
+            plan_seq(plan).ok_or_else(|| anyhow!("wf.openChild: plan {plan:?} is not a plan id from wf.split"))?;
+        let (ticket, data) =
+            self.store.split_plan_get(seq)?.ok_or_else(|| anyhow!("wf.openChild: no plan {}", plan_id(seq)))?;
+        if ticket != me {
+            bail!("wf.openChild: plan {} belongs to another ticket", plan_id(seq));
+        }
+        if role != "worker" {
+            bail!("wf.openChild: plan applies only to role worker");
+        }
+        let total = data["prs"].as_array().map_or(0, Vec::len);
+        part.and_then(|p| {
+            let (n, of) = p.split_once('/')?;
+            let n = n.trim().parse::<u32>().ok()?;
+            (of.trim().parse::<usize>().ok()? == total && n >= 1 && n as usize <= total).then_some((seq, n))
+        })
+        .ok_or_else(|| {
+            anyhow!(
+                "wf.openChild: plan {} has {total} PRs, so part must be n/{total}, n being the PR this worker builds",
+                plan_id(seq)
+            )
+        })
+    }
+
+    pub(crate) fn split_reserve(&self, seq: i64, launch: &str, n: u32) -> Result<()> {
+        self.store.split_plan_update(seq, |d| {
+            let mut reserved = d["reserved"].as_array().cloned().unwrap_or_default();
+            reserved.push(json!({"launchId": launch, "pr": n}));
+            let over = reserved.len().saturating_sub(MAX_RESERVED);
+            reserved.drain(..over);
+            d["reserved"] = Value::Array(reserved);
+            Ok(())
+        })?;
+        Ok(())
     }
 
     pub(crate) fn split_plan_view(&self, id: &str) -> Option<SplitPlan> {
@@ -1034,12 +1145,23 @@ struct Running {
     instance: Option<String>,
     model: Option<String>,
     effort: Option<String>,
+    executed: Option<String>,
     link: Option<String>,
     branch: Option<String>,
 }
 
 fn inherits_lead(worker: &Value) -> bool {
-    !worker["spec"].is_object() || (worker["problem"].is_string() && worker["source"] != "launch")
+    let unresolved = worker["problem"].is_string() || worker["modelSelection"].is_null();
+    !worker["spec"].is_object() || (unresolved && worker["source"] != "launch")
+}
+
+fn same_model(want: &str, have: &str) -> bool {
+    let dated = |a: &str, b: &str| {
+        b.strip_prefix(a)
+            .and_then(|r| r.strip_prefix(['-', '@']))
+            .is_some_and(|r| r.len() >= 6 && r.chars().all(|c| c.is_ascii_digit()))
+    };
+    want == have || dated(want, have) || dated(have, want)
 }
 
 fn mark_differences(prs: &mut [PlanPr]) {
@@ -1077,7 +1199,7 @@ fn compare(planned: &PlanModel, got: &PlanLaunch) -> Vec<String> {
         _ => {}
     }
     match (&planned.model, &got.model) {
-        (Some(want), Some(have)) if want != have => diff.push(format!("runs {have}, planned {want}")),
+        (Some(want), Some(have)) if !same_model(want, have) => diff.push(format!("runs {have}, planned {want}")),
         _ => {}
     }
     match (&planned.effort, &got.effort) {
@@ -1085,10 +1207,10 @@ fn compare(planned: &PlanModel, got: &PlanLaunch) -> Vec<String> {
         (Some(want), None) => diff.push(format!("T3 did not report the thread's effort; planned {want}")),
         _ => {}
     }
-    if let (Some(want), Some(have)) = (&planned.instance, &got.instance)
-        && want != have
-    {
-        diff.push(format!("runs on `{have}`, planned `{want}`"));
+    match (&planned.instance, &got.instance) {
+        (Some(want), Some(have)) if want != have => diff.push(format!("runs on `{have}`, planned `{want}`")),
+        (Some(want), None) => diff.push(format!("T3 did not report the thread's instance; planned `{want}`")),
+        _ => {}
     }
     diff
 }
