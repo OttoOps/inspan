@@ -336,10 +336,15 @@ impl<'a> Index<'a> {
         Some(entry(c, RUN_WAITING, None, on, format!("Waits on {}", waits.join(", "))))
     }
 
-    fn hold(&self, c: &MapChild, blind: &[JiraRef]) -> MapEntry {
+    fn hold(&self, c: &MapChild, blind: &[JiraRef], unsearched: bool) -> MapEntry {
         let map = &self.map_for(&id_of(c));
         let on = self.names(blind);
-        let why = if on.is_empty() {
+        let why = if on.is_empty() && unsearched {
+            format!(
+                "Waits for Jira to answer the search for issues that link to {map}: an issue only that search finds \
+                 could block this child, so no child of {map} starts until it answers"
+            )
+        } else if on.is_empty() {
             format!(
                 "Waits for a full read of {map}: it found more candidate children than it reads, and a link only an \
                  unread one shows could block this child, so no child of {map} starts until Jira answers in full"
@@ -420,14 +425,17 @@ pub(crate) fn plan_map(graph: &JiraMapGraph, inputs: MapInputs<'_>) -> MapPlan {
     let index = Index::new(graph);
     let blind = &graph.blind;
     let cut = Gap::truncated("candidates");
-    let hidden =
-        !blind.is_empty() || graph.gaps.contains(&cut) || graph.search.as_ref().is_some_and(|s| s.gaps.contains(&cut));
+    let unsearched = graph.search.as_ref().is_some_and(|s| s.verdict == Verdict::Inaccessible);
+    let hidden = !blind.is_empty()
+        || unsearched
+        || graph.gaps.contains(&cut)
+        || graph.search.as_ref().is_some_and(|s| s.gaps.contains(&cut));
     let (mut wait, mut skipped, mut ready) = (Vec::new(), Vec::new(), Vec::new());
     for c in &graph.children {
         match index.held(c, &inputs) {
             Some(e) if e.status == RUN_WAITING => wait.push(e),
             Some(e) => skipped.push(e),
-            None if hidden => wait.push(index.hold(c, blind)),
+            None if hidden => wait.push(index.hold(c, blind, unsearched)),
             None => ready.push(c),
         }
     }

@@ -32,8 +32,12 @@ Chosen option 1.
 
 - **What holds the map.** A candidate whose read has its links left out or
   cut, or has no issue at all (Jira would not answer for it, cut its
-  answer, or the read timed out); and a map or backlink search with more
-  candidates than the preview reads. A child's cut description or stale
+  answer, or the read timed out); a map or backlink search with more
+  candidates than the preview reads; and a backlink search Jira refused or
+  could not answer, since an issue only that search finds could block a
+  child. A candidate the map does not count as a child, because it names no
+  parent or another one, still blocks each child its read says it blocks,
+  as a blocker outside the map. A child's cut description or stale
   answer holds only the children it blocks, as before, and an outside
   issue missing only a field such as its status holds nothing, since none
   of them hides a link.
@@ -66,7 +70,9 @@ Chosen option 1.
   and so does one that began before Jira denied the issue again. A saved
   hold that a newer refresh already lifted does not come back from the
   store. After a failed refresh and a restart, the board names the held
-  issue on each unread child.
+  issue on each unread child. A process that loads a newer saved refresh
+  from another process drops the holds that refresh lifted and keeps the
+  ones placed after it began.
   A refresh saved before this change counts every read it was unsure of as
   one that could hide a link.
 
