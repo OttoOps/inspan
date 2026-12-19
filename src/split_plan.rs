@@ -300,7 +300,7 @@ impl Wf {
         self.slot_call("slot", Some(me), rep, args).await
     }
 
-    async fn running_model(&self, thread: &str) -> Running {
+    async fn running_model(&self, thread: &str, launch_run: Option<&str>) -> Running {
         let ask = ReadThread { run_limit: Some(RUN_LIMIT), ..ReadThread::latest(thread) };
         let read = self.harness().read_thread(&ask).await.ok();
         let th = read.as_ref().map(|r| &r.thread);
@@ -310,7 +310,7 @@ impl Wf {
             None => (th.and_then(|t| t.provider_instance_id.clone()), th.and_then(|t| t.model.clone()), None),
         };
         let run = read.as_ref().and_then(|r| {
-            let current = r.thread.active_run_id.as_deref().or(r.thread.latest_run_id.as_deref());
+            let current = launch_run.or(r.thread.active_run_id.as_deref()).or(r.thread.latest_run_id.as_deref());
             match current {
                 Some(id) => r.recent_runs.iter().find(|x| x.run_id == id),
                 None => r.recent_runs.iter().max_by(|a, b| a.requested_at.cmp(&b.requested_at)),
@@ -453,8 +453,8 @@ impl Wf {
     }
 
     fn planned_reviewer(&self, entry: &Value, profile: &Value, n: u32, review: &Value, known: bool) -> PlanModel {
-        let skill = skill_name(&review["skill"]).unwrap_or_else(|| "the review skill".into());
-        let missing = review["skill"]["status"] == "missing";
+        let missing = review_absent(review);
+        let skill = review_skill(review).unwrap_or_else(|| "the review skill".into());
         if review["skill"].is_null() || missing {
             let detail = if missing {
                 format!("{skill} is not installed, so PR {n} opens without an independent review")
@@ -471,18 +471,27 @@ impl Wf {
         let when = format!("when PR {n}'s worker runs its review");
         if entry["spec"].is_null() && !entry["chain"].is_array() {
             let args = review["args"].as_str().unwrap_or_default();
-            let arg =
-                |k: &str| args.split_whitespace().find_map(|w| w.strip_prefix(k)?.strip_prefix('=')).map(String::from);
             let given =
                 format!("review arguments ({})", source_label(review["source"].as_str().unwrap_or("default"), profile));
-            if let Some(model) = arg("model") {
+            if let Some(model) = review_arg(args, "model") {
                 return PlanModel {
                     state: "planned".into(),
                     model: Some(model),
-                    effort: arg("effort"),
-                    instance: arg("provider"),
+                    effort: review_arg(args, "effort"),
+                    instance: review_arg(args, "provider"),
                     source: given,
                     detail: Some(format!("{skill} reads them {when}")),
+                    ..PlanModel::default()
+                };
+            }
+            if let Some(provider) = review_arg(args, "provider") {
+                return PlanModel {
+                    state: "unavailable".into(),
+                    source: given,
+                    fallback: Some(format!(
+                        "the review arguments name provider `{provider}` but no model, so {skill} stops with a \
+                         config error {when}"
+                    )),
                     ..PlanModel::default()
                 };
             }
@@ -532,7 +541,7 @@ impl Wf {
     }
 
     async fn split_lead(&self, me: &str, slot: &Value) -> PlanModel {
-        let Running { instance, model, effort, executed, .. } = self.running_model(me).await;
+        let Running { instance, model, effort, executed, run_instance, .. } = self.running_model(me, None).await;
         let overrides = self.ticket_models(me).await.unwrap_or_default();
         let pick = self.store.pick_by_thread(me).ok().flatten();
         let launched = self
@@ -623,6 +632,16 @@ impl Wf {
                 None => picked,
             });
         }
+        if let Some(ran) = run_instance.as_deref().filter(|r| instance.as_deref() != Some(r)) {
+            m.instance = Some(ran.to_string());
+            if instance.is_some() {
+                let other = format!("configured on `{on}`, but T3 reports its run ran on `{ran}`");
+                m.fallback = Some(match m.fallback.take() {
+                    Some(f) => format!("{f}; {other}"),
+                    None => other,
+                });
+            }
+        }
         if model.is_none() {
             m.detail = Some("T3 did not report this thread's model".into());
         } else {
@@ -664,7 +683,11 @@ impl Wf {
                  acceptance checks"
             );
         }
-        let seq = self.store.split_plan_add(me, &plan.at, &serde_json::to_value(&plan)?)?;
+        let mut data = serde_json::to_value(&plan)?;
+        if let Some(r) = &a.repo {
+            data["repo"] = json!(r);
+        }
+        let seq = self.store.split_plan_add(me, &plan.at, &data)?;
         Ok(out(&SplitPlan { id: plan_id(seq), ..plan }))
     }
 
@@ -807,14 +830,20 @@ impl Wf {
                     None => again,
                 });
             }
-            if worker_instance.is_none() && review["skill"]["status"] == "missing" {
+            let absent = review_absent(&review);
+            if worker_instance.is_none() && absent {
+                reviewer.state = "deferred".into();
                 reviewer.detail = Some(format!(
                     "{} is not installed for this ticket's account; PR {n}'s worker checks again on the account \
                      inspan picks",
-                    skill_name(&review["skill"]).unwrap_or_else(|| "the review skill".into())
+                    review_skill(&review).unwrap_or_else(|| "the review skill".into())
                 ));
             }
-            let fixed = reviewer_entry["spec"]["provider"].is_string() || reviewer_entry["spec"]["pool"].is_string();
+            let by_args = reviewer_entry["spec"].is_null()
+                && !reviewer_entry["chain"].is_array()
+                && review_arg(review["args"].as_str().unwrap_or_default(), "provider").is_some();
+            let fixed =
+                reviewer_entry["spec"]["provider"].is_string() || reviewer_entry["spec"]["pool"].is_string() || by_args;
             if worker_instance.is_none() && !fixed && reviewer.instance.is_some() {
                 reviewer.instance = None;
                 let when = format!("its account is chosen from PR {n}'s worker when its review starts");
@@ -823,8 +852,12 @@ impl Wf {
                     None => when,
                 });
             }
-            let review_text = skill_name(&review["skill"]).map(|name| {
-                let missing = if review["skill"]["status"] == "missing" { " (not installed)" } else { "" };
+            let review_text = review_skill(&review).map(|name| {
+                let missing = match (absent, worker_instance.is_none()) {
+                    (false, _) => "",
+                    (true, true) => " (not installed for this ticket's account)",
+                    (true, false) => " (not installed)",
+                };
                 match review["args"].as_str().filter(|a| !a.is_empty()) {
                     Some(args) => format!("{name}{missing}, args `{args}`"),
                     None => format!("{name}{missing}"),
@@ -893,7 +926,7 @@ impl Wf {
         })
     }
 
-    pub(crate) async fn split_launched(&self, caller: Option<&str>, rep: &Reported, args: Value) -> Result<Value> {
+    pub(crate) async fn split_launched(&self, caller: Option<&str>, args: Value) -> Result<Value> {
         let me = caller.filter(|c| !c.is_empty()).ok_or_else(|| anyhow!(NO_CALLER))?;
         let a: LaunchedArgs = parse("split.launched", args)?;
         let seq = plan_seq(&a.plan).ok_or_else(|| anyhow!("wf.split.launched: {:?} is not a plan id", a.plan))?;
@@ -912,13 +945,15 @@ impl Wf {
             bail!("wf.split.launched: empty thread");
         }
         let (launch_id, known_link) = self.worker_launch(me, thread)?;
-        let held = reserved
+        let mine: Vec<&Value> = reserved
             .as_array()
             .into_iter()
             .flatten()
             .filter(|r| launch_id.as_deref().is_some_and(|id| r["launchId"] == id))
-            .filter_map(|r| r["pr"].as_u64())
-            .collect::<Vec<_>>();
+            .collect();
+        let held: Vec<u64> = mine.iter().filter_map(|r| r["pr"].as_u64()).collect();
+        let launch_run = mine.iter().find(|r| r["pr"] == pr.n).and_then(|r| s(&r["runId"]));
+        let at_launch = mine.iter().find(|r| r["pr"] == pr.n).and_then(|r| s(&r["list"]));
         if !held.contains(&u64::from(pr.n)) {
             match held.first() {
                 Some(other) => bail!(
@@ -952,7 +987,7 @@ impl Wf {
             None => self.store.pick_by_thread(thread)?,
         };
         let Running { instance, model, effort, executed, run_instance, link, branch } =
-            self.running_model(thread).await;
+            self.running_model(thread, launch_run.as_deref()).await;
         if model.is_none() {
             bail!(
                 "wf.split.launched: T3 does not report thread {thread}'s model yet, so the launch is not checked; \
@@ -995,11 +1030,15 @@ impl Wf {
                     launch.notes.push("effort as configured: T3 reports no run's effort".into());
                 }
             }
-            None => launch.notes.push(
-                "unverified: T3 has not reported the model the thread's current run executed, so this is its \
-                 configured selection"
+            None => launch.notes.push(match &launch_run {
+                Some(r) => format!(
+                    "unverified: T3 has not reported the model its launch run `{r}` executed, so this is its \
+                     configured selection"
+                ),
+                None => "unverified: T3 has not reported the model the thread's current run executed, so this is \
+                         its configured selection"
                     .into(),
-            ),
+            }),
         }
         if let (Some(ran), Some(on)) = (&run_instance, &launch.instance)
             && ran != on
@@ -1009,15 +1048,8 @@ impl Wf {
         if let Some(f) = &pr.worker.fallback {
             launch.notes.push(format!("the plan noted: {f}"));
         }
-        let sel = pr.profile.as_ref().map_or_else(|| json!({}), |p| json!({"profile": p.name}));
-        if let Ok(models) = self.split_slot(me, rep, None, "models", &sel).await {
-            let w = &models["worker"];
-            if w["chain"].is_array()
-                && !w["skipped"].as_array().is_none_or(Vec::is_empty)
-                && let Some(why) = s(&w["reason"]).filter(|r| pr.worker.fallback.as_deref() != Some(r.as_str()))
-            {
-                launch.notes.push(format!("at this report, the worker list {why}"));
-            }
+        if let Some(why) = at_launch.filter(|r| pr.worker.fallback.as_deref() != Some(r.as_str())) {
+            launch.notes.push(format!("at launch, the worker list {why}"));
         }
         let mut kept = launch;
         let updated = self.store.split_plan_update(seq, move |d| {
@@ -1081,6 +1113,15 @@ impl Wf {
                     .or(c.effort.clone())
             })
         });
+        if matches!(p.effort, Some(None))
+            && planned.effort.is_none()
+            && let Some(e) = got.effort.as_deref()
+        {
+            diff.push(format!(
+                "inspan picked the provider's default effort from pool `{}`, but the thread runs effort {e}",
+                p.pool
+            ));
+        }
         if let Some(want) = want
             && planned.effort.as_deref() != Some(want.as_str())
             && got.effort.as_deref() != Some(want.as_str())
@@ -1143,10 +1184,26 @@ impl Wf {
         })
     }
 
-    pub(crate) fn split_reserve(&self, seq: i64, launch: &str, n: u32) -> Result<()> {
+    pub(crate) async fn split_list_now(&self, me: &str, rep: &Reported, seq: i64, n: u32) -> Option<String> {
+        let (_, data) = self.store.split_plan_get(seq).ok().flatten()?;
+        let repo = s(&data["repo"]);
+        let sel = match data["prs"][n.saturating_sub(1) as usize]["profile"]["name"].as_str() {
+            Some(p) => json!({"profile": p}),
+            None => json!({}),
+        };
+        let models = self.split_slot(me, rep, repo.as_deref(), "models", &sel).await.ok()?;
+        let w = &models["worker"];
+        if w["chain"].is_array() && !w["skipped"].as_array().is_none_or(Vec::is_empty) { s(&w["reason"]) } else { None }
+    }
+
+    pub(crate) fn split_reserve(&self, seq: i64, launch: &str, n: u32, list: Option<&str>) -> Result<()> {
         self.store.split_plan_update(seq, |d| {
             let mut reserved = d["reserved"].as_array().cloned().unwrap_or_default();
-            reserved.push(json!({"launchId": launch, "pr": n}));
+            let mut held = json!({"launchId": launch, "pr": n});
+            if let Some(why) = list {
+                held["list"] = json!(why);
+            }
+            reserved.push(held);
             let over = reserved.len().saturating_sub(MAX_RESERVED);
             reserved.drain(..over);
             d["reserved"] = Value::Array(reserved);
@@ -1156,10 +1213,13 @@ impl Wf {
     }
 
     pub(crate) fn split_plan_text_in(&self, body: &str) -> Option<String> {
-        let at = body.find("**Split plan p")? + "**Split plan ".len();
-        let id: String = body[at..].chars().take_while(|c| *c == 'p' || c.is_ascii_digit()).collect();
-        let text = format!("\n\n{}", render(&self.split_plan_view(&id)?));
-        body.contains(&text).then_some(text)
+        let marker = "**Split plan ";
+        body.rmatch_indices(marker).find_map(|(at, _)| {
+            let id: String =
+                body[at + marker.len()..].chars().take_while(|c| *c == 'p' || c.is_ascii_digit()).collect();
+            let text = format!("\n\n{}", render(&self.split_plan_view(&id)?));
+            body.contains(&text).then_some(text)
+        })
     }
 
     pub(crate) fn split_plan_view(&self, id: &str) -> Option<SplitPlan> {
@@ -1197,6 +1257,21 @@ impl Wf {
 
 fn skill_name(k: &Value) -> Option<String> {
     s(&k["name"]).or_else(|| s(&k["ref"]))
+}
+
+fn review_absent(review: &Value) -> bool {
+    review["skill"]["status"] == "missing" || (review["skill"].is_null() && review["source"] == "default")
+}
+
+fn review_skill(review: &Value) -> Option<String> {
+    skill_name(&review["skill"]).or_else(|| review_absent(review).then(|| crate::slots::DEFAULT_REVIEW.to_string()))
+}
+
+fn review_arg(args: &str, key: &str) -> Option<String> {
+    args.lines()
+        .flat_map(|l| l.split_whitespace().take_while(|w| !w.starts_with("focus=")))
+        .find_map(|w| w.strip_prefix(key)?.strip_prefix('='))
+        .map(String::from)
 }
 
 fn skill_names(skills: &Value) -> Vec<String> {
@@ -1271,8 +1346,20 @@ fn snapshot_of(alias: &str, model: &str) -> bool {
         && digits.len() == 8
         && digits.chars().all(|c| c.is_ascii_digit())
         && num(0..4).is_some_and(|y| (2000..2100).contains(&y))
-        && num(4..6).is_some_and(|m| (1..=12).contains(&m))
-        && num(6..8).is_some_and(|d| (1..=31).contains(&d))
+        && match (num(0..4), num(4..6), num(6..8)) {
+            (Some(y), Some(m), Some(d)) => d >= 1 && d <= days_in(y, m),
+            _ => false,
+        }
+}
+
+fn days_in(year: u32, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400)) => 29,
+        2 => 28,
+        _ => 0,
+    }
 }
 
 fn web_link(link: &str) -> Option<String> {
@@ -1619,6 +1706,11 @@ mod tests {
         assert!(!same_model("model", "model-123456"));
         assert!(!same_model("model", "model-20261341"));
         assert!(!same_model("claude-opus-5", "claude-opus-5-5"));
+        assert!(!same_model("worker", "worker-2026-02-31"));
+        assert_eq!(review_arg("rounds=2 focus=check whether model=x is set", "model"), None);
+        assert_eq!(review_arg("focus=a\nprovider=codex model=m", "model").as_deref(), Some("m"));
+        assert!(!same_model("worker", "worker-20250229"));
+        assert!(same_model("worker", "worker-2028-02-29"));
     }
 
     #[test]
