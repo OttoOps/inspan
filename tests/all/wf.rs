@@ -805,6 +805,28 @@ async fn a_rejoin_naming_the_same_jira_issue_by_its_url_keeps_the_held_wake() {
 }
 
 #[tokio::test]
+async fn an_id_less_join_that_takes_a_new_launch_under_another_label_drops_the_held_wake() {
+    let h = H::new();
+    h.wf(TICKET, "init", json!({"role": "ticket", "root": true})).await;
+    let child = |label: &str| json!({"role": "worker", "label": label, "issue": "acme/widgets#41"});
+    let join = |label: &str| json!({"parent": TICKET, "role": "worker", "label": label, "issue": "acme/widgets#41"});
+    h.wf(TICKET, "openChild", child("#41 PR 1/2")).await;
+    h.wf(WORKER, "join", join("#41 PR 1/2")).await;
+    h.app.store.meta_set(LAST_PASS, T0).unwrap();
+    h.fake.update(WORKER, json!({"status": "running"}));
+    let r = h.wf(TICKET, "reply", json!({"to": WORKER, "body": "stale: merge PR 1"})).await;
+    assert_eq!(r["delivery"], "queued");
+    h.wf(TICKET, "openChild", child("#41 PR 2/2")).await;
+    h.wf(WORKER, "join", join("#41 PR 2/2")).await;
+    h.fake.update(WORKER, json!({"status": "idle", "updatedAt": at(1)}));
+    h.wf(TICKET, "reply", json!({"to": WORKER, "body": "fresh: start PR 2"})).await;
+    let to_worker = sent_to_worker(&h);
+    assert_eq!(to_worker.len(), 1, "{to_worker:?}");
+    assert!(to_worker[0].contains("fresh: start PR 2") && !to_worker[0].contains("stale"), "{to_worker:?}");
+    assert!(h.app.store.outbox_all().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn a_rejoin_that_continues_the_task_keeps_its_held_wake() {
     let h = H::new();
     let issue = json!({"label": "w", "issue": "acme/widgets#41"});

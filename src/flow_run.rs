@@ -1871,9 +1871,9 @@ impl Wf {
         }
         let parsed = epic.rsplit_once('#').and_then(|(r, n)| Some((r.to_string(), n.parse::<u64>().ok()?)));
         if let Some((repo, n)) = parsed.filter(|_| run.placed()) {
-            for t in self.epic_ticket_threads(renames, &repo, n)? {
+            for (t, binding) in self.epic_ticket_threads(renames, &repo, n)? {
                 if !tickets.iter().any(|(have, _)| *have == t) {
-                    tickets.push(bound(t)?);
+                    tickets.push((t, binding));
                 }
             }
         }
