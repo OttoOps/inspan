@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.112.0](https://github.com/OttoOps/inspan/compare/v0.111.0...v0.112.0) - 2026-12-19
+
+### Added
+
+- *(launch)* suggest projects with Jev
+
+### Fixed
+
+- hold launches on incomplete Jira maps
+- bind Jira Cloud sites to cloud ids (ADR 0085)
+- record wakes a board adoption deletes
+- record wakes a move or adoption drops
+- tie outbox stamps to a link epoch
+- drop stale outbox wakes after rejoin
+
+### Other
+
+- count builtin schemas in the size budget
+- mark a rebased guard test cloud checked
+- renumber the Jira Cloud ADR to 0085
+- cover stale Discuss wakes on adoption
+
 ## [0.111.0](https://github.com/OttoOps/inspan/compare/v0.110.2...v0.111.0) - 2026-12-19
 
 ### Added
