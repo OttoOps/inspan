@@ -35,6 +35,8 @@ const PRIMITIVES: [&str; 3] = ["choice", "score", "noul"];
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UnriddenRunConfig {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub prepared_activity: bool,
     #[serde(default = "auto", deserialize_with = "device")]
     pub device: String,
     #[serde(default, deserialize_with = "launcher")]
@@ -52,6 +54,7 @@ pub struct UnriddenRunConfig {
 impl Default for UnriddenRunConfig {
     fn default() -> Self {
         UnriddenRunConfig {
+            prepared_activity: false,
             device: auto(),
             launcher: Vec::new(),
             context_tokens: None,
@@ -182,7 +185,49 @@ pub(crate) struct LaunchSpec {
     pub worker: String,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct PreparedActivity {
+    route: &'static str,
+    scope: [u8; 32],
+}
+
+impl PreparedActivity {
+    pub(crate) fn day(&self) -> jiff::civil::Date {
+        let zone = jiff::tz::TimeZone::try_system_with_tz_env(None).unwrap_or(jiff::tz::TimeZone::UTC);
+        jiff::Timestamp::now().to_zoned_datetime(zone).date()
+    }
+
+    pub(crate) fn version(&self, rubric: &str, day: jiff::civil::Date) -> String {
+        use sha2::{Digest, Sha256};
+        let hash = Sha256::new().chain_update(self.scope).chain_update(day.to_string()).chain_update(rubric).finalize();
+        format!("activity-p1-{}", crate::unridden::hex(&hash[..24]))
+    }
+}
+
 impl LaunchSpec {
+    pub(crate) fn prepared(&self, cfg: &UnriddenRunConfig) -> Option<PreparedActivity> {
+        #[cfg(all(unix, feature = "unridden"))]
+        if cfg.prepared_activity && crate::unridden_prepared::supported(self) {
+            use sha2::{Digest, Sha256};
+            let route = crate::unridden_prepared::route();
+            let scope = json!([
+                route,
+                self.worker,
+                self.installed.version,
+                self.installed.api_model,
+                self.installed.weights,
+                cfg.device,
+                cfg.context_tokens,
+                cfg.threads,
+                cfg.launcher
+            ]);
+            return Some(PreparedActivity { route, scope: Sha256::digest(scope.to_string()).into() });
+        }
+        #[cfg(not(all(unix, feature = "unridden")))]
+        let _ = cfg;
+        None
+    }
+
     fn python(&self) -> PathBuf {
         self.runtime.join("venv").join("bin").join("python")
     }
@@ -356,11 +401,16 @@ pub(crate) fn command_line(
     device: &Device,
     cfg: &UnriddenRunConfig,
     socket: &Path,
+    linked: Option<&Path>,
 ) -> (Vec<String>, Vec<(String, String)>) {
     let path = |p: &Path| p.to_string_lossy().into_owned();
     let worker = spec.runtime.join("worker");
     let mut argv = cfg.launcher.clone();
-    argv.extend([path(&spec.python()), "-m".into(), "unridden.api.cli".into(), "serve".into()]);
+    if let Some(exe) = linked {
+        argv.extend([path(exe), "unridden-worker".into()]);
+    } else {
+        argv.extend([path(&spec.python()), "-m".into(), "unridden.api.cli".into(), "serve".into()]);
+    }
     argv.extend(["--uds".into(), path(socket)]);
     argv.extend(["--worker".into(), path(&worker.join("build").join("unridden-worker"))]);
     argv.extend(["--manifest".into(), path(&worker.join("build.json"))]);
@@ -380,14 +430,18 @@ pub(crate) fn command_line(
     }
     argv.extend(["--request-timeout".into(), cfg.timeout_secs.to_string()]);
     argv.extend(["--startup-timeout".into(), cfg.startup_timeout_secs.to_string()]);
-    argv.extend(["--log-level".into(), "warning".into()]);
+    if linked.is_none() {
+        argv.extend(["--log-level".into(), "warning".into()]);
+    }
     let mut env: Vec<(String, String)> =
         WORKER_ENV.iter().filter_map(|k| std::env::var(k).ok().map(|v| (k.to_string(), v))).collect();
-    env.extend([
-        ("PYTHONPATH".into(), path(&spec.runtime.join("source"))),
-        ("PYTHONNOUSERSITE".into(), "1".into()),
-        ("PYTHONDONTWRITEBYTECODE".into(), "1".into()),
-    ]);
+    if linked.is_none() {
+        env.extend([
+            ("PYTHONPATH".into(), path(&spec.runtime.join("source"))),
+            ("PYTHONNOUSERSITE".into(), "1".into()),
+            ("PYTHONDONTWRITEBYTECODE".into(), "1".into()),
+        ]);
+    }
     let visible = match device {
         Device::Metal => None,
         Device::Cpu => Some(String::new()),
@@ -421,6 +475,8 @@ struct Process {
     device: String,
     limits: watch::Sender<Option<WorkerLimits>>,
     rubrics: Rubrics,
+    prepared: Option<PreparedActivity>,
+    worker: String,
     stop: watch::Sender<bool>,
     exit: watch::Sender<Option<String>>,
     lease: Mutex<Option<std::fs::File>>,
@@ -598,7 +654,8 @@ impl Manager {
         let (m, cfg) = (self.clone(), cfg.clone());
         detach(async move {
             let _ops = m.runtime().ops.lock().await;
-            let stale = |p: &Process| m.launch_spec().is_some_and(|spec| !runs(&spec, p));
+            let stale =
+                |p: &Process| m.launch_spec().is_some_and(|spec| !runs(&spec, p) || p.prepared != spec.prepared(&cfg));
             match m.runtime().snapshot() {
                 (_, None) => m.launch(&cfg).await,
                 (_, Some(p)) if stale(&p) => {
@@ -621,8 +678,14 @@ impl Manager {
     }
 
     pub(crate) async fn prepare_activity(self: &Arc<Self>, cfg: &UnriddenRunConfig) -> bool {
-        if self.runtime().snapshot().0 == Phase::Idle {
-            detach(self.clone().start_if_idle(cfg.clone())).await;
+        match self.runtime().snapshot() {
+            (Phase::Idle, _) => detach(self.clone().start_if_idle(cfg.clone())).await,
+            (Phase::Ready | Phase::Starting, Some(p))
+                if self.launch_spec().is_some_and(|s| s.prepared(cfg) != p.prepared) =>
+            {
+                detach(self.clone().restart_if(p.launch_id, cfg.clone())).await;
+            }
+            _ => {}
         }
         match self.runtime().snapshot() {
             (Phase::Ready, Some(_)) => true,
@@ -743,6 +806,11 @@ impl Manager {
         {
             return Spawned::Refused(why);
         }
+        let prepared = spec.prepared(cfg);
+        let linked = match prepared.as_ref().map(|_| std::env::current_exe()).transpose() {
+            Ok(path) => path,
+            Err(_) => return Spawned::Refused("could not locate inspan for the local decision worker".into()),
+        };
         let lease = match self.take_worker_lease().await {
             Ok(Some(lease)) => lease,
             Ok(None) => {
@@ -762,7 +830,7 @@ impl Manager {
         };
         *self.runtime().last_dir.lock().unwrap_or_else(|e| e.into_inner()) = Some(dir.clone());
         let socket = dir.path.join(SOCKET);
-        let (argv, env) = command_line(&spec, &device, cfg, &socket);
+        let (argv, env) = command_line(&spec, &device, cfg, &socket, linked.as_deref());
         let log = dir.path.join(LOG);
         let spawned = dir.open_log().and_then(|out| spawn(&argv, &env, &spec.runtime.join("source"), out, &lease));
         let child = match spawned {
@@ -784,6 +852,8 @@ impl Manager {
             device: device.label(),
             limits: watch::channel(None).0,
             rubrics: Rubrics::default(),
+            worker: spec.worker.clone(),
+            prepared,
             stop: watch::channel(false).0,
             exit: watch::channel(None).0,
             lease: Mutex::new(Some(lease)),
@@ -881,6 +951,14 @@ impl Manager {
         if tokio::time::Instant::now() >= deadline {
             return Asked::refused(DecideError::Timeout);
         }
+        let prepared = if matches!(usage, WorkerUse::Fixed(FixedRubric::Activity)) {
+            if p.prepared != spec.prepared(cfg) {
+                return Asked::refused(DecideError::Stale);
+            }
+            p.prepared.as_ref().map(|a| (a.clone(), a.day()))
+        } else {
+            None
+        };
         let dynamic;
         let compiled = match usage {
             WorkerUse::Fixed(fixed) => p.rubrics.get(fixed, &limits, &p.api_model),
@@ -893,7 +971,7 @@ impl Manager {
             Ok(c) => c,
             Err(e) => return Asked::refused(e.clone()),
         };
-        let body = match compiled.bind(&state) {
+        let body = match compiled.encode(&state, prepared.is_some()) {
             Ok(b) => b,
             Err(e) => return Asked::refused(e),
         };
@@ -902,18 +980,26 @@ impl Manager {
             return Asked::refused(DecideError::Timeout);
         }
         let began = Instant::now();
-        let call =
-            tokio::time::timeout_at(deadline, http(&p.socket, "POST", "/v1/decisions?diagnostics=true", Some(&body)));
+        let endpoint;
+        let path = if let Some((a, day)) = &prepared {
+            endpoint = format!("{}?day={day}", a.route);
+            &endpoint
+        } else {
+            "/v1/decisions?diagnostics=true"
+        };
+        let call = tokio::time::timeout_at(deadline, http(&p.socket, "POST", path, Some(&body)));
         let answered = match call.await {
             Err(_) => Err(DecideError::Timeout),
             Ok(Err(e)) => Err(match p.exited() {
                 Some(why) => DecideError::unavailable(why),
                 None => DecideError::unavailable(format!("could not reach the worker: {e}")),
             }),
+            Ok(Ok((409, _))) if prepared.is_some() => Err(DecideError::Stale),
             Ok(Ok((status, raw))) => answer(status, &raw, &p.weights, &p.api_model, &compiled.kinds),
         };
         let latency = began.elapsed();
-        let moved = self.runtime().current_launch() != Some(p.launch_id)
+        let moved = prepared.as_ref().is_some_and(|(a, day)| a.day() != *day)
+            || self.runtime().current_launch() != Some(p.launch_id)
             || self.launch_spec().is_none_or(|spec| !runs(&spec, &p));
         let answered = match answered {
             _ if moved => Err(DecideError::Stale),
@@ -930,6 +1016,7 @@ impl Manager {
             other => other,
         };
         let sent = Sent {
+            prepared,
             latency,
             input_tokens: answered.as_ref().map_or(0, |a| a.input_tokens),
             weights: p.weights.clone(),
@@ -1007,7 +1094,9 @@ async fn healthy(p: &Process) -> bool {
 }
 
 fn runs(spec: &LaunchSpec, p: &Process) -> bool {
-    spec.installed.weights == p.weights
+    spec.installed.model == p.model
+        && spec.worker == p.worker
+        && spec.installed.weights == p.weights
         && spec.installed.api_model == p.api_model
         && spec.shard_paths == p.shards
         && spec.runtime == p.runtime
@@ -1030,6 +1119,7 @@ fn verdict_kind(v: &Verdict) -> &'static str {
 }
 
 pub(crate) struct Sent {
+    prepared: Option<(PreparedActivity, jiff::civil::Date)>,
     latency: Duration,
     input_tokens: u64,
     weights: String,
@@ -1100,7 +1190,8 @@ impl Rubrics {
 }
 
 struct CompiledRubric {
-    prefix: Vec<u8>,
+    template: Vec<u8>,
+    state_at: usize,
     kinds: BTreeMap<String, &'static str>,
     cap: usize,
 }
@@ -1161,22 +1252,34 @@ impl CompiledRubric {
         let mut body = Capped { bytes: Vec::new(), cap, over: false };
         body.literal(br#"{"model":"#)?;
         body.json(api_model)?;
+        body.literal(br#","state":"#)?;
+        let state_at = body.bytes.len();
         body.literal(br#","questions":"#)?;
         body.json(&questions)?;
-        body.literal(br#","state":"#)?;
-        Ok(Self { prefix: body.bytes, kinds, cap })
+        body.literal(b"}")?;
+        Ok(Self { template: body.bytes, state_at, kinds, cap })
     }
 
     fn bind(&self, state: &Value) -> Result<Vec<u8>, DecideError> {
+        self.encode(state, false)
+    }
+
+    fn encode(&self, state: &Value, state_only: bool) -> Result<Vec<u8>, DecideError> {
         if !matches!(state, Value::String(_) | Value::Object(_) | Value::Array(_)) {
             return Err(unsupported("the state must be text, an object or a list"));
         }
-        if least_bytes(state) >= self.cap - self.prefix.len() {
+        let room = self.cap - self.template.len();
+        let least = least_bytes(state);
+        if least > room {
             return Err(too_large(self.cap));
         }
-        let mut body = Capped { bytes: self.prefix.clone(), cap: self.cap, over: false };
-        body.json(state)?;
-        body.literal(b"}")?;
+        let (before, after) = if state_only { (&[][..], &[][..]) } else { self.template.split_at(self.state_at) };
+        let cap = if state_only { room } else { self.cap };
+        let bytes = Vec::with_capacity(before.len() + least + after.len());
+        let mut body = Capped { bytes, cap, over: false };
+        body.literal(before)?;
+        body.json(state).map_err(|_| too_large(self.cap))?;
+        body.literal(after)?;
         Ok(body.bytes)
     }
 }
@@ -2192,6 +2295,10 @@ impl Wf {
         let cfg = self.config().decisions.unridden.clone();
         let start = tokio::time::Instant::now();
         let asked = m.ask_worker(state, start, deadline, &cfg, usage).await;
+        let rubric = match asked.sent.as_ref().and_then(|s| s.prepared.as_ref()) {
+            Some((prepared, day)) => prepared.version(&rubric, *day),
+            None => rubric,
+        };
         if let Some(sent) = &asked.sent {
             let model = asked.result.as_ref().map_or(sent.api_model.as_str(), |(model, _)| model.as_str());
             let record = ApiCall {
@@ -2291,6 +2398,43 @@ mod tests {
     }
 
     #[test]
+    fn prepared_labels_are_scoped_to_rubric_runtime_and_render_day() {
+        let a = PreparedActivity { route: "/test", scope: [1; 32] };
+        let b = PreparedActivity { scope: [2; 32], ..a.clone() };
+        let day = jiff::civil::date(2026, 1, 1);
+        let key = a.version("activity-v1", day);
+        assert_ne!(key, a.version("activity-v2", day));
+        assert_ne!(key, b.version("activity-v1", day));
+        assert_ne!(key, a.version("activity-v1", jiff::civil::date(2026, 1, 2)));
+    }
+
+    #[cfg(all(unix, feature = "unridden"))]
+    #[test]
+    fn prepared_activity_requires_the_exact_manifest_and_opt_in() {
+        let root = tempfile::tempdir().unwrap();
+        let mut launch = spec(PathBuf::from("model"), vec![]);
+        launch.runtime = root.path().into();
+        launch.installed.api_model = unridden::GLIMMER.into();
+        let worker = root.path().join("worker");
+        std::fs::create_dir(&worker).unwrap();
+        let cfg = UnriddenRunConfig { prepared_activity: true, ..Default::default() };
+        let write = |cap: &str| {
+            std::fs::write(worker.join("build.json"),json!({"generated_tokens":0,"execution_mode":"full","callbacks_enabled":false,"prepared_capability":cap}).to_string()).unwrap()
+        };
+        assert!(launch.prepared(&cfg).is_none());
+        write("rubric-prefix-v2");
+        assert!(launch.prepared(&cfg).is_none());
+        write("rubric-prefix-v1");
+        assert!(launch.prepared(&UnriddenRunConfig::default()).is_none());
+        let scope = launch.prepared(&cfg).unwrap().scope;
+        assert_ne!(scope, launch.prepared(&UnriddenRunConfig { threads: Some(4), ..cfg.clone() }).unwrap().scope);
+        launch.installed.weights = "ef".repeat(32);
+        assert_ne!(scope, launch.prepared(&cfg).unwrap().scope);
+        launch.installed.api_model = API.into();
+        assert!(launch.prepared(&cfg).is_none());
+    }
+
+    #[test]
     fn the_command_line_pins_the_weights_and_clears_the_environment() {
         let spec = spec(PathBuf::from("/srv/u/models/ab-small.gguf"), Vec::new());
         let cfg = UnriddenRunConfig {
@@ -2299,7 +2443,7 @@ mod tests {
             ..UnriddenRunConfig::default()
         };
         let gpu = Device::Gpu { visible: "1".into(), label: "GPU 1".into() };
-        let (argv, env) = command_line(&spec, &gpu, &cfg, Path::new("/srv/u/run/x/api.sock"));
+        let (argv, env) = command_line(&spec, &gpu, &cfg, Path::new("/srv/u/run/x/api.sock"), None);
         assert_eq!(&argv[..4], ["lane", "--", "/srv/u/runtime/r1/venv/bin/python", "-m"]);
         let at = |flag: &str| argv.iter().position(|a| a == flag).map(|i| argv[i + 1].as_str());
         assert_eq!(at("--model-sha256"), Some("ab".repeat(32).as_str()));
@@ -2312,12 +2456,13 @@ mod tests {
         assert_eq!(get("CUDA_VISIBLE_DEVICES"), Some("1"));
         assert_eq!(get("CUDA_DEVICE_ORDER"), Some("PCI_BUS_ID"));
         assert!(env.iter().all(|(k, _)| !k.contains("TYPESAFE") && !k.contains("INSPAN")));
-        let (cpu_argv, cpu_env) = command_line(&spec, &Device::Cpu, &UnriddenRunConfig::default(), Path::new("/s"));
+        let (cpu_argv, cpu_env) =
+            command_line(&spec, &Device::Cpu, &UnriddenRunConfig::default(), Path::new("/s"), None);
         assert!(!cpu_argv.contains(&"--gpu".to_string()));
         assert_eq!(cpu_env.iter().find(|(k, _)| k == "CUDA_VISIBLE_DEVICES").unwrap().1, "");
         let metal = LaunchSpec { installed: Installed { flavor: Flavor::Metal, ..spec.installed.clone() }, ..spec };
         let (metal_argv, metal_env) =
-            command_line(&metal, &Device::Metal, &UnriddenRunConfig::default(), Path::new("/s"));
+            command_line(&metal, &Device::Metal, &UnriddenRunConfig::default(), Path::new("/s"), None);
         assert!(metal_argv.contains(&"--gpu".to_string()), "the Metal bundle runs on the CPU without --gpu");
         assert!(metal_env.iter().all(|(k, _)| !k.starts_with("CUDA_")));
         assert!(!metal_argv.iter().any(|a| a == "--shard"), "a single-file model passes no shard");
@@ -2328,7 +2473,7 @@ mod tests {
         let shards = vec![PathBuf::from("/srv/u/models/cd-engram.gguf_file"), PathBuf::from("/srv/u/models/ef-x.gguf")];
         let spec = spec(PathBuf::from("/srv/u/models/ab-pair.gguf"), shards);
         for device in [Device::Cpu, Device::Gpu { visible: "1".into(), label: "GPU 1".into() }, Device::Metal] {
-            let (argv, _) = command_line(&spec, &device, &UnriddenRunConfig::default(), Path::new("/s"));
+            let (argv, _) = command_line(&spec, &device, &UnriddenRunConfig::default(), Path::new("/s"), None);
             let shards: Vec<&str> = argv.windows(2).filter(|w| w[0] == "--shard").map(|w| w[1].as_str()).collect();
             assert_eq!(shards, ["/srv/u/models/cd-engram.gguf_file", "/srv/u/models/ef-x.gguf"], "{device:?}");
             let at = |flag: &str| argv.iter().position(|a| a == flag);
@@ -2431,11 +2576,17 @@ mod tests {
             let sent: Value = serde_json::from_slice(&body).unwrap();
             assert_eq!(&sent["state"], state);
             assert_eq!(sent["model"], API);
+            assert_eq!(warm.encode(state, true).unwrap(), serde_json::to_vec(state).unwrap());
+            assert_eq!(
+                body,
+                serde_json::to_vec(&json!({"model": API, "state":state, "questions":crate::activity::questions()}))
+                    .unwrap()
+            );
             assert_eq!(sent["questions"], json!(crate::activity::questions()));
             assert_eq!(body == cold, state == &first);
         }
         assert!(std::ptr::eq(ask, get(FixedRubric::Ask)));
-        assert!(!String::from_utf8_lossy(&activity.prefix).contains("quoted"));
+        assert!(!String::from_utf8_lossy(&activity.template).contains("quoted"));
         let next = Rubrics::default();
         assert!(next.get(FixedRubric::Activity, &WorkerLimits { options: 5, ..limits }, API).is_err());
     }
@@ -2451,15 +2602,17 @@ mod tests {
         let testing = criteria.shift_remove("testing").unwrap();
         criteria.insert("testing".into(), testing);
         let reordered = compile(changed.clone());
-        assert_ne!(original.prefix, reordered.prefix);
+        assert_ne!(original.template, reordered.template);
         let Query::Choice { instructions, .. } = changed.get_mut("activity").unwrap() else { panic!() };
         *instructions = Some(json!("changed"));
-        assert_ne!(compile(changed).prefix, reordered.prefix);
+        assert_ne!(compile(changed).template, reordered.template);
         let exact = original.bind(&state).unwrap().len() as u64;
         for cap in [exact - 1, exact] {
             let limits = WorkerLimits { request_bytes: cap, ..limits };
-            let bound = request_body(&state, crate::activity::questions(), &limits, API);
-            assert_eq!(bound.is_ok(), cap == exact);
+            let template = CompiledRubric::new(crate::activity::questions(), &limits, API).unwrap();
+            for state_only in [false, true] {
+                assert_eq!(template.encode(&state, state_only).is_ok(), cap == exact);
+            }
         }
     }
 
