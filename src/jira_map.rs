@@ -195,6 +195,8 @@ pub struct JiraMapGraph {
     pub diagnostics: Vec<Diagnostic>,
     #[serde(skip)]
     pub unsure: Vec<JiraRef>,
+    #[serde(skip)]
+    pub blind: Vec<JiraRef>,
 }
 
 impl JiraMapGraph {
@@ -218,6 +220,7 @@ impl JiraMapGraph {
             external: Vec::new(),
             diagnostics: Vec::new(),
             unsure: Vec::new(),
+            blind: Vec::new(),
         }
     }
 }
@@ -228,6 +231,11 @@ enum LinkRole {
     ChildOf,
     Blocks,
     BlockedBy,
+}
+
+pub(crate) fn blocks_on_links(read: &JiraRead) -> Vec<String> {
+    let Some(ticket) = read.ticket.as_ref() else { return Vec::new() };
+    ticket.links.iter().filter(|l| link_role(l) == Some(LinkRole::Blocks)).map(|l| l.issue.key.clone()).collect()
 }
 
 fn link_role(link: &IssueLink) -> Option<LinkRole> {
@@ -385,6 +393,11 @@ struct Builder<'a> {
     index: BTreeMap<JiraRef, usize>,
     diagnostics: Vec<Diagnostic>,
     unsure: Vec<JiraRef>,
+    blind: Vec<JiraRef>,
+}
+
+pub(crate) fn hides_links(read: &JiraRead) -> bool {
+    read.ticket.is_none() || read.gaps.iter().any(|g| g.field == "links" || g.field == "response")
 }
 
 impl<'a> Builder<'a> {
@@ -396,6 +409,7 @@ impl<'a> Builder<'a> {
             index: BTreeMap::new(),
             diagnostics: Vec::new(),
             unsure: Vec::new(),
+            blind: Vec::new(),
         }
     }
 
@@ -462,6 +476,9 @@ impl<'a> Builder<'a> {
 
     fn judge(&mut self, cand: &Candidate, read: &JiraRead) -> Option<(MapChild, Member)> {
         self.verdict = worse(self.verdict, soundness(read.verdict, &read.gaps));
+        if hides_links(read) {
+            push(&mut self.blind, cand.id.clone());
+        }
         let unreadable = || {
             let gaps = read.gaps.iter().map(|g| format!("{} {}", g.field, g.why.word())).collect::<Vec<_>>();
             let why = match &read.detail {
@@ -706,6 +723,7 @@ impl Wf {
                         external: Vec::new(),
                         diagnostics: b.diagnostics,
                         unsure: b.unsure,
+                        blind: b.blind,
                     });
                 }
             },
@@ -767,6 +785,7 @@ impl Wf {
             } else if timed_out {
                 missing_count += 1;
                 b.unsure.push(cand.id.clone());
+                b.blind.push(cand.id.clone());
                 b.note(
                     Problem::Unreadable,
                     &cand.id,
@@ -804,6 +823,7 @@ impl Wf {
             external,
             diagnostics: b.diagnostics,
             unsure: b.unsure,
+            blind: b.blind,
         })
     }
 }

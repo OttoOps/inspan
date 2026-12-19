@@ -2609,7 +2609,7 @@ impl Store {
         if run.state != crate::flow_run::RunState::Active || run.control_epoch != guard.control_epoch {
             return Ok(MapReserve::Stale(format!("flow run {} changed before launch", run.id())));
         }
-        if let Some(why) = Self::check_map_refresh_usable_in_tx(&tx, guard, true)? {
+        if let Some(why) = Self::check_map_refresh_usable_in_tx(&tx, guard, true, true)? {
             return Ok(MapReserve::Stale(why));
         }
         let Some(member) = run.jira.iter_mut().find(|m| m.id() == wanted) else {
@@ -2653,6 +2653,7 @@ impl Store {
         tx: &rusqlite::Transaction,
         guard: &MapLaunchGuard,
         require_exact_gen: bool,
+        refuse_held: bool,
     ) -> Result<Option<String>> {
         let Some(gen_id) = guard.refresh_generation else {
             return Ok(None);
@@ -2677,6 +2678,13 @@ impl Store {
         }
         if require_exact_gen && v["generation"].as_u64() != Some(gen_id) {
             return Ok(Some(format!("flow run run-{}'s map refresh was superseded before launch", guard.run_seq)));
+        }
+        let holding = |field: &Value| field.as_array().is_some_and(|b| !b.is_empty());
+        if refuse_held && (holding(&v["held"]) || holding(&v["graph"]["blind"])) {
+            return Ok(Some(format!(
+                "flow run run-{}'s map holds new launches until Jira reads every issue in full",
+                guard.run_seq
+            )));
         }
         Ok(None)
     }
@@ -2868,7 +2876,7 @@ impl Store {
                     run.id()
                 )));
             }
-            if let Some(why) = Self::check_map_refresh_usable_in_tx(&tx, guard, true)? {
+            if let Some(why) = Self::check_map_refresh_usable_in_tx(&tx, guard, true, true)? {
                 return Ok(MarkDispatching::MapMoved(why));
             }
             let wanted = crate::jira::JiraRef { site: guard.child_site.clone(), key: guard.child_key.clone() };
@@ -2956,7 +2964,9 @@ impl Store {
                     if run.state != crate::flow_run::RunState::Active || run.control_epoch != guard.control_epoch {
                         refusal =
                             Some(format!("flow run {} was paused, cancelled, or changed before launch", run.id()));
-                    } else if let Some(why) = Self::check_map_refresh_usable_in_tx(&tx, guard, prev_target.is_none())? {
+                    } else if let Some(why) =
+                        Self::check_map_refresh_usable_in_tx(&tx, guard, prev_target.is_none(), false)?
+                    {
                         refusal = Some(why);
                     } else if let Some(m) = run.jira.iter().find(|m| m.id() == wanted) {
                         if !m.intent.as_ref().is_some_and(|i| i.launch_id == guard.intent_launch_id) {
@@ -10279,7 +10289,7 @@ mod tests {
             store.map_refresh_edit_checked(seq, |_, _| Ok(Some(Some(saved.to_string())))).unwrap();
             let mut conn = store.lock();
             let tx = conn.transaction().unwrap();
-            Store::check_map_refresh_usable_in_tx(&tx, &guard, true).unwrap()
+            Store::check_map_refresh_usable_in_tx(&tx, &guard, true, true).unwrap()
         };
         assert_eq!(usable("complete"), None);
         assert!(usable("stale").is_some(), "a stale read of the map root must not guard a launch");

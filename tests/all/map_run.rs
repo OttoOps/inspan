@@ -1425,7 +1425,8 @@ async fn jira_map_child_timeout_retains_completed_children_and_card_uses_exact_p
     assert_eq!(res["ok"], true, "{res:#}");
     let prev = &res["epicRun"]["preview"];
     assert_eq!(prev["children"], json!(1), "later completed child must be retained when first times out: {prev:#}");
-    assert_eq!(keys(&prev["start"]), ["PROJ-3"], "{prev:#}");
+    assert_eq!(prev["start"], json!([]), "PROJ-2's unread links could block PROJ-3: {prev:#}");
+    assert_eq!(entry(prev, "wait", "PROJ-3")["on"], json!(["PROJ-2"]), "{prev:#}");
     assert_eq!(prev["membershipConfirmed"], json!(false), "{prev:#}");
     assert!(
         prev["missing"].as_array().is_some_and(|m| m.iter().any(|s| s.as_str().is_some_and(|t| t.contains("PROJ-2")))),
@@ -6231,4 +6232,266 @@ async fn a_pre_upgrade_queued_terminal_report_survives_ack_and_pruning() {
         Some(pre_body),
         "pre-upgrade queued terminal report must keep its original body after ack and pruning: {shown:#}"
     );
+}
+
+fn blocking(h: &H, key: &str, blocks: &str, done: bool) {
+    let (status, category) = if done { ("Done", "done") } else { ("To Do", "new") };
+    let mut a = issue(key, &child_text(&[]), status, category);
+    a["fields"]["issuelinks"] = json!([{
+        "type": { "name": "Blocks", "inward": "is blocked by", "outward": "blocks" },
+        "outwardIssue": { "key": blocks, "fields": { "summary": format!("Ticket {blocks}"),
+                          "status": { "name": "To Do", "statusCategory": { "key": "new" } } } }
+    }]);
+    h.jira.put(SITE, a);
+}
+
+#[tokio::test]
+async fn a_run_launches_nothing_from_its_map_while_a_read_that_could_hide_a_blocker_is_incomplete() {
+    let h = mapping(8, 2);
+    let [a, b, c, d] = ["PROJ-2", "PROJ-3", "PROJ-4", "PROJ-5"];
+    map(&h, &[a, b, c, d]);
+    blocking(&h, a, b, false);
+    for k in [b, c, d] {
+        child(&h, k, &[]);
+    }
+    let p = preview(&h, MAP).await;
+    assert_eq!(entry(&p, "wait", b)["on"], json!([a]), "only A's read names the link: {p:#}");
+    result(&start(&h, MAP, &p["membership"]).await);
+    assert_eq!(launched(&h), [a, c]);
+    let ta = join(&h, a).await;
+    let tc = join(&h, c).await;
+
+    h.jira.answer(SITE, a, inspan::jira::Fetched::Status(403));
+    pick(&h).await;
+    put(&h, c, &child_text(&[]), true);
+    hand_off(&h, &tc).await;
+    pick(&h).await;
+    assert_eq!(launched(&h), [a, c], "a denied read of A launches neither B nor its sibling D");
+    let held = entry(&preview(&h, MAP).await, "wait", d).clone();
+    assert_eq!((&held["status"], &held["on"]), (&json!("waiting"), &json!([a])), "{held}");
+
+    let mut cut = issue(a, &child_text(&[]), "Done", "done");
+    cut["fields"].as_object_mut().unwrap().remove("issuelinks");
+    h.jira.put(SITE, cut);
+    hand_off(&h, &ta).await;
+    pick(&h).await;
+    assert_eq!(launched(&h), [a, c], "an incomplete link read of A, done in Jira, still launches nothing");
+
+    blocking(&h, a, b, false);
+    h.wf("launch:9", "join", json!({ "parent": BOARD, "label": a, "role": "ticket", "issue": a })).await;
+    pick(&h).await;
+    assert_eq!(launched(&h), [a, c, d], "a complete read frees D, and B waits on the open A");
+    assert_eq!(entry(&preview(&h, MAP).await, "wait", b)["on"], json!([a]));
+
+    blocking(&h, a, b, true);
+    pick(&h).await;
+    assert_eq!(launched(&h), [a, c, d], "B waits while A's ticket is open, though A is done in Jira");
+    hand_off(&h, "launch:9").await;
+    pick(&h).await;
+    assert_eq!(launched(&h), [a, c, d, b], "A delivered with its ticket closed frees B");
+    assert_no_github_writes(&h);
+}
+
+#[tokio::test]
+async fn a_child_whose_blocker_only_the_blocker_names_reopens_before_its_launch_waits() {
+    use inspan::fake::{Gate, Rule};
+    let h = mapping(8, 3);
+    let [a, c, b] = ["PROJ-2", "PROJ-3", "PROJ-4"];
+    map(&h, &[a, c, b]);
+    blocking(&h, a, b, false);
+    child(&h, c, &[a]);
+    child(&h, b, &[]);
+    let p = preview(&h, MAP).await;
+    result(&start(&h, MAP, &p["membership"]).await);
+    let ta = join(&h, a).await;
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_launch").call(1).gate(&gate));
+    tokio::join!(
+        async {
+            blocking(&h, a, b, true);
+            hand_off(&h, &ta).await;
+            pick(&h).await
+        },
+        async {
+            gate.arrived().await;
+            blocking(&h, a, b, false);
+            gate.release();
+        }
+    );
+    assert_eq!(launched(&h), [a, c], "B's own read names no blocker, yet it waits once A reopens");
+    assert_no_github_writes(&h);
+}
+
+#[tokio::test]
+async fn a_blocker_jira_denies_at_launch_stops_the_maps_pass_until_a_refresh() {
+    let cfg = Config::from_value(json!({
+        "maxTicketsTotal": 8,
+        "flow": { "maxTickets": 2, "launch": "ask", "serializeFileConflicts": true },
+        "trackers": { "jira": { "PROJ": { "project": "p-widgets", "site": SITE } },
+                      "sites": { SITE: { "cli": "jira-acme", "config": "~/.config/.jira/acme.yml" } } }
+    }));
+    let mut h = H::build(Vec::new(), cfg.unwrap());
+    h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
+    let [a, b, e] = ["PROJ-2", "PROJ-3", "PROJ-4"];
+    map(&h, &[a, b, e]);
+    let touching = |h: &H, key: &str, done: bool| {
+        let mut issue = issue(key, &format!("{}\n## Flow\n- Touches: `docs/a.md`", child_text(&[])), "To Do", "new");
+        if done {
+            issue["fields"]["status"] = json!({ "name": "Done", "statusCategory": { "key": "done", "name": "Done" } });
+        }
+        issue["fields"]["issuelinks"] = json!([{
+            "type": { "name": "Blocks", "inward": "is blocked by", "outward": "blocks" },
+            "outwardIssue": { "key": b, "fields": { "summary": format!("Ticket {b}"),
+                              "status": { "name": "To Do", "statusCategory": { "key": "new" } } } }
+        }]);
+        h.jira.put(SITE, issue);
+    };
+    touching(&h, a, false);
+    child(&h, b, &[]);
+    put(&h, e, &format!("{}\n## Flow\n- Touches: `docs/a.md`", child_text(&[])), false);
+    let p = preview(&h, MAP).await;
+    assert_eq!(keys(&p["start"]), [a], "{p:#}");
+    result(&start(&h, MAP, &p["membership"]).await);
+    let ta = join(&h, a).await;
+
+    touching(&h, a, true);
+    pick(&h).await;
+    assert_eq!(launched(&h), [a]);
+
+    h.jira.answer(SITE, a, inspan::jira::Fetched::Status(403));
+    hand_off(&h, &ta).await;
+    h.app.wf.reconcile().await.unwrap();
+    assert_eq!(launched(&h), [a], "B's launch read of A is denied, so E, planned beside it, waits too");
+    h.wf("launch:9", "join", json!({ "parent": BOARD, "label": b, "role": "ticket", "issue": b })).await;
+    h.app.wf.reconcile().await.unwrap();
+    assert_eq!(launched(&h), [a], "a pick from the same graph launches nothing, though B now has a ticket");
+    h.reopen();
+    h.app.wf.reconcile().await.unwrap();
+    assert_eq!(launched(&h), [a], "the hold is saved with the graph, so a restart keeps it");
+
+    h.jira.answer(SITE, MAP, inspan::jira::Fetched::Status(500));
+    h.app.wf.refresh_map_runs().await;
+    h.reopen();
+    let run = listed(&h).await;
+    let held = child_of(&run, e);
+    assert_eq!((&held["status"], &held["on"]), (&json!("waiting"), &json!([a])), "{run:#}");
+    assert!(held["why"].as_str().unwrap_or_default().contains(&format!("until Jira reads {a} in full")), "{held:#}");
+    map(&h, &[a, b, e]);
+
+    pick(&h).await;
+    assert_eq!(launched(&h), [a], "the refresh sees the denial and holds the map");
+
+    touching(&h, a, true);
+    let p = preview(&h, MAP).await;
+    let why = entry(&p, "wait", e)["why"].as_str().unwrap_or_default().to_string();
+    assert!(why.starts_with(&format!("Waits until Jira reads {a} in full")), "the preview keeps the run's hold: {p:#}");
+    pick(&h).await;
+    assert_eq!(launched(&h), [a, e], "a complete read frees E");
+    assert_no_github_writes(&h);
+}
+
+#[tokio::test]
+async fn an_approved_blocker_that_drops_out_of_the_maps_search_holds_it_until_jira_says_it_left() {
+    let h = mapping(8, 2);
+    let [a, b] = ["PROJ-2", "PROJ-3"];
+    map(&h, &[b]);
+    blocking(&h, a, b, false);
+    h.jira.put_backlinks(SITE, MAP, vec![issue(a, &child_text(&[]), "To Do", "new")]);
+    child(&h, b, &[]);
+    let p = preview(&h, MAP).await;
+    assert_eq!(entry(&p, "wait", b)["on"], json!([a]), "{p:#}");
+    result(&start(&h, MAP, &p["membership"]).await);
+    assert_eq!(launched(&h), [a]);
+
+    h.jira.put_backlinks(SITE, MAP, Vec::new());
+    h.jira.answer(SITE, a, inspan::jira::Fetched::Status(403));
+    pick(&h).await;
+    assert_eq!(launched(&h), [a], "A left the search and Jira denies it, so B may still wait on it");
+    let p = preview(&h, MAP).await;
+    assert_eq!(entry(&p, "wait", b)["on"], json!([a]), "{p:#}");
+    assert_eq!(entry(&p, "skipped", a)["reason"], "unread", "{p:#}");
+
+    put(&h, a, "Spun off on its own", false);
+    pick(&h).await;
+    assert_eq!(launched(&h), [a, b], "a complete read says A left the map, so B starts");
+    assert_no_github_writes(&h);
+}
+
+#[tokio::test]
+async fn an_approved_blocker_that_leaves_the_map_but_still_blocks_a_child_holds_it() {
+    let h = mapping(8, 2);
+    let [a, b] = ["PROJ-2", "PROJ-3"];
+    map(&h, &[b]);
+    blocking(&h, a, b, false);
+    h.jira.put_backlinks(SITE, MAP, vec![issue(a, &child_text(&[]), "To Do", "new")]);
+    child(&h, b, &[]);
+    let p = preview(&h, MAP).await;
+    result(&start(&h, MAP, &p["membership"]).await);
+    assert_eq!(launched(&h), [a]);
+
+    h.jira.put_backlinks(SITE, MAP, Vec::new());
+    let mut left = issue(a, "Spun off on its own", "To Do", "new");
+    left["fields"]["issuelinks"] = json!([{
+        "type": { "name": "Blocks", "inward": "is blocked by", "outward": "blocks" },
+        "outwardIssue": { "key": b, "fields": { "summary": format!("Ticket {b}"),
+                          "status": { "name": "To Do", "statusCategory": { "key": "new" } } } }
+    }]);
+    h.jira.put(SITE, left);
+    pick(&h).await;
+    assert_eq!(launched(&h), [a], "A left the map, but its own read still says it blocks B");
+    let p = preview(&h, MAP).await;
+    assert_eq!(entry(&p, "skipped", b)["reason"], "external", "{p:#}");
+    assert_eq!(entry(&p, "skipped", b)["on"], json!([a]), "{p:#}");
+    assert_no_github_writes(&h);
+}
+
+#[tokio::test]
+async fn a_child_jira_denies_at_its_own_launch_stops_the_maps_pass() {
+    let h = mapping(8, 3);
+    let [a, x, e] = ["PROJ-2", "PROJ-3", "PROJ-4"];
+    map(&h, &[a, x, e]);
+    child(&h, a, &[]);
+    child(&h, x, &[a]);
+    child(&h, e, &[a]);
+    let p = preview(&h, MAP).await;
+    result(&start(&h, MAP, &p["membership"]).await);
+    let ta = join(&h, a).await;
+    put(&h, a, &child_text(&[]), true);
+    pick(&h).await;
+    assert_eq!(launched(&h), [a]);
+
+    h.jira.answer(SITE, x, inspan::jira::Fetched::Status(403));
+    hand_off(&h, &ta).await;
+    h.app.wf.reconcile().await.unwrap();
+    assert_eq!(launched(&h), [a], "X's own launch read is denied, so E, planned beside it, waits too");
+    assert_no_github_writes(&h);
+}
+
+#[tokio::test]
+async fn a_start_rechecks_an_approved_child_the_maps_search_lost() {
+    let h = mapping(8, 2);
+    let [a, b, c] = ["PROJ-2", "PROJ-3", "PROJ-4"];
+    map(&h, &[b, c]);
+    let mut issue_a = issue(a, &child_text(&[c]), "To Do", "new");
+    issue_a["fields"]["issuelinks"] = json!([{
+        "type": { "name": "Blocks", "inward": "is blocked by", "outward": "blocks" },
+        "outwardIssue": { "key": b, "fields": { "summary": format!("Ticket {b}"),
+                          "status": { "name": "To Do", "statusCategory": { "key": "new" } } } }
+    }]);
+    h.jira.put(SITE, issue_a.clone());
+    h.jira.put_backlinks(SITE, MAP, vec![issue_a]);
+    child(&h, b, &[]);
+    child(&h, c, &[]);
+    let p = preview(&h, MAP).await;
+    result(&start(&h, MAP, &p["membership"]).await);
+    assert_eq!(launched(&h), [c]);
+
+    h.jira.put_backlinks(SITE, MAP, Vec::new());
+    h.jira.answer(SITE, a, inspan::jira::Fetched::Status(403));
+    let p = preview(&h, MAP).await;
+    assert_eq!(entry(&p, "wait", b)["on"], json!([a]), "{p:#}");
+    let out = start(&h, MAP, &p["membership"]).await;
+    assert!(err_text(&out).contains("was not read in full"), "{}", out.text);
+    assert_eq!(launched(&h), [c], "the start approves nothing that drops A");
+    assert_no_github_writes(&h);
 }

@@ -150,17 +150,16 @@ async fn a_jira_map_preview_holds_children_on_blockers_it_cannot_settle() {
     assert_eq!((&behind["status"], &behind["on"]), (&json!("waiting"), &json!(["PROJ-2"])), "{behind}");
     let ticketed = find(&p, "skipped", "PROJ-6");
     assert_eq!(ticketed["reason"], "running", "{ticketed}");
-    assert_eq!(keys(&p["start"]), ["PROJ-7"], "{p:#}");
-    let conflict = find(&p, "wait", "PROJ-8");
-    assert_eq!(
-        (&conflict["status"], &conflict["why"]),
-        (&json!("ready"), &json!("Waits for a launch that changes the same files"))
-    );
-    let busy = find(&p, "wait", "PROJ-11");
-    assert_eq!(
-        (&busy["status"], &busy["why"]),
-        (&json!("ready"), &json!("Waits for a launch that changes the same files"))
-    );
+    assert_eq!(p["start"], json!([]), "a denied read of PROJ-3 could hide a link that blocks any child: {p:#}");
+    for key in ["PROJ-7", "PROJ-8", "PROJ-11"] {
+        let held = find(&p, "wait", key);
+        assert_eq!((&held["status"], &held["on"]), (&json!("waiting"), &json!(["PROJ-3"])), "{held}");
+        assert_eq!(
+            held["why"],
+            "Waits until Jira reads PROJ-3 in full: a link only it shows could block this child, so no child of \
+             PROJ-1 starts before then"
+        );
+    }
     let unconfirmed = find(&p, "skipped", "PROJ-10");
     assert_eq!(unconfirmed["reason"], "unconfirmed", "{unconfirmed}");
     let problems: Vec<(&str, &str)> = p["problems"]
@@ -296,4 +295,124 @@ async fn a_jira_map_preview_asks_no_agent_to_read_and_the_board_api_previews_mix
     assert_eq!((&p1["slots"], &p1["free"], &p1["verdict"]), (&json!(2), &json!(2), &json!("complete")), "{p1:#}");
     assert_eq!(keys(&p1["start"]), ["PROJ-2"]);
     assert_eq!(keys(&p1["wait"]), ["PROJ-3"]);
+}
+
+fn blocks_link(key: &str) -> Value {
+    json!({
+        "type": { "name": "Blocks", "inward": "is blocked by", "outward": "blocks" },
+        "outwardIssue": { "key": key, "fields": { "summary": format!("Ticket {key}"),
+                          "status": { "name": "To Do", "statusCategory": { "key": "new" } } } }
+    })
+}
+
+fn blocker(h: &H, key: &str, blocks: &str, done: bool) {
+    let (status, category) = if done { ("Done", "done") } else { ("To Do", "new") };
+    let mut issue = jira_issue(BASE, key, &format!("Ticket {key}"), status, category);
+    issue["fields"]["description"] = json!("Part of PROJ-1");
+    issue["fields"]["issuelinks"] = json!([blocks_link(blocks)]);
+    h.jira.put(SITE, issue);
+}
+
+#[tokio::test]
+async fn a_jira_map_preview_holds_every_child_while_a_read_that_could_hide_a_blocker_is_incomplete() {
+    let h = mapping(json!({ "maxTickets": 3, "launch": "ask" }));
+    let (a, b, c) = ("PROJ-2", "PROJ-3", "PROJ-4");
+    map(&h, &[a, b, c]);
+    blocker(&h, a, b, false);
+    child(&h, b, &[]);
+    child(&h, c, &[]);
+
+    let p = preview(&h, json!({ "epic": "PROJ-1" })).await;
+    assert_eq!(keys(&p["start"]), [a, c], "{p:#}");
+    assert_eq!(find(&p, "wait", b)["on"], json!([a]), "only A's read names the link: {p:#}");
+
+    let hold = format!(
+        "Waits until Jira reads {a} in full: a link only it shows could block this child, so no child of PROJ-1 \
+         starts before then"
+    );
+    for code in [401, 403, 404] {
+        h.jira.answer(SITE, a, inspan::jira::Fetched::Status(code));
+        let p = preview(&h, json!({ "epic": "PROJ-1" })).await;
+        assert_eq!(p["start"], json!([]), "{code}: {p:#}");
+        for key in [b, c] {
+            let held = find(&p, "wait", key);
+            assert_eq!((&held["status"], &held["on"], &held["why"]), (&json!("waiting"), &json!([a]), &json!(hold)));
+        }
+        assert_eq!(find(&p, "skipped", a)["reason"], "unread", "{code}: {p:#}");
+    }
+
+    let mut cut = jira_issue(BASE, a, &format!("Ticket {a}"), "To Do", "new");
+    cut["fields"]["description"] = json!("Part of PROJ-1");
+    cut["fields"].as_object_mut().unwrap().remove("issuelinks");
+    h.jira.put(SITE, cut);
+    let p = preview(&h, json!({ "epic": "PROJ-1" })).await;
+    assert_eq!(p["start"], json!([]), "an incomplete link read of A holds the map: {p:#}");
+    assert_eq!(find(&p, "wait", b)["why"], hold);
+    assert_eq!(find(&p, "skipped", a)["reason"], "unread", "{p:#}");
+
+    let mut wordy = jira_issue(BASE, a, &format!("Ticket {a}"), "To Do", "new");
+    wordy["fields"]["description"] = json!(format!("Part of PROJ-1\n{}", "a".repeat(inspan::jira::MAX_DESCRIPTION)));
+    wordy["fields"]["issuelinks"] = json!([blocks_link(b)]);
+    h.jira.put(SITE, wordy);
+    let p = preview(&h, json!({ "epic": "PROJ-1" })).await;
+    assert_eq!(keys(&p["start"]), [c], "a cut description hides no link, so only A's dependents wait: {p:#}");
+    assert_eq!(find(&p, "wait", b)["on"], json!([a]), "{p:#}");
+
+    blocker(&h, a, b, true);
+    h.wf("launch:1", "join", json!({ "parent": BOARD, "label": a, "role": "ticket", "issue": a })).await;
+    let p = preview(&h, json!({ "epic": "PROJ-1" })).await;
+    assert_eq!(keys(&p["start"]), [c], "{p:#}");
+    assert_eq!(find(&p, "wait", b)["why"], format!("Waits on {a} (done in Jira, its ticket still open)"));
+
+    h.wf("launch:1", "send", json!({ "kind": "handoff", "body": "merged" })).await;
+    let p = preview(&h, json!({ "epic": "PROJ-1" })).await;
+    assert_eq!(keys(&p["start"]), [b, c], "A delivered with its ticket closed frees B: {p:#}");
+    assert_read_only(&h);
+}
+
+#[tokio::test]
+async fn a_jira_map_preview_holds_every_child_while_its_backlink_search_is_cut() {
+    let h = mapping(json!({ "maxTickets": 3, "launch": "ask" }));
+    map(&h, &["PROJ-2"]);
+    child(&h, "PROJ-2", &[]);
+    let mentions: Vec<Value> = (10..=20)
+        .map(|n| {
+            let mut issue = jira_issue(BASE, &format!("PROJ-{n}"), "Mentions the map", "To Do", "new");
+            issue["fields"]["description"] = json!("Spun off from PROJ-1");
+            h.jira.put(SITE, issue.clone());
+            issue
+        })
+        .collect();
+    h.jira.put_backlinks(SITE, "PROJ-1", mentions);
+    h.jira.serve_pages_of(SITE, 1);
+
+    let p = preview(&h, json!({ "epic": "PROJ-1" })).await;
+    assert_eq!(p["start"], json!([]), "a cut search may leave out the only issue that says it blocks PROJ-2: {p:#}");
+    let held = find(&p, "wait", "PROJ-2");
+    assert_eq!((&held["status"], &held["on"]), (&json!("waiting"), &json!(null)), "{held}");
+    assert!(held["why"].as_str().unwrap().starts_with("Waits for a full read of PROJ-1"), "{held}");
+}
+
+#[tokio::test]
+async fn a_jira_map_preview_holds_only_for_reads_that_could_hide_a_link_and_waits_on_a_blocker_with_two_parents() {
+    let h = mapping(json!({ "maxTickets": 3, "launch": "ask" }));
+    let (a, b, c) = ("PROJ-2", "PROJ-3", "PROJ-4");
+    map(&h, &[a, b, c]);
+    let mut a_issue = jira_issue(BASE, a, &format!("Ticket {a}"), "Done", "done");
+    a_issue["fields"]["description"] = json!("Part of PROJ-1\nPart of PROJ-50");
+    a_issue["fields"]["issuelinks"] = json!([blocks_link(b)]);
+    h.jira.put(SITE, a_issue);
+    child(&h, b, &[]);
+    child(&h, c, &[]);
+    let mut stray = jira_issue(BASE, "PROJ-9", "Mentions the map", "To Do", "new");
+    stray["fields"]["description"] = json!("Part of PROJ-60, unlike PROJ-1");
+    stray["fields"].as_object_mut().unwrap().remove("status");
+    h.jira.put(SITE, stray.clone());
+    h.jira.put_backlinks(SITE, "PROJ-1", vec![stray]);
+
+    let p = preview(&h, json!({ "epic": "PROJ-1" })).await;
+    assert_eq!(keys(&p["start"]), [c], "an outside issue missing only its status hides no link: {p:#}");
+    assert_eq!(find(&p, "skipped", a)["reason"], "closed", "{p:#}");
+    let held = find(&p, "wait", b);
+    assert_eq!((&held["status"], &held["on"]), (&json!("waiting"), &json!([a])), "{held}");
 }

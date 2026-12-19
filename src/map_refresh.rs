@@ -9,8 +9,8 @@ use crate::board::BOARD;
 use crate::flow_run::{FlowRun, RunState};
 use crate::jira::{JiraRef, Verdict};
 use crate::jira_connector::Asker;
-use crate::jira_map::JiraMapGraph;
-use crate::map_preview::{browse, map_read_in_full};
+use crate::jira_map::{JiraMapGraph, MapChild};
+use crate::map_preview::{browse, map_read_in_full, ticket_ref};
 use crate::map_run::{MapMember, launching};
 use crate::store::JiraKind;
 use crate::wf::Wf;
@@ -30,6 +30,15 @@ struct PersistedRefresh {
     graph: Option<PersistedGraph>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     closed: Option<PersistedClosed>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    held: Vec<Hold>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Hold {
+    issue: JiraRef,
+    at: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -38,6 +47,8 @@ struct PersistedGraph {
     graph: JiraMapGraph,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     unsure: Vec<JiraRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    blind: Option<Vec<JiraRef>>,
     started_at: i64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     open: Vec<JiraRef>,
@@ -53,9 +64,11 @@ impl PersistedGraph {
     fn from_refreshed(r: &Refreshed) -> Self {
         let mut graph = r.graph.clone();
         let unsure = std::mem::take(&mut graph.unsure);
+        let blind = Some(std::mem::take(&mut graph.blind));
         PersistedGraph {
             graph,
             unsure,
+            blind,
             started_at: r.started_at,
             open: sorted_refs(&r.open),
             covered: r.covered.as_ref().map(sorted_refs),
@@ -66,6 +79,11 @@ impl PersistedGraph {
 
     fn into_graph(self) -> JiraMapGraph {
         let mut graph = self.graph;
+        graph.blind = self.blind.unwrap_or_else(|| {
+            let links = |c: &&MapChild| c.read.gaps.iter().any(|g| g.field == "links" || g.field == "response");
+            let cut = graph.children.iter().filter(links).map(|c| JiraRef { site: c.site.clone(), key: c.key.clone() });
+            self.unsure.iter().cloned().chain(cut).collect()
+        });
         graph.unsure = self.unsure;
         graph
     }
@@ -79,6 +97,45 @@ struct PersistedClosed {
     covered: Vec<JiraRef>,
     #[serde(default)]
     ticket_epoch: u64,
+}
+
+pub(crate) fn hold_on(held: &mut Vec<JiraRef>, issues: &[JiraRef]) {
+    for issue in issues {
+        if !held.iter().any(|h| ticket_ref(h) == ticket_ref(issue)) {
+            held.push(issue.clone());
+        }
+    }
+}
+
+fn hold_at(held: &mut Vec<Hold>, issue: &JiraRef, at: u64) {
+    match held.iter_mut().find(|h| ticket_ref(&h.issue) == ticket_ref(issue)) {
+        Some(h) => h.at = h.at.max(at),
+        None => held.push(Hold { issue: issue.clone(), at }),
+    }
+}
+
+fn merge_holds(held: &mut Vec<Hold>, more: &[Hold]) {
+    for h in more {
+        hold_at(held, &h.issue, h.at);
+    }
+}
+
+fn lift_holds(held: &mut Vec<Hold>, read_in_full: &[JiraRef], generation: u64) {
+    held.retain(|h| h.at >= generation || !read_in_full.iter().any(|r| ticket_ref(r) == ticket_ref(&h.issue)));
+}
+
+fn held_issues(held: &[Hold]) -> Vec<JiraRef> {
+    held.iter().map(|h| h.issue.clone()).collect()
+}
+
+fn hold_saved_graph(saved: &mut PersistedRefresh) {
+    if saved.held.is_empty() {
+        return;
+    }
+    let Some(graph) = saved.graph.as_mut() else { return };
+    let mut blind = graph.clone().into_graph().blind;
+    hold_on(&mut blind, &held_issues(&saved.held));
+    graph.blind = Some(blind);
 }
 
 fn sorted_refs(set: &HashSet<JiraRef>) -> Vec<JiraRef> {
@@ -155,6 +212,7 @@ struct State {
     closed: HashMap<i64, ClosedCoverage>,
     showing: HashSet<i64>,
     shown: HashMap<i64, Instant>,
+    held: HashMap<i64, Vec<Hold>>,
 }
 
 impl State {
@@ -173,6 +231,7 @@ impl State {
         self.finished.remove(&seq);
         self.floor.remove(&seq);
         self.generation.remove(&seq);
+        self.held.remove(&seq);
         self.stop(seq);
         if let Some(control) = control_epoch {
             self.seen_control.insert(seq, control);
@@ -204,7 +263,8 @@ impl State {
             ticket_epoch: c.ticket_epoch,
         });
         let generation = self.generation.get(&seq).copied().unwrap_or(0);
-        PersistedRefresh { control_epoch, generation, graph, closed }
+        let held = self.held.get(&seq).cloned().unwrap_or_default();
+        PersistedRefresh { control_epoch, generation, graph, closed, held }
     }
 }
 
@@ -270,13 +330,13 @@ fn plan_view(g: &JiraMapGraph) -> impl PartialEq + '_ {
         .children
         .iter()
         .map(|c| {
-            let read = (c.read.verdict, c.read.gaps.is_empty());
+            let read = (c.read.verdict, &c.read.gaps);
             (&c.site, &c.key, &c.summary, &c.status, read, &c.found, &c.confirmed, &c.priority, &c.touches)
         })
         .collect();
     let problems: Vec<_> = g.diagnostics.iter().map(|d| (d.kind, &d.issue, &d.refs)).collect();
-    let reads = (g.verdict, g.read.verdict, g.search.as_ref().map(|s| s.verdict));
-    (reads, &g.url, children, &g.edges, &g.external, problems, &g.unsure)
+    let reads = (g.verdict, g.read.verdict, g.search.as_ref().map(|s| (s.verdict, &s.gaps)), &g.gaps);
+    (reads, &g.url, children, &g.edges, &g.external, problems, &g.unsure, &g.blind)
 }
 
 pub(crate) fn root_stale(g: &JiraMapGraph) -> bool {
@@ -303,6 +363,14 @@ impl MapRefresh {
             let Some(saved) = persisted.get(&run.seq) else { continue };
             if saved.control_epoch != run.control_epoch {
                 continue;
+            }
+            let seen_gen = st.generation.get(&run.seq).copied().unwrap_or(0);
+            let unseen: Vec<Hold> = saved.held.iter().filter(|h| h.at > seen_gen).cloned().collect();
+            if !unseen.is_empty() {
+                merge_holds(st.held.entry(run.seq).or_default(), &unseen);
+                if let Some(kept) = st.graphs.get_mut(&run.seq).filter(|r| r.control_epoch == run.control_epoch) {
+                    hold_on(&mut kept.graph.blind, &held_issues(&unseen));
+                }
             }
             if let Some(c) = &saved.closed {
                 let replace = st.closed.get(&run.seq).is_none_or(|cur| {
@@ -381,6 +449,7 @@ impl MapRefresh {
         started: Instant,
         started_at: i64,
         read: Option<(JiraMapGraph, HashSet<JiraRef>)>,
+        cleared: &[JiraRef],
     ) -> Option<(bool, PersistedRefresh)> {
         let mut st = self.state.lock().unwrap();
         if st.sync_control(seq, control_epoch) {
@@ -397,11 +466,20 @@ impl MapRefresh {
             return None;
         }
         st.generation.insert(seq, generation);
-        let Some((graph, mut open)) = read.filter(|(g, _)| !root_stale(g)) else {
+        let Some((mut graph, mut open)) = read.filter(|(g, _)| !root_stale(g)) else {
             st.graphs.remove(&seq);
             st.floor.insert(seq, started);
             return Some((false, st.persisted(seq, control_epoch)));
         };
+        if let Some(held) = st.held.get_mut(&seq) {
+            lift_holds(held, cleared, generation);
+            if held.is_empty() {
+                st.held.remove(&seq);
+            }
+        }
+        if let Some(held) = st.held.get(&seq) {
+            hold_on(&mut graph.blind, &held_issues(held));
+        }
         let children: HashSet<JiraRef> = graph.children.iter().map(|c| MapMember::of(c).id()).collect();
         open.retain(|r| children.contains(r));
         if st.closed.get(&seq).is_some_and(|c| {
@@ -484,6 +562,23 @@ impl MapRefresh {
 
     fn superseded(&self, seq: i64, epoch: u64) -> bool {
         self.state.lock().unwrap().superseded(seq, epoch)
+    }
+
+    fn hold(&self, seq: i64, control_epoch: u64, hidden: &JiraRef, at: u64) -> bool {
+        let mut guard = self.state.lock().unwrap();
+        let st = &mut *guard;
+        if st.seen_control.get(&seq).is_some_and(|c| *c != control_epoch) {
+            return false;
+        }
+        hold_at(st.held.entry(seq).or_default(), hidden, at);
+        if let Some(kept) = st.graphs.get_mut(&seq).filter(|r| r.control_epoch == control_epoch) {
+            hold_on(&mut kept.graph.blind, std::slice::from_ref(hidden));
+        }
+        true
+    }
+
+    fn held(&self, seq: i64) -> Vec<JiraRef> {
+        self.state.lock().unwrap().held.get(&seq).map(|h| held_issues(h)).unwrap_or_default()
     }
 
     pub(crate) fn forget(&self, seq: i64) {
@@ -630,6 +725,7 @@ impl Wf {
         started: Instant,
         started_at: i64,
         read: Option<(JiraMapGraph, HashSet<JiraRef>)>,
+        cleared: &[JiraRef],
     ) -> bool {
         if generation == 0 {
             return false;
@@ -672,6 +768,7 @@ impl Wf {
             started,
             started_at,
             read,
+            cleared,
         ) else {
             return false;
         };
@@ -690,6 +787,15 @@ impl Wf {
                 return Ok(None);
             }
             let mut next = persisted.clone();
+            if let Some(existing) = existing_raw
+                .and_then(|raw| serde_json::from_str::<PersistedRefresh>(raw).ok())
+                .filter(|e| e.control_epoch == control_epoch)
+            {
+                let mut kept = existing.held;
+                lift_holds(&mut kept, cleared, generation);
+                merge_holds(&mut next.held, &kept);
+            }
+            hold_saved_graph(&mut next);
             next.generation = next.generation.max(generation);
             if next.closed.as_ref().is_some_and(|c| c.ticket_epoch != latest.ticket_epoch) {
                 next.closed = None;
@@ -711,6 +817,49 @@ impl Wf {
         }
     }
 
+    pub(crate) fn hold_map(&self, seq: i64, control_epoch: u64, hidden: &JiraRef) {
+        let at = self.store.next_map_refresh_gen().unwrap_or_else(|e| {
+            tracing::warn!("flow: numbering run-{seq}'s Jira map hold failed: {e:#}");
+            0
+        });
+        let saved = self.store.map_refresh_edit_checked(seq, |run_raw, existing_raw| {
+            let latest: FlowRun = serde_json::from_str(run_raw)?;
+            if latest.state != RunState::Active || latest.control_epoch != control_epoch {
+                return Ok(None);
+            }
+            let Some(mut next) = existing_raw
+                .and_then(|raw| serde_json::from_str::<PersistedRefresh>(raw).ok())
+                .filter(|e| e.control_epoch == control_epoch)
+            else {
+                return Ok(None);
+            };
+            hold_at(&mut next.held, hidden, at);
+            hold_saved_graph(&mut next);
+            Ok(Some(Some(serde_json::to_string(&next)?)))
+        });
+        if let Err(e) = saved {
+            tracing::warn!("flow: saving run-{seq}'s Jira map hold failed: {e:#}");
+        }
+        if self.map_refresh.hold(seq, control_epoch, hidden, at) {
+            self.changed();
+        }
+    }
+
+    pub(crate) fn map_holds(&self, run: &FlowRun) -> Vec<JiraRef> {
+        let mut held = self.map_refresh.held(run.seq);
+        let saved = self
+            .store
+            .map_refresh_get(run.seq)
+            .ok()
+            .flatten()
+            .and_then(|raw| serde_json::from_str::<PersistedRefresh>(&raw).ok())
+            .filter(|s| s.control_epoch == run.control_epoch);
+        if let Some(saved) = saved {
+            hold_on(&mut held, &held_issues(&saved.held));
+        }
+        held
+    }
+
     fn persist_map_closed(&self, seq: i64, control_epoch: u64, ticket_epoch: u64, persisted: &PersistedRefresh) {
         let saved = self.store.map_refresh_edit_checked(seq, |run_raw, existing_raw| {
             let latest: FlowRun = serde_json::from_str(run_raw)?;
@@ -728,6 +877,7 @@ impl Wf {
                     generation: persisted.generation,
                     graph: None,
                     closed: None,
+                    held: Vec::new(),
                 });
             next.generation = next.generation.max(persisted.generation);
             next.closed = persisted.closed.clone();
@@ -852,7 +1002,7 @@ impl Wf {
                 return;
             }
         };
-        let (ticket_epoch, approvals, members, ticket_epoch_moved) =
+        let (ticket_epoch, approvals, members, ticket_epoch_moved, approved) =
             match self.flow_runs().ok().and_then(|rs| rs.into_iter().find(|r| r.seq == seq)) {
                 Some(run) if run.state == RunState::Active && run.control_epoch == control_epoch => {
                     let st = self.map_refresh.state.lock().unwrap();
@@ -869,7 +1019,8 @@ impl Wf {
                         .filter(|id| kept.as_ref().is_none_or(|k| k.contains(id)))
                         .collect();
                     let members = if current.is_empty() { members } else { current };
-                    (run.ticket_epoch, run.approvals, members, ticket_epoch_moved)
+                    let approved: Vec<JiraRef> = run.jira.iter().filter(|m| !m.dropped).map(MapMember::id).collect();
+                    (run.ticket_epoch, run.approvals, members, ticket_epoch_moved, approved)
                 }
                 Some(run) => {
                     let next = (run.state == RunState::Active).then_some(run.control_epoch);
@@ -898,6 +1049,7 @@ impl Wf {
                     started,
                     started_at,
                     None,
+                    &[],
                 );
                 return;
             }
@@ -924,11 +1076,18 @@ impl Wf {
                 Err(e) => tracing::warn!("flow: dropping run-{seq}'s stored Jira answers failed: {e:#}"),
             }
         }
+        let held = self.map_refresh.held(seq);
+        let mut rechecked = approved;
+        hold_on(&mut rechecked, &held);
         let watcher = self.map_watcher(&map);
         let asker = watcher.as_ref().map(|(thread, binding)| Asker { thread, binding: Some(*binding) });
         let read = tokio::time::timeout(READ_LIMIT, self.read_map_for(&browse(&map), asker)).await;
+        let mut cleared = Vec::new();
         let graph = match read {
-            Ok(Ok((graph, read))) if read == map => {
+            Ok(Ok((mut graph, read))) if read == map => {
+                self.recheck_missing(&mut graph, &map, &rechecked, asker, Some(started + READ_LIMIT)).await;
+                cleared =
+                    held.into_iter().filter(|h| !graph.blind.iter().any(|b| ticket_ref(b) == ticket_ref(h))).collect();
                 self.remember_map(seq, &graph, started.into_std());
                 if root_stale(&graph) {
                     tracing::warn!("flow: run-{seq} waits for a fresh read of its Jira map {}", map.key);
@@ -958,6 +1117,7 @@ impl Wf {
             started,
             started_at,
             graph,
+            &cleared,
         ) {
             self.flow_soon();
             self.kick_watcher();
@@ -999,12 +1159,13 @@ mod tests {
             external: Vec::new(),
             diagnostics: Vec::new(),
             unsure: Vec::new(),
+            blind: Vec::new(),
         }
     }
 
     fn keep(refresh: &MapRefresh, generation: u64, g: JiraMapGraph) -> Option<(bool, PersistedRefresh)> {
         let read = Some((g, HashSet::new()));
-        refresh.keep_memory(7, 0, 1, 1, Some(1), generation, Instant::now(), 1_700_000_000, read)
+        refresh.keep_memory(7, 0, 1, 1, Some(1), generation, Instant::now(), 1_700_000_000, read, &[])
     }
 
     #[test]
@@ -1027,6 +1188,7 @@ mod tests {
     fn persisted_graph_preserves_unsure_candidates_across_round_trip() {
         let mut graph = graph(Verdict::Complete, Verdict::Complete);
         graph.unsure = vec![JiraRef { site: "acme.atlassian.net".into(), key: "PROJ-9".into() }];
+        graph.blind = graph.unsure.clone();
         assert!(!map_read_in_full(&graph));
         let refreshed = Refreshed {
             graph: graph.clone(),
@@ -1044,6 +1206,171 @@ mod tests {
         assert_eq!(restored.approvals, Some(1));
         let hydrated = restored.into_graph();
         assert_eq!(hydrated.unsure, graph.unsure);
+        assert_eq!(hydrated.blind, graph.blind);
         assert!(!map_read_in_full(&hydrated));
+
+        let mut older = serde_json::to_value(PersistedGraph::from_refreshed(&refreshed)).unwrap();
+        older.as_object_mut().unwrap().remove("blind");
+        let older: PersistedGraph = serde_json::from_value(older).unwrap();
+        assert_eq!(
+            older.into_graph().blind,
+            graph.unsure,
+            "a graph saved before blind existed holds on its unsure reads"
+        );
+    }
+
+    #[test]
+    fn a_launch_hold_lands_in_the_kept_graph_and_lasts_until_a_refresh_reads_its_issue_in_full() {
+        let reading = Reading {
+            verdict: Verdict::Complete,
+            reason: None,
+            detail: None,
+            gaps: Vec::new(),
+            fetched_at: None,
+            age_secs: None,
+            request: None,
+        };
+        let graph = JiraMapGraph {
+            site: Some("acme.atlassian.net".into()),
+            key: "PROJ-1".into(),
+            url: Some("https://acme.atlassian.net/browse/PROJ-1".into()),
+            summary: Some("Map".into()),
+            verdict: Verdict::Complete,
+            detail: None,
+            gaps: Vec::<Gap>::new(),
+            read: reading.clone(),
+            search: Some(reading),
+            children: Vec::new(),
+            edges: Vec::new(),
+            external: Vec::new(),
+            diagnostics: Vec::new(),
+            unsure: Vec::new(),
+            blind: Vec::new(),
+        };
+        let denied = JiraRef { site: "acme.atlassian.net".into(), key: "PROJ-2".into() };
+        let refresh = MapRefresh::default();
+        let keep = |generation: u64, cleared: &[JiraRef]| {
+            refresh
+                .keep_memory(
+                    1,
+                    0,
+                    1,
+                    1,
+                    Some(1),
+                    generation,
+                    Instant::now(),
+                    1_700_000_000,
+                    Some((graph.clone(), HashSet::new())),
+                    cleared,
+                )
+                .map(|(changed, saved)| (changed, saved.graph.and_then(|g| g.blind).unwrap_or_default(), saved.held))
+        };
+        let at = |at: u64| vec![Hold { issue: denied.clone(), at }];
+        assert_eq!(keep(1, &[]), Some((true, Vec::new(), Vec::new())));
+        assert!(refresh.hold(1, 1, &denied, 2));
+        let saved = refresh.state.lock().unwrap().persisted(1, 1);
+        assert_eq!(saved.graph.and_then(|g| g.blind), Some(vec![denied.clone()]));
+        assert_eq!(saved.held, at(2));
+        assert_eq!(
+            keep(3, &[]),
+            Some((false, vec![denied.clone()], at(2))),
+            "a refresh that did not read the held issue keeps the hold"
+        );
+        assert_eq!(
+            keep(4, std::slice::from_ref(&denied)),
+            Some((true, Vec::new(), Vec::new())),
+            "a refresh that read it in full lifts the hold and wakes a pick"
+        );
+        assert!(refresh.hold(1, 1, &denied, 5));
+        assert!(refresh.hold(1, 1, &denied, 7));
+        assert_eq!(
+            keep(6, std::slice::from_ref(&denied)),
+            Some((false, vec![denied.clone()], at(7))),
+            "a refresh that started before the issue was denied again keeps the later hold"
+        );
+        assert_eq!(keep(8, std::slice::from_ref(&denied)), Some((true, Vec::new(), Vec::new())));
+        assert!(!refresh.hold(1, 2, &denied, 9), "a hold from an older control epoch is dropped");
+    }
+
+    #[test]
+    fn a_saved_hold_comes_back_only_when_no_newer_refresh_has_seen_it() {
+        let run: FlowRun = serde_json::from_value(serde_json::json!({
+            "target": {"kind": "map", "site": "acme.atlassian.net", "key": "PROJ-1"},
+            "members": [], "controlEpoch": 1, "ticketEpoch": 1,
+            "slots": 1, "state": "active", "startedAt": "", "updatedAt": "",
+        }))
+        .unwrap();
+        let runs = [FlowRun { seq: 1, ..run }];
+        let denied = JiraRef { site: "acme.atlassian.net".into(), key: "PROJ-2".into() };
+        let row = |at: u64| {
+            let saved = PersistedRefresh {
+                control_epoch: 1,
+                generation: 3,
+                graph: None,
+                closed: None,
+                held: vec![Hold { issue: denied.clone(), at }],
+            };
+            vec![(1, serde_json::to_string(&saved).unwrap())]
+        };
+        let refresh = MapRefresh::default();
+        refresh.hydrate(&runs, &row(2), 1_700_000_000);
+        assert_eq!(refresh.held(1), vec![denied.clone()], "a restart brings the saved hold back");
+        refresh.state.lock().unwrap().held.clear();
+        refresh.state.lock().unwrap().generation.insert(1, 4);
+        refresh.hydrate(&runs, &row(2), 1_700_000_000);
+        assert_eq!(refresh.held(1), Vec::new(), "a stale row does not undo a newer refresh's lift");
+        refresh.hydrate(&runs, &row(5), 1_700_000_000);
+        assert_eq!(refresh.held(1), vec![denied.clone()], "a hold placed after that refresh comes back");
+    }
+
+    #[test]
+    fn a_plan_view_changes_with_what_the_map_hold_reads() {
+        let reading = |gaps: Vec<Gap>| Reading {
+            verdict: if gaps.is_empty() { Verdict::Complete } else { Verdict::Partial },
+            reason: None,
+            detail: None,
+            gaps,
+            fetched_at: None,
+            age_secs: None,
+            request: None,
+        };
+        let child = |gaps: Vec<Gap>| crate::jira_map::MapChild {
+            site: "acme.atlassian.net".into(),
+            key: "PROJ-2".into(),
+            url: "https://acme.atlassian.net/browse/PROJ-2".into(),
+            summary: None,
+            status: None,
+            found: Vec::new(),
+            confirmed: Vec::new(),
+            read: reading(gaps),
+            track: None,
+            priority: None,
+            touches: Vec::new(),
+        };
+        let blind = JiraMapGraph {
+            site: Some("acme.atlassian.net".into()),
+            key: "PROJ-1".into(),
+            url: None,
+            summary: None,
+            verdict: Verdict::Partial,
+            detail: None,
+            gaps: Vec::new(),
+            read: reading(Vec::new()),
+            search: Some(reading(Vec::new())),
+            children: vec![child(vec![Gap::truncated("description"), Gap::absent("links")])],
+            edges: Vec::new(),
+            external: Vec::new(),
+            diagnostics: Vec::new(),
+            unsure: Vec::new(),
+            blind: vec![JiraRef { site: "acme.atlassian.net".into(), key: "PROJ-2".into() }],
+        };
+        let mut links_back = blind.clone();
+        links_back.children = vec![child(vec![Gap::truncated("description")])];
+        assert!(plan_view(&links_back) != plan_view(&blind), "links coming back with the description still cut");
+        links_back.blind.clear();
+        assert!(plan_view(&links_back) != plan_view(&blind));
+        let mut cut = blind.clone();
+        cut.search = Some(reading(vec![Gap::truncated("candidates")]));
+        assert!(plan_view(&cut) != plan_view(&blind), "a cut backlink search");
     }
 }
