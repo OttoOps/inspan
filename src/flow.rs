@@ -803,6 +803,7 @@ struct Ticket {
     node: Option<String>,
     status: String,
     paused: bool,
+    binding: Option<i64>,
 }
 
 fn elsewhere(t: &Ticket, at: Option<&str>) -> bool {
@@ -3501,6 +3502,7 @@ impl Wf {
                     node: None,
                     status: String::new(),
                     paused: false,
+                    binding: None,
                 };
                 return ticket_repo_canonical(capacity_repos, aliases, &t);
             }
@@ -3967,7 +3969,7 @@ impl Wf {
         renames: &std::collections::HashMap<String, String>,
         repo: &str,
         number: u64,
-    ) -> Result<Vec<String>> {
+    ) -> Result<Vec<(String, Option<i64>)>> {
         let live = canonicalize_repo(renames, repo);
         let full = format!("{live}#{number}");
         let mut forms = vec![repo.to_string(), live.clone()];
@@ -3983,7 +3985,7 @@ impl Wf {
             Some(i) => i.eq_ignore_ascii_case(&full) || renamed(i),
             None => forms.iter().any(|r| self.labels_issue(renames, &t.label, t.repo.as_deref(), r, number)),
         };
-        Ok(self.open_tickets()?.into_iter().filter(ours).filter_map(|t| t.thread).collect())
+        Ok(self.open_tickets()?.into_iter().filter(ours).filter_map(|t| Some((t.thread?, t.binding))).collect())
     }
 
     pub(crate) fn labels_issue(
@@ -4059,6 +4061,7 @@ impl Wf {
                 node,
                 status: "launching".to_string(),
                 paused: false,
+                binding: None,
             },
         ));
         Ok(out)
@@ -4092,6 +4095,7 @@ impl Wf {
                     node: l.identity.issue_node,
                     status,
                     paused,
+                    binding: Some(l.binding),
                 }
             })
             .collect();
@@ -4117,6 +4121,7 @@ impl Wf {
                         node: p.identity.issue_node,
                         status: status.to_string(),
                         paused: false,
+                        binding: None,
                     }
                 },
             ),
@@ -7009,6 +7014,7 @@ mod prop_tests {
                 node: None,
                 status: "running".into(),
                 paused: false,
+                binding: None,
             };
             if u.int_in_range(0..=4u8)? == 0
                 && let Some((resolved_repo, resolved_num)) = ticket_repo(&covered, &t)

@@ -326,6 +326,7 @@ mod tests {
             status: "running".into(),
             paused: false,
             node: None,
+            binding: None,
         }
     }
 

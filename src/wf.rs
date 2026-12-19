@@ -1647,8 +1647,11 @@ impl Wf {
                 let same_task = old.as_ref().is_some_and(|o| {
                     !auto
                         && o.role == link.role
-                        && (a.launch_id.as_ref().is_none_or(|id| Some(id) == o.launch_id.as_ref())
-                            || o.launch_id == link.launch_id)
+                        && (o.launch_id == link.launch_id
+                            || match a.launch_id.as_ref() {
+                                Some(id) => Some(id) == o.launch_id.as_ref(),
+                                None => o.label.eq_ignore_ascii_case(&link.label),
+                            })
                         && crate::board::identities_compatible(
                             &Identity { issue: None, ..o.identity.clone() },
                             &Identity { issue: None, ..link.identity.clone() },
