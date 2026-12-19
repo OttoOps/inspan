@@ -112,7 +112,10 @@ export class FakeLayouts {
       this.buckets.set(id, bucket);
       return route.fulfill({ status: 200, json: { bucket } });
     }
-    const preset = { id, name: String(body.name), builtin: false, bucket: (body.bucket as string | null) ?? null, layout: body.layout, updatedAt: at };
+    const name = String(body.name);
+    const taken = [...SERVED.presets, ...this.presets.values()].find((p: SavedPreset) => p.id !== id && p.name.toLowerCase() === name.toLowerCase());
+    if (taken) return route.fulfill({ status: 409, json: { error: `a layout preset named "${taken.name}" exists` } });
+    const preset = { id, name, builtin: false, bucket: (body.bucket as string | null) ?? null, layout: body.layout, updatedAt: at };
     this.presets.set(id, preset);
     return route.fulfill({ status: 201, json: { preset } });
   }

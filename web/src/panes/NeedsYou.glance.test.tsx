@@ -1,6 +1,8 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { BoardApi } from "../api/board";
+import { ApiError } from "../api/errors";
 import type { BoardState } from "../api/generated/BoardState";
 import { FilterBar } from "../filter/FilterBar";
 import { FilterProvider } from "../filter/FilterProvider";
@@ -34,8 +36,8 @@ function Glance({ on = true, children }: { on?: boolean; children?: ReactNode })
   );
 }
 
-async function mount(state: BoardState) {
-  const m = await mountPane(<Glance />, state);
+async function mount(state: BoardState, opts: { api?: Partial<BoardApi> } = {}) {
+  const m = await mountPane(<Glance />, state, opts);
   const find = async (q: string) => {
     const box = screen.getByRole("searchbox", { name: "Search the board" });
     await m.user.clear(box);
@@ -110,6 +112,32 @@ describe("Needs you in Glance", () => {
     expect(line()).toHaveTextContent("2 due · 1 reply pending");
   });
 
+  it("puts the highest-ranked ask on top, not the one its cause groups beside a reply waiting to send", async () => {
+    const cause = "main red: widgets::checks";
+    const blocker = (id: string, n: number, extra = {}) =>
+      card({ id, label: `widgets#${n}`, ticket: `th-${n}`, at: `2026-12-01T10:0${n - 30}:00Z`, kind: "blocker", text: `Fix widgets#${n}?`, ask: `Fix widgets#${n}?`, handle: `m-${id}`, token: `tok-${id}`, options: ["retry", "skip"], ...extra });
+    const cards = [blocker("b1", 31, { cause }), blocker("b2", 32), card({ id: "g3", label: "widgets#33", ticket: "th-33", token: "tok-g3", at: "2026-12-01T10:03:00Z", cause })];
+    const { user } = await mount(boardState({ cards, causes: [{ cause, cards: ["b1", "g3"] }] }));
+    expect(tiles()).toEqual(["b1"]);
+    await user.click(screen.getByRole("button", { name: "retry, reply to b1 widgets#31" }));
+    expect(tiles()).toEqual(["b1", "b2"]);
+  });
+
+  it("keeps a focused ask listed when the reply above it is refused", async () => {
+    let refuse: (e: unknown) => void = () => {};
+    const { user } = await mount(boardState({ cards: [due(1), due(2), due(3)] }), {
+      api: { answerCard: vi.fn<BoardApi["answerCard"]>(() => new Promise((_, reject) => (refuse = reject))) },
+    });
+    await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#21" }));
+    const next = screen.getByRole("button", { name: "merge, reply to c2 widgets#22" });
+    act(() => next.focus());
+    await wait(5100);
+    await act(async () => refuse(new ApiError("http", "card c1 moved", 404)));
+    expect(screen.getAllByRole("alert").some((el) => el.textContent?.includes("card c1 moved"))).toBe(true);
+    expect(tiles()).toEqual(["c1", "c2"]);
+    expect(next).toHaveFocus();
+  });
+
   it("keeps a card with a draft listed when the list folds back", async () => {
     const { user } = await mount(boardState({ cards: [due(1), due(2), due(3)] }));
     await user.click(screen.getByRole("button", { name: "Show all 3" }));
@@ -148,7 +176,7 @@ describe("Needs you in Glance", () => {
 
 describe("glanceSay", () => {
   const tally = { due: 0, snoozed: 0, pending: 0, hidden: 0, notices: 0, nextWake: null, live: true };
-  const quiet = { offline: false, shown: 0, hiddenAll: 0, refused: 0 };
+  const quiet = { offline: false, stale: false, shown: 0, hiddenAll: 0, refused: 0 };
 
   it("waits for the board before saying anything is clear", () => {
     expect(glanceSay(null, quiet)).toMatchObject({ text: "Loading the board", clear: false });
@@ -161,7 +189,16 @@ describe("glanceSay", () => {
   });
 
   it("names the total due, what is pending and what the filter hides", () => {
-    expect(glanceSay({ ...tally, due: 3, pending: 1, hidden: 2 }, { ...quiet, shown: 4 })).toMatchObject({ text: "3 due · 1 reply pending · 2 hidden by the filter", clear: false });
+    expect(glanceSay({ ...tally, due: 1, pending: 1, hidden: 2 }, { ...quiet, shown: 2 })).toMatchObject({ text: "3 due · 1 reply pending · 2 hidden by the filter", clear: false });
     expect(glanceSay({ ...tally, due: 1 }, { ...quiet, offline: true, shown: 1 })).toMatchObject({ text: "Board offline · 1 due", icon: "warning" });
+  });
+
+  it("counts an ask that waits behind Show N new", () => {
+    expect(glanceSay({ ...tally, due: 1 }, quiet)).toMatchObject({ text: "1 due", clear: false, icon: "gate" });
+  });
+
+  it("never says all clear while the board is stale", () => {
+    expect(glanceSay(tally, { ...quiet, stale: true })).toMatchObject({ text: "Board stale: can't confirm what needs you", clear: false, icon: "warning" });
+    expect(glanceSay({ ...tally, due: 2 }, { ...quiet, stale: true, shown: 1 })).toMatchObject({ text: "Board stale · 2 due", icon: "warning" });
   });
 });

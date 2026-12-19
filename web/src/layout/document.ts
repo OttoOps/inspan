@@ -159,6 +159,31 @@ export function writeCache(storage: PrefStorage | null, bucket: Bucket, source: 
   }
 }
 
+function keptKey(bucket: Bucket, preset: string): string {
+  return `${CACHE_PREFIX}kept.${bucket}.${preset}`;
+}
+
+export function readKept(storage: PrefStorage | null, bucket: Bucket, preset: string, base: JsonValue | null): JsonValue | null {
+  try {
+    const raw = storage?.getItem(keptKey(bucket, preset));
+    if (!raw) return null;
+    const value: unknown = JSON.parse(raw);
+    if (!isObject(value) || value.base !== stableKey(base) || !isObject(value.layout)) return null;
+    return value.layout as JsonValue;
+  } catch {
+    return null;
+  }
+}
+
+export function writeKept(storage: PrefStorage | null, bucket: Bucket, preset: string, base: JsonValue | null, layout: JsonValue | null): void {
+  try {
+    if (layout === null) storage?.removeItem(keptKey(bucket, preset));
+    else storage?.setItem(keptKey(bucket, preset), JSON.stringify({ base: stableKey(base), layout }));
+  } catch {
+    return;
+  }
+}
+
 const MAX_ID = 64;
 
 function nonce(): string {
