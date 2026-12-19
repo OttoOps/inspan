@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.111.0](https://github.com/OttoOps/inspan/compare/v0.110.2...v0.111.0) - 2026-12-19
+
+### Added
+
+- *(review)* suggest duplicate findings with Jev
+- expose bounded dispatch history
+- *(board)* check ambiguous replies with Jev
+- *(ask)* answer board questions locally
+- support sharded Unridden models
+
+### Fixed
+
+- *(review)* bound the duplicate cache wait
+- honor Dispatch pane sizes and reclaim space
+- never replace a file when placing a model
+- unify Dispatch decision counts
+- stabilize collapsed ticket summaries
+
+### Other
+
+- renumber the duplicates ADR to 0084
+- *(review)* document duplicate suggestions
+- renumber the Ask ADR to 0083
+- drop a parenthetical in ADR 0082
+- keep ADR 0081 immutable, see ADR-0082
+- note shard pins change the API ID
+
 ## [0.110.2](https://github.com/OttoOps/inspan/compare/v0.110.1...v0.110.2) - 2026-12-18
 
 ### Fixed
