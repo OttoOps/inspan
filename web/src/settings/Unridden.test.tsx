@@ -733,6 +733,14 @@ describe("Unridden settings", () => {
     expect(installUnridden).toHaveBeenCalledWith(GLIMMER, "nvfp4");
   });
 
+  it("turns off a runtime repair the install would refuse and says why", async () => {
+    const stuck = glimmer("nvfp4", { nvfp4: { installed: true, required: 0, downloads: [], refused: NVFP4_REFUSED }, model: { installed: true, active: true, required: 0, downloads: [] } });
+    setup({ ...installed(GLIMMER), buildsRuntime: true, models: [stuck] }, wk("installed", { model: GLIMMER }));
+    const c = within(await screen.findByRole("listitem", { name: "Muse Glimmer 1.5 30B" }));
+    expect(c.getByRole("button", { name: "Repair the runtime for Muse Glimmer 1.5 30B" })).toBeDisabled();
+    expect(c.getByText(NVFP4_REFUSED)).toBeVisible();
+  });
+
   it("gives a refused quant's own disk need, not the installed quant's", async () => {
     const user = userEvent.setup();
     const on = glimmer("ud-q4-k-xl", { ud: { installed: true, required: 0, downloads: [] }, nvfp4: { refused: NVFP4_REFUSED, runs: false, required: 0, downloads: [] }, model: { installed: true, active: true, required: 0, downloads: [] } });

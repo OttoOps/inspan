@@ -334,8 +334,9 @@ pub struct UnriddenQuant {
 }
 
 /// A model as Settings shows it. The file fields describe `quant`: the installed quant, else the quant the record
-/// names when this machine runs it, else the one inspan picks for this machine, `recommended`. That is the quant an
-/// install without `quant` takes. `quants` lists every quant the model has.
+/// names when this machine runs it, else the one inspan picks for this machine, `recommended`. An install without
+/// `quant` takes the same quant, except that it replaces an installed quant this machine no longer runs. `quants`
+/// lists every quant the model has.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -1261,7 +1262,8 @@ impl Manager {
         let Some(folder) = self.try_lock().await? else {
             return Err(Refused::Busy);
         };
-        let Some(free) = self.host.probe(&self.root).await.free.map(|now| now.min(free)) else {
+        let probe = self.host.probe(&self.root).await;
+        let Some(free) = probe.free.map(|now| now.min(free)) else {
             return Err(Refused::NoSpace(format!(
                 "inspan could not read the free disk space in {}, so it downloaded nothing",
                 self.root.display()
@@ -1424,6 +1426,9 @@ impl Manager {
             }
             let mut rec = self.load_record()?;
             if !self.active_ready(&rec) && self.no_longer_runs(&plan, &rec).await.is_none() {
+                if job.cancelled() {
+                    return Err(Stop::Cancelled);
+                }
                 rec.active = Some(plan.model.id.clone());
                 self.write_record(&rec)?;
             }
@@ -1784,6 +1789,10 @@ impl Manager {
             }
         }
         let refusal = self.no_longer_runs(plan, &rec).await;
+        if job.cancelled() {
+            undo(&moved);
+            return Err(Stop::Cancelled);
+        }
         if plan.fetch_model
             && let Some(why) = &refusal
         {

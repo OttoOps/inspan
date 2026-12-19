@@ -2019,14 +2019,16 @@ Rosetta, a Mac older than macOS 14, or a Linux without OpenMP's
   CPython and the Python packages Unridden's lock file pins. All of this comes from the
   manifest built into inspan.
 - **Quantization.** A model with more than one quant gets a **Quantization**
-  picker. It starts on the installed quant, or else on the quant inspan picks
-  for the worker's device. Each option is marked "recommended here",
+  picker. It starts on the installed quant, else on the quant the install
+  record names when the worker's device runs it, else on the quant inspan
+  picks for that device. Each option is marked "recommended here",
   "installed" or "not for this machine" when that applies. The card's size,
   disk space, memory and downloads follow the picked quant. A quant the
   device can't run says why, and its button is off. When the installed worker
   can't run the installed quant, **Make active** is off and the card says why.
   **Repair runtime** stays on when rebuilding the worker for this machine
-  would run the quant, and is off when it wouldn't. Picking another quant of
+  would run the quant, and is off, with the reason, when an install would refuse
+  the quant. Picking another quant of
   an installed model offers **Download and install**, which replaces the
   installed quant once the new one is in place.
 - **Download and install** starts the install and shows its stage, a
@@ -5451,7 +5453,7 @@ install's status:
 | `memory` | This Mac's physical memory, in bytes, or `null` elsewhere and when inspan can't read it |
 | `runtime` | The installed runtime's `{version, flavor}`, or `null` |
 | `active` | The active model's id, or `null` |
-| `models` | Each model's `id`, `name`, `quant` (the quant the file fields below describe, which is the one an install without `quant` takes: the installed one, else the one the install record names when this machine runs it, else the one inspan picks here), `recommended` (the quant inspan picks for the worker's device, or `null` when none runs there), `quants` (each quant as `{id, name, file, shards, size, required, license, source, sha256, memory, refused, runs, downloads, installed}`, with `refused` saying why an install of it would be refused here: the device of the worker an install builds can't run the quant, or it won't fit the memory, and `runs` saying whether the worker's device can run it, judged for the installed quant on the device of the installed worker), `file`, `size`, `required` (the disk space an install needs now), `license`, `source` URL, `sha256`, `hardware` (for this platform), `memory` (the bytes to leave free for it while it runs on a Mac's GPU, or `null` where Unridden has not measured it), `refused` (why it won't fit this machine's memory, naming the model that does, or `null`), `downloads` (each pinned file an install of it would download now, as `{id, url, size, license}`: the runtime's files when the runtime isn't installed and the model's own file when it isn't, leaving out files already fully downloaded, and none on a machine that can't install; building the runtime also downloads CPython and the packages `uv.lock` pins, which this list doesn't name), `installed` and `active` |
+| `models` | Each model's `id`, `name`, `quant` (the quant the file fields below describe: the installed one, else the one the install record names when this machine runs it, else the one inspan picks here; an install without `quant` takes the same quant, except that it replaces an installed quant this machine no longer runs), `recommended` (the quant inspan picks for the worker's device, or `null` when none runs there), `quants` (each quant as `{id, name, file, shards, size, required, license, source, sha256, memory, refused, runs, downloads, installed}`, with `refused` saying why an install of it would be refused here: the device of the worker an install builds can't run the quant, or it won't fit the memory, and `runs` saying whether the worker's device can run it, judged for the installed quant on the device of the installed worker), `file`, `size`, `required` (the disk space an install needs now), `license`, `source` URL, `sha256`, `hardware` (for this platform), `memory` (the bytes to leave free for it while it runs on a Mac's GPU, or `null` where Unridden has not measured it), `refused` (why it won't fit this machine's memory, naming the model that does, or `null`), `downloads` (each pinned file an install of it would download now, as `{id, url, size, license}`: the runtime's files when the runtime isn't installed and the model's own file when it isn't, leaving out files already fully downloaded, and none on a machine that can't install; building the runtime also downloads CPython and the packages `uv.lock` pins, which this list doesn't name), `installed` and `active` |
 | `job` | The latest install: `{id, model, quant, stage, artifact, done, total, error, note}`, with `stage` one of `downloading`, `verifying`, `unpacking`, `installing`, `done`, `failed` or `cancelled`, or `null` |
 | `removable` | Whether removing Unridden may delete anything: a record, a file of a pinned model's size at its name, a runtime or staging folder, or a download, such as the partial downloads a failed install leaves |
 | `buildsRuntime` | Whether the next install builds the runtime: none is installed, a part of it is missing, or it was built for another worker flavor or other pins than this machine now needs. `false` when the platform is refused |
