@@ -1883,6 +1883,22 @@ inspan installs on either:
   Apple Silicon Mac: install the `aarch64-apple-darwin` build of inspan
   instead.
 
+A model can come in more than one quant, such as NVFP4 and UD-Q4_K_XL. Inspan
+picks the first quant, in the order the model lists them, that the worker's
+device can run. Under the CUDA worker, that device is the GPU
+`decisions.unridden.device` names, or the first one `nvidia-smi` lists for
+`auto`, as long as the worker was built for it. Under the `metal` worker it is
+the Apple GPU, and in every other case it is the CPU. NVFP4 needs a GPU with
+compute capability 10.0 or newer under the CUDA worker, so a Blackwell GPU
+picks it, and any other machine, or `device: "cpu"`, picks UD-Q4_K_XL. The
+Settings quant picker installs another quant the device runs, and an installed
+quant stays when you install the model again. Inspan refuses a quant the device
+can't run before it downloads anything, when you make the model active, and
+when it starts the worker.
+[ADR 0086](https://github.com/OttoOps/inspan/blob/main/docs/adr/0086-select-an-unridden-quant-by-the-workers-hardware.md)
+records how inspan picks a quant. The models above each have one quant,
+UD-Q4_K_XL.
+
 On any other machine inspan refuses the install and says why before it
 downloads anything, and it uses no hosted model in its place. It also checks
 the free space before it downloads anything, and refuses when it can't read

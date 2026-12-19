@@ -7,11 +7,13 @@ import {
   downloadLine,
   failureHint,
   flavorName,
+  forQuant,
   installedAny,
   jobLine,
   memoryLine,
   modelName,
   percent,
+  quantOption,
   refusalHint,
   refusedLine,
   removeLine,
@@ -54,6 +56,7 @@ export function Unridden({ active, local, pollMs = 1000 }: UnriddenProps) {
   const [msg, setMsg] = useState<Line>({ text: "", tone: "" });
   const [tested, setTested] = useState<(Line & { by: string | null }) | null>(null);
   const [installRetry, setInstallRetry] = useState(0);
+  const [picked, setPicked] = useState<Record<string, string>>({});
   const [workerRetry, setWorkerRetry] = useState(0);
   const keep = useRef<HTMLButtonElement>(null);
   const alive = useRef(true);
@@ -199,9 +202,9 @@ export function Unridden({ active, local, pollMs = 1000 }: UnriddenProps) {
     return line(s);
   };
 
-  function install(model: string) {
+  function install(model: string, quant: string) {
     setTested(null);
-    void act("install", `Starting the install of ${modelName(status, model)}...`, () => store.settings.installUnridden(model), statusThen(() => null));
+    void act("install", `Starting the install of ${modelName(status, model)}...`, () => store.settings.installUnridden(model, quant), statusThen(() => null));
   }
 
   function cancel(id: string) {
@@ -325,7 +328,7 @@ export function Unridden({ active, local, pollMs = 1000 }: UnriddenProps) {
               </button>
             ) : null}
             {shownJob.stage === "failed" || shownJob.stage === "cancelled" ? (
-              <button className="pbtn go" type="button" id="unridden-retry" disabled={off || !status.supported} onClick={() => install(shownJob.model)}>
+              <button className="pbtn go" type="button" id="unridden-retry" disabled={off || !status.supported} onClick={() => install(shownJob.model, shownJob.quant)}>
                 Retry
               </button>
             ) : null}
@@ -333,88 +336,112 @@ export function Unridden({ active, local, pollMs = 1000 }: UnriddenProps) {
         </div>
       ) : null}
       <ul className="ud-cards" aria-label="Local models">
-        {status.models.map((m) => (
-          <li key={m.id} className="ud-card" aria-labelledby={`${id}-${m.id}`} data-model={m.id}>
-            <div className="ud-card-h">
-              <h4 id={`${id}-${m.id}`}>{m.name}</h4>
-              {m.active ? <span className="ud-tag on">Active</span> : m.installed ? <span className="ud-tag">Installed</span> : null}
-            </div>
-            <dl className="ud-facts">
-              <dt>Download</dt>
-              <dd>{downloadLine(m)}</dd>
-              {m.shards.length ? (
-                <>
-                  <dt>Files</dt>
-                  <dd>
-                    <code className="mono">{[m.file, ...m.shards].join(", ")}</code>
-                  </dd>
-                </>
+        {status.models.map((m) => {
+          const pick = picked[m.id] ?? m.quant;
+          const v = forQuant(m, pick);
+          const several = m.quants.length > 1;
+          const pickName = m.quants.find((q) => q.id === pick)?.name ?? pick;
+          const swap = m.installed && pick !== m.quant;
+          return (
+            <li key={m.id} className="ud-card" aria-labelledby={`${id}-${m.id}`} data-model={m.id}>
+              <div className="ud-card-h">
+                <h4 id={`${id}-${m.id}`}>{m.name}</h4>
+                {m.active ? <span className="ud-tag on">Active</span> : m.installed ? <span className="ud-tag">Installed</span> : null}
+              </div>
+              <dl className="ud-facts">
+                {several ? (
+                  <>
+                    <dt>
+                      <label htmlFor={`${id}-${m.id}-quant`}>Quantization</label>
+                    </dt>
+                    <dd>
+                      <select id={`${id}-${m.id}-quant`} value={pick} disabled={off || installing} onChange={(e) => setPicked((p) => ({ ...p, [m.id]: e.target.value }))}>
+                        {m.quants.map((q) => (
+                          <option key={q.id} value={q.id}>
+                            {quantOption(m, q)}
+                          </option>
+                        ))}
+                      </select>
+                    </dd>
+                  </>
+                ) : null}
+                <dt>Download</dt>
+                <dd>{downloadLine(v)}</dd>
+                {v.shards.length ? (
+                  <>
+                    <dt>Files</dt>
+                    <dd>
+                      <code className="mono">{[v.file, ...v.shards].join(", ")}</code>
+                    </dd>
+                  </>
+                ) : null}
+                <dt>Disk needed</dt>
+                <dd className={short(v, status.free) ? "bad" : undefined}>{room(v, status.free)}</dd>
+                <dt>Hardware</dt>
+                <dd>{m.hardware}</dd>
+                {memoryLine(v, status.memory, status.platform) ? (
+                  <>
+                    <dt>Memory</dt>
+                    <dd className={v.refused ? "bad" : undefined}>{memoryLine(v, status.memory, status.platform)}</dd>
+                  </>
+                ) : null}
+                <dt>License</dt>
+                <dd>{v.license}</dd>
+                <dt>Source</dt>
+                <dd>
+                  <code className="mono">{v.source}</code>
+                </dd>
+              </dl>
+              {v.downloads.length ? (
+                <details className="ud-fetch">
+                  <summary>Pinned files to download ({v.downloads.length})</summary>
+                  <ul>
+                    {v.downloads.map((d) => (
+                      <li key={d.id}>
+                        {d.id}, {size(d.size)}, {d.license}: <code className="mono">{d.url}</code>
+                      </li>
+                    ))}
+                  </ul>
+                  <p>Files already downloaded are left out, and an interrupted install can also reuse a whole partial download or model file it finds, so it may fetch less. Inspan checks each file against its sha256 before use: a download that doesn&apos;t match is deleted and the install fails, and Retry fetches it again. An install replaces a model file inspan didn&apos;t write only when that file already matches its sha256; otherwise it stops.</p>
+                </details>
               ) : null}
-              <dt>Disk needed</dt>
-              <dd className={short(m, status.free) ? "bad" : undefined}>{room(m, status.free)}</dd>
-              <dt>Hardware</dt>
-              <dd>{m.hardware}</dd>
-              {memoryLine(m, status.memory, status.platform) ? (
-                <>
-                  <dt>Memory</dt>
-                  <dd className={m.refused ? "bad" : undefined}>{memoryLine(m, status.memory, status.platform)}</dd>
-                </>
+              {status.supported && status.buildsRuntime ? (
+                <p className="meta">Building the runtime also downloads CPython and the Python packages Unridden&apos;s lock file pins, each checked against its hash.</p>
               ) : null}
-              <dt>License</dt>
-              <dd>{m.license}</dd>
-              <dt>Source</dt>
-              <dd>
-                <code className="mono">{m.source}</code>
-              </dd>
-            </dl>
-            {m.downloads.length ? (
-              <details className="ud-fetch">
-                <summary>Pinned files to download ({m.downloads.length})</summary>
-                <ul>
-                  {m.downloads.map((d) => (
-                    <li key={d.id}>
-                      {d.id}, {size(d.size)}, {d.license}: <code className="mono">{d.url}</code>
-                    </li>
-                  ))}
-                </ul>
-                <p>Files already downloaded are left out, and an interrupted install can also reuse a whole partial download or model file it finds, so it may fetch less. Inspan checks each file against its sha256 before use: a download that doesn&apos;t match is deleted and the install fails, and Retry fetches it again. An install replaces a model file inspan didn&apos;t write only when that file already matches its sha256; otherwise it stops.</p>
-              </details>
-            ) : null}
-            {status.supported && status.buildsRuntime ? (
-              <p className="meta">Building the runtime also downloads CPython and the Python packages Unridden&apos;s lock file pins, each checked against its hash.</p>
-            ) : null}
-            <div className="md-acts">
-              {!m.installed ? (
-                <button
-                  className="pbtn go"
-                  type="button"
-                  disabled={off || !status.supported || installing || short(m, status.free) || !!m.refused}
-                  onClick={() => install(m.id)}
-                  aria-label={`Download and install ${m.name}`}
-                >
-                  Download and install
-                </button>
-              ) : null}
-              {m.installed && status.buildsRuntime && status.supported ? (
-                <button className="pbtn go" type="button" disabled={off || installing || short(m, status.free)} onClick={() => install(m.id)} aria-label={`Repair the runtime for ${m.name}`}>
-                  Repair runtime
-                </button>
-              ) : null}
-              {m.installed && !m.active ? (
-                <button className="pbtn" type="button" disabled={off || installing} onClick={() => setConfirm({ kind: "switch", model: m })} aria-label={`Make ${m.name} active`}>
-                  Make active
-                </button>
-              ) : null}
-              {m.installed ? (
-                <button className="pbtn" type="button" disabled={off || installing} onClick={() => setConfirm({ kind: "remove", model: m })} aria-label={`Remove ${m.name}`}>
-                  Remove
-                </button>
-              ) : null}
-            </div>
-            {short(m, status.free) ? <p className="md-msg bad">Not enough free disk space. Free some up in {status.folder}, then reopen Settings.</p> : null}
-            {m.refused && !m.installed ? <p className="md-msg bad">{m.refused}</p> : null}
-          </li>
-        ))}
+              {swap ? <p className="meta">Installing {pickName} replaces the installed {m.quants.find((q) => q.id === m.quant)?.name ?? m.quant} once it is in place.</p> : null}
+              <div className="md-acts">
+                {!m.installed || swap ? (
+                  <button
+                    className="pbtn go"
+                    type="button"
+                    disabled={off || !status.supported || installing || short(v, status.free) || !!v.refused}
+                    onClick={() => install(m.id, pick)}
+                    aria-label={several ? `Download and install ${m.name} ${pickName}` : `Download and install ${m.name}`}
+                  >
+                    Download and install
+                  </button>
+                ) : null}
+                {m.installed && !swap && status.buildsRuntime && status.supported ? (
+                  <button className="pbtn go" type="button" disabled={off || installing || short(m, status.free)} onClick={() => install(m.id, m.quant)} aria-label={`Repair the runtime for ${m.name}`}>
+                    Repair runtime
+                  </button>
+                ) : null}
+                {m.installed && !m.active ? (
+                  <button className="pbtn" type="button" disabled={off || installing} onClick={() => setConfirm({ kind: "switch", model: m })} aria-label={`Make ${m.name} active`}>
+                    Make active
+                  </button>
+                ) : null}
+                {m.installed ? (
+                  <button className="pbtn" type="button" disabled={off || installing} onClick={() => setConfirm({ kind: "remove", model: m })} aria-label={`Remove ${m.name}`}>
+                    Remove
+                  </button>
+                ) : null}
+              </div>
+              {short(v, status.free) ? <p className="md-msg bad">Not enough free disk space. Free some up in {status.folder}, then reopen Settings.</p> : null}
+              {v.refused && (!m.installed || swap) ? <p className="md-msg bad">{v.refused}</p> : null}
+            </li>
+          );
+        })}
       </ul>
       {anyModel && worker ? (
         <div className="ud-worker" id="unridden-worker">

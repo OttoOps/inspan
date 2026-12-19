@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/errors";
 import type { UnriddenJob } from "../api/generated/UnriddenJob";
 import type { UnriddenModel } from "../api/generated/UnriddenModel";
+import type { UnriddenQuant } from "../api/generated/UnriddenQuant";
 import type { UnriddenStatus } from "../api/generated/UnriddenStatus";
 import type { UnriddenTest } from "../api/generated/UnriddenTest";
 import type { UnriddenWorker } from "../api/generated/UnriddenWorker";
@@ -14,11 +15,19 @@ import { failureHint, size } from "./unridden";
 const INTEL_MAC = "Unridden publishes its macOS worker for Apple Silicon (macos-arm64) only, so inspan cannot install local board decisions on an Intel Mac. On an Apple Silicon Mac this means inspan itself runs under Rosetta: install the aarch64-apple-darwin build of inspan, then reopen Settings. Nothing was downloaded, and no hosted model is used in its place.";
 const GIB = 2 ** 30;
 
+function quantOf(m: UnriddenModel, over: Partial<UnriddenQuant> = {}): UnriddenQuant {
+  const { file, shards, size, required, license, source, sha256, memory, refused, downloads, installed } = m;
+  return { id: m.quant, name: "UD-Q4_K_XL", file, shards, size, required, license, source, sha256, memory, refused, downloads, installed, ...over };
+}
+
 function model(id: string, over: Partial<UnriddenModel> = {}): UnriddenModel {
   const small = id === "e4b";
-  return {
+  const m: UnriddenModel = {
     id,
     name: small ? "Gemma 4 E4B" : "Gemma 4 26B-A4B",
+    quant: "ud-q4-k-xl",
+    recommended: "ud-q4-k-xl",
+    quants: [],
     file: `${id}.gguf`,
     shards: [],
     size: small ? 5_126_306_944 : 17_010_980_576,
@@ -37,6 +46,7 @@ function model(id: string, over: Partial<UnriddenModel> = {}): UnriddenModel {
     active: false,
     ...over,
   };
+  return over.quants ? m : { ...m, quants: [quantOf(m)] };
 }
 
 function st(over: Partial<UnriddenStatus> = {}): UnriddenStatus {
@@ -74,7 +84,7 @@ function installed(active = "e4b", both = false): UnriddenStatus {
 }
 
 function job(over: Partial<UnriddenJob> = {}): UnriddenJob {
-  return { id: "j1", model: "e4b", stage: "downloading", artifact: "model-e4b", done: 0, total: 5_131_000_000, error: null, note: null, ...over };
+  return { id: "j1", model: "e4b", quant: "ud-q4-k-xl", stage: "downloading", artifact: "model-e4b", done: 0, total: 5_131_000_000, error: null, note: null, ...over };
 }
 
 function wk(state: UnriddenWorker["state"], over: Partial<UnriddenWorker> = {}): UnriddenWorker {
@@ -143,7 +153,7 @@ describe("Unridden settings", () => {
     setup(st(), NOT_INSTALLED, { unridden, installUnridden, unriddenWorker });
     await waitFor(() => expect(state()).toBe("No model installed."));
     await user.click(screen.getByRole("button", { name: "Download and install Gemma 4 E4B" }));
-    expect(installUnridden).toHaveBeenCalledWith("e4b");
+    expect(installUnridden).toHaveBeenCalledWith("e4b", "ud-q4-k-xl");
     await waitFor(() => expect(state()).toBe("Installing Gemma 4 E4B."));
     expect(screen.getByRole("button", { name: "Download and install Gemma 4 26B-A4B" })).toBeDisabled();
     await waitFor(() => expect(document.getElementById("unridden-job")?.textContent).toMatch(/Downloading model-e4b for Gemma 4 E4B, 1\.28 GB of 5\.13 GB \(25%\)/));
@@ -213,7 +223,7 @@ describe("Unridden settings", () => {
     const small = within(await screen.findByRole("listitem", { name: "Gemma 4 E4B" }));
     expect(small.getByText("900 MB")).toBeVisible();
     await user.click(small.getByRole("button", { name: "Repair the runtime for Gemma 4 E4B" }));
-    expect(installUnridden).toHaveBeenCalledWith("e4b");
+    expect(installUnridden).toHaveBeenCalledWith("e4b", "ud-q4-k-xl");
   });
 
   it("offers a runtime repair when the machine now needs another worker flavor", async () => {
@@ -273,7 +283,7 @@ describe("Unridden settings", () => {
     await waitFor(() => expect(document.getElementById("unridden-job")?.textContent).toMatch(/was cancelled\. Nothing that already worked was changed\./));
     expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Retry" }));
-    expect(installUnridden).toHaveBeenCalledWith("e4b");
+    expect(installUnridden).toHaveBeenCalledWith("e4b", "ud-q4-k-xl");
   });
 
   it.each([
@@ -286,7 +296,7 @@ describe("Unridden settings", () => {
     await waitFor(() => expect(document.getElementById("unridden-job")?.textContent).toContain(`Installing Gemma 4 E4B failed: ${error}`));
     expect(screen.getByText(hint)).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Retry" }));
-    expect(installUnridden).toHaveBeenCalledWith("e4b");
+    expect(installUnridden).toHaveBeenCalledWith("e4b", "ud-q4-k-xl");
   });
 
   it("refuses an unsupported platform before anything downloads, and never offers a hosted fallback", async () => {
@@ -332,7 +342,7 @@ describe("Unridden settings", () => {
     expect(screen.getByRole("button", { name: "Download and install Gemma 4 26B-A4B" })).toBeDisabled();
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Download and install Gemma 4 E4B" }));
-    expect(installUnridden).toHaveBeenCalledWith("e4b");
+    expect(installUnridden).toHaveBeenCalledWith("e4b", "ud-q4-k-xl");
   });
 
   it("leaves the memory line off where Unridden has not measured it", async () => {
@@ -613,6 +623,97 @@ describe("Unridden settings", () => {
     setup(kept, wk("installed", { model: "pair" }), { removeUnriddenModel });
     await user.click((await screen.findAllByRole("button", { name: "Remove Pair" })).at(-1)!);
     expect(screen.getByText("Remove Pair? Inspan stops the worker if it runs this model and deletes the 2 model files it recorded, 41.0 GB in all, each as long as it is unchanged since inspan wrote it or still matches its sha256. A file another installed model still uses stays.")).toBeVisible();
+  });
+
+  const GLIMMER = "glimmer-1.5-30b";
+  const NVFP4_REFUSED = "Muse Glimmer 1.5 30B NVFP4 needs an NVIDIA GPU with compute capability 10.0 or newer under the CUDA worker, and the worker here runs on the CPU. UD-Q4_K_XL runs here.";
+
+  function glimmer(shown: string, over: { nvfp4?: Partial<UnriddenQuant>; ud?: Partial<UnriddenQuant>; model?: Partial<UnriddenModel> } = {}): UnriddenModel {
+    const quant = (id: string, name: string, size: number, more: Partial<UnriddenQuant> = {}): UnriddenQuant => ({
+      id,
+      name,
+      file: `Muse-Glimmer-1.5-30B-${name}.gguf`,
+      shards: [],
+      size,
+      required: size + 500_000_000,
+      license: "Apache-2.0",
+      source: `https://models.example/Muse-Glimmer-1.5-30B-${name}.gguf`,
+      sha256: "b".repeat(64),
+      memory: null,
+      refused: null,
+      downloads: [{ id: `model-${GLIMMER}-${id}`, url: `https://models.example/Muse-Glimmer-1.5-30B-${name}.gguf`, size, license: "Apache-2.0" }],
+      installed: false,
+      ...more,
+    });
+    const quants = [quant("nvfp4", "NVFP4", 16_358_746_144, over.nvfp4), quant("ud-q4-k-xl", "UD-Q4_K_XL", 15_686_273_120, over.ud)];
+    const q = quants.find((x) => x.id === shown)!;
+    const { file, shards, size, required, license, source, sha256, memory, refused, downloads } = q;
+    return { id: GLIMMER, name: "Muse Glimmer 1.5 30B", quant: q.id, recommended: shown, quants, file, shards, size, required, license, source, sha256, hardware: "The most accurate option.", memory, refused, downloads, installed: false, active: false, ...over.model };
+  }
+
+  const picker = (c: ReturnType<typeof within>) => c.getByRole("combobox", { name: "Quantization" }) as HTMLSelectElement;
+  const options = (select: HTMLSelectElement) => [...select.options].map((o) => o.textContent);
+
+  it("offers each quant of a model, recommends the one this machine runs, and installs the one picked", async () => {
+    const user = userEvent.setup();
+    const installUnridden = vi.fn(async () => st({ job: job({ model: GLIMMER, quant: "ud-q4-k-xl" }) }));
+    setup(st({ models: [model("e4b"), glimmer("ud-q4-k-xl", { nvfp4: { refused: NVFP4_REFUSED } })] }), NOT_INSTALLED, { installUnridden });
+    const c = within(await screen.findByRole("listitem", { name: "Muse Glimmer 1.5 30B" }));
+    expect(within(card("Gemma 4 E4B")).queryByRole("combobox", { name: "Quantization" })).toBeNull();
+    expect(picker(c).value).toBe("ud-q4-k-xl");
+    expect(options(picker(c))).toEqual(["NVFP4 (not for this machine)", "UD-Q4_K_XL (recommended here)"]);
+    expect(c.getByText("about 15.7 GB")).toBeVisible();
+
+    await user.selectOptions(picker(c), "nvfp4");
+    expect(c.getByText("about 16.4 GB")).toBeVisible();
+    expect(c.getByText(NVFP4_REFUSED)).toBeVisible();
+    expect(c.getByRole("button", { name: "Download and install Muse Glimmer 1.5 30B NVFP4" })).toBeDisabled();
+
+    await user.selectOptions(picker(c), "ud-q4-k-xl");
+    expect(c.queryByText(NVFP4_REFUSED)).toBeNull();
+    await user.click(c.getByRole("button", { name: "Download and install Muse Glimmer 1.5 30B UD-Q4_K_XL" }));
+    expect(installUnridden).toHaveBeenCalledWith(GLIMMER, "ud-q4-k-xl");
+  });
+
+  it("on a Blackwell GPU picks NVFP4 and still installs UD-Q4_K_XL when asked", async () => {
+    const user = userEvent.setup();
+    const installUnridden = vi.fn(async () => st({ job: job({ model: GLIMMER, quant: "ud-q4-k-xl" }) }));
+    setup(st({ flavor: "cuda13", models: [glimmer("nvfp4")] }), NOT_INSTALLED, { installUnridden });
+    const c = within(await screen.findByRole("listitem", { name: "Muse Glimmer 1.5 30B" }));
+    expect(picker(c).value).toBe("nvfp4");
+    expect(options(picker(c))).toEqual(["NVFP4 (recommended here)", "UD-Q4_K_XL"]);
+    expect(c.getByText("about 16.4 GB")).toBeVisible();
+    await user.selectOptions(picker(c), "ud-q4-k-xl");
+    expect(c.getByText("about 15.7 GB")).toBeVisible();
+    await user.click(c.getByRole("button", { name: "Download and install Muse Glimmer 1.5 30B UD-Q4_K_XL" }));
+    expect(installUnridden).toHaveBeenCalledWith(GLIMMER, "ud-q4-k-xl");
+  });
+
+  it("swaps an installed quant for the one picked and keeps the model's own actions", async () => {
+    const user = userEvent.setup();
+    const installUnridden = vi.fn(async () => st({ job: job({ model: GLIMMER, quant: "ud-q4-k-xl" }) }));
+    const on = glimmer("nvfp4", { nvfp4: { installed: true, required: 0, downloads: [] }, model: { installed: true, active: true, required: 0, downloads: [] } });
+    const status = { ...installed(GLIMMER), models: [model("e4b", { installed: true, downloads: [] }), on] };
+    setup(status, wk("installed", { model: GLIMMER }), { installUnridden });
+    const c = within(await screen.findByRole("listitem", { name: "Muse Glimmer 1.5 30B" }));
+    expect(options(picker(c))).toEqual(["NVFP4 (recommended here, installed)", "UD-Q4_K_XL"]);
+    expect(c.getByText("None: it is installed.")).toBeVisible();
+    expect(c.queryByRole("button", { name: /^Download and install/ })).toBeNull();
+    await user.selectOptions(picker(c), "ud-q4-k-xl");
+    expect(c.getByText("Installing UD-Q4_K_XL replaces the installed NVFP4 once it is in place.")).toBeVisible();
+    expect(c.getByRole("button", { name: "Remove Muse Glimmer 1.5 30B" })).toBeEnabled();
+    await user.click(c.getByRole("button", { name: "Download and install Muse Glimmer 1.5 30B UD-Q4_K_XL" }));
+    expect(installUnridden).toHaveBeenCalledWith(GLIMMER, "ud-q4-k-xl");
+  });
+
+  it("names the quant of a failed install and retries that quant", async () => {
+    const user = userEvent.setup();
+    const installUnridden = vi.fn(async () => st({ job: job({ model: GLIMMER, quant: "nvfp4" }) }));
+    const failed = job({ model: GLIMMER, quant: "nvfp4", stage: "failed", artifact: null, error: "the download stopped" });
+    setup(st({ flavor: "cuda13", models: [glimmer("nvfp4")], job: failed }), NOT_INSTALLED, { installUnridden });
+    expect(await screen.findByText("Installing Muse Glimmer 1.5 30B NVFP4 failed: the download stopped.")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(installUnridden).toHaveBeenCalledWith(GLIMMER, "nvfp4");
   });
 
   it("shows a load failure", async () => {

@@ -365,7 +365,7 @@ export interface SettingsApi extends Pick<BoardApi, "putRepoModel" | "clearRepoM
   clearTypesafeKey(): Promise<TypesafeKeyStatus>;
   testTypesafeKey(): Promise<TypesafeKeyTest>;
   unridden(signal?: AbortSignal): Promise<UnriddenStatus>;
-  installUnridden(model: string): Promise<UnriddenStatus>;
+  installUnridden(model: string, quant?: string): Promise<UnriddenStatus>;
   cancelUnridden(job: string): Promise<UnriddenStatus>;
   activateUnridden(model: string): Promise<UnriddenStatus>;
   removeUnriddenModel(model: string): Promise<UnriddenStatus>;
@@ -1311,7 +1311,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       clearTypesafeKey: () => owner(() => options.api.clearTypesafeKey()),
       testTypesafeKey: () => owner(() => options.api.testTypesafeKey()),
       unridden: (signal) => owner(() => options.api.unridden(signalOf(signal))),
-      installUnridden: (model) => owner(() => options.api.installUnridden(model)),
+      installUnridden: (model, quant) => owner(() => options.api.installUnridden(model, quant)),
       cancelUnridden: (job) => owner(() => options.api.cancelUnridden(job)),
       activateUnridden: (model) => owner(() => options.api.activateUnridden(model)),
       removeUnriddenModel: (model) => owner(() => options.api.removeUnriddenModel(model)),

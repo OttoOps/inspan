@@ -11,8 +11,11 @@ use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::watch;
 
+use crate::config::Config;
 use crate::t3::BoxFut;
-use crate::unridden_pins::{Artifact, Flavor, GIB, MACOS_ARM64, Manifest, Model, host_platform};
+use crate::unridden_pins::{
+    Artifact, Flavor, GIB, HardwareCapabilities, MACOS_ARM64, Manifest, Model, Quant, host_platform,
+};
 use crate::unridden_run::{Gpu, LaunchSpec, Runtime, clear_far_launch_dirs, clear_launch_dir, detach, launch_dir_pid};
 
 pub const LOCK_TRIES: u32 = 20;
@@ -271,6 +274,7 @@ impl JobStage {
 pub struct UnriddenJob {
     pub id: String,
     pub model: String,
+    pub quant: String,
     pub stage: JobStage,
     pub artifact: Option<String>,
     pub done: u64,
@@ -303,12 +307,38 @@ impl From<&Artifact> for UnriddenDownload {
     }
 }
 
+/// One quant of a model as Settings shows it. `refused` says why this machine can't install it: its device can't
+/// run the quant, or the machine lacks the memory it needs.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct UnriddenQuant {
+    pub id: String,
+    pub name: String,
+    pub file: String,
+    pub shards: Vec<String>,
+    pub size: u64,
+    pub required: u64,
+    pub license: String,
+    pub source: String,
+    pub sha256: String,
+    pub memory: Option<u64>,
+    pub refused: Option<String>,
+    pub downloads: Vec<UnriddenDownload>,
+    pub installed: bool,
+}
+
+/// A model as Settings shows it. The file fields describe `quant`: the installed quant, else the one inspan picks
+/// for this machine, `recommended`. `quants` lists every quant the model has.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct UnriddenModel {
     pub id: String,
     pub name: String,
+    pub quant: String,
+    pub recommended: Option<String>,
+    pub quants: Vec<UnriddenQuant>,
     pub file: String,
     pub shards: Vec<String>,
     pub size: u64,
@@ -352,6 +382,17 @@ pub struct UnriddenModelBody {
     pub model: String,
 }
 
+/// An install request. Without `quant`, inspan keeps an installed quant this machine runs, or else picks one.
+#[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct UnriddenInstallBody {
+    pub model: String,
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
+    pub quant: Option<String>,
+}
+
 #[derive(Debug, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
@@ -375,6 +416,7 @@ pub enum Refused {
     Unsupported(String),
     NoSpace(String),
     UnknownModel(String),
+    UnknownQuant(String, String),
     NotInstalled(String),
     NotRunning(String),
     Failed(anyhow::Error),
@@ -386,6 +428,7 @@ impl std::fmt::Display for Refused {
             Refused::Busy => write!(f, "an Unridden install is already running; cancel it or wait for it to finish"),
             Refused::Unsupported(why) | Refused::NoSpace(why) => write!(f, "{why}"),
             Refused::UnknownModel(id) => write!(f, "{id:?} is not a model inspan can install"),
+            Refused::UnknownQuant(model, quant) => write!(f, "{model} has no quant {quant:?}"),
             Refused::NotInstalled(id) => write!(f, "{id:?} is not installed"),
             Refused::NotRunning(id) => write!(f, "install {id} is no longer running, so nothing was cancelled"),
             Refused::Failed(e) => write!(f, "{e:#}"),
@@ -430,10 +473,13 @@ struct FileRecord {
     stamp: Option<String>,
 }
 
-/// A model's primary GGUF, then its shards. A record written before shards existed has none.
+/// A model's quant, its primary GGUF, then its shards. A record written before shards existed has none, and one
+/// written before quants existed names none.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ModelRecord {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    quant: Option<String>,
     file: String,
     sha256: String,
     size: u64,
@@ -456,7 +502,16 @@ impl ModelRecord {
 
     fn of(mut files: Vec<FileRecord>) -> ModelRecord {
         let FileRecord { file, sha256, size, stamp } = files.remove(0);
-        ModelRecord { file, sha256, size, stamp, shards: files }
+        ModelRecord { quant: None, file, sha256, size, stamp, shards: files }
+    }
+
+    /// The quant of `model` this record holds. A record written before quants holds the quant whose primary GGUF
+    /// it names.
+    fn quant<'a>(&self, model: &'a Model) -> Option<&'a Quant> {
+        match &self.quant {
+            Some(id) => model.quant(id),
+            None => model.quants.iter().find(|q| q.artifact.sha256 == self.sha256),
+        }
     }
 
     fn names(&self, file: &str) -> bool {
@@ -514,6 +569,7 @@ struct Fetch {
 #[derive(Clone)]
 struct Plan {
     model: Model,
+    quant: Quant,
     runtime: Option<(Flavor, [Artifact; 3])>,
     fetch_model: bool,
     fetch: Vec<Fetch>,
@@ -543,6 +599,7 @@ impl Job {
             view: Mutex::new(UnriddenJob {
                 id: String::new(),
                 model: String::new(),
+                quant: String::new(),
                 stage: JobStage::Verifying,
                 artifact: None,
                 done: 0,
@@ -596,6 +653,7 @@ pub struct Manager {
     job: Mutex<Option<Arc<Job>>>,
     record_lock: tokio::sync::Mutex<()>,
     runtime: Runtime,
+    config: Option<watch::Receiver<Arc<Config>>>,
 }
 
 impl Manager {
@@ -613,7 +671,19 @@ impl Manager {
             job: Mutex::new(None),
             record_lock: Default::default(),
             runtime: Runtime::default(),
+            config: None,
         }
+    }
+
+    /// Reads `decisions.unridden.device` from `config` from now on, so the quants it offers follow the device the
+    /// worker runs on. Unbound, it assumes `auto`.
+    pub fn bound(mut self, config: watch::Receiver<Arc<Config>>) -> Manager {
+        self.config = Some(config);
+        self
+    }
+
+    fn device(&self) -> String {
+        self.config.as_ref().map_or_else(|| "auto".into(), |c| c.borrow().decisions.unridden.device.clone())
     }
 
     pub fn root(&self) -> &Path {
@@ -717,6 +787,31 @@ impl Manager {
         }
     }
 
+    /// What the device the worker would run on can do: under the CUDA worker, the GPU `decisions.unridden.device`
+    /// names, or for `auto` the first one nvidia-smi lists, when the worker was built for it; under the Metal
+    /// worker, the Apple GPU; otherwise the CPU.
+    async fn capabilities(&self, probe: &Probe) -> HardwareCapabilities {
+        let device = self.device();
+        let cuda = |cc: Option<Version>| match cc {
+            Some(cc) if self.manifest.runtime.cuda_archs.contains(&cc) => HardwareCapabilities::cuda(cc),
+            _ => HardwareCapabilities::cpu(),
+        };
+        match self.flavor(probe) {
+            _ if device == "cpu" => HardwareCapabilities::cpu(),
+            Flavor::Metal if device == "auto" => HardwareCapabilities::metal(),
+            Flavor::Cuda12 | Flavor::Cuda13 if device == "auto" => cuda(probe.compute),
+            Flavor::Cuda12 | Flavor::Cuda13 => {
+                let gpus = self.host.gpus().await.unwrap_or_default();
+                cuda(
+                    gpus.into_iter()
+                        .find(|g| g.index.to_string() == device || g.uuid == device)
+                        .and_then(|g| g.compute),
+                )
+            }
+            _ => HardwareCapabilities::cpu(),
+        }
+    }
+
     fn write_record(&self, rec: &Record) -> Result<()> {
         std::fs::create_dir_all(&self.root).with_context(|| format!("creating {}", self.root.display()))?;
         let staged = self.root.join(format!("{RECORD}.{}", std::process::id()));
@@ -754,12 +849,18 @@ impl Manager {
             && stamp(&path) == f.stamp
     }
 
+    /// The quant of `model` the record holds, while each of its files is still the pinned file inspan wrote.
+    fn ready_quant<'a>(&self, rec: &Record, model: &'a Model) -> Option<&'a Quant> {
+        let m = rec.models.get(&model.id)?;
+        let quant = m.quant(model)?;
+        let files = m.files();
+        let ready = files.len() == quant.shards.len() + 1
+            && files.iter().zip(quant.files()).all(|(f, (_, a))| f.sha256 == a.sha256 && self.file_ready(f));
+        ready.then_some(quant)
+    }
+
     fn model_ready(&self, rec: &Record, model: &Model) -> bool {
-        rec.models.get(&model.id).is_some_and(|m| {
-            let files = m.files();
-            files.len() == model.shards.len() + 1
-                && files.iter().zip(model.files()).all(|(f, (_, a))| f.sha256 == a.sha256 && self.file_ready(f))
-        })
+        self.ready_quant(rec, model).is_some()
     }
 
     /// A file some model's record names that holds `a` and is still the file inspan wrote, so another install can
@@ -786,18 +887,18 @@ impl Manager {
         let rt = self.runtime_ready(&rec)?;
         let active = rec.active.as_deref()?;
         let model = self.manifest.model(active)?;
-        if !self.model_ready(&rec, model) {
-            return None;
-        }
+        let quant = self.ready_quant(&rec, model)?;
         let recorded = rec.models.get(active)?;
         Some(LaunchSpec {
             installed: Installed {
                 model: model.id.clone(),
                 api_model: model.api_model.clone(),
-                weights: model.artifact.sha256.clone(),
+                weights: quant.artifact.sha256.clone(),
                 version: rt.version,
                 flavor: rt.flavor,
             },
+            quant: label(model, quant),
+            requires: quant.requires,
             runtime: self.runtime_dir(&rt.dir),
             model_path: self.model_path(&recorded.file),
             shard_paths: recorded.shards.iter().map(|s| self.model_path(&s.file)).collect(),
@@ -894,21 +995,42 @@ impl Manager {
         }
     }
 
-    /// Why `model` won't fit this machine's memory, where its need is known: the memory to leave free for it, plus
-    /// [`MEMORY_RESERVE`] for the operating system and the user's own apps, must not pass the machine's physical
-    /// memory. A model with no known need on this platform fits.
-    fn memory_refusal(&self, model: &Model, probe: &Probe) -> Option<String> {
-        let need = model.memory(&probe.platform)?;
+    /// Why the device the worker would run on can't run `quant` of `model`, and which quant runs there instead.
+    fn hardware_refusal(model: &Model, quant: &Quant, caps: HardwareCapabilities) -> Option<String> {
+        (!caps.meets(quant.requires)).then(|| {
+            let instead = model
+                .pick(caps)
+                .map_or_else(|| format!("No quant of {} runs here.", model.name), |q| format!("{} runs here.", q.name));
+            format!(
+                "{} needs {}, and the worker here runs on {}. {instead}",
+                label(model, quant),
+                quant.requires.describe(),
+                caps.describe()
+            )
+        })
+    }
+
+    /// Why `quant` of `model` won't fit this machine's memory, where its need is known: the memory to leave free for
+    /// it, plus [`MEMORY_RESERVE`] for the operating system and the user's own apps, must not pass the machine's
+    /// physical memory. A quant with no known need on this platform fits.
+    fn memory_refusal(
+        &self,
+        model: &Model,
+        quant: &Quant,
+        probe: &Probe,
+        caps: HardwareCapabilities,
+    ) -> Option<String> {
+        let need = quant.memory(&probe.platform)?;
         let gib = |n: u64| n.div_ceil(GIB);
-        let fits = |m: &Model| {
-            m.memory(&probe.platform)
+        let fits = |q: &Quant| {
+            q.memory(&probe.platform)
                 .is_none_or(|n| probe.memory.is_some_and(|have| n.saturating_add(MEMORY_RESERVE) <= have))
         };
         let Some(have) = probe.memory else {
             return Some(format!(
                 "{} needs about {} GiB of memory left free, and inspan could not read this machine's memory size. \
                  Nothing was downloaded.",
-                model.name,
+                label(model, quant),
                 gib(need)
             ));
         };
@@ -919,11 +1041,13 @@ impl Manager {
             .manifest
             .models
             .iter()
-            .filter(|m| m.id != model.id && fits(m))
-            .min_by_key(|m| m.memory(&probe.platform))
+            .filter(|m| m.id != model.id)
+            .flat_map(|m| m.quants.iter().map(move |q| (m, q)))
+            .filter(|(_, q)| caps.meets(q.requires) && fits(q))
+            .min_by_key(|(_, q)| q.memory(&probe.platform))
             .map_or_else(
                 || "Neither local model fits this machine; pick Hosted or Off.".to_string(),
-                |m| format!("Install {} instead.", m.name),
+                |(m, _)| format!("Install {} instead.", m.name),
             );
         let while_ = if probe.platform == MACOS_ARM64 {
             "while it runs on the GPU"
@@ -934,7 +1058,7 @@ impl Manager {
             "{} needs about {} GiB of memory left free {while_}, and inspan keeps {} GiB more for the system and \
              your apps, so it needs a machine with at least {} GiB of memory. This machine has {} GiB. {instead} \
              Nothing was downloaded.",
-            model.name,
+            label(model, quant),
             gib(need),
             gib(MEMORY_RESERVE),
             gib(need + MEMORY_RESERVE),
@@ -942,10 +1066,12 @@ impl Manager {
         ))
     }
 
-    fn plan(&self, rec: &Record, model: &Model, probe: &Probe) -> Plan {
+    /// The runtime an install must build first: none while the recorded one is current and pinned for this
+    /// machine's worker flavor.
+    fn runtime_plan(&self, rec: &Record, probe: &Probe) -> Option<(Flavor, [Artifact; 3])> {
         let flavor = self.flavor(probe);
         let pins = &self.manifest.runtime;
-        let runtime = match (self.runtime_ready(rec), pins.uv(&probe.platform), pins.worker(&probe.platform, flavor)) {
+        match (self.runtime_ready(rec), pins.uv(&probe.platform), pins.worker(&probe.platform, flavor)) {
             (Some(rt), Some(uv), Some(worker))
                 if rt.flavor == flavor && rt.uv == uv.sha256 && rt.worker == worker.sha256 =>
             {
@@ -953,10 +1079,14 @@ impl Manager {
             }
             (_, Some(uv), Some(worker)) => Some((flavor, [pins.source.clone(), uv.clone(), worker.clone()])),
             _ => None,
-        };
-        let fetch_model = !self.model_ready(rec, model);
+        }
+    }
+
+    fn plan(&self, rec: &Record, model: &Model, quant: &Quant, probe: &Probe) -> Plan {
+        let runtime = self.runtime_plan(rec, probe);
+        let fetch_model = self.ready_quant(rec, model).is_none_or(|q| q.id != quant.id);
         let fetch = if fetch_model {
-            model
+            quant
                 .files()
                 .filter(|(_, a)| self.kept(rec, a).is_none())
                 .map(|(file, a)| {
@@ -969,7 +1099,7 @@ impl Manager {
         } else {
             Vec::new()
         };
-        Plan { model: model.clone(), runtime, fetch_model, fetch }
+        Plan { model: model.clone(), quant: quant.clone(), runtime, fetch_model, fetch }
     }
 
     fn cached(&self, a: &Artifact) -> bool {
@@ -1002,42 +1132,69 @@ impl Manager {
 
     pub async fn status(&self) -> UnriddenStatus {
         let probe = self.host.probe(&self.root).await;
+        let caps = self.capabilities(&probe).await;
         let rec = self.read_record();
         let refused = self.refusal(&probe);
+        let quant_view = |m: &Model, q: &Quant, ready: Option<&Quant>| {
+            let too_big = refused
+                .is_none()
+                .then(|| Self::hardware_refusal(m, q, caps).or_else(|| self.memory_refusal(m, q, &probe, caps)))
+                .flatten();
+            let plan = (refused.is_none() && too_big.is_none()).then(|| self.plan(&rec, m, q, &probe));
+            UnriddenQuant {
+                id: q.id.clone(),
+                name: q.name.clone(),
+                file: q.file.clone(),
+                shards: q.shards.iter().map(|s| s.file.clone()).collect(),
+                size: q.size(),
+                required: plan.as_ref().map_or(0, |plan| self.room(plan, true)),
+                downloads: plan
+                    .iter()
+                    .flat_map(|p| p.downloads())
+                    .filter(|a| !self.cached(a))
+                    .map(|a| UnriddenDownload::from(&a))
+                    .collect(),
+                license: q.artifact.license.clone(),
+                source: q.artifact.url.clone(),
+                sha256: q.artifact.sha256.clone(),
+                memory: q.memory(&probe.platform),
+                refused: too_big,
+                installed: ready.is_some_and(|r| r.id == q.id),
+            }
+        };
         let models = self
             .manifest
             .models
             .iter()
-            .map(|m| {
-                let installed = self.model_ready(&rec, m);
-                let too_big = refused.is_none().then(|| self.memory_refusal(m, &probe)).flatten();
-                let plan = (refused.is_none() && too_big.is_none()).then(|| self.plan(&rec, m, &probe));
-                UnriddenModel {
+            .filter_map(|m| {
+                let ready = self.ready_quant(&rec, m);
+                let recommended = m.pick(caps);
+                let shown = ready.or(recommended).or(m.quants.first())?;
+                let quants: Vec<UnriddenQuant> = m.quants.iter().map(|q| quant_view(m, q, ready)).collect();
+                let view = quants.iter().find(|q| q.id == shown.id)?.clone();
+                Some(UnriddenModel {
                     id: m.id.clone(),
                     name: m.name.clone(),
-                    file: m.file.clone(),
-                    shards: m.shards.iter().map(|s| s.file.clone()).collect(),
-                    size: m.size(),
-                    required: plan.as_ref().map_or(0, |plan| self.room(plan, true)),
-                    downloads: plan
-                        .iter()
-                        .flat_map(|p| p.downloads())
-                        .filter(|a| !self.cached(a))
-                        .map(|a| UnriddenDownload::from(&a))
-                        .collect(),
-                    license: m.artifact.license.clone(),
-                    source: m.artifact.url.clone(),
-                    sha256: m.artifact.sha256.clone(),
+                    quant: view.id,
+                    recommended: recommended.map(|q| q.id.clone()),
+                    file: view.file,
+                    shards: view.shards,
+                    size: view.size,
+                    required: view.required,
+                    downloads: view.downloads,
+                    license: view.license,
+                    source: view.source,
+                    sha256: view.sha256,
                     hardware: m.hardware(&probe.platform).to_string(),
-                    memory: m.memory(&probe.platform),
-                    refused: too_big,
-                    installed,
-                    active: installed && rec.active.as_deref() == Some(m.id.as_str()),
-                }
+                    memory: view.memory,
+                    refused: view.refused,
+                    installed: ready.is_some(),
+                    active: ready.is_some() && rec.active.as_deref() == Some(m.id.as_str()),
+                    quants,
+                })
             })
             .collect();
-        let builds_runtime = refused.is_none()
-            && self.manifest.models.first().is_some_and(|m| self.plan(&rec, m, &probe).runtime.is_some());
+        let builds_runtime = refused.is_none() && self.runtime_plan(&rec, &probe).is_some();
         UnriddenStatus {
             machine: probe.machine.clone(),
             platform: probe.platform.clone(),
@@ -1062,7 +1219,7 @@ impl Manager {
     fn removable(&self) -> bool {
         let any = |dir: &str, ours: fn(&str) -> bool| managed(&self.root.join(dir), ours).is_ok_and(|n| !n.is_empty());
         let weights = !linked(&self.root.join(MODELS))
-            && self.manifest.models.iter().flat_map(Model::files).any(|(file, a)| {
+            && self.manifest.models.iter().flat_map(|m| &m.quants).flat_map(Quant::files).any(|(file, a)| {
                 std::fs::symlink_metadata(self.model_path(&disk_name(file, a)))
                     .is_ok_and(|md| md.is_file() && md.len() == a.size)
             });
@@ -1073,13 +1230,41 @@ impl Manager {
             || any(DOWNLOADS, download_name)
     }
 
-    pub async fn install(self: &Arc<Self>, model: &str) -> Result<UnriddenStatus, Refused> {
+    /// Installs `quant` of `model` and makes it active when no other installed model is. Without `quant`, it keeps
+    /// the quant already installed when the worker's device runs it, or else picks one for that device. It refuses a
+    /// quant that device can't run before downloading anything.
+    pub async fn install(self: &Arc<Self>, model: &str, quant: Option<&str>) -> Result<UnriddenStatus, Refused> {
         let pin = self.manifest.model(model).cloned().ok_or_else(|| Refused::UnknownModel(model.into()))?;
+        let asked = match quant {
+            Some(q) => Some(pin.quant(q).cloned().ok_or_else(|| Refused::UnknownQuant(pin.id.clone(), q.into()))?),
+            None => None,
+        };
         if self.busy() {
             return Err(Refused::Busy);
         }
         let probe = self.host.probe(&self.root).await;
-        if let Some(why) = self.refusal(&probe).or_else(|| self.memory_refusal(&pin, &probe)) {
+        if let Some(why) = self.refusal(&probe) {
+            return Err(Refused::Unsupported(why));
+        }
+        let caps = self.capabilities(&probe).await;
+        let quant = match asked {
+            Some(q) => q,
+            None => {
+                let rec = self.read_record();
+                let kept = self.ready_quant(&rec, &pin).filter(|q| caps.meets(q.requires));
+                kept.or_else(|| pin.pick(caps)).cloned().ok_or_else(|| {
+                    Refused::Unsupported(format!(
+                        "no quant of {} runs on {} here. Nothing was downloaded.",
+                        pin.name,
+                        caps.describe()
+                    ))
+                })?
+            }
+        };
+        if let Some(why) = Self::hardware_refusal(&pin, &quant, caps) {
+            return Err(Refused::Unsupported(format!("{why} Nothing was downloaded.")));
+        }
+        if let Some(why) = self.memory_refusal(&pin, &quant, &probe, caps) {
             return Err(Refused::Unsupported(why));
         }
         let Some(free) = probe.free else {
@@ -1118,12 +1303,12 @@ impl Manager {
                 )));
             }
         }
-        let plan = self.plan(&rec, &pin, &probe);
+        let plan = self.plan(&rec, &pin, &quant, &probe);
         let need = self.room(&plan, true);
         if need > free {
             return Err(Refused::NoSpace(format!(
                 "installing {} needs about {} of free disk space in {}, and it has {}. Nothing was downloaded.",
-                pin.name,
+                label(&pin, &quant),
                 gigabytes(need),
                 self.root.display(),
                 gigabytes(free)
@@ -1139,6 +1324,7 @@ impl Manager {
                 view: Mutex::new(UnriddenJob {
                     id: crate::board::random_id(),
                     model: pin.id.clone(),
+                    quant: quant.id.clone(),
                     stage: JobStage::Downloading,
                     artifact: None,
                     done: 0,
@@ -1237,7 +1423,7 @@ impl Manager {
                 rec.active = Some(plan.model.id.clone());
                 self.write_record(&rec)?;
             }
-            return Ok(Some(format!("{} is already installed", plan.model.name)));
+            return Ok(Some(format!("{} is already installed", label(&plan.model, &plan.quant))));
         }
         if plan.fetch_model {
             for f in &plan.fetch {
@@ -1251,7 +1437,7 @@ impl Manager {
             if plan.leftover() && self.host.probe(&self.root).await.free.is_none_or(|free| need > free) {
                 return Err(Stop::Failed(anyhow!(
                     "installing {} now needs about {} of free disk space in {}, and it has less. Nothing was downloaded.",
-                    plan.model.name,
+                    label(&plan.model, &plan.quant),
                     gigabytes(need),
                     self.root.display()
                 )));
@@ -1623,7 +1809,7 @@ impl Manager {
     ) -> Result<ModelRecord, Stop> {
         std::fs::create_dir_all(self.root.join(MODELS)).context("creating the models folder")?;
         let mut placed = Vec::new();
-        for (_, a) in plan.model.files() {
+        for (_, a) in plan.quant.files() {
             let Some(f) = plan.fetch.iter().find(|f| f.artifact.sha256 == a.sha256) else {
                 placed.push(self.kept(rec, a).ok_or_else(|| anyhow!("{} is no longer on disk; install again", a.id))?);
                 continue;
@@ -1650,7 +1836,7 @@ impl Manager {
                 stamp: placed_stamp,
             });
         }
-        Ok(ModelRecord::of(placed))
+        Ok(ModelRecord { quant: Some(plan.quant.id.clone()), ..ModelRecord::of(placed) })
     }
 
     /// Deletes a runtime an install replaced. A worker inspan runs on it stops first, and the next question starts
@@ -1668,16 +1854,21 @@ impl Manager {
         let _ = std::fs::remove_dir_all(path);
     }
 
+    /// Makes `model` active, unless the worker's device can't run the quant it is installed as.
     pub async fn activate(&self, model: &str) -> Result<UnriddenStatus, Refused> {
         let pin = self.manifest.model(model).ok_or_else(|| Refused::UnknownModel(model.into()))?;
+        let caps = self.capabilities(&self.host.probe(&self.root).await).await;
         {
             let _g = self.record_lock.lock().await;
             let Some(_folder) = self.try_lock().await? else {
                 return Err(Refused::Busy);
             };
             let mut rec = self.load_record()?;
-            if !self.model_ready(&rec, pin) {
+            let Some(quant) = self.ready_quant(&rec, pin) else {
                 return Err(Refused::NotInstalled(model.into()));
+            };
+            if let Some(why) = Self::hardware_refusal(pin, quant, caps) {
+                return Err(Refused::Unsupported(format!("{why} {} was not made active.", pin.name)));
             }
             rec.active = Some(pin.id.clone());
             self.write_record(&rec)?;
@@ -1765,7 +1956,7 @@ impl Manager {
                 self.remove_written(&f).await?;
             }
             if !linked(&self.root.join(MODELS)) {
-                for (file, a) in self.manifest.models.iter().flat_map(Model::files) {
+                for (file, a) in self.manifest.models.iter().flat_map(|m| &m.quants).flat_map(Quant::files) {
                     let path = self.model_path(&disk_name(file, a));
                     if unchanged(&path, a.size, &a.sha256).await? {
                         remove_file(&path)?;
@@ -1795,7 +1986,7 @@ impl Manager {
 
 impl crate::wf::Wf {
     pub fn set_unridden(&self, manager: Manager) {
-        *self.unridden.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(manager));
+        *self.unridden.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(manager.bound(self.config_changes())));
     }
 
     pub fn unridden(&self) -> Option<Arc<Manager>> {
@@ -1806,7 +1997,7 @@ impl crate::wf::Wf {
                 return None;
             }
             let dir = store.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-            *slot = Some(Arc::new(Manager::new(dir.join(FOLDER))));
+            *slot = Some(Arc::new(Manager::new(dir.join(FOLDER)).bound(self.config_changes())));
         }
         slot.clone()
     }
@@ -1814,6 +2005,11 @@ impl crate::wf::Wf {
     pub fn unridden_installed(&self) -> Option<Installed> {
         self.unridden()?.installed()
     }
+}
+
+/// A model's name, with the quant's when the model has more than one.
+fn label(model: &Model, quant: &Quant) -> String {
+    if model.quants.len() > 1 { format!("{} {}", model.name, quant.name) } else { model.name.clone() }
 }
 
 fn disk_name(file: &str, a: &Artifact) -> String {
@@ -2213,6 +2409,7 @@ mod tests {
             models: BTreeMap::from([(
                 "e4b".into(),
                 ModelRecord {
+                    quant: None,
                     file: "../../user.gguf".into(),
                     sha256: String::new(),
                     size: 1,
