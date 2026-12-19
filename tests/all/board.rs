@@ -9300,6 +9300,39 @@ async fn a_held_discuss_question_leaves_the_card_when_the_ticket_rejoins_for_oth
 }
 
 #[tokio::test]
+async fn a_held_discuss_question_leaves_the_card_when_the_board_adopts_a_ticket_that_rejoined() {
+    let s = start(H::new()).await;
+    let h = &s.h;
+    join_board(h, TICKET, "widgets#41").await;
+    h.wf(TICKET, "send", json!({"kind": "gate", "gate": "bootlog", "body": BOOTLOG})).await;
+    h.app.store.meta_set(inspan::wf::LAST_PASS, T0).unwrap();
+    h.fake.update(TICKET, json!({"status": "running"}));
+    let card = cards(h)[0].clone();
+    let id = card["id"].as_str().unwrap().to_string();
+    let r = s
+        .post(
+            &format!("/api/cards/{id}/discuss"),
+            json!({"text": "tell me more first", "at": card["at"], "token": card["token"]}),
+            Some(&s.csrf()),
+            Some(&s.base),
+        )
+        .await;
+    assert_eq!(r.status(), 200);
+    let out: Value = r.json().await.unwrap();
+    assert_eq!(out["delivery"], "queued", "{out}");
+    let held = out["handle"].as_str().unwrap().to_string();
+    join_board(h, TICKET, "widgets#42").await;
+    h.wf(BOARD, "adopt", json!({"from": TICKET})).await;
+    h.fake.update(TICKET, json!({"status": "idle", "updatedAt": at(1)}));
+    h.tick(1).await;
+    assert!(texts(&sent_to(h, TICKET)).iter().all(|t| !t.contains("tell me more first")));
+    assert!(h.app.store.outbox_was_dropped(&held).unwrap());
+    for c in cards(h).iter().filter(|c| c["id"] == id.as_str()) {
+        assert!(c["asked"].as_array().is_none_or(Vec::is_empty), "{c}");
+    }
+}
+
+#[tokio::test]
 async fn discussing_a_ticket_card_keeps_it_open_until_an_option_is_picked() {
     let s = start(H::new()).await;
     let h = &s.h;

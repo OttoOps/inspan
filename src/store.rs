@@ -274,9 +274,12 @@ fn drop_stale(tx: &rusqlite::Transaction, thread: &str, at: &str) -> Result<()> 
         let mut st = tx.prepare(&format!("DELETE FROM outbox WHERE {STALE_FOR} RETURNING handle"))?;
         st.query_map(params![thread, task_binding_key(thread)], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
     };
-    let at = at.parse::<jiff::Timestamp>().unwrap_or_else(|_| jiff::Timestamp::now()).as_millisecond();
-    Store::note_dropped_in(tx, &handles, at)?;
+    Store::note_dropped_in(tx, &handles, millis(at))?;
     Ok(())
+}
+
+fn millis(at: &str) -> i64 {
+    at.parse::<jiff::Timestamp>().unwrap_or_else(|_| jiff::Timestamp::now()).as_millisecond()
 }
 
 fn retire_pending(
@@ -5272,8 +5275,17 @@ impl Store {
             }
         }
         retarget_jira_requests(&tx, from, None)?;
+        drop_stale(&tx, from, at)?;
         if to == crate::board::BOARD {
-            tx.execute("DELETE FROM outbox WHERE to_id = ?1", [from])?;
+            let gone: Vec<String> = {
+                let mut st = tx.prepare("DELETE FROM outbox WHERE to_id = ?1 RETURNING handle")?;
+                st.query_map([from], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
+            };
+            let unsent: Vec<String> = gone
+                .into_iter()
+                .filter(|h| !closing.iter().any(|(recipient, handle, _)| recipient == from && handle == h))
+                .collect();
+            Self::note_dropped_in(&tx, &unsent, millis(at))?;
         } else {
             if adopting_children || closing.iter().any(|(recipient, _, _)| recipient == from) {
                 // An unlinked caller taking over work is a root, including on stores from before root markers.
@@ -5284,7 +5296,6 @@ impl Store {
                     [to],
                 )?;
             }
-            drop_stale(&tx, from, at)?;
             tx.execute(
                 "UPDATE outbox SET to_id = ?2, adopted_from = ?1, to_binding = NULL, to_epoch = NULL
                  WHERE to_id = ?1 AND target_binding IS NULL",
@@ -10198,6 +10209,35 @@ mod tests {
         let left: Vec<(String, String)> = store.outbox_all().unwrap().into_iter().map(|i| (i.to, i.handle)).collect();
         assert_eq!(left, [("heir".to_string(), fresh)]);
         assert_eq!(asked_ids(&store, seq), ["fresh"]);
+    }
+
+    #[test]
+    fn board_adoption_records_the_wakes_it_deletes_and_still_posts_the_handoff() {
+        let store = Store::open_memory().unwrap();
+        let (seq, stale, fresh) = card_with_a_stale_and_a_fresh_question(&store);
+        let handoff = store.msg_new("worker", "source", "handoff", "done", "t").unwrap();
+        store
+            .outbox_push("source", &format!("[inspan handoff from=worker msg={handoff}]\ndone"), &handoff, "t")
+            .unwrap();
+        let closing = store
+            .adopt_links("source", crate::board::BOARD, Vec::new(), "2026-11-17T12:00:05Z", Default::default())
+            .unwrap();
+        assert_eq!(closing, std::slice::from_ref(&handoff));
+        assert!(store.outbox_all().unwrap().is_empty());
+        assert!(store.outbox_was_dropped(&stale).unwrap());
+        assert!(store.outbox_was_dropped(&fresh).unwrap());
+        assert!(!store.outbox_was_dropped(&handoff).unwrap());
+        assert!(asked_ids(&store, seq).is_empty());
+        let posted: i64 = store
+            .with(|c| {
+                c.query_row(
+                    "SELECT count(*) FROM messages WHERE to_id = 'board' AND kind = 'event' AND body = 'done'",
+                    [],
+                    |r| r.get(0),
+                )
+            })
+            .unwrap();
+        assert_eq!(posted, 1);
     }
 
     fn ask_jira(store: &Store, ln: &Link) -> JiraRequest {
