@@ -207,7 +207,7 @@ impl Srv {
         (code, serde_json::from_str(&text).unwrap_or(json!({"raw": text})))
     }
 
-    async fn voice_post_expect_reject(&self, path: &str, body_len: usize, csrf: bool) -> (u16, Value) {
+    async fn voice_post_expect_reject(&self, path: &str, body_len: usize, sent: usize, csrf: bool) -> (u16, Value) {
         use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
         let host = self.base.strip_prefix("http://").unwrap();
         let mut s = tokio::net::TcpStream::connect(host).await.unwrap();
@@ -226,7 +226,7 @@ impl Srv {
             reader.read_line(&mut blank).await.unwrap();
             let handle = tokio::spawn(async move {
                 let chunk = vec![0u8; 64 * 1024];
-                let mut left = body_len;
+                let mut left = sent;
                 while left > 0 {
                     let n = left.min(chunk.len());
                     if write_half.write_all(&chunk[..n]).await.is_err() {
@@ -248,7 +248,7 @@ impl Srv {
         }
         let raw = format!("{status_line}{rest}");
         no_bearer(&raw);
-        let (_, body) = raw.split_once("\r\n\r\n").expect("HTTP response headers");
+        let Some((_, body)) = raw.split_once("\r\n\r\n") else { panic!("no HTTP response headers in {raw:?}") };
         let code: u16 = status_line.split_whitespace().nth(1).unwrap().parse().unwrap();
         (code, serde_json::from_str(body).unwrap_or(json!({"raw": body})))
     }
@@ -521,13 +521,14 @@ async fn one_shot_transcribe_takes_a_body_over_two_mib() {
     let (s, v) = board_with_voice(Some(ready()), &[TOKEN]).await;
     let audio = pcm(json!({"language": "en"}), 750_000);
     assert!(audio.len() > 2 * 1024 * 1024);
-    let (code, body) = s.voice_post_expect_reject("/api/voice/transcribe", audio.len(), false).await;
+    let (code, body) = s.voice_post_expect_reject("/api/voice/transcribe", audio.len(), audio.len(), false).await;
     assert_eq!(code, 403, "{body}");
     let (code, body) = s.voice_post("/api/voice/transcribe", audio.clone(), true).await;
     assert_eq!((code, body), (200, json!({"text": "3000000 audio bytes"})));
     assert_eq!(v.lock().unwrap().transcribed, vec![audio.len()]);
 
-    let (code, _) = s.voice_post_expect_reject("/api/voice/transcribe", 21 * 1024 * 1024, true).await;
+    let (code, _) =
+        s.voice_post_expect_reject("/api/voice/transcribe", 21 * 1024 * 1024, 20 * 1024 * 1024 + 1, true).await;
     assert_eq!(code, 413);
     let (code, body) = s.voice_post("/api/voice/transcribe", pcm(json!({"busy": true}), 10), true).await;
     assert_eq!(code, 422, "{body}");
