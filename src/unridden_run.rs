@@ -1427,6 +1427,13 @@ fn answer(
     Ok(Answered { model: wire.model, answers: wire.answers, input_tokens: wire.usage.map_or(0, |u| u.input_tokens) })
 }
 
+#[cfg(all(test, unix, feature = "unridden"))]
+pub(crate) fn smoke_verdict(raw: &[u8], weights: &str) -> Verdict {
+    let id = crate::activity::QUESTION_NAME;
+    let kinds = BTreeMap::from([(id.to_owned(), "choice")]);
+    answer(200, raw, weights, unridden::GLIMMER, &kinds).unwrap().answers.remove(id).unwrap()
+}
+
 async fn ready(p: &Process, startup: Duration) -> Result<WorkerLimits, String> {
     let deadline = Instant::now() + startup;
     loop {

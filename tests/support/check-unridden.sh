@@ -2,7 +2,7 @@
 set -euo pipefail
 umask 022
 source_repo=${1:?pass the Unridden checkout containing the Rust library}
-revision=fc7636d1c0284e49ce114534a6c92cb621419492
+revision=940c201a069ae450112ae14e875ff708a67201a5
 root=$(git rev-parse --show-toplevel)
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
@@ -15,4 +15,9 @@ fi
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target/linked-unridden}"
 manifest="$stage/inspan/Cargo.toml"
 cargo add --manifest-path "$manifest" --target 'cfg(unix)' --optional --features server --path "$stage/unridden/rust"
+if [[ -n ${INSPAN_SMOKE_BIN:-} ]]; then
+    binary=$(cargo test --manifest-path "$manifest" --locked --features unridden --lib --no-run --message-format=json |
+        jq -r 'select(.reason == "compiler-artifact" and .target.name == "inspan" and .executable != null) | .executable')
+    cp "$binary" "$INSPAN_SMOKE_BIN"
+fi
 cargo test --manifest-path "$manifest" --locked --features unridden --lib --test all -- unridden
