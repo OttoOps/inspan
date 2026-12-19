@@ -45,6 +45,7 @@ function fakeApi(overrides: Partial<BoardApi> = {}): BoardApi {
     wakeCard: vi.fn(async () => ({ woke: true })),
     message: vi.fn(async () => ({ body: "" })),
     cardContext: vi.fn(async () => ({ message: "" })),
+    plan: vi.fn(async () => { throw new Error("no split plan"); }),
     openLink: vi.fn(async () => ({ opened: true })),
     pauseLink: vi.fn(async () => ({ ok: true })),
     closeTicket: vi.fn(async () => ({ ok: true })),

@@ -1794,7 +1794,7 @@ fn t3_server(exe: &str, t3_home: &std::path::Path, claude_config_dir: &std::path
         let lock = lock.clone();
         let mut cmd = std::process::Command::new(&bin);
         cmd.arg0("bash")
-            .args(["-c", "exec 9<>\"$1\" || exit 1; printf 'ready\\n'; read -r _", "bash"])
+            .args(["-c", "exec {db}<>\"$1\" || exit 1; printf 'ready\\n'; read -r _", "bash"])
             .arg(userdata.join("statev2.sqlite"))
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
@@ -1838,6 +1838,23 @@ fn t3_server(exe: &str, t3_home: &std::path::Path, claude_config_dir: &std::path
     });
     std::fs::write(userdata.join("server-runtime.json"), runtime.to_string()).unwrap();
     server
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_fake_t3_server_keeps_its_owner_lock_on_any_fd() {
+    use std::os::fd::IntoRawFd;
+    let dir = tempfile::tempdir().unwrap();
+    for k in 0..12 {
+        let held: Vec<i32> = (0..k).map(|_| std::fs::File::open("/dev/null").unwrap().into_raw_fd()).collect();
+        let home = dir.path().join(format!("t3-{k}"));
+        let _server = t3_server("t3code", &home, &dir.path().join("account"));
+        let found = inspan::claude_usage::t3_config_dir(&home);
+        for fd in held {
+            unsafe { libc::close(fd) };
+        }
+        assert_eq!(found.unwrap(), Some(dir.path().join("account")), "{k} extra fds");
+    }
 }
 
 #[cfg(target_os = "linux")]

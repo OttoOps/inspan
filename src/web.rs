@@ -805,9 +805,22 @@ async fn state(State(web): State<Web>) -> Response {
 
 async fn message(State(web): State<Web>, Path(handle): Path<String>) -> Response {
     match web.app.store.msg_get(&handle) {
-        Ok(Some(m)) => json_ok(StatusCode::OK, web.app.redact_board_value(json!(m))),
+        Ok(Some(m)) => {
+            let mut v = json!(m);
+            if let Some(text) = web.app.wf.split_plan_text_in(&m.handle, &m.body) {
+                v["planText"] = json!(text);
+            }
+            json_ok(StatusCode::OK, web.app.redact_board_value(v))
+        }
         Ok(None) => error(StatusCode::NOT_FOUND, format!("no message {handle:?}")),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, web.app.redact(format!("{e:#}"))),
+    }
+}
+
+async fn split_plan(State(web): State<Web>, Path(id): Path<String>) -> Response {
+    match web.app.wf.split_plan_view(&id) {
+        Some(plan) => json_ok(StatusCode::OK, web.app.redact_board_value(json!(plan))),
+        None => error(StatusCode::NOT_FOUND, format!("no split plan {:?}", web.app.redact(id))),
     }
 }
 
@@ -2584,7 +2597,7 @@ fn unridden_refused(app: &App, e: crate::unridden::Refused) -> Response {
         Refused::Busy | Refused::NotRunning(_) => StatusCode::CONFLICT,
         Refused::Unsupported(_) => StatusCode::UNPROCESSABLE_ENTITY,
         Refused::NoSpace(_) => StatusCode::INSUFFICIENT_STORAGE,
-        Refused::UnknownModel(_) | Refused::NotInstalled(_) => StatusCode::NOT_FOUND,
+        Refused::UnknownModel(_) | Refused::UnknownQuant(..) | Refused::NotInstalled(_) => StatusCode::NOT_FOUND,
         Refused::Failed(_) => StatusCode::INTERNAL_SERVER_ERROR,
     };
     error(status, app.redact(e.to_string()))
@@ -2629,9 +2642,14 @@ async fn post_unridden_install(
     raw: Bytes,
 ) -> Response {
     let Some(m) = web.app.wf.unridden() else { return no_unridden() };
-    let Some(model) = unridden_model(&raw) else { return bad_unridden_body() };
+    let Ok(body) = serde_json::from_slice::<crate::unridden::UnriddenInstallBody>(&raw) else {
+        return error(
+            StatusCode::BAD_REQUEST,
+            r#"bad request body: send {"model": "<model id>"} or {"model": "<model id>", "quant": "<quant id>"}"#,
+        );
+    };
     let before = m.installed().map(|i| i.weights);
-    let done = m.install(&model).await;
+    let done = m.install(&body.model, body.quant.as_deref()).await;
     if done.is_ok() {
         let wf = web.app.wf.clone();
         tokio::spawn(async move {
@@ -2807,6 +2825,7 @@ pub fn routes(app: Arc<App>, port: u16) -> Router {
         .route("/api/state", get(state))
         .route("/api/events", get(events))
         .route("/api/msg/{handle}", get(message))
+        .route("/api/plans/{id}", get(split_plan))
         .route("/api/cards/{id}/context", get(card_context))
         .route("/api/cards/{id}/answer", post(answer))
         .route("/api/cards/{id}/discuss", post(discuss))

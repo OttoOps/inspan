@@ -66,6 +66,7 @@ struct OpenChildArgs {
     part: Option<String>,
     pr: Option<PrBrief>,
     profile: Option<String>,
+    plan: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -122,6 +123,8 @@ pub(crate) struct SendArgs {
     pub(crate) ready_at: Option<String>,
     #[serde(default, rename = "readyWhen")]
     pub(crate) ready_when: Option<String>,
+    #[serde(default)]
+    pub(crate) plan: Option<String>,
     #[serde(skip)]
     pub(crate) expect_pr: Option<Option<crate::store::LinkPr>>,
     #[serde(skip)]
@@ -544,6 +547,7 @@ pub struct Wf {
     pub(crate) epic_preview_ms: AtomicU64,
     pub(crate) triage_lock: tokio::sync::Mutex<()>,
     pub(crate) launch_resolve_locks: std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<Option<String>>>>>,
+    pub(crate) models_seen: std::sync::Mutex<HashMap<String, crate::split_plan::ModelsSeen>>,
     pub(crate) issue_edit_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     pub(crate) issue_status_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     pub(crate) binding_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
@@ -763,6 +767,7 @@ impl Wf {
             epic_preview_ms: AtomicU64::new(crate::board::EPIC_PREVIEW.as_millis() as u64),
             triage_lock: tokio::sync::Mutex::new(()),
             launch_resolve_locks: std::sync::Mutex::default(),
+            models_seen: std::sync::Mutex::default(),
             issue_edit_locks: Mutex::new(HashMap::new()),
             issue_status_locks: Mutex::new(HashMap::new()),
             binding_locks: Mutex::new(HashMap::new()),
@@ -1017,12 +1022,20 @@ impl Wf {
         args: Value,
     ) -> Result<Value> {
         if matches!(method, "slot" | "slots" | "renewal" | "skill") {
-            return self.slot_call(method, caller.filter(|c| !c.is_empty()), reported, args).await;
+            let caller = caller.filter(|c| !c.is_empty());
+            let models = method == "slot" && args["name"] == "models";
+            let out = self.slot_call(method, caller, reported, args).await;
+            if let (true, Some(me), Ok(v)) = (models, caller, &out) {
+                self.note_models_lookup(me, v);
+            }
+            return out;
         }
         let out = match method {
             "pr" => Box::pin(self.pr_call(caller, reported, args)).await,
             "pickPanel" => Box::pin(self.pick_panel(caller.filter(|c| !c.is_empty()), reported, args)).await,
-            _ => self.dispatch_inner(method, caller, args).await,
+            "split" => Box::pin(self.split_call(caller, reported, args)).await,
+            "split.launched" => Box::pin(self.split_launched(caller, args)).await,
+            _ => self.dispatch_inner(method, caller, reported, args).await,
         };
         if matches!(method, "send" | "close" | "pause") {
             if let Some(deadline) = crate::sandbox::call_deadline()
@@ -1064,7 +1077,13 @@ impl Wf {
         out
     }
 
-    async fn dispatch_inner(&self, method: &str, caller: Option<&str>, args: Value) -> Result<Value> {
+    async fn dispatch_inner(
+        &self,
+        method: &str,
+        caller: Option<&str>,
+        reported: &crate::wf_slots::Reported,
+        args: Value,
+    ) -> Result<Value> {
         match method {
             "show" => return self.show(&parse::<HandleArgs>(method, args)?.handle),
             "cards" => {
@@ -1192,7 +1211,25 @@ impl Wf {
                     checked_identity("openChild", a.issue.as_deref(), a.parent_issue.as_deref(), a.part.as_deref())?;
                 let brief = a.pr.map(crate::wf_pr::checked_brief).transpose()?;
                 let profile = crate::slots::checked_profile("openChild", a.profile.as_deref())?;
-                self.open_child(me, &a.role, &a.label, id, brief, profile).await
+                let reserve = match a.plan.as_deref() {
+                    Some(plan) => Some(self.split_reserve_check(me, &a.role, plan, a.part.as_deref())?),
+                    None => None,
+                };
+                let list = match reserve {
+                    Some((seq, n)) => self.split_list_now(me, reported, seq, n).await,
+                    None => None,
+                };
+                let mut out = self.open_child(me, &a.role, &a.label, id, brief, profile).await?;
+                let launch = out.as_object_mut().and_then(|o| o.remove("launchId"));
+                if let (Some((seq, n)), Some(launch)) = (reserve, launch.as_ref().and_then(Value::as_str))
+                    && let Err(e) = self.split_reserve(seq, launch, n, list.as_deref())
+                {
+                    let _g = self.lock.lock().await;
+                    let mine = crate::store::PendingExpect { launch_id: Some(launch), stage: None, thread: Some(None) };
+                    self.store.pending_remove_matched(me, &a.label, None, mine, |_| None, None)?;
+                    return Err(e);
+                }
+                Ok(out)
             }
             "join" => self.join(me, parse(method, args)?).await,
             "jira.answer" => self.jira_answer(me, parse(method, args)?).await,
@@ -1387,7 +1424,7 @@ impl Wf {
              Report routine progress with wf.send({{ kind: \"note\", body }}) (it never wakes the parent); \
              event, gate, blocker and handoff wake it. Finish with wf.send({{ kind: \"handoff\", body }})."
         );
-        Ok(json!({"brief": brief, "params": params}))
+        Ok(json!({"brief": brief, "params": params, "launchId": launch_id}))
     }
 
     pub async fn note_launch(&self, parent: &str, label: &str, launched: &Value) -> Result<()> {
@@ -1408,10 +1445,14 @@ impl Wf {
         let row = self.store.pending_all()?.into_iter().find(|p| {
             p.parent == parent && p.label == label && (launch_id.is_none() || launch_id == p.launch_id.as_deref())
         });
+        let launch = launch_id.map(String::from).or_else(|| row.as_ref().and_then(|p| p.launch_id.clone()));
         if let Some(mut p) = row.filter(|p| p.thread.is_none()) {
             p.thread = Some(thread.into());
             p.link = launched["link"].as_str().map(String::from);
             self.store.pending_put(&p)?;
+        }
+        if let (Some(launch), Some(run)) = (launch.as_deref(), launched["runId"].as_str()) {
+            self.store.split_plan_note_run(parent, launch, run)?;
         }
         Ok(())
     }
@@ -1505,6 +1546,7 @@ impl Wf {
         let pending_label = mine.as_ref().map(|p| p.label.clone());
         let (clear, launch_id) = (mine.is_some(), mine.as_ref().and_then(|p| p.launch_id.clone()));
         let reserved_models = mine.as_ref().map(|p| p.launch.model_overrides.clone());
+        let pending_link = mine.as_ref().and_then(|p| p.link.clone());
         let (reserved, reserved_brief, reserved_profile) =
             mine.map(|p| (p.identity, p.brief, p.profile)).unwrap_or_default();
         let launched_by = auto.then_some(BOARD);
@@ -1569,7 +1611,9 @@ impl Wf {
                     role: a.role.clone(),
                     parent_role,
                     params,
-                    link: link_url.or_else(|| old.as_ref().and_then(|o| o.link.clone())),
+                    link: link_url
+                        .or_else(|| pending_link.clone())
+                        .or_else(|| old.as_ref().and_then(|o| o.link.clone())),
                     opened: old.as_ref().map(|o| o.opened.clone()).unwrap_or_else(|| now.clone()),
                     opened_seq: None,
                     pr_checked: old.as_ref().and_then(|o| o.pr_checked.clone()),
@@ -1728,7 +1772,16 @@ impl Wf {
             ),
             (Some(t), w) => Some(crate::board::ready("wf.send: ", "readyAt", t, w.as_deref())?),
         };
-        let blocker = Blocker { ask: ask.as_deref(), cause: cause.as_deref(), ready: ready.as_ref() };
+        let plan = match &a.plan {
+            Some(id) => Some(self.split_plan_checked(me, &a.kind, id)?),
+            None => None,
+        };
+        let blocker = Blocker {
+            ask: ask.as_deref(),
+            cause: cause.as_deref(),
+            ready: ready.as_ref(),
+            plan: plan.as_ref().map(|p| p.id.as_str()),
+        };
         if a.kind == "blocker" && ask.is_none() && !has_action_line(&a.body) {
             bail!(
                 "wf.send: a blocker needs an ask: pass ask, the decision as one short question with the choices named \
@@ -1929,9 +1982,14 @@ impl Wf {
             self.store.waiting_unrevive(BOARD, me, &self.revive_since())?;
         }
         let ready_lines = ready.as_ref().filter(|_| ln.parent != BOARD).map(|r| r.lines()).unwrap_or_default();
+        let plan_text = plan
+            .as_ref()
+            .filter(|_| ln.parent != BOARD)
+            .map(|p| format!("\n\n{}", crate::split_plan::render(p)))
+            .unwrap_or_default();
         let stored = match &cause {
-            Some(c) if ln.parent != BOARD => format!("{body}{ready_lines}\n\nCause: {c}"),
-            _ if ln.parent != BOARD => format!("{body}{ready_lines}"),
+            Some(c) if ln.parent != BOARD => format!("{body}{plan_text}{ready_lines}\n\nCause: {c}"),
+            _ if ln.parent != BOARD => format!("{body}{plan_text}{ready_lines}"),
             _ => body.clone(),
         };
         ln.last_up = now.clone();
@@ -1986,6 +2044,11 @@ impl Wf {
             }
         }
         let handle = self.store.msg_new(me, &ln.parent, &a.kind, &stored, &now)?;
+        if let Some(seq) =
+            plan.as_ref().filter(|_| !plan_text.is_empty()).and_then(|p| crate::split_plan::plan_seq(&p.id))
+        {
+            self.store.split_plan_note_message(seq, &handle)?;
+        }
         if a.kind == "note" {
             self.maybe_classify_activity(&handle);
         }
@@ -2038,6 +2101,7 @@ impl Wf {
             header(&a.kind, &ln.label, &handle, ln.gate.as_deref()),
             capped(&body, &handle, policy.body_cap.max(ask_line(&body, ask.is_some())))
         );
+        text.push_str(&plan_text);
         text.push_str(&ready_lines);
         if let Some(c) = &cause {
             text.push_str(&format!("\nCause: {c}"));

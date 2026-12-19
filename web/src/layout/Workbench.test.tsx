@@ -88,6 +88,7 @@ function renderWorkbench({ sidebar = false, bucket = "desktop", editing = false,
     wakeCard: vi.fn(),
     message: vi.fn(async () => ({ body: "" })),
     cardContext: vi.fn(async () => ({ message: "" })),
+    plan: vi.fn(async () => { throw new Error("no split plan"); }),
     openLink: vi.fn(async () => ({ opened: true })),
     pauseLink: vi.fn(async () => ({ ok: true })),
     closeTicket: vi.fn(async () => ({ ok: true })),
@@ -441,6 +442,73 @@ describe("Edit Layout", () => {
     expect(pane("issues")).toBeInTheDocument();
     await waitFor(() => expect(layouts.saveBucket).toHaveBeenCalledWith("desktop", { preset: "split-triage", layout: null }));
     expect(screen.getByLabelText("Presets")).toHaveValue("split-triage");
+  });
+
+  it("switches to Glance with Needs you over Initiatives and the decision area in one line", async () => {
+    const user = userEvent.setup();
+    const { layouts, emit } = renderWorkbench({ editing: true });
+    await emit([card({ snoozedUntil: "2999-01-01T00:00:00Z" })]);
+    expect(document.querySelector(".nc-glance")).toBeNull();
+    await user.selectOptions(screen.getByLabelText("Presets"), "Glance");
+    expect(document.querySelector('[data-pane="issues"]')).toBeNull();
+    expect(document.querySelector('[data-pane="prs"]')).toBeNull();
+    expect(pane("initiatives")).toBeInTheDocument();
+    expect(document.querySelector(".bench")).toHaveAttribute("data-preset", "glance");
+    expect(pane("needs").querySelector(".nc-glance")).toHaveTextContent("Nothing needs you now");
+    expect(within(pane("needs")).getByRole("button", { name: "1 snoozed" })).toBeInTheDocument();
+    await waitFor(() => expect(layouts.saveBucket).toHaveBeenCalledWith("desktop", { preset: "glance", layout: null }));
+    await user.selectOptions(screen.getByLabelText("Presets"), "Stacked Dispatch");
+    expect(document.querySelector(".nc-glance")).toBeNull();
+    expect(pane("issues")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["browser storage", () => memoryStorage()],
+    ["no browser storage", () => null],
+  ])("brings back a preset's own changes after a trip to Glance, and Reset drops them, with %s", async (_, storage) => {
+    const user = userEvent.setup();
+    const { layouts } = renderWorkbench({ editing: true, storage: storage() });
+    await user.click(toggles().getByRole("button", { name: "PRs in progress" }));
+    expect(await savedLayout(layouts)).toMatchObject({ inspan: { hidden: ["prs"] } });
+    await user.selectOptions(screen.getByLabelText("Presets"), "Glance");
+    await waitFor(() => expect(layouts.saveBucket).toHaveBeenLastCalledWith("desktop", { preset: "glance", layout: null }));
+    await user.selectOptions(screen.getByLabelText("Presets"), "Stacked Dispatch");
+    expect(pane("issues")).toBeInTheDocument();
+    expect(document.querySelector('[data-pane="prs"]')).toBeNull();
+    await waitFor(() => expect(vi.mocked(layouts.saveBucket).mock.lastCall?.[1]).toMatchObject({ preset: "stacked-dispatch", layout: { inspan: { hidden: ["prs"] } } }));
+    await user.click(screen.getByRole("button", { name: "Reset" }));
+    expect(pane("prs")).toBeInTheDocument();
+    await waitFor(() => expect(layouts.saveBucket).toHaveBeenLastCalledWith("desktop", { preset: "stacked-dispatch", layout: null }));
+    await user.selectOptions(screen.getByLabelText("Presets"), "Glance");
+    await user.selectOptions(screen.getByLabelText("Presets"), "Stacked Dispatch");
+    expect(pane("prs")).toBeInTheDocument();
+  });
+
+  it("brings the preset a save started from back with its own arrangement", async () => {
+    const user = userEvent.setup();
+    const { layouts } = renderWorkbench({ editing: true });
+    await user.click(toggles().getByRole("button", { name: "PRs in progress" }));
+    expect(await savedLayout(layouts)).toMatchObject({ inspan: { hidden: ["prs"] } });
+    await user.selectOptions(screen.getByLabelText("Presets"), "Glance");
+    await user.selectOptions(screen.getByLabelText("Presets"), "Stacked Dispatch");
+    expect(document.querySelector('[data-pane="prs"]')).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Save preset" }));
+    await user.type(screen.getByLabelText("Preset name"), "Morning focus{Enter}");
+    await waitFor(() => expect(vi.mocked(layouts.saveBucket).mock.lastCall?.[1]).toMatchObject({ preset: expect.stringMatching(/^morning-focus-/), layout: null }));
+    await user.selectOptions(screen.getByLabelText("Presets"), "Stacked Dispatch");
+    expect(pane("prs")).toBeInTheDocument();
+  });
+
+  it("tells a saved preset named like a built-in apart from the built-in", async () => {
+    const saved = (id: string, name: string) => ({ id, name, builtin: false, bucket: null, layout: null, updatedAt: "2026-12-01T00:00:00Z" });
+    const presets = [...boardLayouts().presets, saved("glance-ab12c", "Glance"), saved("later-x1y2z", "Glance  (saved)"), saved("twin-q7w8e", "glance ")];
+    renderWorkbench({ editing: true, layouts: { list: vi.fn(async () => boardLayouts({ presets })) } });
+    const picker = screen.getByLabelText("Presets");
+    await waitFor(() => expect(within(picker).getByRole("option", { name: "Glance (saved) (saved)" })).toHaveValue("glance-ab12c"));
+    expect(within(picker).getByRole("option", { name: "Glance (saved)" })).toHaveValue("later-x1y2z");
+    expect(within(picker).getByRole("option", { name: "Glance" })).toHaveValue("glance");
+    const labels = within(picker).getAllByRole("option").map((o) => (o.textContent ?? "").trim().replace(/\s+/g, " ").toLowerCase());
+    expect(new Set(labels).size).toBe(labels.length);
   });
 
   it("saves a named preset with the current layout and follows it", async () => {

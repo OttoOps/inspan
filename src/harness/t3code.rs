@@ -372,6 +372,16 @@ impl Harness for T3CodeHarness {
         })
     }
 
+    fn thread_model<'a>(&'a self, thread_id: &'a str) -> BoxFut<'a, Result<Option<ModelSelection>>> {
+        Box::pin(async move {
+            let r = self.call("t3_thread_configure", json!({"threadId": thread_id})).await?;
+            match &r["modelSelection"] {
+                v if v.is_object() => ModelSelection::from_json(v).map(Some),
+                _ => Ok(None),
+            }
+        })
+    }
+
     fn transfer<'a>(&'a self, thread_id: &'a str, title: &'a str) -> BoxFut<'a, Result<String>> {
         Box::pin(async move {
             const TOOL: &str = "t3_thread_transfer";

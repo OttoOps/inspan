@@ -4,7 +4,11 @@ import type { DispatchHistory } from "../api/generated/DispatchHistory";
 import type { FlowView } from "../api/generated/FlowView";
 import type { NewIssueView } from "../api/generated/NewIssueView";
 import type { PlacedCard } from "../api/generated/PlacedCard";
+import type { PlanModel } from "../api/generated/PlanModel";
+import type { PlanPr } from "../api/generated/PlanPr";
+import type { SplitPlan } from "../api/generated/SplitPlan";
 import type { UsageStats } from "../api/generated/UsageStats";
+import served from "../api/fixtures/board-layouts.json";
 
 export function card(overrides: Partial<PlacedCard> = {}): PlacedCard {
   return {
@@ -142,14 +146,10 @@ export function usageStats(overrides: Partial<UsageStats> = {}): UsageStats {
 export function boardLayouts(overrides: Partial<BoardLayouts> = {}): BoardLayouts {
   return {
     version: 1,
-    defaultPreset: "stacked-dispatch",
-    maxBytes: 262144,
+    defaultPreset: served.defaultPreset,
+    maxBytes: served.maxBytes,
     buckets: [],
-    presets: [
-      { id: "stacked-dispatch", name: "Stacked Dispatch", builtin: true, bucket: null, layout: null, updatedAt: null },
-      { id: "classic-3-column", name: "Classic 3-Column", builtin: true, bucket: null, layout: null, updatedAt: null },
-      { id: "split-triage", name: "Split Triage", builtin: true, bucket: null, layout: null, updatedAt: null },
-    ],
+    presets: structuredClone(served.presets),
     discarded: [],
     ...overrides,
   };
@@ -205,6 +205,53 @@ export function newIssue(id: string, repo = "acme/widgets", number = 21, overrid
     reason: "unchecked",
     why: "Not checked on GitHub yet, and nothing on the board covers it.",
     route: null,
+    ...overrides,
+  };
+}
+
+export function planModel(overrides: Partial<PlanModel> = {}): PlanModel {
+  return { state: "planned", model: "opus", effort: "high", instance: "claude", pool: null, source: "default", detail: null, fallback: null, warning: null, ...overrides };
+}
+
+export function splitPlan(overrides: Partial<SplitPlan> = {}): SplitPlan {
+  const pr = (n: number, title: string, extra: Partial<PlanPr> = {}): PlanPr => ({
+    n,
+    title,
+    branch: `feat/12-part-${n}`,
+    scope: `Scope of part ${n}`,
+    acceptance: `Part ${n} passes its tests`,
+    subIssue: null,
+    dependsOn: [],
+    profile: null,
+    worker: planModel(),
+    reviewer: planModel({ model: "sol", instance: "codex", effort: null }),
+    review: "review-loop",
+    passes: [],
+    publishing: [],
+    differs: [],
+    ...extra,
+  });
+  return {
+    id: "p7",
+    ticket: "th-12",
+    label: "widgets#12",
+    issue: "acme/widgets#12",
+    at: "2026-12-01T10:00:00Z",
+    atLocal: "2026-12-01 03:00",
+    prs: [
+      pr(1, "Store the plan", { profile: { name: "backend", source: "named for this PR" }, worker: planModel({ source: "profile backend (named for this PR)" }), differs: ["worker"] }),
+      pr(2, "Show the plan", { dependsOn: ["PR 1"], worker: planModel({ pool: "fleet", model: null, effort: null, instance: null, source: "repo setting (.inspan.json)", detail: "mixed pool: one member picked at launch" }), differs: ["worker"] }),
+    ],
+    lead: planModel({ state: "running", source: "user setting", effort: "xhigh" }),
+    worker: null,
+    reviewer: planModel({ model: "sol", instance: "codex", effort: null, source: "repo setting (.inspan.json)" }),
+    settings: [
+      { label: "Tracker", value: "github-issues", how: "explicit" },
+      { label: "Merge method", value: "rebase", how: "inferred" },
+    ],
+    approval: ["starts PR 1 of 2: Store the plan"],
+    warnings: [],
+    launches: [],
     ...overrides,
   };
 }

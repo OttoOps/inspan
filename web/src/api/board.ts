@@ -1,6 +1,7 @@
 import type { BoardState } from "./generated/BoardState";
 import type { BulkFlowArgs } from "./generated/BulkFlowArgs";
 import type { BulkFlowResponse } from "./generated/BulkFlowResponse";
+import type { SplitPlan } from "./generated/SplitPlan";
 import type { ContextBody } from "./generated/ContextBody";
 import type { ContextDeleted } from "./generated/ContextDeleted";
 import type { ContextSaved } from "./generated/ContextSaved";
@@ -50,6 +51,7 @@ export function cardMovedNote(was: Pick<PlacedCard, "id" | "at" | "ticket" | "to
 export interface CardMessage {
   body: string;
   from?: string;
+  planText?: string;
 }
 
 export interface CardContext {
@@ -376,6 +378,7 @@ export interface BoardApi {
   wakeCard(card: PlacedCard): Promise<{ woke?: boolean }>;
   message(handle: string, options?: RequestOptions): Promise<CardMessage>;
   cardContext(id: string, options?: RequestOptions): Promise<CardContext>;
+  plan(id: string, options?: RequestOptions): Promise<SplitPlan>;
   openLink(link: string): Promise<{ opened?: boolean }>;
   pauseLink(thread: string, paused: boolean): Promise<unknown>;
   closeTicket(thread: string): Promise<unknown>;
@@ -417,7 +420,7 @@ export interface BoardApi {
   clearTypesafeKey(): Promise<TypesafeKeyStatus>;
   testTypesafeKey(): Promise<TypesafeKeyTest>;
   unridden(options?: RequestOptions): Promise<UnriddenStatus>;
-  installUnridden(model: string): Promise<UnriddenStatus>;
+  installUnridden(model: string, quant?: string): Promise<UnriddenStatus>;
   cancelUnridden(job: string): Promise<UnriddenStatus>;
   activateUnridden(model: string): Promise<UnriddenStatus>;
   removeUnriddenModel(model: string): Promise<UnriddenStatus>;
@@ -457,6 +460,7 @@ export function createBoardApi(http: HttpClient): BoardApi {
     wakeCard: (card) => http.request<{ woke?: boolean }>("POST", cardPath(card.id, "wake"), { body: { at: card.at, token: card.token }, signal: AbortSignal.timeout(SNOOZE_TIMEOUT_MS) }),
     message: (handle, options) => http.get<CardMessage>(`/api/msg/${encodeURIComponent(handle)}`, options),
     cardContext: (id, options) => http.get<CardContext>(`/api/cards/${encodeURIComponent(id)}/context`, options),
+    plan: (id, options) => http.get<SplitPlan>(`/api/plans/${encodeURIComponent(id)}`, options),
     openLink: (link) => http.request("POST", "/api/open", { body: { link }, signal: AbortSignal.timeout(OPEN_TIMEOUT_MS) }),
     pauseLink: (thread, paused) => http.request("POST", `/api/links/${encodeURIComponent(thread)}/${paused ? "pause" : "resume"}`, { body: {} }),
     closeTicket: (thread) => http.request("POST", `/api/tickets/${encodeURIComponent(thread)}/close`, { body: {} }),
@@ -499,7 +503,7 @@ export function createBoardApi(http: HttpClient): BoardApi {
     clearTypesafeKey: () => http.request<TypesafeKeyStatus>("DELETE", "/api/settings/typesafe-key"),
     testTypesafeKey: () => http.request<TypesafeKeyTest>("POST", "/api/settings/typesafe-key/test"),
     unridden: (options) => http.get<UnriddenStatus>("/api/settings/unridden", options),
-    installUnridden: (model) => http.request<UnriddenStatus>("POST", "/api/settings/unridden/install", { body: { model } }),
+    installUnridden: (model, quant) => http.request<UnriddenStatus>("POST", "/api/settings/unridden/install", { body: { model, quant } }),
     cancelUnridden: (job) => http.request<UnriddenStatus>("POST", "/api/settings/unridden/cancel", { body: { job } }),
     activateUnridden: (model) => http.request<UnriddenStatus>("PUT", "/api/settings/unridden/active", { body: { model } }),
     removeUnriddenModel: (model) => http.request<UnriddenStatus>("DELETE", `/api/settings/unridden/models/${encodeURIComponent(model)}`),

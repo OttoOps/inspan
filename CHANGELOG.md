@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.113.0](https://github.com/OttoOps/inspan/compare/v0.112.0...v0.113.0) - 2026-12-19
+
+### Added
+
+- show the split plan on the board
+- resolve and store a ticket's split plan
+
+### Fixed
+
+- show ignored config warnings in the plan
+- set blind in map refresh test graph
+
+### Other
+
+- cover moved-plan owner and linked profile
+- keep the fake T3 server's owner lock
+- drive voice rejections through the router
+- cover user config and repeated warnings
+- describe wf.split and the board's plan
+- *(skills)* resolve and report the split plan
+
 ## [0.112.0](https://github.com/OttoOps/inspan/compare/v0.111.0...v0.112.0) - 2026-12-19
 
 ### Added

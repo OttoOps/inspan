@@ -134,6 +134,8 @@ parent and a child, and the service keeps every link and message in its store.
   returns `profile` on its `parent` and on each child, `null` when unset, and
   the board's `/api/state` returns it on each ticket, worker and pending
   launch that has one.
+- `wf.openChild` takes `plan`, a [`wf.split`](#wfsplit) id, for a worker
+  that builds one of that plan's PRs, with `part` set to its `n/N`.
 - `wf.openChild` also takes `pr: { format?, sections?, passes?, mergeOnly?, method? }`,
   the PR description format a worker's [`wf.pr`](#wfpr) `opened` event is
   checked against. It is stored on the child's link when the child joins.
@@ -141,7 +143,7 @@ parent and a child, and the service keeps every link and message in its store.
   brief may give it with no `format`. With it,
   the service merges the PR on the board's answer to its merge card
   ([The board's merge answer](#the-boards-merge-answer)).
-- `wf.send({kind, body, ask?, cause?, gate?, wake?, options?, readyAt?, readyWhen?})`, kinds `note | event | gate |
+- `wf.send({kind, body, ask?, cause?, gate?, wake?, options?, readyAt?, readyWhen?, plan?})`, kinds `note | event | gate |
   blocker | report | handoff | closed`, to the caller's parent. Returns
   `{handle, delivery}`: `noted`, `sent`, `queued` (the parent is mid-turn, or
   delivery failed; the watcher retries), or `board` when the parent is the
@@ -159,6 +161,12 @@ parent and a child, and the service keeps every link and message in its store.
   board card's buttons in place of the ones parsed from the body. The limits
   and the parsing rules are in [Reply buttons](board.md#reply-buttons). A bad
   entry fails the send. A thread parent gets only the body.
+- `plan`, on a `gate` only, is a plan id from [`wf.split`](#wfsplit) that
+  this ticket made. It binds the plan to the gate: the board shows it in the
+  card's Full message and in the ticket's drawer, and a thread parent gets
+  it written out under the body. A later message from the thread does not
+  change it. Any other kind, an unknown id, or another ticket's plan fails
+  the send.
 - `ask`, on a `blocker` only, is the decision as one question of 1 to 300
   characters on one line, with the choices named. inspan stores and sends
   the blocker with `**ACTION NEEDED:** <ask>` as its first line, then a
@@ -672,6 +680,143 @@ async () => {
   return wf.picked({ pick: p.pick, thread: r.threadId });
 }
 ```
+
+### wf.split
+
+`wf.split({ prs, settings, approval, repo? })` resolves a ticket's PR split
+for its approval gate and stores it as a plan. Every model and setting comes
+from the workflow data, the same that `wf.slot` resolves, and no pool
+member is picked.
+
+- `prs` lists 1 to 20 PRs in merge order, each `{ title, branch, scope,
+  acceptance, subIssue?, dependsOn?, profile?, files?, passes? }`. `profile`
+  names the PR's [work profile](config.md#work-profiles), else the ticket's
+  link profile or a route that `files` matches applies. An unknown profile
+  is dropped: the PR takes the ticket's link profile, a route that `files`
+  matches, or the base slots, as if it named none, and a warning names which
+  it took. `profiles` returns that same profile, so the launch resolves as
+  the plan did. `files` also filters the
+  delivery stages. `passes` is the PR's own `Passes:` line.
+- `settings` takes `tracker`, `mergeMethod`, `checks` and `commits`, and
+  optionally `prFormat`, `identity` and `inProgressLabel`. Each is a string,
+  or `{ value, inferred: true }` for one the ticket inferred.
+- `approval` lists what approval writes or starts. The plan adds the first
+  launch, `starts PR 1 of N: <title>`.
+
+It returns `{ id, markdown, profiles }`. Pass `id` as `plan` on the
+approval gate's `wf.send`, show `markdown` in the thread, and launch PR n
+with `profiles[n - 1]`, its resolved work profile or `null`. A plan whose
+result would pass 16,000 bytes of JSON fails: shorten the scopes and
+acceptance checks. The stored plan, read at `GET /api/plans/<id>`, holds:
+
+- `prs`, numbered in merge order, each with its planned `worker` and
+  `reviewer`, `review` skill, `passes`, publishing passes, and `differs`,
+  which names what is not the same for every PR.
+- `lead`, the ticket's own running model, effort and instance, read from T3.
+  Its `source` is what the board launched it with (`board setting`, a repo
+  or user setting, or the one-off request), recorded under the launch's id
+  so a launch the board recovers keeps it, or says that inspan has no
+  launch record for the ticket. When the ticket's model is a list, `detail`
+  names the entries the launch skipped and why. `fallback` names a
+  difference between that launch and what the thread runs now.
+- `worker` and `reviewer`, set when every PR shares them, else `null`.
+- Each model's `state` (`running`, `planned`, `deferred`, `unavailable` or
+  `none`), `model`, `effort`, `instance`, exact `pool`, and `source`: what
+  selected it, such as `one-off request (this launch only)`,
+  `profile docs (named for this PR)`, `repo setting (.inspan.json)`,
+  `user setting` or `default`. `fallback` says why a choice was not
+  applied, `warning` flags a reviewer that may share the worker's model
+  family, and `detail` says who picks a deferred choice and when: the
+  review skill's own default, or a reviewer list that waits for the
+  worker's model family.
+- `settings`, labeled lines in a fixed order: Tracker, Merge method,
+  Delivery and gates, Checks, Passes, Review, Commits, then PR format,
+  Identity and In-progress label when given. `how` is `explicit`,
+  `inferred`, `default`, or the workflow config layer it came from. Passes
+  and Review come from each PR's work profile and say `differs by PR` when
+  the PRs do not share them. Delivery and gates names each stage's scope,
+  gate and watch, a stage skill that is not installed, and for a stage with
+  a `paths` filter, the PRs whose `files` match it.
+- A worker with no model set is planned on the ticket's own configured
+  model and instance, which the ticket passes at launch, and the plan says
+  so. So is a worker whose
+  model inspan cannot match to one T3 offers, such as when T3's
+  capabilities cannot be read; its `fallback` says why. The reviewer is
+  resolved as the worker will resolve it: against the worker's model family
+  and instance. When the worker's instance is not known before launch, as
+  in a pool, the reviewer's account is left to the review, unless the
+  reviewer names its own: a `provider` that is an instance ID, or a driver
+  with one account that offers the model. When a mixed
+  pool hides the worker's model family, the reviewer's `detail` says the
+  worker resolves its review again on the account inspan picks. Publishing
+  passes resolve on the worker's account too, and a skill not installed on
+  the ticket's account is named as such when the worker's account is not
+  known yet. The default review skill missing from the ticket's account
+  is deferred to that worker the same way, also under a work profile that
+  sets only review arguments. A reviewer whose model inspan
+  cannot match to one T3 offers is `unavailable`, with the reason. With no
+  reviewer model and `review-loop` as the review skill, review arguments
+  that name `model=` (and `provider=`, `effort=`) plan the reviewer from
+  them, with `review arguments (...)` as
+  its source, and a `provider=` there keeps its account for a pooled
+  worker. As in the review skill, `focus=` takes the rest of its line, and
+  `provider=` with no `model=` is `unavailable` as a config error. Other
+  arguments, and any arguments of another review skill, are named on the
+  deferred default.
+- The running lead names the instance its current run ran on when T3
+  reports one other than the thread's configured instance, and its
+  `fallback` names both.
+- `approval`, `warnings`, and `launches`. `warnings` names each config file the slots ignored (`config problem (ignored): ...`), so a fallback it caused is not read as a clean default, and each work profile that was dropped, with the profile or base slots the PR took in its place.
+
+Launch PR n's worker with `wf.openChild({ ..., part: "n/N", plan: id })`.
+`plan` ties the launch to PR n of that plan, so a later plan, or another
+PR of this one, cannot claim it. It also records the worker list's choice
+and skipped entries from this thread's last `wf.slot("models")` lookup for
+PR n's profile (with none, it resolves them then, with the plan's `repo`),
+and the run `t3_thread_launch` returns when the launch runs inside
+`execute`, even when the worker joins first. `wf.openChild` fails for a plan of
+another ticket, a role other than `worker`, or a `part` that is not
+`n/N` for that plan.
+
+`wf.split.launched({ plan, pr, thread, pick? })` checks a launched worker
+against the plan. It reads the thread's model, effort, instance and branch
+from T3, the model and instance of its launch run (the run
+`t3_thread_launch` returned; for a launch with none recorded, the thread's
+`activeRunId`, else `latestRunId`), and the pool pick (`pick`, else the one recorded for the thread)
+with its reason and every member it skipped, such as one held at its
+reserve. It stores the launch on the plan, where the board shows it under
+its PR, and returns `{ differences, asPlanned, verified, line }`. `differences` names
+each way the launch differs from the plan or from its pick (instance,
+model, effort, branch, and a launch run that executed another model or
+ran on another instance than the thread is configured for), and an effort
+or instance the plan or pick sets but T3 did not report. The pick's effort
+is the one recorded when inspan picked it, provider default included, so
+a thread that sets an effort on a provider-default pick differs.
+`verified` is false until T3 reports the model the launch run executed,
+or when that run is no longer among the thread's five most recent,
+and a note then marks the reading unverified; once it is verified, a note
+says the effort is the configured one, as T3 reports no run's effort.
+Notes also repeat the planned worker's `fallback`, and name the worker
+list's choice and skipped entries recorded at launch when it differs from
+the plan's. A date-stamped snapshot of the planned model (`-YYYYMMDD` or
+`-YYYY-MM-DD`, a real calendar date) counts as the same model. `line` is a one-line report for
+the thread and the board.
+Both name accounts and instances: keep them out of issue and PR comments.
+
+It fails, and stores nothing, for a plan of another ticket, a PR number
+outside the plan, a thread this ticket did not launch, a thread not opened
+with this `plan` for this PR, a pick not bound to the thread (report it
+with `wf.picked` first), and a thread T3 reports no model for yet. A
+thread is known once `t3_thread_launch` with its brief runs inside
+`execute`, or once it joins. A second report for the same PR and thread
+replaces the first. It keeps the time of the first identical reading, and
+the first reading as a note when a later one differs.
+
+The board serves the plan at `GET /api/plans/<id>`, redacted as its
+state is. `GET /api/msg/<handle>` adds `planText`, the plan text appended to
+that message, only for a gate sent with `plan` to a thread parent. The
+board's answer to a card that shows a plan names it, as in `(its card shows
+**Split plan p3**)`.
 
 ### wf.pr
 

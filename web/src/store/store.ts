@@ -55,6 +55,7 @@ import type { UnriddenStatus } from "../api/generated/UnriddenStatus";
 import type { UnriddenTest } from "../api/generated/UnriddenTest";
 import type { UnriddenWorker } from "../api/generated/UnriddenWorker";
 import type { PlacedCard } from "../api/generated/PlacedCard";
+import type { SplitPlan } from "../api/generated/SplitPlan";
 import type { UpdateStarted } from "../api/generated/UpdateStarted";
 import type { UsageStats } from "../api/generated/UsageStats";
 import type { VoiceStatus } from "../api/generated/VoiceStatus";
@@ -329,6 +330,7 @@ export interface BoardStore {
   openThread(href: string): boolean;
   readMessage(handle: string): Promise<CardMessage>;
   readCardContext(id: string): Promise<CardContext | null>;
+  readPlan(id: string): Promise<SplitPlan>;
   ticketAction(action: TicketAction): Promise<LaunchReply | null>;
   issueAction(action: IssueAction): Promise<void>;
   archiveAction(action: ArchiveAction): Promise<unknown>;
@@ -363,7 +365,7 @@ export interface SettingsApi extends Pick<BoardApi, "putRepoModel" | "clearRepoM
   clearTypesafeKey(): Promise<TypesafeKeyStatus>;
   testTypesafeKey(): Promise<TypesafeKeyTest>;
   unridden(signal?: AbortSignal): Promise<UnriddenStatus>;
-  installUnridden(model: string): Promise<UnriddenStatus>;
+  installUnridden(model: string, quant?: string): Promise<UnriddenStatus>;
   cancelUnridden(job: string): Promise<UnriddenStatus>;
   activateUnridden(model: string): Promise<UnriddenStatus>;
   removeUnriddenModel(model: string): Promise<UnriddenStatus>;
@@ -1234,6 +1236,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       return true;
     },
     readMessage: (handle) => read(() => options.api.message(handle)),
+    readPlan: (id) => read(() => options.api.plan(id)),
     putContext: (id, body) => read(() => options.api.putContext(id, body)),
     deleteContext: (id) => read(() => options.api.deleteContext(id)),
     ticketAction: (a) =>
@@ -1308,7 +1311,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       clearTypesafeKey: () => owner(() => options.api.clearTypesafeKey()),
       testTypesafeKey: () => owner(() => options.api.testTypesafeKey()),
       unridden: (signal) => owner(() => options.api.unridden(signalOf(signal))),
-      installUnridden: (model) => owner(() => options.api.installUnridden(model)),
+      installUnridden: (model, quant) => owner(() => options.api.installUnridden(model, quant)),
       cancelUnridden: (job) => owner(() => options.api.cancelUnridden(job)),
       activateUnridden: (model) => owner(() => options.api.activateUnridden(model)),
       removeUnriddenModel: (model) => owner(() => options.api.removeUnriddenModel(model)),

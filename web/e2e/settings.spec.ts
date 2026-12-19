@@ -657,9 +657,7 @@ test("goes from Off to a tested, ready local model without a terminal", async ({
     hosted.push(route.request().url());
     return route.fulfill({ status: 500, json: { error: "unexpected" } });
   });
-  const small = {
-    id: "e4b",
-    name: "Gemma 4 E4B",
+  const ud = {
     file: "e4b.gguf",
     shards: [],
     size: 5_126_306_944,
@@ -667,16 +665,24 @@ test("goes from Off to a tested, ready local model without a terminal", async ({
     license: "Apache-2.0",
     source: "https://models.example/e4b.gguf",
     sha256: "a".repeat(64),
-    hardware: "The smaller, faster option.",
     memory: null,
     refused: null,
     downloads: [{ id: "model-e4b", url: "https://models.example/e4b.gguf", size: 5_126_306_944, license: "Apache-2.0" }],
+  };
+  const small = {
+    id: "e4b",
+    name: "Gemma 4 E4B",
+    quant: "ud-q4-k-xl",
+    recommended: "ud-q4-k-xl",
+    quants: [{ id: "ud-q4-k-xl", name: "UD-Q4_K_XL", ...ud, runs: true, installed: false }],
+    ...ud,
+    hardware: "The smaller, faster option.",
     installed: false,
     active: false,
   };
   const base = { machine: "acme-desktop", platform: "linux-x64", supported: true, refused: null, folder: "/srv/inspan/unridden", version: "0.4.0", flavor: "cpu", free: 100_000_000_000, memory: null, runtime: null, active: null, models: [small], job: null, removable: false, buildsRuntime: true };
   const done = { ...base, removable: true, buildsRuntime: false, runtime: { version: "0.4.0", flavor: "cpu" }, active: "e4b", models: [{ ...small, downloads: [], installed: true, active: true }] };
-  const job = { id: "j1", model: "e4b", stage: "downloading", artifact: "model-e4b", done: 2_565_000_000, total: 5_130_000_000, error: null, note: null };
+  const job = { id: "j1", model: "e4b", quant: "ud-q4-k-xl", stage: "downloading", artifact: "model-e4b", done: 2_565_000_000, total: 5_130_000_000, error: null, note: null };
   let polls = -1;
   let starts = -1;
   const worker = (state: string) => ({ state, reason: state === "unavailable" ? "Unridden is not installed" : null, model: "e4b", weights: "a".repeat(64), device: state === "ready" ? "cpu" : null, pid: state === "ready" ? 4242 : null, limits: null });

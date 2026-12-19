@@ -1035,7 +1035,7 @@ dependencies = [
 
 [[package]]
 name = "inspan"
-version = "0.112.0"
+version = "0.113.0"
 dependencies = [
  "anyhow",
  "arbitrary",
@@ -1077,6 +1077,7 @@ dependencies = [
  "tokio",
  "tokio-tungstenite 0.30.0",
  "toml_edit",
+ "tower",
  "tracing",
  "tracing-subscriber",
  "ts-rs",

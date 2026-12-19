@@ -207,50 +207,22 @@ impl Srv {
         (code, serde_json::from_str(&text).unwrap_or(json!({"raw": text})))
     }
 
-    async fn voice_post_expect_reject(&self, path: &str, body_len: usize, sent: usize, csrf: bool) -> (u16, Value) {
-        use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+    async fn voice_post_to_router(&self, path: &str, body: Vec<u8>, csrf: bool) -> (u16, Value) {
+        use tower::ServiceExt;
         let host = self.base.strip_prefix("http://").unwrap();
-        let mut s = tokio::net::TcpStream::connect(host).await.unwrap();
-        let csrf_hdr = if csrf { format!("X-Inspan-CSRF: {}\r\n", self.csrf()) } else { String::new() };
-        let req = format!(
-            "POST {path} HTTP/1.1\r\nHost: {host}\r\n{csrf_hdr}Content-Length: {body_len}\r\n\
-             Expect: 100-continue\r\nConnection: close\r\n\r\n"
-        );
-        s.write_all(req.as_bytes()).await.unwrap();
-        let (read_half, mut write_half) = s.into_split();
-        let mut reader = BufReader::new(read_half);
-        let mut status_line = String::new();
-        reader.read_line(&mut status_line).await.unwrap();
-        let writer = if status_line.contains(" 100 ") {
-            let mut blank = String::new();
-            reader.read_line(&mut blank).await.unwrap();
-            let handle = tokio::spawn(async move {
-                let chunk = vec![0u8; 64 * 1024];
-                let mut left = sent;
-                while left > 0 {
-                    let n = left.min(chunk.len());
-                    if write_half.write_all(&chunk[..n]).await.is_err() {
-                        break;
-                    }
-                    left -= n;
-                }
-            });
-            status_line.clear();
-            reader.read_line(&mut status_line).await.unwrap();
-            Some(handle)
-        } else {
-            None
-        };
-        let mut rest = String::new();
-        let _ = reader.read_to_string(&mut rest).await;
-        if let Some(handle) = writer {
-            handle.abort();
+        let port = host.rsplit_once(':').unwrap().1.parse().unwrap();
+        let mut req = axum::http::Request::post(path).header("host", host);
+        if csrf {
+            req = req.header("X-Inspan-CSRF", self.csrf());
         }
-        let raw = format!("{status_line}{rest}");
-        no_bearer(&raw);
-        let Some((_, body)) = raw.split_once("\r\n\r\n") else { panic!("no HTTP response headers in {raw:?}") };
-        let code: u16 = status_line.split_whitespace().nth(1).unwrap().parse().unwrap();
-        (code, serde_json::from_str(body).unwrap_or(json!({"raw": body})))
+        let router = inspan::server::router(self.h.app.clone(), port);
+        let resp = router.oneshot(req.body(axum::body::Body::from(body)).unwrap()).await.unwrap();
+        let code = resp.status().as_u16();
+        no_bearer(&format!("{:?}", resp.headers()));
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+        let text = String::from_utf8(bytes.to_vec()).unwrap();
+        no_bearer(&text);
+        (code, serde_json::from_str(&text).unwrap_or(json!({"raw": text})))
     }
 
     async fn stream_ticket(&self) -> String {
@@ -521,14 +493,13 @@ async fn one_shot_transcribe_takes_a_body_over_two_mib() {
     let (s, v) = board_with_voice(Some(ready()), &[TOKEN]).await;
     let audio = pcm(json!({"language": "en"}), 750_000);
     assert!(audio.len() > 2 * 1024 * 1024);
-    let (code, body) = s.voice_post_expect_reject("/api/voice/transcribe", audio.len(), audio.len(), false).await;
+    let (code, body) = s.voice_post_to_router("/api/voice/transcribe", audio.clone(), false).await;
     assert_eq!(code, 403, "{body}");
     let (code, body) = s.voice_post("/api/voice/transcribe", audio.clone(), true).await;
     assert_eq!((code, body), (200, json!({"text": "3000000 audio bytes"})));
     assert_eq!(v.lock().unwrap().transcribed, vec![audio.len()]);
 
-    let (code, _) =
-        s.voice_post_expect_reject("/api/voice/transcribe", 21 * 1024 * 1024, 20 * 1024 * 1024 + 1, true).await;
+    let (code, _) = s.voice_post_to_router("/api/voice/transcribe", vec![0u8; 21 * 1024 * 1024], true).await;
     assert_eq!(code, 413);
     let (code, body) = s.voice_post("/api/voice/transcribe", pcm(json!({"busy": true}), 10), true).await;
     assert_eq!(code, 422, "{body}");

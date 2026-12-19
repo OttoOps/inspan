@@ -12,11 +12,13 @@ import {
   DEFAULT_SOURCE,
   presetIdFor,
   readCache,
+  readKept,
   readLayout,
   serializeLayout,
   serverSource,
   stableKey,
   writeCache,
+  writeKept,
   type LayoutSource,
 } from "./document";
 import type { BuiltinPreset } from "./presets";
@@ -64,6 +66,14 @@ function customPresets(data: unknown): LayoutPreset[] {
   return Array.isArray(presets) ? (presets as LayoutPreset[]).filter((p) => !p.builtin) : [];
 }
 
+const spares = new WeakMap<object, Map<string, string>>();
+
+function spareFor(owner: object): Map<string, string> {
+  let spare = spares.get(owner);
+  if (!spare) spares.set(owner, (spare = new Map()));
+  return spare;
+}
+
 function groupSizes(dock: DockviewApi): string {
   return dock.groups.map((group) => `${group.id}:${group.width}x${group.height}`).join(" ");
 }
@@ -82,6 +92,9 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
   const loading = useRef(false);
   const pendingSize = useRef<BuiltinPreset["arrangement"] | null>(null);
   const fitter = useRef<BuiltinPreset["arrangement"] | null>(null);
+  const own = useRef<JsonValue | null>(null);
+  const paused = useRef<{ fit: BuiltinPreset["arrangement"] | null; saves: number } | null>(null);
+  const spare = spareFor(store);
   const [active, setActive] = useState(DEFAULT_PRESET);
   const activeRef = useRef(DEFAULT_PRESET);
   const [error, setError] = useState<string | null>(null);
@@ -93,6 +106,7 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
   customRef.current = custom;
 
   const builtin = useCallback((id: string) => builtins.find((b) => b.id === id) ?? null, [builtins]);
+  const baseOf = useCallback((id: string) => customRef.current.find((p) => p.id === id)?.layout ?? null, []);
   const fallback = builtins.find((b) => b.id === DEFAULT_PRESET) ?? builtins[0];
 
   const markActive = useCallback((id: string) => {
@@ -137,6 +151,7 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
         }
         const preset = loaded ? null : ((source.layout === null ? builtin(source.preset) : null) ?? fallback);
         fitter.current = null;
+        paused.current = null;
         if (loaded && doc) {
           const hidden = new Set(doc.inspan.hidden);
           for (const id of baseIds) if (!hidden.has(id) && !dock.getPanel(id)) controller.show(id);
@@ -147,6 +162,7 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
           fitter.current = preset.arrangement.fit ? preset.arrangement : null;
         }
         markActive(loaded ? source.preset : (preset?.id ?? DEFAULT_PRESET));
+        own.current = loaded && stableKey(source.layout) !== stableKey(baseOf(source.preset)) ? source.layout : null;
         applied.current = stableKey(source);
       } finally {
         loading.current = false;
@@ -154,7 +170,7 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
       controller.syncHeaders();
       requestAnimationFrame(() => settleNow(dock));
     },
-    [controller, ids, baseIds, panes, builtin, fallback, markActive, settleNow],
+    [controller, ids, baseIds, panes, builtin, baseOf, fallback, markActive, settleNow],
   );
 
   const send = useCallback(
@@ -184,6 +200,7 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
       dirty.current = true;
       fitter.current = null;
       const source = { preset: activeRef.current, layout: current(dock) };
+      own.current = source.layout;
       applied.current = stableKey(source);
       send(source, source.layout);
     },
@@ -251,15 +268,20 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
   }, [data, bucket, storage, load, queue]);
 
   const choose = useCallback(
-    (id: string) => {
+    (id: string, fresh = false) => {
       const preset = customRef.current.find((p) => p.id === id);
       if (!preset && !builtin(id)) return;
+      const from = activeRef.current;
+      if (from !== id && own.current !== null) writeKept(storage, spare, bucket, from, baseOf(from), own.current);
+      const base = preset ? preset.layout : null;
+      if (fresh) writeKept(storage, spare, bucket, id, base, null);
+      const kept = fresh ? null : readKept(storage, spare, bucket, id, base);
       dirty.current = true;
-      const resolved = { preset: id, layout: preset ? preset.layout : null };
+      const resolved = { preset: id, layout: kept ?? base };
       load(resolved);
-      send(resolved, null);
+      send(resolved, kept);
     },
-    [builtin, load, send],
+    [builtin, baseOf, load, send, storage, spare, bucket],
   );
 
   const savePreset = useCallback(
@@ -273,20 +295,30 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
       const layout = current(dock);
       const submitted = queue.writes(bucket);
       const chosen = activeRef.current;
+      const pause = (paused.current ??= { fit: fitter.current, saves: 0 });
+      pause.saves += 1;
       fitter.current = null;
       try {
         await store.layoutClient.savePreset(id, { name: trimmed, layout });
       } catch (e) {
+        if ((pause.saves -= 1) === 0 && paused.current === pause) {
+          paused.current = null;
+          if (api.current === dock && activeRef.current === chosen && queue.writes(bucket) === submitted) fitter.current = pause.fit;
+        }
         return message(e);
       }
+      if ((pause.saves -= 1) === 0 && paused.current === pause) paused.current = null;
       const mounted = api.current === dock;
       if (mounted && activeRef.current !== chosen) {
         void store.refreshLayouts();
         return null;
       }
       if (mounted) markActive(id);
+      writeKept(storage, spare, bucket, id, layout, null);
+      if (chosen !== id) writeKept(storage, spare, bucket, chosen, null, null);
       if (queue.writes(bucket) === submitted) {
         if (mounted) {
+          own.current = null;
           dirty.current = true;
           applied.current = stableKey({ preset: id, layout: null });
         }
@@ -297,7 +329,7 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
       void store.refreshLayouts();
       return null;
     },
-    [current, store, markActive, queue, bucket, send, persist],
+    [current, store, markActive, queue, bucket, send, persist, storage, spare],
   );
 
   const toggle = useCallback(
@@ -309,13 +341,22 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
     [controller, persist],
   );
 
-  const presets = useMemo<PresetChoice[]>(
-    () => [
-      ...builtins.map((b) => ({ id: b.id, name: b.name, builtin: true })),
-      ...custom.map((p) => ({ id: p.id, name: p.name, builtin: false })),
-    ],
-    [builtins, custom],
-  );
+  const presets = useMemo<PresetChoice[]>(() => {
+    const shown = (name: string) => name.trim().replace(/\s+/g, " ").toLowerCase();
+    const taken = new Set([...builtins, ...custom].map((p) => shown(p.name)));
+    const listed = new Set(builtins.map((b) => shown(b.name)));
+    const label = (name: string) => {
+      let out = name.trim().replace(/\s+/g, " ");
+      if (listed.has(shown(out))) {
+        out = `${out} (saved)`;
+        while (taken.has(shown(out))) out = `${out} (saved)`;
+        taken.add(shown(out));
+      }
+      listed.add(shown(out));
+      return out;
+    };
+    return [...builtins.map((b) => ({ id: b.id, name: b.name, builtin: true })), ...custom.map((p) => ({ id: p.id, name: label(p.name), builtin: false }))];
+  }, [builtins, custom]);
 
   return {
     onReady,
@@ -327,7 +368,7 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
     presets,
     active,
     apply: choose,
-    reset: () => choose(activeRef.current),
+    reset: () => choose(activeRef.current, true),
     savePreset,
     toggle,
     error,

@@ -15,6 +15,9 @@ use crate::report_state::{ReportGithub, ReportRead, ReportState};
 use crate::tokens::RunTokens;
 use crate::usage::ApiCall;
 
+const KEEP_SPLIT_PLANS: i64 = 2000;
+const MAX_PLAN_MESSAGES: usize = 32;
+
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS kv (
   ns TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, updated_at TEXT NOT NULL,
@@ -146,6 +149,11 @@ CREATE TABLE IF NOT EXISTS jira_search_answers (
   site TEXT NOT NULL, key TEXT NOT NULL, at INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (site, key));
 CREATE TABLE IF NOT EXISTS jira_cloud_ids (site TEXT PRIMARY KEY, cloud_id TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS map_refresh (run_seq INTEGER PRIMARY KEY, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS split_plans (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT, ticket TEXT NOT NULL, at TEXT NOT NULL, data TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS split_plans_ticket ON split_plans (ticket, seq);
+CREATE TABLE IF NOT EXISTS ticket_launches (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT, launch TEXT NOT NULL UNIQUE, data TEXT NOT NULL);
 "#;
 
 fn ensure_not_joined(c: &Connection, parent: &str, label: &str) -> Result<()> {
@@ -1133,6 +1141,8 @@ pub struct PrSeen {
 }
 
 const MERGES_BACKFILLED: &str = "merges_seen_backfilled";
+const BUILTIN_PRESETS_SEEN: &str = "board_layouts_builtins";
+const BUILTIN_PRESETS_BEFORE_GLANCE: &str = "stacked-dispatch,classic-3-column,split-triage";
 pub const HISTORY_SINCE: &str = "history_since";
 const HISTORY_CHECKED: &str = "history_checked";
 const HISTORY_LOST: &str = "history_lost";
@@ -1321,6 +1331,12 @@ pub struct PickRecord {
     pub moved_from: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tags: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "recorded")]
+    pub effort: Option<Option<String>>,
+}
+
+fn recorded<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Option<Option<String>>, D::Error> {
+    Option::<String>::deserialize(d).map(Some)
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -1837,7 +1853,67 @@ impl Store {
              WHERE json_extract(data, '$.launchId') IS NULL",
             [LEGACY_LAUNCH_ID],
         )?;
+        Self::upgrade_builtin_preset_ids(conn)?;
         Self::upgrade_escalate_cards(conn)
+    }
+
+    fn upgrade_builtin_preset_ids(conn: &Connection) -> Result<()> {
+        use crate::board_layouts::{BUILTIN_PRESETS, DEFAULT_PRESET};
+        let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+        let seen: String = tx
+            .query_row("SELECT value FROM meta WHERE key = ?1", [BUILTIN_PRESETS_SEEN], |r| r.get(0))
+            .optional()?
+            .unwrap_or_else(|| BUILTIN_PRESETS_BEFORE_GLANCE.into());
+        let seen: Vec<&str> = seen.split(',').collect();
+        let used = |id: &str| -> rusqlite::Result<bool> {
+            tx.query_row(
+                "SELECT 1 FROM board_layouts WHERE (kind = 'preset' AND id = ?1)
+                   OR (kind = 'bucket' AND json_valid(data) AND json_extract(data, '$.preset') = ?1)",
+                [id],
+                |_| Ok(()),
+            )
+            .optional()
+            .map(|r| r.is_some())
+        };
+        let follow = |id: &str, to: &str, only: Option<&str>| {
+            tx.execute(
+                "UPDATE board_layouts SET data = json_set(data, '$.preset', ?2)
+                 WHERE kind = 'bucket' AND json_valid(data) AND json_extract(data, '$.preset') = ?1
+                   AND (?3 IS NULL OR id = ?3)",
+                params![id, to, only],
+            )
+        };
+        for (id, _) in BUILTIN_PRESETS {
+            let custom: Option<Option<String>> = tx
+                .query_row(
+                    "SELECT CASE WHEN json_valid(data) AND json_type(data, '$.bucket') = 'text'
+                                 THEN json_extract(data, '$.bucket') END
+                     FROM board_layouts WHERE kind = 'preset' AND id = ?1",
+                    [id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if let Some(only) = custom {
+                let mut to = format!("preset-{id}");
+                let mut n = 1;
+                while used(&to)? {
+                    n += 1;
+                    to = format!("preset-{id}-{n}");
+                }
+                tx.execute("UPDATE board_layouts SET id = ?2 WHERE kind = 'preset' AND id = ?1", params![id, to])?;
+                follow(id, &to, only.as_deref())?;
+            }
+            if !seen.contains(id) {
+                follow(id, DEFAULT_PRESET, None)?;
+            }
+        }
+        let all: Vec<&str> = BUILTIN_PRESETS.iter().map(|(id, _)| *id).collect();
+        tx.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            params![BUILTIN_PRESETS_SEEN, all.join(",")],
+        )?;
+        tx.commit()?;
+        Ok(())
     }
 
     fn backfill_merges_seen(conn: &Connection) -> Result<()> {
@@ -5148,6 +5224,25 @@ impl Store {
                 params![task_binding_key(old), task_binding_key(new)],
             )?;
         }
+        let plans: Vec<(i64, Value)> = read(
+            &tx,
+            "SELECT seq, data FROM split_plans WHERE ticket = ?1 OR EXISTS \
+             (SELECT 1 FROM json_each(data, '$.launches') WHERE json_extract(value, '$.thread') = ?1)",
+            [old],
+        )?;
+        for (seq, mut d) in plans {
+            if d["ticket"] == old {
+                d["ticket"] = Value::from(new);
+            }
+            for l in d["launches"].as_array_mut().into_iter().flatten().filter(|l| l["thread"] == old) {
+                l["thread"] = Value::from(new);
+                l["link"] = serde_json::json!(link.and_then(crate::split_plan::web_link));
+            }
+            tx.execute(
+                "UPDATE split_plans SET data = ?2, ticket = CASE WHEN ticket = ?3 THEN ?4 ELSE ticket END WHERE seq = ?1",
+                params![seq, d.to_string(), old, new],
+            )?;
+        }
         tx.execute(
             "UPDATE outbox SET to_id = ?2, to_binding = CASE WHEN ?3 THEN to_binding END, to_epoch = CASE WHEN ?3 THEN to_epoch END
              WHERE to_id = ?1 AND (?3 OR target_binding IS NULL)",
@@ -6316,6 +6411,127 @@ impl Store {
         )?;
         self.commit(tx)?;
         Ok(JiraApplied::Taken)
+    }
+
+    pub fn split_plan_add(&self, ticket: &str, at: &str, data: &Value) -> Result<i64> {
+        let data = serde_json::to_string(data)?;
+        self.with(|c| {
+            c.execute("INSERT INTO split_plans (ticket, at, data) VALUES (?1, ?2, ?3)", params![ticket, at, data])?;
+            let seq = c.last_insert_rowid();
+            c.execute(
+                "DELETE FROM split_plans WHERE seq <= ?1 \
+                 AND ticket NOT IN (SELECT child FROM links WHERE closed = 0)",
+                [seq - KEEP_SPLIT_PLANS],
+            )?;
+            Ok(seq)
+        })
+    }
+
+    pub fn ticket_launch_put(&self, launch: &str, data: &Value) -> Result<()> {
+        let data = serde_json::to_string(data)?;
+        self.with(|c| {
+            c.execute(
+                "INSERT INTO ticket_launches (launch, data) VALUES (?1, ?2) \
+                 ON CONFLICT (launch) DO UPDATE SET data = excluded.data",
+                params![launch, data],
+            )?;
+            c.execute(
+                "DELETE FROM ticket_launches WHERE seq <= (SELECT MAX(seq) FROM ticket_launches) - ?1 \
+                 AND launch NOT IN (SELECT json_extract(data, '$.launchId') FROM links \
+                 WHERE closed = 0 AND json_extract(data, '$.launchId') IS NOT NULL)",
+                [KEEP_SPLIT_PLANS],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn ticket_launch_get(&self, launch: &str) -> Result<Option<Value>> {
+        let raw: Option<String> = self.with(|c| {
+            c.query_row("SELECT data FROM ticket_launches WHERE launch = ?1", [launch], |r| r.get(0)).optional()
+        })?;
+        raw.map(|d| Ok(serde_json::from_str(&d)?)).transpose()
+    }
+
+    pub fn split_plan_get(&self, seq: i64) -> Result<Option<(String, Value)>> {
+        let row: Option<(String, String)> = self.with(|c| {
+            c.query_row("SELECT ticket, data FROM split_plans WHERE seq = ?1", [seq], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()
+        })?;
+        row.map(|(t, d)| Ok((t, serde_json::from_str(&d)?))).transpose()
+    }
+
+    pub fn split_plan_latest(&self, ticket: &str) -> Result<Option<(i64, Value)>> {
+        let row: Option<(i64, String)> = self.with(|c| {
+            c.query_row(
+                "SELECT seq, data FROM split_plans WHERE ticket = ?1 ORDER BY seq DESC LIMIT 1",
+                [ticket],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+        })?;
+        row.map(|(s, d)| Ok((s, serde_json::from_str(&d)?))).transpose()
+    }
+
+    pub fn split_plan_update(&self, seq: i64, change: impl FnOnce(&mut Value) -> Result<()>) -> Result<Value> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let raw: Option<String> =
+            tx.query_row("SELECT data FROM split_plans WHERE seq = ?1", [seq], |r| r.get(0)).optional()?;
+        let Some(raw) = raw else { bail!("no split plan p{seq}") };
+        let mut data: Value = serde_json::from_str(&raw)?;
+        change(&mut data)?;
+        tx.execute("UPDATE split_plans SET data = ?2 WHERE seq = ?1", params![seq, serde_json::to_string(&data)?])?;
+        self.commit(tx)?;
+        Ok(data)
+    }
+
+    pub fn split_plan_note_message(&self, seq: i64, handle: &str) -> Result<()> {
+        self.split_plan_update(seq, |d| {
+            let Some(o) = d.as_object_mut() else { bail!("split plan p{seq} is not an object") };
+            let list = o.entry("messages").or_insert_with(|| Value::Array(Vec::new()));
+            if let Some(a) = list.as_array_mut() {
+                a.push(Value::String(handle.to_string()));
+                let extra = a.len().saturating_sub(MAX_PLAN_MESSAGES);
+                a.drain(..extra);
+            }
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    pub fn split_plan_of_message(&self, handle: &str) -> Result<Option<i64>> {
+        self.with(|c| {
+            c.query_row(
+                "SELECT seq FROM split_plans WHERE EXISTS \
+                 (SELECT 1 FROM json_each(data, '$.messages') WHERE value = ?1) ORDER BY seq DESC LIMIT 1",
+                [handle],
+                |r| r.get(0),
+            )
+            .optional()
+        })
+    }
+
+    pub fn split_plan_note_run(&self, ticket: &str, launch: &str, run: &str) -> Result<bool> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let rows: Vec<(i64, String)> = {
+            let mut st = tx.prepare("SELECT seq, data FROM split_plans WHERE ticket = ?1 ORDER BY seq DESC")?;
+            st.query_map([ticket], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
+        };
+        for (seq, raw) in rows {
+            let mut data: Value = serde_json::from_str(&raw)?;
+            let Some(held) = data["reserved"]
+                .as_array_mut()
+                .and_then(|r| r.iter_mut().find(|x| x["launchId"] == launch && x["runId"].is_null()))
+            else {
+                continue;
+            };
+            held["runId"] = Value::String(run.to_string());
+            tx.execute("UPDATE split_plans SET data = ?2 WHERE seq = ?1", params![seq, serde_json::to_string(&data)?])?;
+            self.commit(tx)?;
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     pub fn launch_after_remove(&self, thread: &str) -> Result<bool> {
@@ -9234,6 +9450,25 @@ mod tests {
     }
 
     #[test]
+    fn pruning_split_plans_keeps_those_of_open_tickets() {
+        let store = Store::open_memory().unwrap();
+        let mut open = worker_link();
+        open.child = "t:open".into();
+        store.link_save(&open).unwrap();
+        let kept = store.split_plan_add("t:open", "2026-12-01T00:00:00Z", &serde_json::json!({"n": 0})).unwrap();
+        let gone = store.split_plan_add("t:gone", "2026-12-01T00:00:00Z", &serde_json::json!({"n": 1})).unwrap();
+        for i in 0..KEEP_SPLIT_PLANS {
+            store.split_plan_add("t:other", "2026-12-01T00:00:00Z", &serde_json::json!({"n": i + 2})).unwrap();
+        }
+        assert!(store.split_plan_get(kept).unwrap().is_some(), "an open ticket's plan stays");
+        assert!(store.split_plan_get(gone).unwrap().is_none(), "a closed ticket's old plan goes");
+        store.ticket_launch_put("launch-1", &serde_json::json!({"source": "board"})).unwrap();
+        store.ticket_launch_put("launch-1", &serde_json::json!({"source": "launch"})).unwrap();
+        assert_eq!(store.ticket_launch_get("launch-1").unwrap(), Some(serde_json::json!({"source": "launch"})));
+        assert_eq!(store.ticket_launch_get("launch-2").unwrap(), None);
+    }
+
+    #[test]
     fn older_link_writers_preserve_models_only_for_the_same_ticket() {
         let store = Store::open_memory().unwrap();
         let mut ticket = worker_link();
@@ -10067,6 +10302,86 @@ mod tests {
         assert_eq!(store.missing_activity(None).unwrap(), [5, 4, 3]);
     }
 
+    fn layout_rows(store: &Store) -> Vec<(String, String, String)> {
+        store.board_layouts_all().unwrap().into_iter().map(|r| (r.kind, r.id, r.data)).collect()
+    }
+
+    fn put_layout(store: &Store, kind: &str, id: &str, data: &str) {
+        store.board_layout_put(kind, id, data, "2026-12-18T00:00:00Z", |_| Ok::<(), ()>(())).unwrap().unwrap();
+    }
+
+    fn reopen_before_glance(store: &Store) {
+        let c = store.lock();
+        c.execute("DELETE FROM meta WHERE key = ?1", [BUILTIN_PRESETS_SEEN]).unwrap();
+        Store::init_schema(&c).unwrap();
+        Store::init_schema(&c).unwrap();
+    }
+
+    #[test]
+    fn a_custom_preset_saved_under_a_built_in_id_moves_with_the_buckets_that_follow_it() {
+        let store = Store::open_memory().unwrap();
+        put_layout(&store, "preset", "glance", r#"{"version":1,"name":"Mine","layout":{}}"#);
+        put_layout(&store, "bucket", "phone", r#"{"version":1,"preset":"preset-glance"}"#);
+        put_layout(&store, "bucket", "desktop", r#"{"version":1,"preset":"glance"}"#);
+        put_layout(&store, "bucket", "tablet", r#"{"version":1,"preset":"split-triage"}"#);
+        reopen_before_glance(&store);
+        let rows = layout_rows(&store);
+        let row = |kind: &str, id: &str| rows.iter().find(|r| r.0 == kind && r.1 == id).map(|r| r.2.clone());
+        assert_eq!(row("preset", "glance"), None);
+        assert!(row("preset", "preset-glance-2").unwrap().contains("Mine"));
+        assert!(row("bucket", "desktop").unwrap().contains(r#""preset":"preset-glance-2""#));
+        assert!(row("bucket", "phone").unwrap().contains(r#""preset":"preset-glance""#));
+        assert!(row("bucket", "tablet").unwrap().contains(r#""preset":"split-triage""#));
+    }
+
+    #[test]
+    fn a_bucket_left_on_a_deleted_preset_with_a_new_built_in_id_keeps_the_default_and_later_picks_stay() {
+        let store = Store::open_memory().unwrap();
+        put_layout(&store, "bucket", "desktop", r#"{"version":1,"preset":"glance","layout":{"grid":1}}"#);
+        reopen_before_glance(&store);
+        let desktop = || layout_rows(&store).into_iter().find(|r| r.1 == "desktop").unwrap().2;
+        assert!(desktop().contains(r#""preset":"stacked-dispatch""#));
+        assert!(desktop().contains(r#""grid":1"#));
+        put_layout(&store, "bucket", "desktop", r#"{"version":1,"preset":"glance"}"#);
+        Store::init_schema(&store.lock()).unwrap();
+        assert!(desktop().contains(r#""preset":"glance""#));
+    }
+
+    #[test]
+    fn a_custom_preset_an_older_build_saved_under_a_built_in_id_is_moved_on_every_open() {
+        let store = Store::open_memory().unwrap();
+        put_layout(&store, "preset", "glance", r#"{"version":1,"name":"Mine","layout":{}}"#);
+        put_layout(&store, "bucket", "desktop", r#"{"version":1,"preset":"glance"}"#);
+        Store::init_schema(&store.lock()).unwrap();
+        let rows = layout_rows(&store);
+        assert!(rows.iter().any(|r| r.0 == "preset" && r.1 == "preset-glance" && r.2.contains("Mine")));
+        assert!(rows.iter().any(|r| r.1 == "desktop" && r.2.contains(r#""preset":"preset-glance""#)));
+        assert!(!rows.iter().any(|r| r.0 == "preset" && r.1 == "glance"));
+    }
+
+    #[test]
+    fn a_bucket_a_moved_preset_does_not_fit_keeps_the_built_in_it_picked() {
+        let store = Store::open_memory().unwrap();
+        put_layout(&store, "bucket", "desktop", r#"{"version":1,"preset":"glance"}"#);
+        put_layout(&store, "preset", "glance", r#"{"version":1,"name":"Mine","bucket":"tablet","layout":{}}"#);
+        put_layout(&store, "bucket", "tablet", r#"{"version":1,"preset":"glance"}"#);
+        Store::init_schema(&store.lock()).unwrap();
+        let rows = layout_rows(&store);
+        let row = |kind: &str, id: &str| rows.iter().find(|r| r.0 == kind && r.1 == id).map(|r| r.2.clone());
+        assert!(row("preset", "preset-glance").unwrap().contains("Mine"));
+        assert!(row("bucket", "tablet").unwrap().contains(r#""preset":"preset-glance""#));
+        assert!(row("bucket", "desktop").unwrap().contains(r#""preset":"glance""#));
+
+        put_layout(&store, "preset", "glance", r#"{"version":1,"name":"Again","bucket":"tablet","layout":{}}"#);
+        put_layout(&store, "bucket", "tablet", r#"{"version":1,"preset":"glance"}"#);
+        reopen_before_glance(&store);
+        let rows = layout_rows(&store);
+        let row = |kind: &str, id: &str| rows.iter().find(|r| r.0 == kind && r.1 == id).map(|r| r.2.clone());
+        assert!(row("preset", "preset-glance-2").unwrap().contains("Again"));
+        assert!(row("bucket", "tablet").unwrap().contains(r#""preset":"preset-glance-2""#));
+        assert!(row("bucket", "desktop").unwrap().contains(r#""preset":"stacked-dispatch""#));
+    }
+
     #[test]
     fn activity_migration_checks_the_original_parent_before_adoption() {
         let store = Store::open_memory().unwrap();
@@ -10112,6 +10427,7 @@ mod tests {
             thread: None,
             moved_from: None,
             tags: None,
+            effort: None,
         };
         let seq = store.pick_add(&pick, &BTreeMap::new()).unwrap();
         store

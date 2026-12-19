@@ -159,6 +159,42 @@ export function writeCache(storage: PrefStorage | null, bucket: Bucket, source: 
   }
 }
 
+function keptKey(bucket: Bucket, preset: string): string {
+  return `${CACHE_PREFIX}kept.${bucket}.${preset}`;
+}
+
+export function readKept(storage: PrefStorage | null, spare: Map<string, string>, bucket: Bucket, preset: string, base: JsonValue | null): JsonValue | null {
+  const key = keptKey(bucket, preset);
+  try {
+    const raw = spare.has(key) ? spare.get(key) : storage?.getItem(key);
+    if (!raw) return null;
+    const value: unknown = JSON.parse(raw);
+    if (!isObject(value) || value.base !== stableKey(base) || !isObject(value.layout)) return null;
+    return value.layout as JsonValue;
+  } catch {
+    return null;
+  }
+}
+
+export function writeKept(storage: PrefStorage | null, spare: Map<string, string>, bucket: Bucket, preset: string, base: JsonValue | null, layout: JsonValue | null): void {
+  const key = keptKey(bucket, preset);
+  const value = layout === null ? "" : JSON.stringify({ base: stableKey(base), layout });
+  const tried = (write: () => void) => {
+    try {
+      write();
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  spare.delete(key);
+  if (storage) {
+    if (layout === null && tried(() => storage.removeItem(key))) return;
+    if (tried(() => storage.setItem(key, value))) return;
+  }
+  spare.set(key, value);
+}
+
 const MAX_ID = 64;
 
 function nonce(): string {

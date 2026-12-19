@@ -148,6 +148,46 @@ def section(text, heading):
     return text[start:start + len(heading) + nxt.start()] if nxt else text[start:]
 
 
+class SplitPlanTests(unittest.TestCase):
+    ticket = (SKILLS / "inspan-ticket" / "SKILL.md").read_text()
+    slots = (SKILLS / "inspan-workflow" / "slots.md").read_text()
+    catalog = (ROOT / "src" / "catalog.rs").read_text()
+
+    def test_the_ticket_resolves_its_split_and_binds_it_to_the_approval_gate(self):
+        split = " ".join(section(self.ticket, "## 2. Read the work and split it").split())
+        self.assertIn("const split = await wf.split({", split)
+        self.assertIn("{ value, inferred: true }", split)
+        self.assertIn("never picks a pool account", split)
+        self.assertIn('wf.send({ kind: "gate", gate: "split", body, options, plan: split.id })', split)
+        self.assertLess(split.index("wf.split({"), split.index("plan: split.id"))
+        self.assertIn("never the models, instances, pools or accounts", split)
+
+    def test_each_launch_is_checked_against_the_plan_and_kept_out_of_comments(self):
+        launch = " ".join(section(self.ticket, "## 3. Launch a worker").split())
+        self.assertIn("wf.split.launched({ plan: split.id, pr: n, thread: <threadId>, pick:", launch)
+        self.assertIn('wf.send({ kind: "note", body: r.line })', launch)
+        self.assertIn("keep it out of issue and PR comments", launch)
+        self.assertLess(launch.index("wf.picked"), launch.index("wf.split.launched"))
+
+    def test_a_launch_passes_the_planned_model_and_one_outside_the_split_still_reports(self):
+        launch = " ".join(section(self.ticket, "## 3. Launch a worker").split())
+        self.assertIn("otherwise this ticket's own selection, read with `t3_thread_configure`", launch)
+        self.assertIn("ticket with no plan skip items 6 to 8", launch)
+        self.assertLess(launch.index("PR n's **profile** is `split.profiles[n - 1]`"), launch.index("1. Re-run"))
+        self.assertIn("`plan` is `split.id` for a PR of the", launch)
+        self.assertIn("shows as a difference", launch)
+        self.assertIn("Send one line up with `wf.send({ kind: \"note\", body })` naming the worker's model, verified by that `executedModel`", launch)
+        self.assertIn("10. When `r.verified` was false, call `wf.split.launched`", launch)
+
+    def test_the_skills_name_calls_the_service_offers(self):
+        for name in ('"wf.split"', '"wf.split.launched"'):
+            self.assertIn(name, self.catalog)
+        self.assertIn("plan?: string", self.catalog)
+        self.assertIn("`await wf.split({ prs, settings, approval })`", self.slots)
+        self.assertIn("`await wf.split.launched({ plan, pr, thread, pick? })`", self.slots)
+        self.assertIn("### The split plan", self.slots)
+
+
 class MergeRouteTests(unittest.TestCase):
     ticket = (SKILLS / "inspan-ticket" / "SKILL.md").read_text()
     worker = (SKILLS / "inspan-worker" / "procedure.md").read_text()
@@ -214,7 +254,7 @@ class MergeRouteTests(unittest.TestCase):
 
     def test_the_ticket_hands_its_pr_format_to_the_worker_link(self):
         ticket = " ".join(self.ticket.split())
-        self.assertIn("wf.openChild({ role: \"worker\", label, issue, parentIssue, part, profile, pr })", ticket)
+        self.assertIn("wf.openChild({ role: \"worker\", label, issue, parentIssue, part, profile, plan, pr })", ticket)
         self.assertIn("{ format, sections, passes, mergeOnly, method }", ticket)
         between = " ".join(section(self.ticket, "## 4. Between workers").split())
         self.assertIn("inspan left this to the ticket: <why>", between)
@@ -781,11 +821,14 @@ class WorkProfileTests(unittest.TestCase):
         for token in ("**work profile**", "`profile:<name>` label", 'profile: { name, source: "link" }',
                       'await wf.slot("models", { files: [<expected paths>] })', "`Profile: <name>`",
                       'await wf.slot("models", { profile: "<name>" })', "go on without it",
-                      'wf.slot("passes", { profile })', "a reviewer with `spec: null` shown as \"the review skill's default\""):
+                      "`split.markdown` is the only place the split names models, reviewers and publishing passes",
+                      "Never list them again from `wf.slot`"):
             self.assertIn(token, split)
+        self.assertNotIn('wf.slot("passes", { profile })', split)
+        self.assertNotIn("the review skill's default", split)
         launch = self.flat(self.ticket, "## 3. Launch a worker")
         self.assertIn('await wf.slot("models", { profile })', launch)
-        self.assertIn("wf.openChild({ role: \"worker\", label, issue, parentIssue, part, profile, pr })", launch)
+        self.assertIn("wf.openChild({ role: \"worker\", label, issue, parentIssue, part, profile, plan, pr })", launch)
         self.assertIn("Profile: <the PR's work profile", self.ticket)
 
     def test_the_overseer_passes_a_named_profile_to_each_launch(self):

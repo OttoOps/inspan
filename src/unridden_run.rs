@@ -12,7 +12,7 @@ use tokio::sync::watch;
 use crate::decide::{DecideError, Decision, DecisionProvider, FixedRubric, Query, Verdict};
 use crate::typesafe::Question;
 use crate::unridden::{Installed, Manager};
-use crate::unridden_pins::Flavor;
+use crate::unridden_pins::{Flavor, HardwareCapabilities, HardwareRequirement};
 use crate::usage::{ApiCall, DecisionKey};
 use crate::wf::Wf;
 
@@ -178,6 +178,8 @@ pub struct UnriddenTest {
 /// What a launch needs from the install record: the active model's files and the runtime that runs them.
 pub(crate) struct LaunchSpec {
     pub installed: Installed,
+    pub quant: String,
+    pub requires: HardwareRequirement,
     pub runtime: PathBuf,
     pub model_path: PathBuf,
     pub shard_paths: Vec<PathBuf>,
@@ -255,11 +257,19 @@ pub struct Gpu {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Device {
     Cpu,
-    Gpu { visible: String, label: String },
+    Gpu { visible: String, label: String, compute: (u32, u32) },
     Metal,
 }
 
 impl Device {
+    pub(crate) fn capabilities(&self) -> HardwareCapabilities {
+        match self {
+            Device::Cpu => HardwareCapabilities::cpu(),
+            Device::Gpu { compute, .. } => HardwareCapabilities::cuda(*compute),
+            Device::Metal => HardwareCapabilities::metal(),
+        }
+    }
+
     fn label(&self) -> String {
         match self {
             Device::Cpu => "cpu".into(),
@@ -318,9 +328,11 @@ pub(crate) fn pick_device(
         })?
     };
     match gpu.compute {
-        Some(cc) if archs.contains(&cc) => {
-            Ok(Device::Gpu { visible: gpu.uuid.clone(), label: format!("GPU {} ({})", gpu.index, gpu.name) })
-        }
+        Some(cc) if archs.contains(&cc) => Ok(Device::Gpu {
+            visible: gpu.uuid.clone(),
+            label: format!("GPU {} ({})", gpu.index, gpu.name),
+            compute: cc,
+        }),
         _ => Err(format!(
             "GPU {} ({}) has compute capability {}, which the installed Unridden worker was not built for; pick \
              another GPU or \"cpu\" in decisions.unridden.device",
@@ -344,6 +356,21 @@ pub(crate) fn parse_gpus(out: &str) -> Vec<Gpu> {
             Some(Gpu { index, uuid, compute, name: f.next().unwrap_or("").to_string() })
         })
         .collect()
+}
+
+/// Refuses a start on a device that can't run the installed quant, such as NVFP4 weights on a GPU older than
+/// Blackwell, on the CPU, or on a Mac.
+fn hardware_refusal(spec: &LaunchSpec, device: &Device) -> Option<String> {
+    let caps = device.capabilities();
+    (!caps.meets(spec.requires)).then(|| {
+        format!(
+            "{} needs {}, and the worker would run on {}; install a quant this device runs in Settings, or point \
+             decisions.unridden.device at a GPU that runs it",
+            spec.quant,
+            spec.requires.describe(),
+            caps.describe()
+        )
+    })
 }
 
 const MEMORY_MARGIN: u64 = 1 << 30;
@@ -813,6 +840,9 @@ impl Manager {
             Ok(d) => d,
             Err(why) => return Spawned::Refused(why),
         };
+        if let Some(why) = hardware_refusal(&spec, &device) {
+            return Spawned::Refused(why);
+        }
         if let Some(why) = memory_refusal(memory_limit(), &spec, &device, cfg.context_tokens.unwrap_or(DEFAULT_CONTEXT))
         {
             return Spawned::Refused(why);
@@ -2377,7 +2407,11 @@ mod tests {
         let picked = pick_device(Flavor::Cuda13, "auto", Some(&first), &archs).unwrap();
         assert_eq!(
             picked,
-            Device::Gpu { visible: "GPU-bbbb-2222".into(), label: "GPU 1 (NVIDIA GeForce RTX 4090)".into() }
+            Device::Gpu {
+                visible: "GPU-bbbb-2222".into(),
+                label: "GPU 1 (NVIDIA GeForce RTX 4090)".into(),
+                compute: (8, 9)
+            }
         );
         let e = pick_device(Flavor::Cuda13, "auto", Some(&gpus()), &archs).unwrap_err();
         assert!(e.contains("compute capability 7.5"), "{e}");
@@ -2407,6 +2441,8 @@ mod tests {
                 version: "0.4.0".into(),
                 flavor: Flavor::Cuda13,
             },
+            quant: "Small".into(),
+            requires: HardwareRequirement::Any,
             runtime: PathBuf::from("/srv/u/runtime/r1"),
             model_path,
             shard_paths,
@@ -2461,6 +2497,25 @@ mod tests {
     }
 
     #[test]
+    fn a_quant_the_device_cannot_run_never_starts() {
+        let nvfp4 = LaunchSpec {
+            quant: "Glimmer NVFP4".into(),
+            requires: HardwareRequirement::CudaCompute { major: 10, minor: 0 },
+            ..spec(PathBuf::from("/srv/u/models/ab-glimmer.gguf"), Vec::new())
+        };
+        let gpu = |compute| Device::Gpu { visible: "1".into(), label: "GPU 1".into(), compute };
+        assert_eq!(hardware_refusal(&nvfp4, &gpu((12, 0))), None);
+        assert_eq!(hardware_refusal(&nvfp4, &gpu((10, 0))), None);
+        let old = hardware_refusal(&nvfp4, &gpu((8, 9))).unwrap();
+        assert!(old.starts_with("Glimmer NVFP4 needs an NVIDIA GPU with compute capability 10.0"), "{old}");
+        assert!(old.contains("compute capability 8.9"), "{old}");
+        assert!(hardware_refusal(&nvfp4, &Device::Cpu).unwrap().contains("run on the CPU"));
+        assert!(hardware_refusal(&nvfp4, &Device::Metal).unwrap().contains("the Apple GPU"));
+        let any = spec(PathBuf::from("/srv/u/models/ab-small.gguf"), Vec::new());
+        assert!([Device::Cpu, gpu((8, 9)), Device::Metal].iter().all(|d| hardware_refusal(&any, d).is_none()));
+    }
+
+    #[test]
     fn the_command_line_pins_the_weights_and_clears_the_environment() {
         let spec = spec(PathBuf::from("/srv/u/models/ab-small.gguf"), Vec::new());
         let cfg = UnriddenRunConfig {
@@ -2468,7 +2523,7 @@ mod tests {
             context_tokens: Some(4096),
             ..UnriddenRunConfig::default()
         };
-        let gpu = Device::Gpu { visible: "1".into(), label: "GPU 1".into() };
+        let gpu = Device::Gpu { visible: "1".into(), label: "GPU 1".into(), compute: (8, 9) };
         let (argv, env) = command_line(&spec, &gpu, &cfg, Path::new("/srv/u/run/x/api.sock"), None);
         assert_eq!(&argv[..4], ["lane", "--", "/srv/u/runtime/r1/venv/bin/python", "-m"]);
         let at = |flag: &str| argv.iter().position(|a| a == flag).map(|i| argv[i + 1].as_str());
@@ -2498,7 +2553,9 @@ mod tests {
     fn each_shard_is_passed_after_the_pinned_weights_and_never_with_batched() {
         let shards = vec![PathBuf::from("/srv/u/models/cd-engram.gguf_file"), PathBuf::from("/srv/u/models/ef-x.gguf")];
         let spec = spec(PathBuf::from("/srv/u/models/ab-pair.gguf"), shards);
-        for device in [Device::Cpu, Device::Gpu { visible: "1".into(), label: "GPU 1".into() }, Device::Metal] {
+        for device in
+            [Device::Cpu, Device::Gpu { visible: "1".into(), label: "GPU 1".into(), compute: (8, 9) }, Device::Metal]
+        {
             let (argv, _) = command_line(&spec, &device, &UnriddenRunConfig::default(), Path::new("/s"), None);
             let shards: Vec<&str> = argv.windows(2).filter(|w| w[0] == "--shard").map(|w| w[1].as_str()).collect();
             assert_eq!(shards, ["/srv/u/models/cd-engram.gguf_file", "/srv/u/models/ef-x.gguf"], "{device:?}");
@@ -2750,7 +2807,7 @@ mod tests {
         let model = dir.path().join("m.gguf");
         std::fs::File::create(&model).unwrap().set_len(2 << 30).unwrap();
         let single = spec(model.clone(), Vec::new());
-        let gpu = Device::Gpu { visible: "1".into(), label: "GPU 1".into() };
+        let gpu = Device::Gpu { visible: "1".into(), label: "GPU 1".into(), compute: (8, 9) };
         let why = memory_refusal(Some(1536 << 20), &single, &Device::Cpu, 2048).unwrap();
         assert!(why.contains("4 GiB") && why.contains("1.5 GiB") && why.contains("MemoryMax"), "{why}");
         assert_eq!(memory_refusal(Some(8 << 30), &single, &Device::Cpu, 2048), None);
@@ -2770,7 +2827,7 @@ mod tests {
         std::fs::File::create(&model).unwrap().set_len(2 << 30).unwrap();
         std::fs::File::create(&shard).unwrap().set_len(3 << 30).unwrap();
         let pair = spec(model, vec![shard.clone()]);
-        let gpu = Device::Gpu { visible: "1".into(), label: "GPU 1".into() };
+        let gpu = Device::Gpu { visible: "1".into(), label: "GPU 1".into(), compute: (8, 9) };
         let why = memory_refusal(Some(6 << 30), &pair, &Device::Cpu, 2048).unwrap();
         assert!(why.contains("the CPU worker needs about 7 GiB") && why.contains("run the worker on a GPU"), "{why}");
         assert_eq!(memory_refusal(Some(8 << 30), &pair, &Device::Cpu, 2048), None);

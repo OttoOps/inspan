@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { boardLayouts } from "../test/fixtures";
-import { CACHE_PREFIX, presetIdFor, readCache, readLayout, serverSource, stableKey, unfold, writeCache } from "./document";
+import { CACHE_PREFIX, presetIdFor, readCache, readKept, readLayout, serverSource, stableKey, unfold, writeCache, writeKept } from "./document";
 
 const IDS = ["needs", "initiatives", "issues", "prs"];
 
@@ -144,6 +144,32 @@ describe("layout documents", () => {
     expect(readCache(junk, "desktop")).toBeNull();
     junk.setItem(`${CACHE_PREFIX}desktop`, JSON.stringify({ layout: null }));
     expect(readCache(junk, "desktop")).toBeNull();
+  });
+
+  it("keeps a preset's changes in storage, in memory without it, and forgets them even when storage refuses", () => {
+    const layout = doc();
+    const data = new Map<string, string>();
+    const storage = { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => void data.set(k, v), removeItem: (k: string) => void data.delete(k) };
+    const spare = new Map<string, string>();
+    writeKept(storage, spare, "desktop", "stacked-dispatch", null, layout);
+    expect(readKept(storage, spare, "desktop", "stacked-dispatch", null)).toEqual(layout);
+    expect(readKept(storage, spare, "desktop", "stacked-dispatch", { other: true })).toBeNull();
+    writeKept(null, spare, "tablet", "glance", null, layout);
+    expect(readKept(null, spare, "tablet", "glance", null)).toEqual(layout);
+    const stuck = { ...storage, removeItem: () => { throw new Error("denied"); } };
+    writeKept(stuck, spare, "desktop", "stacked-dispatch", null, null);
+    expect(readKept(stuck, spare, "desktop", "stacked-dispatch", null)).toBeNull();
+    expect(readKept(stuck, new Map(), "desktop", "stacked-dispatch", null)).toBeNull();
+    writeKept(stuck, spare, "desktop", "stacked-dispatch", null, layout);
+    expect(readKept(stuck, spare, "desktop", "stacked-dispatch", null)).toEqual(layout);
+    const full = { ...storage, setItem: () => { throw new Error("full"); } };
+    writeKept(full, spare, "desktop", "stacked-dispatch", null, { ...layout, other: 1 });
+    expect(readKept(full, spare, "desktop", "stacked-dispatch", null)).toEqual({ ...layout, other: 1 });
+    expect(readKept(full, new Map(), "desktop", "stacked-dispatch", null)).toEqual(layout);
+    const locked = { getItem: storage.getItem, setItem: () => { throw new Error("locked"); }, removeItem: () => { throw new Error("locked"); } };
+    writeKept(locked, spare, "desktop", "stacked-dispatch", null, null);
+    expect(readKept(locked, spare, "desktop", "stacked-dispatch", null)).toBeNull();
+    expect(readKept(locked, new Map(), "desktop", "stacked-dispatch", null)).toEqual(layout);
   });
 
   it("turns a preset name into a fresh id the server accepts", () => {

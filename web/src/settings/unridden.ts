@@ -2,6 +2,7 @@ import { isApiError } from "../api/errors";
 import type { JobStage } from "../api/generated/JobStage";
 import type { UnriddenJob } from "../api/generated/UnriddenJob";
 import type { UnriddenModel } from "../api/generated/UnriddenModel";
+import type { UnriddenQuant } from "../api/generated/UnriddenQuant";
 import type { UnriddenStatus } from "../api/generated/UnriddenStatus";
 import type { UnriddenTest } from "../api/generated/UnriddenTest";
 import type { UnriddenWorker } from "../api/generated/UnriddenWorker";
@@ -41,6 +42,23 @@ export function modelName(s: UnriddenStatus | null, id: string | null): string {
   return s?.models.find((m) => m.id === id)?.name ?? id;
 }
 
+export function quantName(s: UnriddenStatus | null, model: string | null, quant: string): string | null {
+  const m = s?.models.find((x) => x.id === model);
+  if (!m || m.quants.length < 2) return null;
+  return m.quants.find((q) => q.id === quant)?.name ?? quant;
+}
+
+export function forQuant(m: UnriddenModel, quant: string): UnriddenModel {
+  const q = quant === m.quant ? undefined : m.quants.find((x) => x.id === quant);
+  if (!q) return m;
+  return { ...m, file: q.file, shards: q.shards, size: q.size, required: q.required, license: q.license, source: q.source, sha256: q.sha256, memory: q.memory, refused: q.refused, downloads: q.downloads, installed: q.installed };
+}
+
+export function quantOption(m: UnriddenModel, q: UnriddenQuant): string {
+  const tags = [q.id === m.recommended ? "recommended here" : "", q.installed ? "installed" : "", q.refused ? "not for this machine" : ""].filter(Boolean);
+  return tags.length ? `${q.name} (${tags.join(", ")})` : q.name;
+}
+
 export function installedAny(s: UnriddenStatus): boolean {
   return !!s.runtime || s.models.some((m) => m.installed);
 }
@@ -50,7 +68,8 @@ export function percent(job: UnriddenJob): number {
 }
 
 export function jobLine(s: UnriddenStatus, job: UnriddenJob): Line {
-  const name = modelName(s, job.model);
+  const quant = quantName(s, job.model, job.quant);
+  const name = quant ? `${modelName(s, job.model)} ${quant}` : modelName(s, job.model);
   if (job.stage === "done") return { text: job.note ? `${job.note}.` : `${name} is installed.`, tone: "good" };
   if (job.stage === "cancelled") return { text: `Installing ${name} was cancelled. Nothing that already worked was changed.`, tone: "" };
   if (job.stage === "failed") return { text: sentence(`Installing ${name} failed: ${job.error ?? "no reason given"}`), tone: "bad" };

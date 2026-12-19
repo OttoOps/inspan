@@ -98,6 +98,15 @@ export interface Ticket extends TreeWorker {
   launchId?: string | null;
   last?: LastMessage | null;
   latest?: LatestActivity | null;
+  plan?: PlanBrief | null;
+}
+
+export interface PlanBrief {
+  id: string;
+  at?: string | null;
+  prs?: number;
+  launches?: number;
+  rev?: number;
 }
 
 export type OwnState = "fail" | "run" | "launch" | "wait" | "pause" | "done" | "idle";

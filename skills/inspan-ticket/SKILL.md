@@ -463,19 +463,53 @@ these finds it:
 Give a taken name a numeric suffix (`-2`, `-3`) until every check comes back
 empty.
 
+Resolve the split with `wf.split` before you show it, so the models and
+settings it lists come from the workflow data and not from memory:
+
+```js
+const split = await wf.split({
+  prs: [{ title, branch, scope, acceptance, subIssue, dependsOn, profile, files, passes }],
+  settings: { tracker, mergeMethod, checks, commits, prFormat, identity, inProgressLabel },
+  approval: ["<each thing approval writes or starts>"],
+});
+```
+
+Pass every PR in merge order. `profile` is the PR's work profile when it
+has its own (leave it out to use the ticket's), `files` the paths it is
+expected to touch, and `passes` its `Passes:` line. A setting step 1 inferred
+rather than read goes in as `{ value, inferred: true }`. `approval` lists the
+writes below (sub-issues, the comment, assignee, label, Status, App-routed
+PR creation); `wf.split` adds the first launch itself. It reads this
+thread's running model from T3, resolves each PR's worker and reviewer
+with what selected each, names any override it could not apply and why,
+says who picks a deferred reviewer and when, and never picks a pool
+account. It returns `{ id, markdown, profiles }`: `profiles[n - 1]` is
+PR n's resolved work profile, or null. Show `split.markdown` in this thread
+as the split. When the user
+asks for changes, call `wf.split` again and show the new one.
+
 Show the split under the action line "approve this PR split, or reply with
-changes", and wait for approval. Under the split, list the settings from
-step 1 (inferred ones marked), the resolved delivery stages (`steps` with
-each stage's `scope`, `gate`, `paths` filter and `watch`, plus `closeAfter`,
-and for a deploy skill with tag families, the family its rules pick for the
-expected paths), each `Passes:` line (approval runs the passes,
-but anything they lead to that the repo's rules reserve for a person, and
-any GPU use, still comes back as a gate), each work profile the PRs use
-with where it came from and what it resolves to (the `worker` and
-`reviewer` models from `wf.slot("models", { profile })`, a reviewer with
-`spec: null` shown as "the review skill's default", and the skills from
-`wf.slot("passes", { profile })`), and, with tracker `github-issues`,
-what approval also does to the issue: any new sub-issues the split proposes to
+changes", and wait for approval. Send that gate with `plan: split.id`
+(`wf.send({ kind: "gate", gate: "split", body, options, plan: split.id })`):
+the board shows the plan on the card's Full message and in the ticket's
+drawer, and a thread parent gets it under the body. A later message in this
+thread does not change it. The board's answer names the plan its card
+shows (`(its card shows **Split plan p3**)`): act only on an answer for
+your latest `split.id`. An answer for an earlier plan approves that plan,
+not the newer one, so show the latest split and ask again.
+
+`split.markdown` already lists the settings from step 1 (inferred ones
+marked), the resolved delivery stages with each stage's scope, gate, `paths`
+filter and watch and the `closeAfter`, the Passes and Review lines, each
+PR's work profile and where it came from, and each PR's worker and reviewer.
+`split.markdown` is the only place the split names models, reviewers and
+publishing passes. Never list them again from `wf.slot`: a `wf.slot` lookup
+resolves for this thread, not for the PR's worker, and can name a different
+reviewer than the plan. Under the split, add only what the plan leaves out:
+for a deploy skill with tag families, the family its rules pick for the
+expected paths; that approval runs the passes, but anything they lead to that
+the repo's rules reserve for a person, and any GPU use, still comes back as a
+gate; and, with tracker `github-issues`, what approval also does to the issue: any new sub-issues the split proposes to
 create, the split posted as a comment, the
 issue assigned to the user when it has no assignee, the in-progress label
 added when the repo has one, and the issue's Status moved to In progress
@@ -500,7 +534,11 @@ writing to the issue. Then, with tracker `github-issues`:
    launches workers, and use that number for the PR's sub-issue reference, its
    `issue` identity, and its branch name.
 2. Post the split as an issue comment through the Publishing section
-   (`gh issue comment <n> -R <repo> --body-file <file>`).
+   (`gh issue comment <n> -R <repo> --body-file <file>`). The comment
+   carries the numbered PRs and the settings, never the models, instances,
+   pools or accounts from `split.markdown`. From the Review line keep the
+   skill names and drop their arguments, which can name a provider instance
+   or model.
 3. When the issue has no assignee: `gh issue edit <n> -R <repo>
    --add-assignee @me`. Leave an existing assignee alone.
 4. When the repo has an in-progress label: `gh issue edit <n> -R <repo>
@@ -736,6 +774,11 @@ edit`, or `wf.issueStatus` for a Jira comment, transition or close.
 
 For PR n:
 
+PR n's **profile** is `split.profiles[n - 1]` for a PR of the approved
+split. For a launch outside the split, or on a ticket with no plan, it is
+the work profile you chose for that launch, if any. Leave `profile` out
+wherever it is null.
+
 1. Re-run the open PR/MR check and the branch-name check from step 2 before
    opening a worker link or launching a worker (for the issue and PR n's
    sub-issue when it has one), because a contributor can open a PR/MR or take
@@ -746,8 +789,7 @@ For PR n:
    the next free suffix and tell the user. Then fill in the launch brief below
    with the final name.
 2. Look up the worker model with `await wf.slot("models", { profile })`,
-   passing PR n's work profile from the split (leave `profile` out when it
-   has none), as
+   passing PR n's profile, as
    [Looking up slots in a role](../inspan-workflow/slots.md#looking-up-slots-in-a-role)
    says. Its `worker` entry carries `modelSelection` (or `null` for
    provider default, or `{ pool: "<name>" }` for a pool). When
@@ -757,16 +799,19 @@ For PR n:
    When `worker.source` is `"launch"`, the user chose this worker model for
    this ticket. If `worker.problem` is set or `worker.modelSelection` is null,
    launch nothing. Report the problem to the user and wait for a decision.
-   For other sources, a `problem` skips the slot and the worker gets the
-   provider default. For a pool, pick
+   For other sources, a `problem` skips the slot and the worker gets this
+   ticket's own model (item 4). For a pool, pick
    the instance now with `await wf.pick({ pool: "<name>" })`, as
    [A pool on a model slot](../inspan-workflow/slots.md#a-pool-on-a-model-slot)
    says.
-3. `const { brief } = await wf.openChild({ role: "worker", label, issue, parentIssue, part, profile, pr })`,
-   with the worker's **label**, identity, **profile** (PR n's work profile,
-   left out when it has none) and **PR format** (`pr`, below the table).
+3. `const { brief } = await wf.openChild({ role: "worker", label, issue, parentIssue, part, profile, plan, pr })`,
+   with the worker's **label**, identity, **profile**, **plan** and **PR
+   format** (`pr`, below the table).
    The `profile` goes onto the worker's link, so its review, passes and
-   `wf.pr` checks resolve through it:
+   `wf.pr` checks resolve through it. `plan` is `split.id` for a PR of the
+   approved split, left out for a launch outside it. With `plan`, `part`
+   must be `n/N` for that split, and inspan ties this launch to PR n of
+   that plan, which item 6 checks:
 
    | Field | GitHub sub-issue `#<s>` | GitHub issue, or no issue | Non-GitHub ticket (Jira, GitLab) |
    |---|---|---|---|
@@ -804,20 +849,61 @@ For PR n:
 4. Call `t3_thread_launch` with:
    - `title`: `<label>: <PR title>`
    - `modelSelection`: for a pool, the pick's `modelSelection`, as it
-     is; otherwise `worker.modelSelection` when non-null; leave
-     `modelSelection` out for provider default.
+     is; otherwise `worker.modelSelection` when non-null; otherwise this
+     ticket's own selection, read with `t3_thread_configure` passing only
+     this thread's `threadId`, as the plan says. A launch inside `execute`
+     does not inherit the ticket's model on its own.
    - `workspaceStrategy`: `{type: "worktree", baseRef: "main", branch:
      "<branch>", startFromOrigin: true}`
    - `message`: the filled brief.
-5. Read the worker's model and effort with `t3_thread_configure`, passing
-   the `threadId` and no `modelSelection`. When they differ from the
-   slot's model, call `t3_thread_configure` again with the `modelSelection`
-   from item 4 and tell the user.
-6. For a pool, report the launched thread with `wf.picked`, as
+5. For a pool, report the launched thread with `wf.picked`, as
    [A pool on a model slot](../inspan-workflow/slots.md#a-pool-on-a-model-slot)
    says.
-7. Tell the user the worker is running, by its `link`, verbatim, with the
-   picked instance and its reason for a pool, and end the turn.
+6. Check the launch against the split:
+   `const r = await wf.split.launched({ plan: split.id, pr: n, thread: <threadId>, pick: <the pick's pick, for a pool> })`.
+   It reads the worker's model, effort, instance and branch from T3, the
+   pick's reason and every account it skipped (such as one held at its
+   reserve), stores the launch on the plan, where the board shows it under
+   PR n, and returns `{ differences, asPlanned, verified, line }`. A branch
+   other than PR n's, such as one item 1 gave a suffix, shows as a
+   difference. `verified` is false until T3 reports the model the worker's
+   launch run executed, and `line` then marks the reading unverified. It
+   refuses, and stores nothing for, a thread this ticket did
+   not launch, one item 3 did not open with this `plan` for PR n, a pick
+   not bound to that thread, and a launch T3 has not reported a model for
+   yet (call it again shortly). inspan ties the thread to its link when
+   item 4's `t3_thread_launch` runs inside `execute`; a thread launched
+   outside it is known once it joins.
+7. When the worker runs another model, effort or instance than item 4 asked
+   for (named in `r.differences`), call `t3_thread_configure` with the
+   `threadId` and item 4's `modelSelection`, tell the user, and call
+   `wf.split.launched` again. The plan keeps the first reading as a note on
+   that launch.
+8. Send `r.line` up with `wf.send({ kind: "note", body: r.line })`. When
+   `asPlanned` is false, `line` names each difference from the plan. `line`
+   names accounts and instances: keep it out of issue and PR comments.
+9. Tell the user the worker is running with `r.line`, which carries its
+   `link`, and end the turn.
+10. When `r.verified` was false, call `wf.split.launched` for that worker
+    again at each of this ticket's next two wakes while the worker runs.
+    Send the new `line` up, as item 8 says, once it is verified or differs,
+    and stop there. After two unverified tries, leave it: the plan and the
+    board keep it marked unverified.
+
+A launch outside the split, such as a targeted fix PR, and any launch on a
+ticket with no plan skip items 6 to 8 and 10. In their place, read the
+worker's model and effort with `t3_thread_configure`, passing the
+`threadId` and no `modelSelection`. When they differ from item 4's, call it
+again with item 4's `modelSelection` and tell the user. Then read the model
+its current run executed with
+`t3.thread_read({ threadId, limit: 1, runLimit: 5 })`: the `executedModel`
+of the run in `recentRuns` whose `runId` is the thread's `activeRunId`,
+else its `latestRunId`. Send one line up with
+`wf.send({ kind: "note", body })` naming the worker's model, verified by
+that `executedModel` or marked unverified when there is none, its effort,
+instance, any pool pick and its skipped accounts, and its `link`, tell the
+user the same, and end the turn. Keep that line out of issue and PR
+comments too.
 
 ### Launch brief
 

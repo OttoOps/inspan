@@ -114,6 +114,7 @@ async function mount(state: BoardState, opts: { flow?: FlowView; loopback?: bool
     wakeCard: vi.fn(async () => ({ woke: true })),
     message: vi.fn(async () => ({ body: "Full body of the ask.\nSecond line.", from: "worker-1" })),
     cardContext: vi.fn(async () => ({ thread: "worker-1", message: "The thread said this last." })),
+    plan: vi.fn(async () => { throw new Error("no split plan"); }),
     openLink: vi.fn(async () => ({ opened: true })),
     pauseLink: vi.fn(async () => ({ ok: true })),
     closeTicket: vi.fn(async () => ({ ok: true })),
