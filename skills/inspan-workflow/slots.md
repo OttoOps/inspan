@@ -26,7 +26,6 @@ only the slot it needs, right before it uses it, through `execute` (or
 |---|---|
 | ticket, choosing delivery stages and gates | `await wf.slot("delivery", { files? })` |
 | ticket or overseer, launching a thread | `await wf.slot("models", { repo?, profile? })` |
-| ticket, showing a profile under the split | `await wf.slot("passes", { profile })` |
 | ticket, showing the split for approval | `await wf.split({ prs, settings, approval })` |
 | ticket, after each worker launch | `await wf.split.launched({ plan, pr, thread, pick? })` |
 | worker, before opening the PR | `await wf.slot("review", { files })` |
