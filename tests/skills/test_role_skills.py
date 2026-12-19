@@ -821,8 +821,11 @@ class WorkProfileTests(unittest.TestCase):
         for token in ("**work profile**", "`profile:<name>` label", 'profile: { name, source: "link" }',
                       'await wf.slot("models", { files: [<expected paths>] })', "`Profile: <name>`",
                       'await wf.slot("models", { profile: "<name>" })', "go on without it",
-                      'wf.slot("passes", { profile })', "a reviewer with `spec: null` shown as \"the review skill's default\""):
+                      "`split.markdown` is the only place the split names models, reviewers and publishing passes",
+                      "Never list them again from `wf.slot`"):
             self.assertIn(token, split)
+        self.assertNotIn('wf.slot("passes", { profile })', split)
+        self.assertNotIn("the review skill's default", split)
         launch = self.flat(self.ticket, "## 3. Launch a worker")
         self.assertIn('await wf.slot("models", { profile })', launch)
         self.assertIn("wf.openChild({ role: \"worker\", label, issue, parentIssue, part, profile, plan, pr })", launch)

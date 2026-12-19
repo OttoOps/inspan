@@ -228,7 +228,7 @@ async fn a_multi_pr_split_resolves_each_profile_and_marks_what_differs() {
     assert_eq!(prs[0]["reviewer"]["pool"], "team", "{}", prs[0]);
     assert_eq!(prs[0]["reviewer"]["model"], "special");
     assert_eq!(prs[0]["reviewer"]["source"], "profile security (named for this PR)");
-    assert!(prs[0]["reviewer"]["detail"].as_str().unwrap().contains("when PR 1's worker runs its review"));
+    assert!(prs[0]["reviewer"]["detail"].as_str().unwrap().contains("when the PR's worker runs its review"));
     assert!(prs[0]["reviewer"]["warning"].as_str().unwrap().contains("independent"), "{}", prs[0]);
     assert_eq!(prs[0]["subIssue"], "acme/widgets#21");
     assert_eq!(
@@ -243,7 +243,12 @@ async fn a_multi_pr_split_resolves_each_profile_and_marks_what_differs() {
     assert_eq!(prs[2]["worker"]["model"], "profile");
     assert_eq!(prs[3]["profile"], Value::Null);
     assert_eq!(prs[3]["worker"]["model"], "saved");
-    assert!(prs[3]["worker"]["fallback"].as_str().unwrap().contains("profile \"nope\" is not configured"));
+    assert!(
+        prs[3]["worker"]["fallback"]
+            .as_str()
+            .unwrap()
+            .contains("profile \"nope\" is not configured, so PR 4 uses the base slots")
+    );
     for p in prs {
         assert_eq!(p["differs"], json!(["worker", "reviewer", "review"]), "{p}");
     }
@@ -315,7 +320,7 @@ async fn a_launch_report_names_the_reserve_skip_and_any_difference_from_the_plan
         worker["detail"]
             .as_str()
             .unwrap()
-            .contains("inspan picks the account from pool `opus` when PR 1's worker launches")
+            .contains("inspan picks the account from pool `opus` when the PR's worker launches")
     );
     assert!(s.h.app.store.picks("opus", 10).unwrap().is_empty(), "the plan must not pick an account early");
     let reviewer = &out["plan"]["prs"][0]["reviewer"];
@@ -324,7 +329,7 @@ async fn a_launch_report_names_the_reserve_skip_and_any_difference_from_the_plan
         reviewer["detail"]
             .as_str()
             .unwrap()
-            .ends_with("its account is chosen from PR 1's worker when its review starts"),
+            .ends_with("its account is chosen from the PR's worker when its review starts"),
         "{reviewer}"
     );
 
@@ -604,12 +609,15 @@ async fn the_plan_names_each_providers_running_lead_and_a_deferred_reviewer() {
         assert_eq!(plain["model"], Value::Null);
         assert_eq!(
             plain["detail"],
-            "the review skill's own default: review-loop picks it when PR 1's worker runs its review"
+            "the review skill's own default: review-loop picks it when the PR's worker runs its review"
         );
         let mixed = &plan["prs"][1]["reviewer"];
         assert_eq!(mixed["state"], "deferred", "{mixed}");
         assert!(
-            mixed["detail"].as_str().unwrap().contains("PR 2's worker takes the first of claude-opus-5-5, gpt-6.2-sol")
+            mixed["detail"]
+                .as_str()
+                .unwrap()
+                .contains("the PR's worker takes the first of claude-opus-5-5, gpt-6.2-sol")
         );
         assert_eq!(plan["prs"][1]["worker"]["pool"], "mix");
         assert!(
@@ -1076,4 +1084,152 @@ async fn a_launch_report_keeps_the_list_decision_from_launch_and_the_runs_accoun
     let plain = split(&s, "t:list", base()).await;
     let worker = &plain["plan"]["prs"][0]["worker"];
     assert_eq!((worker["model"].as_str(), worker["instance"].as_str()), (Some("saved"), Some("first")), "{worker}");
+}
+
+#[tokio::test]
+async fn identical_prs_share_one_worker_and_reviewer_and_the_plan_follows_a_moved_ticket() {
+    let s = board(
+        json!({"pools": {"opus": {"driver": "claudeAgent", "model": "special", "effort": "high",
+            "members": [{"instanceId": "second"}]}}}),
+        vec![provider("first", "claudeAgent", &["saved"]), provider("second", "claudeAgent", &["special"])],
+        json!({"models": {"worker": {"pool": "opus"}, "reviewer": {"model": "saved"}}}),
+        json!({}),
+    )
+    .await;
+    ticket_on(&s, "t:share", "widgets#40", "first", "saved", "high").await;
+    let pr = |n: u32| {
+        json!({"title": format!("feat: part {n}"), "branch": format!("feat/40-part-{n}"),
+            "scope": format!("Part {n}."), "acceptance": format!("Part {n} passes.")})
+    };
+    let out = split(
+        &s,
+        "t:share",
+        json!({"prs": [pr(1), pr(2)], "settings": settings("github-issues"), "approval": ["starts the work"]}),
+    )
+    .await;
+    let id = out["id"].as_str().unwrap().to_string();
+    let plan = &out["plan"];
+    for p in plan["prs"].as_array().unwrap() {
+        assert_eq!(p["differs"], json!([]), "{p}");
+    }
+    assert_eq!(plan["worker"]["pool"], "opus", "{plan}");
+    assert!(plan["worker"]["detail"].as_str().unwrap().ends_with("when the PR's worker launches"), "{plan}");
+    assert_eq!(plan["reviewer"]["model"], "saved", "{plan}");
+    let md = out["markdown"].as_str().unwrap();
+    assert!(!md.contains("differs by PR"), "{md}");
+
+    s.h.fake.put(thread("t:moved", "running", T0));
+    let mv = inspan::store::Rebind {
+        old: "t:share",
+        new: "t:moved",
+        link: None,
+        board: inspan::board::BOARD,
+        card: None,
+        pick: 0,
+        summary: "moved",
+        at: T0,
+    };
+    assert!(s.h.app.store.rebind(&mv).unwrap());
+    let stored = s.get(&format!("/api/plans/{id}")).await;
+    assert_eq!(stored["ticket"], "t:moved", "{stored}");
+    let code = format!(
+        r#"async () => {{
+        const {{ brief }} = await wf.openChild({{ role: "worker", label: "widgets#40 PR 1/2", part: "1/2", plan: "{id}" }});
+        return brief.length > 0;
+    }}"#
+    );
+    assert_eq!(result(&s.h.exec_as("t:moved", &code).await), json!(true));
+    let state = s.get("/api/state").await;
+    let t = state["tree"].as_array().unwrap().iter().find(|t| t["thread"] == "t:moved").unwrap();
+    assert_eq!(t["plan"]["id"], id.as_str(), "{t}");
+}
+
+#[tokio::test]
+async fn a_reviewer_named_by_driver_takes_its_account_from_a_pooled_worker() {
+    let s = board(
+        json!({"pools": {"opus": {"driver": "claudeAgent", "model": "special", "effort": "high",
+            "members": [{"instanceId": "second"}]}}}),
+        vec![
+            provider("first", "claudeAgent", &["saved"]),
+            provider("second", "claudeAgent", &["special"]),
+            provider("fourth", "claudeAgent", &["saved"]),
+        ],
+        json!({
+            "models": {"worker": {"pool": "opus"}, "reviewer": {"provider": "claudeAgent", "model": "saved"}},
+            "profiles": {"exact": {"models": {"reviewer": {"provider": "fourth", "model": "saved"}}}},
+        }),
+        json!({}),
+    )
+    .await;
+    ticket_on(&s, "t:driver", "widgets#41", "first", "saved", "high").await;
+    let pr = |n: u32, extra: Value| {
+        let mut p = json!({"title": format!("feat: part {n}"), "branch": format!("feat/41-part-{n}"),
+            "scope": format!("Part {n}."), "acceptance": format!("Part {n} passes.")});
+        for (k, v) in extra.as_object().unwrap() {
+            p[k] = v.clone();
+        }
+        p
+    };
+    let out = split(
+        &s,
+        "t:driver",
+        json!({"prs": [pr(1, json!({})), pr(2, json!({"profile": "exact"}))], "settings": settings("github-issues"),
+            "approval": ["starts the work"]}),
+    )
+    .await;
+    let by_driver = &out["plan"]["prs"][0]["reviewer"];
+    assert_eq!((by_driver["model"].as_str(), by_driver["instance"].as_str()), (Some("saved"), None), "{by_driver}");
+    assert!(
+        by_driver["detail"]
+            .as_str()
+            .unwrap()
+            .ends_with("its account is chosen from the PR's worker when its review starts"),
+        "{by_driver}"
+    );
+    let exact = &out["plan"]["prs"][1]["reviewer"];
+    assert_eq!((exact["model"].as_str(), exact["instance"].as_str()), (Some("saved"), Some("fourth")), "{exact}");
+    assert!(!exact["detail"].as_str().unwrap_or_default().contains("its account is chosen"), "{exact}");
+}
+
+#[tokio::test]
+async fn a_dropped_profile_names_the_profile_the_pr_takes_instead() {
+    let s = board(
+        json!({}),
+        vec![provider("first", "claudeAgent", &["saved", "profile"])],
+        json!({
+            "models": {"worker": {"provider": "first", "model": "saved"}},
+            "profiles": {"docs": {"models": {"worker": {"provider": "first", "model": "profile"}}}},
+            "routes": [{"paths": ["docs/**"], "profile": "docs"}],
+        }),
+        json!({}),
+    )
+    .await;
+    ticket_on(&s, "t:gone", "widgets#42", "first", "saved", "high").await;
+    let pr = |n: u32, extra: Value| {
+        let mut p = json!({"title": format!("feat: part {n}"), "branch": format!("feat/42-part-{n}"),
+            "scope": format!("Part {n}."), "acceptance": format!("Part {n} passes.")});
+        for (k, v) in extra.as_object().unwrap() {
+            p[k] = v.clone();
+        }
+        p
+    };
+    let out = split(
+        &s,
+        "t:gone",
+        json!({"prs": [pr(1, json!({"profile": "gone", "files": ["docs/a.md"]})), pr(2, json!({"profile": "gone"}))],
+            "settings": settings("github-issues"), "approval": ["starts the work"]}),
+    )
+    .await;
+    assert_eq!(out["profiles"], json!(["docs", null]));
+    let prs = out["plan"]["prs"].as_array().unwrap();
+    assert_eq!(prs[0]["worker"]["model"], "profile");
+    let routed = prs[0]["worker"]["fallback"].as_str().unwrap();
+    assert!(
+        routed.starts_with("profile \"gone\" is not configured, so PR 1 uses the route profile \"docs\": "),
+        "{routed}"
+    );
+    let base = prs[1]["worker"]["fallback"].as_str().unwrap();
+    assert!(base.starts_with("profile \"gone\" is not configured, so PR 2 uses the base slots: "), "{base}");
+    let warnings = out["plan"]["warnings"].as_array().unwrap();
+    assert_eq!(warnings, &vec![json!(routed), json!(base)]);
 }

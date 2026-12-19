@@ -5162,6 +5162,25 @@ impl Store {
                 params![task_binding_key(old), task_binding_key(new)],
             )?;
         }
+        let plans: Vec<(i64, Value)> = read(
+            &tx,
+            "SELECT seq, data FROM split_plans WHERE ticket = ?1 OR EXISTS \
+             (SELECT 1 FROM json_each(data, '$.launches') WHERE json_extract(value, '$.thread') = ?1)",
+            [old],
+        )?;
+        for (seq, mut d) in plans {
+            if d["ticket"] == old {
+                d["ticket"] = Value::from(new);
+            }
+            for l in d["launches"].as_array_mut().into_iter().flatten().filter(|l| l["thread"] == old) {
+                l["thread"] = Value::from(new);
+                l["link"] = serde_json::json!(link.and_then(crate::split_plan::web_link));
+            }
+            tx.execute(
+                "UPDATE split_plans SET data = ?2, ticket = CASE WHEN ticket = ?3 THEN ?4 ELSE ticket END WHERE seq = ?1",
+                params![seq, d.to_string(), old, new],
+            )?;
+        }
         tx.execute(
             "UPDATE outbox SET to_id = ?2, to_binding = CASE WHEN ?3 THEN to_binding END, to_epoch = CASE WHEN ?3 THEN to_epoch END
              WHERE to_id = ?1 AND (?3 OR target_binding IS NULL)",

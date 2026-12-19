@@ -692,7 +692,10 @@ member is picked.
   acceptance, subIssue?, dependsOn?, profile?, files?, passes? }`. `profile`
   names the PR's [work profile](config.md#work-profiles), else the ticket's
   link profile or a route that `files` matches applies. An unknown profile
-  falls back to the base slots and adds a warning. `files` also filters the
+  is dropped: the PR takes the ticket's link profile, a route that `files`
+  matches, or the base slots, as if it named none, and a warning names which
+  it took. `profiles` returns that same profile, so the launch resolves as
+  the plan did. `files` also filters the
   delivery stages. `passes` is the PR's own `Passes:` line.
 - `settings` takes `tracker`, `mergeMethod`, `checks` and `commits`, and
   optionally `prFormat`, `identity` and `inProgressLabel`. Each is a string,
@@ -741,7 +744,9 @@ acceptance checks. The stored plan, read at `GET /api/plans/<id>`, holds:
   capabilities cannot be read; its `fallback` says why. The reviewer is
   resolved as the worker will resolve it: against the worker's model family
   and instance. When the worker's instance is not known before launch, as
-  in a pool, the reviewer's account is left to the review. When a mixed
+  in a pool, the reviewer's account is left to the review, unless the
+  reviewer names its own: a `provider` that is an instance ID, or a driver
+  with one account that offers the model. When a mixed
   pool hides the worker's model family, the reviewer's `detail` says the
   worker resolves its review again on the account inspan picks. Publishing
   passes resolve on the worker's account too, and a skill not installed on
@@ -761,7 +766,7 @@ acceptance checks. The stored plan, read at `GET /api/plans/<id>`, holds:
 - The running lead names the instance its current run ran on when T3
   reports one other than the thread's configured instance, and its
   `fallback` names both.
-- `approval`, `warnings`, and `launches`. `warnings` names each config file the slots ignored (`config problem (ignored): ...`), so a fallback it caused is not read as a clean default, and each work profile that fell back to the base slots.
+- `approval`, `warnings`, and `launches`. `warnings` names each config file the slots ignored (`config problem (ignored): ...`), so a fallback it caused is not read as a clean default, and each work profile that was dropped, with the profile or base slots the PR took in its place.
 
 Launch PR n's worker with `wf.openChild({ ..., part: "n/N", plan: id })`.
 `plan` ties the launch to PR n of that plan, so a later plan, or another

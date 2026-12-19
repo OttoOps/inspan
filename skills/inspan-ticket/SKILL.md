@@ -496,18 +496,20 @@ drawer, and a thread parent gets it under the body. A later message in this
 thread does not change it. The board's answer names the plan its card
 shows (`(its card shows **Split plan p3**)`): act only on an answer for
 your latest `split.id`. An answer for an earlier plan approves that plan,
-not the newer one, so show the latest split and ask again. Under the split, list the settings from
-step 1 (inferred ones marked), the resolved delivery stages (`steps` with
-each stage's `scope`, `gate`, `paths` filter and `watch`, plus `closeAfter`,
-and for a deploy skill with tag families, the family its rules pick for the
-expected paths), each `Passes:` line (approval runs the passes,
-but anything they lead to that the repo's rules reserve for a person, and
-any GPU use, still comes back as a gate), each work profile the PRs use
-with where it came from and what it resolves to (the `worker` and
-`reviewer` models from `wf.slot("models", { profile })`, a reviewer with
-`spec: null` shown as "the review skill's default", and the skills from
-`wf.slot("passes", { profile })`), and, with tracker `github-issues`,
-what approval also does to the issue: any new sub-issues the split proposes to
+not the newer one, so show the latest split and ask again.
+
+`split.markdown` already lists the settings from step 1 (inferred ones
+marked), the resolved delivery stages with each stage's scope, gate, `paths`
+filter and watch and the `closeAfter`, the Passes and Review lines, each
+PR's work profile and where it came from, and each PR's worker and reviewer.
+`split.markdown` is the only place the split names models, reviewers and
+publishing passes. Never list them again from `wf.slot`: a `wf.slot` lookup
+resolves for this thread, not for the PR's worker, and can name a different
+reviewer than the plan. Under the split, add only what the plan leaves out:
+for a deploy skill with tag families, the family its rules pick for the
+expected paths; that approval runs the passes, but anything they lead to that
+the repo's rules reserve for a person, and any GPU use, still comes back as a
+gate; and, with tracker `github-issues`, what approval also does to the issue: any new sub-issues the split proposes to
 create, the split posted as a comment, the
 issue assigned to the user when it has no assignee, the in-progress label
 added when the repo has one, and the issue's Status moved to In progress

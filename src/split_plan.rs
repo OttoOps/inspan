@@ -344,6 +344,20 @@ impl Wf {
         (family, driver)
     }
 
+    async fn one_account(&self, spec: &Value, provider: &str) -> bool {
+        let crate::slots::Caps::Got(caps) = self.caps_for_spec(spec.as_object(), false).await else { return true };
+        if crate::slots::provider_by_id(&caps, provider).is_some() {
+            return true;
+        }
+        match spec["model"].as_str() {
+            Some(model) => crate::slots::model_offers(&caps, model, Some(provider)).len() <= 1,
+            None => {
+                let open = crate::slots::matching_providers(&caps, Some(provider));
+                open.into_iter().filter(|p| !crate::slots::provider_disabled(p)).count() <= 1
+            }
+        }
+    }
+
     fn pooled(&self, m: &mut PlanModel, pool: &str) {
         m.pool = Some(pool.to_string());
         match self.config().pools.get(pool) {
@@ -395,23 +409,16 @@ impl Wf {
         m
     }
 
-    fn planned_worker(
-        &self,
-        entry: &Value,
-        profile: &Value,
-        n: u32,
-        inherited: Option<&Value>,
-        lead: &PlanModel,
-    ) -> PlanModel {
-        let when = format!("when PR {n}'s worker launches");
-        let mut m = self.planned(entry, profile, &when);
+    fn planned_worker(&self, entry: &Value, profile: &Value, inherited: Option<&Value>, lead: &PlanModel) -> PlanModel {
+        let when = "when the PR's worker launches";
+        let mut m = self.planned(entry, profile, when);
         let launch = entry["source"] == "launch";
         let unset = inherits_lead(entry);
         if let Some(problem) = s(&entry["problem"]) {
             m.state = "unavailable".into();
             m.fallback = Some(if launch {
                 format!(
-                    "{problem}; a one-off choice has no fallback, so the ticket launches nothing for PR {n} until \
+                    "{problem}; a one-off choice has no fallback, so the ticket launches nothing for the PR until \
                      you pick another"
                 )
             } else {
@@ -452,14 +459,14 @@ impl Wf {
         m
     }
 
-    fn planned_reviewer(&self, entry: &Value, profile: &Value, n: u32, review: &Value, known: bool) -> PlanModel {
+    fn planned_reviewer(&self, entry: &Value, profile: &Value, review: &Value, known: bool) -> PlanModel {
         let missing = review_absent(review);
         let skill = review_skill(review).unwrap_or_else(|| "the review skill".into());
         if review["skill"].is_null() || missing {
             let detail = if missing {
-                format!("{skill} is not installed, so PR {n} opens without an independent review")
+                format!("{skill} is not installed, so the PR opens without an independent review")
             } else {
-                format!("no independent review is configured, so PR {n} opens without one")
+                "no independent review is configured, so the PR opens without one".to_string()
             };
             return PlanModel {
                 state: "none".into(),
@@ -468,7 +475,7 @@ impl Wf {
                 ..PlanModel::default()
             };
         }
-        let when = format!("when PR {n}'s worker runs its review");
+        let when = "when the PR's worker runs its review";
         if entry["spec"].is_null() && !entry["chain"].is_array() {
             let args = review["args"].as_str().unwrap_or_default();
             let given =
@@ -515,26 +522,26 @@ impl Wf {
                 state: "deferred".into(),
                 source: source_label(entry["source"].as_str().unwrap_or("default"), profile),
                 detail: Some(format!(
-                    "PR {n}'s worker takes the first of {} that is unlike its own model family, when its review \
+                    "the PR's worker takes the first of {} that is unlike its own model family, when its review \
                      starts",
                     chain.join(", ")
                 )),
                 ..PlanModel::default()
             };
         }
-        let mut m = self.planned(entry, profile, &when);
+        let mut m = self.planned(entry, profile, when);
         let unmatched = entry["spec"].is_object()
             && !entry["spec"]["pool"].is_string()
             && entry.as_object().is_some_and(|o| o.get("modelSelection").is_some_and(Value::is_null));
         if let Some(problem) = s(&entry["problem"]) {
             m.state = "unavailable".into();
-            m.fallback = Some(format!("{problem}; the worker asks you before it opens PR {n} without this reviewer"));
+            m.fallback = Some(format!("{problem}; the worker asks you before it opens the PR without this reviewer"));
         } else if unmatched {
             m.state = "unavailable".into();
             let note = s(&entry["note"]).map(|x| format!(" ({x})")).unwrap_or_default();
             m.fallback = Some(format!(
                 "inspan could not match {} to a model T3 offers{note}, so the reviewer cannot run; the worker asks \
-                 you before it opens PR {n} without it",
+                 you before it opens the PR without it",
                 spec_text(&entry["spec"])
             ));
         }
@@ -749,14 +756,20 @@ impl Wf {
             let models = match self.split_slot(me, rep, repo, "models", &sel).await {
                 Ok(m) => m,
                 Err(e) if p.profile.is_some() => {
+                    sel = p.files.as_ref().map_or_else(|| json!({}), |f| json!({"files": f}));
+                    let m = self.split_slot(me, rep, repo, "models", &sel).await?;
+                    let instead = match (m["profile"]["name"].as_str(), m["profile"]["source"].as_str()) {
+                        (Some(name), Some(source)) => format!("the {source} profile {name:?}"),
+                        (Some(name), None) => format!("the profile {name:?}"),
+                        (None, _) => "the base slots".to_string(),
+                    };
                     let why = format!(
-                        "profile {:?} is not configured, so PR {n} uses the base slots: {e:#}",
+                        "profile {:?} is not configured, so PR {n} uses {instead}: {e:#}",
                         p.profile.as_deref().unwrap_or_default()
                     );
                     warnings.push(why.clone());
                     dropped = Some(why);
-                    sel = p.files.as_ref().map_or_else(|| json!({}), |f| json!({"files": f}));
-                    self.split_slot(me, rep, repo, "models", &sel).await?
+                    m
                 }
                 Err(e) => return Err(e),
             };
@@ -813,7 +826,7 @@ impl Wf {
             } else {
                 None
             };
-            let mut worker = self.planned_worker(&models["worker"], profile, n, inherited.as_ref(), &heir);
+            let mut worker = self.planned_worker(&models["worker"], profile, inherited.as_ref(), &heir);
             if let Some(why) = &dropped {
                 worker.fallback = Some(match worker.fallback.take() {
                     Some(f) => format!("{why}; {f}"),
@@ -825,22 +838,20 @@ impl Wf {
             if !known && let Some(o) = reviewer_entry.as_object_mut() {
                 o.remove("warning");
             }
-            let mut reviewer = self.planned_reviewer(&reviewer_entry, profile, n, &review, known);
+            let mut reviewer = self.planned_reviewer(&reviewer_entry, profile, &review, known);
             if !known && reviewer.state != "none" && !reviewer_entry["chain"].is_array() {
-                let again = format!(
-                    "PR {n}'s worker resolves its review again on the account inspan picks, so it can differ from this \
-                     plan"
-                );
+                let again = "the PR's worker resolves its review again on the account inspan picks, so it can differ \
+                             from this plan";
                 reviewer.detail = Some(match reviewer.detail.take() {
                     Some(d) => format!("{d}; {again}"),
-                    None => again,
+                    None => again.to_string(),
                 });
             }
             let absent = review_absent(&review);
             if worker_instance.is_none() && absent {
                 reviewer.state = "deferred".into();
                 reviewer.detail = Some(format!(
-                    "{} is not installed for this ticket's account; PR {n}'s worker checks again on the account \
+                    "{} is not installed for this ticket's account; the PR's worker checks again on the account \
                      inspan picks",
                     review_skill(&review).unwrap_or_else(|| "the review skill".into())
                 ));
@@ -849,14 +860,17 @@ impl Wf {
                 && !reviewer_entry["chain"].is_array()
                 && review_args_known(&review)
                 && review_arg(review["args"].as_str().unwrap_or_default(), "provider").is_some();
-            let fixed =
-                reviewer_entry["spec"]["provider"].is_string() || reviewer_entry["spec"]["pool"].is_string() || by_args;
+            let one_account = match reviewer_entry["spec"]["provider"].as_str() {
+                Some(provider) => self.one_account(&reviewer_entry["spec"], provider).await,
+                None => false,
+            };
+            let fixed = one_account || reviewer_entry["spec"]["pool"].is_string() || by_args;
             if worker_instance.is_none() && !fixed && reviewer.instance.is_some() {
                 reviewer.instance = None;
-                let when = format!("its account is chosen from PR {n}'s worker when its review starts");
+                let when = "its account is chosen from the PR's worker when its review starts";
                 reviewer.detail = Some(match reviewer.detail.take() {
                     Some(d) => format!("{d}; {when}"),
-                    None => when,
+                    None => when.to_string(),
                 });
             }
             let review_text = review_skill(&review).map(|name| {
@@ -1102,7 +1116,9 @@ impl Wf {
         if got.instance.is_none() && planned.instance.is_none() {
             diff.push(format!("T3 did not report the thread's instance; inspan picked `{}`", p.instance_id));
         }
-        if planned.model.as_deref() != Some(p.model.as_str()) && got.model.as_deref() != Some(p.model.as_str()) {
+        if planned.model.as_deref().is_none_or(|m| !same_model(&p.model, m))
+            && got.model.as_deref().is_none_or(|m| !same_model(&p.model, m))
+        {
             diff.push(format!(
                 "inspan picked {} from pool `{}`, but the thread runs {}",
                 p.model,
@@ -1393,7 +1409,7 @@ fn days_in(year: u32, month: u32) -> u32 {
     }
 }
 
-fn web_link(link: &str) -> Option<String> {
+pub(crate) fn web_link(link: &str) -> Option<String> {
     let target = match link.trim().strip_prefix('[').and_then(|r| r.split_once("](")) {
         Some((_, rest)) => rest.strip_suffix(')')?,
         None => link.trim(),
@@ -1789,6 +1805,68 @@ mod tests {
             wf.against_pick(&pick, &planned, &got),
             ["inspan picked the provider's default effort from pool `plain`, but the thread runs effort high"]
         );
+    }
+
+    #[test]
+    fn a_mixed_pool_pick_matches_a_dated_snapshot_of_its_model() {
+        let (_, wf) = test_wf();
+        let pick: crate::store::PickRecord = serde_json::from_value(json!({
+            "pool": "mixed", "instanceId": "second", "model": "special", "strategy": "s", "reason": "r",
+            "skipped": [], "at": "2026-04-12T10:00:00Z",
+        }))
+        .unwrap();
+        let planned = PlanModel { pool: Some("mixed".into()), ..PlanModel::default() };
+        let launch = |model: &str| PlanLaunch {
+            pr: 1,
+            thread: "w".into(),
+            link: None,
+            at: String::new(),
+            at_local: String::new(),
+            model: Some(model.into()),
+            effort: None,
+            instance: Some("second".into()),
+            pool: Some("mixed".into()),
+            pick: None,
+            skipped: Vec::new(),
+            differences: Vec::new(),
+            notes: Vec::new(),
+        };
+        assert_eq!(wf.against_pick(&pick, &planned, &launch("special-2026-12-01")), Vec::<String>::new());
+        assert_eq!(
+            wf.against_pick(&pick, &planned, &launch("special-mini")),
+            ["inspan picked special from pool `mixed`, but the thread runs special-mini"]
+        );
+    }
+
+    #[test]
+    fn moving_a_ticket_or_worker_moves_its_split_plans() {
+        let (store, _) = test_wf();
+        let at = "2026-04-12T10:00:00Z";
+        let plan = json!({"ticket": "t:old", "reserved": [{"launchId": "L1", "pr": 1}],
+            "launches": [{"pr": 1, "thread": "w:old", "link": "https://app.t3.codes/threads/e/w-old"}]});
+        let seq = store.split_plan_add("t:old", at, &plan).unwrap();
+        let other = store.split_plan_add("t:other", at, &json!({"ticket": "t:other", "launches": []})).unwrap();
+        let mv = |old, new, link| crate::store::Rebind {
+            old,
+            new,
+            link,
+            board: "board",
+            card: None,
+            pick: 0,
+            summary: "moved",
+            at,
+        };
+        store.rebind(&mv("t:old", "t:new", None)).unwrap();
+        let (ticket, data) = store.split_plan_get(seq).unwrap().unwrap();
+        assert_eq!((ticket.as_str(), &data["ticket"]), ("t:new", &json!("t:new")));
+        assert_eq!(data["reserved"], plan["reserved"]);
+        assert_eq!(store.split_plan_latest("t:new").unwrap().unwrap().0, seq);
+        assert!(store.split_plan_latest("t:old").unwrap().is_none());
+        store.rebind(&mv("w:old", "w:new", Some("[w](https://app.t3.codes/threads/e/w-new)"))).unwrap();
+        let (_, data) = store.split_plan_get(seq).unwrap().unwrap();
+        assert_eq!(data["launches"][0]["thread"], "w:new");
+        assert_eq!(data["launches"][0]["link"], "https://app.t3.codes/threads/e/w-new");
+        assert_eq!(store.split_plan_get(other).unwrap().unwrap().0, "t:other");
     }
 
     #[tokio::test]
