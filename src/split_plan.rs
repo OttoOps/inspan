@@ -1116,9 +1116,12 @@ impl Wf {
         if got.instance.is_none() && planned.instance.is_none() {
             diff.push(format!("T3 did not report the thread's instance; inspan picked `{}`", p.instance_id));
         }
-        if planned.model.as_deref().is_none_or(|m| !same_model(&p.model, m))
-            && got.model.as_deref().is_none_or(|m| !same_model(&p.model, m))
-        {
+        let runs = got.model.as_deref();
+        let plan_reported = planned
+            .model
+            .as_deref()
+            .is_some_and(|m| same_model(&p.model, m) && runs.is_some_and(|r| !same_model(m, r)));
+        if runs.is_none_or(|r| !same_model(&p.model, r)) && !plan_reported {
             diff.push(format!(
                 "inspan picked {} from pool `{}`, but the thread runs {}",
                 p.model,
@@ -1835,6 +1838,56 @@ mod tests {
         assert_eq!(
             wf.against_pick(&pick, &planned, &launch("special-mini")),
             ["inspan picked special from pool `mixed`, but the thread runs special-mini"]
+        );
+    }
+
+    #[test]
+    fn a_planned_alias_does_not_hide_a_snapshot_other_than_the_pick() {
+        let (_, wf) = test_wf();
+        let pick: crate::store::PickRecord = serde_json::from_value(json!({
+            "pool": "uniform", "instanceId": "first", "model": "special-2026-11-01", "strategy": "s", "reason": "r",
+            "skipped": [], "at": "2026-04-12T10:00:00Z",
+        }))
+        .unwrap();
+        let planned = |model: &str| PlanModel {
+            model: Some(model.into()),
+            pool: Some("uniform".into()),
+            instance: Some("first".into()),
+            ..PlanModel::default()
+        };
+        let launch = |model: &str| PlanLaunch {
+            pr: 1,
+            thread: "w".into(),
+            link: None,
+            at: String::new(),
+            at_local: String::new(),
+            model: Some(model.into()),
+            effort: None,
+            instance: Some("first".into()),
+            pool: Some("uniform".into()),
+            pick: None,
+            skipped: Vec::new(),
+            differences: Vec::new(),
+            notes: Vec::new(),
+        };
+        let both = |plan: &str, runs: &str| {
+            let mut d = compare(&planned(plan), &launch(runs));
+            d.extend(wf.against_pick(&pick, &planned(plan), &launch(runs)));
+            d
+        };
+        assert_eq!(
+            both("special", "special-2026-12-01"),
+            ["inspan picked special-2026-11-01 from pool `uniform`, but the thread runs special-2026-12-01"]
+        );
+        assert_eq!(both("special", "special-2026-11-01"), Vec::<String>::new());
+        assert_eq!(both("special", "special"), Vec::<String>::new());
+        assert_eq!(both("special", "other"), ["runs other, planned special"]);
+        assert_eq!(
+            both("plain", "other"),
+            [
+                "runs other, planned plain",
+                "inspan picked special-2026-11-01 from pool `uniform`, but the thread runs other"
+            ]
         );
     }
 
