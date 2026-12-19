@@ -1531,7 +1531,8 @@ over the panes:
   (see [Glance](#glance)). A pane that a preset leaves out stays hidden until
   you show it. The presets you saved follow the built-in ones. Picking a
   preset you changed earlier in this bucket, such as by hiding a pane, brings
-  those changes back; this browser keeps them.
+  those changes back; this browser keeps them. A preset you saved under a
+  built-in's name shows as, for example, "Glance (saved)".
 - **Save preset** saves the current arrangement under a name of up to 60
   characters. Saving under a name you already used replaces that preset.
 - **Reset** puts the current preset's own arrangement back and forgets the
