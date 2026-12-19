@@ -450,7 +450,7 @@ function queued(e: Effort) {
     createdAt: ago(60),
     parent: null,
     unblockedBy: [],
-    wait: { kind: "capFull", actor: "work", hold: "enforced", next: "a ticket finishes and frees an execution slot", targets: [] },
+    wait: { kind: "capFull", actor: "work", hold: "enforced", next: "a worker or ticket anywhere on the board finishes or is paused: the execution slots (maxActiveWork) are full", targets: [{ kind: "setting", key: "maxActiveWork" }] },
   }));
 }
 
@@ -646,7 +646,10 @@ for (const theme of ["dark", "light"] as const) {
         expect(await failed.evaluate((el) => el.scrollLeft), `${theme} ${width} ask in its cell`).toBe(0);
         const [cell, button, sig] = await Promise.all([failed.boundingBox(), asked.boundingBox(), failed.locator(".ini-g-sig").boundingBox()]);
         expect(button!.x + button!.width, `${theme} ${width} ask in its cell`).toBeLessThanOrEqual(cell!.x + cell!.width + 0.5);
-        expect(sig!.width, `${theme} ${width} signal beside the ask`).toBeGreaterThan(16);
+        const reason = failed.locator(".ini-g-sig .mark-w");
+        expect(await reason.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), `${theme} ${width} signal reason whole`).toBe(true);
+        const box = await reason.boundingBox();
+        expect(box!.x + box!.width, `${theme} ${width} signal reason beside the ask`).toBeLessThanOrEqual(sig!.x + sig!.width + 0.5);
         await asked.blur();
       }
       expect(await contrast(ini(page).locator(".ini-inv-tally")), `${theme} ${width} tally`).toBeGreaterThanOrEqual(4.5);

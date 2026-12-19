@@ -1,14 +1,15 @@
-import type { CapacityHold } from "../api/generated/CapacityHold";
 import type { FlowView } from "../api/generated/FlowView";
 import type { GraphNode } from "../api/generated/GraphNode";
 import { cardKey } from "../api/board";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { WaitKind } from "../api/generated/WaitKind";
 import type { WaitReason } from "../api/generated/WaitReason";
+import type { WaitSetting } from "../api/generated/WaitSetting";
+import type { WaitTarget } from "../api/generated/WaitTarget";
 import { FAIL_KINDS, knownCardWord, refKey, rootTail, shortRef, type FlowIndex } from "./needs";
 import { routeOf } from "./prs";
 import { issueId, WAIT_WORD } from "./queue";
-import { startOrder } from "./queueLead";
+import { runHeld, startOrder } from "./queueLead";
 import {
   activeSlotsOf,
   AD_HOC,
@@ -540,13 +541,14 @@ export interface GlanceRow extends InitRow {
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-const HOLD: Record<CapacityHold, string> = { flow: "flow limit full", tickets: "ticket cap full", execution: "execution slots full" };
-
 const HOLD_WORD: Partial<Record<WaitKind, string>> = { manual: "launch off", offered: "launch offered", runSlot: "run slots full" };
 
-function holdWord(w: WaitReason, cap: FlowView["capacity"] | null): string {
-  if (w.kind === "capFull" && cap?.heldBy && cap.heldBy !== "flow") return HOLD[cap.heldBy];
-  return HOLD_WORD[w.kind] ?? WAIT_WORD[w.kind].toLowerCase();
+const CAP_WORD: Partial<Record<WaitSetting, string>> = { maxActiveWork: "execution slots full", maxTicketsTotal: "ticket cap full" };
+
+function holdWord(w: WaitReason): string {
+  const key = w.targets.find((t): t is Extract<WaitTarget, { kind: "setting" }> => t.kind === "setting")?.key;
+  const cap = w.kind === "capFull" && key ? CAP_WORD[key] : undefined;
+  return cap ?? HOLD_WORD[w.kind] ?? WAIT_WORD[w.kind].toLowerCase();
 }
 
 export function launchOf(x: InitRow, live: FlowView | null): string {
@@ -554,8 +556,9 @@ export function launchOf(x: InitRow, live: FlowView | null): string {
   if (x.launching) parts.push(`${x.launching} launching`);
   if (x.ready) {
     const mine = new Set(x.readyIds);
-    const w = live ? startOrder(live.queue.filter((i) => mine.has(refKey(issueId(i)))))[0]?.wait : null;
-    parts.push(`${x.ready} ready${w ? ` · ${holdWord(w, live?.capacity ?? null)}` : ""}`);
+    const order = live ? startOrder(live.queue.filter((i) => mine.has(refKey(issueId(i))))) : [];
+    const w = (order.find((i) => !runHeld(i)) ?? order[0])?.wait;
+    parts.push(`${x.ready} ready${w ? ` · ${holdWord(w)}` : ""}`);
   }
   return parts.join(" · ");
 }

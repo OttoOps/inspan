@@ -1591,14 +1591,15 @@ default, and picking it again under **Presets** brings back the full panes.
   stopped, as Needs investigation names it, such as `Worker failed 1h ·
   widgets#50`; a link to an ask in Needs you that the stop does not already
   carry, or to a launch offer waiting on your answer; launches under way and
-  the ready issues waiting to launch, with what Flow Queue says of the one
-  that starts first, such as `2 ready · execution slots full`, `ticket cap
+  the ready issues waiting to launch, with the wait Flow Queue gives the one
+  it would lead with, such as `2 ready · execution slots full`, `ticket cap
   full`, `flow limit full`, `run slots full`, `run paused`, `run starts it`,
   `launch offered` or `launch off`, left out while the flow read is stale or
   failed; then the facts the full table's attention column gives, such as a
   snooze, leaving out a silence the stop already names. The whole line is in
-  the constraint's tooltip, and the link keeps its room when the line is cut
-  short.
+  the constraint's tooltip. When the line is cut short, the launch state and
+  the facts give way first, then the stop's issue and the link, and the
+  stop's reason stays whole.
 - The capacity, such as `2 workers · 3 slots`, counts the running workers
   apart from the execution slots the initiative's tickets hold, as the
   telemetry line does. Narrower panes drop the capacity at 880 px, the bar
