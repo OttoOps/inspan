@@ -1425,12 +1425,15 @@ impl Manager {
                 return Err(Stop::Cancelled);
             }
             let mut rec = self.load_record()?;
-            if !self.active_ready(&rec) && self.no_longer_runs(&plan, &rec).await.is_none() {
+            if !self.active_ready(&rec) {
+                let refusal = self.no_longer_runs(&plan, &rec).await;
                 if job.cancelled() {
                     return Err(Stop::Cancelled);
                 }
-                rec.active = Some(plan.model.id.clone());
-                self.write_record(&rec)?;
+                if refusal.is_none() {
+                    rec.active = Some(plan.model.id.clone());
+                    self.write_record(&rec)?;
+                }
             }
             return Ok(Some(format!("{} is already installed", label(&plan.model, &plan.quant))));
         }
@@ -1788,6 +1791,7 @@ impl Manager {
                 }
             }
         }
+        let device = self.device();
         let refusal = self.no_longer_runs(plan, &rec).await;
         if job.cancelled() {
             undo(&moved);
@@ -1811,7 +1815,8 @@ impl Manager {
             undo(&moved);
             return Err(e.into());
         }
-        for old in old_model.iter().flat_map(ModelRecord::files) {
+        let same_device = self.device() == device;
+        for old in old_model.iter().flat_map(ModelRecord::files).filter(|_| same_device) {
             if !Self::named(&rec, &old.file) {
                 let _ = self.remove_written(&old).await;
             }

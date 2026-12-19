@@ -65,7 +65,9 @@ Chosen option 2.
 - **One quant per model at a time.** Installing another quant of an
   installed model fetches its files and then replaces the record entry. The
   old quant's files go once nothing else names them, under ADR 0082's rules
-  for replacing a model's files.
+  for replacing a model's files. When `decisions.unridden.device` changed
+  while the record was written, they stay on disk, and a later install of
+  that quant reuses them without downloading again.
 - **The record names the quant, and old records still load.** A model's
   entry in `install.json` gains `quant`, written for every new install. An
   entry without it holds the quant whose primary GGUF digest it names, so
