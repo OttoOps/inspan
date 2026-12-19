@@ -1139,6 +1139,9 @@ async fn identical_prs_share_one_worker_and_reviewer_and_the_plan_follows_a_move
     }}"#
     );
     assert_eq!(result(&s.h.exec_as("t:moved", &code).await), json!(true));
+    join_board(&s.h, "t:share", "widgets#40 old").await;
+    let stale = err_text(&s.h.exec_as("t:share", &code).await).to_string();
+    assert!(stale.contains(&format!("plan {id} belongs to another ticket")), "{stale}");
     let state = s.get("/api/state").await;
     let t = state["tree"].as_array().unwrap().iter().find(|t| t["thread"] == "t:moved").unwrap();
     assert_eq!(t["plan"]["id"], id.as_str(), "{t}");
@@ -1232,4 +1235,27 @@ async fn a_dropped_profile_names_the_profile_the_pr_takes_instead() {
     assert!(base.starts_with("profile \"gone\" is not configured, so PR 2 uses the base slots: "), "{base}");
     let warnings = out["plan"]["warnings"].as_array().unwrap();
     assert_eq!(warnings, &vec![json!(routed), json!(base)]);
+    let launch = r#"async () => (await wf.slot("models", { profile: "docs" })).worker.spec.model"#;
+    assert_eq!(result(&s.h.exec_as("t:gone", launch).await), prs[0]["worker"]["model"]);
+
+    let mut linked = thread("t:linked", "running", T0);
+    linked["projectId"] = json!("p");
+    s.h.fake.put(linked);
+    s.h.wf("t:linked", "join", json!({"parent": "board", "label": "widgets#43", "role": "ticket", "profile": "docs"}))
+        .await;
+    let out = split(
+        &s,
+        "t:linked",
+        json!({"prs": [pr(1, json!({"profile": "gone"}))], "settings": settings("github-issues"),
+            "approval": ["starts the work"]}),
+    )
+    .await;
+    assert_eq!(out["profiles"], json!(["docs"]));
+    let worker = &out["plan"]["prs"][0]["worker"];
+    assert_eq!(worker["model"], "profile", "{worker}");
+    let linked = worker["fallback"].as_str().unwrap();
+    assert!(
+        linked.starts_with("profile \"gone\" is not configured, so PR 1 uses the link profile \"docs\": "),
+        "{linked}"
+    );
 }
