@@ -191,7 +191,6 @@ export function writeKept(storage: PrefStorage | null, spare: Map<string, string
   if (storage) {
     if (layout === null && tried(() => storage.removeItem(key))) return;
     if (tried(() => storage.setItem(key, value))) return;
-    if (layout !== null) tried(() => storage.removeItem(key));
   }
   spare.set(key, value);
 }
