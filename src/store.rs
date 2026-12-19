@@ -269,8 +269,13 @@ fn retarget_jira_requests(tx: &rusqlite::Transaction, from: &str, to: Option<&st
     Ok(())
 }
 
-fn drop_stale(tx: &rusqlite::Transaction, thread: &str) -> Result<()> {
-    tx.execute(&format!("DELETE FROM outbox WHERE {STALE_FOR}"), params![thread, task_binding_key(thread)])?;
+fn drop_stale(tx: &rusqlite::Transaction, thread: &str, at: &str) -> Result<()> {
+    let handles: Vec<String> = {
+        let mut st = tx.prepare(&format!("DELETE FROM outbox WHERE {STALE_FOR} RETURNING handle"))?;
+        st.query_map(params![thread, task_binding_key(thread)], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
+    };
+    let at = at.parse::<jiff::Timestamp>().unwrap_or_else(|_| jiff::Timestamp::now()).as_millisecond();
+    Store::note_dropped_in(tx, &handles, at)?;
     Ok(())
 }
 
@@ -4637,6 +4642,12 @@ impl Store {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         tx.execute("DELETE FROM outbox_dropped WHERE at < ?1", [at - keep_ms])?;
+        let unasked = Self::note_dropped_in(&tx, handles, at)?;
+        self.commit(tx)?;
+        Ok(unasked)
+    }
+
+    fn note_dropped_in(tx: &Connection, handles: &[String], at: i64) -> Result<bool> {
         let mut unasked = false;
         for handle in handles {
             tx.execute("INSERT OR REPLACE INTO outbox_dropped (handle, at) VALUES (?1, ?2)", params![handle, at])?;
@@ -4648,14 +4659,13 @@ impl Store {
                 st.query_map([handle], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
             };
             for (owner, seq) in cards {
-                Self::edit_asked(&tx, &owner, seq, |asked| {
+                Self::edit_asked(tx, &owner, seq, |asked| {
                     asked.retain(|a| a["handle"].as_str() != Some(handle.as_str()));
                     Ok(())
                 })?;
                 unasked = true;
             }
         }
-        self.commit(tx)?;
         Ok(unasked)
     }
 
@@ -5112,10 +5122,10 @@ impl Store {
                 params![seq, d.to_string(), link, relink, was_ticket, d["worker"]["link"].as_str()],
             )?;
         }
-        drop_stale(&tx, old)?;
+        drop_stale(&tx, old, at)?;
         retarget_jira_requests(&tx, old, moved_binding.map(|_| new))?;
         if moved_binding.is_some() {
-            drop_stale(&tx, new)?;
+            drop_stale(&tx, new, at)?;
             tx.execute("DELETE FROM meta WHERE key = ?1", [task_binding_key(new)])?;
             tx.execute(
                 "UPDATE meta SET key = ?2 WHERE key = ?1",
@@ -5274,7 +5284,7 @@ impl Store {
                     [to],
                 )?;
             }
-            drop_stale(&tx, from)?;
+            drop_stale(&tx, from, at)?;
             tx.execute(
                 "UPDATE outbox SET to_id = ?2, adopted_from = ?1, to_binding = NULL, to_epoch = NULL
                  WHERE to_id = ?1 AND target_binding IS NULL",
@@ -10133,6 +10143,35 @@ mod tests {
         };
         assert_ne!(rejoined.epoch, 0);
         assert!(store.outbox_stale_ids_to(&worker.child).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_move_that_drops_a_stale_discuss_wake_remembers_it_and_takes_its_question_off_the_card() {
+        let store = Store::open_memory().unwrap();
+        let mut source = worker_link();
+        source.child = "source".into();
+        source.binding = 2;
+        store.link_save(&source).unwrap();
+        store.meta_set(&task_binding_key("source"), "2").unwrap();
+        let item = WaitingItem { id: "a1".into(), text: "gate".into(), from: None, link: None, at: "t".into() };
+        store.waiting_insert("board", &item, Some(&serde_json::json!({"kind": "gate"}))).unwrap();
+        let seq = store.waiting_data("board", false).unwrap()[0].3;
+        let stale = Stamp { binding: 1, epoch: 0 };
+        let tell = Tell { from: "board", to: "source", stamp: Some(stale), kind: "reply", body: "why?" };
+        let push = |asked: &mut Vec<Value>| {
+            asked.push(serde_json::json!({"id": "a1", "text": "why?"}));
+            Ok(())
+        };
+        let handle = store.waiting_ask_telling("board", seq, push, tell, "t", |h| h.to_string()).unwrap().unwrap();
+        move_activity_ticket(&store, "source", "fork", "2026-11-17T12:00:05Z");
+        assert!(store.outbox_all().unwrap().is_empty());
+        assert!(store.outbox_was_dropped(&handle).unwrap());
+        let asked: Option<String> = store
+            .with(|c| {
+                c.query_row("SELECT json_extract(data, '$.asked') FROM waiting WHERE seq = ?1", [seq], |r| r.get(0))
+            })
+            .unwrap();
+        assert_eq!(asked.as_deref(), Some("[]"));
     }
 
     fn ask_jira(store: &Store, ln: &Link) -> JiraRequest {
