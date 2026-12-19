@@ -757,7 +757,7 @@ pub(crate) fn pick_record(
         thread: None,
         moved_from: None,
         tags: Some(tags),
-        effort: c.effort.clone(),
+        effort: Some(c.effort.clone()),
     })
 }
 

@@ -176,7 +176,8 @@ class SplitPlanTests(unittest.TestCase):
         self.assertLess(launch.index("PR n's **profile** is `split.profiles[n - 1]`"), launch.index("1. Re-run"))
         self.assertIn("`plan` is `split.id` for a PR of the", launch)
         self.assertIn("shows as a difference", launch)
-        self.assertIn("send one line up with `wf.send({ kind: \"note\", body })` naming the worker's verified model", launch)
+        self.assertIn("Send one line up with `wf.send({ kind: \"note\", body })` naming the worker's model, verified by that `executedModel`", launch)
+        self.assertIn("10. When `r.verified` was false, call `wf.split.launched`", launch)
 
     def test_the_skills_name_calls_the_service_offers(self):
         for name in ('"wf.split"', '"wf.split.launched"'):

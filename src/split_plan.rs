@@ -309,19 +309,20 @@ impl Wf {
             Some(sel) => (s(&sel["instanceId"]), s(&sel["model"]), effort_of(&sel["options"])),
             None => (th.and_then(|t| t.provider_instance_id.clone()), th.and_then(|t| t.model.clone()), None),
         };
-        let executed = read.as_ref().and_then(|r| {
-            r.recent_runs
-                .iter()
-                .filter(|x| x.executed_model.is_some())
-                .max_by(|a, b| a.requested_at.cmp(&b.requested_at))
-                .and_then(|x| x.executed_model.clone())
+        let run = read.as_ref().and_then(|r| {
+            let current = r.thread.active_run_id.as_deref().or(r.thread.latest_run_id.as_deref());
+            match current {
+                Some(id) => r.recent_runs.iter().find(|x| x.run_id == id),
+                None => r.recent_runs.iter().max_by(|a, b| a.requested_at.cmp(&b.requested_at)),
+            }
         });
         Running {
             instance,
             model,
             effort,
-            executed,
-            link: th.and_then(|t| t.link.clone()),
+            executed: run.and_then(|x| x.executed_model.clone()),
+            run_instance: run.and_then(|x| x.provider_instance_id.clone()),
+            link: th.and_then(|t| t.link.as_deref()).and_then(web_link),
             branch: th.and_then(|t| t.branch.clone()),
         }
     }
@@ -469,10 +470,31 @@ impl Wf {
         }
         let when = format!("when PR {n}'s worker runs its review");
         if entry["spec"].is_null() && !entry["chain"].is_array() {
+            let args = review["args"].as_str().unwrap_or_default();
+            let arg =
+                |k: &str| args.split_whitespace().find_map(|w| w.strip_prefix(k)?.strip_prefix('=')).map(String::from);
+            let given =
+                format!("review arguments ({})", source_label(review["source"].as_str().unwrap_or("default"), profile));
+            if let Some(model) = arg("model") {
+                return PlanModel {
+                    state: "planned".into(),
+                    model: Some(model),
+                    effort: arg("effort"),
+                    instance: arg("provider"),
+                    source: given,
+                    detail: Some(format!("{skill} reads them {when}")),
+                    ..PlanModel::default()
+                };
+            }
+            let with = if args.trim().is_empty() { String::new() } else { format!(", given `{}`", args.trim()) };
             return PlanModel {
                 state: "deferred".into(),
-                source: source_label(entry["source"].as_str().unwrap_or("default"), profile),
-                detail: Some(format!("the review skill's own default: {skill} picks it {when}")),
+                source: if with.is_empty() {
+                    source_label(entry["source"].as_str().unwrap_or("default"), profile)
+                } else {
+                    given
+                },
+                detail: Some(format!("the review skill's own default{with}: {skill} picks it {when}")),
                 ..PlanModel::default()
             };
         }
@@ -491,15 +513,26 @@ impl Wf {
             };
         }
         let mut m = self.planned(entry, profile, &when);
+        let unmatched = entry["spec"].is_object()
+            && !entry["spec"]["pool"].is_string()
+            && entry.as_object().is_some_and(|o| o.get("modelSelection").is_some_and(Value::is_null));
         if let Some(problem) = s(&entry["problem"]) {
             m.state = "unavailable".into();
             m.fallback = Some(format!("{problem}; the worker asks you before it opens PR {n} without this reviewer"));
+        } else if unmatched {
+            m.state = "unavailable".into();
+            let note = s(&entry["note"]).map(|x| format!(" ({x})")).unwrap_or_default();
+            m.fallback = Some(format!(
+                "inspan could not match {} to a model T3 offers{note}, so the reviewer cannot run; the worker asks \
+                 you before it opens PR {n} without it",
+                spec_text(&entry["spec"])
+            ));
         }
         m
     }
 
     async fn split_lead(&self, me: &str, slot: &Value) -> PlanModel {
-        let Running { instance, model, effort, .. } = self.running_model(me).await;
+        let Running { instance, model, effort, executed, .. } = self.running_model(me).await;
         let overrides = self.ticket_models(me).await.unwrap_or_default();
         let pick = self.store.pick_by_thread(me).ok().flatten();
         let launched = self
@@ -592,6 +625,24 @@ impl Wf {
         }
         if model.is_none() {
             m.detail = Some("T3 did not report this thread's model".into());
+        } else {
+            match executed.as_deref() {
+                Some(e) if !same_model(model.as_deref().unwrap_or_default(), e) => {
+                    let ran = format!("configured for {running}, but T3 reports its run executed {e}");
+                    m.fallback = Some(match m.fallback.take() {
+                        Some(f) => format!("{f}; {ran}"),
+                        None => ran,
+                    });
+                }
+                Some(_) => {}
+                None => {
+                    let ran = "as configured: T3 has not reported the model its run executed".to_string();
+                    m.detail = Some(match m.detail.take() {
+                        Some(d) => format!("{d}; {ran}"),
+                        None => ran,
+                    });
+                }
+            }
         }
         m
     }
@@ -716,7 +767,11 @@ impl Wf {
                 against["instance"] = json!(i);
             }
             let review = self.split_slot(me, rep, repo, "review", &against).await?;
-            let publishing = self.split_slot(me, rep, repo, "passes", &sel).await?;
+            let mut on_worker = sel.clone();
+            if let Some(i) = &worker_instance {
+                on_worker["instance"] = json!(i);
+            }
+            let publishing = self.split_slot(me, rep, repo, "passes", &on_worker).await?;
             let inherited = if models["worker"]["source"] == "launch" {
                 let mut all = json!({});
                 if let Some(r) = repo {
@@ -752,6 +807,13 @@ impl Wf {
                     None => again,
                 });
             }
+            if worker_instance.is_none() && review["skill"]["status"] == "missing" {
+                reviewer.detail = Some(format!(
+                    "{} is not installed for this ticket's account; PR {n}'s worker checks again on the account \
+                     inspan picks",
+                    skill_name(&review["skill"]).unwrap_or_else(|| "the review skill".into())
+                ));
+            }
             let fixed = reviewer_entry["spec"]["provider"].is_string() || reviewer_entry["spec"]["pool"].is_string();
             if worker_instance.is_none() && !fixed && reviewer.instance.is_some() {
                 reviewer.instance = None;
@@ -769,7 +831,14 @@ impl Wf {
                 }
             });
             reviews.push((review_text.clone().unwrap_or_else(|| "none".into()), slot_how(&review, profile)));
-            let published = skill_names(&publishing["skills"]);
+            let mut published = skill_names(&publishing["skills"]);
+            if worker_instance.is_none() {
+                for p in &mut published {
+                    if let Some(name) = p.strip_suffix(" (not installed)") {
+                        *p = format!("{name} (not installed for this ticket's account)");
+                    }
+                }
+            }
             publishes.push((
                 if published.is_empty() { "none on what workers publish".into() } else { published.join(", ") },
                 slot_how(&publishing, profile),
@@ -824,7 +893,7 @@ impl Wf {
         })
     }
 
-    pub(crate) async fn split_launched(&self, caller: Option<&str>, args: Value) -> Result<Value> {
+    pub(crate) async fn split_launched(&self, caller: Option<&str>, rep: &Reported, args: Value) -> Result<Value> {
         let me = caller.filter(|c| !c.is_empty()).ok_or_else(|| anyhow!(NO_CALLER))?;
         let a: LaunchedArgs = parse("split.launched", args)?;
         let seq = plan_seq(&a.plan).ok_or_else(|| anyhow!("wf.split.launched: {:?} is not a plan id", a.plan))?;
@@ -882,7 +951,8 @@ impl Wf {
             }
             None => self.store.pick_by_thread(thread)?,
         };
-        let Running { instance, model, effort, executed, link, branch } = self.running_model(thread).await;
+        let Running { instance, model, effort, executed, run_instance, link, branch } =
+            self.running_model(thread).await;
         if model.is_none() {
             bail!(
                 "wf.split.launched: T3 does not report thread {thread}'s model yet, so the launch is not checked; \
@@ -893,7 +963,7 @@ impl Wf {
         let mut launch = PlanLaunch {
             pr: pr.n,
             thread: thread.to_string(),
-            link: link.or(known_link),
+            link: link.or_else(|| known_link.as_deref().and_then(web_link)),
             at_local: local_clock(&at),
             at,
             model,
@@ -915,19 +985,39 @@ impl Wf {
             launch.differences.extend(self.against_pick(p, &pr.worker, &launch));
         }
         let configured = launch.model.clone().unwrap_or_default();
+        let verified = executed.is_some();
         match executed {
             Some(e) if !same_model(&configured, &e) => {
                 launch.differences.push(format!("configured for {configured}, but T3 reports its run executed {e}"))
             }
-            Some(_) => {}
+            Some(_) => {
+                if launch.effort.is_some() {
+                    launch.notes.push("effort as configured: T3 reports no run's effort".into());
+                }
+            }
             None => launch.notes.push(
-                "unverified: T3 has not reported a run's executed model yet, so this is the thread's configured \
-                 selection"
+                "unverified: T3 has not reported the model the thread's current run executed, so this is its \
+                 configured selection"
                     .into(),
             ),
         }
+        if let (Some(ran), Some(on)) = (&run_instance, &launch.instance)
+            && ran != on
+        {
+            launch.differences.push(format!("configured on `{on}`, but its run ran on `{ran}`"));
+        }
         if let Some(f) = &pr.worker.fallback {
             launch.notes.push(format!("the plan noted: {f}"));
+        }
+        let sel = pr.profile.as_ref().map_or_else(|| json!({}), |p| json!({"profile": p.name}));
+        if let Ok(models) = self.split_slot(me, rep, None, "models", &sel).await {
+            let w = &models["worker"];
+            if w["chain"].is_array()
+                && !w["skipped"].as_array().is_none_or(Vec::is_empty)
+                && let Some(why) = s(&w["reason"]).filter(|r| pr.worker.fallback.as_deref() != Some(r.as_str()))
+            {
+                launch.notes.push(format!("at this report, the worker list {why}"));
+            }
         }
         let mut kept = launch;
         let updated = self.store.split_plan_update(seq, move |d| {
@@ -956,7 +1046,8 @@ impl Wf {
             .transpose()?
             .ok_or_else(|| anyhow!("wf.split.launched: the launch was not stored"))?;
         let line = render_launch(pr, &stored);
-        Ok(json!({"differences": stored.differences, "asPlanned": stored.differences.is_empty(), "line": line}))
+        Ok(json!({"differences": stored.differences, "asPlanned": stored.differences.is_empty(),
+            "verified": verified, "line": line}))
     }
 
     fn against_pick(&self, p: &PickRecord, planned: &PlanModel, got: &PlanLaunch) -> Vec<String> {
@@ -981,7 +1072,7 @@ impl Wf {
             ));
         }
         let config = self.config();
-        let want = p.effort.clone().or_else(|| {
+        let want = p.effort.clone().unwrap_or_else(|| {
             config.pools.get(&p.pool).and_then(|c| {
                 c.members
                     .iter()
@@ -1062,6 +1153,13 @@ impl Wf {
             Ok(())
         })?;
         Ok(())
+    }
+
+    pub(crate) fn split_plan_text_in(&self, body: &str) -> Option<String> {
+        let at = body.find("**Split plan p")? + "**Split plan ".len();
+        let id: String = body[at..].chars().take_while(|c| *c == 'p' || c.is_ascii_digit()).collect();
+        let text = format!("\n\n{}", render(&self.split_plan_view(&id)?));
+        body.contains(&text).then_some(text)
     }
 
     pub(crate) fn split_plan_view(&self, id: &str) -> Option<SplitPlan> {
@@ -1146,6 +1244,7 @@ struct Running {
     model: Option<String>,
     effort: Option<String>,
     executed: Option<String>,
+    run_instance: Option<String>,
     link: Option<String>,
     branch: Option<String>,
 }
@@ -1156,12 +1255,32 @@ fn inherits_lead(worker: &Value) -> bool {
 }
 
 fn same_model(want: &str, have: &str) -> bool {
-    let dated = |a: &str, b: &str| {
-        b.strip_prefix(a)
-            .and_then(|r| r.strip_prefix(['-', '@']))
-            .is_some_and(|r| r.len() >= 6 && r.chars().all(|c| c.is_ascii_digit()))
+    want == have || snapshot_of(want, have) || snapshot_of(have, want)
+}
+
+fn snapshot_of(alias: &str, model: &str) -> bool {
+    let Some(date) = model.strip_prefix(alias).and_then(|r| r.strip_prefix(['-', '@'])) else { return false };
+    let digits: String = date.chars().filter(|c| *c != '-').collect();
+    let shape = match date.len() {
+        8 => !date.contains('-'),
+        10 => date.as_bytes()[4] == b'-' && date.as_bytes()[7] == b'-',
+        _ => false,
     };
-    want == have || dated(want, have) || dated(have, want)
+    let num = |r: std::ops::Range<usize>| digits.get(r).and_then(|d| d.parse::<u32>().ok());
+    shape
+        && digits.len() == 8
+        && digits.chars().all(|c| c.is_ascii_digit())
+        && num(0..4).is_some_and(|y| (2000..2100).contains(&y))
+        && num(4..6).is_some_and(|m| (1..=12).contains(&m))
+        && num(6..8).is_some_and(|d| (1..=31).contains(&d))
+}
+
+fn web_link(link: &str) -> Option<String> {
+    let target = match link.trim().strip_prefix('[').and_then(|r| r.split_once("](")) {
+        Some((_, rest)) => rest.strip_suffix(')')?,
+        None => link.trim(),
+    };
+    (target.starts_with("https://") || target.starts_with("http://")).then(|| target.to_string())
 }
 
 fn mark_differences(prs: &mut [PlanPr]) {
@@ -1486,4 +1605,42 @@ pub(crate) fn render_launch(pr: &PlanPr, l: &PlanLaunch) -> String {
         out.push_str(&format!(" {link}"));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dated_snapshot_is_the_same_model_and_other_suffixes_are_not() {
+        assert!(same_model("gpt-4.1", "gpt-4.1-2025-04-14"));
+        assert!(same_model("claude-opus-5-5-20261101", "claude-opus-5-5"));
+        assert!(same_model("special", "special@20261201"));
+        assert!(!same_model("model", "model-123456"));
+        assert!(!same_model("model", "model-20261341"));
+        assert!(!same_model("claude-opus-5", "claude-opus-5-5"));
+    }
+
+    #[test]
+    fn a_launch_link_keeps_only_a_web_target() {
+        assert_eq!(web_link("https://app.t3.codes/threads/e/t").as_deref(), Some("https://app.t3.codes/threads/e/t"));
+        assert_eq!(
+            web_link("[w](https://app.t3.codes/threads/e/t)").as_deref(),
+            Some("https://app.t3.codes/threads/e/t")
+        );
+        assert_eq!(web_link("[w](t3-thread://v2/e/t)"), None);
+    }
+
+    #[test]
+    fn a_pick_tells_a_default_effort_from_an_older_record() {
+        let mut p: PickRecord = serde_json::from_value(json!({"pool": "p", "instanceId": "a", "model": "m",
+            "strategy": "weighted", "reason": "weighted", "skipped": [], "at": "t"}))
+        .unwrap();
+        assert_eq!(p.effort, None);
+        p.effort = Some(None);
+        let v = serde_json::to_value(&p).unwrap();
+        assert_eq!(v["effort"], Value::Null);
+        assert!(v.as_object().unwrap().contains_key("effort"));
+        assert_eq!(serde_json::from_value::<PickRecord>(v).unwrap().effort, Some(None));
+    }
 }

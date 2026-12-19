@@ -78,6 +78,33 @@ describe("Full message from the drawer", () => {
     await vi.waitFor(() => expect(document.querySelector(".insp")).toBeNull());
   });
 
+  it("shows a relayed gate's plan once, not again in its details", async () => {
+    const user = userEvent.setup();
+    const sources = fakeEventSources();
+    const plan = splitPlan();
+    const planText = "\n\n**Split plan p7** for widgets#12: 2 PRs, in merge order\n\n1. **Store the plan**";
+    const body = `**ACTION NEEDED:** reply "approve" to start PR 1 of 2${planText}\n\nCause: widgets main red: e2e`;
+    const api = fakeApi({ state: vi.fn(() => new Promise<never>(() => {})), message: vi.fn(async () => ({ body, from: "th-12", planText })) });
+    const layouts: LayoutClient = { list: vi.fn(async () => boardLayouts()), saveBucket: vi.fn(), savePreset: vi.fn(), remove: vi.fn() };
+    const store = createBoardStore({ api, layouts, eventSource: sources.factory, loopback: true });
+    store.start();
+    render(
+      <BoardStoreProvider store={store}>
+        <App initialPrefs={{ theme: "dark", density: "comfortable", skin: "dispatch", layout: null, labels: false }} storage={null} />
+      </BoardStoreProvider>,
+    );
+    const gate = card({ ticket: "th-12", text: "Approve the split?", options: ["approve", "hold"], plan });
+    await act(async () => sources.last().emit("state", boardState({ tree: [ticket(12, { status: "waiting" })], cards: [gate] })));
+    await user.click(await screen.findByRole("button", { name: "Inspect widgets#12: Ticket 12" }));
+    const drawer = screen.getByRole("dialog", { name: "Ticket 12" });
+    await user.click(within(drawer).getAllByRole("button", { name: "Full message for card c1 widgets#12" })[0]!);
+    const msg = await screen.findByRole("dialog", { name: "widgets#12 Ticket 12" });
+    const details = within(msg).getByRole("heading", { name: "Details" }).closest("section")!;
+    await vi.waitFor(() => expect(details).toHaveTextContent("Cause: widgets main red: e2e"));
+    expect(details).not.toHaveTextContent("Split plan p7");
+    expect(within(msg).getByRole("region", { name: "Split plan" })).toBeInTheDocument();
+  });
+
   it("keeps the gate's split plan after the thread moves on, from the drawer too", async () => {
     const user = userEvent.setup();
     const sources = fakeEventSources();

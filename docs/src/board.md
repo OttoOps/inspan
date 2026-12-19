@@ -2608,7 +2608,10 @@ the dialog is laid out for a quick read:
   labeled settings, with inferred ones marked; what approval writes or
   starts; and each launched worker, with any difference from the plan. The
   plan belongs to the card, so a newer message from the thread does not
-  change it. The card itself shows only its ask.
+  change it. The card itself shows only its ask. A gate relayed through a
+  parent thread stores the plan's text in its message too; `GET
+  /api/msg/{handle}` returns that text as `planText`, and Details leaves it
+  out, so the plan shows once.
 - **Thread's last message** shows what the thread said last. It is hidden,
   with a note, when it repeats the message: leaving out blank lines and
   table rows on both sides, its lines match a run of the message's lines

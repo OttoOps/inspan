@@ -1026,7 +1026,7 @@ impl Wf {
             "pr" => Box::pin(self.pr_call(caller, reported, args)).await,
             "pickPanel" => Box::pin(self.pick_panel(caller.filter(|c| !c.is_empty()), reported, args)).await,
             "split" => Box::pin(self.split_call(caller, reported, args)).await,
-            "split.launched" => Box::pin(self.split_launched(caller, args)).await,
+            "split.launched" => Box::pin(self.split_launched(caller, reported, args)).await,
             _ => self.dispatch_inner(method, caller, args).await,
         };
         if matches!(method, "send" | "close" | "pause") {
@@ -1203,8 +1203,12 @@ impl Wf {
                 };
                 let mut out = self.open_child(me, &a.role, &a.label, id, brief, profile).await?;
                 let launch = out.as_object_mut().and_then(|o| o.remove("launchId"));
-                if let (Some((seq, n)), Some(launch)) = (reserve, launch.as_ref().and_then(Value::as_str)) {
-                    self.split_reserve(seq, launch, n)?;
+                if let (Some((seq, n)), Some(launch)) = (reserve, launch.as_ref().and_then(Value::as_str))
+                    && let Err(e) = self.split_reserve(seq, launch, n)
+                {
+                    let _g = self.lock.lock().await;
+                    self.store.pending_remove(me, &a.label)?;
+                    return Err(e);
                 }
                 Ok(out)
             }
@@ -1519,6 +1523,7 @@ impl Wf {
         let pending_label = mine.as_ref().map(|p| p.label.clone());
         let (clear, launch_id) = (mine.is_some(), mine.as_ref().and_then(|p| p.launch_id.clone()));
         let reserved_models = mine.as_ref().map(|p| p.launch.model_overrides.clone());
+        let pending_link = mine.as_ref().and_then(|p| p.link.clone());
         let (reserved, reserved_brief, reserved_profile) =
             mine.map(|p| (p.identity, p.brief, p.profile)).unwrap_or_default();
         let launched_by = auto.then_some(BOARD);
@@ -1583,7 +1588,9 @@ impl Wf {
                     role: a.role.clone(),
                     parent_role,
                     params,
-                    link: link_url.or_else(|| old.as_ref().and_then(|o| o.link.clone())),
+                    link: link_url
+                        .or_else(|| pending_link.clone())
+                        .or_else(|| old.as_ref().and_then(|o| o.link.clone())),
                     opened: old.as_ref().map(|o| o.opened.clone()).unwrap_or_else(|| now.clone()),
                     opened_seq: None,
                     pr_checked: old.as_ref().and_then(|o| o.pr_checked.clone()),

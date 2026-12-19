@@ -742,7 +742,14 @@ acceptance checks. The stored plan, read at `GET /api/plans/<id>`, holds:
   and instance. When the worker's instance is not known before launch, as
   in a pool, the reviewer's account is left to the review. When a mixed
   pool hides the worker's model family, the reviewer's `detail` says the
-  worker resolves its review again on the account inspan picks.
+  worker resolves its review again on the account inspan picks. Publishing
+  passes resolve on the worker's account too, and a skill not installed on
+  the ticket's account is named as such when the worker's account is not
+  known yet. A reviewer whose model inspan cannot match to one T3 offers
+  is `unavailable`, with the reason. With no reviewer model, review
+  arguments that name `model=` (and `provider=`, `effort=`) plan the
+  reviewer from them, with `review arguments (...)` as its source; other
+  arguments are named on the deferred default.
 - `approval`, `warnings`, and `launches`.
 
 Launch PR n's worker with `wf.openChild({ ..., part: "n/N", plan: id })`.
@@ -753,17 +760,24 @@ another ticket, a role other than `worker`, or a `part` that is not
 
 `wf.split.launched({ plan, pr, thread, pick? })` checks a launched worker
 against the plan. It reads the thread's model, effort, instance and branch
-from T3, the model its latest run executed, and the pool pick (`pick`, else the one recorded for the thread)
+from T3, the model and instance of its current run (the thread's
+`activeRunId`, else `latestRunId`), and the pool pick (`pick`, else the one recorded for the thread)
 with its reason and every member it skipped, such as one held at its
 reserve. It stores the launch on the plan, where the board shows it under
-its PR, and returns `{ differences, asPlanned, line }`. `differences` names
+its PR, and returns `{ differences, asPlanned, verified, line }`. `differences` names
 each way the launch differs from the plan or from its pick (instance,
-model, effort, branch, and a run that executed another model than the
-thread is configured for), and an effort or instance the plan or pick
-sets but T3 did not report. The pick's effort is the one recorded when
-inspan picked it. Until T3 reports a run's executed model, a note marks
-the reading unverified, and a note repeats the planned worker's
-`fallback`. `line` is a one-line report for the thread and the board.
+model, effort, branch, and a current run that executed another model or
+ran on another instance than the thread is configured for), and an effort
+or instance the plan or pick sets but T3 did not report. The pick's effort
+is the one recorded when inspan picked it, provider default included.
+`verified` is false until T3 reports the model the current run executed,
+and a note then marks the reading unverified; once it is verified, a note
+says the effort is the configured one, as T3 reports no run's effort.
+Notes also repeat the planned worker's `fallback`, and name the worker
+list's choice and skipped entries at report time when it differs from the
+plan's. A date-stamped snapshot of the planned model (`-YYYYMMDD` or
+`-YYYY-MM-DD`) counts as the same model. `line` is a one-line report for
+the thread and the board.
 Both name accounts and instances: keep them out of issue and PR comments.
 
 It fails, and stores nothing, for a plan of another ticket, a PR number

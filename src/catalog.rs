@@ -483,8 +483,8 @@ pub fn builtins() -> Vec<Entry> {
         builtin(
             "wf.split.launched",
             "wf",
-            "Check a launched worker against its split plan, from T3 and its pool pick, and store it there. line is a local report: keep it out of issue and PR comments.",
-            "wf.split.launched(input: { plan: string; pr: number; thread: string; pick?: number }): Promise<{ differences: string[]; asPlanned: boolean; line: string }>;",
+            "Check a launched worker against its split plan and store it. verified waits on T3's executedModel. line stays out of issue and PR comments.",
+            "wf.split.launched(input: { plan: string; pr: number; thread: string; pick?: number }): Promise<{ differences: string[]; asPlanned: boolean; verified: boolean; line: string }>;",
             obj(
                 json!({"plan": {"type": "string"}, "pr": {"type": "integer", "minimum": 1},
                        "thread": {"type": "string"}, "pick": {"type": "integer"}}),

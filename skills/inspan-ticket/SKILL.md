@@ -857,10 +857,11 @@ wherever it is null.
    It reads the worker's model, effort, instance and branch from T3, the
    pick's reason and every account it skipped (such as one held at its
    reserve), stores the launch on the plan, where the board shows it under
-   PR n, and returns `{ differences, asPlanned, line }`. A branch other
-   than PR n's, such as one item 1 gave a suffix, shows as a difference.
-   Until T3 reports the model a run executed, `line` marks the reading
-   unverified. It refuses, and stores nothing for, a thread this ticket did
+   PR n, and returns `{ differences, asPlanned, verified, line }`. A branch
+   other than PR n's, such as one item 1 gave a suffix, shows as a
+   difference. `verified` is false until T3 reports the model the worker's
+   current run executed, and `line` then marks the reading unverified. It
+   refuses, and stores nothing for, a thread this ticket did
    not launch, one item 3 did not open with this `plan` for PR n, a pick
    not bound to that thread, and a launch T3 has not reported a model for
    yet (call it again shortly). inspan ties the thread to its link when
@@ -876,16 +877,26 @@ wherever it is null.
    names accounts and instances: keep it out of issue and PR comments.
 9. Tell the user the worker is running with `r.line`, which carries its
    `link`, and end the turn.
+10. When `r.verified` was false, call `wf.split.launched` for that worker
+    again at each of this ticket's next two wakes while the worker runs.
+    Send the new `line` up, as item 8 says, once it is verified or differs,
+    and stop there. After two unverified tries, leave it: the plan and the
+    board keep it marked unverified.
 
 A launch outside the split, such as a targeted fix PR, and any launch on a
-ticket with no plan skip items 6 to 8. In their place, read the worker's
-model and effort with `t3_thread_configure`, passing the `threadId` and no
-`modelSelection`. When they differ from item 4's, call it again with item
-4's `modelSelection` and tell the user. Then send one line up with
-`wf.send({ kind: "note", body })` naming the worker's verified model,
-effort, instance, any pool pick and its skipped accounts, and its `link`,
-tell the user the same, and end the turn. Keep that line out of issue and
-PR comments too.
+ticket with no plan skip items 6 to 8 and 10. In their place, read the
+worker's model and effort with `t3_thread_configure`, passing the
+`threadId` and no `modelSelection`. When they differ from item 4's, call it
+again with item 4's `modelSelection` and tell the user. Then read the model
+its current run executed with
+`t3.thread_read({ threadId, limit: 1, runLimit: 5 })`: the `executedModel`
+of the run in `recentRuns` whose `runId` is the thread's `activeRunId`,
+else its `latestRunId`. Send one line up with
+`wf.send({ kind: "note", body })` naming the worker's model, verified by
+that `executedModel` or marked unverified when there is none, its effort,
+instance, any pool pick and its skipped accounts, and its `link`, tell the
+user the same, and end the turn. Keep that line out of issue and PR
+comments too.
 
 ### Launch brief
 
