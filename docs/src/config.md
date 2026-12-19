@@ -2112,7 +2112,8 @@ records how inspan runs it.
 
 #### Prepared activity
 
-Inspan compiles the fixed activity and Ask questions once per local worker.
+Inspan compiles the fixed activity and Ask questions once per local worker
+([ADR 0086](https://github.com/OttoOps/inspan/blob/main/docs/adr/0086-prepare-local-decision-rubrics-per-worker.md)).
 Each note or question still gets a new decision. The default worker receives
 the same v1 request, with the same option order and size limits.
 
@@ -2126,13 +2127,16 @@ capability in its bundle but fails to confirm it during startup is rejected.
 The opt-in prompt puts the rubric before the redacted note, which can
 change probabilities. It keeps the normal abstention thresholds. Labels
 are stored separately by layout and render day because the Glimmer template
-includes the date. No note or answer becomes part of the reusable prefix.
+includes the date. When the day turns, Inspan relabels the recent notes once
+in the background, even if no new note arrives. A call that crosses midnight
+is discarded and asked again under the new day. No note or answer becomes part of the reusable prefix.
 The worker keeps one handle and drops it on replacement. A change to
 prepared mode takes effect on Start or when the next uncached activity
 note needs the worker. No hosted service is called.
 
 On Unix, build with `cargo build --locked --features unridden` to link
-the Rust library. Cargo fetches the pinned revision from the
+the Rust library
+([ADR 0087](https://github.com/OttoOps/inspan/blob/main/docs/adr/0087-link-unridden-from-a-pinned-git-revision.md)). Cargo fetches the pinned revision from the
 [Unridden repository](https://github.com/potto007/unridden). The feature
 does not install a model or change the worker bundle. Run
 `tests/support/check-unridden.sh` from the Inspan repository to exercise
