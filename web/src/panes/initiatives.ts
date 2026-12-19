@@ -3,8 +3,12 @@ import type { FlowView } from "../api/generated/FlowView";
 import type { GraphNode } from "../api/generated/GraphNode";
 import { cardKey } from "../api/board";
 import type { PlacedCard } from "../api/generated/PlacedCard";
+import type { WaitKind } from "../api/generated/WaitKind";
+import type { WaitReason } from "../api/generated/WaitReason";
 import { FAIL_KINDS, knownCardWord, refKey, rootTail, shortRef, type FlowIndex } from "./needs";
 import { routeOf } from "./prs";
+import { issueId, WAIT_WORD } from "./queue";
+import { startOrder } from "./queueLead";
 import {
   activeSlotsOf,
   AD_HOC,
@@ -50,6 +54,7 @@ export interface Counts {
   paused: number;
   waiting: number;
   ready: number;
+  readyIds: string[];
   skipped: number;
 }
 
@@ -73,18 +78,26 @@ export interface InitRow {
   keys: string[];
   slots: number;
   watchers: number;
-  attention: { text: string; tone: "" | "a-blk" | "a-stall" };
-  aside: { text: string; tone: "" | "a-blk" | "a-stall" };
+  attention: Attention;
+  aside: Attention;
   asks: InitAsk[];
+  offers: InitAsk[];
   foot: boolean;
   open: number;
   done: number;
   total: number | null;
   more: boolean;
   ready: number;
+  readyIds: string[];
   workers: number;
   launching: number;
   runId: string | null;
+}
+
+export interface Attention {
+  text: string;
+  tone: "" | "a-blk" | "a-stall";
+  facts: string[];
 }
 
 export interface InitAsk {
@@ -108,6 +121,7 @@ export function countsOf(g: TicketGroup, tag: string | null, held: ReadonlySet<s
   const live = new Set([...held, ...g.rows.map((r) => refKey(r.n?.id ?? r.t.issue))]);
   const graphOnly = (ids: readonly string[] | undefined) => (ids ?? []).filter((id) => !live.has(refKey(id))).length;
   const reopened = (p?.graphDone?.length ?? 0) - graphOnly(p?.graphDone);
+  const readyIds = (p?.graphReady ?? []).filter((id) => !live.has(refKey(id))).map(refKey);
   const c: Counts = {
     done: (p?.done || 0) - reopened,
     total: typeof p?.total === "number" ? p.total : null,
@@ -118,7 +132,8 @@ export function countsOf(g: TicketGroup, tag: string | null, held: ReadonlySet<s
     idle: 0,
     paused: 0,
     waiting: graphOnly(p?.graphWaiting),
-    ready: graphOnly(p?.graphReady),
+    ready: readyIds.length,
+    readyIds,
     skipped: graphOnly(p?.graphSkipped),
   };
   const key: Record<string, keyof Omit<Counts, "total">> = {
@@ -183,9 +198,9 @@ export function snoozedOf(g: TicketGroup): PlacedCard[] {
   return g.rows.flatMap((r) => r.snoozed).filter((c) => !seen.has(cardKey(c)) && !!seen.add(cardKey(c)));
 }
 
-function attentionOf(g: TicketGroup, health: Health, ctx: InitContext, asks: readonly InitAsk[] | null = null): InitRow["attention"] {
+function attentionOf(g: TicketGroup, health: Health, ctx: InitContext, asks: readonly InitAsk[] | null = null): Attention {
   const facts: string[] = [];
-  let tone: InitRow["attention"]["tone"] = "";
+  let tone: Attention["tone"] = "";
   const carded = g.rows.filter((r) => r.cards.length).sort((a, b) => Number(b.st === "blocked") - Number(a.st === "blocked"));
   const seen = new Set<string>();
   if (!asks) {
@@ -218,7 +233,8 @@ function attentionOf(g: TicketGroup, health: Health, ctx: InitContext, asks: rea
   }
   const asked = !!asks?.length;
   if (!facts.length && !asked) for (const r of g.rows) if (!r.watcher && r.st === "run") facts.push(`${r.t.label} running`);
-  return { text: [...new Set(facts)].slice(0, asked ? 1 : 2).join(" · "), tone };
+  const all = [...new Set(facts)];
+  return { text: all.slice(0, asked ? 1 : 2).join(" · "), tone, facts: all };
 }
 
 function clashes(open: readonly Ticket[]): Set<string> {
@@ -283,12 +299,14 @@ export function initRows(d: Dispatch, ctx: InitContext): InitRow[] {
       attention: attentionOf(g, health, ctx),
       aside: attentionOf(g, health, ctx, asks),
       asks,
+      offers: offersOf(g, ctx).map((card) => ({ card, target: card.flow ? shortRef(`${card.flow.repo}#${card.flow.number}`) : card.label || card.id, nth: 0 })),
       foot: adHoc,
       open: work.length,
       done: counts.done,
-      total: counts.total,
+      total: counts.total === null ? null : Math.max(counts.total, progress.sum),
       more: counts.total !== null && g.init?.progress.moreSubIssues === true,
       ready: counts.ready,
+      readyIds: counts.readyIds,
       workers: g.rows.reduce((s, r) => s + (r.t.workers ?? []).filter((w) => w.status === "running").length, 0),
       launching: work.filter((r) => (!!r.t.launch && r.t.launch !== "stuck") || ownState(r.t.status) === "launch").length,
       runId: g.init?.runId ?? null,
@@ -524,49 +542,48 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 
 const HOLD: Record<CapacityHold, string> = { flow: "flow limit full", tickets: "ticket cap full", execution: "execution slots full" };
 
-export function launchOf(x: InitRow, flow: FlowView | null): string {
+const HOLD_WORD: Partial<Record<WaitKind, string>> = { manual: "launch off", offered: "launch offered", runSlot: "run slots full" };
+
+function holdWord(w: WaitReason, cap: FlowView["capacity"] | null): string {
+  if (w.kind === "capFull" && cap?.heldBy && cap.heldBy !== "flow") return HOLD[cap.heldBy];
+  return HOLD_WORD[w.kind] ?? WAIT_WORD[w.kind].toLowerCase();
+}
+
+export function launchOf(x: InitRow, live: FlowView | null): string {
   const parts: string[] = [];
   if (x.launching) parts.push(`${x.launching} launching`);
   if (x.ready) {
-    const v = flow?.enabled ? flow : null;
-    const cap = v?.capacity ?? null;
-    const run = x.runId ? cap?.runs.find((r) => r.id === x.runId) : undefined;
-    const why = !v
-      ? ""
-      : v.launch === "off"
-        ? "launch off"
-        : run?.state === "paused"
-          ? "run paused"
-          : run && run.free === 0
-            ? "run slots full"
-            : cap && cap.free === 0 && cap.heldBy
-              ? HOLD[cap.heldBy]
-              : "";
-    parts.push(`${x.ready} ready${why ? ` · ${why}` : ""}`);
+    const mine = new Set(x.readyIds);
+    const w = live ? startOrder(live.queue.filter((i) => mine.has(refKey(issueId(i)))))[0]?.wait : null;
+    parts.push(`${x.ready} ready${w ? ` · ${holdWord(w, live?.capacity ?? null)}` : ""}`);
   }
   return parts.join(" · ");
 }
 
-export function glanceRows(rows: readonly InitRow[], inv: readonly Investigation[], flow: FlowView | null): GlanceRow[] {
+export function glanceRows(rows: readonly InitRow[], inv: readonly Investigation[], live: FlowView | null): GlanceRow[] {
+  const byInit = new Map<string, Investigation[]>();
+  for (const i of inv) byInit.set(i.init, [...(byInit.get(i.init) ?? []), i]);
   return rows.map((x) => {
-    const own = inv.filter((i) => i.init === x.id);
-    return { ...x, sig: own[0] ?? null, sigs: own.length, launch: launchOf(x, flow) };
+    const own = byInit.get(x.id) ?? [];
+    return { ...x, sig: own[0] ?? null, sigs: own.length, launch: launchOf(x, live) };
   });
 }
 
 export interface DoneView {
   n: string;
-  of: string;
+  rest: string;
+  word: string;
   label: string;
   bar: boolean;
 }
 
 export function doneOf(x: InitRow): DoneView {
-  if (x.foot) return { n: String(x.open), of: "", label: `${plural(x.open, "ticket")} open, standalone work has no total`, bar: false };
-  if (x.total === null) return { n: String(x.done), of: "?", label: `${x.done} done, total unknown`, bar: false };
+  if (x.foot) return { n: String(x.open), rest: " open", word: "", label: `${plural(x.open, "ticket")} open, standalone work has no total`, bar: false };
+  if (x.total === null) return { n: String(x.open), rest: " open · ?", word: " total", label: `${plural(x.open, "ticket")} open, done and total unknown`, bar: false };
   return {
     n: String(x.done),
-    of: `${x.total}${x.more ? "+" : ""}`,
+    rest: `/${x.total}${x.more ? "+" : ""}`,
+    word: " done",
     label: x.more ? `${x.done} done of at least ${x.total}` : `${x.done} of ${x.total} done`,
     bar: x.total > 0,
   };

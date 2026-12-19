@@ -1581,18 +1581,24 @@ default, and picking it again under **Presets** brings back the full panes.
   [the flow's rollup](#initiatives-bottlenecks-and-waiting-causes), so a run
   or an epic reads like `3/8 done` while the flow is on, with a bar that
   fills toward the total, and an epic whose sub-issue list GitHub cut short
-  reads `2/5+ done`. A track, a milestone, a repository, an epic with the
-  flow off, and a Jira or GitLab group read like `1/? done`: the total is
-  unknown, and a pull request's step never stands in for it. Standalone
-  work counts its open tickets, such as `2 open`.
+  reads `2/5+ done`. A ticket that reaches the board before the rollup
+  counts it raises the total, so the bar and the count agree. A track, a
+  milestone, a repository, an epic with the flow off, and a Jira or GitLab
+  group read like `2 open · ? total`: the flow counts neither their closed
+  issues nor their total, and a pull request's step never stands in for
+  either. Standalone work counts its open tickets, such as `2 open`.
 - The constraint gives, in this order and cut short to the line: what
   stopped, as Needs investigation names it, such as `Worker failed 1h ·
   widgets#50`; a link to an ask in Needs you that the stop does not already
-  carry; launches under way and the ready issues waiting to launch, with
-  what holds them back, such as `2 ready · execution slots full`, `ticket
-  cap full`, `flow limit full`, `run slots full`, `run paused` or `launch
-  off`; then the facts the full table's attention column gives, such as a
-  silence or a snooze. The whole line is in the constraint's tooltip.
+  carry, or to a launch offer waiting on your answer; launches under way and
+  the ready issues waiting to launch, with what Flow Queue says of the one
+  that starts first, such as `2 ready · execution slots full`, `ticket cap
+  full`, `flow limit full`, `run slots full`, `run paused`, `run starts it`,
+  `launch offered` or `launch off`, left out while the flow read is stale or
+  failed; then the facts the full table's attention column gives, such as a
+  snooze, leaving out a silence the stop already names. The whole line is in
+  the constraint's tooltip, and the link keeps its room when the line is cut
+  short.
 - The capacity, such as `2 workers · 3 slots`, counts the running workers
   apart from the execution slots the initiative's tickets hold, as the
   telemetry line does. Narrower panes drop the capacity at 880 px, the bar

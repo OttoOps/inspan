@@ -211,17 +211,22 @@ function sigWord(x: Investigation): string {
   return dur ? `${x.reason} ${dur}` : x.reason;
 }
 
+const glanceAskWord = (c: PlacedCard) => (c.flow ? "launch offer" : askWord(c));
+
 function GlanceLine({ x, inspected, onInspect, jump }: { x: GlanceRow; inspected: boolean; onInspect: OnInspect; jump: Jump }) {
   const done = doneOf(x);
   const cap = capacityOf(x);
   const p = x.progress;
   const sig = x.sig;
-  const asks = sig?.ask ? x.asks.filter((a) => a.card.id !== sig.ask) : x.asks;
+  const asks = [...(sig?.ask ? x.asks.filter((a) => a.card.id !== sig.ask) : x.asks), ...x.offers];
   const ask = asks[0];
-  const aside = sig ? "" : x.aside.text;
+  const silent = sig?.kind === "silent";
+  const facts = silent ? x.aside.facts.filter((f) => !f.startsWith("Silent ")) : x.aside.facts;
+  const aside = facts.slice(0, ask ? 1 : 2).join(" · ");
+  const tone = silent ? "" : x.aside.tone;
   const said = [
     sig ? `${sigWord(sig)} · ${sig.work}${x.sigs > 1 ? ` +${x.sigs - 1}` : ""}` : "",
-    ask ? `${ask.target} ${askWord(ask.card)}${asks.length > 1 ? ` +${asks.length - 1}` : ""}` : "",
+    ask ? `${ask.target} ${glanceAskWord(ask.card)}${asks.length > 1 ? ` +${asks.length - 1}` : ""}` : "",
     x.launch,
     aside,
   ].filter(Boolean);
@@ -245,8 +250,8 @@ function GlanceLine({ x, inspected, onInspect, jump }: { x: GlanceRow; inspected
         ) : null}
         <span className="ini-g-n num" aria-hidden="true">
           <b>{done.n}</b>
-          {done.of ? `/${done.of}` : ""}
-          <span className="ini-g-w">{done.of ? " done" : " open"}</span>
+          {done.rest}
+          {done.word ? <span className="ini-g-w">{done.word}</span> : null}
         </span>
         <span className="sr">{done.label}</span>
       </td>
@@ -260,12 +265,12 @@ function GlanceLine({ x, inspected, onInspect, jump }: { x: GlanceRow; inspected
         ) : null}
         {ask ? (
           <>
-            <AskLink card={ask.card} target={ask.nth ? `${ask.target} (${ask.nth})` : ask.target} text={`${ask.target} ${askWord(ask.card)}${ask.nth ? ` ${ask.nth}` : ""}`} className="ini-ask" jump={jump} />
+            <AskLink card={ask.card} target={ask.nth ? `${ask.target} (${ask.nth})` : ask.target} text={`${ask.target} ${glanceAskWord(ask.card)}${ask.nth ? ` ${ask.nth}` : ""}`} className="ini-ask" jump={jump} />
             {asks.length > 1 ? <span className="ini-ask-more num">+{asks.length - 1} in Needs you</span> : null}
           </>
         ) : null}
         {x.launch ? <span className="ini-g-launch">{x.launch}</span> : null}
-        {aside ? <span className={`ini-att${x.aside.tone ? ` ${x.aside.tone}` : ""}`}>{aside}</span> : null}
+        {aside ? <span className={`ini-att${tone ? ` ${tone}` : ""}`}>{aside}</span> : null}
       </td>
       <td className="ini-g-cap num" title={cap.label}>
         <span aria-hidden="true">{cap.text}</span>
@@ -461,7 +466,7 @@ export function Initiatives() {
   const ordered = glanceRows(
     rows.map((x) => ({ ...x, asks: [...x.asks].sort((a, b) => Number(!shown.filter.card(a.card)) - Number(!shown.filter.card(b.card))) })),
     inv,
-    v,
+    v && !v.stale && !flow?.error ? v : null,
   );
   const bodySlots = keepSlots(was ? ordered : ordered.filter((x) => !x.foot), was?.body ?? null, (x) => x.id, lastRow.current);
   const footSlots = keepSlots(was ? ordered : ordered.filter((x) => x.foot), was?.foot ?? null, (x) => x.id, lastRow.current);

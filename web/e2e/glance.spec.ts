@@ -424,11 +424,11 @@ function efforts(): { tree: unknown[]; rollups: Effort[] } {
   ];
   const rollups: Effort[] = [
     { id: "run-1", name: "Sync engine v2", kind: "epic_run", done: 3, total: 8, ready: 2, threads: ["th-12", "th-13"] },
-    { id: "track:billing", name: "Billing", kind: "track", done: 1, total: null, threads: ["th-20"] },
+    { id: "track:billing", name: "Billing", kind: "track", done: 0, total: null, threads: ["th-20"] },
     { id: "epic:acme/widgets#40", name: "Export formats", kind: "epic", done: 2, total: 5, more: true, threads: ["th-41"] },
     { id: "run-2", name: "Search reindex", kind: "epic_run", done: 0, total: 3, threads: ["th-50"] },
     { id: "milestone:1.4", name: "Milestone 1.4", kind: "milestone", done: 0, total: null, threads: ["th-60"] },
-    ...Array.from({ length: FILLER }, (_, i) => ({ id: `track:lane-${i}`, name: `Lane ${String(i).padStart(2, "0")}`, kind: "track", done: i, total: null, threads: [`th-${200 + i}`] })),
+    ...Array.from({ length: FILLER }, (_, i) => ({ id: `track:lane-${i}`, name: `Lane ${String(i).padStart(2, "0")}`, kind: "track", done: 0, total: null, threads: [`th-${200 + i}`] })),
   ];
   return { tree, rollups };
 }
@@ -436,6 +436,22 @@ function efforts(): { tree: unknown[]; rollups: Effort[] } {
 function effortBoard(cards: unknown[], tree = efforts().tree) {
   const base = board(cards, 0);
   return { ...base, flow: true, tree, counts: { ...base.counts, tickets: tree.length } };
+}
+
+function queued(e: Effort) {
+  return Array.from({ length: e.ready ?? 0 }, (_, i) => ({
+    repo: "acme/widgets",
+    number: 900 + i,
+    label: `widgets#${900 + i}`,
+    url: `https://github.com/acme/widgets/issues/${900 + i}`,
+    title: `Widgets issue ${900 + i}`,
+    priority: null,
+    milestone: null,
+    createdAt: ago(60),
+    parent: null,
+    unblockedBy: [],
+    wait: { kind: "capFull", actor: "work", hold: "enforced", next: "a ticket finishes and frees an execution slot", targets: [] },
+  }));
 }
 
 function effortFlow(rollups = efforts().rollups) {
@@ -448,7 +464,7 @@ function effortFlow(rollups = efforts().rollups) {
     active: 4,
     free: 0,
     running: [],
-    queue: [],
+    queue: rollups.flatMap(queued),
     blocked: [],
     skipped: [],
     runs: [],
@@ -486,8 +502,8 @@ test("Glance gives each initiative one row with done over total, an explicit unk
   await expect(sync.locator(".ini-g-cap .sr")).toHaveText("2 workers running · 3 execution slots in use");
 
   const billing = effort(page, "track:billing");
-  await expect(billing.locator(".ini-g-done")).toContainText("1/? done");
-  await expect(billing.locator(".ini-g-done .sr")).toHaveText("1 done, total unknown");
+  await expect(billing.locator(".ini-g-done")).toContainText("1 open · ? total");
+  await expect(billing.locator(".ini-g-done .sr")).toHaveText("1 ticket open, done and total unknown");
   await expect(billing.locator(".ini-bar")).toHaveCount(0);
 
   const exports = effort(page, "epic:acme/widgets#40");
@@ -519,6 +535,21 @@ test("the investigation heading and the decision area stay in view while Initiat
   await expect.poll(() => inside(ini(page).locator("tfoot tr[data-init]"))).toBe(true);
   await expect(line(page)).toBeInViewport();
   await expect(tiles(page).first().getByRole("button", { name: /^merge, reply to/ })).toBeInViewport();
+
+  await ini(page).locator("tfoot tr[data-init]").evaluate((el) => {
+    el.tabIndex = -1;
+    el.focus();
+  });
+  const clear = () =>
+    page.evaluate(() => {
+      const row = document.activeElement?.closest("tr[data-init]");
+      const top = document.querySelector('[data-pane="initiatives"] .ini-inv-pin');
+      return !!row && !!top && row.getBoundingClientRect().top >= top.getBoundingClientRect().bottom - 1;
+    });
+  for (let i = 0; i < 8; i++) {
+    await page.keyboard.press("k");
+    await expect.poll(clear, `row ${i + 1} above the last`).toBe(true);
+  }
 });
 
 test("a burst of asks leaves Initiatives in reach, and the keyboard walks its rows and opens one", async ({ page }) => {
@@ -566,7 +597,7 @@ test("a live refresh updates a row in place, and holds the rows while the pointe
   await expect(sync.locator(".ini-g-done")).toContainText("3/8 done");
   await away(page);
   const { tree, rollups } = efforts();
-  const done = (n: number) => rollups.map((r) => (r.id === "run-1" ? { ...r, done: n } : r));
+  const done = (n: number) => rollups.map((r) => (r.id === "run-1" ? { ...r, done: n, ready: 5 - n } : r));
   const asked = [snoozed(0), ask(8, { label: "widgets#20", ticket: "th-20" })];
   flow.now = effortFlow(done(4));
   await emit(effortBoard(asked, tree));
@@ -586,14 +617,16 @@ test("a live refresh updates a row in place, and holds the rows while the pointe
   await away(page);
   await expect(effort(page, "track:docs")).toBeVisible();
   await expect(sync.locator(".ini-g-done")).toContainText("5/8 done");
-  await expect(effort(page, "track:docs").locator(".ini-g-done")).toContainText("0/? done");
+  await expect(effort(page, "track:docs").locator(".ini-g-done")).toContainText("1 open · ? total");
 });
 
 for (const theme of ["dark", "light"] as const) {
   test(`initiative rows stay one line and read clearly from wide to narrow in ${theme}`, async ({ page }, info) => {
-    await openEfforts(page, [snoozed(0)], { width: 1280, height: 800, theme });
+    await openEfforts(page, [snoozed(0), ask(38)], { width: 1280, height: 800, theme });
     const rows = ini(page).locator("tr[data-init]");
     const sync = effort(page, "run-1");
+    const failed = effort(page, "run-2").locator(".ini-g-state");
+    const asked = failed.getByRole("button", { name: "View the decision for widgets#50 in Needs you" });
     for (const width of [1200, 800, 600, 400]) {
       await slot(page, "initiatives", width);
       await expect.poll(() => rows.evaluateAll((els) => els.every((el) => Math.round(el.getBoundingClientRect().height) === 32))).toBe(true);
@@ -607,7 +640,15 @@ for (const theme of ["dark", "light"] as const) {
       for (const el of [sync.locator(".ini-name"), sync.locator(".ini-g-n"), effort(page, "run-2").locator(".ini-g-health .mark")]) {
         expect(await contrast(el), `${theme} ${width}`).toBeGreaterThanOrEqual(4.5);
       }
-      if (width > 420) expect(await contrast(sync.locator(".ini-g-launch")), `${theme} ${width} state`).toBeGreaterThanOrEqual(4.5);
+      if (width > 420) {
+        expect(await contrast(sync.locator(".ini-g-launch")), `${theme} ${width} state`).toBeGreaterThanOrEqual(4.5);
+        await asked.focus();
+        expect(await failed.evaluate((el) => el.scrollLeft), `${theme} ${width} ask in its cell`).toBe(0);
+        const [cell, button, sig] = await Promise.all([failed.boundingBox(), asked.boundingBox(), failed.locator(".ini-g-sig").boundingBox()]);
+        expect(button!.x + button!.width, `${theme} ${width} ask in its cell`).toBeLessThanOrEqual(cell!.x + cell!.width + 0.5);
+        expect(sig!.width, `${theme} ${width} signal beside the ask`).toBeGreaterThan(16);
+        await asked.blur();
+      }
       expect(await contrast(ini(page).locator(".ini-inv-tally")), `${theme} ${width} tally`).toBeGreaterThanOrEqual(4.5);
       await ini(page).screenshot({ path: info.outputPath(`glance-initiatives-${width}.png`) });
     }
@@ -637,5 +678,5 @@ test("switching to Stacked Dispatch and back keeps Initiatives' scroll and the f
   await expect(box).toHaveValue("Lane 03");
   await pickPreset(page, "Glance");
   await expect(ini(page).locator(".ini-glance tbody tr[data-init]")).toHaveCount(1);
-  await expect(effort(page, "track:lane-3").locator(".ini-g-done")).toContainText("3/? done");
+  await expect(effort(page, "track:lane-3").locator(".ini-g-done")).toContainText("1 open · ? total");
 });

@@ -3,9 +3,11 @@ import { resolve } from "node:path";
 import { act, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FlowView } from "../api/generated/FlowView";
+import type { WaitReason } from "../api/generated/WaitReason";
 import { FilterBar } from "../filter/FilterBar";
 import { FilterProvider } from "../filter/FilterProvider";
 import { boardState, card } from "../test/fixtures";
+import { at, capacity, issue, wait } from "../test/flow";
 import { flowWith, minsAgo, mountPane, node, NOW, pr, rollup, ticket, worker } from "../test/tickets";
 import { GlanceContext } from "../layout/context";
 import { Initiatives, useInitiativesSummary } from "./Initiatives";
@@ -733,8 +735,8 @@ describe("Initiatives in Glance", () => {
     expect(part("run-1", "ini-bar")).toBeInTheDocument();
     expect(part("epic:acme/widgets#40", "ini-g-n")).toHaveTextContent("2/5+ done");
     expect(said("epic:acme/widgets#40")).toBe("2 done of at least 5");
-    expect(part("repo:acme/ledger", "ini-g-n")).toHaveTextContent("0/? done");
-    expect(said("repo:acme/ledger")).toBe("0 done, total unknown");
+    expect(part("repo:acme/ledger", "ini-g-n")).toHaveTextContent("1 open · ? total");
+    expect(said("repo:acme/ledger")).toBe("1 ticket open, done and total unknown");
     expect(row("repo:acme/ledger").querySelector(".ini-bar")).toBeNull();
   });
 
@@ -753,7 +755,27 @@ describe("Initiatives in Glance", () => {
   it("never stands a pull request step in for completion", async () => {
     await glance({ tree: [ticket(12, { status: "running", progress: { step: 2, of: 3, merged: 1 } })] })();
     expect(row("repo:acme/widgets")).not.toHaveTextContent(/Step/);
-    expect(part("repo:acme/widgets", "ini-g-n")).toHaveTextContent("0/? done");
+    expect(part("repo:acme/widgets", "ini-g-n")).toHaveTextContent("1 open · ? total");
+  });
+
+  it("grows the total to the live tickets a stale rollup has not counted yet, so the bar and the text agree", async () => {
+    const tree = [ticket(12, { status: "running" }), ticket(13), ticket(15)];
+    const flow = flowWith([rollup("run-1", { ticketThreads: ["th-12"] })], [node(12, "run-1"), node(13, "run-1"), node(15, "run-1")]);
+    await glance({ flow: true, tree })({ flow });
+    expect(part("run-1", "ini-g-n")).toHaveTextContent("2/7 done");
+    const bar = part("run-1", "ini-bar");
+    expect([...bar.children].reduce((n, s) => n + Number((s as HTMLElement).style.flexGrow), 0)).toBe(7);
+    expect(bar.querySelector(".g-rest")).toBeNull();
+  });
+
+  it("links a launch offer waiting on you and names it as what holds the ready work", async () => {
+    const offer = card({ id: "c9", ticket: null, label: null, text: "Launch widgets#30?", options: ["launch"], flow: { repo: "acme/widgets", number: 30, label: "widgets#30", url: "", title: "", key: "acme/widgets#30" } });
+    const queue = [issue(30, { wait: wait("offered", [at.card("c9")]) }), issue(31, { wait: wait("queued") })];
+    const flow = flowWith([rollup("run-1", { ticketThreads: ["th-12"] })], [node(12, "run-1"), node(30, "run-1", { ticket: null }), node(31, "run-1", { ticket: null })], { launch: "ask", queue });
+    await glance({ flow: true, tree: [ticket(12, { status: "running" })], cards: [offer] })({ flow });
+    const state = part("run-1", "ini-g-state");
+    expect(within(state).getByRole("button", { name: "View the decision for widgets#30 in Needs you" })).toHaveTextContent("widgets#30 launch offer");
+    expect(state.querySelector(".ini-g-launch")).toHaveTextContent("2 ready · launch offered");
   });
 
   it("counts open standalone work rather than a total", async () => {
@@ -795,30 +817,31 @@ describe("Initiatives in Glance", () => {
     expect(part("repo:acme/ledger", "ini-g-state")).toHaveTextContent("Silent 5h · ledger#20");
   });
 
-  it("names what holds ready work back from launching", () => {
-    const x = { ready: 2, launching: 1, runId: "run-1" } as InitRow;
-    const cap = (over: Partial<NonNullable<FlowView["capacity"]>> = {}) => ({
-      flow: { used: 2, cap: 4, free: 2 },
-      tickets: { used: 3, cap: 8, free: 5 },
-      execution: { used: 4, cap: 4, free: 0 },
-      room: 0,
-      free: 0,
-      heldBy: "execution" as const,
-      runningWorkers: 3,
-      pendingLaunches: 0,
-      watchers: 0,
-      offers: 0,
-      eligible: 2,
-      runs: [],
-      ...over,
-    });
-    const run = (state: "active" | "paused", free: number) => [{ id: "run-1", state, slots: 2, busy: 2 - free, free }];
-    expect(launchOf(x, flowWith([], [], { launch: "auto", capacity: cap() }))).toBe("1 launching · 2 ready · execution slots full");
-    expect(launchOf(x, flowWith([], [], { launch: "auto", capacity: cap({ heldBy: "tickets" }) }))).toBe("1 launching · 2 ready · ticket cap full");
-    expect(launchOf(x, flowWith([], [], { launch: "off", capacity: cap() }))).toBe("1 launching · 2 ready · launch off");
-    expect(launchOf(x, flowWith([], [], { launch: "auto", capacity: cap({ free: 2, heldBy: null, runs: run("active", 0) }) }))).toBe("1 launching · 2 ready · run slots full");
-    expect(launchOf(x, flowWith([], [], { launch: "auto", capacity: cap({ free: 2, heldBy: null, runs: run("paused", 1) }) }))).toBe("1 launching · 2 ready · run paused");
-    expect(launchOf(x, flowWith([], [], { launch: "ask", capacity: cap({ free: 2, heldBy: null }) }))).toBe("1 launching · 2 ready");
+  it("keeps the other facts beside a signal and drops only the silence it repeats", async () => {
+    const tree = [
+      ticket(20, { repo: "acme/ledger", issue: "acme/ledger#20", label: "ledger#20", lastProgressAt: minsAgo(300) }),
+      ticket(21, { repo: "acme/ledger", issue: "acme/ledger#21", label: "ledger#21", lastProgressAt: minsAgo(300) }),
+    ];
+    const snoozed = card({ id: "c5", ticket: "th-21", label: "ledger#21", snoozedUntil: new Date(NOW + 3_600_000).toISOString() });
+    await glance({ tree, cards: [snoozed] })();
+    const state = part("repo:acme/ledger", "ini-g-state");
+    expect(state.querySelector(".ini-g-sig")).toHaveTextContent("Silent 5h · ledger#20");
+    expect(state.querySelector(".ini-att")).toHaveTextContent("1 snoozed");
+    expect(state).not.toHaveTextContent(/no card/);
+  });
+
+  it("names what holds ready work back from launching from the flow's own waits, and only from a live read", () => {
+    const x = { ready: 2, launching: 1, readyIds: ["acme/widgets#30", "acme/widgets#31"] } as InitRow;
+    const live = (w30: WaitReason, w31: WaitReason = wait("queued"), cap = capacity()) =>
+      flowWith([], [], { queue: [issue(30, { wait: w30 }), issue(31, { wait: w31 }), issue(99, { wait: wait("offered") })], capacity: cap });
+    expect(launchOf(x, live(wait("capFull"), wait("capFull"), capacity({ free: 0, heldBy: "execution" })))).toBe("1 launching · 2 ready · execution slots full");
+    expect(launchOf(x, live(wait("capFull"), wait("capFull"), capacity({ free: 0, heldBy: "tickets" })))).toBe("1 launching · 2 ready · ticket cap full");
+    expect(launchOf(x, live(wait("flowFull")))).toBe("1 launching · 2 ready · flow limit full");
+    expect(launchOf(x, live(wait("manual")))).toBe("1 launching · 2 ready · launch off");
+    expect(launchOf(x, live(wait("runSlot")))).toBe("1 launching · 2 ready · run slots full");
+    expect(launchOf(x, live(wait("runPaused")))).toBe("1 launching · 2 ready · run paused");
+    expect(launchOf(x, live(wait("flowFull"), wait("runStarts")))).toBe("1 launching · 2 ready · run starts it");
+    expect(launchOf(x, live(wait("queued"), wait("offered")))).toBe("1 launching · 2 ready · launch offered");
     expect(launchOf(x, null)).toBe("1 launching · 2 ready");
     expect(launchOf({ ...x, ready: 0, launching: 0 }, null)).toBe("");
   });
