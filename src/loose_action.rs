@@ -134,7 +134,55 @@ struct FailedLooseBranches {
     head: String,
     branches: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    causes: Vec<String>,
+    causes: Vec<CarriedCause>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CarriedCause {
+    cause: String,
+    head: String,
+}
+
+impl CarriedCause {
+    fn of(rec: &PendingLooseFix) -> Vec<CarriedCause> {
+        let launched = CarriedCause { cause: rec.cause.clone(), head: rec.head.clone() };
+        let queued = rec.pending_extra_sends.iter().map(|e| CarriedCause {
+            cause: e.cause.clone(),
+            head: if e.head.is_empty() { rec.head.clone() } else { e.head.clone() },
+        });
+        std::iter::once(launched).chain(queued).collect()
+    }
+}
+
+fn merge_failed_loose(
+    cur: Option<&str>,
+    head: &str,
+    branch: Option<&str>,
+    causes: &[CarriedCause],
+) -> Option<Option<String>> {
+    let branch = branch.filter(|b| !b.is_empty());
+    if branch.is_none() && causes.is_empty() {
+        return None;
+    }
+    let mut rec = cur
+        .and_then(|raw| serde_json::from_str::<FailedLooseBranches>(raw).ok())
+        .unwrap_or_else(|| FailedLooseBranches { head: head.to_string(), branches: Vec::new(), causes: Vec::new() });
+    if !crate::wf_pr::same_head(&rec.head, head) {
+        rec.head = head.to_string();
+        rec.branches.clear();
+    }
+    if let Some(b) = branch
+        && !rec.branches.iter().any(|x| x == b)
+    {
+        rec.branches.push(b.to_string());
+    }
+    for c in causes {
+        if !rec.causes.iter().any(|x| x.cause == c.cause && crate::wf_pr::same_head(&x.head, &c.head)) {
+            rec.causes.push(c.clone());
+        }
+    }
+    serde_json::to_string(&rec).ok().map(Some)
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -382,51 +430,22 @@ impl Wf {
     }
 
     fn remember_failed_loose_branch(&self, repo: &str, number: u64, head: &str, branch: &str) {
-        self.remember_failed_loose(repo, number, head, Some(branch), &[]);
-    }
-
-    fn remember_failed_loose(&self, repo: &str, number: u64, head: &str, branch: Option<&str>, causes: &[String]) {
-        let branch = branch.filter(|b| !b.is_empty());
-        if branch.is_none() && causes.is_empty() {
-            return;
-        }
         let key = self.failed_loose_branches_key(repo, number);
-        let head = head.to_string();
-        let _ = self.store.meta_update(&key, |cur| {
-            let mut rec = cur
-                .and_then(|raw| serde_json::from_str::<FailedLooseBranches>(raw).ok())
-                .filter(|r| crate::wf_pr::same_head(&r.head, &head))
-                .unwrap_or_else(|| FailedLooseBranches {
-                    head: head.clone(),
-                    branches: Vec::new(),
-                    causes: Vec::new(),
-                });
-            if let Some(b) = branch
-                && !rec.branches.iter().any(|x| x == b)
-            {
-                rec.branches.push(b.to_string());
-            }
-            for c in causes {
-                if !rec.causes.contains(c) {
-                    rec.causes.push(c.clone());
-                }
-            }
-            serde_json::to_string(&rec).ok().map(Some)
-        });
+        let _ = self.store.meta_update(&key, |cur| merge_failed_loose(cur, head, Some(branch), &[]));
     }
 
     fn fail_pending_loose(&self, key: &str, req_id: &str, repo: &str, number: u64, head: &str, branch: Option<&str>) {
-        let causes: Vec<String> = self
-            .store
-            .meta_get(key)
-            .ok()
-            .flatten()
-            .and_then(|raw| serde_json::from_str::<PendingLooseFix>(&raw).ok())
-            .filter(|r| r.client_request_id == req_id)
-            .map(|r| std::iter::once(r.cause).chain(r.pending_extra_sends.into_iter().map(|e| e.cause)).collect())
-            .unwrap_or_default();
-        self.remember_failed_loose(repo, number, head, branch, &causes);
-        let _ = self.delete_pending_loose(key, req_id);
+        let failed_key = self.failed_loose_branches_key(repo, number);
+        let moved = self.store.meta_update_pair(key, &failed_key, |pending, failed| {
+            let owned = pending
+                .and_then(|raw| serde_json::from_str::<PendingLooseFix>(raw).ok())
+                .filter(|r| r.client_request_id == req_id);
+            let causes = owned.as_ref().map(CarriedCause::of).unwrap_or_default();
+            (owned.map(|_| None), merge_failed_loose(failed, head, branch, &causes))
+        });
+        if let Err(e) = moved {
+            tracing::warn!("recording a failed loose PR fix failed: {e:#}");
+        }
     }
 
     fn loose_fix_stopped(&self, rec: &PendingLooseFix, reason: &str) {
@@ -453,20 +472,26 @@ impl Wf {
         failing_summary: Option<&str>,
     ) -> Vec<PendingExtraSend> {
         let key = self.failed_loose_branches_key(&loose.repo, loose.number);
-        let causes = self
+        let carried = self
             .store
             .meta_get(&key)
             .ok()
             .flatten()
             .and_then(|raw| serde_json::from_str::<FailedLooseBranches>(&raw).ok())
-            .filter(|r| crate::wf_pr::same_head(&r.head, &live.head))
             .map(|r| r.causes)
             .unwrap_or_default();
+        let mut causes: Vec<LooseCause> = Vec::new();
+        for c in carried.iter().filter(|c| crate::wf_pr::same_head(&c.head, &live.head)) {
+            if let Some(cause) = LooseCause::parse(&c.cause)
+                && cause.as_str() != launched_cause
+                && cause.active_on(live) == Some(true)
+                && !causes.contains(&cause)
+            {
+                causes.push(cause);
+            }
+        }
         causes
-            .iter()
-            .filter(|c| c.as_str() != launched_cause)
-            .filter_map(|c| LooseCause::parse(c))
-            .filter(|c| c.active_on(live) == Some(true))
+            .into_iter()
             .map(|cause| {
                 let other = CardLoose { cause, ..loose.clone() };
                 PendingExtraSend {
@@ -1086,18 +1111,18 @@ impl Wf {
 
     async fn await_thread_ready(&self, thread_id: &str) -> Result<ThreadState> {
         let deadline = tokio::time::Instant::now() + READY_BUDGET;
-        let mut state = self.verify_thread_ready(thread_id).await?;
-        for wait in READY_WAITS_MS {
+        let mut waits = READY_WAITS_MS.into_iter();
+        loop {
+            let Ok(read) = tokio::time::timeout_at(deadline, self.verify_thread_ready(thread_id)).await else {
+                return Ok(ThreadState::Preparing);
+            };
+            let state = read?;
             if !matches!(state, ThreadState::Preparing) {
-                break;
+                return Ok(state);
             }
+            let Some(wait) = waits.next() else { return Ok(state) };
             tokio::time::sleep_until(deadline.min(tokio::time::Instant::now() + Duration::from_millis(wait))).await;
-            match tokio::time::timeout_at(deadline, self.verify_thread_ready(thread_id)).await {
-                Ok(next) => state = next?,
-                Err(_) => break,
-            }
         }
-        Ok(state)
     }
 
     async fn claim_loose_pr(&self, key: String) -> Option<Launching<'_>> {
@@ -1164,7 +1189,7 @@ impl Wf {
         let extra_prompt = build_fix_prompt(loose, live, pr_url, head_branch, local_branch, failing_summary.as_deref());
         let cause_str = loose.cause.as_str().to_string();
         let head_str = live.head.clone();
-        self.mutate_pending_loose(pending_key, req_id, |rec| {
+        let queued = self.mutate_pending_loose(pending_key, req_id, |rec| {
             if !rec
                 .pending_extra_sends
                 .iter()
@@ -1178,6 +1203,14 @@ impl Wf {
                 });
             }
         })?;
+        if !queued {
+            bail!(
+                "the fix thread for {}#{} stopped before your {:?} instruction was queued; retry",
+                loose.repo,
+                loose.number,
+                loose.cause.action_label()
+            );
+        }
         Ok(())
     }
 
@@ -1214,7 +1247,12 @@ impl Wf {
 
     async fn recheck_pending(&self, pending_key: &str, rec: &mut PendingLooseFix) -> Result<ThreadState> {
         let tid = rec.thread_id.clone().unwrap_or_default();
-        let state = match self.await_thread_ready(&tid).await {
+        let state = self.await_thread_ready(&tid).await;
+        if !matches!(state, Ok(ThreadState::Ready { .. } | ThreadState::Failed(_))) && rec.background_paused {
+            let _ = self.mutate_pending_loose(pending_key, &rec.client_request_id, |r| r.background_paused = false);
+            rec.background_paused = false;
+        }
+        let state = match state {
             Ok(state) => state,
             Err(e) => {
                 self.follow_up_loose_fix(pending_key, &rec.client_request_id);
@@ -1477,7 +1515,12 @@ impl Wf {
         }
 
         if saved.thread_id.is_none() {
-            match self.harness().launch_status_with_namespace(&req_id).await {
+            let Ok(status) =
+                tokio::time::timeout(READY_BUDGET, self.harness().launch_status_with_namespace(&req_id)).await
+            else {
+                return Ok(());
+            };
+            match status {
                 Ok((LaunchStatus::Found(launched), _)) => {
                     if is_terminal_launch_failure(launched.status.as_deref()) {
                         let why = launched.status.as_deref().unwrap_or("failed");
@@ -1515,7 +1558,9 @@ impl Wf {
                     return Ok(());
                 }
                 Ok((LaunchStatus::NotFound, _)) | Err(HarnessError::Unsupported(_)) => {
-                    let Some((tid, link)) = self.verify_expected_thread(&saved).await else {
+                    let Ok(Some((tid, link))) =
+                        tokio::time::timeout(READY_BUDGET, self.verify_expected_thread(&saved)).await
+                    else {
                         return Ok(());
                     };
                     let tid_c = tid.clone();
@@ -1531,7 +1576,10 @@ impl Wf {
             }
         }
         let Some(tid) = saved.thread_id.clone() else { return Ok(()) };
-        match self.verify_thread_ready(&tid).await {
+        let Ok(state) = tokio::time::timeout(READY_BUDGET, self.verify_thread_ready(&tid)).await else {
+            return Ok(());
+        };
+        match state {
             Ok(ThreadState::Ready { status, link }) => {
                 if self.reacquire_loose_slot_for_link(key, &req_id, &tid, false).await.is_err() {
                     return Ok(());
