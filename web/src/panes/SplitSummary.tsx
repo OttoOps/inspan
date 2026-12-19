@@ -54,7 +54,12 @@ function Launch({ l, n }: { l: PlanLaunch; n: number }) {
       <Md text={launchWhat(l)} />
       {l.atLocal ? <span className="sp-src">{` · ${l.atLocal}`}</span> : null}
       {l.differences.length ? <Flag word="Differs from the plan" text={l.differences.join("; ")} /> : <span className="sp-src"> · as planned</span>}
-      {l.notes.length ? <span className="sp-src">{` · ${l.notes.join("; ")}`}</span> : null}
+      {l.notes.length ? (
+        <span className="sp-src">
+          {" · "}
+          <Md text={l.notes.join("; ")} />
+        </span>
+      ) : null}
       {link ? (
         <>
           {" · "}

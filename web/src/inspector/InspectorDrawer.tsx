@@ -288,8 +288,9 @@ type PlanRead = { key: string; plan: SplitPlan } | { key: string; error: string 
 
 function PlanSec({ brief, cards, label, env }: { brief: PlanBrief; cards: readonly PlacedCard[]; label: string; env: Env }) {
   const store = useBoardStore();
-  const held = cards.find((c) => c.plan?.id === brief.id) ?? null;
-  const key = `${brief.id}:${brief.launches ?? 0}`;
+  const held = cards.find((c) => c.plan?.id === brief.id) ?? cards.find((c) => c.plan) ?? null;
+  const newer = held?.plan && held.plan.id !== brief.id ? brief.id : null;
+  const key = `${brief.id}:${brief.launches ?? 0}:${brief.updated ?? ""}`;
   const [read, setRead] = useState<PlanRead>(null);
   useEffect(() => {
     if (held) return;
@@ -311,6 +312,7 @@ function PlanSec({ brief, cards, label, env }: { brief: PlanBrief; cards: readon
           <FullBtn c={held} />
         </span>
       ) : null}
+      {newer ? <p className="insp-meta">{`This is the plan ${label}'s open card asks about. The ticket has made a newer plan, ${newer}, since.`}</p> : null}
       {plan ? (
         <SplitSummary plan={plan} />
       ) : (

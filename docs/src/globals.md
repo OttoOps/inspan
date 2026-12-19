@@ -698,13 +698,20 @@ member is picked.
 - `approval` lists what approval writes or starts. The plan adds the first
   launch, `starts PR 1 of N: <title>`.
 
-It returns `{ id, markdown, plan }`. Pass `id` as `plan` on the approval
-gate's `wf.send`, and show `markdown` in the thread. The plan holds:
+It returns `{ id, markdown, profiles }`. Pass `id` as `plan` on the
+approval gate's `wf.send`, show `markdown` in the thread, and launch PR n
+with `profiles[n - 1]`, its resolved work profile or `null`. A plan whose
+markdown would pass 16,000 characters fails: shorten the scopes and
+acceptance checks. The stored plan, read at `GET /api/plans/<id>`, holds:
 
 - `prs`, numbered in merge order, each with its planned `worker` and
   `reviewer`, `review` skill, `passes`, publishing passes, and `differs`,
   which names what is not the same for every PR.
 - `lead`, the ticket's own running model, effort and instance, read from T3.
+  Its `source` is what the board launched it with (`board setting`, a repo
+  or user setting, or the one-off request), or says that the board did not
+  launch it; `fallback` names a difference between that launch and what
+  the thread runs now.
 - `worker` and `reviewer`, set when every PR shares them, else `null`.
 - Each model's `state` (`running`, `planned`, `deferred`, `unavailable` or
   `none`), `model`, `effort`, `instance`, exact `pool`, and `source`: what
@@ -718,7 +725,14 @@ gate's `wf.send`, and show `markdown` in the thread. The plan holds:
 - `settings`, labeled lines in a fixed order: Tracker, Merge method,
   Delivery and gates, Checks, Passes, Review, Commits, then PR format,
   Identity and In-progress label when given. `how` is `explicit`,
-  `inferred`, `default`, or the workflow config layer it came from.
+  `inferred`, `default`, or the workflow config layer it came from. Passes
+  and Review come from each PR's work profile and say `differs by PR` when
+  the PRs do not share them. Delivery and gates names each stage's scope,
+  gate and watch, a stage skill that is not installed, and for a stage with
+  a `paths` filter, the PRs whose `files` match it.
+- A worker with no model set launches on the ticket's own model, and the
+  plan says so. A reviewer list is resolved against the worker's model
+  family.
 - `approval`, `warnings`, and `launches`.
 
 `wf.split.launched({ plan, pr, thread, pick? })` checks a launched worker
@@ -726,12 +740,18 @@ against the plan. It reads the thread's model, effort and instance from T3,
 and the pool pick (`pick`, else the one recorded for the thread) with its
 reason and every member it skipped, such as one held at its reserve. It
 stores the launch on the plan, where the board shows it under its PR, and
-returns `{ plan, pr, thread, link, model, effort, instance, pool, pick,
-skipped, differences, notes, asPlanned, line }`. `differences` names each
-way the launch differs from the plan; `line` is a one-line report for the
-thread and the board. Both name accounts and instances: keep them out of
-issue and PR comments. A plan of another ticket, a PR number outside the
-plan, or a pick that launched another thread fails.
+returns `{ differences, asPlanned, line }`. `differences` names each way
+the launch differs from the plan, including a thread that runs on another
+instance than its pick; `line` is a one-line report for the thread and the
+board. Both name accounts and instances: keep them out of issue and PR
+comments. It fails for a plan of another ticket, a PR number outside the
+plan, a thread this ticket did not launch or that is another PR's worker (a
+thread is known once `t3_thread_launch` with its brief runs inside
+`execute`, or once it joins),
+a pick not bound to the thread (report it with `wf.picked` first), and a
+thread T3 reports no model for yet, which stores nothing. A second report
+for the same PR and thread replaces the first and keeps the first reading
+as a note when it differs.
 
 The board serves the plan at `GET /api/plans/<id>`, redacted as its
 state is.
