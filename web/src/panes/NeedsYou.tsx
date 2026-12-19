@@ -2125,6 +2125,24 @@ export function NeedsYou() {
   });
   useEffect(flushAskFolds);
   useLayoutEffect(() => {
+    const f = focused.current;
+    const root = pane.current;
+    if (!f || !root) return;
+    const items = itemsOf(root.querySelector(".nc-list"));
+    const i = items.findIndex((el) => el.dataset.key === f.key);
+    const active = document.activeElement;
+    const lost = (!active || active === document.body) && !f.el.isConnected;
+    if (i >= 0) {
+      f.at = i;
+      if (lost && items[i]?.dataset.gone !== undefined) hold.place(items[i]?.querySelector<HTMLElement>(".nc-gone"), { preventScroll: true });
+      return;
+    }
+    if (!lost) return;
+    focused.current = null;
+    const next = items[Math.min(Math.max(f.at, 0), items.length - 1)];
+    hold.place(next?.querySelector<HTMLElement>("article.nc, .nc-gone") ?? root.querySelector<HTMLElement>(".all-clear, .nc-none"));
+  });
+  useLayoutEffect(() => {
     wasHeld.current = held;
     asked.current = false;
     const from = firsts.current;
@@ -2194,25 +2212,6 @@ export function NeedsYou() {
       if (from.isConnected && !root.contains(document.activeElement)) focused.current = null;
     }, 0);
   };
-
-  useLayoutEffect(() => {
-    const f = focused.current;
-    const root = pane.current;
-    if (!f || !root) return;
-    const items = itemsOf(root.querySelector(".nc-list"));
-    const i = items.findIndex((el) => el.dataset.key === f.key);
-    const active = document.activeElement;
-    const lost = (!active || active === document.body) && !f.el.isConnected;
-    if (i >= 0) {
-      f.at = i;
-      if (lost && items[i]?.dataset.gone !== undefined) hold.place(items[i]?.querySelector<HTMLElement>(".nc-gone"), { preventScroll: true });
-      return;
-    }
-    if (!lost) return;
-    focused.current = null;
-    const next = items[Math.min(Math.max(f.at, 0), items.length - 1)];
-    hold.place(next?.querySelector<HTMLElement>("article.nc, .nc-gone") ?? root.querySelector<HTMLElement>(".all-clear, .nc-none"));
-  });
 
   const dismissNotice = (btn: HTMLButtonElement, id: number) => {
     const note = btn.closest(".nc-alert");
