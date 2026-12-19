@@ -36,6 +36,68 @@ pub struct LaunchOption {
     pub issue: String,
 }
 
+enum IssueForm {
+    Remote(ProjectRemote),
+    Jira { key: String, origin: Option<String> },
+}
+
+/// What the projects that can take an issue number look like now: the pairs, every local identifier (project
+/// ids and configured hosts and Jira sites), and the names of projects whose git origin could not be read, which
+/// might take the number too.
+pub(crate) struct LaunchTargets {
+    pub pairs: Vec<ProjectPair>,
+    pub local: Vec<String>,
+    pub unread: Vec<String>,
+}
+
+/// A project and tracker pair that can take issue numbers, with the names a person might call it by.
+/// `target` names where its issues live, and whether the git origin was read or only T3's record, so a
+/// suggestion can be checked against the same target later. `local` holds the identifiers that never leave
+/// the machine.
+pub(crate) struct ProjectPair {
+    pub project: String,
+    pub title: String,
+    pub tracker: &'static str,
+    pub aliases: Vec<String>,
+    pub target: String,
+    pub local: Vec<String>,
+    pub suggestable: bool,
+    form: IssueForm,
+}
+
+impl ProjectPair {
+    #[cfg(test)]
+    pub(crate) fn for_test(project: &str, tracker: &'static str, key: &str, aliases: &[&str]) -> ProjectPair {
+        ProjectPair {
+            project: project.into(),
+            title: project.into(),
+            tracker,
+            aliases: aliases.iter().map(|a| a.to_string()).collect(),
+            target: format!("test {key}"),
+            local: vec![project.into()],
+            suggestable: true,
+            form: IssueForm::Jira { key: key.into(), origin: None },
+        }
+    }
+
+    pub(crate) fn option(&self, n: u64) -> LaunchOption {
+        let issue = match &self.form {
+            IssueForm::Remote(remote) => issue_ref(remote, n),
+            IssueForm::Jira { key, .. } => format!("{key}-{n}"),
+        };
+        LaunchOption { project: self.project.clone(), title: self.title.clone(), issue }
+    }
+
+    /// The reference to launch for issue `n`: a Jira issue on the site it was checked against, so a later config
+    /// change can't move it to another site.
+    pub(crate) fn launch_ref(&self, n: u64) -> String {
+        match &self.form {
+            IssueForm::Jira { key, origin: Some(origin) } => crate::jira::browse_url(origin, &format!("{key}-{n}")),
+            _ => self.option(n).issue,
+        }
+    }
+}
+
 pub fn bare_number(line: &str) -> Option<u64> {
     let line = line.trim();
     let rest = match (line.get(..5), line.get(5..)) {
@@ -134,6 +196,12 @@ fn project_name(project: &Value) -> String {
         .to_string()
 }
 
+/// A project's title, when it is a name a person gave it rather than its id.
+fn named(project: &Value) -> Option<String> {
+    let title = project["title"].as_str().map(str::trim).filter(|t| !t.is_empty())?;
+    (project["id"].as_str() != Some(title)).then(|| title.to_string())
+}
+
 fn disambiguate_options(options: &mut [LaunchOption]) {
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     for o in options.iter() {
@@ -167,18 +235,51 @@ fn jira_options_with_raw(projects: &[Value], slug: &str) -> Vec<(LaunchOption, S
     options.into_iter().zip(raw_titles).collect()
 }
 
+fn remote_from(project: &Value, origin: &Origin) -> Option<(ProjectRemote, &'static str)> {
+    if let Origin::Url(url) = origin {
+        return parse_remote(url).map(|remote| (ProjectRemote { remote, web: web_base(url) }, "origin"));
+    }
+    let source = if *origin == Origin::Unavailable { "unavailable" } else { "t3" };
+    match project_identity_github_repo(project) {
+        ProjectGithubRepo::Github(path) => {
+            Some((ProjectRemote { remote: Remote { host: "github.com".into(), path }, web: None }, source))
+        }
+        _ => None,
+    }
+}
+
+fn remote_target(remote: &ProjectRemote, source: &str) -> String {
+    let Remote { host, path } = &remote.remote;
+    format!("{} {host}/{path} {source}", remote.web.as_deref().unwrap_or("-"))
+}
+
+fn jira_target(site: Option<&str>, key: &str) -> String {
+    format!("jira {} {key}", site.unwrap_or("-"))
+}
+
+fn site_names(raw: &str) -> [String; 3] {
+    let site = crate::board::jira_site(raw).unwrap_or_else(|| raw.trim().to_ascii_lowercase());
+    let bare = site.strip_prefix("http://").or_else(|| site.strip_prefix("https://")).unwrap_or(&site);
+    let host = match bare.strip_prefix('[') {
+        Some(rest) => rest.split(']').next().unwrap_or_default().to_string(),
+        None => bare.split(['/', ':']).next().unwrap_or_default().to_string(),
+    };
+    [host, site.clone(), raw.trim().to_string()]
+}
+
 impl Wf {
     async fn project_remote(&self, project: &Value) -> Option<ProjectRemote> {
-        if let Some(root) = project["workspaceRoot"].as_str()
-            && let Origin::Url(url) = self.remotes.origin_lookup(root).await
-        {
-            return parse_remote(&url).map(|remote| ProjectRemote { remote, web: web_base(&url) });
-        }
-        match project_identity_github_repo(project) {
-            ProjectGithubRepo::Github(path) => {
-                Some(ProjectRemote { remote: Remote { host: "github.com".into(), path }, web: None })
-            }
-            _ => None,
+        self.project_remote_read(project).await.map(|(remote, _)| remote)
+    }
+
+    async fn project_remote_read(&self, project: &Value) -> Option<(ProjectRemote, &'static str)> {
+        remote_from(project, &self.project_origin(project).await)
+    }
+
+    async fn project_origin(&self, project: &Value) -> Origin {
+        match project["workspaceRoot"].as_str() {
+            Some(root) => self.remotes.origin_lookup(root).await,
+            None => Origin::Absent,
         }
     }
 
@@ -203,22 +304,92 @@ impl Wf {
     }
 
     async fn number_options(&self, n: u64) -> Result<Vec<LaunchOption>> {
+        Ok(self.project_pairs().await?.iter().map(|p| p.option(n)).collect())
+    }
+
+    pub(crate) async fn project_pairs(&self) -> Result<Vec<ProjectPair>> {
+        Ok(self.launch_targets().await?.pairs)
+    }
+
+    pub(crate) async fn launch_targets(&self) -> Result<LaunchTargets> {
         let projects = self.projects().await?;
-        let mut options = Vec::new();
+        let trackers = self.config().trackers.clone();
+        let mut local: Vec<String> = projects.iter().filter_map(|p| p["id"].as_str().map(String::from)).collect();
+        for host in trackers.hosts.keys() {
+            local.push(host.clone());
+        }
+        let sites = trackers.sites.keys().cloned().chain(trackers.jira.values().filter_map(|k| k.site()));
+        for raw in sites.collect::<Vec<_>>() {
+            local.extend(site_names(&raw));
+        }
+        let mut pairs = Vec::new();
+        let mut unread = Vec::new();
         for p in &projects {
-            if let Some(remote) = self.project_remote(p).await {
+            let origin = self.project_origin(p).await;
+            let found = remote_from(p, &origin);
+            if found.is_none() && origin == Origin::Unavailable {
+                unread.extend(named(p));
+            }
+            if let Some((remote, source)) = found {
                 let project = p["id"].as_str().unwrap_or_default().to_string();
-                options.push(LaunchOption { project, title: project_name(p), issue: issue_ref(&remote, n) });
+                let Remote { host, path } = &remote.remote;
+                let github = host.eq_ignore_ascii_case("github.com");
+                let repo = path.rsplit('/').next().unwrap_or_default().to_string();
+                pairs.push(ProjectPair {
+                    title: project_name(p),
+                    tracker: if github { "github" } else { "gitlab" },
+                    aliases: named(p).into_iter().chain([repo]).collect(),
+                    target: remote_target(&remote, source),
+                    local: [Some(project.clone()), Some(host.clone()), Some(path.clone()), remote.web.clone()]
+                        .into_iter()
+                        .flatten()
+                        .collect(),
+                    suggestable: source != "unavailable",
+                    project,
+                    form: IssueForm::Remote(remote),
+                });
             }
         }
-        for (key, target) in self.config().trackers.jira_projects() {
+        for (key, target) in trackers.jira_projects() {
+            let site = trackers.jira.get(key).and_then(|k| k.site());
+            let origin = trackers.jira.get(key).and_then(|k| k.origin());
+            let key = key.to_ascii_uppercase();
             for p in pick_projects(projects.clone(), target) {
                 let project = p["id"].as_str().unwrap_or_default().to_string();
-                let issue = format!("{}-{n}", key.to_ascii_uppercase());
-                options.push(LaunchOption { project, title: project_name(&p), issue });
+                pairs.push(ProjectPair {
+                    title: project_name(&p),
+                    tracker: "jira",
+                    aliases: named(&p).into_iter().chain([key.clone()]).collect(),
+                    target: jira_target(site.as_deref(), &key),
+                    local: [Some(project.clone()), site.clone()].into_iter().flatten().collect(),
+                    suggestable: origin.is_some(),
+                    project,
+                    form: IssueForm::Jira { key: key.clone(), origin: origin.clone() },
+                });
             }
         }
-        Ok(options)
+        Ok(LaunchTargets { pairs, local, unread })
+    }
+
+    pub(crate) async fn suggested_target_holds(&self, project_id: &str, target: &str) -> Result<bool> {
+        let projects = self.projects().await?;
+        let Some(p) = crate::board::pick_project_id(&projects, project_id) else { return Ok(false) };
+        Ok(self.suggested_target_holds_in(&projects, &p, target).await)
+    }
+
+    pub(crate) async fn suggested_target_holds_in(&self, projects: &[Value], project: &Value, target: &str) -> bool {
+        if let Some((remote, source)) = self.project_remote_read(project).await
+            && source != "unavailable"
+            && remote_target(&remote, source) == target
+        {
+            return true;
+        }
+        let trackers = self.config().trackers.clone();
+        trackers.jira_projects().any(|(key, wanted)| {
+            let site = trackers.jira.get(key).and_then(|k| k.site());
+            jira_target(site.as_deref(), &key.to_ascii_uppercase()) == target
+                && pick_projects(projects.to_vec(), wanted).iter().any(|q| q["id"] == project["id"])
+        })
     }
 
     pub async fn resolve_jira_launch(
@@ -701,6 +872,13 @@ pub(crate) fn refused_launch_resolve(data: &mut Value, why: &str, now: &str) {
 }
 
 impl Wf {
+    /// Whether a resolver thread already holds this exact batch, so a retry follows it instead of asking anew.
+    pub(crate) fn launch_resolve_in_progress(&self, lines: &[ResolveLine]) -> Result<bool> {
+        let key = json!(lines).to_string();
+        let locked = self.launch_resolve_locks.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&key);
+        Ok(locked || self.launch_resolve_holding(lines)?.is_some())
+    }
+
     fn launch_resolve_holding(&self, lines: &[ResolveLine]) -> Result<Option<String>> {
         let waiting =
             self.store.ask_launches()?.into_iter().find(|a| {
@@ -942,6 +1120,15 @@ impl Wf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_site_counts_by_its_host_however_it_is_written() {
+        for raw in [" HTTPS://Intranet/jira ", "http://intranet:8080", "intranet"] {
+            let names = site_names(raw);
+            assert_eq!(names[0], "intranet", "{raw}: {names:?}");
+        }
+        assert_eq!(site_names("https://[fd00::abc]:8443/jira")[0], "fd00::abc");
+    }
 
     #[test]
     fn matching_launch_lines_include_each_model_pair_and_read_legacy_batches() {

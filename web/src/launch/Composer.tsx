@@ -894,7 +894,7 @@ function ClarifyRow({ row }: { row: Extract<OutRow, { k: "clarify" }> }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [text, setText] = useState("");
-  const answer = async (item: { issue: string; project?: string; answer?: string }) => {
+  const answer = async (item: { issue: string; project?: string; answer?: string; suggestion?: string }) => {
     const lists = () => asModelsData(store.getState().models.data);
     const pair = row.models ?? {};
     setBusy(true);
@@ -936,7 +936,7 @@ function ClarifyRow({ row }: { row: Extract<OutRow, { k: "clarify" }> }) {
               aria-describedby={pair.id}
               disabled={busy}
               aria-label={`Launch ${o.issue} in ${o.title || o.project}`}
-              onClick={() => void answer({ issue: o.issue, project: o.project })}
+              onClick={() => void answer(x.suggestion ? { issue: o.issue, project: o.project, suggestion: x.suggestion } : { issue: o.issue, project: o.project })}
             >
               {`${o.title || o.project} (${o.issue})`}
             </button>

@@ -31,6 +31,7 @@ mod jira;
 mod jira_connector;
 mod launch_overrides;
 mod launch_request;
+mod launch_suggest;
 mod lifecycle;
 mod limit_watcher;
 mod live_github;

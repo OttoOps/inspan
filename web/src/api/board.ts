@@ -297,7 +297,7 @@ export interface ModelOverrides {
   worker?: LaunchModel;
 }
 
-export type LaunchItem = string | { issue: string; project?: string; answer?: string; modelOverrides?: ModelOverrides };
+export type LaunchItem = string | { issue: string; project?: string; answer?: string; suggestion?: string; modelOverrides?: ModelOverrides };
 
 export interface LaunchOption {
   issue: string;
@@ -331,6 +331,8 @@ export interface LaunchResult extends Launched {
   slot?: number | null;
   question?: string | null;
   options?: LaunchOption[] | null;
+  suggested?: string | null;
+  suggestion?: string | null;
   launches?: Launched[] | null;
 }
 

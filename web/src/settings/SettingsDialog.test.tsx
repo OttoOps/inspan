@@ -110,7 +110,7 @@ afterEach(() => {
 });
 
 describe("SettingsDialog Decisions section", () => {
-  const DEC_DEFAULTS: JsonObj = { ...DEFAULTS, typesafe: { enabled: false, sandbox: false }, decisions: { activity: false, ask: false } };
+  const DEC_DEFAULTS: JsonObj = { ...DEFAULTS, typesafe: { enabled: false, sandbox: false }, decisions: { activity: false, ask: false, launch: false } };
 
   async function provider(user: ReturnType<typeof userEvent.setup>, file: JsonObj) {
     const { saveSettings } = renderDialog({ settings: vi.fn(async () => view(file, { defaults: DEC_DEFAULTS })) });
@@ -161,7 +161,7 @@ describe("SettingsDialog Decisions section", () => {
     await user.click(screen.getByRole("tab", { name: /^All keys/ }));
     await user.click(screen.getByText("Every key, with defaults"));
     const shown = JSON.parse(screen.getByLabelText("Every key, with defaults").textContent ?? "") as JsonObj;
-    expect(shown.decisions).toEqual({ provider: "typesafe", activity: false, ask: false });
+    expect(shown.decisions).toEqual({ provider: "typesafe", activity: false, ask: false, launch: false });
   });
 
   it("returns a set provider to following TypeSafe", async () => {
@@ -235,6 +235,15 @@ describe("SettingsDialog Decisions section", () => {
     expect(screen.getByText(/Only the question goes to the provider/)).toBeVisible();
     await user.click(toggle);
     expect((await sent(user, saveSettings)).decisions).toEqual({ ask: true });
+  });
+
+  it("saves the default-off Launch suggestion opt-in", async () => {
+    const user = userEvent.setup();
+    const { saveSettings } = await provider(user, {});
+    const toggle = screen.getByLabelText("Suggest Launch projects") as HTMLInputElement;
+    expect(toggle.checked).toBe(false);
+    await user.click(toggle);
+    expect((await sent(user, saveSettings)).decisions).toEqual({ launch: true });
   });
 });
 

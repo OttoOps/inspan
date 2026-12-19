@@ -1095,7 +1095,7 @@ async fn wake(State(web): State<Web>, Path(id): Path<String>, raw: Bytes) -> Res
 #[serde(untagged)]
 enum LaunchItem {
     Ref(String),
-    WithProject(LaunchItemObj),
+    WithProject(Box<LaunchItemObj>),
 }
 
 #[derive(Deserialize)]
@@ -1108,6 +1108,8 @@ struct LaunchItemObj {
     project: Option<String>,
     #[serde(default)]
     answer: Option<String>,
+    #[serde(default)]
+    suggestion: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1122,6 +1124,7 @@ struct LaunchEntry {
     issue: String,
     project: Option<String>,
     answer: Option<String>,
+    suggestion: Option<String>,
 }
 
 fn nonblank(s: Option<String>) -> Option<String> {
@@ -1129,6 +1132,7 @@ fn nonblank(s: Option<String>) -> Option<String> {
 }
 
 async fn launch(State(web): State<Web>, raw: Bytes) -> Response {
+    let started = std::time::Instant::now();
     let b: LaunchBody = match body(&raw) {
         Ok(b) => b,
         Err(e) => return error(StatusCode::BAD_REQUEST, e),
@@ -1137,7 +1141,8 @@ async fn launch(State(web): State<Web>, raw: Bytes) -> Response {
         .issues
         .iter()
         .filter(|item| match item {
-            LaunchItem::Ref(issue) | LaunchItem::WithProject(LaunchItemObj { issue, .. }) => !issue.trim().is_empty(),
+            LaunchItem::Ref(issue) => !issue.trim().is_empty(),
+            LaunchItem::WithProject(item) => !item.issue.trim().is_empty(),
         })
         .count();
     if count > MAX_LAUNCH {
@@ -1147,10 +1152,11 @@ async fn launch(State(web): State<Web>, raw: Bytes) -> Response {
         .issues
         .into_iter()
         .filter_map(|item| {
-            let (issue, project, answer, models) = match item {
-                LaunchItem::Ref(issue) => (issue, None, None, None),
-                LaunchItem::WithProject(LaunchItemObj { issue, project, answer, models }) => {
-                    (issue, project, answer, models)
+            let (issue, project, answer, suggestion, models) = match item {
+                LaunchItem::Ref(issue) => (issue, None, None, None, None),
+                LaunchItem::WithProject(item) => {
+                    let LaunchItemObj { issue, project, answer, suggestion, models } = *item;
+                    (issue, project, answer, suggestion, models)
                 }
             };
             let issue = issue.trim().to_string();
@@ -1159,6 +1165,7 @@ async fn launch(State(web): State<Web>, raw: Bytes) -> Response {
                 issue,
                 project: nonblank(project),
                 answer: nonblank(answer),
+                suggestion: nonblank(suggestion),
             })
         })
         .collect();
@@ -1195,6 +1202,23 @@ async fn launch(State(web): State<Web>, raw: Bytes) -> Response {
         };
         results.push(r);
     }
+    let mut _batch = None;
+    if !to_model.is_empty() {
+        let lines: Vec<ResolveLine> = to_model.iter().map(|(_, l)| l.clone()).collect();
+        _batch = web.app.wf.launch_batch_guard(&lines).await;
+        let suggested = web.app.wf.suggest_launch_projects(&lines, started).await;
+        let mut rest = Vec::new();
+        for ((i, line), suggestion) in to_model.into_iter().zip(suggested) {
+            match suggestion {
+                Some(mut r) => {
+                    r["issue"] = json!(line.line);
+                    results[i] = r;
+                }
+                None => rest.push((i, line)),
+            }
+        }
+        to_model = rest;
+    }
     if !to_model.is_empty() {
         let lines = to_model.iter().map(|(_, l)| l.clone()).collect();
         match web.app.resolve_launch_batch(lines).await {
@@ -1216,6 +1240,42 @@ async fn launch(State(web): State<Web>, raw: Bytes) -> Response {
 
 async fn launch_line(web: &Web, e: &LaunchEntry) -> Option<Value> {
     let wf = &web.app.wf;
+    if let Some(token) = e.suggestion.as_deref() {
+        let checked = match (e.project.as_deref(), e.answer.as_deref()) {
+            (Some(project), None) => wf.confirm_launch_suggestion(token, &e.issue, project).await,
+            _ => Err("the suggestion names no single project, so nothing launched. Send the line again.".into()),
+        };
+        let (issue, target) = match checked {
+            Ok(checked) => checked,
+            Err(error) => return Some(json!({"ok": false, "resolution": "suggested", "error": error})),
+        };
+        let args = LaunchArgs {
+            node: None,
+            issue,
+            parent_issue: None,
+            part: None,
+            project: e.project.clone(),
+            title: None,
+            model: None,
+            effort: None,
+            profile: None,
+            note: None,
+        };
+        let mut r = match wf
+            .launch_ticket_for_board(
+                args,
+                e.models.clone(),
+                false,
+                Some(crate::launch_suggest::Pin { target, token: token.to_string() }),
+            )
+            .await
+        {
+            Ok(v) => v,
+            Err(e) => json!({"ok": false, "error": web.app.t3.redact(format!("{e:#}"))}),
+        };
+        r["resolution"] = json!("ref");
+        return Some(r);
+    }
     let parsed_launch = parse_launch_issue(&e.issue);
     let canonical = parse_issue(&e.issue).is_none().then(|| parsed_launch.as_ref().map(Issue::slug)).flatten();
     let line = canonical.as_deref().unwrap_or(&e.issue);
@@ -1267,7 +1327,7 @@ async fn launch_line(web: &Web, e: &LaunchEntry) -> Option<Value> {
         profile: None,
         note: None,
     };
-    let mut r = match wf.launch_ticket_for_board(args, e.models.clone(), jira_auto.is_some()).await {
+    let mut r = match wf.launch_ticket_for_board(args, e.models.clone(), jira_auto.is_some(), None).await {
         Ok(v) => v,
         Err(e) => json!({"ok": false, "error": web.app.t3.redact(format!("{e:#}"))}),
     };

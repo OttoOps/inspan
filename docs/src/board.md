@@ -944,6 +944,17 @@ and the ticket launches the same way as a typed reference, with the same
 ticket cap, model and pool. A line the model cannot place exactly becomes a
 question, as above, or a short error.
 
+With [`decisions.launch`](config.md#launch-suggestions) on, a line that
+names exactly one issue number, such as `the mobile client one, issue 380`,
+is first offered to the board's decision model, with no thread. When it picks
+a project, the line's row asks
+`Jev suggests Mobile Client for issue 380. Launch it there?` with one button
+for the exact project and issue, here `Mobile Client (acme/mobile#380)`.
+The button checks the project again and launches it as a typed reference
+would. You can also answer in your own words or dismiss it, which launches
+nothing. A line the model does not place goes to the scratch thread as
+above, and a launch whose lines all get a suggestion starts none.
+
 Launch results shows one line per entry: the entry as you typed it, then why
 it was not launched, such as `p-scratch#2: T3 project "p-scratch" has no git
 remote to take issue numbers from`. A ticket launched from shorthand or by
@@ -1667,7 +1678,7 @@ the sign-in, so Save stays blocked until you resolve it.
 | Workflow links | `link`, `wake`, the body and reply caps, `digestLines`, and a JSON editor for `roles` |
 | Runtime | Timeouts, run limits, the watcher interval, the hold limits and `updateCheck` |
 | Upstreams and deny list | `deny`, one tool per line, and a JSON editor for `upstreams` |
-| Decisions | The [`decisions.provider`](config.md#board-decisions) picker (Off, Hosted (TypeSafe Jev), Local (Unridden), or the default following TypeSafe's Enabled switch), the default-off [`decisions.activity`](config.md#board-decisions) toggle for labeling current activity from progress notes, the default-off [`decisions.replies`](config.md#board-decisions) toggle, Check ambiguous card replies, and the local model's install and worker, described [below](#local-model-unridden) |
+| Decisions | The [`decisions.provider`](config.md#board-decisions) picker (Off, Hosted (TypeSafe Jev), Local (Unridden), or the default following TypeSafe's Enabled switch), the default-off [`decisions.activity`](config.md#board-decisions) toggle for labeling current activity from progress notes, the default-off [`decisions.replies`](config.md#board-decisions) toggle, Check ambiguous card replies, the default-off [`decisions.launch`](config.md#launch-suggestions) toggle for suggesting a Launch line's project, and the local model's install and worker, described [below](#local-model-unridden) |
 | TypeSafe (Jev) | The [`typesafe`](config.md#typesafe) switch, agent access (`typesafe.sandbox`), model, region and timeout, and the API key, described [below](#the-typesafe-key) |
 | All keys (JSON) | An editor for the whole file, and a read-only view of every key with its default |
 

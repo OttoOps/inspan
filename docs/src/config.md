@@ -1643,6 +1643,7 @@ is set to.
 | `activity` | `false` | Separate opt-in that classifies each eligible board progress note into a current activity label (`implementation`, `testing`, `review`, `waiting for CI`, `addressing feedback`, or `unclear` to omit). Off by default, even when `typesafe.enabled` is `true`. |
 | `replies` | `false` | Separate opt-in that checks a free-text card reply before it answers a card or relaunches a finished ticket, as [Ambiguous card replies](board.md#ambiguous-card-replies) describes. Off by default, even when `typesafe.enabled` is `true`. |
 | `ask` | `false` | Separate opt-in that answers common read-only [Ask](board.md#settings) questions from the board's own data, with no T3 thread. See [Local Ask answers](#local-ask-answers). Off by default, even when `typesafe.enabled` is `true`. |
+| `launch` | `false` | Separate opt-in that asks the provider which project a Launch line names before the line goes to the board model's thread. Off by default, even when `typesafe.enabled` is `true`. See [Launch suggestions](#launch-suggestions). |
 
 | Provider | Does |
 |---|---|
@@ -1704,6 +1705,87 @@ Only the latest message can supply the ticket's current label. A late answer
 can label an older note in Activity without changing the ticket. When disabled,
 unclear or unavailable, the label stays blank. Note storage, wakes, workflow
 state, ordering and capacity are independent of classification.
+
+#### Launch suggestions
+
+When `decisions.launch` is `true` and a provider is active, Launch asks the
+provider about the free-text lines that would otherwise go to the
+board model's Launch [scratch thread](board.md#what-the-page-shows). It asks
+only about a line that names exactly one issue number, as `issue 380` or
+`#380`, and has no answer typed under a question. A line with another digit,
+a path, URL, host or address (`/`, `\`, `@`, or a dotted name such as
+`corp.example`), a word or sign that joins two requests (`and`, `or`, `plus`,
+`also`, `both`, `then`, `&`, `+`, `;`), a dash that does not join two words, a comma
+anywhere but right before the issue reference (as in
+`the mobile one, issue 380`),
+more than one comma, a second sentence, the word `issues`, or more than 200
+characters goes to the thread. Inspan works out the issue number itself, and
+the model can't change it.
+
+Inspan lists every project and tracker pair that can take a number: each
+active T3 project with a git remote, and each
+[`trackers.jira`](#trackers) key. When there are more than 8, the lines go
+to the thread. Each pair gets an opaque id (`c1`, `c2`, ...), its tracker
+kind (`github`, `gitlab` or `jira`), and its aliases: the project's title,
+the last part of its repository path, and the Jira key. A title that is
+only the project's id is left out, and so is an alias that holds a path,
+host or address, names any active project's id, a pair's host or repository
+path, a host in [`trackers.hosts`](#trackers), or a Jira site, or that
+another pair also has. When a pair is left with no alias, or a line names
+one of those identifiers, or an alias that two pairs share outside a longer
+alias of one pair, the line goes to the thread. A project whose git origin
+can't be read now still counts: with T3's record of a GitHub repository it
+is offered, and an answer naming it is treated as `none`; without one, its
+title counts as an alias another project shares. A Jira key with no site
+is offered the same way, and an answer naming it is treated as `none`,
+since its issue can't be pinned to a site.
+
+The request holds each line with its number replaced by `<number>`, and the
+pairs' ids, tracker kinds and aliases. Project ids, repository paths, hosts,
+Jira sites, issue references and the number never leave the machine. One
+launch asks one question set. The client may resend it after a rate-limit
+or overload reply, as it does for every TypeSafe call. Listing the pairs and
+the answer together take at most 5 seconds from when the suggestion step
+starts, and the request also stops at the `typesafe` section's timeout.
+
+The provider answers each line with one id or `none`. An id with a
+confidence of at least 0.6 becomes the line's question in Launch results,
+such as `Jev suggests Mobile Client for issue 380. Launch it there?`, with
+one button for the exact project and issue. Nothing launches until you press
+it. When you do, inspan checks that this suggestion was offered in the last
+hour, and that the same project id still takes the same issue from the same
+repository or Jira site, read the same way. Then it launches that exact
+project, by id, and a Jira issue on the site it checked, with the same
+duplicate check and ticket cap as a typed reference. If the settings change
+while it launches, it stops instead of routing again. Just before it reserves
+the ticket, and again as it reserves it, inspan reads that repository and
+Jira site once more, and launches nothing if either changed since the check.
+After a
+restart, or an hour, the button asks you to send the line again. Dismissing
+the question launches nothing.
+
+Any other line, and every line when the answer is `none`, unsure, invalid,
+late or an error, goes to the board model's thread as before, keeping its
+order and the batch's retry. A batch the thread already holds is followed
+there, with no new request. When you send a batch again while the thread
+still holds its other lines, Launch shows the same suggestions again and
+asks nothing new, even when the setting was turned off in between. Two
+submissions of the same batch at once take turns, so the second gets the
+first one's answer, and while the setting stays on, a batch whose lines all
+got a suggestion shows the same suggestions again for 30 seconds. A
+suggestion that fails either check is forgotten, so sending the line again
+asks afresh. When the rest of its batch is still with the thread, sending the
+batch again keeps following that thread and shows an error for that line,
+which you then send on its own. Before it sends, inspan checks the saved settings again,
+and sends nothing when they changed. A launch whose lines all get a
+suggestion starts no thread.
+
+Inspan never logs the line. It keeps counts in memory of the launches that
+asked, the launches that started no thread, the suggestions, the `none` and
+unsure answers, invalid answers, errors and timeouts, and the time from the
+launch that made each suggestion to that suggestion's first confirmation. It
+logs each launch's counts and each confirmation's time at debug level. With the setting off, Launch works as
+before and makes no request.
 
 With `provider` unset or `null`, the board follows `typesafe.enabled`:
 `typesafe` while it is `true`, `off` while it is `false`, and

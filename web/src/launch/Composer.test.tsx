@@ -204,6 +204,34 @@ describe("Launch and Ask drawer", () => {
     expect(await within(drawer()).findByText("Launched widgets#4 from widgets issue 4")).toBeInTheDocument();
   });
 
+  it("confirms a suggested project with its suggestion and launches nothing on dismissal", async () => {
+    const user = userEvent.setup();
+    const suggested = (line: string, n: number, token: string) => ({
+      issue: line,
+      ok: false,
+      resolution: "clarify",
+      question: `Jev suggests mobile for issue ${n}. Launch it there?`,
+      options: [{ issue: `acme/mobile#${n}`, project: "p-mobile", title: "mobile" }],
+      suggested: "jev",
+      suggestion: token,
+    });
+    const launch = vi
+      .fn<BoardApi["launch"]>()
+      .mockResolvedValueOnce({ results: [suggested("the mobile client one, issue 380", 380, "s-1"), suggested("the phone app, issue 7", 7, "s-2")] })
+      .mockResolvedValueOnce({ results: [{ issue: "acme/mobile#380", ok: true, label: "mobile#380", resolution: "ref" }] });
+    await setup({ launch });
+    await user.click(top("launch"));
+    await user.type(screen.getByRole("textbox", { name: "Issues to launch, one per line" }), "the mobile client one, issue 380\nthe phone app, issue 7");
+    await user.click(go());
+    expect(await within(drawer()).findByText("the mobile client one, issue 380: Jev suggests mobile for issue 380. Launch it there?")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Dismiss the phone app, issue 7" }));
+    expect(launch).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "Launch acme/mobile#380 in mobile" }));
+    expect(launch).toHaveBeenLastCalledWith([{ issue: "acme/mobile#380", project: "p-mobile", suggestion: "s-1" }]);
+    expect(launch).toHaveBeenCalledTimes(2);
+    expect(await within(drawer()).findByText("Launched mobile#380 from the mobile client one, issue 380")).toBeInTheDocument();
+  });
+
   it("polls a line the board model is still resolving", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const launchStatus = vi
