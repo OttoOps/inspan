@@ -834,14 +834,18 @@ describe("Initiatives in Glance", () => {
     const x = { ready: 2, launching: 1, readyIds: ["acme/widgets#30", "acme/widgets#31"] } as InitRow;
     const live = (w30: WaitReason, w31: WaitReason = wait("queued"), cap = capacity()) =>
       flowWith([], [], { queue: [issue(30, { wait: w30 }), issue(31, { wait: w31 }), issue(99, { wait: wait("offered") })], capacity: cap });
-    expect(launchOf(x, live(wait("capFull"), wait("capFull"), capacity({ free: 0, heldBy: "execution" })))).toBe("1 launching · 2 ready · execution slots full");
-    expect(launchOf(x, live(wait("capFull"), wait("capFull"), capacity({ free: 0, heldBy: "tickets" })))).toBe("1 launching · 2 ready · ticket cap full");
+    const execution = wait("capFull", [at.setting("maxActiveWork")]);
+    const tickets = wait("capFull", [at.setting("maxTicketsTotal")]);
+    expect(launchOf(x, live(execution, execution))).toBe("1 launching · 2 ready · execution slots full");
+    expect(launchOf(x, live(tickets, tickets, capacity({ free: 0, heldBy: "flow" })))).toBe("1 launching · 2 ready · ticket cap full");
+    expect(launchOf(x, live(wait("capFull")))).toBe("1 launching · 2 ready · cap full");
     expect(launchOf(x, live(wait("flowFull")))).toBe("1 launching · 2 ready · flow limit full");
     expect(launchOf(x, live(wait("manual")))).toBe("1 launching · 2 ready · launch off");
     expect(launchOf(x, live(wait("runSlot")))).toBe("1 launching · 2 ready · run slots full");
-    expect(launchOf(x, live(wait("runPaused")))).toBe("1 launching · 2 ready · run paused");
     expect(launchOf(x, live(wait("flowFull"), wait("runStarts")))).toBe("1 launching · 2 ready · run starts it");
     expect(launchOf(x, live(wait("queued"), wait("offered")))).toBe("1 launching · 2 ready · launch offered");
+    expect(launchOf(x, live(wait("runPaused", [at.run("run-1", "paused")]), wait("flowFull")))).toBe("1 launching · 2 ready · flow limit full");
+    expect(launchOf(x, live(wait("runPaused", [at.run("run-1", "paused")]), wait("runHeld")))).toBe("1 launching · 2 ready · run paused");
     expect(launchOf(x, null)).toBe("1 launching · 2 ready");
     expect(launchOf({ ...x, ready: 0, launching: 0 }, null)).toBe("");
   });

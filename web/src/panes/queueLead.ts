@@ -95,6 +95,8 @@ export const LEAD_UNCONFIRMED = "Next at the last read, which may be out of date
 
 const RUN_HOLDS: ReadonlySet<WaitKind> = new Set(["runPaused", "runHeld", "runStalled"]);
 
+export const runHeld = (i: FlowIssue) => !!i.wait && RUN_HOLDS.has(i.wait.kind);
+
 function nextLine(i: FlowIssue): string {
   const w = i.wait;
   if (!w) return "Ready. The flow gave no reason it waits.";
@@ -133,7 +135,7 @@ export function leadOf({ read, flowOn, v, error, at = null, refreshing = false, 
   if (v.queue.length) {
     const shown = (i: FlowIssue) => match(i, flowPhase(v, i, ["ready"]));
     const order = startOrder(v.queue);
-    const hit = order.find((i) => shown(i) && !(i.wait && RUN_HOLDS.has(i.wait.kind)));
+    const hit = order.find((i) => shown(i) && !runHeld(i));
     if (!hit) {
       if (filtering && !v.queue.some(shown)) {
         return { ...base, kind: "nomatch", line: `No ready issues match the filter. ${plural(v.queue.length, "issue is", "issues are")} ready in all.` };

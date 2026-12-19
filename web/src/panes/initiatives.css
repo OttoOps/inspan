@@ -137,8 +137,9 @@
 .ini-g-n b { color: var(--fg); font-weight: 600; }
 .ini-g-state { color: var(--fg-2); }
 .ini-glance td.ini-g-state { display: flex; align-items: center; }
-.ini-g-state > * { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ini-g-state > .ini-ask { flex: none; max-width: 70%; }
+.ini-g-state > * { flex: 0 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ini-g-state > .ini-g-sig { flex-shrink: 1; min-width: min(10em, 70%); }
+.ini-g-state > .ini-ask { flex-shrink: 1; min-width: min(4em, 30%); }
 .ini-g-state > * + *::before { content: "·"; display: inline-block; margin: 0 6px; color: var(--fg-3); text-decoration: none; }
 .ini-g-sig .mark { vertical-align: -2px; }
 .ini-g-sig.a-blk .mark { color: var(--fail); }
