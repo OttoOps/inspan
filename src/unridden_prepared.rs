@@ -183,6 +183,56 @@ fn verified(body: &Value, profile: &Value) -> bool {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    #[ignore = "requires an explicit local worker, model and device"]
+    async fn prepared_activity_smoke() {
+        use crate::decide::Verdict;
+
+        let env = |name| std::env::var(name).unwrap();
+        let weights = env("INSPAN_SMOKE_SHA256");
+        let config = NativeConfig {
+            manifest: env("INSPAN_SMOKE_MANIFEST").into(),
+            model: env("INSPAN_SMOKE_MODEL").into(),
+            model_sha256: Some(weights.clone()),
+            gpu: match env("INSPAN_SMOKE_DEVICE").as_str() {
+                "cpu" => false,
+                "gpu" => true,
+                _ => panic!("choose cpu or gpu"),
+            },
+            ..Default::default()
+        };
+        let engine = Arc::new(Engine::start(config).await.unwrap());
+        assert_eq!(engine.prepared_capability(), Some(CAPABILITY));
+        let state = Arc::new(Activity { engine: engine.clone(), handle: Mutex::new(None) });
+        let notes = ["Running tests for the parser", "Implementing support for a new file format"];
+        let day = jiff::Timestamp::now().to_zoned_datetime(jiff::tz::TimeZone::system()).date();
+        let mut seen = [None, None];
+        for (i, n) in [0, 1, 1, 0, 1, 0].into_iter().enumerate() {
+            if i == 4 {
+                let handle = state.handle.lock().await.take().unwrap();
+                engine.invalidate(&handle).await.unwrap();
+            }
+            let response =
+                classify(State(state.clone()), RawQuery(Some(format!("day={day}"))), Json(notes[n].into())).await;
+            assert_eq!(response.status(), StatusCode::OK);
+            let raw = axum::body::to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+            let body: Value = serde_json::from_slice(&raw).unwrap();
+            let d = &body["diagnostics"][activity::QUESTION_NAME];
+            let verdict = crate::unridden_run::smoke_verdict(&raw, &weights);
+            let Verdict::Choice { choice, probabilities, .. } = &verdict else { panic!() };
+            assert_eq!(probabilities.len(), 6);
+            let reused = d["reused_tokens"].as_u64().unwrap();
+            let processed = d["processed_tokens"].as_u64().unwrap();
+            println!("sample={n} choice={choice} processed={processed} reused={reused}");
+            assert_eq!(reused == 0, i == 0 || i == 4);
+            let observation = (verdict, d["prompt_sha256"].clone(), d["raw_label_logits"].clone());
+            assert_eq!(seen[n].get_or_insert_with(|| observation.clone()), &observation);
+        }
+        engine.close().await;
+        assert_ne!(seen[0].as_ref().unwrap().1, seen[1].as_ref().unwrap().1);
+        println!("INSPAN_PREPARED_OK cold=2 warm=4 invalidations=1");
+    }
+
     #[test]
     fn every_ordered_choice_and_instruction_participates_in_the_route() {
         let mut q = QUESTION.clone();
