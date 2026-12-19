@@ -72,6 +72,13 @@ impl LooseCause {
         }
     }
 
+    fn cleared_on(self, o: &Change) -> bool {
+        match self {
+            LooseCause::Checks => checks(o) == Some("passing"),
+            _ => self.active_on(o) == Some(false),
+        }
+    }
+
     fn active_on(self, o: &Change) -> Option<bool> {
         match self {
             LooseCause::Conflict => match o.merge_state.as_str() {
@@ -497,7 +504,7 @@ impl Wf {
         for c in carried.iter().filter(|c| crate::wf_pr::same_head(&c.head, &live.head)) {
             if let Some(cause) = LooseCause::parse(&c.cause)
                 && cause.as_str() != launched_cause
-                && cause.active_on(live) != Some(false)
+                && !cause.cleared_on(live)
                 && !causes.contains(&cause)
             {
                 causes.push(cause);
@@ -665,16 +672,49 @@ impl Wf {
                 delivery: Delivery::Queue,
                 client_request_id: Some(extra.client_request_id.clone()),
             };
-            if let Err(e) = self.harness().send(&send).await {
+            if let Err(e) = self.send_loose_instruction(pending_key, req_id, send, extra.client_request_id).await {
                 if matches!(e, HarnessError::Tool(_) | HarnessError::Unsupported(_)) {
                     let _ = self.release_loose_fix_slot_and_pause(repo, number);
                 }
                 return Err(e.into());
             }
-            let rid = extra.client_request_id;
-            let _ = self.mutate_pending_loose(pending_key, req_id, |r| {
-                r.pending_extra_sends.retain(|e| e.client_request_id != rid);
-            })?;
+        }
+    }
+
+    async fn send_loose_instruction(
+        &self,
+        pending_key: &str,
+        req_id: &str,
+        send: Message,
+        send_id: String,
+    ) -> std::result::Result<(), HarnessError> {
+        let Some(wf) = self.me.upgrade() else {
+            self.harness().send(&send).await?;
+            self.forget_queued(pending_key, req_id, &send_id);
+            return Ok(());
+        };
+        let key = pending_key.to_string();
+        let req = req_id.to_string();
+        tokio::spawn(async move {
+            let Some(_sending) = Launching::claim(&wf, format!("loose-send:{send_id}")) else {
+                return Err(HarnessError::Unavailable(
+                    "an earlier delivery of this instruction has not answered yet".into(),
+                ));
+            };
+            wf.harness().send(&send).await?;
+            wf.forget_queued(&key, &req, &send_id);
+            Ok(())
+        })
+        .await
+        .unwrap_or_else(|e| Err(HarnessError::Unavailable(format!("delivering the instruction stopped ({e})"))))
+    }
+
+    fn forget_queued(&self, pending_key: &str, req_id: &str, send_id: &str) {
+        let forgotten = self.mutate_pending_loose(pending_key, req_id, |r| {
+            r.pending_extra_sends.retain(|e| e.client_request_id != send_id);
+        });
+        if let Err(e) = forgotten {
+            tracing::warn!("recording a delivered loose PR fix instruction failed: {e:#}");
         }
     }
 
@@ -1128,16 +1168,16 @@ impl Wf {
         let mut waits = READY_WAITS_MS.into_iter();
         let longest = READY_WAITS_MS[READY_WAITS_MS.len() - 1];
         loop {
+            let started = tokio::time::Instant::now();
             let Ok(read) = tokio::time::timeout_at(deadline, self.verify_thread_ready(thread_id)).await else {
                 return Ok(ThreadState::Preparing);
             };
             let state = read?;
-            let now = tokio::time::Instant::now();
-            if !matches!(state, ThreadState::Preparing) || now >= last_probe {
+            if !matches!(state, ThreadState::Preparing) || started >= last_probe {
                 return Ok(state);
             }
             let wait = Duration::from_millis(waits.next().unwrap_or(longest));
-            tokio::time::sleep_until(last_probe.min(now + wait)).await;
+            tokio::time::sleep_until(last_probe.min(tokio::time::Instant::now() + wait)).await;
         }
     }
 
