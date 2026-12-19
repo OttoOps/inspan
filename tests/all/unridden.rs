@@ -1778,8 +1778,10 @@ async fn activation_judges_the_installed_worker_not_the_one_an_install_would_bui
     let status = f.manager.status().await;
     assert_eq!(status.active.as_deref(), Some("small"));
     let d = duo(&status);
-    assert!(!d.quants.iter().find(|q| q.id == NVFP4).unwrap().runs, "{d:?}");
-    assert_eq!(d.recommended.as_deref(), Some(NVFP4), "an install would build the CUDA worker again");
+    let nvfp4 = d.quants.iter().find(|q| q.id == NVFP4).unwrap();
+    assert!(!nvfp4.runs && nvfp4.refused.is_none(), "a repair would build the CUDA worker again: {d:?}");
+    assert_eq!(d.recommended.as_deref(), Some(NVFP4));
+    assert!(status.builds_runtime);
 }
 
 #[cfg(unix)]
@@ -1814,7 +1816,13 @@ async fn a_plain_repair_keeps_a_manual_quant_whose_files_need_repair() {
     assert_eq!(f.install_quant("duo", Some(UD_Q4_K_XL)).await.stage, JobStage::Done);
     let ud_file = f.model(&f.duo_ud, "duo-ud");
     std::fs::remove_file(&ud_file).unwrap();
-    assert!(!duo(&f.manager.status().await).installed);
+    let d = duo(&f.manager.status().await);
+    assert!(!d.installed, "{d:?}");
+    assert_eq!(
+        (d.quant.as_str(), d.recommended.as_deref()),
+        (UD_Q4_K_XL, Some(NVFP4)),
+        "Settings shows the quant a repair takes"
+    );
     let job = f.install("duo").await;
     assert_eq!((job.stage, job.quant.as_str()), (JobStage::Done, UD_Q4_K_XL), "{job:?}");
     assert_eq!(std::fs::read(&ud_file).unwrap(), f.duo_ud);

@@ -3,7 +3,8 @@ import type { UnriddenDownload } from "./UnriddenDownload";
 import type { UnriddenQuant } from "./UnriddenQuant";
 
 /**
- * A model as Settings shows it. The file fields describe `quant`: the installed quant, else the one inspan picks
- * for this machine, `recommended`. `quants` lists every quant the model has.
+ * A model as Settings shows it. The file fields describe `quant`: the installed quant, else the quant the record
+ * names when this machine runs it, else the one inspan picks for this machine, `recommended`. That is the quant an
+ * install without `quant` takes. `quants` lists every quant the model has.
  */
 export type UnriddenModel = { id: string, name: string, quant: string, recommended: string | null, quants: Array<UnriddenQuant>, file: string, shards: Array<string>, size: number, required: number, license: string, source: string, sha256: string, hardware: string, memory: number | null, refused: string | null, downloads: Array<UnriddenDownload>, installed: boolean, active: boolean, };

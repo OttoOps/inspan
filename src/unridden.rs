@@ -312,7 +312,7 @@ impl From<&Artifact> for UnriddenDownload {
 /// One quant of a model as Settings shows it. `refused` says why this machine can't install it: its device can't
 /// run the quant, or the machine lacks the memory it needs. `runs` says whether the worker's device can run it, which
 /// for the installed quant is the device of the installed worker, so a model whose quant doesn't run can't be made
-/// active.
+/// active until a repair rebuilds the worker for this machine.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -333,8 +333,9 @@ pub struct UnriddenQuant {
     pub installed: bool,
 }
 
-/// A model as Settings shows it. The file fields describe `quant`: the installed quant, else the one inspan picks
-/// for this machine, `recommended`. `quants` lists every quant the model has.
+/// A model as Settings shows it. The file fields describe `quant`: the installed quant, else the quant the record
+/// names when this machine runs it, else the one inspan picks for this machine, `recommended`. That is the quant an
+/// install without `quant` takes. `quants` lists every quant the model has.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -1137,7 +1138,7 @@ impl Manager {
         let refused = self.refusal(&probe);
         let quant_view = |m: &Model, q: &Quant, ready: Option<&Quant>| {
             let installed = ready.is_some_and(|r| r.id == q.id);
-            let caps = if installed { live } else { caps };
+            let runs = if installed { live } else { caps }.meets(q.requires);
             let too_big = refused
                 .is_none()
                 .then(|| Self::hardware_refusal(m, q, caps).or_else(|| self.memory_refusal(m, q, &probe, caps)))
@@ -1161,7 +1162,7 @@ impl Manager {
                 sha256: q.artifact.sha256.clone(),
                 memory: q.memory(&probe.platform),
                 refused: too_big,
-                runs: caps.meets(q.requires),
+                runs,
                 installed,
             }
         };
@@ -1171,8 +1172,9 @@ impl Manager {
             .iter()
             .filter_map(|m| {
                 let ready = self.ready_quant(&rec, m);
+                let recorded = rec.models.get(&m.id).and_then(|r| r.quant(m)).filter(|q| caps.meets(q.requires));
                 let recommended = m.pick(caps);
-                let shown = ready.or(recommended).or(m.quants.first())?;
+                let shown = ready.or(recorded).or(recommended).or(m.quants.first())?;
                 let quants: Vec<UnriddenQuant> = m.quants.iter().map(|q| quant_view(m, q, ready)).collect();
                 let view = quants.iter().find(|q| q.id == shown.id)?.clone();
                 Some(UnriddenModel {
@@ -1249,7 +1251,6 @@ impl Manager {
         if let Some(why) = self.refusal(&probe) {
             return Err(Refused::Unsupported(why));
         }
-        let caps = self.capabilities(self.flavor(&probe)).await;
         let Some(free) = probe.free else {
             return Err(Refused::NoSpace(format!(
                 "inspan could not read the free disk space in {}, so it downloaded nothing",
@@ -1267,6 +1268,7 @@ impl Manager {
             )));
         };
         let rec = self.load_record()?;
+        let caps = self.capabilities(self.flavor(&probe)).await;
         let quant = match asked {
             Some(q) => q,
             None => {
@@ -1421,7 +1423,7 @@ impl Manager {
                 return Err(Stop::Cancelled);
             }
             let mut rec = self.load_record()?;
-            if !self.active_ready(&rec) {
+            if !self.active_ready(&rec) && self.no_longer_runs(&plan, &rec).await.is_none() {
                 rec.active = Some(plan.model.id.clone());
                 self.write_record(&rec)?;
             }
@@ -1455,12 +1457,7 @@ impl Manager {
             Some((flavor, archives)) => Some(self.build(job, *flavor, archives, &files).await?),
             None => None,
         };
-        let committed = match self.no_longer_runs(&plan).await {
-            Some(why) => Err(Stop::Failed(anyhow!(
-                "{why} Nothing was replaced, and the downloaded files are kept for the next install."
-            ))),
-            None => self.commit(job, &plan, built.as_ref(), &files).await,
-        };
+        let committed = self.commit(job, &plan, built.as_ref(), &files).await;
         if committed.is_err()
             && let Some((name, _)) = &built
         {
@@ -1786,10 +1783,19 @@ impl Manager {
                 }
             }
         }
+        let refusal = self.no_longer_runs(plan, &rec).await;
+        if plan.fetch_model
+            && let Some(why) = &refusal
+        {
+            undo(&moved);
+            return Err(Stop::Failed(anyhow!(
+                "{why} Nothing was replaced, and the downloaded files are kept for the next install."
+            )));
+        }
         if let Some((_, rt)) = built {
             rec.runtime = Some(rt.clone());
         }
-        if !self.active_ready(&rec) {
+        if !self.active_ready(&rec) && refusal.is_none() {
             rec.active = Some(plan.model.id.clone());
         }
         if let Err(e) = self.write_record(&rec) {
@@ -1847,14 +1853,12 @@ impl Manager {
     }
 
     /// Why the quant `plan` installs no longer runs on the device its worker would take, as when
-    /// `decisions.unridden.device` changed while the files downloaded.
-    async fn no_longer_runs(&self, plan: &Plan) -> Option<String> {
-        if !plan.fetch_model {
-            return None;
-        }
+    /// `decisions.unridden.device` changed during the install. `rec` is the record before the install's runtime
+    /// replaces any.
+    async fn no_longer_runs(&self, plan: &Plan, rec: &Record) -> Option<String> {
         let flavor = match &plan.runtime {
             Some((flavor, _)) => *flavor,
-            None => self.live_flavor(&self.read_record(), &self.host.probe(&self.root).await),
+            None => self.live_flavor(rec, &self.host.probe(&self.root).await),
         };
         Self::hardware_refusal(&plan.model, &plan.quant, self.capabilities(flavor).await)
     }
