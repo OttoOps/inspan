@@ -2056,6 +2056,7 @@ impl Wf {
             header(&a.kind, &ln.label, &handle, ln.gate.as_deref()),
             capped(&body, &handle, policy.body_cap.max(ask_line(&body, ask.is_some())))
         );
+        text.push_str(&plan_text);
         text.push_str(&ready_lines);
         if let Some(c) = &cause {
             text.push_str(&format!("\nCause: {c}"));

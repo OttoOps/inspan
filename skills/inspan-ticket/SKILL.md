@@ -483,7 +483,9 @@ PR creation); `wf.split` adds the first launch itself. It reads this
 thread's running model from T3, resolves each PR's worker and reviewer
 with what selected each, names any override it could not apply and why,
 says who picks a deferred reviewer and when, and never picks a pool
-account. Show `split.markdown` in this thread as the split. When the user
+account. It returns `{ id, markdown, profiles }`: `profiles[n - 1]` is
+PR n's resolved work profile, or null. Show `split.markdown` in this thread
+as the split. When the user
 asks for changes, call `wf.split` again and show the new one.
 
 Show the split under the action line "approve this PR split, or reply with
@@ -775,8 +777,8 @@ For PR n:
    the next free suffix and tell the user. Then fill in the launch brief below
    with the final name.
 2. Look up the worker model with `await wf.slot("models", { profile })`,
-   passing PR n's work profile from the split (leave `profile` out when it
-   has none), as
+   passing PR n's work profile as the plan resolved it, `split.profiles[n - 1]`
+   (leave `profile` out when it is null), as
    [Looking up slots in a role](../inspan-workflow/slots.md#looking-up-slots-in-a-role)
    says. Its `worker` entry carries `modelSelection` (or `null` for
    provider default, or `{ pool: "<name>" }` for a pool). When
@@ -792,8 +794,9 @@ For PR n:
    [A pool on a model slot](../inspan-workflow/slots.md#a-pool-on-a-model-slot)
    says.
 3. `const { brief } = await wf.openChild({ role: "worker", label, issue, parentIssue, part, profile, pr })`,
-   with the worker's **label**, identity, **profile** (PR n's work profile,
-   left out when it has none) and **PR format** (`pr`, below the table).
+   with the worker's **label**, identity, **profile** (the same
+   `split.profiles[n - 1]`, left out when it is null) and **PR format**
+   (`pr`, below the table).
    The `profile` goes onto the worker's link, so its review, passes and
    `wf.pr` checks resolve through it:
 
@@ -838,23 +841,31 @@ For PR n:
    - `workspaceStrategy`: `{type: "worktree", baseRef: "main", branch:
      "<branch>", startFromOrigin: true}`
    - `message`: the filled brief.
-5. Read the worker's model and effort with `t3_thread_configure`, passing
-   the `threadId` and no `modelSelection`. When they differ from the
-   slot's model, call `t3_thread_configure` again with the `modelSelection`
-   from item 4 and tell the user.
-6. For a pool, report the launched thread with `wf.picked`, as
+5. For a pool, report the launched thread with `wf.picked`, as
    [A pool on a model slot](../inspan-workflow/slots.md#a-pool-on-a-model-slot)
    says.
-7. Check the launch against the split:
+6. Check the launch against the split:
    `const r = await wf.split.launched({ plan: split.id, pr: n, thread: <threadId>, pick: <the pick's pick, for a pool> })`.
    It reads the worker's model, effort and instance from T3, the pick's
    reason and every account it skipped (such as one held at its reserve),
    stores the launch on the plan, where the board shows it under PR n, and
-   returns `line`. When `asPlanned` is false, `line` names each difference
-   from the plan. Send it up with `wf.send({ kind: "note", body: r.line })`.
-   `line` names accounts and instances: keep it out of issue and PR
-   comments.
-8. Tell the user the worker is running with `r.line`, which carries its
+   returns `{ differences, asPlanned, line }`. It refuses a thread this
+   ticket did not launch, a pick not bound to that thread, and a launch T3
+   has not reported a model for yet (call it again shortly). inspan ties
+   the thread to its link when item 4's `t3_thread_launch` runs inside
+   `execute`; a thread launched outside it is known once it joins. Skip it for a
+   launch outside the split, such as a targeted fix PR, and on a ticket
+   with no plan: there, read the worker's model and effort with
+   `t3_thread_configure`, passing the `threadId` and no `modelSelection`.
+7. When the worker runs another model, effort or instance than item 4 asked
+   for (named in `r.differences`, or seen in item 6's read), call
+   `t3_thread_configure` with the `threadId` and item 4's `modelSelection`,
+   tell the user, and call `wf.split.launched` again. The plan keeps the
+   first reading as a note on that launch.
+8. Send `r.line` up with `wf.send({ kind: "note", body: r.line })`. When
+   `asPlanned` is false, `line` names each difference from the plan. `line`
+   names accounts and instances: keep it out of issue and PR comments.
+9. Tell the user the worker is running with `r.line`, which carries its
    `link`, and end the turn.
 
 ### Launch brief

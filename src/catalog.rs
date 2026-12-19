@@ -471,7 +471,7 @@ pub fn builtins() -> Vec<Entry> {
             "wf.split",
             "wf",
             "Resolve a ticket's PR split from the workflow data into a stored plan for its approval: the lead's model from T3, each PR's worker and reviewer with what selected them, settings and approval effects. Never picks a pool account. Pass id as wf.send's plan.",
-            "wf.split(input: { prs: { title: string; branch: string; scope: string; acceptance: string; subIssue?: string; dependsOn?: string[]; profile?: string; files?: string[]; passes?: string[] }[]; settings: Record<string, string | { value: string; inferred?: boolean }>; approval: string[]; repo?: string }): Promise<{ id: string; markdown: string; plan: object }>;",
+            "wf.split(input: { prs: { title: string; branch: string; scope: string; acceptance: string; subIssue?: string; dependsOn?: string[]; profile?: string; files?: string[]; passes?: string[] }[]; settings: Record<string, string | { value: string; inferred?: boolean }>; approval: string[]; repo?: string }): Promise<{ id: string; markdown: string; profiles: (string | null)[] }>;",
             obj(
                 json!({"prs": {"type": "array", "minItems": 1, "maxItems": 20, "items": {"type": "object"}},
                        "settings": {"type": "object"},

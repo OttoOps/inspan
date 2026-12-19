@@ -720,6 +720,28 @@ describe("Inspector drawer", () => {
     expect(pr1).toHaveTextContent("Launchedopus, effort high on claude-2, picked from pool fleet (most headroom); skipped claude: held at its 30% reserve with 20% left");
     expect(pr1).toHaveTextContent("Differs from the plan: instance claude-2, not claude");
     expect(within(pr1).getByRole("link", { name: "Open the PR 1 worker thread" })).toHaveAttribute("href", "https://t3.example/thread/th-w1");
+    const fixed = splitPlan({ launches: [{ ...launched.launches[0]!, at: "2026-12-01T10:09:00Z", instance: "claude", differences: [], notes: ["first reported at 2026-12-01 03:05 as opus, effort high on `claude-2`"] }] });
+    vi.mocked(api.plan).mockResolvedValueOnce(fixed);
+    await emit(boardState({ rev: 3, tree: [ticket(12, { status: "running", plan: { id: "p7", at: plan.at, prs: 2, launches: 1, updated: "2026-12-01T10:09:00Z" } })] }));
+    await settle();
+    expect(api.plan).toHaveBeenCalledTimes(3);
+    const again = within(sec).getByRole("list", { name: "PRs in merge order" }).children[0] as HTMLElement;
+    expect(again).not.toHaveTextContent("Differs from the plan");
+    expect(again).toHaveTextContent("first reported at 2026-12-01 03:05 as opus, effort high on claude-2");
+  });
+
+  it("shows the plan the ticket's open card asks about, not a newer one", async () => {
+    const plan = splitPlan();
+    const gate = card({ ticket: "th-12", text: "Approve the split?", options: ["approve"], plan });
+    const tree = [ticket(12, { status: "waiting", plan: { id: "p9", at: plan.at, prs: 3, launches: 0 } })];
+    const { user, api } = await mount({ tree, cards: [gate] }, { openers: [[{ kind: "ticket", key: "th-12", worker: null }, "open"]] });
+    await user.click(screen.getByRole("button", { name: "open" }));
+    await settle();
+    const sec = within(drawer()).getByRole("region", { name: /Split plan/ });
+    expect(api.plan).not.toHaveBeenCalled();
+    expect(sec).toHaveTextContent("This is the plan widgets#12's open card asks about. The ticket has made a newer plan, p9, since.");
+    expect(within(sec).getByRole("list", { name: "PRs in merge order" }).children).toHaveLength(2);
+    expect(within(sec).getByRole("button", { name: /^Full message for card/ })).toBeInTheDocument();
   });
 
   it("says when a ticket's split plan does not load", async () => {

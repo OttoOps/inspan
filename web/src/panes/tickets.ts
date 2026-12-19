@@ -106,6 +106,7 @@ export interface PlanBrief {
   at?: string | null;
   prs?: number;
   launches?: number;
+  updated?: string | null;
 }
 
 export type OwnState = "fail" | "run" | "launch" | "wait" | "pause" | "done" | "idle";

@@ -13,6 +13,7 @@ use crate::wf_slots::Reported;
 const MAX_PRS: usize = 20;
 const MAX_TEXT: usize = 2000;
 const MAX_LINE: usize = 300;
+const MAX_MARKDOWN: usize = 16_000;
 const ONE_OFF: &str = "one-off request (this launch only)";
 
 #[derive(Deserialize)]
@@ -368,9 +369,7 @@ impl Wf {
         } else if spec.is_object() {
             m.model = s(&spec["model"]).or_else(|| s(&entry["modelSelection"]["model"]));
             m.effort = s(&spec["effort"]).or_else(|| effort_of(&entry["modelSelection"]["options"]));
-            m.instance = s(&spec["provider"]);
-        } else {
-            m.detail = Some("T3's provider default".into());
+            m.instance = s(&entry["modelSelection"]["instanceId"]).or_else(|| s(&spec["provider"]));
         }
         if entry["chain"].is_array() && !entry["skipped"].as_array().is_none_or(Vec::is_empty) {
             m.fallback = s(&entry["reason"]);
@@ -379,10 +378,18 @@ impl Wf {
         m
     }
 
-    fn planned_worker(&self, entry: &Value, profile: &Value, n: u32, inherited: Option<&Value>) -> PlanModel {
+    fn planned_worker(
+        &self,
+        entry: &Value,
+        profile: &Value,
+        n: u32,
+        inherited: Option<&Value>,
+        lead: &PlanModel,
+    ) -> PlanModel {
         let when = format!("when PR {n}'s worker launches");
         let mut m = self.planned(entry, profile, &when);
         let launch = entry["source"] == "launch";
+        let unset = inherits_lead(entry);
         if let Some(problem) = s(&entry["problem"]) {
             m.state = "unavailable".into();
             m.fallback = Some(if launch {
@@ -391,16 +398,20 @@ impl Wf {
                      you pick another"
                 )
             } else {
-                format!("{problem}; the worker launches on the provider default")
+                format!("{problem}; the worker launches on this ticket's own model")
             });
             if !launch {
                 m.state = "planned".into();
-                m.model = None;
-                m.effort = None;
-                m.pool = None;
             }
         } else if entry["chain"].is_array() && entry["chosen"].is_null() {
             m.state = "unavailable".into();
+        }
+        if unset {
+            m.model = lead.model.clone();
+            m.effort = lead.effort.clone();
+            m.instance = lead.instance.clone();
+            m.pool = None;
+            m.detail = Some("T3 launches it on this ticket's own model, since no worker model is passed".into());
         }
         if launch && let Some(base) = inherited {
             let was = format!(
@@ -467,34 +478,57 @@ impl Wf {
         let (instance, model, effort, _) = self.running_model(me).await;
         let overrides = self.ticket_models(me).await.unwrap_or_default();
         let pick = self.store.pick_by_thread(me).ok().flatten();
+        let launched = self.store.ticket_launch_get(me).ok().flatten();
         let mut m = PlanModel {
             state: if model.is_some() { "running" } else { "unknown" }.into(),
             model: model.clone(),
-            effort,
+            effort: effort.clone(),
             instance: instance.clone(),
             pool: pick.as_ref().map(|p| p.pool.clone()),
-            source: source_label(slot["source"].as_str().unwrap_or("default"), &Value::Null),
             ..PlanModel::default()
         };
         let running = model.as_deref().unwrap_or("an unreported model");
-        match &overrides.ticket {
-            LaunchModel::Inherit => {
-                let spec = &slot["spec"];
-                if let Some(pool) = spec["pool"].as_str() {
-                    if pick.as_ref().is_none_or(|p| p.pool != pool) {
-                        m.fallback = Some(format!(
-                            "the ticket setting names pool `{pool}`, but no pick from it was recorded for this thread"
-                        ));
-                    }
-                } else if let (Some(want), Some(have)) = (spec["model"].as_str(), model.as_deref())
-                    && want != have
+        let on = instance.as_deref().unwrap_or("an unreported instance");
+        match &launched {
+            Some(l) => {
+                m.source = match l["source"].as_str().unwrap_or("default") {
+                    "board" => "board setting".into(),
+                    src => source_label(src, &Value::Null),
+                };
+                let (want, want_on) = (l["model"].as_str(), l["instanceId"].as_str());
+                let want_effort = l["effort"].as_str();
+                let differs = |want: Option<&str>, got: Option<&str>| want.is_some() && want != got;
+                if model.is_some()
+                    && (differs(want, model.as_deref())
+                        || differs(want_on, instance.as_deref())
+                        || differs(want_effort, effort.as_deref()))
                 {
                     m.fallback = Some(format!(
-                        "the ticket setting names {want}, but this thread runs {have} (a launch argument, or the \
-                         setting changed after launch)"
+                        "launched with {}{} on `{}`, but this thread now runs {running}{} on `{on}`",
+                        want.unwrap_or("an unreported model"),
+                        want_effort.map(|e| format!(", effort {e}")).unwrap_or_default(),
+                        want_on.unwrap_or("an unreported instance"),
+                        effort.as_deref().map(|e| format!(", effort {e}")).unwrap_or_default(),
                     ));
                 }
             }
+            None => {
+                m.source = "not recorded: the board did not launch this ticket".into();
+                let spec = &slot["spec"];
+                let matches = match spec["pool"].as_str() {
+                    Some(pool) => pick.as_ref().is_some_and(|p| p.pool == pool),
+                    None => spec["model"].as_str().is_some_and(|w| model.as_deref() == Some(w)),
+                };
+                if matches {
+                    m.detail = Some(format!(
+                        "it matches the current ticket setting ({})",
+                        source_label(slot["source"].as_str().unwrap_or("default"), &Value::Null)
+                    ));
+                }
+            }
+        }
+        match &overrides.ticket {
+            LaunchModel::Inherit => {}
             LaunchModel::Pool { pool } => {
                 m.source = ONE_OFF.into();
                 if pick.as_ref().is_none_or(|p| &p.pool != pool) {
@@ -502,18 +536,26 @@ impl Wf {
                         Some(format!("the one-off choice named pool `{pool}`, but this thread runs {running}"));
                 }
             }
-            LaunchModel::Model { provider, model: want, .. } => {
+            LaunchModel::Model { provider, model: want, effort: want_effort } => {
                 m.source = ONE_OFF.into();
-                if model.as_deref() != Some(want.as_str()) || instance.as_deref() != Some(provider.as_str()) {
+                if model.as_deref() != Some(want.as_str())
+                    || instance.as_deref() != Some(provider.as_str())
+                    || (want_effort.is_some() && want_effort.as_deref() != effort.as_deref())
+                {
                     m.fallback = Some(format!(
-                        "the one-off choice named {want} on `{provider}`, but this thread runs {running} on `{}`",
-                        instance.as_deref().unwrap_or("an unreported instance")
+                        "the one-off choice named {want}{} on `{provider}`, but this thread runs {running}{} on `{on}`",
+                        want_effort.as_deref().map(|e| format!(", effort {e}")).unwrap_or_default(),
+                        effort.as_deref().map(|e| format!(", effort {e}")).unwrap_or_default(),
                     ));
                 }
             }
         }
         if let Some(p) = &pick {
-            m.detail = Some(format!("inspan picked it from pool `{}`: {}", p.pool, p.reason));
+            let picked = format!("inspan picked it from pool `{}`: {}", p.pool, p.reason);
+            m.detail = Some(match m.detail.take() {
+                Some(d) => format!("{picked}; {d}"),
+                None => picked,
+            });
         }
         if model.is_none() {
             m.detail = Some("T3 did not report this thread's model".into());
@@ -525,9 +567,18 @@ impl Wf {
         let me = caller.filter(|c| !c.is_empty()).ok_or_else(|| anyhow!(NO_CALLER))?;
         let a: SplitArgs = parse("split", args)?;
         let plan = self.split_resolve(me, rep, &a).await?;
+        let size = render(&plan).chars().count() + 12;
+        if size > MAX_MARKDOWN {
+            bail!(
+                "wf.split: the plan renders to about {size} characters, over {MAX_MARKDOWN}; shorten the scopes \
+                 and acceptance checks"
+            );
+        }
         let seq = self.store.split_plan_add(me, &plan.at, &serde_json::to_value(&plan)?)?;
         let plan = SplitPlan { id: plan_id(seq), ..plan };
-        Ok(json!({"id": plan.id, "markdown": render(&plan), "plan": plan}))
+        let profiles: Vec<Option<&str>> =
+            plan.prs.iter().map(|p| p.profile.as_ref().map(|x| x.name.as_str())).collect();
+        Ok(json!({"id": plan.id, "markdown": render(&plan), "profiles": profiles}))
     }
 
     async fn split_resolve(&self, me: &str, rep: &Reported, a: &SplitArgs) -> Result<SplitPlan> {
@@ -547,7 +598,9 @@ impl Wf {
         let lead = self.split_lead(me, &base["ticket"]).await;
         let mut warnings = Vec::new();
         let mut prs = Vec::new();
-        let mut files: Vec<String> = Vec::new();
+        let mut pr_files: Vec<Option<Vec<String>>> = Vec::new();
+        let mut reviews: Vec<(String, String)> = Vec::new();
+        let mut publishes: Vec<(String, String)> = Vec::new();
         for (i, p) in a.prs.iter().enumerate() {
             let n = i as u32 + 1;
             let title = text(&format!("PR {n} title"), &p.title, MAX_LINE, true)?;
@@ -573,7 +626,7 @@ impl Wf {
                 .flatten()
                 .map(|x| text(&format!("PR {n} passes"), x, MAX_LINE, true))
                 .collect::<Result<Vec<_>>>()?;
-            files.extend(p.files.iter().flatten().cloned());
+            pr_files.push(p.files.clone());
             let mut sel = match (&p.profile, &p.files) {
                 (Some(name), _) => json!({"profile": name}),
                 (None, Some(f)) => json!({"files": f}),
@@ -595,7 +648,15 @@ impl Wf {
                 Err(e) => return Err(e),
             };
             let profile = &models["profile"];
-            let review = self.split_slot(me, rep, repo, "review", &sel).await?;
+            let inherits = inherits_lead(&models["worker"]);
+            let (family, driver) = if inherits { (None, None) } else { self.family_of(&models["worker"]).await };
+            let known = inherits || family.is_some() || driver.is_some();
+            let mut against = sel.clone();
+            if family.is_some() || driver.is_some() {
+                against["avoidFamilies"] = json!(family.iter().collect::<Vec<_>>());
+                against["avoidDrivers"] = json!(driver.iter().collect::<Vec<_>>());
+            }
+            let review = self.split_slot(me, rep, repo, "review", &against).await?;
             let publishing = self.split_slot(me, rep, repo, "passes", &sel).await?;
             let inherited = if models["worker"]["source"] == "launch" {
                 let mut all = json!({});
@@ -609,26 +670,18 @@ impl Wf {
             } else {
                 None
             };
-            let mut worker = self.planned_worker(&models["worker"], profile, n, inherited.as_ref());
+            let mut worker = self.planned_worker(&models["worker"], profile, n, inherited.as_ref(), &lead);
             if let Some(why) = &dropped {
                 worker.fallback = Some(match worker.fallback.take() {
                     Some(f) => format!("{why}; {f}"),
                     None => why.clone(),
                 });
             }
-            let (family, driver) = self.family_of(&models["worker"]).await;
-            let known = family.is_some() || driver.is_some();
-            let reviewer_entry = if models["reviewer"]["chain"].is_array() && known {
-                let mut again = sel.clone();
-                again["avoidFamilies"] = json!(family.iter().collect::<Vec<_>>());
-                again["avoidDrivers"] = json!(driver.iter().collect::<Vec<_>>());
-                match self.split_slot(me, rep, repo, "models", &again).await {
-                    Ok(m) => m["reviewer"].clone(),
-                    Err(_) => models["reviewer"].clone(),
-                }
-            } else {
-                models["reviewer"].clone()
-            };
+            let mut reviewer_entry =
+                if review["model"].is_object() { review["model"].clone() } else { models["reviewer"].clone() };
+            if !known && let Some(o) = reviewer_entry.as_object_mut() {
+                o.remove("warning");
+            }
             let reviewer = self.planned_reviewer(&reviewer_entry, profile, n, &review, known);
             let review_text = skill_name(&review["skill"]).map(|name| {
                 let missing = if review["skill"]["status"] == "missing" { " (not installed)" } else { "" };
@@ -637,6 +690,12 @@ impl Wf {
                     None => format!("{name}{missing}"),
                 }
             });
+            reviews.push((review_text.clone().unwrap_or_else(|| "none".into()), slot_how(&review, profile)));
+            let published = skill_names(&publishing["skills"]);
+            publishes.push((
+                if published.is_empty() { "none on what workers publish".into() } else { published.join(", ") },
+                slot_how(&publishing, profile),
+            ));
             prs.push(PlanPr {
                 n,
                 title,
@@ -653,7 +712,7 @@ impl Wf {
                 reviewer,
                 review: review_text,
                 passes,
-                publishing: skill_names(&publishing["skills"]),
+                publishing: published,
                 differs: Vec::new(),
             });
         }
@@ -663,11 +722,8 @@ impl Wf {
         };
         let worker = shared(|p| &p.worker, "worker");
         let reviewer = shared(|p| &p.reviewer, "reviewer");
-        let files_arg = if files.is_empty() { json!({}) } else { json!({"files": files}) };
-        let delivery = self.split_slot(me, rep, repo, "delivery", &files_arg).await?;
-        let base_passes = self.split_slot(me, rep, repo, "passes", &json!({})).await?;
-        let base_review = self.split_slot(me, rep, repo, "review", &json!({})).await?;
-        let settings = settings(&a.settings, &delivery, &base_passes, &base_review, &prs)?;
+        let delivery = self.split_slot(me, rep, repo, "delivery", &json!({})).await?;
+        let settings = settings(&a.settings, &delivery, &pr_files, &reviews, &publishes, &prs)?;
         let link = self.store.link_get(me).ok().flatten();
         let at = self.now();
         let mut approval = approval;
@@ -707,17 +763,33 @@ impl Wf {
         if thread.is_empty() {
             bail!("wf.split.launched: empty thread");
         }
+        if let Some(part) = self.worker_part(me, thread)?
+            && let Some(n) = part.split('/').next().and_then(|n| n.trim().parse::<u32>().ok())
+            && n != pr.n
+        {
+            bail!("wf.split.launched: thread {thread} is PR {part} of this ticket, not PR {}", pr.n);
+        }
         let pick = match a.pick {
             Some(n) => {
                 let p = self.store.pick_get(n)?.ok_or_else(|| anyhow!("wf.split.launched: no pick {n}"))?;
-                if let Some(t) = p.thread.as_deref().filter(|t| *t != thread) {
-                    bail!("wf.split.launched: pick {n} launched thread {t}, not {thread}");
+                match p.thread.as_deref() {
+                    Some(t) if t == thread => {}
+                    Some(t) => bail!("wf.split.launched: pick {n} launched thread {t}, not {thread}"),
+                    None => {
+                        bail!("wf.split.launched: pick {n} is not bound to a thread; report it with wf.picked first")
+                    }
                 }
                 Some(p)
             }
             None => self.store.pick_by_thread(thread)?,
         };
         let (instance, model, effort, link) = self.running_model(thread).await;
+        if model.is_none() && instance.is_none() {
+            bail!(
+                "wf.split.launched: T3 does not report thread {thread}'s model yet, so the launch is not checked; \
+                 try again once the thread has started"
+            );
+        }
         let at = self.now();
         let mut launch = PlanLaunch {
             pr: pr.n,
@@ -735,6 +807,31 @@ impl Wf {
             notes: Vec::new(),
         };
         (launch.differences, launch.notes) = compare(&pr.worker, &launch);
+        if let Some(p) = &pick
+            && launch.instance.as_deref().is_some_and(|i| i != p.instance_id)
+        {
+            launch.differences.push(format!(
+                "inspan picked `{}` from pool `{}`, but the thread runs on `{}`",
+                p.instance_id,
+                p.pool,
+                launch.instance.as_deref().unwrap_or_default()
+            ));
+        }
+        if let Some(was) = plan.launches.iter().find(|l| l.pr == launch.pr && l.thread == launch.thread)
+            && (was.model != launch.model || was.effort != launch.effort || was.instance != launch.instance)
+        {
+            let what = |l: &PlanLaunch| {
+                let mut t = l.model.clone().unwrap_or_else(|| "an unreported model".into());
+                if let Some(e) = &l.effort {
+                    t.push_str(&format!(", effort {e}"));
+                }
+                if let Some(i) = &l.instance {
+                    t.push_str(&format!(" on `{i}`"));
+                }
+                t
+            };
+            launch.notes.push(format!("first reported at {} as {}", was.at_local, what(was)));
+        }
         let kept = launch.clone();
         self.store.split_plan_update(seq, move |d| {
             let mut launches: Vec<PlanLaunch> = serde_json::from_value(d["launches"].clone()).unwrap_or_default();
@@ -744,11 +841,25 @@ impl Wf {
             Ok(())
         })?;
         let line = render_launch(pr, &launch);
-        let mut out = serde_json::to_value(&launch)?;
-        out["plan"] = json!(plan.id);
-        out["asPlanned"] = json!(launch.differences.is_empty());
-        out["line"] = json!(line);
-        Ok(out)
+        Ok(json!({"differences": launch.differences, "asPlanned": launch.differences.is_empty(), "line": line}))
+    }
+
+    fn worker_part(&self, me: &str, thread: &str) -> Result<Option<String>> {
+        let not_mine = || anyhow!("wf.split.launched: thread {thread} is not a worker this ticket launched");
+        if let Some(l) = self.store.link_get(thread)? {
+            if l.parent != me {
+                return Err(not_mine());
+            }
+            return Ok(l.identity.part);
+        }
+        match self.store.pending_all()?.into_iter().find(|p| p.thread.as_deref() == Some(thread)) {
+            Some(p) if p.parent == me => Ok(p.identity.part),
+            Some(_) => Err(not_mine()),
+            None => bail!(
+                "wf.split.launched: thread {thread} has no link to this ticket yet: launch it through execute with \
+                 the brief from wf.openChild, or call again once it has joined"
+            ),
+        }
     }
 
     pub(crate) fn split_plan_view(&self, id: &str) -> Option<SplitPlan> {
@@ -764,6 +875,13 @@ impl Wf {
                 "at": d["at"],
                 "prs": d["prs"].as_array().map_or(0, Vec::len),
                 "launches": d["launches"].as_array().map_or(0, Vec::len),
+                "updated": d["launches"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|l| l["at"].as_str())
+                    .max()
+                    .map_or_else(|| d["at"].clone(), |a| json!(a)),
             }),
             None => Value::Null,
         }
@@ -809,6 +927,10 @@ fn skipped_of(p: &PickRecord) -> Vec<String> {
 }
 
 type PrKey = fn(&PlanPr) -> Value;
+
+fn inherits_lead(worker: &Value) -> bool {
+    !worker["spec"].is_object() || (worker["problem"].is_string() && worker["source"] != "launch")
+}
 
 fn mark_differences(prs: &mut [PlanPr]) {
     if prs.len() < 2 {
@@ -866,8 +988,9 @@ fn compare(planned: &PlanModel, got: &PlanLaunch) -> (Vec<String>, Vec<String>) 
 fn settings(
     s: &SettingsIn,
     delivery: &Value,
-    passes: &Value,
-    review: &Value,
+    pr_files: &[Option<Vec<String>>],
+    reviews: &[(String, String)],
+    publishes: &[(String, String)],
     prs: &[PlanPr],
 ) -> Result<Vec<PlanSetting>> {
     let given = |label: &str, v: &SettingIn| -> Result<PlanSetting> {
@@ -878,27 +1001,19 @@ fn settings(
             how: if inferred { "inferred" } else { "explicit" }.into(),
         })
     };
-    let from = |v: &Value| match v["source"].as_str() {
-        Some("default") | None => "default".to_string(),
-        Some(src) => format!("workflow config: {src}"),
-    };
     let mut out = vec![given("Tracker", &s.tracker)?, given("Merge method", &s.merge_method)?];
-    out.push(PlanSetting { label: "Delivery and gates".into(), value: delivery_text(delivery), how: from(delivery) });
+    out.push(PlanSetting {
+        label: "Delivery and gates".into(),
+        value: delivery_text(delivery, pr_files),
+        how: slot_how(delivery, &Value::Null),
+    });
     out.push(given("Checks", &s.checks)?);
-    let base = skill_names(&passes["skills"]);
-    let mut value = if base.is_empty() { "none on what workers publish".to_string() } else { base.join(", ") };
+    let mut passes = by_pr("Passes", publishes);
     for p in prs.iter().filter(|p| !p.passes.is_empty()) {
-        value.push_str(&format!("; PR {}: {}", p.n, p.passes.join(", ")));
+        passes.value.push_str(&format!("; PR {} also runs {}", p.n, p.passes.join(", ")));
     }
-    out.push(PlanSetting { label: "Passes".into(), value, how: from(passes) });
-    let review_value = match skill_name(&review["skill"]) {
-        Some(name) => match review["args"].as_str().filter(|a| !a.is_empty()) {
-            Some(args) => format!("{name}, args `{args}`"),
-            None => name.to_string(),
-        },
-        None => "none".into(),
-    };
-    out.push(PlanSetting { label: "Review".into(), value: review_value, how: from(review) });
+    out.push(passes);
+    out.push(by_pr("Review", reviews));
     out.push(given("Commits", &s.commits)?);
     for (label, v) in
         [("PR format", &s.pr_format), ("Identity", &s.identity), ("In-progress label", &s.in_progress_label)]
@@ -910,22 +1025,57 @@ fn settings(
     Ok(out)
 }
 
-fn delivery_text(d: &Value) -> String {
+fn slot_how(v: &Value, profile: &Value) -> String {
+    match v["source"].as_str() {
+        Some("default") | None => "default".into(),
+        Some(src) => format!("workflow config: {}", source_label(src, profile)),
+    }
+}
+
+fn by_pr(label: &str, per: &[(String, String)]) -> PlanSetting {
+    let Some(first) = per.first() else {
+        return PlanSetting { label: label.into(), value: "none".into(), how: "default".into() };
+    };
+    if per.iter().all(|x| x == first) {
+        return PlanSetting { label: label.into(), value: first.0.clone(), how: first.1.clone() };
+    }
+    let value =
+        per.iter().enumerate().map(|(i, (v, how))| format!("PR {}: {v} ({how})", i + 1)).collect::<Vec<_>>().join("; ");
+    PlanSetting { label: label.into(), value: format!("differs by PR: {value}"), how: "workflow config, by PR".into() }
+}
+
+fn delivery_text(d: &Value, pr_files: &[Option<Vec<String>>]) -> String {
+    if let Some(p) = d["problem"].as_str() {
+        return format!("not resolved: {p}");
+    }
     let steps: Vec<String> = d["steps"]
         .as_array()
         .into_iter()
         .flatten()
         .map(|st| {
-            let mut t = format!(
-                "{} ({} scope, gate {}",
-                st["id"].as_str().unwrap_or("?"),
-                st["scope"].as_str().unwrap_or("pr"),
-                st["gate"].as_str().unwrap_or("always")
-            );
+            let id = st["id"].as_str().unwrap_or("?");
+            let mut t = match (st["kind"].as_str(), skill_name(&st["skill"])) {
+                (Some("skill") | None, Some(name)) if name != id => format!("{id} via {name}"),
+                _ => id.to_string(),
+            };
+            let mut meta = vec![
+                format!("{} scope", st["scope"].as_str().unwrap_or("pr")),
+                format!("gate {}", st["gate"].as_str().unwrap_or("always")),
+            ];
             if st["watch"] == true {
-                t.push_str(", watched");
+                meta.push("watched".into());
             }
-            t.push(')');
+            if st["skill"]["status"] == "missing" {
+                meta.push(format!(
+                    "skill {} is not installed, so this step is skipped",
+                    st["skill"]["ref"].as_str().or(st["skill"]["name"].as_str()).unwrap_or("?")
+                ));
+            }
+            let paths: Vec<&str> = st["paths"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+            if !paths.is_empty() {
+                meta.push(format!("only for {}: {}", paths.join(", "), applies_to(&paths, pr_files)));
+            }
+            t.push_str(&format!(" ({})", meta.join(", ")));
             t
         })
         .collect();
@@ -933,14 +1083,30 @@ fn delivery_text(d: &Value) -> String {
     if let Some(c) = d["closeAfter"].as_str() {
         out.push_str(&format!("; the issue closes after the {c}"));
     }
-    let skipped: Vec<String> = d["skipped"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|x| Some(format!("{} ({})", x["id"].as_str()?, x["reason"].as_str().unwrap_or("skipped"))))
-        .collect();
-    if !skipped.is_empty() {
-        out.push_str(&format!("; skipped {}", skipped.join(", ")));
+    out
+}
+
+fn applies_to(paths: &[&str], pr_files: &[Option<Vec<String>>]) -> String {
+    let mut hit = Vec::new();
+    let mut unknown = Vec::new();
+    for (i, files) in pr_files.iter().enumerate() {
+        match files {
+            Some(f) if f.iter().any(|f| paths.iter().any(|g| crate::slots::glob_matches(g, f).unwrap_or(false))) => {
+                hit.push(format!("PR {}", i + 1));
+            }
+            Some(_) => {}
+            None => unknown.push(format!("PR {}", i + 1)),
+        }
+    }
+    let mut out = if hit.is_empty() { "no PR in this split".to_string() } else { hit.join(", ") };
+    if !unknown.is_empty() {
+        out.push_str(&format!(
+            "; {} list{} no files, so it is decided when {} deliver{}",
+            unknown.join(", "),
+            if unknown.len() == 1 { "s" } else { "" },
+            if unknown.len() == 1 { "it" } else { "they" },
+            if unknown.len() == 1 { "s" } else { "" },
+        ));
     }
     out
 }

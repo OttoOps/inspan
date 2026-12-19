@@ -151,6 +151,8 @@ CREATE TABLE IF NOT EXISTS map_refresh (run_seq INTEGER PRIMARY KEY, data TEXT N
 CREATE TABLE IF NOT EXISTS split_plans (
   seq INTEGER PRIMARY KEY AUTOINCREMENT, ticket TEXT NOT NULL, at TEXT NOT NULL, data TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS split_plans_ticket ON split_plans (ticket, seq);
+CREATE TABLE IF NOT EXISTS ticket_launches (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT, thread TEXT NOT NULL UNIQUE, data TEXT NOT NULL);
 "#;
 
 fn ensure_not_joined(c: &Connection, parent: &str, label: &str) -> Result<()> {
@@ -6328,9 +6330,36 @@ impl Store {
         self.with(|c| {
             c.execute("INSERT INTO split_plans (ticket, at, data) VALUES (?1, ?2, ?3)", params![ticket, at, data])?;
             let seq = c.last_insert_rowid();
-            c.execute("DELETE FROM split_plans WHERE seq <= ?1", [seq - KEEP_SPLIT_PLANS])?;
+            c.execute(
+                "DELETE FROM split_plans WHERE seq <= ?1 \
+                 AND ticket NOT IN (SELECT child FROM links WHERE closed = 0)",
+                [seq - KEEP_SPLIT_PLANS],
+            )?;
             Ok(seq)
         })
+    }
+
+    pub fn ticket_launch_put(&self, thread: &str, data: &Value) -> Result<()> {
+        let data = serde_json::to_string(data)?;
+        self.with(|c| {
+            c.execute(
+                "INSERT INTO ticket_launches (thread, data) VALUES (?1, ?2) \
+                 ON CONFLICT (thread) DO UPDATE SET data = excluded.data",
+                params![thread, data],
+            )?;
+            c.execute(
+                "DELETE FROM ticket_launches WHERE seq <= (SELECT MAX(seq) FROM ticket_launches) - ?1",
+                [KEEP_SPLIT_PLANS],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn ticket_launch_get(&self, thread: &str) -> Result<Option<Value>> {
+        let raw: Option<String> = self.with(|c| {
+            c.query_row("SELECT data FROM ticket_launches WHERE thread = ?1", [thread], |r| r.get(0)).optional()
+        })?;
+        raw.map(|d| Ok(serde_json::from_str(&d)?)).transpose()
     }
 
     pub fn split_plan_get(&self, seq: i64) -> Result<Option<(String, Value)>> {
@@ -9279,6 +9308,25 @@ mod tests {
             model_overrides: Default::default(),
             auto_init: None,
         }
+    }
+
+    #[test]
+    fn pruning_split_plans_keeps_those_of_open_tickets() {
+        let store = Store::open_memory().unwrap();
+        let mut open = worker_link();
+        open.child = "t:open".into();
+        store.link_save(&open).unwrap();
+        let kept = store.split_plan_add("t:open", "2026-12-01T00:00:00Z", &serde_json::json!({"n": 0})).unwrap();
+        let gone = store.split_plan_add("t:gone", "2026-12-01T00:00:00Z", &serde_json::json!({"n": 1})).unwrap();
+        for i in 0..KEEP_SPLIT_PLANS {
+            store.split_plan_add("t:other", "2026-12-01T00:00:00Z", &serde_json::json!({"n": i + 2})).unwrap();
+        }
+        assert!(store.split_plan_get(kept).unwrap().is_some(), "an open ticket's plan stays");
+        assert!(store.split_plan_get(gone).unwrap().is_none(), "a closed ticket's old plan goes");
+        store.ticket_launch_put("t:open", &serde_json::json!({"source": "board"})).unwrap();
+        store.ticket_launch_put("t:open", &serde_json::json!({"source": "launch"})).unwrap();
+        assert_eq!(store.ticket_launch_get("t:open").unwrap(), Some(serde_json::json!({"source": "launch"})));
+        assert_eq!(store.ticket_launch_get("t:none").unwrap(), None);
     }
 
     #[test]

@@ -6864,6 +6864,11 @@ impl Wf {
             }
         };
         let Launched { thread_id: thread, link, status, .. } = r;
+        let lead = json!({"source": resolved.source, "instanceId": resolved.instance_id,
+            "model": resolved.model, "effort": resolved.effort, "at": self.now()});
+        if let Err(e) = self.store.ticket_launch_put(&thread, &lead) {
+            tracing::warn!(label, "launch of {label}: recording its model source failed: {e:#}");
+        }
         tracing::info!(
             label,
             thread = %thread,
