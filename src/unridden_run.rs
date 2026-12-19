@@ -209,11 +209,13 @@ impl PreparedActivity {
 impl LaunchSpec {
     pub(crate) fn prepared(&self, cfg: &UnriddenRunConfig) -> Option<PreparedActivity> {
         #[cfg(all(unix, feature = "unridden"))]
-        if cfg.prepared_activity && crate::unridden_prepared::supported(self) {
+        if cfg.prepared_activity {
             use sha2::{Digest, Sha256};
+            let native = crate::unridden_prepared::native_identity(self)?;
             let route = crate::unridden_prepared::route();
             let scope = json!([
                 route,
+                native,
                 self.worker,
                 self.installed.version,
                 self.installed.api_model,
@@ -2480,15 +2482,23 @@ mod tests {
         let worker = root.path().join("worker");
         std::fs::create_dir(&worker).unwrap();
         let cfg = UnriddenRunConfig { prepared_activity: true, ..Default::default() };
-        let write = |cap: &str| {
-            std::fs::write(worker.join("build.json"),json!({"generated_tokens":0,"execution_mode":"full","callbacks_enabled":false,"prepared_capability":cap}).to_string()).unwrap()
+        let write = |cap: &str, runtime: &str| {
+            let manifest = json!({
+                "generated_tokens": 0, "execution_mode": "full", "callbacks_enabled": false,
+                "prepared_capability": cap, "executable_sha256": "cd".repeat(32),
+                "llama_revision": "fixture", "runtime_bundle_sha256": runtime.repeat(32)
+            });
+            std::fs::write(worker.join("build.json"), manifest.to_string()).unwrap()
         };
         assert!(launch.prepared(&cfg).is_none());
-        write("rubric-prefix-v2");
+        write("rubric-prefix-v2", "12");
         assert!(launch.prepared(&cfg).is_none());
-        write("rubric-prefix-v1");
+        write("rubric-prefix-v1", "12");
         assert!(launch.prepared(&UnriddenRunConfig::default()).is_none());
         let scope = launch.prepared(&cfg).unwrap().scope;
+        write("rubric-prefix-v1", "34");
+        assert_ne!(scope, launch.prepared(&cfg).unwrap().scope);
+        write("rubric-prefix-v1", "12");
         assert_ne!(scope, launch.prepared(&UnriddenRunConfig { threads: Some(4), ..cfg.clone() }).unwrap().scope);
         launch.installed.weights = "ef".repeat(32);
         assert_ne!(scope, launch.prepared(&cfg).unwrap().scope);
