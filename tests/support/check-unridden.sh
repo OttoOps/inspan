@@ -16,7 +16,7 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target/linked-unridden}"
 manifest="$stage/inspan/Cargo.toml"
 cargo add --manifest-path "$manifest" --target 'cfg(unix)' --optional --features server --path "$stage/unridden/rust"
 if [[ -n ${INSPAN_SMOKE_BIN:-} ]]; then
-    binary=$(cargo test --manifest-path "$manifest" --locked --features unridden --lib --no-run --message-format=json |
+    binary=$(cargo test --manifest-path "$manifest" --locked --features unridden --lib --no-run --message-format=json-render-diagnostics |
         jq -r 'select(.reason == "compiler-artifact" and .target.name == "inspan" and .executable != null) | .executable')
     cp "$binary" "$INSPAN_SMOKE_BIN"
 fi

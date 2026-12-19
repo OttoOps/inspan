@@ -2137,6 +2137,17 @@ repository. It builds a disposable copy of the committed Inspan tree
 against an exact Rust revision and runs the local decision tests with a
 synthetic CPU backend. The current install pins stay unchanged.
 
+For a smoke test with an existing compatible bundle, set
+`INSPAN_SMOKE_BIN` to a writable output file before running that check.
+With `jq` installed, the check also saves the linked test executable there.
+Keep the variable set and run
+`tests/support/smoke-unridden.sh cpu <build.json> <model.gguf> <model-sha256>`.
+Use `gpu` in place of `cpu` for an allocated GPU. No listener starts. The
+test runs two synthetic notes through the activity handler, invalidates
+the prefix and repeats both notes. It prints `INSPAN_PREPARED_OK` after
+checking reuse, identical prompt hashes, logits and typed answers for
+each note on cold and warm calls.
+
 ### Harness
 
 | Key | Default | Does |
