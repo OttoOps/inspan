@@ -167,6 +167,11 @@ async fn a_one_pr_one_off_worker_beats_different_defaults_and_the_card_keeps_its
     assert_eq!(card_with_plan(&later, &id)["plan"], card["plan"]);
     let stored = s.get(&format!("/api/plans/{id}")).await;
     assert_eq!(stored, card["plan"]);
+    let path = format!("/api/cards/{}/answer", card["id"].as_str().unwrap());
+    let r = s.post(&path, json!({"text": "approve", "token": card["token"]}), Some(&s.csrf()), None).await;
+    assert_eq!(r.status(), 200);
+    let reply = s.h.fake.sent().last().unwrap()["message"].as_str().unwrap().to_string();
+    assert!(reply.contains(&format!("(its card shows **Split plan {id}**)")), "{reply}");
 }
 
 #[tokio::test]
@@ -824,7 +829,8 @@ async fn a_split_plan_is_checked_and_bound_only_to_its_own_tickets_gate() {
     extra["prs"][0]["model"] = json!("x");
     assert!(split_err(&s, "t:a", extra).await.contains("unknown field `model`"));
 
-    let id = split(&s, "t:a", base()).await["id"].as_str().unwrap().to_string();
+    let first = split(&s, "t:a", base()).await;
+    let id = first["id"].as_str().unwrap().to_string();
     for (who, kind, want) in
         [("t:b", "gate", "belongs to another ticket"), ("t:a", "note", "plan applies only to kind gate")]
     {
@@ -845,7 +851,8 @@ async fn a_split_plan_is_checked_and_bound_only_to_its_own_tickets_gate() {
     s.h.fake.put(kid);
     s.h.wf("o:1", "init", json!({"role": "overseer"})).await;
     s.h.wf("t:kid", "join", json!({"parent": "o:1", "label": "widgets#52", "role": "ticket"})).await;
-    let kid_plan = split(&s, "t:kid", base()).await["id"].as_str().unwrap().to_string();
+    let kid = split(&s, "t:kid", base()).await;
+    let kid_plan = kid["id"].as_str().unwrap().to_string();
     let sent = send_split(&s, "t:kid", &kid_plan).await;
     let handle = sent["handle"].as_str().unwrap();
     let shown = s.h.wf("o:1", "show", json!({"handle": handle})).await;
@@ -865,9 +872,12 @@ async fn a_split_plan_is_checked_and_bound_only_to_its_own_tickets_gate() {
     let plan_text = full["planText"].as_str().unwrap();
     assert!(plan_text.starts_with(&format!("\n\n**Split plan {kid_plan}**")), "{full}");
     assert!(full["body"].as_str().unwrap().contains(plan_text));
-    let newer = split(&s, "t:kid", base()).await["id"].as_str().unwrap().to_string();
+    let mut mentions = base();
+    mentions["prs"][0]["scope"] = json!(format!("Replaces **Split plan {kid_plan}**."));
+    let newer = split(&s, "t:kid", mentions).await["id"].as_str().unwrap().to_string();
+    let quoted = kid["markdown"].as_str().unwrap();
     let args = json!({"kind": "gate", "gate": "split", "options": ["approve"], "plan": newer,
-        "body": format!("{ASK}\n\nThis replaces **Split plan {kid_plan}**.")});
+        "body": format!("{ASK}\n\nThis replaces:\n\n{quoted}")});
     let resent = result(&s.h.exec_as("t:kid", &format!("async () => wf.send({args})")).await);
     let full = s.get(&format!("/api/msg/{}", resent["handle"].as_str().unwrap())).await;
     assert!(full["planText"].as_str().unwrap().starts_with(&format!("\n\n**Split plan {newer}**")), "{full}");
@@ -875,6 +885,12 @@ async fn a_split_plan_is_checked_and_bound_only_to_its_own_tickets_gate() {
         s.get("/api/state").await["cards"].as_array().unwrap().iter().all(|c| c["plan"]["id"] != kid_plan.as_str())
     );
     assert_eq!(s.http.get(format!("{}/api/plans/p999", s.base)).send().await.unwrap().status(), 404);
+    let quoted = first["markdown"].as_str().unwrap();
+    let args = json!({"kind": "gate", "gate": "split", "options": ["approve"], "plan": id,
+        "body": format!("{ASK}\n\nAs before:\n\n{quoted}")});
+    let direct = result(&s.h.exec_as("t:a", &format!("async () => wf.send({args})")).await);
+    let full = s.get(&format!("/api/msg/{}", direct["handle"].as_str().unwrap())).await;
+    assert_eq!(full["planText"], Value::Null, "{full}");
 }
 
 fn without_skill(dir: &std::path::Path, name: &str) {
@@ -901,10 +917,15 @@ async fn review_arguments_follow_the_review_skills_rules_and_an_absent_default_i
             "pinned": {"review": {"skill": "review-loop", "args": "provider=codex model=gpt-6.2-sol"}},
             "half": {"review": {"skill": "review-loop", "args": "provider=codex rounds=2"}},
             "focus": {"review": {"skill": "review-loop", "args": "rounds=2 focus=check whether model=unrelated is discussed"}},
+            "custom": {"review": {"skill": "my-review", "args": "provider=codex"}},
+            "argsonly": {"review": {"args": "rounds=2"}},
         }}),
         json!({}),
     )
     .await;
+    let custom = home(&s.h).join(".claude/skills/my-review");
+    std::fs::create_dir_all(&custom).unwrap();
+    std::fs::write(custom.join("SKILL.md"), "---\nname: my-review\ndescription: Review.\n---\n\nBody.\n").unwrap();
     ticket_on(&s, "t:rules", "PROJ-13", "codex", "gpt-6.2-sol", "xhigh").await;
     let pr = |n: u32, profile: &str| {
         json!({"title": format!("feat: rule {n}"), "branch": format!("feat/13-rule-{n}"), "scope": "Do it.",
@@ -913,7 +934,7 @@ async fn review_arguments_follow_the_review_skills_rules_and_an_absent_default_i
     let out = split(
         &s,
         "t:rules",
-        json!({"prs": [pr(1, "pinned"), pr(2, "half"), pr(3, "focus")], "settings": settings("jira"),
+        json!({"prs": [pr(1, "pinned"), pr(2, "half"), pr(3, "focus"), pr(4, "custom")], "settings": settings("jira"),
             "approval": ["starts the work"]}),
     )
     .await;
@@ -929,14 +950,19 @@ async fn review_arguments_follow_the_review_skills_rules_and_an_absent_default_i
     assert!(half["fallback"].as_str().unwrap().contains("name provider `codex` but no model"), "{half}");
     let focus = reviewer(2);
     assert_eq!((focus["state"].as_str(), focus["model"].as_str()), (Some("deferred"), None), "{focus}");
+    let custom = reviewer(3);
+    assert_eq!((custom["state"].as_str(), custom["instance"].as_str()), (Some("deferred"), None), "{custom}");
 
     without_skill(&home(&s.h), "review-loop");
     let out = split(
         &s,
         "t:rules",
-        json!({"prs": [one_pr("feat: plain")], "settings": settings("jira"), "approval": ["starts the work"]}),
+        json!({"prs": [one_pr("feat: plain"), pr(5, "argsonly")], "settings": settings("jira"),
+            "approval": ["starts the work"]}),
     )
     .await;
+    let argsonly = &out["plan"]["prs"][1]["reviewer"];
+    assert_eq!(argsonly["state"], "deferred", "{argsonly}");
     let plain = &out["plan"]["prs"][0]["reviewer"];
     assert_eq!(plain["state"], "deferred", "{plain}");
     assert!(
@@ -983,6 +1009,13 @@ async fn a_launch_report_keeps_the_list_decision_from_launch_and_the_runs_accoun
             .to_string(),
     )
     .unwrap();
+    let looked = result(&s.h.exec_as("t:list", "async () => (await wf.slot('models')).worker.reason").await);
+    assert!(looked.as_str().unwrap().contains("lost2"), "{looked}");
+    std::fs::write(
+        &user,
+        workflow(json!([{"provider": "later", "model": "lost3"}, {"provider": "first", "model": "saved"}])).to_string(),
+    )
+    .unwrap();
     let code = format!(
         r#"async () => {{
         const {{ brief }} = await wf.openChild({{ role: "worker", label: "widgets#60 PR 1/1", part: "1/1", plan: "{id}" }});
@@ -994,7 +1027,7 @@ async fn a_launch_report_keeps_the_list_decision_from_launch_and_the_runs_accoun
     let report = format!("async () => wf.split.launched({{ plan: \"{id}\", pr: 1, thread: \"{w}\" }})");
     let line = result(&s.h.exec_as("t:list", &report).await)["line"].as_str().unwrap().to_string();
     assert!(line.contains("at launch, the worker list "), "{line}");
-    assert!(line.contains("lost2"), "{line}");
+    assert!(line.contains("lost2") && !line.contains("lost3"), "{line}");
 
     std::fs::write(&user, workflow(json!({"pool": "plain"})).to_string()).unwrap();
     let id = split(&s, "t:list", base()).await["id"].as_str().unwrap().to_string();
@@ -1014,4 +1047,9 @@ async fn a_launch_report_keeps_the_list_decision_from_launch_and_the_runs_accoun
             .contains("inspan picked the provider's default effort from pool `plain`, but the thread runs effort high"),
         "{report}"
     );
+
+    std::fs::write(&user, json!({"models": {}}).to_string()).unwrap();
+    let plain = split(&s, "t:list", base()).await;
+    let worker = &plain["plan"]["prs"][0]["worker"];
+    assert_eq!((worker["model"].as_str(), worker["instance"].as_str()), (Some("saved"), Some("first")), "{worker}");
 }

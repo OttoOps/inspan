@@ -734,8 +734,9 @@ acceptance checks. The stored plan, read at `GET /api/plans/<id>`, holds:
   the PRs do not share them. Delivery and gates names each stage's scope,
   gate and watch, a stage skill that is not installed, and for a stage with
   a `paths` filter, the PRs whose `files` match it.
-- A worker with no model set is planned on the ticket's own model, which
-  the ticket passes at launch, and the plan says so. So is a worker whose
+- A worker with no model set is planned on the ticket's own configured
+  model and instance, which the ticket passes at launch, and the plan says
+  so. So is a worker whose
   model inspan cannot match to one T3 offers, such as when T3's
   capabilities cannot be read; its `fallback` says why. The reviewer is
   resolved as the worker will resolve it: against the worker's model family
@@ -746,14 +747,17 @@ acceptance checks. The stored plan, read at `GET /api/plans/<id>`, holds:
   passes resolve on the worker's account too, and a skill not installed on
   the ticket's account is named as such when the worker's account is not
   known yet. The default review skill missing from the ticket's account
-  is deferred to that worker the same way. A reviewer whose model inspan
+  is deferred to that worker the same way, also under a work profile that
+  sets only review arguments. A reviewer whose model inspan
   cannot match to one T3 offers is `unavailable`, with the reason. With no
-  reviewer model, review arguments that name `model=` (and `provider=`,
-  `effort=`) plan the reviewer from them, with `review arguments (...)` as
+  reviewer model and `review-loop` as the review skill, review arguments
+  that name `model=` (and `provider=`, `effort=`) plan the reviewer from
+  them, with `review arguments (...)` as
   its source, and a `provider=` there keeps its account for a pooled
   worker. As in the review skill, `focus=` takes the rest of its line, and
   `provider=` with no `model=` is `unavailable` as a config error. Other
-  arguments are named on the deferred default.
+  arguments, and any arguments of another review skill, are named on the
+  deferred default.
 - The running lead names the instance its current run ran on when T3
   reports one other than the thread's configured instance, and its
   `fallback` names both.
@@ -762,9 +766,10 @@ acceptance checks. The stored plan, read at `GET /api/plans/<id>`, holds:
 Launch PR n's worker with `wf.openChild({ ..., part: "n/N", plan: id })`.
 `plan` ties the launch to PR n of that plan, so a later plan, or another
 PR of this one, cannot claim it. It also records the worker list's choice
-and skipped entries for PR n's profile at that moment, with the plan's
-`repo`, and the run `t3_thread_launch` returns when the launch runs inside
-`execute`. `wf.openChild` fails for a plan of
+and skipped entries from this thread's last `wf.slot("models")` lookup for
+PR n's profile (with none, it resolves them then, with the plan's `repo`),
+and the run `t3_thread_launch` returns when the launch runs inside
+`execute`, even when the worker joins first. `wf.openChild` fails for a plan of
 another ticket, a role other than `worker`, or a `part` that is not
 `n/N` for that plan.
 
@@ -803,7 +808,10 @@ replaces the first. It keeps the time of the first identical reading, and
 the first reading as a note when a later one differs.
 
 The board serves the plan at `GET /api/plans/<id>`, redacted as its
-state is.
+state is. `GET /api/msg/<handle>` adds `planText`, the plan text appended to
+that message, only for a gate sent with `plan` to a thread parent. The
+board's answer to a card that shows a plan names it, as in `(its card shows
+**Split plan p3**)`.
 
 ### wf.pr
 

@@ -3704,16 +3704,17 @@ impl Wf {
         if let Some(ln) = ticket_link.as_ref().filter(|l| l.closed) {
             bail!("card {id}'s ticket ({}) is closed; dismiss it instead", ln.label);
         }
+        let plan = card.plan_id.as_deref().map(|p| format!(" (its card shows **Split plan {p}**)")).unwrap_or_default();
         let body = match &card.worker {
             Some(w) => format!(
-                "The user says {} about {id}, which {} sent past you to the board and still waits on \
+                "The user says {} about {id}{plan}, which {} sent past you to the board and still waits on \
                  (answer it with wf.reply to {}): {}",
                 json!(chosen),
                 w.label,
                 json!(w.label),
                 card.text
             ),
-            None => format!("The user says {} about {id}: {}", json!(chosen), card.text),
+            None => format!("The user says {} about {id}{plan}: {}", json!(chosen), card.text),
         };
         let handle = self.store.msg_new(BOARD, &ticket, "reply", &body, &self.now())?;
         let msg =

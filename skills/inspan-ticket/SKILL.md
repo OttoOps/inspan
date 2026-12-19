@@ -493,7 +493,10 @@ changes", and wait for approval. Send that gate with `plan: split.id`
 (`wf.send({ kind: "gate", gate: "split", body, options, plan: split.id })`):
 the board shows the plan on the card's Full message and in the ticket's
 drawer, and a thread parent gets it under the body. A later message in this
-thread does not change it. Under the split, list the settings from
+thread does not change it. The board's answer names the plan its card
+shows (`(its card shows **Split plan p3**)`): act only on an answer for
+your latest `split.id`. An answer for an earlier plan approves that plan,
+not the newer one, so show the latest split and ask again. Under the split, list the settings from
 step 1 (inferred ones marked), the resolved delivery stages (`steps` with
 each stage's `scope`, `gate`, `paths` filter and `watch`, plus `closeAfter`,
 and for a deploy skill with tag families, the family its rules pick for the
@@ -531,7 +534,9 @@ writing to the issue. Then, with tracker `github-issues`:
 2. Post the split as an issue comment through the Publishing section
    (`gh issue comment <n> -R <repo> --body-file <file>`). The comment
    carries the numbered PRs and the settings, never the models, instances,
-   pools or accounts from `split.markdown`.
+   pools or accounts from `split.markdown`. From the Review line keep the
+   skill names and drop their arguments, which can name a provider instance
+   or model.
 3. When the issue has no assignee: `gh issue edit <n> -R <repo>
    --add-assignee @me`. Leave an existing assignee alone.
 4. When the repo has an in-progress label: `gh issue edit <n> -R <repo>
