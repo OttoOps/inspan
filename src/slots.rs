@@ -83,6 +83,7 @@ pub const PROFILE_KEYS: &[&str] = &["models", "review", "passes"];
 const REVIEW_KEYS: &[&str] = &["skill", "args"];
 const REVIEWER_DEFAULT_NOTE: &str = "the review skill's own default";
 pub(crate) const DEFAULT_REVIEW: &str = "review-loop";
+pub(crate) const NO_REVIEWER_NOTE: &str = "no reviewer installed";
 pub const DEFAULT_PROVIDER: &str = "claudeAgent";
 pub const DEFAULT_MODEL: &str = "claude-opus-5-5";
 pub const DEFAULT_EFFORT: &str = "high";
@@ -3565,7 +3566,7 @@ impl Resolved {
             let hit = resolver.resolve(DEFAULT_REVIEW);
             if hit["status"] == "missing" || hit["name"] != DEFAULT_REVIEW {
                 json!({"slot": "review", "source": "default", "skill": null, "args": null,
-                       "note": format!("no reviewer installed; suggest {REVIEW_SUGGESTION}")})
+                       "note": format!("{NO_REVIEWER_NOTE}; suggest {REVIEW_SUGGESTION}")})
             } else {
                 json!({"slot": "review", "source": "default", "skill": hit, "args": null})
             }

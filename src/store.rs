@@ -16,6 +16,7 @@ use crate::tokens::RunTokens;
 use crate::usage::ApiCall;
 
 const KEEP_SPLIT_PLANS: i64 = 2000;
+const MAX_PLAN_MESSAGES: usize = 32;
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS kv (
@@ -6401,6 +6402,32 @@ impl Store {
         tx.execute("UPDATE split_plans SET data = ?2 WHERE seq = ?1", params![seq, serde_json::to_string(&data)?])?;
         self.commit(tx)?;
         Ok(data)
+    }
+
+    pub fn split_plan_note_message(&self, seq: i64, handle: &str) -> Result<()> {
+        self.split_plan_update(seq, |d| {
+            let Some(o) = d.as_object_mut() else { bail!("split plan p{seq} is not an object") };
+            let list = o.entry("messages").or_insert_with(|| Value::Array(Vec::new()));
+            if let Some(a) = list.as_array_mut() {
+                a.push(Value::String(handle.to_string()));
+                let extra = a.len().saturating_sub(MAX_PLAN_MESSAGES);
+                a.drain(..extra);
+            }
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    pub fn split_plan_of_message(&self, handle: &str) -> Result<Option<i64>> {
+        self.with(|c| {
+            c.query_row(
+                "SELECT seq FROM split_plans WHERE EXISTS \
+                 (SELECT 1 FROM json_each(data, '$.messages') WHERE value = ?1) ORDER BY seq DESC LIMIT 1",
+                [handle],
+                |r| r.get(0),
+            )
+            .optional()
+        })
     }
 
     pub fn split_plan_note_run(&self, ticket: &str, launch: &str, run: &str) -> Result<bool> {

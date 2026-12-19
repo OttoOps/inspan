@@ -141,7 +141,11 @@ function FullMessage({
   useEffect(() => {
     if (!card.handle) return;
     let live = true;
-    const body = (m: CardMessage) => (hasPlan && m.planText ? m.body.replace(m.planText, "") : m.body);
+    const body = (m: CardMessage) => {
+      const plan = hasPlan ? (m.planText ?? "") : "";
+      const at = plan ? m.body.lastIndexOf(plan) : -1;
+      return at < 0 ? m.body : m.body.slice(0, at) + m.body.slice(at + plan.length);
+    };
     store.readMessage(card.handle).then(
       (m) => live && setMsg(typeof m?.body === "string" ? { state: "ok", text: body(m), from: typeof m.from === "string" ? m.from : null } : { state: "error", text: "no message body" }),
       (e: unknown) => live && setMsg({ state: "error", text: errorText(e) }),

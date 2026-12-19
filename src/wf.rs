@@ -547,6 +547,7 @@ pub struct Wf {
     pub(crate) epic_preview_ms: AtomicU64,
     pub(crate) triage_lock: tokio::sync::Mutex<()>,
     pub(crate) launch_resolve_locks: std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<Option<String>>>>>,
+    pub(crate) models_seen: std::sync::Mutex<HashMap<String, crate::split_plan::ModelsSeen>>,
     pub(crate) issue_edit_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     pub(crate) issue_status_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     pub(crate) binding_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
@@ -766,6 +767,7 @@ impl Wf {
             epic_preview_ms: AtomicU64::new(crate::board::EPIC_PREVIEW.as_millis() as u64),
             triage_lock: tokio::sync::Mutex::new(()),
             launch_resolve_locks: std::sync::Mutex::default(),
+            models_seen: std::sync::Mutex::default(),
             issue_edit_locks: Mutex::new(HashMap::new()),
             issue_status_locks: Mutex::new(HashMap::new()),
             binding_locks: Mutex::new(HashMap::new()),
@@ -1020,7 +1022,13 @@ impl Wf {
         args: Value,
     ) -> Result<Value> {
         if matches!(method, "slot" | "slots" | "renewal" | "skill") {
-            return self.slot_call(method, caller.filter(|c| !c.is_empty()), reported, args).await;
+            let caller = caller.filter(|c| !c.is_empty());
+            let models = method == "slot" && args["name"] == "models";
+            let out = self.slot_call(method, caller, reported, args).await;
+            if let (true, Some(me), Ok(v)) = (models, caller, &out) {
+                self.note_models_lookup(me, v);
+            }
+            return out;
         }
         let out = match method {
             "pr" => Box::pin(self.pr_call(caller, reported, args)).await,
@@ -1437,13 +1445,14 @@ impl Wf {
         let row = self.store.pending_all()?.into_iter().find(|p| {
             p.parent == parent && p.label == label && (launch_id.is_none() || launch_id == p.launch_id.as_deref())
         });
+        let launch = launch_id.map(String::from).or_else(|| row.as_ref().and_then(|p| p.launch_id.clone()));
         if let Some(mut p) = row.filter(|p| p.thread.is_none()) {
             p.thread = Some(thread.into());
             p.link = launched["link"].as_str().map(String::from);
             self.store.pending_put(&p)?;
-            if let (Some(launch), Some(run)) = (p.launch_id.as_deref(), launched["runId"].as_str()) {
-                self.store.split_plan_note_run(parent, launch, run)?;
-            }
+        }
+        if let (Some(launch), Some(run)) = (launch.as_deref(), launched["runId"].as_str()) {
+            self.store.split_plan_note_run(parent, launch, run)?;
         }
         Ok(())
     }
@@ -2035,6 +2044,11 @@ impl Wf {
             }
         }
         let handle = self.store.msg_new(me, &ln.parent, &a.kind, &stored, &now)?;
+        if let Some(seq) =
+            plan.as_ref().filter(|_| !plan_text.is_empty()).and_then(|p| crate::split_plan::plan_seq(&p.id))
+        {
+            self.store.split_plan_note_message(seq, &handle)?;
+        }
         if a.kind == "note" {
             self.maybe_classify_activity(&handle);
         }
