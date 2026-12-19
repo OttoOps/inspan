@@ -634,8 +634,7 @@ async fn findings_without_a_location_are_counted_and_never_compared() {
     }
 }
 
-#[tokio::test]
-async fn a_large_result_comes_in_pages_that_fit_the_output() {
+fn forty_duplicate_pairs() -> Value {
     let findings: Vec<Value> = (0..40)
         .flat_map(|n| {
             let claim = format!("Handler number {n} drops the retry budget when the upstream answers with status {n}");
@@ -646,7 +645,22 @@ async fn a_large_result_comes_in_pages_that_fit_the_output() {
             })
         })
         .collect();
-    let fixture = json!({ "repo": "acme/widgets", "pr": 81, "findings": findings, "mock": [] });
+    json!({ "repo": "acme/widgets", "pr": 81, "findings": findings, "mock": [] })
+}
+
+#[tokio::test]
+async fn pages_after_a_failed_first_page_keep_their_cursor() {
+    let fixture = forty_duplicate_pairs();
+    let dir = tempfile::tempdir().unwrap();
+    let (h, o) = harness(scoped(dir.path(), &["acme/widgets"]), &fixture).await;
+    o.set(Mode::FailAfter(2));
+    let seen = every_page(&h, &fixture).await;
+    assert_eq!(seen.len(), 2, "the answered pairs show, and paging past the failure isn't refused");
+}
+
+#[tokio::test]
+async fn a_large_result_comes_in_pages_that_fit_the_output() {
+    let fixture = forty_duplicate_pairs();
     let dir = tempfile::tempdir().unwrap();
     let (h, o) = harness(scoped(dir.path(), &["acme/widgets"]), &fixture).await;
     for answered in [12, 24, 36, 40] {
@@ -655,6 +669,11 @@ async fn a_large_result_comes_in_pages_that_fit_the_output() {
         assert_eq!(seen.len(), answered, "following next shows every suggestion answered so far");
         assert_eq!(seen.iter().map(Value::to_string).collect::<BTreeSet<_>>().len(), answered, "each once");
     }
+
+    let mut fresh = input(&fixture, &sent(&fixture));
+    fresh["cursor"] = json!("0000000000000000");
+    let first = call(&h, &fresh).await;
+    assert!(first["reason"].is_null() && !first["suggestions"].as_array().unwrap().is_empty(), "{first:#}");
 
     let mut stale = input(&fixture, &sent(&fixture));
     stale["offset"] = json!(30);

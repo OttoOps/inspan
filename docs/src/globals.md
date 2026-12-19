@@ -833,7 +833,8 @@ has a repository-relative `path`, a `line` and a `blob`, the content revision
 of the file the reviewer read (`git hash-object --no-filters <path>`); one without them is
 counted in `unlocated`. At most 500 findings; ids are unique within a
 reviewer and round. `id`, `reviewer`, `severity`, `evidence` and `blob` hold
-at most 128 characters, `path` 512 and `ref` 2,048. `timeoutMs` shortens the call's deadline, which is
+at most 128 bytes written as JSON strings, `path` 512 and `ref` 1,024, so a
+single suggestion always fits a page. `timeoutMs` shortens the call's deadline, which is
 otherwise `typesafe.timeoutSecs` and the run's own `timeout_ms`.
 
 It returns `{ status, reason?, findings, unlocated, shortlisted, capped, asked, cached, distinct, suggestionsTotal, heldTotal, suggestions, held, next, note }`:
@@ -848,7 +849,8 @@ It returns `{ status, reason?, findings, unlocated, shortlisted, capped, asked, 
 - The pairs come in pages of up to 30, and of about 12,000 bytes, suggestions
   first, then held pairs. `next` is the `offset` to pass for the next page,
   or `null`, and `cursor` names the list. A call with `offset`, even 0, asks
-  nothing new and must pass the first page's `cursor`. If the list has
+  nothing new and must pass the first page's `cursor`; a call without
+`offset` ignores `cursor`. If the list has
   changed since, because another call answered more pairs, it returns no
   pairs and a `reason` to read again from the first page.
 - `suggestions` lists each likely pair as `ids` (`reviewer:round:id`), `same`

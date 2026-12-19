@@ -16,9 +16,9 @@ pub const MAX_SHORTLIST: usize = 512;
 pub const MAX_ASKED: usize = 12;
 pub const PAGE: usize = 30;
 pub const PAGE_BYTES: usize = 12_000;
-pub const MAX_LABEL_CHARS: usize = 128;
-pub const MAX_PATH_CHARS: usize = 512;
-pub const MAX_REF_CHARS: usize = 2048;
+pub const MAX_LABEL_BYTES: usize = 128;
+pub const MAX_PATH_BYTES: usize = 512;
+pub const MAX_REF_BYTES: usize = 1024;
 pub const MAX_CLAIM_CHARS: usize = 800;
 pub const MAX_TRIGGER_CHARS: usize = 400;
 pub const SAME_AT: f64 = 0.8;
@@ -171,6 +171,20 @@ struct Judged {
     conflict: f64,
 }
 
+/// Holds a sent pair from a resend when the caller drops the call mid-request, timed from the drop.
+struct Pending<'a> {
+    entries: &'a mut Entries,
+    key: Option<String>,
+}
+
+impl Drop for Pending<'_> {
+    fn drop(&mut self) {
+        if let Some(key) = self.key.take() {
+            self.entries.unanswered.insert(key, Instant::now());
+        }
+    }
+}
+
 #[derive(Default)]
 struct Entries {
     map: HashMap<String, Judged>,
@@ -236,7 +250,7 @@ fn check(input: &Input) -> Result<()> {
         if f.id.is_empty() || !ids.insert((f.reviewer.as_str(), f.round, f.id.as_str())) {
             bail!("wf.reviewDuplicates: finding {i} needs an id unique within its reviewer and round");
         }
-        let long = |v: Option<&str>, max: usize| v.is_some_and(|v| v.chars().count() > max);
+        let long = |v: Option<&str>, max: usize| v.is_some_and(|v| json_len(v) > max);
         if [
             Some(f.id.as_str()),
             Some(f.reviewer.as_str()),
@@ -245,16 +259,20 @@ fn check(input: &Input) -> Result<()> {
             f.blob.as_deref(),
         ]
         .into_iter()
-        .any(|v| long(v, MAX_LABEL_CHARS))
-            || long(f.path.as_deref(), MAX_PATH_CHARS)
-            || long(f.reference.as_deref(), MAX_REF_CHARS)
+        .any(|v| long(v, MAX_LABEL_BYTES))
+            || long(f.path.as_deref(), MAX_PATH_BYTES)
+            || long(f.reference.as_deref(), MAX_REF_BYTES)
         {
             bail!(
-                "wf.reviewDuplicates: finding {i} has a field over its limit ({MAX_LABEL_CHARS} characters, path {MAX_PATH_CHARS}, ref {MAX_REF_CHARS})"
+                "wf.reviewDuplicates: finding {i} has a field over its limit as JSON ({MAX_LABEL_BYTES} bytes, path {MAX_PATH_BYTES}, ref {MAX_REF_BYTES})"
             );
         }
     }
     Ok(())
+}
+
+fn json_len(s: &str) -> usize {
+    serde_json::to_string(s).map_or(usize::MAX, |t| t.len())
 }
 
 /// A repository-relative path, so a URL, an absolute path or a parent step never reaches TypeSafe.
@@ -620,6 +638,7 @@ impl Wf {
                 }
                 out.asked += 1;
                 cache.unanswered.insert(key.clone(), Instant::now());
+                let mut pending = Pending { entries: cache, key: Some(key.clone()) };
                 let asked = self
                     .typesafe_call_gated(
                         now.typesafe.clone(),
@@ -632,6 +651,8 @@ impl Wf {
                     .and_then(|r| {
                         judged(&r.answers).ok_or(TypesafeError::BadResponse { detail: "missing noul answers".into() })
                     });
+                pending.key = None;
+                drop(pending);
                 match asked {
                     Ok(judged) => {
                         cache.unanswered.remove(&key);
@@ -689,7 +710,7 @@ impl Wf {
                 out.capped
             ));
         }
-        held.sort_by(|x, y| x.why.cmp(&y.why).then(x.ids.cmp(&y.ids)));
+        held.sort_by(|x, y| x.ids.cmp(&y.ids));
         out.suggestions_total = suggestions.len();
         out.held_total = held.len();
         let split = suggestions.len();
@@ -699,10 +720,10 @@ impl Wf {
             digest.update(format!("s\u{0}{}\u{0}{}\u{0}", s.ids[0], s.ids[1]));
         }
         for h in &held {
-            digest.update(format!("h\u{0}{}\u{0}{}\u{0}{:?}\u{0}", h.ids[0], h.ids[1], h.why));
+            digest.update(format!("h\u{0}{}\u{0}{}\u{0}", h.ids[0], h.ids[1]));
         }
         let cursor: String = digest.finalize().iter().take(8).map(|b| format!("{b:02x}")).collect();
-        if input.cursor.as_deref().is_some_and(|c| c != cursor) {
+        if input.offset.is_some() && input.cursor.as_deref().is_some_and(|c| c != cursor) {
             out.status = Status::Partial;
             out.reason =
                 Some("the list changed since the first page; read again from the first page, without offset".into());
@@ -860,6 +881,50 @@ mod tests {
         let d = disagreements(&a, &b);
         assert_eq!(d.len(), 5, "{d:?}");
         assert!(d[0].contains("S1 should") && d[0].contains("S2 blocker"));
+    }
+
+    #[test]
+    fn a_dropped_send_holds_its_pair_from_the_drop() {
+        let mut e = Entries::default();
+        let early = Instant::now().checked_sub(RESEND_AFTER - Duration::from_secs(1)).unwrap();
+        e.unanswered.insert("k".into(), early);
+        drop(Pending { entries: &mut e, key: Some("k".into()) });
+        assert!(e.unanswered["k"] > early, "timed from the drop, not the first send");
+        let mut answered = Entries::default();
+        drop(Pending { entries: &mut answered, key: None });
+        assert!(answered.unanswered.is_empty());
+    }
+
+    #[test]
+    fn the_largest_suggestion_fits_a_page() {
+        let fill = |max: usize| "\u{20ac}".repeat((max - 2) / 3);
+        let big = |id: &str| Finding {
+            id: format!("{id}{}", fill(MAX_LABEL_BYTES - 3)),
+            reviewer: format!("{id}{}", fill(MAX_LABEL_BYTES - 3)),
+            round: u32::MAX,
+            severity: fill(MAX_LABEL_BYTES),
+            evidence: Some(fill(MAX_LABEL_BYTES)),
+            path: Some(fill(MAX_PATH_BYTES)),
+            line: Some(u64::MAX),
+            blob: Some(fill(MAX_LABEL_BYTES)),
+            claim: String::new(),
+            trigger: None,
+            reference: Some(fill(MAX_REF_BYTES)),
+            clipped: true,
+        };
+        let (a, b) = (big("a"), Finding { round: 0, line: Some(0), ..big("b") });
+        for field in [&a.id, &a.reviewer, &a.severity] {
+            assert!(json_len(field) <= MAX_LABEL_BYTES);
+        }
+        let worst = Suggestion {
+            ids: [label(&a), label(&b)],
+            same: 0.99,
+            disagreements: disagreements(&a, &b),
+            findings: [a, b],
+        };
+        let bytes = serde_json::to_string(&worst).unwrap().len();
+        assert!(bytes <= PAGE_BYTES, "{bytes}");
+        assert!(serde_json::to_string_pretty(&worst).unwrap().len() < 20_000);
     }
 
     #[test]
