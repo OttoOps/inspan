@@ -3384,6 +3384,9 @@ async fn round2_guards_cover_suffixed_orphan_join_declined_edit_and_crash_before
         h.app.wf.refresh_map_runs().await;
         h.app.wf.board_tick().await.unwrap();
         assert!(launched(&h).is_empty(), "a fresh read must not authorize a launch planned from an untrusted graph");
+        let retry = h.app.wf.retry_launch(a, &lid).await.unwrap_err();
+        assert!(format!("{retry:#}").contains("drop it"), "{retry:#}");
+        assert!(launched(&h).is_empty(), "Retry must not launch a child planned from an untrusted graph");
         h.app.wf.drop_launch(a, &lid).await.unwrap();
         pick(&h).await;
         assert_eq!(launched(&h), [a], "once the stuck launch is dropped, a pick from the trusted graph launches once");

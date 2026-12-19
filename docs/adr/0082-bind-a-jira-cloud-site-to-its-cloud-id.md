@@ -96,10 +96,12 @@ Chosen option 1.
   such a graph carries no proof it was checked: a map launch still pending
   from before the upgrade is never resent, even after the fresh read. When
   T3 Code says it never took the launch, the launch is retired and the next
-  pick plans the child again from the fresh graph; otherwise it waits as a
-  stuck launch until someone drops it on the board. A thread T3 Code already made for it is still
-  adopted. A queued decision notice from such a graph is dropped unsent, and
-  the fresh read sends it again if it still holds.
+  pick plans the child again from the fresh graph. Otherwise it waits as a
+  stuck launch until someone drops it on the board. Retry refuses it, since
+  it would launch without the map's readiness check. A thread T3 Code
+  already made for it is still adopted. A queued decision notice from such a
+  graph is dropped unsent, and the fresh read sends it again if it still
+  holds.
 
 Option 2 adds a setting most users would never fill in, and a connector-only
 site has no `trackers.sites` entry to put it on. Option 3 is trust on first
@@ -134,7 +136,10 @@ later answer to that wrong tenant, which is the failure this ADR closes.
 - Neutral: a thread's stdio process still on the older build after an upgrade
   takes answers without `cloudId` and refuses it as an unknown field; the
   service asks again for what that process kept for a Cloud site, and the
-  thread's next connection runs the new build.
+  thread's next connection runs the new build. Until then that process also
+  runs the old rules for anything else it does on the shared store, such as
+  sending a queued map decision notice the upgraded service would drop.
+  Restarting such processes with the upgrade closes that window.
 - Neutral: `cloudId` and `unverifiedSite` are additions to the `wf.jira.answer`
   protocol. An answer without `cloudId` still works as before, except for an
   empty Cloud search.
