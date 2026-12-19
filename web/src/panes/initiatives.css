@@ -104,6 +104,55 @@
 }
 .ini-go:hover, .ini-go[aria-pressed="true"] { background: var(--code-bg); color: var(--fg); }
 
+.ini-inv-pin {
+  position: sticky; top: 0; z-index: 2;
+  background: var(--surface); box-shadow: 0 calc(-1 * var(--sp-md)) 0 var(--surface);
+}
+.ini-inv-tally { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-2); font-weight: 600; }
+
+.ini-glance {
+  --ini-g-cols: minmax(0, 1fr) 136px 132px minmax(0, 1.25fr) 120px 32px;
+  display: block; width: 100%; font-size: 12px; line-height: 18px;
+}
+.ini-glance thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.ini-glance :is(tbody, tfoot) { display: block; }
+.ini-glance tr {
+  display: grid; grid-template-columns: var(--ini-g-cols); align-items: center; column-gap: 8px;
+  box-sizing: border-box; height: 32px; padding: 0 0 0 8px;
+  border-bottom: 1px solid var(--border);
+}
+.ini-glance tbody tr:last-child { border-bottom: 0; }
+.ini-glance tfoot tr { background: var(--surface-receded); border-bottom: 0; }
+.ini-glance tfoot .ini-name { font-weight: 600; }
+.ini-glance tr[data-init] { cursor: pointer; }
+.ini-glance tr[data-init]:hover, .ini-glance tr[data-inspected] { background: var(--surface-hover); }
+.ini-glance td { position: relative; display: block; min-width: 0; padding: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ini-glance .ini-g-name .ini-meta { color: var(--fg-2); }
+.ini-glance td.ini-g-health { display: flex; align-items: center; }
+.ini-glance .ini-g-health .s-adv .mark-w { color: var(--fg-2); font-weight: 500; }
+.ini-glance td.ini-g-done { display: flex; align-items: center; gap: 8px; }
+.ini-g-done .ini-bar { width: 48px; }
+.ini-g-n { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--fg-2); }
+.ini-g-n b { color: var(--fg); font-weight: 600; }
+.ini-g-state { color: var(--fg-2); }
+.ini-g-state > * + *::before { content: "·"; display: inline-block; margin: 0 6px; color: var(--fg-3); text-decoration: none; }
+.ini-g-sig .mark { vertical-align: -2px; }
+.ini-g-sig.a-blk .mark { color: var(--fail); }
+.ini-g-sig.a-stall .mark { color: var(--pause); }
+.ini-g-ref { color: var(--fg); }
+.ini-glance .ini-ask { margin-right: 0; white-space: nowrap; }
+.ini-glance .ini-ask-more { margin: 0 0 0 6px; }
+.ini-g-state > .ini-ask-more::before { content: none; }
+.ini-g-cap { color: var(--fg-2); text-align: right; }
+.ini-glance td.ini-g-go { overflow: visible; padding-right: 4px; text-align: right; }
+.ini-glance tr.ini-gone { display: block; padding: 0 8px; }
+.ini-glance tr.ini-gone > td { display: flex; align-items: center; height: 100%; padding: 0 8px; outline: 1px dashed var(--border-strong); outline-offset: -3px; }
+
+@container pane (max-width: 880px) {
+  .ini-glance { --ini-g-cols: minmax(0, 1fr) 124px 124px minmax(0, 1fr) 32px; }
+  .ini-glance .ini-g-cap { display: none; }
+}
+
 @container pane (max-width: 960px) {
   .ini-tab :is(.ini-c-open, .ini-c-slots) { display: none; }
   .ini-tab .ini-c-health { width: 120px; }
@@ -141,6 +190,9 @@
   .ini-tab .ini-c-att:empty { display: none; }
   .ini-tab tr.ini-gone { display: block; padding: 6px 8px; border-bottom: 1px solid var(--border); }
   .ini-tab tr.ini-gone > td { display: block; padding: 0; border: 0; }
+  .ini-glance { --ini-g-cols: minmax(0, 1fr) 14px 68px minmax(0, 0.9fr) 32px; }
+  .ini-glance .ini-g-health .mark-w { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .ini-g-done .ini-bar, .ini-g-w { display: none; }
 }
 
 .ini-gone { box-sizing: border-box; color: var(--fg-2); }
@@ -155,3 +207,8 @@
   color: var(--fg); font: 700 12px/1 var(--sans); cursor: pointer;
 }
 .ini-new:hover { border-color: var(--blue); }
+
+@container pane (max-width: 420px) {
+  .ini-glance { --ini-g-cols: minmax(0, 1fr) 14px 60px 32px; }
+  .ini-glance .ini-g-state { display: none; }
+}

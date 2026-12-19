@@ -1575,6 +1575,35 @@ default, and picking it again under **Presets** brings back the full panes.
   to Initiatives when the ask is answered.
   It holds still while the pointer or keyboard focus is in it: a new ask
   waits behind a "1 new" button.
+- **Initiatives:** each initiative is one line of the same height at every
+  width, with its name, its health, its issues done out of the known total,
+  the constraint on it now, and its capacity. The total comes from
+  [the flow's rollup](#initiatives-bottlenecks-and-waiting-causes), so a run
+  or an epic reads like `3/8 done` while the flow is on, with a bar that
+  fills toward the total, and an epic whose sub-issue list GitHub cut short
+  reads `2/5+ done`. A track, a milestone, a repository, an epic with the
+  flow off, and a Jira or GitLab group read like `1/? done`: the total is
+  unknown, and a pull request's step never stands in for it. Standalone
+  work counts its open tickets, such as `2 open`.
+- The constraint gives, in this order and cut short to the line: what
+  stopped, as Needs investigation names it, such as `Worker failed 1h ·
+  widgets#50`; a link to an ask in Needs you that the stop does not already
+  carry; launches under way and the ready issues waiting to launch, with
+  what holds them back, such as `2 ready · execution slots full`, `ticket
+  cap full`, `flow limit full`, `run slots full`, `run paused` or `launch
+  off`; then the facts the full table's attention column gives, such as a
+  silence or a snooze. The whole line is in the constraint's tooltip.
+- The capacity, such as `2 workers · 3 slots`, counts the running workers
+  apart from the execution slots the initiative's tickets hold, as the
+  telemetry line does. Narrower panes drop the capacity at 880 px, the bar
+  and the health word at 640 px, keeping the health mark, and the
+  constraint at 420 px.
+- The Needs investigation heading, with its count and a tally such as
+  `1 failed · 1 silent`, stays at the top of the pane while the list
+  scrolls, and the decision area stays above the pane. `j`, `k`, Enter and
+  "Skip to Initiatives" reach the rows as in the other presets, and a live
+  update holds the rows the same way. The other presets keep the full
+  Initiatives table.
 
 Switching between Glance and another preset keeps the filter, reply drafts,
 replies counting down to send, each pane's scroll and the changes you made to

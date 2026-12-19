@@ -1,3 +1,5 @@
+import type { CapacityHold } from "../api/generated/CapacityHold";
+import type { FlowView } from "../api/generated/FlowView";
 import type { GraphNode } from "../api/generated/GraphNode";
 import { cardKey } from "../api/board";
 import type { PlacedCard } from "../api/generated/PlacedCard";
@@ -75,6 +77,14 @@ export interface InitRow {
   aside: { text: string; tone: "" | "a-blk" | "a-stall" };
   asks: InitAsk[];
   foot: boolean;
+  open: number;
+  done: number;
+  total: number | null;
+  more: boolean;
+  ready: number;
+  workers: number;
+  launching: number;
+  runId: string | null;
 }
 
 export interface InitAsk {
@@ -255,8 +265,10 @@ export function initRows(d: Dispatch, ctx: InitContext): InitRow[] {
     const [mark, word] = HEALTH[health.state] ?? ["idle", "Idle"];
     const adHoc = g.kind === AD_HOC;
     const asks = asksOf(g);
-    const progress = progressOf(g, countsOf(g, tag, d.held), false);
+    const counts = countsOf(g, tag, d.held);
+    const progress = progressOf(g, counts, false);
     const n = g.rows.length;
+    const work = g.rows.filter((r) => !r.watcher);
     return {
       id: g.id,
       name: adHoc ? "Standalone" : g.name,
@@ -272,6 +284,14 @@ export function initRows(d: Dispatch, ctx: InitContext): InitRow[] {
       aside: attentionOf(g, health, ctx, asks),
       asks,
       foot: adHoc,
+      open: work.length,
+      done: counts.done,
+      total: counts.total,
+      more: counts.total !== null && g.init?.progress.moreSubIssues === true,
+      ready: counts.ready,
+      workers: g.rows.reduce((s, r) => s + (r.t.workers ?? []).filter((w) => w.status === "running").length, 0),
+      launching: work.filter((r) => (!!r.t.launch && r.t.launch !== "stuck") || ownState(r.t.status) === "launch").length,
+      runId: g.init?.runId ?? null,
     };
   };
   return [...d.groups.filter((g) => g.kind !== AD_HOC), ...d.groups.filter((g) => g.kind === AD_HOC)].map(rowOf);
@@ -492,4 +512,75 @@ export function keepSlots<T>(items: readonly T[], frame: readonly string[] | nul
     const x = last.get(key);
     return x === undefined ? [] : [{ key, x, gone: !live.has(key) }];
   });
+}
+
+export interface GlanceRow extends InitRow {
+  sig: Investigation | null;
+  sigs: number;
+  launch: string;
+}
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+const HOLD: Record<CapacityHold, string> = { flow: "flow limit full", tickets: "ticket cap full", execution: "execution slots full" };
+
+export function launchOf(x: InitRow, flow: FlowView | null): string {
+  const parts: string[] = [];
+  if (x.launching) parts.push(`${x.launching} launching`);
+  if (x.ready) {
+    const v = flow?.enabled ? flow : null;
+    const cap = v?.capacity ?? null;
+    const run = x.runId ? cap?.runs.find((r) => r.id === x.runId) : undefined;
+    const why = !v
+      ? ""
+      : v.launch === "off"
+        ? "launch off"
+        : run?.state === "paused"
+          ? "run paused"
+          : run && run.free === 0
+            ? "run slots full"
+            : cap && cap.free === 0 && cap.heldBy
+              ? HOLD[cap.heldBy]
+              : "";
+    parts.push(`${x.ready} ready${why ? ` · ${why}` : ""}`);
+  }
+  return parts.join(" · ");
+}
+
+export function glanceRows(rows: readonly InitRow[], inv: readonly Investigation[], flow: FlowView | null): GlanceRow[] {
+  return rows.map((x) => {
+    const own = inv.filter((i) => i.init === x.id);
+    return { ...x, sig: own[0] ?? null, sigs: own.length, launch: launchOf(x, flow) };
+  });
+}
+
+export interface DoneView {
+  n: string;
+  of: string;
+  label: string;
+  bar: boolean;
+}
+
+export function doneOf(x: InitRow): DoneView {
+  if (x.foot) return { n: String(x.open), of: "", label: `${plural(x.open, "ticket")} open, standalone work has no total`, bar: false };
+  if (x.total === null) return { n: String(x.done), of: "?", label: `${x.done} done, total unknown`, bar: false };
+  return {
+    n: String(x.done),
+    of: `${x.total}${x.more ? "+" : ""}`,
+    label: x.more ? `${x.done} done of at least ${x.total}` : `${x.done} of ${x.total} done`,
+    bar: x.total > 0,
+  };
+}
+
+export function capacityOf(x: InitRow): { text: string; label: string } {
+  const text = [x.workers ? plural(x.workers, "worker") : "", x.slots ? plural(x.slots, "slot") : ""].filter(Boolean).join(" · ");
+  return { text, label: `${plural(x.workers, "worker")} running · ${plural(x.slots, "execution slot")} in use` };
+}
+
+const KIND_WORD: Record<InvKind, string> = { failed: "failed", stuck: "stuck", gone: "gone", escalated: "escalated", blocker: "blocker", stalled: "stalled", silent: "silent" };
+
+export function invTally(items: readonly Investigation[]): string {
+  const n = new Map<InvKind, number>();
+  for (const x of items) n.set(x.kind, (n.get(x.kind) ?? 0) + 1);
+  return [...n].map(([k, c]) => `${c} ${KIND_WORD[k]}`).join(" · ");
 }
