@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::config::Config;
-use crate::decide::{Decide, DecideError, Decision, DecisionProvider, Query, Verdict};
+use crate::decide::{Decide, DecideError, Decision, DecisionProvider, FixedRubric, Query, Verdict};
 use crate::store::{ActivityWrite, MAX_RETAINED_MESSAGES, handle_seq};
 use crate::t3::truncate_chars;
 use crate::typesafe::TypesafeError;
@@ -311,7 +311,7 @@ pub fn active_key(config: &Config, rubric: &str) -> Option<DecisionKey> {
     })
 }
 
-pub fn build_query(excerpt: &str, rubric: &str, deadline: Duration) -> Decide {
+pub(crate) fn questions() -> BTreeMap<String, Query> {
     let mut criteria = Map::new();
     criteria.insert(
         "implementation".into(),
@@ -346,12 +346,11 @@ pub fn build_query(excerpt: &str, rubric: &str, deadline: Duration) -> Decide {
          classify the current step. Choose \"unclear\" if the evidence is weak or ambiguous."
     );
     let query = Query::Choice { instructions: Some(instructions), criteria };
-    Decide {
-        state: json!(excerpt),
-        questions: BTreeMap::from([(QUESTION_NAME.to_string(), query)]),
-        rubric: rubric.into(),
-        deadline: Some(deadline),
-    }
+    BTreeMap::from([(QUESTION_NAME.to_string(), query)])
+}
+
+pub fn build_query(excerpt: &str, rubric: &str, deadline: Duration) -> Decide {
+    Decide { state: json!(excerpt), questions: questions(), rubric: rubric.into(), deadline: Some(deadline) }
 }
 
 pub fn decide_label(decision: &Decision) -> Option<ActivityLabel> {
@@ -1050,7 +1049,6 @@ impl Wf {
             }
         }
         let deadline = self.activity.deadline();
-        let ask = build_query(&excerpt, job.rubric, deadline);
         {
             let mut state = self.activity.inner.lock().unwrap_or_else(|e| e.into_inner());
             state.metrics.eligible_notes += 1;
@@ -1063,7 +1061,7 @@ impl Wf {
                 tracing::debug!(handle = %handle, outcome = "config_cancelled", "activity classification cancelled");
                 return;
             }
-            res = self.decide_activity(&cfg, ask, pin) => res,
+            res = self.decide_fixed(&cfg, FixedRubric::Activity, excerpt, job.rubric, deadline, pin) => res,
         };
         match result {
             Ok(decision) => {
