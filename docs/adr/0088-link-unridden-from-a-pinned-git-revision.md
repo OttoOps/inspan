@@ -6,13 +6,13 @@ date: 2026-12-19
 # Link Unridden from a pinned Git revision
 
 Supersedes the build consequence of
-[ADR 0086](0086-prepare-local-decision-rubrics-per-worker.md), which
+[ADR 0087](0087-prepare-local-decision-rubrics-per-worker.md), which
 exercised the linked build in a disposable copy until the Rust source was
-available at a portable revision. The rest of ADR 0086 stands.
+available at a portable revision. The rest of ADR 0087 stands.
 
 ## Context and problem statement
 
-ADR 0086 kept the Unridden Rust library out of every ordinary build. While
+ADR 0087 kept the Unridden Rust library out of every ordinary build. While
 the library existed only in a local checkout, `tests/support/check-unridden.sh`
 copied that checkout and the committed Inspan tree into a temporary folder
 and added the dependency there. The library is now published at a fixed
