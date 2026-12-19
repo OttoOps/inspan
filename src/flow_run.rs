@@ -1231,7 +1231,7 @@ pub(crate) struct RunCardClaim {
     pub map_url: Option<String>,
 }
 
-type Watcher = (String, Option<i64>);
+type Watcher = (String, Option<crate::store::Stamp>);
 
 impl Wf {
     pub(crate) fn flow_runs(&self) -> Result<Vec<FlowRun>> {
@@ -1834,8 +1834,8 @@ impl Wf {
         run: &FlowRun,
         renames: &HashMap<String, String>,
     ) -> Result<(Vec<Watcher>, Vec<Card>)> {
-        let bound = |t: String| -> Result<(String, Option<i64>)> {
-            let binding = self.store.link_get(&t)?.map(|l| l.binding);
+        let bound = |t: String| -> Result<Watcher> {
+            let binding = self.store.link_get(&t)?.map(|l| l.stamp());
             Ok((t, binding))
         };
         if let Some(map) = run.map() {
@@ -1850,7 +1850,7 @@ impl Wf {
                     && self.jira_ticket(l.identity.issue.as_deref().unwrap_or(&l.label)).as_ref() == Some(&map)
                     && !tickets.iter().any(|(t, _)| *t == l.child)
                 {
-                    tickets.push((l.child, Some(l.binding)));
+                    tickets.push((l.child.clone(), Some(l.stamp())));
                 }
             }
             return Ok((tickets, cards));
@@ -1866,7 +1866,7 @@ impl Wf {
             if let Some(l) = open
                 && !tickets.iter().any(|(have, _)| *have == t)
             {
-                tickets.push((t, Some(l.binding)));
+                tickets.push((t, Some(l.stamp())));
             }
         }
         let parsed = epic.rsplit_once('#').and_then(|(r, n)| Some((r.to_string(), n.parse::<u64>().ok()?)));
@@ -2344,10 +2344,10 @@ impl Wf {
             queued
         } else {
             let ticket = match card.ticket.as_deref() {
-                Some(t) => self.store.link_get(t)?.filter(|l| !l.closed && l.parent == BOARD).map(|l| (t, l.binding)),
+                Some(t) => self.store.link_get(t)?.filter(|l| !l.closed && l.parent == BOARD).map(|l| (t, l.stamp())),
                 None => None,
             };
-            let tell = ticket.map(|(to, b)| Tell { from: BOARD, to, to_binding: Some(b), kind: "reply", body: &body });
+            let tell = ticket.map(|(to, b)| Tell { from: BOARD, to, stamp: Some(b), kind: "reply", body: &body });
             let Some(handle) = self.store.waiting_resolve_telling(BOARD, card.seq, &note, &self.now(), tell, text)?
             else {
                 return Ok(false);

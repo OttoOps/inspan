@@ -54,7 +54,8 @@ CREATE TABLE IF NOT EXISTS outbox (
   id INTEGER PRIMARY KEY AUTOINCREMENT, to_id TEXT NOT NULL, text TEXT NOT NULL,
   handle TEXT NOT NULL, queued TEXT NOT NULL, allow_closed INTEGER NOT NULL DEFAULT 0, adopted_from TEXT,
   target_binding INTEGER, target_map TEXT, client_request_id TEXT, map_terminal_seq INTEGER,
-  map_decision_meta TEXT, to_binding INTEGER);
+  map_decision_meta TEXT, to_binding INTEGER, to_epoch INTEGER);
+CREATE TABLE IF NOT EXISTS outbox_dropped (handle TEXT PRIMARY KEY, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS waiting (
   seq INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, id TEXT NOT NULL, text TEXT NOT NULL,
   from_label TEXT, link TEXT, opened_at TEXT NOT NULL, resolved_at TEXT, note TEXT);
@@ -223,11 +224,50 @@ fn task_binding_key(thread: &str) -> String {
 const STAMP_OUTBOX_BINDING: &str = "CREATE TRIGGER IF NOT EXISTS stamp_outbox_binding AFTER INSERT ON outbox
 WHEN NEW.to_binding IS NULL
 BEGIN
-  UPDATE outbox SET to_binding = (SELECT coalesce(json_extract(data, '$.binding'), 0) FROM links WHERE child = NEW.to_id)
+  UPDATE outbox SET
+    to_binding = (SELECT coalesce(json_extract(data, '$.binding'), 0) FROM links WHERE child = NEW.to_id),
+    to_epoch = (SELECT coalesce(json_extract(data, '$.epoch'), 0) FROM links WHERE child = NEW.to_id)
    WHERE id = NEW.id;
 END;";
 
-const STALE_FOR: &str = "to_id = ?1 AND to_binding < (SELECT CAST(value AS INTEGER) FROM meta WHERE key = ?2)";
+const STALE_FOR: &str = "to_id = ?1 AND (to_binding < (SELECT CAST(value AS INTEGER) FROM meta WHERE key = ?2)
+    OR (to_epoch <> 0 AND (SELECT coalesce(json_extract(data, '$.epoch'), 0) FROM links WHERE child = ?1) NOT IN (0, to_epoch)))";
+
+fn next_epoch(tx: &rusqlite::Transaction) -> Result<i64> {
+    Ok(tx.query_row(
+        "INSERT INTO meta (key, value) VALUES ('link_epoch', '1')
+         ON CONFLICT (key) DO UPDATE SET value = CAST(value AS INTEGER) + 1 RETURNING CAST(value AS INTEGER)",
+        [],
+        |r| r.get(0),
+    )?)
+}
+
+fn retarget_jira_requests(tx: &rusqlite::Transaction, from: &str, to: Option<&str>) -> Result<()> {
+    for kind in [JiraKind::Read, JiraKind::Search] {
+        let requests = kind.requests();
+        match to {
+            Some(to) => {
+                tx.execute(
+                    &format!(
+                        "UPDATE {requests} SET data = json_set(data, '$.thread', ?2) WHERE json_extract(data, '$.thread') = ?1"
+                    ),
+                    params![from, to],
+                )?;
+            }
+            None => {
+                tx.execute(
+                    &format!(
+                        "DELETE FROM outbox WHERE handle IN
+                         (SELECT json_extract(data, '$.handle') FROM {requests} WHERE json_extract(data, '$.thread') = ?1)"
+                    ),
+                    [from],
+                )?;
+                tx.execute(&format!("DELETE FROM {requests} WHERE json_extract(data, '$.thread') = ?1"), [from])?;
+            }
+        }
+    }
+    Ok(())
+}
 
 fn drop_stale(tx: &rusqlite::Transaction, thread: &str) -> Result<()> {
     tx.execute(&format!("DELETE FROM outbox WHERE {STALE_FOR}"), params![thread, task_binding_key(thread)])?;
@@ -360,6 +400,8 @@ pub struct Link {
     pub close_order: i64,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub binding: i64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub epoch: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_binding: Option<i64>,
     pub unread: Vec<String>,
@@ -861,6 +903,8 @@ pub struct JiraRequest {
     pub url: String,
     pub thread: String,
     pub binding: i64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub epoch: i64,
     pub asked_at: String,
     pub sent_at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -880,6 +924,7 @@ pub struct JiraAsk<'a> {
     pub url: &'a str,
     pub thread: &'a str,
     pub binding: i64,
+    pub epoch: i64,
     pub at: &'a str,
     pub sent_at: i64,
     pub answered_after: i64,
@@ -1103,10 +1148,28 @@ pub struct HistoryRead {
     pub lost: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stamp {
+    pub binding: i64,
+    pub epoch: i64,
+}
+
+impl Stamp {
+    pub fn same_link(self, other: Stamp) -> bool {
+        self.binding == other.binding && (self.epoch == 0 || other.epoch == 0 || self.epoch == other.epoch)
+    }
+}
+
+impl Link {
+    pub fn stamp(&self) -> Stamp {
+        Stamp { binding: self.binding, epoch: self.epoch }
+    }
+}
+
 pub struct Tell<'a> {
     pub from: &'a str,
     pub to: &'a str,
-    pub to_binding: Option<i64>,
+    pub stamp: Option<Stamp>,
     pub kind: &'a str,
     pub body: &'a str,
 }
@@ -1721,6 +1784,13 @@ impl Store {
             let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
             if !tx.column_exists(None, "outbox", "to_binding")? {
                 tx.execute_batch("ALTER TABLE outbox ADD COLUMN to_binding INTEGER")?;
+            }
+            tx.commit()?;
+        }
+        if !conn.column_exists(None, "outbox", "to_epoch")? {
+            let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+            if !tx.column_exists(None, "outbox", "to_epoch")? {
+                tx.execute_batch("ALTER TABLE outbox ADD COLUMN to_epoch INTEGER")?;
             }
             tx.commit()?;
         }
@@ -2506,6 +2576,7 @@ impl Store {
         }
         let prior = current.as_ref().map(|c| (c.parent.clone(), c.opened_seq));
         let old_binding = current.as_ref().map(|c| c.binding);
+        let old_epoch = current.as_ref().map(|c| c.epoch);
         let mut bind = build(current, launch.as_ref());
         let new_task = matches!(bind, Bind::NewTask(_));
         let mut flow_changed = false;
@@ -2546,6 +2617,16 @@ impl Store {
                         |r| r.get(0),
                     )
                     .optional()?;
+            }
+            ln.epoch = match old_epoch {
+                Some(e) if e != 0 => e,
+                _ => next_epoch(&tx)?,
+            };
+            if old_epoch == Some(0) {
+                tx.execute(
+                    "UPDATE outbox SET to_epoch = ?2 WHERE to_id = ?1 AND to_epoch IS NOT NULL",
+                    params![ln.child, ln.epoch],
+                )?;
             }
             tx.execute(
                 "INSERT INTO links (child, parent, closed, data) VALUES (?1, ?2, ?3, ?4)
@@ -4213,8 +4294,8 @@ impl Store {
             Some(t) => {
                 let handle = Self::msg_insert(&tx, t.from, t.to, t.kind, t.body, at)?;
                 tx.execute(
-                    "INSERT INTO outbox (to_id, text, handle, queued, to_binding) VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params![t.to, text(&handle), handle, at, t.to_binding],
+                    "INSERT INTO outbox (to_id, text, handle, queued, to_binding, to_epoch) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![t.to, text(&handle), handle, at, t.stamp.map(|s| s.binding), t.stamp.map(|s| s.epoch)],
                 )?;
                 Some(handle)
             }
@@ -4528,7 +4609,7 @@ impl Store {
     pub fn outbox_push_routed(
         &self,
         to: &str,
-        to_binding: Option<i64>,
+        stamp: Option<Stamp>,
         text: &str,
         handle: &str,
         queued: &str,
@@ -4536,11 +4617,51 @@ impl Store {
     ) -> Result<()> {
         self.with(|c| {
             c.execute(
-                "INSERT INTO outbox (to_id, text, handle, queued, allow_closed, to_binding) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![to, text, handle, queued, allow_closed as i64, to_binding],
+                "INSERT INTO outbox (to_id, text, handle, queued, allow_closed, to_binding, to_epoch)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    to,
+                    text,
+                    handle,
+                    queued,
+                    allow_closed as i64,
+                    stamp.map(|s| s.binding),
+                    stamp.map(|s| s.epoch)
+                ],
             )
         })?;
         Ok(())
+    }
+
+    pub(crate) fn outbox_note_dropped(&self, handles: &[String], at: i64, keep_ms: i64) -> Result<bool> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        tx.execute("DELETE FROM outbox_dropped WHERE at < ?1", [at - keep_ms])?;
+        let mut unasked = false;
+        for handle in handles {
+            tx.execute("INSERT OR REPLACE INTO outbox_dropped (handle, at) VALUES (?1, ?2)", params![handle, at])?;
+            let cards: Vec<(String, i64)> = {
+                let mut st = tx.prepare(
+                    "SELECT owner, seq FROM waiting WHERE resolved_at IS NULL
+                     AND EXISTS (SELECT 1 FROM json_each(waiting.data, '$.asked') WHERE json_extract(value, '$.handle') = ?1)",
+                )?;
+                st.query_map([handle], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
+            };
+            for (owner, seq) in cards {
+                Self::edit_asked(&tx, &owner, seq, |asked| {
+                    asked.retain(|a| a["handle"].as_str() != Some(handle.as_str()));
+                    Ok(())
+                })?;
+                unasked = true;
+            }
+        }
+        self.commit(tx)?;
+        Ok(unasked)
+    }
+
+    pub fn outbox_was_dropped(&self, handle: &str) -> Result<bool> {
+        self.with(|c| c.query_row("SELECT 1 FROM outbox_dropped WHERE handle = ?1", [handle], |_| Ok(())).optional())
+            .map(|r| r.is_some())
     }
 
     pub(crate) fn outbox_stale_ids_to(&self, to: &str) -> Result<std::collections::HashSet<i64>> {
@@ -4992,6 +5113,7 @@ impl Store {
             )?;
         }
         drop_stale(&tx, old)?;
+        retarget_jira_requests(&tx, old, moved_binding.map(|_| new))?;
         if moved_binding.is_some() {
             drop_stale(&tx, new)?;
             tx.execute("DELETE FROM meta WHERE key = ?1", [task_binding_key(new)])?;
@@ -5001,7 +5123,7 @@ impl Store {
             )?;
         }
         tx.execute(
-            "UPDATE outbox SET to_id = ?2, to_binding = CASE WHEN ?3 THEN to_binding END
+            "UPDATE outbox SET to_id = ?2, to_binding = CASE WHEN ?3 THEN to_binding END, to_epoch = CASE WHEN ?3 THEN to_epoch END
              WHERE to_id = ?1 AND (?3 OR target_binding IS NULL)",
             params![old, new, moved_binding.is_some()],
         )?;
@@ -5139,6 +5261,7 @@ impl Store {
                 Self::msg_insert(&tx, sender, to, "event", body, at)?;
             }
         }
+        retarget_jira_requests(&tx, from, None)?;
         if to == crate::board::BOARD {
             tx.execute("DELETE FROM outbox WHERE to_id = ?1", [from])?;
         } else {
@@ -5153,7 +5276,8 @@ impl Store {
             }
             drop_stale(&tx, from)?;
             tx.execute(
-                "UPDATE outbox SET to_id = ?2, adopted_from = ?1, to_binding = NULL WHERE to_id = ?1 AND target_binding IS NULL",
+                "UPDATE outbox SET to_id = ?2, adopted_from = ?1, to_binding = NULL, to_epoch = NULL
+                 WHERE to_id = ?1 AND target_binding IS NULL",
                 params![from, to],
             )?;
         }
@@ -5393,8 +5517,12 @@ impl Store {
         }
         let handle = Self::msg_insert(&tx, tell.from, tell.to, tell.kind, tell.body, at)?;
         tx.execute(
-            "INSERT INTO outbox (to_id, text, handle, queued, to_binding) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![tell.to, text(&handle), handle, at, tell.to_binding],
+            "INSERT INTO outbox (to_id, text, handle, queued, to_binding, to_epoch) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![tell.to, text(&handle), handle, at, tell.stamp.map(|s| s.binding), tell.stamp.map(|s| s.epoch)],
+        )?;
+        tx.execute(
+            "UPDATE waiting SET data = json_set(data, '$.asked[#-1].handle', ?3) WHERE owner = ?1 AND seq = ?2",
+            params![owner, seq, handle],
         )?;
         self.commit(tx)?;
         Ok(Some(handle))
@@ -5968,6 +6096,7 @@ impl Store {
             url: ask.url.into(),
             thread: ask.thread.into(),
             binding: ask.binding,
+            epoch: ask.epoch,
             asked_at: ask.at.into(),
             sent_at: ask.sent_at,
             handle: None,
@@ -6022,8 +6151,8 @@ impl Store {
         }
         tx.execute(
             &format!(
-                "INSERT INTO outbox (to_id, text, handle, queued, allow_closed, to_binding)
-                 SELECT ?1, ?2, ?3, ?4, 0, json_extract(data, '$.binding') FROM {} WHERE seq = ?5",
+                "INSERT INTO outbox (to_id, text, handle, queued, allow_closed, to_binding, to_epoch)
+                 SELECT ?1, ?2, ?3, ?4, 0, json_extract(data, '$.binding'), json_extract(data, '$.epoch') FROM {} WHERE seq = ?5",
                 kind.requests()
             ),
             params![wake.to, wake.text, wake.handle, wake.queued, seq],
@@ -9032,6 +9161,7 @@ mod tests {
             issue_missing: false,
             close_order: 0,
             binding: 0,
+            epoch: 0,
             parent_binding: None,
             unread: Vec::new(),
             bad_run: None,
@@ -9285,7 +9415,7 @@ mod tests {
         let item = WaitingItem { id: "a1".into(), text: "gate".into(), from: None, link: None, at: "t".into() };
         service.waiting_insert("board", &item, Some(&serde_json::json!({"kind": "gate"}))).unwrap();
         let seq = service.waiting_data("board", false).unwrap()[0].3;
-        let tell = || Tell { from: "board", to: "mcp:t1", to_binding: None, kind: "reply", body: "asks" };
+        let tell = || Tell { from: "board", to: "mcp:t1", stamp: None, kind: "reply", body: "asks" };
         let push = |id: &'static str| {
             move |asked: &mut Vec<Value>| {
                 asked.push(serde_json::json!({"id": id, "text": id, "at": "t"}));
@@ -9378,7 +9508,7 @@ mod tests {
         let item = WaitingItem { id: "b1".into(), text: "t".into(), from: None, link: None, at: "T".into() };
         store.waiting_insert("board", &item, None).unwrap();
         let seq = store.waiting_data("board", false).unwrap()[0].3;
-        let tell = || Some(Tell { from: "board", to: "mcp:t1", to_binding: None, kind: "reply", body: "no run" });
+        let tell = || Some(Tell { from: "board", to: "mcp:t1", stamp: None, kind: "reply", body: "no run" });
         store.set_fault(Some(store.writes() + 1));
         let close = || drop(store.waiting_resolve_telling("board", seq, "closed", "t", tell(), |h| h.to_string()));
         assert!(crash_of(close).is_some());
@@ -9956,13 +10086,136 @@ mod tests {
         source.binding = 1;
         store.link_save(&source).unwrap();
         store.meta_set(&task_binding_key("fork"), "3").unwrap();
-        store.outbox_push_routed("source", Some(1), "held", "m1", "t", false).unwrap();
+        store.outbox_push_routed("source", Some(Stamp { binding: 1, epoch: 0 }), "held", "m1", "t", false).unwrap();
         move_activity_ticket(&store, "source", "fork", "2026-11-17T12:00:05Z");
-        store.outbox_push_routed("fork", Some(1), "fresh", "m2", "t", false).unwrap();
+        store.outbox_push_routed("fork", Some(Stamp { binding: 1, epoch: 0 }), "fresh", "m2", "t", false).unwrap();
         assert!(store.outbox_stale_ids_to("fork").unwrap().is_empty());
         assert_eq!(store.outbox_all().unwrap().len(), 2);
-        store.outbox_push_routed("source", Some(1), "rejoined", "m3", "t", false).unwrap();
+        store.outbox_push_routed("source", Some(Stamp { binding: 1, epoch: 0 }), "rejoined", "m3", "t", false).unwrap();
         assert!(store.outbox_stale_ids_to("source").unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_late_wake_for_the_destinations_closed_link_is_stale_after_a_move() {
+        let store = Store::open_memory().unwrap();
+        let mut gone = worker_link();
+        gone.child = "fork".into();
+        gone.binding = 2;
+        gone.epoch = 7;
+        gone.closed = true;
+        store.link_save(&gone).unwrap();
+        let mut source = worker_link();
+        source.child = "source".into();
+        source.binding = 2;
+        source.epoch = 9;
+        store.link_save(&source).unwrap();
+        move_activity_ticket(&store, "source", "fork", "2026-11-17T12:00:05Z");
+        store.outbox_push_routed("fork", Some(gone.stamp()), "late", "m1", "t", false).unwrap();
+        store.outbox_push_routed("fork", Some(source.stamp()), "fresh", "m2", "t", false).unwrap();
+        let stale = store.outbox_stale_ids_to("fork").unwrap();
+        let handles: Vec<String> =
+            store.outbox_all().unwrap().into_iter().filter(|i| stale.contains(&i.id)).map(|i| i.handle).collect();
+        assert_eq!(handles, ["m1"]);
+    }
+
+    #[test]
+    fn a_link_that_lost_its_epoch_to_an_older_build_keeps_its_queued_wakes_when_it_gets_a_new_one() {
+        let store = Store::open_memory().unwrap();
+        let worker = worker_link();
+        store.link_save(&worker).unwrap();
+        store
+            .outbox_push_routed(&worker.child, Some(Stamp { binding: 0, epoch: 5 }), "held", "m1", "t", false)
+            .unwrap();
+        let Bind::Saved(rejoined) =
+            store.link_bind(&worker.child, false, |_| Bind::Saved(Link { binding: 1, ..worker.clone() })).unwrap()
+        else {
+            panic!("not saved")
+        };
+        assert_ne!(rejoined.epoch, 0);
+        assert!(store.outbox_stale_ids_to(&worker.child).unwrap().is_empty());
+    }
+
+    fn ask_jira(store: &Store, ln: &Link) -> JiraRequest {
+        let ask = JiraAsk {
+            kind: JiraKind::Read,
+            site: "https://jira.example.test",
+            key: "PROJ-7",
+            url: "https://jira.example.test/browse/PROJ-7",
+            thread: &ln.child,
+            binding: ln.binding,
+            epoch: ln.epoch,
+            at: "t",
+            sent_at: 0,
+            answered_after: 0,
+            shape: 0,
+        };
+        let JiraOpened::New(req) = store.jira_request_open(&ask, 16).unwrap() else { panic!("no new request") };
+        let wake = OutboxItem {
+            id: 0,
+            to: ln.child.clone(),
+            text: "read PROJ-7".into(),
+            handle: "m9".into(),
+            queued: "t".into(),
+            allow_closed: false,
+            target_binding: None,
+            target_map: None,
+            client_request_id: None,
+            map_terminal_seq: None,
+            map_decision_meta: None,
+        };
+        assert!(store.jira_request_queue(&req.id, None, &wake, 1).unwrap());
+        req
+    }
+
+    #[test]
+    fn a_moved_link_takes_its_jira_request_along_with_the_wake() {
+        let store = Store::open_memory().unwrap();
+        let mut source = worker_link();
+        source.child = "source".into();
+        source.epoch = 9;
+        store.link_save(&source).unwrap();
+        let req = ask_jira(&store, &source);
+        move_activity_ticket(&store, "source", "fork", "2026-11-17T12:00:05Z");
+        assert_eq!(store.jira_request_get(&req.id).unwrap().unwrap().thread, "fork");
+        let wakes: Vec<(String, String)> = store.outbox_all().unwrap().into_iter().map(|i| (i.to, i.handle)).collect();
+        assert_eq!(wakes, [("fork".to_string(), "m9".to_string())]);
+    }
+
+    #[test]
+    fn adoption_cancels_a_jira_request_and_its_wake_instead_of_handing_the_wake_to_the_heir() {
+        let store = Store::open_memory().unwrap();
+        let mut source = worker_link();
+        source.child = "source".into();
+        store.link_save(&source).unwrap();
+        let req = ask_jira(&store, &source);
+        store.adopt_links("source", "heir", Vec::new(), "t", Default::default()).unwrap();
+        assert!(store.jira_request_get(&req.id).unwrap().is_none());
+        assert!(store.outbox_all().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_dropped_wake_is_remembered_and_takes_its_question_off_the_card() {
+        let store = Store::open_memory().unwrap();
+        let item = WaitingItem { id: "a1".into(), text: "gate".into(), from: None, link: None, at: "t".into() };
+        store.waiting_insert("board", &item, Some(&serde_json::json!({"kind": "gate"}))).unwrap();
+        let seq = store.waiting_data("board", false).unwrap()[0].3;
+        let tell = Tell { from: "board", to: "mcp:t1", stamp: None, kind: "reply", body: "why?" };
+        let push = |asked: &mut Vec<Value>| {
+            asked.push(serde_json::json!({"id": "a1", "text": "why?"}));
+            Ok(())
+        };
+        let handle = store.waiting_ask_telling("board", seq, push, tell, "t", |h| h.to_string()).unwrap().unwrap();
+        assert!(!store.outbox_was_dropped(&handle).unwrap());
+        assert!(store.outbox_note_dropped(std::slice::from_ref(&handle), 1_000, 60_000).unwrap());
+        assert!(store.outbox_was_dropped(&handle).unwrap());
+        let asked: Option<String> = store
+            .with(|c| {
+                c.query_row("SELECT json_extract(data, '$.asked') FROM waiting WHERE seq = ?1", [seq], |r| r.get(0))
+            })
+            .unwrap();
+        assert_eq!(asked.as_deref(), Some("[]"));
+        store.outbox_note_dropped(&[], 1_000 + 60_001, 60_000).unwrap();
+        assert!(!store.outbox_was_dropped(&handle).unwrap());
     }
 
     fn migrate_activity(store: &Store) -> Vec<i64> {

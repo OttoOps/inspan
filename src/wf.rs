@@ -1590,6 +1590,7 @@ impl Wf {
                     issue_missing: false,
                     close_order: 0,
                     binding,
+                    epoch: 0,
                     parent_binding: None,
                     unread: old.as_ref().map(|o| o.unread.clone()).unwrap_or_default(),
                     bad_run: None,
@@ -2351,7 +2352,7 @@ impl Wf {
         if allow_closed {
             self.reach.hit(ReachPoint::ReplyReopenedClosed);
         }
-        let mut out = self.send_wake_inner(&ln.child, Some(ln.binding), &text, &handle, allow_closed).await?;
+        let mut out = self.send_wake_inner(&ln.child, Some(ln.stamp()), &text, &handle, allow_closed).await?;
         if let Some(card) = settles.filter(|_| out["delivery"] != "noted") {
             let label = self.store.link_get(me)?.map(|l| l.label).unwrap_or_else(|| me.to_string());
             if self.settle_relayed(&card, &label)? {
@@ -2748,29 +2749,37 @@ impl Wf {
         self.flush_outbox(Some(to), !self.watcher_alive(), None).await.map(|_| ())
     }
 
+    fn note_dropped(&self, handles: &[String]) -> Result<()> {
+        const KEEP_MS: i64 = 24 * 60 * 60 * 1000;
+        if self.store.outbox_note_dropped(handles, self.clock.now().as_millisecond(), KEEP_MS)? {
+            self.changed();
+        }
+        Ok(())
+    }
+
     pub(crate) async fn send_wake_to(&self, ln: &Link, text: &str, handle: &str) -> Result<Value> {
-        self.send_wake_bound(&ln.child, Some(ln.binding), text, handle).await
+        self.send_wake_bound(&ln.child, Some(ln.stamp()), text, handle).await
     }
 
     pub(crate) async fn send_wake_bound(
         &self,
         to: &str,
-        to_binding: Option<i64>,
+        stamp: Option<crate::store::Stamp>,
         text: &str,
         handle: &str,
     ) -> Result<Value> {
-        self.send_wake_inner(to, to_binding, text, handle, false).await
+        self.send_wake_inner(to, stamp, text, handle, false).await
     }
 
     async fn send_wake_inner(
         &self,
         to: &str,
-        to_binding: Option<i64>,
+        stamp: Option<crate::store::Stamp>,
         text: &str,
         handle: &str,
         allow_closed: bool,
     ) -> Result<Value> {
-        self.store.outbox_push_routed(to, to_binding, text, handle, &self.now(), allow_closed)?;
+        self.store.outbox_push_routed(to, stamp, text, handle, &self.now(), allow_closed)?;
         self.deliver_queued(to, handle).await
     }
 
@@ -2783,6 +2792,10 @@ impl Wf {
         }
         if f.sent.iter().any(|(_, hs)| hs.iter().any(|h| h == handle)) {
             return Ok(json!({"handle": handle, "delivery": "sent"}));
+        }
+        if self.store.outbox_was_dropped(handle)? {
+            return Ok(json!({"handle": handle, "delivery": "noted",
+                "detail": "the recipient's link closed or it rejoined for another task; wake dropped"}));
         }
         if self.store.msg_get(handle)?.is_some_and(|m| m.to == BOARD && CLOSING.contains(&m.kind.as_str())) {
             return Ok(json!({"handle": handle, "delivery": "board", "detail": "on the board's activity feed"}));
@@ -2883,6 +2896,7 @@ impl Wf {
                     let had_decision = drop.iter().any(|i| i.map_decision_meta.is_some());
                     let removed = self.store.outbox_ack(&to, &drop)?;
                     if !removed.is_empty() {
+                        self.note_dropped(&removed)?;
                         f.dropped.push((to.clone(), removed));
                         if had_decision {
                             self.flow_soon();
@@ -2974,6 +2988,7 @@ impl Wf {
                     let had_decision = drop.iter().any(|i| i.map_decision_meta.is_some());
                     let removed = self.store.outbox_ack(&to, &drop)?;
                     if !removed.is_empty() {
+                        self.note_dropped(&removed)?;
                         f.dropped.push((to.clone(), removed));
                         if had_decision {
                             self.flow_soon();
@@ -3019,6 +3034,7 @@ impl Wf {
                     let had_decision = drop.iter().any(|i| i.map_decision_meta.is_some());
                     let removed = self.store.outbox_ack(&to, &drop)?;
                     if !removed.is_empty() {
+                        self.note_dropped(&removed)?;
                         f.dropped.push((to.clone(), removed));
                         if had_decision {
                             self.flow_soon();
@@ -3062,6 +3078,7 @@ impl Wf {
                             let had_decision = drop_items.iter().any(|i| i.map_decision_meta.is_some());
                             let removed = self.store.outbox_ack(&to, &drop_items)?;
                             if !removed.is_empty() {
+                                self.note_dropped(&removed)?;
                                 f.dropped.push((to.clone(), removed));
                                 if had_decision {
                                     self.flow_soon();
@@ -3487,7 +3504,7 @@ impl Wf {
             client_request_id: None,
         };
         if self.harness().send(&send).await.is_err() {
-            self.store.outbox_push_routed(&ln.child, Some(ln.binding), &text, &handle, &now, false)?;
+            self.store.outbox_push_routed(&ln.child, Some(ln.stamp()), &text, &handle, &now, false)?;
         }
         Ok(())
     }

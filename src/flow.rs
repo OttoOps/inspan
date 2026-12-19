@@ -803,7 +803,7 @@ struct Ticket {
     node: Option<String>,
     status: String,
     paused: bool,
-    binding: Option<i64>,
+    binding: Option<crate::store::Stamp>,
 }
 
 fn elsewhere(t: &Ticket, at: Option<&str>) -> bool {
@@ -3969,7 +3969,7 @@ impl Wf {
         renames: &std::collections::HashMap<String, String>,
         repo: &str,
         number: u64,
-    ) -> Result<Vec<(String, Option<i64>)>> {
+    ) -> Result<Vec<(String, Option<crate::store::Stamp>)>> {
         let live = canonicalize_repo(renames, repo);
         let full = format!("{live}#{number}");
         let mut forms = vec![repo.to_string(), live.clone()];
@@ -4077,6 +4077,7 @@ impl Wf {
             .into_iter()
             .filter(|l| l.parent == BOARD && !l.closed)
             .map(|l| {
+                let stamp = l.stamp();
                 let live = self.live_of(&l.child);
                 let link = l.link.clone().or_else(|| live.as_ref()?["link"].as_str().map(String::from));
                 let project =
@@ -4095,7 +4096,7 @@ impl Wf {
                     node: l.identity.issue_node,
                     status,
                     paused,
-                    binding: Some(l.binding),
+                    binding: Some(stamp),
                 }
             })
             .collect();

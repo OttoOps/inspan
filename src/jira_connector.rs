@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use crate::board::{Tracker, jira_site, parse_launch_issue};
 use crate::jira::{Fetched, Gap, JiraRead, JiraRef, MAX_CACHED, Reason, Target, Verdict, Via, answered_site, jira_key};
 use crate::jira_search::{Backlinks, End, Gather, JiraSearch, MAX_CANDIDATES, MAX_SEARCH_PAGES, Scope};
-use crate::store::{JiraApplied, JiraAsk, JiraKind, JiraOpened, JiraRequest, OutboxItem};
+use crate::store::{JiraApplied, JiraAsk, JiraKind, JiraOpened, JiraRequest, OutboxItem, Stamp};
 use crate::wf::{WATCHER, Wf, header};
 
 pub const CONNECTOR: &str = "connector";
@@ -349,7 +349,7 @@ impl Wf {
         }
         let noun = T::KIND.noun();
         let Some(Asker { thread, binding: wanted }) = asker else { return Ok(inaccessible(Reason::NoAccess, why)) };
-        let Some(binding) = self.open_binding(thread)? else {
+        let Some(Stamp { binding, epoch }) = self.open_stamp(thread)? else {
             let detail = format!("{why}; {thread} has no open link, so no agent was asked to {noun} it");
             return Ok(inaccessible(Reason::NoAccess, detail));
         };
@@ -365,6 +365,7 @@ impl Wf {
             url,
             thread,
             binding,
+            epoch,
             at: at.as_str(),
             sent_at: now.as_millisecond(),
             answered_after: fresh_after,
@@ -416,12 +417,13 @@ impl Wf {
         Ok(None)
     }
 
-    fn open_binding(&self, thread: &str) -> Result<Option<i64>> {
-        Ok(self.store.link_get(thread)?.filter(|l| !l.closed).map(|l| l.binding))
+    fn open_stamp(&self, thread: &str) -> Result<Option<Stamp>> {
+        Ok(self.store.link_get(thread)?.filter(|l| !l.closed).map(|l| l.stamp()))
     }
 
     fn still_asked(&self, req: &JiraRequest) -> Result<bool> {
-        Ok(self.open_binding(&req.thread)? == Some(req.binding))
+        let asked = Stamp { binding: req.binding, epoch: req.epoch };
+        Ok(self.open_stamp(&req.thread)?.is_some_and(|now| now.same_link(asked)))
     }
 
     pub(crate) fn drop_unasked_jira_requests(&self, thread: &str) -> Result<()> {

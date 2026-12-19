@@ -3701,7 +3701,7 @@ impl Wf {
         let handle = self.store.msg_new(BOARD, &ticket, "reply", &body, &self.now())?;
         let msg =
             format!("{}\n{}", header("reply", BOARD, &handle, None), capped(&body, &handle, self.config().reply_cap));
-        let mut out = self.send_wake_bound(&ticket, ticket_link.map(|l| l.binding), &msg, &handle).await?;
+        let mut out = self.send_wake_bound(&ticket, ticket_link.map(|l| l.stamp()), &msg, &handle).await?;
         if out["delivery"] == "noted" {
             bail!("card {id}'s ticket is closed; dismiss it instead");
         }
@@ -4031,7 +4031,7 @@ impl Wf {
         let tell = crate::store::Tell {
             from: BOARD,
             to: ticket,
-            to_binding: ticket_link.map(|l| l.binding),
+            stamp: ticket_link.map(|l| l.stamp()),
             kind: "reply",
             body: &body,
         };
