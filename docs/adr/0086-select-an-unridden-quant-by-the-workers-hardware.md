@@ -74,8 +74,11 @@ Chosen option 2.
 - **Refused at every step.** Inspan checks the quant against the
   capabilities before a download, again before the new files replace the
   installed quant, when it makes a model active, and when it starts the
-  worker. The second check catches a device change during the download: the
-  install fails, and the installed quant and the downloaded files stay. The
+  worker. The second check runs after the new files are moved into place and
+  before the record changes, so it catches a device change during the
+  download: the install puts the files back and fails, and the installed quant
+  and the downloaded files stay. An install never makes a model active whose
+  quant the device can't run. The
   activation and start checks use the device of the installed worker, so a
   model installed as NVFP4 isn't made active or started when
   `decisions.unridden.device` later says `cpu`, names an older GPU, or the
@@ -83,8 +86,9 @@ Chosen option 2.
   `unavailable`.
 - **Settings shows the choice.** A model with more than one quant gets a
   quant picker. It marks the quant inspan recommends here, the installed
-  one, and any this machine can't take, with the reason. Each card's size,
-  disk space, downloads and memory follow the picked quant.
+  one, and any this machine can't take, with the reason. It starts on the
+  quant a plain install would take. Each card's size, disk space, downloads
+  and memory follow the picked quant.
 
 Option 1 would show every machine the same two cards with no sign of which
 one it can run, and inspan would still need a hardware check to stop the

@@ -720,6 +720,19 @@ describe("Unridden settings", () => {
     expect(c.getByRole("button", { name: "Download and install Muse Glimmer 1.5 30B UD-Q4_K_XL" })).toBeEnabled();
   });
 
+  it("offers a runtime repair when the installed worker can't run a quant this machine runs", async () => {
+    const user = userEvent.setup();
+    const installUnridden = vi.fn(async () => st({ job: job({ model: GLIMMER, quant: "nvfp4" }) }));
+    const stale = glimmer("nvfp4", { nvfp4: { installed: true, required: 0, downloads: [], runs: false }, model: { installed: true, required: 0, downloads: [] } });
+    const status = { ...installed("e4b"), flavor: "cuda13" as const, buildsRuntime: true, models: [model("e4b", { installed: true, active: true, downloads: [] }), stale] };
+    setup(status, wk("installed", { model: "e4b" }), { installUnridden });
+    const c = within(await screen.findByRole("listitem", { name: "Muse Glimmer 1.5 30B" }));
+    expect(c.getByText("The installed worker can't run Muse Glimmer 1.5 30B NVFP4. Repair runtime rebuilds it for this machine.")).toBeVisible();
+    expect(c.getByRole("button", { name: "Make Muse Glimmer 1.5 30B active" })).toBeDisabled();
+    await user.click(c.getByRole("button", { name: "Repair the runtime for Muse Glimmer 1.5 30B" }));
+    expect(installUnridden).toHaveBeenCalledWith(GLIMMER, "nvfp4");
+  });
+
   it("gives a refused quant's own disk need, not the installed quant's", async () => {
     const user = userEvent.setup();
     const on = glimmer("ud-q4-k-xl", { ud: { installed: true, required: 0, downloads: [] }, nvfp4: { refused: NVFP4_REFUSED, runs: false, required: 0, downloads: [] }, model: { installed: true, active: true, required: 0, downloads: [] } });
