@@ -860,7 +860,7 @@ wherever it is null.
    PR n, and returns `{ differences, asPlanned, verified, line }`. A branch
    other than PR n's, such as one item 1 gave a suffix, shows as a
    difference. `verified` is false until T3 reports the model the worker's
-   current run executed, and `line` then marks the reading unverified. It
+   launch run executed, and `line` then marks the reading unverified. It
    refuses, and stores nothing for, a thread this ticket did
    not launch, one item 3 did not open with this `plan` for PR n, a pick
    not bound to that thread, and a launch T3 has not reported a model for

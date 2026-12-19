@@ -1026,8 +1026,8 @@ impl Wf {
             "pr" => Box::pin(self.pr_call(caller, reported, args)).await,
             "pickPanel" => Box::pin(self.pick_panel(caller.filter(|c| !c.is_empty()), reported, args)).await,
             "split" => Box::pin(self.split_call(caller, reported, args)).await,
-            "split.launched" => Box::pin(self.split_launched(caller, reported, args)).await,
-            _ => self.dispatch_inner(method, caller, args).await,
+            "split.launched" => Box::pin(self.split_launched(caller, args)).await,
+            _ => self.dispatch_inner(method, caller, reported, args).await,
         };
         if matches!(method, "send" | "close" | "pause") {
             if let Some(deadline) = crate::sandbox::call_deadline()
@@ -1069,7 +1069,13 @@ impl Wf {
         out
     }
 
-    async fn dispatch_inner(&self, method: &str, caller: Option<&str>, args: Value) -> Result<Value> {
+    async fn dispatch_inner(
+        &self,
+        method: &str,
+        caller: Option<&str>,
+        reported: &crate::wf_slots::Reported,
+        args: Value,
+    ) -> Result<Value> {
         match method {
             "show" => return self.show(&parse::<HandleArgs>(method, args)?.handle),
             "cards" => {
@@ -1201,13 +1207,18 @@ impl Wf {
                     Some(plan) => Some(self.split_reserve_check(me, &a.role, plan, a.part.as_deref())?),
                     None => None,
                 };
+                let list = match reserve {
+                    Some((seq, n)) => self.split_list_now(me, reported, seq, n).await,
+                    None => None,
+                };
                 let mut out = self.open_child(me, &a.role, &a.label, id, brief, profile).await?;
                 let launch = out.as_object_mut().and_then(|o| o.remove("launchId"));
                 if let (Some((seq, n)), Some(launch)) = (reserve, launch.as_ref().and_then(Value::as_str))
-                    && let Err(e) = self.split_reserve(seq, launch, n)
+                    && let Err(e) = self.split_reserve(seq, launch, n, list.as_deref())
                 {
                     let _g = self.lock.lock().await;
-                    self.store.pending_remove(me, &a.label)?;
+                    let mine = crate::store::PendingExpect { launch_id: Some(launch), stage: None, thread: Some(None) };
+                    self.store.pending_remove_matched(me, &a.label, None, mine, |_| None, None)?;
                     return Err(e);
                 }
                 Ok(out)
@@ -1430,6 +1441,9 @@ impl Wf {
             p.thread = Some(thread.into());
             p.link = launched["link"].as_str().map(String::from);
             self.store.pending_put(&p)?;
+            if let (Some(launch), Some(run)) = (p.launch_id.as_deref(), launched["runId"].as_str()) {
+                self.store.split_plan_note_run(parent, launch, run)?;
+            }
         }
         Ok(())
     }

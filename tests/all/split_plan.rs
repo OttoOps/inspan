@@ -351,7 +351,10 @@ async fn a_launch_report_names_the_reserve_skip_and_any_difference_from_the_plan
         "{line}"
     );
     assert!(line.contains("skipped `second`: held at its 30% reserve with 20% left. As planned."), "{line}");
-    assert!(line.contains("unverified: T3 has not reported the model the thread's current run executed"), "{line}");
+    assert!(
+        line.contains("unverified: T3 has not reported the model its launch run `run:launch:1:1` executed"),
+        "{line}"
+    );
     let pick = s.h.app.store.pick_by_thread(first["thread"].as_str().unwrap()).unwrap().unwrap();
     assert_eq!(pick.effort, Some(Some("high".to_string())));
 
@@ -468,16 +471,21 @@ async fn a_launch_report_names_the_reserve_skip_and_any_difference_from_the_plan
     let mut th = s.h.fake.thread(&w3).unwrap();
     th["latestRunId"] = json!("run:e:2");
     s.h.fake.put(th);
-    s.h.fake.set_runs(&w3, vec![run("run:e:1", Some("special"), "third"), run("run:e:2", None, "third")]);
-    let stale = result(&s.h.exec_as("t:pool", &report).await);
-    assert_eq!(stale["verified"], false, "an earlier run does not verify the current one: {stale}");
-    s.h.fake.set_runs(&w3, vec![run("run:e:2", Some("special-20261201"), "third")]);
+    let first_run = format!("run:{w3}:1");
+    s.h.fake.set_runs(&w3, vec![run(&first_run, None, "third"), run("run:e:2", Some("special"), "third")]);
+    let later = result(&s.h.exec_as("t:pool", &report).await);
+    assert_eq!(later["verified"], false, "a later run does not verify the launch's own run: {later}");
+    s.h.fake.set_runs(&w3, vec![run("run:e:2", Some("special"), "third")]);
+    let gone = result(&s.h.exec_as("t:pool", &report).await);
+    assert_eq!(gone["verified"], false, "{gone}");
+    assert!(gone["line"].as_str().unwrap().contains(&format!("its launch run `{first_run}`")), "{gone}");
+    s.h.fake.set_runs(&w3, vec![run(&first_run, Some("special-20261201"), "third")]);
     let dated = result(&s.h.exec_as("t:pool", &report).await);
     assert_eq!(dated["verified"], true, "{dated}");
     assert_eq!(dated["differences"].as_array().unwrap().len(), 2, "{dated}");
     assert!(!dated["line"].as_str().unwrap().contains("unverified"), "{dated}");
     assert!(dated["line"].as_str().unwrap().contains("effort as configured"), "{dated}");
-    s.h.fake.set_runs(&w3, vec![run("run:e:2", Some("other-model"), "second")]);
+    s.h.fake.set_runs(&w3, vec![run(&first_run, Some("other-model"), "second")]);
     let swapped = result(&s.h.exec_as("t:pool", &report).await);
     let diff = swapped["differences"].to_string();
     assert!(diff.contains("configured for special, but T3 reports its run executed other-model"), "{swapped}");
@@ -857,8 +865,153 @@ async fn a_split_plan_is_checked_and_bound_only_to_its_own_tickets_gate() {
     let plan_text = full["planText"].as_str().unwrap();
     assert!(plan_text.starts_with(&format!("\n\n**Split plan {kid_plan}**")), "{full}");
     assert!(full["body"].as_str().unwrap().contains(plan_text));
+    let newer = split(&s, "t:kid", base()).await["id"].as_str().unwrap().to_string();
+    let args = json!({"kind": "gate", "gate": "split", "options": ["approve"], "plan": newer,
+        "body": format!("{ASK}\n\nThis replaces **Split plan {kid_plan}**.")});
+    let resent = result(&s.h.exec_as("t:kid", &format!("async () => wf.send({args})")).await);
+    let full = s.get(&format!("/api/msg/{}", resent["handle"].as_str().unwrap())).await;
+    assert!(full["planText"].as_str().unwrap().starts_with(&format!("\n\n**Split plan {newer}**")), "{full}");
     assert!(
         s.get("/api/state").await["cards"].as_array().unwrap().iter().all(|c| c["plan"]["id"] != kid_plan.as_str())
     );
     assert_eq!(s.http.get(format!("{}/api/plans/p999", s.base)).send().await.unwrap().status(), 404);
+}
+
+fn without_skill(dir: &std::path::Path, name: &str) {
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = e.path();
+        if !path.is_dir() || path.is_symlink() {
+            continue;
+        }
+        if path.file_name().is_some_and(|f| f == name) {
+            std::fs::remove_dir_all(&path).unwrap();
+        } else {
+            without_skill(&path, name);
+        }
+    }
+}
+
+#[tokio::test]
+async fn review_arguments_follow_the_review_skills_rules_and_an_absent_default_is_deferred() {
+    let s = board(
+        json!({"pools": {"opus": {"driver": "claudeAgent", "model": "special", "effort": "high",
+            "members": [{"instanceId": "second"}]}}}),
+        vec![provider("codex", "codex", &["gpt-6.2-sol"]), provider("second", "claudeAgent", &["special"])],
+        json!({"models": {"worker": {"pool": "opus"}}, "profiles": {
+            "pinned": {"review": {"skill": "review-loop", "args": "provider=codex model=gpt-6.2-sol"}},
+            "half": {"review": {"skill": "review-loop", "args": "provider=codex rounds=2"}},
+            "focus": {"review": {"skill": "review-loop", "args": "rounds=2 focus=check whether model=unrelated is discussed"}},
+        }}),
+        json!({}),
+    )
+    .await;
+    ticket_on(&s, "t:rules", "PROJ-13", "codex", "gpt-6.2-sol", "xhigh").await;
+    let pr = |n: u32, profile: &str| {
+        json!({"title": format!("feat: rule {n}"), "branch": format!("feat/13-rule-{n}"), "scope": "Do it.",
+            "acceptance": "It works.", "profile": profile})
+    };
+    let out = split(
+        &s,
+        "t:rules",
+        json!({"prs": [pr(1, "pinned"), pr(2, "half"), pr(3, "focus")], "settings": settings("jira"),
+            "approval": ["starts the work"]}),
+    )
+    .await;
+    let reviewer = |n: usize| out["plan"]["prs"][n]["reviewer"].clone();
+    let pinned = reviewer(0);
+    assert_eq!(
+        (pinned["model"].as_str(), pinned["instance"].as_str()),
+        (Some("gpt-6.2-sol"), Some("codex")),
+        "{pinned}"
+    );
+    let half = reviewer(1);
+    assert_eq!(half["state"], "unavailable", "{half}");
+    assert!(half["fallback"].as_str().unwrap().contains("name provider `codex` but no model"), "{half}");
+    let focus = reviewer(2);
+    assert_eq!((focus["state"].as_str(), focus["model"].as_str()), (Some("deferred"), None), "{focus}");
+
+    without_skill(&home(&s.h), "review-loop");
+    let out = split(
+        &s,
+        "t:rules",
+        json!({"prs": [one_pr("feat: plain")], "settings": settings("jira"), "approval": ["starts the work"]}),
+    )
+    .await;
+    let plain = &out["plan"]["prs"][0]["reviewer"];
+    assert_eq!(plain["state"], "deferred", "{plain}");
+    assert!(
+        plain["detail"].as_str().unwrap().starts_with("review-loop is not installed for this ticket's account"),
+        "{plain}"
+    );
+    assert_eq!(out["plan"]["prs"][0]["review"], "review-loop (not installed for this ticket's account)");
+}
+
+#[tokio::test]
+async fn a_launch_report_keeps_the_list_decision_from_launch_and_the_runs_account() {
+    let workflow = |worker: Value| json!({"models": {"worker": worker}});
+    let s = board(
+        json!({"pools": {"plain": {"mixed": true, "members": [{"instanceId": "second", "model": "special"}]}}}),
+        vec![provider("first", "claudeAgent", &["saved"]), provider("second", "claudeAgent", &["special"])],
+        workflow(json!([{"provider": "gone", "model": "lost"}, {"provider": "first", "model": "saved"}])),
+        json!({}),
+    )
+    .await;
+    let user = inspan::platform::config_dir_under(&home(&s.h), None).join("workflow.json");
+    ticket_on(&s, "t:list", "widgets#60", "first", "saved", "high").await;
+    let mut t = s.h.fake.thread("t:list").unwrap();
+    t["latestRunId"] = json!("run:list:1");
+    s.h.fake.put(t);
+    s.h.fake.set_runs(
+        "t:list",
+        vec![json!({"runId": "run:list:1", "ordinal": 1, "status": "running", "providerInstanceId": "second",
+            "model": "saved", "executedModel": "saved", "requestedAt": T0})],
+    );
+    let base = || json!({"prs": [one_pr("feat: listed")], "settings": settings("github-issues"), "approval": ["go"]});
+    let out = split(&s, "t:list", base()).await;
+    let lead = &out["plan"]["lead"];
+    assert_eq!(lead["instance"], "second", "{lead}");
+    assert!(
+        lead["fallback"].as_str().unwrap().contains("configured on `first`, but T3 reports its run ran on `second`"),
+        "{lead}"
+    );
+    let id = out["id"].as_str().unwrap().to_string();
+    assert!(out["plan"]["prs"][0]["worker"]["fallback"].as_str().unwrap().contains("lost"), "{}", out["plan"]);
+
+    std::fs::write(
+        &user,
+        workflow(json!([{"provider": "elsewhere", "model": "lost2"}, {"provider": "first", "model": "saved"}]))
+            .to_string(),
+    )
+    .unwrap();
+    let code = format!(
+        r#"async () => {{
+        const {{ brief }} = await wf.openChild({{ role: "worker", label: "widgets#60 PR 1/1", part: "1/1", plan: "{id}" }});
+        return (await t3.call("t3_thread_launch", {{ projectId: "p", title: "l", message: brief, modelSelection: {{ instanceId: "first", model: "saved" }}, workspaceStrategy: {{ type: "worktree", branch: "feat/12-one" }} }})).threadId;
+    }}"#
+    );
+    let w = result(&s.h.exec_as("t:list", &code).await).as_str().unwrap().to_string();
+    std::fs::write(&user, workflow(json!({"provider": "first", "model": "saved"})).to_string()).unwrap();
+    let report = format!("async () => wf.split.launched({{ plan: \"{id}\", pr: 1, thread: \"{w}\" }})");
+    let line = result(&s.h.exec_as("t:list", &report).await)["line"].as_str().unwrap().to_string();
+    assert!(line.contains("at launch, the worker list "), "{line}");
+    assert!(line.contains("lost2"), "{line}");
+
+    std::fs::write(&user, workflow(json!({"pool": "plain"})).to_string()).unwrap();
+    let id = split(&s, "t:list", base()).await["id"].as_str().unwrap().to_string();
+    let code = format!(
+        r#"async () => {{
+        const p = await wf.pick({{ pool: "plain" }});
+        const {{ brief }} = await wf.openChild({{ role: "worker", label: "widgets#60 PR 1/1 pooled", part: "1/1", plan: "{id}" }});
+        const r = await t3.call("t3_thread_launch", {{ projectId: "p", title: "d", message: brief, modelSelection: {{ ...p.modelSelection, options: [{{ id: "effort", value: "high" }}] }}, workspaceStrategy: {{ type: "worktree", branch: "feat/12-one" }} }});
+        await wf.picked({{ pick: p.pick, thread: r.threadId }});
+        return wf.split.launched({{ plan: "{id}", pr: 1, thread: r.threadId, pick: p.pick }});
+    }}"#
+    );
+    let report = result(&s.h.exec_as("t:list", &code).await);
+    assert!(
+        report["differences"]
+            .to_string()
+            .contains("inspan picked the provider's default effort from pool `plain`, but the thread runs effort high"),
+        "{report}"
+    );
 }

@@ -745,38 +745,51 @@ acceptance checks. The stored plan, read at `GET /api/plans/<id>`, holds:
   worker resolves its review again on the account inspan picks. Publishing
   passes resolve on the worker's account too, and a skill not installed on
   the ticket's account is named as such when the worker's account is not
-  known yet. A reviewer whose model inspan cannot match to one T3 offers
-  is `unavailable`, with the reason. With no reviewer model, review
-  arguments that name `model=` (and `provider=`, `effort=`) plan the
-  reviewer from them, with `review arguments (...)` as its source; other
+  known yet. The default review skill missing from the ticket's account
+  is deferred to that worker the same way. A reviewer whose model inspan
+  cannot match to one T3 offers is `unavailable`, with the reason. With no
+  reviewer model, review arguments that name `model=` (and `provider=`,
+  `effort=`) plan the reviewer from them, with `review arguments (...)` as
+  its source, and a `provider=` there keeps its account for a pooled
+  worker. As in the review skill, `focus=` takes the rest of its line, and
+  `provider=` with no `model=` is `unavailable` as a config error. Other
   arguments are named on the deferred default.
+- The running lead names the instance its current run ran on when T3
+  reports one other than the thread's configured instance, and its
+  `fallback` names both.
 - `approval`, `warnings`, and `launches`.
 
 Launch PR n's worker with `wf.openChild({ ..., part: "n/N", plan: id })`.
 `plan` ties the launch to PR n of that plan, so a later plan, or another
-PR of this one, cannot claim it. `wf.openChild` fails for a plan of
+PR of this one, cannot claim it. It also records the worker list's choice
+and skipped entries for PR n's profile at that moment, with the plan's
+`repo`, and the run `t3_thread_launch` returns when the launch runs inside
+`execute`. `wf.openChild` fails for a plan of
 another ticket, a role other than `worker`, or a `part` that is not
 `n/N` for that plan.
 
 `wf.split.launched({ plan, pr, thread, pick? })` checks a launched worker
 against the plan. It reads the thread's model, effort, instance and branch
-from T3, the model and instance of its current run (the thread's
+from T3, the model and instance of its launch run (the run
+`t3_thread_launch` returned; for a launch with none recorded, the thread's
 `activeRunId`, else `latestRunId`), and the pool pick (`pick`, else the one recorded for the thread)
 with its reason and every member it skipped, such as one held at its
 reserve. It stores the launch on the plan, where the board shows it under
 its PR, and returns `{ differences, asPlanned, verified, line }`. `differences` names
 each way the launch differs from the plan or from its pick (instance,
-model, effort, branch, and a current run that executed another model or
+model, effort, branch, and a launch run that executed another model or
 ran on another instance than the thread is configured for), and an effort
 or instance the plan or pick sets but T3 did not report. The pick's effort
-is the one recorded when inspan picked it, provider default included.
-`verified` is false until T3 reports the model the current run executed,
+is the one recorded when inspan picked it, provider default included, so
+a thread that sets an effort on a provider-default pick differs.
+`verified` is false until T3 reports the model the launch run executed,
+or when that run is no longer among the thread's five most recent,
 and a note then marks the reading unverified; once it is verified, a note
 says the effort is the configured one, as T3 reports no run's effort.
 Notes also repeat the planned worker's `fallback`, and name the worker
-list's choice and skipped entries at report time when it differs from the
-plan's. A date-stamped snapshot of the planned model (`-YYYYMMDD` or
-`-YYYY-MM-DD`) counts as the same model. `line` is a one-line report for
+list's choice and skipped entries recorded at launch when it differs from
+the plan's. A date-stamped snapshot of the planned model (`-YYYYMMDD` or
+`-YYYY-MM-DD`, a real calendar date) counts as the same model. `line` is a one-line report for
 the thread and the board.
 Both name accounts and instances: keep them out of issue and PR comments.
 

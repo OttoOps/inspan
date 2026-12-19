@@ -6403,6 +6403,29 @@ impl Store {
         Ok(data)
     }
 
+    pub fn split_plan_note_run(&self, ticket: &str, launch: &str, run: &str) -> Result<bool> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let rows: Vec<(i64, String)> = {
+            let mut st = tx.prepare("SELECT seq, data FROM split_plans WHERE ticket = ?1 ORDER BY seq DESC")?;
+            st.query_map([ticket], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
+        };
+        for (seq, raw) in rows {
+            let mut data: Value = serde_json::from_str(&raw)?;
+            let Some(held) = data["reserved"]
+                .as_array_mut()
+                .and_then(|r| r.iter_mut().find(|x| x["launchId"] == launch && x["runId"].is_null()))
+            else {
+                continue;
+            };
+            held["runId"] = Value::String(run.to_string());
+            tx.execute("UPDATE split_plans SET data = ?2 WHERE seq = ?1", params![seq, serde_json::to_string(&data)?])?;
+            self.commit(tx)?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
     pub fn launch_after_remove(&self, thread: &str) -> Result<bool> {
         Ok(self.with(|c| c.execute("DELETE FROM launch_after WHERE thread = ?1", [thread]))? > 0)
     }
