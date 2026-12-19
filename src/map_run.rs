@@ -1930,7 +1930,8 @@ impl Wf {
                     let body = map_decisions_body(&latest, &map.key, &per_watcher);
                     let sigs: Vec<(&str, &str)> =
                         per_watcher.iter().map(|d| (d.notice_key.as_str(), d.signature.as_str())).collect();
-                    let decision_meta = Some(json!({ "seq": seq, "watcher": wk, "sigs": sigs }).to_string());
+                    let decision_meta =
+                        Some(json!({ "seq": seq, "watcher": wk, "sigs": sigs, "cloudChecked": true }).to_string());
                     tells.push(MapTell {
                         to: l.child.clone(),
                         binding: l.binding,
@@ -2969,6 +2970,7 @@ impl Wf {
                 child_key: id.key.clone(),
                 intent_launch_id: launch_id.clone(),
                 refresh_generation: pass.refresh_generation,
+                cloud_checked: true,
             };
             let args = LaunchArgs {
                 issue: e.url.clone(),

@@ -3097,6 +3097,7 @@ async fn recovery_handles_session_renewal_unsent_cancel_same_second_retry_and_mu
                     child_key: a.into(),
                     intent_launch_id: "lid-unsent".into(),
                     refresh_generation: None,
+                    cloud_checked: true,
                 }),
                 ..Default::default()
             },
@@ -3355,7 +3356,7 @@ async fn round2_guards_cover_suffixed_orphan_join_declined_edit_and_crash_before
         assert!(run["jira"][0].get("intent").is_none(), "{run:#}");
     }
 
-    // (a2) A graph kept before cloud ids were checked never backs a resend until a refresh trusts it.
+    // (a2) A launch planned from a graph kept before cloud ids were checked is never resent, even after a fresh read.
     {
         let mut h = mapping(8, 2);
         let a = "PROJ-2";
@@ -3371,6 +3372,10 @@ async fn round2_guards_cover_suffixed_orphan_join_declined_edit_and_crash_before
         let conn = rusqlite::Connection::open(h.app.store.path()).unwrap();
         conn.execute("UPDATE map_refresh SET data = ?1 WHERE run_seq = 1", [saved.to_string()]).unwrap();
         drop(conn);
+        let mut row = h.app.store.pending_all().unwrap().into_iter().find(|p| p.parent == BOARD).unwrap();
+        let lid = row.launch_id.clone().unwrap();
+        row.launch.map_run.as_mut().unwrap().cloud_checked = false;
+        h.app.store.pending_put(&row).unwrap();
 
         h.fake.clear_faults();
         h.reopen();
@@ -3378,7 +3383,10 @@ async fn round2_guards_cover_suffixed_orphan_join_declined_edit_and_crash_before
         assert!(launched(&h).is_empty(), "an untrusted graph must not back a resend");
         h.app.wf.refresh_map_runs().await;
         h.app.wf.board_tick().await.unwrap();
-        assert_eq!(launched(&h), [a], "after a trusted refresh the launch goes out once");
+        assert!(launched(&h).is_empty(), "a fresh read must not authorize a launch planned from an untrusted graph");
+        h.app.wf.drop_launch(a, &lid).await.unwrap();
+        pick(&h).await;
+        assert_eq!(launched(&h), [a], "once the stuck launch is dropped, a pick from the trusted graph launches once");
     }
 
     // (b) Renewed session after crash-before-POST stays fail-closed (no duplicate in new session),
@@ -3766,6 +3774,7 @@ async fn round4_guards_prevent_inflight_refund_cancelled_intent_relaunch_and_car
                     child_key: b.into(),
                     intent_launch_id: "lid-unsent-recheck".into(),
                     refresh_generation: None,
+                    cloud_checked: true,
                 }),
                 ..Default::default()
             },
@@ -3907,6 +3916,49 @@ fn watcher_msgs(h: &H, watcher: &str) -> Vec<String> {
         .filter(|m| m["threadId"] == watcher)
         .filter_map(|m| m["message"].as_str().map(String::from))
         .collect()
+}
+
+#[tokio::test]
+async fn a_map_decision_queued_before_cloud_ids_were_checked_is_dropped_and_sent_again_from_a_fresh_read() {
+    use inspan::fake::{Failure, Rule};
+    let mut h = mapping(8, 2);
+    map(&h, &["PROJ-2", "PROJ-4"]);
+    child(&h, "PROJ-2", &[]);
+    put(&h, "PROJ-4", &format!("Part of {MAP}\nBlocked by: #42"), false);
+    open_ticket(&h, "t-legacy-watch", MAP).await;
+    h.fake.fault(Rule::on("t3_thread_send").target("t-legacy-watch").fail(Failure::down("watcher unreachable")));
+    let p = preview(&h, MAP).await;
+    result(&start(&h, MAP, &p["membership"]).await);
+    let held = h.app.store.outbox_all().unwrap();
+    let decision = held
+        .iter()
+        .find(|o| o.map_decision_meta.is_some())
+        .expect("decision notice queued while the watcher is unreachable");
+    assert!(decision.text.contains("PROJ-4 (unresolved)"), "{held:#?}");
+    let mut meta: Value = serde_json::from_str(decision.map_decision_meta.as_deref().unwrap()).unwrap();
+    assert_eq!(meta["cloudChecked"], true, "{meta:#}");
+    meta.as_object_mut().unwrap().remove("cloudChecked");
+    let conn = rusqlite::Connection::open(h.app.store.path()).unwrap();
+    conn.execute(
+        "UPDATE outbox SET text = text || ' LEGACY', map_decision_meta = ?1 WHERE id = ?2",
+        rusqlite::params![meta.to_string(), decision.id],
+    )
+    .unwrap();
+    drop(conn);
+
+    h.fake.clear_faults();
+    h.reopen();
+    h.fake.update("t-legacy-watch", json!({ "status": "idle" }));
+    h.tick(1).await;
+    pick(&h).await;
+    h.tick(1).await;
+    let msgs = watcher_msgs(&h, "t-legacy-watch");
+    assert!(msgs.iter().all(|m| !m.contains("LEGACY")), "a notice from an unchecked graph must not be sent: {msgs:#?}");
+    assert_eq!(
+        msgs.iter().filter(|m| m.contains("PROJ-4 (unresolved)")).count(),
+        1,
+        "a fresh read sends the decision once: {msgs:#?}"
+    );
 }
 
 #[tokio::test]

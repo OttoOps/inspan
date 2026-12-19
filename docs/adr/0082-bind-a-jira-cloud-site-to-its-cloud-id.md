@@ -92,7 +92,14 @@ Chosen option 1.
   sites keep the shapes they had, so their kept answers stand. A map run's
   graph saved before this change is neither restored after a restart nor
   shown, whatever its site, so each active run waits for one fresh read
-  before it launches or finishes anything from a graph.
+  before it launches or finishes anything from a graph. Work planned from
+  such a graph carries no proof it was checked: a map launch still pending
+  from before the upgrade is never resent, even after the fresh read. When
+  T3 Code says it never took the launch, the launch is retired and the next
+  pick plans the child again from the fresh graph; otherwise it waits as a
+  stuck launch until someone drops it on the board. A thread T3 Code already made for it is still
+  adopted. A queued decision notice from such a graph is dropped unsent, and
+  the fresh read sends it again if it still holds.
 
 Option 2 adds a setting most users would never fill in, and a connector-only
 site has no `trackers.sites` entry to put it on. Option 3 is trust on first
@@ -115,7 +122,9 @@ later answer to that wrong tenant, which is the failure this ADR closes.
   is `complete` only with the site's URL as `cloudId`, or a `self` URL on
   the site itself.
 - Bad: answers kept for Cloud sites before this change are asked again once,
-  and every active map run reads its map again before its next launch.
+  and every active map run reads its map again before its next launch. A map
+  launch caught pending across the upgrade with no thread in T3 Code needs a
+  person to drop it on the board, unless T3 Code says it never took it.
 - Bad: Atlassian can move a site URL to another tenant. The binding doesn't
   follow it: answers that name the old tenant's cloud id are still taken as
   the site's, and the new tenant's are refused. Deleting the site's row from

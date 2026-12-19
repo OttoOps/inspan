@@ -6910,6 +6910,12 @@ impl Wf {
         if run.state != crate::flow_run::RunState::Active || run.control_epoch != guard.control_epoch {
             return Some(format!("flow run {} was paused, cancelled, or changed before launch", run.id()));
         }
+        if !guard.cloud_checked {
+            return Some(format!(
+                "flow run {}'s launch was planned from a map graph saved before cloud ids were checked",
+                run.id()
+            ));
+        }
         if let Some(gen_id) = guard.refresh_generation {
             match self.store.map_refresh_get(guard.run_seq) {
                 Ok(Some(refresh_raw)) => {

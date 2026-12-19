@@ -2861,8 +2861,8 @@ impl Wf {
                 }
                 if let Some(raw_meta) = i.map_decision_meta.as_deref() {
                     let Ok(v) = serde_json::from_str::<Value>(raw_meta) else { return false };
-                    let (Some(seq), Some(watcher), Some(sigs)) =
-                        (v["seq"].as_i64(), v["watcher"].as_str(), v["sigs"].as_array())
+                    let (Some(seq), Some(watcher), Some(sigs), Some(true)) =
+                        (v["seq"].as_i64(), v["watcher"].as_str(), v["sigs"].as_array(), v["cloudChecked"].as_bool())
                     else {
                         return false;
                     };
