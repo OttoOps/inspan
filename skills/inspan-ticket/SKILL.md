@@ -788,8 +788,8 @@ For PR n:
    When `worker.source` is `"launch"`, the user chose this worker model for
    this ticket. If `worker.problem` is set or `worker.modelSelection` is null,
    launch nothing. Report the problem to the user and wait for a decision.
-   For other sources, a `problem` skips the slot and the worker gets the
-   provider default. For a pool, pick
+   For other sources, a `problem` skips the slot and the worker gets this
+   ticket's own model (item 4). For a pool, pick
    the instance now with `await wf.pick({ pool: "<name>" })`, as
    [A pool on a model slot](../inspan-workflow/slots.md#a-pool-on-a-model-slot)
    says.
@@ -836,8 +836,10 @@ For PR n:
 4. Call `t3_thread_launch` with:
    - `title`: `<label>: <PR title>`
    - `modelSelection`: for a pool, the pick's `modelSelection`, as it
-     is; otherwise `worker.modelSelection` when non-null; leave
-     `modelSelection` out for provider default.
+     is; otherwise `worker.modelSelection` when non-null; otherwise this
+     ticket's own selection, read with `t3_thread_configure` passing only
+     this thread's `threadId`, as the plan says. A launch inside `execute`
+     does not inherit the ticket's model on its own.
    - `workspaceStrategy`: `{type: "worktree", baseRef: "main", branch:
      "<branch>", startFromOrigin: true}`
    - `message`: the filled brief.
@@ -846,27 +848,36 @@ For PR n:
    says.
 6. Check the launch against the split:
    `const r = await wf.split.launched({ plan: split.id, pr: n, thread: <threadId>, pick: <the pick's pick, for a pool> })`.
-   It reads the worker's model, effort and instance from T3, the pick's
-   reason and every account it skipped (such as one held at its reserve),
-   stores the launch on the plan, where the board shows it under PR n, and
-   returns `{ differences, asPlanned, line }`. It refuses a thread this
-   ticket did not launch, a pick not bound to that thread, and a launch T3
-   has not reported a model for yet (call it again shortly). inspan ties
-   the thread to its link when item 4's `t3_thread_launch` runs inside
-   `execute`; a thread launched outside it is known once it joins. Skip it for a
-   launch outside the split, such as a targeted fix PR, and on a ticket
-   with no plan: there, read the worker's model and effort with
-   `t3_thread_configure`, passing the `threadId` and no `modelSelection`.
+   It reads the worker's model, effort, instance and branch from T3, the
+   pick's reason and every account it skipped (such as one held at its
+   reserve), stores the launch on the plan, where the board shows it under
+   PR n, and returns `{ differences, asPlanned, line }`. It refuses, and
+   stores nothing for, a thread this ticket did not launch, one whose part
+   or branch is not PR n's, one launched before the plan, a pick not bound
+   to that thread, and a launch T3 has not reported a model for yet (call
+   it again shortly). inspan ties the thread to its link when item 4's
+   `t3_thread_launch` runs inside `execute`; a thread launched outside it is
+   known once it joins.
 7. When the worker runs another model, effort or instance than item 4 asked
-   for (named in `r.differences`, or seen in item 6's read), call
-   `t3_thread_configure` with the `threadId` and item 4's `modelSelection`,
-   tell the user, and call `wf.split.launched` again. The plan keeps the
-   first reading as a note on that launch.
+   for (named in `r.differences`), call `t3_thread_configure` with the
+   `threadId` and item 4's `modelSelection`, tell the user, and call
+   `wf.split.launched` again. The plan keeps the first reading as a note on
+   that launch.
 8. Send `r.line` up with `wf.send({ kind: "note", body: r.line })`. When
    `asPlanned` is false, `line` names each difference from the plan. `line`
    names accounts and instances: keep it out of issue and PR comments.
 9. Tell the user the worker is running with `r.line`, which carries its
    `link`, and end the turn.
+
+A launch outside the split, such as a targeted fix PR, and any launch on a
+ticket with no plan skip items 6 to 8. In their place, read the worker's
+model and effort with `t3_thread_configure`, passing the `threadId` and no
+`modelSelection`. When they differ from item 4's, call it again with item
+4's `modelSelection` and tell the user. Then send one line up with
+`wf.send({ kind: "note", body })` naming the worker's verified model,
+effort, instance, any pool pick and its skipped accounts, and its `link`,
+tell the user the same, and end the turn. Keep that line out of issue and
+PR comments too.
 
 ### Launch brief
 

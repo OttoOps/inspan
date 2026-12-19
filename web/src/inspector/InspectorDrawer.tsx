@@ -286,14 +286,16 @@ function CardItem({ c, inspected, env }: { c: PlacedCard; inspected: boolean; en
 
 type PlanRead = { key: string; plan: SplitPlan } | { key: string; error: string } | null;
 
-function PlanSec({ brief, cards, label, env }: { brief: PlanBrief; cards: readonly PlacedCard[]; label: string; env: Env }) {
+const prsWord = (n: number | undefined) => (n ? `${n} PR${n === 1 ? "" : "s"}` : undefined);
+
+function PlanSec({ brief, cards, label, env }: { brief: PlanBrief | null; cards: readonly PlacedCard[]; label: string; env: Env }) {
   const store = useBoardStore();
-  const held = cards.find((c) => c.plan?.id === brief.id) ?? cards.find((c) => c.plan) ?? null;
-  const newer = held?.plan && held.plan.id !== brief.id ? brief.id : null;
-  const key = `${brief.id}:${brief.launches ?? 0}:${brief.updated ?? ""}`;
+  const held = cards.find((c) => brief && c.plan?.id === brief.id) ?? cards.find((c) => c.plan) ?? null;
+  const newer = brief && held?.plan && held.plan.id !== brief.id ? brief.id : null;
+  const key = brief ? `${brief.id}:${brief.rev ?? 0}` : "";
   const [read, setRead] = useState<PlanRead>(null);
   useEffect(() => {
-    if (held) return;
+    if (held || !brief) return;
     let live = true;
     store.readPlan(brief.id).then(
       (plan) => live && setRead({ key, plan }),
@@ -302,11 +304,11 @@ function PlanSec({ brief, cards, label, env }: { brief: PlanBrief; cards: readon
     return () => {
       live = false;
     };
-  }, [store, brief.id, key, held]);
+  }, [store, brief, key, held]);
   const got = read?.key === key ? read : null;
   const plan = held?.plan ?? (got && "plan" in got ? got.plan : null);
   return (
-    <Sec uid={env.uid} name="plan" title="Split plan" n={brief.prs ? `${brief.prs} PR${brief.prs === 1 ? "" : "s"}` : undefined}>
+    <Sec uid={env.uid} name="plan" title="Split plan" n={prsWord(held?.plan?.prs.length ?? brief?.prs)}>
       {held ? (
         <span className="insp-cacts">
           <FullBtn c={held} />
@@ -612,7 +614,7 @@ function TicketBody({ t, settled, sub, left, env }: { t: Ticket; settled: boolea
           </ul>
         </Sec>
       ) : null}
-      {t.plan?.id ? <PlanSec brief={t.plan} cards={cards} label={t.label} env={env} /> : null}
+      {t.plan?.id || cards.some((c) => c.plan) ? <PlanSec brief={t.plan?.id ? t.plan : null} cards={cards} label={t.label} env={env} /> : null}
       <DownSec n={nodeOfHit({ kind: "ticket", t, settled }, ctx)} env={env} />
       {last ? (
         <Sec uid={env.uid} name="latest" title={lastWord}>

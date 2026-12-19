@@ -709,9 +709,10 @@ acceptance checks. The stored plan, read at `GET /api/plans/<id>`, holds:
   which names what is not the same for every PR.
 - `lead`, the ticket's own running model, effort and instance, read from T3.
   Its `source` is what the board launched it with (`board setting`, a repo
-  or user setting, or the one-off request), or says that the board did not
-  launch it; `fallback` names a difference between that launch and what
-  the thread runs now.
+  or user setting, or the one-off request), recorded under the launch's id
+  so a launch the board recovers keeps it, or says that inspan has no
+  launch record for the ticket; `fallback` names a difference between that
+  launch and what the thread runs now.
 - `worker` and `reviewer`, set when every PR shares them, else `null`.
 - Each model's `state` (`running`, `planned`, `deferred`, `unavailable` or
   `none`), `model`, `effort`, `instance`, exact `pool`, and `source`: what
@@ -730,28 +731,33 @@ acceptance checks. The stored plan, read at `GET /api/plans/<id>`, holds:
   the PRs do not share them. Delivery and gates names each stage's scope,
   gate and watch, a stage skill that is not installed, and for a stage with
   a `paths` filter, the PRs whose `files` match it.
-- A worker with no model set launches on the ticket's own model, and the
-  plan says so. A reviewer list is resolved against the worker's model
-  family.
+- A worker with no model set is planned on the ticket's own model, which
+  the ticket passes at launch, and the plan says so. The reviewer is
+  resolved as the worker will resolve it: against the worker's model family
+  and instance. When the worker's instance is not known before launch, as
+  in a pool, the reviewer's account is left to the review.
 - `approval`, `warnings`, and `launches`.
 
 `wf.split.launched({ plan, pr, thread, pick? })` checks a launched worker
-against the plan. It reads the thread's model, effort and instance from T3,
-and the pool pick (`pick`, else the one recorded for the thread) with its
-reason and every member it skipped, such as one held at its reserve. It
-stores the launch on the plan, where the board shows it under its PR, and
-returns `{ differences, asPlanned, line }`. `differences` names each way
-the launch differs from the plan, including a thread that runs on another
-instance than its pick; `line` is a one-line report for the thread and the
-board. Both name accounts and instances: keep them out of issue and PR
-comments. It fails for a plan of another ticket, a PR number outside the
-plan, a thread this ticket did not launch or that is another PR's worker (a
-thread is known once `t3_thread_launch` with its brief runs inside
-`execute`, or once it joins),
-a pick not bound to the thread (report it with `wf.picked` first), and a
-thread T3 reports no model for yet, which stores nothing. A second report
-for the same PR and thread replaces the first and keeps the first reading
-as a note when it differs.
+against the plan. It reads the thread's model, effort, instance and branch
+from T3, and the pool pick (`pick`, else the one recorded for the thread)
+with its reason and every member it skipped, such as one held at its
+reserve. It stores the launch on the plan, where the board shows it under
+its PR, and returns `{ differences, asPlanned, line }`. `differences` names
+each way the launch differs from the plan or from its pick (instance,
+model, and in a mixed pool the effort), and an effort the plan sets but T3
+did not report; `line` is a one-line report for the thread and the board.
+Both name accounts and instances: keep them out of issue and PR comments.
+
+It fails, and stores nothing, for a plan of another ticket, a PR number
+outside the plan, a thread this ticket did not launch, a thread whose part
+is not this PR's `n/N` (or that has no part), a thread launched before the
+plan, a thread on another branch than the PR's, a pick not bound to the
+thread (report it with `wf.picked` first), and a thread T3 reports no
+model for yet. A thread is known once `t3_thread_launch` with its brief
+runs inside `execute`, or once it joins. A second report for the same PR
+and thread replaces the first and keeps the first reading as a note when
+it differs.
 
 The board serves the plan at `GET /api/plans/<id>`, redacted as its
 state is.
