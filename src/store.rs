@@ -747,6 +747,8 @@ pub struct MapLaunchGuard {
     pub intent_launch_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refresh_generation: Option<u64>,
+    #[serde(default)]
+    pub cloud_checked: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -10799,6 +10801,7 @@ mod tests {
             child_key: "PROJ-2".into(),
             intent_launch_id: "lid-1".into(),
             refresh_generation: None,
+            cloud_checked: true,
         };
         let row = Pending {
             parent: crate::board::BOARD.into(),
@@ -11252,6 +11255,7 @@ mod tests {
             child_key: "PROJ-10".into(),
             intent_launch_id: "lid-s35".into(),
             refresh_generation: Some(4),
+            cloud_checked: true,
         };
         let row_s35 = Pending {
             label: "PROJ-10".into(),
@@ -11279,6 +11283,7 @@ mod tests {
             child_key: "PROJ-11".into(),
             intent_launch_id: "lid-s36".into(),
             refresh_generation: None,
+            cloud_checked: true,
         };
         let row_s36 = Pending {
             label: "PROJ-11".into(),
