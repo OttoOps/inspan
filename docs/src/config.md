@@ -1802,8 +1802,9 @@ compute capability 10.0 or newer under the CUDA worker, so a Blackwell GPU
 picks it, and any other machine, or `device: "cpu"`, picks UD-Q4_K_XL. The
 Settings quant picker installs another quant the device runs, and an installed
 quant stays when you install the model again. Inspan refuses a quant the device
-can't run before it downloads anything, when you make the model active, and
-when it starts the worker.
+can't run before it downloads anything, again before the new files replace the
+installed quant, when you make the model active, and when it starts the worker.
+The last two checks use the device of the installed worker.
 [ADR 0086](https://github.com/OttoOps/inspan/blob/main/docs/adr/0086-select-an-unridden-quant-by-the-workers-hardware.md)
 records how inspan picks a quant. The models above each have one quant,
 UD-Q4_K_XL.

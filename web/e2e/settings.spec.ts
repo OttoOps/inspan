@@ -674,7 +674,7 @@ test("goes from Off to a tested, ready local model without a terminal", async ({
     name: "Gemma 4 E4B",
     quant: "ud-q4-k-xl",
     recommended: "ud-q4-k-xl",
-    quants: [{ id: "ud-q4-k-xl", name: "UD-Q4_K_XL", ...ud, installed: false }],
+    quants: [{ id: "ud-q4-k-xl", name: "UD-Q4_K_XL", ...ud, runs: true, installed: false }],
     ...ud,
     hardware: "The smaller, faster option.",
     installed: false,

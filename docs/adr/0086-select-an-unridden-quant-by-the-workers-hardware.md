@@ -43,9 +43,10 @@ Chosen option 2.
   has one quant, `ud-q4-k-xl`.
 - **The capabilities come from the worker's device.** Inspan
   works out `HardwareCapabilities` from the worker flavor it would install
-  and `decisions.unridden.device`. With the CUDA worker, it takes the compute
-  capability of the GPU that setting names, or of the first GPU `nvidia-smi`
-  lists for `auto`, but only when the worker was built for that GPU. With
+  and `decisions.unridden.device`, picking the device the way a worker launch
+  picks it. With the CUDA worker, it takes the compute capability of the GPU
+  that setting names, or of the first GPU `nvidia-smi` lists for `auto`, but
+  only when the worker was built for that GPU. With
   the Metal worker and `auto`, it takes the Apple GPU. Everything else
   counts as the CPU, including `device: "cpu"`, a compute capability inspan
   can't read, and a GPU `nvidia-smi` doesn't list.
@@ -54,9 +55,11 @@ Chosen option 2.
   NVFP4, and every other machine picks UD-Q4_K_XL. The same probe always
   picks the same quant.
 - **An install keeps what works.** `POST /api/settings/unridden/install`
-  takes an optional `quant`. Without one, inspan keeps an installed quant
-  the device still runs, so a manual pick stays through a plain install or
-  repair, and otherwise it auto-selects. A named quant overrides the
+  takes an optional `quant`. Without one, inspan keeps the quant the record
+  names when the device still runs it, even when its files need repair, so a
+  manual pick stays through a plain install or repair, and otherwise it
+  auto-selects. It makes that choice under the install lock, from the record
+  as it is then. A named quant overrides the
   selection. Inspan answers 422 for a quant the device can't run, before
   anything downloads, and 404 for an unknown quant.
 - **One quant per model at a time.** Installing another quant of an
@@ -69,11 +72,15 @@ Chosen option 2.
   every `install.json` written before this change loads as it did, and
   inspan leaves such an entry as it is until that model is installed again.
 - **Refused at every step.** Inspan checks the quant against the
-  capabilities before a download, when it makes a model active, and when it
-  starts the worker. The start check uses the device the worker would get,
-  so a model installed as NVFP4 doesn't start when
-  `decisions.unridden.device` later says `cpu` or names an older GPU. The
-  worker reports why as `unavailable`.
+  capabilities before a download, again before the new files replace the
+  installed quant, when it makes a model active, and when it starts the
+  worker. The second check catches a device change during the download: the
+  install fails, and the installed quant and the downloaded files stay. The
+  activation and start checks use the device of the installed worker, so a
+  model installed as NVFP4 isn't made active or started when
+  `decisions.unridden.device` later says `cpu`, names an older GPU, or the
+  installed runtime is the CPU build. The worker reports why as
+  `unavailable`.
 - **Settings shows the choice.** A model with more than one quant gets a
   quant picker. It marks the quant inspan recommends here, the installed
   one, and any this machine can't take, with the reason. Each card's size,

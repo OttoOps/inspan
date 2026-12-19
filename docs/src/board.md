@@ -2023,7 +2023,9 @@ Rosetta, a Mac older than macOS 14, or a Linux without OpenMP's
   for the worker's device. Each option is marked "recommended here",
   "installed" or "not for this machine" when that applies. The card's size,
   disk space, memory and downloads follow the picked quant. A quant the
-  device can't run says why, and its button is off. Picking another quant of
+  device can't run says why, and its button is off. When the installed quant
+  no longer runs on the device, the card says why, and **Make active** and
+  **Repair runtime** are off. Picking another quant of
   an installed model offers **Download and install**, which replaces the
   installed quant once the new one is in place.
 - **Download and install** starts the install and shows its stage, a
@@ -5448,7 +5450,7 @@ install's status:
 | `memory` | This Mac's physical memory, in bytes, or `null` elsewhere and when inspan can't read it |
 | `runtime` | The installed runtime's `{version, flavor}`, or `null` |
 | `active` | The active model's id, or `null` |
-| `models` | Each model's `id`, `name`, `quant` (the quant the file fields below describe: the installed one, else the one inspan picks here), `recommended` (the quant inspan picks for the worker's device, or `null` when none runs there), `quants` (each quant as `{id, name, file, shards, size, required, license, source, sha256, memory, refused, downloads, installed}`, with `refused` saying why this machine can't take it: its device can't run the quant, or it won't fit the memory), `file`, `size`, `required` (the disk space an install needs now), `license`, `source` URL, `sha256`, `hardware` (for this platform), `memory` (the bytes to leave free for it while it runs on a Mac's GPU, or `null` where Unridden has not measured it), `refused` (why it won't fit this machine's memory, naming the model that does, or `null`), `downloads` (each pinned file an install of it would download now, as `{id, url, size, license}`: the runtime's files when the runtime isn't installed and the model's own file when it isn't, leaving out files already fully downloaded, and none on a machine that can't install; building the runtime also downloads CPython and the packages `uv.lock` pins, which this list doesn't name), `installed` and `active` |
+| `models` | Each model's `id`, `name`, `quant` (the quant the file fields below describe: the installed one, else the one inspan picks here), `recommended` (the quant inspan picks for the worker's device, or `null` when none runs there), `quants` (each quant as `{id, name, file, shards, size, required, license, source, sha256, memory, refused, runs, downloads, installed}`, with `refused` saying why this machine can't take it: its device can't run the quant, or it won't fit the memory, and `runs` saying whether the worker's device can run it, judged for the installed quant on the device of the installed worker), `file`, `size`, `required` (the disk space an install needs now), `license`, `source` URL, `sha256`, `hardware` (for this platform), `memory` (the bytes to leave free for it while it runs on a Mac's GPU, or `null` where Unridden has not measured it), `refused` (why it won't fit this machine's memory, naming the model that does, or `null`), `downloads` (each pinned file an install of it would download now, as `{id, url, size, license}`: the runtime's files when the runtime isn't installed and the model's own file when it isn't, leaving out files already fully downloaded, and none on a machine that can't install; building the runtime also downloads CPython and the packages `uv.lock` pins, which this list doesn't name), `installed` and `active` |
 | `job` | The latest install: `{id, model, quant, stage, artifact, done, total, error, note}`, with `stage` one of `downloading`, `verifying`, `unpacking`, `installing`, `done`, `failed` or `cancelled`, or `null` |
 | `removable` | Whether removing Unridden may delete anything: a record, a file of a pinned model's size at its name, a runtime or staging folder, or a download, such as the partial downloads a failed install leaves |
 | `buildsRuntime` | Whether the next install builds the runtime: none is installed, a part of it is missing, or it was built for another worker flavor or other pins than this machine now needs. `false` when the platform is refused |
@@ -5457,21 +5459,25 @@ install's status:
 the background and answers 202 with its `job`. Poll `GET` for progress. An
 optional `quant`, such as `{"model": "e4b", "quant": "ud-q4-k-xl"}`,
 installs that quant and replaces another quant of the model once it is in
-place. Without it, inspan keeps an installed quant the worker's device runs,
-or else installs `recommended`, as
+place. Without it, inspan keeps the quant the install record names when the
+worker's device runs it, repairing its files if they need it, or else installs
+`recommended`, as
 [ADR 0086](https://github.com/OttoOps/inspan/blob/main/docs/adr/0086-select-an-unridden-quant-by-the-workers-hardware.md)
 describes. It
 answers 404 for an unknown model or quant, 409 while another install runs, 422 for a
 platform Unridden doesn't support, a quant the worker's device can't run, a model the Mac's memory can't hold, or a managed folder that is on another disk
 or that inspan can't read and write, and 507 when the disk is too full, each
-before anything is downloaded. `POST /api/settings/unridden/cancel` stops the
+before anything is downloaded. An install whose device can no longer run the
+quant by the time its files are in, as when `decisions.unridden.device` changed
+during the download, fails and keeps the installed quant and the downloaded
+files. `POST /api/settings/unridden/cancel` stops the
 running install and waits for it to clean up. With `{"job": "<id>"}` it
 cancels only that install, and answers 409 when that install is no longer
 running, so a page showing an old install can't stop a newer one. `PUT
 /api/settings/unridden/active` `{"model": "26b-a4b"}` makes an installed model
 the active one and restarts a running worker on it. It answers 404 for a model
-that isn't installed, and 422 when the worker's device can't run the quant it
-is installed as. `DELETE /api/settings/unridden/models/{model}`
+that isn't installed, and 422 when the device the installed worker would run
+on can't run the quant the model is installed as. `DELETE /api/settings/unridden/models/{model}`
 deletes one model's weights, and `DELETE /api/settings/unridden` deletes
 everything inspan installed. Both answer 409 while an install runs, here or in
 another inspan process that shares the folder. An install, a switch or a model

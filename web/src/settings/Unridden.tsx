@@ -342,6 +342,7 @@ export function Unridden({ active, local, pollMs = 1000 }: UnriddenProps) {
           const several = m.quants.length > 1;
           const pickName = m.quants.find((q) => q.id === pick)?.name ?? pick;
           const swap = m.installed && pick !== m.quant;
+          const runs = m.quants.find((q) => q.id === m.quant)?.runs ?? true;
           return (
             <li key={m.id} className="ud-card" aria-labelledby={`${id}-${m.id}`} data-model={m.id}>
               <div className="ud-card-h">
@@ -422,12 +423,12 @@ export function Unridden({ active, local, pollMs = 1000 }: UnriddenProps) {
                   </button>
                 ) : null}
                 {m.installed && !swap && status.buildsRuntime && status.supported ? (
-                  <button className="pbtn go" type="button" disabled={off || installing || short(m, status.free)} onClick={() => install(m.id, m.quant)} aria-label={`Repair the runtime for ${m.name}`}>
+                  <button className="pbtn go" type="button" disabled={off || installing || short(m, status.free) || !runs} onClick={() => install(m.id, m.quant)} aria-label={`Repair the runtime for ${m.name}`}>
                     Repair runtime
                   </button>
                 ) : null}
                 {m.installed && !m.active ? (
-                  <button className="pbtn" type="button" disabled={off || installing} onClick={() => setConfirm({ kind: "switch", model: m })} aria-label={`Make ${m.name} active`}>
+                  <button className="pbtn" type="button" disabled={off || installing || !runs} onClick={() => setConfirm({ kind: "switch", model: m })} aria-label={`Make ${m.name} active`}>
                     Make active
                   </button>
                 ) : null}
@@ -438,7 +439,7 @@ export function Unridden({ active, local, pollMs = 1000 }: UnriddenProps) {
                 ) : null}
               </div>
               {short(v, status.free) ? <p className="md-msg bad">Not enough free disk space. Free some up in {status.folder}, then reopen Settings.</p> : null}
-              {v.refused && (!m.installed || swap) ? <p className="md-msg bad">{v.refused}</p> : null}
+              {v.refused && (!m.installed || swap || !runs) ? <p className="md-msg bad">{v.refused}</p> : null}
             </li>
           );
         })}

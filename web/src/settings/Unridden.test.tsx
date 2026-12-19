@@ -17,7 +17,7 @@ const GIB = 2 ** 30;
 
 function quantOf(m: UnriddenModel, over: Partial<UnriddenQuant> = {}): UnriddenQuant {
   const { file, shards, size, required, license, source, sha256, memory, refused, downloads, installed } = m;
-  return { id: m.quant, name: "UD-Q4_K_XL", file, shards, size, required, license, source, sha256, memory, refused, downloads, installed, ...over };
+  return { id: m.quant, name: "UD-Q4_K_XL", file, shards, size, required, license, source, sha256, memory, refused, runs: true, downloads, installed, ...over };
 }
 
 function model(id: string, over: Partial<UnriddenModel> = {}): UnriddenModel {
@@ -641,6 +641,7 @@ describe("Unridden settings", () => {
       sha256: "b".repeat(64),
       memory: null,
       refused: null,
+      runs: true,
       downloads: [{ id: `model-${GLIMMER}-${id}`, url: `https://models.example/Muse-Glimmer-1.5-30B-${name}.gguf`, size, license: "Apache-2.0" }],
       installed: false,
       ...more,
@@ -657,7 +658,7 @@ describe("Unridden settings", () => {
   it("offers each quant of a model, recommends the one this machine runs, and installs the one picked", async () => {
     const user = userEvent.setup();
     const installUnridden = vi.fn(async () => st({ job: job({ model: GLIMMER, quant: "ud-q4-k-xl" }) }));
-    setup(st({ models: [model("e4b"), glimmer("ud-q4-k-xl", { nvfp4: { refused: NVFP4_REFUSED } })] }), NOT_INSTALLED, { installUnridden });
+    setup(st({ models: [model("e4b"), glimmer("ud-q4-k-xl", { nvfp4: { refused: NVFP4_REFUSED, runs: false } })] }), NOT_INSTALLED, { installUnridden });
     const c = within(await screen.findByRole("listitem", { name: "Muse Glimmer 1.5 30B" }));
     expect(within(card("Gemma 4 E4B")).queryByRole("combobox", { name: "Quantization" })).toBeNull();
     expect(picker(c).value).toBe("ud-q4-k-xl");
@@ -704,6 +705,30 @@ describe("Unridden settings", () => {
     expect(c.getByRole("button", { name: "Remove Muse Glimmer 1.5 30B" })).toBeEnabled();
     await user.click(c.getByRole("button", { name: "Download and install Muse Glimmer 1.5 30B UD-Q4_K_XL" }));
     expect(installUnridden).toHaveBeenCalledWith(GLIMMER, "ud-q4-k-xl");
+  });
+
+  it("says why an installed quant no longer runs here and offers nothing that would fail", async () => {
+    const user = userEvent.setup();
+    const stuck = glimmer("nvfp4", { nvfp4: { installed: true, required: 0, downloads: [], refused: NVFP4_REFUSED, runs: false }, model: { installed: true, required: 0, downloads: [] } });
+    const status = { ...installed("e4b"), buildsRuntime: true, models: [model("e4b", { installed: true, active: true, downloads: [] }), stuck] };
+    setup(status, wk("installed", { model: "e4b" }));
+    const c = within(await screen.findByRole("listitem", { name: "Muse Glimmer 1.5 30B" }));
+    expect(c.getByText(NVFP4_REFUSED)).toBeVisible();
+    expect(c.getByRole("button", { name: "Make Muse Glimmer 1.5 30B active" })).toBeDisabled();
+    expect(c.getByRole("button", { name: "Repair the runtime for Muse Glimmer 1.5 30B" })).toBeDisabled();
+    await user.selectOptions(picker(c), "ud-q4-k-xl");
+    expect(c.getByRole("button", { name: "Download and install Muse Glimmer 1.5 30B UD-Q4_K_XL" })).toBeEnabled();
+  });
+
+  it("gives a refused quant's own disk need, not the installed quant's", async () => {
+    const user = userEvent.setup();
+    const on = glimmer("ud-q4-k-xl", { ud: { installed: true, required: 0, downloads: [] }, nvfp4: { refused: NVFP4_REFUSED, runs: false, required: 0, downloads: [] }, model: { installed: true, active: true, required: 0, downloads: [] } });
+    setup({ ...installed(GLIMMER), models: [on] }, wk("installed", { model: GLIMMER }));
+    const c = within(await screen.findByRole("listitem", { name: "Muse Glimmer 1.5 30B" }));
+    expect(c.getByText("None: it is installed.")).toBeVisible();
+    await user.selectOptions(picker(c), "nvfp4");
+    expect(c.queryByText("None: it is installed.")).toBeNull();
+    expect(c.getByText(NVFP4_REFUSED)).toBeVisible();
   });
 
   it("names the quant of a failed install and retries that quant", async () => {
