@@ -165,10 +165,11 @@ describe("layout documents", () => {
     const full = { ...storage, setItem: () => { throw new Error("full"); } };
     writeKept(full, spare, "desktop", "stacked-dispatch", null, { ...layout, other: 1 });
     expect(readKept(full, spare, "desktop", "stacked-dispatch", null)).toEqual({ ...layout, other: 1 });
-    expect(readKept(full, new Map(), "desktop", "stacked-dispatch", null)).toBeNull();
+    expect(readKept(full, new Map(), "desktop", "stacked-dispatch", null)).toEqual(layout);
     const locked = { getItem: storage.getItem, setItem: () => { throw new Error("locked"); }, removeItem: () => { throw new Error("locked"); } };
     writeKept(locked, spare, "desktop", "stacked-dispatch", null, null);
     expect(readKept(locked, spare, "desktop", "stacked-dispatch", null)).toBeNull();
+    expect(readKept(locked, new Map(), "desktop", "stacked-dispatch", null)).toEqual(layout);
   });
 
   it("turns a preset name into a fresh id the server accepts", () => {
