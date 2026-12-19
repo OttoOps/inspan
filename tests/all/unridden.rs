@@ -19,6 +19,7 @@ use inspan::unridden_pins::{
 use reqwest::Method;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use tokio::sync::oneshot;
 
 use crate::common::H;
 
@@ -123,6 +124,7 @@ async fn release_host() -> (Arc<Release>, String) {
 pub(crate) struct FakeHost {
     probe: Mutex<Probe>,
     pub(crate) gpus: Mutex<Option<Vec<inspan::unridden_run::Gpu>>>,
+    hold: Mutex<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>,
 }
 
 impl Host for FakeHost {
@@ -133,13 +135,28 @@ impl Host for FakeHost {
 
     fn gpus(&self) -> BoxFut<'_, Option<Vec<inspan::unridden_run::Gpu>>> {
         let gpus = self.gpus.lock().unwrap().clone();
-        Box::pin(async move { gpus })
+        let hold = self.hold.lock().unwrap().take();
+        Box::pin(async move {
+            if let Some((listing, listed)) = hold {
+                let _ = listing.send(());
+                let _ = listed.await;
+            }
+            gpus
+        })
     }
 }
 
 impl FakeHost {
     pub(crate) fn set(&self, f: impl FnOnce(&mut Probe)) {
         f(&mut self.probe.lock().unwrap());
+    }
+
+    /// Holds the next GPU listing: the first channel answers once it starts, and it finishes once the second is sent.
+    fn hold_gpus(&self) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+        let (listing, started) = oneshot::channel();
+        let (finish, listed) = oneshot::channel();
+        *self.hold.lock().unwrap() = Some((listing, listed));
+        (started, finish)
     }
 }
 
@@ -367,6 +384,7 @@ impl Fixture {
                 memory: sharded.then_some(64 * GIB),
             }),
             gpus: Mutex::new(None),
+            hold: Mutex::new(None),
         });
         h.app.wf.set_unridden(Manager::with(h.dir.path().join("unridden"), manifest.clone(), host.clone()));
         let manager = h.app.wf.unridden().unwrap();
@@ -1793,10 +1811,7 @@ async fn a_device_change_during_a_swap_keeps_the_working_quant() {
     let ud_file = f.model(&f.duo_ud, "duo-ud");
     f.release.mode("/duo-nvfp4.gguf", Mode::Slow(1500));
     f.manager.install("duo", Some(NVFP4)).await.unwrap();
-    let file = f.h.dir.path().join("inspan-config.json");
-    std::fs::write(&file, json!({ "decisions": { "unridden": { "device": "cpu" } } }).to_string()).unwrap();
-    f.h.app.wf.set_config_path(file);
-    f.h.app.wf.reload_config().await.unwrap();
+    set_device(&f, "cpu").await;
 
     let job = f.manager.wait().await.unwrap();
     let why = job.error.unwrap_or_default();
@@ -1806,6 +1821,36 @@ async fn a_device_change_during_a_swap_keeps_the_working_quant() {
     assert_eq!(std::fs::read(&ud_file).unwrap(), f.duo_ud, "the working quant stays on disk");
     assert_eq!(f.manager.installed().unwrap().weights, sha(&f.duo_ud));
     assert!(f.cached(&f.nvfp4).exists(), "the download is kept for the next install");
+}
+
+async fn set_device(f: &Fixture, device: &str) {
+    let file = f.h.dir.path().join("inspan-config.json");
+    std::fs::write(&file, json!({ "decisions": { "unridden": { "device": device } } }).to_string()).unwrap();
+    f.h.app.wf.set_config_path(file);
+    f.h.app.wf.reload_config().await.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_swap_checks_the_device_reading_its_record_is_guarded_on() {
+    let f = Fixture::quanted(Config::default()).await;
+    on_blackwell(&f);
+    assert_eq!(f.install_quant("duo", Some(UD_Q4_K_XL)).await.stage, JobStage::Done);
+    let ud_file = f.model(&f.duo_ud, "duo-ud");
+    f.release.mode("/duo-nvfp4.gguf", Mode::Slow(1500));
+    f.manager.install("duo", Some(NVFP4)).await.unwrap();
+    let (started, finish) = f.host.hold_gpus();
+    set_device(&f, "cpu").await;
+    started.await.unwrap();
+    set_device(&f, "auto").await;
+    finish.send(()).unwrap();
+
+    let job = f.manager.wait().await.unwrap();
+    let why = job.error.unwrap_or_default();
+    assert_eq!(job.stage, JobStage::Failed, "{why}");
+    assert!(why.contains("Duo NVFP4 needs") && why.contains("Nothing was replaced"), "{why}");
+    assert_eq!(f.record()["models"]["duo"]["quant"], UD_Q4_K_XL);
+    assert_eq!(std::fs::read(&ud_file).unwrap(), f.duo_ud, "the working quant stays on disk");
 }
 
 #[cfg(unix)]

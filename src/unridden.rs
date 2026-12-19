@@ -795,14 +795,14 @@ impl Manager {
     }
 
     /// What the device a worker of `flavor` would run on can do, picked the way a launch picks it: under the CUDA
-    /// worker, the GPU `decisions.unridden.device` names, or for `auto` the first one nvidia-smi lists, when the
-    /// worker was built for it; under the Metal worker, the Apple GPU; otherwise the CPU.
-    async fn capabilities(&self, flavor: Flavor) -> HardwareCapabilities {
+    /// worker, the GPU `device` names, or for `auto` the first one nvidia-smi lists, when the worker was built for
+    /// it; under the Metal worker, the Apple GPU; otherwise the CPU.
+    async fn capabilities(&self, flavor: Flavor, device: &str) -> HardwareCapabilities {
         let gpus = match flavor {
             Flavor::Cuda12 | Flavor::Cuda13 => self.host.gpus().await,
             _ => None,
         };
-        pick_device(flavor, &self.device(), gpus.as_deref(), &self.manifest.runtime.cuda_archs)
+        pick_device(flavor, device, gpus.as_deref(), &self.manifest.runtime.cuda_archs)
             .map_or_else(|_| HardwareCapabilities::cpu(), |d| d.capabilities())
     }
 
@@ -1147,9 +1147,10 @@ impl Manager {
         let probe = self.host.probe(&self.root).await;
         let rec = self.read_record();
         let flavor = self.flavor(&probe);
-        let caps = self.capabilities(flavor).await;
+        let device = self.device();
+        let caps = self.capabilities(flavor, &device).await;
         let live_flavor = self.live_flavor(&rec, &probe);
-        let live = if live_flavor == flavor { caps } else { self.capabilities(live_flavor).await };
+        let live = if live_flavor == flavor { caps } else { self.capabilities(live_flavor, &device).await };
         let refused = self.refusal(&probe);
         let quant_view = |m: &Model, q: &Quant, ready: Option<&Quant>| {
             let installed = ready.is_some_and(|r| r.id == q.id);
@@ -1284,7 +1285,7 @@ impl Manager {
             )));
         };
         let rec = self.load_record()?;
-        let caps = self.capabilities(self.flavor(&probe)).await;
+        let caps = self.capabilities(self.flavor(&probe), &self.device()).await;
         let quant = match asked {
             Some(q) => q,
             None => {
@@ -1440,7 +1441,7 @@ impl Manager {
             }
             let mut rec = self.load_record()?;
             if !self.active_ready(&rec) {
-                let refusal = self.no_longer_runs(&plan, &rec).await;
+                let refusal = self.no_longer_runs(&plan, &rec, &self.device()).await;
                 if job.cancelled() {
                     return Err(Stop::Cancelled);
                 }
@@ -1806,7 +1807,7 @@ impl Manager {
             }
         }
         let device = self.device();
-        let refusal = self.no_longer_runs(plan, &rec).await;
+        let refusal = self.no_longer_runs(plan, &rec, &device).await;
         if job.cancelled() {
             undo(&moved);
             return Err(Stop::Cancelled);
@@ -1889,15 +1890,15 @@ impl Manager {
         Ok(ModelRecord { quant: Some(plan.quant.id.clone()), ..ModelRecord::of(placed) })
     }
 
-    /// Why the quant `plan` installs no longer runs on the device its worker would take, as when
+    /// Why the quant `plan` installs no longer runs on the device its worker would take under `device`, as when
     /// `decisions.unridden.device` changed during the install. `rec` is the record before the install's runtime
     /// replaces any.
-    async fn no_longer_runs(&self, plan: &Plan, rec: &Record) -> Option<String> {
+    async fn no_longer_runs(&self, plan: &Plan, rec: &Record, device: &str) -> Option<String> {
         let flavor = match &plan.runtime {
             Some((flavor, _)) => *flavor,
             None => self.live_flavor(rec, &self.host.probe(&self.root).await),
         };
-        Self::hardware_refusal(&plan.model, &plan.quant, self.capabilities(flavor).await)
+        Self::hardware_refusal(&plan.model, &plan.quant, self.capabilities(flavor, device).await)
     }
 
     /// Deletes a runtime an install replaced. A worker inspan runs on it stops first, and the next question starts
@@ -1929,7 +1930,7 @@ impl Manager {
             let Some(quant) = self.ready_quant(&rec, pin) else {
                 return Err(Refused::NotInstalled(model.into()));
             };
-            let caps = self.capabilities(self.live_flavor(&rec, &probe)).await;
+            let caps = self.capabilities(self.live_flavor(&rec, &probe), &self.device()).await;
             if let Some(why) = Self::hardware_refusal(pin, quant, caps) {
                 return Err(Refused::Unsupported(format!("{why} {} was not made active.", pin.name)));
             }
