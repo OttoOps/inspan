@@ -87,8 +87,8 @@ Chosen option 2.
 - **Settings shows the choice.** A model with more than one quant gets a
   quant picker. It marks the quant inspan recommends here, the installed
   one, and any this machine can't take, with the reason. It starts on the
-  quant a plain install would take. Each card's size, disk space, downloads
-  and memory follow the picked quant.
+  installed quant, else on the quant a plain install would take. Each card's
+  size, disk space, downloads and memory follow the picked quant.
 
 Option 1 would show every machine the same two cards with no sign of which
 one it can run, and inspan would still need a hardware check to stop the

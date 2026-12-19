@@ -343,6 +343,7 @@ export function Unridden({ active, local, pollMs = 1000 }: UnriddenProps) {
           const pickName = m.quants.find((q) => q.id === pick)?.name ?? pick;
           const swap = m.installed && pick !== m.quant;
           const runs = m.quants.find((q) => q.id === m.quant)?.runs ?? true;
+          const repair = m.installed && !swap && status.buildsRuntime && status.supported;
           return (
             <li key={m.id} className="ud-card" aria-labelledby={`${id}-${m.id}`} data-model={m.id}>
               <div className="ud-card-h">
@@ -422,8 +423,8 @@ export function Unridden({ active, local, pollMs = 1000 }: UnriddenProps) {
                     Download and install
                   </button>
                 ) : null}
-                {m.installed && !swap && status.buildsRuntime && status.supported ? (
-                  <button className="pbtn go" type="button" disabled={off || installing || short(m, status.free) || (!runs && !!m.refused)} onClick={() => install(m.id, m.quant)} aria-label={`Repair the runtime for ${m.name}`}>
+                {repair ? (
+                  <button className="pbtn go" type="button" disabled={off || installing || short(m, status.free) || !!m.refused} onClick={() => install(m.id, m.quant)} aria-label={`Repair the runtime for ${m.name}`}>
                     Repair runtime
                   </button>
                 ) : null}
@@ -439,7 +440,7 @@ export function Unridden({ active, local, pollMs = 1000 }: UnriddenProps) {
                 ) : null}
               </div>
               {short(v, status.free) ? <p className="md-msg bad">Not enough free disk space. Free some up in {status.folder}, then reopen Settings.</p> : null}
-              {v.refused && (!m.installed || swap || !runs) ? <p className="md-msg bad">{v.refused}</p> : null}
+              {v.refused && (!m.installed || swap || !runs || repair) ? <p className="md-msg bad">{v.refused}</p> : null}
               {m.installed && !swap && !runs && !v.refused ? (
                 <p className="md-msg bad">The installed worker can&apos;t run {several ? `${m.name} ${pickName}` : m.name}. Repair runtime rebuilds it for this machine.</p>
               ) : null}
