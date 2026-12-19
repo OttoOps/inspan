@@ -91,7 +91,12 @@ function watchGestures(root: HTMLElement, api: DockviewApi, begin: () => void, c
   let start: { at: number; across: boolean } | null = null;
   const down = (e: PointerEvent) => {
     const sash = e.target instanceof Element ? e.target.closest(".dv-sash") : null;
-    if (!sash || e.button !== 0) return;
+    if (!sash) return;
+    if (e.button !== 0) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
     const across = sash.closest(".dv-split-view-container")?.classList.contains("dv-horizontal") ?? false;
     start = { at: across ? e.clientX : e.clientY, across };
     begin();

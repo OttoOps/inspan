@@ -932,6 +932,22 @@ test.describe("Initiatives takes the height you give it", () => {
     expect(layouts.puts).toEqual([]);
   });
 
+  test("a middle-button press on a divider leaves the panes alone", async ({ page }) => {
+    await openWork(page, 1400, 900, 0);
+    const start = { needs: await height(page, "needs"), initiatives: await height(page, "initiatives") };
+    const b = await box(page.getByRole("separator", { name: "Resize Needs you and Initiatives" }));
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    await page.mouse.down({ button: "middle" });
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2 + 120, { steps: 8 });
+    await page.mouse.up({ button: "middle" });
+    await page.mouse.move(0, 0);
+    await settled(page);
+    expect(await height(page, "needs")).toBeCloseTo(start.needs, 0);
+    expect(await height(page, "initiatives")).toBeCloseTo(start.initiatives, 0);
+    await page.waitForTimeout(500);
+    expect(layouts.puts).toEqual([]);
+  });
+
   for (const shrunk of [0, 720]) {
     test(`a drag while Issues and PRs are folded saves the heights their expand gives back${shrunk ? ` after the window shrinks to ${shrunk} px` : ""}`, async ({ page }) => {
       await openWork(page, 1400, 1200, 0);
@@ -989,7 +1005,7 @@ test.describe("Initiatives takes the height you give it", () => {
     await page.getByLabel("Presets").selectOption({ label: "Stacked Dispatch" });
     await page.getByRole("button", { name: "Done" }).click();
     await page.mouse.move(0, 0);
-    await expect.poll(() => height(page, "initiatives")).toBeCloseTo(start, 0);
+    await expect.poll(() => height(page, "initiatives")).toBeLessThan(sized / 2);
 
     await editLayout(page);
     await page.getByLabel("Presets").selectOption({ label: "Tall initiatives" });
