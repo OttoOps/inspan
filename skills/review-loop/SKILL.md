@@ -330,7 +330,8 @@ again with the same findings, `offset: next` and the first page's `cursor`:
 a call with `offset` asks nothing new. A page whose `reason` says the list
 changed has no pairs: start again from the first page, without `offset`.
 Return only the fields you need from `execute`, so the output stays under
-its limit. When `reason` says to call again, some pairs are still unasked:
+its limit. When the first page's `reason` says to call again, some pairs
+are still unasked (a page with `offset` never decides this):
 once you have the last page, call again without `offset` for more. A
 `capped` count is pairs it will never compare, and another call won't ask
 them: reconcile those by hand.
