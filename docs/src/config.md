@@ -2131,11 +2131,12 @@ The worker keeps one handle and drops it on replacement. A change to
 prepared mode takes effect on Start or when the next uncached activity
 note needs the worker. No hosted service is called.
 
-Developers with the matching Unridden checkout can run
-`tests/support/check-unridden.sh <unridden-checkout>` from the Inspan
-repository. It builds a disposable copy of the committed Inspan tree
-against an exact Rust revision and runs the local decision tests with a
-synthetic CPU backend. The current install pins stay unchanged.
+On Unix, build with `cargo build --locked --features unridden` to link
+the Rust library. Cargo fetches the pinned revision from the
+[Unridden repository](https://github.com/potto007/unridden). The feature
+does not install a model or change the worker bundle. Run
+`tests/support/check-unridden.sh` from the Inspan repository to exercise
+the linked provider with a synthetic CPU backend.
 
 For a smoke test with an existing compatible bundle, set
 `INSPAN_SMOKE_BIN` to a writable output file before running that check.

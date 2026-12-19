@@ -28,6 +28,7 @@ doc = false
 default = []
 test-sentinels = []
 test-faults = ["rusqlite/hooks"]
+unridden = ["dep:unridden"]
 
 [dependencies]
 anyhow = "1"
@@ -71,6 +72,7 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+unridden = { git = "https://github.com/potto007/unridden", rev = "54e39af64847ff893ffe1952ba422fcf348023f1", optional = true, features = ["server"] }
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 directories = "6"
