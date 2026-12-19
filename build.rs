@@ -128,7 +128,6 @@ fn web(manifest: &Path) {
 }
 
 fn main() {
-    println!(r#"cargo:rustc-check-cfg=cfg(feature, values("unridden"))"#);
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets it"));
     let root = manifest.join("skills");
     println!("cargo:rerun-if-changed=skills");
