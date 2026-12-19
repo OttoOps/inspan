@@ -1372,7 +1372,7 @@ no one, so a mistake in it stays visible.
    `https://<site>/_edge/tenant_info` the first time an answer names a cloud
    id, binds the site to it once in its database, and refuses a gateway
    answer while it has never learned it
-   ([ADR 0082](https://github.com/OttoOps/inspan/blob/main/docs/adr/0082-bind-a-jira-cloud-site-to-its-cloud-id.md)).
+   ([ADR 0085](https://github.com/OttoOps/inspan/blob/main/docs/adr/0085-bind-a-jira-cloud-site-to-its-cloud-id.md)).
 4. An accepted answer closes the request. The service keeps it in its
    database, for up to 256 tickets, and reads of that ticket serve it to any
    caller, in any inspan process, for 5 minutes. After that, the next read on

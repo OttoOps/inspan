@@ -1910,7 +1910,7 @@ on its parent, subtasks or linked issues, must be the site's own, and a
 `cloudId` given as a URL must be the site's. The service learns a site's cloud
 id from `https://<site>/_edge/tenant_info` the first time an answer names one,
 binds the site to it once in its database, and never looks it up again
-([ADR 0082](https://github.com/OttoOps/inspan/blob/main/docs/adr/0082-bind-a-jira-cloud-site-to-its-cloud-id.md)).
+([ADR 0085](https://github.com/OttoOps/inspan/blob/main/docs/adr/0085-bind-a-jira-cloud-site-to-its-cloud-id.md)).
 
 An accepted answer returns `{ status: "accepted", request, read }`, where
 `read` is the service's read of the ticket, judged as it judges a jira-cli
