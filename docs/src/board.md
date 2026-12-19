@@ -1559,9 +1559,10 @@ default, and picking it again under **Presets** brings back the full panes.
   counting the asks the filter hides, and below it the highest-priority ask in
   full: its target, age, answers and
   what each answer does, its menu with Full message and Inspect, and Undo. A
-  reply waiting to send keeps its card and Undo in place, and the next ask
-  shows in full beside or below it; once the reply has gone and the pane is
-  not in use, the next ask moves to the top. **Show all** lists every ask, and a card
+  reply waiting to send keeps its card and Undo in place while it counts
+  down, and the next ask is listed in full beside or below it; in a short
+  window that can be below the area until the reply has gone. Then, once the
+  pane is not in use, the next ask moves to the top. **Show all** lists every ask, and a card
   with a draft, a reply in flight, a refused reply or keyboard focus stays
   listed when the list folds back. An ask whose target is unclear says "Which one: …?"
   rather than picking one. Focus, or maximizing Needs you, turns the compact
