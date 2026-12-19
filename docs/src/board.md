@@ -1598,8 +1598,9 @@ default, and picking it again under **Presets** brings back the full panes.
   failed; then the facts the full table's attention column gives, such as a
   snooze, leaving out a silence the stop already names. The whole line is in
   the constraint's tooltip. When the line is cut short, the launch state and
-  the facts give way first, then the stop's issue and the link, and the
-  stop's reason stays whole.
+  the facts give way first, then the stop's issue, then the link, which
+  keeps a short stub you can still click. The stop's reason stays whole
+  unless the column is too narrow for it and that stub.
 - The capacity, such as `2 workers · 3 slots`, counts the running workers
   apart from the execution slots the initiative's tickets hold, as the
   telemetry line does. Narrower panes drop the capacity at 880 px, the bar

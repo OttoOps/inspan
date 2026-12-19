@@ -797,7 +797,8 @@ describe("Initiatives in Glance", () => {
     const cards = [card({ id: "c1", ticket: "th-12", label: "widgets#12" }), card({ id: "c2", ticket: "th-14", label: "widgets#14" })];
     await glance({ tree, cards })();
     const state = part("repo:acme/widgets", "ini-g-state");
-    expect(state.querySelector(".ini-g-sig")).toHaveTextContent("Failed 3h · widgets#12");
+    expect(state.querySelector(".ini-g-sig")).toHaveTextContent(/^Failed 3h$/);
+    expect(state.querySelector(".ini-g-ref")).toHaveTextContent(/^widgets#12$/);
     expect(state.querySelector(".ini-g-sig")).toHaveClass("a-blk");
     expect(within(state).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["View the decision for widgets#14 in Needs you"]);
     expect(state).toHaveAttribute("title", "Failed 3h · widgets#12 · widgets#14 decision");
@@ -814,7 +815,8 @@ describe("Initiatives in Glance", () => {
     expect(head).toHaveTextContent("Needs investigation 21 failed · 1 silent");
     expect(head).toHaveAccessibleName("Needs investigation 2, 1 failed · 1 silent");
     expect(screen.getByRole("region", { name: "Needs investigation 2, 1 failed · 1 silent" })).toContainElement(document.querySelector('[data-inv="failed:th-12"]'));
-    expect(part("repo:acme/ledger", "ini-g-state")).toHaveTextContent("Silent 5h · ledger#20");
+    expect(part("repo:acme/ledger", "ini-g-state").querySelector(".ini-g-sig")).toHaveTextContent(/^Silent 5h$/);
+    expect(part("repo:acme/ledger", "ini-g-state").querySelector(".ini-g-ref")).toHaveTextContent(/^ledger#20$/);
   });
 
   it("keeps the other facts beside a signal and drops only the silence it repeats", async () => {
@@ -825,7 +827,8 @@ describe("Initiatives in Glance", () => {
     const snoozed = card({ id: "c5", ticket: "th-21", label: "ledger#21", snoozedUntil: new Date(NOW + 3_600_000).toISOString() });
     await glance({ tree, cards: [snoozed] })();
     const state = part("repo:acme/ledger", "ini-g-state");
-    expect(state.querySelector(".ini-g-sig")).toHaveTextContent("Silent 5h · ledger#20");
+    expect(state.querySelector(".ini-g-sig")).toHaveTextContent(/^Silent 5h$/);
+    expect(state.querySelector(".ini-g-ref")).toHaveTextContent(/^ledger#20$/);
     expect(state.querySelector(".ini-att")).toHaveTextContent("1 snoozed");
     expect(state).not.toHaveTextContent(/no card/);
   });

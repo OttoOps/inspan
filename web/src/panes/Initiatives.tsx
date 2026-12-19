@@ -257,11 +257,15 @@ function GlanceLine({ x, inspected, onInspect, jump }: { x: GlanceRow; inspected
       </td>
       <td className="ini-g-state" title={said.join(" · ") || undefined}>
         {sig ? (
-          <span className={`ini-g-sig ${SHAPE[sig.kind] === "pause" ? "a-stall" : "a-blk"}`}>
-            <Mark state={SHAPE[sig.kind]} word={sigWord(sig)} />
-            <span className="ini-g-ref"> · {sig.work}</span>
-            {x.sigs > 1 ? <span className="ini-g-more num"> +{x.sigs - 1}</span> : null}
-          </span>
+          <>
+            <span className={`ini-g-sig ${SHAPE[sig.kind] === "pause" ? "a-stall" : "a-blk"}`}>
+              <Mark state={SHAPE[sig.kind]} word={sigWord(sig)} />
+            </span>
+            <span className="ini-g-ref">
+              {sig.work}
+              {x.sigs > 1 ? <span className="ini-g-more num"> +{x.sigs - 1}</span> : null}
+            </span>
+          </>
         ) : null}
         {ask ? (
           <>

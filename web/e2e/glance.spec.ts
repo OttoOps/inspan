@@ -512,8 +512,10 @@ test("Glance gives each initiative one row with done over total, an explicit unk
   await expect(exports.locator(".ini-g-health")).toContainText("Blocked on you");
   await expect(exports.getByRole("button", { name: "View the blocker for widgets#41 in Needs you" })).toBeVisible();
 
-  await expect(effort(page, "run-2").locator(".ini-g-state")).toContainText(/Worker failed 1h · widgets#50/);
-  await expect(effort(page, "milestone:1.4").locator(".ini-g-state")).toContainText("Silent 5h · widgets#60");
+  await expect(effort(page, "run-2").locator(".ini-g-sig")).toHaveText("Worker failed 1h");
+  await expect(effort(page, "run-2").locator(".ini-g-ref")).toHaveText("widgets#50 PR 1/2");
+  await expect(effort(page, "milestone:1.4").locator(".ini-g-sig")).toHaveText("Silent 5h");
+  await expect(effort(page, "milestone:1.4").locator(".ini-g-ref")).toHaveText("widgets#60");
   await expect(ini(page).locator("tfoot tr[data-init]")).toContainText("1 open");
 });
 
@@ -620,14 +622,27 @@ test("a live refresh updates a row in place, and holds the rows while the pointe
   await expect(effort(page, "track:docs").locator(".ini-g-done")).toContainText("1 open · ? total");
 });
 
+async function reasonBesideAsk(page: Page, label: string, whole = true) {
+  const state = effort(page, "run-2").locator(".ini-g-state");
+  const asked = state.getByRole("button", { name: "View the decision for widgets#50 in Needs you" });
+  await asked.focus();
+  expect(await state.evaluate((el) => el.scrollLeft), `${label} ask in its cell`).toBe(0);
+  const [cell, button, sig] = await Promise.all([state.boundingBox(), asked.boundingBox(), state.locator(".ini-g-sig").boundingBox()]);
+  expect(button!.x + button!.width, `${label} ask in its cell`).toBeLessThanOrEqual(cell!.x + cell!.width + 0.5);
+  expect(button!.width, `${label} ask still shown`).toBeGreaterThan(20);
+  const reason = state.locator(".ini-g-sig .mark-w");
+  expect(await reason.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), `${label} signal reason whole`).toBe(whole);
+  const box = await reason.boundingBox();
+  expect(box!.x + box!.width, `${label} signal reason beside the ask`).toBeLessThanOrEqual(sig!.x + sig!.width + 0.5);
+  await asked.blur();
+}
+
 for (const theme of ["dark", "light"] as const) {
   test(`initiative rows stay one line and read clearly from wide to narrow in ${theme}`, async ({ page }, info) => {
     await openEfforts(page, [snoozed(0), ask(38)], { width: 1280, height: 800, theme });
     const rows = ini(page).locator("tr[data-init]");
     const sync = effort(page, "run-1");
-    const failed = effort(page, "run-2").locator(".ini-g-state");
-    const asked = failed.getByRole("button", { name: "View the decision for widgets#50 in Needs you" });
-    for (const width of [1200, 800, 600, 400]) {
+    for (const width of [1200, 800, 600, 440, 400]) {
       await slot(page, "initiatives", width);
       await expect.poll(() => rows.evaluateAll((els) => els.every((el) => Math.round(el.getBoundingClientRect().height) === 32))).toBe(true);
       await fits(page, "initiatives");
@@ -642,21 +657,29 @@ for (const theme of ["dark", "light"] as const) {
       }
       if (width > 420) {
         expect(await contrast(sync.locator(".ini-g-launch")), `${theme} ${width} state`).toBeGreaterThanOrEqual(4.5);
-        await asked.focus();
-        expect(await failed.evaluate((el) => el.scrollLeft), `${theme} ${width} ask in its cell`).toBe(0);
-        const [cell, button, sig] = await Promise.all([failed.boundingBox(), asked.boundingBox(), failed.locator(".ini-g-sig").boundingBox()]);
-        expect(button!.x + button!.width, `${theme} ${width} ask in its cell`).toBeLessThanOrEqual(cell!.x + cell!.width + 0.5);
-        const reason = failed.locator(".ini-g-sig .mark-w");
-        expect(await reason.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), `${theme} ${width} signal reason whole`).toBe(true);
-        const box = await reason.boundingBox();
-        expect(box!.x + box!.width, `${theme} ${width} signal reason beside the ask`).toBeLessThanOrEqual(sig!.x + sig!.width + 0.5);
-        await asked.blur();
+        await reasonBesideAsk(page, `${theme} ${width}`);
       }
       expect(await contrast(ini(page).locator(".ini-inv-tally")), `${theme} ${width} tally`).toBeGreaterThanOrEqual(4.5);
       await ini(page).screenshot({ path: info.outputPath(`glance-initiatives-${width}.png`) });
     }
   });
 }
+
+test("a long investigation reason stays whole beside an ask, and the stop's issue gives way first", async ({ page }) => {
+  const tree = efforts().tree.map((t) =>
+    (t as { thread: string }).thread === "th-50" ? work(50, { workers: [{ thread: "w-50", label: "widgets#50 PR 1/2", status: "gone", done: false, upAt: ago(144 * 60) }] }) : t,
+  );
+  const cards = [snoozed(0), ask(38)];
+  await openEfforts(page, cards, { state: effortBoard(cards, tree), width: 1280, height: 800 });
+  await expect(effort(page, "run-2").locator(".ini-g-sig")).toHaveText("Worker thread gone 144h");
+  const ref = effort(page, "run-2").locator(".ini-g-ref");
+  for (const width of [1200, 786, 660]) {
+    await slot(page, "initiatives", width);
+    await fits(page, "initiatives");
+    await reasonBesideAsk(page, `${width}`, width > 700);
+    if (width < 1200) expect(await ref.evaluate((el) => el.clientWidth), `${width} issue gives way first`).toBe(0);
+  }
+});
 
 test("switching to Stacked Dispatch and back keeps Initiatives' scroll and the filter, and brings back the full table", async ({ page }) => {
   await openEfforts(page, [snoozed(0)], { height: 700 });
