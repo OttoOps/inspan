@@ -33,19 +33,29 @@ pub(crate) fn route() -> &'static str {
     &ROUTE
 }
 
-pub(crate) fn supported(spec: &LaunchSpec) -> bool {
+pub(crate) fn native_identity(spec: &LaunchSpec) -> Option<Value> {
     use std::io::Read;
 
     if spec.installed.api_model != unridden::GLIMMER || !spec.shard_paths.is_empty() {
-        return false;
+        return None;
     }
-    let Ok(file) = std::fs::File::open(spec.runtime.join("worker/build.json")) else { return false };
-    serde_json::from_reader::<_, Value>(file.take(1024 * 1024)).is_ok_and(|m| {
-        m["prepared_capability"] == CAPABILITY
-            && m["execution_mode"] == "full"
-            && m["generated_tokens"] == 0
-            && m["callbacks_enabled"] == false
-    })
+    let file = std::fs::File::open(spec.runtime.join("worker/build.json")).ok()?;
+    let m: Value = serde_json::from_reader(file.take(1024 * 1024)).ok()?;
+    if m["prepared_capability"] != CAPABILITY
+        || m["execution_mode"] != "full"
+        || m["generated_tokens"] != 0
+        || m["callbacks_enabled"] != false
+    {
+        return None;
+    }
+    let defaults = NativeConfig::default();
+    Some(json!([
+        m["executable_sha256"].as_str()?,
+        m["runtime_bundle_sha256"].as_str()?,
+        m["llama_revision"].as_str()?,
+        defaults.batch_size,
+        defaults.ubatch_size
+    ]))
 }
 
 #[derive(clap::Args)]
