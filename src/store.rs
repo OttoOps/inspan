@@ -1328,8 +1328,12 @@ pub struct PickRecord {
     pub moved_from: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tags: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "recorded")]
+    pub effort: Option<Option<String>>,
+}
+
+fn recorded<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Option<Option<String>>, D::Error> {
+    Option::<String>::deserialize(d).map(Some)
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]

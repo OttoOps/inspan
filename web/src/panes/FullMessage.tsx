@@ -1,6 +1,6 @@
 import { Component, createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import { useTriageFocus } from "../layout/triageFocus";
-import { cardInstance, cardKey } from "../api/board";
+import { cardInstance, cardKey, type CardMessage } from "../api/board";
 import { isApiError } from "../api/errors";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { Icon, type IconName } from "../layout/icons";
@@ -137,17 +137,19 @@ function FullMessage({
     };
   }, []);
 
+  const hasPlan = !!card.plan;
   useEffect(() => {
     if (!card.handle) return;
     let live = true;
+    const body = (m: CardMessage) => (hasPlan && m.planText ? m.body.replace(m.planText, "") : m.body);
     store.readMessage(card.handle).then(
-      (m) => live && setMsg(typeof m?.body === "string" ? { state: "ok", text: m.body, from: typeof m.from === "string" ? m.from : null } : { state: "error", text: "no message body" }),
+      (m) => live && setMsg(typeof m?.body === "string" ? { state: "ok", text: body(m), from: typeof m.from === "string" ? m.from : null } : { state: "error", text: "no message body" }),
       (e: unknown) => live && setMsg({ state: "error", text: errorText(e) }),
     );
     return () => {
       live = false;
     };
-  }, [store, card.handle]);
+  }, [store, card.handle, hasPlan]);
 
   useEffect(() => {
     let live = true;

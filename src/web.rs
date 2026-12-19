@@ -805,7 +805,13 @@ async fn state(State(web): State<Web>) -> Response {
 
 async fn message(State(web): State<Web>, Path(handle): Path<String>) -> Response {
     match web.app.store.msg_get(&handle) {
-        Ok(Some(m)) => json_ok(StatusCode::OK, web.app.redact_board_value(json!(m))),
+        Ok(Some(m)) => {
+            let mut v = json!(m);
+            if let Some(text) = web.app.wf.split_plan_text_in(&m.body) {
+                v["planText"] = json!(text);
+            }
+            json_ok(StatusCode::OK, web.app.redact_board_value(v))
+        }
         Ok(None) => error(StatusCode::NOT_FOUND, format!("no message {handle:?}")),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, web.app.redact(format!("{e:#}"))),
     }

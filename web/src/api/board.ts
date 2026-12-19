@@ -51,6 +51,7 @@ export function cardMovedNote(was: Pick<PlacedCard, "id" | "at" | "ticket" | "to
 export interface CardMessage {
   body: string;
   from?: string;
+  planText?: string;
 }
 
 export interface CardContext {
