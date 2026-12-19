@@ -2153,8 +2153,8 @@ note needs the worker. No hosted service is called.
 
 On Unix, build with `cargo build --locked --features unridden` to link
 the Rust library
-([ADR 0088](https://github.com/OttoOps/inspan/blob/main/docs/adr/0088-link-unridden-from-a-pinned-git-revision.md)). Cargo fetches the pinned revision from the
-[Unridden repository](https://github.com/potto007/unridden). The feature
+([ADR 0088](https://github.com/OttoOps/inspan/blob/main/docs/adr/0088-link-unridden-from-a-pinned-git-revision.md)). Cargo fetches the pinned release tag from the
+[Unridden repository](https://github.com/OttoOps/unridden). The feature
 does not install a model or change the worker bundle. Run
 `tests/support/check-unridden.sh` from the Inspan repository to exercise
 the linked provider with a synthetic CPU backend.
