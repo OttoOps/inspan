@@ -1300,10 +1300,29 @@ as `ready`. A blocking child frees the children it blocks only when its read
 is `complete`, its status means delivered, and it has no open board ticket or
 pending launch; until then they wait on it, and `why` marks a blocker whose
 ticket is all that is left.
-A child depends only on children and blockers its own read names, so a held
-child holds the children that wait on it. While the map has an open run, the
+A child depends on the blockers its own read names and on the children whose
+reads say they block it, so a held child holds the children that wait on it.
+Jira leaves a link out of a read when the reader can't browse the other
+issue, so a link only the blocker's read shows is lost when that read is
+incomplete. While any candidate's read has its links left out or cut, or
+has no issue at all (Jira answered 401, 403 or 404, cut its answer, or the
+read timed out), or the map or its backlink search has more candidates than
+the preview reads, no child of the map starts
+([ADR 0085](https://github.com/OttoOps/inspan/blob/main/docs/adr/0085-hold-a-jira-map-while-a-read-could-hide-a-blocker.md)):
+each child that would start, or wait for a slot, waits as `waiting`, its
+`on` naming the issues whose reads are incomplete. That holds siblings with
+no link to those issues too, so one unreadable issue holds its whole map
+until Jira reads it in full or a person takes it off the map. Children with
+tickets keep running and other maps keep planning. A child's cut description
+or stale answer hides no link, so it holds only the children it blocks, and
+an outside issue missing only a field such as its status holds nothing. Once
+a complete read reveals a link, its child waits on the blocker as above. While the map has an open run, the
 preview plans as that run: with its slots, its approved children and the
-children it launched. A child the run launched whose ticket closed while Jira
+children it launched. It also reads again each approved child the map's read
+no longer found, and holds the map while that read is not complete, since
+Jira leaves an issue the reader can no longer browse out of its search and
+its links out of other reads. When that read is complete, each child it says
+it blocks waits on it as a blocker outside the map. A child the run launched whose ticket closed while Jira
 still has it open is `stalled`, and the run never launches it again.
 
 #### Starting a Jira map run
@@ -1321,8 +1340,9 @@ async () => {
 It reads the map again and throws, starting nothing, when `membership` is
 missing, when a child has joined or left the map since the preview, or when
 the map's own read or its backlink search was not complete, its candidates
-were cut or one it left out was not read in full, since its membership can't
-be confirmed then. A start that read the map before another start approved
+were cut or one it left out was not read in full, or a child the map's open
+run approved is one the read no longer finds and Jira does not read in full,
+since its membership can't be confirmed then. A start that read the map before another start approved
 the run again throws too, unless it brings the membership the run now holds. A status change is
 not a membership change. The run's `target` is
 `{ kind: "map", site, key }`, and `jira` lists the approved children, each
@@ -1346,11 +1366,20 @@ launch it reads the child from Jira again, and it skips the child when the
 read is not `complete` or Jira says it is delivered or dropped, when the child no longer
 names the map as its only parent, when it names a blocker it can't resolve, a
 blocker outside the map, or
-one that is not delivered in Jira or no longer names the map as its only parent, when the run launched it already, when another ticket or launch holds
+one that is not delivered in Jira or no longer names the map as its only parent,
+when a blocker the map's graph found for it from that blocker's own links is
+not delivered in Jira or no longer names the map as its only parent, when the run launched it already, when another ticket or launch holds
 it, when a plan from the current board would hold it (a file conflict
 included), when the run's children with tickets fill its slots, when
 `maxTicketsTotal` or `maxActiveWork` has no room, or when `flow.launch` has
-turned `off`. The launch's reservation checks the run's slots again. A launch
+turned `off`. When Jira does not read the child or a blocker in full there,
+the pick launches nothing more from that map, and the map holds on that
+issue, across a restart and in the preview too, until a refresh reads that
+issue in full. Each refresh reads it again, even when the map's search no
+longer finds it, and only a refresh that began after the latest denial lifts
+the hold.
+The launch's reservation checks the run's slots again, and refuses a map
+that holds. A launch
 T3 did not confirm counts as launched.
 
 The service refreshes each active map run's map in the background
@@ -1365,7 +1394,7 @@ picks at once. Each flow pick plans every active map run from the graph its
 last refresh kept, if that is at most 30 minutes old, and reads no run's map,
 so a map that takes minutes to read still advances and GitHub picks don't
 wait for it. A pick reads Jira only for a child it is about to launch, the
-blockers that child names, and, within 20 seconds, the map of each open run
+blockers that child names or the graph found for it, and, within 20 seconds, the map of each open run
 card that offers a map run. It launches the children a run frees after
 the GitHub runs, with the room they leave. A start keeps the graph it read.
 A pause or a cancel drops the run's graph, a read under way while it is

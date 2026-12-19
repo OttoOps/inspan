@@ -17,17 +17,21 @@ use crate::config::{FlowConfig, Launch, Outcome, TrackersConfig};
 use crate::flow::FlowView;
 use crate::flow_run::{
     EpicLaunch, FlowRun, KEEP_FINISHED, RUN_CONFLICT_WHY, RUN_DONE, RUN_READY, RUN_RUNNING, RUN_SKIPPED, RUN_STALLED,
-    RUN_START, RunCard, RunCardClaim, RunChildAction, RunState, RunTarget, RunView, START_RUN, plan_active_runs, tally,
+    RUN_START, RUN_WAITING, RunCard, RunCardClaim, RunChildAction, RunState, RunTarget, RunView, START_RUN,
+    plan_active_runs, tally,
 };
 use crate::harness::{HarnessError, LaunchStatus, Launched, ListThreads};
 use crate::jira::{JiraRead, JiraRef, Reason, Resolved, Verdict};
 use crate::jira_connector::Asker;
-use crate::jira_map::{Evidence, JiraMapGraph, MapChild, Problem, Reading, named_blockers, names_only_parent};
+use crate::jira_map::{
+    Blocked, Diagnostic, EdgeVia, Evidence, ExternalBlocker, JiraMapGraph, MapChild, Problem, Reading, blocks_on_links,
+    hides_links, named_blockers, names_only_parent,
+};
 use crate::map_preview::{
     MapEntry, MapInputs, MapPlan, MapPreview, Snapshot, browse, map_preview_of, map_read_in_full, membership,
     outcome as map_child_outcome, plan_map, ticket_ref,
 };
-use crate::map_refresh::{MapRead, root_stale};
+use crate::map_refresh::{MapRead, hold_on, root_stale};
 use crate::store::{Identity, JiraKind, LaunchStage, Link, MapLaunchGuard, MapTell, Pending, PendingLaunch};
 use crate::wf::Wf;
 
@@ -312,6 +316,23 @@ fn steady(g: &JiraMapGraph) -> JiraMapGraph {
         quiet(&mut c.read);
     }
     g
+}
+
+struct Unready {
+    why: String,
+    hidden: Option<JiraRef>,
+}
+
+impl From<String> for Unready {
+    fn from(why: String) -> Self {
+        Unready { why, hidden: None }
+    }
+}
+
+impl From<&str> for Unready {
+    fn from(why: &str) -> Self {
+        Unready { why: why.to_string(), hidden: None }
+    }
 }
 
 pub(crate) struct MapPass {
@@ -1046,11 +1067,21 @@ fn left_child(m: &MapMember, map: &JiraRef, whole: bool, ticket: Option<RunTicke
     })
 }
 
-fn unread_child(run: &FlowRun, m: &MapMember, ticket: Option<RunTicket>) -> RunChild {
+fn unread_child(run: &FlowRun, m: &MapMember, ticket: Option<RunTicket>, holds: &[JiraRef]) -> RunChild {
     held_child(m, ticket).unwrap_or_else(|| match run.state {
         RunState::Done => child_of(m, RUN_DONE, None, "Done in Jira".into()),
         RunState::Cancelled => {
             child_of(m, RUN_SKIPPED, Some("unread"), format!("{NOT_READ}, and a cancelled run is not read again"))
+        }
+        _ if !holds.is_empty() => {
+            let on: Vec<String> = holds.iter().map(|h| h.key.clone()).collect();
+            let why = format!(
+                "{NOT_READ}, and no child of {} starts until Jira reads {} in full: a launch found a link it \
+                 could not read",
+                run.map().map(|r| r.key).unwrap_or_default(),
+                on.join(", ")
+            );
+            RunChild { on, ..child_of(m, RUN_WAITING, None, why) }
         }
         _ => child_of(
             m,
@@ -1059,6 +1090,43 @@ fn unread_child(run: &FlowRun, m: &MapMember, ticket: Option<RunTicket>) -> RunC
             format!("{NOT_READ}; the service reads its map in the background while flow.launch is on"),
         ),
     })
+}
+
+fn block_from_outside(graph: &mut JiraMapGraph, id: &JiraRef, read: &JiraRead) {
+    for key in blocks_on_links(read) {
+        let target = ticket_ref(&JiraRef { site: id.site.clone(), key });
+        let Some(child) = graph
+            .children
+            .iter()
+            .find(|c| MapMember::of(c).id() == target)
+            .map(|c| JiraRef { site: c.site.clone(), key: c.key.clone() })
+        else {
+            continue;
+        };
+        let at = match graph
+            .external
+            .iter()
+            .position(|x| ticket_ref(&JiraRef { site: x.site.clone(), key: x.key.clone() }) == *id)
+        {
+            Some(at) => at,
+            None => {
+                let url = read.url.clone().unwrap_or_else(|| browse(id));
+                graph.external.push(ExternalBlocker {
+                    site: id.site.clone(),
+                    key: read.key.clone(),
+                    url,
+                    blocks: Vec::new(),
+                });
+                graph.external.len() - 1
+            }
+        };
+        let blocks = &mut graph.external[at].blocks;
+        match blocks.iter_mut().find(|b| b.child == child) {
+            Some(b) if !b.via.contains(&EdgeVia::Link) => b.via.push(EdgeVia::Link),
+            Some(_) => {}
+            None => blocks.push(Blocked { child, via: vec![EdgeVia::Link] }),
+        }
+    }
 }
 
 impl Wf {
@@ -1139,16 +1207,21 @@ impl Wf {
 
     pub(crate) fn map_run_view(&self, run: &FlowRun, at: &MapBoard<'_>) -> Option<RunView> {
         let map = run.map()?;
+        let holds = self.map_holds(run);
         let graph = self
             .map_reads
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(&run.seq)
             .map(|(_, g)| g.clone())
-            .or_else(|| self.persisted_map_graph(run));
+            .or_else(|| self.persisted_map_graph(run))
+            .map(|mut g| {
+                hold_on(&mut g.blind, &holds);
+                g
+            });
         let children = match &graph {
             Some(g) => self.map_children(run, &map, g, at),
-            None => run.jira.iter().map(|m| unread_child(run, m, at.ticket(&m.id()))).collect(),
+            None => run.jira.iter().map(|m| unread_child(run, m, at.ticket(&m.id()), &holds)).collect(),
         };
         let watchers = at.tickets.iter().filter(|(id, _)| *id == map).map(|(_, t)| t.clone()).collect();
         let held = |c: &RunChild| c.ticket.as_ref().is_some_and(|t| t.blocked);
@@ -1223,6 +1296,75 @@ impl Wf {
             bail!("a flow run's slots ({slots}) must not exceed maxActiveWork ({active_cap})");
         }
         Ok(slots)
+    }
+
+    pub(crate) async fn recheck_missing(
+        &self,
+        graph: &mut JiraMapGraph,
+        map: &JiraRef,
+        approved: &[JiraRef],
+        asker: Option<Asker<'_>>,
+        deadline: Option<tokio::time::Instant>,
+    ) {
+        let seen: HashSet<JiraRef> = graph
+            .children
+            .iter()
+            .map(|c| MapMember::of(c).id())
+            .chain(graph.diagnostics.iter().filter_map(|d| d.issue.as_ref().map(ticket_ref)))
+            .chain(graph.unsure.iter().map(ticket_ref))
+            .collect();
+        let missing: Vec<(usize, JiraRef)> =
+            approved.iter().filter(|id| !seen.contains(*id)).cloned().enumerate().collect();
+        let mut reads: Vec<(usize, JiraRef, Option<JiraRead>)> = stream::iter(missing)
+            .map(|(at, id)| async move {
+                let url = browse(&id);
+                let read = self.read_jira_for(&url, asker);
+                let read = match deadline {
+                    Some(by) => tokio::time::timeout_at(by, read).await.ok().and_then(Result::ok),
+                    None => read.await.ok(),
+                };
+                (at, id, read)
+            })
+            .buffer_unordered(MAPS_AT_ONCE * 2)
+            .collect()
+            .await;
+        reads.sort_by_key(|(at, ..)| *at);
+        for (_, id, read) in reads {
+            let whole = read
+                .as_ref()
+                .is_some_and(|r| r.verdict == Verdict::Complete && r.gaps.is_empty() && r.ticket.is_some());
+            if let Some(read) = read.as_ref().filter(|_| whole) {
+                block_from_outside(graph, &id, read);
+                continue;
+            }
+            let detail = format!("{} could not be read in full, and this read of {} did not find it", id.key, map.key);
+            graph.diagnostics.push(Diagnostic {
+                kind: Problem::Unreadable,
+                issue: Some(id.clone()),
+                refs: Vec::new(),
+                text: None,
+                detail,
+            });
+            graph.unsure.push(id.clone());
+            graph.blind.push(id.clone());
+            if graph.verdict == Verdict::Complete {
+                graph.verdict = Verdict::Partial;
+            }
+        }
+    }
+
+    pub(crate) fn hold_open_run(&self, graph: &mut JiraMapGraph, map: &JiraRef) -> Result<()> {
+        let runs = self.flow_runs()?;
+        if let Some(run) = runs.iter().find(|r| r.holds() && r.map().as_ref() == Some(map)) {
+            hold_on(&mut graph.blind, &self.map_holds(run));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn approved_jira(&self, map: &JiraRef) -> Result<Vec<JiraRef>> {
+        let runs = self.flow_runs()?;
+        let run = runs.iter().find(|r| r.holds() && r.map().as_ref() == Some(map));
+        Ok(run.map(|r| r.jira.iter().filter(|m| !m.dropped).map(MapMember::id).collect()).unwrap_or_default())
     }
 
     pub(crate) async fn read_map(&self, raw: &str) -> Result<(JiraMapGraph, JiraRef)> {
@@ -2204,9 +2346,12 @@ impl Wf {
         let read_at = tokio::time::Instant::now();
         let read_at_secs = self.clock.now().as_second();
         let open = self.ticketed_now()?;
-        let (graph, map) = self.read_map(raw).await?;
+        let (mut graph, map) = self.read_map(raw).await?;
+        let approved_jira = self.approved_jira(&map)?;
+        self.recheck_missing(&mut graph, &map, &approved_jira, None, None).await;
         read_in_full(&graph, &map)?;
         let held = self.flow_lock.lock().await;
+        self.hold_open_run(&mut graph, &map)?;
         let fingerprint = membership(&map, &graph.children);
         if fingerprint != approved {
             bail!(
@@ -2537,6 +2682,7 @@ impl Wf {
                 read_at,
                 read_at_secs,
                 Some((graph.clone(), open)),
+                &[],
             );
             Some(generation)
         } else {
@@ -2792,11 +2938,21 @@ impl Wf {
         self.config().trackers.outcome(site, &read.key, ticket.status.as_ref())
     }
 
-    async fn still_ready(&self, pass: &MapPass, e: &MapEntry, map: &JiraRef) -> Result<Vec<JiraRef>, String> {
+    async fn still_ready(&self, pass: &MapPass, e: &MapEntry, map: &JiraRef) -> Result<Vec<JiraRef>, Unready> {
         let read = match self.read_jira_for(&e.url, None).await {
             Ok(read) => read,
-            Err(err) => return Err(format!("reading it from Jira before its launch failed: {err:#}")),
+            Err(err) => return Err(format!("reading it from Jira before its launch failed: {err:#}").into()),
         };
+        if hides_links(&read) {
+            return Err(Unready {
+                why: format!(
+                    "Jira did not read {} in full before its launch, so no child of {} starts until a refresh reads \
+                     it in full",
+                    e.key, map.key
+                ),
+                hidden: Some(JiraRef { site: e.site.clone(), key: e.key.clone() }),
+            });
+        }
         if read.verdict != Verdict::Complete {
             return Err("Jira gave no complete answer for it before its launch, so a later pick retries".into());
         }
@@ -2815,14 +2971,23 @@ impl Wf {
             return Err(format!(
                 "{} no longer names {} as its only parent, so a later pick plans it again",
                 e.key, map.key
-            ));
+            )
+            .into());
         }
-        let Some(blockers) = named_blockers(&read) else {
+        let Some(mut blockers) = named_blockers(&read) else {
             return Err(format!(
                 "{} names a blocker it can't resolve to one Jira issue, so a later pick plans it again",
                 e.key
-            ));
+            )
+            .into());
         };
+        let own = ticket_ref(&JiraRef { site: e.site.clone(), key: e.key.clone() });
+        for edge in pass.graph.edges.iter().filter(|x| ticket_ref(&x.child) == own) {
+            let blocker = ticket_ref(&edge.blocker);
+            if !blockers.contains(&blocker) {
+                blockers.push(blocker);
+            }
+        }
         let inside: HashSet<JiraRef> = pass.graph.children.iter().map(|c| MapMember::of(c).id()).collect();
         let mut delivered = Vec::new();
         for blocker in blockers {
@@ -2830,7 +2995,8 @@ impl Wf {
                 return Err(format!(
                     "{} names {}, which is outside {}, so a later pick plans it again",
                     e.key, blocker.key, map.key
-                ));
+                )
+                .into());
             }
             let subtask = pass
                 .graph
@@ -2839,23 +3005,34 @@ impl Wf {
                 .find(|c| MapMember::of(c).id() == blocker)
                 .is_some_and(|c| c.found.contains(&Evidence::Subtask));
             let settled = match self.read_jira_for(&browse(&blocker), None).await {
+                Ok(b) if hides_links(&b) => {
+                    return Err(Unready {
+                        why: format!(
+                            "Jira did not read {} in full before {}'s launch, so no child of {} starts until a \
+                             refresh reads it in full",
+                            blocker.key, e.key, map.key
+                        ),
+                        hidden: Some(blocker.clone()),
+                    });
+                }
                 Ok(b) => self.jira_outcome(&b) == Outcome::Delivered && names_only_parent(&b, map, subtask),
                 Err(_) => false,
             };
             if !settled {
-                return Err(format!("{} waits on {}, so a later pick plans it again", e.key, blocker.key));
+                return Err(format!("{} waits on {}, so a later pick plans it again", e.key, blocker.key).into());
             }
             delivered.push(ticket_ref(&blocker));
         }
         let ticketed = match self.store.open_links_and_pending() {
             Ok((open_links, pending)) => self.ticketed_jira(&open_links, &pending),
-            Err(err) => return Err(format!("listing open tickets before its launch failed: {err:#}")),
+            Err(err) => return Err(format!("listing open tickets before its launch failed: {err:#}").into()),
         };
         if let Some(b) = delivered.iter().find(|b| ticketed.contains(b)) {
             return Err(format!(
                 "{} waits on {} (done in Jira, its ticket still open), so a later pick plans it again",
                 e.key, b.key
-            ));
+            )
+            .into());
         }
         Ok(delivered)
     }
@@ -2918,9 +3095,13 @@ impl Wf {
             }
             let blockers = match self.still_ready(pass, e, &map).await {
                 Ok(blockers) => blockers,
-                Err(why) => {
+                Err(Unready { why, hidden }) => {
                     v["reason"] = json!(why);
                     picked.push(v);
+                    if let Some(hidden) = hidden {
+                        self.hold_map(pass.seq, pass.control_epoch, &hidden);
+                        return Ok(any_failed);
+                    }
                     continue;
                 }
             };

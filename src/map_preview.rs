@@ -9,7 +9,7 @@ use crate::config::{Outcome, TrackersConfig};
 use crate::flow::OPT_IN_RUNNING;
 use crate::flow_git::{TargetPath, clean_exact_repo_path, normalize_repo_path, overlap_paths};
 use crate::flow_run::{RUN_CONFLICT_WHY, RUN_READY, RUN_SKIPPED, RUN_STALLED, RUN_START, RUN_WAITING, STALLED_WHY};
-use crate::jira::{JiraRef, Resolved, Verdict, browse_url, resolve};
+use crate::jira::{Gap, JiraRef, Resolved, Verdict, browse_url, resolve};
 use crate::jira_map::{Diagnostic, JiraMapGraph, MapChild, Problem, Reading};
 use crate::map_run::MapMember;
 use crate::store::{Link, Pending};
@@ -292,6 +292,7 @@ impl<'a> Index<'a> {
         };
         for b in self.blockers.get(&id).map(Vec::as_slice).unwrap_or_default() {
             match self.members.get(b).map(|m| outcome(m, inputs.trackers)) {
+                Some(Outcome::Delivered) if self.problem(b, Problem::ContradictoryParents).is_some() => open.push(b),
                 Some(Outcome::Delivered) if !inputs.ticketed.contains(&ticket_ref(b)) => {}
                 Some(Outcome::Delivered) => closing.push(b),
                 Some(Outcome::Dropped) => dropped_jira.push(b),
@@ -333,6 +334,25 @@ impl<'a> Index<'a> {
             .collect();
         let on = self.names(open.iter().chain(&closing).copied());
         Some(entry(c, RUN_WAITING, None, on, format!("Waits on {}", waits.join(", "))))
+    }
+
+    fn hold(&self, c: &MapChild, blind: &[JiraRef]) -> MapEntry {
+        let map = &self.map_for(&id_of(c));
+        let on = self.names(blind);
+        let why = if on.is_empty() {
+            format!(
+                "Waits for a full read of {map}: it found more candidate children than it reads, and a link only an \
+                 unread one shows could block this child, so no child of {map} starts until Jira answers in full"
+            )
+        } else {
+            let (them, show) = if on.len() == 1 { ("it", "shows") } else { ("one of them", "show") };
+            format!(
+                "Waits until Jira reads {} in full: a link only {them} {show} could block this child, so no child of \
+                 {map} starts before then",
+                on.join(", ")
+            )
+        };
+        entry(c, RUN_WAITING, None, on, why)
     }
 
     fn excluded(&self) -> Vec<MapEntry> {
@@ -398,11 +418,16 @@ fn touched(c: &MapChild) -> BTreeSet<TargetPath> {
 
 pub(crate) fn plan_map(graph: &JiraMapGraph, inputs: MapInputs<'_>) -> MapPlan {
     let index = Index::new(graph);
+    let blind = &graph.blind;
+    let cut = Gap::truncated("candidates");
+    let hidden =
+        !blind.is_empty() || graph.gaps.contains(&cut) || graph.search.as_ref().is_some_and(|s| s.gaps.contains(&cut));
     let (mut wait, mut skipped, mut ready) = (Vec::new(), Vec::new(), Vec::new());
     for c in &graph.children {
         match index.held(c, &inputs) {
             Some(e) if e.status == RUN_WAITING => wait.push(e),
             Some(e) => skipped.push(e),
+            None if hidden => wait.push(index.hold(c, blind)),
             None => ready.push(c),
         }
     }
@@ -474,8 +499,11 @@ impl Wf {
             },
             (None, true) => (None, self.projects().await.unwrap_or_default()),
         };
-        let (graph, map) = self.read_map(raw).await?;
+        let (mut graph, map) = self.read_map(raw).await?;
+        let approved = self.approved_jira(&map)?;
+        self.recheck_missing(&mut graph, &map, &approved, None, None).await;
         let _pick = self.flow_lock.lock().await;
+        self.hold_open_run(&mut graph, &map)?;
         let runs = self.flow_runs()?;
         let own = runs.iter().find(|r| r.holds() && r.map().as_ref() == Some(&map));
         if let (Some(run), Some(req_proj)) = (own, selected_project.as_deref())
