@@ -169,6 +169,12 @@ class SplitPlanTests(unittest.TestCase):
         self.assertIn("keep it out of issue and PR comments", launch)
         self.assertLess(launch.index("wf.picked"), launch.index("wf.split.launched"))
 
+    def test_a_launch_passes_the_planned_model_and_one_outside_the_split_still_reports(self):
+        launch = " ".join(section(self.ticket, "## 3. Launch a worker").split())
+        self.assertIn("otherwise this ticket's own selection, read with `t3_thread_configure`", launch)
+        self.assertIn("ticket with no plan skip items 6 to 8", launch)
+        self.assertIn("send one line up with `wf.send({ kind: \"note\", body })` naming the worker's verified model", launch)
+
     def test_the_skills_name_calls_the_service_offers(self):
         for name in ('"wf.split"', '"wf.split.launched"'):
             self.assertIn(name, self.catalog)

@@ -704,7 +704,7 @@ describe("Inspector drawer", () => {
         },
       ],
     });
-    const tree = [ticket(12, { status: "running", plan: { id: "p7", at: plan.at, prs: 2, launches: 0 } })];
+    const tree = [ticket(12, { status: "running", plan: { id: "p7", at: plan.at, prs: 2, launches: 0, rev: 0 } })];
     const { user, api, emit } = await mount({ tree }, { openers: [[{ kind: "ticket", key: "th-12", worker: null }, "open"]] });
     vi.mocked(api.plan).mockResolvedValueOnce(plan).mockResolvedValueOnce(launched);
     await user.click(screen.getByRole("button", { name: "open" }));
@@ -713,7 +713,7 @@ describe("Inspector drawer", () => {
     expect(api.plan).toHaveBeenCalledWith("p7");
     expect(within(sec).getByRole("list", { name: "PRs in merge order" }).children).toHaveLength(2);
     expect(sec).not.toHaveTextContent("Launched");
-    await emit(boardState({ rev: 2, tree: [ticket(12, { status: "running", plan: { id: "p7", at: plan.at, prs: 2, launches: 1 } })] }));
+    await emit(boardState({ rev: 2, tree: [ticket(12, { status: "running", plan: { id: "p7", at: plan.at, prs: 2, launches: 1, rev: 1 } })] }));
     await settle();
     expect(api.plan).toHaveBeenCalledTimes(2);
     const pr1 = within(sec).getByRole("list", { name: "PRs in merge order" }).children[0] as HTMLElement;
@@ -722,12 +722,24 @@ describe("Inspector drawer", () => {
     expect(within(pr1).getByRole("link", { name: "Open the PR 1 worker thread" })).toHaveAttribute("href", "https://t3.example/thread/th-w1");
     const fixed = splitPlan({ launches: [{ ...launched.launches[0]!, at: "2026-12-01T10:09:00Z", instance: "claude", differences: [], notes: ["first reported at 2026-12-01 03:05 as opus, effort high on `claude-2`"] }] });
     vi.mocked(api.plan).mockResolvedValueOnce(fixed);
-    await emit(boardState({ rev: 3, tree: [ticket(12, { status: "running", plan: { id: "p7", at: plan.at, prs: 2, launches: 1, updated: "2026-12-01T10:09:00Z" } })] }));
+    await emit(boardState({ rev: 3, tree: [ticket(12, { status: "running", plan: { id: "p7", at: plan.at, prs: 2, launches: 1, rev: 2 } })] }));
     await settle();
     expect(api.plan).toHaveBeenCalledTimes(3);
     const again = within(sec).getByRole("list", { name: "PRs in merge order" }).children[0] as HTMLElement;
     expect(again).not.toHaveTextContent("Differs from the plan");
     expect(again).toHaveTextContent("first reported at 2026-12-01 03:05 as opus, effort high on claude-2");
+  });
+
+  it("shows a relayed card's plan on a ticket that has no plan of its own", async () => {
+    const plan = splitPlan();
+    const gate = card({ ticket: "th-12", text: "Approve the split?", options: ["approve"], plan });
+    const { user, api } = await mount({ tree: [ticket(12, { status: "waiting" })], cards: [gate] }, { openers: [[{ kind: "ticket", key: "th-12", worker: null }, "open"]] });
+    await user.click(screen.getByRole("button", { name: "open" }));
+    await settle();
+    const sec = within(drawer()).getByRole("region", { name: /Split plan/ });
+    expect(api.plan).not.toHaveBeenCalled();
+    expect(sec).not.toHaveTextContent("newer plan");
+    expect(within(sec).getByRole("list", { name: "PRs in merge order" }).children).toHaveLength(2);
   });
 
   it("shows the plan the ticket's open card asks about, not a newer one", async () => {

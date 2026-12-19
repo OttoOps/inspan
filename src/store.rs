@@ -152,7 +152,7 @@ CREATE TABLE IF NOT EXISTS split_plans (
   seq INTEGER PRIMARY KEY AUTOINCREMENT, ticket TEXT NOT NULL, at TEXT NOT NULL, data TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS split_plans_ticket ON split_plans (ticket, seq);
 CREATE TABLE IF NOT EXISTS ticket_launches (
-  seq INTEGER PRIMARY KEY AUTOINCREMENT, thread TEXT NOT NULL UNIQUE, data TEXT NOT NULL);
+  seq INTEGER PRIMARY KEY AUTOINCREMENT, launch TEXT NOT NULL UNIQUE, data TEXT NOT NULL);
 "#;
 
 fn ensure_not_joined(c: &Connection, parent: &str, label: &str) -> Result<()> {
@@ -6339,25 +6339,27 @@ impl Store {
         })
     }
 
-    pub fn ticket_launch_put(&self, thread: &str, data: &Value) -> Result<()> {
+    pub fn ticket_launch_put(&self, launch: &str, data: &Value) -> Result<()> {
         let data = serde_json::to_string(data)?;
         self.with(|c| {
             c.execute(
-                "INSERT INTO ticket_launches (thread, data) VALUES (?1, ?2) \
-                 ON CONFLICT (thread) DO UPDATE SET data = excluded.data",
-                params![thread, data],
+                "INSERT INTO ticket_launches (launch, data) VALUES (?1, ?2) \
+                 ON CONFLICT (launch) DO UPDATE SET data = excluded.data",
+                params![launch, data],
             )?;
             c.execute(
-                "DELETE FROM ticket_launches WHERE seq <= (SELECT MAX(seq) FROM ticket_launches) - ?1",
+                "DELETE FROM ticket_launches WHERE seq <= (SELECT MAX(seq) FROM ticket_launches) - ?1 \
+                 AND launch NOT IN (SELECT json_extract(data, '$.launchId') FROM links \
+                 WHERE closed = 0 AND json_extract(data, '$.launchId') IS NOT NULL)",
                 [KEEP_SPLIT_PLANS],
             )?;
             Ok(())
         })
     }
 
-    pub fn ticket_launch_get(&self, thread: &str) -> Result<Option<Value>> {
+    pub fn ticket_launch_get(&self, launch: &str) -> Result<Option<Value>> {
         let raw: Option<String> = self.with(|c| {
-            c.query_row("SELECT data FROM ticket_launches WHERE thread = ?1", [thread], |r| r.get(0)).optional()
+            c.query_row("SELECT data FROM ticket_launches WHERE launch = ?1", [launch], |r| r.get(0)).optional()
         })?;
         raw.map(|d| Ok(serde_json::from_str(&d)?)).transpose()
     }
@@ -9323,10 +9325,10 @@ mod tests {
         }
         assert!(store.split_plan_get(kept).unwrap().is_some(), "an open ticket's plan stays");
         assert!(store.split_plan_get(gone).unwrap().is_none(), "a closed ticket's old plan goes");
-        store.ticket_launch_put("t:open", &serde_json::json!({"source": "board"})).unwrap();
-        store.ticket_launch_put("t:open", &serde_json::json!({"source": "launch"})).unwrap();
-        assert_eq!(store.ticket_launch_get("t:open").unwrap(), Some(serde_json::json!({"source": "launch"})));
-        assert_eq!(store.ticket_launch_get("t:none").unwrap(), None);
+        store.ticket_launch_put("launch-1", &serde_json::json!({"source": "board"})).unwrap();
+        store.ticket_launch_put("launch-1", &serde_json::json!({"source": "launch"})).unwrap();
+        assert_eq!(store.ticket_launch_get("launch-1").unwrap(), Some(serde_json::json!({"source": "launch"})));
+        assert_eq!(store.ticket_launch_get("launch-2").unwrap(), None);
     }
 
     #[test]
