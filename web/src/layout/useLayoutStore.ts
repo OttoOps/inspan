@@ -315,6 +315,7 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
       }
       if (mounted) markActive(id);
       writeKept(storage, spare, bucket, id, layout, null);
+      if (chosen !== id) writeKept(storage, spare, bucket, chosen, null, null);
       if (queue.writes(bucket) === submitted) {
         if (mounted) {
           own.current = null;

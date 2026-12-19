@@ -172,6 +172,19 @@ describe("Needs you in Glance", () => {
     expect(tiles()).toEqual(["c2"]);
     expect(screen.getByRole("button", { name: "Show 1 new in Needs you" })).toBeInTheDocument();
   });
+
+  it("keeps the top ask in place when a snoozed blocker wakes under the pointer, and leads with it once the pointer leaves", async () => {
+    const blocker = card({ id: "b9", label: "widgets#39", ticket: "th-39", token: "tok-b9", kind: "blocker", text: "Fix widgets#39?", ask: "Fix widgets#39?", handle: "m-b9", options: ["retry", "skip"], at: "2026-12-01T09:00:00Z" });
+    const { emit } = await mount(boardState({ cards: [due(2), due(3), { ...blocker, snoozedUntil: new Date(NOW + HOUR).toISOString() }] }));
+    expect(tiles()).toEqual(["c2"]);
+    const list = document.querySelector(".nc-list")!;
+    fireEvent.pointerEnter(list);
+    await emit(boardState({ rev: 2, cards: [due(2), due(3), blocker] }));
+    expect(tiles()).toEqual(["c2"]);
+    fireEvent.pointerLeave(list);
+    await wait(2000);
+    expect(tiles()[0]).toBe("b9");
+  });
 });
 
 describe("glanceSay", () => {

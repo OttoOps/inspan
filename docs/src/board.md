@@ -1535,6 +1535,8 @@ over the panes:
   built-in's name shows as, for example, "Glance (saved)".
 - **Save preset** saves the current arrangement under a name of up to 60
   characters. Saving under a name you already used replaces that preset.
+  The changes you saved move to the saved preset, so the preset you started
+  from comes back with its own arrangement when you pick it again.
 - **Reset** puts the current preset's own arrangement back and forgets the
   changes kept for it.
 - The pane buttons show or hide each Dispatch pane, and the board always
