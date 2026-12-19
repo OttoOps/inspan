@@ -5,9 +5,11 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 use zip::ZipArchive;
 
+mod limits;
+use limits::Limit;
+pub use limits::{MAX_RATIO, MAX_UNCOMPRESSED};
+
 pub const MAX_ENTRIES: usize = 5_000;
-pub const MAX_UNCOMPRESSED: u64 = 100 * 1024 * 1024;
-pub const MAX_RATIO: u64 = 200;
 pub const MAX_FILE: u64 = 256 * 1024;
 pub const MAX_THEMES: usize = 40;
 pub const MAX_INCLUDE_DEPTH: usize = 8;
@@ -102,14 +104,15 @@ impl<'a> Vsix<'a> {
         for i in 0..zip.len() {
             let entry = zip.by_index_raw(i).map_err(|e| format!("the VSIX entry {i} cannot be read: {e}"))?;
             let name = entry.name().map_err(|e| format!("the VSIX entry {i} has an unreadable name: {e}"))?.to_string();
-            let (size, packed) = (entry.size(), entry.compressed_size());
-            total = total.saturating_add(size);
-            if total > MAX_UNCOMPRESSED {
-                return Err(format!("the VSIX unpacks to over {} MiB", MAX_UNCOMPRESSED / (1024 * 1024)));
-            }
-            if size > packed.saturating_mul(MAX_RATIO) {
-                return Err(format!("the VSIX entry {name} compresses over the ratio limit of {MAX_RATIO}"));
-            }
+            total = match limits::add_entry(total, entry.size(), entry.compressed_size()) {
+                Ok(next) => next,
+                Err(Limit::Uncompressed) => {
+                    return Err(format!("the VSIX unpacks to over {} MiB", MAX_UNCOMPRESSED / (1024 * 1024)));
+                }
+                Err(Limit::Ratio) => {
+                    return Err(format!("the VSIX entry {name} compresses over the ratio limit of {MAX_RATIO}"));
+                }
+            };
             if names.insert(name.clone(), i).is_some() {
                 return Err(format!("the VSIX holds {name} twice"));
             }
@@ -387,7 +390,7 @@ mod tests {
         zip.finish().unwrap().into_inner()
     }
 
-    fn declare_size(zip: &mut [u8], size: u32) {
+    fn declare_first_size(zip: &mut [u8], size: u32) {
         for (sig, at) in [(b"PK\x03\x04", 22), (b"PK\x01\x02", 24)] {
             let start = zip.windows(4).position(|w| w == sig).unwrap();
             zip[start + at..start + at + 4].copy_from_slice(&size.to_le_bytes());
@@ -395,9 +398,26 @@ mod tests {
     }
 
     #[test]
+    fn the_archive_limit_counts_the_last_byte_across_entries() {
+        use std::io::Write;
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        zip.start_file("first", stored).unwrap();
+        zip.write_all(&vec![0; 512 * 1024]).unwrap();
+        zip.start_file("last", stored).unwrap();
+        zip.write_all(b"x").unwrap();
+        let mut bytes = zip.finish().unwrap().into_inner();
+
+        declare_first_size(&mut bytes, 100 * 1024 * 1024 - 1);
+        Vsix::open(&bytes).unwrap();
+        declare_first_size(&mut bytes, 100 * 1024 * 1024);
+        assert_eq!(Vsix::open(&bytes).err().unwrap(), "the VSIX unpacks to over 100 MiB");
+    }
+
+    #[test]
     fn an_entry_that_inflates_past_its_declared_size_is_refused() {
         let mut zip = zip_of("extension/package.json", &vec![b' '; 4 * 1024 * 1024]);
-        declare_size(&mut zip, 100);
+        declare_first_size(&mut zip, 100);
         let mut vsix = Vsix::open(&zip).unwrap();
         let err = vsix.read("extension/package.json").unwrap_err();
         assert!(err.contains("larger than its declared uncompressed size"), "{err}");
