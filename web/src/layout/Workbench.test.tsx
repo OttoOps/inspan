@@ -485,11 +485,13 @@ describe("Edit Layout", () => {
   });
 
   it("tells a saved preset named like a built-in apart from the built-in", async () => {
-    const saved = { id: "glance-ab12c", name: "Glance", builtin: false, bucket: null, layout: null, updatedAt: "2026-12-01T00:00:00Z" };
-    renderWorkbench({ editing: true, layouts: { list: vi.fn(async () => boardLayouts({ presets: [...boardLayouts().presets, saved] })) } });
-    const presets = screen.getByLabelText("Presets");
-    await waitFor(() => expect(within(presets).getByRole("option", { name: "Glance (saved)" })).toHaveValue("glance-ab12c"));
-    expect(within(presets).getByRole("option", { name: "Glance" })).toHaveValue("glance");
+    const saved = (id: string, name: string) => ({ id, name, builtin: false, bucket: null, layout: null, updatedAt: "2026-12-01T00:00:00Z" });
+    const presets = [...boardLayouts().presets, saved("glance-ab12c", "Glance"), saved("later-x1y2z", "Glance (saved)")];
+    renderWorkbench({ editing: true, layouts: { list: vi.fn(async () => boardLayouts({ presets })) } });
+    const picker = screen.getByLabelText("Presets");
+    await waitFor(() => expect(within(picker).getByRole("option", { name: "Glance (saved) (saved)" })).toHaveValue("glance-ab12c"));
+    expect(within(picker).getByRole("option", { name: "Glance (saved)" })).toHaveValue("later-x1y2z");
+    expect(within(picker).getByRole("option", { name: "Glance" })).toHaveValue("glance");
   });
 
   it("saves a named preset with the current layout and follows it", async () => {

@@ -166,7 +166,7 @@ function keptKey(bucket: Bucket, preset: string): string {
 export function readKept(storage: PrefStorage | null, spare: Map<string, string>, bucket: Bucket, preset: string, base: JsonValue | null): JsonValue | null {
   const key = keptKey(bucket, preset);
   try {
-    const raw = spare.get(key) ?? storage?.getItem(key);
+    const raw = spare.has(key) ? spare.get(key) : storage?.getItem(key);
     if (!raw) return null;
     const value: unknown = JSON.parse(raw);
     if (!isObject(value) || value.base !== stableKey(base) || !isObject(value.layout)) return null;
@@ -185,7 +185,7 @@ export function writeKept(storage: PrefStorage | null, spare: Map<string, string
     else if (storage) storage.setItem(key, value);
     else spare.set(key, value);
   } catch {
-    if (value !== null) spare.set(key, value);
+    spare.set(key, value ?? "");
   }
 }
 

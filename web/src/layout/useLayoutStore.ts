@@ -151,6 +151,7 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
         }
         const preset = loaded ? null : ((source.layout === null ? builtin(source.preset) : null) ?? fallback);
         fitter.current = null;
+        paused.current = null;
         if (loaded && doc) {
           const hidden = new Set(doc.inspan.hidden);
           for (const id of baseIds) if (!hidden.has(id) && !dock.getPanel(id)) controller.show(id);
@@ -339,13 +340,17 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
     [controller, persist],
   );
 
-  const presets = useMemo<PresetChoice[]>(
-    () => [
-      ...builtins.map((b) => ({ id: b.id, name: b.name, builtin: true })),
-      ...custom.map((p) => ({ id: p.id, name: builtins.some((b) => b.name.toLowerCase() === p.name.toLowerCase()) ? `${p.name} (saved)` : p.name, builtin: false })),
-    ],
-    [builtins, custom],
-  );
+  const presets = useMemo<PresetChoice[]>(() => {
+    const taken = new Set([...builtins, ...custom].map((p) => p.name.toLowerCase()));
+    const label = (name: string) => {
+      if (!builtins.some((b) => b.name.toLowerCase() === name.toLowerCase())) return name;
+      let out = `${name} (saved)`;
+      while (taken.has(out.toLowerCase())) out = `${out} (saved)`;
+      taken.add(out.toLowerCase());
+      return out;
+    };
+    return [...builtins.map((b) => ({ id: b.id, name: b.name, builtin: true })), ...custom.map((p) => ({ id: p.id, name: label(p.name), builtin: false }))];
+  }, [builtins, custom]);
 
   return {
     onReady,

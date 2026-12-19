@@ -1875,11 +1875,14 @@ impl Store {
             .optional()
             .map(|r| r.is_some())
         };
-        for (id, _) in BUILTIN_PRESETS.iter().filter(|(id, _)| !seen.contains(id)) {
+        for (id, _) in BUILTIN_PRESETS {
             let custom = tx
                 .query_row("SELECT 1 FROM board_layouts WHERE kind = 'preset' AND id = ?1", [id], |_| Ok(()))
                 .optional()?
                 .is_some();
+            if !custom && seen.contains(id) {
+                continue;
+            }
             let to = if custom {
                 let mut to = format!("preset-{id}");
                 let mut n = 1;
@@ -10336,6 +10339,18 @@ mod tests {
         put_layout(&store, "bucket", "desktop", r#"{"version":1,"preset":"glance"}"#);
         Store::init_schema(&store.lock()).unwrap();
         assert!(desktop().contains(r#""preset":"glance""#));
+    }
+
+    #[test]
+    fn a_custom_preset_an_older_build_saved_under_a_built_in_id_is_moved_on_every_open() {
+        let store = Store::open_memory().unwrap();
+        put_layout(&store, "preset", "glance", r#"{"version":1,"name":"Mine","layout":{}}"#);
+        put_layout(&store, "bucket", "desktop", r#"{"version":1,"preset":"glance"}"#);
+        Store::init_schema(&store.lock()).unwrap();
+        let rows = layout_rows(&store);
+        assert!(rows.iter().any(|r| r.0 == "preset" && r.1 == "preset-glance" && r.2.contains("Mine")));
+        assert!(rows.iter().any(|r| r.1 == "desktop" && r.2.contains(r#""preset":"preset-glance""#)));
+        assert!(!rows.iter().any(|r| r.0 == "preset" && r.1 == "glance"));
     }
 
     #[test]
