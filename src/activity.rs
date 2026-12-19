@@ -141,6 +141,7 @@ struct ActivityState {
     queue: BTreeSet<ActivityJob>,
     scanning: bool,
     alias_rescan: bool,
+    rendered: Option<jiff::civil::Date>,
     /// Monotonic generation incremented on every effective activity spec change (prevents ABA).
     spec_gen: u64,
     metrics: ActivityMetrics,
@@ -240,6 +241,7 @@ impl ActivityRunner {
         state.queue.clear();
         state.scanning = false;
         state.alias_rescan = false;
+        state.rendered = None;
     }
 
     pub(crate) fn apply_config_change(&self, prev: &Config, next: &Config, publish: impl FnOnce()) -> bool {
@@ -825,6 +827,11 @@ impl Wf {
     }
 
     fn resolved_key(&self, spec: &ActivitySpec) -> Option<DecisionKey> {
+        self.resolve(spec).map(|(key, _)| key)
+    }
+
+    fn resolve(&self, spec: &ActivitySpec) -> Option<(DecisionKey, Option<jiff::civil::Date>)> {
+        let mut day = None;
         let mut weights = None;
         let mut rubric = spec.rubric.clone();
         let model = match spec.provider {
@@ -837,16 +844,30 @@ impl Wf {
                 }
             }
             DecisionProvider::Unridden => {
-                let launch = self.unridden()?.launch_spec()?;
+                let manager = self.unridden()?;
+                let launch = manager.launch_spec()?;
                 if let Some(prepared) = spec.prepared.as_ref().and_then(|cfg| launch.prepared(cfg)) {
-                    rubric = prepared.version(&rubric, prepared.day());
+                    let today = manager.render_day();
+                    rubric = prepared.version(&rubric, today);
+                    day = Some(today);
                 }
                 let installed = launch.installed;
                 weights = Some(installed.weights);
                 installed.api_model
             }
         };
-        Some(DecisionKey { provider: spec.provider.as_str().into(), model, weights, rubric })
+        Some((DecisionKey { provider: spec.provider.as_str().into(), model, weights, rubric }, day))
+    }
+
+    fn render_day(&self) -> jiff::civil::Date {
+        self.unridden().map_or_else(|| crate::unridden_run::render_day(|| None), |manager| manager.render_day())
+    }
+
+    fn roll_activity_day(self: &Arc<Self>) {
+        let mut state = self.activity.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if state.rendered.is_some_and(|day| day != self.render_day()) {
+            self.start_activity_scan(&mut state, false);
+        }
     }
 
     pub(crate) async fn activity_attempt(
@@ -894,6 +915,7 @@ impl Wf {
             {
                 continue;
             }
+            self.roll_activity_day();
             let Ok(notes) = self.store.activity_since(after) else { continue };
             let Some(&newest) = notes.first() else { continue };
             let mut state = self.activity.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -934,7 +956,9 @@ impl Wf {
         state.scanning = true;
         let wf = self.clone();
         tokio::spawn(async move {
-            let key = wf.active_activity_cache_key();
+            let resolved = configured_spec(&wf.config(), RUBRIC).and_then(|spec| wf.resolve(&spec));
+            let day = resolved.as_ref().and_then(|(_, day)| *day);
+            let key = resolved.map(|(key, _)| key.cache_key());
             let result = wf.store.missing_activity(key.as_deref());
             let mut state = wf.activity.inner.lock().unwrap_or_else(|e| e.into_inner());
             if state.spec_gen != generation {
@@ -943,6 +967,7 @@ impl Wf {
             state.scanning = false;
             match result {
                 Ok(seqs) => {
+                    state.rendered = day;
                     for seq in seqs {
                         state.enqueue(seq, RUBRIC, pin_alias);
                     }
@@ -958,6 +983,14 @@ impl Wf {
 
     pub(crate) fn maybe_classify_activity(&self, handle: &str) {
         self.enqueue_activity(handle, RUBRIC);
+    }
+
+    #[cfg(any(test, feature = "test-faults"))]
+    pub fn follow_activity_for_test(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
+        let after = self.store.latest_message_seq().unwrap_or_default();
+        self.backfill_activity();
+        let wf = self.clone();
+        tokio::spawn(async move { wf.follow_local_activity(after).await })
     }
 
     #[cfg(any(test, feature = "test-faults"))]
@@ -984,11 +1017,15 @@ impl Wf {
             && let Some(job) = state.queue.pop_last()
         {
             state.in_flight.insert(job);
+            let day = state.rendered.map(|_| self.render_day());
             let wf = self.clone();
             tokio::spawn(async move {
                 wf.process_activity_job(job).await;
                 let mut state = wf.activity.inner.lock().unwrap_or_else(|e| e.into_inner());
                 state.in_flight.remove(&job);
+                if day.is_some_and(|day| day != wf.render_day()) && job.spec_gen == state.spec_gen {
+                    state.enqueue(job.seq, job.rubric, job.pin_alias);
+                }
                 wf.start_activity_workers(&mut state);
             });
         }

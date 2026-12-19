@@ -930,6 +930,111 @@ mod linked {
         f.manager.shutdown_worker().await;
     }
 
+    fn label(f: &Fixture, handle: &str) -> Value {
+        f.h.app.wf.feed(50).unwrap().into_iter().find(|m| m["handle"] == handle).unwrap()["activity"].clone()
+    }
+
+    async fn until_calls(f: &Fixture, n: u64) {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while f.h.app.wf.api_usage("unridden", None).unwrap().calls < n {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        f.h.app.wf.wait_activity_idle().await;
+    }
+
+    #[tokio::test]
+    async fn prepared_activity_relabels_quiet_notes_once_after_the_render_day_turns() {
+        let (l, dir) = prepared_local().await;
+        let f = &l.f;
+        let wf = &f.h.app.wf;
+        ready(&l).await;
+        let handle =
+            f.h.app.store.msg_new("t1", "board", "note", "Running tests before midnight", crate::common::T0).unwrap();
+        let tailer = wf.follow_activity_for_test();
+        until_calls(f, 1).await;
+        assert_eq!(label(f, &handle), "testing");
+        tokio::time::sleep(Duration::from_millis(2500)).await;
+        wf.wait_activity_idle().await;
+        assert_eq!(wf.api_usage("unridden", None).unwrap().calls, 1);
+
+        std::fs::write(dir.join("day-shift"), "1").unwrap();
+        until_calls(f, 2).await;
+        assert_eq!(label(f, &handle), "testing");
+        let usage = wf.api_usage("unridden", None).unwrap();
+        assert_eq!(usage.rubrics.len(), 2);
+        assert!(usage.rubrics.keys().all(|r| r.starts_with("activity-p1-")));
+        tokio::time::sleep(Duration::from_millis(2500)).await;
+        wf.wait_activity_idle().await;
+        assert_eq!(wf.api_usage("unridden", None).unwrap().calls, 2);
+        tailer.abort();
+        l.no_hosted_request();
+        f.manager.shutdown_worker().await;
+    }
+
+    #[tokio::test]
+    async fn prepared_activity_retries_a_rollover_scan_that_failed() {
+        let (l, dir) = prepared_local().await;
+        let f = &l.f;
+        let wf = &f.h.app.wf;
+        ready(&l).await;
+        let handle =
+            f.h.app.store.msg_new("t1", "board", "note", "Running tests before a bad read", crate::common::T0).unwrap();
+        let tailer = wf.follow_activity_for_test();
+        until_calls(f, 1).await;
+        let db = rusqlite::Connection::open(f.h.app.store.path()).unwrap();
+        db.execute_batch("ALTER TABLE activity_labels RENAME TO activity_labels_hidden").unwrap();
+        let errors = wf.activity_metrics().errors;
+        std::fs::write(dir.join("day-shift"), "1").unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while wf.activity_metrics().errors == errors {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        db.execute_batch("ALTER TABLE activity_labels_hidden RENAME TO activity_labels").unwrap();
+        until_calls(f, 2).await;
+        assert_eq!(label(f, &handle), "testing");
+        tailer.abort();
+        l.no_hosted_request();
+        f.manager.shutdown_worker().await;
+    }
+
+    #[tokio::test]
+    async fn prepared_activity_requeues_a_call_that_crosses_the_render_day() {
+        let (l, dir) = prepared_local().await;
+        let f = &l.f;
+        let wf = &f.h.app.wf;
+        ready(&l).await;
+        let tailer = wf.follow_activity_for_test();
+        wf.wait_activity_idle().await;
+        let file = dir.join("control.json");
+        std::fs::write(&file, r#"{"delay":1500}"#).unwrap();
+        let count = native_events(&dir).len();
+        let handle = enqueue(f, "Running tests across midnight");
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while native_events(&dir).len() <= count {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        std::fs::write(dir.join("day-shift"), "1").unwrap();
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+        std::fs::remove_file(&file).unwrap();
+        until_calls(f, 2).await;
+        let usage = wf.api_usage("unridden", None).unwrap();
+        assert_eq!(usage.outcomes.get("stale"), Some(&1));
+        assert_eq!(usage.outcomes.get("ok"), Some(&1));
+        assert_eq!(label(f, &handle), "testing");
+        tailer.abort();
+        l.no_hosted_request();
+        f.manager.shutdown_worker().await;
+    }
+
     #[tokio::test]
     async fn dropping_an_activity_call_does_not_publish_the_note_or_wedge_the_worker() {
         let (l, dir) = prepared_local().await;
