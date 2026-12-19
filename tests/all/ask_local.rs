@@ -200,6 +200,36 @@ async fn failing_checks_come_from_the_forge_read_and_keep_their_own_age_when_a_r
 }
 
 #[tokio::test]
+async fn checks_read_for_an_older_head_count_as_unknown_once_a_new_head_is_reported() {
+    use inspan::fake::{check_run, github_pr};
+    const HEAD: &str = "1111111111111111111111111111111111111111";
+    const NEXT: &str = "2222222222222222222222222222222222222222";
+    let replies = vec![classified("failing_checks", "board", 0.97), classified("failing_checks", "board", 0.97)];
+    let (h, _mock) = board(true, None, replies).await;
+    h.fake.put(inspan::fake::thread("mcp:solo", "idle", &crate::common::at(0)));
+    let code = "async () => wf.issue({ url: 'https://github.com/acme/widgets/issues/41', title: 'Fix the grader' })";
+    h.exec_as("mcp:solo", code).await;
+    h.github.set_pr("acme/widgets", 7, github_pr(HEAD, "CLEAN", false));
+    h.github.set_checks("acme/widgets", 7, json!([check_run("test", "SUCCESS")]));
+    h.wf("mcp:solo", "pr", json!({"event": "opened", "repo": "acme/widgets", "pr": 7, "head": HEAD})).await;
+    h.clock.set(&crate::common::at(1));
+    h.app.wf.board_tick().await.unwrap();
+    h.app.wf.reconcile().await.unwrap();
+    let read = h.app.wf.ask("Which PRs have failing checks?").await.unwrap();
+    assert!(read["answer"].as_str().unwrap().starts_with("No open pull request has failing checks."), "{read}");
+
+    h.wf("mcp:solo", "pr", json!({"event": "updated", "repo": "acme/widgets", "pr": 7, "head": NEXT})).await;
+    let moved = h.app.wf.ask("Which PRs have failing checks?").await.unwrap();
+
+    assert_eq!(
+        moved["answer"],
+        "No failing checks were seen.\n\
+         Check results are unknown for [[pr:acme/widgets#7]]: Inspan can't say whether it has failing checks.\n\
+         This follows the board's check state, which can leave out optional checks."
+    );
+}
+
+#[tokio::test]
 async fn unsupported_uncertain_failed_or_unresolved_asks_fall_back_once() {
     let cases: Vec<(&str, Reply, usize)> = vec![
         ("Who opened the most PRs this week?", classified("other", "board", 0.99), 1),
@@ -220,6 +250,7 @@ async fn unsupported_uncertain_failed_or_unresolved_asks_fall_back_once() {
         ("What needs me outside widgets?", classified("needs_me", "named", 0.95), 1),
         ("What needs me in widgets or sprockets?", classified("needs_me", "named", 0.95), 1),
         ("Which PRs have failing checks? Can you run them again?", classified("failing_checks", "board", 0.99), 0),
+        ("Which PRs have failing checks? Open an issue.", classified("failing_checks", "board", 0.99), 0),
     ];
     for (question, reply, requests) in cases {
         let (h, mock) = board(true, None, vec![reply]).await;

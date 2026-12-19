@@ -1653,8 +1653,8 @@ board's own data, with no T3 thread:
 
 - what needs you: the open decision cards, with a count of snoozed ones. A
   ticket that watches its epic's flow run, with no open card, is listed as
-  watching its run and never as waiting on you, and a paused one as paused
-  while its run goes on.
+  watching its run and never as waiting on you, and a paused one as paused.
+  The answer doesn't say whether the run itself is paused.
 - which pull requests have failing checks: the open pull requests of open
   tickets, their workers and standalone pull requests whose checks failed at
   the last successful read. Checks means the board's check state, which can
