@@ -6,7 +6,7 @@ use serde_json::{Map, Value};
 
 use crate::t3::BoxFut;
 use crate::typesafe::{Answer, Ask, NoulCriteria, Question, TypesafeConfig, TypesafeError};
-use crate::unridden_run::UnriddenRunConfig;
+use crate::unridden_run::{UnriddenRunConfig, WorkerUse};
 use crate::usage::DecisionKey;
 use crate::wf::Wf;
 
@@ -191,12 +191,42 @@ impl std::fmt::Display for DecideError {
 
 impl std::error::Error for DecideError {}
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FixedRubric {
+    Activity,
+    Ask,
+}
+
+impl FixedRubric {
+    pub(crate) fn questions(self) -> BTreeMap<String, Query> {
+        match self {
+            Self::Activity => crate::activity::questions(),
+            Self::Ask => crate::ask_local::questions(),
+        }
+    }
+}
+
 /// Answers a board feature's bounded questions. Each provider fails on its own terms: a failed or uncertain
 /// local decision never falls back to another provider.
 pub trait Decider: Send + Sync {
     fn provider(&self) -> DecisionProvider;
 
     fn decide(&self, ask: Decide) -> BoxFut<'_, Result<Decision, DecideError>>;
+
+    fn decide_fixed(
+        &self,
+        fixed: FixedRubric,
+        state: String,
+        rubric: String,
+        deadline: Duration,
+    ) -> BoxFut<'_, Result<Decision, DecideError>> {
+        self.decide(Decide {
+            state: Value::String(state),
+            questions: fixed.questions(),
+            rubric,
+            deadline: Some(deadline),
+        })
+    }
 }
 
 struct Off;
@@ -256,7 +286,6 @@ impl Decider for Typesafe<'_> {
 /// can't answer returns to the caller's own rules.
 struct Unridden<'w> {
     wf: &'w Wf,
-    activity: bool,
 }
 
 impl Decider for Unridden<'_> {
@@ -265,7 +294,17 @@ impl Decider for Unridden<'_> {
     }
 
     fn decide(&self, ask: Decide) -> BoxFut<'_, Result<Decision, DecideError>> {
-        Box::pin(self.wf.unridden_decide(ask, self.activity))
+        Box::pin(self.wf.unridden_decide(ask.state, WorkerUse::Decision(ask.questions), ask.rubric, ask.deadline))
+    }
+
+    fn decide_fixed(
+        &self,
+        fixed: FixedRubric,
+        state: String,
+        rubric: String,
+        deadline: Duration,
+    ) -> BoxFut<'_, Result<Decision, DecideError>> {
+        Box::pin(self.wf.unridden_decide(Value::String(state), WorkerUse::Fixed(fixed), rubric, Some(deadline)))
     }
 }
 
@@ -294,7 +333,7 @@ impl Wf {
             DecisionProvider::Typesafe => {
                 Box::new(Typesafe { wf: self, config: config.typesafe.clone(), activity, model })
             }
-            DecisionProvider::Unridden => Box::new(Unridden { wf: self, activity }),
+            DecisionProvider::Unridden => Box::new(Unridden { wf: self }),
         }
     }
 
@@ -314,14 +353,19 @@ impl Wf {
 
     /// Asks the provider selected by a caller-supplied config snapshot so opt-in checks and provider
     /// dispatch observe the exact same configuration.
-    pub(crate) async fn decide_activity(
+    pub(crate) async fn decide_fixed(
         &self,
         config: &crate::config::Config,
-        ask: Decide,
+        fixed: FixedRubric,
+        state: String,
+        rubric: &str,
+        deadline: Duration,
         model: Option<String>,
     ) -> Result<Decision, DecideError> {
-        check_rubric(&ask.rubric)?;
-        self.decider_for(config, true, model).decide(ask).await
+        check_rubric(rubric)?;
+        self.decider_for(config, fixed == FixedRubric::Activity, model)
+            .decide_fixed(fixed, state, rubric.into(), deadline)
+            .await
     }
 }
 

@@ -2,14 +2,14 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
-use crate::decide::{Decide, DecideError, Decision, DecisionProvider, Query, Verdict};
+use crate::decide::{DecideError, Decision, DecisionProvider, FixedRubric, Query, Verdict};
 use crate::typesafe::Question;
 use crate::unridden::{Installed, Manager};
 use crate::unridden_pins::{Flavor, HardwareCapabilities, HardwareRequirement};
@@ -447,6 +447,7 @@ struct Process {
     runtime: PathBuf,
     device: String,
     limits: watch::Sender<Option<WorkerLimits>>,
+    rubrics: Rubrics,
     stop: watch::Sender<bool>,
     exit: watch::Sender<Option<String>>,
     lease: Mutex<Option<std::fs::File>>,
@@ -559,11 +560,10 @@ impl Runtime {
     }
 }
 
-#[derive(PartialEq, Eq)]
-enum WorkerUse {
-    Test,
-    Decision,
-    Activity,
+pub(crate) enum WorkerUse {
+    Test(BTreeMap<String, Query>),
+    Decision(BTreeMap<String, Query>),
+    Fixed(FixedRubric),
 }
 
 enum Spawned {
@@ -813,6 +813,7 @@ impl Manager {
             runtime: spec.runtime.clone(),
             device: device.label(),
             limits: watch::channel(None).0,
+            rubrics: Rubrics::default(),
             stop: watch::channel(false).0,
             exit: watch::channel(None).0,
             lease: Mutex::new(Some(lease)),
@@ -856,7 +857,6 @@ impl Manager {
     async fn ask_worker(
         self: &Arc<Self>,
         state: Value,
-        questions: BTreeMap<String, Query>,
         start: tokio::time::Instant,
         budget: Option<Duration>,
         cfg: &UnriddenRunConfig,
@@ -874,14 +874,14 @@ impl Manager {
             }
             (Phase::Failed(why), _) => return Asked::refused(DecideError::unavailable(why)),
             _ => {
-                if usage == WorkerUse::Decision {
+                if !matches!(usage, WorkerUse::Test(_)) {
                     tokio::spawn(self.clone().start_if_idle(cfg.clone()));
                 }
                 return Asked::refused(DecideError::unavailable("the local model is not running yet; it is starting"));
             }
         };
         if !runs(&spec, &p) {
-            if usage == WorkerUse::Test {
+            if matches!(usage, WorkerUse::Test(_)) {
                 return Asked::refused(DecideError::unavailable(format!(
                     "the running worker is not on the active model, {}; start it again to switch",
                     spec.installed.model
@@ -897,7 +897,7 @@ impl Manager {
             return Asked::refused(DecideError::unavailable("the local model is still starting"));
         };
         let launched = Duration::from_secs(p.timeout_secs);
-        let (_serving, start) = if usage == WorkerUse::Activity {
+        let (_serving, start) = if matches!(usage, WorkerUse::Fixed(FixedRubric::Activity)) {
             let held = self.runtime().serving.lock().await;
             if self.runtime().current_launch() != Some(p.launch_id) {
                 return Asked::refused(DecideError::Stale);
@@ -911,15 +911,19 @@ impl Manager {
         if tokio::time::Instant::now() >= deadline {
             return Asked::refused(DecideError::Timeout);
         }
-        if questions.len() > limits.questions as usize {
-            return Asked::refused(unsupported(format!(
-                "a request takes 1 to {} questions, and this one has {}",
-                limits.questions,
-                questions.len()
-            )));
-        }
-        let kinds: BTreeMap<String, &'static str> = questions.iter().map(|(n, q)| (n.clone(), query_kind(q))).collect();
-        let body = match request_body(&state, questions, &limits, &p.api_model) {
+        let dynamic;
+        let compiled = match usage {
+            WorkerUse::Fixed(fixed) => p.rubrics.get(fixed, &limits, &p.api_model),
+            WorkerUse::Test(questions) | WorkerUse::Decision(questions) => {
+                dynamic = CompiledRubric::new(questions, &limits, &p.api_model);
+                dynamic.as_ref()
+            }
+        };
+        let compiled = match compiled {
+            Ok(c) => c,
+            Err(e) => return Asked::refused(e.clone()),
+        };
+        let body = match compiled.bind(&state) {
             Ok(b) => b,
             Err(e) => return Asked::refused(e),
         };
@@ -936,7 +940,7 @@ impl Manager {
                 Some(why) => DecideError::unavailable(why),
                 None => DecideError::unavailable(format!("could not reach the worker: {e}")),
             }),
-            Ok(Ok((status, raw))) => answer(status, &raw, &p.weights, &p.api_model, &kinds),
+            Ok(Ok((status, raw))) => answer(status, &raw, &p.weights, &p.api_model, &compiled.kinds),
         };
         let latency = began.elapsed();
         let moved = self.runtime().current_launch() != Some(p.launch_id)
@@ -995,7 +999,7 @@ impl Manager {
 
     pub async fn test_worker(self: &Arc<Self>, cfg: &UnriddenRunConfig) -> UnriddenTest {
         let (state, questions) = synthetic();
-        let asked = self.ask_worker(state, questions, tokio::time::Instant::now(), None, cfg, WorkerUse::Test).await;
+        let asked = self.ask_worker(state, tokio::time::Instant::now(), None, cfg, WorkerUse::Test(questions)).await;
         let latency_ms = asked.sent.as_ref().map(|s| s.latency.as_millis() as u64);
         let worker = self.worker();
         match asked.result {
@@ -1109,75 +1113,106 @@ fn unsupported(detail: impl Into<String>) -> DecideError {
     DecideError::Unsupported { detail: detail.into() }
 }
 
-/// Builds the v1 request and refuses, before anything is sent, a request the loaded model can't take. The
-/// details name counts and limits, never the request's text.
-fn request_body(
-    state: &Value,
-    questions: BTreeMap<String, Query>,
-    limits: &WorkerLimits,
-    api_model: &str,
-) -> Result<Vec<u8>, DecideError> {
-    if !matches!(state, Value::String(_) | Value::Object(_) | Value::Array(_)) {
-        return Err(unsupported("the state must be text, an object or a list"));
+#[derive(Default)]
+struct Rubrics {
+    activity: OnceLock<Result<CompiledRubric, DecideError>>,
+    ask: OnceLock<Result<CompiledRubric, DecideError>>,
+}
+
+impl Rubrics {
+    fn get(&self, fixed: FixedRubric, limits: &WorkerLimits, model: &str) -> Result<&CompiledRubric, &DecideError> {
+        let slot = match fixed {
+            FixedRubric::Activity => &self.activity,
+            FixedRubric::Ask => &self.ask,
+        };
+        slot.get_or_init(|| CompiledRubric::new(fixed.questions(), limits, model)).as_ref()
     }
-    if questions.is_empty() || questions.len() > limits.questions as usize {
-        return Err(unsupported(format!(
-            "a request takes 1 to {} questions, and this one has {}",
-            limits.questions,
-            questions.len()
-        )));
-    }
-    if questions.keys().any(String::is_empty) {
-        return Err(unsupported("a question has an empty name"));
-    }
-    for query in questions.values() {
-        match query {
-            Query::Noul { instructions, yes, no } => {
-                if [instructions, yes, no].iter().all(|v| v.as_ref().is_none_or(Value::is_null)) {
-                    return Err(unsupported("a yes-or-no question needs instructions or criteria"));
+}
+
+struct CompiledRubric {
+    prefix: Vec<u8>,
+    kinds: BTreeMap<String, &'static str>,
+    cap: usize,
+}
+
+impl CompiledRubric {
+    fn new(questions: BTreeMap<String, Query>, limits: &WorkerLimits, api_model: &str) -> Result<Self, DecideError> {
+        if questions.is_empty() || questions.len() > limits.questions as usize {
+            return Err(unsupported(format!(
+                "a request takes 1 to {} questions, and this one has {}",
+                limits.questions,
+                questions.len()
+            )));
+        }
+        if questions.keys().any(String::is_empty) {
+            return Err(unsupported("a question has an empty name"));
+        }
+        for query in questions.values() {
+            match query {
+                Query::Noul { instructions, yes, no } => {
+                    if [instructions, yes, no].iter().all(|v| v.as_ref().is_none_or(Value::is_null)) {
+                        return Err(unsupported("a yes-or-no question needs instructions or criteria"));
+                    }
                 }
-            }
-            Query::Choice { criteria, .. } => {
-                if criteria.len() < 2 || criteria.len() > limits.options as usize {
-                    return Err(unsupported(format!(
-                        "a choice question takes 2 to {} options, and one has {}",
-                        limits.options,
-                        criteria.len()
-                    )));
+                Query::Choice { criteria, .. } => {
+                    if criteria.len() < 2 || criteria.len() > limits.options as usize {
+                        return Err(unsupported(format!(
+                            "a choice question takes 2 to {} options, and one has {}",
+                            limits.options,
+                            criteria.len()
+                        )));
+                    }
+                    if criteria.keys().any(String::is_empty) {
+                        return Err(unsupported("a choice question has an empty option name"));
+                    }
                 }
-                if criteria.keys().any(String::is_empty) {
-                    return Err(unsupported("a choice question has an empty option name"));
-                }
-            }
-            Query::Score { criteria, .. } => {
-                if criteria.len() < 2 || criteria.len() > limits.score_levels as usize {
-                    return Err(unsupported(format!(
-                        "a score question takes 2 to {} levels, and one has {}",
-                        limits.score_levels,
-                        criteria.len()
-                    )));
-                }
-                if criteria.iter().any(Value::is_null) {
-                    return Err(unsupported("a score question has an empty level"));
+                Query::Score { criteria, .. } => {
+                    if criteria.len() < 2 || criteria.len() > limits.score_levels as usize {
+                        return Err(unsupported(format!(
+                            "a score question takes 2 to {} levels, and one has {}",
+                            limits.score_levels,
+                            criteria.len()
+                        )));
+                    }
+                    if criteria.iter().any(Value::is_null) {
+                        return Err(unsupported("a score question has an empty level"));
+                    }
                 }
             }
         }
-    }
-    let cap = usize::try_from(limits.request_bytes).unwrap_or(usize::MAX);
-    let least = questions.iter().fold(least_bytes(state), |n, (name, q)| n.saturating_add(name.len() + query_bytes(q)));
-    if least > cap {
-        return Err(unsupported(format!("the request is over the worker's limit of {} bytes", limits.request_bytes)));
-    }
-    let questions: BTreeMap<String, Question> = questions.into_iter().map(|(n, q)| (n, Question::from(q))).collect();
-    let mut body = Capped { bytes: Vec::new(), cap, over: false };
-    let request = Request { model: api_model, state, questions: &questions };
-    match serde_json::to_writer(&mut body, &request) {
-        Ok(()) => Ok(body.bytes),
-        Err(_) if body.over => {
-            Err(unsupported(format!("the request is over the worker's limit of {} bytes", limits.request_bytes)))
+        let cap = usize::try_from(limits.request_bytes).unwrap_or(usize::MAX);
+        let least = questions.iter().fold(0usize, |n, (name, q)| n.saturating_add(name.len() + query_bytes(q)));
+        if least > cap {
+            return Err(too_large(cap));
         }
-        Err(_) => Err(unsupported("the request could not be written as JSON")),
+        let kinds = questions.iter().map(|(n, q)| (n.clone(), query_kind(q))).collect();
+        let questions: BTreeMap<String, Question> =
+            questions.into_iter().map(|(n, q)| (n, Question::from(q))).collect();
+        let mut body = Capped { bytes: Vec::new(), cap, over: false };
+        body.literal(br#"{"model":"#)?;
+        body.json(api_model)?;
+        body.literal(br#","questions":"#)?;
+        body.json(&questions)?;
+        body.literal(br#","state":"#)?;
+        Ok(Self { prefix: body.bytes, kinds, cap })
     }
+
+    fn bind(&self, state: &Value) -> Result<Vec<u8>, DecideError> {
+        if !matches!(state, Value::String(_) | Value::Object(_) | Value::Array(_)) {
+            return Err(unsupported("the state must be text, an object or a list"));
+        }
+        if least_bytes(state) >= self.cap - self.prefix.len() {
+            return Err(too_large(self.cap));
+        }
+        let mut body = Capped { bytes: self.prefix.clone(), cap: self.cap, over: false };
+        body.json(state)?;
+        body.literal(b"}")?;
+        Ok(body.bytes)
+    }
+}
+
+fn too_large(cap: usize) -> DecideError {
+    unsupported(format!("the request is over the worker's limit of {cap} bytes"))
 }
 
 /// The fewest bytes `value` can take as JSON, counted from string lengths alone so no string is scanned.
@@ -1205,14 +1240,6 @@ fn query_bytes(q: &Query) -> usize {
     }
 }
 
-/// The v1 request, borrowing the state so it is written straight into the capped buffer and never copied.
-#[derive(Serialize)]
-struct Request<'a> {
-    model: &'a str,
-    state: &'a Value,
-    questions: &'a BTreeMap<String, Question>,
-}
-
 /// A buffer that refuses to grow past the worker's request limit, so an oversized state is never written out in
 /// full.
 struct Capped {
@@ -1221,9 +1248,21 @@ struct Capped {
     over: bool,
 }
 
+impl Capped {
+    fn literal(&mut self, bytes: &[u8]) -> Result<(), DecideError> {
+        std::io::Write::write_all(self, bytes).map_err(|_| too_large(self.cap))
+    }
+
+    fn json(&mut self, value: &(impl Serialize + ?Sized)) -> Result<(), DecideError> {
+        serde_json::to_writer(&mut *self, value).map_err(|_| {
+            if self.over { too_large(self.cap) } else { unsupported("the request could not be written as JSON") }
+        })
+    }
+}
+
 impl std::io::Write for Capped {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        if self.bytes.len() + buf.len() > self.cap {
+        if buf.len() > self.cap - self.bytes.len() {
             self.over = true;
             return Err(std::io::Error::other("over the request limit"));
         }
@@ -1334,13 +1373,13 @@ async fn ready(p: &Process, startup: Duration) -> Result<WorkerLimits, String> {
         _ => return Err("the worker did not describe its model".into()),
     };
     let (state, questions) = synthetic();
-    let kinds: BTreeMap<String, &'static str> = questions.iter().map(|(n, q)| (n.clone(), query_kind(q))).collect();
-    let body = request_body(&state, questions, &limits, &p.api_model).map_err(|e| e.to_string())?;
+    let compiled = CompiledRubric::new(questions, &limits, &p.api_model).map_err(|e| e.to_string())?;
+    let body = compiled.bind(&state).map_err(|e| e.to_string())?;
     let left = deadline.saturating_duration_since(Instant::now());
     let warm = tokio::time::timeout(left, http(&p.socket, "POST", "/v1/decisions?diagnostics=true", Some(&body))).await;
     match warm {
         Ok(Ok((status, raw))) => {
-            answer(status, &raw, &p.weights, &p.api_model, &kinds).map(|_| limits).map_err(|e| match e {
+            answer(status, &raw, &p.weights, &p.api_model, &compiled.kinds).map(|_| limits).map_err(|e| match e {
                 DecideError::Unavailable { reason } => reason,
                 other => format!("the worker failed its first decision: {other}"),
             })
@@ -2172,12 +2211,17 @@ fn dechunk(mut rest: &[u8]) -> std::io::Result<Vec<u8>> {
 impl Wf {
     /// Answers a board decision on the managed Unridden worker. It holds no TypeSafe config, so nothing it does
     /// can reach the hosted service, and it records usage with the weights digest and rubric it answered with.
-    pub(crate) async fn unridden_decide(&self, ask: Decide, activity: bool) -> Result<Decision, DecideError> {
+    pub(crate) async fn unridden_decide(
+        &self,
+        state: Value,
+        usage: WorkerUse,
+        rubric: String,
+        deadline: Option<Duration>,
+    ) -> Result<Decision, DecideError> {
         let Some(m) = self.unridden() else { return Err(DecideError::unavailable(not_installed())) };
         let cfg = self.config().decisions.unridden.clone();
         let start = tokio::time::Instant::now();
-        let usage = if activity { WorkerUse::Activity } else { WorkerUse::Decision };
-        let asked = m.ask_worker(ask.state, ask.questions, start, ask.deadline, &cfg, usage).await;
+        let asked = m.ask_worker(state, start, deadline, &cfg, usage).await;
         if let Some(sent) = &asked.sent {
             let model = asked.result.as_ref().map_or(sent.api_model.as_str(), |(model, _)| model.as_str());
             let record = ApiCall {
@@ -2189,14 +2233,13 @@ impl Wf {
                 latency_ms: sent.latency.as_millis() as u64,
                 outcome: sent.outcome.into(),
                 weights: Some(sent.weights.clone()),
-                rubric: Some(ask.rubric.clone()),
+                rubric: Some(rubric.clone()),
             };
             let _ = tokio::time::timeout_at(sent.deadline, self.record_api_call(record)).await;
         }
         let weights = asked.sent.map(|s| s.weights);
         let (model, answers) = asked.result?;
-        let key =
-            DecisionKey { provider: DecisionProvider::Unridden.as_str().into(), model, weights, rubric: ask.rubric };
+        let key = DecisionKey { provider: DecisionProvider::Unridden.as_str().into(), model, weights, rubric };
         Ok(Decision { key, answers, attempt_seq: 0 })
     }
 
@@ -2415,6 +2458,66 @@ mod tests {
 
     fn limits() -> WorkerLimits {
         WorkerLimits { questions: 2, options: 3, score_levels: 3, context_tokens: 2048, request_bytes: 400 }
+    }
+
+    fn request_body(
+        state: &Value,
+        questions: BTreeMap<String, Query>,
+        limits: &WorkerLimits,
+        model: &str,
+    ) -> Result<Vec<u8>, DecideError> {
+        CompiledRubric::new(questions, limits, model)?.bind(state)
+    }
+
+    #[test]
+    fn fixed_questions_compile_once_per_launch_and_bind_only_the_current_state() {
+        let limits = WorkerLimits { options: 6, request_bytes: 4096, ..limits() };
+        let cache = Rubrics::default();
+        let get = |fixed| cache.get(fixed, &limits, API).unwrap();
+        let activity = get(FixedRubric::Activity);
+        let ask = get(FixedRubric::Ask);
+        assert_eq!(ask.kinds.len(), 2);
+        assert_eq!(activity.kinds.len(), 1);
+        let first = json!("quoted \"note\"\n試験🦀");
+        let second = json!("different note");
+        let cold = activity.bind(&first).unwrap();
+        for state in [&second, &first] {
+            let warm = get(FixedRubric::Activity);
+            assert!(std::ptr::eq(activity, warm));
+            let body = warm.bind(state).unwrap();
+            let sent: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(&sent["state"], state);
+            assert_eq!(sent["model"], API);
+            assert_eq!(sent["questions"], json!(crate::activity::questions()));
+            assert_eq!(body == cold, state == &first);
+        }
+        assert!(std::ptr::eq(ask, get(FixedRubric::Ask)));
+        assert!(!String::from_utf8_lossy(&activity.prefix).contains("quoted"));
+        let next = Rubrics::default();
+        assert!(next.get(FixedRubric::Activity, &WorkerLimits { options: 5, ..limits }, API).is_err());
+    }
+
+    #[test]
+    fn the_wire_template_preserves_option_order_and_bounds_escaped_state() {
+        let state = json!("\n".repeat(50));
+        let limits = WorkerLimits { options: 6, request_bytes: 4096, ..limits() };
+        let compile = |qs| CompiledRubric::new(qs, &limits, API).unwrap();
+        let original = compile(crate::activity::questions());
+        let mut changed = crate::activity::questions();
+        let Query::Choice { criteria, .. } = changed.get_mut("activity").unwrap() else { panic!() };
+        let testing = criteria.shift_remove("testing").unwrap();
+        criteria.insert("testing".into(), testing);
+        let reordered = compile(changed.clone());
+        assert_ne!(original.prefix, reordered.prefix);
+        let Query::Choice { instructions, .. } = changed.get_mut("activity").unwrap() else { panic!() };
+        *instructions = Some(json!("changed"));
+        assert_ne!(compile(changed).prefix, reordered.prefix);
+        let exact = original.bind(&state).unwrap().len() as u64;
+        for cap in [exact - 1, exact] {
+            let limits = WorkerLimits { request_bytes: cap, ..limits };
+            let bound = request_body(&state, crate::activity::questions(), &limits, API);
+            assert_eq!(bound.is_ok(), cap == exact);
+        }
     }
 
     #[test]
