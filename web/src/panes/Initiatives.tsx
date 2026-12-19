@@ -222,11 +222,12 @@ function GlanceLine({ x, inspected, onInspect, jump }: { x: GlanceRow; inspected
   const ask = asks[0];
   const silent = sig?.kind === "silent";
   const facts = silent ? x.aside.facts.filter((f) => !f.startsWith("Silent ")) : x.aside.facts;
-  const aside = facts.slice(0, ask ? 1 : 2).join(" · ");
+  const aside = facts.slice(0, x.asks.length ? 1 : 2).join(" · ");
+  const askText = ask ? `${ask.target} ${glanceAskWord(ask.card)}${ask.nth ? ` ${ask.nth}` : ""}` : "";
   const tone = silent ? "" : x.aside.tone;
   const said = [
     sig ? `${sigWord(sig)} · ${sig.work}${x.sigs > 1 ? ` +${x.sigs - 1}` : ""}` : "",
-    ask ? `${ask.target} ${glanceAskWord(ask.card)}${asks.length > 1 ? ` +${asks.length - 1}` : ""}` : "",
+    ask ? `${askText}${asks.length > 1 ? ` +${asks.length - 1}` : ""}` : "",
     x.launch,
     aside,
   ].filter(Boolean);
@@ -269,7 +270,7 @@ function GlanceLine({ x, inspected, onInspect, jump }: { x: GlanceRow; inspected
         ) : null}
         {ask ? (
           <>
-            <AskLink card={ask.card} target={ask.nth ? `${ask.target} (${ask.nth})` : ask.target} text={`${ask.target} ${glanceAskWord(ask.card)}${ask.nth ? ` ${ask.nth}` : ""}`} className="ini-ask" jump={jump} />
+            <AskLink card={ask.card} target={ask.nth ? `${ask.target} (${ask.nth})` : ask.target} text={askText} className="ini-ask" jump={jump} />
             {asks.length > 1 ? <span className="ini-ask-more num">+{asks.length - 1} in Needs you</span> : null}
           </>
         ) : null}
