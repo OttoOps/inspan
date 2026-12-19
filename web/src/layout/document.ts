@@ -178,15 +178,22 @@ export function readKept(storage: PrefStorage | null, spare: Map<string, string>
 
 export function writeKept(storage: PrefStorage | null, spare: Map<string, string>, bucket: Bucket, preset: string, base: JsonValue | null, layout: JsonValue | null): void {
   const key = keptKey(bucket, preset);
-  const value = layout === null ? null : JSON.stringify({ base: stableKey(base), layout });
+  const value = layout === null ? "" : JSON.stringify({ base: stableKey(base), layout });
+  const tried = (write: () => void) => {
+    try {
+      write();
+      return true;
+    } catch {
+      return false;
+    }
+  };
   spare.delete(key);
-  try {
-    if (value === null) storage?.removeItem(key);
-    else if (storage) storage.setItem(key, value);
-    else spare.set(key, value);
-  } catch {
-    spare.set(key, value ?? "");
+  if (storage) {
+    if (layout === null && tried(() => storage.removeItem(key))) return;
+    if (tried(() => storage.setItem(key, value))) return;
+    if (layout !== null) tried(() => storage.removeItem(key));
   }
+  spare.set(key, value);
 }
 
 const MAX_ID = 64;
