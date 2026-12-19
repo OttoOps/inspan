@@ -2,7 +2,7 @@
 set -euo pipefail
 umask 022
 source_repo=${1:?pass the Unridden checkout containing the Rust library}
-revision=940c201a069ae450112ae14e875ff708a67201a5
+revision=54e39af64847ff893ffe1952ba422fcf348023f1
 root=$(git rev-parse --show-toplevel)
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
