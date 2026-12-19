@@ -19,6 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       code: ${{ steps.diff.outputs.code }}
+      kani: ${{ steps.proof.outputs.kani }}
       os: ${{ steps.diff.outputs.os }}
       web: ${{ steps.diff.outputs.web }}
     steps:
@@ -58,7 +59,7 @@ jobs:
             esac
             case "$path" in
               .github/workflows/ci.yml|.github/scripts/*.py|deploy/inspan.service|deploy/com.ottoops.inspan.plist) code=true ;;
-              docs/*|deploy/*|.github/*|LICENSE|NOTICE|.coderabbit.yaml|.gitignore) ;;
+              docs/*|deploy/*|.github/*|tests/kani/*|LICENSE|NOTICE|.coderabbit.yaml|.gitignore) ;;
               */*) code=true ;;
               *.md) ;;
               *) code=true ;;
@@ -74,6 +75,31 @@ jobs:
           else
             echo "os=$linux" >> "$GITHUB_OUTPUT"
           fi
+      - name: Does the change touch the VSIX reader or its proof
+        id: proof
+        env:
+          BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ] && ! git fetch --no-tags --depth=1 origin "$BASE"; then
+            echo "Cannot fetch the previous push. Run Kani to be safe."
+            echo "kani=true" >> "$GITHUB_OUTPUT"
+          elif git diff --quiet --no-renames "$BASE" HEAD -- src/theme/vsix.rs src/theme/vsix tests/kani .github/workflows/ci.yml; then
+            echo "kani=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "kani=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  kani:
+    name: Kani (VSIX entry limits)
+    needs: changes
+    if: needs.changes.outputs.kani == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: tests/kani/check.sh
 
   platform:
     name: check (${{ matrix.os }})
@@ -221,14 +247,16 @@ jobs:
           retention-days: 14
 
   check:
-    needs: [changes, platform, sentinel, web, e2e]
+    needs: [changes, kani, platform, sentinel, web, e2e]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Every platform, the sentinels, the web app and its e2e suite passed, or the change needs none
+      - name: Every required check passed
         env:
           CHANGES: ${{ needs.changes.result }}
           CODE: ${{ needs.changes.outputs.code }}
+          KANI_CHANGED: ${{ needs.changes.outputs.kani }}
+          KANI: ${{ needs.kani.result }}
           PLATFORM: ${{ needs.platform.result }}
           SENTINEL: ${{ needs.sentinel.result }}
           WEB_CHANGED: ${{ needs.changes.outputs.web }}
@@ -236,8 +264,8 @@ jobs:
           E2E: ${{ needs.e2e.result }}
         run: |
           test "$CHANGES" = success
-          for result in "$PLATFORM" "$SENTINEL"; do
-            case "$CODE/$result" in
+          for result in "$CODE/$PLATFORM" "$CODE/$SENTINEL" "$KANI_CHANGED/$KANI"; do
+            case "$result" in
               true/success|false/skipped) ;;
               *) exit 1 ;;
             esac

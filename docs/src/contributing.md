@@ -56,6 +56,31 @@ work needs no T3 Code server. On Linux and macOS, the GitHub App tests also need
 T3's 74 tools. At runtime the catalog comes live from `tools/list`, refreshed
 every 10 minutes and cached in the store for when T3 is down.
 
+### VSIX byte limits
+
+When changing the [Open VSX reader](security.md#open-vsx) or its proof,
+run the check from the repository root on x86-64 Linux. It needs Bash,
+`rustup`, `curl`, `jq`, GNU tar and coreutils.
+
+```bash
+tests/kani/check.sh
+```
+
+The script checks the SHA-256 of the Kani 0.68.0 bundle, installs its
+nightly compiler in a temporary directory and removes both on exit.
+Allow about 1.5 GiB of temporary space and network access to GitHub and
+the Rust distribution server. Normal Cargo builds need neither Kani nor
+nightly. CI runs this check for changes to `src/theme/vsix.rs`,
+`src/theme/vsix/`, `tests/kani/` or the CI workflow.
+
+`tests/kani/vsix.rs` imports the same entry accounting function that
+`Vsix::open` calls. For every `u64` running total, unpacked size and packed
+size, the function must return the exact new total when it fits in 100 MiB
+and the unpacked size is at most 200 times the packed size. Otherwise it
+must report the violated limit, with the total taking precedence. The
+check also requires all six boundary cases to be reachable. Rust tests
+cover ZIP parsing, the loop over entries and actual decompression.
+
 ### Fault rules
 
 `FakeT3` and `FakeGitHub` fail or hold calls by rule. A rule names an op, an

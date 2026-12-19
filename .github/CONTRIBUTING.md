@@ -183,6 +183,10 @@ actionlint                          # when you change a workflow
 
 `cargo fmt` applies the formatting rather than just reporting it.
 
+For changes to the VSIX reader or its proof, run `tests/kani/check.sh` on
+x86-64 Linux. The [VSIX byte limit check](../docs/src/contributing.md#vsix-byte-limits)
+uses a temporary Kani toolchain. Ordinary Cargo checks keep using stable Rust.
+
 **Board API types.** The TypeScript types in `web/src/api/generated/` are
 generated from the Rust structs behind the board's HTTP API with
 [ts-rs](https://github.com/Aleph-Alpha/ts-rs), a test-only dependency (ADR
