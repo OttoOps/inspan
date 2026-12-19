@@ -1609,7 +1609,7 @@ Each call that reaches TypeSafe is counted under the rubric
 `tests/all/review_duplicates.rs` checks the shortlist and holds against the
 review loop's current hand merge; see the pull request that added it for the
 numbers and what each measures.
-[ADR 0082](https://github.com/OttoOps/inspan/blob/main/docs/adr/0082-suggest-duplicate-review-findings-per-repository.md)
+[ADR 0084](https://github.com/OttoOps/inspan/blob/main/docs/adr/0084-suggest-duplicate-review-findings-per-repository.md)
 records the choice.
 
 [Settings, TypeSafe (Jev)](board.md#the-typesafe-key) edits the section and
