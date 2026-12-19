@@ -946,18 +946,22 @@ async fn a_failed_read_of_the_launched_fix_thread_shows_its_own_error() {
     assert!(pr_cards(&h).is_empty());
 }
 
+fn pr_with_failing_check(head: &str, merge_state: &str) -> Value {
+    let mut pr = authored_pr(head, merge_state, "feat/fix-7", board_user_author());
+    let mut failed_check = check_run("cargo-test", "FAILURE");
+    failed_check["isRequired"] = json!(true);
+    pr["commits"] = json!({"nodes": [{"commit": {"oid": head, "statusCheckRollup": {"contexts": {
+        "pageInfo": {"hasNextPage": false},
+        "nodes": [failed_check]
+    }}}}]});
+    pr
+}
+
 async fn conflict_and_checks_cards(h: &H) -> (Card, Card) {
     bind_project(h, "proj-widgets", "/repos/widgets", REPO);
     report_issue(h, SOLO).await;
     h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
-    let mut pr = authored_pr(HEAD, "DIRTY", "feat/fix-7", board_user_author());
-    let mut failed_check = check_run("cargo-test", "FAILURE");
-    failed_check["isRequired"] = json!(true);
-    pr["commits"] = json!({"nodes": [{"commit": {"oid": HEAD, "statusCheckRollup": {"contexts": {
-        "pageInfo": {"hasNextPage": false},
-        "nodes": [failed_check]
-    }}}}]});
-    h.github.set_pr(REPO, 7, pr);
+    h.github.set_pr(REPO, 7, pr_with_failing_check(HEAD, "DIRTY"));
     board_pass(h, 1).await;
     let cards = pr_cards(h);
     let of = |cause: LooseCause| cards.iter().find(|c| c.loose_pr.as_ref().unwrap().cause == cause).unwrap().clone();
@@ -966,6 +970,10 @@ async fn conflict_and_checks_cards(h: &H) -> (Card, Card) {
 
 fn error_cards(h: &H) -> Vec<Card> {
     h.app.wf.cards().unwrap().into_iter().filter(|c| c.kind == "error" && c.text.contains("acme/widgets#7")).collect()
+}
+
+fn sent_rebase_task(h: &H) -> bool {
+    h.fake.sent().iter().any(|m| m["message"].as_str().unwrap_or("").contains("Rebase PR #7"))
 }
 
 fn sent_checks_task(h: &H, thread: &str) -> bool {
@@ -1067,14 +1075,7 @@ async fn an_instruction_accepted_on_a_newer_head_survives_a_fix_thread_that_fail
     h.fake.set_launch_initial_status(Some("preparing"));
     h.app.wf.answer_at(&c.id, "Rebase & resolve", &CardRef::default()).await.unwrap();
 
-    let mut moved = authored_pr(REBASED, "DIRTY", "feat/fix-7", board_user_author());
-    let mut failed_check = check_run("cargo-test", "FAILURE");
-    failed_check["isRequired"] = json!(true);
-    moved["commits"] = json!({"nodes": [{"commit": {"oid": REBASED, "statusCheckRollup": {"contexts": {
-        "pageInfo": {"hasNextPage": false},
-        "nodes": [failed_check]
-    }}}}]});
-    h.github.set_pr(REPO, 7, moved);
+    h.github.set_pr(REPO, 7, pr_with_failing_check(REBASED, "DIRTY"));
     board_pass(&h, 2).await;
     let cards = pr_cards(&h);
     let of = |cause: LooseCause| {
@@ -1117,6 +1118,81 @@ async fn a_retry_after_a_link_refusal_whose_read_fails_is_finished_in_the_backgr
     tokio::time::sleep(std::time::Duration::from_secs(30)).await;
     assert!(h.app.store.link_get("launch:1").unwrap().is_some(), "tracked without waiting for a board pass");
     assert_eq!(h.fake.launched().len(), 1);
+    assert!(pr_cards(&h).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_accepted_instruction_whose_cause_github_cannot_confirm_yet_still_reaches_the_new_thread() {
+    let h = H::new();
+    let (conflict, checks) = conflict_and_checks_cards(&h).await;
+    h.fake.set_launch_initial_status(Some("preparing"));
+    h.app.wf.answer_at(&checks.id, "Fix checks", &CardRef::default()).await.unwrap();
+    h.app.wf.answer_at(&conflict.id, "Rebase & resolve", &CardRef::default()).await.unwrap();
+    h.fake.update("launch:1", json!({"status": "failed"}));
+    board_pass(&h, 2).await;
+    assert_eq!(error_cards(&h).len(), 1);
+
+    h.github.set_pr(REPO, 7, pr_with_failing_check(HEAD, "UNKNOWN"));
+    h.fake.set_launch_initial_status(None);
+    let out = h.app.wf.answer_at(&checks.id, "Fix checks", &CardRef::default()).await.unwrap();
+    assert_eq!(out["threadId"], json!("launch:2"));
+    assert!(
+        h.fake
+            .sent()
+            .iter()
+            .any(|m| m["threadId"] == "launch:2" && m["message"].as_str().unwrap_or("").contains("Rebase PR #7")),
+        "{:?}",
+        h.fake.sent()
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refused_launch_is_not_carried_into_the_next_fix_thread() {
+    let h = H::new();
+    let (conflict, checks) = conflict_and_checks_cards(&h).await;
+    h.fake.fault(Rule::on("t3_thread_launch").call(1).fail(Failure::refused("launches are paused")));
+    let err = h.app.wf.answer_at(&conflict.id, "Rebase & resolve", &CardRef::default()).await.unwrap_err();
+    assert!(err.to_string().contains("launches are paused"), "{err}");
+
+    h.app.wf.answer_at(&checks.id, "Fix checks", &CardRef::default()).await.unwrap();
+    assert!(h.fake.launched().iter().all(|l| !l["message"].as_str().unwrap_or("").contains("Rebase PR #7")));
+    assert!(!sent_rebase_task(&h), "{:?}", h.fake.sent());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_worktree_ready_late_in_the_wait_is_linked_in_the_same_reply() {
+    let h = H::new();
+    let c = conflict_card(&h).await;
+    h.fake.set_launch_initial_status(Some("preparing"));
+
+    let want = CardRef::default();
+    let answer = h.app.wf.answer_at(&c.id, "Rebase & resolve", &want);
+    tokio::pin!(answer);
+    tokio::select! {
+        result = &mut answer => panic!("answer returned before the worktree was ready: {result:?}"),
+        _ = tokio::time::sleep(std::time::Duration::from_millis(5500)) => {}
+    }
+    h.fake.update("launch:1", json!({"status": "running"}));
+    let out = answer.await.unwrap();
+    assert_eq!(out["preparing"], Value::Null, "{out}");
+    assert!(h.app.store.link_get("launch:1").unwrap().is_some());
+    assert!(pr_cards(&h).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stalled_background_link_is_abandoned_and_retried() {
+    let h = H::new();
+    let c = conflict_card(&h).await;
+    h.fake.set_launch_initial_status(Some("preparing"));
+    h.app.wf.answer_at(&c.id, "Rebase & resolve", &CardRef::default()).await.unwrap();
+
+    let stall = Gate::new();
+    h.fake.fault(Rule::on("link_pull_request").call(1).gate(&stall));
+    h.fake.update("launch:1", json!({"status": "running"}));
+    tokio::time::sleep(std::time::Duration::from_secs(80)).await;
+    assert_eq!(stall.count(), 1);
+    assert_eq!(h.fake.linked_prs(), vec![json!({"threadId": "launch:1", "url": URL})]);
+    assert!(h.app.store.link_get("launch:1").unwrap().is_some());
     assert!(pr_cards(&h).is_empty());
 }
 

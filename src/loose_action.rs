@@ -25,6 +25,9 @@ const READY_WAITS_MS: [u64; 6] = [250, 500, 750, 1000, 1250, 1500];
 const READY_BUDGET: Duration = Duration::from_secs(6);
 const CLAIM_WAIT: Duration = Duration::from_secs(10);
 const FOLLOW_UP_WAITS_SECS: [u64; 7] = [2, 3, 5, 5, 10, 15, 20];
+const FOLLOW_UP_BUDGET: Duration = Duration::from_secs(90);
+const READ_ROOM: Duration = Duration::from_millis(250);
+const LINK_BUDGET: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -145,13 +148,13 @@ struct CarriedCause {
 }
 
 impl CarriedCause {
-    fn of(rec: &PendingLooseFix) -> Vec<CarriedCause> {
-        let launched = CarriedCause { cause: rec.cause.clone(), head: rec.head.clone() };
+    fn of(rec: &PendingLooseFix, with_launched: bool) -> Vec<CarriedCause> {
+        let launched = with_launched.then(|| CarriedCause { cause: rec.cause.clone(), head: rec.head.clone() });
         let queued = rec.pending_extra_sends.iter().map(|e| CarriedCause {
             cause: e.cause.clone(),
             head: if e.head.is_empty() { rec.head.clone() } else { e.head.clone() },
         });
-        std::iter::once(launched).chain(queued).collect()
+        launched.into_iter().chain(queued).collect()
     }
 }
 
@@ -434,13 +437,23 @@ impl Wf {
         let _ = self.store.meta_update(&key, |cur| merge_failed_loose(cur, head, Some(branch), &[]));
     }
 
-    fn fail_pending_loose(&self, key: &str, req_id: &str, repo: &str, number: u64, head: &str, branch: Option<&str>) {
+    #[allow(clippy::too_many_arguments)]
+    fn fail_pending_loose(
+        &self,
+        key: &str,
+        req_id: &str,
+        repo: &str,
+        number: u64,
+        head: &str,
+        branch: Option<&str>,
+        launch_accepted: bool,
+    ) {
         let failed_key = self.failed_loose_branches_key(repo, number);
         let moved = self.store.meta_update_pair(key, &failed_key, |pending, failed| {
             let owned = pending
                 .and_then(|raw| serde_json::from_str::<PendingLooseFix>(raw).ok())
                 .filter(|r| r.client_request_id == req_id);
-            let causes = owned.as_ref().map(CarriedCause::of).unwrap_or_default();
+            let causes = owned.as_ref().map(|r| CarriedCause::of(r, launch_accepted)).unwrap_or_default();
             (owned.map(|_| None), merge_failed_loose(failed, head, branch, &causes))
         });
         if let Err(e) = moved {
@@ -484,7 +497,7 @@ impl Wf {
         for c in carried.iter().filter(|c| crate::wf_pr::same_head(&c.head, &live.head)) {
             if let Some(cause) = LooseCause::parse(&c.cause)
                 && cause.as_str() != launched_cause
-                && cause.active_on(live) == Some(true)
+                && cause.active_on(live) != Some(false)
                 && !causes.contains(&cause)
             {
                 causes.push(cause);
@@ -1111,17 +1124,20 @@ impl Wf {
 
     async fn await_thread_ready(&self, thread_id: &str) -> Result<ThreadState> {
         let deadline = tokio::time::Instant::now() + READY_BUDGET;
+        let last_probe = deadline - READ_ROOM;
         let mut waits = READY_WAITS_MS.into_iter();
+        let longest = READY_WAITS_MS[READY_WAITS_MS.len() - 1];
         loop {
             let Ok(read) = tokio::time::timeout_at(deadline, self.verify_thread_ready(thread_id)).await else {
                 return Ok(ThreadState::Preparing);
             };
             let state = read?;
-            if !matches!(state, ThreadState::Preparing) {
+            let now = tokio::time::Instant::now();
+            if !matches!(state, ThreadState::Preparing) || now >= last_probe {
                 return Ok(state);
             }
-            let Some(wait) = waits.next() else { return Ok(state) };
-            tokio::time::sleep_until(deadline.min(tokio::time::Instant::now() + Duration::from_millis(wait))).await;
+            let wait = Duration::from_millis(waits.next().unwrap_or(longest));
+            tokio::time::sleep_until(last_probe.min(now + wait)).await;
         }
     }
 
@@ -1153,13 +1169,16 @@ impl Wf {
         let rid = req_id.to_string();
         tokio::spawn(async move {
             let Some(_once) = Launching::claim(&wf, format!("loose-follow-up:{rid}")) else { return };
+            let deadline = tokio::time::Instant::now() + FOLLOW_UP_BUDGET;
             for wait in FOLLOW_UP_WAITS_SECS {
-                tokio::time::sleep(Duration::from_secs(wait)).await;
-                if !wf.pending_loose_waits(&key, &rid) {
+                tokio::time::sleep_until(deadline.min(tokio::time::Instant::now() + Duration::from_secs(wait))).await;
+                if tokio::time::Instant::now() >= deadline || !wf.pending_loose_waits(&key, &rid) {
                     return;
                 }
-                if let Err(e) = Box::pin(wf.reconcile_pending_loose_fix(&key)).await {
-                    tracing::warn!("reconciling a preparing loose PR fix failed: {e:#}");
+                match tokio::time::timeout_at(deadline, Box::pin(wf.reconcile_pending_loose_fix(&key))).await {
+                    Ok(Err(e)) => tracing::warn!("reconciling a preparing loose PR fix failed: {e:#}"),
+                    Ok(Ok(())) => {}
+                    Err(_) => return,
                 }
             }
         });
@@ -1513,6 +1532,7 @@ impl Wf {
         if saved.background_paused {
             return Ok(());
         }
+        let launch_accepted = saved.thread_id.is_some();
 
         if saved.thread_id.is_none() {
             let Ok(status) =
@@ -1531,6 +1551,7 @@ impl Wf {
                             saved.number,
                             &saved.head,
                             Some(&saved.branch),
+                            false,
                         );
                         self.loose_fix_stopped(&saved, &format!("T3 could not start it ({why})"));
                         return Ok(());
@@ -1548,7 +1569,15 @@ impl Wf {
                     saved.status = launched.status;
                 }
                 Ok((LaunchStatus::Rejected(why), _)) => {
-                    self.fail_pending_loose(key, &req_id, &saved.repo, saved.number, &saved.head, Some(&saved.branch));
+                    self.fail_pending_loose(
+                        key,
+                        &req_id,
+                        &saved.repo,
+                        saved.number,
+                        &saved.head,
+                        Some(&saved.branch),
+                        false,
+                    );
                     let why = why.as_deref().unwrap_or("rejected");
                     self.loose_fix_stopped(&saved, &format!("T3 rejected the launch ({why})"));
                     return Ok(());
@@ -1584,14 +1613,23 @@ impl Wf {
                 if self.reacquire_loose_slot_for_link(key, &req_id, &tid, false).await.is_err() {
                     return Ok(());
                 }
-                if let Err(e) = self.harness().link_pull_request(&tid, &saved.pr_url).await {
+                let Ok(linked) =
+                    tokio::time::timeout(LINK_BUDGET, self.harness().link_pull_request(&tid, &saved.pr_url)).await
+                else {
+                    return Ok(());
+                };
+                if let Err(e) = linked {
                     if matches!(e, HarnessError::Tool(_) | HarnessError::Unsupported(_)) {
                         let _ = self.release_loose_fix_slot_and_pause(&saved.repo, saved.number);
                         self.loose_fix_stopped(&saved, &format!("linking the pull request failed ({e})"));
                     }
                     return Ok(());
                 }
-                if let Err(e) = self.drain_pending_extra_sends(&saved.repo, saved.number, key, &req_id, &tid).await {
+                let drain = self.drain_pending_extra_sends(&saved.repo, saved.number, key, &req_id, &tid);
+                let Ok(drained) = tokio::time::timeout(LINK_BUDGET, drain).await else {
+                    return Ok(());
+                };
+                if let Err(e) = drained {
                     if !self.pending_loose_waits(key, &req_id) {
                         self.loose_fix_stopped(&saved, &format!("sending it the next instruction failed ({e})"));
                     }
@@ -1621,7 +1659,15 @@ impl Wf {
                 }
             }
             Ok(ThreadState::Failed(why)) => {
-                self.fail_pending_loose(key, &req_id, &saved.repo, saved.number, &saved.head, Some(&saved.branch));
+                self.fail_pending_loose(
+                    key,
+                    &req_id,
+                    &saved.repo,
+                    saved.number,
+                    &saved.head,
+                    Some(&saved.branch),
+                    launch_accepted,
+                );
                 self.loose_fix_stopped(&saved, &format!("its thread stopped before it was linked ({why})"));
             }
             Ok(ThreadState::Preparing) | Err(_) => {}
@@ -1836,6 +1882,7 @@ impl Wf {
                                 loose.number,
                                 &live.head,
                                 Some(&updated.branch),
+                                true,
                             );
                             pending = None;
                         }
@@ -1854,6 +1901,7 @@ impl Wf {
                                 loose.number,
                                 &live.head,
                                 Some(&saved.branch),
+                                false,
                             );
                             bail!(
                                 "previous fix thread launch {} failed (status: {}); retry to launch again",
@@ -1893,6 +1941,7 @@ impl Wf {
                                     loose.number,
                                     &live.head,
                                     Some(&updated.branch),
+                                    false,
                                 );
                                 bail!(
                                     "previous fix thread launch {} failed ({why}); retry to launch again",
@@ -1919,6 +1968,7 @@ impl Wf {
                             loose.number,
                             &live.head,
                             Some(&saved.branch),
+                            false,
                         );
                         bail!(
                             "previous fix thread launch was rejected ({}); retry to launch again",
@@ -1962,6 +2012,7 @@ impl Wf {
                                         loose.number,
                                         &live.head,
                                         Some(&updated.branch),
+                                        false,
                                     );
                                     bail!("previous fix thread {tid} failed ({why}); retry to launch again");
                                 }
@@ -2309,6 +2360,7 @@ impl Wf {
                                 loose.number,
                                 &cur_live.head,
                                 Some(&local_branch),
+                                false,
                             );
                             attempt += 1;
                             occupied.insert(local_branch.clone());
@@ -2334,6 +2386,7 @@ impl Wf {
                                     loose.number,
                                     &cur_live.head,
                                     None,
+                                    false,
                                 );
                             }
                             return Err(e.into());
@@ -2348,6 +2401,7 @@ impl Wf {
                             loose.number,
                             &cur_live.head,
                             Some(&local_branch),
+                            false,
                         );
                         if attempt == 0 {
                             attempt += 1;
@@ -2424,6 +2478,7 @@ impl Wf {
                                 loose.number,
                                 &cur_live.head,
                                 Some(&local_branch),
+                                false,
                             );
                             if attempt == 0 {
                                 attempt += 1;
