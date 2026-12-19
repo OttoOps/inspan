@@ -1432,6 +1432,7 @@ mod tests {
             children: Vec::new(),
             edges: Vec::new(),
             external: Vec::new(),
+            blind: Vec::new(),
             diagnostics: Vec::new(),
             unsure: Vec::new(),
         };
