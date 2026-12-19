@@ -1,5 +1,5 @@
 use crate::common::*;
-use inspan::store::{Bind, Limit, Link, Store};
+use inspan::store::{Bind, Limit, Link, Stamp, Store};
 use inspan::wf::LAST_PASS;
 use serde_json::{Value, json};
 
@@ -723,7 +723,7 @@ async fn a_reply_routed_before_a_rejoin_but_queued_after_it_is_dropped() {
     let h = H::new();
     let issue = |n: u32| json!({"label": "w", "issue": format!("acme/widgets#{n}")});
     hold_a_wake_then_rejoin(&h, issue(41), issue(42)).await;
-    let routed = link(&h, WORKER).binding - 1;
+    let routed = Stamp { binding: link(&h, WORKER).binding - 1, ..link(&h, WORKER).stamp() };
     let late = "[inspan reply from=parent msg=m90]\nlate: merge #41";
     h.app.store.outbox_push_routed(WORKER, Some(routed), late, "m90", T0, false).unwrap();
     h.wf(TICKET, "reply", json!({"to": WORKER, "body": "fresh: start #42"})).await;
@@ -738,7 +738,7 @@ async fn a_reply_routed_before_a_same_task_rejoin_still_arrives() {
     let h = H::new();
     let issue = json!({"label": "w", "issue": "acme/widgets#41"});
     hold_a_wake_then_rejoin(&h, issue.clone(), issue).await;
-    let routed = link(&h, WORKER).binding - 1;
+    let routed = Stamp { binding: link(&h, WORKER).binding - 1, ..link(&h, WORKER).stamp() };
     let late = "[inspan reply from=parent msg=m90]\nlate: merge #41";
     h.app.store.outbox_push_routed(WORKER, Some(routed), late, "m90", T0, false).unwrap();
     h.wf(TICKET, "reply", json!({"to": WORKER, "body": "fresh: and #41 again"})).await;
@@ -824,6 +824,18 @@ async fn an_id_less_join_that_takes_a_new_launch_under_another_label_drops_the_h
     assert_eq!(to_worker.len(), 1, "{to_worker:?}");
     assert!(to_worker[0].contains("fresh: start PR 2") && !to_worker[0].contains("stale"), "{to_worker:?}");
     assert!(h.app.store.outbox_all().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_dropped_wake_is_remembered_for_the_process_that_queued_it() {
+    let h = H::new();
+    let issue = |n: u32| json!({"label": "w", "issue": format!("acme/widgets#{n}")});
+    hold_a_wake_then_rejoin(&h, issue(41), issue(42)).await;
+    let held = h.app.store.outbox_all().unwrap()[0].handle.clone();
+    assert!(!h.app.store.outbox_was_dropped(&held).unwrap());
+    h.tick(1).await;
+    assert!(h.app.store.outbox_all().unwrap().is_empty());
+    assert!(h.app.store.outbox_was_dropped(&held).unwrap());
 }
 
 #[tokio::test]
@@ -1013,6 +1025,7 @@ pub(crate) fn bare_link(child: &str, parent: &str, label: &str) -> Link {
         issue_missing: false,
         close_order: 0,
         binding: 0,
+        epoch: 0,
         parent_binding: None,
         unread: Vec::new(),
         bad_run: None,

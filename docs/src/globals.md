@@ -589,7 +589,9 @@ when it is idle, held at most `maxHoldMinutes` (30). When a thread rejoins
 for another task (a new parent, role or issue, or a launch ID that differs
 from its link's), the wakes still waiting for it are dropped, not sent. A
 rejoin that carries on with the same task keeps them, even when it takes up
-its parent's new launch for the same label and issue. A watcher task runs every
+its parent's new launch for the same label and issue. A wake addressed to a
+link that a thread move has since replaced is dropped the same way, and a
+Discuss question whose wake is dropped comes off its card. A watcher task runs every
 `watcherIntervalSecs` (60 s): it nudges idle children, reports stalls and
 pending requests once, escalates after repeated misses, closes links whose
 thread was deleted or archived, and marks [pool](config.md#limits) members

@@ -1127,6 +1127,7 @@ impl Wf {
                 issue_missing: false,
                 close_order: 0,
                 binding: 0,
+                epoch: 0,
                 parent_binding: None,
                 unread: Vec::new(),
                 bad_run: None,
