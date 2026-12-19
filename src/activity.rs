@@ -22,7 +22,7 @@ pub const MIN_CONFIDENCE: f64 = 0.60;
 pub const MIN_TOP_PROB: f64 = 0.55;
 pub const MIN_MARGIN: f64 = 0.15;
 
-const QUESTION_NAME: &str = "activity";
+pub(crate) const QUESTION_NAME: &str = "activity";
 const UNCLEAR_CHOICE: &str = "unclear";
 
 const SECRET_PREFIXES: &[&str] =
@@ -119,6 +119,7 @@ pub struct ActivityMetrics {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ActivitySpec {
     provider: DecisionProvider,
+    prepared: Option<crate::unridden_run::UnriddenRunConfig>,
     configured_model: String,
     base_url: Option<String>,
     api_key: Option<String>,
@@ -275,6 +276,7 @@ fn configured_spec(config: &Config, rubric: &str) -> Option<ActivitySpec> {
         DecisionProvider::Typesafe => config.typesafe.enabled.then(|| ActivitySpec::hosted(&config.typesafe, rubric)),
         DecisionProvider::Unridden => Some(ActivitySpec {
             provider: DecisionProvider::Unridden,
+            prepared: config.decisions.unridden.prepared_activity.then(|| config.decisions.unridden.clone()),
             configured_model: "unridden".into(),
             base_url: None,
             api_key: None,
@@ -288,6 +290,7 @@ impl ActivitySpec {
     fn hosted(config: &crate::typesafe::TypesafeConfig, rubric: &str) -> Self {
         Self {
             provider: DecisionProvider::Typesafe,
+            prepared: None,
             configured_model: config.model.clone(),
             base_url: Some(config.base_url.clone()),
             api_key: config.api_key.clone(),
@@ -823,6 +826,7 @@ impl Wf {
 
     fn resolved_key(&self, spec: &ActivitySpec) -> Option<DecisionKey> {
         let mut weights = None;
+        let mut rubric = spec.rubric.clone();
         let model = match spec.provider {
             DecisionProvider::Off => return None,
             DecisionProvider::Typesafe => {
@@ -833,12 +837,16 @@ impl Wf {
                 }
             }
             DecisionProvider::Unridden => {
-                let installed = self.unridden_installed()?;
+                let launch = self.unridden()?.launch_spec()?;
+                if let Some(prepared) = spec.prepared.as_ref().and_then(|cfg| launch.prepared(cfg)) {
+                    rubric = prepared.version(&rubric, prepared.day());
+                }
+                let installed = launch.installed;
                 weights = Some(installed.weights);
                 installed.api_model
             }
         };
-        Some(DecisionKey { provider: spec.provider.as_str().into(), model, weights, rubric: spec.rubric.clone() })
+        Some(DecisionKey { provider: spec.provider.as_str().into(), model, weights, rubric })
     }
 
     pub(crate) async fn activity_attempt(
