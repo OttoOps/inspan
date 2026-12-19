@@ -711,10 +711,15 @@ records these layouts at each reference size.
   card stays open, and inspan rechecks the thread over the next minute and
   finishes linking, tracking and resolving it as soon as the worktree is
   ready, without waiting for the next board pass. A click on another of the
-  pull request's cards meanwhile reuses that thread and queues its own
-  instruction for it. If launch or pull request linking fails, or T3 cannot
-  be read back after the launch, the card stays open with that error, and a
-  retry reuses any already-launched thread instead of launching a duplicate.
+  pull request's cards meanwhile waits for the first click, reuses that
+  thread and queues its own instruction for it. If launch or pull request
+  linking fails, or T3 cannot be read back after the launch, the card stays
+  open with that error, and a retry reuses any already-launched thread
+  instead of launching a duplicate. When an accepted thread stops before it
+  is linked, or T3 refuses to link it, an error card names the pull request
+  and the reason, and the loose card stays open. The next click then links
+  the same thread, or for a stopped thread launches a new one that also gets
+  every instruction accepted for the stopped one.
   Fork pull requests, external-author pull requests, and repositories without
   a matching T3 project or required `githubApp` installation omit the fix
   button, show a short reason, and keep the pull request link and **Dismiss**
