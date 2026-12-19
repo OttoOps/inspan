@@ -2130,7 +2130,7 @@ records how inspan runs it.
 #### Prepared activity
 
 Inspan compiles the fixed activity and Ask questions once per local worker
-([ADR 0086](https://github.com/OttoOps/inspan/blob/main/docs/adr/0086-prepare-local-decision-rubrics-per-worker.md)).
+([ADR 0087](https://github.com/OttoOps/inspan/blob/main/docs/adr/0087-prepare-local-decision-rubrics-per-worker.md)).
 Each note or question still gets a new decision. The default worker receives
 the same v1 request, with the same option order and size limits.
 
@@ -2153,7 +2153,7 @@ note needs the worker. No hosted service is called.
 
 On Unix, build with `cargo build --locked --features unridden` to link
 the Rust library
-([ADR 0087](https://github.com/OttoOps/inspan/blob/main/docs/adr/0087-link-unridden-from-a-pinned-git-revision.md)). Cargo fetches the pinned revision from the
+([ADR 0088](https://github.com/OttoOps/inspan/blob/main/docs/adr/0088-link-unridden-from-a-pinned-git-revision.md)). Cargo fetches the pinned revision from the
 [Unridden repository](https://github.com/potto007/unridden). The feature
 does not install a model or change the worker bundle. Run
 `tests/support/check-unridden.sh` from the Inspan repository to exercise
