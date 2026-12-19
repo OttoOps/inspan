@@ -1788,6 +1788,34 @@ test("leaves a scrolled pane and its cards still while a done notice appears and
   expect([...still]).toEqual([`${states[0]![0]}|${states[0]![2]}`]);
 });
 
+test("keeps the next card whole below the phone tabs when a tapped tall card resolves under a done notice", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "phone");
+  const cards = gateCards(6);
+  cards[0] = { ...cards[0]!, options: Array.from({ length: 8 }, (_, i) => `Deploy option ${i + 1} to every region and keep the canary running`) };
+  const state = { ...boardState(cards), service: { undoSecs: 5 } };
+  await serveBoard(page, state);
+  const push = await liveStream(page, state);
+  await page.route(/\/api\/cards\/[^/]+\/answer$/, (route) => route.fulfill({ status: 200, json: { ok: true } }));
+  await page.goto("./");
+  const body = needsPane(page).locator(".pane-body");
+  const next = card(page, "c1");
+  await expect(next).toBeAttached();
+  const [frame, below] = await Promise.all([body.boundingBox(), next.boundingBox()]);
+  expect(below!.y + below!.height).toBeGreaterThan(frame!.y + frame!.height);
+
+  await card(page, "c0").locator('button[data-opt="1"]').tap();
+  const toast = page.locator(".nc-toast");
+  await expect(toast).toHaveText(/answered: Deploy option 1/, { timeout: 8000 });
+  await push({ ...boardState(cards.slice(1)), service: { undoSecs: 5 }, rev: 2 });
+  await expect(next).toBeFocused({ timeout: 8000 });
+  await expect(toast).toBeVisible();
+  await next.evaluate((el) => Promise.all(el.closest("li")!.getAnimations().map((a) => a.finished)));
+  expect(await body.evaluate((el) => el.scrollTop)).toBe(0);
+  const [view, head, box] = await Promise.all([body.boundingBox(), page.locator(".phone-bar").boundingBox(), next.boundingBox()]);
+  expect(box!.y).toBeGreaterThanOrEqual(Math.max(view!.y, head!.y + head!.height));
+  expect(box!.y + box!.height).toBeLessThanOrEqual(view!.y + view!.height);
+});
+
 test("follows Activity & Settled from the keyboard into the view and lets the done notice fade", async ({ page }) => {
   await serveQuick(page, gateCards(2));
   await card(page, "c1").getByRole("button", { name: /^merge, reply to / }).click();
