@@ -1861,15 +1861,25 @@ impl Store {
             .optional()
             .map(|r| r.is_some())
         };
+        let follow = |id: &str, to: &str, only: Option<&str>| {
+            tx.execute(
+                "UPDATE board_layouts SET data = json_set(data, '$.preset', ?2)
+                 WHERE kind = 'bucket' AND json_valid(data) AND json_extract(data, '$.preset') = ?1
+                   AND (?3 IS NULL OR id = ?3)",
+                params![id, to, only],
+            )
+        };
         for (id, _) in BUILTIN_PRESETS {
-            let custom = tx
-                .query_row("SELECT 1 FROM board_layouts WHERE kind = 'preset' AND id = ?1", [id], |_| Ok(()))
-                .optional()?
-                .is_some();
-            if !custom && seen.contains(id) {
-                continue;
-            }
-            let to = if custom {
+            let custom: Option<Option<String>> = tx
+                .query_row(
+                    "SELECT CASE WHEN json_valid(data) AND json_type(data, '$.bucket') = 'text'
+                                 THEN json_extract(data, '$.bucket') END
+                     FROM board_layouts WHERE kind = 'preset' AND id = ?1",
+                    [id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if let Some(only) = custom {
                 let mut to = format!("preset-{id}");
                 let mut n = 1;
                 while used(&to)? {
@@ -1877,15 +1887,11 @@ impl Store {
                     to = format!("preset-{id}-{n}");
                 }
                 tx.execute("UPDATE board_layouts SET id = ?2 WHERE kind = 'preset' AND id = ?1", params![id, to])?;
-                to
-            } else {
-                DEFAULT_PRESET.to_string()
-            };
-            tx.execute(
-                "UPDATE board_layouts SET data = json_set(data, '$.preset', ?2)
-                 WHERE kind = 'bucket' AND json_valid(data) AND json_extract(data, '$.preset') = ?1",
-                params![id, to],
-            )?;
+                follow(id, &to, only.as_deref())?;
+            }
+            if !seen.contains(id) {
+                follow(id, DEFAULT_PRESET, None)?;
+            }
         }
         let all: Vec<&str> = BUILTIN_PRESETS.iter().map(|(id, _)| *id).collect();
         tx.execute(
@@ -10178,6 +10184,29 @@ mod tests {
         assert!(rows.iter().any(|r| r.0 == "preset" && r.1 == "preset-glance" && r.2.contains("Mine")));
         assert!(rows.iter().any(|r| r.1 == "desktop" && r.2.contains(r#""preset":"preset-glance""#)));
         assert!(!rows.iter().any(|r| r.0 == "preset" && r.1 == "glance"));
+    }
+
+    #[test]
+    fn a_bucket_a_moved_preset_does_not_fit_keeps_the_built_in_it_picked() {
+        let store = Store::open_memory().unwrap();
+        put_layout(&store, "bucket", "desktop", r#"{"version":1,"preset":"glance"}"#);
+        put_layout(&store, "preset", "glance", r#"{"version":1,"name":"Mine","bucket":"tablet","layout":{}}"#);
+        put_layout(&store, "bucket", "tablet", r#"{"version":1,"preset":"glance"}"#);
+        Store::init_schema(&store.lock()).unwrap();
+        let rows = layout_rows(&store);
+        let row = |kind: &str, id: &str| rows.iter().find(|r| r.0 == kind && r.1 == id).map(|r| r.2.clone());
+        assert!(row("preset", "preset-glance").unwrap().contains("Mine"));
+        assert!(row("bucket", "tablet").unwrap().contains(r#""preset":"preset-glance""#));
+        assert!(row("bucket", "desktop").unwrap().contains(r#""preset":"glance""#));
+
+        put_layout(&store, "preset", "glance", r#"{"version":1,"name":"Again","bucket":"tablet","layout":{}}"#);
+        put_layout(&store, "bucket", "tablet", r#"{"version":1,"preset":"glance"}"#);
+        reopen_before_glance(&store);
+        let rows = layout_rows(&store);
+        let row = |kind: &str, id: &str| rows.iter().find(|r| r.0 == kind && r.1 == id).map(|r| r.2.clone());
+        assert!(row("preset", "preset-glance-2").unwrap().contains("Again"));
+        assert!(row("bucket", "tablet").unwrap().contains(r#""preset":"preset-glance-2""#));
+        assert!(row("bucket", "desktop").unwrap().contains(r#""preset":"stacked-dispatch""#));
     }
 
     #[test]

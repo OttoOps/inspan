@@ -341,12 +341,17 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
   );
 
   const presets = useMemo<PresetChoice[]>(() => {
-    const taken = new Set([...builtins, ...custom].map((p) => p.name.toLowerCase()));
+    const shown = (name: string) => name.trim().replace(/\s+/g, " ").toLowerCase();
+    const taken = new Set([...builtins, ...custom].map((p) => shown(p.name)));
+    const listed = new Set(builtins.map((b) => shown(b.name)));
     const label = (name: string) => {
-      if (!builtins.some((b) => b.name.toLowerCase() === name.toLowerCase())) return name;
-      let out = `${name} (saved)`;
-      while (taken.has(out.toLowerCase())) out = `${out} (saved)`;
-      taken.add(out.toLowerCase());
+      let out = name.trim().replace(/\s+/g, " ");
+      if (listed.has(shown(out))) {
+        out = `${out} (saved)`;
+        while (taken.has(shown(out))) out = `${out} (saved)`;
+        taken.add(shown(out));
+      }
+      listed.add(shown(out));
       return out;
     };
     return [...builtins.map((b) => ({ id: b.id, name: b.name, builtin: true })), ...custom.map((p) => ({ id: p.id, name: label(p.name), builtin: false }))];
