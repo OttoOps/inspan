@@ -918,10 +918,13 @@ test.describe("Initiatives takes the height you give it", () => {
     const b = await box(page.getByRole("separator", { name: "Resize Needs you and Initiatives" }));
     await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
     await page.mouse.down({ button: "right" });
+    await page.setViewportSize({ width: 1400, height: 800 });
     await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2 + 120, { steps: 8 });
     await page.mouse.up({ button: "right" });
     await page.keyboard.press("Escape");
     await page.mouse.move(0, 0);
+    await settled(page);
+    await page.setViewportSize({ width: 1400, height: 900 });
     await settled(page);
     expect(await height(page, "needs")).toBeCloseTo(start.needs, 0);
     expect(await height(page, "initiatives")).toBeCloseTo(start.initiatives, 0);
