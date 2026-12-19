@@ -1866,6 +1866,7 @@ export function NeedsYou() {
   const [, bump] = useReducer((x: number) => x + 1, 0);
   const focused = useRef<{ key: string; at: number; el: Element } | null>(null);
   const wasHeld = useRef(false);
+  const lead = useRef<string | null>(null);
   const asked = useRef(false);
   const firsts = useRef<Map<string, Box> | null>(null);
   const guard = useRef(new Map<string, number>());
@@ -1953,7 +1954,8 @@ export function NeedsYou() {
   const wasListed = listedKeys.current;
   const rankOf = (x: Slot) => rank.get(x.key) ?? Infinity;
   const askable = slots.filter((x) => glance && "card" in x && !x.stale && (sentFor(x)?.phase ?? "failed") === "failed");
-  const top = glance ? (askable.reduce<Slot | undefined>((a, x) => (a && rankOf(a) <= rankOf(x) ? a : x), undefined) ?? slots[0]) : undefined;
+  const top = glance ? ((held ? askable.find((x) => x.key === lead.current) : undefined) ?? askable.reduce<Slot | undefined>((a, x) => (a && rankOf(a) <= rankOf(x) ? a : x), undefined) ?? slots[0]) : undefined;
+  lead.current = top?.key ?? null;
   if (top && !held && slots[0] !== top) slots.unshift(...slots.splice(slots.indexOf(top), 1));
   const short = slots.length > limit ? slots.filter((x, i) => (top ? x === top || x.key === focused.current?.key : i < limit) || pinned(x) || ("gone" in x && wasListed.has(x.key))) : slots;
   const listed = whole ? slots : short;

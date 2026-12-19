@@ -484,6 +484,21 @@ describe("Edit Layout", () => {
     expect(pane("prs")).toBeInTheDocument();
   });
 
+  it("brings the preset a save started from back with its own arrangement", async () => {
+    const user = userEvent.setup();
+    const { layouts } = renderWorkbench({ editing: true });
+    await user.click(toggles().getByRole("button", { name: "PRs in progress" }));
+    expect(await savedLayout(layouts)).toMatchObject({ inspan: { hidden: ["prs"] } });
+    await user.selectOptions(screen.getByLabelText("Presets"), "Glance");
+    await user.selectOptions(screen.getByLabelText("Presets"), "Stacked Dispatch");
+    expect(document.querySelector('[data-pane="prs"]')).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Save preset" }));
+    await user.type(screen.getByLabelText("Preset name"), "Morning focus{Enter}");
+    await waitFor(() => expect(vi.mocked(layouts.saveBucket).mock.lastCall?.[1]).toMatchObject({ preset: expect.stringMatching(/^morning-focus-/), layout: null }));
+    await user.selectOptions(screen.getByLabelText("Presets"), "Stacked Dispatch");
+    expect(pane("prs")).toBeInTheDocument();
+  });
+
   it("tells a saved preset named like a built-in apart from the built-in", async () => {
     const saved = (id: string, name: string) => ({ id, name, builtin: false, bucket: null, layout: null, updatedAt: "2026-12-01T00:00:00Z" });
     const presets = [...boardLayouts().presets, saved("glance-ab12c", "Glance"), saved("later-x1y2z", "Glance  (saved)"), saved("twin-q7w8e", "glance ")];
