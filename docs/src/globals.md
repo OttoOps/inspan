@@ -761,7 +761,7 @@ acceptance checks. The stored plan, read at `GET /api/plans/<id>`, holds:
 - The running lead names the instance its current run ran on when T3
   reports one other than the thread's configured instance, and its
   `fallback` names both.
-- `approval`, `warnings`, and `launches`.
+- `approval`, `warnings`, and `launches`. `warnings` names each config file the slots ignored (`config problem (ignored): ...`), so a fallback it caused is not read as a clean default, and each work profile that fell back to the base slots.
 
 Launch PR n's worker with `wf.openChild({ ..., part: "n/N", plan: id })`.
 `plan` ties the launch to PR n of that plan, so a later plan, or another

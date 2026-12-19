@@ -689,6 +689,20 @@ async fn a_worker_with_no_model_to_pass_is_planned_on_the_tickets_own_model() {
     );
     assert_eq!(worker["source"], "default");
     assert_eq!(worker["detail"], "no worker model is set, so the ticket passes its own model at launch");
+    assert_eq!(out["plan"]["warnings"], json!([]));
+
+    std::fs::write(s.h.dir.path().join("widgets/.inspan.json"), "{ not json").unwrap();
+    let broken = split(
+        &s,
+        "t:solo",
+        json!({"prs": [one_pr("feat: solo")], "settings": settings("jira"), "approval": ["starts the work"]}),
+    )
+    .await;
+    let warned = broken["plan"]["warnings"].as_array().unwrap();
+    assert_eq!(warned.len(), 1, "{warned:?}");
+    assert!(warned[0].as_str().unwrap().starts_with("config problem (ignored): "), "{warned:?}");
+    assert!(broken["markdown"].as_str().unwrap().contains("### Warnings\n- config problem (ignored): "));
+    std::fs::write(s.h.dir.path().join("widgets/.inspan.json"), "{}").unwrap();
 
     let wide = "字".repeat(2000);
     let prs: Vec<Value> = (1..=3)
