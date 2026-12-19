@@ -109,6 +109,8 @@ pub mod typesafe_key;
 pub mod typesafe_sandbox;
 pub mod unridden;
 pub mod unridden_pins;
+#[cfg(all(unix, feature = "unridden"))]
+pub mod unridden_prepared;
 pub mod unridden_run;
 pub mod upgrade;
 pub mod upstream;
