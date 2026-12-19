@@ -1529,10 +1529,13 @@ over the panes:
   PRs in progress as three columns; Split Triage, with Needs you beside
   Issues in progress; and Glance, with a compact Needs you over Initiatives
   (see [Glance](#glance)). A pane that a preset leaves out stays hidden until
-  you show it. The presets you saved follow the built-in ones.
+  you show it. The presets you saved follow the built-in ones. Picking a
+  preset you changed earlier in this bucket, such as by hiding a pane, brings
+  those changes back; this browser keeps them.
 - **Save preset** saves the current arrangement under a name of up to 60
   characters. Saving under a name you already used replaces that preset.
-- **Reset** puts the current preset's arrangement back.
+- **Reset** puts the current preset's own arrangement back and forgets the
+  changes kept for it.
 - The pane buttons show or hide each Dispatch pane, and the board always
   keeps one. **Dock** brings a pane from another view into Dispatch: New
   issues, Activity, Finished, Dependency graph, Flow queue, Flow runs or
@@ -1547,25 +1550,31 @@ default, and picking it again under **Presets** brings back the full panes.
 
 - **Nothing due:** Needs you is one line, such as "Nothing needs you now",
   with the snoozed cards behind a disclosure such as **2 snoozed**. It only
-  says that when it can tell: while the board is loading or offline it says
-  so instead, and when the filter hides due cards it says how many, such as
+  says that when it can tell: while the board is loading, offline or stale it
+  says so instead, and when the filter hides due cards it says how many, such as
   "2 due, hidden by the filter". Replies the board did not send show as
   "Nothing due · 1 reply not sent" with the notice above.
 - **Work due:** the line gives the total, such as "3 due · 1 reply pending",
-  and below it the highest-priority ask in full: its target, age, answers and
+  counting the asks the filter hides, and below it the highest-priority ask in
+  full: its target, age, answers and
   what each answer does, its menu with Full message and Inspect, and Undo. A
-  reply waiting to send moves the next ask up. **Show all** lists every ask,
-  and a card with a draft, a reply in flight or a refused reply stays listed
-  when the list folds back. An ask whose target is unclear says "Which one: …?"
-  rather than picking one. Focus, or maximizing Needs you, shows the full
-  list.
+  reply waiting to send keeps its card and Undo in place, and the next ask
+  shows in full beside or below it; once the reply has gone and the pane is
+  not in use, the next ask moves to the top. **Show all** lists every ask, and a card
+  with a draft, a reply in flight, a refused reply or keyboard focus stays
+  listed when the list folds back. An ask whose target is unclear says "Which one: …?"
+  rather than picking one. Focus, or maximizing Needs you, turns the compact
+  view off: Needs you shows its first asks and **Show all**, as in the other
+  presets.
 - Until you drag its border, the area grows to fit the top ask, up to 60% of
-  the dock, and gives the room back to Initiatives when the ask is answered.
+  the dock or more when the top ask's answers need it, and gives the room back
+  to Initiatives when the ask is answered.
   It holds still while the pointer or keyboard focus is in it: a new ask
   waits behind a "1 new" button.
 
 Switching between Glance and another preset keeps the filter, reply drafts,
-replies counting down to send, and each pane's scroll.
+replies counting down to send, each pane's scroll and the changes you made to
+the preset you left.
 
 While you edit, drag a pane's tab to move it. Resizing works at any time.
 Each pane keeps a minimum width. When the panes side by side need more room

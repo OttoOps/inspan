@@ -461,6 +461,25 @@ describe("Edit Layout", () => {
     expect(pane("issues")).toBeInTheDocument();
   });
 
+  it("brings back a preset's own changes after a trip to Glance, and Reset drops them", async () => {
+    const user = userEvent.setup();
+    const { layouts } = renderWorkbench({ editing: true, storage: memoryStorage() });
+    await user.click(toggles().getByRole("button", { name: "PRs in progress" }));
+    expect(await savedLayout(layouts)).toMatchObject({ inspan: { hidden: ["prs"] } });
+    await user.selectOptions(screen.getByLabelText("Presets"), "Glance");
+    await waitFor(() => expect(layouts.saveBucket).toHaveBeenLastCalledWith("desktop", { preset: "glance", layout: null }));
+    await user.selectOptions(screen.getByLabelText("Presets"), "Stacked Dispatch");
+    expect(pane("issues")).toBeInTheDocument();
+    expect(document.querySelector('[data-pane="prs"]')).toBeNull();
+    await waitFor(() => expect(vi.mocked(layouts.saveBucket).mock.lastCall?.[1]).toMatchObject({ preset: "stacked-dispatch", layout: { inspan: { hidden: ["prs"] } } }));
+    await user.click(screen.getByRole("button", { name: "Reset" }));
+    expect(pane("prs")).toBeInTheDocument();
+    await waitFor(() => expect(layouts.saveBucket).toHaveBeenLastCalledWith("desktop", { preset: "stacked-dispatch", layout: null }));
+    await user.selectOptions(screen.getByLabelText("Presets"), "Glance");
+    await user.selectOptions(screen.getByLabelText("Presets"), "Stacked Dispatch");
+    expect(pane("prs")).toBeInTheDocument();
+  });
+
   it("saves a named preset with the current layout and follows it", async () => {
     const user = userEvent.setup();
     const { layouts } = renderWorkbench({ editing: true });

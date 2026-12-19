@@ -17,6 +17,7 @@ import type { PaneSummary } from "../layout/registry";
 import { placeMenu, useMenuDismiss, useRowMenu, type MenuSpec } from "../shell/RowMenu";
 import { useBoard, useBoardStore } from "../store/react";
 import type { CardSend, DraftMode, KeptDraft } from "../store/store";
+import { isStale } from "../store/store";
 import { age, answerable, bottleneckOf, cardName, cardOptions, decisionOf, dismissable, optNo, escalationFacts, escalationHead, looseTileSummary, opensThread, FlowIndex, isFail, isMergeGate, keepCausesTogether, parseAsk, plain, refKey, replyable, safeUrl, shortRef, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, tilePr, pillTakes, sameCause, toneOf, type SameCause, type TilePr, untok, type Ask } from "./needs";
 import { AGE_TICK_MS, useDeadline, useNow } from "./hooks";
 import { baselineAsks, flushAskFolds, foldKey, useAskFold } from "./askFold";
@@ -1722,25 +1723,26 @@ interface GlanceSay {
   clear: boolean;
 }
 
-export function glanceSay(t: Tally | null, o: { offline: boolean; shown: number; hiddenAll: number; refused: number }): GlanceSay {
+export function glanceSay(t: Tally | null, o: { offline: boolean; stale: boolean; shown: number; hiddenAll: number; refused: number }): GlanceSay {
   if (!t) return { icon: "warning", text: "Loading the board", clear: false };
-  const parts = [o.offline ? "Board offline" : ""];
-  if (o.shown) {
-    parts.push(t.due ? `${t.due} due` : "Nothing due");
+  const unsure = o.offline ? "Board offline" : o.stale ? "Board stale" : "";
+  const parts = [unsure];
+  if (o.shown || t.due) {
+    parts.push(t.due + t.hidden ? `${t.due + t.hidden} due` : "Nothing due");
     if (t.pending) parts.push(plural(t.pending, "reply pending", "replies pending"));
-  } else if (o.offline) parts[0] = "Board offline: can't confirm what needs you";
+    if (t.hidden) parts.push(`${t.hidden} hidden by the filter`);
+  } else if (unsure) parts[0] = `${unsure}: can't confirm what needs you`;
   else if (t.hidden) parts.push(`${t.hidden} due, hidden by the filter`);
   else if (o.hiddenAll) parts.push(`Nothing due · ${plural(o.hiddenAll, "reply pending", "replies pending")}, hidden by the filter`);
   else if (o.refused) parts.push(`Nothing due · ${plural(o.refused, "reply", "replies")} not sent`);
   else parts.push("Nothing needs you now");
-  if (o.shown && t.hidden) parts.push(`${t.hidden} hidden by the filter`);
-  const clear = !o.shown && !o.offline && !t.hidden && !o.hiddenAll && !o.refused;
-  const icon: IconName = clear ? "clear" : o.offline || t.hidden || o.hiddenAll ? "warning" : o.refused ? "blocker" : "gate";
+  const clear = !o.shown && !t.due && !unsure && !t.hidden && !o.hiddenAll && !o.refused;
+  const icon: IconName = clear ? "clear" : unsure || t.hidden || o.hiddenAll ? "warning" : o.refused ? "blocker" : "gate";
   return { icon, text: parts.filter(Boolean).join(" · "), clear };
 }
 
-function GlanceLine({ tally, offline, shown, hiddenAll, refused, free, snoozed }: { tally: Tally | null; offline: boolean; shown: number; hiddenAll: number; refused: number; free: Record<string, string>; snoozed: ReactNode }) {
-  const say = glanceSay(tally, { offline, shown, hiddenAll, refused });
+function GlanceLine({ tally, offline, stale, shown, hiddenAll, refused, free, snoozed }: { tally: Tally | null; offline: boolean; stale: boolean; shown: number; hiddenAll: number; refused: number; free: Record<string, string>; snoozed: ReactNode }) {
+  const say = glanceSay(tally, { offline, stale, shown, hiddenAll, refused });
   return (
     <div className="nc-glance" data-clear={say.clear ? "" : undefined}>
       <p className={shown ? "nc-glance-say" : say.clear ? "nc-glance-say all-clear" : "nc-glance-say nc-none"} role="status" tabIndex={shown ? undefined : -1} {...free}>
@@ -1757,6 +1759,7 @@ export function NeedsYou() {
   const flow = useBoard((s) => s.flow.data);
   const sends = useBoard((s) => s.sends);
   const offline = useBoard((s) => s.connection !== "live");
+  const stale = useBoard(isStale);
   const now = useNow(AGE_TICK_MS);
   const [said, setSaid] = useState("");
   const notices = useBoard((s) => s.notices);
@@ -1776,7 +1779,9 @@ export function NeedsYou() {
   const fx = useMemo(() => new FlowIndex(flowOn ? flow : null), [flow, flowOn]);
   const filter = useBoardFilter();
   const causes = board?.causes;
-  const all = useMemo(() => (cards && tree ? keepCausesTogether(sortCards(cards, fx, tree), causes) : []), [cards, tree, fx, causes]);
+  const ranked = useMemo(() => (cards && tree ? sortCards(cards, fx, tree) : []), [cards, tree, fx]);
+  const rank = useMemo(() => new Map(ranked.map((c, i) => [cardKey(c), i])), [ranked]);
+  const all = useMemo(() => keepCausesTogether(ranked, causes), [ranked, causes]);
   const sorted = useMemo(() => all.filter(filter.card), [all, filter]);
   const snoozed = useMemo(() => split.snoozed.filter(filter.card), [split.snoozed, filter]);
   const snoozedIds = new Set(split.snoozed.map(cardKey));
@@ -1946,8 +1951,11 @@ export function NeedsYou() {
   const sentFor = (x: Slot) => ("card" in x ? sends.find((s) => s.id === x.card.id && s.inst === cardInstance(x.card)) : undefined);
   const pinned = (x: Slot) => "card" in x && (x.stale || holding.has(x.key) || store.draft(x.key) !== "" || !!sentFor(x));
   const wasListed = listedKeys.current;
-  const top = glance ? (slots.find((x) => "card" in x && !x.stale && (sentFor(x)?.phase ?? "failed") === "failed") ?? slots[0]) : undefined;
-  const short = slots.length > limit ? slots.filter((x, i) => (top ? x === top : i < limit) || pinned(x) || ("gone" in x && wasListed.has(x.key))) : slots;
+  const rankOf = (x: Slot) => rank.get(x.key) ?? Infinity;
+  const askable = slots.filter((x) => glance && "card" in x && !x.stale && (sentFor(x)?.phase ?? "failed") === "failed");
+  const top = glance ? (askable.reduce<Slot | undefined>((a, x) => (a && rankOf(a) <= rankOf(x) ? a : x), undefined) ?? slots[0]) : undefined;
+  if (top && !held && slots[0] !== top) slots.unshift(...slots.splice(slots.indexOf(top), 1));
+  const short = slots.length > limit ? slots.filter((x, i) => (top ? x === top || x.key === focused.current?.key : i < limit) || pinned(x) || ("gone" in x && wasListed.has(x.key))) : slots;
   const listed = whole ? slots : short;
   const hidden = slots.filter((x) => !listed.includes(x)).flatMap((x) => ("card" in x ? [x.key] : x.changed ? shown.filter((y) => y.card.id === x.id && !keyed.has(cardKey(y.card))).map((y) => cardKey(y.card)) : []));
   const canFold = short.length < slots.length;
@@ -2265,7 +2273,7 @@ export function NeedsYou() {
             </p>
           );
         })}
-        {glance ? <GlanceLine tally={tally} offline={offline} shown={slots.length} hiddenAll={all.length - sorted.length} refused={fails.length} free={slots.length ? {} : freeMark} snoozed={<SnoozedGroup cards={snoozed} now={now} announce={announce} onBack={backTo} inline />} /> : null}
+        {glance ? <GlanceLine tally={tally} offline={offline} stale={stale} shown={slots.length} hiddenAll={all.length - sorted.length} refused={fails.length} free={slots.length ? {} : freeMark} snoozed={<SnoozedGroup cards={snoozed} now={now} announce={announce} onBack={backTo} inline />} /> : null}
         {strip && !stripSlot ? strip : null}
         {slots.length ? (
             <ul ref={hold.list.ref} id={listId} className="nc-list" aria-label="Needs you" data-pin={pinNext ? "" : undefined} {...menuOn} onClickCapture={guardClick}>
@@ -2325,7 +2333,7 @@ export function NeedsYou() {
                 const inst = cardInstance(card);
                 const send = sends.find((s) => s.id === card.id && s.inst === inst) ?? null;
                 return (
-                  <li key={key} className="nc-item" data-key={key} data-fit-row="" data-stale={stale ? "" : undefined} data-arrive={(arriving.current.get(key) ?? 0) > at ? "" : undefined}>
+                  <li key={key} className="nc-item" data-key={key} data-fit-row="" data-fit-lead={top?.key === key ? "" : undefined} data-stale={stale ? "" : undefined} data-arrive={(arriving.current.get(key) ?? 0) > at ? "" : undefined}>
                     <NeedsTile
                       card={card}
                       ask={asks.get(key) ?? parseAsk(card, true)}
@@ -2385,9 +2393,10 @@ export function useNeedsYouSummary(): PaneSummary {
   const filter = useBoardFilter();
   const glance = useGlance();
   const offline = useBoard((s) => s.connection !== "live");
+  const stale = useBoard(isStale);
   return useMemo(() => {
     if (!a) return { count: null, text: "Loading", urgency: null };
-    if (glance && offline && !a.due.some(filter.card)) return { count: null, text: "Offline", urgency: null };
+    if (glance && (offline || stale) && !a.due.some(filter.card)) return { count: null, text: offline ? "Offline" : "Stale", urgency: null };
     const cards = a.due.filter(filter.card);
     const count = filter.count(cards.length, a.due.length);
     if (refused > 0) return { count, text: `${refused} to check`, urgency: "blocker" };
@@ -2398,5 +2407,5 @@ export function useNeedsYouSummary(): PaneSummary {
     const pending = a.pending.filter(filter.card).length;
     if (pending > 0) return { count, text: pending === 1 ? "1 reply pending" : `${pending} replies pending`, urgency: null };
     return { count, text: "All clear", urgency: "clear" };
-  }, [a, filter, refused, glance, offline]);
+  }, [a, filter, refused, glance, offline, stale]);
 }

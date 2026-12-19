@@ -97,15 +97,17 @@ function measureRows(body: HTMLElement, content: HTMLElement): Measured {
     }
     if (at === lead) firsts.push(row);
   }
+  const marked = content.querySelector<HTMLElement>("[data-fit-lead]");
+  const leads = marked?.offsetParent ? [marked] : firsts;
   let keep = 0;
-  for (const row of firsts)
+  for (const row of leads)
     for (const el of row.querySelectorAll<HTMLElement>("[data-fit-keep]"))
       if (el.offsetParent) keep = Math.max(keep, layoutTop(el) - top + el.offsetHeight + inset);
   let floor = 0;
   const cuts = [...rows.keys()].sort((a, b) => a - b).map((at) => (floor = Math.max(floor, rows.get(at) ?? 0)));
   const natural = Math.ceil(content.getBoundingClientRect().height + inset);
   const first = Math.ceil(cuts[0] ?? head ?? natural);
-  return { natural, rows: [...new Set(cuts)], first, keep: keep ? Math.min(first, Math.ceil(keep)) : first };
+  return { natural, rows: [...new Set(cuts)], first, keep: keep ? (leads === firsts ? Math.min(first, Math.ceil(keep)) : Math.ceil(keep)) : first };
 }
 
 export const ROOM_EVENT = "fitroom";

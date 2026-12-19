@@ -12,11 +12,13 @@ import {
   DEFAULT_SOURCE,
   presetIdFor,
   readCache,
+  readKept,
   readLayout,
   serializeLayout,
   serverSource,
   stableKey,
   writeCache,
+  writeKept,
   type LayoutSource,
 } from "./document";
 import type { BuiltinPreset } from "./presets";
@@ -82,6 +84,7 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
   const loading = useRef(false);
   const pendingSize = useRef<BuiltinPreset["arrangement"] | null>(null);
   const fitter = useRef<BuiltinPreset["arrangement"] | null>(null);
+  const own = useRef<JsonValue | null>(null);
   const [active, setActive] = useState(DEFAULT_PRESET);
   const activeRef = useRef(DEFAULT_PRESET);
   const [error, setError] = useState<string | null>(null);
@@ -93,6 +96,7 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
   customRef.current = custom;
 
   const builtin = useCallback((id: string) => builtins.find((b) => b.id === id) ?? null, [builtins]);
+  const baseOf = useCallback((id: string) => customRef.current.find((p) => p.id === id)?.layout ?? null, []);
   const fallback = builtins.find((b) => b.id === DEFAULT_PRESET) ?? builtins[0];
 
   const markActive = useCallback((id: string) => {
@@ -147,6 +151,7 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
           fitter.current = preset.arrangement.fit ? preset.arrangement : null;
         }
         markActive(loaded ? source.preset : (preset?.id ?? DEFAULT_PRESET));
+        own.current = loaded && stableKey(source.layout) !== stableKey(baseOf(source.preset)) ? source.layout : null;
         applied.current = stableKey(source);
       } finally {
         loading.current = false;
@@ -154,7 +159,7 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
       controller.syncHeaders();
       requestAnimationFrame(() => settleNow(dock));
     },
-    [controller, ids, baseIds, panes, builtin, fallback, markActive, settleNow],
+    [controller, ids, baseIds, panes, builtin, baseOf, fallback, markActive, settleNow],
   );
 
   const send = useCallback(
@@ -184,6 +189,7 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
       dirty.current = true;
       fitter.current = null;
       const source = { preset: activeRef.current, layout: current(dock) };
+      own.current = source.layout;
       applied.current = stableKey(source);
       send(source, source.layout);
     },
@@ -251,15 +257,20 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
   }, [data, bucket, storage, load, queue]);
 
   const choose = useCallback(
-    (id: string) => {
+    (id: string, fresh = false) => {
       const preset = customRef.current.find((p) => p.id === id);
       if (!preset && !builtin(id)) return;
+      const from = activeRef.current;
+      if (from !== id && own.current !== null) writeKept(storage, bucket, from, baseOf(from), own.current);
+      const base = preset ? preset.layout : null;
+      if (fresh) writeKept(storage, bucket, id, base, null);
+      const kept = fresh ? null : readKept(storage, bucket, id, base);
       dirty.current = true;
-      const resolved = { preset: id, layout: preset ? preset.layout : null };
+      const resolved = { preset: id, layout: kept ?? base };
       load(resolved);
-      send(resolved, null);
+      send(resolved, kept);
     },
-    [builtin, load, send],
+    [builtin, baseOf, load, send, storage, bucket],
   );
 
   const savePreset = useCallback(
@@ -273,10 +284,12 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
       const layout = current(dock);
       const submitted = queue.writes(bucket);
       const chosen = activeRef.current;
+      const fitting = fitter.current;
       fitter.current = null;
       try {
         await store.layoutClient.savePreset(id, { name: trimmed, layout });
       } catch (e) {
+        if (api.current === dock && activeRef.current === chosen && queue.writes(bucket) === submitted) fitter.current = fitting;
         return message(e);
       }
       const mounted = api.current === dock;
@@ -285,8 +298,10 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
         return null;
       }
       if (mounted) markActive(id);
+      writeKept(storage, bucket, id, layout, null);
       if (queue.writes(bucket) === submitted) {
         if (mounted) {
+          own.current = null;
           dirty.current = true;
           applied.current = stableKey({ preset: id, layout: null });
         }
@@ -297,7 +312,7 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
       void store.refreshLayouts();
       return null;
     },
-    [current, store, markActive, queue, bucket, send, persist],
+    [current, store, markActive, queue, bucket, send, persist, storage],
   );
 
   const toggle = useCallback(
@@ -327,7 +342,7 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
     presets,
     active,
     apply: choose,
-    reset: () => choose(activeRef.current),
+    reset: () => choose(activeRef.current, true),
     savePreset,
     toggle,
     error,
