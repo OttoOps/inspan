@@ -778,6 +778,28 @@ describe("Initiatives in Glance", () => {
     expect(state.querySelector(".ini-g-launch")).toHaveTextContent("2 ready · launch offered");
   });
 
+  it("keeps the full table's two facts beside a launch offer", async () => {
+    const offer = card({ id: "c9", ticket: null, label: null, text: "Launch widgets#30?", options: ["launch"], flow: { repo: "acme/widgets", number: 30, label: "widgets#30", url: "", title: "", key: "acme/widgets#30" } });
+    const snoozed = card({ id: "c5", ticket: "th-13", label: "widgets#13", snoozedUntil: new Date(NOW + 3_600_000).toISOString() });
+    const queue = [issue(30, { wait: wait("offered", [at.card("c9")]) })];
+    const flow = flowWith([rollup("run-1", { ticketThreads: ["th-12", "th-13"] })], [node(12, "run-1"), node(13, "run-1"), node(30, "run-1", { ticket: null })], { launch: "ask", queue });
+    await glance({ flow: true, tree: [ticket(12, { lastProgressAt: minsAgo(50) }), ticket(13)], cards: [offer, snoozed] })({ flow });
+    const state = part("run-1", "ini-g-state");
+    expect(within(state).getByRole("button", { name: "View the decision for widgets#30 in Needs you" })).toBeInTheDocument();
+    expect(state.querySelector(".ini-att")).toHaveTextContent(/^1 snoozed · widgets#12 idle 50m$/);
+  });
+
+  it("numbers the ask in the constraint's tooltip when the signal carries the ticket's other ask", async () => {
+    const cards = [
+      card({ id: "c1", ticket: "th-12", label: "widgets#12", text: "Merge https://github.com/acme/widgets/pull/81 at d4db97c?" }),
+      card({ id: "c2", ticket: "th-12", label: "widgets#12", text: "Which export format should ship?", options: ["csv", "json"] }),
+    ];
+    await glance({ tree: [ticket(12, { status: "failed", lastProgressAt: minsAgo(180) })], cards })();
+    const state = part("repo:acme/widgets", "ini-g-state");
+    expect(within(state).getByRole("button")).toHaveTextContent(/^widgets#12 decision 2$/);
+    expect(state).toHaveAttribute("title", "Failed 3h · widgets#12 · widgets#12 decision 2");
+  });
+
   it("counts open standalone work rather than a total", async () => {
     await glance({ tree: [ticket(5, { repo: null, issue: null, label: "chore", title: "Tidy up" })] })();
     const foot = document.querySelector<HTMLElement>("table.ini-glance tfoot tr[data-init]")!;
