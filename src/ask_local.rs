@@ -299,6 +299,9 @@ fn starts_a_read(clause: &[String]) -> bool {
     if ASKS_TO.contains(&first) && said.next() == Some("you") {
         return said.next().is_some_and(|verb| READ_VERBS.contains(&verb));
     }
+    if first == "open" {
+        return said.next().is_some_and(|noun| GENERIC.contains(&noun));
+    }
     [READ_STARTS, GENERIC, DETERMINERS].iter().any(|list| list.contains(&first))
 }
 
@@ -486,21 +489,24 @@ pub fn resolve_scope(question: &str, reach: Reach, places: &[Place]) -> Option<S
             let projects: Vec<&String> =
                 targets.iter().filter_map(|t| if let Target::Project(id) = t { Some(id) } else { None }).collect();
             let repo_scope = |r: &String| Some(Scope { repo: Some(r.clone()), project: None, name: Some(r.clone()) });
+            let said: Vec<String> = words(question).collect();
+            let says = |w: &[&str]| said.iter().any(|x| w.contains(&x.as_str()));
+            let (wants_project, wants_repo) = (says(&["project"]), says(&["repo", "repository"]));
             match (repos.as_slice(), projects.as_slice()) {
-                ([r], []) => repo_scope(r),
-                ([], [id]) => Some(Scope { repo: None, project: Some((*id).clone()), name: titles.get(*id).cloned() }),
+                ([r], []) if !wants_project => repo_scope(r),
+                ([], [id]) if !wants_repo => {
+                    Some(Scope { repo: None, project: Some((*id).clone()), name: titles.get(*id).cloned() })
+                }
                 ([r], ids)
                     if ids.iter().all(|id| {
                         project_repo.get(*id).cloned().flatten().as_ref() == Some(*r)
                             && titles.get(*id).is_some_and(|t| repo_names.contains(&spaced(t)))
                     }) =>
                 {
-                    let said: Vec<String> = words(question).collect();
-                    let says = |w: &[&str]| said.iter().any(|x| w.contains(&x.as_str()));
                     let shared = places.iter().any(|p| {
                         p.repo.as_ref() == Some(*r) && p.project.as_ref().is_some_and(|id| !ids.contains(&id))
                     });
-                    match (says(&["project"]), says(&["repo", "repository"]), ids) {
+                    match (wants_project, wants_repo, ids) {
                         (true, false, [id]) => {
                             Some(Scope { repo: None, project: Some((*id).clone()), name: titles.get(*id).cloned() })
                         }
@@ -612,10 +618,7 @@ fn needs_me(scope: &Scope, f: &Facts) -> Vec<String> {
     }
     for w in f.watchers.iter().filter(|w| scope.holds(&w.place)) {
         lines.push(if w.paused {
-            format!(
-                "[[ticket:{}]] is paused and watching its epic's flow run, which goes on. It doesn't wait on you.",
-                w.ticket
-            )
+            format!("[[ticket:{}]] is paused and watching its epic's flow run. It doesn't wait on you.", w.ticket)
         } else {
             format!("[[ticket:{}]] is watching its epic's flow run and doesn't wait on you.", w.ticket)
         });
@@ -796,8 +799,12 @@ impl Wf {
             }
             let place = Place { repo: Some(r.key()), ..place.clone() };
             let read = self.store.displayed_pr_seen(&r.key(), r.number).ok().flatten().filter(|s| s.state == "OPEN");
+            let reported = pr["head"].as_str().filter(|h| !h.is_empty());
+            let current = |s: &crate::store::PrSeen| reported.is_none_or(|h| crate::wf_pr::same_head(h, &s.head));
             let (checks, read_mins) = match &read {
-                Some(s) if s.merge_state.is_some() => (Checks::of_seen(s.checks.as_deref()), self.mins(Some(&s.at))),
+                Some(s) if s.merge_state.is_some() && current(s) => {
+                    (Checks::of_seen(s.checks.as_deref()), self.mins(Some(&s.at)))
+                }
                 _ => (Checks::Unknown, None),
             };
             prs.push(PrFact {
@@ -997,6 +1004,8 @@ mod tests {
             "Which PRs have failing checks? Can you run them again?",
             "Which PRs have failing checks? Could you queue them?",
             "Which PRs have failing checks? Could you look into them?",
+            "Which PRs have failing checks? Open an issue.",
+            "open the failing PRs",
             "re-run the failing checks",
             "merge whatever is ready",
             "close the stale tickets",
@@ -1011,6 +1020,8 @@ mod tests {
             "failing checks?",
             "Please tell me what needs me.",
             "Can you show me what needs me?",
+            "Open PRs with failing checks?",
+            "Which open PRs have failing checks?",
             "What needs me in acme/widgets.io?",
             "Which PRs have failing check runs?",
         ] {
@@ -1043,6 +1054,13 @@ mod tests {
             resolve_scope("What needs me in the Widgets project?", Reach::Named, &same),
             Some(Scope { repo: None, project: Some("p-widgets".into()), name: Some("Widgets".into()) })
         );
+        let split = [place("acme/widgets", Some(("p-f", "Frontend"))), place("acme/widgets", Some(("p-b", "Backend")))];
+        assert_eq!(
+            resolve_scope("What needs me in the Widgets project?", Reach::Named, &split),
+            None,
+            "no such project"
+        );
+        assert_eq!(resolve_scope("What needs me in the Frontend repo?", Reach::Named, &split), None, "no such repo");
         let alone = [place("acme/widgets", Some(("p-widgets", "Widgets")))];
         assert_eq!(
             resolve_scope("what needs me in widgets", Reach::Named, &alone),
@@ -1156,7 +1174,7 @@ mod tests {
              2. [[card:b2]] gizmo#3: decide each open review finding\n\
              1 more is snoozed until later.\n\
              [[ticket:acme/widgets#40]] is watching its epic's flow run and doesn't wait on you.\n\
-             [[ticket:acme/gizmo#50]] is paused and watching its epic's flow run, which goes on. It doesn't wait on you."
+             [[ticket:acme/gizmo#50]] is paused and watching its epic's flow run. It doesn't wait on you."
         );
         assert_eq!(
             answer(Intent::NeedsMe, &scoped("acme/widgets"), &f).unwrap(),

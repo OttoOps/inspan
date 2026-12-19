@@ -7988,8 +7988,7 @@ async fn a_local_ask_names_an_epic_watcher_as_watching_or_paused_and_never_waiti
     let watcher = join_launched(&h, 10).await;
     let ask = || async { h.app.wf.ask("What needs me?").await.unwrap()["answer"].as_str().unwrap().to_string() };
     let watching = "[[ticket:acme/widgets#10]] is watching its epic's flow run and doesn't wait on you.";
-    let paused =
-        "[[ticket:acme/widgets#10]] is paused and watching its epic's flow run, which goes on. It doesn't wait on you.";
+    let paused = "[[ticket:acme/widgets#10]] is paused and watching its epic's flow run. It doesn't wait on you.";
 
     let card = run_cards(&h)[0]["id"].as_str().unwrap().to_string();
     let offered = ask().await;
