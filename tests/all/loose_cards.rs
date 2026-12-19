@@ -1,7 +1,8 @@
 use crate::common::*;
 use inspan::board::{BOARD, Card, CardRef};
 use inspan::fake::{
-    base_ref, check_run, github_pr, project as project_json, pull_request, review_threads, thread as thread_json,
+    Failure, Gate, Rule, base_ref, check_run, github_pr, project as project_json, pull_request, review_threads,
+    thread as thread_json,
 };
 use inspan::loose_action::LooseCause;
 use serde_json::{Value, json};
@@ -834,6 +835,117 @@ async fn clicking_loose_pr_action_launches_worktree_thread_links_pr_and_resolves
     assert_eq!(h.fake.launched().len(), 1);
 }
 
+async fn conflict_card(h: &H) -> Card {
+    bind_project(h, "proj-widgets", "/repos/widgets", REPO);
+    report_issue(h, SOLO).await;
+    h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
+    h.github.set_pr(REPO, 7, authored_pr(HEAD, "DIRTY", "feat/fix-7", board_user_author()));
+    board_pass(h, 1).await;
+    pr_cards(h).pop().unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_fix_click_whose_worktree_is_ready_within_the_wait_links_the_pr_and_resolves_the_card() {
+    let h = H::new();
+    let c = conflict_card(&h).await;
+    h.fake.set_launch_initial_status(Some("preparing"));
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_read").target("launch:1").call(2).gate(&gate));
+
+    let want = CardRef::default();
+    let answer = h.app.wf.answer_at(&c.id, "Rebase & resolve", &want);
+    tokio::pin!(answer);
+    tokio::select! {
+        result = &mut answer => panic!("answer returned before the worktree was ready: {result:?}"),
+        _ = gate.arrived() => {}
+    }
+    h.fake.update("launch:1", json!({"status": "running"}));
+    gate.release();
+    let out = answer.await.unwrap();
+
+    assert_eq!(out["launched"], true);
+    assert_eq!(out["preparing"], Value::Null, "{out}");
+    assert_eq!(out["threadId"], json!("launch:1"));
+    assert_eq!(h.fake.linked_prs(), vec![json!({"threadId": "launch:1", "url": URL})]);
+    assert!(h.app.store.link_get("launch:1").unwrap().is_some());
+    assert!(pr_cards(&h).is_empty());
+    assert_eq!(h.fake.launched().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_fix_click_still_preparing_after_the_wait_is_accepted_and_finished_before_the_next_board_pass() {
+    let h = H::new();
+    let c = conflict_card(&h).await;
+    h.fake.set_launch_initial_status(Some("preparing"));
+
+    let out = h.app.wf.answer_at(&c.id, "Rebase & resolve", &CardRef::default()).await.unwrap();
+    assert_eq!(out["launched"], true);
+    assert_eq!(out["preparing"], true, "{out}");
+    assert_eq!(out["error"], Value::Null, "{out}");
+    assert_eq!(pr_cards(&h).len(), 1, "the card stays open until the thread is tracked");
+    assert!(h.fake.linked_prs().is_empty());
+
+    h.fake.update("launch:1", json!({"status": "running"}));
+    tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+
+    assert_eq!(h.fake.linked_prs(), vec![json!({"threadId": "launch:1", "url": URL})]);
+    assert!(h.app.store.link_get("launch:1").unwrap().is_some(), "tracked without waiting for a board pass");
+    assert!(pr_cards(&h).is_empty());
+    assert_eq!(h.fake.launched().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_starting_fix_thread_with_no_worktree_yet_is_never_relaunched() {
+    let h = H::new();
+    let c = conflict_card(&h).await;
+    h.fake.set_launch_initial_status(Some("starting"));
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_read").target("launch:1").call(1).gate(&gate));
+
+    let want = CardRef::default();
+    let answer = h.app.wf.answer_at(&c.id, "Rebase & resolve", &want);
+    tokio::pin!(answer);
+    tokio::select! {
+        result = &mut answer => panic!("answer returned before reading the thread: {result:?}"),
+        _ = gate.arrived() => {}
+    }
+    h.fake.update("launch:1", json!({"worktreePath": null}));
+    gate.release();
+    let out = answer.await.unwrap();
+    assert_eq!(out["preparing"], true, "{out}");
+    assert_eq!(h.fake.launched().len(), 1, "a starting thread is not a failed one");
+
+    board_pass(&h, 2).await;
+    assert_eq!(h.fake.launched().len(), 1);
+    assert!(h.app.store.link_get("launch:1").unwrap().is_none());
+
+    h.fake.update("launch:1", json!({"status": "running", "worktreePath": "/fake/worktrees/launch:1"}));
+    board_pass(&h, 3).await;
+    assert!(h.app.store.link_get("launch:1").unwrap().is_some());
+    assert_eq!(h.fake.launched().len(), 1);
+    assert_eq!(h.fake.launched()[0]["workspaceStrategy"]["branch"], json!("feat/fix-7"));
+    assert!(pr_cards(&h).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_read_of_the_launched_fix_thread_shows_its_own_error() {
+    let h = H::new();
+    let c = conflict_card(&h).await;
+    h.fake.fault(Rule::on("t3_thread_read").target("launch:1").fail(Failure::down("T3 dropped the connection")));
+
+    let err = h.app.wf.answer_at(&c.id, "Rebase & resolve", &CardRef::default()).await.unwrap_err();
+    let msg = err.to_string();
+    assert!(msg.contains("T3 dropped the connection"), "{msg}");
+    assert!(!msg.contains("still preparing"), "{msg}");
+    assert_eq!(pr_cards(&h).len(), 1);
+
+    h.fake.clear_faults_on("t3_thread_read");
+    board_pass(&h, 2).await;
+    assert!(h.app.store.link_get("launch:1").unwrap().is_some());
+    assert_eq!(h.fake.launched().len(), 1, "a retry never launches a duplicate");
+    assert!(pr_cards(&h).is_empty());
+}
+
 #[tokio::test]
 async fn loose_pr_action_routes_to_existing_open_ticket_without_spawning_duplicate() {
     let h = H::new();
@@ -1049,7 +1161,7 @@ async fn loose_pr_action_handles_ambiguous_closing_refs_and_pre_upgrade_cards() 
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn loose_pr_action_respects_preparing_status_cross_cause_recovery_and_ticket_cap() {
     // 1. Preparing status keeps card open until T3 finishes preparing; cross-cause recovery sends new task.
     {
@@ -1072,16 +1184,21 @@ async fn loose_pr_action_respects_preparing_status_cross_cause_recovery_and_tick
         let checks_card = cards.iter().find(|c| c.loose_pr.as_ref().unwrap().cause == LooseCause::Checks).unwrap();
 
         h.fake.set_launch_initial_status(Some("preparing"));
-        let err = h.app.wf.answer_at(&conflict_card.id, "Rebase & resolve", &CardRef::default()).await.unwrap_err();
-        assert!(err.to_string().contains("still preparing"), "{err}");
+        let out = h.app.wf.answer_at(&conflict_card.id, "Rebase & resolve", &CardRef::default()).await.unwrap();
+        assert_eq!(out["preparing"], true, "{out}");
         assert_eq!(pr_cards(&h).len(), 2, "cards stay open while worktree is preparing");
         assert!(h.app.store.link_get("launch:1").unwrap().is_none());
 
-        // Worktree finishes preparing; user now clicks Fix checks -> reuses launch:1, links PR, AND sends Fix checks task.
-        h.fake.update("launch:1", json!({"status": "running"}));
+        // User clicks Fix checks while launch:1 still prepares -> reuses launch:1 and queues the Fix checks task.
         let out = h.app.wf.answer_at(&checks_card.id, "Fix checks", &CardRef::default()).await.unwrap();
-        assert_eq!(out["launched"], true);
+        assert_eq!(out["preparing"], true, "{out}");
         assert_eq!(out["threadId"], json!("launch:1"));
+        assert_eq!(h.fake.launched().len(), 1, "must not launch a second thread");
+
+        // Worktree finishes preparing -> the board links launch:1 AND sends the Fix checks task.
+        h.fake.update("launch:1", json!({"status": "running"}));
+        board_pass(&h, 2).await;
+        assert!(h.app.store.link_get("launch:1").unwrap().is_some());
         assert_eq!(h.fake.launched().len(), 1, "must not launch a second thread");
         assert!(
             h.fake.sent().iter().any(|m| m["threadId"] == "launch:1"
@@ -1128,7 +1245,7 @@ async fn loose_pr_action_respects_preparing_status_cross_cause_recovery_and_tick
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn loose_pr_action_handles_fix_prefix_multi_pushurl_shadow_ref_and_background_finalization() {
     // 1. Local branch named "fix" forces fallback out of fix/* namespace onto flat inspan-pr-* branch.
     {
@@ -1210,8 +1327,8 @@ async fn loose_pr_action_handles_fix_prefix_multi_pushurl_shadow_ref_and_backgro
         let c = pr_cards(&h).pop().unwrap();
 
         h.fake.set_launch_initial_status(Some("preparing"));
-        let err = h.app.wf.answer_at(&c.id, "Rebase & resolve", &CardRef::default()).await.unwrap_err();
-        assert!(err.to_string().contains("still preparing"));
+        let out = h.app.wf.answer_at(&c.id, "Rebase & resolve", &CardRef::default()).await.unwrap();
+        assert_eq!(out["preparing"], true, "{out}");
         assert!(h.app.store.link_get("launch:1").unwrap().is_none());
 
         // Thread becomes ready and already rebased the PR on GitHub before any second click.
@@ -1486,7 +1603,7 @@ async fn loose_pr_without_github_app_coverage_degrades_gracefully() {
     server.abort();
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn loose_pr_action_handles_port_mismatch_unavailable_refs_waiting_ready_and_slot_release() {
     // 1. Push URL on a different HTTPS port is rejected (S2).
     {
@@ -1603,7 +1720,8 @@ async fn loose_pr_action_handles_port_mismatch_unavailable_refs_waiting_ready_an
         let c8 = cards.iter().find(|c| c.loose_pr.as_ref().unwrap().number == 8).unwrap();
 
         h.fake.set_launch_initial_status(Some("preparing"));
-        let _ = h.app.wf.answer_at(&c7.id, "Rebase & resolve", &CardRef::default()).await.unwrap_err();
+        let out7 = h.app.wf.answer_at(&c7.id, "Rebase & resolve", &CardRef::default()).await.unwrap();
+        assert_eq!(out7["preparing"], true, "{out7}");
         // While c7 holds the slot, c8 is blocked by maxTicketsTotal=1.
         let blocked = h.app.wf.answer_at(&c8.id, "Rebase & resolve", &CardRef::default()).await.unwrap_err();
         assert!(blocked.to_string().contains("maxTicketsTotal"), "{blocked}");
@@ -1691,7 +1809,8 @@ async fn loose_pr_action_handles_port_mismatch_unavailable_refs_waiting_ready_an
         let c = pr_cards(&h).pop().unwrap();
 
         h.fake.set_launch_initial_status(Some("preparing"));
-        let _ = h.app.wf.answer_at(&c.id, "Rebase & resolve", &CardRef::default()).await.unwrap_err();
+        let out = h.app.wf.answer_at(&c.id, "Rebase & resolve", &CardRef::default()).await.unwrap();
+        assert_eq!(out["preparing"], true, "{out}");
         // Background prep fails and T3 drops the failed thread before board_tick runs.
         h.fake.remove("launch:1");
         board_pass(&h, 5).await;

@@ -704,13 +704,21 @@ records these layouts at each reference size.
   matching project for the pull request's branch (choosing a non-colliding
   local branch starting from `origin/<branch>` if another worktree already
   holds that branch), links the pull request to the new thread, tracks it on
-  the board, and resolves the loose card only once tracked. If launch or
-  pull request linking fails, the card stays open and a retry reuses any
-  already-launched thread instead of launching a duplicate. Fork pull
-  requests, external-author pull requests, and repositories without a matching
-  T3 project or required `githubApp` installation omit the fix button, show a
-  short reason, and keep the pull request link and **Dismiss** button directly
-  accessible.
+  the board, and resolves the loose card only once tracked. The click waits
+  up to about 6 seconds for T3 to finish preparing the thread's worktree, so
+  a quick setup is linked and resolved in the same reply. When the worktree
+  is still preparing after that, the click is accepted with no error: the
+  card stays open, and inspan rechecks the thread over the next minute and
+  finishes linking, tracking and resolving it as soon as the worktree is
+  ready, without waiting for the next board pass. A click on another of the
+  pull request's cards meanwhile reuses that thread and queues its own
+  instruction for it. If launch or pull request linking fails, or T3 cannot
+  be read back after the launch, the card stays open with that error, and a
+  retry reuses any already-launched thread instead of launching a duplicate.
+  Fork pull requests, external-author pull requests, and repositories without
+  a matching T3 project or required `githubApp` installation omit the fix
+  button, show a short reason, and keep the pull request link and **Dismiss**
+  button directly accessible.
 
   Rows group under the same initiatives, in the same order, as Issues in
   progress, whatever that pane is grouped by. Inside a group, gates sort

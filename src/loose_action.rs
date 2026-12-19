@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::time::Duration;
 
 use anyhow::{Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
@@ -20,6 +21,8 @@ use crate::wf::{Wf, capped, header};
 
 const PENDING_LOOSE_PREFIX: &str = "loose_fix:";
 const FAILED_LOOSE_BRANCHES_PREFIX: &str = "loose_fix_failed:";
+const READY_WAITS_MS: [u64; 6] = [250, 500, 750, 1000, 1500, 2000];
+const FOLLOW_UP_WAITS_SECS: [u64; 7] = [2, 3, 5, 5, 10, 15, 20];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -277,7 +280,7 @@ fn is_terminal_launch_failure(status: Option<&str>) -> bool {
 }
 
 fn is_preparing_status(status: Option<&str>) -> bool {
-    matches!(status, Some("preparing" | "queued" | "pending"))
+    matches!(status, Some("preparing" | "starting" | "queued" | "pending"))
 }
 
 fn build_fix_prompt(
@@ -339,6 +342,28 @@ enum ThreadState {
     Ready { status: String, link: Option<String> },
     Preparing,
     Failed(String),
+}
+
+struct FixThread<'a> {
+    req_id: &'a str,
+    thread_id: &'a str,
+    link: Option<&'a str>,
+    branch: &'a str,
+    cause: &'a str,
+    head: &'a str,
+}
+
+impl<'a> FixThread<'a> {
+    fn of(rec: &'a PendingLooseFix) -> FixThread<'a> {
+        FixThread {
+            req_id: &rec.client_request_id,
+            thread_id: rec.thread_id.as_deref().unwrap_or_default(),
+            link: rec.link.as_deref(),
+            branch: &rec.branch,
+            cause: &rec.cause,
+            head: &rec.head,
+        }
+    }
 }
 
 impl Wf {
@@ -976,6 +1001,137 @@ impl Wf {
         }
     }
 
+    async fn await_thread_ready(&self, thread_id: &str) -> Result<ThreadState> {
+        let mut state = self.verify_thread_ready(thread_id).await?;
+        for wait in READY_WAITS_MS {
+            if !matches!(state, ThreadState::Preparing) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(wait)).await;
+            state = self.verify_thread_ready(thread_id).await?;
+        }
+        Ok(state)
+    }
+
+    fn pending_loose_waits(&self, pending_key: &str, req_id: &str) -> bool {
+        self.store
+            .meta_get(pending_key)
+            .ok()
+            .flatten()
+            .and_then(|raw| serde_json::from_str::<PendingLooseFix>(&raw).ok())
+            .is_some_and(|r| r.client_request_id == req_id && !r.background_paused)
+    }
+
+    fn follow_up_loose_fix(&self, pending_key: &str, req_id: &str) {
+        let me = self.me.clone();
+        let key = pending_key.to_string();
+        let rid = req_id.to_string();
+        tokio::spawn(async move {
+            for wait in FOLLOW_UP_WAITS_SECS {
+                tokio::time::sleep(Duration::from_secs(wait)).await;
+                let Some(wf) = me.upgrade() else { return };
+                if !wf.pending_loose_waits(&key, &rid) {
+                    return;
+                }
+                if let Err(e) = Box::pin(wf.reconcile_pending_loose_fixes()).await {
+                    tracing::warn!("reconciling a preparing loose PR fix failed: {e:#}");
+                }
+            }
+        });
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn queue_extra_cause(
+        &self,
+        pending_key: &str,
+        req_id: &str,
+        loose: &CardLoose,
+        live: &Change,
+        pr_url: &str,
+        local_branch: &str,
+        launched_cause: Option<&str>,
+        launched_head: Option<&str>,
+    ) -> Result<()> {
+        let needs_extra = launched_cause.is_some_and(|c| c != loose.cause.as_str())
+            || launched_head.is_some_and(|h| !crate::wf_pr::same_head(h, &live.head));
+        if !needs_extra {
+            return Ok(());
+        }
+        let head_branch = live.head_branch.as_deref().or(loose.branch.as_deref()).unwrap_or(local_branch);
+        let failing_summary = live.checks.as_ref().and_then(|c| {
+            (!c.failing.is_empty()).then(|| c.failing.iter().take(3).cloned().collect::<Vec<_>>().join(", "))
+        });
+        let extra_prompt = build_fix_prompt(loose, live, pr_url, head_branch, local_branch, failing_summary.as_deref());
+        let cause_str = loose.cause.as_str().to_string();
+        let head_str = live.head.clone();
+        self.mutate_pending_loose(pending_key, req_id, |rec| {
+            if !rec
+                .pending_extra_sends
+                .iter()
+                .any(|e| e.cause == cause_str && (e.head.is_empty() || crate::wf_pr::same_head(&e.head, &head_str)))
+            {
+                rec.pending_extra_sends.push(PendingExtraSend {
+                    cause: cause_str,
+                    head: head_str,
+                    prompt: extra_prompt,
+                    client_request_id: format!("inspan-loose-add-{}", random_id()),
+                });
+            }
+        })?;
+        Ok(())
+    }
+
+    fn accept_preparing(
+        &self,
+        card: &Card,
+        loose: &CardLoose,
+        live: &Change,
+        pr_url: &str,
+        pending_key: &str,
+        fix: &FixThread<'_>,
+    ) -> Result<Value> {
+        self.queue_extra_cause(
+            pending_key,
+            fix.req_id,
+            loose,
+            live,
+            pr_url,
+            fix.branch,
+            Some(fix.cause),
+            Some(fix.head),
+        )?;
+        self.follow_up_loose_fix(pending_key, fix.req_id);
+        Ok(json!({
+            "card": card.id,
+            "launched": true,
+            "preparing": true,
+            "threadId": fix.thread_id,
+            "link": fix.link,
+            "branch": fix.branch,
+            "prUrl": pr_url,
+        }))
+    }
+
+    async fn recheck_pending(&self, pending_key: &str, rec: &mut PendingLooseFix) -> Result<ThreadState> {
+        let tid = rec.thread_id.clone().unwrap_or_default();
+        let state = self.await_thread_ready(&tid).await?;
+        if let ThreadState::Ready { status, link } = &state {
+            let st_c = status.clone();
+            let lk_c = link.clone();
+            let _ = self.mutate_pending_loose(pending_key, &rec.client_request_id, |r| {
+                r.status = Some(st_c);
+                if r.link.is_none() {
+                    r.link = lk_c;
+                }
+            });
+            rec.status = Some(status.clone());
+            if rec.link.is_none() {
+                rec.link = link.clone();
+            }
+        }
+        Ok(state)
+    }
+
     fn unique_board_label(&self, base: &str) -> Result<String> {
         let open = self.store.children(BOARD, true)?;
         if !open.iter().any(|l| l.label.eq_ignore_ascii_case(base)) {
@@ -1486,36 +1642,31 @@ impl Wf {
         let mut replay_saved: Option<PendingLooseFix> = None;
         if let Some(saved) = pending.clone() {
             let saved_req_id = saved.client_request_id.clone();
-            match saved.thread_id {
-                Some(ref tid) => match self.verify_thread_ready(tid).await {
-                    Ok(ThreadState::Ready { status, link }) => {
-                        let mut updated = saved;
-                        let st_c = status.clone();
-                        let lk_c = link.clone();
-                        let _ = self.mutate_pending_loose(&pending_key, &saved_req_id, |r| {
-                            r.status = Some(st_c);
-                            if r.link.is_none() {
-                                r.link = lk_c;
-                            }
-                        });
-                        updated.status = Some(status);
-                        if updated.link.is_none() {
-                            updated.link = link;
+            match saved.thread_id.clone() {
+                Some(tid) => {
+                    let mut updated = saved;
+                    match self.recheck_pending(&pending_key, &mut updated).await {
+                        Ok(ThreadState::Ready { .. }) => pending = Some(updated),
+                        Ok(ThreadState::Preparing) => {
+                            return self.accept_preparing(
+                                card,
+                                loose,
+                                &live,
+                                &pr_url,
+                                &pending_key,
+                                &FixThread::of(&updated),
+                            );
                         }
-                        pending = Some(updated);
+                        Ok(ThreadState::Failed(_)) => {
+                            self.remember_failed_loose_branch(&loose.repo, loose.number, &live.head, &updated.branch);
+                            let _ = self.delete_pending_loose(&pending_key, &saved_req_id);
+                            pending = None;
+                        }
+                        Err(e) => {
+                            bail!("could not verify previously launched fix thread {tid} before retrying PR link: {e}");
+                        }
                     }
-                    Ok(ThreadState::Preparing) => {
-                        bail!("fix thread {tid} is still preparing its worktree; retry once ready");
-                    }
-                    Ok(ThreadState::Failed(_)) => {
-                        self.remember_failed_loose_branch(&loose.repo, loose.number, &live.head, &saved.branch);
-                        let _ = self.delete_pending_loose(&pending_key, &saved_req_id);
-                        pending = None;
-                    }
-                    Err(e) => {
-                        bail!("could not verify previously launched fix thread {tid} before retrying PR link: {e}");
-                    }
-                },
+                }
                 None => match self.harness().launch_status_with_namespace(&saved_req_id).await {
                     Ok((LaunchStatus::Found(launched), _)) => {
                         if is_terminal_launch_failure(launched.status.as_deref()) {
@@ -1539,26 +1690,16 @@ impl Wf {
                         updated.thread_id = Some(launched.thread_id.clone());
                         updated.link = launched.link;
                         updated.status = launched.status;
-                        match self.verify_thread_ready(&launched.thread_id).await {
-                            Ok(ThreadState::Ready { status, link }) => {
-                                let st_c = status.clone();
-                                let lk_c = link.clone();
-                                let _ = self.mutate_pending_loose(&pending_key, &saved_req_id, |r| {
-                                    r.status = Some(st_c);
-                                    if r.link.is_none() {
-                                        r.link = lk_c;
-                                    }
-                                });
-                                updated.status = Some(status);
-                                if updated.link.is_none() {
-                                    updated.link = link;
-                                }
-                                pending = Some(updated);
-                            }
+                        match self.recheck_pending(&pending_key, &mut updated).await {
+                            Ok(ThreadState::Ready { .. }) => pending = Some(updated),
                             Ok(ThreadState::Preparing) => {
-                                bail!(
-                                    "fix thread {} is still preparing its worktree; retry once ready",
-                                    launched.thread_id
+                                return self.accept_preparing(
+                                    card,
+                                    loose,
+                                    &live,
+                                    &pr_url,
+                                    &pending_key,
+                                    &FixThread::of(&updated),
                                 );
                             }
                             Ok(ThreadState::Failed(why)) => {
@@ -1594,60 +1735,13 @@ impl Wf {
                             why.as_deref().unwrap_or("rejected")
                         );
                     }
-                    Ok((LaunchStatus::NotFound, current_ns)) => {
-                        if saved.namespace.is_some() && saved.namespace == current_ns {
-                            let _ = self.delete_pending_loose(&pending_key, &saved_req_id);
-                            pending = None;
-                        } else if let Some((tid, link)) = self.verify_expected_thread(&saved).await {
-                            let mut updated = saved;
-                            let tid_c = tid.clone();
-                            let lk_c = link.clone();
-                            let _ = self.mutate_pending_loose(&pending_key, &saved_req_id, |r| {
-                                r.thread_id = Some(tid_c);
-                                r.link = lk_c;
-                            });
-                            updated.thread_id = Some(tid.clone());
-                            updated.link = link;
-                            match self.verify_thread_ready(&tid).await {
-                                Ok(ThreadState::Ready { status, link }) => {
-                                    let st_c = status.clone();
-                                    let lk_c = link.clone();
-                                    let _ = self.mutate_pending_loose(&pending_key, &saved_req_id, |r| {
-                                        r.status = Some(st_c);
-                                        if r.link.is_none() {
-                                            r.link = lk_c;
-                                        }
-                                    });
-                                    updated.status = Some(status);
-                                    if updated.link.is_none() {
-                                        updated.link = link;
-                                    }
-                                    pending = Some(updated);
-                                }
-                                Ok(ThreadState::Preparing) => {
-                                    bail!("fix thread {tid} is still preparing its worktree; retry once ready");
-                                }
-                                Ok(ThreadState::Failed(why)) => {
-                                    self.remember_failed_loose_branch(
-                                        &loose.repo,
-                                        loose.number,
-                                        &live.head,
-                                        &updated.branch,
-                                    );
-                                    let _ = self.delete_pending_loose(&pending_key, &saved_req_id);
-                                    bail!("previous fix thread {tid} failed ({why}); retry to launch again");
-                                }
-                                Err(e) => bail!("could not verify fix thread {tid}: {e}"),
-                            }
-                        } else {
-                            bail!(
-                                "T3 session changed before previous launch for {}#{} could be confirmed; check T3 threads or dismiss",
-                                loose.repo,
-                                loose.number
-                            );
-                        }
+                    Ok((LaunchStatus::NotFound, current_ns))
+                        if saved.namespace.is_some() && saved.namespace == current_ns =>
+                    {
+                        let _ = self.delete_pending_loose(&pending_key, &saved_req_id);
+                        pending = None;
                     }
-                    Err(HarnessError::Unsupported(_)) => {
+                    found @ (Ok((LaunchStatus::NotFound, _)) | Err(HarnessError::Unsupported(_))) => {
                         if let Some((tid, link)) = self.verify_expected_thread(&saved).await {
                             let mut updated = saved;
                             let tid_c = tid.clone();
@@ -1658,24 +1752,17 @@ impl Wf {
                             });
                             updated.thread_id = Some(tid.clone());
                             updated.link = link;
-                            match self.verify_thread_ready(&tid).await {
-                                Ok(ThreadState::Ready { status, link }) => {
-                                    let st_c = status.clone();
-                                    let lk_c = link.clone();
-                                    let _ = self.mutate_pending_loose(&pending_key, &saved_req_id, |r| {
-                                        r.status = Some(st_c);
-                                        if r.link.is_none() {
-                                            r.link = lk_c;
-                                        }
-                                    });
-                                    updated.status = Some(status);
-                                    if updated.link.is_none() {
-                                        updated.link = link;
-                                    }
-                                    pending = Some(updated);
-                                }
+                            match self.recheck_pending(&pending_key, &mut updated).await {
+                                Ok(ThreadState::Ready { .. }) => pending = Some(updated),
                                 Ok(ThreadState::Preparing) => {
-                                    bail!("fix thread {tid} is still preparing its worktree; retry once ready");
+                                    return self.accept_preparing(
+                                        card,
+                                        loose,
+                                        &live,
+                                        &pr_url,
+                                        &pending_key,
+                                        &FixThread::of(&updated),
+                                    );
                                 }
                                 Ok(ThreadState::Failed(why)) => {
                                     self.remember_failed_loose_branch(
@@ -1689,6 +1776,12 @@ impl Wf {
                                 }
                                 Err(e) => bail!("could not verify fix thread {tid}: {e}"),
                             }
+                        } else if found.is_ok() {
+                            bail!(
+                                "T3 session changed before previous launch for {}#{} could be confirmed; check T3 threads or dismiss",
+                                loose.repo,
+                                loose.number
+                            );
                         } else {
                             // Only replay the exact saved payload when we positively know we are in the same session
                             // and have the full original launch parameters persisted.
@@ -2068,7 +2161,7 @@ impl Wf {
                         r.status = st_c;
                     });
 
-                    match self.verify_thread_ready(&launched.thread_id).await {
+                    match self.await_thread_ready(&launched.thread_id).await {
                         Ok(ThreadState::Ready { status, link }) => {
                             if final_link.is_none() {
                                 final_link = link;
@@ -2095,10 +2188,15 @@ impl Wf {
                             );
                         }
                         Ok(ThreadState::Preparing) => {
-                            bail!(
-                                "fix thread {} is still preparing its worktree; retry once ready",
-                                launched.thread_id
-                            );
+                            let fix = FixThread {
+                                req_id: &req_id,
+                                thread_id: &launched.thread_id,
+                                link: final_link.as_deref(),
+                                branch: &local_branch,
+                                cause: &use_cause,
+                                head: replay.map_or(cur_live.head.as_str(), |p| p.head.as_str()),
+                            };
+                            return self.accept_preparing(card, loose, &live, &pr_url, &pending_key, &fix);
                         }
                         Ok(ThreadState::Failed(why)) => {
                             self.remember_failed_loose_branch(&loose.repo, loose.number, &cur_live.head, &local_branch);
@@ -2113,10 +2211,12 @@ impl Wf {
                             }
                             bail!("T3 failed to prepare worktree for fix thread {} ({why})", launched.thread_id);
                         }
-                        Err(_) => {
+                        Err(e) => {
+                            self.follow_up_loose_fix(&pending_key, &req_id);
                             bail!(
-                                "fix thread {} is still preparing its worktree; retry once ready",
-                                launched.thread_id
+                                "launched a fix thread for {}#{}, but could not read it back from T3 ({e}); retry to link it without launching a duplicate",
+                                loose.repo,
+                                loose.number
                             );
                         }
                     }
@@ -2154,31 +2254,16 @@ impl Wf {
         // If recovery/replay resumed a thread launched for a different cause OR an older head on
         // this PR, enqueue the updated instruction without overwriting other pending entries.
         // Always drain EVERY pending extra send (even on an original-cause click) before finalizing.
-        let needs_extra = recovered_cause.as_deref().is_some_and(|c| c != loose.cause.as_str())
-            || recovered_head.as_deref().is_some_and(|h| !crate::wf_pr::same_head(h, &live.head));
-        if needs_extra {
-            let head_branch = live.head_branch.as_deref().or(loose.branch.as_deref()).unwrap_or(&local_branch);
-            let failing_summary = live.checks.as_ref().and_then(|c| {
-                (!c.failing.is_empty()).then(|| c.failing.iter().take(3).cloned().collect::<Vec<_>>().join(", "))
-            });
-            let extra_prompt =
-                build_fix_prompt(loose, &live, &pr_url, head_branch, &local_branch, failing_summary.as_deref());
-            let cause_str = loose.cause.as_str().to_string();
-            let head_str = live.head.clone();
-            let _ =
-                self.mutate_pending_loose(&pending_key, &req_id, |rec| {
-                    if !rec.pending_extra_sends.iter().any(|e| {
-                        e.cause == cause_str && (e.head.is_empty() || crate::wf_pr::same_head(&e.head, &head_str))
-                    }) {
-                        rec.pending_extra_sends.push(PendingExtraSend {
-                            cause: cause_str,
-                            head: head_str,
-                            prompt: extra_prompt,
-                            client_request_id: format!("inspan-loose-add-{}", random_id()),
-                        });
-                    }
-                })?;
-        }
+        self.queue_extra_cause(
+            &pending_key,
+            &req_id,
+            loose,
+            &live,
+            &pr_url,
+            &local_branch,
+            recovered_cause.as_deref(),
+            recovered_head.as_deref(),
+        )?;
         self.drain_pending_extra_sends(&loose.repo, loose.number, &pending_key, &req_id, &thread_id)
             .await
             .map_err(|e| {
