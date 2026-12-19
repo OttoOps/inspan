@@ -708,18 +708,22 @@ records these layouts at each reference size.
   up to about 6 seconds for T3 to finish preparing the thread's worktree, so
   a quick setup is linked and resolved in the same reply. When the worktree
   is still preparing after that, the click is accepted with no error: the
-  card stays open, and inspan rechecks the thread over the next minute and
+  card stays open, and inspan rechecks the thread for up to 90 seconds and
   finishes linking, tracking and resolving it as soon as the worktree is
   ready, without waiting for the next board pass. A click on another of the
-  pull request's cards meanwhile waits for the first click, reuses that
-  thread and queues its own instruction for it. If launch or pull request
+  pull request's cards meanwhile waits for the first click. If the thread is
+  still preparing, the click reuses it and queues its own instruction for it.
+  If the first click already linked the thread, every loose card of the pull
+  request is resolved, and the second click reports its card as already
+  resolved. If launch or pull request
   linking fails, or T3 cannot be read back after the launch, the card stays
   open with that error, and a retry reuses any already-launched thread
   instead of launching a duplicate. When an accepted thread stops before it
   is linked, or T3 refuses to link it, an error card names the pull request
   and the reason, and the loose card stays open. The next click then links
   the same thread, or for a stopped thread launches a new one that also gets
-  every instruction accepted for the stopped one.
+  every instruction accepted for the stopped one on the current head, unless
+  GitHub shows that its cause has cleared.
   Fork pull requests, external-author pull requests, and repositories without
   a matching T3 project or required `githubApp` installation omit the fix
   button, show a short reason, and keep the pull request link and **Dismiss**
