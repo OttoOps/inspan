@@ -616,6 +616,10 @@ impl Manager {
         }
     }
 
+    pub(crate) fn render_day(&self) -> jiff::civil::Date {
+        crate::unridden_run::render_day(|| self.launch_spec().map(|spec| spec.runtime.join("worker")))
+    }
+
     pub fn root(&self) -> &Path {
         &self.root
     }

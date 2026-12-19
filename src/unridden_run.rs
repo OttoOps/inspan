@@ -191,12 +191,21 @@ pub(crate) struct PreparedActivity {
     scope: [u8; 32],
 }
 
-impl PreparedActivity {
-    pub(crate) fn day(&self) -> jiff::civil::Date {
-        let zone = jiff::tz::TimeZone::try_system_with_tz_env(None).unwrap_or(jiff::tz::TimeZone::UTC);
-        jiff::Timestamp::now().to_zoned_datetime(zone).date()
+pub(crate) fn render_day(worker: impl FnOnce() -> Option<PathBuf>) -> jiff::civil::Date {
+    let zone = jiff::tz::TimeZone::try_system_with_tz_env(None).unwrap_or(jiff::tz::TimeZone::UTC);
+    let today = jiff::Timestamp::now().to_zoned_datetime(zone).date();
+    #[cfg(any(test, feature = "test-faults"))]
+    if let Some(days) =
+        worker().and_then(|dir| std::fs::read_to_string(dir.join("day-shift")).ok()?.trim().parse::<i32>().ok())
+    {
+        return today.checked_add(jiff::Span::new().days(days)).unwrap_or(today);
     }
+    #[cfg(not(any(test, feature = "test-faults")))]
+    let _ = worker;
+    today
+}
 
+impl PreparedActivity {
     pub(crate) fn version(&self, rubric: &str, day: jiff::civil::Date) -> String {
         use sha2::{Digest, Sha256};
         let hash = Sha256::new().chain_update(self.scope).chain_update(day.to_string()).chain_update(rubric).finalize();
@@ -957,7 +966,7 @@ impl Manager {
             if p.prepared != spec.prepared(cfg) {
                 return Asked::refused(DecideError::Stale);
             }
-            p.prepared.as_ref().map(|a| (a.clone(), a.day()))
+            p.prepared.as_ref().map(|a| (a.clone(), self.render_day()))
         } else {
             None
         };
@@ -1000,7 +1009,7 @@ impl Manager {
             Ok(Ok((status, raw))) => answer(status, &raw, &p.weights, &p.api_model, &compiled.kinds),
         };
         let latency = began.elapsed();
-        let moved = prepared.as_ref().is_some_and(|(a, day)| a.day() != *day)
+        let moved = prepared.as_ref().is_some_and(|(_, day)| self.render_day() != *day)
             || self.runtime().current_launch() != Some(p.launch_id)
             || self.launch_spec().is_none_or(|spec| !runs(&spec, &p));
         let answered = match answered {
