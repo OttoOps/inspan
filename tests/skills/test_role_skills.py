@@ -173,6 +173,9 @@ class SplitPlanTests(unittest.TestCase):
         launch = " ".join(section(self.ticket, "## 3. Launch a worker").split())
         self.assertIn("otherwise this ticket's own selection, read with `t3_thread_configure`", launch)
         self.assertIn("ticket with no plan skip items 6 to 8", launch)
+        self.assertLess(launch.index("PR n's **profile** is `split.profiles[n - 1]`"), launch.index("1. Re-run"))
+        self.assertIn("`plan` is `split.id` for a PR of the", launch)
+        self.assertIn("shows as a difference", launch)
         self.assertIn("send one line up with `wf.send({ kind: \"note\", body })` naming the worker's verified model", launch)
 
     def test_the_skills_name_calls_the_service_offers(self):
@@ -250,7 +253,7 @@ class MergeRouteTests(unittest.TestCase):
 
     def test_the_ticket_hands_its_pr_format_to_the_worker_link(self):
         ticket = " ".join(self.ticket.split())
-        self.assertIn("wf.openChild({ role: \"worker\", label, issue, parentIssue, part, profile, pr })", ticket)
+        self.assertIn("wf.openChild({ role: \"worker\", label, issue, parentIssue, part, profile, plan, pr })", ticket)
         self.assertIn("{ format, sections, passes, mergeOnly, method }", ticket)
         between = " ".join(section(self.ticket, "## 4. Between workers").split())
         self.assertIn("inspan left this to the ticket: <why>", between)
@@ -821,7 +824,7 @@ class WorkProfileTests(unittest.TestCase):
             self.assertIn(token, split)
         launch = self.flat(self.ticket, "## 3. Launch a worker")
         self.assertIn('await wf.slot("models", { profile })', launch)
-        self.assertIn("wf.openChild({ role: \"worker\", label, issue, parentIssue, part, profile, pr })", launch)
+        self.assertIn("wf.openChild({ role: \"worker\", label, issue, parentIssue, part, profile, plan, pr })", launch)
         self.assertIn("Profile: <the PR's work profile", self.ticket)
 
     def test_the_overseer_passes_a_named_profile_to_each_launch(self):

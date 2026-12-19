@@ -767,6 +767,11 @@ edit`, or `wf.issueStatus` for a Jira comment, transition or close.
 
 For PR n:
 
+PR n's **profile** is `split.profiles[n - 1]` for a PR of the approved
+split. For a launch outside the split, or on a ticket with no plan, it is
+the work profile you chose for that launch, if any. Leave `profile` out
+wherever it is null.
+
 1. Re-run the open PR/MR check and the branch-name check from step 2 before
    opening a worker link or launching a worker (for the issue and PR n's
    sub-issue when it has one), because a contributor can open a PR/MR or take
@@ -777,8 +782,7 @@ For PR n:
    the next free suffix and tell the user. Then fill in the launch brief below
    with the final name.
 2. Look up the worker model with `await wf.slot("models", { profile })`,
-   passing PR n's work profile as the plan resolved it, `split.profiles[n - 1]`
-   (leave `profile` out when it is null), as
+   passing PR n's profile, as
    [Looking up slots in a role](../inspan-workflow/slots.md#looking-up-slots-in-a-role)
    says. Its `worker` entry carries `modelSelection` (or `null` for
    provider default, or `{ pool: "<name>" }` for a pool). When
@@ -793,12 +797,14 @@ For PR n:
    the instance now with `await wf.pick({ pool: "<name>" })`, as
    [A pool on a model slot](../inspan-workflow/slots.md#a-pool-on-a-model-slot)
    says.
-3. `const { brief } = await wf.openChild({ role: "worker", label, issue, parentIssue, part, profile, pr })`,
-   with the worker's **label**, identity, **profile** (the same
-   `split.profiles[n - 1]`, left out when it is null) and **PR format**
-   (`pr`, below the table).
+3. `const { brief } = await wf.openChild({ role: "worker", label, issue, parentIssue, part, profile, plan, pr })`,
+   with the worker's **label**, identity, **profile**, **plan** and **PR
+   format** (`pr`, below the table).
    The `profile` goes onto the worker's link, so its review, passes and
-   `wf.pr` checks resolve through it:
+   `wf.pr` checks resolve through it. `plan` is `split.id` for a PR of the
+   approved split, left out for a launch outside it. With `plan`, `part`
+   must be `n/N` for that split, and inspan ties this launch to PR n of
+   that plan, which item 6 checks:
 
    | Field | GitHub sub-issue `#<s>` | GitHub issue, or no issue | Non-GitHub ticket (Jira, GitLab) |
    |---|---|---|---|
@@ -851,13 +857,15 @@ For PR n:
    It reads the worker's model, effort, instance and branch from T3, the
    pick's reason and every account it skipped (such as one held at its
    reserve), stores the launch on the plan, where the board shows it under
-   PR n, and returns `{ differences, asPlanned, line }`. It refuses, and
-   stores nothing for, a thread this ticket did not launch, one whose part
-   or branch is not PR n's, one launched before the plan, a pick not bound
-   to that thread, and a launch T3 has not reported a model for yet (call
-   it again shortly). inspan ties the thread to its link when item 4's
-   `t3_thread_launch` runs inside `execute`; a thread launched outside it is
-   known once it joins.
+   PR n, and returns `{ differences, asPlanned, line }`. A branch other
+   than PR n's, such as one item 1 gave a suffix, shows as a difference.
+   Until T3 reports the model a run executed, `line` marks the reading
+   unverified. It refuses, and stores nothing for, a thread this ticket did
+   not launch, one item 3 did not open with this `plan` for PR n, a pick
+   not bound to that thread, and a launch T3 has not reported a model for
+   yet (call it again shortly). inspan ties the thread to its link when
+   item 4's `t3_thread_launch` runs inside `execute`; a thread launched
+   outside it is known once it joins.
 7. When the worker runs another model, effort or instance than item 4 asked
    for (named in `r.differences`), call `t3_thread_configure` with the
    `threadId` and item 4's `modelSelection`, tell the user, and call

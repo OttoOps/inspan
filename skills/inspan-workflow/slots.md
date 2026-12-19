@@ -92,9 +92,10 @@ setting`, `default`), `fallback` when a choice could not apply and why, and
 skill's own default or a reviewer chain that waits for the worker's model
 family. A pool stays a pool in the plan: the account is picked at launch,
 never earlier. A worker with no model set is planned on the ticket's own
-model, which the ticket passes at launch. `wf.split.launched` then compares each launched worker with
-the plan, including the pool's pick, the accounts it skipped and their
-reserve, and lists each difference. The plan and its launches show on the
+model, which the ticket passes at launch. `wf.openChild` with `plan` ties
+each worker launch to its PR, and `wf.split.launched` then compares each
+launched worker with the plan, including the pool's pick, the accounts it
+skipped and their reserve, and lists each difference. The plan and its launches show on the
 board and in the ticket's thread; issue and PR comments never carry them.
 
 ### A pool on a model slot

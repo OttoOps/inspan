@@ -756,7 +756,15 @@ impl Wf {
         slot: &ModelSlot,
         effort: Option<&str>,
     ) -> std::result::Result<ModelSlot, String> {
-        let Some(chain) = &slot.chain else { return Ok(slot.clone()) };
+        self.settle_slot_why(slot, effort).await.map(|(settled, _)| settled)
+    }
+
+    pub(crate) async fn settle_slot_why(
+        &self,
+        slot: &ModelSlot,
+        effort: Option<&str>,
+    ) -> std::result::Result<(ModelSlot, Option<String>), String> {
+        let Some(chain) = &slot.chain else { return Ok((slot.clone(), None)) };
         let config = self.config();
         let mut chain = chain.clone();
         let mut rejected = BTreeMap::new();
@@ -841,7 +849,10 @@ impl Wf {
         }
         slots::choose_reviewer(&mut entry, &Caller::default(), &caps, &|pool, _| launch_look(&base, pool));
         match entry["chosen"].as_u64().and_then(|i| chain.get(i as usize)) {
-            Some(spec) => Ok(ModelSlot { spec: Some(spec.clone()), chain: None, ..slot.clone() }),
+            Some(spec) => Ok((
+                ModelSlot { spec: Some(spec.clone()), chain: None, ..slot.clone() },
+                entry["reason"].as_str().filter(|r| r.contains("skipped")).map(String::from),
+            )),
             None => Err(entry["problem"].as_str().unwrap_or("no list entry can run").to_string()),
         }
     }

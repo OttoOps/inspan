@@ -1328,6 +1328,8 @@ pub struct PickRecord {
     pub moved_from: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tags: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -10210,6 +10212,7 @@ mod tests {
             thread: None,
             moved_from: None,
             tags: None,
+            effort: None,
         };
         let seq = store.pick_add(&pick, &BTreeMap::new()).unwrap();
         store

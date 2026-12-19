@@ -134,6 +134,8 @@ parent and a child, and the service keeps every link and message in its store.
   returns `profile` on its `parent` and on each child, `null` when unset, and
   the board's `/api/state` returns it on each ticket, worker and pending
   launch that has one.
+- `wf.openChild` takes `plan`, a [`wf.split`](#wfsplit) id, for a worker
+  that builds one of that plan's PRs, with `part` set to its `n/N`.
 - `wf.openChild` also takes `pr: { format?, sections?, passes?, mergeOnly?, method? }`,
   the PR description format a worker's [`wf.pr`](#wfpr) `opened` event is
   checked against. It is stored on the child's link when the child joins.
@@ -701,7 +703,7 @@ member is picked.
 It returns `{ id, markdown, profiles }`. Pass `id` as `plan` on the
 approval gate's `wf.send`, show `markdown` in the thread, and launch PR n
 with `profiles[n - 1]`, its resolved work profile or `null`. A plan whose
-markdown would pass 16,000 characters fails: shorten the scopes and
+result would pass 16,000 bytes of JSON fails: shorten the scopes and
 acceptance checks. The stored plan, read at `GET /api/plans/<id>`, holds:
 
 - `prs`, numbered in merge order, each with its planned `worker` and
@@ -711,8 +713,9 @@ acceptance checks. The stored plan, read at `GET /api/plans/<id>`, holds:
   Its `source` is what the board launched it with (`board setting`, a repo
   or user setting, or the one-off request), recorded under the launch's id
   so a launch the board recovers keeps it, or says that inspan has no
-  launch record for the ticket; `fallback` names a difference between that
-  launch and what the thread runs now.
+  launch record for the ticket. When the ticket's model is a list, `detail`
+  names the entries the launch skipped and why. `fallback` names a
+  difference between that launch and what the thread runs now.
 - `worker` and `reviewer`, set when every PR shares them, else `null`.
 - Each model's `state` (`running`, `planned`, `deferred`, `unavailable` or
   `none`), `model`, `effort`, `instance`, exact `pool`, and `source`: what
@@ -732,32 +735,45 @@ acceptance checks. The stored plan, read at `GET /api/plans/<id>`, holds:
   gate and watch, a stage skill that is not installed, and for a stage with
   a `paths` filter, the PRs whose `files` match it.
 - A worker with no model set is planned on the ticket's own model, which
-  the ticket passes at launch, and the plan says so. The reviewer is
+  the ticket passes at launch, and the plan says so. So is a worker whose
+  model inspan cannot match to one T3 offers, such as when T3's
+  capabilities cannot be read; its `fallback` says why. The reviewer is
   resolved as the worker will resolve it: against the worker's model family
   and instance. When the worker's instance is not known before launch, as
-  in a pool, the reviewer's account is left to the review.
+  in a pool, the reviewer's account is left to the review. When a mixed
+  pool hides the worker's model family, the reviewer's `detail` says the
+  worker resolves its review again on the account inspan picks.
 - `approval`, `warnings`, and `launches`.
+
+Launch PR n's worker with `wf.openChild({ ..., part: "n/N", plan: id })`.
+`plan` ties the launch to PR n of that plan, so a later plan, or another
+PR of this one, cannot claim it. `wf.openChild` fails for a plan of
+another ticket, a role other than `worker`, or a `part` that is not
+`n/N` for that plan.
 
 `wf.split.launched({ plan, pr, thread, pick? })` checks a launched worker
 against the plan. It reads the thread's model, effort, instance and branch
-from T3, and the pool pick (`pick`, else the one recorded for the thread)
+from T3, the model its latest run executed, and the pool pick (`pick`, else the one recorded for the thread)
 with its reason and every member it skipped, such as one held at its
 reserve. It stores the launch on the plan, where the board shows it under
 its PR, and returns `{ differences, asPlanned, line }`. `differences` names
 each way the launch differs from the plan or from its pick (instance,
-model, and in a mixed pool the effort), and an effort the plan sets but T3
-did not report; `line` is a one-line report for the thread and the board.
+model, effort, branch, and a run that executed another model than the
+thread is configured for), and an effort or instance the plan or pick
+sets but T3 did not report. The pick's effort is the one recorded when
+inspan picked it. Until T3 reports a run's executed model, a note marks
+the reading unverified, and a note repeats the planned worker's
+`fallback`. `line` is a one-line report for the thread and the board.
 Both name accounts and instances: keep them out of issue and PR comments.
 
 It fails, and stores nothing, for a plan of another ticket, a PR number
-outside the plan, a thread this ticket did not launch, a thread whose part
-is not this PR's `n/N` (or that has no part), a thread launched before the
-plan, a thread on another branch than the PR's, a pick not bound to the
-thread (report it with `wf.picked` first), and a thread T3 reports no
-model for yet. A thread is known once `t3_thread_launch` with its brief
-runs inside `execute`, or once it joins. A second report for the same PR
-and thread replaces the first and keeps the first reading as a note when
-it differs.
+outside the plan, a thread this ticket did not launch, a thread not opened
+with this `plan` for this PR, a pick not bound to the thread (report it
+with `wf.picked` first), and a thread T3 reports no model for yet. A
+thread is known once `t3_thread_launch` with its brief runs inside
+`execute`, or once it joins. A second report for the same PR and thread
+replaces the first. It keeps the time of the first identical reading, and
+the first reading as a note when a later one differs.
 
 The board serves the plan at `GET /api/plans/<id>`, redacted as its
 state is.

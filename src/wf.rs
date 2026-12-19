@@ -66,6 +66,7 @@ struct OpenChildArgs {
     part: Option<String>,
     pr: Option<PrBrief>,
     profile: Option<String>,
+    plan: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1196,7 +1197,16 @@ impl Wf {
                     checked_identity("openChild", a.issue.as_deref(), a.parent_issue.as_deref(), a.part.as_deref())?;
                 let brief = a.pr.map(crate::wf_pr::checked_brief).transpose()?;
                 let profile = crate::slots::checked_profile("openChild", a.profile.as_deref())?;
-                self.open_child(me, &a.role, &a.label, id, brief, profile).await
+                let reserve = match a.plan.as_deref() {
+                    Some(plan) => Some(self.split_reserve_check(me, &a.role, plan, a.part.as_deref())?),
+                    None => None,
+                };
+                let mut out = self.open_child(me, &a.role, &a.label, id, brief, profile).await?;
+                let launch = out.as_object_mut().and_then(|o| o.remove("launchId"));
+                if let (Some((seq, n)), Some(launch)) = (reserve, launch.as_ref().and_then(Value::as_str)) {
+                    self.split_reserve(seq, launch, n)?;
+                }
+                Ok(out)
             }
             "join" => self.join(me, parse(method, args)?).await,
             "jira.answer" => self.jira_answer(me, parse(method, args)?).await,
@@ -1391,7 +1401,7 @@ impl Wf {
              Report routine progress with wf.send({{ kind: \"note\", body }}) (it never wakes the parent); \
              event, gate, blocker and handoff wake it. Finish with wf.send({{ kind: \"handoff\", body }})."
         );
-        Ok(json!({"brief": brief, "params": params}))
+        Ok(json!({"brief": brief, "params": params, "launchId": launch_id}))
     }
 
     pub async fn note_launch(&self, parent: &str, label: &str, launched: &Value) -> Result<()> {
