@@ -5,6 +5,7 @@ import type { PlacedCard } from "../api/generated/PlacedCard";
 import { useBoardFilter, type BoardFilter } from "../filter/FilterProvider";
 import { FLOW_FORGE } from "../forge";
 import { useTraceOnGraph } from "../graph/trace";
+import { useGlance } from "../layout/context";
 import { usePaneSlot } from "../layout/paneSlot";
 import type { PaneSummary } from "../layout/registry";
 import { focusStop } from "../layout/rowNav";
@@ -13,7 +14,7 @@ import { stamp } from "../shell/time";
 import { useBoard, useBoardStore } from "../store/react";
 import { AskLink, askWord, useAskJump } from "./AskLink";
 import { AGE_TICK_MS, useNow } from "./hooks";
-import { initRows, investigations, keepSlots, type InitRow, type Investigation, type Kept } from "./initiatives";
+import { capacityOf, doneOf, glanceRows, initRows, investigations, invTally, keepSlots, type GlanceRow, type InitRow, type Investigation, type Kept } from "./initiatives";
 import { isInspected, useInspector, type InspectTarget } from "./inspect";
 import { usePaneHold } from "./liveEdge";
 import { Mark } from "./Mark";
@@ -126,6 +127,7 @@ function Investigate({
   t3,
   current,
   inspect,
+  pinned,
 }: {
   items: Kept<Investigation>[];
   count: number;
@@ -133,38 +135,47 @@ function Investigate({
   t3: string;
   current: InspectTarget | null;
   inspect: (t: InspectTarget, from: HTMLElement) => void;
+  pinned: boolean;
 }) {
   const trace = useTraceOnGraph();
   const head = useId();
   if (!items.length && !t3) return null;
+  const tally = pinned ? invTally(items.filter((x) => !x.gone).map((x) => x.x)) : "";
+  const title = (
+    <h3 className={`ini-inv-hd${pinned ? " ini-inv-pin" : ""}`} id={head} aria-label={tally ? `Needs investigation ${count}, ${tally}` : undefined}>
+      Needs investigation <span className="ini-inv-n num">{count}</span>
+      {tally ? <span className="ini-inv-tally">{tally}</span> : null}
+    </h3>
+  );
   return (
-    <section className="ini-inv" aria-labelledby={head}>
-      <h3 className="ini-inv-hd" id={head}>
-        Needs investigation <span className="ini-inv-n num">{count}</span>
-      </h3>
-      {asOf ? <p className="ini-inv-note" data-fit-row={items.length ? undefined : ""}>{asOf}</p> : null}
-      {t3 ? <p className="ini-inv-note" data-fit-row={items.length ? undefined : ""}>{t3}</p> : null}
-      <ul className="ini-inv-list">
-        {items.map(({ key, x, gone }) => {
-          if (gone) {
+    <>
+      {pinned ? title : null}
+      <section className="ini-inv" aria-labelledby={head}>
+        {pinned ? null : title}
+        {asOf ? <p className="ini-inv-note" data-fit-row={items.length ? undefined : ""}>{asOf}</p> : null}
+        {t3 ? <p className="ini-inv-note" data-fit-row={items.length ? undefined : ""}>{t3}</p> : null}
+        <ul className="ini-inv-list">
+          {items.map(({ key, x, gone }) => {
+            if (gone) {
+              return (
+                <li key={key} className="ini-inv-row ini-gone" data-fit-row="" data-key={key} data-gone="" tabIndex={-1}>
+                  <span className="ini-gone-ghost" aria-hidden="true">
+                    <InvCells x={x} on={false} inspect={inspect} trace={trace} />
+                  </span>
+                  <span className="ini-gone-t">{`${x.work} no longer needs investigation`}</span>
+                </li>
+              );
+            }
+            const on = isInspected(current, targetOf(x));
             return (
-              <li key={key} className="ini-inv-row ini-gone" data-fit-row="" data-key={key} data-gone="" tabIndex={-1}>
-                <span className="ini-gone-ghost" aria-hidden="true">
-                  <InvCells x={x} on={false} inspect={inspect} trace={trace} />
-                </span>
-                <span className="ini-gone-t">{`${x.work} no longer needs investigation`}</span>
+              <li key={key} className="ini-inv-row" data-fit-row="" data-key={key} data-inv={x.key} data-kind={x.kind} data-inspected={on ? "true" : undefined}>
+                <InvCells x={x} on={on} inspect={inspect} trace={trace} />
               </li>
             );
-          }
-          const on = isInspected(current, targetOf(x));
-          return (
-            <li key={key} className="ini-inv-row" data-fit-row="" data-key={key} data-inv={x.key} data-kind={x.kind} data-inspected={on ? "true" : undefined}>
-              <InvCells x={x} on={on} inspect={inspect} trace={trace} />
-            </li>
-          );
-        })}
-      </ul>
-    </section>
+          })}
+        </ul>
+      </section>
+    </>
   );
 }
 
@@ -176,20 +187,103 @@ const ASKS_SHOWN = 2;
 
 type Jump = (card: PlacedCard, from: HTMLElement | null) => void;
 
-function Row({ x, inspected, onInspect, jump }: { x: InitRow; inspected: boolean; onInspect: (id: string, from: HTMLElement) => void; jump: Jump }) {
+type OnInspect = (id: string, from: HTMLElement) => void;
+
+const rowClick = (id: string, onInspect: OnInspect) => (e: MouseEvent<HTMLTableRowElement>) => {
+  const t = e.target as HTMLElement;
+  if (e.defaultPrevented || e.button !== 0 || t.closest("a, button")) return;
+  const go = e.currentTarget.querySelector<HTMLElement>(".ini-go");
+  if (!go) return;
+  go.focus({ preventScroll: true });
+  onInspect(id, go);
+};
+
+function GoButton({ x, inspected, onInspect }: { x: InitRow; inspected: boolean; onInspect: OnInspect }) {
+  return (
+    <button type="button" className="ini-go" aria-label={`Inspect ${x.name}`} title={`Inspect ${x.name}`} aria-pressed={inspected} onClick={(e) => onInspect(x.id, e.currentTarget)}>
+      ›
+    </button>
+  );
+}
+
+function sigWord(x: Investigation): string {
+  const dur = x.mins !== null ? minsText(x.mins) : "";
+  return dur ? `${x.reason} ${dur}` : x.reason;
+}
+
+function GlanceLine({ x, inspected, onInspect, jump }: { x: GlanceRow; inspected: boolean; onInspect: OnInspect; jump: Jump }) {
+  const done = doneOf(x);
+  const cap = capacityOf(x);
+  const p = x.progress;
+  const sig = x.sig;
+  const asks = sig?.ask ? x.asks.filter((a) => a.card.id !== sig.ask) : x.asks;
+  const ask = asks[0];
+  const aside = sig ? "" : x.aside.text;
+  const said = [
+    sig ? `${sigWord(sig)} · ${sig.work}${x.sigs > 1 ? ` +${x.sigs - 1}` : ""}` : "",
+    ask ? `${ask.target} ${askWord(ask.card)}${asks.length > 1 ? ` +${asks.length - 1}` : ""}` : "",
+    x.launch,
+    aside,
+  ].filter(Boolean);
+  return (
+    <tr data-init={x.id} data-key={x.id} data-fit-row="" data-mark={x.mark} data-inspected={inspected ? "true" : undefined} onClick={rowClick(x.id, onInspect)}>
+      <td className="ini-g-name" title={x.name + (x.meta ? ` · ${x.meta}` : "")}>
+        <span className="ini-name">{x.name}</span>
+        {x.meta ? <span className="ini-meta">{x.meta}</span> : null}
+        {x.tag ? <span className="ini-tag">{x.tag}</span> : null}
+      </td>
+      <td className="ini-g-health">
+        <Mark state={x.mark} word={x.word} />
+      </td>
+      <td className="ini-g-done" title={done.label}>
+        {done.bar ? (
+          <span className="ini-bar" aria-hidden="true">
+            {[...p.segs, ["g-rest", Math.max(0, (x.total ?? 0) - p.sum)] as const].map(([cls, n]) =>
+              n > 0 ? <span key={cls} className={cls} data-n={n} style={{ flexGrow: n }} /> : null,
+            )}
+          </span>
+        ) : null}
+        <span className="ini-g-n num" aria-hidden="true">
+          <b>{done.n}</b>
+          {done.of ? `/${done.of}` : ""}
+          <span className="ini-g-w">{done.of ? " done" : " open"}</span>
+        </span>
+        <span className="sr">{done.label}</span>
+      </td>
+      <td className="ini-g-state" title={said.join(" · ") || undefined}>
+        {sig ? (
+          <span className={`ini-g-sig ${SHAPE[sig.kind] === "pause" ? "a-stall" : "a-blk"}`}>
+            <Mark state={SHAPE[sig.kind]} word={sigWord(sig)} />
+            <span className="ini-g-ref"> · {sig.work}</span>
+            {x.sigs > 1 ? <span className="ini-g-more num"> +{x.sigs - 1}</span> : null}
+          </span>
+        ) : null}
+        {ask ? (
+          <>
+            <AskLink card={ask.card} target={ask.nth ? `${ask.target} (${ask.nth})` : ask.target} text={`${ask.target} ${askWord(ask.card)}${ask.nth ? ` ${ask.nth}` : ""}`} className="ini-ask" jump={jump} />
+            {asks.length > 1 ? <span className="ini-ask-more num">+{asks.length - 1} in Needs you</span> : null}
+          </>
+        ) : null}
+        {x.launch ? <span className="ini-g-launch">{x.launch}</span> : null}
+        {aside ? <span className={`ini-att${x.aside.tone ? ` ${x.aside.tone}` : ""}`}>{aside}</span> : null}
+      </td>
+      <td className="ini-g-cap num" title={cap.label}>
+        <span aria-hidden="true">{cap.text}</span>
+        <span className="sr">{cap.label}</span>
+      </td>
+      <td className="ini-g-go">
+        <GoButton x={x} inspected={inspected} onInspect={onInspect} />
+      </td>
+    </tr>
+  );
+}
+
+function Row({ x, inspected, onInspect, jump }: { x: InitRow; inspected: boolean; onInspect: OnInspect; jump: Jump }) {
   const { progress: p } = x;
   const asks = x.asks;
   const prog = p.lead + (p.rest ? ` · ${p.rest}` : "");
-  const click = (e: MouseEvent<HTMLTableRowElement>) => {
-    const t = e.target as HTMLElement;
-    if (e.defaultPrevented || e.button !== 0 || t.closest("a, button")) return;
-    const go = e.currentTarget.querySelector<HTMLElement>(".ini-go");
-    if (!go) return;
-    go.focus({ preventScroll: true });
-    onInspect(x.id, go);
-  };
   return (
-    <tr data-init={x.id} data-key={x.id} data-fit-row="" data-mark={x.mark} data-inspected={inspected ? "true" : undefined} onClick={click}>
+    <tr data-init={x.id} data-key={x.id} data-fit-row="" data-mark={x.mark} data-inspected={inspected ? "true" : undefined} onClick={rowClick(x.id, onInspect)}>
       <td className="ini-c-name" title={x.name + (x.meta ? ` · ${x.meta}` : "")}>
         <span className="ini-name">{x.name}</span>
         {x.meta ? <span className="ini-meta">{x.meta}</span> : null}
@@ -236,25 +330,16 @@ function Row({ x, inspected, onInspect, jump }: { x: InitRow; inspected: boolean
         ) : null}
       </td>
       <td className="ini-c-go">
-        <button
-          type="button"
-          className="ini-go"
-          aria-label={`Inspect ${x.name}`}
-          title={`Inspect ${x.name}`}
-          aria-pressed={inspected}
-          onClick={(e) => onInspect(x.id, e.currentTarget)}
-        >
-          ›
-        </button>
+        <GoButton x={x} inspected={inspected} onInspect={onInspect} />
       </td>
     </tr>
   );
 }
 
-function GoneRow({ id, name, height }: { id: string; name: string; height: number | undefined }) {
+function GoneRow({ id, name, height, span }: { id: string; name: string; height: number | undefined; span: number }) {
   return (
     <tr className="ini-gone" data-fit-row="" data-key={id} data-gone="" tabIndex={-1} style={{ height }}>
-      <td className="ini-gone-t" colSpan={7}>{`${name} is no longer active`}</td>
+      <td className="ini-gone-t" colSpan={span}>{`${name} is no longer active`}</td>
     </tr>
   );
 }
@@ -294,6 +379,7 @@ export function Initiatives() {
   const store = useBoardStore();
   useEffect(() => store.watchFlow(), [store]);
   const shown = useInitRows(now);
+  const glance = useGlance();
   const flow = useBoard((s) => (s.board?.flow === true ? s.flow : null));
   const { current, inspect } = useInspector();
   const [said, setSaid] = useState("");
@@ -337,7 +423,7 @@ export function Initiatives() {
   const newsAt = useRef<HTMLElement | null>(null);
   const frame = useRef<Frame | null>(null);
   const lastInv = useRef(new Map<string, Investigation>());
-  const lastRow = useRef(new Map<string, InitRow>());
+  const lastRow = useRef(new Map<string, GlanceRow>());
   const sizes = useRef(new Map<string, number>());
   const focusKey = useRef<string | null>(null);
   const land = useRef<string | null>(null);
@@ -372,7 +458,11 @@ export function Initiatives() {
   const t3Now = shown.t3Down ? "T3 is not connected, so thread states may be stale and silence is not judged" : "";
   const was = hold.held ? frame.current : null;
   const invSlots = keepSlots(inv, was?.inv ?? null, invKey, lastInv.current);
-  const ordered = rows.map((x) => ({ ...x, asks: [...x.asks].sort((a, b) => Number(!shown.filter.card(a.card)) - Number(!shown.filter.card(b.card))) }));
+  const ordered = glanceRows(
+    rows.map((x) => ({ ...x, asks: [...x.asks].sort((a, b) => Number(!shown.filter.card(a.card)) - Number(!shown.filter.card(b.card))) })),
+    inv,
+    v,
+  );
   const bodySlots = keepSlots(was ? ordered : ordered.filter((x) => !x.foot), was?.body ?? null, (x) => x.id, lastRow.current);
   const footSlots = keepSlots(was ? ordered : ordered.filter((x) => x.foot), was?.foot ?? null, (x) => x.id, lastRow.current);
   const [fresh, asOfText, t3Text] = was?.notes ?? [freshNow, asOfNow, t3Now];
@@ -389,8 +479,11 @@ export function Initiatives() {
     if (el) sizes.current.set(key, el.getBoundingClientRect().height);
     return sizes.current.get(key);
   };
-  const row = ({ key, x, gone }: Kept<InitRow>) =>
-    gone ? <GoneRow key={key} id={key} name={x.name} height={leaving(key)} /> : <Row key={key} x={x} inspected={isInspected(current, { kind: "init", key: x.id })} onInspect={onInspect} jump={jump} />;
+  const row = ({ key, x, gone }: Kept<GlanceRow>) => {
+    if (gone) return <GoneRow key={key} id={key} name={x.name} height={leaving(key)} span={glance ? 6 : 7} />;
+    const on = isInspected(current, { kind: "init", key: x.id });
+    return glance ? <GlanceLine key={key} x={x} inspected={on} onInspect={onInspect} jump={jump} /> : <Row key={key} x={x} inspected={on} onInspect={onInspect} jump={jump} />;
+  };
   const showHeld = () => {
     land.current = arrived[0] ?? null;
     frame.current = null;
@@ -416,6 +509,7 @@ export function Initiatives() {
       ref={paneRef}
       className="ini-pane"
       data-fit=""
+      data-glance={glance ? "" : undefined}
       onFocus={track}
       onBlur={untrack}
     >
@@ -427,9 +521,26 @@ export function Initiatives() {
           {fresh}
         </p>
       ) : null}
-      <Investigate items={invSlots} count={invSlots.filter((x) => !x.gone).length} asOf={asOfText} t3={t3Text} current={current} inspect={inspect} />
+      <Investigate items={invSlots} count={invSlots.filter((x) => !x.gone).length} asOf={asOfText} t3={t3Text} current={current} inspect={inspect} pinned={glance} />
       {total === 0 ? (
         <p className="pane-note ini-empty" data-fit-row="">{shown.filter.on ? "No initiatives match the filter." : "No active initiatives"}</p>
+      ) : glance ? (
+        <table className="ini-glance" aria-label="Initiatives">
+          <thead>
+            <tr>
+              <th scope="col">Initiative</th>
+              <th scope="col">Health</th>
+              <th scope="col">Done</th>
+              <th scope="col">Constraint</th>
+              <th scope="col">Capacity</th>
+              <th scope="col">
+                <span className="sr">Inspect</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>{bodySlots.map(row)}</tbody>
+          {footSlots.length ? <tfoot>{footSlots.map(row)}</tfoot> : null}
+        </table>
       ) : (
         <table className="ini-tab" aria-label="Initiatives">
           <thead>

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { boardState, contrast, FakeLayouts, fromMenu, pane, pinFonts, searchBox, serveBoard, serveLayouts, watchCsp } from "./board";
+import { boardState, contrast, FakeLayouts, fits, fromMenu, pane, pinFonts, searchBox, serveBoard, serveLayouts, shown, slot, watchCsp } from "./board";
 
 let violations: (() => Promise<string[]>) | null = null;
 
@@ -90,7 +90,7 @@ async function stream(page: Page, state: unknown) {
     Object.assign(window, { EventSource: TestEventSource });
   }, JSON.stringify(state));
   let rev = 1;
-  return (next: ReturnType<typeof board>) =>
+  return (next: object) =>
     page.evaluate((data: string) => {
       const streams = (window as unknown as StreamWindow).__streams;
       streams[streams.length - 1]?.dispatchEvent(new MessageEvent("state", { data }));
@@ -109,19 +109,23 @@ interface Open {
   theme?: "dark" | "light";
   layouts?: FakeLayouts;
   tickets?: number;
+  state?: unknown;
+  flow?: unknown;
 }
 
 async function open(page: Page, cards: unknown[], o: Open = {}) {
   await page.setViewportSize({ width: o.width ?? 1440, height: o.height ?? 900 });
   if (o.theme) await page.addInitScript((mode) => localStorage.setItem("t3board.theme", mode), o.theme);
   violations = await watchCsp(page);
-  const state = board(cards, o.tickets);
+  const state = o.state ?? board(cards, o.tickets);
   const emit = await stream(page, state);
   await serveBoard(page, state);
+  const flow = { now: o.flow };
+  if (o.flow) await page.route(/\/api\/flow$/, (route) => route.fulfill({ status: 200, json: flow.now }));
   const layouts = await serveLayouts(page, o.layouts ?? glanceLayouts());
   await page.goto("./");
   await expect(pane(page, "needs")).toBeVisible();
-  return { emit, layouts };
+  return { emit, layouts, flow };
 }
 
 const line = (page: Page) => pane(page, "needs").locator(".nc-glance");
@@ -145,7 +149,7 @@ async function pickPreset(page: Page, name: string) {
   await presets.focus();
   await presets.selectOption({ label: name });
   await expect(presets).toBeFocused();
-  await page.getByRole("button", { name: "Done" }).click();
+  await page.getByRole("button", { name: "Done", exact: true }).click();
 }
 
 async function oneLine(page: Page) {
@@ -280,7 +284,7 @@ test("switching between Glance and Stacked Dispatch keeps the search, a reply dr
   const { layouts } = await open(page, [ask(0), ask(1), ask(2)], { layouts: new FakeLayouts(), tickets: 30, height: 800 });
   await fromMenu(page, "Edit layout");
   await page.getByRole("group", { name: "Panes on the board" }).getByRole("button", { name: "PRs in progress" }).click();
-  await page.getByRole("button", { name: "Done" }).click();
+  await page.getByRole("button", { name: "Done", exact: true }).click();
   await expect(pane(page, "prs")).toHaveCount(0);
   await expect.poll(() => layouts.buckets.get("desktop")?.layout ?? null).not.toBeNull();
   const box = await searchBox(page);
@@ -321,7 +325,7 @@ test("a preset name Glance already has is refused, and the decision area still g
   await page.keyboard.press("Enter");
   await expect(page.locator(".edit-problem")).toContainText('a layout preset named "Glance" exists');
   await page.getByRole("button", { name: "Cancel" }).click();
-  await page.getByRole("button", { name: "Done" }).click();
+  await page.getByRole("button", { name: "Done", exact: true }).click();
   await away(page);
   await emit(board([ask(1), snoozed(5)]));
   await expect(line(page)).toContainText("1 due");
@@ -354,3 +358,284 @@ for (const theme of ["dark", "light"] as const) {
     });
   }
 }
+
+function work(n: number, over: Record<string, unknown> = {}) {
+  return { ...ticket(0), thread: `th-${n}`, label: `widgets#${n}`, issue: `acme/widgets#${n}`, title: `Widgets ticket ${n}`, status: "idle", pr: null, ...over };
+}
+
+const running = (n: number) => ({ thread: `w-${n}`, label: `widgets#${n} PR 1/1`, status: "running", done: false, upAt: ago(2) });
+
+interface Effort {
+  id: string;
+  name: string;
+  kind: string;
+  done: number;
+  total: number | null;
+  more?: boolean;
+  ready?: number;
+  threads: string[];
+}
+
+function rollupOf(e: Effort) {
+  const ids = (from: number, n: number) => Array.from({ length: n }, (_, i) => `acme/widgets#${from + i}`);
+  return {
+    id: e.id,
+    name: e.name,
+    kind: e.kind,
+    repo: "acme/widgets",
+    runId: e.kind.endsWith("_run") ? e.id : null,
+    epicId: e.kind === "epic" ? e.id.slice(5) : null,
+    progress: {
+      done: e.done,
+      total: e.total,
+      running: 0,
+      blocked: 0,
+      failed: 0,
+      needsYou: 0,
+      idle: 0,
+      paused: 0,
+      waiting: 0,
+      ready: e.ready ?? 0,
+      skipped: 0,
+      graphWaiting: [],
+      graphReady: ids(900, e.ready ?? 0),
+      graphDone: ids(800, e.done),
+      graphSkipped: [],
+      moreSubIssues: e.more ? true : null,
+    },
+    slots: { used: 0, activeWork: 0, activeWorkers: 0, includesWatcher: false },
+    health: { state: "idle", reason: "" },
+    ticketThreads: e.threads,
+  };
+}
+
+const FILLER = 16;
+
+function efforts(): { tree: unknown[]; rollups: Effort[] } {
+  const tree = [
+    work(12, { status: "running", workers: [running(12), running(112)], activeSlots: 2, lastProgressAt: ago(3) }),
+    work(13, { activeSlots: 1 }),
+    work(20, { status: "running", workers: [running(20)], activeSlots: 1 }),
+    work(41, { progress: { step: 2, of: 3, merged: 1 } }),
+    work(50, { workers: [{ thread: "w-50", label: "widgets#50 PR 1/2", status: "failed", done: false, upAt: ago(90) }] }),
+    work(60, { lastProgressAt: ago(300), upAt: ago(300) }),
+    work(70, { repo: null, issue: null, label: "chore", title: "Tidy up", thread: "th-70" }),
+    ...Array.from({ length: FILLER }, (_, i) => work(200 + i, { status: "running", workers: [running(200 + i)] })),
+  ];
+  const rollups: Effort[] = [
+    { id: "run-1", name: "Sync engine v2", kind: "epic_run", done: 3, total: 8, ready: 2, threads: ["th-12", "th-13"] },
+    { id: "track:billing", name: "Billing", kind: "track", done: 1, total: null, threads: ["th-20"] },
+    { id: "epic:acme/widgets#40", name: "Export formats", kind: "epic", done: 2, total: 5, more: true, threads: ["th-41"] },
+    { id: "run-2", name: "Search reindex", kind: "epic_run", done: 0, total: 3, threads: ["th-50"] },
+    { id: "milestone:1.4", name: "Milestone 1.4", kind: "milestone", done: 0, total: null, threads: ["th-60"] },
+    ...Array.from({ length: FILLER }, (_, i) => ({ id: `track:lane-${i}`, name: `Lane ${String(i).padStart(2, "0")}`, kind: "track", done: i, total: null, threads: [`th-${200 + i}`] })),
+  ];
+  return { tree, rollups };
+}
+
+function effortBoard(cards: unknown[], tree = efforts().tree) {
+  const base = board(cards, 0);
+  return { ...base, flow: true, tree, counts: { ...base.counts, tickets: tree.length } };
+}
+
+function effortFlow(rollups = efforts().rollups) {
+  const budget = (used: number, cap: number) => ({ used, cap, free: Math.max(0, cap - used) });
+  return {
+    enabled: true,
+    launch: "auto",
+    maxTickets: 4,
+    maxTicketsTotal: 30,
+    active: 4,
+    free: 0,
+    running: [],
+    queue: [],
+    blocked: [],
+    skipped: [],
+    runs: [],
+    capacity: { flow: budget(2, 4), tickets: budget(20, 30), execution: budget(24, 24), room: 0, free: 0, heldBy: "execution", runningWorkers: 19, pendingLaunches: 0, watchers: 0, offers: 0, eligible: 2, runs: [] },
+    graph: { nodes: [], edges: [], warnings: [] },
+    initiatives: rollups.map(rollupOf),
+    syncedAt: ago(1),
+    stale: false,
+  };
+}
+
+const ini = (page: Page) => pane(page, "initiatives");
+const effort = (page: Page, id: string) => ini(page).locator(`tr[data-init="${id}"]`);
+
+async function openEfforts(page: Page, cards: unknown[] = [snoozed(0)], o: Open = {}) {
+  const run = await open(page, cards, { state: effortBoard(cards), flow: effortFlow(), ...o });
+  await expect(effort(page, "run-1")).toBeVisible();
+  return run;
+}
+
+test("Glance gives each initiative one row with done over total, an explicit unknown total and its constraint", async ({ page }) => {
+  await openEfforts(page, [snoozed(0), ask(29, { kind: "blocker", label: "widgets#41", ticket: "th-41", text: "Export fails on main.", options: ["retry"] })]);
+  const rows = ini(page).locator("tr[data-init]");
+  await expect(rows).toHaveCount(5 + FILLER + 1);
+  const heights = await rows.evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().height)));
+  expect(new Set(heights)).toEqual(new Set([32]));
+
+  const sync = effort(page, "run-1");
+  await expect(sync.locator(".ini-g-name")).toContainText("Sync engine v2");
+  await expect(sync.locator(".ini-g-done")).toContainText("3/8 done");
+  await expect(sync.locator(".ini-g-done .sr")).toHaveText("3 of 8 done");
+  await expect(sync.locator(".ini-g-done .ini-bar")).toBeVisible();
+  await expect(sync.locator(".ini-g-state")).toContainText("2 ready · execution slots full");
+  await expect(sync.locator(".ini-g-cap")).toContainText("2 workers · 3 slots");
+  await expect(sync.locator(".ini-g-cap .sr")).toHaveText("2 workers running · 3 execution slots in use");
+
+  const billing = effort(page, "track:billing");
+  await expect(billing.locator(".ini-g-done")).toContainText("1/? done");
+  await expect(billing.locator(".ini-g-done .sr")).toHaveText("1 done, total unknown");
+  await expect(billing.locator(".ini-bar")).toHaveCount(0);
+
+  const exports = effort(page, "epic:acme/widgets#40");
+  await expect(exports.locator(".ini-g-done")).toContainText("2/5+ done");
+  await expect(exports).not.toContainText("Step 2/3");
+  await expect(exports.locator(".ini-g-health")).toContainText("Blocked on you");
+  await expect(exports.getByRole("button", { name: "View the blocker for widgets#41 in Needs you" })).toBeVisible();
+
+  await expect(effort(page, "run-2").locator(".ini-g-state")).toContainText(/Worker failed 1h · widgets#50/);
+  await expect(effort(page, "milestone:1.4").locator(".ini-g-state")).toContainText("Silent 5h · widgets#60");
+  await expect(ini(page).locator("tfoot tr[data-init]")).toContainText("1 open");
+});
+
+test("the investigation heading and the decision area stay in view while Initiatives scrolls", async ({ page }) => {
+  await openEfforts(page, [ask(0), ask(1)], { height: 700 });
+  const body = ini(page).locator(".pane-body");
+  const head = ini(page).locator(".ini-inv-pin");
+  await expect(head).toContainText("Needs investigation 2");
+  await expect(head).toHaveAccessibleName("Needs investigation 2, 1 failed · 1 silent");
+  await expect.poll(() => body.evaluate((el) => el.scrollHeight > el.clientHeight + 100)).toBe(true);
+  await body.evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBeGreaterThan(100);
+  const inside = async (l: ReturnType<typeof pane>) => {
+    const b = await body.boundingBox();
+    const x = await l.boundingBox();
+    return !!b && !!x && x.y >= b.y - 1 && x.y + x.height <= b.y + b.height + 1;
+  };
+  await expect.poll(() => inside(head)).toBe(true);
+  await expect.poll(() => inside(ini(page).locator("tfoot tr[data-init]"))).toBe(true);
+  await expect(line(page)).toBeInViewport();
+  await expect(tiles(page).first().getByRole("button", { name: /^merge, reply to/ })).toBeInViewport();
+});
+
+test("a burst of asks leaves Initiatives in reach, and the keyboard walks its rows and opens one", async ({ page }) => {
+  const burst = Array.from({ length: 12 }, (_, i) => ask(188 + i, i < 2 ? { kind: "blocker", text: "Tests fail on main.", options: ["retry"] } : {}));
+  await openEfforts(page, burst);
+  await expect(line(page)).toContainText("12 due");
+  const dock = await dockHeight(page);
+  const first = ini(page).locator("tbody tr[data-init]").first();
+  await expect.poll(() => height(page, "initiatives")).toBeGreaterThan(dock * 0.35);
+  await expect(first).toBeInViewport();
+  await pane(page, "needs").getByRole("button", { name: "Show all 12" }).click();
+  await expect(tiles(page)).toHaveCount(12);
+  await away(page);
+  await expect.poll(() => height(page, "initiatives")).toBeGreaterThan(dock * 0.35);
+  await expect(first).toBeInViewport();
+
+  const inv = ini(page).locator(".ini-inv-row[data-inv]");
+  await expect(inv).toHaveCount(2);
+  await page.getByRole("link", { name: "Skip to Initiatives" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(inv.first()).toBeFocused();
+  await page.keyboard.press("j");
+  await expect(inv.nth(1)).toBeFocused();
+  await page.keyboard.press("j");
+  await expect(first).toBeFocused();
+  await page.keyboard.press("j");
+  const second = ini(page).locator("tbody tr[data-init]").nth(1);
+  await expect(second).toBeFocused();
+  await page.keyboard.press("k");
+  await expect(first).toBeFocused();
+  const name = await first.locator(".ini-name").innerText();
+  await page.keyboard.press("Enter");
+  const drawer = page.getByRole("dialog");
+  await expect(drawer.getByRole("heading", { level: 2 })).toContainText(name);
+  await expect(first).toHaveAttribute("data-inspected", "true");
+  await page.keyboard.press("Escape");
+  await expect(drawer).toHaveCount(0);
+  await expect(first.locator(".ini-go")).toBeFocused();
+});
+
+test("a live refresh updates a row in place, and holds the rows while the pointer is on them", async ({ page }) => {
+  const { emit, flow } = await openEfforts(page);
+  const sync = effort(page, "run-1");
+  const billing = effort(page, "track:billing");
+  await expect(sync.locator(".ini-g-done")).toContainText("3/8 done");
+  await away(page);
+  const { tree, rollups } = efforts();
+  const done = (n: number) => rollups.map((r) => (r.id === "run-1" ? { ...r, done: n } : r));
+  const asked = [snoozed(0), ask(8, { label: "widgets#20", ticket: "th-20" })];
+  flow.now = effortFlow(done(4));
+  await emit(effortBoard(asked, tree));
+  await expect(sync.locator(".ini-g-done")).toContainText("4/8 done");
+  await expect(billing.locator(".ini-g-health")).toContainText("Needs you");
+  await expect(billing.getByRole("button", { name: "View the decision for widgets#20 in Needs you" })).toBeVisible();
+  const box = await sync.boundingBox();
+
+  await billing.locator(".ini-name").hover();
+  const docs = { id: "track:docs", name: "Docs refresh", kind: "track", done: 0, total: null, threads: ["th-400"] };
+  flow.now = effortFlow([...done(5), docs]);
+  await emit(effortBoard(asked, [...tree, work(400, { status: "running", workers: [running(400)] })]));
+  await expect(ini(page).getByRole("button", { name: "Show 1 new in Initiatives" })).toBeVisible();
+  await expect(sync.locator(".ini-g-done")).toContainText("4/8 done");
+  await expect(effort(page, "track:docs")).toHaveCount(0);
+  expect(await sync.boundingBox()).toEqual(box);
+  await away(page);
+  await expect(effort(page, "track:docs")).toBeVisible();
+  await expect(sync.locator(".ini-g-done")).toContainText("5/8 done");
+  await expect(effort(page, "track:docs").locator(".ini-g-done")).toContainText("0/? done");
+});
+
+for (const theme of ["dark", "light"] as const) {
+  test(`initiative rows stay one line and read clearly from wide to narrow in ${theme}`, async ({ page }, info) => {
+    await openEfforts(page, [snoozed(0)], { width: 1280, height: 800, theme });
+    const rows = ini(page).locator("tr[data-init]");
+    const sync = effort(page, "run-1");
+    for (const width of [1200, 800, 600, 400]) {
+      await slot(page, "initiatives", width);
+      await expect.poll(() => rows.evaluateAll((els) => els.every((el) => Math.round(el.getBoundingClientRect().height) === 32))).toBe(true);
+      await fits(page, "initiatives");
+      expect(await sync.locator(".ini-name").evaluate((el) => el.getBoundingClientRect().width)).toBeGreaterThan(70);
+      await expect(sync.locator(".ini-g-n")).toBeVisible();
+      await expect(sync.locator(".ini-g-n")).toContainText("3/8");
+      expect(await shown(sync.locator(".ini-g-cap"))).toBe(width > 880);
+      expect(await shown(sync.locator(".ini-g-state"))).toBe(width > 420);
+      expect(await shown(sync.locator(".ini-g-done .ini-bar"))).toBe(width > 640);
+      for (const el of [sync.locator(".ini-name"), sync.locator(".ini-g-n"), effort(page, "run-2").locator(".ini-g-health .mark")]) {
+        expect(await contrast(el), `${theme} ${width}`).toBeGreaterThanOrEqual(4.5);
+      }
+      if (width > 420) expect(await contrast(sync.locator(".ini-g-launch")), `${theme} ${width} state`).toBeGreaterThanOrEqual(4.5);
+      expect(await contrast(ini(page).locator(".ini-inv-tally")), `${theme} ${width} tally`).toBeGreaterThanOrEqual(4.5);
+      await ini(page).screenshot({ path: info.outputPath(`glance-initiatives-${width}.png`) });
+    }
+  });
+}
+
+test("switching to Stacked Dispatch and back keeps Initiatives' scroll and the filter, and brings back the full table", async ({ page }) => {
+  await openEfforts(page, [snoozed(0)], { height: 700 });
+  const body = ini(page).locator(".pane-body");
+  await body.evaluate((el) => (el.scrollTop = 160));
+  await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBe(160);
+  await away(page);
+  await pickPreset(page, "Stacked Dispatch");
+  await expect(ini(page).locator("table.ini-tab")).toBeVisible();
+  await expect(ini(page).locator(".ini-glance")).toHaveCount(0);
+  await expect(effort(page, "track:lane-3").locator(".ini-c-prog")).toHaveText("1 open · 1 running");
+  await pickPreset(page, "Glance");
+  await expect(ini(page).locator(".ini-glance")).toBeVisible();
+  await expect.poll(() => ini(page).locator(".pane-body").evaluate((el) => el.scrollTop)).toBe(160);
+
+  const box = await searchBox(page);
+  await box.fill("Lane 03");
+  await expect(ini(page).locator("tbody tr[data-init]")).toHaveCount(1);
+  await away(page);
+  await pickPreset(page, "Stacked Dispatch");
+  await expect(ini(page).locator("table.ini-tab tbody tr[data-init]")).toHaveCount(1);
+  await expect(box).toHaveValue("Lane 03");
+  await pickPreset(page, "Glance");
+  await expect(ini(page).locator(".ini-glance tbody tr[data-init]")).toHaveCount(1);
+  await expect(effort(page, "track:lane-3").locator(".ini-g-done")).toContainText("3/? done");
+});
