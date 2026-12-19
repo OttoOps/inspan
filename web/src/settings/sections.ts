@@ -487,6 +487,11 @@ function decisions(m: ConfModel): Item[] {
         preset: false,
         help: "Answers what needs you, which pull requests have failing checks, and how much room you have from the board's own data, with no thread. Only the question goes to the provider, to pick which of these it asks. Anything else, a request to do something, or an unclear answer starts a thread as before.",
       }),
+      toggle(sec, ["decisions", "launch"], {
+        label: "Suggest Launch projects",
+        preset: false,
+        help: "Before a Launch line that names one issue number goes to the board model's thread, ask which of your projects it means and show the suggestion for you to confirm. Hosted can bill once for each launch that has such a line. Off: those lines go to the thread as before.",
+      }),
     ),
   ];
 }

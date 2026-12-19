@@ -60,6 +60,7 @@ pub mod jira_search;
 pub mod js;
 mod json_patch;
 pub mod launch_line;
+pub mod launch_suggest;
 mod loose;
 pub mod loose_action;
 pub mod map_preview;

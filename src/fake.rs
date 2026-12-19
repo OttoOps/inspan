@@ -248,9 +248,12 @@ impl crate::harness::Harness for LimitedHarness {
     }
 }
 
+type LookupHook = Box<dyn FnOnce() -> BoxFut<'static, ()> + Send>;
+
 #[derive(Default)]
 pub struct FakeRemotes {
     origins: Mutex<BTreeMap<String, crate::board::Origin>>,
+    hooks: Mutex<Vec<(String, usize, Option<LookupHook>)>>,
     push_origins: Mutex<BTreeMap<String, crate::board::PushOrigins>>,
     worktrees: Mutex<BTreeMap<String, Option<Vec<String>>>>,
 }
@@ -258,6 +261,10 @@ pub struct FakeRemotes {
 impl FakeRemotes {
     pub fn set(&self, root: &str, url: &str) {
         self.origins.lock().unwrap().insert(root.into(), crate::board::Origin::Url(url.into()));
+    }
+
+    pub fn before_lookup(&self, root: &str, nth: usize, hook: impl FnOnce() -> BoxFut<'static, ()> + Send + 'static) {
+        self.hooks.lock().unwrap().push((root.into(), nth, Some(Box::new(hook))));
     }
 
     pub fn set_unavailable(&self, root: &str) {
@@ -296,7 +303,23 @@ impl crate::board::Remotes for FakeRemotes {
     }
 
     fn origin_lookup<'a>(&'a self, root: &'a str) -> BoxFut<'a, crate::board::Origin> {
-        Box::pin(async move { self.origins.lock().unwrap().get(root).cloned().unwrap_or(crate::board::Origin::Absent) })
+        Box::pin(async move {
+            let due: Vec<LookupHook> = self
+                .hooks
+                .lock()
+                .unwrap()
+                .iter_mut()
+                .filter(|(r, _, _)| r == root)
+                .filter_map(|(_, left, hook)| {
+                    *left = left.saturating_sub(1);
+                    if *left == 0 { hook.take() } else { None }
+                })
+                .collect();
+            for hook in due {
+                hook().await;
+            }
+            self.origins.lock().unwrap().get(root).cloned().unwrap_or(crate::board::Origin::Absent)
+        })
     }
 
     fn origin_push_urls<'a>(&'a self, root: &'a str) -> BoxFut<'a, crate::board::PushOrigins> {

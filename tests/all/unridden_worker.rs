@@ -27,6 +27,7 @@ fn local(keys: &std::path::Path, run: UnriddenRunConfig, activity: bool) -> Conf
             activity,
             replies: false,
             ask: false,
+            launch: false,
             unridden: run,
         },
         ..Config::default()

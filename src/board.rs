@@ -1730,6 +1730,7 @@ pub(crate) struct Prelaunch<'a> {
     retry_on_config_move: bool,
     clarify_routing: bool,
     exact_project_id: bool,
+    pinned_target: Option<crate::launch_suggest::Pin>,
     swap: Option<&'a Swap>,
     run_cap: Option<RunCap>,
     new_issue_seq: Option<i64>,
@@ -1756,6 +1757,7 @@ impl<'a> Prelaunch<'a> {
             retry_on_config_move: false,
             clarify_routing: false,
             exact_project_id: false,
+            pinned_target: None,
             swap: None,
             models: ModelOverrides::default(),
             run_cap: None,
@@ -1799,6 +1801,10 @@ impl<'a> Prelaunch<'a> {
 
     pub(crate) fn exact_project_id(self, exact: bool) -> Self {
         Self { exact_project_id: exact, ..self }
+    }
+
+    pub(crate) fn pinned_target(self, target: Option<crate::launch_suggest::Pin>) -> Self {
+        Self { exact_project_id: self.exact_project_id || target.is_some(), pinned_target: target, ..self }
     }
 
     pub(crate) fn flow(claim: Option<LaunchClaim<'a>>, epic: Option<EpicLaunch>) -> Prelaunch<'a> {
@@ -4598,6 +4604,12 @@ impl Wf {
             return self.find_jira_project_in(issue, wanted, exact_id, &projects);
         }
         if let Some(w) = wanted {
+            if exact_id {
+                return match pick_project_id(&projects, w) {
+                    Some(p) => Ok(ProjectMatch::Found(p)),
+                    None => Err(anyhow!("no T3 project with id {w:?}")),
+                };
+            }
             return match pick_project_strict(projects, w) {
                 ProjectPick::One(p) => Ok(ProjectMatch::Found(p)),
                 ProjectPick::Ambiguous(projects) => {
@@ -5350,7 +5362,7 @@ impl Wf {
     }
 
     pub(crate) async fn launch_ticket_with_models(&self, a: LaunchArgs, models: ModelOverrides) -> Result<Value> {
-        self.launch_ticket_for_board(a, models, false).await
+        self.launch_ticket_for_board(a, models, false, None).await
     }
 
     pub(crate) async fn launch_ticket_for_board(
@@ -5358,12 +5370,15 @@ impl Wf {
         a: LaunchArgs,
         models: ModelOverrides,
         clarify_routing: bool,
+        pinned_target: Option<crate::launch_suggest::Pin>,
     ) -> Result<Value> {
         self.detached("launchTicket", move |me| async move {
             for attempt in 0..2 {
                 let claim = me.claim_launch_for(&a.issue, a.project.as_deref(), a.node.as_deref()).await?;
-                let (mut out, moved) =
-                    me.launch_previewed(a.clone(), claim, models.clone(), attempt == 0, clarify_routing).await?;
+                let retry = attempt == 0 && pinned_target.is_none();
+                let (mut out, moved) = me
+                    .launch_previewed(a.clone(), claim, models.clone(), retry, clarify_routing, pinned_target.clone())
+                    .await?;
                 if attempt == 0 && out["retryConfigMove"] == true {
                     continue;
                 }
@@ -5585,6 +5600,7 @@ impl Wf {
         models: ModelOverrides,
         retry_config_move: bool,
         clarify_routing: bool,
+        pinned_target: Option<crate::launch_suggest::Pin>,
     ) -> Result<(Value, Option<LaunchSteps<'_>>)> {
         let epic = match &claim {
             Some(c) => Box::pin(c.preview()).await,
@@ -5597,7 +5613,8 @@ impl Wf {
                 Prelaunch::new(claim, epic)
                     .with_models(models)
                     .retry_config_move(retry_config_move)
-                    .clarify_routing(clarify_routing),
+                    .clarify_routing(clarify_routing)
+                    .pinned_target(pinned_target),
             ),
         )
         .await
@@ -5818,6 +5835,22 @@ impl Wf {
         if !pre.flow {
             self.recheck_watcher_slugs().await;
         }
+        if let Some(pin) = &pre.pinned_target {
+            let changed = match self.suggested_target_holds(&project_id, &pin.target).await {
+                Ok(true) => None,
+                Ok(false) => Some("the suggested project's repository or Jira site changed since it was checked"),
+                Err(_) => Some("checking the suggested project's repository or Jira site again failed"),
+            };
+            if let Some(why) = changed {
+                self.forget_launch_suggestion(&pin.token);
+                tracing::warn!(label = %err_label, "launch of {err_label} stopped: {why}");
+                return Ok((
+                    json!({"ok": false, "label": err_label,
+                           "error": format!("Cannot launch {err_label}: {why}, so nothing launched. Send the line again.")}),
+                    None,
+                ));
+            }
+        }
         let (lock_guard, label, launch_id, busy) = match self
             .reserve_label(
                 &issue.label(),
@@ -5836,6 +5869,7 @@ impl Wf {
                 pre.map_guard,
                 pre.client_request_id,
                 pre.flow_card,
+                pre.pinned_target.as_ref().map(|pin| (&project, pin)),
             )
             .await?
         {
@@ -6076,6 +6110,7 @@ impl Wf {
                 None,
                 None,
                 false,
+                None,
                 None,
                 None,
                 None,
@@ -6455,6 +6490,7 @@ impl Wf {
         map_guard: Option<crate::store::MapLaunchGuard>,
         preset_request_id: Option<String>,
         flow_card: Option<(i64, String)>,
+        pinned: Option<(&Value, &crate::launch_suggest::Pin)>,
     ) -> Result<std::result::Result<(tokio::sync::MutexGuard<'a, ()>, String, String, Launching<'a>), Unreserved>> {
         let params = self.config().link_params("overseer", "ticket")?;
         let lock_guard = self.lock.lock().await;
@@ -6567,6 +6603,15 @@ impl Wf {
             }
             (lock_guard, label)
         };
+        if let Some((project, pin)) = pinned
+            && !self.suggested_target_holds_in(std::slice::from_ref(project), project, &pin.target).await
+        {
+            self.forget_launch_suggestion(&pin.token);
+            return Ok(Err(Unreserved::TargetChanged {
+                why: "the suggested project's repository or Jira site changed".into(),
+                node_moved: false,
+            }));
+        }
         let launch_id = map_guard.as_ref().map(|g| g.intent_launch_id.clone()).unwrap_or_else(random_id);
         let client_request_id = preset_request_id.unwrap_or_else(|| format!("inspan-board-{}", random_id()));
         let row = Pending {
@@ -11468,6 +11513,7 @@ mod tests {
                     None,
                     None,
                     false,
+                    None,
                     None,
                     None,
                     None,
