@@ -76,12 +76,13 @@ Chosen option 2.
   installed quant, when it makes a model active, and when it starts the
   worker. The second check runs after the new files are moved into place and
   before the record changes, so it catches a device change during the
-  download: the install puts the files back and fails, and the installed quant
-  and the downloaded files stay. The new record goes into place only while
-  `decisions.unridden.device` still reads what that check read, with the live
-  config held across the rename, so a reload can't slip in between. An install never makes a model active whose
-  quant the device can't run. The
-  activation and start checks use the device of the installed worker, so a
+  download. The install then puts the files back and fails, and the installed
+  quant and the downloaded files stay. The new record goes into place only
+  while `decisions.unridden.device` still reads the device that check judged,
+  with the live config held across the rename, so a reload can't publish
+  another device between the check and the rename. An install never makes a
+  model active whose quant the device can't run. The activation and start
+  checks use the device of the installed worker, so a
   model installed as NVFP4 isn't made active or started when
   `decisions.unridden.device` later says `cpu`, names an older GPU, or the
   installed runtime is the CPU build. The worker reports why as
@@ -111,5 +112,5 @@ that architecture.
 
 The weights digest in usage records and decision cache keys is the quant's
 primary digest, so an answer cached under one quant is never reused for
-another. The Settings payload grows: each model gains `quant`,
-`recommended` and `quants`, and the install job gains `quant`.
+another. Each model in the Settings payload gains `quant`, `recommended`
+and `quants`, and the install job gains `quant`.
