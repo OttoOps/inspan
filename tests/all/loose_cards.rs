@@ -994,6 +994,28 @@ async fn a_readiness_read_that_stalls_after_preparing_still_answers_within_the_w
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_first_readiness_read_that_stalls_is_accepted_and_finished_in_the_background() {
+    let h = H::new();
+    let c = conflict_card(&h).await;
+    let stall = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_read").target("launch:1").call(1).gate(&stall));
+
+    let want = CardRef::default();
+    let answer = h.app.wf.answer_at(&c.id, "Rebase & resolve", &want);
+    let out = tokio::time::timeout(std::time::Duration::from_secs(60), answer)
+        .await
+        .expect("the reply waits on a stalled first read")
+        .unwrap();
+    assert_eq!(out["preparing"], true, "{out}");
+    assert_eq!(stall.count(), 1);
+
+    tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+    assert!(h.app.store.link_get("launch:1").unwrap().is_some());
+    assert_eq!(h.fake.launched().len(), 1);
+    assert!(pr_cards(&h).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
 async fn two_fix_clicks_on_one_preparing_pr_are_both_accepted_on_one_thread() {
     let h = H::new();
     let (conflict, checks) = conflict_and_checks_cards(&h).await;
@@ -1035,6 +1057,66 @@ async fn an_accepted_instruction_survives_a_fix_thread_whose_worktree_fails() {
     let out = h.app.wf.answer_at(&conflict.id, "Rebase & resolve", &CardRef::default()).await.unwrap();
     assert_eq!(out["threadId"], json!("launch:2"));
     assert!(sent_checks_task(&h, "launch:2"), "{:?}", h.fake.sent());
+    assert!(pr_cards(&h).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_instruction_accepted_on_a_newer_head_survives_a_fix_thread_that_fails() {
+    let h = H::new();
+    let c = conflict_card(&h).await;
+    h.fake.set_launch_initial_status(Some("preparing"));
+    h.app.wf.answer_at(&c.id, "Rebase & resolve", &CardRef::default()).await.unwrap();
+
+    let mut moved = authored_pr(REBASED, "DIRTY", "feat/fix-7", board_user_author());
+    let mut failed_check = check_run("cargo-test", "FAILURE");
+    failed_check["isRequired"] = json!(true);
+    moved["commits"] = json!({"nodes": [{"commit": {"oid": REBASED, "statusCheckRollup": {"contexts": {
+        "pageInfo": {"hasNextPage": false},
+        "nodes": [failed_check]
+    }}}}]});
+    h.github.set_pr(REPO, 7, moved);
+    board_pass(&h, 2).await;
+    let cards = pr_cards(&h);
+    let of = |cause: LooseCause| {
+        cards.iter().find(|c| c.loose_pr.as_ref().is_some_and(|l| l.cause == cause && l.head == REBASED)).cloned()
+    };
+    let checks = of(LooseCause::Checks).expect("a checks card on the new head");
+    let out = h.app.wf.answer_at(&checks.id, "Fix checks", &CardRef::default()).await.unwrap();
+    assert_eq!(out["preparing"], true, "{out}");
+    assert_eq!(out["threadId"], json!("launch:1"));
+
+    h.fake.update("launch:1", json!({"status": "failed"}));
+    board_pass(&h, 3).await;
+    assert_eq!(error_cards(&h).len(), 1);
+
+    h.fake.set_launch_initial_status(None);
+    let conflict = pr_cards(&h)
+        .into_iter()
+        .find(|c| c.loose_pr.as_ref().is_some_and(|l| l.cause == LooseCause::Conflict && l.head == REBASED))
+        .expect("a conflict card on the new head");
+    let out = h.app.wf.answer_at(&conflict.id, "Rebase & resolve", &CardRef::default()).await.unwrap();
+    assert_eq!(out["threadId"], json!("launch:2"));
+    assert!(sent_checks_task(&h, "launch:2"), "{:?}", h.fake.sent());
+    assert!(pr_cards(&h).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_retry_after_a_link_refusal_whose_read_fails_is_finished_in_the_background() {
+    let h = H::new();
+    let c = conflict_card(&h).await;
+    h.fake.fault(Rule::on("link_pull_request").fail(Failure::refused("cannot link PR")));
+    let err = h.app.wf.answer_at(&c.id, "Rebase & resolve", &CardRef::default()).await.unwrap_err();
+    assert!(err.to_string().contains("cannot link PR"), "{err}");
+    h.fake.clear_faults_on("link_pull_request");
+
+    h.fake.fault(Rule::on("t3_thread_read").target("launch:1").fail(Failure::down("T3 dropped the connection")));
+    let err = h.app.wf.answer_at(&c.id, "Rebase & resolve", &CardRef::default()).await.unwrap_err();
+    assert!(err.to_string().contains("T3 dropped the connection"), "{err}");
+
+    h.fake.clear_faults_on("t3_thread_read");
+    tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+    assert!(h.app.store.link_get("launch:1").unwrap().is_some(), "tracked without waiting for a board pass");
+    assert_eq!(h.fake.launched().len(), 1);
     assert!(pr_cards(&h).is_empty());
 }
 

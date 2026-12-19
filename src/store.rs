@@ -2200,9 +2200,34 @@ impl Store {
     {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let current: Option<String> =
-            tx.query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0)).optional()?;
-        let changed = match f(current.as_deref()) {
+        let current = Self::meta_row(&tx, key)?;
+        let changed = Self::write_meta_row(&tx, key, f(current.as_deref()))?;
+        self.commit(tx)?;
+        Ok(changed)
+    }
+
+    /// Like [`Store::meta_update`] over two non-flow rows in one transaction: `f` sees both current
+    /// values and returns the change for each, so a value can move from one row to the other atomically.
+    pub fn meta_update_pair<F>(&self, first: &str, second: &str, f: F) -> Result<(bool, bool)>
+    where
+        F: FnOnce(Option<&str>, Option<&str>) -> (Option<Option<String>>, Option<Option<String>>),
+    {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let a = Self::meta_row(&tx, first)?;
+        let b = Self::meta_row(&tx, second)?;
+        let (next_a, next_b) = f(a.as_deref(), b.as_deref());
+        let changed = (Self::write_meta_row(&tx, first, next_a)?, Self::write_meta_row(&tx, second, next_b)?);
+        self.commit(tx)?;
+        Ok(changed)
+    }
+
+    fn meta_row(tx: &rusqlite::Transaction<'_>, key: &str) -> Result<Option<String>> {
+        Ok(tx.query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0)).optional()?)
+    }
+
+    fn write_meta_row(tx: &rusqlite::Transaction<'_>, key: &str, next: Option<Option<String>>) -> Result<bool> {
+        Ok(match next {
             None => false,
             Some(Some(next)) => {
                 tx.execute(
@@ -2216,9 +2241,7 @@ impl Store {
                 tx.execute("DELETE FROM meta WHERE key = ?1", [key])?;
                 true
             }
-        };
-        self.commit(tx)?;
-        Ok(changed)
+        })
     }
 
     /// Atomically check board open links, pending launches, and `loose_fix:` meta rows inside one
