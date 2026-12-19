@@ -16,7 +16,13 @@ fn every_fixture_tool_gets_a_signature() {
         assert!(!e.signature.contains("*/*"), "{}", e.signature);
     }
     let decls = cat.declarations();
-    let raw = serde_json::to_string(&tools).unwrap().len();
+    let builtins: Vec<_> = cat
+        .entries
+        .iter()
+        .filter(|e| !matches!(e.kind, "t3" | "mcp" | "status"))
+        .map(|e| json!({"name": e.name, "description": e.description, "inputSchema": e.input_schema}))
+        .collect();
+    let raw = serde_json::to_string(&tools).unwrap().len() + serde_json::to_string(&builtins).unwrap().len();
     let per_tool: usize = cat.entries.iter().filter(|e| e.kind == "t3").map(|e| e.signature.len()).sum();
     println!(
         "TS declarations: {} chars (~{} tokens); t3 signatures {} chars; raw tool JSON {} chars (~{} tokens)",
