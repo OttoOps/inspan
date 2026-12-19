@@ -659,6 +659,29 @@ async fn pages_after_a_failed_first_page_keep_their_cursor() {
 }
 
 #[tokio::test]
+async fn a_terminal_failure_still_shows_cached_answers_on_every_page() {
+    let fixture = forty_duplicate_pairs();
+    let dir = tempfile::tempdir().unwrap();
+    let (h, o) = harness(scoped(dir.path(), &["acme/widgets"]), &fixture).await;
+    let later = sent(&fixture).split_off(40);
+    call(&h, &input(&fixture, &later)).await;
+    assert_eq!(o.requests(), 12);
+    o.set(Mode::Fail(402));
+    let first = call(&h, &input(&fixture, &sent(&fixture))).await;
+    assert_eq!((first["status"].as_str(), first["reason"].as_str()), (Some("partial"), Some("insufficient_credits")));
+    assert_eq!(first["cached"], 12, "answers after the failing pair still show: {first:#}");
+    assert_eq!(o.requests(), 13);
+    let mut page = input(&fixture, &sent(&fixture));
+    page["offset"] = first["next"].clone();
+    page["cursor"] = first["cursor"].clone();
+    let second = call(&h, &page).await;
+    let reason = second["reason"].as_str().unwrap_or("");
+    assert!(!reason.contains("changed") && !reason.contains("call again without offset"), "{second:#}");
+    assert_eq!(every_page(&h, &fixture).await.len(), 12);
+    assert_eq!(o.requests(), 14, "each first page asks once more, then stops");
+}
+
+#[tokio::test]
 async fn a_large_result_comes_in_pages_that_fit_the_output() {
     let fixture = forty_duplicate_pairs();
     let dir = tempfile::tempdir().unwrap();

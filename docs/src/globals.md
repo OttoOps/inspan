@@ -850,7 +850,9 @@ It returns `{ status, reason?, findings, unlocated, shortlisted, capped, asked, 
   first, then held pairs. `next` is the `offset` to pass for the next page,
   or `null`, and `cursor` names the list. A call with `offset`, even 0, asks
   nothing new and must pass the first page's `cursor`; a call without
-`offset` ignores `cursor`. If the list has
+`offset` ignores `cursor`. Whether to call again for more is the first
+page's `status` and `reason`; cached answers show even after TypeSafe
+fails partway. If the list has
   changed since, because another call answered more pairs, it returns no
   pairs and a `reason` to read again from the first page.
 - `suggestions` lists each likely pair as `ids` (`reviewer:round:id`), `same`

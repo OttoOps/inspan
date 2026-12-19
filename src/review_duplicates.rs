@@ -607,7 +607,7 @@ impl Wf {
                 }
                 (Ok(pa), Ok(pb)) => (pa, pb),
             };
-            let Some(cache) = cache.as_mut().filter(|_| failure.is_none()) else {
+            let Some(cache) = cache.as_mut() else {
                 held.push(hold(Held::Unavailable));
                 continue;
             };
@@ -626,6 +626,10 @@ impl Wf {
                 held.push(hold(Held::Unavailable));
                 continue;
             } else {
+                if failure.is_some() {
+                    held.push(hold(Held::Unavailable));
+                    continue;
+                }
                 if out.asked >= MAX_ASKED || !may_ask {
                     held.push(hold(Held::Cap));
                     continue;
@@ -701,7 +705,8 @@ impl Wf {
             out.reason = Some(if may_ask {
                 format!("asked at most {MAX_ASKED} new pairs; call again without offset for the rest")
             } else {
-                "a call with offset asks nothing new; call again without offset for the rest".into()
+                "a page with offset asks nothing new; the first page's status and reason say whether to call again"
+                    .into()
             });
         } else if out.capped > 0 {
             out.status = Status::Partial;
