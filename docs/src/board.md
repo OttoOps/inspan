@@ -1526,9 +1526,10 @@ over the panes:
 - **Presets** picks an arrangement. The built-in ones are Stacked Dispatch,
   the default, which stacks Needs you, then Initiatives, then Issues in
   progress beside PRs in progress; Classic 3-Column, with Needs you, Issues in progress and
-  PRs in progress as three columns; and Split Triage, with Needs you beside
-  Issues in progress. A pane that a preset leaves out stays hidden until you show
-  it. The presets you saved follow the built-in ones.
+  PRs in progress as three columns; Split Triage, with Needs you beside
+  Issues in progress; and Glance, with a compact Needs you over Initiatives
+  (see [Glance](#glance)). A pane that a preset leaves out stays hidden until
+  you show it. The presets you saved follow the built-in ones.
 - **Save preset** saves the current arrangement under a name of up to 60
   characters. Saving under a name you already used replaces that preset.
 - **Reset** puts the current preset's arrangement back.
@@ -1537,6 +1538,34 @@ over the panes:
   issues, Activity, Finished, Dependency graph, Flow queue, Flow runs or
   Launch routing.
 - **Done** or `Esc` ends editing.
+
+#### Glance
+
+Glance answers "does anything need me?" in one line and gives Initiatives the
+rest of the height. Pick it under **Presets**; Stacked Dispatch stays the
+default, and picking it again under **Presets** brings back the full panes.
+
+- **Nothing due:** Needs you is one line, such as "Nothing needs you now",
+  with the snoozed cards behind a disclosure such as **2 snoozed**. It only
+  says that when it can tell: while the board is loading or offline it says
+  so instead, and when the filter hides due cards it says how many, such as
+  "2 due, hidden by the filter". Replies the board did not send show as
+  "Nothing due · 1 reply not sent" with the notice above.
+- **Work due:** the line gives the total, such as "3 due · 1 reply pending",
+  and below it the highest-priority ask in full: its target, age, answers and
+  what each answer does, its menu with Full message and Inspect, and Undo. A
+  reply waiting to send moves the next ask up. **Show all** lists every ask,
+  and a card with a draft, a reply in flight or a refused reply stays listed
+  when the list folds back. An ask whose target is unclear says "Which one: …?"
+  rather than picking one. Focus, or maximizing Needs you, shows the full
+  list.
+- Until you drag its border, the area grows to fit the top ask, up to 60% of
+  the dock, and gives the room back to Initiatives when the ask is answered.
+  It holds still while the pointer or keyboard focus is in it: a new ask
+  waits behind a "1 new" button.
+
+Switching between Glance and another preset keeps the filter, reply drafts,
+replies counting down to send, and each pane's scroll.
 
 While you edit, drag a pane's tab to move it. Resizing works at any time.
 Each pane keeps a minimum width. When the panes side by side need more room
@@ -5756,7 +5785,7 @@ return the updated workflow view.
 | `GET /api/contexts` | `{contexts: [...]}`, sorted by name; each is `{id, name, spec, createdAt, updatedAt}`, and `spec` is `{projects, statuses, kinds, q?}`. Each project is a T3 project id, or, for an item with no project id, its lowercased `owner/repo` or title. A context saved before project ids holds an `owner/repo` or a project title instead, and an item matches it ignoring case |
 | `PUT /api/contexts/{id}` `{name, spec}` | Create the context (201) or replace its name and filter (200), answering `{context, rev}`. Leave out `spec` to rename an existing context, or `name` to change only its filter; either form needs the context to exist (404 if it does not). `id` is 1 to 64 letters, digits, `-` or `_`. Names are unique ignoring case (409), at most 60 characters, and never "All". Statuses are `running`, `waiting`, `blocked`, `done`, `paused`, `pr-green`, `pr-review`, `alert`, `ready` and `external`, and kinds are the card kinds. The board keeps at most 100 contexts |
 | `DELETE /api/contexts/{id}` | Delete the context (404 if there is none), answering `{deleted, rev}` |
-| `GET /api/board/layouts` | The board's saved layouts, kept in `store.db`: `{version, defaultPreset, maxBytes, buckets, presets, discarded}`. `buckets` holds one `{bucket, active, layout, updatedAt}` per viewport bucket (`phone`, `tablet`, `desktop`, `ultrawide`): `active` is the preset the bucket follows and `layout` the bucket's own saved dockview document, or `null` for the preset's. `presets` lists the built-in presets (Stacked Dispatch, Classic 3-Column, Split Triage, with `builtin: true` and `layout: null`), then the custom ones by name, each `{id, name, builtin, bucket, layout, updatedAt}`. A stored document that is unreadable, or saved under another schema version, is left out and its id listed in `discarded`; its bucket falls back to `defaultPreset`, as does a bucket whose preset was deleted or is now scoped to another bucket |
+| `GET /api/board/layouts` | The board's saved layouts, kept in `store.db`: `{version, defaultPreset, maxBytes, buckets, presets, discarded}`. `buckets` holds one `{bucket, active, layout, updatedAt}` per viewport bucket (`phone`, `tablet`, `desktop`, `ultrawide`): `active` is the preset the bucket follows and `layout` the bucket's own saved dockview document, or `null` for the preset's. `presets` lists the built-in presets (Stacked Dispatch, Classic 3-Column, Split Triage, Glance, with `builtin: true` and `layout: null`), then the custom ones by name, each `{id, name, builtin, bucket, layout, updatedAt}`. A stored document that is unreadable, or saved under another schema version, is left out and its id listed in `discarded`; its bucket falls back to `defaultPreset`, as does a bucket whose preset was deleted or is now scoped to another bucket |
 | `PUT /api/board/layouts/{id}` | Save a layout, 201 when new and 200 when replaced. For a bucket id, the body is `{version: 1, preset, layout?}` and the answer `{bucket}`; `preset` must exist and be scoped to that bucket or to none (400). For any other id, it is a custom preset, `{version: 1, name, bucket?, layout}`, answering `{preset}`. `id` is 1 to 64 lowercase letters, digits, `-` or `_`. A `layout` is a dockview document of at most 256 KiB (400): a `panels` object and a `grid` whose `root` is a branch, where each branch's `data` is an array of branches and leaves and each leaf's `data` is an object; a larger body is refused with 413. Names are unique ignoring case, the built-in names included (409), and at most 60 characters. The built-in presets cannot be changed (403), and the board keeps at most 50 custom presets |
 | `DELETE /api/board/layouts/{id}` | Delete a custom preset, or a bucket's saved layout so the bucket goes back to the default, answering `{deleted}`; 404 if there is none, 403 for a built-in preset |
 | `GET /api/board/themes` | The board's themes, kept in `store.db`: `{version, defaultTheme, maxThemes, builtins, themes, pick, active, rev, discarded}`. `builtins` lists Dispatch, Workspace and the seeded built-ins, each `{id, name, exact, file}`, where `exact` marks the two that keep today's skin colors and `file` is the seeded theme file (`null` for those two). `themes` lists the library, sorted by name, each `{id, name, file, updatedAt, version, proposal?}`, where `version` changes with every write to that theme. `proposal` marks a draft an agent proposed with [`wf.theme.propose`](globals.md#wftheme) that the user has not applied, as `{thread, basedOn, at}`, which hold the proposing thread, the theme it changes and the time it arrived, with `null` for a thread or theme the call did not name. Picking the theme applies the draft and removes the mark, and a save through `PUT /api/board/themes/{id}` or a delete removes it too. `pick` is the stored `{light, dark}` pick, or `null`, and `active` the ids the stylesheet paints for each mode, where `null` means the skin's own colors. `rev` names the current stylesheet, or `null` when nothing is picked. A stored theme or pick that is unreadable is listed in `discarded`, and a picked theme that no longer passes the checks falls back to the skin's colors |

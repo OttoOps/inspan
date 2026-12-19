@@ -1,0 +1,167 @@
+import { act, fireEvent, screen, within } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { BoardState } from "../api/generated/BoardState";
+import { FilterBar } from "../filter/FilterBar";
+import { FilterProvider } from "../filter/FilterProvider";
+import { GlanceContext } from "../layout/context";
+import { boardState, card } from "../test/fixtures";
+import { mountPane, NOW } from "../test/tickets";
+import { glanceSay, NeedsYou, useNeedsYouSummary } from "./NeedsYou";
+
+const HOUR = 3600_000;
+const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+const tiles = () => screen.queryAllByRole("article").map((a) => a.dataset.card);
+const line = () => document.querySelector<HTMLElement>(".nc-glance")!;
+const snoozed = (id: string, label: string) => card({ id, token: `tok-${id}`, label, ticket: "th-12", snoozedUntil: new Date(NOW + HOUR).toISOString() });
+const due = (i: number) => card({ id: `c${i}`, token: `t${i}`, label: `widgets#${20 + i}`, ticket: `th-${20 + i}`, at: `2026-12-01T10:0${i}:00Z` });
+
+function Summary() {
+  const s = useNeedsYouSummary();
+  return <output aria-label="Needs you summary">{`${s.count ?? "-"} ${s.text}`}</output>;
+}
+
+function Glance({ on = true, children }: { on?: boolean; children?: ReactNode }) {
+  return (
+    <FilterProvider storage={null}>
+      <FilterBar />
+      <GlanceContext.Provider value={on}>
+        <Summary />
+        <NeedsYou />
+        {children}
+      </GlanceContext.Provider>
+    </FilterProvider>
+  );
+}
+
+async function mount(state: BoardState) {
+  const m = await mountPane(<Glance />, state);
+  const find = async (q: string) => {
+    const box = screen.getByRole("searchbox", { name: "Search the board" });
+    await m.user.clear(box);
+    await m.user.type(box, q);
+    await wait(200);
+  };
+  return { ...m, find };
+}
+
+describe("Needs you in Glance", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ now: NOW });
+    vi.stubGlobal("jest", { advanceTimersByTime: (ms: number) => vi.advanceTimersByTime(ms) });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("says nothing needs you in one line and opens the snoozed cards from it", async () => {
+    const { user } = await mount(boardState({ cards: [snoozed("s1", "widgets#12"), snoozed("s2", "widgets#13")] }));
+    expect(line()).toHaveTextContent("Nothing needs you now2 snoozed");
+    expect(within(line()).getByRole("status")).toHaveClass("all-clear");
+    expect(screen.queryByText("All clear. Nothing is waiting on you.")).toBeNull();
+    const more = within(line()).getByRole("button", { name: "2 snoozed" });
+    expect(more).toHaveAttribute("aria-expanded", "false");
+    await user.click(more);
+    expect(more).toHaveAttribute("aria-expanded", "true");
+    expect(within(screen.getByRole("list", { name: "Snoozed" })).getAllByRole("button", { name: /^Wake / })).toHaveLength(2);
+    expect(tiles()).toEqual([]);
+  });
+
+  it("never says all clear while the board is offline", async () => {
+    const { sources } = await mount(boardState({ cards: [snoozed("s1", "widgets#12")] }));
+    await act(async () => sources.last().fail());
+    expect(line()).toHaveTextContent("Board offline: can't confirm what needs you");
+    expect(line()).not.toHaveTextContent("Nothing needs you now");
+    expect(document.querySelector(".all-clear")).toBeNull();
+    expect(screen.getByRole("status", { name: "Needs you summary" })).toHaveTextContent("Offline");
+  });
+
+  it("never says all clear while the filter hides due cards", async () => {
+    const { find } = await mount(boardState({ cards: [due(1), due(2)] }));
+    await find("zzzqqq");
+    expect(line()).toHaveTextContent("2 due, hidden by the filter");
+    expect(line()).not.toHaveTextContent("Nothing needs you now");
+    expect(document.querySelector(".all-clear")).toBeNull();
+  });
+
+  it("shows the top ask with the total due and keeps every ask one step away", async () => {
+    const { user } = await mount(boardState({ cards: [due(1), due(2), due(3)] }));
+    expect(line()).toHaveTextContent("3 due");
+    expect(tiles()).toEqual(["c1"]);
+    const top = screen.getByRole("article");
+    expect(top.querySelector(".nc-num")).toHaveTextContent("21");
+    expect(top.querySelector(".nc-target")).toHaveTextContent("Merge");
+    expect(top.querySelector(".nc-age")).not.toBeNull();
+    expect(within(top).getByRole("button", { name: "merge, reply to c1 widgets#21" })).toBeInTheDocument();
+    expect(screen.queryByText("Up next")).toBeNull();
+    const all = screen.getByRole("button", { name: "Show all 3" });
+    expect(all).toHaveAttribute("aria-expanded", "false");
+    await user.click(all);
+    expect(tiles()).toEqual(["c1", "c2", "c3"]);
+    expect(screen.getByRole("button", { name: "Show fewer" })).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("moves the top ask past a reply waiting to send and keeps its undo in view", async () => {
+    const { user } = await mount(boardState({ cards: [due(1), due(2), due(3)] }));
+    await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#21" }));
+    expect(tiles()).toEqual(["c1", "c2"]);
+    expect(screen.getByRole("button", { name: "Undo reply “merge” to c1" })).toBeInTheDocument();
+    expect(line()).toHaveTextContent("2 due · 1 reply pending");
+  });
+
+  it("keeps a card with a draft listed when the list folds back", async () => {
+    const { user } = await mount(boardState({ cards: [due(1), due(2), due(3)] }));
+    await user.click(screen.getByRole("button", { name: "Show all 3" }));
+    const third = document.querySelector<HTMLElement>('article[data-card="c3"]')!;
+    await user.click(within(third).getByRole("button", { name: "Reply in your own words to c3 widgets#23" }));
+    await user.type(within(third).getByRole("textbox", { name: "Reply to c3 widgets#23" }), "hold for now");
+    await user.click(screen.getByRole("button", { name: "Show fewer" }));
+    expect(tiles()).toEqual(["c1", "c3"]);
+    expect(within(document.querySelector<HTMLElement>('article[data-card="c3"]')!).getByRole("textbox", { name: "Reply to c3 widgets#23" })).toHaveValue("hold for now");
+  });
+
+  it("shows an ambiguous target as a question instead of choosing one", async () => {
+    await mount(
+      boardState({
+        cards: [card({ id: "c2", token: "t2", options: ["merge", "hold here: https://github.com/acme/widgets/pull/60"], text: 'Reply "merge" to merge PR #81, or "hold here: https://github.com/acme/widgets/pull/60" to wait, here: https://github.com/acme/widgets/pull/81' })],
+      }),
+    );
+    expect(document.querySelector('article[data-card="c2"] .nc-target')).toHaveTextContent("Which one: PR acme/widgets#81 or PR acme/widgets#60? See Full message.");
+  });
+
+  it("lists every ask in full when Glance is off", async () => {
+    await mountPane(<Glance on={false} />, boardState({ cards: [due(1), due(2), due(3)] }));
+    expect(document.querySelector(".nc-glance")).toBeNull();
+    expect(tiles()).toEqual(["c1", "c2", "c3"]);
+  });
+
+  it("keeps the top ask in place when a newer card arrives under the pointer", async () => {
+    const { emit } = await mount(boardState({ cards: [due(2), due(3)] }));
+    expect(tiles()).toEqual(["c2"]);
+    fireEvent.pointerEnter(document.querySelector(".nc-list")!);
+    await emit(boardState({ rev: 2, cards: [due(1), due(2), due(3)] }));
+    expect(tiles()).toEqual(["c2"]);
+    expect(screen.getByRole("button", { name: "Show 1 new in Needs you" })).toBeInTheDocument();
+  });
+});
+
+describe("glanceSay", () => {
+  const tally = { due: 0, snoozed: 0, pending: 0, hidden: 0, notices: 0, nextWake: null, live: true };
+  const quiet = { offline: false, shown: 0, hiddenAll: 0, refused: 0 };
+
+  it("waits for the board before saying anything is clear", () => {
+    expect(glanceSay(null, quiet)).toMatchObject({ text: "Loading the board", clear: false });
+  });
+
+  it("says nothing needs you only when it can tell", () => {
+    expect(glanceSay(tally, quiet)).toMatchObject({ text: "Nothing needs you now", clear: true, icon: "clear" });
+    expect(glanceSay(tally, { ...quiet, refused: 2 })).toMatchObject({ text: "Nothing due · 2 replies not sent", clear: false });
+    expect(glanceSay({ ...tally, pending: 1 }, { ...quiet, hiddenAll: 1 })).toMatchObject({ text: "Nothing due · 1 reply pending, hidden by the filter", clear: false });
+  });
+
+  it("names the total due, what is pending and what the filter hides", () => {
+    expect(glanceSay({ ...tally, due: 3, pending: 1, hidden: 2 }, { ...quiet, shown: 4 })).toMatchObject({ text: "3 due · 1 reply pending · 2 hidden by the filter", clear: false });
+    expect(glanceSay({ ...tally, due: 1 }, { ...quiet, offline: true, shown: 1 })).toMatchObject({ text: "Board offline · 1 due", icon: "warning" });
+  });
+});

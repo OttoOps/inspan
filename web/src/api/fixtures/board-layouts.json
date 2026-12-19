@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "defaultPreset": "stacked-dispatch",
+  "maxBytes": 262144,
+  "buckets": [
+    {
+      "bucket": "phone",
+      "active": "stacked-dispatch",
+      "layout": null,
+      "updatedAt": null
+    },
+    {
+      "bucket": "tablet",
+      "active": "stacked-dispatch",
+      "layout": null,
+      "updatedAt": null
+    },
+    {
+      "bucket": "desktop",
+      "active": "stacked-dispatch",
+      "layout": null,
+      "updatedAt": null
+    },
+    {
+      "bucket": "ultrawide",
+      "active": "stacked-dispatch",
+      "layout": null,
+      "updatedAt": null
+    }
+  ],
+  "presets": [
+    {
+      "id": "stacked-dispatch",
+      "name": "Stacked Dispatch",
+      "builtin": true,
+      "bucket": null,
+      "layout": null,
+      "updatedAt": null
+    },
+    {
+      "id": "classic-3-column",
+      "name": "Classic 3-Column",
+      "builtin": true,
+      "bucket": null,
+      "layout": null,
+      "updatedAt": null
+    },
+    {
+      "id": "split-triage",
+      "name": "Split Triage",
+      "builtin": true,
+      "bucket": null,
+      "layout": null,
+      "updatedAt": null
+    },
+    {
+      "id": "glance",
+      "name": "Glance",
+      "builtin": true,
+      "bucket": null,
+      "layout": null,
+      "updatedAt": null
+    }
+  ],
+  "discarded": []
+}

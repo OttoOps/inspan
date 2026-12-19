@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { boardLayouts, fakeFetch, headersOf } from "../test/fixtures";
 import { CSRF_HEADER } from "./csrf";
 import { createHttpClient } from "./http";
-import { bucketFor, createLayoutClient, LAYOUT_VERSION, resolveLayout } from "./layouts";
+import { BUILTIN_PRESETS, bucketFor, createLayoutClient, LAYOUT_VERSION, resolveLayout } from "./layouts";
 
 function client(reply: Parameters<typeof fakeFetch>[0], maxBytes?: number) {
   const f = fakeFetch(reply);
@@ -15,7 +15,7 @@ describe("layout client", () => {
     const { layouts, calls } = client(() => ({ status: 200, body: boardLayouts() }));
     const got = await layouts.list();
     expect(calls[0]?.url).toBe("/api/board/layouts");
-    expect(got.presets).toHaveLength(3);
+    expect(got.presets.map((p) => p.id)).toEqual([...BUILTIN_PRESETS]);
   });
 
   it("saves a bucket with the layout version and unwraps the reply", async () => {

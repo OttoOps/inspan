@@ -6,11 +6,11 @@ import {
   type IDockviewPanelHeaderProps,
   type IDockviewPanelProps,
 } from "dockview-react";
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, type FunctionComponent, type RefObject } from "react";
-import type { Bucket } from "../api/layouts";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FunctionComponent, type RefObject } from "react";
+import { GLANCE_PRESET, type Bucket } from "../api/layouts";
 import { modalOpen, singleKey, typingInto } from "../shell/keys";
 import type { PrefStorage } from "../theme/prefs";
-import { WorkbenchContext } from "./context";
+import { GlanceContext, WorkbenchContext } from "./context";
 import { WorkbenchController, type FoldState } from "./controller";
 import { dockSpan } from "./dock";
 import { EditBar } from "./EditBar";
@@ -316,6 +316,8 @@ function DockBench({ panes: base, dock: docks = NO_DOCK, presets, sidebar, bucke
   const focus = useTriageFocus();
   const focusRef = useRef(focus);
   focusRef.current = focus;
+  const needsMaximized = useSyncExternalStore(controller.subscribe, () => controller.isMaximized(FOCUS_PANE));
+  const glance = layout.active === GLANCE_PRESET && !needsMaximized;
   const prior = useRef<{ max: string | null; front: string | null; folded: FoldState | null } | null>(null);
   const applying = useRef(false);
 
@@ -512,31 +514,33 @@ function DockBench({ panes: base, dock: docks = NO_DOCK, presets, sidebar, bucke
 
   return (
     <WorkbenchContext.Provider value={controller}>
-      <PaneNavContext.Provider value={revealHere}>
-        <div className="bench" ref={bench} data-sidebar={sidebar ? (rail ? "rail" : "open") : undefined} data-editing={editing ? "" : undefined}>
-          {sidebar ? <Sidebar panes={base} docked={extra} rail={rail} onToggle={toggleRail} /> : null}
-          <div className="bench-main">
-            {editing ? <EditBar panes={base} dock={extra} layout={layout} onDone={() => onEditingChange(false)} /> : null}
-            {layout.error ? (
-              <p className="layout-problem" role="alert">
-                {layout.error}
-              </p>
-            ) : null}
-            <div className="bench-dock" ref={dock}>
-              <DockviewReact
-                className="workbench"
-                theme={THEME}
-                components={components}
-                defaultTabComponent={Tab}
-                onReady={onReady}
-                disableDnd={!editing}
-                disableFloatingGroups
-                singleTabMode="fullwidth"
-              />
+      <GlanceContext.Provider value={glance}>
+        <PaneNavContext.Provider value={revealHere}>
+          <div className="bench" ref={bench} data-preset={layout.active} data-sidebar={sidebar ? (rail ? "rail" : "open") : undefined} data-editing={editing ? "" : undefined}>
+            {sidebar ? <Sidebar panes={base} docked={extra} rail={rail} onToggle={toggleRail} /> : null}
+            <div className="bench-main">
+              {editing ? <EditBar panes={base} dock={extra} layout={layout} onDone={() => onEditingChange(false)} /> : null}
+              {layout.error ? (
+                <p className="layout-problem" role="alert">
+                  {layout.error}
+                </p>
+              ) : null}
+              <div className="bench-dock" ref={dock}>
+                <DockviewReact
+                  className="workbench"
+                  theme={THEME}
+                  components={components}
+                  defaultTabComponent={Tab}
+                  onReady={onReady}
+                  disableDnd={!editing}
+                  disableFloatingGroups
+                  singleTabMode="fullwidth"
+                />
+              </div>
             </div>
           </div>
-        </div>
-      </PaneNavContext.Provider>
+        </PaneNavContext.Provider>
+      </GlanceContext.Provider>
     </WorkbenchContext.Provider>
   );
 }

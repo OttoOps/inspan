@@ -11,8 +11,9 @@ export const LAYOUT_VERSION = 1;
 export const MAX_LAYOUT_BYTES = 256 * 1024;
 export const BUCKETS = ["phone", "tablet", "desktop", "ultrawide"] as const;
 export type Bucket = (typeof BUCKETS)[number];
-export const BUILTIN_PRESETS = ["stacked-dispatch", "classic-3-column", "split-triage"] as const;
+export const BUILTIN_PRESETS = ["stacked-dispatch", "classic-3-column", "split-triage", "glance"] as const;
 export const DEFAULT_PRESET = "stacked-dispatch";
+export const GLANCE_PRESET = "glance";
 
 export const BUCKET_MAX_WIDTH: Readonly<Record<Exclude<Bucket, "ultrawide">, number>> = {
   phone: 720,

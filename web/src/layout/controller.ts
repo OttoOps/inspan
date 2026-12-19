@@ -70,6 +70,7 @@ export class WorkbenchController {
   private defaults = new Map<string, Rect>();
   private readonly listeners = new Set<() => void>();
   private readonly disposables: { dispose(): void }[] = [];
+  private readonly scrolls = new Map<string, number>();
 
   constructor(panes: readonly PaneSpec[]) {
     this.specs = new Map(panes.map((p) => [p.id, p]));
@@ -226,6 +227,14 @@ export class WorkbenchController {
     if (this.hasOpenSibling(group.element.closest(".dv-view"), axis)) return true;
     const row = axis === "width" ? this.rowOf(group) : null;
     return row !== null && this.hasOpenSibling(row.view, "height");
+  }
+
+  scrollOf(id: string): number {
+    return this.scrolls.get(id) ?? 0;
+  }
+
+  keepScroll(id: string, top: number): void {
+    this.scrolls.set(id, top);
   }
 
   isMaximized(id: string): boolean {

@@ -443,6 +443,24 @@ describe("Edit Layout", () => {
     expect(screen.getByLabelText("Presets")).toHaveValue("split-triage");
   });
 
+  it("switches to Glance with Needs you over Initiatives and the decision area in one line", async () => {
+    const user = userEvent.setup();
+    const { layouts, emit } = renderWorkbench({ editing: true });
+    await emit([card({ snoozedUntil: "2999-01-01T00:00:00Z" })]);
+    expect(document.querySelector(".nc-glance")).toBeNull();
+    await user.selectOptions(screen.getByLabelText("Presets"), "Glance");
+    expect(document.querySelector('[data-pane="issues"]')).toBeNull();
+    expect(document.querySelector('[data-pane="prs"]')).toBeNull();
+    expect(pane("initiatives")).toBeInTheDocument();
+    expect(document.querySelector(".bench")).toHaveAttribute("data-preset", "glance");
+    expect(pane("needs").querySelector(".nc-glance")).toHaveTextContent("Nothing needs you now");
+    expect(within(pane("needs")).getByRole("button", { name: "1 snoozed" })).toBeInTheDocument();
+    await waitFor(() => expect(layouts.saveBucket).toHaveBeenCalledWith("desktop", { preset: "glance", layout: null }));
+    await user.selectOptions(screen.getByLabelText("Presets"), "Stacked Dispatch");
+    expect(document.querySelector(".nc-glance")).toBeNull();
+    expect(pane("issues")).toBeInTheDocument();
+  });
+
   it("saves a named preset with the current layout and follows it", async () => {
     const user = userEvent.setup();
     const { layouts } = renderWorkbench({ editing: true });

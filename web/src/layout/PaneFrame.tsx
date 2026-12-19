@@ -46,7 +46,7 @@ export function PaneFrame({ spec, panel }: { spec: PaneSpec; panel: DockviewPane
   const focusable = spec.id === FOCUS_PANE && (focus.can || focus.on);
   const summary = spec.useSummary();
   const body = useRef<HTMLDivElement>(null);
-  const scrollTop = useRef(0);
+  const scrollTop = useRef(controller.scrollOf(spec.id));
   const settling = useRef(0);
   const { Body, Tools } = spec;
   const headingId = `pane-${spec.id}-title`;
@@ -69,7 +69,10 @@ export function PaneFrame({ spec, panel }: { spec: PaneSpec; panel: DockviewPane
 
   const trackScroll = (e: UIEvent<HTMLDivElement>) => {
     const el = e.currentTarget;
-    if (el.clientHeight >= MIN_TRACKED_HEIGHT && panel.isVisible && settling.current === 0) scrollTop.current = el.scrollTop;
+    if (el.clientHeight < MIN_TRACKED_HEIGHT || !panel.isVisible || settling.current !== 0) return;
+    if (el.scrollTop < scrollTop.current && el.scrollTop >= el.scrollHeight - el.clientHeight - 1) return;
+    scrollTop.current = el.scrollTop;
+    controller.keepScroll(spec.id, el.scrollTop);
   };
 
   useLayoutEffect(() => {
