@@ -98,6 +98,7 @@ impl Worker {
             ..Default::default()
         };
         let limit = config.max_request_bytes;
+        let folder = config.manifest.parent().map(std::path::Path::to_path_buf);
         let engine = Arc::new(Engine::start(config).await?);
         ensure!(
             engine.prepared_capability() == Some(CAPABILITY)
@@ -105,7 +106,7 @@ impl Worker {
                 && engine.profile()["model_id"] == unridden::GLIMMER,
             "the worker did not confirm its advertised activity capability"
         );
-        let state = Arc::new(Activity { engine: engine.clone(), handle: Mutex::new(None) });
+        let state = Arc::new(Activity { engine: engine.clone(), handle: Mutex::new(None), folder });
         let activity = post(classify).with_state(state).layer(DefaultBodyLimit::max(limit));
         let app = unridden::router(engine).route(route(), activity);
         axum::serve(tokio::net::UnixListener::bind(self.uds)?, app).await?;
@@ -116,6 +117,7 @@ impl Worker {
 struct Activity {
     engine: Arc<Engine>,
     handle: Mutex<Option<PreparedDecision>>,
+    folder: Option<PathBuf>,
 }
 
 async fn classify(
@@ -123,7 +125,7 @@ async fn classify(
     RawQuery(query): RawQuery,
     Json(note): Json<String>,
 ) -> Response {
-    if query != Some(format!("day={}", jiff::Timestamp::now().to_zoned_datetime(jiff::tz::TimeZone::system()).date())) {
+    if query != Some(format!("day={}", crate::unridden_run::render_day(|| activity.folder.clone()))) {
         return StatusCode::CONFLICT.into_response();
     }
     match tokio::spawn(evaluate(activity, note)).await {
@@ -213,9 +215,9 @@ mod tests {
         };
         let engine = Arc::new(Engine::start(config).await.unwrap());
         assert_eq!(engine.prepared_capability(), Some(CAPABILITY));
-        let state = Arc::new(Activity { engine: engine.clone(), handle: Mutex::new(None) });
+        let state = Arc::new(Activity { engine: engine.clone(), handle: Mutex::new(None), folder: None });
         let notes = ["Running tests for the parser", "Implementing support for a new file format"];
-        let day = jiff::Timestamp::now().to_zoned_datetime(jiff::tz::TimeZone::system()).date();
+        let day = crate::unridden_run::render_day(|| None);
         let mut seen = [None, None];
         for (i, n) in [0, 1, 1, 0, 1, 0].into_iter().enumerate() {
             if i == 4 {
