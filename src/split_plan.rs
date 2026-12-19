@@ -709,6 +709,7 @@ impl Wf {
         let base = self.split_slot(me, rep, repo, "models", &json!({})).await?;
         let (lead, heir) = self.split_lead(me, &base["ticket"]).await;
         let mut warnings = Vec::new();
+        ignored_config(&base, &mut warnings);
         let mut prs = Vec::new();
         let mut pr_files: Vec<Option<Vec<String>>> = Vec::new();
         let mut reviews: Vec<(String, String)> = Vec::new();
@@ -759,6 +760,7 @@ impl Wf {
                 }
                 Err(e) => return Err(e),
             };
+            ignored_config(&models, &mut warnings);
             if dropped.is_none()
                 && let Some(w) = models["warnings"]
                     .as_array()
@@ -792,11 +794,13 @@ impl Wf {
                 against["instance"] = json!(i);
             }
             let review = self.split_slot(me, rep, repo, "review", &against).await?;
+            ignored_config(&review, &mut warnings);
             let mut on_worker = sel.clone();
             if let Some(i) = &worker_instance {
                 on_worker["instance"] = json!(i);
             }
             let publishing = self.split_slot(me, rep, repo, "passes", &on_worker).await?;
+            ignored_config(&publishing, &mut warnings);
             let inherited = if models["worker"]["source"] == "launch" {
                 let mut all = json!({});
                 if let Some(r) = repo {
@@ -1276,6 +1280,14 @@ pub(crate) struct ModelsSeen {
 fn list_reason(worker: &Value) -> Option<String> {
     let skipped = !worker["skipped"].as_array().is_none_or(Vec::is_empty);
     if worker["chain"].is_array() && skipped { s(&worker["reason"]) } else { None }
+}
+
+fn ignored_config(slot: &Value, warnings: &mut Vec<String>) {
+    for w in slot["warnings"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+        if w.starts_with("config problem (ignored)") && !warnings.iter().any(|x| x == w) {
+            warnings.push(w.to_string());
+        }
+    }
 }
 
 fn review_args_known(review: &Value) -> bool {
