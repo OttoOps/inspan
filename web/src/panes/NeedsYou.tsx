@@ -1731,8 +1731,8 @@ export function glanceSay(t: Tally | null, o: { offline: boolean; stale: boolean
     parts.push(t.due + t.hidden ? `${t.due + t.hidden} due` : "Nothing due");
     if (t.pending) parts.push(plural(t.pending, "reply pending", "replies pending"));
     if (t.hidden) parts.push(`${t.hidden} hidden by the filter`);
-  } else if (unsure) parts[0] = `${unsure}: can't confirm what needs you`;
-  else if (t.hidden) parts.push(`${t.hidden} due, hidden by the filter`);
+  } else if (t.hidden) parts.push(`${t.hidden} due, hidden by the filter`);
+  else if (unsure) parts[0] = `${unsure}: can't confirm what needs you`;
   else if (o.hiddenAll) parts.push(`Nothing due · ${plural(o.hiddenAll, "reply pending", "replies pending")}, hidden by the filter`);
   else if (o.refused) parts.push(`Nothing due · ${plural(o.refused, "reply", "replies")} not sent`);
   else parts.push("Nothing needs you now");

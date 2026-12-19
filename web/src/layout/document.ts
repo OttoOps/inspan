@@ -163,9 +163,10 @@ function keptKey(bucket: Bucket, preset: string): string {
   return `${CACHE_PREFIX}kept.${bucket}.${preset}`;
 }
 
-export function readKept(storage: PrefStorage | null, bucket: Bucket, preset: string, base: JsonValue | null): JsonValue | null {
+export function readKept(storage: PrefStorage | null, spare: Map<string, string>, bucket: Bucket, preset: string, base: JsonValue | null): JsonValue | null {
+  const key = keptKey(bucket, preset);
   try {
-    const raw = storage?.getItem(keptKey(bucket, preset));
+    const raw = spare.get(key) ?? storage?.getItem(key);
     if (!raw) return null;
     const value: unknown = JSON.parse(raw);
     if (!isObject(value) || value.base !== stableKey(base) || !isObject(value.layout)) return null;
@@ -175,12 +176,16 @@ export function readKept(storage: PrefStorage | null, bucket: Bucket, preset: st
   }
 }
 
-export function writeKept(storage: PrefStorage | null, bucket: Bucket, preset: string, base: JsonValue | null, layout: JsonValue | null): void {
+export function writeKept(storage: PrefStorage | null, spare: Map<string, string>, bucket: Bucket, preset: string, base: JsonValue | null, layout: JsonValue | null): void {
+  const key = keptKey(bucket, preset);
+  const value = layout === null ? null : JSON.stringify({ base: stableKey(base), layout });
+  spare.delete(key);
   try {
-    if (layout === null) storage?.removeItem(keptKey(bucket, preset));
-    else storage?.setItem(keptKey(bucket, preset), JSON.stringify({ base: stableKey(base), layout }));
+    if (value === null) storage?.removeItem(key);
+    else if (storage) storage.setItem(key, value);
+    else spare.set(key, value);
   } catch {
-    return;
+    if (value !== null) spare.set(key, value);
   }
 }
 

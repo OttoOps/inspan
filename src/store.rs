@@ -1141,6 +1141,8 @@ pub struct PrSeen {
 }
 
 const MERGES_BACKFILLED: &str = "merges_seen_backfilled";
+const BUILTIN_PRESETS_SEEN: &str = "board_layouts_builtins";
+const BUILTIN_PRESETS_BEFORE_GLANCE: &str = "stacked-dispatch,classic-3-column,split-triage";
 pub const HISTORY_SINCE: &str = "history_since";
 const HISTORY_CHECKED: &str = "history_checked";
 const HISTORY_LOST: &str = "history_lost";
@@ -1856,29 +1858,51 @@ impl Store {
     }
 
     fn upgrade_builtin_preset_ids(conn: &Connection) -> Result<()> {
+        use crate::board_layouts::{BUILTIN_PRESETS, DEFAULT_PRESET};
         let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
-        let taken = |id: &str| -> rusqlite::Result<bool> {
-            tx.query_row("SELECT 1 FROM board_layouts WHERE kind = 'preset' AND id = ?1", [id], |_| Ok(()))
-                .optional()
-                .map(|r| r.is_some())
+        let seen: String = tx
+            .query_row("SELECT value FROM meta WHERE key = ?1", [BUILTIN_PRESETS_SEEN], |r| r.get(0))
+            .optional()?
+            .unwrap_or_else(|| BUILTIN_PRESETS_BEFORE_GLANCE.into());
+        let seen: Vec<&str> = seen.split(',').collect();
+        let used = |id: &str| -> rusqlite::Result<bool> {
+            tx.query_row(
+                "SELECT 1 FROM board_layouts WHERE (kind = 'preset' AND id = ?1)
+                   OR (kind = 'bucket' AND json_valid(data) AND json_extract(data, '$.preset') = ?1)",
+                [id],
+                |_| Ok(()),
+            )
+            .optional()
+            .map(|r| r.is_some())
         };
-        for (id, _) in crate::board_layouts::BUILTIN_PRESETS {
-            if !taken(id)? {
-                continue;
-            }
-            let mut to = format!("preset-{id}");
-            let mut n = 1;
-            while taken(&to)? {
-                n += 1;
-                to = format!("preset-{id}-{n}");
-            }
-            tx.execute("UPDATE board_layouts SET id = ?2 WHERE kind = 'preset' AND id = ?1", params![id, to])?;
+        for (id, _) in BUILTIN_PRESETS.iter().filter(|(id, _)| !seen.contains(id)) {
+            let custom = tx
+                .query_row("SELECT 1 FROM board_layouts WHERE kind = 'preset' AND id = ?1", [id], |_| Ok(()))
+                .optional()?
+                .is_some();
+            let to = if custom {
+                let mut to = format!("preset-{id}");
+                let mut n = 1;
+                while used(&to)? {
+                    n += 1;
+                    to = format!("preset-{id}-{n}");
+                }
+                tx.execute("UPDATE board_layouts SET id = ?2 WHERE kind = 'preset' AND id = ?1", params![id, to])?;
+                to
+            } else {
+                DEFAULT_PRESET.to_string()
+            };
             tx.execute(
                 "UPDATE board_layouts SET data = json_set(data, '$.preset', ?2)
                  WHERE kind = 'bucket' AND json_valid(data) AND json_extract(data, '$.preset') = ?1",
                 params![id, to],
             )?;
         }
+        let all: Vec<&str> = BUILTIN_PRESETS.iter().map(|(id, _)| *id).collect();
+        tx.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            params![BUILTIN_PRESETS_SEEN, all.join(",")],
+        )?;
         tx.commit()?;
         Ok(())
     }
@@ -10269,26 +10293,49 @@ mod tests {
         assert_eq!(store.missing_activity(None).unwrap(), [5, 4, 3]);
     }
 
+    fn layout_rows(store: &Store) -> Vec<(String, String, String)> {
+        store.board_layouts_all().unwrap().into_iter().map(|r| (r.kind, r.id, r.data)).collect()
+    }
+
+    fn put_layout(store: &Store, kind: &str, id: &str, data: &str) {
+        store.board_layout_put(kind, id, data, "2026-12-18T00:00:00Z", |_| Ok::<(), ()>(())).unwrap().unwrap();
+    }
+
+    fn reopen_before_glance(store: &Store) {
+        let c = store.lock();
+        c.execute("DELETE FROM meta WHERE key = ?1", [BUILTIN_PRESETS_SEEN]).unwrap();
+        Store::init_schema(&c).unwrap();
+        Store::init_schema(&c).unwrap();
+    }
+
     #[test]
     fn a_custom_preset_saved_under_a_built_in_id_moves_with_the_buckets_that_follow_it() {
         let store = Store::open_memory().unwrap();
-        let put = |kind: &str, id: &str, data: &str| {
-            store.board_layout_put(kind, id, data, "2026-12-18T00:00:00Z", |_| Ok::<(), ()>(())).unwrap().unwrap();
-        };
-        put("preset", "glance", r#"{"version":1,"name":"Mine","layout":{}}"#);
-        put("preset", "preset-glance", r#"{"version":1,"name":"Other","layout":{}}"#);
-        put("bucket", "desktop", r#"{"version":1,"preset":"glance"}"#);
-        put("bucket", "tablet", r#"{"version":1,"preset":"split-triage"}"#);
-        Store::init_schema(&store.lock()).unwrap();
-        Store::init_schema(&store.lock()).unwrap();
-        let rows: Vec<(String, String, String)> =
-            store.board_layouts_all().unwrap().into_iter().map(|r| (r.kind, r.id, r.data)).collect();
+        put_layout(&store, "preset", "glance", r#"{"version":1,"name":"Mine","layout":{}}"#);
+        put_layout(&store, "bucket", "phone", r#"{"version":1,"preset":"preset-glance"}"#);
+        put_layout(&store, "bucket", "desktop", r#"{"version":1,"preset":"glance"}"#);
+        put_layout(&store, "bucket", "tablet", r#"{"version":1,"preset":"split-triage"}"#);
+        reopen_before_glance(&store);
+        let rows = layout_rows(&store);
         let row = |kind: &str, id: &str| rows.iter().find(|r| r.0 == kind && r.1 == id).map(|r| r.2.clone());
         assert_eq!(row("preset", "glance"), None);
         assert!(row("preset", "preset-glance-2").unwrap().contains("Mine"));
-        assert!(row("preset", "preset-glance").unwrap().contains("Other"));
         assert!(row("bucket", "desktop").unwrap().contains(r#""preset":"preset-glance-2""#));
+        assert!(row("bucket", "phone").unwrap().contains(r#""preset":"preset-glance""#));
         assert!(row("bucket", "tablet").unwrap().contains(r#""preset":"split-triage""#));
+    }
+
+    #[test]
+    fn a_bucket_left_on_a_deleted_preset_with_a_new_built_in_id_keeps_the_default_and_later_picks_stay() {
+        let store = Store::open_memory().unwrap();
+        put_layout(&store, "bucket", "desktop", r#"{"version":1,"preset":"glance","layout":{"grid":1}}"#);
+        reopen_before_glance(&store);
+        let desktop = || layout_rows(&store).into_iter().find(|r| r.1 == "desktop").unwrap().2;
+        assert!(desktop().contains(r#""preset":"stacked-dispatch""#));
+        assert!(desktop().contains(r#""grid":1"#));
+        put_layout(&store, "bucket", "desktop", r#"{"version":1,"preset":"glance"}"#);
+        Store::init_schema(&store.lock()).unwrap();
+        assert!(desktop().contains(r#""preset":"glance""#));
     }
 
     #[test]

@@ -66,6 +66,14 @@ function customPresets(data: unknown): LayoutPreset[] {
   return Array.isArray(presets) ? (presets as LayoutPreset[]).filter((p) => !p.builtin) : [];
 }
 
+const spares = new WeakMap<object, Map<string, string>>();
+
+function spareFor(owner: object): Map<string, string> {
+  let spare = spares.get(owner);
+  if (!spare) spares.set(owner, (spare = new Map()));
+  return spare;
+}
+
 function groupSizes(dock: DockviewApi): string {
   return dock.groups.map((group) => `${group.id}:${group.width}x${group.height}`).join(" ");
 }
@@ -85,6 +93,8 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
   const pendingSize = useRef<BuiltinPreset["arrangement"] | null>(null);
   const fitter = useRef<BuiltinPreset["arrangement"] | null>(null);
   const own = useRef<JsonValue | null>(null);
+  const paused = useRef<{ fit: BuiltinPreset["arrangement"] | null; saves: number } | null>(null);
+  const spare = spareFor(store);
   const [active, setActive] = useState(DEFAULT_PRESET);
   const activeRef = useRef(DEFAULT_PRESET);
   const [error, setError] = useState<string | null>(null);
@@ -261,16 +271,16 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
       const preset = customRef.current.find((p) => p.id === id);
       if (!preset && !builtin(id)) return;
       const from = activeRef.current;
-      if (from !== id && own.current !== null) writeKept(storage, bucket, from, baseOf(from), own.current);
+      if (from !== id && own.current !== null) writeKept(storage, spare, bucket, from, baseOf(from), own.current);
       const base = preset ? preset.layout : null;
-      if (fresh) writeKept(storage, bucket, id, base, null);
-      const kept = fresh ? null : readKept(storage, bucket, id, base);
+      if (fresh) writeKept(storage, spare, bucket, id, base, null);
+      const kept = fresh ? null : readKept(storage, spare, bucket, id, base);
       dirty.current = true;
       const resolved = { preset: id, layout: kept ?? base };
       load(resolved);
       send(resolved, kept);
     },
-    [builtin, baseOf, load, send, storage, bucket],
+    [builtin, baseOf, load, send, storage, spare, bucket],
   );
 
   const savePreset = useCallback(
@@ -284,21 +294,26 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
       const layout = current(dock);
       const submitted = queue.writes(bucket);
       const chosen = activeRef.current;
-      const fitting = fitter.current;
+      const pause = (paused.current ??= { fit: fitter.current, saves: 0 });
+      pause.saves += 1;
       fitter.current = null;
       try {
         await store.layoutClient.savePreset(id, { name: trimmed, layout });
       } catch (e) {
-        if (api.current === dock && activeRef.current === chosen && queue.writes(bucket) === submitted) fitter.current = fitting;
+        if ((pause.saves -= 1) === 0 && paused.current === pause) {
+          paused.current = null;
+          if (api.current === dock && activeRef.current === chosen && queue.writes(bucket) === submitted) fitter.current = pause.fit;
+        }
         return message(e);
       }
+      if ((pause.saves -= 1) === 0 && paused.current === pause) paused.current = null;
       const mounted = api.current === dock;
       if (mounted && activeRef.current !== chosen) {
         void store.refreshLayouts();
         return null;
       }
       if (mounted) markActive(id);
-      writeKept(storage, bucket, id, layout, null);
+      writeKept(storage, spare, bucket, id, layout, null);
       if (queue.writes(bucket) === submitted) {
         if (mounted) {
           own.current = null;
@@ -312,7 +327,7 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
       void store.refreshLayouts();
       return null;
     },
-    [current, store, markActive, queue, bucket, send, persist, storage],
+    [current, store, markActive, queue, bucket, send, persist, storage, spare],
   );
 
   const toggle = useCallback(
@@ -327,7 +342,7 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
   const presets = useMemo<PresetChoice[]>(
     () => [
       ...builtins.map((b) => ({ id: b.id, name: b.name, builtin: true })),
-      ...custom.map((p) => ({ id: p.id, name: p.name, builtin: false })),
+      ...custom.map((p) => ({ id: p.id, name: builtins.some((b) => b.name.toLowerCase() === p.name.toLowerCase()) ? `${p.name} (saved)` : p.name, builtin: false })),
     ],
     [builtins, custom],
   );

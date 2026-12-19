@@ -200,5 +200,6 @@ describe("glanceSay", () => {
   it("never says all clear while the board is stale", () => {
     expect(glanceSay(tally, { ...quiet, stale: true })).toMatchObject({ text: "Board stale: can't confirm what needs you", clear: false, icon: "warning" });
     expect(glanceSay({ ...tally, due: 2 }, { ...quiet, stale: true, shown: 1 })).toMatchObject({ text: "Board stale · 2 due", icon: "warning" });
+    expect(glanceSay({ ...tally, hidden: 2 }, { ...quiet, offline: true })).toMatchObject({ text: "Board offline · 2 due, hidden by the filter", clear: false, icon: "warning" });
   });
 });

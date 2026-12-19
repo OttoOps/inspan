@@ -462,9 +462,12 @@ describe("Edit Layout", () => {
     expect(pane("issues")).toBeInTheDocument();
   });
 
-  it("brings back a preset's own changes after a trip to Glance, and Reset drops them", async () => {
+  it.each([
+    ["browser storage", () => memoryStorage()],
+    ["no browser storage", () => null],
+  ])("brings back a preset's own changes after a trip to Glance, and Reset drops them, with %s", async (_, storage) => {
     const user = userEvent.setup();
-    const { layouts } = renderWorkbench({ editing: true, storage: memoryStorage() });
+    const { layouts } = renderWorkbench({ editing: true, storage: storage() });
     await user.click(toggles().getByRole("button", { name: "PRs in progress" }));
     expect(await savedLayout(layouts)).toMatchObject({ inspan: { hidden: ["prs"] } });
     await user.selectOptions(screen.getByLabelText("Presets"), "Glance");
@@ -479,6 +482,14 @@ describe("Edit Layout", () => {
     await user.selectOptions(screen.getByLabelText("Presets"), "Glance");
     await user.selectOptions(screen.getByLabelText("Presets"), "Stacked Dispatch");
     expect(pane("prs")).toBeInTheDocument();
+  });
+
+  it("tells a saved preset named like a built-in apart from the built-in", async () => {
+    const saved = { id: "glance-ab12c", name: "Glance", builtin: false, bucket: null, layout: null, updatedAt: "2026-12-01T00:00:00Z" };
+    renderWorkbench({ editing: true, layouts: { list: vi.fn(async () => boardLayouts({ presets: [...boardLayouts().presets, saved] })) } });
+    const presets = screen.getByLabelText("Presets");
+    await waitFor(() => expect(within(presets).getByRole("option", { name: "Glance (saved)" })).toHaveValue("glance-ab12c"));
+    expect(within(presets).getByRole("option", { name: "Glance" })).toHaveValue("glance");
   });
 
   it("saves a named preset with the current layout and follows it", async () => {
