@@ -1688,7 +1688,7 @@ project, several of them ("widgets or gizmo"), or one negated ("outside
 widgets"), a
 capacity question scoped to one repository (the caps are board-wide), or a
 provider that is `off` or TypeSafe disabled.
-[ADR 0082](https://github.com/OttoOps/inspan/blob/main/docs/adr/0082-answer-common-ask-questions-from-board-data.md)
+[ADR 0083](https://github.com/OttoOps/inspan/blob/main/docs/adr/0083-answer-common-ask-questions-from-board-data.md)
 
 #### Installing Unridden
 
