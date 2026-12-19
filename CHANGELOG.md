@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.114.0](https://github.com/OttoOps/inspan/compare/v0.113.0...v0.114.0) - 2026-12-19
+
+### Added
+
+- *(unridden)* select model quant by hardware
+- add a Glance Dispatch preset
+
+### Fixed
+
+- keep the older kept layout on a refused write
+- compare the run with a dated pick directly
+
+### Other
+
+- tighten ADR 0086 wording
+
 ## [0.113.0](https://github.com/OttoOps/inspan/compare/v0.112.0...v0.113.0) - 2026-12-19
 
 ### Added
