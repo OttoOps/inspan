@@ -22,7 +22,13 @@ const SECRET: &str = "private state text";
 fn local(keys: &std::path::Path, run: UnriddenRunConfig, activity: bool) -> Config {
     Config {
         typesafe: enabled(keys),
-        decisions: DecisionsConfig { provider: Some(DecisionProvider::Unridden), activity, ask: false, unridden: run },
+        decisions: DecisionsConfig {
+            provider: Some(DecisionProvider::Unridden),
+            activity,
+            replies: false,
+            ask: false,
+            unridden: run,
+        },
         ..Config::default()
     }
 }

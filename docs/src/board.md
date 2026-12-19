@@ -432,6 +432,9 @@ records these layouts at each reference size.
   opened or folded for each card in this browser, including a whole
   answer, so a live update, a card moving to another ticket, or a reload
   leaves it as it was.
+  With [`decisions.replies`](config.md#board-decisions) on, a reply these
+  rules leave as an answer is checked first, as
+  [Ambiguous card replies](#ambiguous-card-replies) describes.
   A reply inspan sent as an answer can still turn out to be a question.
   The ticket, or the worker the card relays, then calls
   `wf.reviveCard("<id>", { answer })`. The card comes back on Needs you
@@ -1653,7 +1656,7 @@ the sign-in, so Save stays blocked until you resolve it.
 | Workflow links | `link`, `wake`, the body and reply caps, `digestLines`, and a JSON editor for `roles` |
 | Runtime | Timeouts, run limits, the watcher interval, the hold limits and `updateCheck` |
 | Upstreams and deny list | `deny`, one tool per line, and a JSON editor for `upstreams` |
-| Decisions | The [`decisions.provider`](config.md#board-decisions) picker (Off, Hosted (TypeSafe Jev), Local (Unridden), or the default following TypeSafe's Enabled switch), the default-off [`decisions.activity`](config.md#board-decisions) toggle for labeling current activity from progress notes, and the local model's install and worker, described [below](#local-model-unridden) |
+| Decisions | The [`decisions.provider`](config.md#board-decisions) picker (Off, Hosted (TypeSafe Jev), Local (Unridden), or the default following TypeSafe's Enabled switch), the default-off [`decisions.activity`](config.md#board-decisions) toggle for labeling current activity from progress notes, the default-off [`decisions.replies`](config.md#board-decisions) toggle, Check ambiguous card replies, and the local model's install and worker, described [below](#local-model-unridden) |
 | TypeSafe (Jev) | The [`typesafe`](config.md#typesafe) switch, agent access (`typesafe.sandbox`), model, region and timeout, and the API key, described [below](#the-typesafe-key) |
 | All keys (JSON) | An editor for the whole file, and a read-only view of every key with its default |
 
@@ -2668,7 +2671,7 @@ link are the ticket's. The service never closes the issue itself.
 |---|---|
 | **closed it** | Reads the issue from GitHub. While it is still open, the answer fails and the card stays. Once it is closed, the card resolves and the issue's Status moves to Done or Not planned ([Issue Status](globals.md#issue-status)). When the ticket recorded the issue's GitHub node and the issue's `owner/repo#N` now answers with another node, because the repository moved and another took its name, the answer fails and nothing is written |
 | **launch again** | Launches a new ticket for the issue, with the old ticket's parent issue, project and profile, and resolves the card once the launch starts. When the launch fails, the card stays |
-| Any other reply | Launches a new ticket as **launch again** does, with the reply in its brief as what remains of the issue. A reply that ends in `?` fails, since no thread is left to answer a question |
+| Any other reply | Launches a new ticket as **launch again** does, with the reply in its brief as what remains of the issue. A reply that ends in `?` fails, since no thread is left to answer a question. With [`decisions.replies`](config.md#board-decisions) on, a reply that reads as a question, a comment or neither asks you first, as [Ambiguous card replies](#ambiguous-card-replies) describes |
 | **Dismiss** | Resolves the card and leaves the issue as it is |
 
 When a launch is sent but T3 has not confirmed it yet, the card resolves too:
@@ -2686,6 +2689,76 @@ now names another issue gets no Status write, no card and no launch of the
 wrong node. It never carries a `pr`. Its `repo` and `project` come from that ticket, so the
 project filter keeps it. Cards raised before an update that removes this card
 stay until they are answered or dismissed.
+
+### Ambiguous card replies
+
+A question typed or dictated with no question mark, such as "Tell me what the
+bootlog check guards first", does not start with a question word, so the
+board's own rules send it as an answer and resolve the card. On a finished
+ticket's [open-issue card](#open-issue-cards), "Why is this still open"
+launches another ticket. Turn on
+[`decisions.replies`](config.md#board-decisions), or **Check ambiguous card
+replies** under Settings, Decisions, to have the board ask its decision
+provider about such a reply first. The setting is off by default.
+
+The board checks only a reply its own rules would send as free text. On a
+card with a ticket, a button's answer, "hold", an answer starting with
+"merge", a merge command the board acts on itself (`hold` or `fix` on a merge
+gate, `requeue` on an approved card, `ok` on an approved report) and a reply
+its question rule catches never wait for a check. On an open-issue card those
+words are free text about what remains, so they are checked; only **closed
+it**, **launch again** and a reply ending in `?` skip the check there. A
+reply, ask or button that holds a credential field, Discuss, and a flow,
+offer, run or escalation card's own answers never wait for one either. The provider sees the
+card's short ask, the answers its buttons show (never **Open thread**, which
+only opens a link) and your reply, with known secrets and credentials typed
+into the text masked first. Text with a credential field such as
+`password:`, `**API key:**` or `API_TOKEN=`, a key block, or a credential word
+on the same line as an opaque value or a UUID (up to 40 characters before the
+value, or 30 after it), as in a table row, is never sent, and the board's own
+rules handle it. A word such as "secret" in a repository name doesn't count.
+This is a short list of common shapes in front of the redaction, not a
+guarantee: don't paste credentials into a card reply.
+The provider says whether the reply asks for information, comments without
+deciding, decides, or is unclear. A weak answer counts as unclear.
+
+| The check says | On a card with a ticket | On an open-issue card |
+|---|---|---|
+| Asks | Goes as Discuss does: the card stays open marked as asked, and the ticket answers on it | The card asks you to confirm, below |
+| Comments | Goes to the ticket as a comment that decides nothing yet, and the card stays open marked as asked | The card asks you to confirm |
+| Decides | Goes to the ticket as your answer, word for word, with any condition in it. If the provider reads it as choosing one of the card's buttons, or isn't sure it chooses none, the card asks you to confirm instead | Launches a new ticket with your reply as what remains, or asks you to confirm when the provider reads it as choosing a button or isn't sure it chooses none |
+| Unclear | The card asks you to confirm | The card asks you to confirm |
+
+To confirm, the card shows what it could not settle under your reply, with
+**Send as my answer** (**Launch with my reply** on an open-issue card), and
+**Ask as a question** on a card with a ticket. When the provider says the
+reply points to one of the card's buttons, the prompt names that button, and
+you press the card's own button to choose it. Nothing is answered until you
+press one of them, and your draft stays in the reply box. Editing or clearing
+the draft drops the prompt, even while the check is still running, so a
+confirmation never sends words you changed, and undoing
+a confirmation brings the prompt back. The provider never presses a button for
+you or authorizes a merge: a merge still needs an answer starting with "merge",
+one of those merge commands, or the card's own button. On an
+open-issue card, a reply starting with "merge" is checked like any other.
+
+The provider has 850 ms to answer, and the check waits no more than 1.25
+seconds in all. It holds no workflow lock while it waits. It then reads the
+card again, and if the card was answered, replaced, moved to another ticket or
+given other buttons meanwhile, the reply fails with
+"changed while inspan read your reply" and nothing is done. When the check
+fails or runs out of time, the board makes the same check of the card, then
+answers by its own rules as before; that answer, and one the board's own rules
+settle without a check, goes only to the card with the buttons, ticket and
+worker inspan read. A confirmation (`decision: true` through the API) must
+carry the `at` and `token` the prompt came with and its `check`, and **Ask as
+a question** sends the same `check` to the discuss route, so neither answers a
+newer card that reused the id, a card that moved to another ticket or worker,
+or a card whose buttons changed. Editing the draft while either waits in its
+Undo window cancels it. A reply the check sends to the ticket as a comment is announced as a comment, or as queued while the ticket can't
+take it yet. Editing or clearing the draft also takes down the prompt's
+notice, and a prompt dropped before it showed is announced only as "nothing
+was answered".
 
 ### Delivery gates and chains
 
@@ -5591,8 +5664,8 @@ return the updated workflow view.
 | `GET /api/state` | `{rev, cards, tree, feed, asks, settled, contexts, newIssues, dismissedIssues, loosePrs, flow, flowTriage, flowMaxTickets, maxTicketsTotal, maxActiveWork, openTickets, capacity, stallThresholdMins, counts, service, routing}`, with `counts.newIssues`, the number of new issues whose `disposition` is `triage`, which can be fewer than `newIssues` lists, and `counts.closedAsks`, the number of closed asks not yet settled, which can exceed the up to 8 unsettled asks `asks` lists. Each new or dismissed issue carries `coveredBy`, `github`, `checkedAtLocal`, `disposition`, `reason`, `why` and `route` ([new issues](#new-issues)). `loosePrs` lists the pull requests of threads inspan did not launch ([PRs in progress](#what-the-page-shows)): each is a `pr` as below, plus `thread`, `threadLink`, `threadTitle`, `issue` (the reported issue's URL), `issueRef` (`owner/repo#N`), `issueTitle`, `source` (`report` from `wf.pr`, `t3` from the thread's T3 links, `closes` from GitHub's closing references, or `standalone` from the read of the board's own open pull requests), `title` (the pull request's title, on a `standalone` row) and `at`. A `standalone` row's `thread`, `issue` and `issueRef` are `null`. `flow` is `true` when the config has a `flow` block. `flowTriage` holds the latest unsettled [Triage DAG](#the-queue--graph-view) run (`{id, status, summary, changes, counts, ...}`) or `null`. `flowMaxTickets` is that block's `maxTickets`, or `null` without one. `openTickets` is the count the [ticket cap](config.md#the-ticket-cap) checks: every open board ticket plus every launch still waiting to join. Such a launch is a `tree` row with `joined: false`, its `launchId`, `hasThread` (whether T3 has made its thread yet) and `launch`: `preparing` before a thread exists, `joining` once one does, and `stuck` once the never-joined report has fired or the launch has outlived its link's `down` minutes. Its `status` is `launching` while preparing or while its joining thread runs, and `stuck` once stuck; the board shows these as Launching and Stuck, never Running, and a stuck launch keeps its Stuck pill while its never-joined report card stays linked from the row. A ticket that joined with a `launchId` keeps it on its row, so a client can tell which launch it came from. `routing` is the [launch routing](#launch-routing) view from the watcher's last pass, the `wf.usageStats()` result for the default 24-hour window, or `null` before the first pass. `rev` is the board revision: it goes up with every change, keeps going up across a restart, and a state whose `rev` is at least a write's `rev` already holds that write; tickets, cards and feed items carry `repo` (`owner/repo`) and `project` (`{id, title}`), and tickets their thread `title`, with `last.dismissed` when the last message is a gate whose card you dismissed. A joined ticket's `last` is the ticket's own last message; its `latest` is the newest of that message and each of its workers' newest message sent to this ticket since the worker joined it, with the same fields plus `role`, `label` and `thread` of the node that sent it, or `null` when none of them has sent one. A worker the ticket adopted keeps the messages it sent its old ticket, and a ticket moved to a new thread keeps those its open workers sent the old thread. A finished worker stays with the old thread, as it does in `workers`. On equal times the ticket's own message wins. A gate in `last` or `latest` carries `answered: true` once its card was closed some way other than a dismissal: answered, settled by the ticket, or cleared by its sender. A `wf.pr` opened report that inspan checks itself and that repeats an earlier one word for word records no second event, so it leaves `latest` as it was. One that inspan hands to the ticket, such as in a repository with no CI, goes as a new event each time, as before. A ticket's or worker's open `pr` carries `readiness` once a [GitHub reconcile](#github-reconcile) has read it open: `isDraft`, `mergeStateStatus` and `reviewDecision` as GitHub gives them, and `checks`. `reviewDecision` is `null` when the repository requires no review. `requestedChanges` is there only while `reviewDecision` is `CHANGES_REQUESTED` ([GitHub reconcile](#github-reconcile)). `checks` reads only the checks that count ([GitHub reconcile](#github-reconcile)): `failing` when one at the head failed, `pending` while one runs, `passing` when every one succeeded or was cancelled, skipped or neutral, and `null` when the head has no checks or has more than 100 and none of the first 100 failed. A pull request that no reconcile has read yet has no `readiness`. Every `pr` also carries `verdict`, the board's one-word reading of its state and readiness, and `ready`, `true` when that word is `ready` or `queued`. `verdict` is `merged`, `closed` or `queued` from the state, `open` before a reconcile has read the pull request, and otherwise one of `ready`, `failing` (approved, but a check failed), `draft`, `changes`, `checksFailing`, `checksPending`, `conflict`, `behind` or `review`, the same order the pill words follow. Tickets and workers carry `humanTitle`, the thread title without its leading label when the rest reads as a title, or else the issue's title, or `null` when neither is known. A rest that is empty, a URL, an issue reference or one word with no spaces, such as a gate slug, does not read as a title. `issueTitle` is the title of the node's `issue`, as the board last read it from the flow, a `wf.issue` report, a launch title, or GitHub. On each pass the board reads GitHub for up to 8 issues of open tickets and workers that have neither title, and an issue GitHub cannot find is not read again until a restart. `step` is `part` as numbers, `{n, of}`, or `null`. A ticket's `progress` is `{step, of, merged}` across its workers: `step` from its last unfinished worker with a part (else the highest), `of` the largest total, and `merged` the number of workers whose pull request merged, or `null` when no worker has a part. Tickets and workers carry `issue`, `parentIssue` and `part` (each `null` when unset; see [`wf`](globals.md#wf)). When an open ticket's or worker's `issue` or `parentIssue` names a renamed repository by its old slug, it also carries `liveIssue` or `liveParentIssue`, the same reference under the new slug. inspan knows of a rename from a GitHub redirect or from an active or paused flow run's members, and a slug GitHub answered as a repository of its own is not renamed. The page groups tickets by these live references, so an old-slug ticket sits with its epic before `/api/flow` answers. Tickets and workers carry `paused`, `pausedAt` while paused, and `status: "paused"` in place of `idle` ([pausing](#pausing)). Times come as local clock strings with an ISO twin for ages: a ticket's `lastUp` and `upAt`, a settled ticket's `settledAt` and `settledIso`, and `service.watcher.lastPass` and `lastPassAt`. `service.update` is `null` while `updateCheck` is `false` or until a release check has answered, then `{current, latest, available, notes, command}`. Once the board has started an update, it also carries `progress` ([Updates](#updates)); with no release offer it is `{progress}` alone. `service.skills` is the skills check that `/healthz` also reports ([getting started](getting-started.md#install-the-skills-with-inspan)). `maxActiveWork` is the [execution cap](config.md#execution-slots), which equals `maxTicketsTotal` when the config leaves it unset. `capacity` reports both budgets: `slotsUsed` is `openTickets`, `slotsCap` is `maxTicketsTotal`, `slotsFree` is what is left; `activeWorkUsed` is the execution slots in use, `activeWorkCap` is `maxActiveWork`, `activeWorkFree` is what is left, never below zero; `activeRunningWorkers` counts the running workers under open tickets, `waitingPersonOpenTickets` counts open cards that are not flow launch cards, and `waitingPersonLaunchOffers` counts open flow launch cards. Each open ticket and each launch still waiting to join carries `activeSlots`, the execution slots it holds, which sum to `activeWorkUsed` (a launch claimed but not yet on the board is counted in `activeWorkUsed` only). `stallThresholdMins` is 120, the minutes since `lastProgressAt` after which a client treats a ticket as stalled. Tickets and workers on a link also carry `nudges` and `escalated` from the watcher, `busySince`, the start of the thread's busy spell, while the thread is busy (when two busy reads that both name a run see a different one, a new spell starts; the run is the active T3 run, or the latest run when none is active, and a read that first names the run keeps the spell it finds), `gateSince` while a gate is open, `isEpicWatcher: true` on an epic's own ticket that watches its run ([An epic's own ticket](globals.md#an-epics-own-ticket)), and `tracker`, one of `github`, `gitlab` or `jira`, when the `issue` parses. `lastProgressAt` is the node's `upAt`. On a ticket it is the latest of its `upAt`, its workers' `upAt` and the `at` of its open cards. Tickets, workers and launches still waiting to join carry `statusAt`, the ISO time of the last read of the thread from T3 that succeeded, or `null` while the board shows no status read from T3; `status` and `t3Status` come from that read, and its pull requests follow once inspan has listed the thread's closed ones. While the newest read T3 answered failed, they also carry `statusStale: {since, error}`: `since` is when the first failed read since the last successful one came back and `error` is the kind of the newest failure: `unavailable` (T3 could not be reached), `tool` (T3 answered with an error), `malformed` (T3's answer could not be read) or `unsupported` (the harness cannot read threads). A client can tell a cached status from a fresh one this way. A read T3 answers as not found counts as a successful read whose status is `gone`, as the watcher's thread-gone check reads it, never as a stale one. `statusAt` is when T3 answered the read. While a worker's or ticket's [`wf.pr` ready](globals.md#wfpr) waits on its pull request, the node carries `readyWait: {pr, head, since}`, with `pr` as `owner/repo#N`, `head` the commit it waits at, and `since` the ISO time of the first ready at that head, which survives a restart. A wait recorded before inspan stored that time has `since: null` until the worker's next ready. It goes when the merge card opens, a ready at that head is refused, or a newer head replaces it. A report card the watcher raised itself carries `watch: {cause, since}`: `cause` is `busyStall` for a thread busy past its link's `stall` minutes with nothing sent, with `since` the start of that busy spell, and `awaitingAnswer` for a thread waiting on an answer to a question or approval in its own thread, with `since` the thread's last update. Reports that agents send carry no `watch`. `wf.cards()` returns the same `watch` on each card. A snoozed open card carries `snoozedUntil`, the ISO time it wakes, and `readyWhen` when the snooze gave one ([Snoozing a card](#snoozing-a-card)). Each field is left out when it does not apply, so a client reads a missing one as unknown |
 | `GET /api/events` | SSE: a `state` event on every change, carrying the same `rev`, and a `ping` event after 25 s with no other event (closes when a remote pairing session is revoked or expires, or when a Tailscale login is no longer allowed) |
 | `GET /api/msg/{handle}` | One stored message in full |
-| `POST /api/cards/{id}/answer` `{text}` | Reply to the card's ticket and resolve it, unless the text is a question, which goes as `discuss` does; a flow launch card takes `launch` or `skip` instead ([The flow](#the-flow)), and an escalate card runs its buttons ([Escalation cards](#escalation-cards)) |
-| `POST /api/cards/{id}/discuss` `{text}` | Ask the card's ticket a question and keep the card open, marked as asked |
+| `POST /api/cards/{id}/answer` `{text, decision?, check?}` | Reply to the card's ticket and resolve it, unless the text is a question, which goes as `discuss` does. With [`decisions.replies`](config.md#board-decisions) on, a reply the provider reads as a comment goes to the ticket, keeps the card open and answers with `asked: true` and `comment: true`. A free-text reply may instead answer `{card, at, token, clarify: {kind, prompt, suggest, discuss, check}}` and change nothing; `decision: true` sends the reply as your answer without the check, and needs that `at`, `token` and `check` ([Ambiguous card replies](#ambiguous-card-replies)); a flow launch card takes `launch` or `skip` instead ([The flow](#the-flow)), and an escalate card runs its buttons ([Escalation cards](#escalation-cards)) |
+| `POST /api/cards/{id}/discuss` `{text, check?}` | Ask the card's ticket a question and keep the card open, marked as asked. `check`, from a clarification, needs the card's `at` and `token` from that clarification too, and refuses the question if the card was replaced, moved to another ticket or worker, or changed its buttons since ([Ambiguous card replies](#ambiguous-card-replies)) |
 | `POST /api/cards/{id}/dismiss` | Resolve without messaging |
 | `POST /api/cards/{id}/snooze` `{token, until, readyWhen?}` | Snooze the open card with that `token` until `until`, an ISO 8601 time still ahead, with an optional `readyWhen` of up to 500 characters; a second snooze replaces the first. Answers `{card, snoozedUntil, readyWhen}`; 400 for a missing `token`, a time that is not ahead or a field it does not know, and 404 when no open card has that id and `token` ([Snoozing a card](#snoozing-a-card)) |
 | `POST /api/cards/{id}/wake` `{token}` | Wake the snoozed card with that `token` now. Answers `{card, woke}`, with `woke: false` when the card was not snoozed |

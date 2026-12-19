@@ -218,6 +218,15 @@ describe("SettingsDialog Decisions section", () => {
     expect((await sent(user, saveSettings)).decisions).toEqual({ activity: true });
   });
 
+  it("saves the default-off card reply check opt-in", async () => {
+    const user = userEvent.setup();
+    const { saveSettings } = await provider(user, {});
+    const toggle = screen.getByLabelText("Check ambiguous card replies") as HTMLInputElement;
+    expect(toggle.checked).toBe(false);
+    await user.click(toggle);
+    expect((await sent(user, saveSettings)).decisions).toEqual({ replies: true });
+  });
+
   it("saves the default-off local Ask answers opt-in", async () => {
     const user = userEvent.setup();
     const { saveSettings } = await provider(user, {});

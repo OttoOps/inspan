@@ -1,5 +1,5 @@
 use crate::common::*;
-use inspan::board::{BOARD, LaunchArgs};
+use inspan::board::{BOARD, CardRef, LaunchArgs};
 use inspan::config::{Config, FlowConfig, OptIn};
 use inspan::doctor;
 use inspan::fake::{Failure, FakeGitHub, Gate, Nth, Rule, github_issue, github_pr, project, pull_request, thread};
@@ -2889,6 +2889,144 @@ async fn a_typed_answer_launches_a_new_ticket_told_what_remains() {
         ),
         "{msg}"
     );
+}
+
+async fn finished_with_jev(
+    replies: bool,
+    script: Vec<crate::reply_check::Step>,
+) -> (H, std::sync::Arc<crate::reply_check::Jev>, String, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let h = H::build(Vec::new(), crate::reply_check::replies_config(dir.path(), replies));
+    let (jev, base) = crate::reply_check::jev(script).await;
+    crate::reply_check::with_jev(&h, &base);
+    map_widgets(&h);
+    h.github.set_issue("Acme/widgets", github_issue(41, "Fix the grader", &[], T0));
+    ticket_on(&h, "Acme/widgets#41").await;
+    ticket_sends(&h, "handoff").await;
+    let card = open_issue_cards(&h).remove(0).id;
+    (h, jev, card, dir)
+}
+
+const STILL_OPEN: &str = "Why is this still open";
+
+async fn reply(h: &H, card: &str, text: &str, decision: bool) -> anyhow::Result<Value> {
+    h.app.wf.answer_reply(card, text, &CardRef::default(), decision, None).await
+}
+
+#[tokio::test]
+async fn without_the_check_an_unpunctuated_question_on_a_finished_ticket_relaunches() {
+    let (h, jev, card, _dir) = finished_with_jev(false, vec![crate::reply_check::Step::Say("question", None)]).await;
+
+    let out = reply(&h, &card, STILL_OPEN, false).await.unwrap();
+
+    assert_eq!(out["launch"]["ok"], true, "today's rule launches: {out}");
+    assert_eq!(jev.requests(), 0);
+}
+
+#[tokio::test]
+async fn a_dictated_question_on_a_finished_ticket_asks_before_any_relaunch() {
+    let (h, jev, card, _dir) = finished_with_jev(true, vec![crate::reply_check::Step::Say("question", None)]).await;
+
+    let out = reply(&h, &card, STILL_OPEN, false).await.unwrap();
+
+    assert_eq!(out["clarify"]["kind"], "question", "{out}");
+    assert_eq!(out["clarify"]["discuss"], false, "a finished ticket has no thread to discuss with: {out}");
+    assert!(out["clarify"]["prompt"].as_str().unwrap().contains("Acme/widgets#41"), "{out}");
+    assert!(h.fake.launched().is_empty(), "nothing relaunches before the user confirms");
+    assert!(h.app.store.pending_all().unwrap().is_empty());
+    assert_eq!(open_issue_cards(&h).len(), 1);
+    assert_eq!(jev.state(0)["options"], json!(["closed it", "launch again"]));
+    assert_eq!(jev.state(0)["reply"], STILL_OPEN);
+
+    let unpinned = reply(&h, &card, STILL_OPEN, true).await.unwrap_err().to_string();
+    assert!(unpinned.contains("at and token"), "a confirmation names the card it confirms: {unpinned}");
+    assert!(h.fake.launched().is_empty());
+    let seen = CardRef { at: out["at"].as_str(), token: out["token"].as_str() };
+    let out = h.app.wf.answer_reply(&card, STILL_OPEN, &seen, true, out["clarify"]["check"].as_str()).await.unwrap();
+
+    assert_eq!(out["launch"]["ok"], true, "a confirmed reply launches with it as what remains: {out}");
+    assert_eq!(out["note"], STILL_OPEN, "{out}");
+    assert_eq!(jev.requests(), 1, "a confirmed reply is not checked again");
+    assert!(open_issue_cards(&h).is_empty());
+}
+
+#[tokio::test]
+async fn closed_it_and_launch_again_are_never_checked() {
+    let (h, jev, card, _dir) = finished_with_jev(true, vec![crate::reply_check::Step::Say("question", None)]).await;
+
+    let early = reply(&h, &card, "Closed it", false).await.unwrap_err().to_string();
+    assert!(early.contains("is still open on GitHub"), "{early}");
+    let asked = reply(&h, &card, "what is left?", false).await.unwrap_err().to_string();
+    assert!(asked.contains("no thread can answer a question"), "{asked}");
+    let out = reply(&h, &card, "launch again", false).await.unwrap();
+
+    assert_eq!(out["launch"]["ok"], true, "{out}");
+    assert_eq!(jev.requests(), 0, "explicit verification and relaunch keep their own rules");
+}
+
+#[tokio::test]
+async fn a_merge_word_on_a_finished_tickets_card_is_still_checked() {
+    let (h, jev, card, _dir) = finished_with_jev(true, vec![crate::reply_check::Step::Say("question", None)]).await;
+
+    let out = reply(&h, &card, "Merge status please", false).await.unwrap();
+
+    assert_eq!(out["clarify"]["kind"], "question", "{out}");
+    assert!(h.fake.launched().is_empty(), "nothing relaunches before the user confirms");
+    assert_eq!(jev.requests(), 1);
+}
+
+#[tokio::test]
+async fn what_remains_still_launches_when_the_check_reads_it_as_a_decision() {
+    let (h, _jev, card, _dir) = finished_with_jev(true, vec![crate::reply_check::Step::Say("decision", None)]).await;
+
+    let out = reply(&h, &card, "Do the docs page for the new flag", false).await.unwrap();
+
+    assert_eq!(out["note"], "Do the docs page for the new flag", "{out}");
+    assert_eq!(out["launch"]["ok"], true, "{out}");
+}
+
+#[tokio::test]
+async fn a_failed_check_on_a_finished_ticket_keeps_the_launch_rule() {
+    let (h, _jev, card, _dir) = finished_with_jev(true, vec![crate::reply_check::Step::Stall]).await;
+
+    let out = reply(&h, &card, "Do the docs page for the new flag", false).await.unwrap();
+
+    assert_eq!(out["launch"]["ok"], true, "{out}");
+    assert_eq!(h.app.wf.reply_check_metrics().fallbacks, 1);
+}
+
+const RELAUNCH_CORPUS: &[(&str, &str)] = &[
+    ("Why is this still open", "question"),
+    ("what is left on it", "question"),
+    ("hm i thought the last PR closed this", "comment"),
+    ("not sure what happened here", "comment"),
+    ("Do the docs page for the new flag", "decision"),
+    ("finish the migration test", "decision"),
+];
+
+async fn relaunches(replies: bool) -> (usize, usize) {
+    let (mut unexpected, mut missed) = (0, 0);
+    for (text, kind) in RELAUNCH_CORPUS {
+        let (h, jev, card, _dir) = finished_with_jev(replies, vec![crate::reply_check::Step::Fail(500)]).await;
+        jev.label(text, kind);
+        let out = reply(&h, &card, text, false).await.unwrap();
+        let launched = out.get("launch").is_some();
+        unexpected += usize::from(launched && *kind != "decision");
+        missed += usize::from(!launched && *kind == "decision");
+    }
+    (unexpected, missed)
+}
+
+#[tokio::test]
+async fn measured_unexpected_relaunches_on_a_labelled_corpus() {
+    let (off, off_missed) = relaunches(false).await;
+    let (on, on_missed) = relaunches(true).await;
+    println!(
+        "open-issue corpus: {} replies; unexpected relaunches off={off} on={on}; decisions not launched off={off_missed} on={on_missed}",
+        RELAUNCH_CORPUS.len()
+    );
+    assert_eq!(off, 4, "today every unpunctuated question or comment relaunches");
+    assert_eq!((on, on_missed), (0, 0));
 }
 
 #[tokio::test]

@@ -32,6 +32,8 @@ export type UsageWindow = "1h" | "24h" | "7d" | "all";
 
 export interface CardReply {
   text: string;
+  decision?: boolean;
+  check?: string;
 }
 
 export function cardInstance(card: Pick<PlacedCard, "at" | "ticket" | "handle" | "token">): string {
@@ -444,9 +446,9 @@ export function createBoardApi(http: HttpClient): BoardApi {
     runPreview: (ask) => http.request<FlowRunPreview>("POST", "/api/flow/runs/preview", { body: ask }),
     runStart: (ask) => http.request<RunStartReply>("POST", "/api/flow/runs", { body: ask }),
     answerCard: (card, reply) =>
-      http.request("POST", cardPath(card.id, "answer"), { body: { text: reply.text, at: card.at, token: card.token } }),
+      http.request("POST", cardPath(card.id, "answer"), { body: { text: reply.text, ...(reply.decision ? { decision: true, check: reply.check } : {}), at: card.at, token: card.token } }),
     discussCard: (card, reply) =>
-      http.request("POST", cardPath(card.id, "discuss"), { body: { text: reply.text, at: card.at, token: card.token } }),
+      http.request("POST", cardPath(card.id, "discuss"), { body: { text: reply.text, ...(reply.check ? { check: reply.check } : {}), at: card.at, token: card.token } }),
     dismissCard: (card) => http.request("POST", cardPath(card.id, "dismiss"), { body: { at: card.at, token: card.token } }),
     snoozeCard: (card, until, readyWhen) =>
       http.request("POST", cardPath(card.id, "snooze"), { body: { until, ...(readyWhen ? { readyWhen } : {}), at: card.at, token: card.token }, signal: AbortSignal.timeout(SNOOZE_TIMEOUT_MS) }),

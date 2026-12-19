@@ -1026,6 +1026,7 @@ pub fn builtin_defaults() -> Value {
         },
         "decisions": {
             "activity": false,
+            "replies": false,
             "ask": false
         }
     })

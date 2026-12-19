@@ -1222,6 +1222,66 @@ describe("board store", () => {
       expect(store.getState().notices[0]?.text).toMatch(/^widgets#12 stays open: your reply reads as a question/);
     });
 
+    it("names a comment the ticket got as a comment, not a question", async () => {
+      const { store } = await live({ answerCard: vi.fn(async () => ({ ok: true, asked: true, comment: true })) });
+      void store.answerCard(store.getState().board!.cards[0]!, "the canary looked fine to me");
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(store.getState().notices[0]?.text).toBe("widgets#12 stays open: your reply went to the ticket as a comment, not an answer yet.");
+    });
+
+    it("says a comment is queued when the ticket has not taken it yet", async () => {
+      const { store } = await live({ answerCard: vi.fn(async () => ({ ok: true, asked: true, comment: true, delivery: "queued" })) });
+      void store.answerCard(store.getState().board!.cards[0]!, "the canary looked fine to me");
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(store.getState().notices[0]?.text).toBe("widgets#12 stays open: your reply is queued for the ticket as a comment, not an answer yet.");
+    });
+
+    it.each([
+      ["changed", "the canary thing now"],
+      ["erased", ""],
+    ])("takes the prompt's notice down once the user %s the draft", async (_, edit) => {
+      const clarify = { card: "c1", clarify: { kind: "unclear", prompt: "inspan could not tell.", suggest: null, discuss: true, check: "k1" } };
+      const { store } = await live({ answerCard: vi.fn(async () => clarify) });
+      const card = store.getState().board!.cards[0]!;
+      store.setDraft(cardKey(card), "the canary thing");
+      await Promise.all([store.answerCard(card, "the canary thing"), vi.advanceTimersByTimeAsync(5000)]);
+      expect(store.getState().notices.map((n) => n.text)).toEqual(["widgets#12 stays open: inspan could not tell."]);
+      store.setDraft(cardKey(card), edit);
+      expect(store.getState().clarify).toEqual([]);
+      expect(store.getState().notices).toEqual([]);
+    });
+
+    it("replaces a card's earlier prompt notice when a resend brings a new prompt", async () => {
+      const prompt = (text: string) => ({ card: "c1", clarify: { kind: "unclear", prompt: text, suggest: null, discuss: true, check: "k1" } });
+      const answerCard = vi.fn().mockResolvedValueOnce(prompt("first.")).mockResolvedValueOnce(prompt("second."));
+      const { store } = await live({ answerCard });
+      const card = store.getState().board!.cards[0]!;
+      store.setDraft(cardKey(card), "the canary thing");
+      await Promise.all([store.answerCard(card, "the canary thing"), vi.advanceTimersByTimeAsync(5000)]);
+      await Promise.all([store.answerCard(card, "the canary thing"), vi.advanceTimersByTimeAsync(5000)]);
+      expect(store.getState().notices.map((n) => n.text)).toEqual(["widgets#12 stays open: second."]);
+      store.setDraft(cardKey(card), "");
+      expect(store.getState().notices).toEqual([]);
+    });
+
+    it.each([
+      ["changed", "the canary thing now"],
+      ["erased", ""],
+    ])("never announces a prompt for words the user %s while the check ran", async (_, edit) => {
+      let answer: (v: unknown) => void = () => {};
+      const clarify = { card: "c1", clarify: { kind: "unclear", prompt: "inspan could not tell.", suggest: null, discuss: true, check: "k1" } };
+      const { store } = await live({ answerCard: vi.fn(() => new Promise((r) => (answer = r))) });
+      const card = store.getState().board!.cards[0]!;
+      store.setDraft(cardKey(card), "the canary thing");
+      const sent = store.answerCard(card, "the canary thing");
+      await vi.advanceTimersByTimeAsync(5000);
+      store.setDraft(cardKey(card), edit);
+      answer(clarify);
+      await sent;
+      expect(store.getState().clarify).toEqual([]);
+      expect(store.getState().notices.map((n) => n.text)).toEqual(["widgets#12 stays open: nothing was answered."]);
+    });
+
     it("tracks a reply from waiting to sent until the card resolves", async () => {
       const { store, sources, c } = await live();
       void store.answerCard(c, "merge");
@@ -1329,6 +1389,49 @@ describe("board store", () => {
       void store.answerCard(b, "hold");
       await vi.advanceTimersByTimeAsync(5000);
       expect(store.getState().notices.map((n) => n.text)).toEqual(["c2: closed. Your reply was \u201chold\u201d.", "widgets#12 answered: merge"]);
+    });
+
+    it("keeps each card's prompt notice when two cards of one ticket ask the same thing", async () => {
+      const clarify = (id: string) => ({ card: id, clarify: { kind: "unclear", prompt: "inspan could not tell.", suggest: null, discuss: true, check: "k1" } });
+      const answer = vi.fn<BoardApi["answerCard"]>(async (c) => clarify(c.id));
+      const { store, sources } = await live({ answerCard: answer });
+      const [a, b] = [card({ id: "c1", token: "t1" }), card({ id: "c2", token: "t2" })];
+      sources.last().emit("state", boardState({ rev: 2, cards: [a, b] }));
+      store.setDraft(cardKey(a), "the canary thing");
+      store.setDraft(cardKey(b), "the canary thing");
+      void store.answerCard(a, "the canary thing");
+      void store.answerCard(b, "the canary thing");
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(store.getState().notices.map((n) => n.text)).toEqual(["widgets#12 stays open: inspan could not tell.", "widgets#12 stays open: inspan could not tell."]);
+      store.setDraft(cardKey(a), "");
+      expect(store.getState().clarify.map((c) => c.id)).toEqual(["c2"]);
+      expect(store.getState().notices.map((n) => n.text)).toEqual(["widgets#12 stays open: inspan could not tell."]);
+    });
+
+    it("cancels a queued confirmation once the draft changes under it", async () => {
+      const clarify = { card: "c1", clarify: { kind: "unclear", prompt: "inspan could not tell.", suggest: null, discuss: true, check: "k1" } };
+      const answer = vi.fn<BoardApi["answerCard"]>(async () => clarify);
+      const { store, c } = await live({ answerCard: answer });
+      store.setDraft(cardKey(c), "the canary thing");
+      await Promise.all([store.answerCard(c, "the canary thing"), vi.advanceTimersByTimeAsync(5000)]);
+      const confirm = store.answerCard(c, "the canary thing", "k1");
+      store.setDraft(cardKey(c), "the canary thing, but later");
+      await vi.advanceTimersByTimeAsync(5000);
+      await expect(confirm).resolves.toMatchObject({ status: "cancelled" });
+      expect(answer).toHaveBeenCalledTimes(1);
+    });
+
+    it("cancels a prompted question once the draft changes under it", async () => {
+      const clarify = { card: "c1", clarify: { kind: "unclear", prompt: "inspan could not tell.", suggest: null, discuss: true, check: "k1" } };
+      const discuss = vi.fn<BoardApi["discussCard"]>(async () => ({ ok: true, asked: true }));
+      const { store, c } = await live({ answerCard: vi.fn(async () => clarify), discussCard: discuss });
+      store.setDraft(cardKey(c), "the canary thing");
+      await Promise.all([store.answerCard(c, "the canary thing"), vi.advanceTimersByTimeAsync(5000)]);
+      const ask = store.discussCard(c, "the canary thing", "k1");
+      store.setDraft(cardKey(c), "the canary thing, but later");
+      await vi.advanceTimersByTimeAsync(5000);
+      await expect(ask).resolves.toMatchObject({ status: "cancelled" });
+      expect(discuss).not.toHaveBeenCalled();
     });
 
     it("refuses a second send for a card already waiting", async () => {

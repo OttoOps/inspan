@@ -95,6 +95,18 @@ export interface CardSend {
   readonly error: string | null;
 }
 
+export interface CardClarify {
+  readonly key: string;
+  readonly id: string;
+  readonly inst: string;
+  readonly text: string;
+  readonly kind: string;
+  readonly prompt: string;
+  readonly suggest: string | null;
+  readonly discuss: boolean;
+  readonly check: string;
+}
+
 export interface Snapshot<T> {
   readonly data: T | null;
   readonly at: number | null;
@@ -117,6 +129,7 @@ export interface BoardStoreState {
   readonly auth: ApiError | null;
   readonly pending: readonly UndoEntry[];
   readonly sends: readonly CardSend[];
+  readonly clarify: readonly CardClarify[];
   readonly notices: readonly Notice[];
   readonly issueBusy: readonly string[];
   readonly liveNewIssues: readonly string[];
@@ -162,6 +175,7 @@ export function initialState(): BoardStoreState {
     auth: null,
     pending: [],
     sends: [],
+    clarify: [],
     notices: [],
     issueBusy: [],
     liveNewIssues: [],
@@ -298,8 +312,8 @@ export interface BoardStore {
   runPreview(ask: RunAsk): Promise<FlowRunPreview>;
   runStart(ask: RunAsk): Promise<RunStartReply>;
   refreshLayouts(): Promise<void>;
-  answerCard(card: PlacedCard, text: string): Promise<UndoOutcome> | null;
-  discussCard(card: PlacedCard, text: string): Promise<UndoOutcome> | null;
+  answerCard(card: PlacedCard, text: string, confirm?: string): Promise<UndoOutcome> | null;
+  discussCard(card: PlacedCard, text: string, confirm?: string): Promise<UndoOutcome> | null;
   dismissCard(card: PlacedCard): Promise<UndoOutcome> | null;
   snoozeCard(card: PlacedCard, until: number, readyWhen?: string): Promise<boolean>;
   wakeCard(card: PlacedCard): Promise<"woke" | "awake" | null>;
@@ -377,6 +391,15 @@ function issueLanded(a: IssueAction, before: BoardState | null): (b: BoardState)
 }
 
 const keptOpen = (reply: unknown): boolean => typeof reply === "object" && reply !== null && (reply as { asked?: unknown }).asked === true;
+const commented = (reply: unknown): boolean => typeof reply === "object" && reply !== null && (reply as { comment?: unknown }).comment === true;
+const queued = (reply: unknown): boolean => typeof reply === "object" && reply !== null && (reply as { delivery?: unknown }).delivery === "queued";
+const clarifyOf = (reply: unknown): { kind: string; prompt: string; suggest: string | null; discuss: boolean; check: string } | null => {
+  const c = typeof reply === "object" && reply !== null ? (reply as { clarify?: unknown }).clarify : null;
+  if (typeof c !== "object" || c === null) return null;
+  const { kind, prompt, suggest, discuss, check } = c as { kind?: unknown; prompt?: unknown; suggest?: unknown; discuss?: unknown; check?: unknown };
+  if (typeof kind !== "string" || typeof prompt !== "string" || typeof check !== "string") return null;
+  return { kind, prompt, suggest: typeof suggest === "string" ? suggest : null, discuss: discuss === true, check };
+};
 const askOf = (reply: unknown): string | null => {
   const ask = typeof reply === "object" && reply !== null ? (reply as { ask?: unknown }).ask : null;
   return typeof ask === "string" ? ask : null;
@@ -453,7 +476,8 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     for (const listener of [...listeners]) listener();
   }
 
-  const waiting = new Map<string, { id: string; inst: string; kind: SendKind; text: string }>();
+  const waiting = new Map<string, { id: string; inst: string; kind: SendKind; text: string; edited?: boolean; confirm?: boolean }>();
+  const clarifyNotices = new Map<string, number>();
   const settled = new Map<string, CardSend>();
   const drafts = new Map<string, string>();
   const draftAbout = new Map<string, string>();
@@ -473,13 +497,14 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     return [...live, ...[...settled.values()].filter((s) => !waiting.has(s.key))];
   }
 
-  function notify(tone: Notice["tone"], text: string, lead = text): void {
+  function notify(tone: Notice["tone"], text: string, lead = text, own = false): number {
     if (tone === "fail") {
-      set({ notices: [{ id: ++noticeSeq, tone, text }, ...state.notices] });
-      return;
+      const id = ++noticeSeq;
+      set({ notices: [{ id, tone, text }, ...state.notices] });
+      return id;
     }
     const newest = state.notices.find((n) => n.tone === "done");
-    const again = newest !== undefined && newest.said === text;
+    const again = !own && newest !== undefined && newest.said === text && ![...clarifyNotices.values()].includes(newest.id);
     const id = again ? newest.id : ++noticeSeq;
     const times = again ? (newest.times ?? 1) + 1 : 1;
     const shown = times > 1 ? `${text} (${times})` : text;
@@ -492,6 +517,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     }
     set({ notices: [...done, ...state.notices.filter((n) => n.tone === "fail")] });
     if (!holding.has(id)) fadeLater(id);
+    return id;
   }
 
   function stopFade(id: number): void {
@@ -523,6 +549,22 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       const moved = cardMovedNote(state.board?.cards.find((c) => cardKey(c) === key), replaced);
       undo.drop(key, moved ?? (replaced ? `${meta.id} was already resolved. Nothing was sent.` : `${meta.id} was resolved elsewhere. Nothing was sent.`));
     }
+  }
+
+  function pruneClarify(board: BoardState): readonly CardClarify[] | null {
+    const kept = state.clarify.filter((c) => board.cards.some((card) => cardKey(card) === c.key && cardInstance(card) === c.inst));
+    return kept.length === state.clarify.length ? null : kept;
+  }
+
+  function dropClarify(key: string): void {
+    if (state.clarify.some((c) => c.key === key)) set({ clarify: state.clarify.filter((c) => c.key !== key) });
+    dropClarifyNotice(key);
+  }
+
+  function dropClarifyNotice(key: string): void {
+    const id = clarifyNotices.get(key);
+    clarifyNotices.delete(key);
+    if (id !== undefined && state.notices.some((n) => n.id === id)) dropNotice(id);
   }
 
   function pruneSettled(board: BoardState): boolean {
@@ -693,7 +735,10 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     flowSigSeen = sig;
     dropSuperseded(board);
     const pruned = pruneSettled(board);
+    const clarify = pruneClarify(board);
+    if (clarify) for (const key of [...clarifyNotices.keys()]) if (!clarify.some((c) => c.key === key)) dropClarifyNotice(key);
     set({
+      ...(clarify ? { clarify } : {}),
       connection: "live",
       board,
       boardAt: now(),
@@ -913,13 +958,13 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     };
   }
 
-  function sendLater(card: PlacedCard, kind: SendKind, text: string, run: () => Promise<unknown>): Promise<UndoOutcome> | null {
+  function sendLater(card: PlacedCard, kind: SendKind, text: string, run: () => Promise<unknown>, confirm = false): Promise<UndoOutcome> | null {
     const key = cardKey(card);
     if (state.connection === "auth" || undo.has(key)) return null;
     const who = card.label ?? card.id;
     const label = kind === "dismiss" ? `Dismissing ${card.id}` : kind === "discuss" ? `Asking ${who} \u201c${text}\u201d` : `Sending \u201c${text}\u201d to ${who}`;
     settled.delete(key);
-    waiting.set(key, { id: card.id, inst: cardInstance(card), kind, text });
+    waiting.set(key, { id: card.id, inst: cardInstance(card), kind, text, confirm });
     const outcome = undo.schedule({ key, label, guard: cardGuard(card), run });
     if (!outcome) {
       waiting.delete(key);
@@ -939,10 +984,21 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     return (card.ticket && card.label) || card.id;
   }
 
-  function settle(key: string, meta: { id: string; inst: string; kind: SendKind; text: string }, o: UndoOutcome, name: string): void {
+  function settle(key: string, meta: { id: string; inst: string; kind: SendKind; text: string; edited?: boolean }, o: UndoOutcome, name: string): void {
     const reply = meta.kind === "answer" ? ` Your reply was \u201c${meta.text}\u201d.` : meta.kind === "discuss" ? ` Your question was \u201c${meta.text}\u201d.` : "";
     const present = state.board?.cards.some((c) => cardKey(c) === key) ?? false;
-    if (o.status === "sent") {
+    const clarify = o.status === "sent" && meta.kind === "answer" ? clarifyOf(o.value) : null;
+    const draft = drafts.get(key);
+    if (clarify) {
+      const kept = present && !meta.edited && (draft === undefined || draft.trim() === meta.text);
+      if (kept) set({ clarify: [...state.clarify.filter((c) => c.key !== key), { key, id: meta.id, inst: meta.inst, text: meta.text, ...clarify }] });
+      if (kept) {
+        dropClarifyNotice(key);
+        clarifyNotices.set(key, notify("done", `${name} stays open: ${clarify.prompt}`, `${name} stays open:`, true));
+      }
+      else notify("done", `${name} stays open: nothing was answered.`, `${name} stays open:`);
+    } else if (o.status === "sent") {
+      dropClarify(key);
       const asked = meta.kind === "discuss" || keptOpen(o.value);
       if (present && !asked) settled.set(key, { key, ...meta, phase: "sent", ms: 0, until: 0, error: null });
       const ask = askOf(o.value);
@@ -954,6 +1010,10 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       }
       if (meta.kind === "dismiss") notify("done", `${name} dismissed.`);
       else if (meta.kind === "discuss") notify("done", `${name} asked: ${meta.text}`, `${name} asked:`);
+      else if (asked && commented(o.value)) {
+        const how = queued(o.value) ? "is queued for the ticket" : "went to the ticket";
+        notify("done", `${name} stays open: your reply ${how} as a comment, not an answer yet.`, `${name} stays open:`);
+      }
       else if (asked) notify("done", `${name} stays open: your reply reads as a question, so the ticket answers on the card.`, `${name} stays open:`);
       else notify("done", `${name} answered: ${meta.text}`, `${name} answered:`);
     } else if (o.status === "failed") {
@@ -1106,8 +1166,10 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       }
     },
     refreshLayouts,
-    answerCard: (card, text) => sendLater(card, "answer", text, () => options.api.answerCard(card, { text })),
-    discussCard: (card, text) => sendLater(card, "discuss", text, () => options.api.discussCard(card, { text })),
+    answerCard: (card, text, confirm) =>
+      sendLater(card, "answer", text, () => options.api.answerCard(card, confirm === undefined ? { text } : { text, decision: true, check: confirm }), confirm !== undefined),
+    discussCard: (card, text, confirm) =>
+      sendLater(card, "discuss", text, () => options.api.discussCard(card, confirm === undefined ? { text } : { text, check: confirm }), confirm !== undefined),
     dismissCard: (card) => sendLater(card, "dismiss", "", () => options.api.dismissCard(card)),
     async snoozeCard(card, until, readyWhen) {
       const key = cardKey(card);
@@ -1137,6 +1199,12 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     },
     draft: (key) => drafts.get(key) ?? "",
     setDraft(key, value, about, mode) {
+      if (state.clarify.some((c) => c.key === key && c.text !== value.trim())) dropClarify(key);
+      const pending = waiting.get(key);
+      if (pending && pending.text !== value.trim()) {
+        pending.edited = true;
+        if (pending.confirm) undo.cancel(key);
+      }
       if (about) draftAbout.set(key, about);
       if (mode) draftModes.set(key, mode);
       if (value) drafts.set(key, value);
