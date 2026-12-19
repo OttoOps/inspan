@@ -10742,6 +10742,7 @@ mod tests {
             child_key: "PROJ-2".into(),
             intent_launch_id: "lid-1".into(),
             refresh_generation: Some(5),
+            cloud_checked: true,
         };
         let usable = |root: &str| {
             let saved = json!({"controlEpoch": 0, "generation": 5, "graph": {"graph": {"read": {"verdict": root}}}});
