@@ -44,6 +44,7 @@ export interface LayoutStore {
   active: string;
   apply(id: string): void;
   reset(): void;
+  resettable: boolean;
   savePreset(name: string): Promise<string | null>;
   toggle(id: string): void;
   error: string | null;
@@ -371,6 +372,7 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
     active,
     apply: choose,
     reset: () => choose(activeRef.current, true),
+    resettable: data !== null,
     savePreset,
     toggle,
     error,

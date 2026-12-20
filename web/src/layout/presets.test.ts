@@ -34,7 +34,7 @@ describe("the layout preset contract", () => {
   });
 
   it("falls back to Stacked Dispatch for a saved bucket whose preset is gone, as the server does", () => {
-    expect(FALLBACK_PRESET).toBe(served.fallbackPreset);
+    expect(FALLBACK_PRESET).toBe(served.defaultPreset);
     expect(FALLBACK_PRESET).toBe(STACKED_DISPATCH);
   });
 

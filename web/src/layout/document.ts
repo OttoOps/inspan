@@ -135,7 +135,7 @@ export function stableKey(value: unknown): string {
 }
 
 function isBoardLayouts(value: unknown): value is BoardLayouts {
-  return isObject(value) && Array.isArray(value.buckets) && Array.isArray(value.presets) && typeof value.fallbackPreset === "string";
+  return isObject(value) && Array.isArray(value.buckets) && Array.isArray(value.presets) && typeof value.defaultPreset === "string";
 }
 
 export function serverSource(layouts: unknown, bucket: Bucket): LayoutSource | null {

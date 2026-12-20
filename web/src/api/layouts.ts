@@ -47,7 +47,7 @@ export interface ResolvedLayout {
 export function resolveLayout(layouts: BoardLayouts, bucket: Bucket): ResolvedLayout {
   const row = layouts.buckets.find((b) => b.bucket === bucket);
   const byId = (id: string) => layouts.presets.find((p) => p.id === id) ?? null;
-  const fallback = row ? layouts.fallbackPreset : defaultPresetFor(bucket);
+  const fallback = row ? layouts.defaultPreset : defaultPresetFor(bucket);
   const preset = (row ? byId(row.active) : null) ?? byId(fallback);
   const presetId = preset?.id ?? fallback;
   const layout = row?.layout ?? preset?.layout ?? null;

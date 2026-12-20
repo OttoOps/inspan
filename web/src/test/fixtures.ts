@@ -149,7 +149,7 @@ export function usageStats(overrides: Partial<UsageStats> = {}): UsageStats {
 export function boardLayouts(overrides: Partial<BoardLayouts> = {}): BoardLayouts {
   return {
     version: 1,
-    fallbackPreset: served.fallbackPreset,
+    defaultPreset: served.defaultPreset,
     maxBytes: served.maxBytes,
     buckets: [],
     presets: structuredClone(served.presets),
