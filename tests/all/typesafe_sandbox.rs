@@ -385,16 +385,13 @@ async fn withdrawing_access_stops_an_ask_still_waiting_for_a_slot() {
 }
 
 #[tokio::test]
-async fn a_run_hands_the_host_at_most_its_byte_budget_of_asks_at_once() {
+async fn an_ask_that_expired_in_the_sandbox_queue_never_reaches_the_provider() {
     let dir = tempfile::tempdir().unwrap();
-    let (h, mock) = with_mock(access(dir.path(), true, true), vec![Reply::Stall]).await;
-    let code = r#"async () => {
-        const state = Array(120).fill("x".repeat(100_000));
-        const one = (timeoutMs) => typesafe.ask({ state, questions: { q: { type: "noul" } }, timeoutMs }).then(() => "ok", (e) => e.code);
-        return await Promise.all([one(2000), one(2000), one(500)]);
-    }"#;
-    assert_eq!(result(&h.exec(code).await), json!(["timeout", "timeout", "timeout"]));
-    assert_eq!(mock.requests(), 2, "the third waits in the run until its time has passed");
+    let (h, mock) = with_mock(access(dir.path(), true, true), vec![ok(noul_answer())]).await;
+    let ask = json!({ "state": "s", "questions": { "q": { "type": "noul" } }, "timeoutMs": 1500 });
+    let result = h.app.wf.typesafe_sandbox_ask(json!([0, ask])).await;
+    assert_eq!(result["error"]["code"], "timeout");
+    assert_eq!(mock.requests(), 0);
 }
 
 #[tokio::test]
