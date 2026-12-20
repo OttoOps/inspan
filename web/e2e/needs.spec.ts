@@ -1985,6 +1985,38 @@ test("keeps the next card clear of the done notices after the pane scrolls away 
   expect(dock!.y + dock!.height).toBeLessThanOrEqual(box!.y);
 });
 
+test("keeps the done notice stack to the newest notice while the pane is scrolled partway past the dashed line", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "phone");
+  test.setTimeout(45_000);
+  const cards = gateCards(6);
+  const state = { ...boardState(cards), service: { undoSecs: 3 } };
+  await serveBoard(page, state);
+  const push = await liveStream(page, state);
+  const { answered } = await heldReply(page, "c1");
+  await page.goto("./");
+  await card(page, "c0").locator('button[data-opt="1"]').tap();
+  await card(page, "c1").locator('button[data-opt="1"]').tap();
+  const toast = page.locator(".nc-toast");
+  await expect(toast).toHaveCount(1, { timeout: 8000 });
+  await push({ ...boardState(cards.slice(2)), service: { undoSecs: 3 }, rev: 2 });
+  await expect(needsPane(page).locator(".nc-clear")).toHaveText("c0 resolved", { timeout: 10000 });
+  await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
+  const body = needsPane(page).locator(".pane-body");
+  const frames = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await body.evaluate((el) => el.scrollTo({ top: 12 }));
+  await frames();
+  const [line, view] = await Promise.all([needsPane(page).locator(".nc-clear").boundingBox(), body.boundingBox()]);
+  expect(line!.y).toBeLessThan(view!.y);
+  expect(line!.y + line!.height).toBeGreaterThan(view!.y);
+  answered();
+  await expect(toast).toHaveCount(2, { timeout: 8000 });
+  await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
+  await frames();
+  const [dock, newest] = await Promise.all([page.locator(".done-dock").boundingBox(), toast.first().boundingBox()]);
+  expect(newest!.y + newest!.height).toBeLessThanOrEqual(dock!.y + dock!.height + 1);
+  expect(dock!.y + dock!.height).toBeLessThanOrEqual(Math.max(line!.y + line!.height, newest!.y + newest!.height) + 1);
+});
+
 for (const height of [390, 300]) {
   test(`keeps a ${height} px tall landscape phone's top row in view and clear of three stacked done notices`, async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== "phone");
@@ -2030,6 +2062,35 @@ for (const height of [390, 300]) {
     await expect(page.locator(".nc-toast").first().getByRole("button", { name: "Dismiss this notice" })).toBeInViewport({ ratio: 1 });
   });
 }
+
+test("keeps a landscape phone's top row in view when the pane shrinks while scrolled away from three stacked done notices", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "phone");
+  test.setTimeout(45_000);
+  await page.setViewportSize({ width: 844, height: 390 });
+  const cards = gateCards(8);
+  const state = { ...boardState(cards), service: { undoSecs: 3 } };
+  await serveBoard(page, state);
+  const push = await liveStream(page, state);
+  await page.route(/\/api\/cards\/[^/]+\/answer$/, (route) => route.fulfill({ status: 200, json: { ok: true } }));
+  await page.goto("./");
+  const body = needsPane(page).locator(".pane-body");
+  for (const id of ["c2", "c1", "c0"]) await card(page, id).locator('button[data-opt="1"]').tap();
+  await body.evaluate((el) => el.scrollTo({ top: 0 }));
+  await expect(page.locator(".nc-toast")).toHaveCount(3, { timeout: 8000 });
+  await push({ ...boardState(cards.slice(3)), service: { undoSecs: 3 }, rev: 2 });
+  await expect(card(page, "c3")).toBeFocused({ timeout: 10000 });
+  await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
+  const frames = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await body.evaluate((el) => el.scrollTo({ top: 60 }));
+  await frames();
+  expect(await body.evaluate((el) => el.scrollTop)).toBe(60);
+  await page.setViewportSize({ width: 844, height: 300 });
+  await frames();
+  await body.evaluate((el) => el.scrollTo({ top: 0 }));
+  await frames();
+  const view = await body.boundingBox();
+  await expect.poll(async () => (await card(page, "c3").boundingBox())!.y).toBeLessThan(view!.y + view!.height - 40);
+});
 
 async function heldReply(page: Page, id: string) {
   let answered: () => void = () => {};
