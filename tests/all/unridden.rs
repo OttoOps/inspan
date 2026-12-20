@@ -26,6 +26,7 @@ use crate::common::H;
 #[derive(Clone)]
 enum Mode {
     Normal,
+    CopyOnRequest(PathBuf),
     Corrupt,
     CutAt(usize),
     Hold,
@@ -60,6 +61,9 @@ async fn serve(State(release): State<Arc<Release>>, req: Request) -> Response {
         return Response::builder().status(404).body(Body::empty()).unwrap();
     };
     let mut bytes = bytes;
+    if let Mode::CopyOnRequest(path) = &mode {
+        std::fs::write(path, &bytes).unwrap();
+    }
     if matches!(mode, Mode::Corrupt) {
         let last = bytes.len() - 1;
         bytes[last] ^= 0xff;
@@ -1765,6 +1769,13 @@ async fn cpu_repair_refuses_a_replacement_that_exceeds_the_worker_limit() {
     assert_eq!(job.stage, JobStage::Failed, "{job:?}");
     assert!(job.error.unwrap().contains("MemoryMax"));
     assert_eq!(std::fs::read(f.large_file()).unwrap(), f.large);
+    std::fs::remove_file(f.large_file()).unwrap();
+    f.release.mode("/large.gguf", Mode::CopyOnRequest(f.large_file()));
+    let late = f.install("large").await;
+    assert_eq!(late.stage, JobStage::Failed, "{late:?}");
+    assert!(late.error.unwrap().contains("MemoryMax"));
+    assert_eq!(std::fs::read(f.large_file()).unwrap(), f.large);
+    assert_eq!(std::fs::read(f.cached(&f.large)).unwrap(), f.large);
     assert_eq!(f.record(), before);
     assert_eq!(f.runtimes(), runtimes);
     assert_eq!(f.install("small").await.stage, JobStage::Done);

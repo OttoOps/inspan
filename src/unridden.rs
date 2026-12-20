@@ -578,6 +578,12 @@ struct Fetch {
     leftover: Option<String>,
 }
 
+enum Destination {
+    Vacant,
+    ReplaceOwned,
+    Verified(String),
+}
+
 #[derive(Clone)]
 struct Plan {
     model: Model,
@@ -1486,12 +1492,10 @@ impl Manager {
             let check_room = plan.leftover();
             let rec = self.load_record()?;
             for f in &mut plan.fetch {
-                let path = self.model_path(&f.name);
-                if f.leftover.is_some() && holds(job, &path, f.artifact.size, &f.artifact.sha256).await? {
-                    continue;
-                }
-                f.leftover = None;
-                self.clear_way(job, &rec, &f.name, &f.artifact).await?;
+                f.leftover = match self.destination(job, &rec, f).await? {
+                    Destination::Verified(stamp) => Some(stamp),
+                    _ => None,
+                };
             }
             let need = self.room(&plan);
             if check_room && self.host.probe(&self.root).await.free.is_none_or(|free| need > free) {
@@ -1774,29 +1778,31 @@ impl Manager {
         Ok(())
     }
 
-    /// Checks that `name` in the models folder is empty, holds a file inspan wrote, or holds `a`. Answers true when
-    /// it is empty, so the move into it must not replace a file that appears there afterwards.
-    async fn clear_way(&self, job: &Job, rec: &Record, name: &str, a: &Artifact) -> Result<bool, Stop> {
-        let to = self.model_path(name);
-        match std::fs::symlink_metadata(&to) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(true),
-            Err(e) => return Err(anyhow::Error::from(e).context(format!("reading {}", to.display())).into()),
-            Ok(_) => {}
+    async fn destination(&self, job: &Job, rec: &Record, f: &Fetch) -> Result<Destination, Stop> {
+        let path = self.model_path(&f.name);
+        let before = match std::fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Destination::Vacant),
+            Err(e) => return Err(anyhow::Error::from(e).context(format!("reading {}", path.display())).into()),
+            Ok(md) if md.is_file() => stamp_of(&md),
+            Ok(_) => return Err(in_the_way(&path)),
+        };
+        let matches = holds(job, &path, f.artifact.size, &f.artifact.sha256).await?;
+        if stamp(&path) != before {
+            return Err(in_the_way(&path));
         }
-        if self.written(rec, &to) || holds(job, &to, a.size, &a.sha256).await? {
-            return Ok(false);
+        if matches {
+            return Ok(Destination::Verified(before.ok_or_else(|| in_the_way(&path))?));
         }
-        Err(in_the_way(&to))
-    }
-
-    fn written(&self, rec: &Record, path: &Path) -> bool {
-        let now = stamp(path);
-        identity(&now).is_some()
+        if identity(&before).is_some()
             && rec
                 .models
                 .values()
                 .flat_map(ModelRecord::files)
-                .any(|m| self.model_path(&m.file) == path && identity(&m.stamp) == identity(&now))
+                .any(|m| m.file == f.name && identity(&m.stamp) == identity(&before))
+        {
+            return Ok(Destination::ReplaceOwned);
+        }
+        Err(in_the_way(&path))
     }
 
     async fn commit(
@@ -1912,30 +1918,30 @@ impl Manager {
                 placed.push(self.kept(rec, a).ok_or_else(|| anyhow!("{} is no longer on disk; install again", a.id))?);
                 continue;
             };
-            if f.leftover.is_some() {
-                placed.push(FileRecord {
-                    file: f.name.clone(),
-                    sha256: a.sha256.clone(),
-                    size: a.size,
-                    stamp: f.leftover.clone(),
-                });
-                continue;
-            }
-            let from = files.get(&a.sha256).ok_or_else(|| anyhow!("{} was not downloaded", a.id))?;
-            let to = self.model_path(&f.name);
             if job.cancelled() {
                 return Err(Stop::Cancelled);
             }
-            if self.clear_way(job, rec, &f.name, a).await? {
-                rename_new(from, &to).map_err(|e| match e.kind() {
-                    std::io::ErrorKind::AlreadyExists => in_the_way(&to),
-                    _ => anyhow::Error::from(e).context(format!("moving {} to {}", a.id, to.display())).into(),
-                })?;
+            let destination = match &f.leftover {
+                Some(stamp) => Destination::Verified(stamp.clone()),
+                None => self.destination(job, rec, f).await?,
+            };
+            let placed_stamp = if let Destination::Verified(stamp) = destination {
+                Some(stamp)
             } else {
-                std::fs::rename(from, &to).with_context(|| format!("moving {} to {}", a.id, to.display()))?;
-            }
-            let placed_stamp = stamp(&to);
-            moved.push(Moved { to: to.clone(), from: from.clone(), stamp: placed_stamp.clone() });
+                let from = files.get(&a.sha256).ok_or_else(|| anyhow!("{} was not downloaded", a.id))?;
+                let to = self.model_path(&f.name);
+                if matches!(destination, Destination::Vacant) {
+                    rename_new(from, &to).map_err(|e| match e.kind() {
+                        std::io::ErrorKind::AlreadyExists => in_the_way(&to),
+                        _ => anyhow::Error::from(e).context(format!("moving {} to {}", a.id, to.display())).into(),
+                    })?;
+                } else {
+                    std::fs::rename(from, &to).with_context(|| format!("moving {} to {}", a.id, to.display()))?;
+                }
+                let now = stamp(&to);
+                moved.push(Moved { to, from: from.clone(), stamp: now.clone() });
+                now
+            };
             placed.push(FileRecord {
                 file: f.name.clone(),
                 sha256: a.sha256.clone(),
