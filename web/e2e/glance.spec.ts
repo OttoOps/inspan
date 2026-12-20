@@ -217,6 +217,58 @@ async function away(page: Page) {
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
 }
 
+test("the Glance switch protects a customized layout when storage is full", async ({ page }) => {
+  const { layouts } = await open(page, [], { layouts: new FakeLayouts() });
+  await fromMenu(page, "Edit layout");
+  await page.getByRole("group", { name: "Panes on the board" }).getByRole("button", { name: "Initiatives" }).click();
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await expect.poll(() => layouts.buckets.get("desktop")?.layout ?? null).not.toBeNull();
+  const saved = layouts.buckets.get("desktop");
+  const fillStorage = () => {
+    Storage.prototype.setItem = () => { throw new DOMException("full", "QuotaExceededError"); };
+  };
+  const toggle = page.getByRole("button", { name: "Glance", exact: true });
+  const warning = page.getByRole("alert").filter({ hasText: /browser.*layout/i });
+  await page.evaluate(fillStorage);
+  await toggle.click();
+  await expect(warning).toBeVisible();
+  expect(layouts.buckets.get("desktop")).toEqual(saved);
+  await page.reload();
+  await expect(pane(page, "issues")).toBeVisible();
+  await expect(pane(page, "initiatives")).toHaveCount(0);
+  await page.evaluate(fillStorage);
+  await toggle.click();
+  await expect(warning).toBeVisible();
+  await fromMenu(page, "Edit layout");
+  await page.getByRole("button", { name: "Save preset" }).click();
+  await page.getByLabel("Preset name").fill("My triage");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(warning).toHaveCount(0);
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await expect(pane(page, "initiatives")).toHaveCount(0);
+});
+
+test("Glance offers a retry when saved layouts fail to load", async ({ page }) => {
+  const layouts = new FakeLayouts();
+  const handle = layouts.handle.bind(layouts);
+  let offline = true;
+  layouts.handle = (route) => offline ? route.fulfill({ status: 503, json: { error: "Restarting" } }) : handle(route);
+  await open(page, [], { layouts });
+  const toggle = page.getByRole("button", { name: "Glance", exact: true });
+  await expect(toggle).toBeDisabled();
+  await expect(page.getByRole("alert").filter({ hasText: /Glance/ })).toBeVisible();
+  offline = false;
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(toggle).toBeEnabled();
+  expect(layouts.puts).toEqual([]);
+  await toggle.click();
+  await expect(line(page)).toBeVisible();
+});
+
 test("the visible Glance button returns to the previous preset after a reload", async ({ page }) => {
   const { layouts } = await open(page, [], { layouts: new FakeLayouts("classic-3-column") });
   const toggle = page.getByRole("button", { name: "Glance", exact: true });

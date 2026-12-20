@@ -16,11 +16,13 @@ export function readChoice(storage: PrefStorage | null, bucket: Bucket): string 
   }
 }
 
-export function writeChoice(storage: PrefStorage | null, bucket: Bucket, id: string): void {
+export function writeChoice(storage: PrefStorage | null, bucket: Bucket, id: string): boolean {
+  if (!storage) return false;
   try {
-    storage?.setItem(`${CACHE_PREFIX}choice.${bucket}`, id);
+    storage.setItem(`${CACHE_PREFIX}choice.${bucket}`, id);
+    return true;
   } catch {
-    return;
+    return false;
   }
 }
 
@@ -197,7 +199,7 @@ export function readKept(storage: PrefStorage | null, spare: Map<string, string>
   }
 }
 
-export function writeKept(storage: PrefStorage | null, spare: Map<string, string>, bucket: Bucket, preset: string, base: JsonValue | null, layout: JsonValue | null): void {
+export function writeKept(storage: PrefStorage | null, spare: Map<string, string>, bucket: Bucket, preset: string, base: JsonValue | null, layout: JsonValue | null): boolean {
   const key = keptKey(bucket, preset);
   const value = layout === null ? "" : JSON.stringify({ base: stableKey(base), layout });
   const tried = (write: () => void) => {
@@ -210,10 +212,11 @@ export function writeKept(storage: PrefStorage | null, spare: Map<string, string
   };
   spare.delete(key);
   if (storage) {
-    if (layout === null && tried(() => storage.removeItem(key))) return;
-    if (tried(() => storage.setItem(key, value))) return;
+    if (layout === null && tried(() => storage.removeItem(key))) return true;
+    if (tried(() => storage.setItem(key, value))) return true;
   }
   spare.set(key, value);
+  return false;
 }
 
 const MAX_ID = 64;

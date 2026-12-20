@@ -44,7 +44,10 @@ function PhoneTab({
       aria-selected={selected}
       aria-controls={`phone-panel-${spec.id}`}
       tabIndex={selected ? 0 : -1}
-      onClick={selected && news ? news.show : onSelect}
+      onClick={() => {
+        onSelect();
+        if (selected) news?.show();
+      }}
       onKeyDown={onKey}
     >
       <Icon name={spec.icon} />
@@ -110,7 +113,7 @@ export function PhoneTabs({ panes, storage }: { panes: readonly PaneSpec[]; stor
   const reveal = useCallback((id: string) => {
     if (owns(id)) setActive(id);
   }, [owns]);
-  useRegisterReveal(reveal);
+  useRegisterReveal(reveal, owns);
   const outer = useContext(PaneNavContext);
   const revealHere = useCallback((id: string) => (owns(id) ? setActive(id) : outer(id)), [owns, outer]);
 
@@ -133,7 +136,7 @@ export function PhoneTabs({ panes, storage }: { panes: readonly PaneSpec[]; stor
                 id={`phone-panel-${spec.id}`}
                 aria-labelledby={`phone-tab-${spec.id}`}
                 data-pane={spec.id}
-                data-ask-home={glance && spec.id === "initiatives" ? GLANCE.id : undefined}
+                data-ask-tab={glance && spec.id === "initiatives" ? GLANCE.id : undefined}
                 hidden={!visible(spec.id)}
               >
                 {glance && spec.id === "initiatives" ? <h2 className="phone-heading">{spec.title}</h2> : null}

@@ -515,15 +515,57 @@ test.describe("desktop", () => {
 test.describe("phone", () => {
   test.skip(({ isMobile }) => !isMobile, "the phone tab bar runs at 390 px");
 
-  test("Glance keeps Undo in reach for a pending reply", async ({ page }) => {
+  test("Glance keeps keyboard focus on the decision after Undo", async ({ page }) => {
     const posts = await open(page, phoneBoard());
     await firstTile(page).getByRole("button", { name: "approve, reply to c2 gizmo#30" }).tap();
     await page.getByRole("tab", { name: "Glance" }).tap();
     const panel = page.getByRole("tabpanel", { name: "Glance" });
-    await panel.getByRole("button", { name: /^Undo reply/ }).tap();
-    await expect(panel.getByRole("button", { name: /^Undo reply/ })).toHaveCount(0);
+    await panel.getByRole("button", { name: /^Undo reply/ }).press("Enter");
+    await expect(panel.locator('[data-jump-card="c2"]')).toBeFocused();
     await expect(panel.locator(".nc-glance")).toContainText("2 due");
     expect(posts).toEqual([]);
+  });
+
+  test("Glance folds two decisions again from the keyboard", async ({ page }) => {
+    await open(page, phoneBoard());
+    await page.getByRole("tab", { name: "Glance" }).tap();
+    const panel = page.getByRole("tabpanel", { name: "Glance" });
+    const show = panel.getByRole("button", { name: "Show all 2" });
+    await show.press("Enter");
+    await expect(panel.locator('article[data-card="c1"]')).toBeFocused();
+    await panel.getByRole("button", { name: "Show fewer" }).press("Enter");
+    await expect(show).toBeFocused();
+    await expect(panel.locator("[data-jump-card]")).toHaveCount(1);
+    await expect(panel.locator("article.nc")).toHaveCount(0);
+  });
+
+  test("Back from a phone Glance decision reveals the initiative in a wider layout", async ({ page }) => {
+    await open(page, phoneBoard(), new FakeLayouts("classic-3-column"));
+    await page.getByRole("tab", { name: "Glance" }).tap();
+    const ask = page.locator('tr[data-init="epic:acme/widgets#12"] [data-ask="c1"]');
+    await ask.tap();
+    await expect(page.locator('article[data-card="c1"]')).toBeFocused();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(page.locator('.bench[data-preset="classic-3-column"]')).toBeVisible();
+    await expect(pane(page, "initiatives")).toHaveCount(0);
+    await page.goBack();
+    await expect(ask).toBeFocused();
+  });
+
+  test("selecting Needs you for a held update replaces the saved Glance tab", async ({ page }) => {
+    const state = phoneBoard();
+    const emit = await liveStream(page, state);
+    await serveBoard(page, state);
+    await page.goto("./");
+    await page.getByRole("tab", { name: "Glance" }).tap();
+    await page.locator('[data-jump-card="c2"]').tap();
+    await expect(page.locator('article[data-card="c2"]')).toBeFocused();
+    const next = phoneBoard([{ ...state.cards[0]!, id: "c9", label: "ledger#41", ticket: "th-ledger-41", handle: "m9", token: "tok-9" }]);
+    await emit({ ...next, rev: 2 });
+    await page.getByRole("tab", { name: /^Needs you, .*select to show$/ }).tap();
+    await expect(page.locator('article[data-card="c9"]')).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole("tab", { name: /^Needs you/ })).toHaveAttribute("aria-selected", "true");
   });
 
   test("Back returns to the Glance initiative and switching sections keeps an unsent draft", async ({ page }) => {

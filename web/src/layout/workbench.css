@@ -247,7 +247,7 @@
 .edit-toggle { height: 28px; padding: 0 10px; color: var(--fg-3); text-decoration: line-through; }
 .edit-toggle[aria-pressed="true"] { color: var(--fg); text-decoration: none; border-color: var(--blue-bd); }
 .edit-problem, .layout-problem { flex-basis: 100%; color: var(--fail); font: 600 12.5px/1.3 var(--sans); }
-.layout-problem { margin: var(--sp-sm) 16px 0; }
+.layout-problem { flex: none; margin: var(--sp-sm) 16px 0; }
 
 .bench[data-editing] .dv-tab { cursor: grab; }
 .bench[data-editing] .dv-groupview { outline: 1px dashed var(--blue-bd); outline-offset: -2px; border-radius: var(--r-md); }

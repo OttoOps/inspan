@@ -532,7 +532,7 @@ function DockBench({ panes: base, dock: docks = NO_DOCK, presets, sidebar, bucke
               aria-pressed={glanceSelected}
               title={glanceSelected ? `Return to ${beforeGlance.name}` : "Show decisions and initiative progress together"}
               disabled={!api || !layout.resettable}
-              onClick={() => layout.apply(glanceSelected ? beforeGlance.id : GLANCE_PRESET)}
+              onClick={layout.toggleGlance}
             >
               Glance
             </button>,
@@ -542,6 +542,14 @@ function DockBench({ panes: base, dock: docks = NO_DOCK, presets, sidebar, bucke
             {sidebar ? <Sidebar panes={base} docked={extra} rail={rail} onToggle={toggleRail} /> : null}
             <div className="bench-main">
               {editing ? <EditBar panes={base} dock={extra} layout={layout} onDone={() => onEditingChange(false)} /> : null}
+              {!editing && glanceSlot && layout.loadError ? (
+                <div className="layout-problem" role="alert">
+                  Glance needs your saved layouts. {layout.loadError}{" "}
+                  <button type="button" className="edit-btn" onClick={layout.reload}>
+                    Try again
+                  </button>
+                </div>
+              ) : null}
               {layout.error ? (
                 <p className="layout-problem" role="alert">
                   {layout.error}

@@ -1572,6 +1572,10 @@ On Dispatch, the **Glance** button in the top bar switches to the compact
 overview. Select it again to return to the previous preset for this width
 in this browser, or Stacked Dispatch if there is no previous preset available.
 Leave Focus to see the button. On a phone, use the **Glance** tab instead.
+If the saved layouts fail to load, press **Try again** beside the message
+to enable the button. If this browser can't keep a copy of your changes,
+the button leaves your layout in place. Open **Menu** > **Edit layout**
+and save the arrangement as a named preset before switching.
 
 On larger screens, **Edit layout** in the top bar's Menu opens a bar
 over the panes:
@@ -1609,7 +1613,11 @@ over the panes:
 Glance answers "does anything need me?" in one line and gives Initiatives the
 rest of the height. On phones, tap the **Glance** tab to see the top decision's
 kind, target and age above Last hour and the initiative rows. Tap the decision
-to review the options and reply. The other section tabs open the full panes.
+or press Enter on it to review the options and reply in **Needs you**.
+With several decisions, **Show all** opens the full cards in Glance.
+**Show fewer** returns to the summary. Cards with drafts or pending replies
+stay open, so you can keep writing or press **Undo**. The other section tabs
+open the full panes.
 
 On larger screens, each width class with no saved layout opens in Glance.
 Use **Glance** in the top bar to return to your previous preset. To go
@@ -1626,9 +1634,9 @@ use Focus or Maximize on Needs you.
   says so instead, and when the filter hides due cards it says how many, such as
   "2 due, hidden by the filter". Replies the board did not send show as
   "Nothing due · 1 reply not sent" with the notice above.
-- **Work due:** the line gives the total, such as "3 due · 1 reply pending",
-  counting the asks the filter hides, and below it the highest-priority ask in
-  full: its target, age, answers and
+- **Work due** shows the total, such as "3 due · 1 reply pending",
+  counting the asks the filter hides. On larger screens the highest-priority
+  ask opens in full below the line. It shows the target, age, answers and
   what each answer does, its menu with Full message and Inspect, and Undo. A
   reply waiting to send keeps its card and Undo in place while it counts
   down, and the next ask is listed in full beside or below it; in a short
@@ -1639,7 +1647,7 @@ use Focus or Maximize on Needs you.
   rather than picking one. Focus, or maximizing Needs you, turns the compact
   view off: Needs you shows its first asks and **Show all**, as in the other
   presets.
-- Until you drag its border, the area grows to fit the top ask, up to 60% of
+- On larger screens, until you drag its border, the area grows to fit the top ask, up to 60% of
   the dock or more when the top ask's answers need it, and gives the room back
   to Initiatives when the ask is answered. On a tall window, where every
   Initiatives row fits in less than the other 40%, the area can grow past 60%
@@ -1799,7 +1807,7 @@ use Focus or Maximize on Needs you.
   on the row, or on the row that took its place when a live update removed
   it, and leaves the filter, the snoozed list, reply drafts and the scroll as
   they were.
-- **Issues in progress** and **PRs in progress** are tabs behind
+- On larger screens **Issues in progress** and **PRs in progress** are tabs behind
   Initiatives, below Needs you. Every ticket and pull request is a tab away,
   and the two lists take no room until you open one. Click or tap a tab, or
   move along the tabs with the arrow keys and press Enter. They are the same
@@ -1814,7 +1822,7 @@ use Focus or Maximize on Needs you.
   before these tabs existed gets them when it loads, and a tab you take off
   under **Edit layout** stays off.
 
-- **Getting around:** Tab reaches the top ask's answers, **Show all** and
+- On larger screens, Tab reaches the top ask's answers, **Show all** and
   the snoozed disclosure, and Enter or Space opens the disclosure.
   "Skip to Initiatives" moves focus to the first row, Needs investigation
   first; `j` and `k` move between rows, Enter opens the row's details and
