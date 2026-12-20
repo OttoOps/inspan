@@ -1652,6 +1652,31 @@ async fn repair_preserves_cuda_when_a_named_gpu_cannot_be_resolved() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn runtime_repair_cannot_overwrite_cuda_after_a_device_change() {
+    let f = Fixture::quanted(Config::default()).await;
+    on_blackwell(&f);
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    let record = f.record();
+    let runtimes = f.runtimes();
+    f.host.set(|p| {
+        p.driver = None;
+        p.compute = None;
+    });
+    *f.host.gpus.lock().unwrap() = None;
+    f.release.mode("/worker-cpu.tar.gz", Mode::Slow(900));
+    f.manager.install("small", None).await.unwrap();
+    on_blackwell(&f);
+    set_device(&f, "GPU-0").await;
+    let job = f.manager.wait().await.unwrap();
+    assert_eq!(job.stage, JobStage::Failed, "{job:?}");
+    assert!(job.error.unwrap().contains("GPU-0"));
+    assert_eq!(f.record(), record);
+    assert_eq!(f.runtimes(), runtimes);
+    assert_eq!(f.manager.installed().unwrap().flavor, Flavor::Cuda12);
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn a_blackwell_gpu_installs_nvfp4_and_an_override_swaps_in_ud_q4_k_xl() {
     let f = Fixture::quanted(Config::default()).await;
     on_blackwell(&f);

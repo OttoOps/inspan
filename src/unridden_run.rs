@@ -513,6 +513,7 @@ struct Process {
     device: String,
     limits: watch::Sender<Option<WorkerLimits>>,
     rubrics: Rubrics,
+    serving: Arc<tokio::sync::Mutex<()>>,
     prepared: Option<PreparedActivity>,
     worker: String,
     stop: watch::Sender<bool>,
@@ -552,7 +553,6 @@ struct State {
 pub struct Runtime {
     state: Mutex<State>,
     ops: tokio::sync::Mutex<()>,
-    serving: tokio::sync::Mutex<()>,
     launches: AtomicU64,
     last_dir: Mutex<Option<Arc<LaunchDir>>>,
     closing: std::sync::atomic::AtomicBool,
@@ -895,6 +895,7 @@ impl Manager {
             device: device.label(),
             limits: watch::channel(None).0,
             rubrics: Rubrics::default(),
+            serving: Arc::default(),
             worker: spec.worker.clone(),
             prepared,
             stop: watch::channel(false).0,
@@ -980,14 +981,14 @@ impl Manager {
             return Asked::refused(DecideError::unavailable("the local model is still starting"));
         };
         let launched = Duration::from_secs(p.timeout_secs);
-        let (_serving, start) = if matches!(usage, WorkerUse::Fixed(FixedRubric::Activity)) {
-            let held = self.runtime().serving.lock().await;
+        let (serving, start) = if matches!(usage, WorkerUse::Fixed(FixedRubric::Activity)) {
+            let held = p.serving.clone().lock_owned().await;
             if self.runtime().current_launch() != Some(p.launch_id) {
                 return Asked::refused(DecideError::Stale);
             }
             (held, tokio::time::Instant::now())
         } else {
-            let Ok(held) = self.runtime().serving.try_lock() else { return Asked::refused(DecideError::Busy) };
+            let Ok(held) = p.serving.clone().try_lock_owned() else { return Asked::refused(DecideError::Busy) };
             (held, start)
         };
         let deadline = start + budget.map_or(launched, |b| b.min(launched));
@@ -1023,16 +1024,24 @@ impl Manager {
             return Asked::refused(DecideError::Timeout);
         }
         let began = Instant::now();
-        let endpoint;
         let path = if let Some((a, day)) = &prepared {
-            endpoint = format!("{}?day={day}", a.route);
-            &endpoint
+            format!("{}?day={day}", a.route)
         } else {
-            "/v1/decisions?diagnostics=true"
+            "/v1/decisions?diagnostics=true".to_owned()
         };
-        let call = tokio::time::timeout_at(deadline, http(&p.socket, "POST", path, Some(&body)));
-        let answered = match call.await {
+        let socket = p.socket.clone();
+        let watch_until = began + launched + PROBE_DEADLINE;
+        let exchange = tokio::spawn(async move {
+            let _serving = serving;
+            if tokio::time::Instant::now() >= deadline {
+                return Err(std::io::ErrorKind::TimedOut.into());
+            }
+            tokio::time::timeout_at(watch_until.into(), http(&socket, "POST", &path, Some(&body))).await?
+        });
+        let call = async { exchange.await.map_err(std::io::Error::other)? };
+        let answered = match tokio::time::timeout_at(deadline, call).await {
             Err(_) => Err(DecideError::Timeout),
+            Ok(Err(e)) if e.kind() == std::io::ErrorKind::TimedOut => Err(DecideError::Timeout),
             Ok(Err(e)) => Err(match p.exited() {
                 Some(why) => DecideError::unavailable(why),
                 None => DecideError::unavailable(format!("could not reach the worker: {e}")),
@@ -1051,7 +1060,6 @@ impl Manager {
                 Err(DecideError::Unavailable { reason })
             }
             Err(DecideError::Timeout) => {
-                let watch_until = began + Duration::from_secs(p.timeout_secs) + PROBE_DEADLINE;
                 tokio::spawn(self.clone().check_backend(p.clone(), watch_until));
                 Err(DecideError::Timeout)
             }
