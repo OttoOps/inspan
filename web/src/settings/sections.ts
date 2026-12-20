@@ -144,6 +144,24 @@ const group = (head: string | undefined, ...items: (Item | Item[] | null)[]): It
   return head === undefined ? { t: "group", items: flat } : { t: "group", head, items: flat };
 };
 
+function permissionHelp(mode: Json | undefined): string {
+  switch (mode) {
+    case "full-access":
+      return "Commands and file edits can run without approval.";
+    case "auto":
+      return "The provider reviews actions automatically and may ask before proceeding.";
+    case "auto-accept-edits":
+      return "File edits are approved automatically. Commands may still need approval.";
+    case "approval-required":
+      return "Expect approval requests for commands and file changes.";
+    case null:
+    case undefined:
+      return "T3 chooses the permissions for each new thread.";
+    default:
+      return "This mode comes from your configuration file.";
+  }
+}
+
 function launches(m: ConfModel): Item[] {
   const sec = "launches";
   const board = getAt(m.draft ?? undefined, ["board"]);
@@ -155,8 +173,8 @@ function launches(m: ConfModel): Item[] {
       : []),
     grid(
       select(sec, ["board", "runtimeMode"], {
-        label: "Runtime mode",
-        help: "Sets permissions for new Ticket and Ask threads. Saves with the board settings.",
+        label: "Launch permissions",
+        help: `For new Ticket and Ask threads. ${permissionHelp(m.shown(["board", "runtimeMode"]))} Change the mode, then use Save settings.`,
         options: [
           ["full-access", "Full access"],
           ["auto", "Auto"],

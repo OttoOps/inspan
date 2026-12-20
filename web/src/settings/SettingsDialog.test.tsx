@@ -94,7 +94,7 @@ async function openDialog(user: ReturnType<typeof userEvent.setup>, name = "Open
 }
 
 async function loaded() {
-  await screen.findByText(PATH);
+  await screen.findByTitle(PATH);
 }
 
 const feed = () => screen.getByLabelText("Activity feed") as HTMLInputElement;
@@ -342,7 +342,7 @@ describe("SettingsDialog modes", () => {
     expect(launches).toHaveFocus();
     expect(screen.getByText("Save each model separately. New choices apply on the next launch or question.")).toBeVisible();
     expect(screen.getByTestId("pickers")).toHaveAttribute("data-focus", "");
-    expect(screen.getByLabelText("Runtime mode")).toHaveValue("\u0001null");
+    expect(screen.getByLabelText("Launch permissions")).toHaveValue("\u0001null");
     expect(screen.queryByRole("button", { name: "Save settings" })).toBeNull();
     expect(settings).toHaveBeenCalledTimes(1);
     await user.click(screen.getByRole("button", { name: "Close" }));
@@ -350,6 +350,25 @@ describe("SettingsDialog modes", () => {
     expect(screen.getByRole("button", { name: "Open settings" })).toHaveFocus();
     await openDialog(user);
     await waitFor(() => expect(settings).toHaveBeenCalledTimes(2));
+  });
+
+  it("explains the selected permissions and saves them outside the model editors", async () => {
+    const user = userEvent.setup();
+    const { saveSettings } = renderDialog();
+    await openDialog(user);
+    await loaded();
+    const mode = screen.getByLabelText("Launch permissions");
+    expect(mode).toHaveAccessibleDescription(/T3 chooses the permissions/);
+    await user.selectOptions(mode, "full-access");
+    expect(mode).toHaveAccessibleDescription(/without approval/);
+    await user.selectOptions(mode, "auto");
+    expect(mode).toHaveAccessibleDescription(/reviews actions automatically/);
+    await user.selectOptions(mode, "approval-required");
+    expect(mode).toHaveAccessibleDescription(/Expect approval requests/);
+    expect(saveSettings).not.toHaveBeenCalled();
+    expect(screen.getByRole("status")).toHaveTextContent(/Unsaved changes.*Launch permissions/);
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    expect(saveSettings).toHaveBeenCalledWith({ revision: "r1", file: { board: { runtimeMode: "approval-required" } } });
   });
 
   it("opens on Launches with the asked picker focused", async () => {
@@ -546,6 +565,7 @@ describe("SettingsDialog navigation", () => {
     await user.click(screen.getByRole("option", { name: /Execution slots/ }));
     expect(screen.getByLabelText("Execution slots")).toHaveFocus();
     expect(screen.getByRole("tab", { name: "Board" })).toHaveAccessibleDescription("Unsaved changes");
+    expect(screen.getByRole("status")).toHaveTextContent(/Unsaved changes.*Board/);
     await user.type(search, "activity feed{Enter}");
     expect(feed()).toHaveFocus();
     expect(feed()).toHaveValue(42);

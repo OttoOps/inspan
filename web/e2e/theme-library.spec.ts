@@ -82,7 +82,9 @@ test("applies a theme from Settings and the picker shows it", async ({ page, isM
   await expect(dlg.getByRole("button", { name: "Apply Fjord" })).toBeDisabled();
   expect(themes.picks).toEqual([{ version: 1, theme: "fjord" }]);
   await dlg.getByRole("radio", { name: "Light" }).check();
-  await dlg.getByRole("button", { name: `Apply ${QUAY.name}` }).click();
+  const apply = dlg.getByRole("button", { name: `Apply to Light, ${QUAY.name}` });
+  await expect(apply).toHaveText("Apply to Light");
+  await apply.click();
   await expect(dlg.getByRole("status").filter({ hasText: `Light theme: ${QUAY.name}.` })).toBeVisible();
   await expect(row(dlg, "theme:quay-night")).toContainText("Current for light mode");
   await expect(row(dlg, "theme:fjord")).toContainText("Current for dark mode");

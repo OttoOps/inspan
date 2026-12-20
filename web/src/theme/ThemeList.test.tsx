@@ -152,12 +152,14 @@ describe("ThemeList", () => {
     const { user, picks } = setup({ light: "linen", dark: "linen" });
     await screen.findByRole("list", { name: "Your themes" });
     await user.click(screen.getByRole("radio", { name: "Dark" }));
-    await user.click(screen.getByRole("button", { name: "Apply Quay Night" }));
+    const apply = screen.getByRole("button", { name: "Apply to Dark, Quay Night" });
+    expect(apply).toHaveTextContent("Apply to Dark");
+    await user.click(apply);
     expect(await screen.findByRole("status")).toHaveTextContent("Dark theme: Quay Night.");
     expect(picks).toEqual([{ dark: "quay-night" }]);
-    expect(row("Quay Night")).toHaveTextContent("Current for dark mode");
-    expect(row("Linen")).toHaveTextContent("Current for light mode");
-    expect(screen.getByRole("button", { name: "Apply Quay Night" })).toBeDisabled();
+    expect(apply.closest("li")).toHaveTextContent("Current for dark mode");
+    expect(screen.getByRole("button", { name: "Apply to Dark, Linen" }).closest("li")).toHaveTextContent("Current for light mode");
+    expect(apply).toBeDisabled();
   });
 
   it("says so when a pick fails", async () => {

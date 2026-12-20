@@ -58,11 +58,11 @@ function Shell({ m, f, ids, help, group, onReset, children }: ShellProps) {
     <div className="conf-field" data-kind={f.kind}>
       <div className="conf-label">
         {group ? (
-          <span className="conf-name" id={ids.id + "-name"}>
+          <span className="conf-name" id={ids.id + "-name"} title={f.key}>
             {f.label}
           </span>
         ) : (
-          <label htmlFor={ids.id}>{f.label}</label>
+          <label htmlFor={ids.id} title={f.key}>{f.label}</label>
         )}
         {f.restart ? <span className="conf-restart">Needs restart</span> : null}
         {f.reset === false ? null : (

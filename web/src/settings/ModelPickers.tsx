@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ModelSlot } from "../api/board";
 import { useBoard, useBoardStore } from "../store/react";
 import {
@@ -24,6 +24,8 @@ import { stashTake, useAuthStash } from "./stash";
 import { LaunchOverrides } from "./LaunchOverrides";
 import { LineText, PickerFields } from "./PickerFields";
 import { SectionLinks } from "./SectionLinks";
+import { SectionSummary } from "./SectionSummary";
+import { isPhone, watchPhone } from "./phone";
 import "./models.css";
 
 export interface ModelPickersProps {
@@ -38,6 +40,7 @@ export interface ModelPickersProps {
 
 export function ModelPickers({ focus, opened = 0, askHeld, onAskSaving, onAskSaved, keep = false, full = true }: ModelPickersProps) {
   const store = useBoardStore();
+  const compact = useSyncExternalStore(watchPhone, isPhone);
   const snap = useBoard((s) => s.models);
   const [overlay, setOverlay] = useState<Overlay | null>(null);
   const [said, setSaid] = useState("");
@@ -80,20 +83,25 @@ export function ModelPickers({ focus, opened = 0, askHeld, onAskSaving, onAskSav
         {said}
       </p>
       {errs ? <p className="md-msg bad">{errs}</p> : null}
-      <SectionLinks
-        label="Jump to launch settings"
-        links={[
-          ["Ticket", '[data-picker="ticket"] h3'],
-          ["Worker", '[data-picker="worker"] h3'],
-          ["Ask", '[data-picker="ask"] h3'],
-          ...(full ? [["Launch permissions", '[data-conf="board.runtimeMode"]'] as const] : [["This browser", "#settings-browser-h"] as const, ["Themes", "#settings-themes-h"] as const]),
-        ]}
-      />
+      {(!compact || !full) && (
+        <SectionLinks
+          label="Jump to launch settings"
+          links={[
+            ...(!compact ? [
+              ["Ticket", '[data-picker="ticket"] h3'],
+              ["Worker", '[data-picker="worker"] h3'],
+              ["Ask", '[data-picker="ask"] h3'],
+            ] as const : []),
+            ...(full ? [["Launch permissions", '[data-conf="board.runtimeMode"]'] as const] : [["This browser", "#settings-browser-h"] as const, ["Themes", "#settings-themes-h"] as const]),
+          ]}
+        />
+      )}
       {full && <LaunchOverrides key={opened} container={overrides} data={data} keep={keep} applied={applied} />}
       {SLOTS.map((slot) => (
         <PickerSection
           key={slot}
           slot={slot}
+          compact={compact}
           data={data}
           revealOverrides={full && data?.launchOverrides ? revealOverrides : null}
           focus={focus === slot}
@@ -110,6 +118,7 @@ export function ModelPickers({ focus, opened = 0, askHeld, onAskSaving, onAskSav
 }
 
 interface SectionProps {
+  compact: boolean;
   slot: ModelSlot;
   data: ModelsData | null;
   revealOverrides: ((target?: string) => void) | null;
@@ -142,7 +151,7 @@ function restored(slot: ModelSlot, data: ModelsData | null): SectionState | null
   return { seen: data, form: data ? syncForm(data, slot, form, true) : form, dirty: true };
 }
 
-function PickerSection({ slot, data, revealOverrides, focus, opened, held, keep, applied, announce, onSaving, onSaved }: SectionProps) {
+function PickerSection({ slot, compact, data, revealOverrides, focus, opened, held, keep, applied, announce, onSaving, onSaved }: SectionProps) {
   const store = useBoardStore();
   const p = PICKERS[slot];
   const ids = useId();
@@ -167,6 +176,7 @@ function PickerSection({ slot, data, revealOverrides, focus, opened, held, keep,
   const { form } = cur;
   useAuthStash(`models:${slot}`, () => (keep && cur.dirty ? { form: cur.form } : null));
 
+  const fold = useRef<HTMLDetailsElement>(null);
   const modeNow = useRef(form.mode);
   modeNow.current = form.mode;
   useEffect(() => {
@@ -189,6 +199,13 @@ function PickerSection({ slot, data, revealOverrides, focus, opened, held, keep,
   const exceptions = !revealOverrides || slot === "ask" ? [] : data?.launchOverrides?.targets.filter((t) =>
     !t.missing && (t[slot].saved || (t.kind === "repo" && t[slot].checkedIn))
   ) ?? [];
+
+  useLayoutEffect(() => {
+    if (fold.current) fold.current.open = focus;
+  }, [compact, focus, opened]);
+  useLayoutEffect(() => {
+    if (fold.current && (cur.dirty || line?.bad || msg.tone === "bad")) fold.current.open = true;
+  }, [compact, cur.dirty, line?.bad, msg.tone]);
 
   async function save() {
     if (saveOff) return;
@@ -228,12 +245,14 @@ function PickerSection({ slot, data, revealOverrides, focus, opened, held, keep,
     }
   }
 
-  return (
-    <section className="md-sec" data-picker={slot} aria-labelledby={id("h")}>
-      <div className="md-sec-h">
-        <h3 id={id("h")} tabIndex={-1}>{p.title}</h3>
-        <p className="meta">{PURPOSE[slot]}</p>
-      </div>
+  const editor = (
+    <div className="md-editor">
+      {!compact && (
+        <div className="md-sec-h">
+          <h3 id={id("h")} tabIndex={-1}>{p.title}</h3>
+          <p className="meta">{PURPOSE[slot]}</p>
+        </div>
+      )}
       <PickerFields data={data} group={p.group} form={form} edit={edit} modeBtns={modeBtns} />
       {ovrs.length ? (
         <div className="md-ovr">
@@ -249,9 +268,9 @@ function PickerSection({ slot, data, revealOverrides, focus, opened, held, keep,
       ) : null}
       {held && <p className="meta" id="settings-ask-hold">Save or discard pending settings changes before saving the Ask model.</p>}
       <div className="md-acts">
-        {line && (
+        {line && (!compact || exceptions.length > 0) && (
           <span className={line.bad ? "md-cur bad" : "md-cur"}>
-            <span>{line.bad ? "Check model" : "Current"}</span> <span><LineText line={line} /></span>
+            {!compact && <><span>{line.bad ? "Check model" : "Current"}</span> <span><LineText line={line} /></span></>}
             {revealOverrides && exceptions.length > 0 && (
               <a
                 href="#launch-overrides"
@@ -278,6 +297,21 @@ function PickerSection({ slot, data, revealOverrides, focus, opened, held, keep,
       <span className={msg.tone ? `md-msg ${msg.tone}` : "md-msg"} aria-live="polite">
         {msg.text}
       </span>
+    </div>
+  );
+
+  return (
+    <section className="md-sec" data-picker={slot} aria-labelledby={id("h")}>
+      {compact ? (
+        <details className="md-fold" ref={fold}>
+          <SectionSummary id={id("h")} title={p.title} description={PURPOSE[slot]}>
+            {line && <span className={line.bad ? "bad" : undefined}><LineText line={line} /></span>}
+            {exceptions.length > 0 && <span className="meta">{exceptions.length === 1 ? "1 override" : `${exceptions.length} overrides`}</span>}
+            {busy ? <span className="md-msg">Saving…</span> : cur.dirty && <span className="md-pending">Unsaved</span>}
+          </SectionSummary>
+          {editor}
+        </details>
+      ) : editor}
     </section>
   );
 }
