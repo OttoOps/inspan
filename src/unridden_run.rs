@@ -2957,7 +2957,10 @@ mod tests {
     #[test]
     fn a_temporary_parent_is_trusted_only_when_no_other_user_can_rename_in_it_or_above_it() {
         use std::os::unix::fs::PermissionsExt;
-        let root = std::fs::canonicalize(tempfile::tempdir().unwrap().keep()).unwrap();
+        let private =
+            || tempfile::Builder::new().permissions(std::fs::Permissions::from_mode(0o700)).tempdir_in("/tmp").unwrap();
+        let parent = private();
+        let root = parent.path().canonicalize().unwrap();
         assert!(safe_parent(&root));
         let open = root.join("open");
         std::fs::create_dir(&open).unwrap();
@@ -2983,16 +2986,15 @@ mod tests {
             assert!(inherit.unwrap().success());
             let made = LaunchDir::create(&root, "launch").unwrap();
             assert!(no_acl(&made.path), "a launch folder keeps no ACL it inherited");
-            let far = std::fs::canonicalize(tempfile::Builder::new().tempdir_in("/tmp").unwrap().keep()).unwrap();
+            let other = private();
+            let far = other.path().canonicalize().unwrap();
             let moved = launch_dir_in(&root, 1, std::slice::from_ref(&far)).unwrap();
             assert!(moved.path.starts_with(&far), "an ACL on the Unridden folder moves the socket to a private one");
             let link = far.join("state");
             std::os::unix::fs::symlink(&root, &link).unwrap();
             let moved = launch_dir_in(&link, 2, std::slice::from_ref(&far)).unwrap();
             assert!(!moved.path.starts_with(&link), "an ACL behind a link to the Unridden folder counts too");
-            std::fs::remove_dir_all(&far).unwrap();
         }
-        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[cfg(unix)]
