@@ -387,11 +387,23 @@ async fn withdrawing_access_stops_an_ask_still_waiting_for_a_slot() {
 #[tokio::test]
 async fn an_ask_that_expired_in_the_sandbox_queue_never_reaches_the_provider() {
     let dir = tempfile::tempdir().unwrap();
-    let (h, mock) = with_mock(access(dir.path(), true, true), vec![ok(noul_answer())]).await;
-    let ask = json!({ "state": "s", "questions": { "q": { "type": "noul" } }, "timeoutMs": 1500 });
-    let result = h.app.wf.typesafe_sandbox_ask(json!([0, ask])).await;
-    assert_eq!(result["error"]["code"], "timeout");
+    let mut config = access(dir.path(), true, true);
+    config.typesafe.timeout_secs = 30;
+    let (h, mock) = with_mock(config, vec![ok(noul_answer())]).await;
+    let now = || jiff::Timestamp::now().as_millisecond();
+    let mut ask = json!({ "state": "s", "questions": { "private_question": { "type": "noul" } }, "timeoutMs": 1500 });
+    let expired = h.app.wf.typesafe_sandbox_ask(json!([now() - 2000, ask])).await;
+    assert_eq!(expired["error"]["code"], "timeout", "{expired}");
     assert_eq!(mock.requests(), 0);
+
+    ask["timeoutMs"] = json!(60_000);
+    let expired = h.app.wf.typesafe_sandbox_ask(json!([now() - 31_000, ask])).await;
+    assert_eq!(expired["error"]["code"], "timeout", "{expired}");
+    assert_eq!(mock.requests(), 0);
+
+    let fresh = h.app.wf.typesafe_sandbox_ask(json!([now(), ask])).await;
+    assert_eq!(fresh["answer"]["model"], "jev-1.16.0", "{fresh}");
+    assert_eq!(mock.requests(), 1);
 }
 
 #[tokio::test]

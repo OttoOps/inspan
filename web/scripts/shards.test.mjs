@@ -16,7 +16,7 @@ function cases(suites, path = []) {
   });
 }
 
-test("the four CI shards cover every desktop and phone case exactly once", (t) => {
+test("the four CI shards evenly split every desktop and phone case exactly once", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "board-shards-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   function list(...args) {
@@ -30,10 +30,12 @@ test("the four CI shards cover every desktop and phone case exactly once", (t) =
 
   const all = list();
   const shards = [1, 2, 3, 4].map((i) => list(`--shard=${i}/4`));
-  for (const shard of shards) {
-    const projects = new Set(shard.map((key) => JSON.parse(key)[0]));
-    assert.deepEqual(projects, new Set(["desktop", "phone"]));
-  }
+  const projects = new Set(all.map((key) => JSON.parse(key)[0]));
+  assert.deepEqual(projects, new Set(["desktop", "phone"]));
   assert.equal(new Set(all).size, all.length);
   assert.deepEqual(shards.flat().sort(), all.sort());
+  for (const project of projects) {
+    const counts = shards.map((shard) => shard.filter((key) => JSON.parse(key)[0] === project).length);
+    assert.ok(Math.min(...counts) > 0 && Math.max(...counts) - Math.min(...counts) <= 1, `${project} cases per shard: ${counts.join(", ")}`);
+  }
 });
