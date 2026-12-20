@@ -16,6 +16,8 @@ import {
   type Json,
 } from "./conf";
 import type { ConfModel } from "./model";
+import { SettingLink } from "./SectionLinks";
+import { Segmented } from "../theme/Segmented";
 import type { FieldSpec, Option } from "./sections";
 
 export const FieldErrors = createContext<ReadonlyMap<string, string>>(new Map());
@@ -85,6 +87,7 @@ function Shell({ m, f, ids, help, group, onReset, children }: ShellProps) {
       {help !== undefined ? (
         <p className="meta" id={ids.id + "-help"}>
           {help}
+          {f.related && <> <SettingLink {...f.related} /></>}
         </p>
       ) : null}
       {f.more && (
@@ -263,6 +266,27 @@ function SelectField({ m, f }: { m: ConfModel; f: Spec<"select"> }) {
   for (const v of [current, now]) {
     const cur = encode(v);
     if (!items.some((it) => it.value === cur)) items.unshift({ value: cur, label: cur + " (current value)" });
+  }
+  if (f.segmented && items.length === f.options.length && f.options.every(([value]) => value !== null)) {
+    const defaults = f.options.find(([v]) => v === preset);
+    const reset = () => {
+      m.focusKey(m.tab, f.key);
+      m.unset(f.path);
+    };
+    return (
+      <Shell m={m} f={{ ...f, presetText: defaults ? "Default" : undefined, resetLabel: defaults ? `Reset ${f.label} to ${defaults[1]}` : undefined }} ids={ids} help={f.help} group onReset={reset}>
+        <div className="conf-choices" data-conf={f.key} data-uid={f.uid}>
+          <Segmented
+            legend={f.label}
+            describedBy={ids.described}
+            invalid={err ? true : undefined}
+            value={encode(now)}
+            options={f.options.map(([value, label]) => ({ value: encode(value), label }))}
+            onChange={(choice) => m.commit(f.path, choice, f.preset)}
+          />
+        </div>
+      </Shell>
+    );
   }
   const reset = () => {
     m.unset(f.path);

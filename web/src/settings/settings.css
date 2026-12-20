@@ -53,12 +53,12 @@
 .conf-body textarea { display: block; }
 .conf-body :is(input[type="text"], textarea):focus, .conf-add input[type="text"]:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: var(--accent); }
 .conf-body :is(input, textarea)::placeholder { color: var(--fg-3); opacity: 1; }
-.conf-body select, .conf-nav select {
+.conf-body select {
   width: 100%; min-width: 0; height: 32px; background: var(--bg); color: var(--fg);
   border: 1px solid var(--border-strong); border-radius: var(--r-md); padding: 0 8px;
   font-size: 13px; line-height: 18px;
 }
-.conf-body select:focus, .conf-nav select:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: var(--accent); }
+.conf-body select:focus, #settings-section:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; border-color: var(--accent); }
 
 .conf-notes { flex: none; max-height: 30%; overflow-y: auto; }
 .conf-notes:empty { display: none; }
@@ -71,10 +71,10 @@
 .conf-note.bad strong { color: var(--fail); }
 .conf-note.wait strong { color: var(--need); }
 .conf-note .linkish { color: var(--fg); text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
-.conf-panels { position: relative; min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-xl) 32px 32px; }
+.conf-panels { background: var(--surface-receded); position: relative; min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-xl) 32px 32px; }
 .conf-panel { display: grid; gap: var(--sp-md); min-width: 0; grid-template-columns: minmax(0, 1fr); container-type: inline-size; }
 .conf-panel h3 { font-size: 16px; line-height: 20px; font-weight: 600; }
-.conf-panel .conf-title { font: 650 21px/26px var(--sans); letter-spacing: -0.02em; }
+.conf-panel .conf-title { font: 650 23px/29px var(--sans); letter-spacing: -0.02em; }
 .conf-panel h4 { font-size: 14px; line-height: 20px; font-weight: 600; margin: 0; overflow-wrap: anywhere; }
 .conf-body:empty { display: none; }
 .conf-body { display: grid; gap: var(--sp-lg); min-width: 0; }
@@ -161,7 +161,7 @@ details[open] > .conf-summary [role="heading"] { color: var(--accent); }
 .conf-rows [data-kind="toggle"] .conf-input { align-self: start; }
 .conf-rows [data-kind="number"] .conf-input { max-width: 204px; }
 .conf-rows [data-kind="number"] .conf-unit { min-width: 68px; }
-.conf-group:has(> .conf-rows) { gap: var(--sp-sm); padding-top: var(--sp-lg); }
+.conf-group:has(> .conf-rows) { gap: var(--sp-sm); padding-top: 0; border: none; }
 .conf-panel .conf-group:has(> .conf-rows) > h4 { font-size: 16px; }
 #conf-panel-launches .conf-body { border-top: 1px solid var(--border); padding-top: var(--sp-md); }
 @container (min-width: 540px) {
@@ -230,4 +230,55 @@ details[open] > .conf-summary [role="heading"] { color: var(--accent); }
   .settings-dlg .conf-field textarea { font-size: 16px; line-height: 20px; }
   .conf-check, .settings-dlg .conf-details > summary { min-height: 40px; }
   .conf-details summary { padding-top: var(--sp-md); }
+}
+
+.conf-body > .conf-rows, .conf-group > .conf-rows, .conf-fold {
+  border-radius: 10px; border: 1px solid var(--border); padding: 8px 16px;
+  background: var(--surface); min-width: 0;
+}
+.conf-fold { padding-block: 0; }
+.conf-fold:has(+ .conf-fold) { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.conf-fold + .conf-fold {
+  margin-top: calc(-1 * var(--sp-lg)); border-top: 0;
+  border-top-left-radius: 0; border-top-right-radius: 0;
+}
+.conf-fold .conf-summary { padding: 12px 0; min-height: 58px; }
+.conf-fold .conf-summary-value { font-size: 14px; line-height: 20px; color: var(--fg-2); }
+.conf-fold .conf-flag { margin: 0; }
+.conf-fold-body {
+  display: grid; gap: 12px; padding: 12px 0 14px; min-width: 0;
+  border-top: 1px solid var(--border);
+}
+.conf-edited { font-size: 13px; font-weight: 600; color: var(--need); }
+.conf-rows > .conf-field > .conf-label :is(label, .conf-name) { font-size: 15px; font-weight: 550; }
+.conf-rows > .conf-field > .meta { font-size: 14px; line-height: 20px; }
+.conf-rows .conf-label .linkish { font-size: 13px; min-width: 44px; }
+.conf-choices { width: 100%; min-width: 0; }
+.conf-choices .seg-legend { position: absolute; clip-path: inset(50%); height: 1px; width: 1px; overflow: hidden; }
+.conf-choices .seg-row { background: var(--bg); border-color: var(--border); border-radius: 9px; padding: 3px; }
+.conf-choices .seg-opt {
+  height: auto; min-height: 34px; border-radius: 6px; font: 500 14px/18px var(--sans);
+  padding: 4px; white-space: normal; text-align: center;
+}
+.conf-choices .seg-opt > span { overflow-wrap: anywhere; }
+.conf-choices .seg-opt:has(:checked) {
+  color: var(--accent); background: var(--accent-soft); border-color: var(--accent); font-weight: 650;
+}
+@container (max-width: 539px) {
+  .conf-body > .conf-rows, .conf-group > .conf-rows, .conf-fold { padding-inline: 12px; }
+  .conf-fold .conf-summary { row-gap: 2px; }
+  .conf-fold .conf-summary-name [role="heading"], .conf-rows > .conf-field > .conf-label :is(label, .conf-name) {
+    font-size: 16px; line-height: 22px; font-weight: 550;
+  }
+  .conf-choices .seg-opt { min-height: 40px; }
+  .conf-rows > .conf-field:has(.conf-choices) > .meta { grid-row: 3; }
+  .conf-rows > .conf-field:has(.conf-choices) > .conf-input { grid-row: 2; }
+}
+@container (min-width: 316px) and (max-width: 539px) {
+  .conf-rows > .conf-field[data-kind="number"] { grid-template-columns: minmax(0,1fr) auto; gap: 4px 8px; }
+  .conf-rows > [data-kind="number"] > .conf-label { align-self: center; }
+  .conf-rows > [data-kind="number"] > .conf-input { grid-column: 2; grid-row: 1; margin: 0; }
+  .conf-rows > [data-kind="number"] > .conf-input input { width: 78px; }
+  .conf-rows > [data-kind="number"] > .conf-input .conf-unit { min-width: 53px; }
+  .conf-rows > [data-kind="number"] > :is(.meta, .conf-details) { grid-column: 1 / -1; }
 }

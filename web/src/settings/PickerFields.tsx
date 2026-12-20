@@ -1,3 +1,5 @@
+import { SettingLink } from "./SectionLinks";
+import { SHORTCUTS } from "./search";
 import { useId, type RefObject } from "react";
 import {
   effortChoice,
@@ -72,7 +74,12 @@ export function PickerFields({ data, group, form, edit, modeBtns }: Props) {
       </div>
       <div className="md-fields" hidden={form.mode !== "pool"}>
         <Field id={id("pool")} label="Pool" choice={pools} value={form.pool} onChange={(v) => edit((f) => ({ ...f, pool: v }))} />
-        <p className="meta">{data ? poolInfo(data, form.pool) : ""}</p>
+        <p className="meta">
+          {data ? poolInfo(data, form.pool) : ""}{" "}
+          {data && (pools.disabled
+            ? <SettingLink label="Create a pool" to={SHORTCUTS.pool} />
+            : <SettingLink label="Manage pools" to={{ sec: "pools", label: "Model pools" }} />)}
+        </p>
       </div>
     </>
   );

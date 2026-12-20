@@ -128,7 +128,12 @@ test("unsaved Settings edits come back after a refused save and Try again", asyn
   const dlg = page.getByRole("dialog", { name: "Settings" });
   if (isMobile) await dlg.getByRole("button", { name: /^Board defaults/ }).click();
   else await dlg.getByRole("tab", { name: "Board", exact: true }).click();
-  await expect(dlg.getByText(settings.path, { exact: true })).toBeVisible();
+  if (isMobile) {
+    const section = dlg.getByRole("combobox", { name: "Settings section" });
+    await section.selectOption("json");
+    await expect(dlg.getByText(settings.path, { exact: true })).toBeVisible();
+    await section.selectOption("board");
+  } else await expect(dlg.getByText(settings.path, { exact: true })).toBeVisible();
   await dlg.getByRole("spinbutton", { name: "Activity feed" }).fill("120");
   await dlg.getByRole("button", { name: "Save settings" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Tailscale sign-in required" })).toBeVisible();

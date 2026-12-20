@@ -5,6 +5,7 @@ import { SKIN_WORD } from "../theme/prefs";
 import { CONF_GROUPS, errorWords, getAt, isObj, type Section } from "./conf";
 import type { ConfModel } from "./model";
 import { SLOTS } from "./models";
+import { flowLimits } from "./sections";
 import { PANEL_TITLES, SHORTCUTS, type Destination } from "./search";
 import { ICONS } from "./SettingsNav";
 import "./home.css";
@@ -20,13 +21,9 @@ interface Props {
 
 function queueLabel(m: ConfModel) {
   if (!m.draft) return "Launch rules and limits";
-  const max = getAt(m.draft, ["flow", "maxTickets"]);
-  if (m.flowLimitProblems().length || m.bad.has("flow.maxTickets") || m.bad.has("maxActiveWork") || m.bad.has("maxTicketsTotal")) {
-    return "Check queue limits";
-  }
+  const { max, mode, invalid } = flowLimits(m);
+  if (invalid) return "Check queue limits";
   if (max == null) return "Off";
-  if (typeof max !== "number" || !Number.isInteger(max) || max < 1) return "Check queue limits";
-  const mode = m.shown(["flow", "launch"], "ask");
   const action = mode === "auto" ? "Automatic" : mode === "off" ? "No launches" : mode === "ask" ? "Ask before launch" : "Check launch mode";
   return `${action} · ${max} ticket${max === 1 ? "" : "s"}`;
 }

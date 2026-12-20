@@ -11,6 +11,8 @@ export interface SegmentOption<T extends string> {
 
 export interface SegmentedProps<T extends string> {
   legend: string;
+  describedBy?: string;
+  invalid?: boolean;
   options: readonly SegmentOption<T>[];
   value: T;
   onChange: (value: T) => void;
@@ -18,10 +20,10 @@ export interface SegmentedProps<T extends string> {
   id?: string;
 }
 
-export function Segmented<T extends string>({ legend, options, value, onChange, className, id }: SegmentedProps<T>) {
+export function Segmented<T extends string>({ legend, options, value, onChange, className, id, describedBy, invalid }: SegmentedProps<T>) {
   const name = useId();
   return (
-    <fieldset className={`seg${className ? ` ${className}` : ""}`}>
+    <fieldset aria-describedby={describedBy} aria-invalid={invalid} className={`seg${className ? ` ${className}` : ""}`}>
       <legend className="seg-legend">{legend}</legend>
       <span className="seg-row">
         {options.map((o) => (

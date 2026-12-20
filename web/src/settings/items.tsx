@@ -1,8 +1,11 @@
+import { useContext, useId } from "react";
+import { getAt, sameJson } from "./conf";
 import type { ConfModel } from "./model";
-import { Effective, Field, Slot } from "./fields";
+import { Effective, Field, FieldErrors, Slot } from "./fields";
 import { SectionLinks } from "./SectionLinks";
+import { SectionSummary } from "./SectionSummary";
 import { AddMember, Members, NewPool, PoolCard, PoolsHead, RenameForm } from "./pools";
-import type { Item } from "./sections";
+import { collectFields, type Item } from "./sections";
 
 function itemKey(it: Item, i: number): string {
   switch (it.t) {
@@ -12,9 +15,31 @@ function itemKey(it: Item, i: number): string {
       return it.uid;
     case "pool":
       return "pool:" + it.name;
+    case "fold":
+      return "fold:" + it.head;
     default:
       return `${it.t}:${i}`;
   }
+}
+
+function Fold({ m, it }: { m: ConfModel; it: Extract<Item, { t: "fold" }> }) {
+  const id = useId();
+  const errors = useContext(FieldErrors);
+  const fields = collectFields(m.tab, it.items);
+  const invalid = fields.some((f) => errors.has(f.uid));
+  const changed = fields.some(({ spec, key }) => m.bad.has(key) || (spec &&
+    !sameJson(getAt(m.base ?? undefined, spec.path), getAt(m.draft ?? undefined, spec.path))));
+  return (
+    <details className="conf-fold" open={it.expanded}>
+      <SectionSummary id={id} title={it.head} description="">
+        {invalid ? <span className="conf-flag">Needs attention</span> : <bdi>{it.summary}</bdi>}
+        {changed && <span className="conf-edited">Unsaved</span>}
+      </SectionSummary>
+      <div className="conf-fold-body">
+        <Items m={m} items={it.items} />
+      </div>
+    </details>
+  );
 }
 
 export function Items({ m, items }: { m: ConfModel; items: readonly Item[] }) {
@@ -45,6 +70,8 @@ function ItemView({ m, it }: { m: ConfModel; it: Item }) {
           <Items m={m} items={it.items} />
         </div>
       );
+    case "fold":
+      return <Fold it={it} m={m} />;
     case "group":
       return (
         <div className="conf-group">

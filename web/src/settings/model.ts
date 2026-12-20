@@ -35,7 +35,7 @@ import {
   type Problem,
   type Section,
 } from "./conf";
-import { buildSection, collectFields, type Item } from "./sections";
+import { buildSection, collectFields, type Item, type SectionField } from "./sections";
 import { applyEdits, confStash, editClashes, type ConfStash } from "./stash";
 
 export interface ProviderModel {
@@ -303,7 +303,7 @@ export class ConfModel {
     return new Map(SECTION_IDS.map((sec) => [sec, buildSection(this, sec)]));
   }
 
-  fields(): FieldRef[] {
+  fields(): SectionField[] {
     return [...this.sections()].flatMap(([sec, items]) => collectFields(sec, items));
   }
 
@@ -314,13 +314,26 @@ export class ConfModel {
     });
     const mode = this.shown(["flow", "launch"]);
     if ((mode === "auto" || mode === "ask") && this.shown(["flow", "maxTickets"]) == null && !this.bad.has("flow.maxTickets")) {
-      problems.push({ field: "flow.maxTickets", message: "Set Max open tickets to use this launch mode, or choose Off." });
+      problems.push({ field: "flow.maxTickets", message: "Set a Flow ticket limit to use this launch mode, or choose Off." });
     }
     return problems;
   }
 
-  problems(): Problem[] {
-    const local = this.flowLimitProblems().filter((problem) => !this.errors.some((e) => e.field === problem.field));
+  private localProblems(fields: readonly SectionField[]): Problem[] {
+    const limits: Problem[] = [];
+    for (const { spec, key } of fields) {
+      if (spec?.kind !== "number" || spec.step === "any" || this.bad.has(key)) continue;
+      const n = getAt(this.draft ?? undefined, spec.path);
+      if (typeof n !== "number" || n === getAt(this.base ?? undefined, spec.path)) continue;
+      if (!Number.isInteger(n)) limits.push({ field: key, message: "Enter a whole number." });
+      else if (spec.min !== undefined && n < spec.min) limits.push({ field: key, message: `Enter ${spec.min} or more.` });
+      else if (spec.max !== undefined && n > spec.max) limits.push({ field: key, message: `Enter ${spec.max} or less.` });
+    }
+    return [...limits, ...this.flowLimitProblems().filter((p) => !limits.some((l) => l.field === p.field))];
+  }
+
+  problems(fields: readonly SectionField[] = this.fields()): Problem[] {
+    const local = this.localProblems(fields).filter((problem) => !this.errors.some((e) => e.field === problem.field));
     return [...[...this.bad].map(([field, { message }]) => ({ field, message })), ...this.errors, ...local];
   }
 
@@ -722,7 +735,7 @@ export class ConfModel {
   async save(): Promise<void> {
     if (this.bad.size) return this.goTo(this.bad.has("") ? "" : ([...this.bad.keys()][0] as string));
     if (!this.canSave() || !this.draft) return;
-    const [over] = this.flowLimitProblems();
+    const [over] = this.localProblems(this.fields());
     if (over) {
       this.said = "Not saved.";
       this.alert("Not saved. " + over.message);

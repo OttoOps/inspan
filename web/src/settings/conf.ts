@@ -232,9 +232,9 @@ export function overCap(num: (path: Path) => number | null): Problem[] {
     out.push({ field: "maxActiveWork", message: `Execution slots (${act}) must not exceed the ticket cap (${cap}). Lower them or raise the ticket cap.` });
   }
   if (max !== null && cap !== null && max > cap) {
-    out.push({ field: "flow.maxTickets", message: `Max open tickets (${max}) must not exceed the ticket cap (${cap}). Lower it or raise the ticket cap.` });
+    out.push({ field: "flow.maxTickets", message: `Flow ticket limit (${max}) must not exceed the ticket cap (${cap}). Lower it or raise the ticket cap.` });
   } else if (max !== null && act !== null && max > act) {
-    out.push({ field: "flow.maxTickets", message: `Max open tickets (${max}) must not exceed the execution slots (${act}). Lower it or raise the execution slots.` });
+    out.push({ field: "flow.maxTickets", message: `Flow ticket limit (${max}) must not exceed the execution slots (${act}). Lower it or raise the execution slots.` });
   }
   return out;
 }
