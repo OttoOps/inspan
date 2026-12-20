@@ -1760,9 +1760,11 @@ async fn cpu_repair_refuses_a_replacement_that_exceeds_the_worker_limit() {
     let runtimes = f.runtimes();
     *f.host.gpus.lock().unwrap() = None;
     *f.host.worker_limit.lock().unwrap() = Some(2 * GIB + 250_000);
+    std::fs::write(f.large_file(), &f.large).unwrap();
     let job = f.install("large").await;
     assert_eq!(job.stage, JobStage::Failed, "{job:?}");
     assert!(job.error.unwrap().contains("MemoryMax"));
+    assert_eq!(std::fs::read(f.large_file()).unwrap(), f.large);
     assert_eq!(f.record(), before);
     assert_eq!(f.runtimes(), runtimes);
     assert_eq!(f.install("small").await.stage, JobStage::Done);
@@ -2027,10 +2029,12 @@ async fn a_quant_the_host_no_longer_runs_is_not_made_active_or_started() {
     on_blackwell(&f);
     f.manager.activate("duo").await.unwrap();
     let on_cpu = inspan::unridden_run::UnriddenRunConfig { device: "cpu".into(), ..Default::default() };
+    set_device(&f, "cpu").await;
     let worker = f.manager.start_worker(&on_cpu).await;
     let why = worker.reason.unwrap_or_default();
     assert_eq!(worker.state, inspan::unridden_run::WorkerState::Unavailable, "{why}");
     assert!(why.contains("Duo NVFP4 needs") && why.contains("run on the CPU"), "{why}");
+    set_device(&f, "auto").await;
     *f.host.gpus.lock().unwrap() = Some(vec![gpu(0, (8, 9))]);
     let worker = f.manager.start_worker(&inspan::unridden_run::UnriddenRunConfig::default()).await;
     let why = worker.reason.unwrap_or_default();

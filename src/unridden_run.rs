@@ -602,6 +602,13 @@ impl Runtime {
         self.ops.lock().await
     }
 
+    pub(crate) async fn reconcile_install(&self, spec: &LaunchSpec) {
+        let (phase, current) = self.snapshot();
+        if matches!(phase, Phase::Failed(_)) || current.is_some_and(|p| !runs(spec, &p)) {
+            self.stop_current(Phase::Idle).await;
+        }
+    }
+
     /// A second descriptor for the running worker's lease, which keeps the folder locked for as long as the caller
     /// holds it, even if the worker exits meanwhile.
     pub(crate) fn lease(&self) -> Option<std::fs::File> {
@@ -815,11 +822,10 @@ impl Manager {
                 self.runtime().set(|s| s.phase = Phase::Stopped);
                 return;
             }
-            let before = self.device();
             let result = self.spawn_worker(&cfg).await;
             let conflict = match &result {
                 Spawned::Changed => true,
-                Spawned::Refused(_) => before != self.device(),
+                Spawned::Refused(_) => self.live_config().is_some_and(|c| c.decisions.unridden.device != cfg.device),
                 _ => false,
             };
             if !conflict {

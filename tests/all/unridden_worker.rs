@@ -246,6 +246,7 @@ async fn the_metal_worker_runs_on_the_gpu_and_its_first_start_compile_stays_outs
 
     let nvidia = UnriddenRunConfig { device: "GPU-aaaa-1111".into(), ..Default::default() };
     let l = Local::mac(UnriddenRunConfig::default()).await;
+    crate::unridden::set_device(&l.f, &nvidia.device).await;
     l.f.manager.start_worker(&nvidia).await;
     let view = until(&l.f, WorkerState::Unavailable).await;
     assert!(view.reason.unwrap().contains("only Linux"));
@@ -368,6 +369,52 @@ async fn model_switch_recovers_when_the_device_changes_during_discovery() {
     assert_eq!(worker.model.as_deref(), Some("large"));
     assert_eq!(worker.device.as_deref(), Some("cpu"));
     assert_eq!(lines(&b.f, "launches.jsonl").len(), 2);
+}
+
+#[tokio::test]
+async fn a_stale_device_refusal_cannot_latch_a_failure_before_discovery() {
+    let f = crate::unridden::mixed_gpus("GPU-1").await;
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    link_fake(&f);
+    crate::unridden::set_device(&f, "auto").await;
+    let stale = f.h.app.wf.unridden_run_config();
+    *f.host.gpus.lock().unwrap() = None;
+    crate::unridden::set_device(&f, "cpu").await;
+    let worker = f.manager.start_worker(&stale).await;
+    assert_ne!(worker.state, WorkerState::Unavailable, "{worker:?}");
+    let ready = until(&f, WorkerState::Ready).await;
+    f.manager.shutdown_worker().await;
+    assert_eq!(ready.device.as_deref(), Some("cpu"));
+    assert_eq!(lines(&f, "launches.jsonl").len(), 1);
+}
+
+#[tokio::test]
+async fn repair_clears_an_obsolete_launch_failure_but_preserves_an_explicit_stop() {
+    for stop in [false, true] {
+        let f = crate::unridden::mixed_gpus("GPU-1").await;
+        assert_eq!(f.install("duo").await.stage, JobStage::Done);
+        assert_eq!(f.install("small").await.stage, JobStage::Done);
+        link_fake(&f);
+        crate::unridden::set_device(&f, "auto").await;
+        *f.host.gpus.lock().unwrap() = None;
+        let worker = f.manager.start_worker(&f.h.app.wf.unridden_run_config()).await;
+        assert_eq!(worker.state, WorkerState::Unavailable);
+        if stop {
+            f.manager.stop_worker().await;
+        }
+        f.host.set(|p| p.compute = Some((8, 9)));
+        *f.host.gpus.lock().unwrap() = Some(vec![inspan::unridden_run::Gpu {
+            index: 0,
+            uuid: "GPU-0".into(),
+            compute: Some((8, 9)),
+            name: "Ada".into(),
+        }]);
+        assert_eq!(f.install("small").await.stage, JobStage::Done);
+        let repaired = f.manager.worker();
+        assert_eq!(repaired.model.as_deref(), Some("small"));
+        assert_eq!(repaired.state, if stop { WorkerState::Stopped } else { WorkerState::Installed }, "{repaired:?}");
+        assert!(lines(&f, "launches.jsonl").is_empty());
+    }
 }
 
 #[tokio::test]
@@ -523,6 +570,7 @@ async fn the_launcher_prefix_runs_the_worker_and_a_gpu_the_cpu_build_cannot_use_
 
     let gpu = UnriddenRunConfig { device: "1".into(), ..Default::default() };
     let l = Local::new(UnriddenRunConfig::default()).await;
+    crate::unridden::set_device(&l.f, &gpu.device).await;
     l.f.manager.start_worker(&gpu).await;
     let view = until(&l.f, WorkerState::Unavailable).await;
     assert!(view.reason.unwrap().contains("CPU build"));
