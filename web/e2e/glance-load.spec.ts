@@ -13,6 +13,7 @@ const DUES: DueCount[] = [0, 1, 6];
 const THEMES = ["dark", "light"] as const;
 
 let violations: (() => Promise<string[]>) | null = null;
+const FULL_MESSAGE = "The sync tests passed on the release branch, so this merge can land.";
 
 test.beforeEach(async ({ page }) => {
   await pinFonts(page);
@@ -42,7 +43,8 @@ async function open(page: Page, { size = LAPTOP, zoom = 100, due = 0, theme = "d
   const layouts = new FakeLayouts(saved);
   await serveBoard(page, board, layouts);
   await page.route(/\/api\/flow$/, (route) => route.fulfill({ status: 200, json: loadFlow() }));
-  await page.route(/\/api\/(message|cards)\/[^/]+$/, (route) => route.fulfill({ status: 200, json: { body: "Checks are **green**.", message: "" } }));
+  await page.route(/\/api\/msg\/[^/]+$/, (route) => route.fulfill({ status: 200, json: { body: FULL_MESSAGE } }));
+  await page.route(/\/api\/cards\/[^/]+\/context$/, (route) => route.fulfill({ status: 200, json: {} }));
   await serveLayouts(page, layouts);
   let rev = 1;
   const emit = await liveStream(page, board);
@@ -96,8 +98,26 @@ async function noEmptyFooters(page: Page) {
 }
 
 async function inferenceOff(page: Page) {
-  await expect(ini(page).locator(".ini-g-wait, .ini-g-phase")).toHaveCount(0);
+  await expect(ini(page).locator(".ini-g-wait[data-inferred], .ini-g-phase")).toHaveCount(0);
   await expect(ini(page)).not.toContainText("Likely");
+  await expect(effort(page, "track:billing").locator('.ini-g-wait[data-wait="ci"]')).toContainText("Waiting for CI");
+}
+
+async function readable(l: Locator, what: string, theme: string) {
+  await whole(l, what);
+  expect(await contrast(l), `${theme} ${what}`).toBeGreaterThanOrEqual(4.5);
+}
+
+async function unobscured(row: Locator) {
+  return row.evaluate((el) => {
+    const body = el.closest(".pane-body")!.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    const top = Math.max(r.top, body.top);
+    const bottom = Math.min(r.bottom, body.bottom);
+    if (bottom - top < 8) return false;
+    const hit = document.elementFromPoint(r.left + 24, (top + bottom) / 2);
+    return !!hit && el.contains(hit);
+  });
 }
 
 async function whole(l: Locator, what: string) {
@@ -157,8 +177,10 @@ test.describe("Glance under a realistic load at desktop sizes", () => {
           await whole(line(page), "the decision line");
           if (due) {
             await expect(tiles(page)).toHaveCount(1);
-            await whole(tiles(page).first().locator(".nc-target"), "the top ask's target");
-            for (const answer of await tiles(page).first().getByRole("button", { name: /, reply to c\d+ / }).all()) await whole(answer, "each answer of the top ask");
+            await readable(tiles(page).first().locator(".nc-target"), "the top ask's target", theme);
+            const answers = tiles(page).first().getByRole("button", { name: /, reply to c\d+ / });
+            await expect(answers).toHaveCount(2);
+            for (const answer of await answers.all()) await readable(answer, "each answer of the top ask", theme);
           }
           await whole(moveHead(page), "the last hour");
           await whole(ini(page).locator(".ini-inv-pin"), "the Needs investigation heading");
@@ -225,7 +247,50 @@ test.describe("Glance under a realistic load at desktop sizes", () => {
     await expect(asks.nth(1)).toContainText(/Snoozed, wakes in (2h 5\dm|3h 0m)/);
     await page.keyboard.press("Escape");
     await tiles(page).first().getByRole("button", { name: "Open full message" }).click();
-    await expect(page.getByRole("dialog")).toContainText("Checks are green.");
+    await expect(page.getByRole("dialog")).toContainText(FULL_MESSAGE);
+  });
+
+  test("a first ask that arrives while the pointer rests on an initiative is named in the line, and nothing in Initiatives moves", async ({ page }) => {
+    const { emit } = await open(page, { due: 0 });
+    const go = effort(page, "run-sync").locator(".ini-go");
+    await go.hover();
+    const box = await still(go);
+    await emit(loadBoard(asksFor(0, [URGENT])));
+    await expect(line(page)).toContainText("1 due");
+    const jump = line(page).getByRole("button", { name: /^Go to / });
+    await whole(jump, "the new ask's target in the line");
+    await expect(jump).toContainText("acme/console#991");
+    expect(await go.boundingBox()).toEqual(box);
+    await jump.click();
+    await expect(tiles(page).first()).toHaveAttribute("data-card", "c9");
+    await whole(tiles(page).first().locator(".nc-target"), "the new ask's target once the pointer moves to it");
+    await expect(jump).toHaveCount(0);
+  });
+
+  test("from the keyboard, the line's name for a first ask brings it into view while the pointer still rests on an initiative", async ({ page }) => {
+    const { emit } = await open(page, { due: 0 });
+    const go = effort(page, "run-sync").locator(".ini-go");
+    await go.hover();
+    const box = await still(go);
+    await emit(loadBoard(asksFor(0, [URGENT])));
+    const jump = line(page).getByRole("button", { name: /^Go to / });
+    await jump.focus();
+    await page.keyboard.press("Enter");
+    await expect(tiles(page).first()).toBeFocused();
+    await whole(tiles(page).first().locator(".nc-target"), "the new ask's target");
+    expect(await go.boundingBox()).toEqual(box);
+  });
+
+  test("the two snoozes on one initiative wake apart, each into the due count", async ({ page }) => {
+    await page.clock.install();
+    await open(page, { due: 1 });
+    await expect(line(page).getByRole("button", { name: "2 snoozed" })).toBeVisible();
+    await page.clock.fastForward("46:00");
+    await expect(line(page)).toContainText("2 due");
+    await expect(line(page).getByRole("button", { name: "1 snoozed" })).toBeVisible();
+    await page.clock.fastForward("02:15:00");
+    await expect(line(page)).toContainText("3 due");
+    await expect(line(page).getByRole("button", { name: /snoozed$/ })).toHaveCount(0);
   });
 
   test("a newly urgent request arrives while a row's details are open and while the pointer rests on an answer, and nothing moves under either", async ({ page }) => {
@@ -270,7 +335,8 @@ test.describe("Glance under a realistic load at desktop sizes", () => {
 
   test("offline, Glance says so rather than nothing due, holds the answers and still opens every detail", async ({ page }) => {
     await open(page, { due: 1 });
-    await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+    await expect.poll(() => page.evaluate(() => performance.getEntriesByType("resource").some((e) => /\/inspector-[^/]+\.js$/.test(e.name))), "the details load while online").toBe(true);
+    await page.context().setOffline(true);
     await expect(line(page)).toContainText("Board offline");
     await expect(line(page)).not.toContainText("Nothing needs you now");
     await expect(tiles(page).first().getByRole("button", { name: /^merge, reply to/ })).toHaveAttribute("aria-disabled", "true");
@@ -350,16 +416,20 @@ test.describe("Glance under a realistic load at desktop sizes", () => {
   });
 
   for (const zoom of [125, 150, 200]) {
+    test.describe(`at ${zoom}% browser zoom`, () => {
+    test.use({ deviceScaleFactor: zoom / 100 });
     test(`at ${zoom}% zoom of 1280 by 800 the top ask, the stall and full details stay in reach with no sideways scroll`, async ({ page }) => {
       await open(page, { zoom, due: 1 });
+      expect(await page.evaluate(() => [window.innerWidth, window.devicePixelRatio])).toEqual([Math.round(128000 / zoom), zoom / 100]);
       const phone = zoom === 200;
+      await whole(tiles(page).first().locator(".nc-target"), "the top ask's target");
+      await whole(tiles(page).first().getByRole("button", { name: /^merge, reply to/ }), "the top ask's first answer");
       if (phone) {
         await expect(line(page)).toHaveCount(0);
+        await whole(tiles(page).first().getByRole("button", { name: /^hold, reply to/ }), "the top ask's second answer");
         await page.getByRole("tab", { name: /^Initiatives/ }).click();
       } else {
         await glanceReads(page, 1);
-        await whole(tiles(page).first().locator(".nc-target"), "the top ask's target");
-        await whole(tiles(page).first().getByRole("button", { name: /^merge, reply to/ }), "the top ask's first answer");
         await shoot(page, `after-glance-1280x800-zoom-${zoom}`);
       }
       const inv = ini(page).locator(".ini-inv-row[data-inv]");
@@ -375,12 +445,14 @@ test.describe("Glance under a realistic load at desktop sizes", () => {
         await page.keyboard.press("j");
         await expect(stall).toBeFocused();
         if (zoom <= 125) await expect.poll(() => shownIn(stall), "the stall row shows whole in Initiatives once the keyboard reaches it").toBe(true);
+        await expect.poll(() => unobscured(stall), "the focused stall row is not hidden under the heading").toBe(true);
         await page.keyboard.press("Enter");
       }
       await noSideways(page);
       await expect(drawer(page).getByRole("heading", { level: 2 })).toContainText(/Docs refresh|jobs#50/);
       await noSideways(page);
       await page.keyboard.press("Escape");
+    });
     });
   }
 
@@ -418,6 +490,7 @@ test.describe("Glance under a realistic load at desktop sizes", () => {
     test.setTimeout(0);
     const due = Number(DEMO) as DueCount;
     await open(page, { due: DUES.includes(due) ? due : 1 });
+    violations = null;
     await page.waitForEvent("close", { timeout: 0 }).catch(() => undefined);
   });
 });
@@ -436,6 +509,12 @@ test.describe("the phone keeps Stacked Dispatch under the same load", () => {
           await expect(page.locator("[role=tabpanel][data-pane]")).toHaveAttribute("data-pane", id);
           const first = pane(page, id).locator("[data-fit-row]:not([data-fit-row=head]), .nc-list > .nc-item, .all-clear, .nc-none").first();
           await whole(first, `${name} first row`);
+          if (id === "needs" && due) {
+            await readable(tiles(page).first().locator(".nc-target"), "the top ask's target", theme);
+            const answers = tiles(page).first().getByRole("button", { name: /, reply to c\d+ / });
+            await expect(answers).toHaveCount(2);
+            for (const answer of await answers.all()) await readable(answer, "each answer of the top ask", theme);
+          }
           await noSideways(page);
           if (theme === "dark" && due === 1 && (id === "needs" || id === "initiatives")) await shoot(page, `phone-390x844-1-due-${id}`);
         }

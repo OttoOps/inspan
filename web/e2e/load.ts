@@ -6,7 +6,22 @@ const later = (m: number) => new Date(NOW + m * 60000).toISOString();
 
 type Verdict = "open" | "draft" | "ready" | "checksPending" | "checksFailing";
 
-const pr = (repo: string, number: number, verdict: Verdict) => ({ url: `https://github.com/acme/${repo}/pull/${number}`, number, state: "open", verdict });
+const READINESS: Record<Verdict, object | undefined> = {
+  open: undefined,
+  draft: { isDraft: true, mergeStateStatus: "DRAFT", reviewDecision: null, checks: null },
+  ready: { isDraft: false, mergeStateStatus: "CLEAN", reviewDecision: null, checks: "passing" },
+  checksPending: { isDraft: false, mergeStateStatus: "BLOCKED", reviewDecision: null, checks: "pending" },
+  checksFailing: { isDraft: false, mergeStateStatus: "BLOCKED", reviewDecision: null, checks: "failing" },
+};
+
+const pr = (repo: string, number: number, verdict: Verdict) => ({
+  url: `https://github.com/acme/${repo}/pull/${number}`,
+  number,
+  state: "open",
+  verdict,
+  ready: verdict === "ready",
+  ...(READINESS[verdict] ? { readiness: READINESS[verdict] } : {}),
+});
 
 interface Worker {
   thread: string;
@@ -79,7 +94,7 @@ export function loadTree(): LoadTicket[] {
     ticket("storefront", 202, "Show shipping before payment", { workers: [w("storefront", 202, "1/1", "idle", 11, pr("storefront", 811, "ready"))] }),
     ticket("storefront", 203, "Remember the last payment method", { upAt: ago(14) }),
     ticket("console", 310, "Invoice preview in the console", { workers: [w("console", 310, "1/1", "running", 6, pr("console", 990, "open"))] }),
-    ticket("console", 311, "Prorate plan changes", { workers: [w("console", 311, "1/1", "idle", 12, pr("console", 991, "checksFailing"))] }),
+    ticket("console", 311, "Prorate plan changes", { workers: [w("console", 311, "1/1", "idle", 12, pr("console", 991, "checksPending"))] }),
     ticket("console", 312, "Export invoices as CSV", { status: "running", lastProgressAt: ago(5) }),
     ticket("themes", 120, "Read saved theme settings", { workers: [w("themes", 120, "1/1", "running", 9, pr("themes", 131, "open"))] }),
     ticket("themes", 121, "Theme the console header", { workers: [w("themes", 121, "1/1", "running", 10, pr("themes", 132, "draft"))] }),
@@ -307,7 +322,7 @@ function queued(e: LoadInitiative) {
     createdAt: ago(60),
     parent: null,
     unblockedBy: [],
-    wait: { kind: "capFull", actor: "work", hold: "enforced", next: "a ticket anywhere on the board finishes or is paused: the open tickets (maxTicketsTotal) are full", targets: [{ kind: "setting", key: "maxTicketsTotal" }] },
+    wait: { kind: "flowFull", actor: "work", hold: "enforced", next: "a flow ticket finishes or is paused: 6 of 6 flow slots are in use", targets: [{ kind: "setting", key: "flow.maxTickets" }] },
   }));
 }
 

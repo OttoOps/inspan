@@ -1767,7 +1767,7 @@ export function glanceSay(t: Tally | null, o: { offline: boolean; stale: boolean
   return { icon, text: parts.filter(Boolean).join(" · "), clear };
 }
 
-function GlanceLine({ tally, offline, stale, shown, hiddenAll, refused, free, snoozed }: { tally: Tally | null; offline: boolean; stale: boolean; shown: number; hiddenAll: number; refused: number; free: Record<string, string>; snoozed: ReactNode }) {
+function GlanceLine({ tally, offline, stale, shown, hiddenAll, refused, free, snoozed, lead }: { tally: Tally | null; offline: boolean; stale: boolean; shown: number; hiddenAll: number; refused: number; free: Record<string, string>; snoozed: ReactNode; lead: ReactNode }) {
   const say = glanceSay(tally, { offline, stale, shown, hiddenAll, refused });
   return (
     <div className="nc-glance" data-clear={say.clear ? "" : undefined}>
@@ -1775,9 +1775,32 @@ function GlanceLine({ tally, offline, stale, shown, hiddenAll, refused, free, sn
         <Icon name={say.icon} small />
         <span className="all-clear-text">{say.text}</span>
       </p>
+      {lead}
       {snoozed}
     </div>
   );
+}
+
+type Landing = "scroll" | "still" | "target";
+
+function useCutOff(pane: { current: HTMLElement | null }, key: string | null): boolean {
+  const [cut, setCut] = useState(false);
+  useLayoutEffect(() => {
+    const el = pane.current;
+    const body = el?.closest<HTMLElement>(".pane-body");
+    const target = key && el ? itemsOf(el.querySelector(".nc-list")).find((x) => x.dataset.key === key)?.querySelector(".nc-target") : null;
+    if (!body || !target || typeof IntersectionObserver === "undefined") {
+      setCut(false);
+      return;
+    }
+    const watch = new IntersectionObserver(([e]) => setCut(!!e && e.intersectionRatio < 1 && body.scrollTop === 0), { root: body, threshold: [0, 1] });
+    watch.observe(target);
+    return () => {
+      watch.disconnect();
+      setCut(false);
+    };
+  }, [pane, key]);
+  return cut;
 }
 
 export function NeedsYou() {
@@ -1887,7 +1910,7 @@ export function NeedsYou() {
   const seenKeys = useRef<Set<string> | null>(null);
   const arriving = useRef(new Map<string, number>());
   const sig = useRef(filter.sig);
-  const land = useRef<"card" | number | { key: string } | null>(null);
+  const land = useRef<"card" | number | { key: string; how?: Landing } | null>(null);
   const talkShown = useRef(false);
   const [, bump] = useReducer((x: number) => x + 1, 0);
   const clear = useRef<{ text: string; h: number; keys: string } | null>(null);
@@ -2050,9 +2073,9 @@ export function NeedsYou() {
   useEffect(() => {
     if (heldSay) announce(heldSay);
   }, [heldSay, announce]);
-  const backTo = (key: string) => {
+  const backTo = (key: string, how: Landing = "scroll") => {
     if (!slots.some((x) => "card" in x && x.key === key)) return false;
-    land.current = { key };
+    land.current = { key, how };
     bump();
     return true;
   };
@@ -2161,7 +2184,11 @@ export function NeedsYou() {
     land.current = null;
     if (typeof to === "object") {
       const card = [...itemsOf(hold.list.el())].find((li) => li.dataset.key === to.key)?.querySelector<HTMLElement>("article.nc");
-      if (card) return focusStop(card);
+      if (card) {
+        focusStop(card, to.how && to.how !== "scroll" ? { preventScroll: true } : undefined);
+        if (to.how === "target") card.querySelector(".nc-target")?.scrollIntoView({ block: "nearest" });
+        return;
+      }
       const all = pane.current ? showAllFor(pane.current, to.key) : null;
       if (!all) return;
       all.click();
@@ -2297,6 +2324,9 @@ export function NeedsYou() {
     next?.focus();
   };
 
+  const first = glance ? slots[0] : undefined;
+  const leadSlot = first && "card" in first && !first.stale ? first : null;
+  const cutOff = useCutOff(pane, leadSlot?.key ?? null);
   if (!board || !tree) return <p className="pane-note">Loading the board.</p>;
   const cardIds = new Set(listed.flatMap((x) => ("card" in x ? [x.card.id] : [])));
   const kept = store.keptDrafts().filter((d) => !keyed.has(d.key) && !cardIds.has(d.id));
@@ -2350,7 +2380,11 @@ export function NeedsYou() {
             </p>
           );
         })}
-        {glance ? <GlanceLine tally={tally} offline={offline} stale={stale} shown={slots.length} hiddenAll={all.length - sorted.length} refused={fails.length} free={slots.length ? {} : freeMark} snoozed={<SnoozedGroup cards={snoozed} now={now} announce={announce} onBack={backTo} inline />} /> : null}
+        {glance ? <GlanceLine tally={tally} offline={offline} stale={stale} shown={slots.length} hiddenAll={all.length - sorted.length} refused={fails.length} free={slots.length ? {} : freeMark} snoozed={<SnoozedGroup cards={snoozed} now={now} announce={announce} onBack={backTo} inline />} lead={cutOff && leadSlot ? (
+              <button type="button" className="nc-jump nc-glance-jump" onClick={(e) => backTo(leadSlot.key, e.detail > 0 ? "still" : "target")}>
+                <JumpLabel card={leadSlot.card} now={now} />
+              </button>
+            ) : null} /> : null}
         {strip && !stripSlot ? strip : null}
         {slots.length && clear.current ? (
           <div ref={clearLine} className="nc-clear" style={{ blockSize: clear.current.h }}>

@@ -36,9 +36,14 @@ repositories. No live T3 Code service ran.
   `storefront#809` 18, `atlas#619` 37) and 4 ticket starts (`atlas#603`,
   `atlas#602`, `ledger#104`, `storefront#203`).
 - Zero, one or six asks due. One is a merge of `acme/ledger#152`; six add a
-  blocker on `atlas#400`, a second merge and three questions.
+  blocker on `atlas#400`, two more merges and two questions.
+- Ready issues wait on the flow limit, with 6 of 6 flow slots in use, and
+  each pull request carries the readiness the server sends, such as checks
+  still running on `console#991`.
 - Inference off: no progress note carries an activity label and no wait
-  carries a wait reason, so Glance shows neither chip.
+  carries a wait reason, so Glance shows no activity chip and no `Likely
+  waiting for …` chip. Billing's `Waiting for CI` comes from the checks of
+  `console#991`, not from inference.
 
 A test in [`web/e2e/glance-load.spec.ts`](../../../web/e2e/glance-load.spec.ts)
 checks these counts, so the fixture cannot drift from the load the issue
@@ -52,8 +57,8 @@ E2E_PORT=<free port> E2E_PREBUILT=1 EVIDENCE_SHOTS=<folder> npx playwright test 
 ```
 
 Without `EVIDENCE_SHOTS`, the spec runs its layout tests and skips the
-captures. `before-fix-glance-1440x2560-show-all.png` came from the same
-capture run on the build before the fix below.
+captures. `before-fix-glance-1440x2560-show-all.png` used the same fixture
+on a build with the sizing code from before the first fix below.
 
 ## Before and after
 
@@ -119,7 +124,9 @@ The phone keeps the section bar and the full panes, unchanged by Glance.
 Each tab's first row shows whole, a tap on a row opens its details, and
 nothing scrolls sideways.
 
-## A defect found and fixed
+## Defects found and fixed
+
+### Show all scrolled on a tall window
 
 On a tall window, **Show all** in Glance listed six asks in a Needs you area
 capped at 60% of the dock, so it scrolled while Initiatives below it had
@@ -139,15 +146,43 @@ After the fix, Needs you is 1537 px with nothing out of sight, all six
 targets show whole, and all 8 initiative rows stay whole in 752 px. Neither
 pane scrolls.
 
+### A first ask was hidden while the pointer rested on Initiatives
+
+With nothing due, Needs you is one line. Glance does not resize the panes
+while the pointer rests on Initiatives, so nothing moves under it. A first
+ask arriving then had a tile but no room: the line said `1 due` and the
+ask's target was out of sight until the pointer left.
+
+Now, while the top ask has no room and the line is in view, the line names
+the ask with its action and target. A click on that name shows the ask in
+full; Enter scrolls its target into the area. The rows under the pointer
+stay where they were.
+
+### A focused row hid under the Needs investigation heading
+
+At 150% zoom on a 1280 by 800 window, Initiatives keeps 30 px under the top
+ask. The pinned Needs investigation heading filled that height, so a row
+reached with `j` had focus but sat under the heading. When the pane is too
+short to show its first row whole, the heading now scrolls with the rows,
+so the focused row shows.
+
+### Details did not open after the network dropped
+
+The inspector's code loads the first time it opens. After a network loss
+on a page that had never opened it, a click on a row said the inspector did
+not load. The board now loads the inspector in the background once the page
+has loaded, and the offline check cuts the browser's network before it opens
+a row's details.
+
 ## Other states
 
 | State | Screenshot | What the check shows |
 |---|---|---|
 | A blocker arrives while a row's details are open | ![Blocker arrives with Billing's details open](evidence/after-glance-1280x800-urgent-while-inspecting.png) | The inspector heading does not move. Its top bar reads `Needs you 2` and the ask is listed under Billing. The Billing row behind it still reads Advancing: Initiatives was scrolled, so its rows hold until it is back at the top and left alone, and the check confirms `Blocked on you` within 10 seconds after that. |
-| Offline | ![Glance offline](evidence/after-glance-1280x800-offline.png) | The line says the board is offline, every answer is disabled, the rows stay, and the open Last hour list says since when. Details still open. |
+| Offline, with the browser's network cut | ![Glance offline](evidence/after-glance-1280x800-offline.png) | The line says the board is offline, every answer is disabled, the rows stay, and the open Last hour list says since when. Details still open. |
 | Filtered by "atlas" | ![Glance filtered by atlas](evidence/after-glance-1280x800-filtered.png) | The line says "1 due, hidden by the filter". Two initiatives match, and Last hour counts `1 PR merged · 2 tickets started`. |
-| 125% zoom (1024 by 640) | ![Glance at 125% zoom](evidence/after-glance-1280x800-zoom-125.png) | The top ask's target and first answer show whole; `+1` stands for the second answer. The Needs investigation rows are below the fold on first paint and reachable with "Skip to Initiatives" and `j`. |
-| 150% zoom (853 by 533) | ![Glance at 150% zoom](evidence/after-glance-1280x800-zoom-150.png) | The top ask's target and first answer show whole. Initiatives keeps 30 px, so no row shows whole there; the keyboard still opens the stalled row's details. Stacked Dispatch at this size shows no target or answer whole. |
+| 125% browser zoom (1024 by 640) | ![Glance at 125% zoom](evidence/after-glance-1280x800-zoom-125.png) | The top ask's target and first answer show whole; `+1` stands for the second answer. The Needs investigation rows are below the fold on first paint and reachable with "Skip to Initiatives" and `j`. |
+| 150% browser zoom (853 by 533) | ![Glance at 150% zoom](evidence/after-glance-1280x800-zoom-150.png) | The top ask's target and first answer show whole. Initiatives keeps 30 px, so no row shows whole there; a row reached with `j` shows with its focus ring, and Enter opens the stalled row's details. Stacked Dispatch at this size shows no target or answer whole. |
 
 ## Layout tests
 
@@ -159,16 +194,20 @@ Playwright's Desktop Chrome and Pixel 7 profiles, with inference off, on
 |---|---|---|---|
 | 0, 1 and 6 due, dark and light | pass | pass | pass |
 | What needs you, Last hour, the stall and done totals on the first screen | pass | pass | first row of each tab |
-| The top ask's target and answers whole and readable (4.5:1 contrast) | pass | pass | pass |
-| Show all with no cap and no scroll | Initiatives keeps 35% or more | every ask and row whole | n/a |
+| The top ask's target and both answers whole, each at 4.5:1 contrast or more | pass | pass | pass |
+| Show all with no cap | Initiatives keeps 35% or more | all six asks and every row whole, neither pane scrolls | n/a |
 | Every issue and all 17 pull requests a tab away | pass | | |
 | Each initiative opens its full details, and `Esc` returns | pass | | tap opens details |
+| The full message loads from its own route | pass | | |
 | A new blocker under an open details panel moves nothing | pass | | pass |
 | A new blocker under the pointer waits behind "Show 1 new" | pass | | |
-| Offline | pass | | |
+| A first ask while the pointer rests on Initiatives: named in the line, nothing moves, click and Enter show it | pass | | |
+| The two snoozes on one initiative wake apart into the due count | pass | | |
+| Inference off: no activity or `Likely` chip, `Waiting for CI` from the checks | pass | pass | |
+| Offline, with the browser's network cut | pass | | |
 | Filter | pass | | |
 | Keyboard: snoozed list, Skip to Initiatives, `j`, Enter, `Esc`, tabs | pass | | |
-| Zoom 125%, 150% and 200% | pass; stalled row in view at 125% only | | 200% is the phone layout |
+| Browser zoom 125%, 150% and 200%, as CSS viewport and device scale factor | pass; the stalled row shows whole at 125% and with its focus at 150% | | 200% is the phone layout, with the ask whole |
 | No horizontal page overflow | pass | pass | pass |
 | No empty footers | pass | pass | |
 | Stacked Dispatch one pick away, kept through a reload, Glance back the same way | pass | | |
@@ -202,7 +241,8 @@ Limits the checks found, which this change leaves as they are:
 
 - At 150% zoom on a 1280 by 800 window, the top ask leaves Initiatives too
   little room to show a row whole. The stalled row is one "Skip to
-  Initiatives" and `j` away, and Stacked Dispatch shows less at that size.
+  Initiatives" and `j` away, shows with its focus once reached, and Stacked
+  Dispatch shows less at that size.
 - Initiatives rows, their health included, hold while the pane is scrolled
   away from the top, as in every preset, so a row can trail the decision line
   until you scroll back up.
