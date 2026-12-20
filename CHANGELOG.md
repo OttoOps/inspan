@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.116.0](https://github.com/OttoOps/inspan/compare/v0.115.0...v0.116.0) - 2026-12-20
+
+### Added
+
+- summarize the last hour of movement in Glance
+- *(web)* show activity phase on Glance rows
+
 ## [0.115.0](https://github.com/OttoOps/inspan/compare/v0.114.0...v0.115.0) - 2026-12-20
 
 ### Added
