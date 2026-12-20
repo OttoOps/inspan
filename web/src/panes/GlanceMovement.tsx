@@ -1,11 +1,11 @@
-import { useId, useLayoutEffect, useReducer, useRef, useState } from "react";
+import { useId, useLayoutEffect, useReducer, useRef, useState, type MouseEvent } from "react";
 import type { HistoryEvent } from "../api/generated/HistoryEvent";
 import type { HistoryGap } from "../api/generated/HistoryGap";
 import type { HistoryTally } from "../api/history";
 import { forgeLabel, onForge } from "../forge";
-import { ExtLink, T3Link } from "../inspector/parts";
 import { useBoardFilter } from "../filter/FilterProvider";
 import { hm, hmAt, stamp } from "../shell/time";
+import { useBoardStore } from "../store/react";
 import { keepSlots } from "./initiatives";
 import { evidenceOf, leadTicket, moveKey, ticketName, useMovement, type Links, type Movement } from "./movement";
 import "./movement.css";
@@ -72,7 +72,12 @@ type Gone = "hour" | "listed" | null;
 const GONE_TEXT = { hour: " · no longer in the last hour", listed: " · no longer listed" };
 
 function Row({ e, links, gone }: { e: HistoryEvent; links: Links; gone: Gone }) {
+  const store = useBoardStore();
   const ev = evidenceOf(e, links);
+  const open = (m: MouseEvent<HTMLAnchorElement>) => {
+    if (!ev?.thread || m.button !== 0 || m.ctrlKey || m.metaKey || m.shiftKey || m.altKey) return;
+    if (store.openThread(ev.href)) m.preventDefault();
+  };
   const lead = leadTicket(e);
   const tickets = e.tickets.map(ticketName).filter(Boolean);
   const text = ev?.text ?? (e.kind === "merge" ? (e.pr?.reference ?? "a PR") : ticketName(lead) || "a ticket");
@@ -85,15 +90,9 @@ function Row({ e, links, gone }: { e: HistoryEvent; links: Links; gone: Gone }) 
       <span className={`mv-k mv-k-${e.kind}`}>{e.kind === "merge" ? "Merged" : "Started"}</span>
       <span className="mv-what">
         {ev ? (
-          ev.thread ? (
-            <T3Link href={ev.href} label={linkLabel(e, ev.text, true)} className="mv-a">
-              {ev.text}
-            </T3Link>
-          ) : (
-            <ExtLink href={ev.href} label={linkLabel(e, ev.text, false)} className="mv-a">
-              {ev.text}
-            </ExtLink>
-          )
+          <a className="mv-a" href={ev.href} target="_blank" rel="noopener noreferrer" aria-label={linkLabel(e, ev.text, ev.thread)} onClick={open}>
+            {ev.text}
+          </a>
         ) : (
           <span className="mv-plain" title="No link recorded">
             {text}

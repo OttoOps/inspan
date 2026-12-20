@@ -197,6 +197,36 @@ describe("the last hour in Glance", () => {
     expect(link).toHaveAttribute("href", "https://t3.example/thread/th-45");
   });
 
+  it("opens a thread link in T3 and leaves an issue link to the browser", async () => {
+    const service = { ...boardState().service, openLinks: "desktop" as const };
+    const tree = [TREE[0]!, ticket(42, { link: "https://app.t3.codes/threads/p/th-42" }), TREE[2]!];
+    const { api } = await mountPane(
+      <FilterProvider storage={null}>
+        <GlanceContext.Provider value={true}>
+          <Initiatives />
+        </GlanceContext.Provider>
+      </FilterProvider>,
+      boardState({ rev: 1, service, tree, history: HOUR }),
+    );
+    fireEvent.click(head());
+    fireEvent.click(within(section()).getByRole("link", { name: "Open the thread for widgets#42" }));
+    expect(api.openLink).toHaveBeenCalledWith("https://app.t3.codes/threads/p/th-42");
+    fireEvent.click(within(section()).getByRole("link", { name: "Issue gadgets#43" }));
+    expect(api.openLink).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a held start's focus when its thread link falls back to its issue", async () => {
+    const { emit } = await mount();
+    fireEvent.click(head());
+    const link = within(section()).getByRole("link", { name: "Open the thread for widgets#42" });
+    link.focus();
+    await wait(0);
+    await emit(boardState({ rev: 2, tree: [TREE[0]!, TREE[2]!], history: history([start("th-44", 1), ...HOUR.events], { asOf: at(-1) }) }));
+    expect(document.activeElement).toBe(link);
+    expect(link).toHaveAttribute("href", "https://github.com/acme/widgets/issues/42");
+    expect(link).toHaveAccessibleName("Issue widgets#42");
+  });
+
   it("marks the hour partial while the board is offline, from when it went offline", async () => {
     const { sources } = await mount(history([]));
     expect(section()).not.toHaveAttribute("data-partial");
