@@ -31,6 +31,16 @@ fn mark(stamp: Option<Stamp>) -> Value {
     json!(stamp.map(|s| [s.binding, s.epoch]))
 }
 
+fn same_request(saved: &Value, request: &ExceptionCard) -> bool {
+    let without_ticket = |mut value: Value| {
+        if let Some(fields) = value.as_object_mut() {
+            fields.remove("ticket");
+        }
+        value
+    };
+    without_ticket(saved.clone()) == without_ticket(json!(request))
+}
+
 fn trusted(c: &Connection, session: Option<i64>, at: &str) -> Result<bool> {
     Ok(c.query_row(
         "SELECT EXISTS(SELECT 1 FROM board_sessions WHERE seq = ?1 AND token_hash LIKE 'approval:%' AND expires_at > ?2)",
@@ -117,7 +127,7 @@ impl Store {
             bail!("this request has already closed");
         };
         let data: Value = serde_json::from_str(&raw)?;
-        ensure!(data["kind"] == "exception" && data["exception"] == json!(request), "the request changed");
+        ensure!(data["kind"] == "exception" && same_request(&data["exception"], request), "the request changed");
         let live = link(&tx, &request.thread)?;
         let current = still_bound(live.as_ref(), &data);
         if current && outcome == Outcome::Reassigned {
@@ -204,7 +214,7 @@ impl Store {
         )?;
         let data: Value = serde_json::from_str(&raw)?;
         ensure!(
-            data["exception"] == json!(request) && data["binding"] == mark(binding(&tx, &request.thread)?),
+            same_request(&data["exception"], request) && data["binding"] == mark(binding(&tx, &request.thread)?),
             "the push request changed"
         );
         ensure!(
