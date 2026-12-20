@@ -4,8 +4,8 @@
 }
 .conf-head > div:first-child { min-width: 0; flex: 1; }
 .conf-head h2 { margin: 0; font: 650 18px/24px var(--sans); letter-spacing: -0.02em; }
-.conf-path { color: var(--fg-2); font-size: 12px; line-height: 16px; }
-.conf-path .mono { margin-left: var(--sp-xs); }
+.conf-path { display: flex; gap: var(--sp-sm); color: var(--fg-2); font-size: 12px; line-height: 16px; }
+.conf-path .mono { overflow: hidden; text-overflow: ellipsis; direction: rtl; }
 #settings-close { flex: none; height: 36px; width: 36px; }
 #settings-close .ico { width: 20px; height: 20px; }
 

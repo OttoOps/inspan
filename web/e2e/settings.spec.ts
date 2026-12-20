@@ -136,6 +136,9 @@ test("finds a nested reviewer, preserves edits and clears search before closing 
 
 test("can compare all saved launch choices and jump to the worker without dropping a draft", async ({ page, isMobile }) => {
   const sent = await serve(page);
+  const pool = { name: "primary", model: "gpt-5", effort: "high", driver: "codex", members: [{ instanceId: "codex-a" }] };
+  const workerModel = { mode: "pool", pool: pool.name, model: pool.model, effort: pool.effort, source: "user" };
+  await page.route(/\/api\/models$/, (r) => r.fulfill({ json: { ...MODELS, pools: [pool], worker: workerModel } }));
   await page.goto("./");
   await fromMenu(page, "Settings");
   const dlg = page.getByRole("dialog", { name: "Settings" });
@@ -143,6 +146,7 @@ test("can compare all saved launch choices and jump to the worker without droppi
   const ticket = dlg.getByRole("region", { name: "Ticket launches" });
   const ask = dlg.getByRole("region", { name: "Ask box" });
   const search = dlg.getByRole("combobox", { name: "Search settings" });
+  await expect(worker.getByText("pool primary (gpt-5 · high) · user config")).toBeVisible();
   if (isMobile) {
     for (const row of [ticket, worker, ask]) {
       await expect(row.locator("summary")).toBeInViewport();
@@ -154,7 +158,7 @@ test("can compare all saved launch choices and jump to the worker without droppi
   await effort.selectOption("low");
   await search.fill("models.worker");
   await search.press("Enter");
-  const mode = worker.getByRole("button", { name: "Specific model" });
+  const mode = worker.getByRole("button", { name: "Pool", exact: true });
   await expect(mode).toBeFocused();
   await expect(mode).toBeInViewport();
   if (isMobile) {

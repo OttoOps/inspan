@@ -27,8 +27,8 @@ import "./settings.css";
 
 const SCOPES: Partial<Record<Section, string>> = {
   launches: "Shared launch defaults",
-  workflow: "Workflow defaults and repository overrides",
-  browser: "Local preferences",
+  workflow: "Shared workflow and repository overrides",
+  browser: "Only this browser",
   themes: "Shared appearance",
 };
 
@@ -359,7 +359,7 @@ export function SettingsDialog() {
         <h2 id="settings-h">Settings</h2>
         {full ? (
           <p className="conf-path clip" id="settings-path" title={m.data?.path}>
-            {scope ?? <>Board service <span className="mono">{m.data?.path}</span></>}
+            {scope ?? <>Shared board settings <span className="mono"><bdi dir="ltr">{m.data?.path}</bdi></span></>}
           </p>
         ) : null}
       </div>
