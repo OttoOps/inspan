@@ -740,6 +740,7 @@ async fn an_owner_without_an_installation_stops_git_from_a_cached_miss() {
     assert!(ok && out == QUIT, "{out}");
     assert_eq!(err.lines().count(), 1, "{err}");
     assert!(err.contains("no installation on stranger") && err.contains(STOPS), "{err}");
+    assert!(err.contains("wf.exception") && err.contains("githubPush"), "{err}");
     let (ok, out, err) = cli.run(&["github-app", "credential", "get"], input).await;
     assert!(ok && out == QUIT, "{out}");
     assert!(err.contains("no installation on stranger, as a lookup") && err.contains(STOPS), "{err}");

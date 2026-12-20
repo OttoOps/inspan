@@ -33,7 +33,7 @@ export const PHASES: readonly (readonly [string, string])[] = [
   ["done", "done"],
 ];
 
-export const CARD_KINDS: readonly string[] = ["gate", "blocker", "report", "escalate"];
+export const CARD_KINDS: readonly string[] = ["gate", "blocker", "report", "escalate", "exception"];
 
 export interface Place {
   id: string;

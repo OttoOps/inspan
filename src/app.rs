@@ -97,6 +97,7 @@ const EXEC_PRELUDE: &str = r#"
     split: Object.freeze(Object.assign(m("split"), { launched: m("split.launched") })),
     theme: Object.freeze({ read: m("theme.read"), propose: m("theme.propose") }),
     jira: Object.freeze({ answer: m("jira.answer") }),
+    exception: Object.freeze(Object.assign(m("exception"), { take: m("exception.take"), cancel: m("exception.cancel") })),
     answer: (id, text) => call("wf.answer", { id, text }),
     waiting: Object.freeze({
       add: m("waiting.add"),

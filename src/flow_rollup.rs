@@ -1345,6 +1345,7 @@ mod tests {
             watch: None,
             open_issue: None,
             loose_pr: None,
+            exception: None,
             snoozed_until: None,
             ready_when: None,
             plan_id: None,

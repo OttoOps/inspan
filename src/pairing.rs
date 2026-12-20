@@ -13,6 +13,7 @@ use crate::config::RemoteOrigin;
 use crate::store::{BoardSession, RedeemResult, Store};
 
 pub const SESSION_COOKIE: &str = "__Host-inspan_session";
+pub const APPROVAL_COOKIE: &str = "__Host-inspan_approvals";
 pub const LEGACY_SESSION_COOKIE: &str = "__Host-t3cm_session";
 pub const PAIRING_TTL_SECS: i64 = 5 * 60;
 pub const SESSION_TTL_SECS: i64 = 30 * 24 * 60 * 60;
@@ -87,14 +88,27 @@ pub fn mint_pairing_token(
     label: Option<&str>,
     now: Timestamp,
 ) -> Result<MintedPairing> {
+    mint(store, &origin.canonical(), label, now, false)
+}
+
+pub fn mint_approval_token(store: &Store, origin: &str, label: Option<&str>, now: Timestamp) -> Result<MintedPairing> {
+    mint(store, origin, label, now, true)
+}
+
+fn approval_hash(origin: &str, raw: &str) -> String {
+    format!("approval:{}", hash_token(&format!("{origin}\n{raw}")))
+}
+
+fn mint(store: &Store, origin: &str, label: Option<&str>, now: Timestamp, approvals: bool) -> Result<MintedPairing> {
     let label = clean_label(label)?;
     let token = generate_token();
-    let token_hash = hash_token(&token);
+    let token_hash = if approvals { approval_hash(origin, &token) } else { hash_token(&token) };
     let created_at = iso(now);
     let expires_at = iso(now.checked_add(SignedDuration::from_secs(PAIRING_TTL_SECS)).unwrap_or(now));
     let prune_before = iso(now.checked_sub(SignedDuration::from_secs(PRUNE_AFTER_SECS)).unwrap_or(now));
     store.pairing_token_insert(&token_hash, label.as_deref(), &created_at, &expires_at, &prune_before)?;
-    let url = format!("{}/pair#{token}", origin.canonical());
+    let path = if approvals { "pair-approvals" } else { "pair" };
+    let url = format!("{origin}/{path}#{token}");
     Ok(MintedPairing { url, token, label, created_at, expires_at, ttl_seconds: PAIRING_TTL_SECS })
 }
 
@@ -109,13 +123,27 @@ pub fn redeem_pairing_token(
     request_label: Option<&str>,
     now: Timestamp,
 ) -> Result<Option<(String, BoardSession)>> {
+    redeem(store, raw_token, request_label, now, None)
+}
+
+pub(crate) fn redeem(
+    store: &Store,
+    raw_token: &str,
+    request_label: Option<&str>,
+    now: Timestamp,
+    approval_origin: Option<&str>,
+) -> Result<Option<(String, BoardSession)>> {
     let raw_token = raw_token.trim();
     if raw_token.is_empty() {
         return Ok(None);
     }
-    let token_hash = hash_token(raw_token);
+    let hash = |raw: &str| match approval_origin {
+        Some(origin) => approval_hash(origin, raw),
+        None => hash_token(raw),
+    };
+    let token_hash = hash(raw_token);
     let raw_session = generate_token();
-    let session_hash = hash_token(&raw_session);
+    let session_hash = hash(&raw_session);
     let now_iso = iso(now);
     let session_expires = iso(now.checked_add(SignedDuration::from_secs(SESSION_TTL_SECS)).unwrap_or(now));
     match store.pairing_token_redeem(&token_hash, &session_hash, request_label, &now_iso, &session_expires)? {
@@ -125,7 +153,21 @@ pub fn redeem_pairing_token(
 }
 
 pub fn session_cookie_header(raw_session: &str) -> String {
-    format!("{SESSION_COOKIE}={raw_session}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age={SESSION_TTL_SECS}")
+    cookie_header(SESSION_COOKIE, raw_session)
+}
+
+pub(crate) fn cookie_header(name: &str, raw_session: &str) -> String {
+    format!("{name}={raw_session}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age={SESSION_TTL_SECS}")
+}
+
+pub(crate) fn approval_session(
+    store: &Store,
+    headers: &HeaderMap,
+    origin: &str,
+    now: Timestamp,
+) -> Result<Option<i64>> {
+    let CookieExtract::Present(raw) = cookie_named(headers, APPROVAL_COOKIE) else { return Ok(None) };
+    Ok(store.board_session_verify(&approval_hash(origin, raw), &iso(now))?.map(|s| s.seq))
 }
 
 pub fn extract_session_cookie(headers: &HeaderMap) -> CookieExtract<'_> {

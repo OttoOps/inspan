@@ -355,6 +355,13 @@ export interface VoiceText {
   text?: string | null;
 }
 
+export type ExceptionChoice = "approve" | "deny" | "push";
+export interface ExceptionResult {
+  request: string;
+  status: "approved" | "denied" | "pushed" | "stopped" | "unconfirmed";
+  detail?: string | null;
+}
+
 export interface BoardApi {
   state(options?: RequestOptions): Promise<BoardState>;
   flow(options?: RequestOptions, refresh?: boolean): Promise<FlowView>;
@@ -372,6 +379,7 @@ export interface BoardApi {
   runPreview(ask: RunAsk): Promise<FlowRunPreview>;
   runStart(ask: RunAsk): Promise<RunStartReply>;
   answerCard(card: PlacedCard, reply: CardReply): Promise<unknown>;
+  decideException(card: PlacedCard, decision: ExceptionChoice): Promise<ExceptionResult>;
   discussCard(card: PlacedCard, reply: CardReply): Promise<unknown>;
   dismissCard(card: PlacedCard): Promise<unknown>;
   snoozeCard(card: PlacedCard, until: string, readyWhen: string | null): Promise<unknown>;
@@ -431,7 +439,7 @@ export interface BoardApi {
 }
 
 export function createBoardApi(http: HttpClient): BoardApi {
-  const cardPath = (id: string, action: "answer" | "discuss" | "dismiss" | "snooze" | "wake") => `/api/cards/${encodeURIComponent(id)}/${action}`;
+  const cardPath = (id: string, action: "answer" | "discuss" | "dismiss" | "snooze" | "wake" | "exception") => `/api/cards/${encodeURIComponent(id)}/${action}`;
   const contextPath = (id: string) => `/api/contexts/${encodeURIComponent(id)}`;
   return {
     state: (options) => http.get<BoardState>("/api/state", options),
@@ -450,6 +458,8 @@ export function createBoardApi(http: HttpClient): BoardApi {
     bulkFlow: (args) => http.request<BulkFlowResponse>("POST", "/api/flow/bulk", { body: args }),
     runPreview: (ask) => http.request<FlowRunPreview>("POST", "/api/flow/runs/preview", { body: ask }),
     runStart: (ask) => http.request<RunStartReply>("POST", "/api/flow/runs", { body: ask }),
+    decideException: (card, decision) =>
+      http.request("POST", cardPath(card.id, "exception"), { body: { at: card.at, token: card.token, request: card.exception?.request, decision } }),
     answerCard: (card, reply) =>
       http.request("POST", cardPath(card.id, "answer"), { body: { text: reply.text, ...(reply.decision ? { decision: true, check: reply.check } : {}), at: card.at, token: card.token } }),
     discussCard: (card, reply) =>

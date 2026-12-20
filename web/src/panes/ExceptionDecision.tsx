@@ -1,0 +1,87 @@
+import { useState } from "react";
+import type { ExceptionChoice } from "../api/board";
+import type { ExceptionCard } from "../api/generated/ExceptionCard";
+import type { PlacedCard } from "../api/generated/PlacedCard";
+import { useBoardStore } from "../store/react";
+
+interface Props {
+  card: PlacedCard;
+  request: ExceptionCard;
+  now: number;
+  blocked: boolean;
+}
+
+export function ExceptionDecision({ card, request, now, blocked }: Props) {
+  const store = useBoardStore();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [result, setResult] = useState("");
+  const { scope, expiresAt, review } = request;
+  const push = scope.kind === "githubPush";
+  const deadline = new Date(expiresAt);
+  const expired = !Number.isFinite(deadline.getTime()) || deadline.getTime() <= now;
+  const disabled = busy || blocked || !!result;
+  const unavailable = () => {
+    if (expired) return "This request has expired.";
+    if (blocked) return "Waiting for the board to reconnect.";
+    if (push && !review) return "The commit review is missing. Request a new card.";
+    return "";
+  };
+  const decide = async (choice: ExceptionChoice) => {
+    if (disabled || (choice !== "deny" && unavailable())) return;
+    setBusy(true);
+    setError("");
+    try {
+      setResult(await store.decideException(card, choice));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not save the decision. Check the board.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="nc-decide nc-exception" aria-label="Review one-time exception">
+      {!push ? <h3>Allow this action once?</h3> : null}
+      <p className="nc-dlg-ask" dir="auto">
+        {push ? `${scope.before === "new" ? "Create a branch" : "Fast-forward this branch"} as @${scope.login}?` : scope.action}
+      </p>
+      <dl>
+        {push ? (
+          <>
+            <dt>Remote</dt><dd><code>github.com/{scope.repo}</code></dd>
+            <dt>Branch</dt><dd><code>{scope.branch}</code></dd>
+            <dt>Before</dt><dd><code>{scope.before === "new" ? "Must be absent" : scope.before}</code></dd>
+            <dt>Push</dt><dd><code>{scope.head}</code></dd>
+            {review && scope.before === "new" ? <><dt>Base</dt><dd><code>{review.base}</code></dd></> : null}
+            {review ? (
+              <>
+                <dt>Changes</dt>
+                <dd>{review.commits} {review.commits === 1 ? "commit" : "commits"}, {review.files} {review.files === 1 ? "file" : "files"} in the final diff</dd>
+              </>
+            ) : null}
+          </>
+        ) : <><dt>Target</dt><dd dir="auto">{scope.target}</dd></>}
+        <dt>Why now</dt>
+        <dd dir="auto">{scope.reason}</dd>
+        <dt>Expires</dt>
+        <dd><time dateTime={expiresAt}>{deadline.toLocaleString()}</time></dd>
+      </dl>
+      {push && review?.workflows ? (
+        <p><strong>This includes workflow changes.</strong> They can run before PR review. Review the commits in the thread before pushing.</p>
+      ) : null}
+      <p className="nc-dlg-meta">
+        {push
+          ? "Inspan pushes once. The agent receives only the result."
+          : "Only the requesting thread can claim this decision, once within one hour. It gets no account access. The usual rules still apply to every other action."}
+      </p>
+      <div className="nc-exception-choices">
+        <button type="button" className="nc-btn nc-quiet" disabled={disabled} onClick={() => void decide("deny")}>Deny</button>
+        <button type="button" className="nc-btn nc-answer" disabled={disabled || !!unavailable()} onClick={() => void decide(push ? "push" : "approve")}>
+          {push ? `Push once as @${scope.login}` : "Approve once"}
+        </button>
+      </div>
+      {error ? <p role="alert" className="nc-err">{error}</p> : null}
+      <p className="nc-dlg-meta" role="status">{result || (busy ? "Saving decision…" : unavailable())}</p>
+    </section>
+  );
+}

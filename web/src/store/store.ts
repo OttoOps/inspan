@@ -8,6 +8,8 @@ import {
   type CardMessage,
   type EdgeEdit,
   type EdgeReply,
+  type ExceptionChoice,
+  type ExceptionResult,
   type FlowReply,
   type IssueEdit,
   type IssueEditReply,
@@ -313,6 +315,7 @@ export interface BoardStore {
   runPreview(ask: RunAsk): Promise<FlowRunPreview>;
   runStart(ask: RunAsk): Promise<RunStartReply>;
   refreshLayouts(): Promise<void>;
+  decideException(card: PlacedCard, decision: ExceptionChoice): Promise<string>;
   answerCard(card: PlacedCard, text: string, confirm?: string): Promise<UndoOutcome> | null;
   discussCard(card: PlacedCard, text: string, confirm?: string): Promise<UndoOutcome> | null;
   dismissCard(card: PlacedCard): Promise<UndoOutcome> | null;
@@ -1171,6 +1174,38 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       }
     },
     refreshLayouts,
+    async decideException(card, decision) {
+      const live = state.board?.cards.find((c) => cardKey(c) === cardKey(card));
+      if (state.connection !== "live" || !card.exception || live?.exception?.request !== card.exception.request) {
+        throw new Error("This request is no longer current. Check the board again.");
+      }
+      const uncertain = () => {
+        const message = decision === "push"
+          ? "GitHub push unconfirmed. Check the remote branch before continuing."
+          : "Decision unconfirmed. Check the requesting thread before trying again.";
+        notify("fail", message);
+        return message;
+      };
+      let result: ExceptionResult;
+      try {
+        result = await owner(() => options.api.decideException(card, decision));
+      } catch (error) {
+        if (isApiError(error) && (error.kind === "network" || error.kind === "parse" || error.status >= 500)) return uncertain();
+        throw error;
+      }
+      if (result?.request !== card.exception.request || result.status === "unconfirmed") return uncertain();
+      const expected = { approved: "approve", denied: "deny", pushed: "push", stopped: "push" };
+      if (expected[result.status] !== decision) return uncertain();
+      const messages = {
+        approved: "Approved once.",
+        denied: "Exception denied.",
+        pushed: "GitHub push confirmed.",
+        stopped: `Push stopped before sending. ${result.detail ?? "Check the branch and login."}`,
+      };
+      const message = messages[result.status];
+      notify(result.status === "stopped" ? "fail" : "done", message);
+      return message;
+    },
     answerCard: (card, text, confirm) =>
       sendLater(card, "answer", text, () => options.api.answerCard(card, confirm === undefined ? { text } : { text, decision: true, check: confirm }), confirm !== undefined),
     discussCard: (card, text, confirm) =>

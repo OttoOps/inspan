@@ -481,6 +481,31 @@ impl Web {
         self.remote.as_ref().is_some_and(|(cfg, _)| cfg.pairing_enabled())
     }
 
+    fn approval_origin(&self, kind: RequestKind, headers: &HeaderMap) -> Result<String, String> {
+        match kind {
+            RequestKind::Local => {
+                let host = format!("127.0.0.1:{}", self.port);
+                let origin = format!("http://{host}");
+                let same_host =
+                    matches!(single_header(headers, header::HOST.as_str()), SingleHeader::Present(h) if h == host);
+                let same_origin = match single_header(headers, header::ORIGIN.as_str()) {
+                    SingleHeader::Missing => true,
+                    SingleHeader::Present(o) => o == origin,
+                    SingleHeader::Invalid => false,
+                };
+                if !same_host || !same_origin {
+                    return Err(format!("Use {origin} to pair this browser or approve a local request."));
+                }
+                Ok(origin)
+            }
+            RequestKind::Remote => self
+                .remote
+                .as_ref()
+                .map(|(_, origin)| origin.canonical())
+                .ok_or_else(|| "approval pairing is unavailable".to_string()),
+        }
+    }
+
     fn authenticate_pairing_cookie(&self, headers: &HeaderMap) -> Result<AuthSession, AuthError> {
         let raw = match pairing::extract_session_cookie(headers) {
             CookieExtract::Present(v) => v,
@@ -730,6 +755,40 @@ impl Web {
     }
 }
 
+#[derive(Clone)]
+struct ApprovalOrigin(String);
+
+async fn approval_pair_guard(
+    State(web): State<Web>,
+    mut req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let headers = req.headers();
+    let kind = classify_request(headers, web.port);
+    match kind {
+        RequestKind::Local => {
+            if let Some(r) = web.check_local_origin(headers) {
+                return r;
+            }
+        }
+        RequestKind::Remote => {
+            let session = match web.check_remote(headers).await {
+                Ok(session) => session,
+                Err(err) => return err.into_json_response(),
+            };
+            if let Err((status, why)) = web.settings_owner(headers, session.and_then(|s| s.tailscale_login)).await {
+                return error(status, why);
+            }
+        }
+    }
+    let origin = match web.approval_origin(kind, headers) {
+        Ok(origin) => origin,
+        Err(why) => return error(StatusCode::FORBIDDEN, why),
+    };
+    req.extensions_mut().insert(ApprovalOrigin(origin));
+    next.run(req).await
+}
+
 async fn pair_guard(State(web): State<Web>, req: axum::extract::Request, next: axum::middleware::Next) -> Response {
     let is_pair_html = req.method() == Method::GET && req.uri().path() == "/pair" && accepts_html(req.headers());
     let headers = req.headers();
@@ -853,7 +912,12 @@ fn is_json_content_type(headers: &HeaderMap) -> bool {
     ct.split(';').next().is_some_and(|m| m.trim().eq_ignore_ascii_case("application/json"))
 }
 
-async fn post_pair(State(web): State<Web>, headers: HeaderMap, raw: Bytes) -> Response {
+async fn post_pair(
+    State(web): State<Web>,
+    approval: Option<Extension<ApprovalOrigin>>,
+    headers: HeaderMap,
+    raw: Bytes,
+) -> Response {
     if !is_json_content_type(&headers) {
         return error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "Content-Type must be application/json");
     }
@@ -865,10 +929,14 @@ async fn post_pair(State(web): State<Web>, headers: HeaderMap, raw: Bytes) -> Re
         Ok(l) => l,
         Err(e) => return error(StatusCode::BAD_REQUEST, format!("{e:#}")),
     };
-    match pairing::redeem_pairing_token(&web.app.store, &b.token, label.as_deref(), web.app.clock.now()) {
+    let origin = approval.as_ref().map(|s| s.0.0.as_str());
+    match pairing::redeem(&web.app.store, &b.token, label.as_deref(), web.app.clock.now(), origin) {
         Ok(Some((raw_session, session))) => {
             let mut resp = json_ok(StatusCode::OK, json!({"ok": true, "session": session}));
-            let cookie = pairing::session_cookie_header(&raw_session);
+            let cookie = match origin {
+                Some(_) => pairing::cookie_header(pairing::APPROVAL_COOKIE, &raw_session),
+                None => pairing::session_cookie_header(&raw_session),
+            };
             if let Ok(v) = HeaderValue::from_str(&cookie) {
                 resp.headers_mut().insert(header::SET_COOKIE, v);
             }
@@ -1007,6 +1075,47 @@ struct AtBody {
     at: Option<String>,
     #[serde(default)]
     token: Option<String>,
+}
+
+async fn decide_exception(
+    State(web): State<Web>,
+    Extension(kind): Extension<RequestKind>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    raw: Bytes,
+) -> Response {
+    let decision: crate::exception::Decision = match body(&raw) {
+        Ok(b) => b,
+        Err(e) => return error(StatusCode::BAD_REQUEST, e),
+    };
+    let session = if decision.approves() {
+        let origin = match web.approval_origin(kind, &headers) {
+            Ok(origin) => origin,
+            Err(why) => return error(StatusCode::FORBIDDEN, why),
+        };
+        match pairing::approval_session(&web.app.store, &headers, &origin, web.app.clock.now()) {
+            Ok(Some(seq)) => Some(seq),
+            Ok(None) => {
+                let flag = match kind {
+                    RequestKind::Local => format!(" --local --port {}", web.port),
+                    RequestKind::Remote => String::new(),
+                };
+                return error(
+                    StatusCode::FORBIDDEN,
+                    format!(
+                        "Pair this browser for approvals first. Run inspan board pair --approvals{flag} in your own terminal on the host."
+                    ),
+                );
+            }
+            Err(_) => return error(StatusCode::SERVICE_UNAVAILABLE, "could not check approval pairing"),
+        }
+    } else {
+        None
+    };
+    match web.app.wf.decide_exception(&id, decision, session).await {
+        Ok(v) => json_ok(StatusCode::OK, v),
+        Err(e) => failed(&web.app, e),
+    }
 }
 
 async fn answer(State(web): State<Web>, Path(id): Path<String>, raw: Bytes) -> Response {
@@ -2788,6 +2897,7 @@ pub fn routes(app: Arc<App>, port: u16) -> Router {
     let remote = app.config().board.active_remote_config().map(|(cfg, origin)| (cfg.clone(), origin));
     let web = Web { app, port, remote, voice: Arc::new(voice::VoiceProxy::new()) };
     let settings = Router::new()
+        .route("/api/cards/{id}/exception", post(decide_exception))
         .route("/api/settings", get(get_settings).put(put_settings))
         .route("/api/settings/pools", get(get_settings_pools))
         .route("/api/settings/typesafe-key", get(get_typesafe_key).put(put_typesafe_key).delete(delete_typesafe_key))
@@ -2901,12 +3011,17 @@ pub fn routes(app: Arc<App>, port: u16) -> Router {
         .merge(settings)
         .route_layer(axum::middleware::from_fn_with_state(web.clone(), board_guard))
         .with_state(web.clone());
+    let approvals = Router::new()
+        .route("/pair-approvals", get(pair_page))
+        .route("/api/pair-approvals", post(post_pair))
+        .route_layer(axum::middleware::from_fn_with_state(web.clone(), approval_pair_guard))
+        .with_state(web.clone());
     let pair = Router::new()
         .route("/pair", get(pair_page))
         .route("/api/pair", post(post_pair))
         .route_layer(axum::middleware::from_fn_with_state(web.clone(), pair_guard))
         .with_state(web);
-    board.merge(pair)
+    board.merge(pair).merge(approvals)
 }
 
 #[cfg(test)]

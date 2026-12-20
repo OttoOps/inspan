@@ -80,6 +80,11 @@ export interface TileText {
 }
 
 export function tileText(card: PlacedCard, ask: Ask, title: string): TileText {
+  if (card.exception) {
+    const scope = card.exception.scope;
+    const action = scope.kind === "githubPush" ? `Push ${scope.branch} as @${scope.login}?` : scope.action;
+    return { heading: "One-time exception", lead: action, rest: scope.reason, said: action };
+  }
   const loose = looseTileSummary(card);
   if (loose) {
     return { heading: "", lead: loose.lead, rest: loose.rest, said: `${loose.lead}. ${loose.rest}` };
@@ -1203,7 +1208,13 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
         </div>
       ) : (
         <div className="nc-act" data-fit-keep="" ref={actBox}>
-          {options.length || primary || showDismiss ? (
+          {card.exception ? (
+            <span className="nc-opts">
+              <button type="button" className="nc-btn nc-answer" disabled={stale} aria-haspopup="dialog" onClick={(e) => openFull(card, e.currentTarget)}>
+                <span className="nc-opt-text">Review exception</span>
+              </button>
+            </span>
+          ) : options.length || primary || showDismiss ? (
             <span className="nc-opts">
               {options.map((o, i) =>
                 opensThread(card, o) && link ? (

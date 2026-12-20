@@ -225,6 +225,26 @@ fn sigterm_stops_serve_promptly_while_a_board_streams_events() {
 }
 
 #[test]
+fn approvals_pair_with_a_private_local_board_only_from_the_owners_terminal() {
+    let home = tempfile::tempdir().unwrap();
+    let pair = || {
+        let mut cmd = inspan(home.path());
+        cmd.env("INSPAN_CONFIG", home.path().join("config.json"))
+            .args(["board", "pair", "--approvals", "--local", "--port", "21345", "--json", "--state-dir"])
+            .arg(home.path().join("state"));
+        cmd
+    };
+    let refused = pair().env("T3CODE_THREAD_ID", "agent").output().unwrap();
+    assert!(!refused.status.success());
+    assert!(refused.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("only the owner"));
+    let minted = pair().env_remove("T3CODE_THREAD_ID").output().unwrap();
+    assert!(minted.status.success(), "{}", String::from_utf8_lossy(&minted.stderr));
+    let data: serde_json::Value = serde_json::from_slice(&minted.stdout).unwrap();
+    assert!(data["url"].as_str().unwrap().starts_with("http://127.0.0.1:21345/pair-approvals#"));
+}
+
+#[test]
 fn board_pair_sessions_and_revoke_cli_lifecycle() {
     use inspan::clock::{Clock, SystemClock};
     use inspan::pairing;

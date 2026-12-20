@@ -479,6 +479,20 @@ a.nc-pr:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; b
   .nc-dlg-opt, .nc-md .md-kv { grid-template-columns: minmax(0, 1fr); gap: 4px; }
 }
 .nc-dlg-meta { color: var(--fg-2); font-size: 13px; line-height: 18px; }
+.nc-dlg[data-exception] { max-height: calc(100dvh - 32px); }
+.nc-dlg[data-exception] .nc-dlg-top h2 { order: 0; flex: 1 1 auto; }
+.nc-exception { overflow-wrap: anywhere; }
+.nc-exception dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 14px; margin: 4px 0; font-size: 14px; line-height: 1.45; }
+.nc-exception dt { color: var(--fg-2); font-weight: 600; }
+.nc-exception dd { margin: 0; }
+.nc-exception-choices { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+.nc-exception-choices .nc-btn { height: auto; min-height: 44px; max-width: 100%; white-space: normal; justify-content: center; padding: 4px 16px; }
+.nc-exception [role="status"]:empty { display: none; }
+@media (max-width: 540px) {
+  .nc-dlg[data-exception] .nc-dlg-body { padding: 10px; }
+  .nc-exception { padding: 12px; }
+  .nc-exception dl { gap: 6px 10px; }
+}
 .nc-dlg-esc { display: grid; gap: 2px; margin: 0; padding-left: 18px; font-size: 14px; line-height: 1.45; font-variant-numeric: tabular-nums; }
 .nc-dlg-link { padding: 10px 16px; border-top: 1px solid var(--border); font-size: 13px; }
 

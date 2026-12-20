@@ -3,6 +3,7 @@ import { useTriageFocus } from "../layout/triageFocus";
 import { cardInstance, cardKey, type CardMessage } from "../api/board";
 import { isApiError } from "../api/errors";
 import type { PlacedCard } from "../api/generated/PlacedCard";
+import { ExceptionDecision } from "./ExceptionDecision";
 import { Icon, type IconName } from "../layout/icons";
 import { useBoard, useBoardStore } from "../store/react";
 import { answerable, cardName, cardOptions, cutAt, optNo, sameCause, cardWord, escalationFacts, escalationHead, opensThread, parseAsk, safeUrl, ticketOf, ticketTitle, tileKey, toneOf, untok, type Ask, type Tone } from "./needs";
@@ -156,6 +157,7 @@ function FullMessage({
   }, [store, card.handle, hasPlan]);
 
   useEffect(() => {
+    if (card.exception) return;
     let live = true;
     store.readCardContext(card.id).then(
       (m) =>
@@ -166,7 +168,7 @@ function FullMessage({
     return () => {
       live = false;
     };
-  }, [store, card.id, card.at, card.token]);
+  }, [store, card.id, card.at, card.token, card.exception]);
 
   const target = card.worker?.thread ?? card.ticket;
   const matchesCard = thread.state === "ok" && (thread.handle ?? null) === card.handle && thread.thread === target;
@@ -228,6 +230,7 @@ function FullMessage({
     <dialog
       ref={dialog}
       className="nc-dlg"
+      data-exception={card.exception ? "" : undefined}
       aria-labelledby={hid}
       onCancel={(e) => {
         e.preventDefault();
@@ -244,20 +247,23 @@ function FullMessage({
       }}
     >
       <div className="nc-dlg-top">
-        <p className="nc-dlg-kind">
+        {!card.exception ? <p className="nc-dlg-kind">
           <Icon name="message" small />
           Full message
-        </p>
+        </p> : null}
         {ref ? <span className="badge nc-dlg-ref">{ref}</span> : null}
         <h2 id={hid} ref={heading} tabIndex={-1} aria-label={ref ? `${ref} ${untok(tile.heading)}` : undefined}>
-          {tile.heading ? <RefText text={tile.heading} /> : (card.label ?? `Card ${card.id}`)}
+          {card.exception?.scope.kind === "githubPush" ? "Review GitHub push" : tile.heading ? <RefText text={tile.heading} /> : (card.label ?? `Card ${card.id}`)}
         </h2>
-        <KindPill card={card} tone={toneOf(card)} />
+        {!card.exception ? <KindPill card={card} tone={toneOf(card)} /> : null}
         <button type="button" className="nc-btn nc-quiet nc-dlg-close" onClick={() => close.current()}>
           Close
         </button>
       </div>
       <div className="nc-dlg-body">
+        {card.exception ? (
+          <ExceptionDecision key={card.exception.request} card={card} request={card.exception} blocked={blocked !== null} now={now} />
+        ) : (
         <section className={`nc-decide k-${tone}`} aria-label={tone === "report" ? "Reported" : "Your call"}>
           <h3>{tone === "report" ? "Reported" : "Your call"}</h3>
           {esc ? (
@@ -347,6 +353,7 @@ function FullMessage({
             </p>
           ) : null}
         </section>
+        )}
         {group ? (
           <section aria-label="Same cause">
             <h3>Same cause</h3>
@@ -374,7 +381,7 @@ function FullMessage({
             )}
           </section>
         ) : null}
-        <section>
+        {!card.exception ? <section>
           <h3>Thread&apos;s last message</h3>
           {apart ? <p className="nc-dlg-meta nc-dlg-apart">About something else: the thread moved on after this card.</p> : null}
           {said0 && !same && !echo ? (
@@ -385,7 +392,7 @@ function FullMessage({
             )
           ) : null}
           {note ? <p className="nc-dlg-meta">{note}</p> : null}
-        </section>
+        </section> : null}
       </div>
       {link && !options.some((o) => opensThread(card, o)) ? (
         <p className="nc-dlg-link">

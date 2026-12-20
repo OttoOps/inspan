@@ -1234,6 +1234,9 @@ impl Wf {
                 Ok(out)
             }
             "join" => self.join(me, parse(method, args)?).await,
+            "exception" => self.request_exception(me, parse(method, args)?).await,
+            "exception.take" => self.take_exception(me, parse(method, args)?).await,
+            "exception.cancel" => self.cancel_exception(me, parse(method, args)?).await,
             "jira.answer" => self.jira_answer(me, parse(method, args)?).await,
             "issue" => self.report_issue(me, parse::<IssueArgs>(method, args)?).await,
             "send" => {
@@ -2939,7 +2942,7 @@ impl Wf {
         let mut f = Flush { sent: Vec::new(), dropped: Vec::new(), errors: Vec::new() };
         let all_held = |items: &mut Vec<crate::store::OutboxItem>| -> Result<bool> {
             if items.iter().any(watcher_wake) {
-                let snoozed = self.snoozed_links()?;
+                let snoozed = self.links_awaiting_input()?;
                 items.retain(|i| !snoozed_wake(i, &snoozed));
             }
             Ok(items.is_empty())
@@ -3592,6 +3595,7 @@ impl Wf {
         let _g = self.lock.lock().await;
         let mut actions = Vec::new();
         self.wake_due_cards(&mut actions)?;
+        actions.extend(self.expire_exceptions()?);
         self.resend_jira_requests(&mut actions)?;
         let links = self.store.links_open()?;
         let pending = self.store.pending_all()?;
@@ -3601,7 +3605,7 @@ impl Wf {
             self.changed();
             return Ok(actions);
         }
-        let snoozed = self.snoozed_links()?;
+        let snoozed = self.links_awaiting_input()?;
         for ln in links {
             let Some(mut ln) = self.store.link_get(&ln.child)?.filter(|l| !l.closed) else { continue };
             let (read, resolved) = if ln.parent == BOARD {

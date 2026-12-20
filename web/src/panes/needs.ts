@@ -322,7 +322,7 @@ export function looseTileSummary(card: Pick<PlacedCard, "loosePr">): { lead: str
 
 export const replyable = (card: Pick<PlacedCard, "ticket" | "openIssue">) => !!(card.ticket || card.openIssue);
 
-export const dismissable = (card: Pick<PlacedCard, "escalation">) => !card.escalation || card.escalation.recovered;
+export const dismissable = (card: Pick<PlacedCard, "escalation" | "exception">) => !card.exception && (!card.escalation || card.escalation.recovered);
 
 export const optNo = (card: Pick<PlacedCard, "options">, option: string) => card.options.indexOf(option) + 1;
 
@@ -916,7 +916,7 @@ function repoChange(repo: string, n: number, mr: boolean): Change {
 }
 
 export function decisionOf(
-  card: Pick<PlacedCard, "kind" | "text" | "label" | "flow" | "ticket" | "worker"> & Partial<Pick<PlacedCard, "prUrl" | "repo" | "options" | "loosePr">>,
+  card: Pick<PlacedCard, "kind" | "text" | "label" | "flow" | "ticket" | "worker"> & Partial<Pick<PlacedCard, "prUrl" | "repo" | "options" | "loosePr" | "exception">>,
   pill: TilePr | null,
   tree: readonly JsonValue[],
   boardUrl: string | null = null,
@@ -930,6 +930,10 @@ export function decisionOf(
     const [pre, post] = merge ? ["Merge ", "?"] : card.flow ? ["Launch ", "?"] : card.kind === "report" ? ["About ", ""] : ["Your call on ", ""];
     return { text: pre + target + post, pre, post, sure: true, target, url, change, step };
   };
+  if (card.exception) {
+    const scope = card.exception.scope;
+    return said(scope.kind === "githubPush" ? scope.repo : scope.target, null, false);
+  }
   if (card.loosePr) {
     const url = safeUrl(card.prUrl);
     const mr = !!url && /\/-\/merge_requests\/\d+/.test(url);

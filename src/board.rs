@@ -48,7 +48,7 @@ impl std::fmt::Display for T3Unreachable {
 impl std::error::Error for T3Unreachable {}
 
 pub const BOARD: &str = "board";
-pub const CARD_KINDS: &[&str] = &["gate", "blocker", "report", "escalate"];
+pub const CARD_KINDS: &[&str] = &["gate", "blocker", "report", "escalate", "exception"];
 const FEED_KINDS: &[&str] = &["note", "event"];
 const DONE_SHOWN: usize = 20;
 const FEED_MAX: usize = 200;
@@ -1020,7 +1020,10 @@ pub struct CardRef<'a> {
 
 impl Card {
     fn home(&self) -> Option<&str> {
-        self.ticket.as_deref().or(self.open_issue.as_ref().map(|o| o.ticket.as_str()))
+        self.ticket
+            .as_deref()
+            .or_else(|| self.open_issue.as_ref().map(|o| o.ticket.as_str()))
+            .or_else(|| self.exception.as_ref().map(|e| e.thread.as_str()))
     }
 }
 
@@ -1099,6 +1102,8 @@ pub struct Card {
     pub open_issue: Option<crate::open_issue::OpenIssue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loose_pr: Option<crate::loose_action::CardLoose>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exception: Option<crate::exception::ExceptionCard>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snoozed_until: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2237,8 +2242,8 @@ pub(crate) const STALL_THRESHOLD_MINS: u64 = 120;
 pub(crate) fn held_by(cards: &[Card]) -> HashSet<String> {
     cards
         .iter()
-        .filter(|c| c.resolved.is_none() && matches!(c.kind.as_str(), "blocker" | "gate"))
-        .filter_map(|c| c.ticket.clone())
+        .filter(|c| c.resolved.is_none() && matches!(c.kind.as_str(), "blocker" | "gate" | "exception"))
+        .filter_map(|c| c.ticket.clone().or_else(|| c.exception.as_ref().map(|e| e.thread.clone())))
         .collect()
 }
 
@@ -2519,7 +2524,7 @@ pub(crate) enum ProjectMatch {
     OriginUnavailable,
 }
 
-fn github_remote_path(url: &str) -> Option<String> {
+pub(crate) fn github_remote_path(url: &str) -> Option<String> {
     if web_port(url).is_some_and(|p| p != 443) {
         return None;
     }
@@ -3312,6 +3317,7 @@ impl Wf {
                     watch: serde_json::from_value(d["watch"].clone()).ok().flatten(),
                     open_issue: serde_json::from_value(d["openIssue"].clone()).ok().flatten(),
                     loose_pr: serde_json::from_value(d["loosePr"].clone()).ok().flatten(),
+                    exception: serde_json::from_value(d["exception"].clone()).ok().flatten(),
                     snoozed_until,
                     ready_when,
                     plan_id: s("plan"),
@@ -3343,22 +3349,32 @@ impl Wf {
         c
     }
 
+    fn card_place(&self, card: &Card) -> (Value, Value) {
+        if let Some(req) = &card.exception {
+            return self.place(req.project.as_deref(), &Value::Null);
+        }
+        let (mut repo, project) = card.home().map_or((Value::Null, Value::Null), |t| self.place_of(t));
+        if repo.is_null()
+            && let Some(loose) = &card.loose_pr
+        {
+            repo = json!(loose.repo);
+        }
+        (repo, project)
+    }
+
     pub fn cards_in(&self, all: bool, filter: Option<&ProjectFilter>) -> Result<Vec<Value>> {
         let redact = self.redactor();
         let cards = self
             .cards_with(all)?
             .into_iter()
             .map(|mut c| {
-                let home = c.home().map(str::to_string);
-                let loose_repo = c.loose_pr.as_ref().map(|l| l.repo.clone());
-                bind_card_token(&mut c, &redact);
-                let mut placed = self.placed(json!(c), home.as_deref());
-                if placed["repo"].is_null()
-                    && let Some(repo) = loose_repo
-                {
-                    placed["repo"] = json!(repo);
+                let (repo, project) = self.card_place(&c);
+                if let Some(e) = &mut c.exception {
+                    e.scope.redact(&redact);
+                    c.text = redact(c.text);
                 }
-                placed
+                bind_card_token(&mut c, &redact);
+                json!(PlacedCard { card: c, repo, project })
             })
             .collect();
         Ok(kept(cards, filter))
@@ -3510,7 +3526,7 @@ impl Wf {
             return Ok(json!({"handle": handle, "delivery": "board", "closed": true,
                 "detail": "the board marks this ticket done"}));
         }
-        if CARD_KINDS.contains(&kind) {
+        if kind != "exception" && CARD_KINDS.contains(&kind) {
             let options = options.unwrap_or_else(|| reply_options(body));
             let id = self.board_card(NewCard {
                 kind,
@@ -3628,6 +3644,9 @@ impl Wf {
             .ok_or_else(|| anyhow!("no open board card {id:?}; wf.cards() lists the open ones"))?;
         bind_card_token(&mut card, &redact);
         same_card(&card, id, want)?;
+        if card.kind == "exception" {
+            bail!("review this one-time request on the owner's board; replies cannot approve exceptions");
+        }
         if let Some(check) = confirm {
             self.target_holds(&card, check)?;
         }
@@ -4322,6 +4341,9 @@ impl Wf {
             self.cards()?.into_iter().find(|c| c.id == id).ok_or_else(|| anyhow!("no open board card {id:?}"))?;
         bind_card_token(&mut card, &redact);
         same_card(&card, id, want)?;
+        if card.kind == "exception" {
+            bail!("deny or withdraw this request so the originating thread knows the result");
+        }
         if !self.store.waiting_resolve_seq(BOARD, card.seq, Some("dismissed"), &self.now())? {
             bail!("no open board card {id:?}");
         }
@@ -4391,14 +4413,16 @@ impl Wf {
         Ok(())
     }
 
-    pub(crate) fn snoozed_links(&self) -> Result<HashSet<String>> {
+    pub(crate) fn links_awaiting_input(&self) -> Result<HashSet<String>> {
         Ok(self
             .cards()?
             .into_iter()
-            .filter(|c| c.snoozed_until.is_some())
-            .filter_map(|c| match c.worker {
-                Some(w) => Some(w.thread),
-                None => c.ticket,
+            .filter_map(|c| {
+                if let Some(req) = c.exception {
+                    return Some(req.thread);
+                }
+                c.snoozed_until?;
+                c.worker.map(|w| w.thread).or(c.ticket)
             })
             .collect())
     }
@@ -10030,12 +10054,7 @@ impl Wf {
         let cards: Vec<PlacedCard> = raw_cards
             .iter()
             .map(|c| {
-                let (mut repo, project) = c.home().map_or((Value::Null, Value::Null), |t| self.place_of(t));
-                if repo.is_null()
-                    && let Some(loose) = &c.loose_pr
-                {
-                    repo = json!(loose.repo);
-                }
+                let (repo, project) = self.card_place(c);
                 let mut card = c.clone();
                 if let Some(h) = card.handle.as_deref()
                     && let Ok(Some(m)) = self.store.msg_get(h)
@@ -11357,6 +11376,9 @@ fn redacted_options(options: &[String], redact: &dyn Fn(String) -> String) -> Ve
 }
 
 fn redact_card(card: &mut Card, redact: &dyn Fn(String) -> String) {
+    if let Some(e) = &mut card.exception {
+        e.scope.redact(redact);
+    }
     card.text = redact(std::mem::take(&mut card.text));
     redact_opt(&mut card.label, redact);
     redact_opt(&mut card.resolution, redact);

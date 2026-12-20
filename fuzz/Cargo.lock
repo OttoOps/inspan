@@ -1028,7 +1028,7 @@ dependencies = [
 
 [[package]]
 name = "inspan"
-version = "0.118.0"
+version = "0.119.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1062,6 +1062,7 @@ dependencies = [
  "serde_json",
  "serde_path_to_error",
  "sha2 0.11.1",
+ "tempfile",
  "tokio",
  "tokio-tungstenite 0.30.0",
  "toml_edit",
