@@ -224,7 +224,7 @@ async fn the_run_timeout_bounds_the_call_and_leaves_room_to_fall_back() {
     assert!(started.elapsed() < Duration::from_secs(2), "took {:?}", started.elapsed());
 
     assert_eq!(mock.requests(), 2);
-    let usage = h.app.wf.api_usage("typesafe", None).unwrap();
+    let usage = recorded_calls(&h, 2).await;
     assert_eq!(usage.outcomes, [("timeout".to_string(), 2)].into());
 }
 
@@ -247,6 +247,7 @@ async fn logs_from_a_sandbox_call_hold_no_key_or_content() {
     let subscriber = tracing_subscriber::fmt()
         .with_max_level(tracing::Level::TRACE)
         .with_ansi(false)
+        .without_time()
         .with_writer(move || writer.clone())
         .finish();
     let _guard = tracing::subscriber::set_default(subscriber);
