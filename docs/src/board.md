@@ -1579,9 +1579,9 @@ over the panes:
   The changes you saved move to the saved preset, so the preset you started
   from comes back with its own arrangement when you pick it again.
 - **Reset** puts the current preset's own arrangement back and forgets the
-  changes kept for it. It waits until the saved layouts have loaded, so it
-  never saves over a preset you picked in another browser, and if they fail
-  to load the bar says so and offers **Try again**.
+  changes kept for it. It waits until the board has first read the saved
+  layouts, so it never saves the preset shown before they arrive, and if
+  that read fails the bar says so and offers **Try again**.
 - The pane buttons show or hide each Dispatch pane, and the board always
   keeps one. **Dock** brings a pane from another view into Dispatch: New
   issues, Activity, Finished, Dependency graph, Flow queue, Flow runs or
