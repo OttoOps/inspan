@@ -1,8 +1,17 @@
-const phone = typeof window.matchMedia === "function" ? window.matchMedia("(max-width: 699px)") : null;
+import { useSyncExternalStore } from "react";
+import { SHORT_TOUCH } from "../shell/useBucket";
 
-export const isPhone = () => phone?.matches ?? false;
-
-export function watchPhone(changed: () => void) {
-  phone?.addEventListener("change", changed);
-  return () => phone?.removeEventListener("change", changed);
+function media(query: string) {
+  const list = window.matchMedia?.(query);
+  const matches = () => list?.matches ?? false;
+  const subscribe = (changed: () => void) => {
+    list?.addEventListener("change", changed);
+    return () => list?.removeEventListener("change", changed);
+  };
+  return function useMedia() {
+    return useSyncExternalStore(subscribe, matches);
+  };
 }
+
+export const usePhone = media("(max-width: 699px)");
+export const useCompactModels = media(`(max-width: 869px), ${SHORT_TOUCH}`);

@@ -79,6 +79,6 @@
   .conf-results li { padding: var(--sp-sm) var(--sp-md); min-height: 52px; }
   .conf-main { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .conf-nav { padding: var(--sp-sm) var(--sp-md); border-right: 0; border-bottom: 1px solid var(--border); }
-  .conf-nav select { display: block; }
+  .conf-nav select { display: block; font-size: 16px; font-weight: 600; min-height: 40px; }
   .conf-tabs { display: none; }
 }

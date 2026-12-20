@@ -217,7 +217,6 @@ details[open] > .conf-summary [role="heading"] { color: var(--accent); }
 @media (max-width: 699px) {
   .settings-dlg { width: 100vw; height: 100dvh; border: 0; border-radius: 0; margin: 0; }
   .conf-panels { padding: var(--sp-lg); }
-  .conf-panel .conf-title { font-size: 18px; line-height: 24px; }
   .conf-foot { padding: var(--sp-sm) var(--sp-md); }
 }
 @media (max-width: 640px) {

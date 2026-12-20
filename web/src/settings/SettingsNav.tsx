@@ -1,6 +1,7 @@
 import { Fragment, useRef, type KeyboardEvent } from "react";
 import { Icon, type IconName } from "../layout/icons";
 import { CONF_GROUPS, errorWords, SECTION_IDS, type Section } from "./conf";
+import { PANEL_TITLES } from "./search";
 import "./navigation.css";
 
 const ICONS: Record<Section, IconName> = {
@@ -46,9 +47,9 @@ export function SettingsNav({ tab, counts, modified, onSelect }: Props) {
       <select id="settings-section" aria-label="Settings section" value={tab} onChange={(e) => onSelect(e.target.value as Section)}>
         {CONF_GROUPS.map((group) => (
           <optgroup key={group.label} label={group.label}>
-            {group.sections.map(([sec, label]) => (
+            {group.sections.map(([sec]) => (
               <option key={sec} value={sec}>
-                {flag(sec) ? `${label} (${flag(sec)})` : label}
+                {flag(sec) ? `${PANEL_TITLES[sec]} (${flag(sec)})` : PANEL_TITLES[sec]}
               </option>
             ))}
           </optgroup>

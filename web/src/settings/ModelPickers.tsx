@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { ModelSlot } from "../api/board";
 import { useBoard, useBoardStore } from "../store/react";
 import {
@@ -25,7 +25,7 @@ import { LaunchOverrides } from "./LaunchOverrides";
 import { LineText, PickerFields } from "./PickerFields";
 import { SectionLinks } from "./SectionLinks";
 import { SectionSummary } from "./SectionSummary";
-import { isPhone, watchPhone } from "./phone";
+import { useCompactModels } from "./phone";
 import "./models.css";
 
 export interface ModelPickersProps {
@@ -40,7 +40,7 @@ export interface ModelPickersProps {
 
 export function ModelPickers({ focus, opened = 0, askHeld, onAskSaving, onAskSaved, keep = false, full = true }: ModelPickersProps) {
   const store = useBoardStore();
-  const compact = useSyncExternalStore(watchPhone, isPhone);
+  const compact = useCompactModels();
   const snap = useBoard((s) => s.models);
   const [overlay, setOverlay] = useState<Overlay | null>(null);
   const [said, setSaid] = useState("");
@@ -204,7 +204,9 @@ function PickerSection({ slot, compact, data, revealOverrides, focus, opened, he
     if (fold.current) fold.current.open = focus;
   }, [compact, focus, opened]);
   useLayoutEffect(() => {
-    if (fold.current && (cur.dirty || line?.bad || msg.tone === "bad")) fold.current.open = true;
+    const row = fold.current;
+    if (!row || row.open || row.closest("dialog")?.querySelector(".md-fold[open]")) return;
+    if (cur.dirty || line?.bad || msg.tone === "bad") row.open = true;
   }, [compact, cur.dirty, line?.bad, msg.tone]);
 
   async function save() {
@@ -303,11 +305,13 @@ function PickerSection({ slot, compact, data, revealOverrides, focus, opened, he
   return (
     <section className="md-sec" data-picker={slot} aria-labelledby={id("h")}>
       {compact ? (
-        <details className="md-fold" ref={fold}>
+        <details className="md-fold" name="launch-model" ref={fold}>
           <SectionSummary id={id("h")} title={p.title} description={PURPOSE[slot]}>
             {line && <span className={line.bad ? "bad" : undefined}><LineText line={line} /></span>}
             {exceptions.length > 0 && <span className="meta">{exceptions.length === 1 ? "1 override" : `${exceptions.length} overrides`}</span>}
-            {busy ? <span className="md-msg">Saving…</span> : cur.dirty && <span className="md-pending">Unsaved</span>}
+            {busy ? <span className="md-msg">Saving…</span> : msg.tone === "bad"
+              ? <span className="md-msg bad">Couldn’t save</span>
+              : cur.dirty && <span className="md-pending">Unsaved</span>}
           </SectionSummary>
           {editor}
         </details>
