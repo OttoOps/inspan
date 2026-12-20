@@ -8,7 +8,8 @@ that code inside a sandbox and keeps the service off the network.
 
 Any local process that can reach the loopback port directly acts with the
 service's T3 session. That is the same trust boundary as the `t3` CLI for the
-same user. Direct loopback callers are not authenticated beyond that.
+same user. [One-time approvals](#one-time-approvals) have a separate
+browser check even on loopback.
 
 The HTTP server splits `/mcp`, `/healthz`, `/reload`, `/capabilities` and `/slots` from the web board (`/`,
 `/api/*`) into separate middleware boundaries:
@@ -25,6 +26,32 @@ The HTTP server splits `/mcp`, `/healthz`, `/reload`, `/capabilities` and `/slot
 
 See [ADR 0008](https://github.com/OttoOps/inspan/blob/main/docs/adr/0008-remote-board-trust-boundary.md)
 for the split trust boundary and reverse-proxy trust assumptions.
+
+## One-time approvals
+
+An exception request contains public review details, so omit credentials
+and private data. Ordinary board readers can see it. Answering a card,
+posting a message, using voice or claiming a decision from a thread
+cannot approve it. The decision route requires the board's settings
+access, CSRF header, current card version and exact request id.
+
+Approving also requires a separate `__Host-inspan_approvals` cookie.
+The [owner pairs a browser](board.md#pair-for-approvals) from a terminal.
+Approval and ordinary pairing tokens have separate namespaces. The
+approval hashes include the board origin. The service stores hashes and
+checks session expiry and revocation when recording a decision, claiming
+a process exception and before initiating a push. The terminal refuses
+to mint approval links in agent sessions. Anyone with control of the
+host account can modify the service or its state. Browser pairing does
+not isolate processes running under that account.
+
+An approved GitHub push runs from the service's owner-only HTTP handler.
+It checks the T3 project and GitHub origin and uses a temporary bare
+repository with the project's objects. It uses a fixed HTTPS GitHub URL,
+no redirects, no project hooks or credential helpers, and GitHub CLI's
+credential helper for the named account. Inspan checks ancestry and an
+explicit lease on one ref. Neither a credential nor a Git command is
+returned to the requesting thread.
 
 ## Board settings
 
@@ -128,7 +155,8 @@ scratch-thread read-only guard as `/mcp`.
     and has a single `Host` naming `127.0.0.1:<port>`, `localhost:<port>`, or
     `[::1]:<port>` on the service's own port. Local requests require any
     `Origin` header to match the service's own `http://` loopback origin and
-    require `X-Inspan-CSRF` on every mutating method (`POST`, `PUT`, `DELETE`).
+    require `X-Inspan-CSRF` on every mutating method (`POST`, `PUT`, `DELETE`)
+    except single-use pairing token redemption.
   - Any other request (non-loopback `Host`, wrong port, missing or duplicate
     `Host`, or any proxy header) is **remote**. Because reverse proxies connect
     over `127.0.0.1`, proxy headers prevent a proxied request from falling into
@@ -167,8 +195,9 @@ scratch-thread read-only guard as `/mcp`.
       require an allowed `Tailscale-User-Login` before redeeming a token).
       `Tailscale-User-Login` grants no access when `board.remote.mode` is
       `"off"` or `"pairing"`.
-  - Every mutating method (`POST`, `PUT`, `DELETE`) on authenticated board
-    routes still requires the per-process `X-Inspan-CSRF` header.
+  - Mutating methods (`POST`, `PUT`, `DELETE`) on authenticated board
+    routes require the per-process `X-Inspan-CSRF` header except single-use
+    pairing token redemption. Approval pairing also checks settings access.
   - `GET` and `PUT /api/settings` and `GET /api/settings/pools` answer a
     remote request only from the Tailscale owner over
     `X-Forwarded-Proto: https`, as [Board settings](#board-settings)
@@ -191,8 +220,10 @@ scratch-thread read-only guard as `/mcp`.
     and `style-src` are `'self'` with no `'unsafe-inline'`, so the board runs
     only the scripts and styles the binary embeds under `/assets/` and the
     dictation AudioWorklet at `/pcm-worklet.js`, with no `blob:` URL and no
-    other origin. Only `/pair`, which carries no board data and no CSRF
-    token, runs an inline script.
+    other origin. The pairing pages `/pair` and `/pair-approvals` carry
+    no board data or CSRF token and run an inline script. Their JSON
+    token redemption routes use the single-use pairing token in place
+    of the board CSRF header.
 - **Reverse-proxy trust assumption.** Because `inspan` listens on `127.0.0.1`,
   any forwarder that sends a loopback `Host` with no forwarding headers looks
   identical on the wire to a direct loopback client. Any proxy fronting the

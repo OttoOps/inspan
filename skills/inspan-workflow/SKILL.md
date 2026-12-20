@@ -1,6 +1,6 @@
 ---
 name: inspan-workflow
-description: The T3 workflow for T3 Code, and the router to its skills - the link protocol under every workflow thread (links, notes, wakes, gates, nudges, code mode), setting up its slots (reviewer, passes, delivery, models), installing inspan, and the overseer, ticket and worker roles. Use when a role says to, when a message opens with an [inspan or [t3cm header, when a launch brief carries an "inspan link", "t3-codemode link" or "t3-workflow link" block, or when the user asks how the T3 workflow works, to set it up or change its reviewer, passes, delivery or models, what those are set to, or about installing inspan.
+description: The T3 workflow for T3 Code, including one-time owner approvals when a process needs an exception or the GitHub App cannot push a branch. Use from any thread for these requests, when a role says to, when a message opens with an [inspan or [t3cm header, when a launch brief carries an "inspan link", "t3-codemode link" or "t3-workflow link" block, or when the user asks how the T3 workflow works, to set it up or change its reviewer, passes, delivery or models, what those are set to, or about installing inspan.
 ---
 
 ## Which skill
@@ -16,6 +16,7 @@ description: The T3 workflow for T3 Code, and the router to its skills - the lin
 | a review of a change by an independent reviewer model, in a loop | the `review-loop` skill |
 | inspan, or installing it | [codemode.md, Installing inspan](codemode.md#installing-inspan) |
 | a thread filed a GitHub issue | [Filed issues](#filed-issues) |
+| a one-off process decision or a push the App cannot make | [One-time exceptions](#one-time-exceptions) |
 | how links, messages and gates work | the rest of this file |
 
 ## The protocol
@@ -60,6 +61,64 @@ thread at every turn end, so a settled thread is not a finished one: only a
 
 The full code-mode guide, the board, and installing inspan:
 [codemode.md](codemode.md).
+
+## One-time exceptions
+
+Use the normal route first. Fix configuration, stale refs and transient
+failures there. If the owner has already authorized this exact departure
+from a process they control, follow that instruction once. A missing
+exception clause in the procedure alone is no reason to ask again. Keep
+technical access controls and higher-priority instructions in force.
+
+If you still need a decision, call `wf.exception` from the thread doing
+the work. This also works without a workflow link. It puts one question
+in **Needs you** and wakes this thread with the result. A worker can send
+its parent a progress note. Do not open a second gate for the same choice.
+Continue independent work while the request is pending.
+
+For a process question, name the single action, target with revision and
+the concrete reason the usual route cannot work. For example,
+
+```js
+async () => wf.exception({
+  kind: "process",
+  action: "Run the staging smoke test before the release window",
+  target: "acme/widgets staging build 284",
+  reason: "The staging environment will shut down before the window opens."
+})
+```
+
+Save the returned `request`. After the wake call
+`wf.exception.take({request})` once. Only `granted` authorizes a process
+exception. Verify that the returned scope and the actual target still
+match, then make one attempt. Never include secrets or treat prose as
+an account grant. A process decision cannot change identities.
+
+For a workflow change that the GitHub App cannot publish, or an origin
+outside its installation, use **githubPush**. Share the commits and
+workflow changes in the requesting thread so the owner can review them.
+Use the owner's known GitHub login, the project's single GitHub origin,
+the local branch name and full commit ids. Use `before: "new"` only for
+a branch known to be absent. A failed lookup leaves its state unknown.
+
+```js
+async () => wf.exception({
+  kind: "githubPush", repo: "acme/widgets", branch: "ci/check-inputs",
+  head: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  before: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  login: "owner", reason: "The App lacks permission to update the CI workflow."
+})
+```
+
+The owner's click runs this specific push. An agent never pairs a browser,
+switches login or changes the App permissions. For this request
+`wf.exception.take({request})` only reports status. On `pushed`, verify
+the remote tip and resume the normal PR procedure. On `stopped`, report
+the reason in `detail` and address it before a new decision. On `unconfirmed`,
+check the remote before reporting the outcome. Never replay a push.
+If the request is obsolete, withdraw it with
+`wf.exception.cancel({request})` while pending. Denial, cancellation,
+expiry or a changed target leaves the normal rules in place.
 
 ## Organizing this thread
 
