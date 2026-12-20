@@ -1,0 +1,39 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+function cases(suites, path = []) {
+  return suites.flatMap(({ title, specs, suites = [] }) => {
+    const here = [...path, title];
+    return [
+      ...specs.flatMap((spec) => spec.tests.map(({ projectName }) => JSON.stringify([projectName, ...here, spec.title]))),
+      ...cases(suites, here),
+    ];
+  });
+}
+
+test("the four CI shards cover every desktop and phone case exactly once", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "board-shards-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  function list(...args) {
+    const report = join(dir, "cases.json");
+    execFileSync(process.execPath, [fileURLToPath(import.meta.resolve("@playwright/test/cli")), "test", "--list", "--add-reporter=json", ...args], {
+      env: { ...process.env, CI: "1", PLAYWRIGHT_JSON_OUTPUT_FILE: report, PLAYWRIGHT_HTML_OUTPUT_DIR: join(dir, "html") },
+      stdio: ["ignore", "ignore", "inherit"],
+    });
+    return cases(JSON.parse(readFileSync(report, "utf8")).suites);
+  }
+
+  const all = list();
+  const shards = [1, 2, 3, 4].map((i) => list(`--shard=${i}/4`));
+  for (const shard of shards) {
+    const projects = new Set(shard.map((key) => JSON.parse(key)[0]));
+    assert.deepEqual(projects, new Set(["desktop", "phone"]));
+  }
+  assert.equal(new Set(all).size, all.length);
+  assert.deepEqual(shards.flat().sort(), all.sort());
+});
