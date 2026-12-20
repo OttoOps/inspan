@@ -25,7 +25,7 @@ test = false
 doc = false
 
 [features]
-default = []
+default = ["unridden"]
 test-sentinels = []
 test-faults = ["rusqlite/hooks"]
 unridden = ["dep:unridden"]
@@ -72,7 +72,7 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
-unridden = { git = "https://github.com/OttoOps/unridden", tag = "v0.6.0", optional = true, features = ["server"] }
+unridden = { git = "https://github.com/OttoOps/unridden", tag = "v0.6.1", optional = true, features = ["server"] }
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 directories = "6"
@@ -81,7 +81,7 @@ directories = "6"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
 [dev-dependencies]
-inspan = { path = ".", features = ["test-faults"] }
+inspan = { path = ".", default-features = false, features = ["test-faults"] }
 arbitrary = "1"
 arbtest = "0.3"
 axum = { version = "0.8", default-features = false, features = ["form", "http1", "json", "tokio", "ws"] }

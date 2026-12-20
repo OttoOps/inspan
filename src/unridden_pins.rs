@@ -9,8 +9,8 @@ pub const GLIMMER_API_MODEL: &str = "local-muse-glimmer-unridden-v1";
 pub const UD_Q4_K_XL: &str = "ud-q4-k-xl";
 pub const NVFP4: &str = "nvfp4";
 
-const UNRIDDEN_VERSION: &str = "0.5.0";
-const UNRIDDEN_COMMIT: &str = "ecfe1a4234a0e82640fcda2254dd74ebbf1223a3";
+const UNRIDDEN_VERSION: &str = "0.6.1";
+const UNRIDDEN_COMMIT: &str = "ce153f2d0e31637f65389f45e92e6204b3265935";
 const UV_RELEASE: &str = "https://github.com/astral-sh/uv/releases/download/0.13.13";
 const WORKER_LICENSE: &str = "Apache-2.0 (Unridden), with llama.cpp (MIT)";
 const CUDA_WORKER_LICENSE: &str =
@@ -252,10 +252,10 @@ impl Model {
             id: "glimmer-1.5-30b".into(),
             name: "Muse Glimmer 1.5 30B".into(),
             api_model: GLIMMER_API_MODEL.into(),
-            hardware: "The most accurate option. Needs about 15 GiB of free GPU memory at the default 2048-token \
-                       context, or runs slowly on the CPU. NVFP4 needs a Blackwell NVIDIA GPU."
-                .into(),
-            metal_hardware: "The most accurate option. Runs on the Apple GPU through Metal.".into(),
+            hardware:
+                "NVFP4 needs a supported Blackwell GPU. UD-Q4_K_XL also runs on older supported GPUs and the CPU."
+                    .into(),
+            metal_hardware: "Runs UD-Q4_K_XL on the Apple GPU through Metal.".into(),
             quants: vec![
                 quant(
                     NVFP4,
@@ -293,7 +293,7 @@ impl Manifest {
     }
 
     pub fn pinned() -> Manifest {
-        let release = format!("https://github.com/potto007/unridden/releases/download/v{UNRIDDEN_VERSION}");
+        let release = format!("https://github.com/OttoOps/unridden/releases/download/v{UNRIDDEN_VERSION}");
         let worker = |platform: &str, flavor: Flavor, size: u64, sha256: &str| {
             let name = format!("unridden-worker-{UNRIDDEN_VERSION}-{platform}-{}.tar.gz", flavor.as_str());
             let cuda = matches!(flavor, Flavor::Cuda12 | Flavor::Cuda13);
@@ -322,9 +322,9 @@ impl Manifest {
                 cuda_archs: vec![(8, 0), (8, 6), (8, 9), (9, 0), (12, 0)],
                 source: Artifact::new(
                     "source",
-                    &format!("https://codeload.github.com/potto007/unridden/tar.gz/{UNRIDDEN_COMMIT}"),
-                    2_314_957,
-                    "7f61d40b82d7ac422179c8a43964648f9bb8704d8c773ae2aee2e552f6b831b1",
+                    &format!("https://codeload.github.com/OttoOps/unridden/tar.gz/{UNRIDDEN_COMMIT}"),
+                    2_401_804,
+                    "aae687c58ec60b61a36110a9e46da082546b474a4d4a3dd9397401b60756c651",
                     "Apache-2.0",
                 ),
                 uv: vec![
@@ -353,26 +353,26 @@ impl Manifest {
                     worker(
                         LINUX_X64,
                         Flavor::Cpu,
-                        4_547_998,
-                        "e81693d0a1cff20b10fe75d727c0b8f57a48dc8b9af53875625fdf433f642c75",
+                        5_763_323,
+                        "cdc4a4060eeadfc2596d3d045d0dfef91394dde737ad0af615b05499fa297f1c",
                     ),
                     worker(
                         LINUX_X64,
                         Flavor::Cuda12,
-                        787_268_460,
-                        "b208c00bfd1cd653207ef482697a09d953f161e4738ee607fe78af99edbdd458",
+                        849_318_835,
+                        "9062008619bc7bf711dad5cb09c7c3111ae4650e55f8b150814515661d4c208b",
                     ),
                     worker(
                         LINUX_X64,
                         Flavor::Cuda13,
-                        632_138_741,
-                        "3338d6b7a8c5db8b82a9cc957e45539fc30b0e6f1cd2e620cbe69b89319ffdb1",
+                        693_476_139,
+                        "98464c8c2450084aa76f23cdbf3ef11d461b2a9c1b0c1bc9bf6136b3174fe604",
                     ),
                     worker(
                         MACOS_ARM64,
                         Flavor::Metal,
-                        3_848_346,
-                        "ed5a224f8988000781dfe55309e1c9d92ff96d5fb3c4555bde1865574fefb684",
+                        5_565_135,
+                        "58ebfabd7737406d526dad300e7149ded1bdd247ab60bbe584c8c4cd516dea0f",
                     ),
                 ],
             },
@@ -425,6 +425,7 @@ impl Manifest {
                         ),
                     )],
                 },
+                Model::muse_glimmer_1_5_30b(),
             ],
             refused: vec![(MACOS_X64.into(), INTEL_MAC_REFUSED.into())],
         }
@@ -473,7 +474,7 @@ mod tests {
         assert!(m.runtime.publishes(MACOS_ARM64));
         assert!(!m.runtime.publishes(MACOS_X64));
         assert!(m.refused.iter().any(|(p, why)| p == MACOS_X64 && why.contains("Rosetta")));
-        for model in m.models.iter().chain([&Model::muse_glimmer_1_5_30b()]) {
+        for model in &m.models {
             assert!(!model.api_model.is_empty(), "{}", model.id);
             assert!(model.pick(HardwareCapabilities::cpu()).is_some(), "{}: some quant runs on the CPU", model.id);
             let ids: std::collections::BTreeSet<&str> = model.quants.iter().map(|q| q.id.as_str()).collect();
@@ -508,22 +509,29 @@ mod tests {
         assert_eq!(
             names,
             [
-                "unridden-worker-0.5.0-linux-x64-cpu.tar.gz",
-                "unridden-worker-0.5.0-linux-x64-cuda12.tar.gz",
-                "unridden-worker-0.5.0-linux-x64-cuda13.tar.gz",
-                "unridden-worker-0.5.0-macos-arm64-metal.tar.gz",
+                "unridden-worker-0.6.1-linux-x64-cpu.tar.gz",
+                "unridden-worker-0.6.1-linux-x64-cuda12.tar.gz",
+                "unridden-worker-0.6.1-linux-x64-cuda13.tar.gz",
+                "unridden-worker-0.6.1-macos-arm64-metal.tar.gz",
             ]
         );
-        assert!(m.runtime.workers.iter().all(|w| w.artifact.url.contains("/releases/download/v0.5.0/")));
-        assert!(m.runtime.source.url.ends_with(&m.runtime.commit));
-        assert_eq!(m.runtime.worker(MACOS_ARM64, Flavor::Metal).unwrap().size, 3_848_346);
+        let release = format!("https://github.com/OttoOps/unridden/releases/download/v{UNRIDDEN_VERSION}/");
+        assert!(m.runtime.workers.iter().all(|w| w.artifact.url.starts_with(&release)));
+        assert_eq!(
+            m.runtime.source.url,
+            format!("https://codeload.github.com/OttoOps/unridden/tar.gz/{UNRIDDEN_COMMIT}")
+        );
+        let pin = format!("git+https://github.com/OttoOps/unridden?tag=v{UNRIDDEN_VERSION}#{UNRIDDEN_COMMIT}");
+        assert!(include_str!("../Cargo.lock").contains(&pin));
+        assert_eq!(m.runtime.worker(MACOS_ARM64, Flavor::Metal).unwrap().size, 5_565_135);
         assert!(m.runtime.uv(MACOS_ARM64).unwrap().url.ends_with("uv-aarch64-apple-darwin.tar.gz"));
         assert_eq!(m.runtime.worker(LINUX_X64, Flavor::Metal), None);
     }
 
     #[test]
     fn glimmer_pins_both_quants_from_one_unsloth_revision() {
-        let g = Model::muse_glimmer_1_5_30b();
+        let manifest = Manifest::pinned();
+        let g = manifest.model("glimmer-1.5-30b").unwrap();
         assert_eq!((g.api_model.as_str(), g.quants.len()), (GLIMMER_API_MODEL, 2));
         let pinned: Vec<(&str, &str, u64, &str)> = g
             .quants
@@ -554,12 +562,12 @@ mod tests {
             );
             assert_eq!((q.artifact.url.as_str(), q.artifact.license.as_str()), (want.as_str(), "Apache-2.0"));
         }
-        assert!(Manifest::pinned().model(&g.id).is_none(), "Glimmer waits for an Unridden release that runs it");
     }
 
     #[test]
     fn only_a_blackwell_cuda_device_picks_nvfp4() {
-        let g = Model::muse_glimmer_1_5_30b();
+        let manifest = Manifest::pinned();
+        let g = manifest.model("glimmer-1.5-30b").unwrap();
         let pick = |caps| g.pick(caps).map(|q| q.id.as_str());
         assert_eq!(pick(HardwareCapabilities::cuda((10, 0))), Some(NVFP4));
         assert_eq!(pick(HardwareCapabilities::cuda((12, 0))), Some(NVFP4));
@@ -574,13 +582,16 @@ mod tests {
         }
         assert!(HardwareCapabilities::metal().meets(HardwareRequirement::Metal));
         assert!(!HardwareCapabilities::cuda((12, 0)).meets(HardwareRequirement::Metal));
-        let gemma = &Manifest::pinned().models[0];
-        assert_eq!(gemma.pick(HardwareCapabilities::cuda((12, 0))).map(|q| q.id.as_str()), Some(UD_Q4_K_XL));
+        for id in ["e4b", "26b-a4b"] {
+            let gemma = manifest.model(id).unwrap();
+            assert_eq!(gemma.pick(HardwareCapabilities::cuda((12, 0))).map(|q| q.id.as_str()), Some(UD_Q4_K_XL));
+        }
     }
 
     #[test]
     fn a_quant_metal_cannot_run_has_no_metal_memory() {
-        let g = Model::muse_glimmer_1_5_30b();
+        let manifest = Manifest::pinned();
+        let g = manifest.model("glimmer-1.5-30b").unwrap();
         assert_eq!(g.quant(NVFP4).unwrap().memory(MACOS_ARM64), None);
         assert_eq!(g.quant(UD_Q4_K_XL).unwrap().memory(MACOS_ARM64), Some(18 * GIB));
         assert_eq!(g.quant(UD_Q4_K_XL).unwrap().memory(LINUX_X64), None);
