@@ -1587,16 +1587,19 @@ function lineFor(ul: HTMLElement | null, line: HTMLElement | null, debt: number)
   const top = (line ?? ul).getBoundingClientRect().top;
   const b = body.getBoundingClientRect();
   if (top < b.top - 1) return 0;
-  return fitLine(ul, top, b, debt);
+  return Math.max(0, Math.min(Math.max(dockOver(ul, top), debt), roomBelow(ul, top, b)));
 }
 
-function fitLine(el: HTMLElement, top: number, body: DOMRect, reserved: number): number {
+function dockOver(el: HTMLElement, top: number): number {
+  const dock = document.querySelector<HTMLElement>(".done-dock");
+  const d = dock?.getBoundingClientRect();
   const u = el.getBoundingClientRect();
-  const d = document.querySelector<HTMLElement>(".done-dock")?.getBoundingClientRect();
-  const over = d && d.left < u.right && u.left < d.right ? Math.ceil(d.bottom - top) : 0;
+  return dock && d && d.left < u.right && u.left < d.right ? Math.ceil(d.top + dock.scrollHeight - top) : 0;
+}
+
+function roomBelow(el: HTMLElement, top: number, body: DOMRect): number {
   const gap = parseFloat(getComputedStyle(el.parentElement ?? el).rowGap) || 0;
-  const room = Math.floor(body.bottom - top - gap - PEEK);
-  return Math.max(0, Math.min(Math.max(over, reserved), room));
+  return Math.floor(body.bottom - top - gap - PEEK);
 }
 
 function copyDraft(text: string, announce: Announce) {
@@ -2176,24 +2179,39 @@ export function NeedsYou() {
     pane.current?.querySelector<HTMLElement>(`.nc-alert[data-notice="${to}"] button`)?.focus();
   });
   useEffect(() => {
-    if (!lineAt) return;
-    const fit = () => {
+    const scroller = clearLine.current?.closest<HTMLElement>(".pane-body");
+    if (!lineAt || !scroller) return;
+    let seen = [scroller.clientWidth, scroller.clientHeight];
+    let turned = false;
+    let frame = 0;
+    const measure = () => {
       const line = clearLine.current;
       const c = clear.current;
-      const scroller = line?.closest<HTMLElement>(".pane-body");
-      if (!line || !c || !scroller) return;
+      const grow = turned;
+      turned = false;
+      if (!line || !c) return;
       const body = scroller.getBoundingClientRect();
-      const top = line.getBoundingClientRect().top + scroller.scrollTop;
-      const h = fitLine(line, top, body, c.h);
+      const r = line.getBoundingClientRect();
+      const top = r.top + scroller.scrollTop;
+      const over = grow ? dockOver(line, r.bottom > body.top + 1 ? r.top : top) : 0;
+      const h = Math.max(0, Math.min(Math.max(c.h, over), roomBelow(line, top, body)));
       if (h === c.h) return;
       clear.current = h ? { ...c, h } : null;
       bump();
     };
+    const fit = () => {
+      const size = [scroller.clientWidth, scroller.clientHeight];
+      if (size[0] === seen[0] && size[1] === seen[1]) return;
+      turned ||= size[0] !== seen[0];
+      seen = size;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(measure);
+    };
     const watch = new ResizeObserver(fit);
-    const body = clearLine.current?.closest<HTMLElement>(".pane-body");
-    if (body) watch.observe(body);
+    watch.observe(scroller);
     window.addEventListener("resize", fit);
     return () => {
+      cancelAnimationFrame(frame);
       watch.disconnect();
       window.removeEventListener("resize", fit);
     };

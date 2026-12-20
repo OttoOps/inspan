@@ -410,9 +410,10 @@ records these layouts at each reference size.
   answer to a card that left the top row is still on its way, the line keeps
   at least that card's own height until the answer lands, through any other
   change to the list, even one that empties it and brings new cards. The
-  line grows if a narrower pane makes the notice wrap, and shrinks when
-  the pane gets shorter, even while the list is scrolled. It always leaves
-  at least 48 px of the pane below it so the next row starts in view.
+  line grows when a turn of the screen or another change in the pane's
+  width makes the notices wrap taller, and shrinks when the pane gets
+  shorter, even while the list is scrolled. It always leaves at least
+  48 px of the pane below it so the next row starts in view.
   While any of the line is in view, the notices end at its
   bottom edge, or at the newest notice's bottom when less of the line shows:
   a notice that shows later, or a stack too tall for the room, scrolls

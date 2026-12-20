@@ -70,7 +70,7 @@ function lineFloor(dock: HTMLElement): number {
   const r = line?.getBoundingClientRect();
   const body = line?.closest<HTMLElement>(".pane-body")?.getBoundingClientRect();
   if (!r?.height || !body || r.bottom <= body.top + 1) return 0;
-  const first = dock.firstElementChild as HTMLElement | null;
+  const first = r.top < body.top - 1 ? (dock.firstElementChild as HTMLElement | null) : null;
   const whole = first ? dock.getBoundingClientRect().top + first.offsetTop + first.offsetHeight : 0;
   return Math.round(Math.max(r.bottom, whole));
 }
