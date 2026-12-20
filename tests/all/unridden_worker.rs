@@ -361,13 +361,42 @@ async fn model_switch_uses_the_latest_device_after_activation() {
 }
 
 #[tokio::test]
-async fn model_switch_cannot_spawn_on_a_device_changed_during_discovery() {
+async fn model_switch_recovers_when_the_device_changes_during_discovery() {
     let b = switch_across_device_reload("worker/model", true).await;
-    let worker = b.f.manager.worker();
+    let worker = until(&b.f, WorkerState::Ready).await;
     b.f.manager.shutdown_worker().await;
-    assert_eq!(worker.state, WorkerState::Unavailable, "{worker:?}");
-    assert!(worker.reason.unwrap().contains("device changed"));
-    assert_eq!(lines(&b.f, "launches.jsonl").len(), 1);
+    assert_eq!(worker.model.as_deref(), Some("large"));
+    assert_eq!(worker.device.as_deref(), Some("cpu"));
+    assert_eq!(lines(&b.f, "launches.jsonl").len(), 2);
+}
+
+#[tokio::test]
+async fn a_second_device_conflict_leaves_the_worker_idle_for_the_next_request() {
+    let f = crate::unridden::mixed_gpus("GPU-1").await;
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    link_fake(&f);
+    let (started, finish) = f.host.hold_gpus();
+    let reload = async {
+        started.await.unwrap();
+        let (again, release) = f.host.hold_gpus();
+        crate::unridden::set_device(&f, "1").await;
+        finish.send(()).unwrap();
+        again.await.unwrap();
+        crate::unridden::set_device(&f, "cpu").await;
+        release.send(()).unwrap();
+    };
+    let cfg = f.h.app.wf.unridden_run_config();
+    let (worker, ()) =
+        tokio::time::timeout(Duration::from_secs(15), async { tokio::join!(f.manager.start_worker(&cfg), reload) })
+            .await
+            .unwrap();
+    assert_eq!(worker.state, WorkerState::Installed, "{worker:?}");
+    assert!(lines(&f, "launches.jsonl").is_empty());
+    f.manager.start_worker(&f.h.app.wf.unridden_run_config()).await;
+    let ready = until(&f, WorkerState::Ready).await;
+    f.manager.shutdown_worker().await;
+    assert_eq!(ready.device.as_deref(), Some("cpu"));
+    assert_eq!(lines(&f, "launches.jsonl").len(), 1);
 }
 
 #[tokio::test]

@@ -1900,10 +1900,15 @@ worker back to `auto`, the first GPU must be usable. Otherwise, select a
 supported GPU, choose `cpu` with a compatible quant, or repair the runtime
 to install a CPU worker. Before replacing CUDA with a CPU worker in `auto`
 mode, Inspan checks again. If CUDA is available again, the install stops
-and keeps the previous runtime. If the replacement worker cannot run the
-active quant, the newly installed model becomes active and the old model
-stays on disk. A device change during discovery can stop an activation or
-startup. Retry it after the configuration has settled.
+and keeps the previous runtime. When the selected device cannot run the
+active quant, repair makes the requested model active, even if it reuses
+the existing worker bundle. If the replacement model cannot fit under
+the service's CPU memory limit, repair stops before replacing anything.
+A device or context-size change can stop an install or activation. Retry
+after the settings settle. When the device changes during startup, Inspan
+retries once with the new settings. A second change leaves the worker
+idle so the next Activity request can start it.
+
 The Settings quant picker lets you install another
 compatible quant. Reinstalling keeps the current quant if the device can run it. Inspan refuses a quant the device
 can't run before it downloads anything, again before the new files replace the

@@ -17,7 +17,8 @@ use crate::unridden_pins::{
     Artifact, Flavor, GIB, HardwareCapabilities, LINUX_X64, MACOS_ARM64, Manifest, Model, Quant, host_platform,
 };
 use crate::unridden_run::{
-    Gpu, LaunchSpec, Runtime, clear_far_launch_dirs, clear_launch_dir, detach, launch_dir_pid, pick_device,
+    DEFAULT_CONTEXT, Gpu, LaunchSpec, Runtime, UnriddenRunConfig, clear_far_launch_dirs, clear_launch_dir, detach,
+    launch_dir_pid, pick_device, worker_memory_refusal,
 };
 
 pub const LOCK_TRIES: u32 = 20;
@@ -70,6 +71,10 @@ pub struct Probe {
 
 pub trait Host: Send + Sync {
     fn probe<'a>(&'a self, root: &'a Path) -> BoxFut<'a, Probe>;
+
+    fn worker_memory_limit(&self) -> Option<u64> {
+        crate::unridden_run::memory_limit()
+    }
 
     /// The NVIDIA GPUs in the order nvidia-smi lists them, or `None` when nvidia-smi can't be run.
     fn gpus(&self) -> BoxFut<'_, Option<Vec<Gpu>>> {
@@ -693,7 +698,7 @@ impl Manager {
         self.config.as_ref().map(|c| c.borrow())
     }
 
-    fn device(&self) -> String {
+    pub(crate) fn device(&self) -> String {
         self.live_config().map_or_else(|| "auto".into(), |c| c.decisions.unridden.device.clone())
     }
 
@@ -707,6 +712,14 @@ impl Manager {
 
     pub(crate) fn runtime(&self) -> &Runtime {
         &self.runtime
+    }
+
+    pub(crate) fn worker_memory_limit(&self) -> Option<u64> {
+        self.host.worker_memory_limit()
+    }
+
+    pub(crate) fn worker_config(&self) -> UnriddenRunConfig {
+        self.live_config().map(|c| c.decisions.unridden.clone()).unwrap_or_default()
     }
 
     pub(crate) async fn gpus(&self) -> Option<Vec<Gpu>> {
@@ -838,10 +851,8 @@ impl Manager {
         self.write_record_on(rec, None).map(|_| ())
     }
 
-    /// Writes `rec`, and with `device` renames it into place only while `decisions.unridden.device` still reads
-    /// `device`. It holds the live config across the rename, so a reload can't publish another device in between,
-    /// and answers `false`, writing nothing, when the device changed.
-    fn write_record_on(&self, rec: &Record, device: Option<&str>) -> Result<bool> {
+    /// Hold the live configuration across the rename so a reload cannot invalidate the checks before publication.
+    fn write_record_on(&self, rec: &Record, checked: Option<&UnriddenRunConfig>) -> Result<bool> {
         std::fs::create_dir_all(&self.root).with_context(|| format!("creating {}", self.root.display()))?;
         let staged = self.root.join(format!("{RECORD}.{}", std::process::id()));
         let bytes = serde_json::to_vec_pretty(rec)?;
@@ -849,8 +860,10 @@ impl Manager {
             .and_then(|mut f| std::io::Write::write_all(&mut f, &bytes).and_then(|()| f.sync_all()))
             .and_then(|()| {
                 let config = self.live_config();
-                let now = config.as_ref().map_or("auto", |c| c.decisions.unridden.device.as_str());
-                if device.is_some_and(|d| d != now) {
+                if let (Some(before), Some(current)) = (checked, &config)
+                    && (before.device != current.decisions.unridden.device
+                        || before.context_tokens != current.decisions.unridden.context_tokens)
+                {
                     return Ok(false);
                 }
                 std::fs::rename(&staged, self.record_path()).map(|()| true)
@@ -1464,26 +1477,7 @@ impl Manager {
     async fn run(&self, job: &Job, plan: Plan) -> Result<Option<String>, Stop> {
         let downloads = plan.downloads();
         if downloads.is_empty() && plan.runtime.is_none() && !plan.fetch_model {
-            let _g = self.record_lock.lock().await;
-            if job.cancelled() {
-                return Err(Stop::Cancelled);
-            }
-            let mut rec = self.load_record()?;
-            let device = self.device();
-            let caps = self.install_caps(&plan, &rec, &device).await;
-            if job.cancelled() {
-                return Err(Stop::Cancelled);
-            }
-            if !caps.as_ref().is_ok_and(|caps| self.active_runs(&rec, *caps)) {
-                caps.and_then(|caps| Self::hardware_refusal(&plan.model, &plan.quant, caps).map_or(Ok(()), Err))
-                    .map_err(|why| Stop::Failed(anyhow!("{why} The model was not made active.")))?;
-                rec.active = Some(plan.model.id.clone());
-                if !self.write_record_on(&rec, Some(&device))? {
-                    return Err(Stop::Failed(anyhow!(
-                        "decisions.unridden.device changed during the install. The model was not made active."
-                    )));
-                }
-            }
+            self.commit(job, &plan, None, &BTreeMap::new()).await?;
             return Ok(Some(format!("{} is already installed", label(&plan.model, &plan.quant))));
         }
         if plan.fetch_model {
@@ -1840,8 +1834,8 @@ impl Manager {
                 }
             }
         }
-        let device = self.device();
-        let checked = self.check_install(plan, &rec, &device).await;
+        let cfg = self.worker_config();
+        let checked = self.check_install(plan, &rec, &cfg.device).await;
         if job.cancelled() {
             undo(&moved);
             return Err(Stop::Cancelled);
@@ -1853,16 +1847,32 @@ impl Manager {
         if let Some((_, rt)) = built {
             rec.runtime = Some(rt.clone());
         }
-        if !self.active_runs(&rec, caps) {
+        let active =
+            rec.active.as_deref().and_then(|id| self.manifest.model(id)).and_then(|m| self.ready_quant(&rec, m));
+        let cpu_limit = if caps == HardwareCapabilities::cpu() && old_runtime.is_some() {
+            self.worker_memory_limit()
+        } else {
+            None
+        };
+        let refusal = |q: &Quant| {
+            worker_memory_refusal(cpu_limit?, q.size(), true, cfg.context_tokens.unwrap_or(DEFAULT_CONTEXT))
+        };
+        if active.is_none_or(|q| !caps.meets(q.requires) || refusal(q).is_some()) {
+            if let Some(why) = refusal(&plan.quant) {
+                undo(&moved);
+                return Err(Stop::Failed(anyhow!("{why}. Nothing was replaced. Retry with a smaller model.")));
+            }
             rec.active = Some(plan.model.id.clone());
+        } else if !plan.fetch_model && built.is_none() {
+            return Ok(None);
         }
-        match self.write_record_on(&rec, Some(&device)) {
+        match self.write_record_on(&rec, Some(&cfg)) {
             Ok(true) => {}
             Ok(false) => {
                 undo(&moved);
                 return Err(Stop::Failed(anyhow!(
-                    "decisions.unridden.device changed during the install, so inspan changed nothing, and the \
-                     downloaded files are kept for the next install. Install again to install for the new device."
+                    "decisions.unridden.device changed or the context size changed during the install. Nothing was \
+                     replaced. Retry the install to reuse the downloaded files with the new settings."
                 )));
             }
             Err(e) => {
@@ -1920,27 +1930,8 @@ impl Manager {
         Ok(ModelRecord { quant: Some(plan.quant.id.clone()), ..ModelRecord::of(placed) })
     }
 
-    /// Whether the active model's installed quant is intact and runs on a device with `caps`.
-    fn active_runs(&self, rec: &Record, caps: HardwareCapabilities) -> bool {
-        rec.active
-            .as_deref()
-            .and_then(|id| self.manifest.model(id))
-            .and_then(|m| self.ready_quant(rec, m))
-            .is_some_and(|q| caps.meets(q.requires))
-    }
-
     async fn check_install(&self, plan: &Plan, rec: &Record, device: &str) -> Result<HardwareCapabilities, String> {
-        let caps = self.install_caps(plan, rec, device).await?;
-        match Self::hardware_refusal(&plan.model, &plan.quant, caps) {
-            Some(why) => Err(why),
-            None => Ok(caps),
-        }
-    }
-
-    /// What the device the worker would take under `device` can do once `plan` is installed. `rec` is the record
-    /// before the install's runtime replaces any.
-    async fn install_caps(&self, plan: &Plan, rec: &Record, device: &str) -> Result<HardwareCapabilities, String> {
-        Ok(match &plan.runtime {
+        let caps = match &plan.runtime {
             Some((Flavor::Cpu, _))
                 if device == "auto"
                     && matches!(rec.runtime.as_ref().map(|r| r.flavor), Some(Flavor::Cuda12 | Flavor::Cuda13)) =>
@@ -1954,7 +1945,11 @@ impl Manager {
             }
             Some((flavor, _)) => self.capabilities(*flavor, device).await?,
             None => self.live_capabilities(rec, device).await?,
-        })
+        };
+        match Self::hardware_refusal(&plan.model, &plan.quant, caps) {
+            Some(why) => Err(why),
+            None => Ok(caps),
+        }
     }
 
     /// Deletes a runtime an install replaced. A worker inspan runs on it stops first, and the next question starts
@@ -1985,15 +1980,15 @@ impl Manager {
             let Some(quant) = self.ready_quant(&rec, pin) else {
                 return Err(Refused::NotInstalled(model.into()));
             };
-            let device = self.device();
-            let caps = self.live_capabilities(&rec, &device).await.map_err(Refused::Unsupported)?;
+            let cfg = self.worker_config();
+            let caps = self.live_capabilities(&rec, &cfg.device).await.map_err(Refused::Unsupported)?;
             if let Some(why) = Self::hardware_refusal(pin, quant, caps) {
                 return Err(Refused::Unsupported(format!("{why} {} was not made active.", pin.name)));
             }
             rec.active = Some(pin.id.clone());
-            if !self.write_record_on(&rec, Some(&device))? {
+            if !self.write_record_on(&rec, Some(&cfg))? {
                 return Err(Refused::Unsupported(format!(
-                    "decisions.unridden.device changed during activation. {} was not made active.",
+                    "decisions.unridden.device changed or the context size changed during activation. {} was not made active.",
                     pin.name
                 )));
             }
