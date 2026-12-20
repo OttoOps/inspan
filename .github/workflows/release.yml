@@ -16,6 +16,7 @@ on:
       - .github/scripts/fake_releases.py
       - .github/scripts/install_legacy.sh
       - .github/scripts/check_one_service.sh
+      - .github/scripts/ci_scope.py
       - .github/scripts/is_release_bump.py
       - .github/scripts/changelog_notes.py
       - .github/scripts/macos_scope.py
@@ -44,6 +45,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          fetch-depth: 2
       - name: Read the Cargo.toml version
         id: version
         run: |
@@ -63,7 +65,7 @@ jobs:
         id: scope
         env:
           EVENT: ${{ github.event_name }}
-          BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           linux_targets='[{"target":"x86_64-unknown-linux-gnu","os":"ubuntu-latest"},{"target":"aarch64-unknown-linux-gnu","os":"ubuntu-24.04-arm"},{"target":"x86_64-unknown-linux-musl","os":"ubuntu-latest"},{"target":"aarch64-unknown-linux-musl","os":"ubuntu-24.04-arm"}]'
           mac_targets='[{"target":"aarch64-apple-darwin","os":"macos-15"},{"target":"x86_64-apple-darwin","os":"macos-15"}]'
@@ -71,8 +73,8 @@ jobs:
           mac_installs='[{"os":"macos-15","target":"aarch64-apple-darwin","ext":"tar.gz"}]'
           macos=true
           build=true
-          if [ "$EVENT" = "pull_request" ] && [ -n "$BASE" ]; then
-            git fetch --no-tags --depth=1 origin "$BASE"
+          if [ "$EVENT" = "pull_request" ]; then
+            BASE=$(python3 .github/scripts/ci_scope.py --pr-base)
             if python3 .github/scripts/is_release_bump.py "$BASE"; then
               build=false
             fi
@@ -167,8 +169,9 @@ jobs:
       - name: Verify mold linked the binary
         if: runner.os == 'Linux'
         run: |
-          readelf -p .comment "$BIN"
-          readelf -p .comment "$BIN" | grep -q 'mold '
+          comment=$(readelf -p .comment "$BIN")
+          printf '%s\n' "$comment"
+          grep -q 'mold ' <<< "$comment"
       - name: The binary runs and reports the version
         if: matrix.target != 'x86_64-apple-darwin'
         run: test "$("$BIN" --version)" = "inspan $VERSION"
@@ -265,7 +268,7 @@ jobs:
           DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
           DEVELOPER_ID_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
         run: |
-          keychain="$KEYCHAIN"
+          keychain="${KEYCHAIN:?missing temporary signing keychain path}"
           keychain_password=$(openssl rand -base64 32)
           echo "::add-mask::$keychain_password"
           p12="$RUNNER_TEMP/developer-id.p12"

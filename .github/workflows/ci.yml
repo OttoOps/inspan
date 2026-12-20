@@ -25,59 +25,22 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          fetch-depth: 2
       - name: Does the change touch the build or the tests
         id: diff
         env:
-          BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
+          BASE: ${{ github.event.merge_group.base_sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
-          linux='["ubuntu-latest","ubuntu-24.04-arm"]'
-          every='["ubuntu-latest","ubuntu-24.04-arm","macos-15"]'
-          if [ -z "$BASE" ]; then
-            {
-              echo "code=true"
-              echo "os=$linux"
-              echo "web=true"
-            } >> "$GITHUB_OUTPUT"
-            exit 0
+          if [ -n "$BASE" ]; then
+            git fetch --no-tags --depth=1 origin "$BASE"
           fi
-          git fetch --no-tags --depth=1 origin "$BASE"
-          if python3 .github/scripts/is_release_bump.py "$BASE"; then
-            {
-              echo "code=false"
-              echo "os=$linux"
-              echo "web=false"
-            } >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          files=$(git diff --name-only --no-renames "$BASE" HEAD)
-          code=false
-          web=false
-          while IFS= read -r path; do
-            case "$path" in
-              web/*|.github/workflows/ci.yml) web=true ;;
-            esac
-            case "$path" in
-              .github/workflows/ci.yml|.github/scripts/*.py|deploy/inspan.service|deploy/com.ottoops.inspan.plist) code=true ;;
-              docs/*|deploy/*|.github/*|LICENSE|NOTICE|.coderabbit.yaml|.gitignore) ;;
-              */*) code=true ;;
-              *.md) ;;
-              *) code=true ;;
-            esac
-          done <<< "$files"
-          printf '%s\n' "$files"
-          echo "code=$code"
-          echo "code=$code" >> "$GITHUB_OUTPUT"
-          echo "web=$web"
-          echo "web=$web" >> "$GITHUB_OUTPUT"
-          if [ "$(python3 .github/scripts/macos_scope.py "$BASE")" = true ]; then
-            echo "os=$every" >> "$GITHUB_OUTPUT"
-          else
-            echo "os=$linux" >> "$GITHUB_OUTPUT"
-          fi
+          python3 .github/scripts/ci_scope.py "$BASE" >> "$GITHUB_OUTPUT"
+          cat "$GITHUB_OUTPUT"
 
   platform:
     name: check (${{ matrix.os }})
-    needs: [changes, web]
+    needs: [changes, bundle]
     if: needs.changes.outputs.code == 'true'
     strategy:
       fail-fast: false
@@ -114,8 +77,9 @@ jobs:
       - name: Verify mold linked the binary
         if: runner.os == 'Linux'
         run: |
-          readelf -p .comment target/debug/inspan
-          readelf -p .comment target/debug/inspan | grep -q 'mold '
+          comment=$(readelf -p .comment target/debug/inspan)
+          printf '%s\n' "$comment"
+          grep -q 'mold ' <<< "$comment"
       - if: matrix.os == 'ubuntu-latest'
         run: python3 -m unittest discover -s tests/skills -v
       - if: matrix.os == 'ubuntu-latest'
@@ -123,10 +87,12 @@ jobs:
 
   sentinel:
     name: sentinel
-    needs: [changes, web]
+    needs: [changes, bundle]
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
       INSPAN_REQUIRE_WEB: "1"
     steps:
       - uses: actions/checkout@v7
@@ -136,17 +102,48 @@ jobs:
           path: web/dist
       - uses: dtolnay/rust-toolchain@stable
       - name: Install mold
+        uses: rui314/setup-mold@339e96b4ff1f3bd865856ba4cbbe8818a7acb038 # v1
+        with:
+          make-default: false
+      - name: Link with mold
         run: |
-          sudo apt-get update && sudo apt-get install -y mold
           mold --version
           echo "RUSTFLAGS=-C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --locked --features test-sentinels --test all sentinel_acceptance
+      - name: Compile the nightly chaos target
+        run: CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo check --manifest-path fuzz/Cargo.toml --bin decode_ops
+
+  bundle:
+    name: bundle
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: web-dist
+          path: web/dist
+          if-no-files-found: error
+          retention-days: 1
 
   web:
     name: web
     needs: changes
-    if: needs.changes.outputs.code == 'true' || needs.changes.outputs.web == 'true'
+    if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -162,19 +159,13 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: npm ci
       - run: npm run typecheck
+      - run: npm run e2e:check-shards
       - run: npm test
-      - run: npm run build
-      - uses: actions/upload-artifact@v7
-        with:
-          name: web-dist
-          path: web/dist
-          if-no-files-found: error
-          retention-days: 1
 
   e2e:
     name: e2e (${{ matrix.shard }}/4)
-    needs: [changes, web]
-    if: needs.changes.outputs.code == 'true' || needs.changes.outputs.web == 'true'
+    needs: [changes, bundle]
+    if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -221,14 +212,15 @@ jobs:
           retention-days: 14
 
   check:
-    needs: [changes, platform, sentinel, web, e2e]
+    needs: [changes, bundle, platform, sentinel, web, e2e]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Every platform, the sentinels, the web app and its e2e suite passed, or the change needs none
+      - name: Require exactly the checks selected for this change
         env:
           CHANGES: ${{ needs.changes.result }}
           CODE: ${{ needs.changes.outputs.code }}
+          BUNDLE: ${{ needs.bundle.result }}
           PLATFORM: ${{ needs.platform.result }}
           SENTINEL: ${{ needs.sentinel.result }}
           WEB_CHANGED: ${{ needs.changes.outputs.web }}
@@ -236,15 +228,18 @@ jobs:
           E2E: ${{ needs.e2e.result }}
         run: |
           test "$CHANGES" = success
-          for result in "$PLATFORM" "$SENTINEL"; do
-            case "$CODE/$result" in
+          case "$CODE/$WEB_CHANGED" in
+            true/true|true/false|false/false) ;;
+            *) exit 1 ;;
+          esac
+          require() {
+            case "$1/$2" in
               true/success|false/skipped) ;;
-              *) exit 1 ;;
+              *) echo "::error::$3 was $2 (required=$1)"; exit 1 ;;
             esac
-          done
-          for result in "$WEB" "$E2E"; do
-            case "$CODE/$WEB_CHANGED/$result" in
-              true/*/success|false/true/success|false/false/skipped) ;;
-              *) exit 1 ;;
-            esac
-          done
+          }
+          require "$CODE" "$BUNDLE" bundle
+          require "$CODE" "$PLATFORM" platform
+          require "$CODE" "$SENTINEL" sentinel
+          require "$WEB_CHANGED" "$WEB" web
+          require "$WEB_CHANGED" "$E2E" e2e
