@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isApiError } from "../api/errors";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import type { LayoutPreset } from "../api/generated/LayoutPreset";
-import { defaultPresetFor, FALLBACK_PRESET, type Bucket } from "../api/layouts";
+import { defaultPresetFor, FALLBACK_PRESET, GLANCE_PRESET, type Bucket } from "../api/layouts";
 import { useBoard, useBoardStore } from "../store/react";
 import type { PrefStorage } from "../theme/prefs";
 import type { WorkbenchController } from "./controller";
@@ -13,12 +13,14 @@ import {
   DOC_REV,
   presetIdFor,
   readCache,
+  readChoice,
   readKept,
   readLayout,
   serializeLayout,
   serverSource,
   stableKey,
   writeCache,
+  writeChoice,
   writeKept,
   type LayoutSource,
 } from "./document";
@@ -42,6 +44,7 @@ export interface LayoutStore {
   changed(moved?: boolean): void;
   presets: readonly PresetChoice[];
   active: string;
+  beforeGlance: Pick<PresetChoice, "id" | "name"> | undefined;
   apply(id: string): void;
   reset(): void;
   resettable: boolean;
@@ -101,6 +104,7 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
   const paused = useRef<{ fit: BuiltinPreset["arrangement"] | null; saves: number } | null>(null);
   const spare = spareFor(store);
   const [active, setActive] = useState(() => defaultPresetFor(bucket));
+  const [previous, setPrevious] = useState(() => readChoice(storage, bucket));
   const activeRef = useRef(active);
   const [error, setError] = useState<string | null>(null);
   const allCustom = useMemo(() => customPresets(data), [data]);
@@ -278,6 +282,10 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
       const preset = customRef.current.find((p) => p.id === id);
       if (!preset && !builtin(id)) return;
       const from = activeRef.current;
+      if (id === GLANCE_PRESET && from !== id) {
+        setPrevious(from);
+        writeChoice(storage, bucket, from);
+      }
       if (from !== id && own.current !== null) writeKept(storage, spare, bucket, from, baseOf(from), own.current);
       const base = preset ? preset.layout : null;
       if (fresh) writeKept(storage, spare, bucket, id, base, null);
@@ -373,6 +381,7 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
     changed,
     presets,
     active,
+    beforeGlance: presets.find((p) => p.id === previous && p.id !== GLANCE_PRESET) ?? fallback,
     apply: choose,
     reset: () => choose(activeRef.current, true),
     resettable: data !== null,

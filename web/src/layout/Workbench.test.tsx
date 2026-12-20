@@ -1090,7 +1090,14 @@ describe("phone tab bar", () => {
     await user.keyboard("{ArrowRight}");
     expect(screen.getByRole("tab", { name: /PRs in progress/ })).toHaveFocus();
     await user.keyboard("{Home}");
+    expect(screen.getByRole("tab", { name: "Glance" })).toHaveFocus();
+    const glance = within(screen.getByRole("tabpanel", { name: "Glance" }));
+    expect(glance.getByRole("region", { name: /Needs you/ })).toBe(pane("needs"));
+    expect(glance.getByRole("region", { name: /Initiatives/ })).toBe(pane("initiatives"));
+    expect(pane("needs").querySelector(".nc-glance")).toHaveTextContent("2 due");
+    await user.keyboard("{ArrowRight}");
     expect(screen.getByRole("tab", { name: /Needs you/ })).toHaveFocus();
+    expect(pane("needs").querySelector(".nc-glance")).toBeNull();
     expect(layouts.saveBucket).not.toHaveBeenCalled();
   });
 

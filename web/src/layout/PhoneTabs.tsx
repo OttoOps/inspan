@@ -1,8 +1,21 @@
 import { useCallback, useContext, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { GLANCE_PRESET } from "../api/layouts";
+import type { PrefStorage } from "../theme/prefs";
+import { GlanceContext } from "./context";
+import { readChoice, writeChoice } from "./document";
 import { Icon } from "./icons";
 import { PaneNavContext, useRegisterReveal } from "./nav";
 import { countUrgency, type PaneSpec } from "./registry";
 import { usePaneNews } from "../panes/paneNews";
+
+type Section = Pick<PaneSpec, "id" | "title" | "short" | "icon" | "useSummary" | "quietCount">;
+
+const GLANCE: Section = {
+  id: GLANCE_PRESET,
+  title: "Glance",
+  icon: "overview",
+  useSummary: () => ({ count: null, text: "", urgency: null }),
+};
 
 function PhoneTab({
   spec,
@@ -10,7 +23,7 @@ function PhoneTab({
   onSelect,
   onKey,
 }: {
-  spec: PaneSpec;
+  spec: Section;
   selected: boolean;
   onSelect: () => void;
   onKey: (e: KeyboardEvent<HTMLButtonElement>) => void;
@@ -59,10 +72,16 @@ const STEP: Record<string, (i: number, n: number) => number> = {
   End: (_i, n) => n - 1,
 };
 
-export function PhoneTabs({ panes }: { panes: readonly PaneSpec[] }) {
-  const [active, setActive] = useState(panes[0]?.id ?? "");
+export function PhoneTabs({ panes, storage }: { panes: readonly PaneSpec[]; storage: PrefStorage | null }) {
+  const sections = [GLANCE, ...panes];
+  const [active, setActive] = useState(() => readChoice(storage, "phone") === GLANCE.id ? GLANCE.id : panes[0]?.id);
   const bar = useRef<HTMLDivElement>(null);
-  const current = panes.find((p) => p.id === active) ?? panes[0];
+  const glance = active === GLANCE.id;
+  const visible = (id: string) => glance ? id === "needs" || id === "initiatives" : id === active;
+  const select = (id: string) => {
+    setActive(id);
+    writeChoice(storage, "phone", id);
+  };
   const [held, setHeld] = useState<ReadonlySet<string>>(() => new Set());
   const hold = useCallback(
     (id: string, on: boolean) =>
@@ -75,52 +94,56 @@ export function PhoneTabs({ panes }: { panes: readonly PaneSpec[] }) {
       }),
     [],
   );
-  const mounted = panes.filter((p) => p.id === current?.id || held.has(p.id));
+  const mounted = panes.filter((p) => visible(p.id) || held.has(p.id));
 
   const move = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
     const step = STEP[e.key];
-    if (!step || panes.length === 0) return;
+    if (!step) return;
     e.preventDefault();
-    const next = panes[step(index, panes.length)];
+    const next = sections[step(index, sections.length)];
     if (!next) return;
-    setActive(next.id);
+    select(next.id);
     bar.current?.querySelector<HTMLElement>(`#phone-tab-${next.id}`)?.focus();
   };
 
-  const reveal = useCallback(
-    (id: string) => {
-      if (panes.some((p) => p.id === id)) setActive(id);
-    },
-    [panes],
-  );
+  const owns = useCallback((id: string) => id === GLANCE.id || panes.some((p) => p.id === id), [panes]);
+  const reveal = useCallback((id: string) => {
+    if (owns(id)) setActive(id);
+  }, [owns]);
   useRegisterReveal(reveal);
   const outer = useContext(PaneNavContext);
-  const revealHere = useCallback((id: string) => (panes.some((p) => p.id === id) ? setActive(id) : outer(id)), [panes, outer]);
+  const revealHere = useCallback((id: string) => (owns(id) ? setActive(id) : outer(id)), [owns, outer]);
 
   return (
     <PaneNavContext.Provider value={revealHere}>
       <div className="phone">
         <div className="phone-bar" role="tablist" aria-label="Board sections" ref={bar}>
-          {panes.map((spec, i) => (
-            <PhoneTab key={spec.id} spec={spec} selected={spec.id === current?.id} onSelect={() => setActive(spec.id)} onKey={(e) => move(e, i)} />
+          {sections.map((spec, i) => (
+            <PhoneTab key={spec.id} spec={spec} selected={spec.id === active} onSelect={() => select(spec.id)} onKey={(e) => move(e, i)} />
           ))}
         </div>
         {panes.map((spec) => (spec.useHold ? <HoldProbe key={spec.id} spec={{ ...spec, useHold: spec.useHold }} onHold={hold} /> : null))}
-        {mounted.map((spec) => (
-          <section
-            key={spec.id}
-            className="pane phone-pane"
-            role="tabpanel"
-            id={`phone-panel-${spec.id}`}
-            aria-labelledby={`phone-tab-${spec.id}`}
-            data-pane={spec.id}
-            hidden={spec.id !== current?.id}
-          >
-            <div className="pane-body">
-              <spec.Body />
-            </div>
-          </section>
-        ))}
+        <GlanceContext.Provider value={glance ? "phone" : false}>
+          <div className="phone-page" role={glance ? "tabpanel" : undefined} id="phone-panel-glance" aria-labelledby={glance ? "phone-tab-glance" : undefined}>
+            {mounted.map((spec) => (
+              <section
+                key={spec.id}
+                className="pane phone-pane"
+                role={glance ? "region" : "tabpanel"}
+                id={`phone-panel-${spec.id}`}
+                aria-labelledby={`phone-tab-${spec.id}`}
+                data-pane={spec.id}
+                data-ask-home={glance && spec.id === "initiatives" ? GLANCE.id : undefined}
+                hidden={!visible(spec.id)}
+              >
+                {glance && spec.id === "initiatives" ? <h2 className="phone-heading">{spec.title}</h2> : null}
+                <div className="pane-body">
+                  <spec.Body />
+                </div>
+              </section>
+            ))}
+          </div>
+        </GlanceContext.Provider>
       </div>
     </PaneNavContext.Provider>
   );

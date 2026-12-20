@@ -264,6 +264,7 @@ function Shell({ initialPrefs, storage, themes, openVsx, themeSessions, reveal, 
   const [keysOpen, setKeysOpen] = useState(false);
   const [themesOpen, setThemesOpen] = useState<boolean | "describe">(false);
   const canEdit = bucket !== "phone" && !auth && view === "dispatch";
+  const [glanceSlot, setGlanceSlot] = useState<HTMLSpanElement | null>(null);
   const editing = editingWanted && canEdit;
   const sidebar = prefs.skin === "workspace" && !auth && bucket !== "phone";
   const closeInspector = inspector.close;
@@ -801,6 +802,7 @@ function Shell({ initialPrefs, storage, themes, openVsx, themeSessions, reveal, 
           onThemesImport={themeClients ? importThemes : undefined}
         >
           <ViewTabs view={view} onPick={goView} />
+          {canEdit && !focusOn ? <span ref={setGlanceSlot} className="glance-slot" /> : null}
         </TopBar>
         <Telemetry onNeedsJump={onNeedsJump} onQueue={onQueue}>
           <FilterBar />
@@ -816,6 +818,7 @@ function Shell({ initialPrefs, storage, themes, openVsx, themeSessions, reveal, 
             <PartGuard name="The workbench">
               <Suspense fallback={null}>
                 <Workbench
+                  glanceSlot={glanceSlot}
                   panes={spec.panes}
                   dock={spec.dock}
                   presets={BUILTIN_ARRANGEMENTS}

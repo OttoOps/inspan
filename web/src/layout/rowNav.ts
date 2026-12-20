@@ -1,5 +1,6 @@
 export const ROW_STOPS = [
   "article.nc:not([data-stale])",
+  ".phone-pane .nc-item > .nc-jump",
   ".ini-inv-row[data-inv]",
   "tr[data-init]",
   ".ix-row[data-key]",

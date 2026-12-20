@@ -4,7 +4,7 @@ import { boardState, contrast, FakeLayouts, fits, fromMenu, pane, pinFonts, sear
 let violations: (() => Promise<string[]>) | null = null;
 
 test.beforeEach(async ({ page, isMobile }) => {
-  test.skip(isMobile, "Glance is a desktop Dispatch preset; phones show one pane at a time");
+  test.skip(isMobile, "These cases exercise the docked preset. The phone tab is covered by dispatch.spec.ts.");
   await pinFonts(page);
 });
 
@@ -216,6 +216,37 @@ async function away(page: Page) {
   await page.mouse.move(2, 2);
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
 }
+
+test("the visible Glance button returns to the previous preset after a reload", async ({ page }) => {
+  const { layouts } = await open(page, [], { layouts: new FakeLayouts("classic-3-column") });
+  const toggle = page.getByRole("button", { name: "Glance", exact: true });
+  await expect(toggle).toBeInViewport();
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await toggle.press("Space");
+  await expect(toggle).toBeFocused();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await expect(line(page)).toContainText("Nothing needs you now");
+  await expect.poll(() => layouts.buckets.get("desktop")?.active).toBe("glance");
+  await page.reload();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await expect(toggle).toHaveAttribute("title", "Return to Classic 3-Column");
+  await toggle.click();
+  await expect(pane(page, "issues")).toBeVisible();
+  await expect(pane(page, "initiatives")).toHaveCount(0);
+  await expect.poll(() => layouts.buckets.get("desktop")?.active).toBe("classic-3-column");
+});
+
+test("Glance on a new tablet layout switches back to Stacked Dispatch", async ({ page }) => {
+  const { layouts } = await open(page, [], { width: 721, layouts: new FakeLayouts(null) });
+  const toggle = page.getByRole("button", { name: "Glance", exact: true });
+  await expect(toggle).toBeInViewport();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await expect(toggle).toHaveAttribute("title", "Return to Stacked Dispatch");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await expect(line(page)).toHaveCount(0);
+  await expect.poll(() => layouts.buckets.get("tablet")?.active).toBe("stacked-dispatch");
+});
 
 test("Glance is picked under Edit layout and its decision area takes one line when nothing is due", async ({ page }) => {
   const { layouts } = await open(page, [snoozed(0), snoozed(1)], { layouts: new FakeLayouts() });

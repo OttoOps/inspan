@@ -177,7 +177,7 @@ async function tabsFit(page: Page) {
   const width = page.viewportSize()!.width;
   for (const list of ["Board views", "Board sections"]) {
     const tabs = page.getByRole("tablist", { name: list }).getByRole("tab");
-    await expect(tabs).toHaveCount(4);
+    await expect(tabs).toHaveCount(list === "Board sections" ? 5 : 4);
     for (const t of await tabs.all()) {
       const b = await box(t);
       expect(b.x, `${list} tab left`).toBeGreaterThanOrEqual(0);
@@ -514,6 +514,77 @@ test.describe("desktop", () => {
 
 test.describe("phone", () => {
   test.skip(({ isMobile }) => !isMobile, "the phone tab bar runs at 390 px");
+
+  test("Glance keeps Undo in reach for a pending reply", async ({ page }) => {
+    const posts = await open(page, phoneBoard());
+    await firstTile(page).getByRole("button", { name: "approve, reply to c2 gizmo#30" }).tap();
+    await page.getByRole("tab", { name: "Glance" }).tap();
+    const panel = page.getByRole("tabpanel", { name: "Glance" });
+    await panel.getByRole("button", { name: /^Undo reply/ }).tap();
+    await expect(panel.getByRole("button", { name: /^Undo reply/ })).toHaveCount(0);
+    await expect(panel.locator(".nc-glance")).toContainText("2 due");
+    expect(posts).toEqual([]);
+  });
+
+  test("Back returns to the Glance initiative and switching sections keeps an unsent draft", async ({ page }) => {
+    const posts = await open(page, phoneBoard());
+    const glance = page.getByRole("tab", { name: "Glance" });
+    await glance.tap();
+    const ask = page.locator('tr[data-init="epic:acme/widgets#12"] [data-ask="c1"]');
+    await ask.tap();
+    const card = page.locator('article[data-card="c1"]');
+    await expect(card).toBeFocused();
+    await page.goBack();
+    await expect(glance).toHaveAttribute("aria-selected", "true");
+    await expect(ask).toBeFocused();
+    await page.getByRole("tab", { name: /^Needs you/ }).tap();
+    await card.getByRole("button", { name: /^Reply in your own words/ }).tap();
+    const draft = card.getByRole("textbox");
+    await draft.fill("Check the staging build");
+    await glance.tap();
+    await expect(draft).toHaveValue("Check the staging build");
+    await page.getByRole("tab", { name: /^PRs in progress/ }).tap();
+    await glance.tap();
+    await expect(draft).toHaveValue("Check the staging build");
+    expect(posts).toEqual([]);
+  });
+
+  for (const [width, height] of [[320, 640], [390, 844], [844, 390]] as const) {
+    test(`Glance combines decisions and initiatives in one scroll at ${width} px`, async ({ page }, info) => {
+      await page.setViewportSize({ width, height });
+      const layouts = new FakeLayouts();
+      await open(page, phoneBoard(), layouts);
+      const glance = page.getByRole("tab", { name: "Glance" });
+      await expect(glance).toBeInViewport();
+      await glance.tap();
+      const panel = page.getByRole("tabpanel", { name: "Glance" });
+      await expect(panel.locator(".nc-glance")).toContainText("2 due");
+      const lead = panel.locator("[data-jump-card]");
+      await expect(lead).toHaveAttribute("data-jump-card", "c2");
+      await expect(panel.locator(".mv-head")).toBeInViewport();
+      const row = panel.locator('tr[data-init="epic:acme/widgets#12"]');
+      await expect(row.locator(".ini-g-done")).toBeVisible();
+      await expect(row.locator(".ini-g-state")).toBeVisible();
+      await noSideScroll(page);
+      expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      await page.screenshot({ scale: "css", path: info.outputPath("phone-glance.png") });
+      await row.locator(".ini-go").tap();
+      await expect(page.getByRole("dialog")).toBeVisible();
+      await page.goBack();
+      await expect(row.locator(".ini-go")).toBeFocused();
+      await page.reload();
+      await expect(glance).toHaveAttribute("aria-selected", "true");
+      await lead.tap();
+      await expect(page.locator('article[data-card="c2"]')).toBeFocused();
+      await expect(page.locator("article.nc")).toHaveCount(2);
+      await expect(panel).toHaveCount(0);
+      await glance.tap();
+      await page.getByRole("tab", { name: /^Needs you/ }).tap();
+      await page.reload();
+      await expect(page.getByRole("tab", { name: /^Needs you/ })).toHaveAttribute("aria-selected", "true");
+      expect(layouts.puts).toEqual([]);
+    });
+  }
 
   test("starts the first decision under 200 px at 390 by 844 with every answer in view", async ({ page }) => {
     await open(page, phoneBoard());
