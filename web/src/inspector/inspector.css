@@ -264,7 +264,7 @@ button.insp-rc-sum:hover { text-decoration: underline; text-underline-offset: 2p
 .insp-zl > li > .insp-znote { grid-column: 1 / -1; }
 .insp-znote { min-width: 0; color: var(--fg-2); font-size: 12px; line-height: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .insp-znote b { color: var(--fg); font-weight: 600; }
-.insp-zl > li[data-gone] :is(.insp-zk, .insp-zt), .insp-card[data-gone] .insp-dq { text-decoration: line-through; }
+.insp-zl > li[data-gone] :is(.insp-zk, .insp-zt, .mark-w), .insp-card[data-gone] :is(.insp-zk, .insp-dq, .mark-w) { text-decoration: line-through; }
 .insp-zinv { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
 .insp-cask { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
 .insp-zpr { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 8px; min-width: 0; }

@@ -3275,8 +3275,7 @@ inspector stays where it was.
 The inspector follows its item while the board updates. If the item leaves the
 board, the inspector says so, keeps the last details it had and disables its
 buttons. In an initiative, an ask, stop, ticket or pull request that leaves
-stays in its place at the same height, struck through and marked `gone`,
-until the inspector moves to another item or closes. Its buttons do nothing
+stays in its place at the same size, struck through, until the inspector moves to another item or closes. Its buttons do nothing
 but say why, such as "widgets#13 left the board.", so a click never lands on
 the item that would have moved into its place, and new ones join the end of
 their list. Opening another item
