@@ -94,7 +94,7 @@ for (const secs of [1, 2, 3, 60]) {
       await expect.poll(async () => {
         await page.clock.runFor(1000);
         return merge.isVisible();
-      }).toBe(true);
+      }, { timeout: test.info().timeout, message: "Waiting for the merge button on the first card" }).toBe(true);
     }
     await expect(page.getByText("Live", { exact: true })).toBeVisible();
     await merge.click();
