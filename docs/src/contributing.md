@@ -601,10 +601,20 @@ diff check, a survivor is a change no test in the suite notices.
 `OpWeights::UNIFORM` and runs it through the `pr_chaos` sequential executor and
 oracle on the in-memory store. It includes `tests/common/mod.rs` and
 `tests/all/pr_chaos.rs` with `#[path]`, so it checks the same invariants as the
-Swarm sweep, and it is its own workspace, so `cargo test` never builds it. It
-needs a nightly toolchain and `cargo install --locked cargo-fuzz@0.13.2`:
+Swarm sweep. It has its own workspace, so `cargo test` never builds it.
+
+The PR sentinel uses stable Rust to type-check the shared harness with
+`cargo check --manifest-path fuzz/Cargo.toml --bin decode_ops`. Commit
+dependency changes to `fuzz/Cargo.lock`. A release updates only the root
+lockfile, so the sentinel allows Cargo to refresh the local `inspan`
+version and rejects any other lockfile change.
+
+The `fuzz-nightly` workflow builds and runs the instrumented binary with
+the pinned nightly toolchain. To run it locally, install a nightly toolchain
+and cargo-fuzz.
 
 ```bash
+cargo install --locked cargo-fuzz@0.13.2
 cd fuzz
 cargo +nightly fuzz run decode_ops -- -max_total_time=300 -max_len=768
 ```
