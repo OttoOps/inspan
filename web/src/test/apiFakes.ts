@@ -47,6 +47,7 @@ export function settingsFakes(): Pick<
   | "unriddenWorker"
   | "unriddenWorkerAct"
   | "testUnridden"
+  | "checkUpdate"
   | "startUpdate"
 > {
   return {
@@ -66,6 +67,7 @@ export function settingsFakes(): Pick<
     workflow: vi.fn(async () => ({})),
     putWorkflowSlot: vi.fn(async () => ({})),
     clearWorkflowSlot: vi.fn(async () => ({})),
+    checkUpdate: vi.fn(async () => ({})),
     startUpdate: vi.fn(() => new Promise<never>(() => {})),
     putRepoOverride: vi.fn(async () => ({})),
     clearRepoOverride: vi.fn(async () => ({})),

@@ -258,6 +258,16 @@ async fn a_launch_that_fails_leaves_its_error_and_starts_nothing() {
 }
 
 #[tokio::test]
+async fn checking_for_a_newer_offer_requires_csrf_and_never_installs() {
+    let launcher = Arc::new(FakeLauncher::default());
+    let s = board(launcher.clone()).await;
+    let route = "/api/update/check";
+    assert_eq!(s.post(route, json!({}), None, None).await.status(), 403);
+    assert_eq!(s.post(route, json!({}), Some(&s.csrf()), None).await.status(), 202);
+    assert!(launcher.jobs().is_empty());
+}
+
+#[tokio::test]
 async fn an_update_request_needs_the_csrf_token() {
     let launcher = Arc::new(FakeLauncher::default());
     let s = board(launcher.clone()).await;

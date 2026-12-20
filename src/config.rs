@@ -371,6 +371,7 @@ pub struct Config {
     pub capabilities: CapabilityConfig,
     pub limit_hold_minutes: u64,
     pub update_check: bool,
+    pub update_push: bool,
     #[serde(default)]
     pub flow: Option<FlowConfig>,
     #[serde(default)]
@@ -981,6 +982,7 @@ pub fn builtin_defaults() -> Value {
         "digestLines": 6,
         "limitHoldMinutes": 60,
         "updateCheck": true,
+        "updatePush": true,
         "roles": {
             "overseer": {"children": {"ticket": {
                 "down": 75, "stall": 480,

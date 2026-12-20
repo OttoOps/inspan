@@ -2798,7 +2798,11 @@ so you don't apply someone else's changes by mistake.
 
 When a newer Inspan release is out, the header shows **Update to vX.Y.Z**. It
 opens a panel with an **Update now** button, the `inspan update` command, a
-button that copies it, and a link to the release notes. **Hide until the next
+button that copies it, and a link to the release notes. Opening the offer
+requests a fresh release check from the service on loopback or as the
+Tailscale owner. If that check fails, the last known offer stays usable.
+When a newer release arrives, the header, open panel, release notes and
+confirmation follow it without a reload. **Hide until the next
 release** hides the button until a later release comes out; the board
 remembers that per browser. After the service restarts on a new version, the
 page reconnects by itself. Once the service runs another version than the
@@ -6462,6 +6466,7 @@ return the updated workflow view.
 | `POST /api/settings/unridden/worker/stop` | Loopback or the Tailscale owner: stop the worker and keep it stopped |
 | `PUT /api/settings/unridden/worker/model` `{model}` | Loopback or the Tailscale owner: make an installed model active and restart a running worker on it; 404 when it isn't installed |
 | `POST /api/settings/unridden/test` | Loopback or the Tailscale owner: ask the running worker a fixed made-up question set |
+| `POST /api/update/check` | Loopback or the Tailscale owner with a CSRF header. Returns 202 `{}` and queues a release check when enabled. Concurrent requests can share a check. A changed offer arrives through the board event stream. This never installs an update. |
 | `POST /api/update` | Loopback or the Tailscale owner: start the same update `inspan update` runs, in a process outside the service. Returns 202 `{progress}` with the `started` record, 409 `{error: "already updating", progress}` while another update holds the update lock or a board update is still starting, 503 when the service was not started by `inspan serve` or was started with `--port 0`, and 500 `{error, progress}` when the update could not be started. See [Updates](#updates) |
 | `POST /api/pending/{label}/drop` `{launchId}` | Drop a board launch that has not joined yet, keyed by its URL-encoded label, such as `widgets%239`. The drop frees the launch's [ticket cap](config.md#the-ticket-cap) slot, so the issue can launch again. It resolves the launch's never-joined card and gives back the pool pick the launch holds until T3 confirms it. Answers `{ok, label, issue, thread, link, picks, cards, report}`, or 404 when no launch with that label and `launchId` is waiting. `report` is the id of the New issues report the drop put back, such as `n3`, or `null` when it put none back (see [Where each entry belongs](#where-each-entry-belongs)). `launchId` is the launch row's `launchId` from `/api/state`. Each launch gets its own, so a repeated or stale request never drops a launch that replaced it, even one opened in the same second. A launch with no thread yet answers 400 while its launch request to T3 is still in flight. Once that call ends, the drop also stops Inspan from resending the request |
 | `POST /api/pending/{label}/retry` `{launchId}` | Launch that launch's issue again through the same path as `POST /api/launch`, with its parent issue, part and project, and swap the stuck launch for the new one when the new one takes its label. Answers `{ok, dropped, launch}`; `dropped` is `null` when the new launch stopped before then, so the retry dropped nothing. Returns 404 when no such launch is waiting and 400 for a launch with no issue, such as a dispatch, which can only be dropped |

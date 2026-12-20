@@ -570,6 +570,10 @@ function runtime(m: ConfModel): Item[] {
   return [
     grid(
       toggle(sec, ["updateCheck"], { label: "Check for updates" }),
+      toggle(sec, ["updatePush"], {
+        label: "Listen for new releases",
+        help: "Keep one connection to the Inspan release relay. Turn this off for hourly GitHub checks. Both require Check for updates.",
+      }),
       n("watcherIntervalSecs", { label: "Watcher interval", unit: "seconds", min: 0, help: "Less than 5 runs as 5." }),
     ),
     fold(

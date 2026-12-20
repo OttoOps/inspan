@@ -2876,6 +2876,13 @@ async fn delete_unridden(State(web): State<Web>, remote: Option<Extension<Settin
     unridden_done(&web, remote, "remove", done, StatusCode::OK)
 }
 
+async fn post_update_check(State(web): State<Web>) -> Response {
+    if !crate::release::check_disabled(web.app.config().update_check) {
+        web.app.wf.release_refresh.notify_one();
+    }
+    json_ok(StatusCode::ACCEPTED, json!({}))
+}
+
 async fn post_update(State(web): State<Web>) -> Response {
     use crate::board_update::{ALREADY_UPDATING, StartRefused, UpdateRefused, UpdateStarted};
     let refused = |status, error: String, progress| json_ok(status, json!(UpdateRefused { error, progress }));
@@ -2921,6 +2928,7 @@ pub fn routes(app: Arc<App>, port: u16) -> Router {
         .route("/api/models/repos/{role}", put(put_repo_model).delete(delete_repo_model))
         .route("/api/models/projects/{role}", put(put_project_model).delete(delete_project_model))
         .route("/api/update", post(post_update))
+        .route("/api/update/check", post(post_update_check))
         .route_layer(axum::middleware::from_fn_with_state(web.clone(), settings_guard));
     let board = Router::new()
         .route("/", get(app::index))
