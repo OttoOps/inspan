@@ -78,10 +78,11 @@ export interface ThemeListProps {
   active: boolean;
   painter?: ThemePainter;
   sessions?: ThemeSessionClient;
+  navigation?: ReactNode;
   children?: (suspended: boolean) => ReactNode;
 }
 
-export function ThemeList({ library, openVsx, active: shown, painter: given, sessions, children }: ThemeListProps) {
+export function ThemeList({ library, openVsx, active: shown, painter: given, sessions, navigation, children }: ThemeListProps) {
   const [painter] = useState(() => given ?? createPainter());
   const [chatPainter] = useState(() => createPainter());
   const [chatSession, setChatSession] = useState<string | null>(null);
@@ -534,6 +535,9 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
       />
     ) : null;
   const builtinHead = `${uid}-builtin`;
+  const currentName = (dark: boolean) => entries.find((e) => e.key === currentKey(active, dark))?.name;
+  const lightName = currentName(false);
+  const darkName = currentName(true);
 
   return (
     <div className="tl" ref={root}>
@@ -559,7 +563,16 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
       ) : (
         <div className="tl-lib">
           <div className="tl-top">
-            <p className="meta">The board's theme for every browser. Apply sets it for both modes, or for light or dark mode alone.</p>
+            <p className="meta">Applying a theme changes the board for everyone.</p>
+            {lightName && darkName && (
+              <p className="tl-current">
+                {lightName === darkName && active.light === active.dark ? (
+                  <>Both modes use <strong>{lightName}</strong></>
+                ) : (
+                  <><span>Light <strong>{lightName}</strong></span><span>Dark <strong>{darkName}</strong></span></>
+                )}
+              </p>
+            )}
             <Segmented legend="Apply to" options={TARGET_OPTIONS} value={target} onChange={setTarget} />
           </div>
           {notice ? (
@@ -572,6 +585,7 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
               ) : null}
             </div>
           ) : null}
+          {navigation}
           {chat(listBase, baseEntry.name, true)}
           <section className="tl-group" aria-labelledby={mineHead}>
             <h4 id={mineHead} className="tl-head" tabIndex={-1}>
@@ -594,7 +608,7 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
             ) : null}
           </section>
           <section className="tl-group" aria-labelledby={builtinHead}>
-            <h4 id={builtinHead}>Built-in</h4>
+            <h4 id={builtinHead} className="tl-builtin" tabIndex={-1}>Built-in</h4>
             <ul className="tl-list" aria-labelledby={builtinHead}>
               {builtins.map(row)}
             </ul>

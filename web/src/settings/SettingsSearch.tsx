@@ -1,22 +1,22 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { Icon } from "../layout/icons";
 import { sectionLabel } from "./conf";
-import { destinations, searchSettings, type Destination } from "./search";
+import { destinations, searchSettings, type Destination, type SearchFeatures } from "./search";
 import type { SectionField } from "./sections";
 
 interface Props {
   input: RefObject<HTMLInputElement | null>;
   fields: readonly SectionField[];
-  overrides: boolean;
+  features: SearchFeatures;
   onPick: (item: Destination) => void;
 }
 
-export function SettingsSearch({ input, fields, overrides, onPick }: Props) {
+export function SettingsSearch({ input, fields, features, onPick }: Props) {
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
   const list = useRef<HTMLUListElement>(null);
   const open = query.trim().length > 0;
-  const results = open ? searchSettings(destinations(fields, overrides), query) : [];
+  const results = open ? searchSettings(destinations(fields, features), query) : [];
   const active = Math.min(index, results.length - 1);
 
   useLayoutEffect(() => {

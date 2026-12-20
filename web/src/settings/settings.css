@@ -23,6 +23,7 @@
 .settings-dlg .linkish:hover, .settings-dlg .linkish:focus-visible { text-decoration: underline; text-underline-offset: 2px; }
 .conf-jumps { display: flex; flex-wrap: wrap; gap: 0 var(--sp-lg); margin-bottom: var(--sp-sm); font-size: 13px; font-weight: 500; }
 .conf-jumps .linkish { min-height: 32px; }
+.tl-lib > .conf-jumps { margin: -4px 0; }
 .conf-panels, #settings-models { scroll-padding-block: var(--sp-lg); }
 .settings-dlg .pbtn[aria-disabled="true"] { opacity: 0.55; cursor: not-allowed; }
 .settings-dlg .pbtn.conf-go { background: var(--go); border-color: var(--go); color: var(--go-ink); }

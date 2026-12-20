@@ -839,7 +839,7 @@ export function ThemeImport({ themes, openVsx, active, focusSeq = 0, painter: gi
         ) : null}
       </section>
       <section className="ti-source" aria-labelledby={`${uid}-file`}>
-        <h4 id={`${uid}-file`}>From a file</h4>
+        <h4 id={`${uid}-file`} className="ti-file-head" tabIndex={-1}>From a file</h4>
         <div
           className={`ti-drop${dragging ? " is-over" : ""}`}
           onDragOver={(e) => {
