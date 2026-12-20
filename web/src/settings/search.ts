@@ -34,7 +34,7 @@ export const SHORTCUTS = {
   ask: { sec: "launches", label: "Ask box", keywords: "model board.askModel board.askPool board.askInstanceId board.askEffort provider", selector: '[data-picker="ask"] [aria-pressed="true"]' },
   appearance: { sec: "browser", label: "Appearance", keywords: "dark light system mode color theme", selector: "#pref-appearance input:checked" },
   density: { sec: "browser", label: "Compact rows", keywords: "density comfortable spacing", selector: "#pref-density" },
-  layout: { sec: "browser", label: "Layout", keywords: "personal workspace dispatch layout default this browser density", selector: "#pref-layout" },
+  layout: { sec: "browser", label: "Layout", keywords: "personal workspace dispatch layout default this browser density glance preset", selector: "#pref-layout" },
 } satisfies Record<string, Destination>;
 
 const CUSTOM: Destination[] = [

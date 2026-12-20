@@ -627,6 +627,17 @@ describe("SettingsDialog navigation", () => {
     expect(saveSettings).not.toHaveBeenCalled();
   });
 
+  it("points a search for Glance to its control on Dispatch", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    await openDialog(user);
+    await loaded();
+    await user.type(screen.getByRole("combobox", { name: "Search settings" }), "glance{Enter}");
+    const layout = screen.getByLabelText("Layout");
+    expect(layout).toHaveFocus();
+    expect(layout).toHaveAccessibleDescription(/open Dispatch and select Glance/);
+  });
+
   it("navigates search matches and dismisses search before closing the dialog", async () => {
     const user = userEvent.setup();
     renderDialog();

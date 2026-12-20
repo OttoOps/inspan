@@ -8,6 +8,22 @@ export const DOC_SCHEMA = 1;
 export const DOC_REV = 2;
 export const CACHE_PREFIX = "inspan.layout.";
 
+export function readChoice(storage: PrefStorage | null, bucket: Bucket): string | null {
+  try {
+    return storage?.getItem(`${CACHE_PREFIX}choice.${bucket}`) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeChoice(storage: PrefStorage | null, bucket: Bucket, id: string): void {
+  try {
+    storage?.setItem(`${CACHE_PREFIX}choice.${bucket}`, id);
+  } catch {
+    return;
+  }
+}
+
 export interface LayoutMeta {
   schema: typeof DOC_SCHEMA;
   rev?: number;

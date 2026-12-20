@@ -132,7 +132,10 @@ the dependency graph. **slot** is the ready flow queue issues minus the open
 flow launch offers, never below zero. The capacity details say the same in
 words.
 
-Dispatch's four panes fill the window, and each pane scrolls its own list.
+For a compact overview, open Dispatch and select **[Glance](#glance)** in
+the top bar. On a phone, tap **Glance** beside **Needs you**.
+
+On larger screens Dispatch's four panes fill the window, and each pane scrolls its own list.
 Their arrangement comes from a preset, as
 [Dispatch layouts](#dispatch-layouts) describes. Wherever Dispatch shows
 several panes at once, a width class with no saved layout opens in
@@ -1414,14 +1417,20 @@ back to the window. "Show N new" lands held changes at once and focuses the
 first new row.
 
 At 720 px and below, and on a touch screen 500 px tall or less and no more
-than 1120 px wide, such as a phone held sideways, Dispatch shows one pane at a time. A row of tabs under
-the view tabs picks Needs you, Initiatives, Issues or PRs, each with its
-count when it is not zero, shown as 99+ past 99, and all four fit the screen
-from 320 px. When larger text leaves no room, the tabs wrap onto a second row
-rather than scroll sideways. While a filter is on, a tab shows how many of its
+than 1120 px wide, such as a phone held sideways, Dispatch opens on **Needs you**
+unless you picked **Glance**. The Glance tab combines the decision summary
+and Initiatives in one scrolling view. Tap the top decision to open its
+full card in Needs you, or **Show all** to expand the list in place.
+Drafts and pending replies keep their full cards. The browser remembers
+Glance on this phone until you select another section. A jump to a card
+leaves that preference alone.
+
+The four tabs beside Glance open Needs you, Initiatives, Issues or PRs,
+each with its count when it is not zero, shown as 99+ past 99. On narrow
+screens the counts sit below the labels so all five tabs fit from 320 px.
+With larger text the tabs can wrap. While a filter is on, a tab shows how many of its
 rows match, and its accessible name says how many of how many, even when none
-match. There is no tab that shows them all at once. The
-Workspace sidebar and Edit layout are not offered there, and the desktop
+match. The Workspace sidebar and Edit layout are not offered there, and the desktop
 layout, sidebar and preferences come back as they were when the window
 widens again.
 
@@ -1554,12 +1563,17 @@ asks and asks answered elsewhere update the queue in place but never switch
 Focus on or off. Restoring Needs you, Overview in the Workspace sidebar, a
 jump to another pane such as a `g` key, Edit layout or another view ends
 Focus where that action leaves things. A reload starts in the overview. Focus
-is not offered where Dispatch already shows one pane at a time, at 720 px and
+is not offered on the phone layout, at 720 px and
 below or on a short touch screen such as a phone held sideways.
 
 ### Dispatch layouts
 
-On Dispatch, wider than 720 px, **Edit layout** in the top bar's Menu opens a bar
+On Dispatch, the **Glance** button in the top bar switches to the compact
+overview. Select it again to return to the previous preset for this width
+in this browser, or Stacked Dispatch if there is no previous preset available.
+Leave Focus to see the button. On a phone, use the **Glance** tab instead.
+
+On larger screens, **Edit layout** in the top bar's Menu opens a bar
 over the panes:
 
 - **Presets** picks an arrangement. The built-in ones are Stacked Dispatch,
@@ -1593,17 +1607,18 @@ over the panes:
 #### Glance
 
 Glance answers "does anything need me?" in one line and gives Initiatives the
-rest of the height. Wherever Dispatch shows several panes at once, a width
-class with no saved layout opens in it. A phone, and any window where
-Dispatch shows one pane at a time, keeps the section bar and the full panes.
+rest of the height. On phones, tap the **Glance** tab to see the top decision's
+kind, target and age above Last hour and the initiative rows. Tap the decision
+to review the options and reply. The other section tabs open the full panes.
 
-To go back to the full panes, open the top bar's Menu, choose **Edit
-layout**, pick **Stacked Dispatch** under **Presets**, and press **Done** or
-`Esc`. The width class keeps Stacked Dispatch through reloads and upgrades,
-and another browser on the same board opens it too, until you pick another
-preset. Glance comes back the same way. **Reset** stays on the preset you
-are on and puts back its own arrangement. To read every ask in full without
-leaving Glance, press **Show all**, or use Focus or Maximize on Needs you.
+On larger screens, each width class with no saved layout opens in Glance.
+Use **Glance** in the top bar to return to your previous preset. To go
+straight to the full panes, choose **Menu** > **Edit layout**, pick
+**Stacked Dispatch** under **Presets**, and press **Done** or `Esc`.
+The board remembers the selected preset for this width class across browsers,
+reloads and upgrades. **Reset** restores the current preset's arrangement.
+To read every ask in full without leaving Glance, press **Show all**, or
+use Focus or Maximize on Needs you.
 
 - **Nothing due:** Needs you is one line, such as "Nothing needs you now",
   with the snoozed cards behind a disclosure such as **2 snoozed**. It only
@@ -1807,7 +1822,7 @@ leaving Glance, press **Show all**, or use Focus or Maximize on Needs you.
   between Initiatives, Issues in progress and PRs in progress, Enter opens
   one, and `Esc` brings Initiatives back. Browser zoom shrinks the window
   the board lays out for: a 1280 by 800 window at 200% zoom is 640 px wide,
-  so Dispatch shows one pane at a time with the section bar, as on a phone.
+  so Dispatch shows the phone section bar, including the Glance tab.
 - **Snoozes:** a snoozed ask leaves the Needs you count and waits behind the
   line's snoozed disclosure, such as **2 snoozed**. Opening it lists each
   snoozed ask with its ticket, when it wakes and its ready-when note, each
@@ -5643,7 +5658,7 @@ without changing direct loopback behavior:
   screen** menu.
 - **Phone layout and notifications.** At 1149 px and below the view tabs
   move to their own row under the command bar. At 720 px and below, and on a
-  short touch screen held sideways, Dispatch shows one pane per tab under a
+  short touch screen held sideways, Dispatch shows Glance and four pane tabs under a
   shorter header, as [What the page shows](#what-the-page-shows) describes, and at 640 px and below Launch and Ask take the full width of the
   screen. Touch screens get larger controls.
   Because the remote board runs over HTTPS, browser notifications (**Notify
@@ -6201,7 +6216,7 @@ return the updated workflow view.
 | `GET /api/contexts` | `{contexts: [...]}`, sorted by name; each is `{id, name, spec, createdAt, updatedAt}`, and `spec` is `{projects, statuses, kinds, q?}`. Each project is a T3 project id, or, for an item with no project id, its lowercased `owner/repo` or title. A context saved before project ids holds an `owner/repo` or a project title instead, and an item matches it ignoring case |
 | `PUT /api/contexts/{id}` `{name, spec}` | Create the context (201) or replace its name and filter (200), answering `{context, rev}`. Leave out `spec` to rename an existing context, or `name` to change only its filter; either form needs the context to exist (404 if it does not). `id` is 1 to 64 letters, digits, `-` or `_`. Names are unique ignoring case (409), at most 60 characters, and never "All". Statuses are `running`, `waiting`, `blocked`, `done`, `paused`, `pr-green`, `pr-review`, `alert`, `ready` and `external`, and kinds are the card kinds. The board keeps at most 100 contexts |
 | `DELETE /api/contexts/{id}` | Delete the context (404 if there is none), answering `{deleted, rev}` |
-| `GET /api/board/layouts` | The board's saved layouts, kept in `store.db`: `{version, defaultPreset, maxBytes, buckets, presets, discarded}`. `buckets` holds one `{bucket, active, defaultPreset, layout, updatedAt}` per viewport bucket (`phone`, `tablet`, `desktop`, `ultrawide`): `active` is the preset the bucket follows, `defaultPreset` the one it follows while nothing is saved for it (`glance` for `tablet`, `desktop` and `ultrawide`, and `stacked-dispatch` for `phone`, which shows one pane at a time whatever its preset), `layout` the bucket's own saved dockview document, or `null` for the preset's, and `updatedAt` when it was saved, or `null` when nothing is. `presets` lists the built-in presets (Stacked Dispatch, Classic 3-Column, Split Triage, Glance, with `builtin: true` and `layout: null`), then the custom ones by name, each `{id, name, builtin, bucket, layout, updatedAt}`. A stored document that is unreadable, or saved under another schema version, is left out and its id listed in `discarded`. The top-level `defaultPreset`, `stacked-dispatch`, is what a bucket with a saved row falls back to when that row was left out, or when its preset was deleted or is now scoped to another bucket |
+| `GET /api/board/layouts` | The board's saved layouts, kept in `store.db`: `{version, defaultPreset, maxBytes, buckets, presets, discarded}`. `buckets` holds one `{bucket, active, defaultPreset, layout, updatedAt}` per viewport bucket (`phone`, `tablet`, `desktop`, `ultrawide`): `active` is the preset the bucket follows, `defaultPreset` the one it follows while nothing is saved for it (`glance` for `tablet`, `desktop` and `ultrawide`, and `stacked-dispatch` for `phone`, which uses browser-local section tabs including Glance independently of the preset), `layout` the bucket's own saved dockview document, or `null` for the preset's, and `updatedAt` when it was saved, or `null` when nothing is. `presets` lists the built-in presets (Stacked Dispatch, Classic 3-Column, Split Triage, Glance, with `builtin: true` and `layout: null`), then the custom ones by name, each `{id, name, builtin, bucket, layout, updatedAt}`. A stored document that is unreadable, or saved under another schema version, is left out and its id listed in `discarded`. The top-level `defaultPreset`, `stacked-dispatch`, is what a bucket with a saved row falls back to when that row was left out, or when its preset was deleted or is now scoped to another bucket |
 | `PUT /api/board/layouts/{id}` | Save a layout, 201 when new and 200 when replaced. For a bucket id, the body is `{version: 1, preset, layout?}` and the answer `{bucket}`; `preset` must exist and be scoped to that bucket or to none (400). For any other id, it is a custom preset, `{version: 1, name, bucket?, layout}`, answering `{preset}`. `id` is 1 to 64 lowercase letters, digits, `-` or `_`. A `layout` is a dockview document of at most 256 KiB (400): a `panels` object and a `grid` whose `root` is a branch, where each branch's `data` is an array of branches and leaves and each leaf's `data` is an object; a larger body is refused with 413. Names are unique ignoring case, the built-in names included (409), and at most 60 characters. The built-in presets cannot be changed (403), and the board keeps at most 50 custom presets |
 | `DELETE /api/board/layouts/{id}` | Delete a custom preset, or a bucket's saved layout so the bucket goes back to its `defaultPreset`, answering `{deleted}`; 404 if there is none, 403 for a built-in preset |
 | `GET /api/board/themes` | The board's themes, kept in `store.db`: `{version, defaultTheme, maxThemes, builtins, themes, pick, active, rev, discarded}`. `builtins` lists Dispatch, Workspace and the seeded built-ins, each `{id, name, exact, file}`, where `exact` marks the two that keep today's skin colors and `file` is the seeded theme file (`null` for those two). `themes` lists the library, sorted by name, each `{id, name, file, updatedAt, version, proposal?}`, where `version` changes with every write to that theme. `proposal` marks a draft an agent proposed with [`wf.theme.propose`](globals.md#wftheme) that the user has not applied, as `{thread, basedOn, at}`, which hold the proposing thread, the theme it changes and the time it arrived, with `null` for a thread or theme the call did not name. Picking the theme applies the draft and removes the mark, and a save through `PUT /api/board/themes/{id}` or a delete removes it too. `pick` is the stored `{light, dark}` pick, or `null`, and `active` the ids the stylesheet paints for each mode, where `null` means the skin's own colors. `rev` names the current stylesheet, or `null` when nothing is picked. A stored theme or pick that is unreadable is listed in `discarded`, and a picked theme that no longer passes the checks falls back to the skin's colors |

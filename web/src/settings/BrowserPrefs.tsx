@@ -68,7 +68,7 @@ export function BrowserPrefs({ onThemes }: { onThemes?: () => void }) {
             </select>
           </div>
           <p className="meta" id="pref-layout-help">
-            {layoutHelp(prefs.layout, board)}
+            {layoutHelp(prefs.layout, board)} For a compact overview, open Dispatch and select Glance.
           </p>
         </div>
         {onThemes && (

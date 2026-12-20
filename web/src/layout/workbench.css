@@ -274,11 +274,18 @@
 .phone-tab .side-count { padding: 0 5px; }
 .phone-pane { flex: 1; min-height: 0; height: auto; margin: 0; border-width: 0; border-radius: 0; }
 .phone-pane > .pane-body { padding: 8px 10px; }
+.phone-page { display: contents; }
+.phone-page[role="tabpanel"] { display: block; flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; background: var(--surface); }
+.phone-page[role="tabpanel"] :is(.phone-pane, .pane-body) { overflow: visible; }
+.phone-heading { padding: 10px 14px 0; border-top: 1px solid var(--border); font: 700 14px/18px var(--sans); }
 
-@media (max-width: 479px) {
+@media (max-width: 560px) {
   .phone-tab > .ico { display: none; }
   .phone-tab { gap: 4px; padding: 0 4px; }
   .phone-tab .side-count { padding: 0 4px; }
+}
+@media (max-width: 439px) {
+  .phone-tab { flex-direction: column; gap: 1px; min-height: 40px; height: auto; padding: 1px 3px; }
 }
 @media (max-width: 359px) {
   .phone-bar { gap: 0; padding: 0 2px; }

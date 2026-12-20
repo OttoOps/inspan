@@ -6,6 +6,7 @@ import {
   type IDockviewPanelHeaderProps,
   type IDockviewPanelProps,
 } from "dockview-react";
+import { createPortal } from "react-dom";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FunctionComponent, type RefObject } from "react";
 import { GLANCE_PRESET, type Bucket } from "../api/layouts";
 import { modalOpen, singleKey, typingInto } from "../shell/keys";
@@ -36,6 +37,7 @@ export interface WorkbenchProps {
   editing: boolean;
   onEditingChange: (editing: boolean) => void;
   storage: PrefStorage | null;
+  glanceSlot?: HTMLElement | null;
 }
 
 interface Squeeze {
@@ -46,7 +48,7 @@ interface Squeeze {
 export function Workbench(props: WorkbenchProps) {
   const [rail, setRail] = useState(false);
   const squeeze = useRef<Squeeze>({ squeezed: false, auto: false });
-  if (props.bucket === "phone") return <PhoneTabs panes={props.panes} />;
+  if (props.bucket === "phone") return <PhoneTabs panes={props.panes} storage={props.storage} />;
   return <DockBench key={props.bucket} {...props} rail={rail} setRail={setRail} squeeze={squeeze} />;
 }
 
@@ -296,7 +298,7 @@ interface DockBenchProps extends WorkbenchProps {
   squeeze: RefObject<Squeeze>;
 }
 
-function DockBench({ panes: base, dock: docks = NO_DOCK, presets, sidebar, bucket, editing, onEditingChange, storage, rail, setRail, squeeze }: DockBenchProps) {
+function DockBench({ panes: base, dock: docks = NO_DOCK, presets, sidebar, bucket, editing, onEditingChange, storage, glanceSlot, rail, setRail, squeeze }: DockBenchProps) {
   const extra = useMemo(() => docks.filter((d) => !base.some((p) => p.id === d.id)), [base, docks]);
   const panes = useMemo(() => [...base, ...extra], [base, extra]);
   const controller = useMemo(() => new WorkbenchController(panes), [panes]);
@@ -318,7 +320,9 @@ function DockBench({ panes: base, dock: docks = NO_DOCK, presets, sidebar, bucke
   const focusRef = useRef(focus);
   focusRef.current = focus;
   const needsMaximized = useSyncExternalStore(controller.subscribe, () => controller.isMaximized(FOCUS_PANE));
-  const glance = layout.active === GLANCE_PRESET && !needsMaximized;
+  const glanceSelected = layout.active === GLANCE_PRESET;
+  const beforeGlance = layout.beforeGlance;
+  const glance = glanceSelected && !needsMaximized;
   const prior = useRef<{ max: string | null; front: string | null; folded: FoldState | null } | null>(null);
   const applying = useRef(false);
 
@@ -521,6 +525,19 @@ function DockBench({ panes: base, dock: docks = NO_DOCK, presets, sidebar, bucke
     <WorkbenchContext.Provider value={controller}>
       <GlanceContext.Provider value={glance}>
         <PaneNavContext.Provider value={revealHere}>
+          {glanceSlot && beforeGlance ? createPortal(
+            <button
+              type="button"
+              className="glance-toggle"
+              aria-pressed={glanceSelected}
+              title={glanceSelected ? `Return to ${beforeGlance.name}` : "Show decisions and initiative progress together"}
+              disabled={!api || !layout.resettable}
+              onClick={() => layout.apply(glanceSelected ? beforeGlance.id : GLANCE_PRESET)}
+            >
+              Glance
+            </button>,
+            glanceSlot,
+          ) : null}
           <div className="bench" ref={bench} data-preset={layout.active} data-sidebar={sidebar ? (rail ? "rail" : "open") : undefined} data-editing={editing ? "" : undefined}>
             {sidebar ? <Sidebar panes={base} docked={extra} rail={rail} onToggle={toggleRail} /> : null}
             <div className="bench-main">

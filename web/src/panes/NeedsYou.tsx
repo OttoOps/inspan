@@ -36,7 +36,8 @@ import { focusStop, startsInView } from "../layout/rowNav";
 import { ROOM_EVENT, layoutTop } from "../layout/stackedDispatch";
 import { usePaneSlot } from "../layout/paneSlot";
 import { singleKey } from "../shell/keys";
-import { useGlance } from "../layout/context";
+import { GlanceContext, useGlance } from "../layout/context";
+import { useRevealPane } from "../layout/nav";
 import { useNeedsTally } from "../filter/useNeedsYouCount";
 import { targetOf, useAttention, type Tally } from "./attention";
 import { fromLocalInput, localInput, READY_WHEN_MAX, snoozePresets, tomorrowAt, tooLong, useSnoozeSplit, wakeAt, wakeText } from "./snooze";
@@ -1828,7 +1829,8 @@ export function NeedsYou() {
   const [said, setSaid] = useState("");
   const notices = useBoard((s) => s.notices);
   const store = useBoardStore();
-  const glance = useGlance();
+  const glance = useContext(GlanceContext);
+  const revealPane = useRevealPane();
   const tally = useNeedsTally();
   const limit = glance ? 1 : TILE_LIMIT;
 
@@ -1906,6 +1908,9 @@ export function NeedsYou() {
   const [menuOn, menu] = useRowMenu("article.nc", build);
   const [cardMenus, setCardMenus] = useState(0);
   const [whole, setWhole] = useState(false);
+  useLayoutEffect(() => {
+    if (glance === "phone") setWhole(false);
+  }, [glance]);
   const listId = useId();
   const allBtn = useRef<HTMLButtonElement>(null);
   const fewer = useRef(false);
@@ -2090,6 +2095,7 @@ export function NeedsYou() {
   }, [heldSay, announce]);
   const backTo = (key: string, how: Landing = "scroll") => {
     if (!slots.some((x) => "card" in x && x.key === key)) return false;
+    if (glance === "phone") revealPane("needs");
     land.current = { key, how };
     bump();
     return true;
@@ -2489,6 +2495,13 @@ export function NeedsYou() {
                   );
                 }
                 const { card, stale, key } = x;
+                if (glance === "phone" && !whole && !pinned(x)) {
+                  return (
+                    <li key={key} className="nc-item" data-key={key}>
+                      <DecisionJump slot={x} now={now} jump={jump} />
+                    </li>
+                  );
+                }
                 const inst = cardInstance(card);
                 const send = sends.find((s) => s.id === card.id && s.inst === inst) ?? null;
                 return (

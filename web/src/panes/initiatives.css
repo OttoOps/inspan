@@ -241,3 +241,14 @@
   .ini-glance { --ini-g-cols: minmax(0, 1fr) 14px 76px 32px; }
   .ini-glance td.ini-g-state { display: none; }
 }
+
+.phone-pane .ini-inv-pin { box-shadow: none; }
+.phone-pane .ini-glance tr[data-init] {
+  grid-template-columns: minmax(0, 1fr) auto auto 40px;
+  height: auto; min-height: 48px; padding: 5px 0 5px 6px; row-gap: 2px;
+}
+.phone-pane .ini-glance td.ini-g-go { grid-column: 4; grid-row: 1 / span 3; padding: 0; }
+.phone-pane .ini-glance .ini-go { width: 40px; height: 40px; }
+.phone-pane .ini-glance td:is(.ini-g-state, .ini-g-mile) { grid-column: 1 / span 3; }
+.phone-pane .ini-glance td:is(.ini-g-state, .ini-g-mile):not(:empty) { display: flex; }
+.phone-pane .ini-glance td:is(.ini-g-state, .ini-g-mile):empty, .phone-pane .ini-glance .ini-g-cap { display: none; }
