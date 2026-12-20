@@ -7,7 +7,7 @@ import type { IconName } from "../layout/icons";
 import type { ThemeClient } from "../api/themes";
 import type { ThemeLibrary } from "../theme/library";
 import type { PrefStorage, Prefs, PrefsPatch, ThemePref } from "../theme/prefs";
-import { ThemePicker } from "../theme/ThemePicker";
+import { ThemePicker, type ThemePickerProps } from "../theme/ThemePicker";
 import { BrandMark } from "./Brand";
 import { HeaderMenu, type HeaderEntry } from "./HeaderMenu";
 import { useNotifications } from "./Notify";
@@ -30,7 +30,7 @@ export interface TopBarProps {
   themeLibrary?: ThemeLibrary;
   themesOpen?: boolean | "describe";
   onThemesOpen?: (open: boolean) => void;
-  onThemesImport?: (from: HTMLElement | null) => void;
+  onThemesImport?: ThemePickerProps["onImport"];
   children?: ReactNode;
 }
 

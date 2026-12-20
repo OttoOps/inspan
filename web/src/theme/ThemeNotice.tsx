@@ -1,12 +1,7 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
-import type { ActiveTheme } from "../api/generated/ActiveTheme";
-import type { ThemeChoice } from "../api/themes";
 import type { ThemeLibrary, Undo } from "./library";
-import { MODES } from "./picker";
 
-interface Change {
-  choice: ThemeChoice | null;
-  restore?: unknown;
+interface Change extends Undo {
   restores?: readonly unknown[];
 }
 
@@ -19,25 +14,24 @@ interface Result<T> {
 interface Shown<T> extends Result<T> {
   seq: number;
   row?: string;
-  active: ActiveTheme;
+  fileOnly?: boolean;
 }
 
-function superseded({ undo, active, fail }: Shown<Change>, now: ActiveTheme) {
-  if (fail || !undo?.choice || undo.restore || undo.restores?.length) return false;
-  const { choice } = undo;
-  return MODES.some((m) => ("theme" in choice || m in choice) && active[m] !== now[m]);
+function available<T extends Change>(notice: Shown<T> | null): Shown<T> | null {
+  const undo = notice?.undo;
+  if (!notice || !undo || notice.fileOnly || undo.isCurrent?.() !== false) return notice;
+  if (!undo.restore && !undo.restores?.length) return notice.fail ? { ...notice, undo: null } : null;
+  const text = notice.fail ? notice.text : "The theme selection changed. You can still restore the previous file.";
+  return { ...notice, text, fileOnly: true, undo: { ...undo, choice: null } };
 }
 
 export function useThemeNotice<T extends Change = Undo>(library: ThemeLibrary) {
   const [shown, setShown] = useState<Shown<T> | null>(null);
   const seq = useRef(0);
-  useLayoutEffect(() => library.subscribe(() => {
-    const { active } = library.snapshot();
-    setShown((last) => last && superseded(last, active) ? null : last);
-  }), [library]);
+  useLayoutEffect(() => library.subscribe(() => setShown(available<T>)), [library]);
   const say = useCallback((result: Result<T>, row?: string) => {
-    setShown({ ...result, row, active: library.snapshot().active, seq: ++seq.current });
-  }, [library]);
+    setShown(available({ ...result, row, seq: ++seq.current }));
+  }, []);
   const clear = useCallback(() => setShown(null), []);
   return { notice: shown, say, clear };
 }
@@ -58,7 +52,7 @@ export function ThemeNotice<T>({ notice, busy, onUndo }: Props<T>) {
     if (current?.matches("input, select, textarea, [contenteditable]")) return;
     if (current === document.body) el.focus({ preventScroll: true });
     el.scrollIntoView?.({ block: "nearest" });
-  }, [notice]);
+  }, [notice.seq]);
 
   const { text, fail, seq, undo } = notice;
   return (
@@ -66,7 +60,7 @@ export function ThemeNotice<T>({ notice, busy, onUndo }: Props<T>) {
       <span id={id} key={seq}>{text}</span>
       {undo && (
         <button type="button" className="pbtn" aria-describedby={id} disabled={busy} onClick={() => onUndo(undo)}>
-          Undo
+          {notice.fileOnly ? "Restore file" : "Undo"}
         </button>
       )}
     </div>

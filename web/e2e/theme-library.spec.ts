@@ -81,6 +81,7 @@ test("finds each theme source without applying a theme", async ({ page, isMobile
     ["theme chat", dlg.getByRole("textbox", { name: "Describe a theme change" })],
     ["paste a theme", dlg.getByRole("textbox", { name: "Or paste a theme" })],
     ["built-in themes", summary(dlg, "Built-in themes")],
+    ["default", row(dlg, "default").locator("summary")],
     ["your themes", summary(dlg, "Your themes")],
   ] as const) {
     await search.fill(query);
@@ -214,6 +215,71 @@ test("previews in this browser and applies and undoes only the chosen mode", asy
   expect(themes.picks.at(-1)).toEqual({ version: 1, dark: "fjord" });
   expect(themes.pick).toEqual({ light: "linen", dark: "fjord" });
   expect(await csp()).toEqual([]);
+});
+
+test("keeps the picker's selected mode on a direct import and Undo", async ({ page }) => {
+  const { themes } = await openBoard(page, { light: "linen", dark: "fjord" });
+  await page.keyboard.press("Shift+T");
+  const picker = page.getByRole("dialog", { name: "Themes" });
+  await picker.getByRole("group", { name: "Theme for" }).getByRole("radio", { name: "Dark" }).check();
+  await picker.getByRole("button", { name: "Import a theme…" }).click();
+  const dlg = page.getByRole("dialog", { name: "Settings" });
+  await expect(dlg.getByRole("radio", { name: "Dark", exact: true })).toBeChecked();
+  await expect(dlg.getByRole("searchbox", { name: "Search Open VSX themes" })).toBeFocused();
+  await dlg.getByLabel("Or paste a theme").fill(JSON.stringify({ ...QUAY, name: "Acme Slate" }));
+  await dlg.getByRole("button", { name: "Save and apply" }).click();
+  await dlg.getByRole("button", { name: "Undo" }).click();
+  await expect(dlg.getByText("Restored the previous theme.")).toBeVisible();
+  expect(themes.picks).toEqual([{ version: 1, dark: "acme-slate", versions: { "acme-slate": "w1" } }, { version: 1, dark: "fjord" }]);
+  expect(themes.pick).toEqual({ light: "linen", dark: "fjord" });
+});
+
+test("keeps the edited theme and Undo in view in a long library", async ({ page, isMobile }) => {
+  const { themes } = await openBoard(page, null);
+  for (let i = 0; i < 14; i++) {
+    themes.library.set(`sample-${i}`, { ...QUAY, name: `Sample ${i}` });
+    themes.versions.set(`sample-${i}`, "v0");
+  }
+  const dlg = await openThemesTab(page, isMobile, "Your themes");
+  const last = row(dlg, "theme:sample-13");
+  await last.locator("summary").click();
+  await last.getByRole("button", { name: "Edit Sample 13" }).click();
+  const editor = dlg.getByRole("dialog", { name: "Edit Sample 13" });
+  await editor.getByRole("textbox", { name: "Name" }).fill("Sample Dusk");
+  await editor.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(last.getByRole("button", { name: "Undo" })).toBeInViewport({ ratio: 1 });
+  const edit = last.getByRole("button", { name: "Edit Sample Dusk" });
+  await expect(edit).toBeFocused();
+  await expect(edit).toBeInViewport({ ratio: 1 });
+});
+
+test("keeps a pending search until the user finishes a theme edit", async ({ page, isMobile }) => {
+  const { themes } = await openBoard(page, null);
+  const dlg = await openThemesTab(page, isMobile, "Built-in themes");
+  await row(dlg, "theme:linen").locator("summary").click();
+  await dlg.getByRole("button", { name: "Customize Linen" }).click();
+  const editor = dlg.getByRole("dialog", { name: "Customize Linen" });
+  const name = editor.getByRole("textbox", { name: "Name" });
+  await name.fill("Linen in progress");
+  const search = dlg.getByRole("combobox", { name: "Search settings" });
+  await search.fill("fjord");
+  await search.press("Enter");
+  await expect(editor.getByText("Save or cancel this edit to open Fjord.")).toBeVisible();
+  await expect(name).toHaveValue("Linen in progress");
+  await editor.getByRole("button", { name: "Stay here" }).click();
+  await expect(name).toBeFocused();
+  await expect(name).toHaveValue("Linen in progress");
+  await search.fill("fjord");
+  await search.press("Enter");
+  await editor.getByRole("button", { name: "Cancel" }).click();
+  await expect(row(dlg, "theme:fjord").locator("summary")).toBeFocused();
+  await expect(dlg.getByRole("button", { name: "Apply Fjord" })).toBeInViewport();
+  await dlg.getByRole("button", { name: "Customize Fjord" }).click();
+  await search.fill("default");
+  await search.press("Enter");
+  await expect(row(dlg, "default").locator("summary")).toBeFocused();
+  expect(themes.picks).toEqual([]);
+  expect(themes.saves).toEqual([]);
 });
 
 test("edits a theme from Settings and the picker shows the new name", async ({ page, isMobile }) => {

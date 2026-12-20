@@ -177,16 +177,17 @@ const lastPreview = (log: string[]) => log.filter((l) => l.startsWith("preview")
 const canvas = (id: string, mode: "dark" | "light" = "dark") => BUILTIN_THEMES.find((t) => t.id === id)!.theme[mode].canvas;
 
 describe("ThemePicker", () => {
-  it("closes and hands the Themes button to the import flow", async () => {
+  it("hands the opener and selected mode to the import flow", async () => {
     const user = userEvent.setup();
     const onImport = vi.fn();
     const themes = fakeThemes(null);
     render(<Harness themes={themes.client} painter={fakePainter().painter} onImport={onImport} />);
     const button = screen.getByRole("button", { name: "Themes" });
     await user.click(button);
+    await user.click(within(screen.getByRole("group", { name: "Theme for" })).getByRole("radio", { name: "Dark" }));
     await user.click(within(screen.getByRole("dialog", { name: "Themes" })).getByRole("button", { name: "Import a theme…" }));
     expect(screen.queryByRole("dialog", { name: "Themes" })).toBeNull();
-    expect(onImport).toHaveBeenCalledWith(button);
+    expect(onImport).toHaveBeenCalledWith(button, "dark");
   });
 
   it("keeps one footer row as the pointer crosses short, long and pack themes", async () => {

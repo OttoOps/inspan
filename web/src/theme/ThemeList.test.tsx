@@ -1115,6 +1115,7 @@ describe("ThemeList packs", () => {
   it("switches only the mode the pack holds, and the mode Apply to names", async () => {
     const { user, picks } = setup({ light: "linen", dark: "catppuccin-mocha" }, false, PACK);
     await screen.findByRole("list", { name: "Your themes" });
+    expect(within(switcher("dark")).getByText("Dark mode only")).toBeVisible();
     await user.click(within(switcher("dark")).getByRole("button", { name: "Catppuccin Frappé" }));
     await waitFor(() => expect(packRow()).toHaveTextContent("Current for dark mode: Catppuccin Frappé"));
     expect(row("Linen")).toHaveTextContent("Current for light mode");

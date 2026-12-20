@@ -126,7 +126,7 @@ export interface ThemePickerProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   focusDescribe?: boolean;
-  onImport?: (from: HTMLElement | null) => void;
+  onImport?: (from: HTMLElement | null, target: PickTarget) => void;
   painter?: ThemePainter;
   library?: ThemeLibrary;
   opener?: RefObject<HTMLElement | null>;
@@ -720,7 +720,7 @@ export function ThemePicker({ themes, asks, prefs, setPrefs, open, onOpenChange,
                 title="Import a theme…"
                 onClick={() => {
                   close(false);
-                  onImport(back.current);
+                  onImport(back.current, target);
                 }}
               >
                 <span className="tp-foot-label">Import a theme…</span>

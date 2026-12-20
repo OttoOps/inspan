@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from "react";
 import { ThemeNotice, useThemeNotice } from "./ThemeNotice";
 import { isApiError } from "../api/errors";
 import type { OpenVsxInstall } from "../api/generated/OpenVsxInstall";
@@ -86,6 +86,8 @@ const conflict = (e: unknown) => isApiError(e) && e.status === 412;
 
 type Fetched = { state: "loading" } | { state: "failed"; error: string } | { state: "ready"; installed: OpenVsxInstall };
 
+export type ThemeSearch = (label: string, go: () => void) => void;
+
 export interface ThemeListProps {
   library: ThemeLibrary;
   openVsx?: OpenVsxClient;
@@ -93,10 +95,12 @@ export interface ThemeListProps {
   painter?: ThemePainter;
   sessions?: ThemeSessionClient;
   importFocus?: number;
+  initialTarget?: PickTarget;
+  deferSearch?: Ref<ThemeSearch>;
   children?: (suspended: boolean, target: PickTarget) => ReactNode;
 }
 
-export function ThemeList({ library, openVsx, active: shown, painter: given, sessions, importFocus = 0, children }: ThemeListProps) {
+export function ThemeList({ library, openVsx, active: shown, painter: given, sessions, importFocus = 0, initialTarget = "both", deferSearch, children }: ThemeListProps) {
   const [painter] = useState(() => given ?? createPainter());
   const [chatPainter] = useState(() => createPainter());
   const [showChat, setShowChat] = useState(false);
@@ -108,8 +112,11 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
   const systemDark = useSystemDark();
   const dark = prefsControl ? resolveDark(prefsControl.prefs.theme, systemDark) : systemDark;
   const { themes: stored, active, loadError } = useSyncExternalStore(library.subscribe, library.snapshot);
-  const [target, setTarget] = useState<PickTarget>("both");
+  const [target, setTarget] = useState<PickTarget>(initialTarget);
   const [editing, setEditing] = useState<Editing | null>(null);
+  const [destination, setDestination] = useState<{ label: string; go: () => void } | null>(null);
+  const prompt = useRef<HTMLSpanElement>(null);
+  const touched = useRef(false);
   const [busy, setBusy] = useState(false);
   const { notice, say, clear: clearNotice } = useThemeNotice(library);
   const [confirming, setConfirming] = useState<string | null>(null);
@@ -125,6 +132,21 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
   const root = useRef<HTMLDivElement>(null);
   const uid = useId();
   const importRequest = useRef(0);
+
+  useImperativeHandle(shown && editing ? deferSearch : null, () => (label, go) => {
+    setDestination({ label, go });
+    if (!touched.current && !editorBusy.current) setEditing(null);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!destination) return;
+    if (!shown) setDestination(null);
+    else if (editing) prompt.current?.focus();
+    else if (!busy) {
+      setDestination(null);
+      destination.go();
+    }
+  }, [destination, shown, editing, busy]);
 
   useEffect(() => {
     if (!shown || editing || !importFocus || importRequest.current === importFocus) return;
@@ -166,8 +188,8 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
     const key = back.current;
     if (editing || !key) return;
     back.current = null;
-    showTheme(root.current, key);
-  }, [editing, opened]);
+    if (!destination) showTheme(root.current, key);
+  }, [editing, opened, destination]);
 
   useLayoutEffect(() => {
     const key = confirming ?? deleteBack.current;
@@ -246,6 +268,7 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
   };
 
   const edit = (entry: ThemeEntry) => {
+    touched.current = false;
     back.current = entry.key;
     clearNotice();
     setEditing({
@@ -265,9 +288,10 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
     if (editingNow.current !== session) return void library.repaint();
     setBusy(true);
     const done = library.saved(saved, session.target, session.pick, painter, dark);
+    const row = back.current;
     setEditing(null);
     try {
-      say(await done);
+      say(await done, row ?? undefined);
     } finally {
       setBusy(false);
     }
@@ -455,6 +479,7 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
           </button>
         </span>
         <span className="tl-variants" role="group" aria-label={`Switch ${packName(group)} palette${as === "both" ? "" : ` for ${as} mode`}`}>
+          <span className="meta">{as === "both" ? "Both modes" : `${MODE_WORD[as]} mode only`}</span>
           {group.variants.map((v, i) => (
             <button
               key={v.key}
@@ -558,6 +583,16 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
         <ThemeEditor
           target={editing.target}
           saveEffect={saveEffect(editing, active)}
+          onTouch={() => { touched.current = true; }}
+          navigation={destination && (
+            <span className="te-sub" ref={prompt} tabIndex={-1}>
+              <span>Save or cancel this edit to open {destination.label}.</span>{" "}
+              <button type="button" className="linkish" onClick={() => {
+                setDestination(null);
+                root.current?.querySelector<HTMLInputElement>(".te-name input")?.focus();
+              }}>Stay here</button>
+            </span>
+          )}
           startMode={editing.mode}
           takenIds={(stored ?? []).map((t) => t.id)}
           themes={library.writer}
@@ -607,7 +642,9 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
           <div className="tl-apply">
             <div>
               <span className="tl-label" aria-hidden="true">Apply to</span>
-              <p className="meta" id={uid + "-scope"}>Applying a theme changes {scope} for everyone.</p>
+              <p className="meta" id={uid + "-scope"}>
+                Applying a theme changes {scope} for everyone.{listed.some(isPack) && " Pack shortcuts show which modes they change."}
+              </p>
             </div>
             <Segmented legend="Apply to" describedBy={uid + "-scope"} options={TARGET_OPTIONS} value={target} onChange={setTarget} />
           </div>

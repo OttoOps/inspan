@@ -120,6 +120,7 @@ function ColorField({ id, label, value, invalid, note, onChange, onBad, onReset,
 export interface ThemeEditorProps {
   target: EditTarget;
   saveEffect?: string;
+  navigation?: ReactNode;
   startMode: Appearance;
   takenIds: readonly string[];
   themes: ThemeClient;
@@ -135,7 +136,7 @@ export interface ThemeEditorProps {
   paused?: boolean;
 }
 
-export function ThemeEditor({ target, saveEffect, startMode, takenIds, themes, painter, onCancel, onSaved, onDeleted, onBusy, onTouch, onWriting, locked = false, describe, paused = false }: ThemeEditorProps) {
+export function ThemeEditor({ target, saveEffect, navigation, startMode, takenIds, themes, painter, onCancel, onSaved, onDeleted, onBusy, onTouch, onWriting, locked = false, describe, paused = false }: ThemeEditorProps) {
   const [file, setFile] = useState<ThemeFile>(target.file);
   const [mode, setMode] = useState<Appearance>(startMode);
   const [busy, setBusy] = useState<"save" | "delete" | null>(null);
@@ -346,6 +347,7 @@ export function ThemeEditor({ target, saveEffect, startMode, takenIds, themes, p
         <h2 id={titleId} className="te-title">
           {target.id ? `Edit ${target.baseName}` : `Customize ${target.baseName}`}
         </h2>
+        {navigation}
         <span className="te-sub">
           {target.id
             ? "Saves over this theme in your themes."
