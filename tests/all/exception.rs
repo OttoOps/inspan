@@ -169,6 +169,19 @@ async fn approvals_expire_and_cannot_be_claimed_twice_across_processes() {
 }
 
 #[tokio::test]
+async fn a_request_made_before_joining_cannot_hold_the_new_ticket() {
+    let h = H::new();
+    h.wf(TICKET, "join", json!({"parent":"board","label":"widgets#50","role":"ticket"})).await;
+    request(&h).await;
+    h.wf(WORKER, "join", json!({"parent":TICKET,"label":"#50 PR 1/1","role":"worker"})).await;
+    let cards = h.app.wf.cards().unwrap();
+    assert_eq!(cards.len(), 1);
+    assert!(cards[0].exception.as_ref().unwrap().ticket.is_none());
+    h.app.wf.tick().await.unwrap();
+    assert!(h.app.wf.cards().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn a_saved_ticket_hint_cannot_block_or_redirect_a_decision() {
     let s = start(H::new()).await;
     s.h.wf(TICKET, "join", json!({"parent":"board","label":"widgets#50","role":"ticket"})).await;
