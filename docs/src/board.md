@@ -1810,15 +1810,16 @@ leaving Glance, press **Show all**, or use Focus or Maximize on Needs you.
 - **Snoozes:** a snoozed ask leaves the Needs you count and waits behind the
   line's snoozed disclosure, such as **2 snoozed**. Opening it lists each
   snoozed ask with its ticket, when it wakes and its ready-when note, each
-  with a **Wake** button. An initiative whose only open asks are snoozed
+  with a **Wake now** button. An initiative whose only open asks are snoozed
   reads `Snoozed`, and its constraint says how many, such as `2 snoozed`.
   Its details list each snooze on its own line with its own wake time, so
   two asks snoozed for different spells on one initiative wake apart. At its
   wake time an ask comes back on its own: the line counts it, and it takes
   its place among the due asks, leading only when it outranks them. While
   the pane is in use, the ask on top stays where it is and the woken ask
-  joins the list behind it, under **Show all** ([Snoozing a
-  card](#snoozing-a-card)).
+  joins the list behind it, under **Show all**. An open snoozed list keeps
+  the woken ask's row, marked **Awake**, until you move away, so nothing
+  below it moves ([Snoozing a card](#snoozing-a-card)).
 - **Filter:** the [filter bar](#filtering-the-page) narrows every part of
   Glance at once. The line keeps the total due and says how many of them the
   filter hides, such as "6 due · 4 hidden by the filter", or "1 due, hidden
