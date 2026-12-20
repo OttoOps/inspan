@@ -1,0 +1,72 @@
+[
+  {
+    "name": "Release day",
+    "projects": [
+      {"name":"Mobile launch","done":13,"total":16,"running":2,"work":"Testing the new onboarding flow"},
+      {"name":"Cloud sync","done":6,"total":10,"running":1,"work":"Checking offline edits"},
+      {"name":"Search","done":3,"total":8,"running":0,"work":"Waiting for a larger test index","blocked":"Test index is at capacity"}
+    ],
+    "asks": [
+      {"project":0,"age":7,"text":"Ship the new onboarding flow?","detail":"The iOS and Android builds passed review. This rolls out to the first 10% of new accounts.","action":"Start rollout"},
+      {"project":2,"age":16,"text":"Double the test index size?","detail":"The full search suite needs more space. The smaller check can run with the current index.","action":"Increase size"}
+    ],
+    "events":[
+      [2,"merge",0,"Restore sign-in after onboarding"],[3,"start",1,"Test offline edits"],[8,"merge",1,"Keep changes after reconnecting"],[9,"merge",0,"Reduce first launch time"],[10,"start",0,"Test the welcome tour"],[17,"start",0,"Check Android layouts"],[21,"merge",2,"Handle accented characters"],[22,"start",2,"Rebuild the test index"],[23,"start",2,"Measure result quality"],[30,"merge",1,"Retry interrupted uploads"],[35,"start",1,"Check large attachments"],[36,"merge",0,"Add sign-in with a passkey"],[41,"start",0,"Test the sign-in screen"],[44,"start",2,"Index translated titles"],[45,"merge",0,"Keep text readable at large sizes"],[46,"start",1,"Profile attachment uploads"],[53,"merge",0,"Update app icons"],[56,"start",0,"Review launch assets"]
+    ]
+  },
+  {
+    "name": "Waiting on you",
+    "projects":[
+      {"name":"Dispatch","done":9,"total":11,"running":0,"work":"Ready for a layout review"},
+      {"name":"Signed builds","done":3,"total":4,"running":0,"work":"Ready for release"},
+      {"name":"Type safety","done":1,"total":5,"running":0,"work":"Waiting for scope"}
+    ],
+    "asks":[
+      {"project":1,"age":1078,"text":"Publish the signed builds?","detail":"Both macOS and Windows builds passed the installer checks. Publishing makes them available to everyone.","action":"Publish"},
+      {"project":0,"age":52,"text":"Use the compact layout by default?","detail":"Only new workspaces will change. Existing layouts stay in place.","action":"Use compact"},
+      {"project":2,"age":38,"text":"Convert the remaining types now?","detail":"Four modules still need a type check. They can also wait for the next maintenance window.","action":"Convert now"},
+      {"project":0,"age":7,"text":"Merge the dashboard tests?","detail":"The phone and desktop checks passed on the latest build.","action":"Merge"}
+    ],
+    "events":[[7,"start",0,"Review dashboard tests"],[16,"merge",1,"Sign the Windows installer"],[29,"start",2,"Audit shared types"],[43,"merge",0,"Restore tabs after reload"]]
+  },
+  {
+    "name":"In motion",
+    "projects":[
+      {"name":"File sharing","done":7,"total":9,"running":2,"work":"Checking guest permissions"},
+      {"name":"Video calls","done":3,"total":6,"running":2,"work":"Measuring audio latency"},
+      {"name":"Notifications","done":5,"total":7,"running":1,"work":"Testing quiet hours"}
+    ],
+    "asks":[],
+    "events":[[1,"start",1,"Test on a slow network"],[3,"start",0,"Check guest links"],[10,"merge",2,"Respect local time zones"],[14,"start",2,"Test quiet hours"],[17,"merge",0,"Expire old invitations"],[25,"start",0,"Audit permissions"],[26,"start",1,"Capture audio metrics"],[29,"merge",2,"Group repeat messages"],[41,"merge",0,"Add a link preview"],[49,"merge",0,"Allow read-only access"],[50,"start",2,"Check message grouping"]]
+  },
+  {
+    "name":"Blocked",
+    "projects":[
+      {"name":"Payments","done":4,"total":6,"running":0,"blocked":"Test bank unavailable","work":"Waiting for the bank sandbox to recover"},
+      {"name":"Receipts","done":7,"total":8,"running":0,"work":"Waiting on payment events"},
+      {"name":"Account sync","done":1,"total":4,"running":0,"work":"Queued for tomorrow"}
+    ],
+    "asks":[],
+    "events":[[36,"start",0,"Run the payment tests"],[47,"merge",1,"Fix tax rounding"]]
+  },
+  {
+    "name":"Quiet hour",
+    "projects":[
+      {"name":"Desktop app","done":6,"total":6,"running":0,"work":"Released to all accounts"},
+      {"name":"Quick actions","done":4,"total":4,"running":0,"work":"All changes merged"},
+      {"name":"Themes","done":5,"total":5,"running":0,"work":"All themes verified"}
+    ],
+    "asks":[],
+    "events":[]
+  },
+  {
+    "name":"Missing history",
+    "projects":[
+      {"name":"Offline mode","done":7,"total":10,"running":1,"work":"Simulating lost connections"},
+      {"name":"Activity log","done":2,"total":7,"running":0,"blocked":"Storage is read-only","work":"Waiting for storage access"},
+      {"name":"Exports","done":4,"total":9,"running":0,"work":"Ready for review"}
+    ],
+    "asks":[{"project":2,"age":19,"text":"Include comments in exports?","detail":"Only public comments will be included. Internal notes stay private.","action":"Include comments"}],
+    "events":null
+  }
+]

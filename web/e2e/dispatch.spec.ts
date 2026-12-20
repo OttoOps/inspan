@@ -621,6 +621,9 @@ test.describe("phone", () => {
       const lead = panel.locator("[data-jump-card]");
       await expect(lead).toHaveAttribute("data-jump-card", "c2");
       await expect(panel.locator(".mv-head")).toBeInViewport();
+      const decision = await panel.locator(".nc-hold").boundingBox();
+      const hour = await panel.locator(".mv-head").boundingBox();
+      expect(hour!.y).toBeGreaterThanOrEqual(decision!.y + decision!.height);
       const row = panel.locator('tr[data-init="epic:acme/widgets#12"]');
       await expect(row.locator(".ini-g-done")).toBeVisible();
       await expect(row.locator(".ini-g-state")).toBeVisible();

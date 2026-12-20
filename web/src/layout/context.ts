@@ -19,3 +19,5 @@ export const GlanceContext = createContext<boolean | "phone">(false);
 export function useGlance(): boolean {
   return !!useContext(GlanceContext);
 }
+
+export const PhoneOverviewSlot = createContext<HTMLDivElement | null>(null);

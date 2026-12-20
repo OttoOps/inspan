@@ -1418,9 +1418,12 @@ first new row.
 
 At 720 px and below, and on a touch screen 500 px tall or less and no more
 than 1120 px wide, such as a phone held sideways, Dispatch opens on **Needs you**
-unless you picked **Glance**. The Glance tab combines the decision summary
-and Initiatives in one scrolling view. Tap the top decision to open its
-full card in Needs you, or **Show all** to expand the list in place.
+unless you picked **Glance**. The [Glance dashboard](#glance) puts progress,
+decisions and the last hour in one scrolling view. The section tabs move
+to the bottom. Tap **Glance** in the header for board views, live status,
+search and filters. Connection warnings and active filters stay visible.
+Tap the top decision to open its full card in Needs you, or **Show all** to
+expand the list in place.
 Drafts and pending replies keep their full cards. The browser remembers
 Glance on this phone until you select another section. A jump to a card
 leaves that preference alone.
@@ -1447,7 +1450,7 @@ shows how many filters are on. Selecting it, or pressing `/`, opens them with
 the search box focused. A search with text in it, the search box while you
 are typing in it, and each filter that is on stay in view while the rest are
 folded, with Clear filters beside them. Sideways, the view tabs
-share the top row with the command bar. At 390 by 844 the first decision
+share the top row with the command bar. In **Needs you** at 390 by 844 the first decision
 starts under 200 px from the top, with its answers in view. To keep it
 there and keep a held card still, a phone shows no "N new" line above the
 cards: a dot on the Needs you tab marks held new cards and card updates, red
@@ -1614,14 +1617,29 @@ over the panes:
 
 #### Glance
 
-Glance answers "does anything need me?" in one line and gives Initiatives the
-rest of the height. On phones, tap the **Glance** tab to see the top decision's
-kind, target and age above Last hour and the initiative rows. Tap the decision
-or press Enter on it to review the options and reply in **Needs you**.
-With several decisions, **Show all** opens the full cards in Glance.
-**Show fewer** returns to the summary. Cards with drafts or pending replies
-stay open, so you can keep writing or press **Undo**. The other section tabs
-open the full panes.
+On a phone, tap the **Glance** tab for a dashboard.
+
+- **Initiatives** shows up to three initiatives, including a blocked one
+  when present. Read the rings from outside in, matching the names from top
+  to bottom. The center adds the done counts for those rings. A dotted track
+  means there is no exact fraction to draw. In that case the center counts
+  the entries shown. A **+** after a total marks a lower bound and **?**
+  means the total is unknown. With no active work, the dashboard can show
+  completed initiatives from the latest sync.
+- Tap a name to inspect active work. Tap the rings to reach all the rows.
+  The running count covers workers across the board. The blocked count
+  covers initiatives in the current view, including any below the rings.
+- The decision card shows the top question, target and age. Tap it or press
+  Enter to review the options and reply in **Needs you**. **Show all** opens
+  the full cards in Glance and **Show fewer** folds them. Drafts and pending
+  replies stay open so you can keep writing or press **Undo**.
+- **Last hour** plots recorded merges above ticket starts in two-minute
+  intervals. Drag across the bars for counts, then tap an interval for its
+  changes. With a keyboard use the arrow keys, Home or End, then Enter.
+  Escape clears the selection. **Latest** lists the three newest changes.
+  Tap a linked title for its source, or **See all** for the full list.
+  The bars count only listed events. A partial record can have more changes
+  than the chart shows. **Unknown** means the record could not be read.
 
 On larger screens, each width class with no saved layout opens in Glance.
 Use **Glance** in the top bar to return to your previous preset. To go
@@ -5807,8 +5825,8 @@ without changing direct loopback behavior:
   screen** menu.
 - **Phone layout and notifications.** At 1149 px and below the view tabs
   move to their own row under the command bar. At 720 px and below, and on a
-  short touch screen held sideways, Dispatch shows Glance and four pane tabs under a
-  shorter header, as [What the page shows](#what-the-page-shows) describes, and at 640 px and below Launch and Ask take the full width of the
+  short touch screen held sideways, Dispatch shows Glance and four pane tabs
+  with a shorter header, as [What the page shows](#what-the-page-shows) describes, and at 640 px and below Launch and Ask take the full width of the
   screen. Touch screens get larger controls.
   Because the remote board runs over HTTPS, browser notifications (**Notify
   me**) work on browsers that support direct page notifications (`new

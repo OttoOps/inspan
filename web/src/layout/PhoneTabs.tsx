@@ -1,12 +1,13 @@
 import { useCallback, useContext, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { GLANCE_PRESET } from "../api/layouts";
 import type { PrefStorage } from "../theme/prefs";
-import { GlanceContext } from "./context";
+import { GlanceContext, PhoneOverviewSlot } from "./context";
 import { readChoice, writeChoice } from "./document";
 import { Icon } from "./icons";
 import { PaneNavContext, useRegisterReveal } from "./nav";
 import { countUrgency, type PaneSpec } from "./registry";
 import { usePaneNews } from "../panes/paneNews";
+import "./phoneGlance.css";
 
 type Section = Pick<PaneSpec, "id" | "title" | "short" | "icon" | "useSummary" | "quietCount">;
 
@@ -79,6 +80,7 @@ export function PhoneTabs({ panes, storage }: { panes: readonly PaneSpec[]; stor
   const sections = [GLANCE, ...panes];
   const [active, setActive] = useState(() => readChoice(storage, "phone") === GLANCE.id ? GLANCE.id : panes[0]?.id);
   const bar = useRef<HTMLDivElement>(null);
+  const [overview, setOverview] = useState<HTMLDivElement | null>(null);
   const glance = active === GLANCE.id;
   const visible = (id: string) => glance ? id === "needs" || id === "initiatives" : id === active;
   const select = (id: string) => {
@@ -128,23 +130,25 @@ export function PhoneTabs({ panes, storage }: { panes: readonly PaneSpec[]; stor
         {panes.map((spec) => (spec.useHold ? <HoldProbe key={spec.id} spec={{ ...spec, useHold: spec.useHold }} onHold={hold} /> : null))}
         <GlanceContext.Provider value={glance ? "phone" : false}>
           <div className="phone-page" role={glance ? "tabpanel" : undefined} id="phone-panel-glance" aria-labelledby={glance ? "phone-tab-glance" : undefined}>
-            {mounted.map((spec) => (
-              <section
-                key={spec.id}
-                className="pane phone-pane"
-                role={glance ? "region" : "tabpanel"}
-                id={`phone-panel-${spec.id}`}
-                aria-labelledby={`phone-tab-${spec.id}`}
-                data-pane={spec.id}
-                data-ask-tab={glance && spec.id === "initiatives" ? GLANCE.id : undefined}
-                hidden={!visible(spec.id)}
-              >
-                {glance && spec.id === "initiatives" ? <h2 className="phone-heading">{spec.title}</h2> : null}
-                <div className="pane-body">
-                  <spec.Body />
-                </div>
-              </section>
-            ))}
+            {glance ? <div className="phone-overview" ref={setOverview} /> : null}
+            <PhoneOverviewSlot.Provider value={glance ? overview : null}>
+              {mounted.map((spec) => (
+                <section
+                  key={spec.id}
+                  className="pane phone-pane"
+                  role={glance ? "region" : "tabpanel"}
+                  id={`phone-panel-${spec.id}`}
+                  aria-labelledby={`phone-tab-${spec.id}`}
+                  data-pane={spec.id}
+                  data-ask-tab={glance && spec.id === "initiatives" ? GLANCE.id : undefined}
+                  hidden={!visible(spec.id)}
+                >
+                  <div className="pane-body">
+                    <spec.Body />
+                  </div>
+                </section>
+              ))}
+            </PhoneOverviewSlot.Provider>
           </div>
         </GlanceContext.Provider>
       </div>

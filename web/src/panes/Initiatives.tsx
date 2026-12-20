@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type FocusEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type FocusEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { cardKey } from "../api/board";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { useBoardFilter, type BoardFilter } from "../filter/FilterProvider";
 import { FLOW_FORGE } from "../forge";
 import { useTraceOnGraph } from "../graph/trace";
-import { useGlance } from "../layout/context";
+import { PhoneOverviewSlot, useGlance } from "../layout/context";
 import { usePaneSlot } from "../layout/paneSlot";
 import type { PaneSummary } from "../layout/registry";
 import { focusStop } from "../layout/rowNav";
@@ -18,6 +18,7 @@ import { AGE_TICK_MS, useNow } from "./hooks";
 import { capacityOf, doneOf, glanceRows, initRows, INV_SHAPE, investigations, invTally, invTarget, invWord, keepSlots, placerOf, type GlanceRow, type InitRow, type Investigation, type Kept } from "./initiatives";
 import { isInspected, useInspector, type InspectTarget } from "./inspect";
 import { usePaneHold } from "./liveEdge";
+import { PhoneOverview } from "./PhoneOverview";
 import { Mark } from "./Mark";
 import { evidenceOf, heldMile, leadTicket, milestones, moveKey, ticketName, useMovement, type Links, type Milestone, type Placer } from "./movement";
 import { age, FlowIndex, shortRef } from "./needs";
@@ -439,6 +440,7 @@ export function Initiatives() {
   const shown = useInitRows(now);
   const moved = useMovement();
   const glance = useGlance();
+  const overview = useContext(PhoneOverviewSlot);
   const flow = useBoard((s) => (s.board?.flow === true ? s.flow : null));
   const { current, inspect } = useInspector();
   const [said, setSaid] = useState("");
@@ -584,7 +586,21 @@ export function Initiatives() {
       <p className="sr" role="status" aria-live="polite">
         {said}
       </p>
+      {overview ? createPortal(
+        <div {...hold.also}>
+          <PhoneOverview
+            slots={[...bodySlots, ...footSlots]}
+            rollups={v?.initiatives ?? []}
+            filtered={shown.filter.on}
+            uncertain={!!(asOfNow || freshNow || t3Now || flow?.error || (flow && !flow.data) || arrived.length)}
+            onInspect={onInspect}
+            onAll={() => pane.current?.querySelector<HTMLElement>(".phone-heading")?.focus()}
+          />
+        </div>,
+        overview,
+      ) : null}
       {glance ? <GlanceMovement held={hold.held} moved={moved} /> : null}
+      {overview ? <h2 className="phone-heading" tabIndex={-1}>All initiatives</h2> : null}
       {fresh ? (
         <p className="ini-fresh" title={v?.syncedAt ? `Last ${FLOW_FORGE.name} sync ${stamp(v.syncedAt) ?? v.syncedAt}. Live ticket state is current.` : undefined}>
           {fresh}
