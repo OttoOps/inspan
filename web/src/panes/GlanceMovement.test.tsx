@@ -5,6 +5,7 @@ import type { DispatchHistory } from "../api/generated/DispatchHistory";
 import { FilterBar } from "../filter/FilterBar";
 import { FilterProvider } from "../filter/FilterProvider";
 import { GlanceContext } from "../layout/context";
+import { hmAt } from "../shell/time";
 import { boardState } from "../test/fixtures";
 import { at, history, merge, MIN, start, tix } from "../test/history";
 import { mountPane, NOW, ticket } from "../test/tickets";
@@ -190,14 +191,22 @@ describe("the last hour in Glance", () => {
     expect(document.activeElement).toBe(link);
     expect(link).toHaveAttribute("href", "https://t3.example/thread/th-45");
     expect(within(section()).getByRole("button", { name: "Show 1 new in Last hour" })).toBeInTheDocument();
+    await emit(boardState({ rev: 3, tree, history: history([start("th-44", 1), ...HOUR.events.filter((e) => e.kind === "merge")], { asOf: at(-2) }) }));
+    expect(section().querySelector('[data-move="start:th-42"]')).toHaveAttribute("data-gone");
+    expect(document.activeElement).toBe(link);
+    expect(link).toHaveAttribute("href", "https://t3.example/thread/th-45");
   });
 
-  it("marks the hour partial while the board is offline", async () => {
+  it("marks the hour partial while the board is offline, from when it went offline", async () => {
     const { sources } = await mount(history([]));
     expect(section()).not.toHaveAttribute("data-partial");
+    for (let i = 0; i < 4; i++) {
+      await wait(MIN / 2);
+      await act(async () => sources.last().emit("ping", ""));
+    }
     await act(async () => sources.last().fail());
     expect(head()).toHaveTextContent(/^▸Last hour · No recorded changes · partial · as of/);
     fireEvent.click(head());
-    expect(section()).toHaveTextContent(/The board has been offline since \d\d:\d\d, so later changes are not shown\./);
+    expect(section()).toHaveTextContent(`The board has been offline since ${hmAt(NOW + 2 * MIN)}, so later changes are not shown.`);
   });
 });

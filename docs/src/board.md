@@ -1623,7 +1623,8 @@ default, and picking it again under **Presets** brings back the full panes.
   passed the hour stays in place, marked "no longer in the last hour", and
   one that left the list for another reason, such as a newer event pushing it
   past the newest 50, is marked "no longer listed". Below 520 px the line
-  leaves out "as of", and the counts wrap rather than cut off.
+  leaves out "as of", and the counts wrap rather than cut off; while open it
+  keeps room for two lines, so a count that wraps does not move the list.
 - **Initiatives:** each initiative is one line of the same height at every
   width, with its name, its health, its issues done out of the known total,
   the constraint on it now, and its capacity. The total comes from
