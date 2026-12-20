@@ -100,8 +100,8 @@ export function destinations(fields: readonly SectionField[], features: SearchFe
     const keywords = [ALIASES[key], spec.unit, spec.help, ...options].join(" ");
     entries.push({ sec, label: spec.label, group, field: key, keywords });
     if (spec.more) {
-      const { label, text, keywords } = spec.more;
-      entries.push({ sec, label, group, keywords: [keywords, text].join(" "), selector: `[data-help-for="${key}"]` });
+      const help = [key, spec.label, keywords, spec.more.keywords, spec.more.text].join(" ");
+      entries.push({ sec, label: spec.more.label, group, keywords: help, selector: `[data-help-for="${key}"]` });
     }
   }
   return entries;

@@ -663,6 +663,10 @@ describe("SettingsDialog navigation", () => {
     expect(screen.getByText(/choose a snooze time/)).toHaveTextContent("at least one minute");
     await user.type(search, "nudge interval{Enter}");
     expect(screen.getByLabelText("Nudge after")).toHaveFocus();
+    await user.click(screen.getByText("Can I pause nudges?"));
+    await user.type(search, "stop idle nudges{Enter}");
+    expect(screen.getByText("Can I pause nudges?")).toHaveFocus();
+    expect(screen.getByText(/choose a snooze time/)).toBeVisible();
     expect(saveSettings).not.toHaveBeenCalled();
   });
 
