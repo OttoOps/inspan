@@ -788,6 +788,7 @@ impl Manager {
                 && m.launch_spec().is_none_or(|s| !runs(&s, &p))
             {
                 m.runtime().stop_current(Phase::Idle).await;
+                let cfg = m.live_config().map_or(cfg, |c| c.decisions.unridden.clone());
                 m.launch(&cfg).await;
             }
             Ok(status)
@@ -873,9 +874,15 @@ impl Manager {
         let socket = dir.path.join(SOCKET);
         let (argv, env) = command_line(&spec, &device, cfg, &socket, linked.as_deref());
         let log = dir.path.join(LOG);
-        let spawned = dir
-            .open_log()
-            .and_then(|out| spawn(&argv, &env, &spec.runtime.join("source"), out, &lease, &spec.installed.api_model));
+        let spawned = dir.open_log().and_then(|out| {
+            let live = self.live_config();
+            if live.as_ref().is_some_and(|c| c.decisions.unridden.device != cfg.device) {
+                return Err(std::io::Error::other(
+                    "decisions.unridden.device changed during startup. Start the worker again.",
+                ));
+            }
+            spawn(&argv, &env, &spec.runtime.join("source"), out, &lease, &spec.installed.api_model)
+        });
         let child = match spawned {
             Ok(c) => c,
             Err(e) => {
