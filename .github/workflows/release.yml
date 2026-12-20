@@ -719,3 +719,26 @@ jobs:
             gh release create "$TAG" --repo "$REPO" --verify-tag --title "$TAG" \
               --generate-notes dist/*
           fi
+
+  notify:
+    name: Notify Inspan services
+    needs: publish
+    if: github.repository == 'OttoOps/inspan' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    continue-on-error: true
+    permissions:
+      id-token: write
+    steps:
+      - name: Announce the published tag
+        env:
+          RELAY: https://inspan-release.x8mzpth1zawyt.us-west-2.cs.amazonlightsail.com/releases
+        run: |
+          token=$(curl --fail --silent --show-error --max-time 15 --get \
+            --header "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            --data-urlencode "audience=$RELAY" "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -er '.value')
+          echo "::add-mask::$token"
+          status=$(curl --fail --silent --show-error --max-time 15 --retry 2 \
+            --header "Authorization: Bearer $token" --data '' --output /dev/null \
+            --write-out '%{http_code}' "$RELAY")
+          test "$status" = 204
