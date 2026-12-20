@@ -2169,8 +2169,9 @@ machine Unridden can't run on, such as an Intel Mac, an x86-64 inspan under
 Rosetta, a Mac older than macOS 14, or a Linux without OpenMP's
 `libgomp.so.1`, it says why and what to do, and its install buttons are off.
 
-- **Model cards.** One card for each model inspan pins: Gemma 4 E4B (about
-  5.13 GB) and Gemma 4 26B-A4B (about 17 GB). Each shows its download size,
+- **Model cards.** Inspan offers Gemma 4 E4B (about 5.13 GB), Gemma 4
+  26B-A4B (about 17 GB) and Muse Glimmer 1.5 30B (about 16.36 GB for
+  NVFP4 or 15.69 GB for UD-Q4_K_XL). Each card shows its download size,
   the disk space an install needs now, the hardware it runs on (on a Mac, the
   Apple GPU through Metal), on a Mac the memory to leave free for it beside
   the Mac's own memory, its license,
