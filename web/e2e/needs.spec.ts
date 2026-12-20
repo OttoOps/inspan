@@ -2200,11 +2200,18 @@ test("keeps a done notice whole when a phone turns from landscape to portrait wi
   await expect(toast).toHaveText(/widgets#10 answered: merge/, { timeout: 8000 });
   await drop();
   await expect(needsPane(page).locator(".nc-clear")).toHaveText("c0 resolved", { timeout: 10000 });
-  await page.setViewportSize({ width: 390, height: 844 });
-  await expect(toast.getByRole("button", { name: "Dismiss this notice" })).toBeInViewport({ ratio: 1 });
-  expect(await page.locator(".done-dock").evaluate((el) => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
-  const [note, box] = await Promise.all([toast.boundingBox(), card(page, "c1").boundingBox()]);
-  expect(box!.y).toBeGreaterThanOrEqual(note!.y + note!.height);
+  const next = card(page, "c1");
+  await next.evaluate((el) => Promise.all(el.closest("li")!.getAnimations().map((a) => a.finished)));
+  const landscape = await toast.boundingBox();
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(toast.getByRole("button", { name: "Dismiss this notice" })).toBeInViewport({ ratio: 1 });
+    expect(await page.locator(".done-dock").evaluate((el) => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
+    const [note, box] = await Promise.all([toast.boundingBox(), next.boundingBox()]);
+    expect(box!.y).toBeGreaterThanOrEqual(note!.y + note!.height);
+    expect(box!.y + box!.height).toBeLessThanOrEqual(844);
+    if (width === 320) expect(note!.height).toBeGreaterThan(landscape!.height);
+  }
 });
 
 test("follows Activity & Settled from the keyboard into the view and lets the done notice fade", async ({ page }) => {
