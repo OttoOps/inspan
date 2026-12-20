@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page, type Request } from "@playwright/test";
-import { boardState, fromMenu, gateCards, holdStream, liveStream, menuItem, pane, serveBoard, watchCsp } from "./board";
+import { boardState, fromMenu, gateCards, holdStream, liveStream, menuItem, pane, pinFonts, serveBoard, watchCsp } from "./board";
 import { flowOf, issue } from "./flow";
 import { longPress } from "./touch";
 
@@ -1336,6 +1336,7 @@ test.describe("answers that overflow the row", () => {
   const answer = (page: Page, n: number) => c0(page).locator(`[data-opt="${n}"]`);
   async function labeledRun(page: Page, options: string[]) {
     await page.setViewportSize({ width: 1800, height: 900 });
+    await pinFonts(page);
     await page.addInitScript(() => localStorage.setItem("t3board.labels", "on"));
     const gate = { ...gateCards(1)[0]!, options, text: "Run the epic?", run: { epic: "acme/widgets#10" } };
     const state = { ...boardState([gate]), flow: true };
