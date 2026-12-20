@@ -1,6 +1,7 @@
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type FocusEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { cardKey } from "../api/board";
+import type { HistoryKind } from "../api/generated/HistoryKind";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { useBoardFilter, type BoardFilter } from "../filter/FilterProvider";
 import { FLOW_FORGE } from "../forge";
@@ -19,7 +20,7 @@ import { capacityOf, doneOf, glanceRows, initRows, INV_SHAPE, investigations, in
 import { isInspected, useInspector, type InspectTarget } from "./inspect";
 import { usePaneHold } from "./liveEdge";
 import { PhoneOverview } from "./PhoneOverview";
-import { Mark } from "./Mark";
+import { Mark, type MarkState } from "./Mark";
 import { evidenceOf, heldMile, leadTicket, milestones, moveKey, ticketName, useMovement, type Links, type Milestone, type Placer } from "./movement";
 import { age, FlowIndex, shortRef } from "./needs";
 import { visibleAttention } from "./attention";
@@ -211,6 +212,18 @@ function mileTitle(x: Milestone): string {
   return `${mileWhat(x)} · ${whenTitle(x.e)}${x.more ? ` · ${moreText(x.more, x.atLeast)}` : ""}`;
 }
 
+const MILE_MARK: Record<HistoryKind, MarkState> = { merge: "pr-merged", start: "launch" };
+
+function MileRef({ text }: { text: string }) {
+  const [, head = text, num] = /^(.*?)(#\d+)?$/.exec(text) ?? [];
+  return (
+    <>
+      <span className="ini-g-repo">{head}</span>
+      {num ? <span className="ini-g-num">{num}</span> : null}
+    </>
+  );
+}
+
 function MileCell({ mile, links }: { mile: Milestone | null; links: Links }) {
   if (!mile) return <td className="ini-g-mile" />;
   const { e, more, atLeast } = mile;
@@ -219,13 +232,17 @@ function MileCell({ mile, links }: { mile: Milestone | null; links: Links }) {
   return (
     <td className="ini-g-mile" data-kind={e.kind} title={mileTitle(mile)}>
       <span className="ini-g-lead">
-        <span className="ini-g-mk">{MOVE_WORD[e.kind]}</span>
+        <span className="ini-g-mk">
+          <Mark state={MILE_MARK[e.kind]} word={MOVE_WORD[e.kind]} />
+        </span>
         {ev ? (
           <EvidenceLink key={`${moveKey(e)}\u0000${ev.href}`} e={e} ev={ev} className="ini-g-ev">
-            {text}
+            <MileRef text={text} />
           </EvidenceLink>
         ) : (
-          <span className="ini-g-ev">{text}</span>
+          <span className="ini-g-ev">
+            <MileRef text={text} />
+          </span>
         )}
       </span>
       {more ? (

@@ -1794,9 +1794,14 @@ use Focus or Maximize on Needs you.
   matches. Standalone work, a repository group, and a change no initiative
   claims show only in the Last hour line. A milestone never changes done
   over total, the bar or the health, so an effort at `3/9 done` that starts
-  two tickets stays at `3/9 done`. The constraint keeps its room and its
-  order, so an ask, a stop, a silence or a snooze stays where it was. When
-  the column is narrow, the time gives way first. A milestone leaves its row
+  two tickets stays at `3/9 done`. The milestone takes its room from the
+  name, never from the constraint: the constraint is as wide as it is with
+  no milestone and keeps its order, so an ask, a stop, a silence, a snooze or
+  a launch wait such as `2 ready · execution slots full` stays whole wherever
+  it would with no milestone. When the column is narrow, the time and the
+  `+2` give way first. Under 140 px it shows a merge or launch mark in place
+  of `Merged` or `Started`, which a screen reader still reads, and then cuts
+  the repository name short, not the issue number. A milestone leaves its row
   when its change leaves the hour, and the next one takes its place. While
   the rows hold still, a held row keeps its milestone and your focus on its
   link as long as the change is still that row's, and its `+N` follows the
@@ -1808,9 +1813,10 @@ use Focus or Maximize on Needs you.
   Unknown, no row shows a milestone.
 - The capacity, such as `2 workers · 3 slots`, counts the running workers
   apart from the execution slots the initiative's tickets hold, as the
-  telemetry line does. Narrower panes drop the milestone at 1120 px, the
-  capacity at 880 px, the bar and the health word at 640 px, keeping the
-  health mark, and the constraint at 420 px.
+  telemetry line does. Narrower panes narrow the health and done columns
+  at 1120 px, drop the milestone and the capacity at 880 px, the bar and the
+  health word at 640 px, keeping the health mark, and the constraint at
+  420 px.
 - The Needs investigation heading, with its count and a tally such as
   `1 failed · 1 silent`, stays at the top of the pane while the list
   scrolls, and the decision area stays above the pane. When the pane is too

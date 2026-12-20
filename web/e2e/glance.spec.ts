@@ -1649,31 +1649,91 @@ test("each initiative row names its milestone beside its ask, stall or wait, lin
   expect(await rest()).toEqual(busy);
 });
 
+async function keepsRoom(page: Page, label: string) {
+  const [state, content] = await effort(page, "run-1").evaluate((tr) => [tr.querySelector(".ini-g-state")!.getBoundingClientRect().width, tr.getBoundingClientRect().width - parseFloat(getComputedStyle(tr).paddingLeft)]);
+  expect(state, `${label} constraint as wide as with no milestone`).toBeCloseTo(((content! - 136 - 132 - 120 - 32 - 5 * 8) * 1.25) / 2.25, 0);
+}
+
+const whole = (l: ReturnType<typeof pane>) => l.evaluate((el) => el.getBoundingClientRect().width > 0 && el.scrollWidth <= el.clientWidth + 1);
+
+function milestoneForm(cell: ReturnType<typeof pane>) {
+  return cell.evaluate((td) => {
+    const box = td.getBoundingClientRect();
+    const num = td.querySelector(".ini-g-num")!.getBoundingClientRect();
+    const repo = td.querySelector<HTMLElement>(".ini-g-repo")!;
+    return {
+      mark: getComputedStyle(td.querySelector(".mark-ico")!).display !== "none",
+      word: td.querySelector(".mark-w")!.getBoundingClientRect().width > 1,
+      num: num.width > 0 && num.left >= box.left - 0.5 && num.right <= box.right + 0.5,
+      repo: repo.scrollWidth <= repo.clientWidth + 1,
+    };
+  });
+}
+
 for (const theme of ["dark", "light"] as const) {
-  test(`milestones keep rows one line and read clearly in ${theme}, and give way below 1120 px`, async ({ page }, info) => {
+  test(`milestones keep rows one line and read clearly in ${theme}, shorten in a narrow pane and give way at 880 px`, async ({ page }, info) => {
     const cards = [...milestoneCards(), ask(38)];
     const busy = hour([merged(88, 10, ["th-50"]), ...(milestoneHour().events as Moved[])]);
-    await openEfforts(page, cards, { width: 1280, height: 800, theme, state: effortBoard(cards, efforts().tree, busy) });
+    await openEfforts(page, cards, { width: 1600, height: 800, theme, state: effortBoard(cards, efforts().tree, busy) });
     const rows = ini(page).locator("tr[data-init]");
-    for (const width of [1200, 1140, 1100, 800]) {
+    const exports = mile(page, "epic:acme/widgets#40");
+    for (const width of [1440, 1200, 1000, 900, 800]) {
       await slot(page, "initiatives", width);
       await expect.poll(() => rows.evaluateAll((els) => els.every((el) => Math.round(el.getBoundingClientRect().height) === 32))).toBe(true);
       await fits(page, "initiatives");
-      expect(await shown(mile(page, "run-1")), `${theme} ${width}`).toBe(width > 1120);
-      if (width > 1120) {
-        const link = mile(page, "epic:acme/widgets#40").getByRole("link");
-        expect(await inCell(link, mile(page, "epic:acme/widgets#40")), `${theme} ${width} link`).toBe(true);
-        expect(await link.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), `${theme} ${width} ref whole`).toBe(true);
-        for (const el of [mile(page, "epic:acme/widgets#40").locator(".ini-g-mk"), mile(page, "run-1").locator(".ini-g-mk"), link, mile(page, "run-1").locator(".ini-g-mt")]) {
+      expect(await shown(mile(page, "run-1")), `${theme} ${width}`).toBe(width > 880);
+      if (width > 880) {
+        const link = exports.getByRole("link", { name: "PR acme/widgets#81 on GitHub" });
+        expect(await inCell(link, exports), `${theme} ${width} link`).toBe(true);
+        const full = width >= 1440;
+        expect(await milestoneForm(exports), `${theme} ${width} form`).toEqual({ mark: !full, word: full, num: true, repo: full || width >= 1000 });
+        await expect(exports.locator(".ini-g-mk")).toHaveText("Merged");
+        for (const el of [exports.locator(".ini-g-mk"), mile(page, "run-1").locator(".ini-g-mk"), link, mile(page, "run-1").locator(".ini-g-mt")]) {
           expect(await contrast(el), `${theme} ${width}`).toBeGreaterThanOrEqual(4.5);
         }
         await expect(mile(page, "run-2")).toHaveText(/^Mergedwidgets#88\d\d:\d\d$/);
         await reasonBesideAsk(page, `${theme} ${width}`);
+        await keepsRoom(page, `${theme} ${width}`);
         await ini(page).screenshot({ path: info.outputPath(`glance-milestones-${width}.png`) });
       }
     }
   });
 }
+
+test("a milestone takes its room from the name, so the constraint keeps an ask, a launch wait, a stall and a wait whole where it did without one", async ({ page }) => {
+  const checks = work(82, { readyWait: { pr: "acme/widgets#82", head: "abc1234", since: ago(5) }, lastProgressAt: ago(15), upAt: ago(15) });
+  const tree = [...efforts().tree, checks];
+  const rollups = [...efforts().rollups, { id: "track:checks", name: "Checks", kind: "track", done: 0, total: null, threads: ["th-82"] }];
+  const cards = [...milestoneCards(), ask(1), ask(38)];
+  const busy = hour([merged(88, 10, ["th-50"]), started(82, 20), ...(milestoneHour().events as Moved[])]);
+  await openEfforts(page, cards, { width: 1600, height: 800, state: effortBoard(cards, tree, busy), flow: effortFlow(rollups) });
+  const sync = effort(page, "run-1");
+  await expect(sync.locator(".ini-g-launch")).toHaveText("2 ready · execution slots full");
+  await expect(sync.locator(".ini-ask")).toHaveText("widgets#13 decision");
+  for (let width = 890; width <= 1320; width += 10) {
+    await slot(page, "initiatives", width);
+    await keepsRoom(page, `${width}`);
+  }
+  for (const width of [1300, 1240, 1200, 1160]) {
+    await slot(page, "initiatives", width);
+    await fits(page, "initiatives");
+    expect(await whole(sync.locator(".ini-ask")), `${width} ask whole`).toBe(true);
+    expect(await whole(sync.locator(".ini-g-launch")), `${width} launch wait whole`).toBe(true);
+    expect((await milestoneForm(mile(page, "run-1"))).num, `${width} milestone shown`).toBe(true);
+  }
+  for (const width of [1100, 1000, 900]) {
+    await slot(page, "initiatives", width);
+    await fits(page, "initiatives");
+    for (const id of ["run-1", "run-2", "epic:acme/widgets#40", "milestone:1.4", "track:billing", "track:checks"]) {
+      expect((await milestoneForm(mile(page, id))).num, `${width} ${id} milestone shown`).toBe(true);
+    }
+    expect(await whole(sync.locator(".ini-ask")), `${width} ask whole`).toBe(true);
+    expect(await whole(effort(page, "epic:acme/widgets#40").locator(".ini-ask")), `${width} blocker whole`).toBe(true);
+    expect(await whole(effort(page, "run-2").locator(".ini-g-sig .mark-w")), `${width} failed worker whole`).toBe(true);
+    expect(await whole(effort(page, "milestone:1.4").locator(".ini-g-sig .mark-w")), `${width} silence whole`).toBe(true);
+    expect(await whole(effort(page, "track:checks").locator(".ini-g-wait")), `${width} wait whole`).toBe(true);
+  }
+});
 
 test("a milestone holds its place and focus through a live refresh, then shows the newer one", async ({ page }) => {
   const cards = milestoneCards();
