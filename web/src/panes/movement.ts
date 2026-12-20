@@ -174,7 +174,54 @@ export function evidenceOf(e: HistoryEvent, links: Links): Evidence | null {
   return issue ? { href: issue, thread: false, text: ticketName(t) } : null;
 }
 
-export function useMovement(): { movement: Movement | null; links: Links } {
+export interface Milestone {
+  e: HistoryEvent;
+  more: number;
+  atLeast: boolean;
+  events: ReadonlyMap<string, HistoryEvent>;
+}
+
+export type Placer = (t: HistoryTicket) => string | null;
+
+export interface MileOpts {
+  keep?: (e: HistoryEvent, i: number) => boolean;
+  linked?: (e: HistoryEvent) => boolean;
+}
+
+export function listsAll(m: Movement): boolean {
+  const all = (kind: HistoryKind, t: HistoryTally) => t.exact && t.count <= m.events.filter((e) => e.kind === kind).length;
+  return !m.gaps.length && m.offline === null && all("merge", m.merges) && all("start", m.starts);
+}
+
+export function milestones(m: Movement | null, placeOf: Placer, { keep = () => true, linked = () => true }: MileOpts = {}): Map<string, Milestone> {
+  const by = new Map<string, HistoryEvent[]>();
+  if (!m || m.state !== "moved") return new Map();
+  for (const e of m.events) {
+    const rows = new Set(e.tickets.flatMap((t, i) => (keep(e, i) ? [placeOf(t)] : [])).filter((id): id is string => id !== null));
+    for (const id of rows) by.set(id, [...(by.get(id) ?? []), e]);
+  }
+  const rank = (x: HistoryEvent) => (linked(x) ? 0 : 2) + (x.kind === "merge" ? 0 : 1);
+  const atLeast = !listsAll(m);
+  const out = new Map<string, Milestone>();
+  for (const [id, es] of by) {
+    const e = es.reduce<HistoryEvent | undefined>((a, x) => (a === undefined || rank(x) < rank(a) ? x : a), undefined);
+    if (e) out.set(id, { e, more: es.length - 1, atLeast, events: new Map(es.map((x) => [moveKey(x), x])) });
+  }
+  return out;
+}
+
+export function heldMile(held: Milestone | null, now: Milestone | undefined): Milestone | null {
+  if (!held) return null;
+  const e = now?.events.get(moveKey(held.e));
+  return now && e ? { ...now, e } : (now ?? null);
+}
+
+export interface Moved {
+  movement: Movement | null;
+  links: Links;
+}
+
+export function useMovement(): Moved {
   const raw = useBoard((s) => (s.board ? (s.board.history ?? null) : undefined));
   const tree = useBoard((s) => s.board?.tree);
   const settled = useBoard((s) => s.board?.settled);

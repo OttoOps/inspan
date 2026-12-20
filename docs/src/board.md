@@ -1631,7 +1631,8 @@ default, and picking it again under **Presets** brings back the full panes.
   changes after the last read are not shown.
 - **Initiatives:** each initiative is one line of the same height at every
   width, with its name, its health, its issues done out of the known total,
-  the constraint on it now, and its capacity. The total comes from
+  the constraint on it now, its milestone from the last hour, and its
+  capacity. The total comes from
   [the flow's rollup](#initiatives-bottlenecks-and-waiting-causes), so a run
   or an epic reads like `3/8 done` while the flow is on, with a bar that
   fills toward the total, and an epic whose sub-issue list GitHub cut short
@@ -1686,11 +1687,42 @@ default, and picking it again under **Presets** brings back the full panes.
   activity chip, the wait chip never takes room from the fact, drops out
   whole, and leaves the order, health, counts, done total, capacity, asks,
   snoozes, Needs investigation and every action the same.
+- The milestone, after the constraint, is the initiative's most useful change
+  in the last hour, from the same record, filter and timers as the Last hour
+  line: its newest merge, or with no merge its newest ticket start, such as
+  `Merged widgets#81 +2 13:02`. A change the board can link to its evidence
+  comes before one it cannot, and the work item links as in the Last hour
+  list. `+2` counts the initiative's other changes in the hour, and the time
+  is when inspan saw the change. The tooltip says the same, with "at least"
+  when the Last hour line lists only part of the hour. A change shows on a
+  row only when its ticket is confirmed on that initiative:
+  - the board places the ticket on that row,
+  - the flow's rollup lists its thread,
+  - the flow's graph puts its issue on that initiative, or
+  - with no graph entry, its recorded parent issue is the epic of exactly
+    one row.
+
+  Under a filter, a change shows only on the rows of the tickets the filter
+  matches. Standalone work, a repository group, and a change no initiative
+  claims show only in the Last hour line. A milestone never changes done
+  over total, the bar or the health, so an effort at `3/9 done` that starts
+  two tickets stays at `3/9 done`. The constraint keeps its room and its
+  order, so an ask, a stop, a silence or a snooze stays where it was. When
+  the column is narrow, the time gives way first. A milestone leaves its row
+  when its change leaves the hour, and the next one takes its place. While
+  the rows hold still, a held row keeps its milestone and your focus on its
+  link as long as the change is still that row's, and its `+N` follows the
+  hour. When the change leaves the hour or the row, the row shows its
+  current milestone, which then holds in turn, or stays empty until the rows
+  move again. A failed read empties the cell only until the next good read.
+  When the link changes, focus moves to the row's inspect button without
+  scrolling, so Enter never opens a different work item. When the hour reads
+  Unknown, no row shows a milestone.
 - The capacity, such as `2 workers · 3 slots`, counts the running workers
   apart from the execution slots the initiative's tickets hold, as the
-  telemetry line does. Narrower panes drop the capacity at 880 px, the bar
-  and the health word at 640 px, keeping the health mark, and the
-  constraint at 420 px.
+  telemetry line does. Narrower panes drop the milestone at 1120 px, the
+  capacity at 880 px, the bar and the health word at 640 px, keeping the
+  health mark, and the constraint at 420 px.
 - The Needs investigation heading, with its count and a tally such as
   `1 failed · 1 silent`, stays at the top of the pane while the list
   scrolls, and the decision area stays above the pane. `j`, `k`, Enter and

@@ -1,13 +1,14 @@
-import { useId, useLayoutEffect, useReducer, useRef, useState, type MouseEvent } from "react";
+import { useId, useLayoutEffect, useReducer, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { HistoryEvent } from "../api/generated/HistoryEvent";
 import type { HistoryGap } from "../api/generated/HistoryGap";
+import type { HistoryKind } from "../api/generated/HistoryKind";
 import type { HistoryTally } from "../api/history";
 import { forgeLabel, onForge } from "../forge";
 import { useBoardFilter } from "../filter/FilterProvider";
 import { hm, hmAt, stamp } from "../shell/time";
 import { useBoardStore } from "../store/react";
 import { keepSlots } from "./initiatives";
-import { evidenceOf, leadTicket, moveKey, ticketName, useMovement, type Links, type Movement } from "./movement";
+import { evidenceOf, leadTicket, moveKey, ticketName, type Evidence, type Links, type Moved, type Movement } from "./movement";
 import "./movement.css";
 
 function tallyText(t: HistoryTally, one: string, many: string): string {
@@ -55,7 +56,9 @@ export function moveNotes(m: Movement): string[] {
   return [...lead, ...offline, ...m.gaps.map(gapText), ...listed(m)];
 }
 
-function whenTitle(e: HistoryEvent): string {
+export const MOVE_WORD: Record<HistoryKind, string> = { merge: "Merged", start: "Started" };
+
+export function whenTitle(e: HistoryEvent): string {
   const seen = stamp(e.observedAt) ?? e.observedAt;
   if (e.kind === "start") return `Started ${seen}`;
   const merged = e.mergedAt && e.mergedAt !== e.observedAt ? stamp(e.mergedAt) : null;
@@ -67,17 +70,25 @@ function linkLabel(e: HistoryEvent, text: string, thread: boolean): string {
   return thread ? `Open the thread for ${text}` : `Issue ${text}`;
 }
 
+export function EvidenceLink({ e, ev, className, children }: { e: HistoryEvent; ev: Evidence; className: string; children?: ReactNode }) {
+  const store = useBoardStore();
+  const open = (m: MouseEvent<HTMLAnchorElement>) => {
+    if (!ev.thread || m.button !== 0 || m.ctrlKey || m.metaKey || m.shiftKey || m.altKey) return;
+    if (store.openThread(ev.href)) m.preventDefault();
+  };
+  return (
+    <a className={className} href={ev.href} target="_blank" rel="noopener noreferrer" aria-label={linkLabel(e, ev.text, ev.thread)} onClick={open}>
+      {children ?? ev.text}
+    </a>
+  );
+}
+
 type Gone = "hour" | "listed" | null;
 
 const GONE_TEXT = { hour: " · no longer in the last hour", listed: " · no longer listed" };
 
 function Row({ e, links, gone }: { e: HistoryEvent; links: Links; gone: Gone }) {
-  const store = useBoardStore();
   const ev = evidenceOf(e, links);
-  const open = (m: MouseEvent<HTMLAnchorElement>) => {
-    if (!ev?.thread || m.button !== 0 || m.ctrlKey || m.metaKey || m.shiftKey || m.altKey) return;
-    if (store.openThread(ev.href)) m.preventDefault();
-  };
   const lead = leadTicket(e);
   const tickets = e.tickets.map(ticketName).filter(Boolean);
   const text = ev?.text ?? (e.kind === "merge" ? (e.pr?.reference ?? "a PR") : ticketName(lead) || "a ticket");
@@ -87,12 +98,10 @@ function Row({ e, links, gone }: { e: HistoryEvent; links: Links; gone: Gone }) 
       <time className="mv-t num" dateTime={e.observedAt} title={whenTitle(e)}>
         {hm(e.observedAt)}
       </time>
-      <span className={`mv-k mv-k-${e.kind}`}>{e.kind === "merge" ? "Merged" : "Started"}</span>
+      <span className={`mv-k mv-k-${e.kind}`}>{MOVE_WORD[e.kind]}</span>
       <span className="mv-what">
         {ev ? (
-          <a className="mv-a" href={ev.href} target="_blank" rel="noopener noreferrer" aria-label={linkLabel(e, ev.text, ev.thread)} onClick={open}>
-            {ev.text}
-          </a>
+          <EvidenceLink e={e} ev={ev} className="mv-a" />
         ) : (
           <span className="mv-plain" title="No link recorded">
             {text}
@@ -105,8 +114,8 @@ function Row({ e, links, gone }: { e: HistoryEvent; links: Links; gone: Gone }) 
   );
 }
 
-export function GlanceMovement({ held }: { held: boolean }) {
-  const { movement: m, links } = useMovement();
+export function GlanceMovement({ held, moved }: { held: boolean; moved: Moved }) {
+  const { movement: m, links } = moved;
   const { sig } = useBoardFilter();
   const [open, setOpen] = useState(false);
   const seenSig = useRef(sig);

@@ -17,6 +17,7 @@ import {
   extOf,
   feedDesc,
   filterCtx,
+  historyDescs,
   historyMatches,
   filtering,
   groupMatches,
@@ -86,6 +87,7 @@ export interface BoardFilter {
   flowIssue(i: FlowIssueLike, phase: readonly string[]): boolean;
   feed(f: FeedEntry): boolean;
   history(e: HistoryEvent): boolean;
+  historyTicket(e: HistoryEvent, i: number): boolean;
   settled(it: SettledItem): boolean;
   count(n: number, total: number): number | string;
 }
@@ -104,7 +106,7 @@ export function flowIssueDesc(i: FlowIssueLike, phase: readonly string[]): Desc 
 }
 
 function everything(on: boolean, filter: Filter): BoardFilter {
-  return { on, filter, sig: "", card: yes, ticket: yes, ticketWith: yes, pr: yes, group: yes, newIssue: yes, flowIssue: yes, feed: yes, history: yes, settled: yes, count: (n, total) => shownCount(n, total, on) };
+  return { on, filter, sig: "", card: yes, ticket: yes, ticketWith: yes, pr: yes, group: yes, newIssue: yes, flowIssue: yes, feed: yes, history: yes, historyTicket: yes, settled: yes, count: (n, total) => shownCount(n, total, on) };
 }
 
 export function useBoardFilter(): BoardFilter {
@@ -134,6 +136,10 @@ export function useBoardFilter(): BoardFilter {
       flowIssue: (i, phase) => matches(flowIssueDesc(i, phase), filter, ctx.known),
       feed: (f) => matches(feedDesc(f, ctx), filter, ctx.known),
       history: (e) => historyMatches(e, filter, ctx),
+      historyTicket: (e, i) => {
+        const d = historyDescs(e, ctx)[i];
+        return !d || matches(d, filter, ctx.known);
+      },
       settled: (it) => matches(settledDesc(it), filter, ctx.known),
       count: (n, total) => shownCount(n, total, true),
     };
