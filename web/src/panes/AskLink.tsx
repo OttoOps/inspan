@@ -4,7 +4,7 @@ import type { PlacedCard } from "../api/generated/PlacedCard";
 import { useBoardFilter } from "../filter/FilterProvider";
 import { WorkbenchContext } from "../layout/context";
 import type { WorkbenchController } from "../layout/controller";
-import { PaneNavHostContext, useRevealPane, type RevealPane } from "../layout/nav";
+import { PaneNavHostContext, useRevealPane, type PaneNavHost, type RevealPane } from "../layout/nav";
 import { BACK_MARK } from "../shell/backStep";
 import { focusFirst, rowAt, rowIn } from "./focusBack";
 import { FAIL_KINDS } from "./needs";
@@ -130,14 +130,17 @@ function remember(o: Omit<Origin, "token">): void {
   }
 }
 
-function originOf(from: HTMLElement | null, ask: string, reveal: RevealPane, hostReveal: RevealPane | undefined, wb: WorkbenchController | null): Omit<Origin, "token"> | null {
+function originOf(from: HTMLElement | null, ask: string, reveal: RevealPane, host: PaneNavHost | null, wb: WorkbenchController | null): Omit<Origin, "token"> | null {
   const root = from?.closest<HTMLElement>("[data-pane], [data-ask-home]");
   const home = root?.dataset.askHome;
   const pane = home ?? root?.dataset.pane;
   if (!from || !root || !pane) return null;
   const scope = home ? `[data-ask-home="${home}"]` : `[data-pane="${pane}"]`;
   const row = from.closest<HTMLElement>("[data-key]");
-  return { pane, scope, home: !!home, ask, row: row && root.contains(row) ? (row.dataset.key ?? null) : null, el: from, root, reveal: home ? reveal : (hostReveal ?? reveal), max: wb?.isMaximized(pane) ? wb : null };
+  const tab = root.dataset.askTab;
+  const show = home ? reveal : (host?.reveal ?? reveal);
+  const restore: RevealPane = tab ? (id) => show(host?.owns(tab) ? tab : id) : show;
+  return { pane, scope, home: !!home, ask, row: row && root.contains(row) ? (row.dataset.key ?? null) : null, el: from, root, reveal: restore, max: wb?.isMaximized(pane) ? wb : null };
 }
 
 export function useAskJump(say?: (text: string) => void): (card: PlacedCard, from: HTMLElement | null) => void {
@@ -152,7 +155,7 @@ export function useAskJump(say?: (text: string) => void): (card: PlacedCard, fro
         document.querySelector<HTMLElement>(".fbar .fb-clear")?.focus();
         return;
       }
-      const o = originOf(from, card.id, reveal, host?.reveal, wb);
+      const o = originOf(from, card.id, reveal, host, wb);
       if (o && o.pane !== "needs") remember(o);
       const key = cardKey(card);
       reveal("needs");
@@ -183,7 +186,7 @@ export function useRunOrigin(): (run: string, from: HTMLElement | null) => void 
   const wb = useContext(WorkbenchContext);
   return useCallback(
     (run: string, from: HTMLElement | null) => {
-      const o = originOf(from, `${RUN_ASK}${run}`, reveal, host?.reveal, wb);
+      const o = originOf(from, `${RUN_ASK}${run}`, reveal, host, wb);
       if (o && o.pane !== "runs") remember(o);
     },
     [reveal, wb, host],

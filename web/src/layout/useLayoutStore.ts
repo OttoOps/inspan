@@ -46,6 +46,7 @@ export interface LayoutStore {
   active: string;
   beforeGlance: Pick<PresetChoice, "id" | "name"> | undefined;
   apply(id: string): void;
+  toggleGlance(): void;
   reset(): void;
   resettable: boolean;
   loadError: string | null;
@@ -107,6 +108,7 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
   const [previous, setPrevious] = useState(() => readChoice(storage, bucket));
   const activeRef = useRef(active);
   const [error, setError] = useState<string | null>(null);
+  const [switchBlocked, setSwitchBlocked] = useState(false);
   const allCustom = useMemo(() => customPresets(data), [data]);
   const custom = useMemo(() => allCustom.filter((p) => p.bucket === null || p.bucket === bucket), [allCustom, bucket]);
   const allCustomRef = useRef(allCustom);
@@ -119,6 +121,7 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
   const fallback = builtins.find((b) => b.id === FALLBACK_PRESET) ?? builtins[0];
 
   const markActive = useCallback((id: string) => {
+    setSwitchBlocked(false);
     activeRef.current = id;
     setActive(id);
   }, []);
@@ -278,15 +281,23 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
   }, [data, bucket, storage, load, queue]);
 
   const choose = useCallback(
-    (id: string, fresh = false) => {
+    (id: string, mode: "apply" | "reset" | "glance" = "apply") => {
       const preset = customRef.current.find((p) => p.id === id);
       if (!preset && !builtin(id)) return;
       const from = activeRef.current;
-      if (id === GLANCE_PRESET && from !== id) {
-        setPrevious(from);
-        writeChoice(storage, bucket, from);
+      const fresh = mode === "reset";
+      if (from !== id) {
+        const protect = mode === "glance" && own.current !== null;
+        if (own.current !== null) {
+          const backedUp = writeKept(storage, spare, bucket, from, baseOf(from), own.current);
+          if (protect && !backedUp) return setSwitchBlocked(true);
+        }
+        if (id === GLANCE_PRESET) {
+          const remembered = writeChoice(storage, bucket, from);
+          if (protect && !remembered) return setSwitchBlocked(true);
+          setPrevious(from);
+        }
       }
-      if (from !== id && own.current !== null) writeKept(storage, spare, bucket, from, baseOf(from), own.current);
       const base = preset ? preset.layout : null;
       if (fresh) writeKept(storage, spare, bucket, id, base, null);
       const kept = fresh ? null : readKept(storage, spare, bucket, id, base);
@@ -372,6 +383,7 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
     return [...builtins.map((b) => ({ id: b.id, name: b.name, builtin: true })), ...custom.map((p) => ({ id: p.id, name: label(p.name), builtin: false }))];
   }, [builtins, custom]);
 
+  const beforeGlance = presets.find((p) => p.id === previous && p.id !== GLANCE_PRESET) ?? fallback;
   return {
     onReady,
     settle: settleNow,
@@ -381,14 +393,17 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
     changed,
     presets,
     active,
-    beforeGlance: presets.find((p) => p.id === previous && p.id !== GLANCE_PRESET) ?? fallback,
+    beforeGlance,
     apply: choose,
-    reset: () => choose(activeRef.current, true),
+    toggleGlance: () => {
+      if (beforeGlance) choose(activeRef.current === GLANCE_PRESET ? beforeGlance.id : GLANCE_PRESET, "glance");
+    },
+    reset: () => choose(activeRef.current, "reset"),
     resettable: data !== null,
     loadError: loadFailure === null ? null : message(loadFailure),
     reload: () => void store.refreshLayouts(),
     savePreset,
     toggle,
-    error,
+    error: switchBlocked ? "This browser couldn't keep your layout. Save it as a preset in Edit layout before switching." : error,
   };
 }

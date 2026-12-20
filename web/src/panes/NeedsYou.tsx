@@ -2034,7 +2034,7 @@ export function NeedsYou() {
   const short = slots.length > limit ? slots.filter((x, i) => (top ? x === top || x.key === focused.current?.key : i < limit) || pinned(x) || ("gone" in x && wasListed.has(x.key))) : slots;
   const listed = whole ? slots : short;
   const hidden = slots.filter((x) => !listed.includes(x)).flatMap((x) => ("card" in x ? [x.key] : x.changed ? shown.filter((y) => y.card.id === x.id && !keyed.has(cardKey(y.card))).map((y) => cardKey(y.card)) : []));
-  const canFold = short.length < slots.length;
+  const canFold = short.length < slots.length || (glance === "phone" && whole && slots.some((x) => "card" in x && !pinned(x)));
   allOn.current = canFold || (held && allOn.current);
   const allLeaves = !allOn.current && !!allBtn.current && allBtn.current === document.activeElement;
   listedKeys.current = new Set(listed.map((x) => x.key));
@@ -2134,6 +2134,7 @@ export function NeedsYou() {
     return () => setPaneNews("needs", null);
   }, [newsLabel, newsUrgent]);
   const toggleAll = () => {
+    if (whole && glance === "phone") allBtn.current?.focus({ preventScroll: true });
     const next = whole ? undefined : slots.find((x) => "card" in x && unlistedKey(x.key));
     if (next) land.current = { key: next.key };
     fewer.current = whole;
@@ -2192,7 +2193,7 @@ export function NeedsYou() {
   const stripSlot = usePaneSlot(pane, STRIP_ROOM, false);
   useLevelTargets(pane);
   useLayoutEffect(() => {
-    if (allLeaves) pane.current?.querySelector<HTMLElement>("article.nc, .nc-gone, .all-clear, .nc-none")?.focus();
+    if (allLeaves) pane.current?.querySelector<HTMLElement>("article.nc, .nc-gone, .nc-item > .nc-jump, .all-clear, .nc-none")?.focus();
   });
   useLayoutEffect(() => {
     if (!fewer.current) return;
@@ -2272,13 +2273,13 @@ export function NeedsYou() {
     const lost = (!active || active === document.body) && !f.el.isConnected;
     if (i >= 0) {
       f.at = i;
-      if (lost && items[i]?.dataset.gone !== undefined) hold.place(items[i]?.querySelector<HTMLElement>(".nc-gone"), { preventScroll: true });
+      if (lost) hold.place(items[i]?.querySelector<HTMLElement>(".nc-gone, :scope > .nc-jump"), { preventScroll: true });
       return;
     }
     if (!lost) return;
     focused.current = null;
     const next = items[Math.min(Math.max(f.at, 0), items.length - 1)];
-    const to = next?.querySelector<HTMLElement>("article.nc, .nc-gone") ?? root.querySelector<HTMLElement>(".all-clear, .nc-none");
+    const to = next?.querySelector<HTMLElement>("article.nc, .nc-gone, :scope > .nc-jump") ?? root.querySelector<HTMLElement>(".all-clear, .nc-none");
     hold.place(to, settle(to));
   });
   useLayoutEffect(() => {
