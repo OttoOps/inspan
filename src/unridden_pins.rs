@@ -194,7 +194,7 @@ impl Quant {
         self.shards.iter().map(|s| s.artifact.size).sum()
     }
 
-    /// The memory to leave free for this quant on `platform`, where it is known: on Apple Silicon, what Unridden
+    /// The memory to leave free for this quant on `platform`, where it is known: on Apple Silicon, what was
     /// measured with the GPU at the default 2048-token context plus the shards, which share the same unified memory;
     /// elsewhere the shards alone, which the worker keeps in host memory whichever device runs the rest.
     pub fn memory(&self, platform: &str) -> Option<u64> {
@@ -271,7 +271,7 @@ impl Model {
                     "UD-Q4_K_XL",
                     "Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf",
                     HardwareRequirement::Any,
-                    Some(18 * GIB),
+                    Some(16 * GIB),
                     15_686_273_120,
                     "638bff03d01a73b9a6efb869f8044e629f42664e947d1fc41956cdc192d584fa",
                 ),
@@ -593,7 +593,7 @@ mod tests {
         let manifest = Manifest::pinned();
         let g = manifest.model("glimmer-1.5-30b").unwrap();
         assert_eq!(g.quant(NVFP4).unwrap().memory(MACOS_ARM64), None);
-        assert_eq!(g.quant(UD_Q4_K_XL).unwrap().memory(MACOS_ARM64), Some(18 * GIB));
+        assert_eq!(g.quant(UD_Q4_K_XL).unwrap().memory(MACOS_ARM64), Some(16 * GIB));
         assert_eq!(g.quant(UD_Q4_K_XL).unwrap().memory(LINUX_X64), None);
     }
 

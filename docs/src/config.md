@@ -1992,11 +1992,12 @@ Unridden measured how much the two Gemma models take on an M4 Pro, with the GPU 
 the default 2048-token context: leave about 6 GiB free for E4B and about
 18 GiB for 26B-A4B. Inspan keeps 8 GiB more for macOS and your apps, so it
 installs E4B on a Mac with at least 14 GiB of memory and 26B-A4B on one with
-at least 26 GiB. Glimmer uses the same 26 GiB threshold as 26B-A4B.
-Its 18 GiB allowance is an estimate pending a Metal measurement.
+at least 26 GiB. Glimmer raised wired memory by about 14.3 GiB on the same
+Mac, so Inspan leaves 16 GiB free for it and installs it on a Mac with at
+least 24 GiB.
 Settings shows each model's figure beside the Mac's memory,
 and on a Mac short of memory it disables the model that won't fit and names
-the one that does: a 24 GB Mac gets E4B. Close other large apps if the Mac starts to swap. A larger `contextTokens` needs more memory
+the one that does: a 24 GB Mac gets E4B or Glimmer, but not 26B-A4B. Close other large apps if the Mac starts to swap. A larger `contextTokens` needs more memory
 than these figures, and inspan doesn't check it on a Mac.
 
 - **Pinned and verified.** Each download has a URL, size and sha256 built
