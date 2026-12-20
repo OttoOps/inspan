@@ -61,7 +61,7 @@ test("explains a Tailscale login the board does not allow", async ({ page }) => 
   await expect(page.getByRole("link", { name: "Open pairing page" })).toHaveCount(0);
 });
 
-test("a paired device that may not edit the service config gets the model pickers and its own density and layout", async ({ page }) => {
+test("a paired device that may not edit the service config gets the model pickers and its own density and layout", async ({ page, isMobile }) => {
   await serveBoard(page, boardState());
   let settingsAsked = 0;
   await page.route(/\/api\/settings/, (route) => {
@@ -73,12 +73,18 @@ test("a paired device that may not edit the service config gets the model picker
   await expect.poll(() => settingsAsked).toBe(1);
   await fromMenu(page, "Settings");
   const dlg = page.getByRole("dialog", { name: "Settings" });
+  await expect(dlg.getByRole("heading", { level: 3, name: "Launch models" })).toBeVisible();
+  await expect(dlg.getByText(/defaults apply to everyone/)).toBeVisible();
   await expect(dlg.getByRole("region", { name: "Ticket launches" })).toBeVisible();
   await expect(dlg.getByRole("region", { name: "Worker launches" })).toBeVisible();
   await expect(dlg.getByRole("region", { name: "Ask box" })).toBeVisible();
   await expect(dlg.getByRole("button", { name: "Save settings" })).toHaveCount(0);
   await expect(dlg.getByRole("tablist", { name: "Settings sections" })).toHaveCount(0);
   const browser = dlg.getByRole("region", { name: "This browser" });
+  if (isMobile) {
+    await expect(dlg.getByRole("region", { name: "Ticket launches" }).getByRole("button", { name: "Specific model" })).toBeHidden();
+    await expect(browser.getByRole("heading", { name: "This browser" })).toBeInViewport();
+  }
   await browser.getByRole("switch", { name: "Compact rows" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-density", "compact");
   await browser.getByRole("combobox", { name: "Layout" }).selectOption("workspace");
