@@ -211,10 +211,6 @@ impl ExceptionScope {
 }
 
 impl ExceptionCard {
-    fn into_request(self) -> Self {
-        Self { ticket: None, ..self }
-    }
-
     pub(crate) fn pending(&self, id: &str) -> Value {
         json!({"status":"pending", "card":id, "request":self.request, "expiresAt":self.expires_at})
     }
@@ -269,9 +265,7 @@ impl Wf {
         let (seq, request) = self
             .cards()?
             .into_iter()
-            .find_map(|c| {
-                c.exception.filter(|e| e.thread == me && e.request == id.request).map(|e| (c.seq, e.into_request()))
-            })
+            .find_map(|c| c.exception.filter(|e| e.thread == me && e.request == id.request).map(|e| (c.seq, e)))
             .ok_or_else(|| anyhow!("no such open request for this thread"))?;
         self.store.resolve_exception(seq, &request, Outcome::Cancelled, &self.now(), None)?;
         Ok(json!({"status":"cancelled", "request":id.request}))
@@ -287,7 +281,6 @@ impl Wf {
         let request = card
             .exception
             .filter(|e| e.request == a.request)
-            .map(ExceptionCard::into_request)
             .ok_or_else(|| anyhow!("that request is no longer on this card"))?;
         if a.approves() {
             request.scope.validate(self)?;

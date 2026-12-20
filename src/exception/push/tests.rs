@@ -277,9 +277,18 @@ async fn only_one_decision_can_start_a_push_and_a_crash_cannot_rearm_it() {
     let seq = store.waiting_data(BOARD, false).unwrap()[0].3;
     assert!(store.resolve_exception(seq, &req, Outcome::Approved, start, session).is_err());
     assert!(store.resolve_exception(seq, &req, Outcome::Pushing, start, None).is_err());
+    let mut changed = req.clone();
+    changed.ticket = Some("new parent".into());
+    let mut other = r.spec.clone();
+    other.branch = "different-branch".into();
+    changed.scope = ExceptionScope::GithubPush(other);
+    assert!(store.resolve_exception(seq, &changed, Outcome::Pushing, start, session).is_err());
     assert!(store.resolve_exception(seq, &req, Outcome::Pushing, start, session).unwrap().is_none());
     assert!(store.open_exception(req.clone(), item).unwrap_err().to_string().contains("in progress"));
     assert!(store.check_push(seq, &req, start).is_ok());
+    assert!(store.check_push(seq, &changed, start).is_err());
+    changed.scope = req.scope.clone();
+    assert!(store.check_push(seq, &changed, start).is_ok());
     assert!(store.resolve_exception(seq, &req, Outcome::Pushing, start, session).is_err());
     assert!(store.outbox_all().unwrap().is_empty());
     assert_eq!(store.take_exception("thread", "push", start, |_| Ok(())).unwrap()["status"], "pushing");

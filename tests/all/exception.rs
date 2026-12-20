@@ -169,6 +169,34 @@ async fn approvals_expire_and_cannot_be_claimed_twice_across_processes() {
 }
 
 #[tokio::test]
+async fn a_saved_ticket_hint_cannot_block_or_redirect_a_decision() {
+    let s = start(H::new()).await;
+    s.h.wf(TICKET, "join", json!({"parent":"board","label":"widgets#50","role":"ticket"})).await;
+    s.h.wf(WORKER, "join", json!({"parent":TICKET,"label":"#50 PR 1/1","role":"worker"})).await;
+    let db = rusqlite::Connection::open(s.h.app.store.path()).unwrap();
+    for (answer, status) in [("approve", "granted"), ("deny", "denied"), ("cancel", "cancelled")] {
+        let req = request(&s.h).await;
+        let updated = db
+            .execute(
+                "UPDATE waiting SET data = json_set(data, '$.exception.ticket', ?1)
+             WHERE json_extract(data, '$.exception.request') = ?2",
+                [BOSS, req["request"].as_str().unwrap()],
+            )
+            .unwrap();
+        assert_eq!(updated, 1);
+        let card = only_card(&s).await;
+        assert_eq!(card["exception"]["ticket"], TICKET);
+        if answer == "cancel" {
+            s.h.wf(WORKER, "exception.cancel", json!({"request":req["request"]})).await;
+        } else {
+            assert!(decide(&s, &card, answer).await.status().is_success(), "{answer}");
+        }
+        assert_eq!(take(&s.h, &req).await["status"], status);
+        assert!(s.h.app.wf.cards().unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
 async fn an_adoption_outside_the_board_releases_the_previous_ticket() {
     let s = start(H::new()).await;
     s.h.wf(TICKET, "join", json!({"parent":"board","label":"widgets#50","role":"ticket"})).await;
