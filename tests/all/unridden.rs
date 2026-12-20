@@ -1662,6 +1662,43 @@ async fn auto_cannot_activate_on_an_unusable_installed_cuda_worker() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn an_install_reusing_the_cuda_runtime_replaces_an_active_quant_the_cpu_cannot_run() {
+    let f = Fixture::quanted(Config::default()).await;
+    on_blackwell(&f);
+    assert_eq!(f.install("duo").await.stage, JobStage::Done);
+    let runtimes = f.runtimes();
+    set_device(&f, "cpu").await;
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    assert_eq!(f.runtimes(), runtimes, "the CUDA runtime is reused");
+    assert_eq!(f.manager.status().await.active.as_deref(), Some("small"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn reinstalling_replaces_an_active_quant_the_device_cannot_run() {
+    let f = Fixture::quanted(Config::default()).await;
+    on_blackwell(&f);
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    assert_eq!(f.install("duo").await.stage, JobStage::Done);
+    f.manager.activate("duo").await.unwrap();
+    set_device(&f, "cpu").await;
+    let job = f.install("small").await;
+    assert_eq!(job.stage, JobStage::Done, "{job:?}");
+    assert_eq!(f.manager.status().await.active.as_deref(), Some("small"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_install_keeps_an_active_quant_the_device_still_runs() {
+    let f = Fixture::quanted(Config::default()).await;
+    on_blackwell(&f);
+    assert_eq!(f.install("duo").await.stage, JobStage::Done);
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    assert_eq!(f.manager.status().await.active.as_deref(), Some("duo"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn a_recovered_gpu_prevents_an_automatic_downgrade_during_repair() {
     let f = Fixture::quanted(Config::default()).await;
     on_blackwell(&f);
