@@ -4,18 +4,20 @@ import type { GraphNode } from "../api/generated/GraphNode";
 import type { NewIssueView } from "../api/generated/NewIssueView";
 import type { OpenPrBlock } from "../api/generated/OpenPrBlock";
 import type { PlacedCard } from "../api/generated/PlacedCard";
-import { decisionOf } from "../api/board";
-import { gitlabIssueUrl, onForge } from "../forge";
-import { initRows, type InitRow } from "../panes/initiatives";
+import { cardKey, decisionOf } from "../api/board";
+import { changeNum, forgeLabel, gitlabIssueUrl, onForge } from "../forge";
+import { wakeAt } from "../panes/attention";
+import { initRows, investigations, snoozedOf, type InitRow, type Investigation, type Kept } from "../panes/initiatives";
 import type { InspectTarget } from "../panes/inspect";
 import { issueLayout, markOf, prChip, stateWord, ticketPill, WORDS, type IssueGroup, type PrChip, type RowDeco } from "../panes/issues";
 import type { MarkState } from "../panes/Mark";
 import { findNew } from "../panes/newIssues";
 import { FAIL_KINDS, knownCardWord, parseAsk, refKey, safeUrl, shortRef, type Ask, type FlowIndex } from "../panes/needs";
-import { livePr, prExec, prRows, prState, type LivePr, type PrRow } from "../panes/prs";
+import { livePr, prExec, prRepoName, prRows, prState, routeOf, type LivePr, type PrRow } from "../panes/prs";
 import { openPrMeta, prLinkLabel } from "../panes/queue";
 import {
   AD_HOC,
+  offersOf,
   ownState,
   healthCtx,
   ticketsOf,
@@ -763,11 +765,26 @@ export function zoomTickets(g: TicketGroup, c: Ctx): ZoomItem[] {
   });
 }
 
+const partOf = (r: PrRow) => r.w?.step?.n ?? Number(/\bPR (\d+)\/\d+\b/.exec(r.w?.label ?? "")?.[1] ?? 0);
+
 export function zoomPrs(g: TicketGroup, c: Ctx): PrRow[] {
+  const at = new Map(g.rows.map((r, i) => [r.t.thread, i] as const));
   return prRows(
     g.rows.map((r) => r.t),
     c.board.cards,
-  ).filter((r) => r.pr && !r.merged && !r.closed && r.t.thread);
+  )
+    .filter((r) => r.pr && !r.merged && !r.closed && r.t.thread)
+    .map((r, i) => ({ r, i }))
+    .sort((a, b) => (at.get(a.r.t.thread) ?? 0) - (at.get(b.r.t.thread) ?? 0) || partOf(a.r) - partOf(b.r) || a.i - b.i)
+    .map((x) => x.r);
+}
+
+export function prPart(r: PrRow): string {
+  if (!r.w) return "";
+  const n = partOf(r);
+  const m = /\bPR \d+\/(\d+)\b/.exec(r.w.label ?? "");
+  const of = r.w.step?.of || r.of || (m ? Number(m[1]) : 0);
+  return n ? `PR ${n}/${Math.max(of, n)}` : "";
 }
 
 export interface Backlog {
@@ -811,4 +828,81 @@ export function headOf(h: Hit, c: Ctx): string {
   if (h.kind === "new") return h.i.title || h.i.label;
   if (h.kind === "card") return cardView(h.c).ask.ask || h.c.label || `Card ${h.c.id}`;
   return titleOf(h.t) || h.t.label;
+}
+
+export const ticketRef = (t: Pick<Ticket, "issue" | "label">) => t.issue || t.label;
+
+export function refNamer(refs: readonly string[]): (ref: string) => string {
+  const by = new Map<string, Set<string>>();
+  for (const r of refs) {
+    const k = shortRef(r).toLowerCase();
+    by.set(k, (by.get(k) ?? new Set<string>()).add(r.toLowerCase()));
+  }
+  return (ref) => ((by.get(shortRef(ref).toLowerCase())?.size ?? 0) > 1 ? ref : shortRef(ref));
+}
+
+export function prPathRef(pr: LivePr): string {
+  const repo = prRepoName(pr);
+  return repo ? `${repo}#${pr.number}` : "";
+}
+
+export function prExact(pr: LivePr, name: (ref: string) => string): string {
+  const path = prPathRef(pr);
+  const head = path ? name(path).replace(/#\d+$/, "") : "";
+  return `${forgeLabel(pr.url).change} ${head}${changeNum(pr)}`;
+}
+
+export function holdOrder<T>(items: readonly T[], keyOf: (x: T) => string, was: ReadonlyMap<string, T> | null): { list: Kept<T>[]; next: Map<string, T> } {
+  const live = new Map(items.map((x) => [keyOf(x), x] as const));
+  const list: Kept<T>[] = [];
+  for (const [key, old] of was ?? []) {
+    const x = live.get(key);
+    list.push(x === undefined ? { key, x: old, gone: true } : { key, x, gone: false });
+  }
+  for (const [key, x] of live) if (!was?.has(key)) list.push({ key, x, gone: false });
+  return { list, next: new Map(list.map((k) => [k.key, k.x])) };
+}
+
+export interface InitAskItem {
+  c: PlacedCard;
+  ref: string;
+  thread: string | null;
+  snoozed: boolean;
+}
+
+export function initAsks(g: TicketGroup, x: InitRow, c: Ctx): InitAskItem[] {
+  const own = new Map<string, TicketRow>();
+  for (const r of g.rows) for (const card of [...r.cards, ...r.snoozed]) if (!own.has(cardKey(card))) own.set(cardKey(card), r);
+  const item = (card: PlacedCard, snoozed: boolean): InitAskItem => {
+    const r = own.get(cardKey(card));
+    const ref = r ? ticketRef(r.t) : card.flow?.repo ? `${card.flow.repo}#${card.flow.number}` : card.label || card.id;
+    return { c: card, ref, thread: r?.t.thread ?? card.ticket ?? null, snoozed };
+  };
+  const due = [...x.asks, ...x.offers].map((a) => item(a.card, false));
+  const seen = new Set(due.map((a) => cardKey(a.c)));
+  const h = healthCtx(c.d, c.fx, c.board.stallThresholdMins, c.now);
+  const later = [...snoozedOf(g), ...offersOf(g, h, h.snoozed ?? [])]
+    .filter((card) => !seen.has(cardKey(card)) && !!seen.add(cardKey(card)))
+    .sort((a, b) => (wakeAt(a) ?? Infinity) - (wakeAt(b) ?? Infinity))
+    .map((card) => item(card, true));
+  return [...due, ...later];
+}
+
+export function initInvestigations(g: TicketGroup, c: Ctx, graphStale: boolean): Investigation[] {
+  const h = healthCtx(c.d, c.fx, c.board.stallThresholdMins, c.now);
+  return investigations(c.d, { ...h, graph: c.fx, graphStale, graphGroups: c.board.flow === true, t3Down: c.board.service?.t3?.connected === false }).filter((i) => i.init === g.id);
+}
+
+export function stepOf(t: Ticket): string {
+  const part = partTag(t, null);
+  if (part) return part;
+  const r = routeOf(t);
+  return r ? `Step ${r.step}/${r.of}` : "";
+}
+
+export function noteOf(t: Ticket): { word: string; head: string; iso: string | null; at: string | null } | null {
+  const last = t.last as Last | null | undefined;
+  const head = (last?.head ?? "").split("\n").find((l) => l.trim())?.trim() ?? "";
+  if (!last || !head) return null;
+  return { word: LAST_WORD[last.kind ?? ""] ?? "Latest message", head, iso: last.iso ?? null, at: last.at ?? null };
 }

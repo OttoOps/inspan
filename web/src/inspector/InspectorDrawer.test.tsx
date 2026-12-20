@@ -224,8 +224,8 @@ describe("Inspector drawer", () => {
     expect(within(d).getByRole("region", { name: "Run progress" })).toHaveTextContent("2/5 done");
     const tix = within(d).getByRole("region", { name: /Open tickets/ });
     expect(within(tix).getAllByRole("button").map((b) => b.textContent)).toEqual(["widgets#12Ticket 12", "widgets#13Ticket 13"]);
-    const prs = within(d).getByRole("region", { name: /Active PRs/ });
-    expect(within(prs).getByRole("link", { name: "PR #81" })).toBeInTheDocument();
+    const prs = within(d).getByRole("region", { name: /PR chain/ });
+    expect(within(prs).getByRole("link", { name: "PR widgets#81" })).toBeInTheDocument();
     const blog = within(d).getByRole("region", { name: "Backlog and done" });
     expect(blog).toHaveTextContent("Waiting on dependencies (1): widgets#14");
     expect(blog).toHaveTextContent("Ready (1): widgets#7");
@@ -244,14 +244,139 @@ describe("Inspector drawer", () => {
     expect(go).toHaveFocus();
   });
 
-  it("opens the PR picked from Active PRs when a worker has several", async () => {
+  describe("initiative details", () => {
+    const later = (m: number) => new Date(NOW + m * 60000).toISOString();
+    function asked() {
+      const tree = [
+        ticket(12, {
+          status: "running",
+          workers: [worker("w-12", { status: "running", label: "widgets#12 PR 1/2 build", pr: pr(81) })],
+          last: { kind: "note", head: "Opened PR #81 for review\nChecks are running.", iso: minsAgo(4), at: "10:26" },
+        }),
+        ticket(13, { status: "idle", lastProgressAt: minsAgo(20) }),
+      ];
+      const cards = [
+        card({ id: "c1", ticket: "th-12", label: "widgets#12", text: "Merge #81 at d4db97c?" }),
+        card({ id: "s2", ticket: "th-13", label: "widgets#13", text: "Ship the docs change?", token: "tok-s2", snoozedUntil: later(120) }),
+        card({ id: "s1", ticket: "th-13", label: "widgets#13", text: "Turn on the export flag?", token: "tok-s1", snoozedUntil: later(60), readyWhen: "after the release" }),
+      ];
+      const nodes = [node(12, "run-1"), node(13, "run-1")];
+      return { tree, cards, flow: flowWith([rollup("run-1")], nodes) };
+    }
+
+    it("lists every ask, each snooze on its own, each ticket's step and latest note, and keeps Needs you in the top bar", async () => {
+      const { tree, cards, flow } = asked();
+      const { user } = await mount({ flow: true, tree, cards }, { flow });
+      await user.click(screen.getByRole("button", { name: "Inspect Initiative run-1" }));
+      const d = drawer();
+      const needs = within(d).getByRole("region", { name: /^Needs you/ });
+      expect(within(needs).getByRole("heading", { level: 3 })).toHaveTextContent("Needs you1 due · 2 snoozed");
+      const items = [...needs.querySelectorAll<HTMLElement>("[data-ask-item]")];
+      expect(items.map((li) => li.dataset.askItem)).toEqual(["c1", "s1", "s2"]);
+      expect(items[1]).toHaveTextContent("Turn on the export flag?");
+      expect(items[1]).toHaveTextContent(/Snoozed, wakes in 1h 0m, at \S+ · ready when after the release/);
+      expect(items[2]).toHaveTextContent(/Snoozed, wakes in 2h/);
+      expect(within(items[2] as HTMLElement).getByRole("button", { name: "Go to card s2 widgets#13 in Needs you" })).toBeInTheDocument();
+      expect(within(d).getByRole("button", { name: "Go to Needs you, 1 card" })).toHaveTextContent("Needs you 1");
+
+      const tix = within(d).getByRole("region", { name: /Open tickets/ });
+      const first = within(tix).getByRole("button", { name: /widgets#12/ }).closest("li") as HTMLElement;
+      expect(first).toHaveTextContent("PR 1/2");
+      expect(first.querySelector(".insp-znote")).toHaveTextContent("Latest note: Opened PR #81 for review · 4m");
+      expect(first.querySelector(".insp-znote")).not.toHaveTextContent("Checks are running.");
+
+      await user.click(within(items[2] as HTMLElement).getByRole("button", { name: "Inspect widgets#13" }));
+      expect(within(drawer()).getByRole("heading", { level: 2 })).toHaveTextContent("Ticket 13");
+    });
+
+    it("keeps an answered ask in place as gone, refuses its buttons and says Nothing due once none are left", async () => {
+      const { tree, cards, flow } = asked();
+      const { user, emit } = await mount({ flow: true, tree, cards }, { flow });
+      await user.click(screen.getByRole("button", { name: "Inspect Initiative run-1" }));
+      await emit(boardState({ flow: true, tree, cards: cards.slice(1), rev: 2 }));
+      const d = drawer();
+      const needs = within(d).getByRole("region", { name: /^Needs you/ });
+      const gone = needs.querySelector<HTMLElement>('[data-ask-item="c1"]') as HTMLElement;
+      expect(gone).toHaveAttribute("data-gone", "");
+      expect(gone).toHaveTextContent("c1 for widgets#12 is no longer waiting.");
+      const go = within(gone).getByRole("button", { name: "Go to card c1 widgets#12 in Needs you" });
+      expect(go).toHaveAttribute("aria-disabled", "true");
+      await user.click(go);
+      expect(goToCard).not.toHaveBeenCalled();
+      expect(screen.getByRole("dialog")).toBeInTheDocument();
+      expect(announced()).toContain("c1 for widgets#12 is no longer waiting.");
+      expect([...needs.querySelectorAll<HTMLElement>("[data-ask-item]")].map((li) => li.dataset.askItem)).toEqual(["c1", "s1", "s2"]);
+      expect(within(d).queryByRole("button", { name: /^Go to Needs you/ })).toBeNull();
+      expect(d.querySelector('[data-needs="quiet"]')).toHaveTextContent("Nothing due · 2 snoozed");
+
+      await emit(boardState({ flow: true, tree, cards, rev: 3 }));
+      expect(within(drawer()).getByRole("button", { name: "Go to Needs you, 1 card" })).toBeInTheDocument();
+      expect(announced()).toContain("Needs you 1: a new ask is due.");
+    });
+
+    it("keeps a ticket that left in place and refuses to open it, so a click never lands on its neighbour", async () => {
+      const { tree, flow } = epic();
+      const third = ticket(15, { status: "running" });
+      const nodes = [...(flow.graph?.nodes ?? []), node(15, "run-1")];
+      const f = flowWith([rollup("run-1")], nodes);
+      const { user, emit } = await mount({ flow: true, tree: [...tree, third] }, { flow: f });
+      await user.click(screen.getByRole("button", { name: "Inspect Initiative run-1" }));
+      const keys = () => [...within(drawer()).getByRole("region", { name: /Open tickets/ }).querySelectorAll<HTMLElement>("li")].map((li) => li.querySelector(".insp-zk")?.textContent);
+      expect(keys()).toEqual(["widgets#12", "widgets#15", "widgets#13"]);
+      await emit(boardState({ flow: true, tree: [...tree], rev: 2 }));
+      const tix = within(drawer()).getByRole("region", { name: /Open tickets/ });
+      const rows = [...tix.querySelectorAll<HTMLElement>("li")];
+      expect(keys()).toEqual(["widgets#12", "widgets#15", "widgets#13"]);
+      expect(rows[1]).toHaveAttribute("data-gone", "");
+      expect(rows[1]).toHaveTextContent("widgets#15 left the board.");
+      const left = within(rows[1] as HTMLElement).getByRole("button", { name: /widgets#15/ });
+      expect(left).toHaveAttribute("aria-disabled", "true");
+      await user.click(left);
+      expect(within(drawer()).getByRole("heading", { level: 2 })).toHaveTextContent("Initiative run-1");
+      expect(announced()).toContain("widgets#15 left the board.");
+      await user.click(within(rows[2] as HTMLElement).getByRole("button", { name: /widgets#13/ }));
+      expect(within(drawer()).getByRole("heading", { level: 2 })).toHaveTextContent("Ticket 13");
+    });
+
+    it("names each ticket and pull request by its exact repository when two repos share an issue number", async () => {
+      const gadgets = (n: number, thread: string, owner = "acme", repo = "gadgets") =>
+        ticket(n, { thread, label: `${repo}#${n}`, issue: `${owner}/${repo}#${n}`, repo: `${owner}/${repo}`, title: `${owner} ${repo} ${n}`, status: "running", pr: pr(81, { url: `https://github.com/${owner}/${repo}/pull/81` }) });
+      const tree = [ticket(12, { status: "running", pr: pr(81) }), gadgets(12, "th-g12"), gadgets(12, "th-x12", "globex", "widgets")];
+      const gnode = (thread: string, owner: string, repo: string) => node(12, "run-1", { id: `${owner}/${repo}#12`, repo: `${owner}/${repo}`, label: `${repo}#12`, url: `https://github.com/${owner}/${repo}/issues/12`, ticket: { thread, link: null, status: "running" } });
+      const f = flowWith([rollup("run-1")], [node(12, "run-1"), gnode("th-g12", "acme", "gadgets"), gnode("th-x12", "globex", "widgets")]);
+      const { user } = await mount({ flow: true, tree }, { flow: f });
+      await user.click(screen.getByRole("button", { name: "Inspect Initiative run-1" }));
+      const d = drawer();
+      const tix = within(d).getByRole("region", { name: /Open tickets/ });
+      expect([...tix.querySelectorAll(".insp-zk")].map((el) => el.textContent).sort()).toEqual(["acme/widgets#12", "gadgets#12", "globex/widgets#12"]);
+      const prs = within(d).getByRole("region", { name: /PR chain/ });
+      expect(within(prs).getAllByRole("link").map((a) => a.textContent).sort()).toEqual(["PR acme/widgets#81", "PR gadgets#81", "PR globex/widgets#81"]);
+      await user.click(within(tix).getByRole("button", { name: /^gadgets#12/ }));
+      expect(within(drawer()).getByRole("heading", { level: 2 })).toHaveTextContent("acme gadgets 12");
+    });
+
+    it("lists the initiative's stops and opens the failed worker from them", async () => {
+      const tree = [ticket(12, { status: "running", workers: [worker("w-12", { status: "running" })] }), ticket(13, { workers: [worker("w-13", { status: "failed", label: "widgets#13 PR 1/2", upAt: minsAgo(90) })] })];
+      const f = flowWith([rollup("run-1")], [node(12, "run-1"), node(13, "run-1")]);
+      const { user } = await mount({ flow: true, tree }, { flow: f });
+      await user.click(screen.getByRole("button", { name: "Inspect Initiative run-1" }));
+      const inv = within(drawer()).getByRole("region", { name: /Needs investigation/ });
+      expect(inv).toHaveTextContent("Worker failed 1h");
+      expect(inv).toHaveTextContent("widgets#13 PR 1/2");
+      await user.click(within(inv).getByRole("button", { name: "Inspect widgets#13 PR 1/2" }));
+      expect(within(drawer()).getByRole("heading", { level: 2 })).toHaveTextContent("Ticket 13");
+      expect(drawer().querySelector('.insp-w[data-inspected]')).toHaveAttribute("data-worker", "w-13");
+    });
+  });
+
+  it("opens the PR picked from the PR chain when a worker has several", async () => {
     const { tree: base, flow } = epic();
     const w = worker("w-12", { status: "running", label: "widgets#12 PR 1/2 build", pr: pr(81), otherPrs: [pr(82)] });
     const tree = [ticket(12, { status: "running", workers: [w] }), ...base.slice(1)];
     const { user } = await mount({ flow: true, tree }, { flow });
     await user.click(screen.getByRole("button", { name: "Inspect Initiative run-1" }));
-    const prs = within(drawer()).getByRole("region", { name: /Active PRs/ });
-    const row = within(prs).getByRole("link", { name: "PR #82" }).closest("li") as HTMLElement;
+    const prs = within(drawer()).getByRole("region", { name: /PR chain/ });
+    const row = within(prs).getByRole("link", { name: "PR widgets#82" }).closest("li") as HTMLElement;
     await user.click(within(row).getAllByRole("button")[0] as HTMLElement);
     expect(within(drawer()).getByRole("link", { name: "Open PR #82 for widgets#12 on GitHub" })).toBeInTheDocument();
   });

@@ -10,6 +10,8 @@ import { rcCount, requestedChanges, splitTone, type Ids, type Rc, type RcItem } 
 
 export const GoneContext = createContext(false);
 
+export const RefuseContext = createContext<(() => void) | null>(null);
+
 type BtnProps = {
   className?: string;
   label?: string;
@@ -24,6 +26,7 @@ type BtnProps = {
 
 export function Btn({ className, label, title, busy, expanded, controls, pressed, onClick, children }: BtnProps) {
   const gone = useContext(GoneContext);
+  const refuse = useContext(RefuseContext);
   const off = gone || !!busy;
   return (
     <button
@@ -37,6 +40,7 @@ export function Btn({ className, label, title, busy, expanded, controls, pressed
       aria-pressed={pressed}
       onClick={() => {
         if (!off) onClick();
+        else if (gone) refuse?.();
       }}
     >
       {children}

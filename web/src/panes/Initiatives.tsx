@@ -15,7 +15,7 @@ import { useBoard, useBoardStore } from "../store/react";
 import { AskLink, askWord, useAskJump } from "./AskLink";
 import { GlanceMovement } from "./GlanceMovement";
 import { AGE_TICK_MS, useNow } from "./hooks";
-import { capacityOf, doneOf, glanceRows, initRows, investigations, invTally, keepSlots, type GlanceRow, type InitRow, type Investigation, type Kept } from "./initiatives";
+import { capacityOf, doneOf, glanceRows, initRows, INV_SHAPE, investigations, invTally, invTarget, invWord, keepSlots, type GlanceRow, type InitRow, type Investigation, type Kept } from "./initiatives";
 import { isInspected, useInspector, type InspectTarget } from "./inspect";
 import { usePaneHold } from "./liveEdge";
 import { Mark } from "./Mark";
@@ -73,29 +73,14 @@ const SINCE: Record<Investigation["kind"], [string, string]> = {
   stalled: ["Busy with nothing sent for", ""],
 };
 
-const SHAPE: Record<Investigation["kind"], "pause" | "fail" | "alert"> = {
-  silent: "pause",
-  stalled: "pause",
-  failed: "fail",
-  stuck: "fail",
-  gone: "fail",
-  escalated: "alert",
-  blocker: "alert",
-};
-
-function targetOf(x: Investigation): InspectTarget {
-  if (x.thread) return { kind: "ticket", key: x.thread, worker: x.worker, card: x.ask };
-  return x.pending ? { kind: "issue", key: x.pending } : { kind: "init", key: x.init };
-}
-
 function InvCells({ x, on, inspect, trace }: { x: Investigation; on: boolean; inspect: (t: InspectTarget, from: HTMLElement) => void; trace: (ref: string) => void }) {
   const dur = x.mins !== null ? minsText(x.mins) : "";
   const why = x.kind === "silent" ? `${x.reason} ${dur}`.trim() : dur ? `${x.reason} · ${dur}` : x.reason;
   const since = dur ? `${SINCE[x.kind][0]} ${dur}${SINCE[x.kind][1]}` : undefined;
   return (
     <>
-      <span className={`ini-inv-why num ${SHAPE[x.kind] === "pause" ? "a-stall" : "a-blk"}`} title={since}>
-        <Mark state={SHAPE[x.kind]} word={why} />
+      <span className={`ini-inv-why num ${INV_SHAPE[x.kind] === "pause" ? "a-stall" : "a-blk"}`} title={since}>
+        <Mark state={INV_SHAPE[x.kind]} word={why} />
       </span>
       <span className="ini-inv-name">{x.name}</span>
       <span className="ini-inv-work">
@@ -113,7 +98,7 @@ function InvCells({ x, on, inspect, trace }: { x: Investigation; on: boolean; in
             Trace
           </button>
         ) : null}
-        <button type="button" className="ini-inv-btn ini-inv-go" aria-label={`Inspect ${x.work} in ${x.name}`} aria-pressed={on} onClick={(e) => inspect(targetOf(x), e.currentTarget)}>
+        <button type="button" className="ini-inv-btn ini-inv-go" aria-label={`Inspect ${x.work} in ${x.name}`} aria-pressed={on} onClick={(e) => inspect(invTarget(x), e.currentTarget)}>
           Inspect
         </button>
       </span>
@@ -167,7 +152,7 @@ function Investigate({
                 </li>
               );
             }
-            const on = isInspected(current, targetOf(x));
+            const on = isInspected(current, invTarget(x));
             return (
               <li key={key} className="ini-inv-row" data-fit-row="" data-key={key} data-inv={x.key} data-kind={x.kind} data-inspected={on ? "true" : undefined}>
                 <InvCells x={x} on={on} inspect={inspect} trace={trace} />
@@ -207,11 +192,6 @@ function GoButton({ x, inspected, onInspect }: { x: InitRow; inspected: boolean;
   );
 }
 
-function sigWord(x: Investigation): string {
-  const dur = x.mins !== null ? minsText(x.mins) : "";
-  return dur ? `${x.reason} ${dur}` : x.reason;
-}
-
 const glanceAskWord = (c: PlacedCard) => (c.flow ? "launch offer" : askWord(c));
 
 function GlanceLine({ x, inspected, onInspect, jump }: { x: GlanceRow; inspected: boolean; onInspect: OnInspect; jump: Jump }) {
@@ -228,7 +208,7 @@ function GlanceLine({ x, inspected, onInspect, jump }: { x: GlanceRow; inspected
   const askText = ask ? `${ask.target} ${glanceAskWord(ask.card)}${ask.nth ? ` ${ask.nth}` : ""}` : "";
   const tone = silent ? "" : x.aside.tone;
   const said = [
-    sig ? `${sigWord(sig)} · ${sig.work}${x.sigs > 1 ? ` +${x.sigs - 1}` : ""}` : "",
+    sig ? `${invWord(sig)} · ${sig.work}${x.sigs > 1 ? ` +${x.sigs - 1}` : ""}` : "",
     ask ? `${askText}${asks.length > 1 ? ` +${asks.length - 1}` : ""}` : "",
     x.launch,
     aside,
@@ -261,8 +241,8 @@ function GlanceLine({ x, inspected, onInspect, jump }: { x: GlanceRow; inspected
       <td className="ini-g-state" title={said.join(" · ") || undefined}>
         {sig ? (
           <>
-            <span className={`ini-g-sig ${SHAPE[sig.kind] === "pause" ? "a-stall" : "a-blk"}`}>
-              <Mark state={SHAPE[sig.kind]} word={sigWord(sig)} />
+            <span className={`ini-g-sig ${INV_SHAPE[sig.kind] === "pause" ? "a-stall" : "a-blk"}`}>
+              <Mark state={INV_SHAPE[sig.kind]} word={invWord(sig)} />
             </span>
             <span className="ini-g-ref">
               {sig.work}

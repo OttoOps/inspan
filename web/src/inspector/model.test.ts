@@ -6,7 +6,7 @@ import { FlowIndex } from "../panes/needs";
 import { dispatchOf, type Ticket } from "../panes/tickets";
 import { boardState, flowView } from "../test/fixtures";
 import { node, NOW } from "../test/tickets";
-import { ctxOf, depsOf, laneSaid, SHOWN_SUGGESTIONS, ticketPr, type Deps } from "./model";
+import { ctxOf, depsOf, holdOrder, laneSaid, prExact, refNamer, SHOWN_SUGGESTIONS, ticketPr, type Deps } from "./model";
 
 const pr = (n: number) => ({ url: `https://github.com/acme/widgets/pull/${n}`, number: n, state: "open" });
 
@@ -168,5 +168,44 @@ describe("depsOf", () => {
     expect(laneSaid(free(1, { track: "board-ux", trackBy: "label" }))).toBe("Track: board-ux.");
     expect(laneSaid(free(1, { track: "epic-a", trackBy: "epic" }))).toBe("Track: epic-a, grouped by its parent epic.");
     expect(laneSaid(free(1, { track: "", trackBy: "none" }))).toBe("");
+  });
+});
+
+describe("refNamer", () => {
+  it("keeps the short ref until another repo shares its name and number", () => {
+    const name = refNamer(["acme/widgets#12", "acme/gadgets#12", "globex/widgets#12", "acme/widgets#13"]);
+    expect(name("acme/gadgets#12")).toBe("gadgets#12");
+    expect(name("acme/widgets#13")).toBe("widgets#13");
+    expect(name("acme/widgets#12")).toBe("acme/widgets#12");
+    expect(name("globex/widgets#12")).toBe("globex/widgets#12");
+    expect(name("ACME/widgets#12")).toBe("ACME/widgets#12");
+    expect(refNamer(["acme/widgets#12", "ACME/Widgets#12"])("acme/widgets#12")).toBe("widgets#12");
+  });
+});
+
+describe("prExact", () => {
+  it("names the repository of a pull request so two with the same number stay apart", () => {
+    const name = refNamer(["acme/widgets#81", "acme/gadgets#81"]);
+    expect(prExact({ url: "https://github.com/acme/widgets/pull/81", number: 81 }, name)).toBe("PR widgets#81");
+    expect(prExact({ url: "https://github.com/acme/gadgets/pull/81", number: 81 }, name)).toBe("PR gadgets#81");
+    expect(prExact({ url: "https://gitlab.acme.test/acme/widgets/-/merge_requests/9", number: 9 }, refNamer([]))).toBe("MR widgets!9");
+    expect(prExact({ url: "", number: 5 }, name)).toBe("PR #5");
+  });
+});
+
+describe("holdOrder", () => {
+  const key = (x: { id: string }) => x.id;
+  it("keeps a removed item in its place as gone and adds new items after the held ones", () => {
+    const first = holdOrder([{ id: "a", v: 1 }, { id: "b", v: 1 }, { id: "c", v: 1 }], key, null);
+    expect(first.list.map((k) => [k.key, k.gone])).toEqual([["a", false], ["b", false], ["c", false]]);
+    const next = holdOrder([{ id: "c", v: 2 }, { id: "d", v: 2 }, { id: "a", v: 2 }], key, first.next);
+    expect(next.list.map((k) => [k.key, k.gone, k.x.v])).toEqual([
+      ["a", false, 2],
+      ["b", true, 1],
+      ["c", false, 2],
+      ["d", false, 2],
+    ]);
+    const back = holdOrder([{ id: "b", v: 3 }], key, next.next);
+    expect(back.list.map((k) => [k.key, k.gone])).toEqual([["a", true], ["b", false], ["c", true], ["d", true]]);
   });
 });

@@ -72,7 +72,7 @@ export function prRepo(pr: TreePr): string {
   return prRepoName(pr).toLowerCase();
 }
 
-function prRepoName(pr: TreePr): string {
+export function prRepoName(pr: TreePr): string {
   const m = /^https?:\/\/[^\s/]+\/([^\s]+?)\/(?:-\/)?(?:pull|merge_requests)\/\d+/.exec(pr.url ?? "");
   return pr.repository || (m?.[1] ?? "");
 }

@@ -39,6 +39,53 @@ describe("InspectProvider focus on close", () => {
   });
 });
 
+function Many({ start }: { start: string[] }) {
+  const inspector = useInspector();
+  api = inspector;
+  const [keys, setKeys] = useState(start);
+  return (
+    <section data-pane="initiatives">
+      {keys.map((k) => (
+        <div key={k} className="ni-row" data-key={k}>
+          <button type="button" className="ni-t" onClick={(e) => inspector.inspect({ kind: "new", key: k }, e.currentTarget)}>
+            inspect {k}
+          </button>
+          <button type="button" onClick={() => setKeys((ks) => ks.filter((x) => x !== k))}>
+            drop {k}
+          </button>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+describe("InspectProvider focus on a gone opener", () => {
+  it("lands on the row that took the opener's place, not the first row", () => {
+    render(
+      <InspectProvider>
+        <Many start={["n1", "n2", "n3", "n4"]} />
+      </InspectProvider>,
+    );
+    act(() => screen.getByRole("button", { name: "inspect n3" }).click());
+    act(() => screen.getByRole("button", { name: "drop n3" }).click());
+    act(() => api?.close());
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "inspect n4" }));
+  });
+
+  it("lands on the row above when the last row leaves, skipping neighbours that left too", () => {
+    render(
+      <InspectProvider>
+        <Many start={["n1", "n2", "n3", "n4"]} />
+      </InspectProvider>,
+    );
+    act(() => screen.getByRole("button", { name: "inspect n4" }).click());
+    act(() => screen.getByRole("button", { name: "drop n4" }).click());
+    act(() => screen.getByRole("button", { name: "drop n3" }).click());
+    act(() => api?.close());
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "inspect n2" }));
+  });
+});
+
 describe("isInspected", () => {
   it("shades a card only for the decision the inspector resolved", () => {
     const cur = { kind: "ticket", key: "th-12", worker: null, card: "c1", decision: "7" } as const;
