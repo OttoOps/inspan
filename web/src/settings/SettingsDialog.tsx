@@ -488,7 +488,7 @@ export function SettingsDialog() {
                 </button>
               ))}
               {n.retry ? (
-                <button className="pbtn" type="button" onClick={() => void m.refresh()}>
+                <button className="pbtn conf-retry" type="button" onClick={() => void m.refresh()}>
                   {n.retry}
                 </button>
               ) : null}
