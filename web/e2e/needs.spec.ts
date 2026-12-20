@@ -60,6 +60,10 @@ test("reviews the exact one-time GitHub push before posting the owner's decision
   const review = card(page, "c0").getByRole("button", { name: "Review exception" });
   await review.click();
   const dialog = page.getByRole("dialog");
+  await expect(dialog.locator("dt, dd")).toHaveText([
+    "Remote", `github.com/${scope.repo}`, "Branch", scope.branch, "Before", before, "Push", head,
+    "Changes", "2 commits, 3 files in the final diff", "Why now", scope.reason, "Expires", /\S/,
+  ]);
   await expect(dialog.getByText(head)).toBeVisible();
   await expect(dialog.getByText(before, { exact: true })).toBeVisible();
   await expect(dialog.getByText("This includes workflow changes.")).toBeVisible();

@@ -430,6 +430,29 @@ async fn a_push_card_pins_the_project_and_requires_a_specific_owner_action() {
 }
 
 #[tokio::test]
+async fn a_saved_push_with_a_process_decision_never_returns_a_grant() {
+    use inspan::board::BOARD;
+    use inspan::store::WaitingItem;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = start(H::new()).await;
+    project(&s, dir.path().to_str().unwrap());
+    pair(&s).await;
+    let store = &s.h.app.store;
+    let session = store.board_sessions_active(T0).unwrap()[0].seq;
+    let data = json!({
+        "kind":"exception", "decision":"approved", "approver":session, "binding":null,
+        "exception":{"thread":WORKER, "project":"widgets", "request":"mixed", "expiresAt":at(60),
+            "scope":push_candidate(dir.path())}
+    });
+    let item = WaitingItem { id: "a1".into(), text: "Push?".into(), at: T0.into(), from: None, link: None };
+    store.waiting_insert(BOARD, &item, Some(&data)).unwrap();
+    store.waiting_resolve(BOARD, &item.id, None, T0).unwrap().unwrap();
+    s.h.reopen();
+    assert_eq!(take(&s.h, &data["exception"]).await, json!({"request":"mixed","status":"cancelled"}));
+}
+
+#[tokio::test]
 async fn revoking_a_browser_cancels_even_an_approved_but_unused_claim() {
     let s = start(H::new()).await;
     let req = request(&s.h).await;
