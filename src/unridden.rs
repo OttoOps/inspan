@@ -910,10 +910,6 @@ impl Manager {
         rec.models.values().any(|m| m.names(file))
     }
 
-    fn active_ready(&self, rec: &Record) -> bool {
-        rec.active.as_deref().and_then(|a| self.manifest.model(a)).is_some_and(|m| self.model_ready(rec, m))
-    }
-
     pub fn installed(&self) -> Option<Installed> {
         self.launch_spec().map(|s| s.installed)
     }
@@ -1473,13 +1469,14 @@ impl Manager {
                 return Err(Stop::Cancelled);
             }
             let mut rec = self.load_record()?;
-            if !self.active_ready(&rec) {
-                let device = self.device();
-                let checked = self.check_install(&plan, &rec, &device).await;
-                if job.cancelled() {
-                    return Err(Stop::Cancelled);
-                }
-                checked.map_err(|why| Stop::Failed(anyhow!("{why} The model was not made active.")))?;
+            let device = self.device();
+            let caps = self.install_caps(&plan, &rec, &device).await;
+            if job.cancelled() {
+                return Err(Stop::Cancelled);
+            }
+            if !caps.as_ref().is_ok_and(|caps| self.active_runs(&rec, *caps)) {
+                caps.and_then(|caps| Self::hardware_refusal(&plan.model, &plan.quant, caps).map_or(Ok(()), Err))
+                    .map_err(|why| Stop::Failed(anyhow!("{why} The model was not made active.")))?;
                 rec.active = Some(plan.model.id.clone());
                 if !self.write_record_on(&rec, Some(&device))? {
                     return Err(Stop::Failed(anyhow!(
@@ -1856,9 +1853,7 @@ impl Manager {
         if let Some((_, rt)) = built {
             rec.runtime = Some(rt.clone());
         }
-        let active =
-            rec.active.as_deref().and_then(|id| self.manifest.model(id)).and_then(|m| self.ready_quant(&rec, m));
-        if active.is_none_or(|q| built.is_some() && !caps.meets(q.requires)) {
+        if !self.active_runs(&rec, caps) {
             rec.active = Some(plan.model.id.clone());
         }
         match self.write_record_on(&rec, Some(&device)) {
@@ -1925,8 +1920,27 @@ impl Manager {
         Ok(ModelRecord { quant: Some(plan.quant.id.clone()), ..ModelRecord::of(placed) })
     }
 
+    /// Whether the active model's installed quant is intact and runs on a device with `caps`.
+    fn active_runs(&self, rec: &Record, caps: HardwareCapabilities) -> bool {
+        rec.active
+            .as_deref()
+            .and_then(|id| self.manifest.model(id))
+            .and_then(|m| self.ready_quant(rec, m))
+            .is_some_and(|q| caps.meets(q.requires))
+    }
+
     async fn check_install(&self, plan: &Plan, rec: &Record, device: &str) -> Result<HardwareCapabilities, String> {
-        let caps = match &plan.runtime {
+        let caps = self.install_caps(plan, rec, device).await?;
+        match Self::hardware_refusal(&plan.model, &plan.quant, caps) {
+            Some(why) => Err(why),
+            None => Ok(caps),
+        }
+    }
+
+    /// What the device the worker would take under `device` can do once `plan` is installed. `rec` is the record
+    /// before the install's runtime replaces any.
+    async fn install_caps(&self, plan: &Plan, rec: &Record, device: &str) -> Result<HardwareCapabilities, String> {
+        Ok(match &plan.runtime {
             Some((Flavor::Cpu, _))
                 if device == "auto"
                     && matches!(rec.runtime.as_ref().map(|r| r.flavor), Some(Flavor::Cuda12 | Flavor::Cuda13)) =>
@@ -1940,11 +1954,7 @@ impl Manager {
             }
             Some((flavor, _)) => self.capabilities(*flavor, device).await?,
             None => self.live_capabilities(rec, device).await?,
-        };
-        match Self::hardware_refusal(&plan.model, &plan.quant, caps) {
-            Some(why) => Err(why),
-            None => Ok(caps),
-        }
+        })
     }
 
     /// Deletes a runtime an install replaced. A worker inspan runs on it stops first, and the next question starts
