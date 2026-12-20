@@ -3615,8 +3615,9 @@ ticket, card or issue, it opens one item:
     with its part, such as `PR 1/2`, its ticket, state and age.
   - **Backlog and done:** its other issues by standing: waiting on
     dependencies, ready, not started and done. An issue the flow holds
-    blocked, or its run holds stalled, counts as waiting on dependencies,
-    whatever holds it.
+    blocked counts as waiting on dependencies, whatever holds it, and so,
+    for an initiative with no open ticket, does an issue its run holds
+    stalled.
 
   A ticket or pull request opens that item. Tickets, asks, stops and pull
   requests are named by repository and number, such as `widgets#12` and
