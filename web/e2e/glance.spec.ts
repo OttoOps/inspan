@@ -1654,17 +1654,26 @@ async function keepsRoom(page: Page, label: string) {
   expect(state, `${label} constraint as wide as with no milestone`).toBeCloseTo(((content! - 136 - 132 - 120 - 32 - 5 * 8) * 1.25) / 2.25, 0);
 }
 
-const whole = (l: ReturnType<typeof pane>) => l.evaluate((el) => el.getBoundingClientRect().width > 0 && el.scrollWidth <= el.clientWidth + 1);
+const whole = (l: ReturnType<typeof pane>) =>
+  l.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const within = (box: Element | null) => {
+      const b = box?.getBoundingClientRect();
+      return !b || (r.left >= b.left - 0.5 && r.right <= b.right + 0.5 && r.top >= b.top - 0.5 && r.bottom <= b.bottom + 0.5);
+    };
+    return r.width > 0 && el.scrollWidth <= el.clientWidth + 1 && within(el.closest(".ini-att")) && within(el.closest("td"));
+  });
 
 function milestoneForm(cell: ReturnType<typeof pane>) {
   return cell.evaluate((td) => {
     const box = td.getBoundingClientRect();
+    const link = td.querySelector(".ini-g-ev")!.getBoundingClientRect();
     const num = td.querySelector(".ini-g-num")!.getBoundingClientRect();
     const repo = td.querySelector<HTMLElement>(".ini-g-repo")!;
     return {
       mark: getComputedStyle(td.querySelector(".mark-ico")!).display !== "none",
       word: td.querySelector(".mark-w")!.getBoundingClientRect().width > 1,
-      num: num.width > 0 && num.left >= box.left - 0.5 && num.right <= box.right + 0.5,
+      num: num.width > 0 && num.left >= box.left - 0.5 && num.right <= Math.min(box.right, link.right) + 0.5,
       repo: repo.scrollWidth <= repo.clientWidth + 1,
     };
   });
@@ -1705,7 +1714,8 @@ test("a milestone takes its room from the name, so the constraint keeps an ask, 
   const tree = [...efforts().tree, checks];
   const rollups = [...efforts().rollups, { id: "track:checks", name: "Checks", kind: "track", done: 0, total: null, threads: ["th-82"] }];
   const cards = [...milestoneCards(), ask(1), ask(38)];
-  const busy = hour([merged(88, 10, ["th-50"]), started(82, 20), ...(milestoneHour().events as Moved[])]);
+  const jira = { ...started(82, 20), tickets: [{ thread: "th-82", missing: false, label: "PLATFORM-1234", issue: null, part: null, initiative: null, done: false }] };
+  const busy = hour([merged(1234567, 5, ["th-60"]), merged(88, 10, ["th-50"]), jira, ...(milestoneHour().events as Moved[])]);
   await openEfforts(page, cards, { width: 1600, height: 800, state: effortBoard(cards, tree, busy), flow: effortFlow(rollups) });
   const sync = effort(page, "run-1");
   await expect(sync.locator(".ini-g-launch")).toHaveText("2 ready · execution slots full");
@@ -1721,9 +1731,12 @@ test("a milestone takes its room from the name, so the constraint keeps an ask, 
     expect(await whole(sync.locator(".ini-g-launch")), `${width} launch wait whole`).toBe(true);
     expect((await milestoneForm(mile(page, "run-1"))).num, `${width} milestone shown`).toBe(true);
   }
-  for (const width of [1100, 1000, 900]) {
+  await expect(mile(page, "milestone:1.4").locator(".ini-g-num")).toHaveText("#1234567");
+  await expect(mile(page, "track:checks").locator(".ini-g-num")).toHaveText("-1234");
+  for (const width of [1100, 1000, 900, 883]) {
     await slot(page, "initiatives", width);
     await fits(page, "initiatives");
+    if (width === 883) expect(await ini(page).evaluate((el) => el.clientWidth), "the narrowest width that shows milestones").toBe(881);
     for (const id of ["run-1", "run-2", "epic:acme/widgets#40", "milestone:1.4", "track:billing", "track:checks"]) {
       expect((await milestoneForm(mile(page, id))).num, `${width} ${id} milestone shown`).toBe(true);
     }

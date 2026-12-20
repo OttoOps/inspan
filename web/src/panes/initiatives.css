@@ -169,7 +169,7 @@
 .ini-g-mk .mark { color: inherit; font: inherit; }
 .ini-g-mk .mark-ico { display: none; }
 .ini-g-mile[data-kind="merge"] .ini-g-mk { color: var(--done); }
-.ini-g-ev { display: flex; flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--fg); font: 700 12px/18px var(--mono); }
+.ini-g-ev { display: grid; grid-template-columns: minmax(0, auto) auto; flex: 0 1 auto; color: var(--fg); font: 700 12px/18px var(--mono); }
 .ini-g-repo { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ini-g-num { flex: none; }
 .ini-g-mt, .ini-g-mmore { flex: none; }
@@ -185,7 +185,7 @@
 .ini-glance tr.ini-gone > td { display: flex; align-items: center; height: 100%; padding: 0 8px; outline: 1px dashed var(--border-strong); outline-offset: -3px; }
 
 @container pane (max-width: 1120px) {
-  .ini-glance { --ini-g-cols: minmax(0, 3fr) 124px 124px var(--ini-g-con) minmax(56px, 2fr) 120px 32px; }
+  .ini-glance { --ini-g-cols: minmax(0, 3fr) 124px 124px var(--ini-g-con) minmax(76px, 2fr) 120px 32px; }
 }
 
 @container pane (max-width: 880px) {

@@ -215,7 +215,7 @@ function mileTitle(x: Milestone): string {
 const MILE_MARK: Record<HistoryKind, MarkState> = { merge: "pr-merged", start: "launch" };
 
 function MileRef({ text }: { text: string }) {
-  const [, head = text, num] = /^(.*?)(#\d+)?$/.exec(text) ?? [];
+  const [, head = text, num] = /^(.*?)([#-]\d+)?$/.exec(text) ?? [];
   return (
     <>
       <span className="ini-g-repo">{head}</span>

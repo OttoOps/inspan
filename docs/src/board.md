@@ -1801,7 +1801,8 @@ use Focus or Maximize on Needs you.
   it would with no milestone. When the column is narrow, the time and the
   `+2` give way first. Under 140 px it shows a merge or launch mark in place
   of `Merged` or `Started`, which a screen reader still reads, and then cuts
-  the repository name short, not the issue number. A milestone leaves its row
+  the repository name or Jira project key short, never the number, as in
+  `widg…#81`. A milestone leaves its row
   when its change leaves the hour, and the next one takes its place. While
   the rows hold still, a held row keeps its milestone and your focus on its
   link as long as the change is still that row's, and its `+N` follows the
