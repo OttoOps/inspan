@@ -57,6 +57,10 @@ test("lists every theme and marks the current pair", async ({ page, isMobile }) 
   await expect(row(dlg, "theme:fjord")).toContainText("Light and dark");
   await summary(dlg, "Your themes").hover();
   expect(await contrastMisses(page, ".tl-saved > .conf-summary")).toEqual([]);
+  const linen = row(dlg, "theme:linen").locator("summary");
+  await linen.click();
+  await linen.hover();
+  expect(await contrastMisses(page, ".tl-choice[open] > summary")).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   expect(await csp()).toEqual([]);
 });
@@ -284,39 +288,51 @@ test("keeps a pending search until the user finishes a theme edit", async ({ pag
   expect(themes.saves).toEqual([]);
 });
 
-test("keeps the newest search and a visible Undo when a section closes during save", async ({ page, isMobile }) => {
-  await openBoard(page, null);
-  const dlg = await openThemesTab(page, isMobile, "Your themes");
-  await dlg.getByRole("button", { name: "Edit Quay Night" }).click();
-  const editor = dlg.getByRole("dialog", { name: "Edit Quay Night" });
-  await editor.getByRole("textbox", { name: "Name" }).fill("Quay Dusk");
-  const search = dlg.getByRole("combobox", { name: "Search settings" });
-  await search.fill("fjord");
-  await search.press("Enter");
-  await expect(editor.getByText("Save or cancel this edit to open Fjord.")).toBeVisible();
-  let release!: () => void;
-  const pending = new Promise<void>((resolve) => { release = resolve; });
-  await page.route(/\/api\/board\/theme$/, async (route) => {
-    await pending;
-    await route.fallback();
-  }, { times: 1 });
-  try {
-    await editor.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(editor).toBeHidden();
-    await summary(dlg, "Your themes").click();
-    await search.fill("default");
+for (const [query, key, collapse] of [
+  ["Default", "default", true],
+  ["Linen", "theme:linen", true],
+  ["Linen", "theme:linen", false],
+] as const) {
+  test(`keeps ${query} and Undo in view during a save with Your themes ${collapse ? "closed" : "open"}`, async ({ page, isMobile }) => {
+    await openBoard(page, null);
+    const dlg = await openThemesTab(page, isMobile, "Your themes");
+    await dlg.getByRole("button", { name: "Edit Quay Night" }).click();
+    const editor = dlg.getByRole("dialog", { name: "Edit Quay Night" });
+    await editor.getByRole("textbox", { name: "Name" }).fill("Quay Dusk");
+    const search = dlg.getByRole("combobox", { name: "Search settings" });
+    await search.fill("fjord");
     await search.press("Enter");
-    await expect(row(dlg, "default").locator("summary")).toBeFocused();
-  } finally {
-    release();
-  }
-  const undo = dlg.getByRole("button", { name: "Undo" });
-  await expect.soft(undo).toBeVisible();
-  await expect(row(dlg, "default").locator("summary")).toBeFocused();
-  await expect(row(dlg, "default").locator("summary")).toBeInViewport();
-  await undo.click();
-  await expect(dlg.getByText("Restored the previous theme.")).toBeVisible();
-});
+    await expect(editor.getByText("Save or cancel this edit to open Fjord.")).toBeVisible();
+    const result = row(dlg, key).locator("summary");
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    await page.route(/\/api\/board\/theme$/, async (route) => {
+      await pending;
+      await route.fallback();
+    }, { times: 1 });
+    try {
+      await editor.getByRole("button", { name: "Save", exact: true }).click();
+      await expect(editor).toBeHidden();
+      if (collapse) await summary(dlg, "Your themes").click();
+      await search.fill(query);
+      await search.press("Enter");
+      await expect(result).toBeFocused();
+    } finally {
+      release();
+    }
+    const undo = dlg.getByRole("button", { name: "Undo" });
+    await expect(undo).toBeInViewport({ ratio: 1 });
+    await expect(dlg.getByText("Theme: Quay Dusk, saved to your themes.")).toBeInViewport({ ratio: 1 });
+    await expect(result).toBeFocused();
+    await expect(result).toBeInViewport({ ratio: 1 });
+    await undo.click();
+    await expect(dlg.getByText("Restored the previous theme.")).toBeInViewport();
+    await expect(result).toBeInViewport({ ratio: 1 });
+    await search.fill("appearance");
+    await search.press("Enter");
+    await expect(dlg.getByText("Restored the previous theme.")).toBeHidden();
+  });
+}
 
 test("edits a theme from Settings and the picker shows the new name", async ({ page, isMobile }) => {
   const { themes } = await openBoard(page, null);

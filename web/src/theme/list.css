@@ -45,6 +45,7 @@
 .tl-import details[open] + .conf-jumps, .tl-import details:not([open]) .conf-summary-value { display: none; }
 .tl-import details[open] { padding-bottom: var(--sp-md); }
 .tl-import details:not([open]) .conf-summary { grid-template-columns: minmax(0, 1fr) auto; }
+.tl-import details:not([open]) .conf-summary:hover { background: none; color: var(--accent); }
 .tl-chat > .tc { border: 0; border-radius: 0; padding: 0; background: transparent; }
 .tl-derived { color: var(--fg-2); font: 400 12px/18px var(--sans); }
 .tl h4 { margin: 0; font: 600 13px/18px var(--sans); color: var(--fg); }
@@ -123,7 +124,7 @@
 .tl-choice[open] > summary > .ico { color: var(--accent); transform: none; }
 .tl-choice .tl-text { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 8px; }
 .tl-choice .tl-name { font-size: 14px; }
-.tl-choice[open] .tl-name { color: var(--accent); }
+.tl-choice[open] > summary:not(:hover) .tl-name { color: var(--accent); }
 .tl-samples { display: flex; gap: 10px; }
 .tl-samples > span { display: grid; gap: 5px; text-align: center; color: var(--fg-2); font-size: 13px; }
 .tl-samples .tl-preview { grid-area: auto; width: 114px; height: 64px; margin: 0; }

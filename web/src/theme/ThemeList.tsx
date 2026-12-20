@@ -1,4 +1,5 @@
 import { useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from "react";
+import { createPortal } from "react-dom";
 import { ThemeNotice, useThemeNotice } from "./ThemeNotice";
 import { isApiError } from "../api/errors";
 import type { OpenVsxInstall } from "../api/generated/OpenVsxInstall";
@@ -97,10 +98,11 @@ export interface ThemeListProps {
   importFocus?: number;
   initialTarget?: PickTarget;
   deferSearch?: Ref<ThemeSearch>;
+  feedbackHost?: HTMLElement | null;
   children?: (suspended: boolean, target: PickTarget) => ReactNode;
 }
 
-export function ThemeList({ library, openVsx, active: shown, painter: given, sessions, importFocus = 0, initialTarget = "both", deferSearch, children }: ThemeListProps) {
+export function ThemeList({ library, openVsx, active: shown, painter: given, sessions, importFocus = 0, initialTarget = "both", deferSearch, feedbackHost, children }: ThemeListProps) {
   const [painter] = useState(() => given ?? createPainter());
   const [chatPainter] = useState(() => createPainter());
   const [showChat, setShowChat] = useState(false);
@@ -119,7 +121,7 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
   const touched = useRef(false);
   const [busy, setBusy] = useState(false);
   const { notice, say, clear: clearNotice } = useThemeNotice(library);
-  const [hiddenRow, setHiddenRow] = useState<string | null>(null);
+  const [detachedRow, setDetachedRow] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
   const [fetched, setFetched] = useState<Readonly<Record<string, Fetched>>>({});
@@ -148,14 +150,18 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
     const box = root.current;
     if (!box || !noticeRow) return;
     const key = CSS.escape(noticeRow);
-    const place = () => {
+    const place = (event?: Event) => {
       const row = box.querySelector(`[data-theme-key="${key}"], [data-pack-key="${key}"]`);
-      setHiddenRow(!row || row.closest("details:not([open])") ? noticeRow : null);
+      if (!row || row.closest("details:not([open])") || destination) {
+        setDetachedRow(noticeRow);
+      } else if (!event && document.activeElement !== document.body) {
+        setDetachedRow(row.contains(document.activeElement) ? null : noticeRow);
+      }
     };
     place();
     box.addEventListener("toggle", place, true);
     return () => box.removeEventListener("toggle", place, true);
-  }, [noticeRow, opened, stored]);
+  }, [noticeRow, notice?.seq, opened, stored, destination]);
 
   useLayoutEffect(() => {
     if (!destination) return;
@@ -570,7 +576,8 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
   const mine = entries.filter((e) => e.group === "library");
   const listed = groupPacks(mine);
   const builtins = entries.filter((e) => e.group !== "library");
-  const feedbackRow = noticeRow === hiddenRow ? undefined : noticeRow;
+  const detached = noticeRow && noticeRow === detachedRow;
+  const feedbackRow = detached ? undefined : noticeRow;
   const feedback = (row?: string) => notice && feedbackRow === row && <ThemeNotice notice={notice} busy={busy} onUndo={undo} />;
   const mineHead = `${uid}-mine`;
   const baseEntry = entries.find((e) => e.key === currentKey(active, mode === "dark")) ?? entries[0]!;
@@ -669,7 +676,7 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
             <Segmented legend="Apply to" describedBy={uid + "-scope"} options={TARGET_OPTIONS} value={target} onChange={setTarget} />
           </div>
         </div>
-        {feedback()}
+        {detached && feedbackHost ? shown && !editing && createPortal(feedback(), feedbackHost) : feedback()}
         <div className="tl-tasks">
           <details className="tl-saved conf-inset conf-fold">
             <SectionSummary id={mineHead} title="Your themes">{saved}</SectionSummary>
