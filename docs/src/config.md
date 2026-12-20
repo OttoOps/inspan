@@ -1892,8 +1892,10 @@ device can run. Under the CUDA worker, that device is the GPU
 the Apple GPU, and in every other case it is the CPU. NVFP4 needs a GPU with
 compute capability 10.0 or newer under the CUDA worker. The pinned workers
 include 12.0 (RTX 50 series) and omit 10.0. A 10.0 device therefore gets the
-CPU worker. Glimmer uses UD-Q4_K_XL there and with `device: "cpu"`. The
-Settings quant picker installs another quant the device runs, and an installed
+CPU worker in `auto` mode. Glimmer uses UD-Q4_K_XL there and with `device: "cpu"`.
+If you name a GPU by index or UUID and Inspan cannot use it, install and
+repair stop before replacing the runtime. Check the selected GPU or set
+`device` to `auto` or `cpu`. The Settings quant picker installs another quant the device runs, and an installed
 quant stays when you install the model again. Inspan refuses a quant the device
 can't run before it downloads anything, again before the new files replace the
 installed quant, when you make the model active, and when it starts the worker.
@@ -2151,8 +2153,9 @@ The opt-in prompt puts the rubric before the redacted note and asks
 Glimmer to distinguish work in progress from plans and completed work.
 This can change probabilities. It keeps the normal abstention thresholds. Labels
 are stored separately by layout and render day because the Glimmer template
-includes the date. When the day turns, Inspan relabels the recent notes once
-in the background, even if no new note arrives. A call that crosses midnight
+includes the date. When the day turns, Inspan clears yesterday's badges
+even if the worker is stopped. It relabels recent notes in the background
+when the worker is ready, even if no new note arrives. A call that crosses midnight
 is discarded and asked again under the new day. A new decision replaces
 older days' labels for that note and rubric on the same worker configuration.
 No note or answer becomes part of the reusable prefix.

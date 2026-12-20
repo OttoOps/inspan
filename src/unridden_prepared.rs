@@ -6,7 +6,7 @@ use anyhow::{Result, ensure};
 use axum::Json;
 use axum::extract::{DefaultBodyLimit, RawQuery, Request, State};
 use axum::http::{Method, StatusCode};
-use axum::middleware::{Next, from_fn};
+use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use serde_json::{Value, json};
@@ -123,18 +123,32 @@ impl Worker {
         );
         let state = Arc::new(Activity { engine: engine.clone(), handle: Mutex::new(None), folder });
         let activity = post(classify).with_state(state).layer(DefaultBodyLimit::max(limit));
-        let app = unridden::router(engine).route(route(), activity).route_layer(from_fn(finish_decision));
+        let serving = Arc::new(Mutex::new(()));
+        let app =
+            unridden::router(engine).route(route(), activity).route_layer(from_fn_with_state(serving, finish_decision));
         axum::serve(tokio::net::UnixListener::bind(self.uds)?, app).await?;
         Ok(())
     }
 }
 
-async fn finish_decision(req: Request, next: Next) -> Response {
+async fn finish_decision(State(serving): State<Arc<Mutex<()>>>, req: Request, next: Next) -> Response {
     if req.method() != Method::POST {
         return next.run(req).await;
     }
-    // The engine lends its native session to the in-flight decision. A caller timeout must not drop that session.
-    tokio::spawn(next.run(req)).await.unwrap_or_else(|_| unavailable())
+    // A disconnected caller releases the host lock before the engine gets its session back.
+    // Activity can wait until then, but only detach the decision once it has the turn.
+    let turn = if req.uri().path() == route() {
+        serving.lock_owned().await
+    } else {
+        let Ok(turn) = serving.try_lock_owned() else { return StatusCode::TOO_MANY_REQUESTS.into_response() };
+        turn
+    };
+    tokio::spawn(async move {
+        let _turn = turn;
+        next.run(req).await
+    })
+    .await
+    .unwrap_or_else(|_| unavailable())
 }
 
 struct Activity {

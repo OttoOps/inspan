@@ -798,11 +798,11 @@ impl Manager {
         }
     }
 
-    async fn install_capabilities(&self, probe: &mut Probe, device: &str) -> HardwareCapabilities {
+    async fn install_capabilities(&self, probe: &mut Probe, device: &str) -> Result<HardwareCapabilities, String> {
         if probe.platform == LINUX_X64 && !matches!(device, "auto" | "cpu") {
-            let caps = self.capabilities(Flavor::for_driver(probe.driver), device).await;
+            let caps = self.capabilities(Flavor::for_driver(probe.driver), device).await?;
             probe.compute = caps.cuda_compute;
-            return caps;
+            return Ok(caps);
         }
         self.capabilities(self.flavor(probe), device).await
     }
@@ -810,13 +810,16 @@ impl Manager {
     /// What the device a worker of `flavor` would run on can do, picked the way a launch picks it: under the CUDA
     /// worker, the GPU `device` names, or for `auto` the first one nvidia-smi lists, when the worker was built for
     /// it; under the Metal worker, the Apple GPU; otherwise the CPU.
-    async fn capabilities(&self, flavor: Flavor, device: &str) -> HardwareCapabilities {
+    async fn capabilities(&self, flavor: Flavor, device: &str) -> Result<HardwareCapabilities, String> {
         let gpus = match flavor {
             Flavor::Cuda12 | Flavor::Cuda13 => self.host.gpus().await,
             _ => None,
         };
-        pick_device(flavor, device, gpus.as_deref(), &self.manifest.runtime.cuda_archs)
-            .map_or_else(|_| HardwareCapabilities::cpu(), |d| d.capabilities())
+        match pick_device(flavor, device, gpus.as_deref(), &self.manifest.runtime.cuda_archs) {
+            Ok(d) => Ok(d.capabilities()),
+            Err(_) if device == "auto" => Ok(HardwareCapabilities::cpu()),
+            Err(why) => Err(why),
+        }
     }
 
     /// The flavor of the worker a launch starts: the installed runtime's, or else the one an install would build.
@@ -1160,18 +1163,22 @@ impl Manager {
         let mut probe = self.host.probe(&self.root).await;
         let rec = self.read_record();
         let device = self.device();
-        let caps = self.install_capabilities(&mut probe, &device).await;
+        let selected = self.install_capabilities(&mut probe, &device).await;
         let flavor = self.flavor(&probe);
         let live_flavor = self.live_flavor(&rec, &probe);
-        let live = if live_flavor == flavor { caps } else { self.capabilities(live_flavor, &device).await };
-        let refused = self.refusal(&probe);
+        let live = if live_flavor == flavor {
+            selected.as_ref().ok().copied()
+        } else {
+            self.capabilities(live_flavor, &device).await.ok()
+        };
+        let refused = self.refusal(&probe).or_else(|| selected.as_ref().err().cloned());
+        let caps = selected.ok();
         let quant_view = |m: &Model, q: &Quant, ready: Option<&Quant>| {
             let installed = ready.is_some_and(|r| r.id == q.id);
-            let runs = if installed { live } else { caps }.meets(q.requires);
-            let too_big = refused
-                .is_none()
-                .then(|| Self::hardware_refusal(m, q, caps).or_else(|| self.memory_refusal(m, q, &probe, caps)))
-                .flatten();
+            let runs = if installed { live } else { caps }.is_some_and(|c| c.meets(q.requires));
+            let too_big = caps
+                .filter(|_| refused.is_none())
+                .and_then(|c| Self::hardware_refusal(m, q, c).or_else(|| self.memory_refusal(m, q, &probe, c)));
             let plan = (refused.is_none() && too_big.is_none()).then(|| self.plan(&rec, m, q, &probe));
             UnriddenQuant {
                 id: q.id.clone(),
@@ -1201,8 +1208,12 @@ impl Manager {
             .iter()
             .filter_map(|m| {
                 let ready = self.ready_quant(&rec, m);
-                let recorded = rec.models.get(&m.id).and_then(|r| r.quant(m)).filter(|q| caps.meets(q.requires));
-                let recommended = m.pick(caps);
+                let recorded = rec
+                    .models
+                    .get(&m.id)
+                    .and_then(|r| r.quant(m))
+                    .filter(|q| caps.is_some_and(|c| c.meets(q.requires)));
+                let recommended = caps.and_then(|c| m.pick(c));
                 let shown = ready.or(recorded).or(recommended).or(m.quants.first())?;
                 let quants: Vec<UnriddenQuant> = m.quants.iter().map(|q| quant_view(m, q, ready)).collect();
                 let view = quants.iter().find(|q| q.id == shown.id)?.clone();
@@ -1298,7 +1309,10 @@ impl Manager {
             )));
         };
         let rec = self.load_record()?;
-        let caps = self.install_capabilities(&mut probe, &self.device()).await;
+        let caps = self
+            .install_capabilities(&mut probe, &self.device())
+            .await
+            .map_err(|why| Refused::Unsupported(format!("{why}. Nothing was downloaded.")))?;
         let quant = match asked {
             Some(q) => q,
             None => {
@@ -1911,7 +1925,10 @@ impl Manager {
             Some((flavor, _)) => *flavor,
             None => self.live_flavor(rec, &self.host.probe(&self.root).await),
         };
-        Self::hardware_refusal(&plan.model, &plan.quant, self.capabilities(flavor, device).await)
+        match self.capabilities(flavor, device).await {
+            Ok(caps) => Self::hardware_refusal(&plan.model, &plan.quant, caps),
+            Err(why) => Some(why),
+        }
     }
 
     /// Deletes a runtime an install replaced. A worker inspan runs on it stops first, and the next question starts
@@ -1943,7 +1960,10 @@ impl Manager {
             let Some(quant) = self.ready_quant(&rec, pin) else {
                 return Err(Refused::NotInstalled(model.into()));
             };
-            let caps = self.capabilities(self.live_flavor(&rec, &probe), &self.device()).await;
+            let caps = self
+                .capabilities(self.live_flavor(&rec, &probe), &self.device())
+                .await
+                .map_err(Refused::Unsupported)?;
             if let Some(why) = Self::hardware_refusal(pin, quant, caps) {
                 return Err(Refused::Unsupported(format!("{why} {} was not made active.", pin.name)));
             }
