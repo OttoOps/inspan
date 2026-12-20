@@ -3161,8 +3161,9 @@ ticket, card or issue, it opens one item:
     after the release". Each names its ticket, which opens that ticket (a
     launch offer names its issue, which opens that issue), and has Go to
     card, which closes the inspector and focuses that exact card in Needs
-    you, opening the snoozed list when it is there. An ask that is due also
-    has Full message.
+    you, opening the snoozed list when it is there. When the filter hides
+    that card, Go to card says so and the inspector stays open. An ask that
+    is due also has Full message.
   - **Needs investigation:** each of its stops as Needs investigation names
     it, such as `Worker failed 1h` on `widgets#50 PR 1/2`, with Inspect.
   - **Blocker chain:** each blocked ticket that holds other issues, with its
@@ -3178,8 +3179,8 @@ ticket, card or issue, it opens one item:
   - **Backlog and done:** its other issues by standing: waiting on
     dependencies, ready, not started and done.
 
-  A ticket or pull request opens that item. Tickets, asks and pull requests
-  are named by repository and number, such as `widgets#12` and
+  A ticket or pull request opens that item. Tickets, asks, stops and pull
+  requests are named by repository and number, such as `widgets#12` and
   `PR widgets#81`, with the owner added, `acme/widgets#12`, when another
   repository of the same name has the same number, so two repositories'
   `#12` never read alike.

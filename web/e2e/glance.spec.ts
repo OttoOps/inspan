@@ -1042,6 +1042,23 @@ test.describe("initiative details from a Glance row", () => {
     });
   });
 
+  test("Go to card on an ask the filter hides says so and keeps the details and the filter", async ({ page }) => {
+    await openEfforts(page, [ask(0, { label: "widgets#12", ticket: "th-12" })]);
+    const box = await searchBox(page);
+    await box.fill("Sync engine v2");
+    await expect(ini(page).locator("tbody tr[data-init]")).toHaveCount(1);
+    await away(page);
+    await effort(page, "run-1").locator(".ini-g-name").click();
+    const d = drawer(page);
+    await expect(d.getByRole("heading", { level: 2 })).toHaveText("Sync engine v2");
+    const go = d.getByRole("region", { name: /^Needs you/ }).getByRole("button", { name: "Go to card c0 widgets#12 in Needs you" });
+    await go.click();
+    await expect(page.locator('p.sr[role="status"]', { hasText: "c0 is hidden by the filter. Clear the filter to reach it." })).toHaveCount(1);
+    await expect(drawer(page)).toBeVisible();
+    await expect(go).toBeFocused();
+    await expect(box).toHaveValue("Sync engine v2");
+  });
+
   test("two repos with the same issue number keep their own tickets, pull requests and asks", async ({ page }) => {
     const gadget = work(12, {
       thread: "th-g12",

@@ -20,6 +20,7 @@ import {
   offersOf,
   ownState,
   healthCtx,
+  looseReports,
   ticketsOf,
   ticketState,
   titleOf,
@@ -870,18 +871,23 @@ export interface InitAskItem {
 }
 
 export function initAsks(g: TicketGroup, x: InitRow, c: Ctx): InitAskItem[] {
+  const h = healthCtx(c.d, c.fx, c.board.stallThresholdMins, c.now);
+  const loose = (pick: (r: TicketRow) => PlacedCard[], cards: readonly PlacedCard[]) => g.rows.flatMap((r) => (pick(r).length ? [] : looseReports(r.t, cards).map((card) => [card, r] as const)));
+  const dueLoose = loose((r) => r.cards, h.cards);
+  const laterLoose = loose((r) => r.snoozed, h.snoozed ?? []);
   const own = new Map<string, TicketRow>();
   for (const r of g.rows) for (const card of [...r.cards, ...r.snoozed]) if (!own.has(cardKey(card))) own.set(cardKey(card), r);
+  for (const [card, r] of [...dueLoose, ...laterLoose]) if (!own.has(cardKey(card))) own.set(cardKey(card), r);
   const item = (card: PlacedCard, snoozed: boolean): InitAskItem => {
     const r = own.get(cardKey(card));
     const ref = r ? ticketRef(r.t) : card.flow?.repo ? `${card.flow.repo}#${card.flow.number}` : card.label || card.id;
     return { c: card, ref, thread: r?.t.thread ?? card.ticket ?? null, snoozed };
   };
-  const due = [...x.asks, ...x.offers].map((a) => item(a.card, false));
-  const seen = new Set(due.map((a) => cardKey(a.c)));
-  const h = healthCtx(c.d, c.fx, c.board.stallThresholdMins, c.now);
-  const later = [...snoozedOf(g), ...offersOf(g, h, h.snoozed ?? [])]
-    .filter((card) => !seen.has(cardKey(card)) && !!seen.add(cardKey(card)))
+  const seen = new Set<string>();
+  const once = (card: PlacedCard) => !seen.has(cardKey(card)) && !!seen.add(cardKey(card));
+  const due = [...x.asks.map((a) => a.card), ...dueLoose.map(([card]) => card), ...x.offers.map((a) => a.card)].filter(once).map((card) => item(card, false));
+  const later = [...snoozedOf(g), ...laterLoose.map(([card]) => card), ...offersOf(g, h, h.snoozed ?? [])]
+    .filter(once)
     .sort((a, b) => (wakeAt(a) ?? Infinity) - (wakeAt(b) ?? Infinity))
     .map((card) => item(card, true));
   return [...due, ...later];

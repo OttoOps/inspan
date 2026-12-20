@@ -428,6 +428,42 @@ describe("Inspector drawer", () => {
       expect(within(drawer()).getByRole("heading", { level: 2 })).toHaveTextContent("Ticket 13");
       expect(drawer().querySelector('.insp-w[data-inspected]')).toHaveAttribute("data-worker", "w-13");
     });
+
+    it("lists the report of a stuck launch that never got a thread", async () => {
+      const tree = [ticket(12, { status: "running" }), ticket(14, { thread: null, status: "stuck", lastProgressAt: minsAgo(90) })];
+      const cards = [card({ id: "r1", kind: "report", text: "never joined", ticket: null, label: "widgets#14" })];
+      const f = flowWith([rollup("run-1")], [node(12, "run-1"), node(14, "run-1")]);
+      const { user } = await mount({ flow: true, tree, cards }, { flow: f });
+      await user.click(screen.getByRole("button", { name: "Inspect Initiative run-1" }));
+      const needs = within(drawer()).getByRole("region", { name: /^Needs you/ });
+      const item = needs.querySelector<HTMLElement>('[data-ask-item="r1"]') as HTMLElement;
+      expect(item).toHaveTextContent("widgets#14");
+      expect(item).not.toHaveAttribute("data-snoozed");
+      expect(within(item).getByRole("button", { name: "Go to card r1 widgets#14 in Needs you" })).toBeInTheDocument();
+    });
+
+    it("names two repositories' stops apart when they share an issue number", async () => {
+      const failed = (owner: string, thread: string) =>
+        ticket(12, { thread, label: "widgets#12", issue: `${owner}/widgets#12`, repo: `${owner}/widgets`, title: `${owner} widgets 12`, workers: [worker(`w-${owner}`, { status: "failed", label: "widgets#12 PR 1/2", upAt: minsAgo(90) })] });
+      const globex = node(12, "run-1", { id: "globex/widgets#12", repo: "globex/widgets", label: "widgets#12", url: "https://github.com/globex/widgets/issues/12", ticket: { thread: "th-x12", link: null, status: "idle" } });
+      const f = flowWith([rollup("run-1")], [node(12, "run-1"), globex]);
+      const { user } = await mount({ flow: true, tree: [failed("acme", "th-12"), failed("globex", "th-x12")] }, { flow: f });
+      await user.click(screen.getByRole("button", { name: "Inspect Initiative run-1" }));
+      const inv = within(drawer()).getByRole("region", { name: /Needs investigation/ });
+      expect(within(inv).getByRole("button", { name: "Inspect acme/widgets#12 PR 1/2" })).toBeInTheDocument();
+      await user.click(within(inv).getByRole("button", { name: "Inspect globex/widgets#12 PR 1/2" }));
+      expect(within(drawer()).getByRole("heading", { level: 2 })).toHaveTextContent("globex widgets 12");
+    });
+
+    it("announces an ask that falls due in the same update another leaves", async () => {
+      const { tree, cards, flow } = asked();
+      const { user, emit } = await mount({ flow: true, tree, cards }, { flow });
+      await user.click(screen.getByRole("button", { name: "Inspect Initiative run-1" }));
+      expect(announced()).not.toContain("a new ask is due");
+      const swap = card({ id: "c9", token: "tok-c9", ticket: "th-12", label: "widgets#12", text: "Ship PR #81?" });
+      await emit(boardState({ flow: true, tree, cards: [swap, ...cards.slice(1)], rev: 2 }));
+      expect(announced()).toContain("Needs you 1: a new ask is due.");
+    });
   });
 
   it("opens the PR picked from the PR chain when a worker has several", async () => {
