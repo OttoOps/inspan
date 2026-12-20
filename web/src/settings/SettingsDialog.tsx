@@ -7,7 +7,7 @@ import { CONF_POOL_POLL_MS, CONF_SECTIONS, getAt, paintProblems, problemLine, se
 import { FieldErrors } from "./fields";
 import { useOptionalPrefs } from "../theme/PrefsContext";
 import { ThemeImport } from "../theme/ThemeImport";
-import { ThemeList } from "../theme/ThemeList";
+import { ThemeList, type ThemeSearch } from "../theme/ThemeList";
 import { BrowserPrefs } from "./BrowserPrefs";
 import { Icon } from "../layout/icons";
 import { SettingsHome } from "./SettingsHome";
@@ -51,6 +51,7 @@ export function SettingsDialog() {
   const bodies = useRef(new Map<Section, HTMLDivElement>());
   const search = useRef<HTMLInputElement>(null);
   const jump = useRef<string | null>(null);
+  const themeSearch = useRef<ThemeSearch>(null);
   const keep = useRef<HTMLButtonElement>(null);
   const actions = useRef<HTMLDivElement>(null);
   const feedback = useRef<HTMLParagraphElement>(null);
@@ -325,6 +326,8 @@ export function SettingsDialog() {
         sessions={clients.sessions}
         active={shown}
         importFocus={importFocus}
+        initialTarget={settings.themeTarget}
+        deferSearch={themeSearch}
       >
         {(suspended, target) => <ThemeImport themes={clients.themes} openVsx={clients.openVsx} library={clients.library} active={shown && !suspended} target={target} />}
       </ThemeList>
@@ -411,7 +414,7 @@ export function SettingsDialog() {
           input={search}
           fields={fields}
           features={{ overrides: !!m.models?.launchOverrides, themes: !!clients, themeChat: !!clients?.sessions }}
-          onPick={goTo}
+          onPick={(d) => themeSearch.current ? themeSearch.current(d.label, () => goTo(d)) : goTo(d)}
         />
       )}
       <button className="pbtn quiet" type="button" id="settings-close" aria-label="Close" title="Close settings (Esc)" onClick={closeReq}>

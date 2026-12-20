@@ -22,6 +22,7 @@ import type { OpenVsxClient, ThemeClient, ThemeSessionClient } from "../api/them
 import { useBoard, useBoardStore } from "../store/react";
 import { SKIN_WORD, type PrefStorage, type Prefs, type PrefsPatch } from "../theme/prefs";
 import { ThemeLibrary } from "../theme/library";
+import type { PickTarget } from "../theme/picker";
 import { PrefsContext } from "../theme/PrefsContext";
 import { singleKey } from "./keys";
 import { lazyPart, PartGuard } from "./lazy";
@@ -284,9 +285,9 @@ function Shell({ initialPrefs, storage, themes, openVsx, themeSessions, reveal, 
   }, [themesNext, settings.open]);
   const showSettings = settings.show;
   const importThemes = useCallback(
-    (from: HTMLElement | null) => {
+    (from: HTMLElement | null, target: PickTarget) => {
       setThemesOpen(false);
-      showSettings(null, from, "themes");
+      showSettings(null, from, "themes", target);
     },
     [showSettings],
   );

@@ -71,7 +71,7 @@
 .tl-delete { color: var(--red-text); }
 .tl-confirm { display: grid; grid-column: 1 / -1; gap: 6px; justify-items: start; }
 .tl-warn { color: var(--red-text); font-size: 12.5px; line-height: 17px; }
-.tl-variants { display: flex; flex-wrap: wrap; grid-column: 2 / -1; gap: 4px; }
+.tl-variants { display: flex; align-items: center; flex-wrap: wrap; grid-column: 2 / -1; gap: 4px; }
 .tl-variant {
   padding: 2px 8px; border: 1px solid var(--border); border-radius: var(--r-sm); background: transparent;
   color: var(--fg-2); font: 600 12px/18px var(--sans); cursor: pointer;

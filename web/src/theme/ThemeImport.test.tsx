@@ -185,6 +185,67 @@ describe("ThemeImport from a file or paste", () => {
     expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
   });
 
+  async function replaceDark() {
+    const user = userEvent.setup();
+    const { client, picks, saves } = fakeThemes([MINE], { light: "linen", dark: "fjord" });
+    const library = new ThemeLibrary(client);
+    render(<ThemeImport themes={client} library={library} openVsx={fakeOpenVsx([])} active target="dark" painter={fakePainter().painter} />);
+    await waitFor(() => expect(client.list).toHaveBeenCalled());
+    fireEvent.change(screen.getByLabelText("Or paste a theme"), { target: { value: DRACULA } });
+    await user.click(await screen.findByRole("button", { name: "Replace and apply" }));
+    const undo = await screen.findByRole("button", { name: "Undo" });
+    return { user, library, client, picks, saves, undo };
+  }
+
+  it("offers only a guarded file restore after a replacement's mode changes", async () => {
+    const { user, library, picks, saves } = await replaceDark();
+    await act(async () => { await library.pick({ dark: "harbor" }, fakePainter().painter); });
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Restore file" }));
+    expect(await screen.findByText("Restored Dracula.")).toBeVisible();
+    expect(saves[1]).toEqual(["dracula", MINE.file, { version: "v1" }]);
+    expect(picks).toEqual([{ dark: "dracula" }, { dark: "harbor" }]);
+    expect(library.snapshot().active.dark).toBe("harbor");
+  });
+
+  it("drops a superseded import before its delayed stylesheet can publish Undo", async () => {
+    const user = userEvent.setup();
+    const { client } = fakeThemes([], { light: "linen", dark: "fjord" });
+    const library = new ThemeLibrary(client);
+    const { painter } = fakePainter();
+    let finish!: () => void;
+    painter.commit = () => new Promise<void>((resolve) => { finish = resolve; });
+    render(<ThemeImport themes={client} library={library} openVsx={fakeOpenVsx([])} active target="dark" painter={painter} />);
+    await waitFor(() => expect(client.list).toHaveBeenCalled());
+    fireEvent.change(screen.getByLabelText("Or paste a theme"), { target: { value: DRACULA } });
+    await user.click(await screen.findByRole("button", { name: "Save and apply" }));
+    await waitFor(() => expect(library.snapshot().active.dark).toBe("dracula"));
+    await act(async () => {
+      await library.pick({ dark: "harbor" }, fakePainter().painter);
+      await library.pick({ dark: "dracula" }, fakePainter().painter);
+      finish();
+    });
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+    expect(screen.queryByText("Dark theme: Dracula.")).toBeNull();
+  });
+
+  it("checks the assignment again after Undo waits for the file restore", async () => {
+    const { user, library, client, picks, undo } = await replaceDark();
+    const save = client.save.bind(client);
+    let finish!: () => void;
+    vi.mocked(client.save).mockImplementationOnce(async (...args) => {
+      await new Promise<void>((resolve) => { finish = resolve; });
+      return save(...args);
+    });
+    await user.click(undo);
+    await act(async () => {
+      await library.pick({ dark: "harbor" }, fakePainter().painter);
+      finish();
+    });
+    expect(picks).toEqual([{ dark: "dracula" }, { dark: "harbor" }]);
+    expect(library.snapshot().active.dark).toBe("harbor");
+  });
+
   it("uses the restored version when Undo picks a replaced theme in one mode", async () => {
     const user = userEvent.setup();
     const { client } = fakeThemes([MINE, QUAY], { light: QUAY.id, dark: MINE.id });
@@ -198,6 +259,26 @@ describe("ThemeImport from a file or paste", () => {
       [{ dark: MINE.id }, { dracula: "v1" }],
       [{ dark: MINE.id }, { dracula: "v2" }],
     ]);
+  });
+
+  it("keeps a newer assignment reported by the version-guarded file restore", async () => {
+    const { user, library, client, picks, undo } = await replaceDark();
+    await client.pick({ dark: "harbor" });
+    await user.click(undo);
+    expect(library.snapshot().active.dark).toBe("harbor");
+    expect(picks).toEqual([{ dark: "dracula" }, { dark: "harbor" }]);
+  });
+
+  it("tracks intermediate assignments separately for each mode while writes queue", async () => {
+    const { client } = fakeThemes([], { light: "linen", dark: "fjord" });
+    const library = new ThemeLibrary(client);
+    const pick = (choice: ThemeChoice) => library.pick(choice, fakePainter().painter);
+    const [dark, light] = await Promise.all([pick({ dark: "harbor" }), pick({ light: "fjord" })]);
+    expect(dark.isCurrent()).toBe(true);
+    expect(light.isCurrent()).toBe(true);
+    await Promise.all([pick({ dark: "linen" }), pick({ dark: "harbor" })]);
+    expect(dark.isCurrent()).toBe(false);
+    expect(light.isCurrent()).toBe(true);
   });
 
   it("warns when replacing an imported theme would repaint the other mode", async () => {

@@ -5,10 +5,10 @@ import type { OpenVsxSearch } from "../api/generated/OpenVsxSearch";
 import type { ThemeSaved } from "../api/generated/ThemeSaved";
 import type { StoredTheme } from "../api/generated/StoredTheme";
 import { isApiError } from "../api/errors";
-import type { OpenVsxClient, ThemeChoice, ThemeClient, ThemeGuard, ThemeVersions } from "../api/themes";
+import type { OpenVsxClient, ThemeClient, ThemeGuard } from "../api/themes";
 import { FORMAT_WORD, keepBoth, openVsxError, preparePalettes, prepare, problemLine, replaceInto, savedPalette, tooBig, type Candidate, type ImportSource, type Palette } from "./import/flow";
 import type { ImportFormat } from "./import";
-import { errorText, restorable, ThemeLibrary } from "./library";
+import { errorText, restorable, ThemeLibrary, type Undo as ThemeUndo } from "./library";
 import { createPainter, type ThemePainter } from "./paint";
 import { choiceFor, modeOf, ownVersion, pickWord, targetMode, undoFor, type PickTarget } from "./picker";
 import { useOptionalPrefs } from "./PrefsContext";
@@ -31,9 +31,7 @@ type Result =
 
 type Restore = Pick<StoredTheme, "id" | "name" | "file" | "version">;
 
-interface Undo {
-  choice: ThemeChoice | null;
-  versions?: ThemeVersions;
+interface Undo extends ThemeUndo {
   restores: Restore[];
 }
 
@@ -207,7 +205,7 @@ export function ThemeImport({ themes, openVsx, active, target = "both", painter:
         say(`${name} is in your library, but the board could not apply it: ${errorText(e)}`, restores.length ? { choice: null, restores } : null, true);
         return;
       }
-      const undo = { ...undoFor(settled.saved.previous, target, settled.saved.previousVersions), restores };
+      const undo = { ...undoFor(settled.saved.previous, target, settled.saved.previousVersions), isCurrent: settled.isCurrent, restores };
       const word = pickWord(target);
       if (settled.paintError) say(`${word} ${name} is saved, but ${settled.paintError}. Reload the page to see it.`, undo, true);
       else say(`${word}: ${name}.`, undo);
@@ -339,7 +337,7 @@ export function ThemeImport({ themes, openVsx, active, target = "both", painter:
           if (restored) repaint(restored);
           const kept = keptAsIs(changed);
           if (changed.length) void load();
-          if (alive.current) say(`Could not restore ${r.name}: ${errorText(e)}.${kept ? ` ${kept}` : ""}`, { choice: u.choice, versions, restores: u.restores.slice(i) }, true);
+          if (alive.current) say(`Could not restore ${r.name}: ${errorText(e)}.${kept ? ` ${kept}` : ""}`, { ...u, versions, restores: u.restores.slice(i) }, true);
           return;
         }
       }
@@ -354,9 +352,9 @@ export function ThemeImport({ themes, openVsx, active, target = "both", painter:
         return;
       }
       const also = kept ? ` ${kept}` : "";
-      if (!u.choice) {
+      if (!u.choice || u.isCurrent?.() === false) {
         const paintError = restored ? await store.paint(restored, painter) : null;
-        const done = `Restored ${joined(back) || "the theme"}.${also}`;
+        const done = back.length ? `Restored ${joined(back)}.${also}` : "Kept the newer theme selection.";
         if (paintError) say(`${done} ${paintError}. Reload the page to see it.`, null, true);
         else say(done, null, changed.length > 0);
         return;
@@ -364,11 +362,11 @@ export function ThemeImport({ themes, openVsx, active, target = "both", painter:
       painter.hold(null, dark);
       let settled;
       try {
-        settled = await store.pick(u.choice, painter, versions);
+        settled = await store.restoreChoice(u.choice, painter, versions);
       } catch (e) {
         painter.release();
         if (restored) repaint(restored);
-        if (alive.current) say(`Could not restore the previous theme: ${errorText(e)}`, { choice: u.choice, versions, restores: [] }, true);
+        if (alive.current) say(`Could not restore the previous theme: ${errorText(e)}`, { ...u, versions, restores: [] }, true);
         return;
       }
       const done = `${back.length ? `Restored ${joined(back)} and the previous theme.` : "Restored the previous theme."}${also}`;

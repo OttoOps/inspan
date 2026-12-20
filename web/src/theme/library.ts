@@ -9,7 +9,7 @@ import { staleBoard, type ThemeChoice, type ThemeClient, type ThemeGuard, type T
 import { BUILTIN_IDS } from "./builtins";
 import type { EditTarget } from "./editor";
 import { swapSheet, type ThemePainter } from "./paint";
-import { choiceFor, modeOf, ownVersion, pickWord, targetMode, undoFor, versionsOf, type PickTarget, type ThemeEntry } from "./picker";
+import { choiceFor, MODES, modeOf, ownVersion, pickWord, targetMode, undoFor, versionsOf, type PickTarget, type ThemeEntry } from "./picker";
 import { serverTheme } from "./prefs";
 import { checkTheme, resolveTheme } from "./resolve";
 import type { ThemeFile } from "./schema";
@@ -23,6 +23,7 @@ export interface LibraryState {
 
 export interface Undo {
   choice: ThemeChoice | null;
+  isCurrent?: () => boolean;
   versions?: ThemeVersions;
   restore?: { id: string; file: ThemeFile; guard: ThemeGuard };
 }
@@ -36,6 +37,7 @@ export interface Notice {
 export interface Settled {
   saved: ThemePicked;
   paintError: string | null;
+  isCurrent: () => boolean;
 }
 
 export interface Applied extends Notice {
@@ -69,6 +71,8 @@ export class ThemeLibrary {
   private readAgain = false;
   private writes = 0;
   private picks = 0;
+  private observed: ActiveTheme;
+  private readonly changes = { light: 0, dark: 0 };
   private queue: Promise<unknown> = Promise.resolve();
   private inflight = 0;
   private wantRepaint = false;
@@ -91,6 +95,7 @@ export class ThemeLibrary {
     private readonly doc: Document = document,
   ) {
     this.state = { themes: null, active: serverTheme(doc), loadError: "", loaded: 0 };
+    this.observed = this.state.active;
     this.writer = {
       list: (options) => client.list(options),
       pick: (choice, versions) => client.pick(choice, versions),
@@ -126,7 +131,13 @@ export class ThemeLibrary {
     return this.loads;
   }
 
+  private observe(active: ActiveTheme): void {
+    for (const mode of MODES) if (active[mode] !== this.observed[mode]) this.changes[mode]++;
+    this.observed = active;
+  }
+
   private set(patch: Partial<LibraryState>): void {
+    if (patch.active) this.observe(patch.active);
     this.state = { ...this.state, ...patch };
     for (const fn of this.subs) fn();
   }
@@ -332,17 +343,21 @@ export class ThemeLibrary {
           this.pickSeq += 1;
           this.picking -= 1;
         });
+      this.observe(saved.active);
+      const at = { ...this.changes };
+      const modes = MODES.filter((mode) => "theme" in choice || mode in choice);
+      const isCurrent = () => modes.every((mode) => this.changes[mode] === at[mode]);
       if (n !== this.picks) {
         painter.release();
         this.wantRepaint = true;
-        return { saved, paintError: null };
+        return { saved, paintError: null, isCurrent };
       }
       this.setActive(saved.active);
       try {
         await painter.commit(saved.rev, saved.active);
-        return { saved, paintError: null };
+        return { saved, paintError: null, isCurrent };
       } catch (e) {
-        return { saved, paintError: errorText(e) };
+        return { saved, paintError: errorText(e), isCurrent };
       }
     });
   }
@@ -359,6 +374,7 @@ export class ThemeLibrary {
   restore(id: string, file: unknown, guard: ThemeGuard): Promise<ThemeSaved> {
     return this.track(async () => {
       const saved = await this.marked(() => this.client.save(id, file, guard));
+      if (this.marks.get(saved) === this.mark() && !this.picking) this.observe(saved.active);
       this.keep(saved.theme);
       return saved;
     });
@@ -384,8 +400,8 @@ export class ThemeLibrary {
     if (!stay) painter.hold(targetMode(target, dark) === modeOf(dark) && entry.key !== current ? entry.theme : null, dark);
     const word = pickWord(target);
     try {
-      const { saved, paintError } = await this.pick(choiceFor(entry.id, target), painter, versionsOf(entry));
-      const undo = undoFor(saved.previous, target, saved.previousVersions);
+      const { saved, paintError, isCurrent } = await this.pick(choiceFor(entry.id, target), painter, versionsOf(entry));
+      const undo = { ...undoFor(saved.previous, target, saved.previousVersions), isCurrent };
       if (paintError) return { text: `${word} ${entry.name} is saved, but ${paintError}. Reload the page to see it.`, undo, fail: true, ok: true };
       return { text: `${word}: ${entry.name}.`, undo, fail: false, ok: true };
     } catch (e) {
@@ -407,8 +423,8 @@ export class ThemeLibrary {
     painter.hold(targetMode(pick, dark) === modeOf(dark) ? resolveTheme(saved.theme.file as ThemeFile) : null, dark);
     const word = pickWord(pick);
     try {
-      const { saved: picked, paintError } = await this.pick(choiceFor(saved.theme.id, pick), painter, { [saved.theme.id]: saved.theme.version });
-      const undo = { ...undoFor(picked.previous, pick, picked.previousVersions), ...(before ? { restore: before } : {}) };
+      const { saved: picked, paintError, isCurrent } = await this.pick(choiceFor(saved.theme.id, pick), painter, { [saved.theme.id]: saved.theme.version });
+      const undo = { ...undoFor(picked.previous, pick, picked.previousVersions), isCurrent, ...(before ? { restore: before } : {}) };
       if (paintError) return { text: `${word} ${name} is saved, but ${paintError}. Reload the page to see it.${lost}`, undo, fail: true, ok: true };
       return { text: `${word}: ${name}, saved to your themes.${lost}`, undo, fail: false, ok: true };
     } catch (e) {
@@ -427,6 +443,11 @@ export class ThemeLibrary {
     return { text: `Deleted ${file.name}.${lost}`, undo, fail: false };
   }
 
+  restoreChoice(choice: ThemeChoice, painter: ThemePainter, versions?: ThemeVersions): Promise<Settled> {
+    if (this.picking) return Promise.reject(new Error("A theme change is in progress. Try again when it finishes."));
+    return this.pick(choice, painter, versions);
+  }
+
   async undo(action: Undo, painter: ThemePainter, dark: boolean): Promise<Notice> {
     painter.hold(null, dark);
     let restored: ThemeSaved | null = null;
@@ -435,12 +456,17 @@ export class ThemeLibrary {
       if (action.restore) restored = await this.restore(action.restore.id, action.restore.file, action.restore.guard);
       const back = restored;
       if (back && ownVersion(versions, back.theme.id) !== undefined) versions = { ...versions, [back.theme.id]: back.theme.version };
-      const paintError = action.choice ? (await this.pick(action.choice, painter, versions)).paintError : back ? await this.paint(back, painter) : null;
+      const choice = action.isCurrent?.() === false ? null : action.choice;
+      if (!choice && !back) {
+        painter.release();
+        return { text: "Kept the newer theme selection.", undo: null, fail: false };
+      }
+      const paintError = choice ? (await this.restoreChoice(choice, painter, versions)).paintError : back ? await this.paint(back, painter) : null;
       if (paintError) return { text: `The previous theme is saved, but ${paintError}. Reload the page to see it.`, undo: null, fail: true };
-      return { text: "Restored the previous theme.", undo: null, fail: false };
+      return { text: choice || !action.isCurrent ? "Restored the previous theme." : "Restored the previous file. Kept the newer theme selection.", undo: null, fail: false };
     } catch (e) {
       painter.release();
-      const again = restored ? { choice: action.choice, ...(versions ? { versions } : {}) } : action;
+      const again = restored ? { choice: action.choice, isCurrent: action.isCurrent, ...(versions ? { versions } : {}) } : action;
       return { text: `Could not restore the previous theme: ${errorText(e)}`, undo: again, fail: true };
     }
   }

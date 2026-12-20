@@ -95,7 +95,7 @@ export function destinations(fields: readonly SectionField[], features: SearchFe
     for (const [label, selector, keywords] of THEME_LINKS) {
       entries.push({ sec: "themes", label, keywords, selector });
     }
-    for (const { id, name } of BUILTIN_THEMES) {
+    for (const { id, name } of [{ id: null, name: "Default" }, ...BUILTIN_THEMES]) {
       entries.push({ sec: "themes", label: name, group: "Built-in themes", selector: `[data-theme-key="${entryKey(id)}"] summary` });
     }
   }

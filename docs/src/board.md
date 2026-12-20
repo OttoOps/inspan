@@ -1141,6 +1141,7 @@ restores the previous pick for the modes the apply changed, a separate light
 and dark pick included; Tab from
 the Menu button reaches it. **Import a theme…** at the foot of the picker
 opens [Themes](#themes) in Settings with the Open VSX search box focused.
+**Apply to** carries over the modes you selected under **Theme for**.
 **Compact rows**, under [This
 browser](#this-browser) in Settings, switches the rows between comfortable and
 compact.
@@ -2623,7 +2624,9 @@ theme already applies to those modes. **Edit** for a saved theme and
 **Customize** for a built-in open the editor. Check the note beside
 **Save** for which modes will change for everyone. Saving over a theme
 also affects the other mode if it uses that file. Save or Cancel returns
-you to the list. **Export** downloads the theme file where available. Dispatch
+you to the row you opened. If you search Settings during an edit, save or
+cancel to open the result, or choose **Stay here** to keep editing.
+**Export** downloads the theme file where available. Dispatch
 and Workspace have no file. **Delete** removes a saved theme. The service
 refuses to delete a theme the board is using.
 
@@ -2735,7 +2738,10 @@ the board already shows changes the board's colors as soon as it is saved,
 whether or not it is applied after.
 
 **Undo** leaves a new import in the library. After **Replace and apply**,
-Undo also restores the previous file. If someone has changed that file
+Undo also restores the previous file. When the panel sees a newer selection
+for an affected mode, **Restore file** lets you recover the previous file
+without changing the selection. For a new import, that newer selection
+retires Undo. If someone has changed the file
 since the import, the panel tells you and leaves their edits alone. If the
 replace succeeded but applying the theme failed, Undo can still restore
 the file. When switching back to a saved theme, Undo checks its version
