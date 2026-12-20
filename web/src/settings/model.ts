@@ -307,15 +307,20 @@ export class ConfModel {
     return [...this.sections()].flatMap(([sec, items]) => collectFields(sec, items));
   }
 
-  overCap(): Problem[] {
-    return overCap((path) => {
+  flowLimitProblems(): Problem[] {
+    const problems = overCap((path) => {
       const v = this.shown(path);
       return typeof v === "number" && !this.bad.has(pathKey(path)) ? v : null;
     });
+    const mode = this.shown(["flow", "launch"]);
+    if ((mode === "auto" || mode === "ask") && this.shown(["flow", "maxTickets"]) == null && !this.bad.has("flow.maxTickets")) {
+      problems.push({ field: "flow.maxTickets", message: "Set Max open tickets to use this launch mode, or choose Off." });
+    }
+    return problems;
   }
 
   problems(): Problem[] {
-    const local = this.overCap().filter((over) => !this.errors.some((e) => e.field === over.field));
+    const local = this.flowLimitProblems().filter((problem) => !this.errors.some((e) => e.field === problem.field));
     return [...[...this.bad].map(([field, { message }]) => ({ field, message })), ...this.errors, ...local];
   }
 
@@ -717,7 +722,7 @@ export class ConfModel {
   async save(): Promise<void> {
     if (this.bad.size) return this.goTo(this.bad.has("") ? "" : ([...this.bad.keys()][0] as string));
     if (!this.canSave() || !this.draft) return;
-    const [over] = this.overCap();
+    const [over] = this.flowLimitProblems();
     if (over) {
       this.said = "Not saved.";
       this.alert("Not saved. " + over.message);

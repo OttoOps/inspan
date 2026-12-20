@@ -520,6 +520,52 @@ describe("SettingsDialog, this browser", () => {
 });
 
 describe("SettingsDialog navigation", () => {
+  it("previews the launch limits, inheritance and mode before making a change", async () => {
+    const user = userEvent.setup();
+    const { saveSettings } = renderDialog();
+    await openDialog(user);
+    await loaded();
+    await user.click(screen.getByRole("tab", { name: "Flow queue" }));
+    expect(screen.getByText(/The queue is off/)).toBeVisible();
+    const max = screen.getByLabelText("Max open tickets");
+    const mode = screen.getByLabelText("Launch mode");
+    await user.selectOptions(mode, "auto");
+    expect(max).toHaveAttribute("aria-invalid", "true");
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    expect(max).toHaveFocus();
+    expect(saveSettings).not.toHaveBeenCalled();
+    await user.type(max, "2");
+    expect(screen.getByText(/Launch ready issues automatically.*2 Flow tickets, 6 total and 6 execution slots \(from ticket cap\)/)).toBeVisible();
+    await user.type(screen.getByLabelText("Execution slots"), "4");
+    expect(screen.getByText(/2 Flow tickets, 6 total and 4 execution slots\. Changes apply on save/)).toBeVisible();
+    await user.selectOptions(mode, "ask");
+    expect(screen.getByText(/Ask before launching ready issues/)).toBeVisible();
+    await user.selectOptions(mode, "off");
+    expect(screen.getByText(/Keep the queue visible/)).toBeVisible();
+    await user.clear(max);
+    expect(screen.getByText(/The queue is off/)).toBeVisible();
+    expect(saveSettings).not.toHaveBeenCalled();
+  });
+
+  it("offers disabled upstream examples without inserting them in the file", async () => {
+    const user = userEvent.setup();
+    const { saveSettings } = renderDialog();
+    await openDialog(user);
+    await loaded();
+    await user.click(screen.getByRole("tab", { name: "Tools & upstreams" }));
+    const editor = screen.getByLabelText("Upstreams (JSON)");
+    const label = "Example servers (disabled)";
+    await user.click(screen.getByText(label));
+    const servers = JSON.parse(screen.getByLabelText(label).textContent ?? "");
+    expect(servers).toMatchObject([
+      { enabled: false, transport: "http", http: { headers: { Authorization: "Bearer ${env:DOCS_TOKEN}" } } },
+      { enabled: false, transport: "stdio", stdio: { command: "my-mcp-server" } },
+    ]);
+    expect(editor).toHaveValue("[]");
+    expect(screen.getByRole("button", { name: "Save settings" })).toHaveAttribute("aria-disabled", "true");
+    expect(saveSettings).not.toHaveBeenCalled();
+  });
+
   it("switches sections by tab, arrow keys with wrapping, Home and End", async () => {
     const user = userEvent.setup();
     renderDialog();

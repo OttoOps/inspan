@@ -300,9 +300,31 @@ export function flowReposNote(m: ConfModel): string {
   return `Auto-discovering from active T3 projects (no ${FLOW_FORGE.name} remotes found yet).`;
 }
 
+function flowSummary(m: ConfModel, mode: Json | undefined, max: Json | undefined, cap: Json | undefined): string {
+  const active = getAt(m.draft ?? undefined, ["maxActiveWork"]);
+  const values = [max, cap, active].filter((v) => v != null);
+  if (values.some((v) => typeof v !== "number" || !Number.isInteger(v) || v < 1) || m.flowLimitProblems().length ||
+      ["flow.maxTickets", "maxTicketsTotal", "maxActiveWork"].some((k) => m.bad.has(k))) {
+    return "Check the ticket and execution limits before saving.";
+  }
+  if (typeof max !== "number") {
+    return "The queue is off. Set Max open tickets to turn it on. The graph still shows open issues.";
+  }
+  const action = mode === "auto" ? "Launch ready issues automatically."
+    : mode === "ask" ? "Ask before launching ready issues."
+    : mode === "off" ? "Keep the queue visible without launching issues."
+    : "Check the launch mode before saving.";
+  if (typeof cap !== "number") return action;
+  const slots = typeof active === "number" ? active : cap;
+  const limits = `Up to ${max} Flow ticket${max === 1 ? "" : "s"}, ${cap} total and ${slots} execution slot${slots === 1 ? "" : "s"}`;
+  return `${action} ${limits}${active == null ? " (from ticket cap)" : ""}. Changes apply on save.`;
+}
+
 function flow(m: ConfModel): Item[] {
   const sec = "flow";
   const at = (...keys: string[]) => ["flow", ...keys];
+  const max = getAt(m.draft ?? undefined, at("maxTickets"));
+  const preset = typeof max === "number" ? "ask" : "off";
   const cap = m.shown(["maxTicketsTotal"]);
   const shownCap = typeof cap === "number" ? String(cap) : "";
   const slots: Inherit =
@@ -311,30 +333,30 @@ function flow(m: ConfModel): Item[] {
       : { placeholder: shownCap, note: `Unset, so it follows the ticket cap${shownCap ? ` (${shownCap})` : ""}.` };
   return [
     slot(sec, [["flow"]]),
-    meta("Set Max open tickets to turn on the queue. The graph still shows open issues when the queue is off."),
+    meta(flowSummary(m, m.shown(at("launch"), preset), max, cap), "flow-summary"),
     grid(
       select(sec, at("launch"), {
         label: "Launch mode",
-        preset: typeof getAt(m.draft ?? undefined, at("maxTickets")) === "number" ? "ask" : "off",
+        preset,
         options: [
           ["ask", "Ask (raise launch card)"],
           ["auto", "Auto (launch automatically)"],
           ["off", "Off (no launches)"],
         ],
-        help: "Ask raises a card before each launch. Auto launches without asking. Both need at least one open ticket slot.",
+        help: "Ask shows a launch card. Members of a Flow run still launch automatically in Ask mode.",
       }),
       num(sec, at("maxTickets"), {
         label: "Max open tickets",
         unit: "tickets",
         min: 1,
         placeholder: "Off",
-        help: "How many Flow tickets can run at once. Leave blank to turn the queue off. Set a limit to default to Ask.",
+        help: "Limits open Flow tickets. To disable the queue, choose Off and clear this limit.",
       }),
       num(sec, ["maxTicketsTotal"], {
         label: "Ticket cap",
         unit: "tickets",
         min: 1,
-        help: "Counts every open ticket on the board, including manual launches. New launches stop at this cap.",
+        help: "Includes manual launches. Epic watchers don’t count.",
       }),
       num(sec, ["maxActiveWork"], {
         label: "Execution slots",
@@ -479,7 +501,13 @@ function upstreams(): Item[] {
         label: "Upstreams (JSON)",
         restart: true,
         empty: [],
-        help: "A list of MCP servers. A stdio upstream is a command the service runs. Write a secret as ${env:NAME} or ${file:path}.",
+        help: "A list of MCP servers. A stdio server runs a command on the host. Reference secrets with ${env:NAME} or ${file:path}.",
+      }, {
+        label: "Example servers (disabled)",
+        value: (): Json => [
+          { name: "docs", enabled: false, transport: "http", http: { url: "https://example.com/mcp", headers: { Authorization: "Bearer ${env:DOCS_TOKEN}" } } },
+          { name: "local_docs", enabled: false, transport: "stdio", stdio: { command: "my-mcp-server" } },
+        ],
       }),
     ),
   ];
