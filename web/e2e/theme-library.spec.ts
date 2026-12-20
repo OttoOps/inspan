@@ -288,22 +288,29 @@ test("keeps a pending search until the user finishes a theme edit", async ({ pag
   expect(themes.saves).toEqual([]);
 });
 
-for (const [query, key, collapse] of [
-  ["Default", "default", true],
-  ["Linen", "theme:linen", true],
-  ["Linen", "theme:linen", false],
+for (const [query, selector, collapse] of [
+  ["Default", '[data-theme-key="default"] summary', true],
+  ["Linen", '[data-theme-key="theme:linen"] summary', true],
+  ["Linen", '[data-theme-key="theme:linen"] summary', false],
+  ["From a file", ".ti-file-head", true],
 ] as const) {
   test(`keeps ${query} and Undo in view during a save with Your themes ${collapse ? "closed" : "open"}`, async ({ page, isMobile }) => {
+    const short = query === "From a file";
+    const name = short ? "W".repeat(48) : "Quay Dusk";
+    if (short) {
+      await page.setViewportSize(isMobile ? { width: 320, height: 360 } : { width: 1024, height: 390 });
+      await page.route(/\/api\/settings$/, (route) => route.fulfill({ status: 500, json: { error: "The settings file could not be read." } }));
+    }
     await openBoard(page, null);
     const dlg = await openThemesTab(page, isMobile, "Your themes");
     await dlg.getByRole("button", { name: "Edit Quay Night" }).click();
     const editor = dlg.getByRole("dialog", { name: "Edit Quay Night" });
-    await editor.getByRole("textbox", { name: "Name" }).fill("Quay Dusk");
+    await editor.getByRole("textbox", { name: "Name" }).fill(name);
     const search = dlg.getByRole("combobox", { name: "Search settings" });
     await search.fill("fjord");
     await search.press("Enter");
     await expect(editor.getByText("Save or cancel this edit to open Fjord.")).toBeVisible();
-    const result = row(dlg, key).locator("summary");
+    const result = dlg.locator(selector);
     let release!: () => void;
     const pending = new Promise<void>((resolve) => { release = resolve; });
     await page.route(/\/api\/board\/theme$/, async (route) => {
@@ -317,12 +324,14 @@ for (const [query, key, collapse] of [
       await search.fill(query);
       await search.press("Enter");
       await expect(result).toBeFocused();
+      await expect(result).toBeInViewport({ ratio: 1 });
     } finally {
       release();
     }
     const undo = dlg.getByRole("button", { name: "Undo" });
     await expect(undo).toBeInViewport({ ratio: 1 });
-    await expect(dlg.getByText("Theme: Quay Dusk, saved to your themes.")).toBeInViewport({ ratio: 1 });
+    await expect(dlg.getByText(`Theme: ${name}, saved to your themes.`)).toBeInViewport({ ratio: 1 });
+    if (short) await expect(dlg.getByRole("button", { name: "Try again" })).toBeInViewport({ ratio: 1 });
     await expect(result).toBeFocused();
     await expect(result).toBeInViewport({ ratio: 1 });
     await undo.click();

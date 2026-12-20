@@ -146,6 +146,7 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
   }, [editing]);
 
   const noticeRow = notice?.row;
+  const detached = !!noticeRow && noticeRow === detachedRow;
   useLayoutEffect(() => {
     const box = root.current;
     if (!box || !noticeRow) return;
@@ -162,6 +163,12 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
     box.addEventListener("toggle", place, true);
     return () => box.removeEventListener("toggle", place, true);
   }, [noticeRow, notice?.seq, opened, stored, destination]);
+
+  useLayoutEffect(() => {
+    if (!shown || !detached || !feedbackHost) return;
+    const focus = document.activeElement;
+    if (focus && root.current?.contains(focus)) focus.scrollIntoView?.({ block: "nearest" });
+  }, [shown, detached, feedbackHost, notice]);
 
   useLayoutEffect(() => {
     if (!destination) return;
@@ -576,7 +583,6 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
   const mine = entries.filter((e) => e.group === "library");
   const listed = groupPacks(mine);
   const builtins = entries.filter((e) => e.group !== "library");
-  const detached = noticeRow && noticeRow === detachedRow;
   const feedbackRow = detached ? undefined : noticeRow;
   const feedback = (row?: string) => notice && feedbackRow === row && <ThemeNotice notice={notice} busy={busy} onUndo={undo} />;
   const mineHead = `${uid}-mine`;
