@@ -51,9 +51,11 @@ host's own. If it cannot read the host's login, it answers 503, which refuses
 nothing, so the caller can try again. With `board.remote.allowUsers` also
 empty, the board's own check needs that login first and answers 401. The
 workflow routes sit behind the same limit because a workflow slot names the
-skills that every worker runs. A page served to a remote request shows the full Settings dialog only after
-its own `GET /api/settings` answers 200; until then, and on a refusal, it
-shows the model pickers and the browser-only display choices. The routes enforce the limit. A save also
+skills that every worker runs. A remote page shows the full Settings dialog
+only after its own `GET /api/settings` answers 200. Until then, and on a
+refusal, it shows the model pickers, This browser and Themes. Model and
+theme choices are shared across the board. Changes under This browser
+apply only in that browser. The routes enforce the limit. A save also
 needs the CSRF token, and the service logs each remote save at info level with
 the login and the dotted paths of the keys it changed, never their values.
 
@@ -62,11 +64,11 @@ the config directly, including the commands the host runs and who may reach
 the board. Keep `settingsUsers` to accounts you would trust with a shell on
 the host.
 
-The `/api/models` routes still answer an authenticated remote board. They
-write only the ticket and ask model keys, and an ask save applies no other
-change that waits in the file. `/api/models/repos/<role>` and
-`/api/models/projects/<role>` write the user workflow config, so they follow
-the Settings access rules.
+An authenticated remote board can use `/api/models` to read and change the
+Ticket, Worker and Ask defaults. Ticket and Worker write the user workflow
+config. An Ask save applies no other change that waits in `config.json`.
+The repository and project overrides at `/api/models/repos/<role>` and
+`/api/models/projects/<role>` follow the full Settings access rules.
 
 `GET /api/settings` returns the file as written, so an `${env:..}` or
 `${file:..}` reference stays unresolved and a credential written literally

@@ -88,9 +88,9 @@ export function ModelPickers({ focus, opened = 0, askHeld, onAskSaving, onAskSav
           label="Jump to launch settings"
           links={[
             ...(!compact ? [
-              ["Ticket", '[data-picker="ticket"] h3'],
-              ["Worker", '[data-picker="worker"] h3'],
-              ["Ask", '[data-picker="ask"] h3'],
+              ["Ticket", '[data-picker="ticket"] h4'],
+              ["Worker", '[data-picker="worker"] h4'],
+              ["Ask", '[data-picker="ask"] h4'],
             ] as const : []),
             ...(full ? [["Launch permissions", '[data-conf="board.runtimeMode"]'] as const] : [["This browser", "#settings-browser-h"] as const, ["Themes", "#settings-themes-h"] as const]),
           ]}
@@ -251,7 +251,7 @@ function PickerSection({ slot, compact, data, revealOverrides, focus, opened, he
     <div className="md-editor">
       {!compact && (
         <div className="md-sec-h">
-          <h3 id={id("h")} tabIndex={-1}>{p.title}</h3>
+          <h4 id={id("h")} tabIndex={-1}>{p.title}</h4>
           <p className="meta">{PURPOSE[slot]}</p>
         </div>
       )}

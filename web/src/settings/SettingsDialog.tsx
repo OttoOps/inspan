@@ -384,6 +384,8 @@ export function SettingsDialog() {
       <>
         {head}
         <div id="settings-models">
+          <h3>Launch models</h3>
+          <p className="meta">These defaults apply to everyone on the board. Save each model separately.</p>
           <div ref={hostFor(pickerHome)} />
           <section
             className="conf-panel"
@@ -569,7 +571,7 @@ export function SettingsDialog() {
         ? createPortal(
             <ModelPickers
               full={full}
-              focus={full || settings.section === "themes" ? picker : (picker ?? "ticket")}
+              focus={full || compact || settings.section === "themes" ? picker : (picker ?? "ticket")}
               opened={opens}
               askHeld={askHeld}
               onAskSaving={() => m.askSaving()}

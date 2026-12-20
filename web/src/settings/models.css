@@ -1,7 +1,7 @@
 .md-sec { display: grid; gap: var(--sp-sm); padding: var(--sp-md) 0; border-top: 1px solid var(--border); }
 .md-sec:first-of-type { border-top: 0; padding-top: 0; }
 .md-sec-h { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-sm); flex-wrap: wrap; }
-.md-sec-h h3 { font-size: 14px; line-height: 20px; font-weight: 600; }
+.settings-dlg .md-sec-h h4 { margin: 0; font-size: 16px; line-height: 20px; font-weight: 600; scroll-margin-top: var(--sp-lg); }
 .md-sec .meta { color: var(--fg-2); font-size: 13px; line-height: 18px; }
 .md-sec code.mono { font-family: var(--mono); font-size: 12px; }
 .md-cur { font-size: 12px; line-height: 16px; color: var(--fg-2); overflow-wrap: anywhere; }
@@ -59,7 +59,6 @@
 .md-fold .md-editor { padding-top: var(--sp-xs); }
 .md-editor { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: var(--sp-md); padding: var(--sp-lg) 0; }
 .md-editor > .md-sec-h { display: grid; gap: 2px; }
-.md-editor h3 { scroll-margin-top: var(--sp-lg); }
 .md-editor > .md-msg:empty { position: absolute; }
 .md-editor .md-acts { justify-content: flex-end; }
 .md-editor .md-cur { flex: 1 1 220px; }

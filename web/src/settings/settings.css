@@ -7,9 +7,11 @@
 .settings-dlg[open] { display: flex; flex-direction: column; }
 .settings-dlg::backdrop { background: rgb(6 9 14 / 0.55); }
 @media (min-width: 700px) {
-  .settings-dlg.models-only { width: min(520px, calc(100vw - 24px)); height: auto; max-height: calc(100dvh - 32px); }
+  .settings-dlg.models-only { width: min(780px, calc(100vw - 32px)); height: auto; max-height: calc(100dvh - 32px); }
 }
 #settings-models { flex: 1; min-height: 0; overflow-y: auto; padding: var(--sp-lg); container-type: inline-size; }
+#settings-models > h3 { font-size: 16px; line-height: 20px; font-weight: 600; }
+#settings-models > .meta { margin: var(--sp-xs) 0 var(--sp-sm); }
 #settings-models .conf-panel { padding-top: var(--sp-lg); border-top: 1px solid var(--border); }
 #settings-models .conf-panel + .conf-panel { margin-top: var(--sp-xl); }
 
