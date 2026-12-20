@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.115.0](https://github.com/OttoOps/inspan/compare/v0.114.0...v0.115.0) - 2026-12-20
+
+### Added
+
+- give Glance initiatives one scannable row each
+
+### Fixed
+
+- *(board)* wait for loose fix worktree readiness
+- *(board)* keep next Needs you card in view
+- keep Glance facts and ask numbers whole
+
 ## [0.114.0](https://github.com/OttoOps/inspan/compare/v0.113.0...v0.114.0) - 2026-12-19
 
 ### Added
