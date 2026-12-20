@@ -130,12 +130,12 @@ export function GlanceMovement({ held }: { held: boolean }) {
     frame.current = null;
   }
   const was = open && held && m.state !== "unknown" ? frame.current : null;
+  if (was) for (const e of m.events) last.current.set(moveKey(e), e);
   const slots = keepSlots(m.events, was, moveKey, last.current);
   const placed = new Set(slots.map((x) => x.key));
   const arrived = m.events.map(moveKey).filter((k) => !placed.has(k));
   frame.current = open ? slots.map((x) => x.key) : null;
   if (!was) last.current = new Map(m.events.map((e) => [moveKey(e), e]));
-  const latest = new Map(m.events.map((e) => [moveKey(e), e]));
   const goneOf = (e: HistoryEvent): Gone => (Date.parse(e.observedAt) < m.from ? "hour" : "listed");
   const partial = m.gaps.length > 0 || m.offline !== null;
   const say = moveSay(m);
@@ -181,7 +181,7 @@ export function GlanceMovement({ held }: { held: boolean }) {
           {slots.length ? (
             <ol className="mv-list" aria-label="Changes in the last hour">
               {slots.map(({ key, x, gone }) => (
-                <Row key={key} e={latest.get(key) ?? x} links={links} gone={gone ? goneOf(x) : null} />
+                <Row key={key} e={x} links={links} gone={gone ? goneOf(x) : null} />
               ))}
             </ol>
           ) : null}

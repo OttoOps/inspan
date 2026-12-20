@@ -54,4 +54,5 @@
 
 @container pane (max-width: 520px) {
   .mv-at { display: none; }
+  .mv-head[aria-expanded="true"] { min-height: 44px; }
 }

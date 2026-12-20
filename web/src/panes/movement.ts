@@ -180,7 +180,7 @@ export function useMovement(): { movement: Movement | null; links: Links } {
   const settled = useBoard((s) => s.board?.settled);
   const links = useMemo(() => threadLinks(tree && settled ? { tree, settled } : null), [tree, settled]);
   const filter = useBoardFilter();
-  const offline = useBoard((s) => (s.board && s.connection !== "live" ? (s.boardAt ?? s.offlineSince) : null));
+  const offline = useBoard((s) => (s.board && s.connection !== "live" ? (s.offlineSince ?? s.boardAt) : null));
   const kept = useRef<DispatchHistory | null>(null);
   const history = raw === undefined ? null : fresher(kept.current, raw);
   kept.current = history;

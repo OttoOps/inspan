@@ -862,18 +862,22 @@ test("an arriving event holds the open list, its focus and the pane's scroll, th
   await expect(moveRows(page).first().getByRole("link")).toBeFocused();
 });
 
-test("a partial hour with a held arrival keeps its whole summary in view at 400 px", async ({ page }) => {
+test("a partial hour with a held arrival keeps its whole summary in view, and its rows in place, at 400 px", async ({ page }) => {
   const cards = [snoozed(0)];
   const partial = { recordedSince: minsAgo(30), gaps: [{ kind: "recording", since: minsAgo(30) }] };
-  const known = [started(42, 12), merged(7, 20, ["th-41"])];
+  const known = [started(42, 12), started(43, 20, "gadgets")];
   const { emit } = await openEfforts(page, cards, { width: 1280, height: 800, state: effortBoard(cards, efforts().tree, hour(known, partial)) });
   await slot(page, "initiatives", 400);
   await moveHead(page).click();
-  await moveRows(page).first().getByRole("link").focus();
-  await emit(effortBoard(cards, efforts().tree, hour([started(43, 1, "gadgets"), ...known], partial)));
+  const link = moveRows(page).first().getByRole("link");
+  await link.focus();
+  const box = await link.boundingBox();
+  await emit(effortBoard(cards, efforts().tree, hour([merged(7, 1, ["th-41"]), ...known], partial)));
   const more = moves(page).getByRole("button", { name: "Show 1 new in Last hour" });
   await expect(more).toBeVisible();
   await expect(moveHead(page)).toHaveText(/^▸Last hour · 1 PR merged · 2 tickets started\s· partial\s· as of \d\d:\d\d$/);
+  await expect(link).toBeFocused();
+  expect(await link.boundingBox()).toEqual(box);
   const whole = await moves(page).evaluate((el) => {
     const say = el.querySelector<HTMLElement>(".mv-say")!;
     const box = say.getBoundingClientRect();
