@@ -74,6 +74,18 @@ async function reopen(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe("Settings across opens and access changes", () => {
+  it("moves focus to a search hit when the workflow finishes loading", async () => {
+    const user = userEvent.setup();
+    let grant!: (v: JsonValue) => void;
+    const get = vi.fn(() => new Promise<JsonValue>((r) => (grant = r)));
+    setup({ workflow: get });
+    await user.click(screen.getByRole("button", { name: "Open settings" }));
+    await user.type(screen.getByRole("combobox", { name: "Search settings" }), "delivery{Enter}");
+    expect(get).toHaveBeenCalledTimes(1);
+    await act(async () => grant(workflow("code-review")));
+    await waitFor(() => expect(within(region("Delivery")).getByRole("heading", { name: "Delivery" })).toHaveFocus());
+  });
+
   it("keeps a model picker edit when a remote owner's access check lands", async () => {
     const user = userEvent.setup();
     let grant!: (v: SettingsView) => void;

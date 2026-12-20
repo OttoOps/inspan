@@ -181,7 +181,7 @@ function ReviewerModels({ off, s, models, write, edit, save, clear }: { off: boo
   return (
     <div className="wf-sub" id={off ? "wf-sec-reviewer-repo" : "wf-sec-reviewer"} role="group" aria-labelledby={off ? "wf-reviewer-repo-h" : "wf-reviewer-h"}>
       {off ? <RepoOnlyHead slot="reviewer" /> : <>
-      <h4 id="wf-reviewer-h">{WF_TITLES.reviewer}</h4>
+      <h4 tabIndex={-1} id="wf-reviewer-h">{WF_TITLES.reviewer}</h4>
       <p className="wf-meta">{WF_HELP.reviewer}</p>
       <p className="wf-meta" id="wf-reviewer-default">
         <DefaultText entry={entry} />
@@ -264,7 +264,7 @@ function ReviewArgsFields({ a, disabled, set, idp = "wf" }: { a: ReviewArgsDraft
 function RepoOnlyHead({ slot }: { slot: "reviewer" | "reviewArgs" }) {
   return (
     <>
-      <h4 id={`wf-${slot}-repo-h`}>{`${WF_TITLES[slot]} per repository`}</h4>
+      <h4 tabIndex={-1} id={`wf-${slot}-repo-h`}>{`${WF_TITLES[slot]} per repository`}</h4>
       <p className="wf-meta">Review is off in the user config, so this setting applies only where a repository turns review on.</p>
       <p className="wf-meta">{WF_HELP[slot]}</p>
     </>
@@ -281,7 +281,7 @@ function ReviewArgs({ off, s, models, write, edit, save, clear }: { off: boolean
   return (
     <div className="wf-sub" id={off ? "wf-sec-reviewArgs-repo" : "wf-sec-reviewArgs"} role="group" aria-labelledby={off ? "wf-reviewArgs-repo-h" : "wf-reviewArgs-h"}>
       {off ? <RepoOnlyHead slot="reviewArgs" /> : <>
-      <h4 id="wf-reviewArgs-h">{WF_TITLES.reviewArgs}</h4>
+      <h4 tabIndex={-1} id="wf-reviewArgs-h">{WF_TITLES.reviewArgs}</h4>
       <p className="wf-meta">{WF_HELP.reviewArgs}</p>
       {noSkill ? (
         <p className="wf-meta" id="wf-reviewArgs-noskill">
@@ -751,7 +751,7 @@ function Section({ slot, s, models, write, edit, save, clear, children }: { slot
   return (
     <section className="wf-sec" id={`wf-sec-${slot}`} aria-labelledby={`wf-${slot}-h`}>
       <div className="wf-sec-h">
-        <h3 id={`wf-${slot}-h`}>{WF_TITLES[slot]}</h3>
+        <h3 tabIndex={-1} id={`wf-${slot}-h`}>{WF_TITLES[slot]}</h3>
         <span className="wf-curs">
           <span className="wf-cur" id={`wf-${slot}-cur`}>
             {currentLine(s.data, slot)}
@@ -1042,11 +1042,11 @@ export function WorkflowSlots({
   return (
     <div className="wf-box" id="settings-workflow">
       <p className="wf-meta">
-        {"Writes the user layer of "}
+        {"Each change saves separately to "}
         <code className="mono" id="wf-path">
           {d ? d.configPath : "the Inspan workflow config"}
         </code>
-        . Each section saves on its own; Save settings below does not include them. Changes apply to the next role that looks the slot up.
+        . Roles pick up saved changes the next time they check their settings.
       </p>
       {errs.length ? (
         <p className="wf-msg" data-tone="bad" id="wf-load-err">

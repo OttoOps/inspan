@@ -3,12 +3,16 @@ import { createPortal } from "react-dom";
 import type { ModelSlot } from "../api/board";
 import { useBoard, useBoardStore } from "../store/react";
 import { collectFields } from "./sections";
-import { CONF_POOL_POLL_MS, CONF_SECTIONS, errorWords, getAt, paintProblems, problemLine, SECTION_IDS, type Section } from "./conf";
+import { CONF_POOL_POLL_MS, CONF_SECTIONS, getAt, paintProblems, problemLine, type Section } from "./conf";
 import { FieldErrors } from "./fields";
 import { useOptionalPrefs } from "../theme/PrefsContext";
 import { ThemeImport } from "../theme/ThemeImport";
 import { ThemeList } from "../theme/ThemeList";
 import { BrowserPrefs } from "./BrowserPrefs";
+import { Icon } from "../layout/icons";
+import { SettingsNav } from "./SettingsNav";
+import { SettingsSearch } from "./SettingsSearch";
+import { PANEL_TITLES, type Destination } from "./search";
 import { Items } from "./items";
 import { ConfModel, type SettingsModels } from "./model";
 import { ModelPickers } from "./ModelPickers";
@@ -18,13 +22,6 @@ import { TypesafeKey } from "./TypesafeKey";
 import { Unridden } from "./Unridden";
 import { WorkflowSlots } from "./WorkflowSlots";
 import "./settings.css";
-
-const NAV_KEYS: Readonly<Record<string, (i: number, n: number) => number>> = {
-  ArrowDown: (i) => i + 1,
-  ArrowUp: (i) => i - 1,
-  Home: () => 0,
-  End: (_, n) => n - 1,
-};
 
 function hostFor(holder: HTMLElement) {
   return (el: HTMLElement | null) => {
@@ -44,8 +41,8 @@ export function SettingsDialog() {
   const dialog = useRef<HTMLDialogElement>(null);
   const panels = useRef<HTMLDivElement>(null);
   const bodies = useRef(new Map<Section, HTMLDivElement>());
-  const tabs = useRef(new Map<Section, HTMLButtonElement>());
-  const pick = useRef<HTMLSelectElement>(null);
+  const search = useRef<HTMLInputElement>(null);
+  const jump = useRef<string | null>(null);
   const keep = useRef<HTMLButtonElement>(null);
   const notesBox = useRef<HTMLDivElement>(null);
   const notesFocus = useRef(false);
@@ -111,7 +108,13 @@ export function SettingsDialog() {
     if (settings.open) setOpens((n) => n + 1);
   }
 
-  const focusNav = () => (isPhone() ? pick.current : tabs.current.get(m.tab))?.focus();
+  const focusNav = () => dialog.current?.querySelector<HTMLElement>(isPhone() ? "#settings-section" : `#conf-tab-${m.tab}`)?.focus();
+
+  const goTo = (d: Destination) => {
+    if (d.field !== undefined) return m.goTo(d.field);
+    jump.current = d.selector ?? ".conf-title";
+    m.showSection(d.sec);
+  };
 
   useLayoutEffect(() => {
     const d = dialog.current;
@@ -152,6 +155,35 @@ export function SettingsDialog() {
     if (document.activeElement === el) refocus.current = null;
   });
 
+  const scrollSeq = m.scrollSeq;
+  useLayoutEffect(() => {
+    const box = panels.current;
+    if (!box || !settings.open) return;
+    box.scrollTop = 0;
+    const selector = jump.current;
+    jump.current = null;
+    if (!selector) return;
+    const root = box.querySelector<HTMLElement>(`#conf-panel-${m.tab}`);
+    const heading = root?.querySelector<HTMLElement>(".conf-title");
+    if (!root || !heading) return;
+    const focusTarget = () => {
+      const el = root.querySelector<HTMLElement>(selector);
+      if (!el) return false;
+      el.focus({ preventScroll: true });
+      if (document.activeElement !== el) return false;
+      el.scrollIntoView?.({ block: "center" });
+      return true;
+    };
+    if (focusTarget()) return;
+    heading.focus();
+    if (m.tab !== "workflow" || root.querySelector(".wf-sec, #wf-load-err")) return;
+    const observer = new MutationObserver(() => {
+      if (document.activeElement !== heading || focusTarget() || root.querySelector(".wf-sec, #wf-load-err")) observer.disconnect();
+    });
+    observer.observe(root, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [scrollSeq, settings.open, m]);
+
   useLayoutEffect(() => {
     const req = m.focusReq;
     if (!req || !settings.open) return;
@@ -164,12 +196,11 @@ export function SettingsDialog() {
     );
     if (el?.classList.contains("conf-checks")) el = el.querySelector("input") ?? el;
     el?.focus();
+    if (req.uid && el) {
+      if (document.activeElement === el) el.scrollIntoView?.({ block: "center" });
+      else focusNav();
+    }
   });
-
-  const scrollSeq = m.scrollSeq;
-  useLayoutEffect(() => {
-    if (panels.current) panels.current.scrollTop = 0;
-  }, [scrollSeq]);
 
   const alertSeq = m.alertSeq;
   useEffect(() => {
@@ -280,20 +311,18 @@ export function SettingsDialog() {
   });
 
   const onKeyDown = (e: ReactKeyboardEvent<HTMLDialogElement>) => {
-    if (e.key !== "Escape" || e.nativeEvent.isComposing) return;
+    if (e.nativeEvent.isComposing || e.defaultPrevented) return;
+    if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey && search.current &&
+        e.target instanceof HTMLElement && !e.target.matches("input, select, textarea, [contenteditable]")) {
+      e.preventDefault();
+      e.stopPropagation();
+      search.current.focus();
+      return;
+    }
+    if (e.key !== "Escape") return;
     e.preventDefault();
     e.stopPropagation();
     closeReq();
-  };
-
-  const onTabKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
-    const step = NAV_KEYS[e.key];
-    if (!step) return;
-    e.preventDefault();
-    const n = SECTION_IDS.length;
-    const next = SECTION_IDS[(step(SECTION_IDS.indexOf(m.tab), n) + n) % n] as Section;
-    m.showSection(next);
-    tabs.current.get(next)?.focus();
   };
 
   const save = () => {
@@ -302,6 +331,8 @@ export function SettingsDialog() {
     void m.save();
   };
 
+  const sections = open && full ? m.sections() : new Map<Section, never[]>();
+  const fields = [...sections].flatMap(([sec, items]) => collectFields(sec, items));
   const head = (
     <div className="conf-head">
       <div>
@@ -312,8 +343,9 @@ export function SettingsDialog() {
           </p>
         ) : null}
       </div>
-      <button className="pbtn quiet" type="button" id="settings-close" onClick={closeReq}>
-        Close
+      {full && <SettingsSearch input={search} fields={fields} overrides={!!m.models?.launchOverrides} onPick={goTo} />}
+      <button className="pbtn quiet" type="button" id="settings-close" aria-label="Close" title="Close settings (Esc)" onClick={closeReq}>
+        <Icon name="dismiss" />
       </button>
     </div>
   );
@@ -347,11 +379,11 @@ export function SettingsDialog() {
       </>
     );
   } else if (open) {
-    const sections = m.sections();
-    const fields = [...sections].flatMap(([sec, items]) => collectFields(sec, items));
     const painted = paintProblems(fields, m.problems(), m.bad);
     const dirty = m.dirty();
     const tab = m.tab;
+    const independent = tab === "browser" || tab === "themes" || tab === "workflow" || tab === "launches";
+    const showActions = !independent || dirty || m.busy || m.canSave();
     body = (
       <FieldErrors.Provider value={painted.errors}>
         {head}
@@ -389,47 +421,14 @@ export function SettingsDialog() {
           ))}
         </div>
         <div className="conf-main">
-          <div className="conf-nav">
-            <select ref={pick} id="settings-section" aria-label="Settings section" value={tab} onChange={(e) => m.showSection(e.target.value as Section)}>
-              {CONF_SECTIONS.map(([sec, label]) => {
-                const words = errorWords(painted.counts.get(sec) ?? 0);
-                return (
-                  <option key={sec} value={sec}>
-                    {words ? `${label} (${words})` : label}
-                  </option>
-                );
-              })}
-            </select>
-            <div className="conf-tabs" id="settings-tabs" role="tablist" aria-label="Settings sections" aria-orientation="vertical" onKeyDown={onTabKey}>
-              {CONF_SECTIONS.map(([sec, label]) => (
-                <button
-                  key={sec}
-                  ref={(el) => {
-                    if (el) tabs.current.set(sec, el);
-                    else tabs.current.delete(sec);
-                  }}
-                  className="conf-tab"
-                  type="button"
-                  role="tab"
-                  id={`conf-tab-${sec}`}
-                  aria-controls={`conf-panel-${sec}`}
-                  aria-selected={sec === tab}
-                  tabIndex={sec === tab ? 0 : -1}
-                  onClick={() => m.showSection(sec)}
-                >
-                  <span>{label}</span>
-                  <span className="conf-flag">{errorWords(painted.counts.get(sec) ?? 0)}</span>
-                </button>
-              ))}
-            </div>
-          </div>
+          <SettingsNav tab={tab} counts={painted.counts} modified={m.modifiedSections(fields)} onSelect={(sec) => m.showSection(sec)} />
           <div className="conf-panels" id="settings-panels" ref={panels} tabIndex={m.locked(tab) ? 0 : undefined}>
-            {CONF_SECTIONS.map(([sec, label]) => (
+            {CONF_SECTIONS.map(([sec]) => (
               <section key={sec} className="conf-panel" id={`conf-panel-${sec}`} role="tabpanel" aria-labelledby={`conf-tab-${sec}`} hidden={sec !== tab}>
-                <h3>{label}</h3>
+                <h3 className="conf-title" tabIndex={-1}>{PANEL_TITLES[sec]}</h3>
                 {sec === "launches" ? (
                   <>
-                    <p className="meta">The ticket, worker and ask models save on their own, with their own Save buttons.</p>
+                    <p className="meta">Save each model separately. New choices apply on the next launch or question.</p>
                     <p className="meta" id="settings-ask-hold" hidden={!askHeld}>
                       Save or discard your other changes before you save the ask model.
                     </p>
@@ -462,7 +461,7 @@ export function SettingsDialog() {
             ))}
           </div>
         </div>
-        <div className="conf-foot">
+        <div className={showActions || confirming || m.status() ? "conf-foot" : "sr"}>
           <p className={"conf-said" + (m.bad.size ? " bad" : "")} id="settings-status" role="status">
             {m.status()}
           </p>
@@ -494,7 +493,7 @@ export function SettingsDialog() {
               Discard and close
             </button>
           </div>
-          <div className="conf-acts" id="settings-acts" hidden={confirming}>
+          <div className="conf-acts" id="settings-acts" hidden={confirming || !showActions}>
             <button
               className="pbtn quiet"
               type="button"

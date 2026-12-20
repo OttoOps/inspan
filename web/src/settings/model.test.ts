@@ -56,6 +56,18 @@ describe("ConfModel edits", () => {
     expect(m.status()).toBe("Unsaved changes. Needs a restart after you save: maxConcurrentRuns, board.remote.");
   });
 
+  it("tracks edited sections even when a new board object spans multiple panels", () => {
+    const { m } = model();
+    m.set(["board", "runtimeMode"], "auto");
+    expect(m.modifiedSections(m.fields())).toEqual(new Set(["launches"]));
+    m.set(["board", "feed"], 123);
+    m.set(["harness"], "t3");
+    expect(m.modifiedSections(m.fields())).toEqual(new Set(["launches", "board", "json"]));
+    expect(m.status()).toContain("Needs a restart after you save: harness.");
+    m.resetDraft();
+    expect(m.modifiedSections(m.fields())).toEqual(new Set());
+  });
+
   it("holds a field that isn't a number until it is fixed", () => {
     const { m } = model();
     m.markBad(["board", "feed"], NOT_NUMBER);
