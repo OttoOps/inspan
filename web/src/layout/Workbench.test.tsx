@@ -537,6 +537,29 @@ describe("Edit Layout", () => {
     expect(old.layouts.saveBucket).not.toHaveBeenCalled();
   });
 
+  it("puts PRs in progress behind Issues in progress in a Glance layout saved before the tabs with Initiatives off, and leaves Needs you in front", async () => {
+    const user = userEvent.setup();
+    const first = renderWorkbench({ editing: true });
+    await user.selectOptions(screen.getByLabelText("Presets"), "Glance");
+    for (const name of ["Initiatives", "PRs in progress"]) await user.click(toggles().getByRole("button", { name }));
+    await waitFor(() => expect(vi.mocked(first.layouts.saveBucket).mock.lastCall?.[1]).toMatchObject({ layout: { inspan: { hidden: ["initiatives", "prs"] } } }));
+    type Node = { type: string; data: Node[] | { id: string; views: string[] } };
+    const chosen = vi.mocked(first.layouts.saveBucket).mock.lastCall?.[1].layout as { inspan: Record<string, unknown>; grid: { root: Node } };
+    first.unmount();
+    const groupOf = (node: Node, view: string): string | undefined =>
+      Array.isArray(node.data) ? node.data.map((n) => groupOf(n, view)).find(Boolean) : node.data.views.includes(view) ? node.data.id : undefined;
+    const needs = groupOf(chosen.grid.root, "needs");
+    expect(needs).toBeTruthy();
+    const { rev: _rev, ...legacy } = chosen.inspan;
+
+    const old = renderWorkbench({ layouts: { list: vi.fn(async () => boardLayouts({ buckets: [{ bucket: "desktop", active: "glance", layout: { ...chosen, activeGroup: needs, inspan: legacy } as never, updatedAt: null }] })) } });
+    await old.emit();
+    await waitFor(() => expect(screen.getAllByRole("tab").map((t) => t.getAttribute("aria-label"))).toEqual(["Issues in progress", "PRs in progress"]));
+    expect(screen.getByRole("tab", { name: "Issues in progress" })).toHaveAttribute("aria-selected", "true");
+    expect(pane("needs")).toBeInTheDocument();
+    expect(pane("issues")).toBeInTheDocument();
+  });
+
   it.each([
     ["browser storage", () => memoryStorage()],
     ["no browser storage", () => null],

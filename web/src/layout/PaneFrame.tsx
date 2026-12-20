@@ -99,7 +99,10 @@ export function PaneFrame({ spec, panel }: { spec: PaneSpec; panel: DockviewPane
   const trackInner = (e: UIEvent<HTMLDivElement>) => {
     const el = e.target;
     if (!(el instanceof HTMLElement) || el === e.currentTarget || !el.matches(KEEP_SCROLL)) return;
-    if (tracked(el, controller.scrollOf(innerKey(el)))) controller.keepScroll(innerKey(el), el.scrollTop);
+    if (!tracked(el, controller.scrollOf(innerKey(el)))) return;
+    controller.keepScroll(innerKey(el), el.scrollTop);
+    scrollTop.current = e.currentTarget.scrollTop;
+    controller.keepScroll(spec.id, e.currentTarget.scrollTop);
   };
 
   useLayoutEffect(() => {
