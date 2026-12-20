@@ -56,6 +56,36 @@ work needs no T3 Code server. On Linux and macOS, the GitHub App tests also need
 T3's 74 tools. At runtime the catalog comes live from `tools/list`, refreshed
 every 10 minutes and cached in the store for when T3 is down.
 
+### Board browser checks
+
+Playwright runs the built board in Chromium against fixture responses.
+Use it for what a person can see or do, including focus, scrolling, layout
+and the order of live updates. Rust tests check the API fixtures and the
+generated TypeScript bindings. A passing browser case alone cannot verify a
+change to a Rust handler.
+
+Run these commands in `web/` after `npm ci` and installing Chromium as in
+the contribution guide.
+
+```sh
+npm run e2e:check-shards
+npm run e2e
+npm run e2e -- --shard=1/4
+```
+
+The first command compares the full Playwright list with all four shards.
+It checks names and projects, including cases that skip one viewport at
+runtime. Each shard gets every fourth case so one runner does not get all
+the slow desktop cases in a file. To collect an extra report, use
+`--add-reporter=json`. `--reporter` replaces the configured reporters,
+including the one that assigns cases to shards.
+
+When a test changes a title, keep the original row's timestamp so sorting
+does not change too. When a reply waits for Undo, wait for the board to
+show the pending reply, advance the page clock and check when the request
+leaves the browser. Layout, font metrics and CSS animations still need a
+real rendering pass. The short undo windows exercise the real clock too.
+
 ### Fault rules
 
 `FakeT3` and `FakeGitHub` fail or hold calls by rule. A rule names an op, an
