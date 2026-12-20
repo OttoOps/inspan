@@ -95,7 +95,7 @@
   .nc-item[data-arrive] > .nc { animation: none; background-color: var(--flash); }
   .nc-asked-sum .ico, .nc-ask-head .ico { transition: none; }
 }
-.nc-gone {
+.nc-gone, .nc-clear {
   display: flex; flex-wrap: wrap; align-content: center; align-items: center; gap: 6px 10px;
   box-sizing: border-box; min-width: 0; overflow: hidden; margin: 0; padding: 14px 16px;
   border: 1px dashed var(--border); border-radius: var(--r-md);
