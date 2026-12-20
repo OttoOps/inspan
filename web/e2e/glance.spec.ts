@@ -949,3 +949,177 @@ for (const theme of ["dark", "light"] as const) {
     await page.screenshot({ scale: "css", path: info.outputPath("glance-last-hour-unknown.png") });
   });
 }
+
+test.describe("initiative details from a Glance row", () => {
+  const drawer = (page: Page) => page.getByRole("dialog");
+  const lane5 = (id: string, wake: number, text: string, over: Record<string, unknown> = {}) =>
+    ask(193, { id, token: `tok-${id}`, snoozedUntil: later(wake), text: `${text}\n\n- "yes": goes ahead\n- "no": leaves it`, options: ["yes", "no"], ...over });
+
+  test("Enter opens a row's details in place with each snooze apart and Needs you in view, and Escape leaves the board as it was", async ({ page }) => {
+    const due = ask(8, { label: "widgets#20", ticket: "th-20" });
+    const s5a = lane5("s5a", 60, "Turn on the export flag?", { readyWhen: "after the release" });
+    const s5b = lane5("s5b", 120, "Ship the docs change?");
+    const { emit } = await openEfforts(page, [due, s5a, s5b], { height: 760 });
+
+    const tile = tiles(page).first();
+    await tile.getByRole("button", { name: "Reply in your own words to c8 widgets#20" }).focus();
+    await page.keyboard.press("Enter");
+    await tile.getByRole("textbox", { name: "Reply to c8 widgets#20" }).fill("hold until Friday");
+    const more = line(page).getByRole("button", { name: "2 snoozed" });
+    await more.click();
+    await expect(more).toHaveAttribute("aria-expanded", "true");
+    await away(page);
+
+    const row = effort(page, "track:lane-5");
+    const body = ini(page).locator(".pane-body");
+    await row.scrollIntoViewIfNeeded();
+    const top = await body.evaluate((el) => el.scrollTop);
+    expect(top).toBeGreaterThan(0);
+    await row.evaluate((el) => {
+      el.tabIndex = -1;
+      el.focus({ preventScroll: true });
+    });
+    await page.keyboard.press("Enter");
+
+    const d = drawer(page);
+    await expect(d.getByRole("heading", { level: 2 })).toHaveText("Lane 05");
+    await expect(row).toHaveAttribute("data-inspected", "true");
+    await expect(d.getByRole("button", { name: "Go to Needs you, 1 card" })).toBeVisible();
+    const asks = d.getByRole("region", { name: /^Needs you/ });
+    await expect(asks.getByRole("heading", { level: 3 })).toHaveText("Needs you2 snoozed");
+    const items = asks.locator("[data-ask-item]");
+    await expect(items).toHaveCount(2);
+    await expect(items.nth(0)).toContainText("Turn on the export flag?");
+    await expect(items.nth(0)).toContainText(/Snoozed, wakes in 1h 0m, at \S+ · ready when after the release/);
+    await expect(items.nth(1)).toContainText("Ship the docs change?");
+    await expect(items.nth(1)).toContainText(/Snoozed, wakes in 2h 0m/);
+    const tix = d.getByRole("region", { name: /Open tickets/ });
+    await expect(tix.locator("li")).toHaveCount(1);
+    await expect(tix.locator("li").first()).toContainText("widgets#205");
+
+    await emit(effortBoard([due, ask(9, { label: "widgets#41", ticket: "th-41" }), s5a, s5b]));
+    await expect(d.getByRole("button", { name: "Go to Needs you, 2 cards" })).toBeVisible();
+    await expect(d.getByRole("heading", { level: 2 })).toHaveText("Lane 05");
+    await expect(d.getByRole("heading", { level: 2 })).toBeFocused();
+
+    await page.keyboard.press("Escape");
+    await expect(drawer(page)).toHaveCount(0);
+    await expect(row.locator(".ini-go")).toBeFocused();
+    await expect(row).not.toHaveAttribute("data-inspected");
+    expect(await body.evaluate((el) => el.scrollTop)).toBe(top);
+    await expect(more).toHaveAttribute("aria-expanded", "true");
+    await expect(pane(page, "needs").locator('article.nc[data-card="c8"]').getByRole("textbox", { name: "Reply to c8 widgets#20" })).toHaveValue("hold until Friday");
+
+    await page.keyboard.press("Enter");
+    await drawer(page).locator('[data-ask-item="s5b"]').getByRole("button", { name: "Go to card s5b widgets#205 in Needs you" }).click();
+    await expect(drawer(page)).toHaveCount(0);
+    const snz = pane(page, "needs").locator(".nc-snz").filter({ has: page.getByText("Ship the docs change?") });
+    await expect(snz).toBeFocused();
+  });
+
+  test.describe("on a touch screen", () => {
+    test.use({ hasTouch: true });
+
+    test("a tap opens a row's details, its stop and the filter stay, and Close returns to the row", async ({ page }) => {
+      await openEfforts(page, [snoozed(0)]);
+      const box = await searchBox(page);
+      await box.fill("Search reindex");
+      await expect(ini(page).locator("tbody tr[data-init]")).toHaveCount(1);
+      await away(page);
+      const row = effort(page, "run-2");
+      await row.locator(".ini-g-name").tap();
+      const d = drawer(page);
+      await expect(d.getByRole("heading", { level: 2 })).toHaveText("Search reindex");
+      await expect(d.locator('[data-needs="quiet"]')).toHaveText("Nothing due");
+      const inv = d.getByRole("region", { name: /Needs investigation/ });
+      await expect(inv).toContainText("Worker failed 1h");
+      await expect(inv).toContainText("widgets#50 PR 1/2");
+      await d.getByRole("button", { name: "Close details" }).tap();
+      await expect(drawer(page)).toHaveCount(0);
+      await expect(row.locator(".ini-go")).toBeFocused();
+      await expect(box).toHaveValue("Search reindex");
+      await expect(ini(page).locator("tbody tr[data-init]")).toHaveCount(1);
+    });
+  });
+
+  test("two repos with the same issue number keep their own tickets, pull requests and asks", async ({ page }) => {
+    const gadget = work(12, {
+      thread: "th-g12",
+      label: "gadgets#12",
+      issue: "acme/gadgets#12",
+      repo: "acme/gadgets",
+      title: "Gadgets ticket 12",
+      status: "running",
+      workers: [running(912)],
+      pr: { url: "https://github.com/acme/gadgets/pull/81", number: 81, state: "open", verdict: "open" },
+    });
+    const widget = work(12, { status: "running", workers: [running(12)], pr: { url: "https://github.com/acme/widgets/pull/81", number: 81, state: "open", verdict: "open" } });
+    const { tree, rollups } = efforts();
+    const both = rollups.map((r) => (r.id === "run-1" ? { ...r, threads: ["th-12", "th-g12"] } : r));
+    const cards = [
+      ask(0, { label: "widgets#12", ticket: "th-12" }),
+      ask(0, { id: "g0", token: "tok-g0", label: "gadgets#12", ticket: "th-g12", repo: "acme/gadgets", text: 'Merge https://github.com/acme/gadgets/pull/81 at e5f6a7b?\nChecks are green.\n\n- "merge": lands PR #81 on main\n- "hold": leaves it open' }),
+    ];
+    const state = effortBoard(cards, [widget, gadget, ...tree.slice(1)]);
+    await openEfforts(page, cards, { state, flow: effortFlow(both) });
+    const row = effort(page, "run-1");
+    await row.locator(".ini-g-name").click();
+    const d = drawer(page);
+    await expect(d.getByRole("heading", { level: 2 })).toHaveText("Sync engine v2");
+    const asks = d.getByRole("region", { name: /^Needs you/ });
+    await expect(asks.locator("[data-ask-item]")).toHaveCount(2);
+    await expect(asks.locator('[data-ask-item="c0"] .insp-zk')).toHaveText("widgets#12");
+    await expect(asks.locator('[data-ask-item="g0"] .insp-zk')).toHaveText("gadgets#12");
+    const tix = d.getByRole("region", { name: /Open tickets/ });
+    await expect(tix.locator(".insp-zk")).toHaveText(["widgets#12", "gadgets#12"]);
+    const prs = d.getByRole("region", { name: /PR chain/ });
+    await expect(prs.getByRole("link", { name: "PR widgets#81" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/81");
+    await expect(prs.getByRole("link", { name: "PR gadgets#81" })).toHaveAttribute("href", "https://github.com/acme/gadgets/pull/81");
+
+    await tix.getByRole("button", { name: /^gadgets#12/ }).click();
+    await expect(d.getByRole("heading", { level: 2 })).toHaveText("Gadgets ticket 12");
+    await d.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button", { name: "Sync engine v2" }).click();
+    await d.locator('[data-ask-item="g0"]').getByRole("button", { name: "Go to card g0 gadgets#12 in Needs you" }).click();
+    await expect(drawer(page)).toHaveCount(0);
+    await expect(pane(page, "needs").locator('article.nc[data-card="g0"]')).toBeFocused();
+  });
+
+  test("a ticket that leaves stays in place and refuses, and once the whole row leaves Escape lands on its neighbour", async ({ page }) => {
+    const { emit, flow } = await openEfforts(page, [snoozed(0)]);
+    const rows = ini(page).locator("tbody tr[data-init]");
+    const order = await rows.evaluateAll((els) => els.map((el) => (el as HTMLElement).dataset.init ?? ""));
+    const next = order[order.indexOf("run-1") + 1] ?? "";
+    expect(next).not.toBe("");
+    const row = effort(page, "run-1");
+    await row.locator(".ini-g-name").click();
+    await page.mouse.move(2, 2);
+    const d = drawer(page);
+    await expect(d.getByRole("heading", { level: 2 })).toHaveText("Sync engine v2");
+    const tix = d.getByRole("region", { name: /Open tickets/ });
+    await expect(tix.locator(".insp-zk")).toHaveText(["widgets#12", "widgets#13"]);
+
+    const { tree, rollups } = efforts();
+    const left = tree.filter((t) => (t as { thread: string }).thread !== "th-13");
+    flow.now = effortFlow(rollups.map((r) => (r.id === "run-1" ? { ...r, threads: ["th-12"] } : r)));
+    await emit(effortBoard([snoozed(0)], left));
+    const gone = tix.locator("li[data-gone]");
+    await expect(gone).toHaveCount(1);
+    await expect(gone).toContainText("widgets#13 left the board.");
+    await expect(tix.locator(".insp-zk")).toHaveText(["widgets#12", "widgets#13"]);
+    const refused = gone.getByRole("button", { name: /widgets#13/ });
+    await expect(refused).toHaveAttribute("aria-disabled", "true");
+    await refused.focus();
+    await page.keyboard.press("Enter");
+    await expect(d.getByRole("heading", { level: 2 })).toHaveText("Sync engine v2");
+    await expect(page.locator('p.sr[role="status"]').filter({ hasText: "widgets#13 left the board." })).toHaveCount(1);
+
+    flow.now = effortFlow(rollups.filter((r) => r.id !== "run-1"));
+    await emit(effortBoard([snoozed(0)], left.filter((t) => (t as { thread: string }).thread !== "th-12")));
+    await expect(d).toHaveAttribute("data-gone", "");
+    await expect(d).toContainText("This initiative has no open tickets now.");
+    await expect(effort(page, "run-1")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(drawer(page)).toHaveCount(0);
+    await expect(effort(page, next).locator(".ini-go")).toBeFocused();
+  });
+});
