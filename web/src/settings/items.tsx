@@ -1,5 +1,6 @@
 import type { ConfModel } from "./model";
 import { Effective, Field, Slot } from "./fields";
+import { SectionLinks } from "./SectionLinks";
 import { AddMember, Members, NewPool, PoolCard, PoolsHead, RenameForm, Live } from "./pools";
 import type { Item } from "./sections";
 
@@ -26,15 +27,21 @@ function ItemView({ m, it }: { m: ConfModel; it: Item }) {
       return <Field m={m} f={it.f} />;
     case "slot":
       return <Slot uid={it.uid} />;
-    case "meta":
+    case "meta": {
+      const link = it.link;
       return (
-        <p className="meta" data-part={it.part}>
-          {it.text}
-        </p>
+        <>
+          <p className="meta" data-part={it.part}>
+            {it.text}
+            {link && <> <button className="linkish" type="button" onClick={() => m.goTo(link.field)}>{link.label}</button></>}
+          </p>
+          {it.part === "local" && <SectionLinks label="Local setup" links={[["Manage local model", ".ud h3"]]} />}
+        </>
       );
+    }
     case "grid":
       return (
-        <div className="conf-grid">
+        <div className={m.tab === "pools" ? "conf-grid" : "conf-rows"}>
           <Items m={m} items={it.items} />
         </div>
       );

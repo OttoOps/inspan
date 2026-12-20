@@ -259,7 +259,7 @@ export function Unridden({ active, local, pollMs = 1000 }: UnriddenProps) {
     return (
       <section className="md-sec ud" aria-labelledby={`${id}-h`}>
         <div className="md-sec-h">
-          <h3 id={`${id}-h`}>Local model (Unridden)</h3>
+          <h3 tabIndex={-1} id={`${id}-h`}>Local model (Unridden)</h3>
           <span className={line.tone === "bad" ? "md-cur bad" : "md-cur"} id="unridden-state" role="status">
             {line.text}
           </span>
@@ -293,7 +293,7 @@ export function Unridden({ active, local, pollMs = 1000 }: UnriddenProps) {
   return (
     <section className="md-sec ud" aria-labelledby={`${id}-h`}>
       <div className="md-sec-h">
-        <h3 id={`${id}-h`}>Local model (Unridden)</h3>
+        <h3 tabIndex={-1} id={`${id}-h`}>Local model (Unridden)</h3>
         <span className={headline.tone === "bad" ? "md-cur bad" : headline.tone === "good" ? "md-cur good" : "md-cur"} id="unridden-state" role="status">
           {headline.text}
         </span>

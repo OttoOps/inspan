@@ -11,6 +11,7 @@ const ICONS: Record<Section, IconName> = {
   board: "overview",
   browser: "rail",
   themes: "palette",
+  access: "shield",
   flow: "queue",
   workflow: "graph",
   links: "discuss",

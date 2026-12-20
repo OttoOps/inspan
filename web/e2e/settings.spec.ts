@@ -467,6 +467,7 @@ async function serveOverrides(page: Page) {
     const gone = saved.get("project:gone:ticket");
     if (gone) targets.push(target("project", "gone", { missing: true, label: "gone (not a T3 project)", ticket: role(defaults.ticket, gone) }));
     targets.push(repo, target("repo", "other/widgets"), target("repo", "gitlab.example/acme/widgets"));
+    for (const t of targets) t.overridden = t.ticket.saved || t.worker.saved || (t.kind === "repo" && !!t.ticket.checkedIn);
     return {
       ...MODELS, ...defaults, projects, modelsRev: rev, modelsSession: session,
       repoOverrides: targets.slice(0, 2).map((t) => ({ ...t.ticket.effective, projectId: t.key, title: t.title, repo: t.repo })),
@@ -510,7 +511,7 @@ test("refreshes a profile-only reserve warning while editing a project", async (
   await page.goto("./");
   await fromMenu(page, "Settings");
   const dialog = page.getByRole("dialog", { name: "Settings" });
-  await dialog.getByText("Repository and project overrides (1)").click();
+  await dialog.getByText("Repository and project overrides").click();
   await dialog.getByRole("button", { name: /^widgets Project/ }).click();
   const profile = dialog.getByText(/Profile docs/);
   const effort = dialog.getByRole("group", { name: "Ticket", exact: true }).getByLabel("Effort");
@@ -548,7 +549,7 @@ test("edits launch defaults by origin and project and updates both badges live",
   }
   await badges("gpt-5 · low", "provider default");
   await edit();
-  await expect(summary).toContainText("(7)");
+  await expect(summary).toContainText("3 of 7 configured");
   await expect(row(/^acme\/widgets Repository/)).toContainText("Preview for Widgets (acme/widgets) · main");
   await expect(row(/^other\/widgets/)).toBeVisible();
   await expect(row(/^gitlab.example\/acme\/widgets/)).toBeVisible();
@@ -631,7 +632,7 @@ test("clears a missing project and retries a stale edit without replacing the dr
   await expect(dlg.getByText(/Retired model unavailable/)).toBeVisible();
   await expect(dlg.getByText("Save ticket", { exact: true })).toHaveCount(0);
   await dlg.getByText("Clear ticket").click();
-  await expect(summary).toContainText("(6)");
+  await expect(summary).toContainText("2 of 6 configured");
   await dlg.getByRole("button", { name: /· next/ }).click();
   const ticket = dlg.getByRole("group", { name: "Ticket", exact: true });
   await ticket.getByLabel("Effort").selectOption("high");

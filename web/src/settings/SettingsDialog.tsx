@@ -368,11 +368,11 @@ export function SettingsDialog() {
               if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) browserFocus.current = null;
             }}
           >
-            <h3 id="settings-browser-h">This browser</h3>
+            <h3 id="settings-browser-h" tabIndex={-1}>This browser</h3>
             <BrowserPrefs onThemes={toThemes} />
           </section>
           <section className="conf-panel" aria-labelledby="settings-themes-h">
-            <h3 id="settings-themes-h">Themes</h3>
+            <h3 id="settings-themes-h" tabIndex={-1}>Themes</h3>
             {themesPanel(true)}
           </section>
         </div>
@@ -429,15 +429,18 @@ export function SettingsDialog() {
                 {sec === "launches" ? (
                   <>
                     <p className="meta">Save each model separately. New choices apply on the next launch or question.</p>
-                    <p className="meta" id="settings-ask-hold" hidden={!askHeld}>
-                      Save or discard your other changes before you save the ask model.
-                    </p>
                     <div id="settings-pickers" ref={hostFor(pickerHome)} />
                   </>
                 ) : null}
                 {sec === "workflow" ? <div ref={hostFor(flowHome)} /> : null}
                 {sec === "browser" ? <BrowserPrefs onThemes={toThemes} /> : null}
                 {sec === "themes" ? themesPanel(tab === "themes") : null}
+                {sec === "typesafe" && sec === tab ? (
+                  <>
+                    <p className="meta">TypeSafe answers questions without starting a thread. Each question’s content leaves this machine and may incur charges.</p>
+                    <TypesafeKey active={open} held={askHeld} revision={m.revision} onSaving={() => m.askSaving("Saving the TypeSafe key.")} onSaved={() => m.askSaved()} />
+                  </>
+                ) : null}
                 <div
                   key={m.builds[sec]}
                   className="conf-body"
@@ -454,9 +457,6 @@ export function SettingsDialog() {
                   )}
                 </div>
                 {sec === "decisions" && sec === tab ? <Unridden active={open} local={getAt(m.draft ?? undefined, ["decisions", "provider"]) === "unridden"} /> : null}
-                {sec === "typesafe" && sec === tab ? (
-                  <TypesafeKey active={open} held={askHeld} revision={m.revision} onSaving={() => m.askSaving("Saving the TypeSafe key.")} onSaved={() => m.askSaved()} />
-                ) : null}
               </section>
             ))}
           </div>

@@ -27,6 +27,7 @@ export interface Option {
 interface FieldOpts {
   label: string;
   help?: string;
+  more?: { label: string; text: string };
   unit?: string;
   restart?: boolean;
   reset?: boolean;
@@ -98,7 +99,7 @@ export type FieldSpec =
 export type Item =
   | { t: "field"; f: FieldSpec }
   | { t: "slot"; uid: string; keys: string[] }
-  | { t: "meta"; text: string; part?: string }
+  | { t: "meta"; text: string; part?: string; link?: { label: string; field: string } }
   | { t: "grid"; items: Item[] }
   | { t: "group"; head?: string; items: Item[] }
   | { t: "named"; label: string; items: Item[] }
@@ -156,7 +157,7 @@ function launches(m: ConfModel): Item[] {
     grid(
       select(sec, ["board", "runtimeMode"], {
         label: "Runtime mode",
-        help: "The mode of the threads that ticket launches and asks start.",
+        help: "Sets permissions for new Ticket and Ask threads. Apply with Save settings.",
         options: [
           ["full-access", "Full access"],
           ["auto", "Auto"],
@@ -172,17 +173,17 @@ function launches(m: ConfModel): Item[] {
 function board(): Item[] {
   const sec = "board";
   const n = (key: string, o: NumberOpts) => num(sec, ["board", key], o);
-  const remote = (key: string) => ["board", "remote", key];
   return [
     slot(sec, [["board"]]),
     grid(
-      n("feed", { label: "Activity feed", unit: "entries", min: 0, help: "Entries kept on the page." }),
-      n("settleAfterHours", { label: "Settle after", unit: "hours", min: 0, help: "0 turns auto-settle off." }),
-      n("undoSecs", { label: "Undo window", unit: "seconds", min: 1, max: 60, help: "How long a reply or dismiss waits before it is sent." }),
-      n("reconcileActiveMinutes", { label: "PR check, merge queued", unit: "minutes", min: 1, help: "From 1 to the idle interval below." }),
-      n("reconcileIdleMinutes", { label: "PR check, idle", unit: "minutes", min: 0, help: "0 turns the checks off." }),
-      n("askPollSecs", { label: "Ask poll", unit: "seconds", min: 0, help: "How often an open ask is checked. 0 runs as 1." }),
-      n("askTimeoutMinutes", { label: "Ask timeout", unit: "minutes", min: 0, help: "How long an ask may run." }),
+      select(sec, ["board", "layout"], {
+        label: "Default layout",
+        options: [
+          ["dispatch", "Dispatch"],
+          ["workspace", "Workspace"],
+        ],
+        help: "Applies on the next page load to browsers set to Board default. Change your own layout in This browser.",
+      }),
       select(sec, ["board", "openLinks"], {
         label: "Open thread links in",
         options: [
@@ -190,48 +191,67 @@ function board(): Item[] {
           ["tab", "New tab"],
         ],
       }),
-      select(sec, ["board", "layout"], {
-        label: "Default layout",
+      n("undoSecs", { label: "Undo window", unit: "seconds", min: 1, max: 60, help: "Wait this long before sending a reply or dismissal. Choose 1 to 60 seconds." }),
+      n("feed", { label: "Activity feed", unit: "entries", min: 0, help: "How many recent entries to keep on the page." }),
+      n("settleAfterHours", { label: "Settle after", unit: "hours", min: 0, help: "Move finished tickets and closed questions to Settled. Set to 0 to keep them in view." }),
+    ),
+    group(
+      "Pull request checks",
+      grid(
+        n("reconcileActiveMinutes", { label: "PR check, merge queued", unit: "minutes", min: 1, help: "Check at least as often as when idle. Minimum 1 minute." }),
+        n("reconcileIdleMinutes", { label: "PR check, idle", unit: "minutes", min: 0, help: "Set to 0 to turn off checks." }),
+      ),
+    ),
+    group(
+      "Ask",
+      grid(
+        n("askPollSecs", { label: "Ask poll", unit: "seconds", min: 0, help: "How often to check an open question. The shortest interval is 1 second." }),
+        n("askTimeoutMinutes", { label: "Ask timeout", unit: "minutes", min: 0, help: "How long a question can run." }),
+      ),
+    ),
+  ];
+}
+
+function access(m: ConfModel): Item[] {
+  const sec = "access";
+  const remote = (key: string) => ["board", "remote", key];
+  const tailscale = m.shown(remote("mode"), "off") === "tailscale";
+  return [
+    slot(sec, [["board", "remote"]]),
+    meta("Restart Inspan after saving to apply access changes. Until then, anyone you remove still has access.", "restart"),
+    grid(
+      select(sec, remote("mode"), {
+        label: "Remote access mode",
+        preset: "off",
         options: [
-          ["dispatch", "Dispatch"],
-          ["workspace", "Workspace"],
+          ["off", "Off"],
+          ["pairing", "Pairing"],
+          ["tailscale", "Tailscale"],
         ],
-        help: "A browser opens in this layout when its own Layout, under This browser, is Board default. A browser already open takes a change when it next loads the board.",
+        help: "Pair a device with this board or allow specific Tailscale logins. Only Tailscale supports remote access to all settings.",
+      }),
+      text(sec, remote("origin"), {
+        label: "Board origin",
+        placeholder: "https://board.example.com",
+        help: "Enter an HTTPS origin without a path. Required when remote access is on.",
       }),
     ),
     group(
-      "Remote board",
-      meta("Who can reach the board from another device. A change here, revoking a login included, waits for a restart. The full Settings dialog opens remotely only in Tailscale mode, for the logins below. Every other remote board gets the model pickers and This browser."),
-      slot(sec, [["board", "remote"]]),
+      "Tailscale permissions",
+      meta(tailscale
+        ? "Only allowed logins with full access can edit service settings. Other remote users get launch models, browser preferences and themes."
+        : "These permissions only apply in Tailscale mode. You can save them now for later."),
       grid(
-        select(sec, remote("mode"), {
-          label: "Mode",
-          restart: true,
-          preset: "off",
-          options: [
-            ["off", "Off"],
-            ["pairing", "Pairing"],
-            ["tailscale", "Tailscale"],
-          ],
-        }),
-        text(sec, remote("origin"), {
-          label: "Origin",
-          restart: true,
-          placeholder: "https://board.example.com",
-          help: "An https origin with no path. Required unless the mode is Off.",
-        }),
         lines(sec, remote("allowUsers"), {
           label: "Allowed Tailscale logins",
-          restart: true,
           preset: [],
-          help: "One per line. Empty allows only this host's login.",
+          help: "Who can open the board. Enter one login per line. An empty list allows only this host’s login.",
         }),
-        toggle(sec, remote("requirePairing"), { label: "Also require pairing", restart: true, preset: false, help: "Applies in Tailscale mode." }),
+        toggle(sec, remote("requirePairing"), { label: "Also require pairing", preset: false, help: "Ask allowed Tailscale users to pair each device." }),
         lines(sec, remote("settingsUsers"), {
-          label: "Tailscale logins that can open the full Settings",
-          restart: true,
+          label: "Full settings access",
           preset: [],
-          help: "One per line, each also allowed above. Empty allows only this host's login. Applies in Tailscale mode.",
+          help: "Enter one allowed Tailscale login per line. An empty list limits full Settings to this host’s login.",
         }),
       ),
     ),
@@ -274,7 +294,7 @@ function flow(m: ConfModel): Item[] {
       : { placeholder: shownCap, note: `Unset, so it follows the ticket cap${shownCap ? ` (${shownCap})` : ""}.` };
   return [
     slot(sec, [["flow"]]),
-    meta("The Graph tab reads open issues from active T3 projects with no flow block. Set Max open tickets to enable the flow queue and automatic launches. Changes apply on save with no restart."),
+    meta("Set Max open tickets to turn on the queue. The graph still shows open issues when the queue is off."),
     grid(
       select(sec, at("launch"), {
         label: "Launch mode",
@@ -284,26 +304,27 @@ function flow(m: ConfModel): Item[] {
           ["auto", "Auto (launch automatically)"],
           ["off", "Off (no launches)"],
         ],
-        help: "Ask and Auto need Max open tickets of at least 1. Defaults to Ask when Max open tickets is set, otherwise Off.",
+        help: "Ask raises a card before each launch. Auto launches without asking. Both need at least one open ticket slot.",
       }),
       num(sec, at("maxTickets"), {
         label: "Max open tickets",
         unit: "tickets",
         min: 1,
         placeholder: "Off",
-        help: "Enables the flow queue and caps open flow tickets at once (1 or more), never above the execution slots or the ticket cap. Leave blank to keep the queue off.",
+        help: "How many Flow tickets can run at once. Leave blank to turn the queue off. Set a limit to default to Ask.",
       }),
       num(sec, ["maxTicketsTotal"], {
         label: "Ticket cap",
         unit: "tickets",
         min: 1,
-        help: "The most tickets open on the board at once, from every launch, flow or not (1 or more). A launch at the cap is refused.",
+        help: "Counts every open ticket on the board, including manual launches. New launches stop at this cap.",
       }),
       num(sec, ["maxActiveWork"], {
         label: "Execution slots",
         unit: "slots",
         min: 1,
-        help: "How much open work the flow runs at once: a ticket takes one slot per unpaused worker, launching ones included (at least one), and a paused ticket or an epic watcher none. From Max open tickets up to the ticket cap.",
+        help: "Limit parallel work. Choose a value between Max open tickets and Ticket cap.",
+        more: { label: "How slots are counted", text: "Each active ticket uses at least one slot, then one per unpaused worker including those still launching. Paused tickets and epic watchers use none." },
         inherit: slots,
       }),
       toggle(sec, at("serializeFileConflicts"), {
@@ -333,7 +354,7 @@ function flow(m: ConfModel): Item[] {
           label: "Exclude repositories",
           preset: [],
           placeholder: "owner/repo",
-          help: "One owner/name per line. Removed from covered repositories; wins over discovery, explicit and include lists.",
+          help: "One owner/name per line. Exclusions take priority over discovery and both lists above.",
         }),
       ),
     ),
@@ -379,14 +400,19 @@ function links(m: ConfModel): Item[] {
   return [
     slot(sec, [["link"]]),
     grid(
-      n(["link", "down"], { label: "Down", unit: "minutes", min: 1, help: "Idle time before a nudge. 1 or more." }),
-      n(["link", "miss"], { label: "Miss", unit: "nudges", min: 1, help: "Unanswered nudges before an escalation. 1 or more." }),
-      n(["link", "stall"], { label: "Stall", unit: "minutes", min: 1, help: "Busy time with nothing sent before the parent hears of it. More than Down." }),
-      n(["bodyCap"], { label: "Wake body cap", unit: "characters", min: 0, help: "Characters of a wake sent inline." }),
-      n(["replyCap"], { label: "Reply body cap", unit: "characters", min: 0, help: "Characters of a reply sent inline." }),
-      n(["digestLines"], { label: "Digest", unit: "lines", min: 0, help: "Note lines that ride on the next wake." }),
+      n(["link", "down"], { label: "Nudge after", unit: "minutes", min: 1, help: "How long a thread can sit idle before it gets a nudge." }),
+      n(["link", "miss"], { label: "Escalate after", unit: "nudges", min: 1, help: "How many unanswered nudges trigger an escalation." }),
+      n(["link", "stall"], { label: "Report a stall after", unit: "minutes", min: 1, help: "Notify the parent when a busy thread sends nothing this long. Must exceed the nudge interval." }),
     ),
-    checks(sec, ["wake"], { label: "Kinds that wake the receiver", options: CONF_WAKE, help: "Other kinds are stored as notes." }),
+    group(
+      "Messages",
+      grid(
+        n(["bodyCap"], { label: "Wake body cap", unit: "characters", min: 0, help: "Characters of a wake sent inline." }),
+        n(["replyCap"], { label: "Reply body cap", unit: "characters", min: 0, help: "Characters of a reply sent inline." }),
+        n(["digestLines"], { label: "Digest", unit: "lines", min: 0, help: "Lines of notes to include in the next wake." }),
+      ),
+      checks(sec, ["wake"], { label: "Kinds that wake the receiver", options: CONF_WAKE, help: "Other kinds are stored as notes." }),
+    ),
     group(
       undefined,
       jsonField(
@@ -408,15 +434,20 @@ function runtime(): Item[] {
   const n = (key: string, o: NumberOpts) => num(sec, [key], o);
   return [
     grid(
+      toggle(sec, ["updateCheck"], { label: "Check for updates" }),
       n("watcherIntervalSecs", { label: "Watcher interval", unit: "seconds", min: 0, help: "Less than 5 runs as 5." }),
       n("maxHoldMinutes", { label: "Longest wake hold", unit: "minutes", min: 0, step: "any", help: "How long a wake to a busy thread waits." }),
       n("limitHoldMinutes", { label: "Usage limit hold", unit: "minutes", min: 1, max: 10080, help: "From 1 to 10080, which is a week." }),
-      n("cpuBudgetMs", { label: "CPU per run", unit: "ms", min: 0, help: "JavaScript CPU time. Waits don't count." }),
-      n("defaultTimeoutMs", { label: "Default timeout", unit: "ms", min: 0, help: "Runs as at least 100 and at most the longest timeout." }),
-      n("maxTimeoutMs", { label: "Longest timeout", unit: "ms", min: 100, help: "100 or more." }),
-      n("maxConcurrentRuns", { label: "Runs at once", unit: "runs", min: 1, restart: true, help: "Each can use 64 MB. On Linux, raise the unit's memory limits with it." }),
-      n("runQueueMs", { label: "Wait for a free run", unit: "ms", min: 0 }),
-      toggle(sec, ["updateCheck"], { label: "Check for updates" }),
+    ),
+    group(
+      "Script limits",
+      grid(
+        n("cpuBudgetMs", { label: "CPU per run", unit: "ms", min: 0, help: "JavaScript CPU time. Waits don't count." }),
+        n("defaultTimeoutMs", { label: "Default timeout", unit: "ms", min: 0, help: "Runs as at least 100 and at most the longest timeout." }),
+        n("maxTimeoutMs", { label: "Longest timeout", unit: "ms", min: 100, help: "100 or more." }),
+        n("maxConcurrentRuns", { label: "Runs at once", unit: "runs", min: 1, restart: true, help: "Each can use 64 MB. On Linux, raise the unit's memory limits with it." }),
+        n("runQueueMs", { label: "Wait for a free run", unit: "ms", min: 0 }),
+      ),
     ),
   ];
 }
@@ -439,7 +470,7 @@ function upstreams(): Item[] {
 
 export const TYPESAFE_REGIONS = [
   ["https://api.typesafe.ai", "Any region"],
-  ["https://api.us.typesafe.ai", "United States only, at 1.1 times the rate"],
+  ["https://api.us.typesafe.ai", "United States only (1.1×)"],
 ] as const;
 
 export const DECISION_PROVIDERS = [
@@ -462,36 +493,63 @@ function withProvider(conf: Json | undefined): Json | undefined {
 function decisions(m: ConfModel): Item[] {
   const sec = "decisions";
   const hosted = followedProvider(m.draft ?? undefined) === "typesafe";
+  const provider = getAt(m.draft ?? undefined, ["decisions", "provider"]);
+  const selected = provider ?? (hosted ? "typesafe" : "off");
+  const hint: Item = selected === "unridden"
+    ? { t: "meta", part: "local", text: "Install a model on the Inspan host to use Local. If it’s unavailable, the board uses its own rules." }
+    : selected === "typesafe"
+      ? {
+          t: "meta",
+          text: hosted ? "Hosted sends questions to TypeSafe and can incur charges." : "TypeSafe is off. Enable it and set an API key to use Hosted.",
+          link: { label: "TypeSafe settings", field: "typesafe.enabled" },
+        }
+      : meta(provider === "off"
+          ? "The board uses its own rules, even if agents can use TypeSafe. The switches below take effect when you choose a provider."
+          : "TypeSafe is off, so the board uses its own rules. Enabling TypeSafe will activate any features you turn on below.");
   return [
     slot(sec, [["decisions"]]),
-    meta("Which model answers the board's bounded questions, with no thread. A change applies on save, with no restart."),
+    meta("Choose which questions a model can answer without starting a thread."),
     grid(
       select(sec, ["decisions", "provider"], {
         label: "Provider",
         preset: null,
-        options: [[null, `Follow TypeSafe's Enabled switch (now ${hosted ? "Hosted" : "Off"})`], ...DECISION_PROVIDERS],
-        help: "Hosted sends each question to TypeSafe and needs TypeSafe enabled. Local runs on the machine running inspan, never sends the TypeSafe key, and never falls back to TypeSafe; until Unridden is installed, a decision reports it unavailable. Pick Off to keep the board off even when TypeSafe is on for agents.",
+        options: [[null, `Follow TypeSafe (now ${hosted ? "Hosted" : "Off"})`], ...DECISION_PROVIDERS],
+        help: "Hosted sends text to TypeSafe and may bill for saved notes and repeat checks. Local runs on the Inspan host, never sends the TypeSafe key and never falls back to TypeSafe.",
       }),
-      toggle(sec, ["decisions", "activity"], {
-        label: "Label current activity",
-        preset: false,
-        help: "Label new and saved progress notes in Activity and Issues in progress. This includes all retained notes from closed tickets. It also asks why a quiet ticket waits when only the free text of its or its workers' open waits explains it, sending just those words, and Glance shows the answer as inferred. Hosted can bill for each eligible note without a saved decision for the selected model version and rubric, and once for each open wait's words after every restart or settings change. Changing models can incur new charges for previously labeled notes.",
-      }),
-      toggle(sec, ["decisions", "replies"], {
-        label: "Check ambiguous card replies",
-        preset: false,
-        help: "Before a free-text reply answers a card or relaunches a finished ticket, ask the decision provider whether it asks, comments or decides, for about a second at most. Buttons, Discuss and, on cards with a ticket, hold and merge words never ask. When off, failed or slow, the board's own rules apply. Hosted bills each check.",
-      }),
-      toggle(sec, ["decisions", "ask"], {
-        label: "Answer common Ask questions on the board",
-        preset: false,
-        help: "Answers what needs you, which pull requests have failing checks, and how much room you have from the board's own data, with no thread. Only the question goes to the provider, to pick which of these it asks. Anything else, a request to do something, or an unclear answer starts a thread as before.",
-      }),
-      toggle(sec, ["decisions", "launch"], {
-        label: "Suggest Launch projects",
-        preset: false,
-        help: "Before a Launch line that names one issue number goes to the board model's thread, ask which of your projects it means and show the suggestion for you to confirm. Hosted can bill once for each launch that has such a line. Off: those lines go to the thread as before.",
-      }),
+    ),
+    hint,
+    group(
+      "What the model can do",
+      grid(
+        toggle(sec, ["decisions", "activity"], {
+          label: "Label current activity",
+          preset: false,
+          help: "Label progress notes, including saved notes on closed tickets, and infer why work is waiting. Hosted can charge for past notes, model changes and repeated checks of open waits.",
+          more: {
+            label: "What gets sent and billed",
+            text: "Activity and Issues in progress use these labels. For an unexplained wait, only the words of the open wait are sent. Glance marks the answer as inferred. Hosted can bill for each eligible note without a saved decision for the selected model version and rubric, and once per open wait after each restart or settings change.",
+          },
+        }),
+        toggle(sec, ["decisions", "replies"], {
+          label: "Check ambiguous card replies",
+          preset: false,
+          help: "Check whether a typed reply asks, comments or decides before answering a card or relaunching a ticket. Hosted bills each check.",
+          more: {
+            label: "When the board checks a reply",
+            text: "The provider gets the short question, button choices and reply, with redactions. Buttons, Discuss and explicit hold or merge words on ticket cards skip the check. If disabled, slow or unsuccessful, the board uses its own rules after at most about a second.",
+          },
+        }),
+        toggle(sec, ["decisions", "ask"], {
+          label: "Answer common Ask questions on the board",
+          preset: false,
+          help: "Answer questions about pending tasks, failing checks and capacity from board data. Only the question goes to the provider. Other requests and unclear answers still start a thread.",
+        }),
+        toggle(sec, ["decisions", "launch"], {
+          label: "Suggest Launch projects",
+          preset: false,
+          help: "Suggest a project for you to confirm when a Launch line names one issue number. Hosted may bill once per qualifying launch. When off, the thread handles it.",
+        }),
+      ),
     ),
   ];
 }
@@ -501,14 +559,21 @@ function typesafe(): Item[] {
   const at = (key: string) => ["typesafe", key];
   return [
     slot(sec, [["typesafe"]]),
-    meta("Lets inspan ask TypeSafe's Jev model a bounded question without starting a thread. Each question's content leaves this machine. A change applies on save, with no restart."),
-    grid(
-      toggle(sec, at("enabled"), { label: "Enabled", preset: false, help: "Off: inspan sends nothing to TypeSafe." }),
-      toggle(sec, at("sandbox"), { label: "Agent access", preset: false, help: "Lets agents' execute code call typesafe.ask, billed to this key. Works only while TypeSafe is enabled." }),
-      lines(sec, at("reviewDuplicates"), { label: "Duplicate review findings", preset: [], placeholder: "owner/repo", help: "One owner/name per line. For these repositories only, the review loop sends redacted pairs of review findings to suggest repeats for the worker to confirm. Empty: nothing is sent. Works only while TypeSafe is enabled." }),
-      text(sec, at("model"), { label: "Model", placeholder: "jev-1.16.0", help: "A versioned ID such as jev-1.16.0 pins the model. An alias such as jev-latest follows it." }),
-      select(sec, at("baseUrl"), { label: "Region", options: TYPESAFE_REGIONS, help: "The US-only endpoint keeps processing in the United States." }),
-      num(sec, at("timeoutSecs"), { label: "Timeout", unit: "seconds", min: 1, max: 300, help: "The longest a whole call may take, retries included. From 1 to 300." }),
+    group(
+      "Access",
+      grid(
+        toggle(sec, at("enabled"), { label: "Enabled", preset: false, help: "Allow Inspan to send questions to TypeSafe. When off, nothing is sent." }),
+        toggle(sec, at("sandbox"), { label: "Agent access", preset: false, help: "Allow agents to call typesafe.ask, billed to this key. Requires TypeSafe to be enabled." }),
+        lines(sec, at("reviewDuplicates"), { label: "Duplicate review findings", preset: [], placeholder: "owner/repo", help: "List one repository per line to send redacted pairs of review findings for a worker to confirm as duplicates. Leave empty to send nothing. Requires TypeSafe to be enabled." }),
+      ),
+    ),
+    group(
+      "Model and requests",
+      grid(
+        text(sec, at("model"), { label: "Model", placeholder: "jev-1.16.0", help: "Pin a version with an ID like jev-1.16.0, or follow updates with an alias like jev-latest." }),
+        select(sec, at("baseUrl"), { label: "Region", options: TYPESAFE_REGIONS, help: "US-only processing costs 1.1 times the normal rate." }),
+        num(sec, at("timeoutSecs"), { label: "Timeout", unit: "seconds", min: 1, max: 300, help: "Total time for a call, including retries. Choose 1 to 300 seconds." }),
+      ),
     ),
   ];
 }
@@ -777,6 +842,8 @@ export function buildSection(m: ConfModel, sec: Section): Item[] {
       return pools(m);
     case "board":
       return board();
+    case "access":
+      return access(m);
     case "flow":
       return flow(m);
     case "links":

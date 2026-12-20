@@ -16,26 +16,27 @@ export const CONF_GROUPS = [
     ],
   },
   {
-    label: "Board & appearance",
+    label: "Board & devices",
     sections: [
       ["board", "Board"],
       ["browser", "This browser"],
       ["themes", "Themes"],
+      ["access", "Remote access"],
     ],
   },
   {
     label: "Automation",
     sections: [
-      ["flow", "Flow"],
+      ["flow", "Flow queue"],
       ["workflow", "Workflow"],
-      ["links", "Workflow links"],
+      ["links", "Messages & nudges"],
     ],
   },
   {
     label: "Advanced",
     sections: [
       ["runtime", "Runtime"],
-      ["upstreams", "Upstreams and deny list"],
+      ["upstreams", "Tools & upstreams"],
       ["json", "All keys (JSON)"],
     ],
   },

@@ -88,10 +88,10 @@ describe("ModelPickers", () => {
     expect(within(sec("Worker launches")).getByText("claudeAgent · opus · high · round-robin (2 members)")).toBeVisible();
     expect(within(sec("Worker launches")).getByText("pool fast · user config")).toBeInTheDocument();
     expect(btn("Worker launches", "Save worker model")).toBeEnabled();
-    expect(btn("Worker launches", "Clear")).toBeEnabled();
+    expect(btn("Worker launches", "Use workflow default")).toBeEnabled();
 
     expect(within(sec("Ask box")).getByText("Codex · gpt · board setting")).toBeInTheDocument();
-    expect(within(sec("Ask box")).queryByRole("button", { name: "Clear" })).toBeNull();
+    expect(within(sec("Ask box")).queryByRole("button", { name: "Use workflow default" })).toBeNull();
   });
 
   it("cascades the instance to its models and the model to its efforts", async () => {
@@ -192,12 +192,12 @@ describe("ModelPickers", () => {
     const clearModel = vi.fn(async () => json(cleared));
     const { serve } = await setup({}, { clearModel });
     serve(cleared);
-    await user.click(btn("Worker launches", "Clear"));
+    await user.click(btn("Worker launches", "Use workflow default"));
     expect(clearModel).toHaveBeenCalledWith("worker");
     await waitFor(() => expect(msg("Worker launches")).toHaveTextContent("Cleared."));
     expect(screen.getByRole("status")).toHaveTextContent("Worker launch model cleared: Claude · opus.");
     expect(btn("Worker launches", "Specific model")).toHaveAttribute("aria-pressed", "true");
-    expect(btn("Worker launches", "Clear")).toBeDisabled();
+    expect(btn("Worker launches", "Use workflow default")).toBeDisabled();
   });
 
   it("holds the ask Save while the settings form is busy and brackets an ask save", async () => {
@@ -294,10 +294,24 @@ describe("launch overrides", () => {
   });
   const view = models({ launchOverrides: { targets: [entry, target("repo", "acme/widgets")], problems: [] } });
   const expand = async (user: ReturnType<typeof userEvent.setup>) => {
-    await user.click(screen.getByText("Repository and project overrides (2)"));
+    await user.click(screen.getByText("Repository and project overrides"));
     await user.click(screen.getByRole("button", { name: /widgets · p2/ }));
   };
   const ticket = () => within(screen.getByRole("group", { name: "Ticket" }));
+
+  it("opens the matching override from a global picker without losing the global draft", async () => {
+    const user = userEvent.setup();
+    const other = target("project", "p3", { label: "Sandbox", worker: role(choice(), checked) });
+    const putModel = vi.fn(async () => ({}));
+    await setup({}, { putModel }, models({ launchOverrides: { targets: [entry, other], problems: [] } }));
+    expect(screen.getByText("1 of 2 configured")).toBeVisible();
+    await user.click(btn("Worker launches", "Specific model"));
+    await user.selectOptions(sel("Worker launches", "Instance"), "codex-1");
+    await user.click(within(sec("Worker launches")).getByRole("link", { name: "Override for Sandbox" }));
+    expect(screen.getByRole("button", { name: /^Sandbox Project/ })).toHaveFocus();
+    expect(sel("Worker launches", "Instance")).toHaveValue("codex-1");
+    expect(putModel).not.toHaveBeenCalled();
+  });
 
   it("keeps checked-in and profile choices read-only and validates required effort", async () => {
     const user = userEvent.setup();
@@ -326,7 +340,7 @@ describe("launch overrides", () => {
     const clearRepoModel = vi.fn(async () => after);
     const putRepoModel = vi.fn(async () => after);
     const { serve } = await setup({}, { clearRepoModel, putRepoModel }, before);
-    await user.click(screen.getByText("Repository and project overrides (3)"));
+    await user.click(screen.getByText("Repository and project overrides"));
     const repo = screen.getByRole("button", { name: /^Acme\/Widgets/ });
     expect(repo).toHaveTextContent("Repository · Preview for widgets · p2");
     expect(screen.getByText(/Repository previews exclude project choices/)).toBeVisible();
@@ -348,7 +362,7 @@ describe("launch overrides", () => {
     const user = userEvent.setup();
     const targets = [target("repo", "acme/Kite"), target("repo", "acme/\u212Aite", { editable: false })];
     await setup({}, {}, models({ launchOverrides: { targets, problems: [] } }));
-    await user.click(screen.getByText("Repository and project overrides (2)"));
+    await user.click(screen.getByText("Repository and project overrides"));
     const valid = screen.getByRole("button", { name: /^acme\/Kite/ });
     const invalid = screen.getByRole("button", { name: /^acme\/\u212Aite/ });
     await user.click(valid);
@@ -438,7 +452,7 @@ describe("launch overrides", () => {
     await setup({}, {}, models({
       launchOverrides: { targets: [project, repo], problems: [] },
     }));
-    await user.click(screen.getByText("Repository and project overrides (2)"));
+    await user.click(screen.getByText("Repository and project overrides"));
     const row = screen.getByRole("button", { name: /widgets · p2/ });
     expect(within(row).getByText("At reserve")).toBeVisible();
     expect(screen.getByRole("button", { name: /^acme\/widgets/ })).not.toHaveTextContent("At reserve");
@@ -455,7 +469,7 @@ describe("launch overrides", () => {
     const low = choice({ ...checked, status: "reserve", reason: "inside its 10% reserve with 5% left" });
     const repo = target("repo", "acme/widgets", { ticket: role(low) });
     await setup({}, {}, models({ launchOverrides: { targets: [repo], problems: [] } }));
-    await user.click(screen.getByText("Repository and project overrides (1)"));
+    await user.click(screen.getByText("Repository and project overrides"));
     await user.click(screen.getByRole("button", { name: /^acme\/widgets/ }));
     expect(ticket().getByText(/inside its 10% reserve with 5% left/)).toBeVisible();
   });
@@ -463,7 +477,7 @@ describe("launch overrides", () => {
   it("keeps both override lists read-only in the models-only dialog", async () => {
     const worker = { projectId: "p2", title: "Tools", source: "user project override", mode: "pool", pool: "mix" };
     await setup({ full: false }, {}, { ...view, workerRepoOverrides: [worker] });
-    expect(screen.queryByText(/Repository and project overrides \(/)).toBeNull();
+    expect(screen.queryByText(/Repository and project overrides/)).toBeNull();
     expect(sec("Ticket launches")).toHaveTextContent("widgets (acme/widgets): repo sets Codex · gpt");
     expect(sec("Worker launches")).toHaveTextContent("Tools: user project override sets pool mix");
     expect(screen.queryByRole("button", { name: "Save ticket" })).toBeNull();

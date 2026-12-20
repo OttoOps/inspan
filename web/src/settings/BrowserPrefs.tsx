@@ -5,8 +5,8 @@ import { MODE_OPTIONS, Segmented } from "../theme/Segmented";
 const BOARD_DEFAULT = "";
 
 function layoutHelp(layout: Skin | null, board: Skin): string {
-  if (!layout) return `Follows the board's default layout, ${SKIN_WORD[board]} when this page loaded.`;
-  return `This browser keeps ${SKIN_WORD[layout]} whatever the board's default says. Pick Board default to follow it again.`;
+  if (!layout) return `Follows the board default. It was ${SKIN_WORD[board]} when you loaded this page.`;
+  return `This browser keeps ${SKIN_WORD[layout]} even if the board default changes.`;
 }
 
 export function BrowserPrefs({ onThemes }: { onThemes?: () => void }) {
@@ -16,27 +16,20 @@ export function BrowserPrefs({ onThemes }: { onThemes?: () => void }) {
   const board = serverSkin();
   return (
     <div className="conf-body" id="settings-browser">
-      <p className="meta">These apply right away, in this browser only. Save settings does not change them.</p>
-      <div className="conf-grid">
+      <p className="meta">Changes apply immediately in this browser only.</p>
+      <div className="conf-rows">
         <div className="conf-field" id="pref-appearance">
           <div className="conf-label">
             <span className="conf-name">Appearance</span>
           </div>
           <div className="conf-input pref-appearance">
             <Segmented id="pref-mode" legend="Mode" options={MODE_OPTIONS} value={prefs.theme} onChange={(theme) => setPrefs({ theme })} />
-            {onThemes ? (
-              <button type="button" className="pbtn" id="pref-themes" aria-describedby="pref-appearance-help" onClick={onThemes}>
-                Choose themes…
-              </button>
-            ) : null}
           </div>
           <p className="meta" id="pref-appearance-help">
-            {onThemes
-              ? "The mode applies to this browser only, and the t key cycles it. Themes are saved on the board for every browser: one for both modes, or one each for light and dark."
-              : "The mode applies to this browser only, and the t key cycles it."}
+            Follow your system or choose light or dark. Press <kbd>t</kbd> on the board to cycle modes.
           </p>
         </div>
-        <div className="conf-field">
+        <div className="conf-field" data-kind="toggle">
           <div className="conf-label">
             <label htmlFor="pref-density">Compact rows</label>
           </div>
@@ -78,6 +71,17 @@ export function BrowserPrefs({ onThemes }: { onThemes?: () => void }) {
             {layoutHelp(prefs.layout, board)}
           </p>
         </div>
+        {onThemes && (
+          <div className="conf-field">
+            <div className="conf-label"><span className="conf-name">Shared themes</span></div>
+            <div className="conf-input">
+              <button type="button" className="pbtn" id="pref-themes" aria-describedby="pref-themes-help" onClick={onThemes}>
+                Choose themes…
+              </button>
+            </div>
+            <p className="meta" id="pref-themes-help">Set colors for every browser. Use one theme for both modes or a different one for each.</p>
+          </div>
+        )}
       </div>
     </div>
   );

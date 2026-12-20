@@ -111,7 +111,7 @@ export function TypesafeKey({ active, held, revision = null, onSaving, onSaved }
         </span>
       </div>
       <p className="meta">
-        The key saves on its own, to a private file in inspan&apos;s config folder that <code className="mono">typesafe.apiKey</code> names. Inspan never shows it again.
+        Save the key separately. Inspan stores it in a private file referenced by <code className="mono">typesafe.apiKey</code> and never displays it again.
       </p>
       <p className="meta" id="typesafe-key-hold" hidden={!held || !editable}>
         Save or discard your other changes before you change the key.
@@ -136,7 +136,7 @@ export function TypesafeKey({ active, held, revision = null, onSaving, onSaved }
         />
       </div>
       <div className="md-acts" hidden={confirming}>
-        <button className="pbtn go" type="button" id="typesafe-key-save" disabled={saveOff} onClick={() => void write("save")}>
+        <button className={saveOff ? "pbtn" : "pbtn go"} type="button" id="typesafe-key-save" disabled={saveOff} onClick={() => void write("save")}>
           {status?.state === "notSet" ? "Save key" : "Replace key"}
         </button>
         {removable ? (
