@@ -517,6 +517,15 @@ esac
     struct Service {
         env: Env,
         port: u16,
+        _reservation: tokio::net::TcpSocket,
+    }
+
+    fn reserve_service_port() -> (tokio::net::TcpSocket, u16) {
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.set_reuseaddr(true).unwrap();
+        socket.bind(([127, 0, 0, 1], 0).into()).unwrap();
+        let port = socket.local_addr().unwrap().port();
+        (socket, port)
     }
 
     impl Service {
@@ -548,6 +557,15 @@ esac
 
         fn serves(&self, version: &str) -> bool {
             wait_for(self.port, version)
+        }
+
+        fn expect_started(&self) {
+            assert!(
+                self.serves(env!("CARGO_PKG_VERSION")),
+                "the fake service never served the current inspan on port {}: {}",
+                self.port,
+                std::fs::read_to_string(self.fake().join("log")).unwrap_or_default()
+            );
         }
 
         fn update(&self) -> Output {
@@ -608,7 +626,7 @@ esac
         let env = serve_release(script, unit, corrupt, ".local/bin").await;
         let svc = fake_systemd(env, "inspan.service");
         svc.restart();
-        assert!(svc.serves(env!("CARGO_PKG_VERSION")), "the fake service never served the current inspan");
+        svc.expect_started();
         svc
     }
 
@@ -620,7 +638,7 @@ esac
         std::fs::create_dir_all(&drop_in).unwrap();
         std::fs::write(drop_in.join("port.conf"), "[Service]\nEnvironment=INSPAN_PORT=1\n").unwrap();
         svc.restart_unit(LEGACY_UNIT);
-        assert!(svc.serves(env!("CARGO_PKG_VERSION")), "the fake legacy service never served the current inspan");
+        svc.expect_started();
         svc
     }
 
@@ -632,7 +650,7 @@ esac
     }
 
     fn fake_systemd(env: Env, unit: &str) -> Service {
-        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let (reservation, port) = reserve_service_port();
         let fake = env.dir.path().join("systemd");
         std::fs::create_dir_all(&fake).unwrap();
         let units = env.dir.path().join(".config/systemd/user");
@@ -685,7 +703,7 @@ esac
 "#
             ),
         );
-        Service { env, port }
+        Service { env, port, _reservation: reservation }
     }
 
     fn legacy_update(svc: &Service) -> Output {
@@ -1023,7 +1041,7 @@ esac
         let before = std::fs::read(&svc.env.bin).unwrap();
         let elsewhere = svc.env.dir.path().join("elsewhere/inspan");
         std::fs::create_dir_all(elsewhere.parent().unwrap()).unwrap();
-        std::fs::copy(&svc.env.bin, &elsewhere).unwrap();
+        inspan::fake::copy_executable(&svc.env.bin, &elsewhere);
         std::fs::write(svc.fake().join("inspan.exec"), elsewhere.display().to_string()).unwrap();
         let (out, svc) = tokio::task::spawn_blocking(move || {
             board_started(&svc.env, "b1");
@@ -1261,7 +1279,7 @@ json.dump(d, open(m, "w"))"#
     async fn a_board_update_from_another_listener_leaves_the_service_alone() {
         let svc = installed(STUB, None).await;
         let before = std::fs::read(&svc.env.bin).unwrap();
-        let other_port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let (_reservation, other_port) = reserve_service_port();
         let (out, svc) = tokio::task::spawn_blocking(move || {
             let _rogue = ChildGuard(
                 Command::new("python3")
@@ -1414,7 +1432,7 @@ json.dump(d, open(m, "w"))"#
         serve_old(&svc);
         let other = svc.env.dir.path().join("other/inspan");
         std::fs::create_dir_all(other.parent().unwrap()).unwrap();
-        std::fs::copy(&svc.env.bin, &other).unwrap();
+        inspan::fake::copy_executable(&svc.env.bin, &other);
         let (out, svc) = tokio::task::spawn_blocking(move || {
             let current = format!("v{}", env!("CARGO_PKG_VERSION"));
             let port = svc.port.to_string();
@@ -1467,7 +1485,7 @@ json.dump(d, open(m, "w"))"#
     #[tokio::test(flavor = "multi_thread")]
     async fn an_up_to_date_update_leaves_the_service_alone_when_another_process_answers_on_port() {
         let svc = installed(STUB, None).await;
-        let other_port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let (_reservation, other_port) = reserve_service_port();
         let (out, svc) = tokio::task::spawn_blocking(move || {
             let _rogue = ChildGuard(
                 Command::new("python3")
