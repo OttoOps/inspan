@@ -20,6 +20,20 @@ use serde_json::{Value, json};
 
 use crate::common::H;
 
+pub(crate) async fn recorded_calls(h: &H, n: u64) -> inspan::usage::ApiTotals {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let usage = h.app.wf.api_usage("typesafe", None).unwrap();
+            if usage.calls >= n {
+                return usage;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("expected {n} TypeSafe usage records, got {:?}", h.app.wf.api_usage("typesafe", None)))
+}
+
 pub(crate) const MARKER: &str = "tsk-SYNTHETIC-MARKER-1216";
 const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAARgAAAEYCAAAAACi5bZQAAABXElEQVR42u3QAQ0AAAwCIKMb3QJP8EEEUk5RIEaMGDFixIgRI0aMGMSIESNGjBgxYsSIEYMYMWLEiBEjRowYMWIQI0aMGDFixIgRI0YMYsSIESNGjBgxYsSIEYMYMWLEiBEjRowYMWIQI0aMGDFixIgRI0YMYsSIESNGjBgxYsSIQYwYMWLEiBEjRowYMYgRI0aMGDFixIgRI0YMYsSIESNGjBgxYsSIQYwYMWLEiBEjRowYMYgRI0aMGDFixIgRIwYxYsSIESNGjBgxYsSIQYwYMWLEiBEjRowYMYgRI0aMGDFixIgRIwYxYsSIESNGjBgxYsQgRowYMWLEiBEjRowYxIgRI0aMGDFixIgRIwYxYsSIESNGjBgxYsQgRowYMWLEiBEjRowYxIgRI0aMGDFixIgRgxgxYsSIESNGjBgxYsQoECNGjBgxYsSIESNGDGLEiBEjRowYMWK+G8lDKPi79DqxAAAAAElFTkSuQmCC";
 

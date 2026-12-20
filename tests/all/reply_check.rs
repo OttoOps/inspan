@@ -480,7 +480,7 @@ async fn a_timeout_falls_back_to_the_board_rules_within_about_a_second() {
     let m = b.s.h.app.wf.reply_check_metrics();
     assert_eq!((m.checks, m.fallbacks), (1, 1), "{m:?}");
     assert!(m.max_wait_ms <= 1300, "{m:?}");
-    let usage = b.s.h.app.wf.api_usage("typesafe", None).unwrap();
+    let usage = crate::typesafe::recorded_calls(&b.s.h, 1).await;
     assert_eq!(usage.rubrics, [("card-reply-v1".to_string(), 1)].into(), "a timed-out check is still accounted");
 }
 
