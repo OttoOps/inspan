@@ -299,6 +299,19 @@ describe("launch overrides", () => {
   };
   const ticket = () => within(screen.getByRole("group", { name: "Ticket" }));
 
+  it("flags a target problem before either level of overrides is expanded", async () => {
+    const user = userEvent.setup();
+    const project = { ...entry, problems: ["Invalid project choice"] };
+    await setup({}, {}, models({ launchOverrides: { targets: [project], problems: [] } }));
+    const summary = screen.getByText("Repository and project overrides").closest("summary")!;
+    expect(summary).toHaveTextContent("Needs attention");
+    await user.click(summary);
+    const row = screen.getByRole("button", { name: /widgets · p2/ });
+    expect(row).toHaveTextContent("Needs attention");
+    await user.click(row);
+    expect(screen.getByText("Invalid project choice")).toBeVisible();
+  });
+
   it("opens the matching override from a global picker without losing the global draft", async () => {
     const user = userEvent.setup();
     const other = target("project", "p3", { label: "Sandbox", worker: role(choice(), checked) });
@@ -469,6 +482,7 @@ describe("launch overrides", () => {
     const low = choice({ ...checked, status: "reserve", reason: "inside its 10% reserve with 5% left" });
     const repo = target("repo", "acme/widgets", { ticket: role(low) });
     await setup({}, {}, models({ launchOverrides: { targets: [repo], problems: [] } }));
+    expect(screen.getByText("Repository and project overrides").closest("summary")).not.toHaveTextContent("Needs attention");
     await user.click(screen.getByText("Repository and project overrides"));
     await user.click(screen.getByRole("button", { name: /^acme\/widgets/ }));
     expect(ticket().getByText(/inside its 10% reserve with 5% left/)).toBeVisible();
