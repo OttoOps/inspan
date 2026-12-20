@@ -873,7 +873,9 @@ impl Manager {
         let socket = dir.path.join(SOCKET);
         let (argv, env) = command_line(&spec, &device, cfg, &socket, linked.as_deref());
         let log = dir.path.join(LOG);
-        let spawned = dir.open_log().and_then(|out| spawn(&argv, &env, &spec.runtime.join("source"), out, &lease));
+        let spawned = dir
+            .open_log()
+            .and_then(|out| spawn(&argv, &env, &spec.runtime.join("source"), out, &lease, &spec.installed.api_model));
         let child = match spawned {
             Ok(c) => c,
             Err(e) => {
@@ -1894,6 +1896,18 @@ fn launch_dir_in(root: &Path, launch_id: u64, far: &[PathBuf]) -> std::io::Resul
     LaunchDir::create(parent, &name)
 }
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn glimmer_stack(api_model: &str) -> std::io::Result<Option<libc::rlimit>> {
+    if api_model != crate::unridden_pins::GLIMMER_API_MODEL {
+        return Ok(None);
+    }
+    let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: getrlimit writes one initialized rlimit into this local variable.
+    last_error(unsafe { libc::getrlimit(libc::RLIMIT_STACK, &mut limit) } == 0, ())?;
+    let target = (64 * 1024 * 1024).min(limit.rlim_max);
+    Ok((target > limit.rlim_cur).then_some(libc::rlimit { rlim_cur: target, ..limit }))
+}
+
 /// Starts the worker. The child inherits the worker lease's descriptor, so the folder stays locked for as long as
 /// the worker, or anything it started that kept the descriptor, still runs, even after inspan itself is gone.
 fn spawn(
@@ -1902,7 +1916,12 @@ fn spawn(
     cwd: &Path,
     out: std::fs::File,
     lease: &std::fs::File,
+    api_model: &str,
 ) -> std::io::Result<tokio::process::Child> {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    let stack = glimmer_stack(api_model)?;
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    let _ = api_model;
     let mut cmd = tokio::process::Command::new(&argv[0]);
     cmd.args(&argv[1..])
         .current_dir(cwd)
@@ -1921,9 +1940,21 @@ fn spawn(
         cmd.process_group(0);
         // SAFETY: fcntl, prctl and getppid are async-signal-safe and touch no memory the parent shares. fcntl lets the
         // lease's descriptor survive exec; prctl asks the kernel to end the worker when inspan exits, and the getppid
-        // check catches an inspan that exited before prctl ran.
+        // check catches an inspan that exited before prctl ran. The Linux x86-64 prlimit64 syscall reads the
+        // captured limit directly, without allocating after fork. Only the child needs room for the tokenizer.
         unsafe {
             cmd.pre_exec(move || {
+                #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+                if let Some(limit) = &stack {
+                    let rc = libc::syscall(
+                        libc::SYS_prlimit64,
+                        0,
+                        libc::RLIMIT_STACK,
+                        std::ptr::from_ref(limit),
+                        std::ptr::null_mut::<libc::rlimit>(),
+                    );
+                    last_error(rc == 0, ())?;
+                }
                 if libc::fcntl(lease, libc::F_SETFD, 0) != 0 {
                     return Err(std::io::Error::last_os_error());
                 }
@@ -2383,6 +2414,31 @@ mod tests {
         parse_gpus(
             "0, GPU-aaaa-1111, 7.5, NVIDIA Quadro RTX 4000\n1, GPU-bbbb-2222, 8.9, NVIDIA GeForce RTX 4090\nbad line\n",
         )
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[tokio::test]
+    async fn only_the_glimmer_child_gets_more_tokenizer_stack() {
+        let dir = tempfile::tempdir().unwrap();
+        let limits = |path: &Path| {
+            let text = std::fs::read_to_string(path).unwrap();
+            let stack = text.lines().find_map(|line| line.strip_prefix("Max stack size")).unwrap();
+            let mut fields = stack.split_whitespace().map(|s| s.parse::<u64>().unwrap_or(u64::MAX));
+            (fields.next().unwrap(), fields.next().unwrap())
+        };
+        let original = limits(Path::new("/proc/self/limits"));
+        for (model, want) in
+            [(crate::unridden_pins::GLIMMER_API_MODEL, original.0.max(original.1.min(64 << 20))), (API, original.0)]
+        {
+            let path = dir.path().join("limits");
+            let argv = ["/bin/cat".into(), "/proc/self/limits".into()];
+            let out = std::fs::File::create(&path).unwrap();
+            let lease = tempfile::tempfile().unwrap();
+            let mut child = spawn(&argv, &[], dir.path(), out, &lease, model).unwrap();
+            assert!(child.wait().await.unwrap().success());
+            assert_eq!(limits(&path), (want, original.1));
+            assert_eq!(limits(Path::new("/proc/self/limits")), original);
+        }
     }
 
     #[test]
