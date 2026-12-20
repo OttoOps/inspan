@@ -1,3 +1,4 @@
+import { WorkflowGroup } from "./WorkflowGroup";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { BLANK_FORM, effortChoice, poolChoice, poolInfo, settle, type Choice, type ModelsData, type PickerForm } from "./models";
@@ -501,16 +502,17 @@ export function TiersSection({
   const idp = "wf-tiers-ed";
 
   return (
-    <section className="wf-sec" id="wf-sec-tiers" aria-labelledby="wf-tiers-h">
-      <div className="wf-sec-h">
-        <h3 tabIndex={-1} id="wf-tiers-h">Tiers</h3>
-        <span className="wf-cur" id="wf-tiers-cur">
-          {curSummary}
-        </span>
-      </div>
+    <WorkflowGroup
+      id="tiers"
+      title="Tiers"
+      description="Map tier names to models, pools or fallback lists."
+      current={curSummary}
+      saving={!!busyRow || !!ed?.busy}
+      dirty={!!ed}
+      problem={!!topProblems.length || tiers.some((t) => t.problems.length > 0) || said?.tone === "bad" || ed?.msg?.tone === "bad"}
+    >
       <p className="wf-meta">
-        Maps tier names under <code className="mono">tiers</code> in <code className="mono">workflow.json</code> to a model, pool, or ordered fallback list. Built-in tiers (<code className="mono">senior</code>,{" "}
-        <code className="mono">mid</code>, <code className="mono">fast</code>) have defaults you can override; custom tiers can be referenced by repository role bindings below.
+        Override the built-in senior, mid and fast tiers or add a tier for a repository role. Each saves under <code className="mono">tiers</code> in <code className="mono">workflow.json</code>.
       </p>
       {topProblems.length ? (
         <div className="wf-probs" id="wf-tiers-problems">
@@ -642,7 +644,7 @@ export function TiersSection({
           {said ? said.text : ""}
         </span>
       </div>
-    </section>
+    </WorkflowGroup>
   );
 }
 
@@ -1050,16 +1052,17 @@ export function RolesSection({
     ) : null;
 
   return (
-    <section className="wf-sec" id="wf-sec-roles" aria-labelledby="wf-roles-h">
-      <div className="wf-sec-h">
-        <h3 tabIndex={-1} id="wf-roles-h">Roles</h3>
-        <span className="wf-cur" id="wf-roles-cur">
-          {curSummary}
-        </span>
-      </div>
+    <WorkflowGroup
+      id="roles"
+      title="Roles"
+      description="Choose which models handle each repository’s roles."
+      current={curSummary}
+      saving={!!busyTarget || !!ed?.busy}
+      dirty={!!ed}
+      problem={groups.some((g) => g.problems.length > 0 || g.roles.some((r) => r.problems.length > 0) || g.unusedBindings.some((r) => r.problems.length > 0)) || said?.tone === "bad" || ed?.msg?.tone === "bad"}
+    >
       <p className="wf-meta">
-        Repository-declared roles from <code className="mono">.inspan.json</code> and saved bindings under <code className="mono">repos[&quot;owner/name&quot;].roles</code> in{" "}
-        <code className="mono">workflow.json</code>. Unbound roles resolve through their declared tier, or fall back to <code className="mono">models.worker</code> or <code className="mono">models.reviewer</code>.
+        Roles come from <code className="mono">.inspan.json</code>. Without a binding, each role uses its declared tier or falls back to the worker or reviewer model.
       </p>
       {said ? (
         <p className="wf-msg" data-tone={said.tone} id="wf-roles-msg" aria-live="polite">
@@ -1155,6 +1158,6 @@ export function RolesSection({
         </p>
       )}
       {orphanEditor ? renderEditor(detachedNotice) : null}
-    </section>
+    </WorkflowGroup>
   );
 }

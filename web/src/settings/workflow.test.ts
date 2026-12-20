@@ -48,6 +48,7 @@ import {
   stepsSeed,
   wfRestore,
   wfStash,
+  workflowSummary,
   type ReviewArgsDraft,
   type WfData,
 } from "./workflow";
@@ -262,6 +263,21 @@ describe("options and lines", () => {
       { value: "gone", label: "gone (not installed)" },
     ]);
     expect(options(["a"], WF_NONE)).toEqual([{ value: "a", label: "a" }]);
+  });
+
+  it("summarizes resolved choices without repeating paths or review arguments", () => {
+    const d = data({
+      review: { set: true, value: { skill: "audit" }, effective: { skill: { name: "audit" }, source: "user" }, line: "review: audit (inline: read file and apply it), args: 3 rounds [user]" },
+      reviewer: { set: true, effective: { spec: { model: "opus", provider: "local", effort: "high" }, source: "user" } },
+      credentials: { set: false, effective: { renewals: [] } },
+      passes: { set: true, effective: { skills: [{ name: "edit" }] } },
+      delivery: { set: true, form: "steps", effective: { steps: [{ id: "merge" }, { id: "tag" }] } },
+    });
+    expect(workflowSummary(d, "review")).toBe("audit · user config");
+    expect(workflowSummary(d, "reviewer")).toBe("local/opus high · user config");
+    expect(workflowSummary(d, "credentials")).toBe("None · default");
+    expect(workflowSummary(d, "passes")).toBe("1 skill · user config");
+    expect(workflowSummary(d, "delivery")).toBe("2 steps · user config");
   });
 
   it("strips the slot prefix from the current line and lists repo overrides as read-only rows", () => {

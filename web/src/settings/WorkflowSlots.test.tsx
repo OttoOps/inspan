@@ -60,7 +60,7 @@ function Toggle({ start }: { start: boolean }) {
 async function setup(api: Partial<BoardApi> = {}, start = true) {
   const user = userEvent.setup();
   const out = renderWithStore(<Toggle start={start} />, { api: { workflow: vi.fn(async () => view()), ...api } });
-  if (start) await screen.findByRole("heading", { name: "Review" });
+  if (start) await user.click(await screen.findByRole("button", { name: "Expand all" }));
   return { user, ...out };
 }
 
@@ -79,25 +79,25 @@ describe("WorkflowSlots", () => {
     expect(screen.getByText("/cfg/inspan/config.json", { selector: "code" })).toBeInTheDocument();
     for (const name of ["Review", "Passes", "Credential renewal", "Delivery"]) expect(section(name)).toBeInTheDocument();
     const review = section("Review");
-    expect(within(review).getByText("code-review [user]")).toBeInTheDocument();
-    expect(within(review).getByText(/^The skill a worker runs on its branch/)).toBeInTheDocument();
-    expect(within(review).getByRole("combobox", { name: "Reviewer" })).toHaveValue("code-review");
+    expect(within(review).getByText("code-review · user config")).toBeInTheDocument();
+    expect(within(review).getByText(/Changing or restoring the skill removes its saved arguments/)).toBeInTheDocument();
+    expect(within(review).getByRole("combobox", { name: "Review skill" })).toHaveValue("code-review");
     expect(within(review).getByText("Per-repo overrides (1)")).toBeInTheDocument();
     expect(readOnlyRow(within(review).getByRole("listitem"))).toEqual(["inspan", "o/inspan", ".inspan.json (read-only)", "sol-loop [.inspan.json]"]);
-    expect(within(section("Passes")).getByText("No passes. Saving an empty list turns passes off; Clear returns to the default.")).toBeInTheDocument();
-    expect(within(section("Passes")).getByRole("button", { name: "Clear" })).toBeDisabled();
+    expect(within(section("Passes")).getByText("No passes. Save the empty list to turn them off.")).toBeInTheDocument();
+    expect(within(section("Passes")).getByRole("button", { name: "Restore default" })).toBeDisabled();
     expect(within(section("Delivery")).getByRole("combobox", { name: "Mode" })).toHaveValue("merge");
   });
 
   it("saves the reviewer as none", async () => {
     const put = vi.fn(async () => view({}, { review: { set: true, value: null, line: "review: none [user]" } }));
     const { user } = await setup({ putWorkflowSlot: put });
-    await user.selectOptions(screen.getByRole("combobox", { name: "Reviewer" }), "None: no review before the PR opens");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Review skill" }), "None: no review before the PR opens");
     await user.click(screen.getByRole("button", { name: "Save review" }));
     expect(put).toHaveBeenCalledWith("review", null);
     const review = section("Review");
     expect(within(review).getByRole("status")).toHaveTextContent("Saved.");
-    expect(within(review).getByText("none [user]")).toBeInTheDocument();
+    expect(within(review).getByText("Off · user config")).toBeInTheDocument();
     await waitFor(() => expect(screen.getByText("Review saved: none [user].")).toBeInTheDocument());
   });
 
@@ -170,12 +170,12 @@ describe("WorkflowSlots", () => {
     const clear = vi.fn(async () => view({}, { review: { set: false, value: null, line: "review: code-review [default]" } }));
     const { user } = await setup({ clearWorkflowSlot: clear });
     const review = section("Review");
-    await user.click(within(review).getByRole("button", { name: "Clear" }));
+    await user.click(within(review).getByRole("button", { name: "Restore default" }));
     expect(clear).toHaveBeenCalledWith("review");
     expect(within(review).getByRole("status")).toHaveTextContent("Cleared.");
-    expect(within(review).getByText("code-review [default]")).toBeInTheDocument();
-    expect(within(review).getByRole("button", { name: "Clear" })).toBeDisabled();
-    expect(within(review).getByRole("combobox", { name: "Reviewer" })).toHaveValue("");
+    expect(within(review).getByText("code-review · default")).toBeInTheDocument();
+    expect(within(review).getByRole("button", { name: "Restore default" })).toBeDisabled();
+    expect(within(review).getByRole("combobox", { name: "Review skill" })).toHaveValue("");
   });
 
   it("shows a credential field error on its row", async () => {
@@ -220,24 +220,24 @@ describe("WorkflowSlots", () => {
   it("keeps a dirty draft through a refresh", async () => {
     const workflow = vi.fn(async () => view());
     const { user } = await setup({ workflow });
-    await user.selectOptions(screen.getByRole("combobox", { name: "Reviewer" }), "deploy");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Review skill" }), "deploy");
     await user.click(screen.getByRole("button", { name: "Toggle workflow" }));
     await user.click(screen.getByRole("button", { name: "Toggle workflow" }));
     await waitFor(() => expect(workflow).toHaveBeenCalledTimes(2));
-    expect(screen.getByRole("combobox", { name: "Reviewer" })).toHaveValue("deploy");
+    expect(screen.getByRole("combobox", { name: "Review skill" })).toHaveValue("deploy");
   });
 
   it("keeps an edit made while a save is in flight", async () => {
     const reply = deferred<JsonValue>();
     const put = vi.fn(() => reply.promise);
     const { user } = await setup({ putWorkflowSlot: put });
-    const reviewer = screen.getByRole("combobox", { name: "Reviewer" });
+    const reviewer = screen.getByRole("combobox", { name: "Review skill" });
     await user.selectOptions(reviewer, "deploy");
     await user.click(screen.getByRole("button", { name: "Save review" }));
     await user.selectOptions(reviewer, "no-comments");
     await act(async () => reply.resolve(view({}, { review: { set: true, value: "deploy", line: "review: deploy [user]" } })));
     expect(within(section("Review")).getByRole("status")).toHaveTextContent("Saved.");
-    expect(screen.getByRole("combobox", { name: "Reviewer" })).toHaveValue("no-comments");
+    expect(screen.getByRole("combobox", { name: "Review skill" })).toHaveValue("no-comments");
     await user.click(screen.getByRole("button", { name: "Save review" }));
     expect(put).toHaveBeenLastCalledWith("review", "no-comments");
   });
@@ -289,16 +289,24 @@ describe("WorkflowSlots", () => {
     const block = () => screen.getByRole("group", { name: "Reviewer model" });
     const row = (n: number) => within(block()).getByRole("group", { name: `Reviewer ${n}` });
 
-    it("shows the resolved reviewer in the Review header and names the skill's default", async () => {
+    it("shows the resolved reviewer without mixing in defaults for a different skill", async () => {
       await open({}, UNSET, {
         repoOverrides: [{ slot: "reviewer", source: ".inspan.json", title: "inspan", repo: "o/inspan", line: "model reviewer: pool opus [.inspan.json]" }],
       });
       const review = section("Review");
-      expect(within(review).getByText("model reviewer: unset (the review skill's own default) [default]")).toBeInTheDocument();
-      expect(within(block()).getByText(/review-loop's built-in default is gpt-6\.2-sol effort high on codex\./)).toBeInTheDocument();
+      expect(within(review).getByText("Reviewer · Skill default")).toBeInTheDocument();
+      expect(within(block()).queryByText(/gpt-6\.2-sol effort high on codex/)).toBeNull();
+      expect(within(block()).getByText(/Independence depends on which worker runs/)).toBeVisible();
       expect(readOnlyRow(within(block()).getByRole("listitem"))).toEqual(["inspan", "o/inspan", ".inspan.json (read-only)", "pool opus [.inspan.json]"]);
       expect(within(block()).getByRole("button", { name: "Save reviewer model" })).toBeDisabled();
-      expect(within(block()).getByRole("button", { name: "Clear reviewer model" })).toBeDisabled();
+      expect(within(block()).getByRole("button", { name: "Use skill default" })).toBeDisabled();
+    });
+
+    it("shows the bundled review-loop default when that is the active skill", async () => {
+      const review = { set: false, value: null, line: "review: review-loop [default]", effective: { skill: { name: "review-loop" } } };
+      await open({ workflow: vi.fn(async () => view({}, { review, reviewer: UNSET })) });
+      expect(within(block()).getByText(/The review-loop default is gpt-6\.2-sol effort high on codex\./)).toBeVisible();
+      expect(within(section("Review")).getByText("Reviewer · Skill default")).toBeVisible();
     });
 
     it("saves one model, then a reordered list with a pool", async () => {
@@ -313,7 +321,7 @@ describe("WorkflowSlots", () => {
       await user.selectOptions(within(row(1)).getByRole("combobox", { name: "Effort" }), "medium");
       await user.click(within(block()).getByRole("button", { name: "Save reviewer model" }));
       expect(put).toHaveBeenLastCalledWith("reviewer", [{ mode: "model", provider: "antigravity", model: "gemini-4-neon", effort: "medium" }]);
-      expect(within(section("Review")).getByText("model reviewer: gemini-4-neon effort medium on antigravity [user]")).toBeInTheDocument();
+      expect(within(section("Review")).getByText("Reviewer · gemini-4-neon effort medium on antigravity · user config")).toBeInTheDocument();
 
       await user.click(within(block()).getByRole("button", { name: "Add reviewer" }));
       await user.click(within(row(2)).getByRole("button", { name: "Pool" }));
@@ -360,7 +368,7 @@ describe("WorkflowSlots", () => {
     it("clears models.reviewer", async () => {
       const clear = vi.fn(async () => reviewerView());
       const { user } = await open({ clearWorkflowSlot: clear }, { ...UNSET, set: true, value: { pool: "opus" } });
-      await user.click(within(block()).getByRole("button", { name: "Clear reviewer model" }));
+      await user.click(within(block()).getByRole("button", { name: "Use skill default" }));
       expect(clear).toHaveBeenCalledWith("reviewer");
       expect(within(block()).getByText("Cleared.")).toBeInTheDocument();
       expect(within(block()).queryByRole("group", { name: "Reviewer 1" })).toBeNull();
@@ -368,7 +376,7 @@ describe("WorkflowSlots", () => {
 
     it("stays with any review skill and hides when the review is None", async () => {
       const { user } = await open();
-      const skill = screen.getByRole("combobox", { name: "Reviewer" });
+      const skill = screen.getByRole("combobox", { name: "Review skill" });
       for (const name of ["deploy", "no-comments", "code-review"]) {
         await user.selectOptions(skill, name);
         expect(block()).toBeInTheDocument();
@@ -379,10 +387,10 @@ describe("WorkflowSlots", () => {
 
     it("leaves the reviewer out of the header when the saved review is None", async () => {
       await open({}, UNSET, {});
-      expect(screen.getByText("model reviewer: unset (the review skill's own default) [default]")).toBeInTheDocument();
+      expect(screen.getByText("Reviewer · Skill default")).toBeInTheDocument();
       cleanup();
       await open({ workflow: vi.fn(async () => view({}, { review: { set: true, value: null, line: "review: none [user]", effective: { skill: null } }, reviewer: UNSET })) });
-      expect(screen.queryByText("model reviewer: unset (the review skill's own default) [default]")).toBeNull();
+      expect(screen.queryByText("Reviewer · Skill default")).toBeNull();
       expect(screen.queryByRole("group", { name: "Reviewer model" })).toBeNull();
     });
   });
@@ -397,12 +405,13 @@ describe("WorkflowSlots", () => {
     const field = (name: string) => within(block()).getByRole("textbox", { name });
 
     it("explains the default rounds and the review loop's extension", async () => {
-      await open();
-      expect(
-        within(block()).getByText(
-          /rounds sets how many review rounds run, 3 unless set\. The loop may add up to 2 more while a blocker or should finding about security, permissions, auth, data loss, or state or concurrency stays open with evidence/,
-        ),
-      ).toBeInTheDocument();
+      const { user } = await open();
+      const details = within(block()).getByText("How review-loop uses rounds and focus");
+      const rules = within(block()).getByText(/The default is 3 rounds. The loop may add up to 2 more/);
+      expect(rules).not.toBeVisible();
+      await user.click(details);
+      expect(rules).toBeVisible();
+      expect(rules).toHaveTextContent("security, permissions, authentication, data loss, state or concurrency");
     });
 
     it("saves rounds and focus for review-loop and leaves the skill selection alone", async () => {
@@ -410,7 +419,7 @@ describe("WorkflowSlots", () => {
       const put = vi.fn(async () => argsView({ ...ARGS, set: true, value: args, line: "args: " + args + " [user]" }, { skill: "review-loop", args }));
       const { user } = await open({ putWorkflowSlot: put });
       expect(within(block()).getByRole("button", { name: "Save review arguments" })).toBeDisabled();
-      expect(within(block()).getByRole("button", { name: "Clear review arguments" })).toBeDisabled();
+      expect(within(block()).getByRole("button", { name: "Remove arguments" })).toBeDisabled();
       await user.type(field("Rounds"), "0");
       expect(within(block()).getByRole("button", { name: "Save review arguments" })).toBeDisabled();
       await user.clear(field("Rounds"));
@@ -422,7 +431,7 @@ describe("WorkflowSlots", () => {
       expect(within(block()).getByText("Saved.")).toBeInTheDocument();
       expect(field("Rounds")).toHaveValue("5");
       expect(field("Focus")).toHaveValue("auth");
-      expect(screen.getByRole("combobox", { name: "Reviewer" })).toHaveValue("review-loop");
+      expect(screen.getByRole("combobox", { name: "Review skill" })).toHaveValue("review-loop");
     });
 
     it("edits raw args for another skill and clears them", async () => {
@@ -434,23 +443,23 @@ describe("WorkflowSlots", () => {
       );
       const clear = vi.fn();
       const { user } = await open({ putWorkflowSlot: put, clearWorkflowSlot: clear }, saved, { skill: "code-review", args: "--strict" });
-      expect(screen.getByRole("combobox", { name: "Reviewer" })).toHaveValue("code-review");
+      expect(screen.getByRole("combobox", { name: "Review skill" })).toHaveValue("code-review");
       expect(within(block()).queryByRole("textbox", { name: "Rounds" })).toBeNull();
       await user.type(field("Arguments"), " --deep");
       await user.click(within(block()).getByRole("button", { name: "Save review arguments" }));
       expect(put).toHaveBeenLastCalledWith("reviewArgs", { skill: "code-review", args: "--strict --deep" });
-      await user.click(within(block()).getByRole("button", { name: "Clear review arguments" }));
+      await user.click(within(block()).getByRole("button", { name: "Remove arguments" }));
       expect(put).toHaveBeenLastCalledWith("reviewArgs", { skill: "code-review", args: null });
       expect(clear).not.toHaveBeenCalled();
       expect(field("Arguments")).toHaveValue("");
-      expect(screen.getByRole("combobox", { name: "Reviewer" })).toHaveValue("code-review");
+      expect(screen.getByRole("combobox", { name: "Review skill" })).toHaveValue("code-review");
     });
 
     it("shows the edit it will save after the saved review skill changes", async () => {
       const put = vi.fn(async (slot: string) => (slot === "review" ? argsView({ ...ARGS, skill: "code-review" }, "code-review") : argsView()));
       const { user } = await open({ putWorkflowSlot: put });
       await user.type(field("Rounds"), "5");
-      await user.selectOptions(screen.getByRole("combobox", { name: "Reviewer" }), "code-review");
+      await user.selectOptions(screen.getByRole("combobox", { name: "Review skill" }), "code-review");
       await user.click(within(section("Review")).getByRole("button", { name: "Save review" }));
       await waitFor(() => expect(field("Arguments")).toHaveValue("rounds=5"));
       await user.type(field("Arguments"), " --strict");
@@ -488,7 +497,7 @@ describe("WorkflowSlots", () => {
       cleanup();
       const unset = view(ovr, { review: { set: false, value: null, line: "review: review-loop [default]" }, reviewArgs: noSkill });
       await setup({ workflow: vi.fn(async () => unset) });
-      expect(within(block()).getByText(/Choose a reviewer above and save it first\./)).toBeInTheDocument();
+      expect(within(block()).getByText(/Choose a review skill above and save it before setting arguments\./)).toBeInTheDocument();
       expect(field("Arguments")).toBeDisabled();
       expect(within(block()).getByRole("button", { name: "Save review arguments" })).toBeDisabled();
       expect(readOnlyRow(within(block()).getByRole("listitem"))).toEqual(["inspan", "o/inspan", ".inspan.json (read-only)", "rounds=2"]);
@@ -689,7 +698,7 @@ describe("WorkflowSlots", () => {
       const { user } = await setup({ workflow: vi.fn(async () => ovView(saved, {}, REVIEW_SUBS)) });
       const box = () => section("Review").querySelector("#wf-reviewer-rov") as HTMLElement;
       await user.click(within(box()).getByRole("button", { name: "Edit the override for Acme/Widgets" }));
-      await user.selectOptions(within(section("Review")).getByRole("combobox", { name: "Reviewer" }), "None: no review before the PR opens");
+      await user.selectOptions(within(section("Review")).getByRole("combobox", { name: "Review skill" }), "None: no review before the PR opens");
       expect(within(box()).getByRole("group", { name: "Edit reviewer model for Acme/Widgets" })).toBeInTheDocument();
     });
 

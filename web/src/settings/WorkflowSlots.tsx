@@ -19,6 +19,8 @@ import {
   busyFor,
   clearBlocked,
   currentLine,
+  activeReview,
+  workflowSummary,
   draftFrom,
   draftProblem,
   editDraft,
@@ -56,6 +58,7 @@ import {
   type WfOption,
   type WfState,
 } from "./workflow";
+import { WorkflowGroup } from "./WorkflowGroup";
 import { RolesSection, TiersSection, type RoleWrite, type TierWrite } from "./WorkflowRoles";
 import "./workflow.css";
 
@@ -78,12 +81,12 @@ function Options({ list }: { list: WfOption[] }) {
 
 function Review({ value, skills, edit, idp = "wf" }: { value: string; skills: string[]; edit: Edit; idp?: string }) {
   const lead = [
-    { value: "", label: "Choose a reviewer" },
+    { value: "", label: "Choose a review skill" },
     { value: WF_NONE, label: "None: no review before the PR opens" },
   ];
   return (
     <div className="wf-field">
-      <label htmlFor={`${idp}-review`}>Reviewer</label>
+      <label htmlFor={`${idp}-review`}>Review skill</label>
       <select id={`${idp}-review`} value={value} onChange={(e) => edit("review", () => e.target.value)}>
         <Options list={options(skills, value, lead)} />
       </select>
@@ -161,14 +164,30 @@ function ReviewerRow({ i, count, row, models, err, edit, idp = "wf" }: { i: numb
   );
 }
 
-function DefaultText({ entry }: { entry: WfEntry }) {
+function ReviewerHelp({ entry, review }: { entry: WfEntry; review: string }) {
   return (
     <>
-      {"Clear removes "}
-      <code className="mono">models.reviewer</code>
-      {", so the review skill picks its own reviewer."}
-      {entry.skillDefault ? ` review-loop's built-in default is ${entry.skillDefault}.` : ""}
+      <p className="wf-meta" id="wf-reviewer-default">
+        {WF_HELP.reviewer} Lists prefer a different model family from the worker. Independence depends on which worker runs.
+        {review === "review-loop" && entry.skillDefault ? ` The review-loop default is ${entry.skillDefault}.` : ""}
+      </p>
+      <details className="conf-details">
+        <summary>How fallback order works</summary>
+        <p className="wf-meta">
+          Inspan uses the first available reviewer from a different family. If all available reviewers share the worker’s family, Inspan picks the first and warns that the review is not independent.
+        </p>
+      </details>
     </>
+  );
+}
+
+function Resolution({ lines }: { lines: string[] }) {
+  if (!lines.length) return null;
+  return (
+    <details className="conf-details wf-resolution">
+      <summary>View resolved configuration</summary>
+      <pre tabIndex={0}>{lines.join("\n")}</pre>
+    </details>
   );
 }
 
@@ -182,10 +201,7 @@ function ReviewerModels({ off, s, models, write, edit, save, clear }: { off: boo
     <div className="wf-sub" id={off ? "wf-sec-reviewer-repo" : "wf-sec-reviewer"} role="group" aria-labelledby={off ? "wf-reviewer-repo-h" : "wf-reviewer-h"}>
       {off ? <RepoOnlyHead slot="reviewer" /> : <>
       <h4 tabIndex={-1} id="wf-reviewer-h">{WF_TITLES.reviewer}</h4>
-      <p className="wf-meta">{WF_HELP.reviewer}</p>
-      <p className="wf-meta" id="wf-reviewer-default">
-        <DefaultText entry={entry} />
-      </p>
+      <ReviewerHelp entry={entry} review={activeReview(s.data)} />
       <div className="wf-fields" inert={s.busy.reviewer ? true : undefined}>
         {rows.length ? (
           <ol className="wf-list" id="wf-reviewer-list">
@@ -195,7 +211,7 @@ function ReviewerModels({ off, s, models, write, edit, save, clear }: { off: boo
           </ol>
         ) : (
           <p className="wf-meta" id="wf-reviewer-list">
-            No reviewer model in the user config. Add one to save; Clear leaves the choice to the review skill.
+            Uses the review skill’s model. Add a reviewer to override it.
           </p>
         )}
         <div className="wf-row">
@@ -205,11 +221,11 @@ function ReviewerModels({ off, s, models, write, edit, save, clear }: { off: boo
         </div>
       </div>
       <div className="wf-acts">
-        <button className="pbtn wf-go" type="button" id="wf-reviewer-save" disabled={saveBlocked(s, "reviewer")} onClick={save}>
+        <button className={s.dirty.reviewer ? "pbtn wf-go" : "pbtn"} type="button" id="wf-reviewer-save" disabled={saveBlocked(s, "reviewer")} onClick={save}>
           Save reviewer model
         </button>
-        <button className="pbtn" type="button" id="wf-reviewer-clear" aria-label="Clear reviewer model" disabled={clearBlocked(s, "reviewer")} onClick={clear}>
-          Clear
+        <button className="pbtn" type="button" id="wf-reviewer-clear" disabled={clearBlocked(s, "reviewer")} onClick={clear}>
+          Use skill default
         </button>
         <span className="wf-msg" data-tone={msg?.tone} id="wf-reviewer-msg" aria-live="polite">
           {msg ? msg.text : ""}
@@ -261,12 +277,24 @@ function ReviewArgsFields({ a, disabled, set, idp = "wf" }: { a: ReviewArgsDraft
   );
 }
 
+function ReviewArgsHelp() {
+  return (
+    <details className="conf-details">
+      <summary>How review-loop uses rounds and focus</summary>
+      <p className="wf-meta">
+        The default is 3 rounds. The loop may add up to 2 more if requested or if evidence shows an unresolved “blocker” or “should” finding about security, permissions, authentication, data loss, state or concurrency. Focus adds a line to each reviewer’s brief. Saving or removing arguments leaves the skill in place.
+      </p>
+    </details>
+  );
+}
+
 function RepoOnlyHead({ slot }: { slot: "reviewer" | "reviewArgs" }) {
   return (
     <>
       <h4 tabIndex={-1} id={`wf-${slot}-repo-h`}>{`${WF_TITLES[slot]} per repository`}</h4>
       <p className="wf-meta">Review is off in the user config, so this setting applies only where a repository turns review on.</p>
       <p className="wf-meta">{WF_HELP[slot]}</p>
+      {slot === "reviewArgs" && <ReviewArgsHelp />}
     </>
   );
 }
@@ -283,20 +311,21 @@ function ReviewArgs({ off, s, models, write, edit, save, clear }: { off: boolean
       {off ? <RepoOnlyHead slot="reviewArgs" /> : <>
       <h4 tabIndex={-1} id="wf-reviewArgs-h">{WF_TITLES.reviewArgs}</h4>
       <p className="wf-meta">{WF_HELP.reviewArgs}</p>
+      {a.form === "loop" && <ReviewArgsHelp />}
       {noSkill ? (
         <p className="wf-meta" id="wf-reviewArgs-noskill">
-          The arguments are saved with the review skill in the user config, and it sets none. Choose a reviewer above and save it first.
+          Choose a review skill above and save it before setting arguments.
         </p>
       ) : null}
       <div className="wf-fields" inert={s.busy.reviewArgs ? true : undefined}>
         <ReviewArgsFields a={a} disabled={noSkill} set={set} />
       </div>
       <div className="wf-acts">
-        <button className="pbtn wf-go" type="button" id="wf-reviewArgs-save" disabled={noSkill || saveBlocked(s, "reviewArgs")} onClick={save}>
+        <button className={s.dirty.reviewArgs ? "pbtn wf-go" : "pbtn"} type="button" id="wf-reviewArgs-save" disabled={noSkill || saveBlocked(s, "reviewArgs")} onClick={save}>
           Save review arguments
         </button>
-        <button className="pbtn" type="button" id="wf-reviewArgs-clear" aria-label="Clear review arguments" disabled={clearBlocked(s, "reviewArgs")} onClick={clear}>
-          Clear
+        <button className="pbtn" type="button" id="wf-reviewArgs-clear" disabled={clearBlocked(s, "reviewArgs")} onClick={clear}>
+          Remove arguments
         </button>
         <span className="wf-msg" data-tone={msg?.tone} id="wf-reviewArgs-msg" aria-live="polite">
           {msg ? msg.text : ""}
@@ -472,7 +501,8 @@ function RepoOverrides({ slot, s, models, write }: { slot: WorkflowSlot; s: WfSt
   const part = `workflow-rov:${slot}` as const;
   const [first] = useState(() => ovRestore(stashTake<OvStash>(part)));
   const [ed, setEdState] = useState<OvEdit | null>(first.ed);
-  const [open, setOpen] = useState(first.ed !== null || first.said !== null);
+  const hasError = rows.some((row) => row.error);
+  const [open, setOpen] = useState(first.ed !== null || first.said !== null || hasError);
   const [busyRow, setBusyRow] = useState("");
   const [said, setSaid] = useState<WfMsg | null>(first.said);
   const edRef = useRef<OvEdit | null>(first.ed);
@@ -521,7 +551,11 @@ function RepoOverrides({ slot, s, models, write }: { slot: WorkflowSlot; s: WfSt
   const firstRepo = repoOptions(s.data)[0]?.key ?? "";
   return (
     <details className="wf-rov" id={base} open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary id={`${base}-sum`}>{`Per-repo overrides (${rows.length})`}</summary>
+      <summary id={`${base}-sum`}>
+        {`Per-repo overrides (${rows.length})`}
+        {hasError && <span className="wf-err"> · Needs attention</span>}
+        {ed && <span className="wf-warn"> · Unsaved</span>}
+      </summary>
       <p className="wf-meta">
         A repository override wins over the user setting above for that repository. Yours are saved under <code className="mono">repos</code> in the user config; a repository's own{" "}
         <code className="mono">.inspan.json</code> or <code className="mono">AGENTS.md</code> is read-only here.
@@ -581,7 +615,7 @@ function RepoOverrides({ slot, s, models, write }: { slot: WorkflowSlot; s: WfSt
   );
 }
 
-function Passes({ list, skills, edit, idp = "wf", empty = "No passes. Saving an empty list turns passes off; Clear returns to the default." }: { list: string[]; skills: string[]; edit: Edit; idp?: string; empty?: string }) {
+function Passes({ list, skills, edit, idp = "wf", empty = "No passes. Save the empty list to turn them off." }: { list: string[]; skills: string[]; edit: Edit; idp?: string; empty?: string }) {
   const [pick, setPick] = useState("");
   const free = skills.filter((n) => !list.includes(n));
   const chosen = free.includes(pick) ? pick : "";
@@ -631,7 +665,7 @@ function Passes({ list, skills, edit, idp = "wf", empty = "No passes. Saving an 
   );
 }
 
-function Credentials({ rows, errs, skills, edit, idp = "wf", empty = "No renewals. Saving an empty list turns renewal off; Clear returns to the default." }: { rows: Drafts["credentials"]; errs: Record<number, string>; skills: string[]; edit: Edit; idp?: string; empty?: string }) {
+function Credentials({ rows, errs, skills, edit, idp = "wf", empty = "No renewals. Save the empty list to turn renewal off." }: { rows: Drafts["credentials"]; errs: Record<number, string>; skills: string[]; edit: Edit; idp?: string; empty?: string }) {
   const set = (i: number, patch: Partial<Drafts["credentials"][number]>) =>
     edit("credentials", (l) => l.map((c, k) => (k === i ? { ...c, ...patch } : c)));
   return (
@@ -746,33 +780,40 @@ function Fields({ slot, s, edit }: { slot: WorkflowSlot; s: WfState; edit: Edit 
 
 function Section({ slot, s, models, write, edit, save, clear, children }: { slot: WorkflowSlot; s: WfState; models: ModelsData | null; write: OvWrite; edit: Edit; save: () => void; clear: () => void; children?: ReactNode }) {
   const msg = s.msg[slot];
-  const reviewer = slot === "review" ? s.data?.slots.reviewer : undefined;
-  const shown = reviewer && !s.data?.slots.review?.off;
+  const related: WorkflowSlot[] = slot === "review" ? [slot, "reviewer", "reviewArgs"] : [slot];
+  const reviewer = slot === "review" && !s.data?.slots.review?.off && s.draft.review !== WF_NONE ? s.data?.slots.reviewer : undefined;
+  const lines = [s.data?.slots[slot]?.line, reviewer?.line].filter((line): line is string => !!line);
+  const problems = lines.some((line) => /\b(?:SKIP|PROBLEM:|WARNING:)/.test(line));
   return (
-    <section className="wf-sec" id={`wf-sec-${slot}`} aria-labelledby={`wf-${slot}-h`}>
-      <div className="wf-sec-h">
-        <h3 tabIndex={-1} id={`wf-${slot}-h`}>{WF_TITLES[slot]}</h3>
-        <span className="wf-curs">
-          <span className="wf-cur" id={`wf-${slot}-cur`}>
-            {currentLine(s.data, slot)}
-          </span>
-          {shown ? (
-            <span className="wf-cur mono" id="wf-reviewer-cur">
-              {reviewer.line}
-            </span>
-          ) : null}
-        </span>
-      </div>
-      <p className="wf-meta">{WF_HELP[slot]}</p>
+    <WorkflowGroup
+      id={slot}
+      title={WF_TITLES[slot]}
+      description={WF_HELP[slot]}
+      current={workflowSummary(s.data, slot)}
+      detail={reviewer ? workflowSummary(s.data, "reviewer") : undefined}
+      dirty={related.some((key) => !!s.dirty[key])}
+      saving={related.some((key) => !!s.busy[key])}
+      problem={problems || related.some((key) => s.msg[key]?.tone === "bad" || overrideRows(s.data, key).some((row) => row.error))}
+    >
+      {problems && <p className="wf-warn">{lines.join(" ")}</p>}
+      {slot === "review" && (
+        <p className="wf-meta">Choose None to skip review before opening a PR. Changing or restoring the skill removes its saved arguments.</p>
+      )}
+      {slot === "credentials" && (
+        <p className="wf-meta">When a command fails, match its output against a Rust regular expression to choose a renewal skill.</p>
+      )}
+      {slot === "delivery" && (
+        <p className="wf-meta">Use Mode for merge or tag-deploy. Use Steps (JSON) for custom steps or closeAfter.</p>
+      )}
       <div className="wf-fields" inert={s.busy[slot] ? true : undefined}>
         <Fields slot={slot} s={s} edit={edit} />
       </div>
       <div className="wf-acts">
-        <button className="pbtn wf-go" type="button" id={`wf-${slot}-save`} disabled={saveBlocked(s, slot)} onClick={save}>
+        <button className={s.dirty[slot] ? "pbtn wf-go" : "pbtn"} type="button" id={`wf-${slot}-save`} disabled={saveBlocked(s, slot)} onClick={save}>
           {`Save ${WF_TITLES[slot].toLowerCase()}`}
         </button>
         <button className="pbtn" type="button" id={`wf-${slot}-clear`} disabled={clearBlocked(s, slot)} onClick={clear}>
-          Clear
+          Restore default
         </button>
         <span className="wf-msg" data-tone={msg?.tone} id={`wf-${slot}-msg`} role="status">
           {msg ? msg.text : ""}
@@ -780,7 +821,8 @@ function Section({ slot, s, models, write, edit, save, clear, children }: { slot
       </div>
       <RepoOverrides slot={slot} s={s} models={models} write={write} />
       {children}
-    </section>
+      {!problems && <Resolution lines={lines} />}
+    </WorkflowGroup>
   );
 }
 
@@ -1016,6 +1058,15 @@ export function WorkflowSlots({
       }
     });
 
+  const [expanded, setExpanded] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const box = root.current;
+    if (!box) return;
+    const sync = () => setExpanded(!box.querySelector(".wf-fold:not([open])"));
+    box.addEventListener("toggle", sync, true);
+    return () => box.removeEventListener("toggle", sync, true);
+  }, []);
   const d = view.data;
   const problems = d ? [d.configError, ...d.configProblems].filter(Boolean) : [];
   const errs = [view.loadErr, d && d.projectsError ? "Projects: " + d.projectsError : ""].filter(Boolean);
@@ -1040,14 +1091,20 @@ export function WorkflowSlots({
   else if (!view.loadErr) body = <p className="wf-meta">Loading the workflow config...</p>;
 
   return (
-    <div className="wf-box" id="settings-workflow">
-      <p className="wf-meta">
-        {"Each change saves separately to "}
-        <code className="mono" id="wf-path">
-          {d ? d.configPath : "the Inspan workflow config"}
-        </code>
-        . Roles pick up saved changes the next time they check their settings.
-      </p>
+    <div className="wf-box" id="settings-workflow" ref={root}>
+      <div className="wf-intro">
+        <p className="wf-meta">
+          Save each section separately. Roles use the changes the next time they check their settings.
+        </p>
+        {d && (
+          <button type="button" className="linkish" onClick={() => {
+            for (const fold of root.current?.querySelectorAll<HTMLDetailsElement>(".wf-fold") ?? []) fold.open = !expanded;
+            setExpanded(!expanded);
+          }}>
+            {expanded ? "Collapse all" : "Expand all"}
+          </button>
+        )}
+      </div>
       {errs.length ? (
         <p className="wf-msg" data-tone="bad" id="wf-load-err">
           {errs.join(" · ")}
@@ -1059,6 +1116,7 @@ export function WorkflowSlots({
         </p>
       ) : null}
       <KeepDrafts.Provider value={keep}>{body}</KeepDrafts.Provider>
+      {d && <p className="wf-meta wf-path">Workflow file <code className="mono" id="wf-path">{d.configPath}</code></p>}
       <p className="sr" role="status" aria-live="polite">
         {said.urgent ? "" : said.text}
       </p>

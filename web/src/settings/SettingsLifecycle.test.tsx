@@ -149,15 +149,15 @@ describe("Settings across opens and access changes", () => {
     setup({ putWorkflowSlot, workflow: read });
     await user.click(screen.getByRole("button", { name: "Open settings" }));
     await user.click(within(dialog()).getByRole("tab", { name: "Workflow" }));
-    const reviewer = await within(region("Review")).findByRole("combobox", { name: "Reviewer" });
+    const reviewer = await within(region("Review")).findByRole("combobox", { name: "Review skill" });
     await user.selectOptions(reviewer, "sol-loop");
     await user.click(within(region("Review")).getByRole("button", { name: "Save review" }));
     await reopen(user);
     expect(within(region("Review")).getByRole("button", { name: "Save review" })).toBeDisabled();
     await act(async () => done(workflow("sol-loop")));
     await waitFor(() => expect(within(region("Review")).getByText("Saved.")).toBeInTheDocument());
-    expect(within(region("Review")).getByRole("combobox", { name: "Reviewer" })).toHaveValue("sol-loop");
-    expect(within(region("Review")).getByText("sol-loop [user]")).toBeInTheDocument();
+    expect(within(region("Review")).getByRole("combobox", { name: "Review skill" })).toHaveValue("sol-loop");
+    expect(within(region("Review")).getByText("sol-loop · user config")).toBeInTheDocument();
     expect(putWorkflowSlot).toHaveBeenCalledTimes(1);
   });
 

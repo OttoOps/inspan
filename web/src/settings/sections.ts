@@ -157,7 +157,7 @@ function launches(m: ConfModel): Item[] {
     grid(
       select(sec, ["board", "runtimeMode"], {
         label: "Runtime mode",
-        help: "Sets permissions for new Ticket and Ask threads. Apply with Save settings.",
+        help: "Sets permissions for new Ticket and Ask threads. Saves with the board settings.",
         options: [
           ["full-access", "Full access"],
           ["auto", "Auto"],

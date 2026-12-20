@@ -18,14 +18,12 @@ export const WF_TITLES: Record<WorkflowSlot, string> = {
 };
 
 export const WF_HELP: Record<WorkflowSlot, string> = {
-  review: "The skill a worker runs on its branch before it opens the PR. None turns the review off; Clear returns to the default reviewer and removes its arguments.",
-  reviewer:
-    "The model the review skill runs its reviewer on: one model, a pool, or an ordered list to fall back through. With a list, Inspan takes the first entry that can run and is of another model family than the worker. When every entry that can run shares the worker's family, it takes the first of them and warns that the review is not independent.",
-  reviewArgs:
-    "The arguments a worker passes to the review skill, saved as review.args beside the skill. With review-loop, rounds sets how many review rounds run, 3 unless set. The loop may add up to 2 more while a blocker or should finding about security, permissions, auth, data loss, or state or concurrency stays open with evidence, or when you ask for them. Focus adds a line to each reviewer's brief. Saving or clearing the arguments leaves the review skill as it is; choosing a different review skill removes them.",
-  passes: "Skills a worker runs, in this order, on its finished work and on text it publishes.",
-  credentials: "When a command fails with output that matches a pattern, the worker runs that skill to renew the credential. Patterns use Rust regex syntax.",
-  delivery: "How a merged PR is delivered. Mode covers merge and tag-deploy. A config with steps or closeAfter is edited as JSON.",
+  review: "Choose the skill, model and arguments for PR reviews.",
+  reviewer: "Choose a model, a pool or a list of reviewers in fallback order.",
+  reviewArgs: "Set options for the saved review skill. Changing the skill removes these arguments.",
+  passes: "Run skills on finished work and text before publishing.",
+  credentials: "Run a renewal skill when a command fails.",
+  delivery: "Merge, tag or deploy a pull request.",
 };
 
 type JsonObject = { [key in string]: JsonValue };
@@ -36,6 +34,7 @@ export interface WfEntry {
   line: string;
   form: "mode" | "steps";
   off: boolean;
+  effective?: JsonObject;
   skillDefault: string;
   skill: string;
 }
@@ -213,6 +212,7 @@ function entryOf(v: JsonValue | undefined): WfEntry | undefined {
     line: text(v.line),
     form: v.form === "steps" ? "steps" : "mode",
     off: isObject(v.effective) && v.effective.skill === null,
+    effective: isObject(v.effective) ? v.effective : undefined,
     skillDefault: text(v.skillDefault),
     skill: text(v.skill),
   };
@@ -622,6 +622,42 @@ export function options(names: string[], current: string, lead: WfOption[] = [])
 export function currentLine(data: WfData | null, slot: WorkflowSlot): string {
   const e = data?.slots[slot];
   return e ? e.line.replace(/^[a-z]+: /, "") : "";
+}
+
+export function activeReview(data: WfData | null): string {
+  const entry = data?.slots.review;
+  if (!entry || entry.off) return "";
+  const skill = entry.effective?.skill;
+  if (isObject(skill)) return str(skill.name) || str(skill.ref);
+  return typeof entry.value === "string" ? entry.value : isObject(entry.value) ? str(entry.value.skill) : "";
+}
+
+export function workflowSummary(data: WfData | null, slot: WorkflowSlot): string {
+  const entry = data?.slots[slot];
+  if (!entry) return "";
+  const effective = entry.effective;
+  const source = str(effective?.source) || (entry.set ? "user" : "default");
+  const qualifier = sourceLabel(source);
+  let value = currentLine(data, slot).replace(/ (?:\[user\]|\[default\])$/, "");
+  if (slot === "review") {
+    value = entry.off || (entry.set && entry.value === null) ? "Off" : activeReview(data) || value;
+  } else if (slot === "reviewer") {
+    if (!entry.set && !effective?.spec && !effective?.problem) return "Skill default";
+    if (isObject(effective?.spec)) value = modelLabel(effective.spec);
+    else value = value.replace(/^model reviewer: /, "");
+  } else if (slot === "credentials" || slot === "passes") {
+    const list = slot === "credentials" ? effective?.renewals : effective?.skills;
+    const count = Array.isArray(list) ? list.length : null;
+    if (count === 0) value = "None";
+    else if (count) value = `${count} ${slot === "credentials" ? "rule" : "skill"}${count === 1 ? "" : "s"}`;
+  } else if (slot === "delivery" && effective) {
+    if (entry.form === "steps" && Array.isArray(effective.steps)) {
+      const count = effective.steps.length;
+      value = count ? `${count} step${count === 1 ? "" : "s"}` : "None";
+    } else if (typeof effective.mode === "string") value = effective.mode;
+  }
+  if (value === "none") value = "None";
+  return value ? `${value} · ${qualifier}` : "";
 }
 
 export const USER_REPO_SOURCE = "user repo override";
