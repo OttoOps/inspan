@@ -65,7 +65,7 @@ export async function serveBoard(page: Page, state: unknown, layouts = new FakeL
 }
 
 const SERVED = JSON.parse(readFileSync(new URL("../src/api/fixtures/board-layouts.json", import.meta.url), "utf8")) as {
-  fallbackPreset: string;
+  defaultPreset: string;
   buckets: SavedBucket[];
   presets: SavedPreset[];
 };
@@ -108,7 +108,7 @@ export class FakeLayouts {
   list() {
     return {
       version: 1,
-      fallbackPreset: SERVED.fallbackPreset,
+      defaultPreset: SERVED.defaultPreset,
       maxBytes: 262144,
       buckets: SERVED.buckets.map((unset) => ({ ...unset, ...this.pick(), ...this.buckets.get(unset.bucket), defaultPreset: unset.defaultPreset })),
       presets: [...SERVED.presets, ...this.presets.values()],

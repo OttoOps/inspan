@@ -45,11 +45,11 @@ throws away choices people already made.
   another version, and a row whose preset was deleted or is now scoped to
   another bucket, and it replaces ADR 0030's "the default preset" for those
   rows.
-- **Both sides name it.** `GET /api/board/layouts` replaces its single
-  `defaultPreset` with a `defaultPreset` on each bucket and a top-level
-  `fallbackPreset`. The board page applies the same rule to its first paint
-  before the server answers, and a vitest checks that rule against the
-  served fixture.
+- **Both sides name it.** `GET /api/board/layouts` adds a `defaultPreset`
+  to each bucket and keeps its top-level `defaultPreset` at
+  `stacked-dispatch`, the fallback for a saved row it cannot honor. The
+  board page applies the same rule to its first paint before the server
+  answers, and a vitest checks that rule against the served fixture.
 - **No migration.** A row stored before this change counts as a choice and
   stays as it is. A browser cache that 0.118.0 wrote for an unset bucket
   paints only until the server answers, which then replaces it.
@@ -61,6 +61,6 @@ throws away choices people already made.
 - Reset on a bucket with no row writes a row for the preset it shows, so a
   later change of default leaves that bucket where it is until someone
   deletes the row through `DELETE /api/board/layouts/{bucket}`.
-- A board page left open across the upgrade ignores the server's layouts
-  until it reloads, because the top-level field it checks is gone, and the
-  board's update prompt already asks for that reload.
+- The top-level `defaultPreset` now names only the fallback, and keeps that
+  name so a board page left open across the upgrade, or across a rollback,
+  still reads the other version's answer.

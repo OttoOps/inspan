@@ -76,7 +76,7 @@ pub struct BucketLayout {
 #[serde(rename_all = "camelCase")]
 pub struct BoardLayouts {
     pub version: u32,
-    pub fallback_preset: String,
+    pub default_preset: String,
     pub max_bytes: usize,
     pub buckets: Vec<BucketLayout>,
     pub presets: Vec<LayoutPreset>,
@@ -306,7 +306,7 @@ impl Wf {
             .collect();
         Ok(BoardLayouts {
             version: LAYOUT_VERSION,
-            fallback_preset: FALLBACK_PRESET.into(),
+            default_preset: FALLBACK_PRESET.into(),
             max_bytes: MAX_LAYOUT_BYTES,
             buckets,
             presets,

@@ -92,7 +92,7 @@ export function EditBar({ panes, dock = [], layout, onDone }: { panes: readonly 
         <button type="button" className="edit-btn" aria-expanded={saving} onClick={() => setSaving((s) => !s)}>
           Save preset
         </button>
-        <button type="button" className="edit-btn" onClick={layout.reset}>
+        <button type="button" className="edit-btn" onClick={layout.reset} disabled={!layout.resettable}>
           Reset
         </button>
         <div className="edit-panes" role="group" aria-label="Panes on the board">

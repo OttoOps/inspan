@@ -6,6 +6,7 @@ import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BoardApi } from "../api/board";
 import { ApiError } from "../api/errors";
+import type { BoardLayouts } from "../api/generated/BoardLayouts";
 import type { BoardState } from "../api/generated/BoardState";
 import type { ContextBody } from "../api/generated/ContextBody";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
@@ -905,6 +906,37 @@ describe("the default for a bucket with nothing saved", () => {
     await user.click(screen.getByRole("button", { name: "Reset" }));
     expect(preset()).toBe("stacked-dispatch");
     await waitFor(() => expect(again.layouts.saveBucket).toHaveBeenLastCalledWith("desktop", { preset: "stacked-dispatch", layout: null }));
+  });
+
+  it("waits for the saved layouts before Reset can save, so a Stacked Dispatch pick this browser never cached stays", async () => {
+    const user = userEvent.setup();
+    let answer: (layouts: BoardLayouts) => void = () => {};
+    const list = vi.fn(() => new Promise<BoardLayouts>((resolve) => (answer = resolve)));
+    const { emit, layouts } = renderWorkbench({ editing: true, preset: null, layouts: { list } });
+    await emit();
+    expect(preset()).toBe("glance");
+    expect(screen.getByRole("button", { name: "Reset" })).toBeDisabled();
+    await act(async () => answer(boardLayouts({ buckets: [{ ...unset("desktop"), active: "stacked-dispatch", updatedAt: "2026-12-03T10:00:00Z" }] })));
+    await waitFor(() => expect(preset()).toBe("stacked-dispatch"));
+    await user.click(screen.getByRole("button", { name: "Reset" }));
+    await waitFor(() => expect(layouts.saveBucket).toHaveBeenLastCalledWith("desktop", { preset: "stacked-dispatch", layout: null }));
+    expect(layouts.saveBucket).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits for the saved layouts before Reset can save, so an older board's cached Stacked Dispatch never pins an unset bucket", async () => {
+    const user = userEvent.setup();
+    let answer: (layouts: BoardLayouts) => void = () => {};
+    const list = vi.fn(() => new Promise<BoardLayouts>((resolve) => (answer = resolve)));
+    const storage = memoryStorage({ [`${CACHE_PREFIX}desktop`]: JSON.stringify({ preset: "stacked-dispatch", layout: null }) });
+    const { emit, layouts } = renderWorkbench({ editing: true, preset: null, storage, layouts: { list } });
+    await emit();
+    expect(preset()).toBe("stacked-dispatch");
+    expect(screen.getByRole("button", { name: "Reset" })).toBeDisabled();
+    await act(async () => answer(boardLayouts({ buckets: [unset("desktop")] })));
+    await waitFor(() => expect(preset()).toBe("glance"));
+    await user.click(screen.getByRole("button", { name: "Reset" }));
+    await waitFor(() => expect(layouts.saveBucket).toHaveBeenLastCalledWith("desktop", { preset: "glance", layout: null }));
+    expect(layouts.saveBucket).toHaveBeenCalledTimes(1);
   });
 
   it("moves a bucket an older board cached as Stacked Dispatch to Glance once the server says nothing is saved", async () => {

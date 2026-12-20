@@ -41,7 +41,7 @@ async fn board_layouts_start_from_the_built_in_presets() {
     let s = start(H::new()).await;
     let v = s.get("/api/board/layouts").await;
     assert_eq!(v["version"], 1);
-    assert_eq!(v["fallbackPreset"], "stacked-dispatch");
+    assert_eq!(v["defaultPreset"], "stacked-dispatch");
     assert_eq!(v["maxBytes"], 256 * 1024);
     assert_eq!(
         preset_ids(&v),

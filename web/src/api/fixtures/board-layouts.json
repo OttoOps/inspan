@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "fallbackPreset": "stacked-dispatch",
+  "defaultPreset": "stacked-dispatch",
   "maxBytes": 262144,
   "buckets": [
     {
