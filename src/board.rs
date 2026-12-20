@@ -3263,8 +3263,7 @@ impl Wf {
 
     pub fn cards_with(&self, all: bool) -> Result<Vec<Card>> {
         let now = self.clock.now();
-        Ok(self
-            .store
+        self.store
             .waiting_data(BOARD, all)?
             .into_iter()
             .map(|(w, d, done, seq)| {
@@ -3279,7 +3278,14 @@ impl Wf {
                 let snoozed_until =
                     s("snoozedUntil").filter(|u| resolved.is_none() && parse_ts(u).is_some_and(|t| t > now));
                 let ready_when = snoozed_until.as_ref().and(s("readyWhen"));
-                Card {
+                let mut exception: Option<crate::exception::ExceptionCard> =
+                    serde_json::from_value(d["exception"].clone()).ok().flatten();
+                if let Some(req) = &mut exception
+                    && resolved.is_none()
+                {
+                    req.ticket = self.store.exception_ticket(&req.thread, &d)?;
+                }
+                let card = Card {
                     id: w.id,
                     kind: s("kind").unwrap_or_else(|| "item".into()),
                     label: w.from,
@@ -3318,15 +3324,15 @@ impl Wf {
                     watch: serde_json::from_value(d["watch"].clone()).ok().flatten(),
                     open_issue: serde_json::from_value(d["openIssue"].clone()).ok().flatten(),
                     loose_pr: serde_json::from_value(d["loosePr"].clone()).ok().flatten(),
-                    exception: serde_json::from_value(d["exception"].clone()).ok().flatten(),
+                    exception,
                     snoozed_until,
                     ready_when,
                     plan_id: s("plan"),
                     plan: None,
-                }
+                };
+                Ok(self.live_escalation(self.live_link(card)))
             })
-            .map(|c| self.live_escalation(self.live_link(c)))
-            .collect())
+            .collect()
     }
 
     fn live_link(&self, mut c: Card) -> Card {
