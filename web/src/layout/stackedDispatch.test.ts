@@ -112,6 +112,20 @@ describe("planGlance", () => {
     expect(planGlance({ height: 800, needs, least: 96 })).toEqual({ needs: 450, initiatives: 350 });
   });
 
+  it("grows past the share into the room Initiatives leaves when all of it fits below", () => {
+    const needs = { natural: 1600, rows: [270, 540, 810, 1080, 1350, 1600], first: 270, keep: 220 };
+    expect(glanceCap(2400, 96, 0, 520)).toBe(1880);
+    expect(planGlance({ height: 2400, needs, least: 96, below: 520 })).toEqual({ needs: 1600, initiatives: 800 });
+    expect(planGlance({ height: 2400, needs: { ...needs, natural: 2100, rows: [...needs.rows, 1870, 2100] }, least: 96, below: 520 })).toEqual({ needs: 1870, initiatives: 530 });
+  });
+
+  it("keeps the share when Initiatives needs more than the rest", () => {
+    const needs = { natural: 1200, rows: [270, 450, 630], first: 270, keep: 220 };
+    expect(glanceCap(800, 96, 0, 700)).toBe(480);
+    expect(planGlance({ height: 800, needs, least: 96, below: 700 })).toEqual({ needs: 450, initiatives: 350 });
+    expect(glanceCap(800, 96, 0, 40)).toBe(704);
+  });
+
   it("keeps the answers of a tall first ask above the cap but leaves Initiatives its minimum", () => {
     expect(planGlance({ height: 500, needs: { natural: 520, rows: [500], first: 500, keep: 340 }, least: 96 })).toEqual({ needs: 340, initiatives: 160 });
     expect(planGlance({ height: 400, needs: { natural: 520, rows: [500], first: 500, keep: 340 }, least: 96 })).toEqual({ needs: 304, initiatives: 96 });
