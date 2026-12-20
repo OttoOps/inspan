@@ -2188,8 +2188,14 @@ export function NeedsYou() {
       clear.current = h ? { ...c, h } : null;
       bump();
     };
+    const watch = new ResizeObserver(fit);
+    const body = clearLine.current?.closest<HTMLElement>(".pane-body");
+    if (body) watch.observe(body);
     window.addEventListener("resize", fit);
-    return () => window.removeEventListener("resize", fit);
+    return () => {
+      watch.disconnect();
+      window.removeEventListener("resize", fit);
+    };
   }, [lineAt]);
   useEffect(flushAskFolds);
   useLayoutEffect(() => {

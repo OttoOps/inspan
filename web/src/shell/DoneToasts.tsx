@@ -118,10 +118,12 @@ export function DoneToasts({ onActivity }: { onActivity?: () => void }) {
     const app = dock.current?.closest(".app");
     if (app) mounts.observe(app, { childList: true, subtree: true });
     window.addEventListener("resize", place);
+    document.addEventListener("scroll", place, { capture: true, passive: true });
     return () => {
       watch.disconnect();
       mounts.disconnect();
       window.removeEventListener("resize", place);
+      document.removeEventListener("scroll", place, { capture: true });
     };
   }, [showing, stack]);
   if (!showing) return null;

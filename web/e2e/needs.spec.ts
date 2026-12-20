@@ -1953,6 +1953,38 @@ test("keeps the next card still and clear when a second done notice lands after 
   await expect(toast.first()).toBeInViewport();
 });
 
+test("keeps the next card clear of the done notices after the pane scrolls away and back", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "phone");
+  test.setTimeout(45_000);
+  const cards = gateCards(6);
+  const state = { ...boardState(cards), service: { undoSecs: 3 } };
+  await serveBoard(page, state);
+  const push = await liveStream(page, state);
+  const { answered } = await heldReply(page, "c1");
+  await page.goto("./");
+  await card(page, "c0").locator('button[data-opt="1"]').tap();
+  await card(page, "c1").locator('button[data-opt="1"]').tap();
+  const toast = page.locator(".nc-toast");
+  await expect(toast).toHaveCount(1, { timeout: 8000 });
+  await push({ ...boardState(cards.slice(2)), service: { undoSecs: 3 }, rev: 2 });
+  await expect(needsPane(page).locator(".nc-clear")).toHaveText("c0 resolved", { timeout: 10000 });
+  await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
+  const before = await card(page, "c2").boundingBox();
+  const body = needsPane(page).locator(".pane-body");
+  const frames = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await body.evaluate((el) => el.scrollTo({ top: 60 }));
+  await frames();
+  answered();
+  await expect(toast).toHaveCount(2, { timeout: 8000 });
+  await frames();
+  await body.evaluate((el) => el.scrollTo({ top: 0 }));
+  await frames();
+  const [dock, box] = await Promise.all([page.locator(".done-dock").boundingBox(), card(page, "c2").boundingBox()]);
+  await expect(toast).toHaveCount(2);
+  expect(box).toEqual(before);
+  expect(dock!.y + dock!.height).toBeLessThanOrEqual(box!.y);
+});
+
 for (const height of [390, 300]) {
   test(`keeps a ${height} px tall landscape phone's top row in view and clear of three stacked done notices`, async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== "phone");
@@ -1985,7 +2017,11 @@ for (const height of [390, 300]) {
     await expect(card(page, "c3")).toBeFocused();
     expect(await body.evaluate((el) => el.scrollTop)).toBe(0);
     expect(await card(page, "c3").boundingBox()).toEqual(first);
-    if (height === 300) return;
+    if (height === 300) {
+      await page.getByRole("button", { name: /^Search and filters/ }).tap();
+      await expect.poll(async () => { const [v, b] = await Promise.all([body.boundingBox(), card(page, "c3").boundingBox()]); return v!.y + v!.height - b!.y; }).toBeGreaterThan(40);
+      return;
+    }
     await page.setViewportSize({ width: 844, height: 300 });
     const view2 = await body.boundingBox();
     await expect.poll(async () => (await card(page, "c3").boundingBox())!.y).toBeLessThan(view2!.y + view2!.height - 40);
