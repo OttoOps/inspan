@@ -224,6 +224,17 @@ describe("Needs you pane", () => {
     },
   });
 
+  it("distinguishes a new branch from an existing tip and shows its review base", async () => {
+    const { user } = await mount(boardState({ cards: [githubPush()] }));
+    await user.click(screen.getByRole("button", { name: "Review exception" }));
+    const modal = within(screen.getByRole("dialog"));
+    expect(modal.getByText("Create a branch as @owner?")).toBeVisible();
+    expect(modal.getByText("Must be absent")).toBeVisible();
+    expect(modal.getByText("Base").nextElementSibling).toHaveTextContent("b".repeat(40));
+    expect(modal.getByText("Push").nextElementSibling).toHaveTextContent("a".repeat(40));
+    expect(modal.getByText("2 commits, 1 file in the final diff")).toBeVisible();
+  });
+
   it.each(["expired", "missing review"] as const)("keeps denial available on a push with %s", async (why) => {
     const item = githubPush();
     if (why === "expired") item.exception!.expiresAt = "2026-12-01T10:30:00Z";
