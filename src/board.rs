@@ -1019,11 +1019,12 @@ pub struct CardRef<'a> {
 }
 
 impl Card {
+    pub(crate) fn waiting_thread(&self) -> Option<&str> {
+        self.exception.as_ref().map(|e| e.thread.as_str()).or(self.ticket.as_deref())
+    }
+
     fn home(&self) -> Option<&str> {
-        self.ticket
-            .as_deref()
-            .or_else(|| self.open_issue.as_ref().map(|o| o.ticket.as_str()))
-            .or_else(|| self.exception.as_ref().map(|e| e.thread.as_str()))
+        self.waiting_thread().or_else(|| self.open_issue.as_ref().map(|o| o.ticket.as_str()))
     }
 }
 
@@ -2243,12 +2244,12 @@ pub(crate) fn held_by(cards: &[Card]) -> HashSet<String> {
     cards
         .iter()
         .filter(|c| c.resolved.is_none() && matches!(c.kind.as_str(), "blocker" | "gate" | "exception"))
-        .filter_map(|c| c.ticket.clone().or_else(|| c.exception.as_ref().map(|e| e.thread.clone())))
+        .filter_map(|c| c.waiting_thread().map(str::to_owned))
         .collect()
 }
 
 pub(crate) fn carded_tickets(cards: &[Card]) -> HashSet<String> {
-    cards.iter().filter(|c| c.resolved.is_none()).filter_map(|c| c.ticket.clone()).collect()
+    cards.iter().filter(|c| c.resolved.is_none()).filter_map(|c| c.waiting_thread().map(str::to_owned)).collect()
 }
 
 pub(crate) fn tracker_of(issue: Option<&str>) -> Option<Value> {
@@ -9923,8 +9924,7 @@ impl Wf {
             }
             let kids = self.store.children(&t.child, false)?;
             let workers: Vec<Value> = kids.iter().map(|w| self.node_view_in(w, &watch)).collect();
-            let card_ats =
-                cards.iter().filter(|c| c.ticket.as_deref() == Some(t.child.as_str())).map(|c| c.at.as_str());
+            let card_ats = cards.iter().filter(|c| c.waiting_thread() == Some(t.child.as_str())).map(|c| c.at.as_str());
             let worker_ats = workers.iter().filter_map(|w| w["upAt"].as_str());
             v["lastProgressAt"] = json!(latest(std::iter::once(t.last_up.as_str()).chain(worker_ats).chain(card_ats)));
             v["progress"] = progress_of(&workers);

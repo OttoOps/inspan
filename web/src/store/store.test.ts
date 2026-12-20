@@ -5,7 +5,7 @@ import type { ContextBody } from "../api/generated/ContextBody";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import type { FlowView } from "../api/generated/FlowView";
 import type { LayoutClient } from "../api/layouts";
-import { boardLayouts, boardState, card, flowView, newIssue as fixtureIssue, usageStats } from "../test/fixtures";
+import { boardLayouts, boardState, card, exceptionCard, flowView, newIssue as fixtureIssue, usageStats } from "../test/fixtures";
 import { fakeEventSources } from "../test/fakeEventSource";
 import { run } from "../test/flow";
 import { activeTriage, BACKOFF_MAX_MS, flowRead, BACKOFF_START_MS, createBoardStore, EVENTS_PATH, FLOW_POLL_MS, isStale, MODELS_RETRY_MS, ISSUE_LAND_MS, LAYOUTS_RETRIES, LAYOUTS_RETRY_MS, STREAM_SILENCE_MS } from "./store";
@@ -469,6 +469,26 @@ describe("board store", () => {
     sources.last().emit("state", boardState({ rev: 3, flow: false, cards: [card({ id: "c9", ticket: "th-9", kind: "gate" })] }));
     await vi.advanceTimersByTimeAsync(0);
     expect(api.flow).toHaveBeenCalledTimes(base + 1);
+  });
+
+  it("refreshes a watched run when an exception starts or stops holding its ticket", async () => {
+    const { store, sources, api } = setup();
+    store.start();
+    const emit = async (rev: number, cards: ReturnType<typeof card>[]) => {
+      sources.last().emit("state", boardState({ rev, flow: false, cards }));
+      await vi.advanceTimersByTimeAsync(0);
+    };
+    await emit(1, []);
+    store.watchFlow();
+    await vi.advanceTimersByTimeAsync(0);
+    const base = vi.mocked(api.flow).mock.calls.length;
+    const ask = exceptionCard("th-4");
+    await emit(2, [ask]);
+    expect(api.flow).toHaveBeenCalledTimes(base + 1);
+    await emit(3, [ask, card({ id: "g4", ticket: "th-4" })]);
+    expect(api.flow).toHaveBeenCalledTimes(base + 1);
+    await emit(4, [{ ...ask, resolved: "2026-12-01 03:00" }]);
+    expect(api.flow).toHaveBeenCalledTimes(base + 2);
   });
 
   it("runs one timed models retry at a time", async () => {

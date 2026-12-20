@@ -4,11 +4,24 @@ import type { GraphEdge } from "../api/generated/GraphEdge";
 import type { GraphNode } from "../api/generated/GraphNode";
 import { FlowIndex } from "../panes/needs";
 import { dispatchOf, type Ticket } from "../panes/tickets";
-import { boardState, flowView } from "../test/fixtures";
-import { node, NOW } from "../test/tickets";
-import { ctxOf, depsOf, holdOrder, laneSaid, prExact, refNamer, SHOWN_SUGGESTIONS, ticketPr, type Deps } from "./model";
+import { boardState, exceptionCard, flowView } from "../test/fixtures";
+import { node, NOW, ticket } from "../test/tickets";
+import { cardLeftSaid, ctxOf, depsOf, holdOrder, laneSaid, prExact, refNamer, resolve, SHOWN_SUGGESTIONS, ticketPr, type Deps } from "./model";
 
 const pr = (n: number) => ({ url: `https://github.com/acme/widgets/pull/${n}`, number: n, state: "open" });
+
+it("inspects the ticket holding an exception and leaves loose requests on their own cards", () => {
+  const ask = exceptionCard("th-12");
+  const loose = exceptionCard("loose", { id: "x2", token: "tok-2" });
+  const board = boardState({ tree: [ticket(12)], cards: [ask, loose] });
+  const fx = new FlowIndex(null);
+  const d = dispatchOf(board.tree, board.cards, fx, { stallThresholdMins: 240, now: NOW });
+  const ctx = ctxOf(board, fx, d, NOW);
+  const target = resolve({ kind: "card", key: ask.id }, ctx);
+  expect(target).toMatchObject({ kind: "ticket", key: "th-12", card: ask.id });
+  expect(cardLeftSaid(target, { kind: "ticket", t: d.tickets[0]!, settled: false }, ctx)).toBe("");
+  expect(resolve({ kind: "card", key: loose.id }, ctx)).toEqual({ kind: "card", key: loose.id });
+});
 
 describe("ticketPr", () => {
   const t: Ticket = { label: "widgets#12", thread: "th-12", pr: pr(81), otherPrs: [pr(82)], workers: [{ thread: "w-1", label: "w", pr: pr(83) }] };

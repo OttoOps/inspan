@@ -3,7 +3,7 @@ import type { BoardState } from "../api/generated/BoardState";
 import { FlowIndex } from "../panes/needs";
 import { prRows } from "../panes/prs";
 import { dispatchOf, ticketsOf, type Ticket } from "../panes/tickets";
-import { boardState, card, newIssue } from "../test/fixtures";
+import { boardState, card, exceptionCard, newIssue } from "../test/fixtures";
 import { flowWith, node, NOW, pr, rollup, ticket, worker } from "../test/tickets";
 import { describeSpec, filterOf, normSpec, specKey } from "./contexts";
 import { gitlabRepos, lookupOf, reposOf } from "./lookup";
@@ -44,6 +44,19 @@ describe("filter matching", () => {
     expect(phaseOf({ ...running, done: true }, [], new Set())).toEqual(["done"]);
     expect(phaseOf({ ...running, workers: [], status: "stuck" }, [], new Set())).toEqual(["blocked"]);
     expect(phaseOf({ ...running, workers: [] }, [card({ kind: "gate" })], new Set())).toEqual(["waiting"]);
+  });
+
+  it("shows an exception on its requesting ticket in dispatch and filters without making it a gate", () => {
+    const ask = exceptionCard("th-12");
+    const b = board({ cards: [ask, exceptionCard("loose", { id: "x2" })] });
+    const ctx = filterCtx(b, new Set());
+    const d = dispatchOf(b.tree, b.cards, new FlowIndex(null), { stallThresholdMins: 240, now: NOW });
+    expect(d.needs.get("th-12")).toEqual([ask]);
+    expect(d.groups.flatMap((g) => g.rows).find((r) => r.t.thread === "th-12")).toMatchObject({ st: "need", open: [ask] });
+    expect(ticketDesc(one(b), ctx).phase).toContain("waiting");
+    expect(cardDesc(ask, ctx).phase).toContain("pr-review");
+    expect(cardDesc(ask, ctx).kind).toBe("exception");
+    expect(ask.ticket).toBeNull();
   });
 
   it("matches statuses through the ticket a card belongs to", () => {

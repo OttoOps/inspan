@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RunEntry } from "../api/generated/RunEntry";
-import { card, flowView } from "../test/fixtures";
+import { card, exceptionCard, flowView } from "../test/fixtures";
 import { at, blocked, capacity, issue, ref, run, wait } from "../test/flow";
 import { node } from "../test/tickets";
 import {
@@ -10,6 +10,7 @@ import {
   capacityRows,
   blockerSegs,
   cancelSays,
+  childWait,
   dueOf,
   fileConflictDetail,
   heldSays,
@@ -38,6 +39,7 @@ import {
   waitLinks,
   waitSentence,
   waitTone,
+  watcherAsks,
   type MemberWait,
   type Seg,
 } from "./queue";
@@ -282,12 +284,27 @@ describe("run member waits", () => {
       : null;
   const none = { cards: [] };
 
-  it("names the card a running ticket waits on, and only a blocker or gate on its own ticket", () => {
+  it("names the open blockers and gates on the running ticket", () => {
     const r = run("r", "active", { slots: 2, members: [member(4, "running"), member(5, "running")] });
     const v = flowView({ running: [tk(4, "th-4"), tk(5, "th-5")] });
     const cards = [card({ id: "b7", ticket: "th-4" }), card({ id: "b8", kind: "blocker", ticket: "th-4" }), card({ id: "r1", kind: "report", ticket: "th-5" }), card({ id: "g9", ticket: "th-5", resolved: "2026-12-01 03:00" })];
     expect(said(memberWait(r, r.members[0]!, { v, cards }))).toBe("person: Its ticket waits on you: [card b7] and [card b8]");
     expect(memberWait(r, r.members[1]!, { v, cards })).toBeNull();
+  });
+
+  it("links an open exception to its requesting ticket in GitHub runs and Jira maps", () => {
+    const r = run("r", "active", { members: [member(4, "running"), member(5, "running")] });
+    const v = flowView({ running: [tk(4, "th-4"), tk(5, "th-5")] });
+    const ask = exceptionCard("th-4", { id: "x4" });
+    const cards = [exceptionCard("other"), ask, exceptionCard("th-5", { id: "x5", resolved: "2026-12-01 03:00" })];
+    const ticket = { label: "ACME-4", thread: "th-4", status: "running" };
+    const child = { site: "acme", key: ticket.label, url: "https://jira.example/ACME-4", ticket, status: "running", why: "" };
+    const reason = "person: Its ticket waits on you: [card x4]";
+    expect(said(memberWait(r, r.members[0]!, { v, cards }))).toBe(reason);
+    expect(memberWait(r, r.members[1]!, { v, cards })).toBeNull();
+    expect(said(childWait(r, child, cards))).toBe(reason);
+    expect(watcherAsks(ticket, cards)).toEqual([ask]);
+    expect(watcherAsks({ ...ticket, thread: "th-5" }, cards)).toEqual([]);
   });
 
   it("links a dependency hold to each issue it waits on, and says when one is outside the run", () => {

@@ -1,3 +1,4 @@
+import { cardThread } from "../api/board";
 import type { BoardState } from "../api/generated/BoardState";
 import type { FlowView } from "../api/generated/FlowView";
 import type { HistoryEvent } from "../api/generated/HistoryEvent";
@@ -6,7 +7,7 @@ import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import type { FeedEntry, SettledItem } from "../panes/activity";
 import { FAIL_KINDS } from "../panes/needs";
 import { livePr, loosePrs, prExec, prRepo, prRows, type LivePr, type PrRow } from "../panes/prs";
-import { ticketsOf, ticketState, type Ticket, type TicketGroup, type TreeWorker } from "../panes/tickets";
+import { cardsByThread, ticketsOf, ticketState, type Ticket, type TicketGroup, type TreeWorker } from "../panes/tickets";
 
 export type FacetKey = "projects" | "statuses" | "kinds";
 export const FACET_KEYS: readonly FacetKey[] = ["projects", "statuses", "kinds"];
@@ -162,11 +163,7 @@ export interface FilterCtx {
 }
 
 export function filterCtx(board: BoardState, ext: ReadonlySet<string>, known: Known = knownPlaces(board)): FilterCtx {
-  const needs = new Map<string, PlacedCard[]>();
-  for (const c of board.cards) {
-    if (!c.ticket) continue;
-    needs.set(c.ticket, [...(needs.get(c.ticket) ?? []), c]);
-  }
+  const needs = cardsByThread(board.cards);
   const tix = new Map<string, Ticket>();
   for (const t of ticketsOf(board.tree)) if (t.thread) tix.set(t.thread, t);
   const settled = new Map<string, Ticket>();
@@ -203,11 +200,12 @@ export function ticketDesc(t: Ticket, ctx: FilterCtx, prs: readonly string[] = p
 }
 
 export function cardDesc(c: PlacedCard, ctx: FilterCtx): Desc {
-  const t = c.ticket ? ctx.tix.get(c.ticket) : undefined;
+  const thread = cardThread(c);
+  const t = thread ? ctx.tix.get(thread) : undefined;
   return {
     place: placeOf(c) ?? placeOf(t),
     kind: c.kind,
-    phase: ticketPhase(c.ticket, ctx) ?? (FAIL_KINDS.has(c.kind) ? "blocked" : "waiting"),
+    phase: ticketPhase(thread, ctx) ?? (FAIL_KINDS.has(c.kind) ? "blocked" : "waiting"),
     text: [c.id, c.label, c.text, c.cause, c.repo, record(c.project)?.title, t?.title],
   };
 }

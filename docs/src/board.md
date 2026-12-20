@@ -4255,8 +4255,8 @@ paused run, plus the 10 most recent finished GitHub runs and the 10 most
 recent finished Jira map runs, from `GET /api/flow`. Each
 row shows the run's state, its lane or epic and its slots, with a bar and
 counts for its done, running, blocked, stalled, ready and waiting issues. A blocked
-issue has a running ticket that holds an open blocker or gate card, so it waits
-on you. A stalled issue's ticket closed while the issue stayed open, so the run
+issue has a running ticket waiting on a blocker, gate or
+[one-time exception](#one-time-exceptions). A stalled issue's ticket closed while the issue stayed open, so the run
 holds until you close the issue or launch it again; the
 [open-issue card](#open-issue-cards) for it offers both. The counts change as the run launches issues and their tickets finish. **Show issues** lists each
 issue with its status and the reason for it. In an open run, an issue that
@@ -4264,7 +4264,7 @@ waits says what it waits on and links to it, and none of these links opens a
 new decision. A ticket's link opens its T3 thread the way the board's other
 thread links do. The line starts with one of these words:
 
-- **Needs you** means its running ticket holds an open blocker or gate card.
+- **Needs you** means its running ticket has an open blocker, gate or exception.
   **View decision** or **View blocker** goes to that card in Needs you, and
   Back returns to the link.
 - **Held** means it waits on other issues, each linked, or on the ticket for
@@ -4310,7 +4310,7 @@ A [Jira map run](globals.md#a-jira-map-run-in-wfflowruns) shows **Jira map**,
 the map's key, which opens it in Jira, and its title, with the same bar and
 counts over the map's children. A **Watcher** line names each board ticket on
 the map itself, linked to its thread with its status. While the run is open
-and that ticket holds an open blocker or gate card, the line says it waits on
+and that ticket has an open blocker, gate or exception, the line says it waits on
 you and links **View decision** or **View blocker** to the card.
 **Show children** lists each child: its key, which opens it in Jira, its
 title, its board ticket when it has one, and the reason the run gives for it,

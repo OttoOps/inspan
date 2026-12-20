@@ -763,7 +763,7 @@ impl Wf {
         let open_tickets: Vec<&Value> = state.tree.iter().filter(|t| t["done"] == false).collect();
         let mut places: Vec<Place> = Vec::new();
         let carded: BTreeSet<&str> =
-            state.cards.iter().filter(|c| c.card.resolved.is_none()).filter_map(|c| c.card.ticket.as_deref()).collect();
+            state.cards.iter().filter(|c| c.card.resolved.is_none()).filter_map(|c| c.card.waiting_thread()).collect();
         let cards = state
             .cards
             .iter()

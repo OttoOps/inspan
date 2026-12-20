@@ -2,6 +2,7 @@ import {
   cardInstance,
   cardKey,
   cardMovedNote,
+  heldThread,
   type AskReply,
   type BoardApi,
   type CardContext,
@@ -245,7 +246,7 @@ function flowSig(b: BoardState): string {
     .map((t) => `${String(t!.label ?? "")}\0${String(t!.thread ?? "")}`)
     .sort();
   const offers = b.cards.filter((c) => c.flow).map((c) => c.id).sort();
-  const held = [...new Set(b.cards.filter((c) => c.ticket && (c.kind === "blocker" || c.kind === "gate")).map((c) => c.ticket))].sort();
+  const held = [...new Set(b.cards.map(heldThread).filter(Boolean))].sort();
   return JSON.stringify([b.flow, open, offers, held]);
 }
 

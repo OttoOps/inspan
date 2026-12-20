@@ -1,3 +1,4 @@
+import { cardThread } from "../api/board";
 import type { FlowView } from "../api/generated/FlowView";
 import type { GraphNode } from "../api/generated/GraphNode";
 import type { InitiativeRollup } from "../api/generated/InitiativeRollup";
@@ -9,7 +10,7 @@ import { changeRef, forgeLabel, forgeTag, GITHUB, GITLAB, onForge } from "../for
 import { askAt, gateBody, type Inline, mdInline } from "./markdown";
 
 export const FAIL_KINDS: ReadonlySet<string> = new Set(["blocker", "error", "escalate"]);
-const KIND_RANK: Readonly<Record<string, number>> = { blocker: 0, error: 0, escalate: 0, gate: 1, report: 2 };
+const KIND_RANK: Readonly<Record<string, number>> = { blocker: 0, error: 0, escalate: 0, gate: 1, exception: 1, report: 2 };
 const KIND_WORD: Readonly<Record<string, string>> = { blocker: "Blocked", error: "Error", escalate: "Escalated", report: "Report" };
 
 export type Tone = "gate" | "fail" | "report";
@@ -360,11 +361,12 @@ function asTicket(v: JsonValue): TreeTicket | null {
   return v !== null && typeof v === "object" && !Array.isArray(v) ? (v as TreeTicket) : null;
 }
 
-export function ticketOf(card: Pick<PlacedCard, "ticket">, tree: readonly JsonValue[]): TreeTicket | null {
-  if (!card.ticket) return null;
+export function ticketOf(card: Pick<PlacedCard, "ticket" | "exception">, tree: readonly JsonValue[]): TreeTicket | null {
+  const thread = cardThread(card);
+  if (!thread) return null;
   for (const v of tree) {
     const t = asTicket(v);
-    if (t?.thread === card.ticket) return t;
+    if (t?.thread === thread) return t;
   }
   return null;
 }
@@ -430,8 +432,9 @@ export class FlowIndex {
   nodeOf(card: PlacedCard, tree: readonly JsonValue[]): GraphNode | null {
     if (!this.enabled) return null;
     const t = ticketOf(card, tree);
+    const thread = cardThread(card);
     return (
-      (card.ticket ? this.byThread.get(card.ticket) : undefined) ??
+      (thread ? this.byThread.get(thread) : undefined) ??
       (t?.issue ? this.nodes.get(refKey(t.issue)) : undefined) ??
       (t?.liveIssue ? this.nodes.get(refKey(t.liveIssue)) : undefined) ??
       (card.flow ? this.nodes.get(refKey(`${card.flow.repo}#${card.flow.number}`)) : undefined) ??
