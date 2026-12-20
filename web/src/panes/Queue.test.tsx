@@ -144,7 +144,7 @@ describe("Flow queue pane", () => {
     const a = document.querySelector<HTMLElement>('[data-key="acme/widgets#1"]')!;
     expect(a.querySelector('[data-part="slot"]')).toHaveTextContent("Flow limit full");
     expect(a.querySelector('[data-part="wait"]')).toHaveTextContent("No action needed: other work has to finish · Waits until a flow ticket finishes or is paused: 2 of 2 flow slots are in use.");
-    expect(a).toHaveTextContent("Max open tickets (flow.maxTickets) in Settings");
+    expect(a).toHaveTextContent("Flow ticket limit (flow.maxTickets) in Settings");
     const b = document.querySelector<HTMLElement>('[data-key="acme/widgets#2"]')!;
     expect(b.querySelector('[data-part="slot"]')).toHaveTextContent("Cap full");
     expect(b).toHaveTextContent("Execution slots (maxActiveWork) in Settings");

@@ -168,14 +168,14 @@ describe("runningDiffers", () => {
 describe("overCap", () => {
   const caps = (v: Record<string, number | null>) => overCap((path) => v[pathKey(path)] ?? null);
 
-  it("holds execution slots and max open tickets under the ticket cap", () => {
+  it("holds execution slots and the Flow ticket limit under the ticket cap", () => {
     expect(caps({ maxTicketsTotal: 4, maxActiveWork: 5, "flow.maxTickets": 6 })).toEqual([
       { field: "maxActiveWork", message: "Execution slots (5) must not exceed the ticket cap (4). Lower them or raise the ticket cap." },
       { field: "flow.maxTickets", message: "Flow ticket limit (6) must not exceed the ticket cap (4). Lower it or raise the ticket cap." },
     ]);
   });
 
-  it("holds max open tickets under the execution slots", () => {
+  it("holds the Flow ticket limit under the execution slots", () => {
     expect(caps({ maxTicketsTotal: 10, maxActiveWork: 3, "flow.maxTickets": 4 })).toEqual([
       { field: "flow.maxTickets", message: "Flow ticket limit (4) must not exceed the execution slots (3). Lower it or raise the execution slots." },
     ]);

@@ -568,6 +568,16 @@ describe("SettingsDialog, this browser", () => {
 });
 
 describe("SettingsDialog navigation", () => {
+  it("finds the Flow limit by its old label", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    await openDialog(user);
+    await loaded();
+    const search = screen.getByRole("combobox", { name: "Search settings" });
+    await user.type(search, "max open tickets{Enter}");
+    expect(screen.getByLabelText("Flow ticket limit")).toHaveFocus();
+  });
+
   it("previews the launch limits, inheritance and mode before making a change", async () => {
     const user = userEvent.setup();
     const { saveSettings } = renderDialog();
@@ -845,6 +855,31 @@ describe("SettingsDialog save", () => {
     expect(await screen.findByText("Saved and waiting for a restart: maxConcurrentRuns.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Save settings" })).toBeNull();
     expect(document.getElementById("settings-save")).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("reveals a field rejected by the service and shows its error again when collapsed", async () => {
+    const user = userEvent.setup();
+    const field = "board.reconcileActiveMinutes";
+    const message = "Check more often when queued than when idle.";
+    const saveSettings = vi.fn(async () => {
+      throw new ApiError("http", "invalid config", 422, { errors: [{ field, message }] });
+    });
+    renderDialog({ saveSettings });
+    await openDialog(user);
+    await loaded();
+    await editFeed(user, "42");
+    const input = screen.getByLabelText("PR check, merge queued");
+    expect(input).not.toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(input).toHaveFocus());
+    expect(input).toBeVisible();
+    expect(input).toHaveAccessibleDescription(expect.stringContaining(message));
+    await user.click(screen.getByText("Pull request checks"));
+    expect(input).not.toBeVisible();
+    expect(screen.getByText("Needs attention")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: `${field}: ${message}` }));
+    expect(input).toHaveFocus();
+    expect(feed()).toHaveValue(42);
   });
 
   it("shows a 422's field errors on the field, flags its tab and goes to it", async () => {
