@@ -14,6 +14,7 @@ const THEMES = ["dark", "light"] as const;
 
 let violations: (() => Promise<string[]>) | null = null;
 const FULL_MESSAGE = "The sync tests passed on the release branch, so this merge can land.";
+const CARDS = new Map((asksFor(6, [URGENT]) as { id: string; handle: string; ticket: string }[]).map((c) => [c.id, c]));
 
 test.beforeEach(async ({ page }) => {
   await pinFonts(page);
@@ -43,8 +44,14 @@ async function open(page: Page, { size = LAPTOP, zoom = 100, due = 0, theme = "d
   const layouts = new FakeLayouts(saved);
   await serveBoard(page, board, layouts);
   await page.route(/\/api\/flow$/, (route) => route.fulfill({ status: 200, json: loadFlow() }));
-  await page.route(/\/api\/msg\/[^/]+$/, (route) => route.fulfill({ status: 200, json: { body: FULL_MESSAGE } }));
-  await page.route(/\/api\/cards\/[^/]+\/context$/, (route) => route.fulfill({ status: 200, json: {} }));
+  await page.route(/\/api\/msg\/[^/]+$/, (route) => {
+    const handle = decodeURIComponent(new URL(route.request().url()).pathname.split("/").at(-1) ?? "");
+    return [...CARDS.values()].some((c) => c.handle === handle) ? route.fulfill({ status: 200, json: { body: FULL_MESSAGE } }) : route.fulfill({ status: 404, json: { error: "no such message" } });
+  });
+  await page.route(/\/api\/cards\/[^/]+\/context$/, (route) => {
+    const c = CARDS.get(decodeURIComponent(new URL(route.request().url()).pathname.split("/").at(-2) ?? ""));
+    return c ? route.fulfill({ status: 200, json: { handle: c.handle, thread: c.ticket, message: FULL_MESSAGE } }) : route.fulfill({ status: 404, json: { error: "no such card" } });
+  });
   await serveLayouts(page, layouts);
   let rev = 1;
   const emit = await liveStream(page, board);
@@ -248,6 +255,8 @@ test.describe("Glance under a realistic load at desktop sizes", () => {
     await page.keyboard.press("Escape");
     await tiles(page).first().getByRole("button", { name: "Open full message" }).click();
     await expect(page.getByRole("dialog")).toContainText(FULL_MESSAGE);
+    await expect(page.getByRole("dialog")).toContainText("The thread's last message is the message above.");
+    await expect(page.getByRole("dialog")).not.toContainText("has changed since it was shown");
   });
 
   test("a first ask that arrives while the pointer rests on an initiative is named in the line, and nothing in Initiatives moves", async ({ page }) => {
@@ -261,9 +270,14 @@ test.describe("Glance under a realistic load at desktop sizes", () => {
     await whole(jump, "the new ask's target in the line");
     await expect(jump).toContainText("acme/console#991");
     expect(await go.boundingBox()).toEqual(box);
-    await jump.click();
+    await jump.hover();
+    await whole(tiles(page).first().locator(".nc-target"), "the new ask's target once the pointer moves to its name");
+    const at = await still(jump);
+    await expect(jump).toBeVisible();
+    await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+    await expect(tiles(page).first()).toBeFocused();
     await expect(tiles(page).first()).toHaveAttribute("data-card", "c9");
-    await whole(tiles(page).first().locator(".nc-target"), "the new ask's target once the pointer moves to it");
+    await away(page);
     await expect(jump).toHaveCount(0);
   });
 
@@ -291,6 +305,34 @@ test.describe("Glance under a realistic load at desktop sizes", () => {
     await page.clock.fastForward("02:15:00");
     await expect(line(page)).toContainText("3 due");
     await expect(line(page).getByRole("button", { name: /snoozed$/ })).toHaveCount(0);
+  });
+
+  test("a snooze that wakes while the pointer rests on the top ask joins the list behind it", async ({ page }) => {
+    await page.clock.install();
+    const soon = new Date(Date.now() + 30_000).toISOString();
+    const asks = (asksFor(1) as { id: string }[]).map((c) => (c.id === "s1" ? { ...c, snoozedUntil: soon } : c));
+    await open(page, { state: loadBoard(asks) });
+    await expect(line(page)).toContainText("1 due");
+    const merge = tiles(page).first().getByRole("button", { name: /^merge, reply to c1/ });
+    await merge.hover();
+    const box = await still(merge);
+    await page.clock.runFor("00:31");
+    await expect(line(page)).toContainText("2 due");
+    await expect(line(page)).not.toContainText("offline");
+    await expect(tiles(page).first()).toHaveAttribute("data-card", "c1");
+    await expect(pane(page, "needs").getByRole("button", { name: "Show all 2" })).toBeVisible();
+    await expect(pane(page, "needs").getByRole("button", { name: /Show 1 new/ })).toHaveCount(0);
+    expect(await merge.boundingBox()).toEqual(box);
+  });
+
+  test("details open on first use after the background load of the inspector failed", async ({ page }) => {
+    let tries = 0;
+    await page.route(/\/inspector-[^/]+\.js$/, (route) => (tries++ ? route.continue() : route.abort()));
+    await open(page, { due: 1 });
+    await expect.poll(() => tries, "the background load ran and failed").toBeGreaterThan(0);
+    await effort(page, "run-search").locator(".ini-g-name").click();
+    await expect(drawer(page).getByRole("heading", { level: 2 })).toHaveText("Search reindex");
+    await expect(page.getByText("did not load")).toHaveCount(0);
   });
 
   test("a newly urgent request arrives while a row's details are open and while the pointer rests on an answer, and nothing moves under either", async ({ page }) => {
@@ -559,6 +601,10 @@ test("the fixture keeps the load the issue names", () => {
   const history = loadHistory();
   expect(history.merges.total).toBe(MOVEMENT.merges);
   expect(history.starts.total).toBe(MOVEMENT.starts);
+  const flow = loadFlow();
+  expect(flow.running).toHaveLength(flow.maxTickets);
+  expect(flow.capacity.room).toBe(Math.min(flow.capacity.tickets.free, flow.capacity.execution.free));
+  expect(flow.queue.every((q) => q.wait.kind === "flowFull")).toBe(true);
   const tree = board.tree as { inferredWait?: unknown; latest?: { activity?: unknown } }[];
   expect(tree.some((t) => t.inferredWait || t.latest?.activity)).toBe(false);
 });

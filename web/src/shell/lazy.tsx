@@ -5,7 +5,7 @@ type Loader = () => Promise<void>;
 const loaders: Loader[] = [];
 const resets: (() => void)[] = [];
 
-export type LazyComponent<P extends object> = ComponentType<P> & { preload: Loader };
+export type LazyComponent<P extends object> = ComponentType<P> & { preload: Loader; warm: () => void };
 
 export function lazyPart<P extends object>(load: () => Promise<ComponentType<P>>): LazyComponent<P> {
   let loaded: ComponentType<P> | null = null;
@@ -27,12 +27,18 @@ export function lazyPart<P extends object>(load: () => Promise<ComponentType<P>>
     failed = false;
     pending = null;
   });
+  const warm = () => {
+    preload().catch(() => {
+      failed = false;
+      pending = null;
+    });
+  };
   function Lazy(props: P): ReactNode {
     if (loaded) return createElement(loaded, props);
     use(preload());
     return loaded ? createElement(loaded, props) : null;
   }
-  return Object.assign(Lazy, { preload });
+  return Object.assign(Lazy, { preload, warm });
 }
 
 export function preloadParts(): Promise<void[]> {

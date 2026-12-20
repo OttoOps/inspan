@@ -326,24 +326,29 @@ function queued(e: LoadInitiative) {
   }));
 }
 
+const FLOW_RUNNING = ["ledger#101", "ledger#102", "storefront#201", "themes#120", "atlas#600", "atlas#601"];
+
 export function loadFlow(initiatives: LoadInitiative[] = INITIATIVES) {
   const budget = (used: number, cap: number) => ({ used, cap, free: Math.max(0, cap - used) });
   const tree = loadTree();
   const slots = tree.reduce((n, t) => n + t.activeSlots, 0);
   const workers = tree.flatMap((t) => t.workers).filter((x) => x.status === "running").length;
+  const running = tree.filter((t) => FLOW_RUNNING.includes(t.label)).map((t) => ({ label: t.label, repo: t.repo, number: Number(t.label.split("#")[1]), url: `https://github.com/${t.issue.replace("#", "/issues/")}`, thread: t.thread, link: null }));
+  const tickets = budget(tree.length, TICKET_CAP);
+  const execution = budget(slots, SLOT_CAP);
   return {
     enabled: true,
     launch: "auto",
     maxTickets: 6,
     maxTicketsTotal: TICKET_CAP,
-    active: 6,
+    active: running.length,
     free: 0,
-    running: [],
+    running,
     queue: initiatives.flatMap(queued),
     blocked: [],
     skipped: [],
     runs: [],
-    capacity: { flow: budget(6, 6), tickets: budget(tree.length, TICKET_CAP), execution: budget(slots, SLOT_CAP), room: 0, free: 0, heldBy: "flow", runningWorkers: workers, pendingLaunches: 0, watchers: 0, offers: 0, eligible: 3, runs: [] },
+    capacity: { flow: budget(running.length, 6), tickets, execution, room: Math.min(tickets.free, execution.free), free: 0, heldBy: "flow", runningWorkers: workers, pendingLaunches: 0, watchers: 0, offers: 0, eligible: 3, runs: [] },
     graph: { nodes: [], edges: [], warnings: [] },
     initiatives: initiatives.map(rollup),
     syncedAt: ago(1),
