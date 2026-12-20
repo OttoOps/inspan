@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { act, screen, within } from "@testing-library/react";
+import { act, cleanup, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FlowView } from "../api/generated/FlowView";
 import type { WaitReason } from "../api/generated/WaitReason";
@@ -11,10 +11,10 @@ import { at, capacity, issue, wait } from "../test/flow";
 import { flowWith, minsAgo, mountPane, node, NOW, pr, rollup, ticket, worker } from "../test/tickets";
 import { GlanceContext } from "../layout/context";
 import { Initiatives, useInitiativesSummary } from "./Initiatives";
-import { keepSlots, launchOf, type InitRow } from "./initiatives";
+import { glanceRows, initRows, investigations, keepSlots, launchOf, type InitRow } from "./initiatives";
 import { FlowIndex } from "./needs";
 import { issueLayout, tixTally } from "./issues";
-import { dispatchOf } from "./tickets";
+import { dispatchOf, healthCtx, type LatestActivity } from "./tickets";
 import { stamp } from "../shell/time";
 
 function Summary() {
@@ -873,6 +873,166 @@ describe("Initiatives in Glance", () => {
     expect(launchOf(x, live(wait("runPaused", [at.run("run-1", "paused")]), wait("runHeld")))).toBe("1 launching · 2 ready · run paused");
     expect(launchOf(x, null)).toBe("1 launching · 2 ready");
     expect(launchOf({ ...x, ready: 0, launching: 0 }, null)).toBe("");
+  });
+
+  const noted = (n: number, activity: string | null, over: Partial<LatestActivity> = {}) => ({
+    latest: { handle: `m${n}`, kind: "note", head: "Tests passed, now reading review comments", activity, iso: minsAgo(1), at: "10:29", thread: `th-${n}`, label: `widgets#${n}`, role: "ticket", ...over },
+  });
+  const phases = () => [...document.querySelectorAll<HTMLElement>(".ini-g-phase")].map((p) => [p.closest("tr")?.dataset.init, p.dataset.activity, p.textContent, p.title]);
+
+  it("puts a lone running ticket's activity label beside its running fact and names the note it came from", async () => {
+    await glance({ tree: [ticket(12, { status: "running", ...noted(12, "waiting_for_ci") })] })();
+    const state = part("repo:acme/widgets", "ini-g-state");
+    expect(phases()).toEqual([["repo:acme/widgets", "waiting_for_ci", ", current activity Waiting for CI", "Current activity of widgets#12, from its latest progress note"]]);
+    expect(state.querySelector(".ini-att-fact")).toHaveTextContent(/^widgets#12 running$/);
+    expect(state.querySelector(".ini-att")).toHaveTextContent(/^widgets#12 running, current activity Waiting for CI$/);
+    expect(state).toHaveAttribute("title", "widgets#12 running, current activity Waiting for CI");
+  });
+
+  it("shows no phase where the row already says more, or where no valid label covers the latest message", async () => {
+    const at = (repo: string, n: number) => ({ repo: `acme/${repo}`, issue: `acme/${repo}#${n}`, label: `${repo}#${n}`, thread: `th-${repo}-${n}` });
+    const run = (repo: string, n: number, activity: string | null, over: Partial<LatestActivity> = {}) => ({ ...at(repo, n), status: "running", ...noted(n, activity, { thread: `th-${repo}-${n}`, ...over }) });
+    const tree = [
+      ticket(12, { status: "running", ...noted(12, "testing") }),
+      ticket(20, { ...at("ledger", 20), lastProgressAt: minsAgo(50), ...noted(20, "waiting_for_ci", { thread: "th-ledger-20" }) }),
+      ticket(30, run("gizmo", 30, "review", { kind: "event", head: "PR opened #82" })),
+      ticket(40, run("gadgets", 40, "unclear")),
+      ticket(50, run("tools", 50, null, { head: "Running the test suite, then CI" })),
+      ticket(60, { ...at("parts", 60), status: "failed", lastProgressAt: minsAgo(180) }),
+      ticket(61, run("parts", 61, "implementation")),
+      ticket(70, { ...run("held", 70, "testing"), paused: true }),
+      ticket(71, { ...run("hold", 71, "review", { thread: "w-71" }), workers: [worker("w-71", { status: "running", paused: true })] }),
+      ticket(80, run("pair", 80, "testing")),
+      ticket(81, run("pair", 81, "review")),
+    ];
+    await glance({ tree, cards: [card({ id: "c1", ticket: "th-12", label: "widgets#12" })] })();
+    expect(phases()).toEqual([]);
+    const att = (id: string) => part(id, "ini-g-state").querySelector(".ini-att")?.textContent ?? null;
+    expect(within(part("repo:acme/widgets", "ini-g-state")).getByRole("button")).toHaveTextContent("widgets#12 decision");
+    expect(part("repo:acme/parts", "ini-g-sig")).toHaveTextContent(/^Failed 3h$/);
+    expect(Object.fromEntries(["widgets", "ledger", "gizmo", "gadgets", "tools", "parts", "held", "hold", "pair"].map((r) => [r, att(`repo:acme/${r}`)]))).toEqual({
+      widgets: null,
+      ledger: "ledger#20 idle 50m",
+      gizmo: "gizmo#30 running",
+      gadgets: "gadgets#40 running",
+      tools: "tools#50 running",
+      parts: "parts#61 running",
+      held: "held#70 running",
+      hold: "hold#71 running",
+      pair: "pair#80 running · pair#81 running",
+    });
+  });
+
+  it("shows no phase beside a launch offer or ready work waiting to launch", async () => {
+    const offer = card({ id: "c9", ticket: null, label: null, text: "Launch widgets#30?", options: ["launch"], flow: { repo: "acme/widgets", number: 30, label: "widgets#30", url: "", title: "", key: "acme/widgets#30" } });
+    const none = { ...rollup("x").progress, graphReady: [], ready: 0 };
+    const flow = flowWith(
+      [rollup("run-1", { ticketThreads: ["th-12"] }), rollup("run-2", { progress: none, ticketThreads: ["th-13"] })],
+      [node(12, "run-1"), node(13, "run-2"), node(30, "run-2", { ticket: null })],
+      { launch: "ask", queue: [issue(30, { wait: wait("offered", [at.card("c9")]) })] },
+    );
+    const tree = [ticket(12, { status: "running", ...noted(12, "testing") }), ticket(13, { status: "running", ...noted(13, "testing") })];
+    await glance({ flow: true, tree, cards: [offer] })({ flow });
+    expect(part("run-1", "ini-g-launch")).toHaveTextContent("2 ready");
+    expect(within(part("run-2", "ini-g-state")).getByRole("button")).toHaveTextContent("widgets#30 launch offer");
+    expect(phases()).toEqual([]);
+    expect(part("run-1", "ini-att")).toHaveTextContent(/^widgets#12 running$/);
+    expect(part("run-2", "ini-att")).toHaveTextContent(/^widgets#13 running$/);
+  });
+
+  it("shows no phase on a running fact two tickets share, whatever their labels", async () => {
+    const twin = (n: number, owner: string, activity: string) => ticket(n, { thread: `th-${owner}`, label: "widgets#12", issue: `${owner}/widgets#12`, repo: `${owner}/widgets`, parentIssue: "acme/widgets#100", status: "running", ...noted(12, activity, { thread: `th-${owner}` }) });
+    await glance({ tree: [twin(12, "acme", "testing"), twin(13, "other", "review")] })();
+    expect(part("epic:acme/widgets#100", "ini-g-state").querySelector(".ini-att")).toHaveTextContent(/^widgets#12 running$/);
+    expect(phases()).toEqual([]);
+    cleanup();
+    await glance({ tree: [twin(12, "acme", "review"), twin(13, "other", "review")] })();
+    expect(part("epic:acme/widgets#100", "ini-g-state").querySelector(".ini-att")).toHaveTextContent(/^widgets#12 running$/);
+    expect(phases()).toEqual([]);
+  });
+
+  it("keeps the full table as it was, with no phase", async () => {
+    await mount({ tree: [ticket(12, { status: "running", ...noted(12, "testing") })] })();
+    expect(phases()).toEqual([]);
+    expect(row("repo:acme/widgets").querySelector(".ini-c-att")).toHaveTextContent(/^widgets#12 running$/);
+  });
+
+  it("leaves order, health, counts, progress, capacity, asks, snoozes, investigations and actions alone with labels present or absent", async () => {
+    const progress = { ...rollup("x").progress, graphReady: [], ready: 0 };
+    const flow = flowWith([rollup("run-1", { progress, ticketThreads: ["th-12"] })], [node(12, "run-1")]);
+    const labelled = [
+      ticket(12, { status: "running", workers: [worker("w-12", { status: "running" })], activeSlots: 2, ...noted(12, "testing") }),
+      ticket(13, { status: "running", ...noted(13, "addressing_feedback") }),
+      ticket(14, { status: "running", ...noted(14, "review") }),
+      ticket(20, { repo: "acme/ledger", issue: "acme/ledger#20", label: "ledger#20", lastProgressAt: minsAgo(300), ...noted(20, "waiting_for_ci") }),
+      ticket(30, { repo: "acme/gizmo", issue: "acme/gizmo#30", label: "gizmo#30", status: "failed", lastProgressAt: minsAgo(180), ...noted(30, "implementation") }),
+    ];
+    const bare = labelled.map((t) => {
+      const x = t as unknown as { latest: LatestActivity };
+      return { ...x, latest: { ...x.latest, activity: null } } as unknown as typeof t;
+    });
+    const cards = [
+      card({ id: "c1", ticket: "th-14", label: "widgets#14" }),
+      card({ id: "c5", ticket: "th-20", label: "ledger#20", snoozedUntil: new Date(NOW + 3_600_000).toISOString() }),
+    ];
+    const view = (tree: typeof labelled) => {
+      const fx = new FlowIndex(flow);
+      const d = dispatchOf(tree, cards, fx, { stallThresholdMins: 240, now: NOW });
+      const ctx = healthCtx(d, fx, 240, NOW);
+      const inv = investigations(d, { ...ctx, graph: fx, graphStale: false, graphGroups: true, t3Down: false });
+      return { rows: glanceRows(initRows(d, ctx), inv, flow), inv };
+    };
+    const [on, off] = [view(labelled), view(bare)];
+    expect(Object.fromEntries(on.rows.map((x) => [x.id, [x.phases.map((p) => p.code), x.phase?.code ?? null]]))).toEqual({
+      "run-1": [["testing"], "testing"],
+      "repo:acme/widgets": [["addressing_feedback"], null],
+      "repo:acme/ledger": [[], null],
+      "repo:acme/gizmo": [[], null],
+    });
+    expect(off.rows.flatMap((x) => [...x.phases, ...(x.phase ? [x.phase] : [])])).toEqual([]);
+    expect(on.rows.map(({ phases: _, phase: __, ...x }) => x)).toEqual(off.rows.map(({ phases: _, phase: __, ...x }) => x));
+    expect(on.inv).toEqual(off.inv);
+
+    const seen = async (tree: typeof labelled) => {
+      const { user, inspected } = await mountPane(
+        <GlanceContext.Provider value={true}>
+          <Summary />
+          <Initiatives />
+        </GlanceContext.Provider>,
+        boardState({ flow: true, tree, cards }),
+        { flow },
+      );
+      const out = {
+        summary: screen.getByTestId("summary").textContent,
+        inv: [...document.querySelectorAll<HTMLElement>("[data-inv]")].map((e) => [e.dataset.inv, e.textContent]),
+        rows: [...document.querySelectorAll<HTMLElement>("tr[data-init]")].map((r) => {
+          const state = r.querySelector<HTMLElement>(".ini-g-state")!.cloneNode(true) as HTMLElement;
+          for (const p of state.querySelectorAll(".ini-g-phase")) p.remove();
+          return {
+            id: r.dataset.init,
+            mark: r.dataset.mark,
+            cells: [...r.querySelectorAll("td:not(.ini-g-state)")].map((td) => td.textContent),
+            bar: [...r.querySelectorAll<HTMLElement>(".ini-bar > span")].map((s) => [s.className, s.style.flexGrow]),
+            state: state.textContent,
+            buttons: [...r.querySelectorAll("button")].map((b) => b.getAttribute("aria-label")),
+          };
+        }),
+      };
+      await user.click(within(row("run-1")).getByRole("button", { name: "Inspect Initiative run-1" }));
+      await user.click(within(row("repo:acme/gizmo")).getByRole("button", { name: "Inspect acme/gizmo" }));
+      const shown = phases().length;
+      cleanup();
+      return { out, inspected: [...inspected], shown };
+    };
+    const [a, b] = [await seen(labelled), await seen(bare)];
+    expect(a.shown).toBe(1);
+    expect(b.shown).toBe(0);
+    expect(a.out).toEqual(b.out);
+    expect(a.inspected).toEqual(b.inspected);
+    expect(a.inspected).toEqual([
+      { kind: "init", key: "run-1" },
+      { kind: "init", key: "repo:acme/gizmo" },
+    ]);
   });
 
   it("counts a launch under way, not a stuck one, as launching", async () => {

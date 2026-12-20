@@ -873,9 +873,9 @@ bottom:
   a redacted excerpt of up to 400 characters and skips generated notices,
   structured events and notes outside the board.
   Each note keeps its original text and its own activity label. Only the
-  latest message supplies the chip in Issues in progress, even if an older
-  note gets its label later. Unclear answers, timeouts and errors leave the
-  label blank.
+  latest message supplies the chip in Issues in progress and in
+  [Glance](#glance)'s initiative rows, even if an older note gets its label
+  later. Unclear answers, timeouts and errors leave the label blank.
 - **Finished,** with Done and Settled tabs and one search box over both. Done
   holds the tickets that finished and wait for you to settle them, with
   Settle all done. The search matches a finished ticket's label, title and
@@ -1601,6 +1601,20 @@ default, and picking it again under **Presets** brings back the full panes.
   the facts give way first, then the stop's issue, then the link, which
   keeps a short stub you can still click. The stop's reason stays whole
   unless the column is too narrow for it and that stub.
+- When the constraint is down to one running ticket, and
+  [`decisions.activity`](config.md#board-decisions) labeled that ticket's
+  latest progress note, a chip with the label, such as `Waiting for CI`,
+  follows the running fact, as Issues in progress shows it beside the state
+  pill. Its tooltip says the label comes from that ticket's latest progress
+  note. A line that names a stop, an ask, a launch offer, launches or ready
+  work, or more than one fact shows no chip, and neither does a running fact
+  two tickets share. Neither does a ticket that is
+  paused, or a worker that is paused and sent the latest note. A latest
+  message that is not a note, or a note with no valid label, shows none
+  either: Glance never classifies text itself. The chip never takes room
+  from the fact: when both do not fit, the chip drops out whole. The order,
+  health, counts, done total, capacity, asks, snoozes, Needs investigation
+  and every action read the same with labels present or absent.
 - The capacity, such as `2 workers · 3 slots`, counts the running workers
   apart from the execution slots the initiative's tickets hold, as the
   telemetry line does. Narrower panes drop the capacity at 880 px, the bar

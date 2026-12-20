@@ -12,11 +12,11 @@ import { useRowMenu, type MenuSpec } from "../shell/RowMenu";
 import { useBoardStore } from "../store/react";
 import type { TicketAction } from "../store/store";
 import { safeStorage } from "../theme/prefs";
+import { activityOf } from "./activity";
 import { AskLink, askWord, useAskJump } from "./AskLink";
 import { AGE_TICK_MS, useDeadline, useNow } from "./hooks";
 import { isInspected, useInspector, type InspectTarget } from "./inspect";
 import {
-  activityOf,
   canClose,
   canPause,
   groupKeys,

@@ -6,6 +6,7 @@ import type { WaitKind } from "../api/generated/WaitKind";
 import type { WaitReason } from "../api/generated/WaitReason";
 import type { WaitSetting } from "../api/generated/WaitSetting";
 import type { WaitTarget } from "../api/generated/WaitTarget";
+import { activityOf, type ActivityKind } from "./activity";
 import { FAIL_KINDS, knownCardWord, refKey, rootTail, shortRef, type FlowIndex } from "./needs";
 import { routeOf } from "./prs";
 import { issueId, WAIT_WORD } from "./queue";
@@ -68,6 +69,13 @@ export interface Progress {
   sum: number;
 }
 
+export interface Phase {
+  fact: string;
+  ref: string;
+  code: ActivityKind;
+  label: string;
+}
+
 export interface InitRow {
   id: string;
   name: string;
@@ -93,6 +101,7 @@ export interface InitRow {
   workers: number;
   launching: number;
   runId: string | null;
+  phases: Phase[];
 }
 
 export interface Attention {
@@ -199,6 +208,24 @@ export function snoozedOf(g: TicketGroup): PlacedCard[] {
   return g.rows.flatMap((r) => r.snoozed).filter((c) => !seen.has(cardKey(c)) && !!seen.add(cardKey(c)));
 }
 
+const runFact = (r: TicketRow) => `${r.t.label} running`;
+
+function parked(t: Ticket): boolean {
+  const from = t.latest?.thread;
+  return t.paused === true || (t.workers ?? []).some((w) => !w.done && w.paused === true && !!from && w.thread === from);
+}
+
+function phasesOf(g: TicketGroup): Phase[] {
+  const by = new Map<string, Phase | null>();
+  for (const r of g.rows) {
+    if (r.watcher || r.st !== "run") continue;
+    const fact = runFact(r);
+    const act = parked(r.t) ? null : activityOf(r.t);
+    by.set(fact, act && !by.has(fact) ? { fact, ref: r.t.label, ...act } : null);
+  }
+  return [...by.values()].filter((p): p is Phase => p !== null);
+}
+
 function attentionOf(g: TicketGroup, health: Health, ctx: InitContext, asks: readonly InitAsk[] | null = null): Attention {
   const facts: string[] = [];
   let tone: Attention["tone"] = "";
@@ -233,7 +260,7 @@ function attentionOf(g: TicketGroup, health: Health, ctx: InitContext, asks: rea
     }
   }
   const asked = !!asks?.length;
-  if (!facts.length && !asked) for (const r of g.rows) if (!r.watcher && r.st === "run") facts.push(`${r.t.label} running`);
+  if (!facts.length && !asked) for (const r of g.rows) if (!r.watcher && r.st === "run") facts.push(runFact(r));
   const all = [...new Set(facts)];
   return { text: all.slice(0, asked ? 1 : 2).join(" · "), tone, facts: all };
 }
@@ -311,6 +338,7 @@ export function initRows(d: Dispatch, ctx: InitContext): InitRow[] {
       workers: g.rows.reduce((s, r) => s + (r.t.workers ?? []).filter((w) => w.status === "running").length, 0),
       launching: work.filter((r) => (!!r.t.launch && r.t.launch !== "stuck") || ownState(r.t.status) === "launch").length,
       runId: g.init?.runId ?? null,
+      phases: phasesOf(g),
     };
   };
   return [...d.groups.filter((g) => g.kind !== AD_HOC), ...d.groups.filter((g) => g.kind === AD_HOC)].map(rowOf);
@@ -537,6 +565,13 @@ export interface GlanceRow extends InitRow {
   sig: Investigation | null;
   sigs: number;
   launch: string;
+  phase: Phase | null;
+}
+
+function shownPhase(x: InitRow, sig: Investigation | null, launch: string): Phase | null {
+  const only = x.aside.facts.length === 1 ? x.aside.facts[0] : undefined;
+  if (sig || launch || x.asks.length || x.offers.length || only === undefined) return null;
+  return x.phases.find((p) => p.fact === only) ?? null;
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -568,7 +603,9 @@ export function glanceRows(rows: readonly InitRow[], inv: readonly Investigation
   for (const i of inv) byInit.set(i.init, [...(byInit.get(i.init) ?? []), i]);
   return rows.map((x) => {
     const own = byInit.get(x.id) ?? [];
-    return { ...x, sig: own[0] ?? null, sigs: own.length, launch: launchOf(x, live) };
+    const sig = own[0] ?? null;
+    const launch = launchOf(x, live);
+    return { ...x, sig, sigs: own.length, launch, phase: shownPhase(x, sig, launch) };
   });
 }
 

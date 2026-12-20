@@ -2,7 +2,6 @@ import { cardKey } from "../api/board";
 import type { InitiativeRollup } from "../api/generated/InitiativeRollup";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
-import { activityLabel, type ActivityKind } from "./activity";
 import { countsOf, progressOf, trackerOf } from "./initiatives";
 import type { MarkState } from "./Mark";
 import { answeredText, FAIL_KINDS, refKey, rootTail, shortRef, sortCards, tidy, untok, type FlowIndex } from "./needs";
@@ -348,13 +347,6 @@ export function noteBy(t: Ticket): string | null {
   const l = t.latest;
   if (!l?.thread || l.thread === t.thread) return null;
   return workerName({ label: l.label ?? "" }, t) || "Worker";
-}
-
-export function activityOf(t: Ticket): { code: ActivityKind; label: string } | null {
-  const last = t.latest ?? t.last;
-  if (!last || last.kind !== "note") return null;
-  const label = activityLabel(last.activity);
-  return label ? { code: last.activity as ActivityKind, label } : null;
 }
 
 export function pendingActs(t: Ticket): { retry: boolean; drop: boolean } {

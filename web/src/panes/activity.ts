@@ -19,6 +19,13 @@ export function activityLabel(raw: string | null | undefined): string | null {
   return ACTIVITY_LABELS[raw as ActivityKind] ?? null;
 }
 
+export function activityOf(t: Ticket): { code: ActivityKind; label: string } | null {
+  const last = t.latest ?? t.last;
+  if (!last || last.kind !== "note") return null;
+  const label = activityLabel(last.activity);
+  return label ? { code: last.activity as ActivityKind, label } : null;
+}
+
 export interface FeedEntry {
   handle?: string | null;
   at?: string | null;
