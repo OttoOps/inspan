@@ -52,6 +52,7 @@ export function SettingsDialog() {
   const search = useRef<HTMLInputElement>(null);
   const jump = useRef<string | null>(null);
   const themeSearch = useRef<ThemeSearch>(null);
+  const [themeFeedback, setThemeFeedback] = useState<HTMLDivElement | null>(null);
   const keep = useRef<HTMLButtonElement>(null);
   const actions = useRef<HTMLDivElement>(null);
   const feedback = useRef<HTMLParagraphElement>(null);
@@ -328,6 +329,7 @@ export function SettingsDialog() {
         importFocus={importFocus}
         initialTarget={settings.themeTarget}
         deferSearch={themeSearch}
+        feedbackHost={themeFeedback}
       >
         {(suspended, target) => <ThemeImport themes={clients.themes} openVsx={clients.openVsx} library={clients.library} active={shown && !suspended} target={target} />}
       </ThemeList>
@@ -618,6 +620,7 @@ export function SettingsDialog() {
     >
       <SettingsJump.Provider value={full ? goTo : null}>
         {body}
+        <div className="conf-theme-feedback" ref={setThemeFeedback} />
         {opens
           ? createPortal(
               <ModelPickers

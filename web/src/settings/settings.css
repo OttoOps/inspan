@@ -59,7 +59,10 @@
 }
 .conf-body select:focus, #settings-section:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; border-color: var(--accent); }
 
-.conf-notes { flex: none; max-height: 30%; overflow-y: auto; }
+.conf-notes, .conf-theme-feedback { flex: none; max-height: 30%; overflow-y: auto; }
+.conf-theme-feedback .ti-feedback { border: 0; border-top: 1px solid var(--border); border-radius: 0; padding: var(--sp-sm) var(--sp-lg); }
+.conf-theme-feedback .ti-feedback > span { flex: 1 1 12em; min-width: 0; }
+.conf-theme-feedback .ti-feedback:focus-visible { outline-offset: -2px; }
 .conf-notes:empty { display: none; }
 .conf-note {
   display: grid; gap: var(--sp-xs); justify-items: start; padding: var(--sp-sm) var(--sp-lg); border-bottom: 1px solid var(--border);
