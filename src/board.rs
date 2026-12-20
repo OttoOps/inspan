@@ -4455,10 +4455,11 @@ impl Wf {
         };
         let ticket_of = |id: &str| labels.iter().find(|(c, _, _)| c == id).map(|(_, _, t)| t.clone());
         let redact = self.redactor();
-        let msgs = self.store.msgs_recent(FEED_KINDS, &to, limit.clamp(1, FEED_MAX))?;
+        let msgs = self.store.feed_rows(FEED_KINDS, &to, limit.clamp(1, FEED_MAX))?;
         Ok(msgs
             .into_iter()
-            .map(|m| {
+            .map(|row| {
+                let m = row.message;
                 let ticket = ticket_of(&m.from).or_else(|| ticket_of(&m.to));
                 let parent = ticket.as_deref().map(|t| {
                     let live = self.live_of(t);
@@ -4475,7 +4476,13 @@ impl Wf {
                     v["instanceId"] = json!(p.instance_id);
                     v["reason"] = json!(p.reason);
                 }
-                self.placed(v, ticket.as_deref())
+                if let Some(repo) = row.repo {
+                    v["repo"] = json!(repo);
+                    v["project"] = self.place(row.project.as_deref(), &Value::Null).1;
+                    v
+                } else {
+                    self.placed(v, ticket.as_deref())
+                }
             })
             .collect())
     }

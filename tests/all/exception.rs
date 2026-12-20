@@ -180,10 +180,17 @@ async fn a_worker_holds_its_ticket_but_only_the_worker_can_claim_the_decision() 
     assert_eq!(card["exception"]["ticket"], TICKET);
     assert!(card["ticket"].is_null());
     assert_eq!(request(&s.h).await, req);
-    let out = decide(&s, &card, "approve").await;
+    crate::relay::rebind(&s.h, TICKET, BOSS, Some("https://t3/moved"));
+    let moved = only_card(&s).await;
+    assert_eq!(moved["exception"]["ticket"], BOSS);
+    assert_eq!(moved["exception"]["thread"], WORKER);
+    assert_eq!(moved["link"], card["link"]);
+    assert_eq!(request(&s.h).await, req);
+    let out = decide(&s, &moved, "approve").await;
     assert!(out.status().is_success());
     assert_eq!(s.h.sent().last().unwrap()["threadId"], WORKER);
     s.h.wf_err(TICKET, "exception.take", json!({"request":req["request"]})).await;
+    s.h.wf_err(BOSS, "exception.take", json!({"request":req["request"]})).await;
     assert_eq!(take(&s.h, &req).await["status"], "granted");
 }
 
@@ -461,22 +468,28 @@ async fn a_push_card_pins_the_project_and_requires_a_specific_owner_action() {
 }
 
 #[tokio::test]
-async fn a_new_branch_already_in_the_default_history_releases_its_card() {
+async fn an_obsolete_base_releases_the_new_branch_card() {
     let dir = tempfile::tempdir().unwrap();
     let mut input = push_candidate(dir.path());
     let s = start(H::new()).await;
     project(&s, dir.path().to_str().unwrap());
     let upstream = "refs/remotes/origin/HEAD";
-    git(dir.path(), &["update-ref", upstream, input["before"].as_str().unwrap()]);
     input["before"] = json!("new");
-    let req = s.h.wf(WORKER, "exception", input).await;
-    let c = only_card(&s).await;
-    git(dir.path(), &["update-ref", upstream, "HEAD"]);
-    let res = decide(&s, &c, "push").await;
-    assert_eq!(res.status(), 200);
-    assert_eq!(take(&s.h, &req).await["status"], "stopped");
-    assert_eq!(s.h.sent().len(), 1);
-    assert!(s.h.app.wf.cards().unwrap().is_empty());
+    let disjoint = git(dir.path(), &["commit-tree", "HEAD^{tree}", "-m", "unrelated"]);
+    for target in ["HEAD", &disjoint] {
+        git(dir.path(), &["update-ref", upstream, "HEAD^"]);
+        let req = s.h.wf(WORKER, "exception", input.clone()).await;
+        let c = only_card(&s).await;
+        git(dir.path(), &["update-ref", "-d", upstream]);
+        assert!(!decide(&s, &c, "push").await.status().is_success());
+        assert_eq!(take(&s.h, &req).await["status"], "pending");
+        git(dir.path(), &["update-ref", upstream, target]);
+        let res = decide(&s, &c, "push").await;
+        assert_eq!(res.status(), 200);
+        assert_eq!(take(&s.h, &req).await["status"], "stopped");
+        assert!(s.h.app.wf.cards().unwrap().is_empty());
+    }
+    assert_eq!(s.h.sent().len(), 2);
 }
 
 #[tokio::test]
@@ -655,6 +668,15 @@ async fn an_owner_push_checks_the_login_and_never_retries_a_lost_reply() {
     assert_eq!(s.h.sent().len(), 5);
     let feed = s.get("/api/state").await["feed"].clone();
     let latest = feed[0]["head"].as_str().unwrap();
+    for event in [&feed[0], &feed[1]] {
+        assert_eq!(event["project"]["id"], "widgets");
+        assert_eq!(event["repo"], "acme/widgets");
+    }
+    for key in ["widgets", "acme/widgets"] {
+        let filter = inspan::contexts::ProjectFilter::new(vec![key.into()], []);
+        let selected = s.h.app.wf.feed_in(2, Some(&filter)).unwrap();
+        assert_eq!(&selected, &feed.as_array().unwrap()[..2]);
+    }
     assert!(
         latest.contains("unconfirmed") && latest.contains("acme/widgets") && latest.contains("ci/board"),
         "{latest}"

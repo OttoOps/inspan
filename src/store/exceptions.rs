@@ -126,8 +126,14 @@ impl Store {
             ensure!(current, "the requesting thread's link changed");
             ensure!(request.expires_at.as_str() > at, "this request expired");
         }
-        if let Some(event) = outcome.activity(request) {
-            Self::msg_insert(&tx, BOARD, BOARD, "event", &event, at)?;
+        if let Some(event) = outcome.activity(request)
+            && let ExceptionScope::GithubPush(push) = &request.scope
+        {
+            let handle = Self::msg_insert(&tx, BOARD, BOARD, "event", &event, at)?;
+            tx.execute(
+                "UPDATE messages SET project_id = ?2, repo = ?3 WHERE seq = ?1",
+                params![super::handle_seq(&handle), request.project, push.repo],
+            )?;
         }
         tx.execute(
             "UPDATE waiting SET resolved_at = ?3, note = ?4, data = json_set(data, '$.decision', ?5, '$.approver', ?6, '$.detail', ?7)
