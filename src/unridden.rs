@@ -1519,6 +1519,18 @@ impl Manager {
             Some((flavor, archives)) => Some(self.build(job, *flavor, archives, &files).await?),
             None => None,
         };
+        let cache = self.root.join(DOWNLOADS);
+        let completed: Vec<_> = downloads
+            .iter()
+            .filter_map(|a| {
+                let path = cache.join(&a.sha256);
+                let md = std::fs::symlink_metadata(&path).ok()?;
+                if !md.is_file() || md.len() != a.size {
+                    return None;
+                }
+                Some((path, stamp_of(&md)?))
+            })
+            .collect();
         let committed = self.commit(job, &plan, built.as_ref(), &files).await;
         if committed.is_err()
             && let Some((name, _)) = &built
@@ -1528,8 +1540,10 @@ impl Manager {
         if let Some(old) = committed? {
             self.retire_runtime(&old).await;
         }
-        for a in plan.runtime.iter().flat_map(|(_, a)| a.iter()) {
-            let _ = std::fs::remove_file(self.root.join(DOWNLOADS).join(&a.sha256));
+        for (path, before) in completed {
+            if !linked(&cache) && stamp(&path) == Some(before) {
+                let _ = std::fs::remove_file(path);
+            }
         }
         Ok(None)
     }
