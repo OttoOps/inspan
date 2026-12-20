@@ -1854,8 +1854,9 @@ async function noticeBoard(page: Page, cards: unknown[]) {
   return { push, resolve };
 }
 
-async function answerTop(page: Page, late = false) {
+async function answerTop(page: Page, late = false, answer = "merge") {
   const cards = gateCards(6);
+  cards[0] = { ...cards[0]!, options: [answer, "hold"] };
   const { push, resolve } = await noticeBoard(page, cards);
   const { sent, answered } = await heldReply(page, "c0");
   if (!late) answered();
@@ -1980,6 +1981,11 @@ test("keeps the next card still and clear when a second done notice lands after 
   expect(box).toEqual(before);
   expect(box!.y).toBeGreaterThanOrEqual(dock!.y + dock!.height);
   await expect(toast.first()).toBeInViewport();
+  await page.evaluate(() => new Promise((done) => {
+    window.dispatchEvent(new Event("resize"));
+    requestAnimationFrame(() => requestAnimationFrame(done));
+  }));
+  expect(await card(page, "c2").boundingBox()).toEqual(before);
 });
 
 test("keeps the next card clear of the done notices after the pane scrolls away and back", async ({ page }, testInfo) => {
@@ -1995,6 +2001,35 @@ test("keeps the next card clear of the done notices after the pane scrolls away 
   await noticeFrames(page);
   const [dock, box] = await Promise.all([page.locator(".done-dock").boundingBox(), card(page, "c2").boundingBox()]);
   await expect(toast).toHaveCount(2);
+  expect(box).toEqual(before);
+  expect(dock!.y + dock!.height).toBeLessThanOrEqual(box!.y);
+});
+
+test("keeps the next card clear of a taller second done notice while the whole line is in view", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "phone");
+  const cards = gateCards(6);
+  cards[1] = { ...cards[1]!, options: ["Hold the deploy until the canary has run in both regions for a full day and the error budget recovers", "hold"] };
+  const { resolve } = await noticeBoard(page, cards);
+  const { sent, answered } = await heldReply(page, "c1");
+  await page.goto("./");
+  await card(page, "c0").locator('button[data-opt="1"]').tap();
+  await card(page, "c1").getByRole("button", { name: /^Hold the deploy .*, reply to c1/ }).tap();
+  await needsPane(page).locator(".pane-body").evaluate((el) => el.scrollTo({ top: 0 }));
+  await noticeFrames(page);
+  await page.clock.runFor(noticeUndoMs);
+  await sent;
+  const toast = page.locator(".nc-toast");
+  await expect(toast).toHaveCount(1);
+  await resolve(cards.slice(2));
+  await expect(needsPane(page).locator(".nc-clear")).toHaveText("c0 resolved");
+  await noticeLayout(page);
+  const first = (await toast.boundingBox())!.height;
+  const before = await card(page, "c2").boundingBox();
+  answered();
+  await expect(toast).toHaveCount(2);
+  await noticeLayout(page);
+  const [dock, newest, box] = await Promise.all([page.locator(".done-dock").boundingBox(), toast.first().boundingBox(), card(page, "c2").boundingBox()]);
+  expect(newest!.height).toBeGreaterThan(first);
   expect(box).toEqual(before);
   expect(dock!.y + dock!.height).toBeLessThanOrEqual(box!.y);
 });
@@ -2193,6 +2228,78 @@ test("keeps a done notice whole when a phone turns from landscape to portrait wi
     expect(box!.y + box!.height).toBeLessThanOrEqual(844);
     if (width === 320) expect(note!.height).toBeGreaterThan(landscape!.height);
   }
+});
+
+for (const scrolled of [8, 24]) {
+  test(`keeps a done notice whole when a phone turns from landscape to portrait with the line up and the pane scrolled ${scrolled} px`, async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== "phone");
+    await page.setViewportSize({ width: 844, height: 390 });
+    const { drop } = await answerTop(page, false, "merge the whole stack now");
+    const toast = page.locator(".nc-toast");
+    await expect(toast).toHaveText(/widgets#10 answered: merge the whole stack now/);
+    await drop();
+    await expect(needsPane(page).locator(".nc-clear")).toHaveText("c0 resolved");
+    await toast.getByRole("link", { name: "Activity & Settled" }).focus();
+    const body = needsPane(page).locator(".pane-body");
+    await body.evaluate((el, top) => el.scrollTo({ top }), scrolled);
+    await noticeLayout(page);
+    const wide = (await toast.boundingBox())!.height;
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect.poll(async () => (await toast.boundingBox())!.height).toBeGreaterThan(wide);
+    await noticeLayout(page);
+    expect(await body.evaluate((el) => el.scrollTop)).toBe(scrolled);
+    await expect(toast.getByRole("button", { name: "Dismiss this notice" })).toBeInViewport({ ratio: 1 });
+    expect(await page.locator(".done-dock").evaluate((el) => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
+    const [note, box] = await Promise.all([toast.boundingBox(), card(page, "c1").boundingBox()]);
+    expect(box!.y).toBeGreaterThanOrEqual(note!.y + note!.height);
+  });
+}
+
+test("keeps a late done notice whole when a short landscape phone turns to portrait", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "phone");
+  await page.setViewportSize({ width: 844, height: 277 });
+  const { sent, drop, answered } = await answerTop(page, true, "merge the whole stack now");
+  await sent;
+  await drop();
+  await expect(card(page, "c0")).toHaveCount(0);
+  await page.clock.runFor(7000);
+  answered();
+  const toast = page.locator(".nc-toast");
+  await expect(toast).toHaveText(/widgets#10 answered: merge the whole stack now/);
+  await expect(needsPane(page).locator(".nc-clear")).toBeAttached();
+  await toast.getByRole("link", { name: "Activity & Settled" }).focus();
+  const wide = (await toast.boundingBox())!.height;
+  await page.setViewportSize({ width: 320, height: 844 });
+  await expect.poll(async () => (await toast.boundingBox())!.height).toBeGreaterThan(wide);
+  await expect.poll(() => page.locator(".done-dock").evaluate((el) => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
+  await noticeLayout(page);
+  await expect(toast.getByRole("button", { name: "Dismiss this notice" })).toBeInViewport({ ratio: 1 });
+  const [note, box] = await Promise.all([toast.boundingBox(), card(page, "c1").boundingBox()]);
+  expect(box!.y).toBeGreaterThanOrEqual(note!.y + note!.height);
+});
+
+test("keeps the dashed line the notice's height when a phone turns with the line scrolled out of view", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "phone");
+  await page.setViewportSize({ width: 844, height: 390 });
+  const { drop } = await answerTop(page);
+  const toast = page.locator(".nc-toast");
+  await expect(toast).toHaveText(/widgets#10 answered: merge/);
+  await drop();
+  await expect(needsPane(page).locator(".nc-clear")).toHaveText("c0 resolved");
+  await toast.getByRole("link", { name: "Activity & Settled" }).focus();
+  await noticeLayout(page);
+  const body = needsPane(page).locator(".pane-body");
+  await body.evaluate((el) => el.scrollTo({ top: 120 }));
+  await noticeFrames(page);
+  expect(await body.evaluate((el) => el.scrollTop)).toBe(120);
+  await page.setViewportSize({ width: 500, height: 844 });
+  await noticeFrames(page);
+  await noticeFrames(page);
+  await body.evaluate((el) => el.scrollTo({ top: 0 }));
+  await noticeFrames(page);
+  const [note, box] = await Promise.all([toast.boundingBox(), card(page, "c1").boundingBox()]);
+  expect(box!.y).toBeGreaterThanOrEqual(note!.y + note!.height);
+  expect(box!.y).toBeLessThanOrEqual(note!.y + note!.height + 16);
 });
 
 test("follows Activity & Settled from the keyboard into the view and lets the done notice fade", async ({ page }) => {
