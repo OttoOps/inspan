@@ -32,7 +32,7 @@ import { refIndex, tokPrs } from "./refs";
 import { ctlItem } from "./rowItems";
 import { GUARD_MS, HOLD_FREE, MOVE_MS, hovered, usePaneHold } from "./liveEdge";
 import { flashMs } from "./NewIssues";
-import { focusStop } from "../layout/rowNav";
+import { focusStop, startsInView } from "../layout/rowNav";
 import { ROOM_EVENT, layoutTop } from "../layout/stackedDispatch";
 import { usePaneSlot } from "../layout/paneSlot";
 import { singleKey } from "../shell/keys";
@@ -1579,13 +1579,6 @@ function topRow(ul: HTMLElement | null): HTMLElement[] {
   return items.filter((li) => li.offsetTop === first);
 }
 
-function startsInView(el: HTMLElement | null | undefined): boolean {
-  const body = el?.closest<HTMLElement>(".pane-body");
-  if (!el || !body) return false;
-  const top = el.getBoundingClientRect().top;
-  const b = body.getBoundingClientRect();
-  return top >= b.top && top < b.bottom;
-}
 const PEEK = 48;
 
 function lineFor(ul: HTMLElement | null, line: HTMLElement | null, debt: number): number {
@@ -1892,7 +1885,8 @@ export function NeedsYou() {
   const land = useRef<"card" | number | { key: string } | null>(null);
   const talkShown = useRef(false);
   const [, bump] = useReducer((x: number) => x + 1, 0);
-  const clear = useRef<{ text: string; h: number; keys: string; owe?: string; debt: number } | null>(null);
+  const clear = useRef<{ text: string; h: number; keys: string } | null>(null);
+  const owed = useRef(new Map<string, { h: number; text: string }>());
   const clearLine = useRef<HTMLDivElement>(null);
   const focused = useRef<{ key: string; at: number; el: Element } | null>(null);
   const wasHeld = useRef(false);
@@ -1999,21 +1993,22 @@ export function NeedsYou() {
   const unlistedKey = (k: string) => hidden.includes(k);
   for (const k of sizes.current.keys()) if (!keyed.has(k)) sizes.current.delete(k);
   const lineWas = clear.current;
-  if (!slots.length) clear.current = null;
-  else if (fresh) {
-    const keys = slots.map((x) => x.key).join("\n");
-    if (keys !== clear.current?.keys) {
-      const ul = hold.list.el();
-      const gone = topRow(ul).find((li) => !keyed.has(li.dataset.key!));
-      const left = gone?.dataset.key;
-      const old = left ? last.current.get(left) : undefined;
-      const text = left && old ? goneText(left, old.id, slots.some((x) => "card" in x && x.card.id === old.id)) : clear.current?.text;
-      const sending = (k: string | undefined) => !!k && sends.some((s) => s.key === k && s.phase === "sending");
-      const owe = gone && sending(left) ? left : sending(clear.current?.owe) ? clear.current?.owe : undefined;
-      const debt = !owe ? 0 : owe === left && gone ? Math.ceil(gone.getBoundingClientRect().height) : (clear.current?.debt ?? 0);
-      const h = text ? lineFor(ul, clearLine.current, debt) : 0;
-      clear.current = text && h ? { text, h, keys, owe, debt } : null;
-    }
+  const keys = slots.map((x) => x.key).join("\n");
+  if ((fresh || !slots.length) && keys !== clear.current?.keys) {
+    const ul = hold.list.el();
+    const sending = (k: string) => sends.some((s) => s.key === k && s.phase === "sending");
+    const said = (k: string) => {
+      const old = last.current.get(k);
+      return old ? goneText(k, old.id, slots.some((x) => "card" in x && x.card.id === old.id)) : "";
+    };
+    for (const k of owed.current.keys()) if (!sending(k)) owed.current.delete(k);
+    const left = topRow(ul).flatMap((li) => (keyed.has(li.dataset.key!) ? [] : [li]));
+    for (const li of left) if (sending(li.dataset.key!)) owed.current.set(li.dataset.key!, { h: Math.ceil(li.getBoundingClientRect().height), text: said(li.dataset.key!) });
+    const debt = Math.max(0, ...[...owed.current.values()].map((o) => o.h));
+    const text = (left[0] && said(left[0].dataset.key!)) || clear.current?.text || [...owed.current.values()].find((o) => o.text)?.text;
+    const at = ul ?? pane.current?.querySelector<HTMLElement>(".all-clear, .nc-none") ?? null;
+    const h = slots.length && text ? lineFor(at, clearLine.current, debt) : 0;
+    clear.current = text && h ? { text, h, keys } : null;
   }
   const lineMade = !!clear.current && clear.current !== lineWas;
   const lineAt = clear.current ? `${clear.current.keys}\n${clear.current.h}` : "";
@@ -2176,11 +2171,23 @@ export function NeedsYou() {
     pane.current?.querySelector<HTMLElement>(`.nc-alert[data-notice="${to}"] button`)?.focus();
   });
   useLayoutEffect(() => {
-    const r = clearLine.current?.getBoundingClientRect();
-    if (!r?.height) return;
+    const line = clearLine.current;
+    if (!line) return;
     const root = document.documentElement.style;
-    root.setProperty("--done-dock-floor", `${Math.round(r.bottom)}px`);
-    return () => void root.removeProperty("--done-dock-floor");
+    const place = () => {
+      const r = line.getBoundingClientRect();
+      if (r.height) root.setProperty("--done-dock-floor", `${Math.round(r.bottom)}px`);
+      else root.removeProperty("--done-dock-floor");
+    };
+    place();
+    const watch = new ResizeObserver(place);
+    if (line.parentElement) watch.observe(line.parentElement);
+    window.addEventListener("resize", place);
+    return () => {
+      watch.disconnect();
+      window.removeEventListener("resize", place);
+      root.removeProperty("--done-dock-floor");
+    };
   }, [lineAt]);
   useEffect(flushAskFolds);
   useLayoutEffect(() => {

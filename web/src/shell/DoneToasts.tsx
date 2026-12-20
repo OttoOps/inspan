@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { Icon } from "../layout/icons";
 import { IconButton } from "../layout/IconButton";
+import { startsInView } from "../layout/rowNav";
 import { useBoard, useBoardStore } from "../store/react";
 import type { Notice } from "../store/store";
 import "../panes/needs.css";
@@ -119,7 +120,7 @@ export function DoneToasts({ onActivity }: { onActivity?: () => void }) {
           document.querySelector<HTMLElement>('.vtab[aria-selected="true"]'))
         : null;
     store.dismissNotice(id);
-    next?.focus({ preventScroll: pointer });
+    next?.focus({ preventScroll: pointer || startsInView(next) });
   };
   return (
     <div ref={dock} className="done-dock">

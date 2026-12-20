@@ -404,13 +404,16 @@ records these layouts at each reference size.
   top row while a done notice floats over the top of the list, as it does
   on a phone, its dashed line stays above the cards and ends at the
   notice's bottom edge, so the cards that move up start below the notice
-  and focus moves to the next card without scrolling the pane. If that
-  card's answer is still on its way, the line keeps at least the card's own
-  height until the answer lands, through any other change to the list. The
+  and focus moves to the next card without scrolling the pane. If the
+  answer to a card that left the top row is still on its way, the line keeps
+  at least that card's own height until the answer lands, through any other
+  change to the list, even one that empties it and brings new cards. The
   line always leaves at least 48 px of the pane below it, so the next row
   starts in view. While the line is there, the notices end at its bottom
   edge: a notice that shows later, or a stack too tall for the room, scrolls
   inside the notice stack, newest on top, rather than reach over a card.
+  Dismissing a notice from the keyboard moves focus to the first card
+  without scrolling the pane when that card's top is already in view.
   Showing, fading or dismissing a notice moves no card, so that line stays
   after the notice goes, until the list next changes. "N new" applies the
   held changes at once and focuses the first card. A changed card's dashed
