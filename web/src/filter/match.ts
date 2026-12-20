@@ -295,6 +295,16 @@ function queuedDesc(q: QueuedIssue): Desc {
   return { place: repo ? { id: "", repo, title: "" } : null, phase: q.phase.length ? q.phase : null, text: [q.id, q.n?.label, q.n?.title, repo] };
 }
 
+export function withQueuedRepos(known: Known, groups: readonly TicketGroup[]): Known {
+  const m = new Map(known);
+  for (const q of groups.flatMap((g) => g.queued ?? [])) {
+    const p = queuedDesc(q).place;
+    const k = placeKey(p);
+    if (p && k && !m.has(k)) m.set(k, p);
+  }
+  return m;
+}
+
 export function groupMatches(g: TicketGroup, f: Filter, ctx: FilterCtx): boolean {
   const items = [...g.rows.map((r) => ticketDesc(r.t, ctx)), ...(g.queued ?? []).map(queuedDesc)];
   if (items.some((d) => matches(d, f, ctx.known))) return true;

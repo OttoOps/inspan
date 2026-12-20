@@ -6,7 +6,7 @@ import { FlowIndex } from "../panes/needs";
 import { dispatchOf, type Ticket } from "../panes/tickets";
 import { boardState, exceptionCard, flowView } from "../test/fixtures";
 import { node, NOW, ticket } from "../test/tickets";
-import { queuedFlow } from "../test/queued";
+import { queuedFlow, rootedFlow } from "../test/queued";
 import { backlogOf, cardLeftSaid, ctxOf, depsOf, find, goneSaid, hitGroup, holdOrder, initRowOf, laneSaid, prExact, refNamer, resolve, SHOWN_SUGGESTIONS, ticketPr, type Deps } from "./model";
 
 const pr = (n: number) => ({ url: `https://github.com/acme/widgets/pull/${n}`, number: n, state: "open" });
@@ -36,6 +36,32 @@ it("inspects an initiative with queued work and no ticket, and leads its queued 
   expect(backlogOf(hit.g, ctx)).toEqual([{ word: "Ready", ids: ["acme/widgets#30", "acme/widgets#31"] }]);
   expect(hitGroup({ kind: "issue", n: fx.nodes.get("acme/widgets#42")! }, ctx)?.id).toBe("epic:acme/widgets#40");
   expect(goneSaid({ kind: "init", key: "track:billing" })).toBe("This initiative has no open tickets or queued work now.");
+});
+
+it("lists an issue the flow holds blocked with no open dependency under waiting, as its row does", () => {
+  const board = boardState({ flow: true, tree: [ticket(12)] });
+  const base = queuedFlow();
+  const nodes = (base.graph?.nodes ?? []).map((n) => (n.id === "acme/widgets#43" ? { ...n, flowList: "blocked" } : n));
+  const fx = new FlowIndex({ ...base, graph: { nodes, edges: [], warnings: [] } });
+  const d = dispatchOf(board.tree, board.cards, fx, { stallThresholdMins: board.stallThresholdMins, now: NOW });
+  const ctx = ctxOf(board, fx, d, NOW);
+  const hit = find({ kind: "init", key: "epic:acme/widgets#40" }, ctx);
+  if (hit?.kind !== "init") throw new Error("no initiative hit");
+  expect(initRowOf(hit.g, ctx)?.blockedIds).toEqual(["acme/widgets#42", "acme/widgets#43"]);
+  expect(backlogOf(hit.g, ctx)).toEqual([{ word: "Waiting on dependencies", ids: ["acme/widgets#42", "acme/widgets#43"] }]);
+});
+
+it("lists an epic's queued root in the backlog of its row with no ticket", () => {
+  const board = boardState({ flow: true, tree: [ticket(12)] });
+  const fx = new FlowIndex(rootedFlow());
+  const d = dispatchOf(board.tree, board.cards, fx, { stallThresholdMins: board.stallThresholdMins, now: NOW });
+  const ctx = ctxOf(board, fx, d, NOW);
+  const hit = find({ kind: "init", key: "epic:acme/widgets#50" }, ctx);
+  if (hit?.kind !== "init") throw new Error("no initiative hit");
+  expect(backlogOf(hit.g, ctx)).toEqual([
+    { word: "Ready", ids: ["acme/widgets#50"] },
+    { word: "Done", ids: ["acme/widgets#51"] },
+  ]);
 });
 
 describe("ticketPr", () => {

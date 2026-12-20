@@ -5,10 +5,10 @@ import { prRows } from "../panes/prs";
 import { dispatchOf, ticketsOf, type Ticket } from "../panes/tickets";
 import { boardState, card, exceptionCard, newIssue } from "../test/fixtures";
 import { flowWith, node, NOW, pr, rollup, ticket, worker } from "../test/tickets";
-import { queuedFlow } from "../test/queued";
+import { billing, queuedFlow } from "../test/queued";
 import { describeSpec, filterOf, normSpec, specKey } from "./contexts";
 import { gitlabRepos, lookupOf, reposOf } from "./lookup";
-import { cardDesc, extOf, filterCtx, filtering, groupMatches, knownPlaces, matches, NO_FILTER, phaseOf, placeMatch, prDesc, projectValues, settledDesc, shownCount, ticketDesc, type Filter, termsOf, textHit } from "./match";
+import { cardDesc, extOf, filterCtx, filtering, groupMatches, knownPlaces, matches, NO_FILTER, phaseOf, placeMatch, prDesc, projectValues, settledDesc, shownCount, ticketDesc, type Filter, termsOf, textHit, withQueuedRepos } from "./match";
 
 const f = (over: Partial<{ projects: string[]; statuses: string[]; kinds: string[]; q: string }> = {}): Filter => filterOf(over);
 const tix = (b: BoardState) => ticketsOf(b.tree);
@@ -166,6 +166,16 @@ describe("filter matching", () => {
     expect(groupMatches(track, f({ q: "billing", projects: ["acme/gizmo"] }), ctx)).toBe(false);
     expect(groupMatches(epic, f({ statuses: ["blocked"] }), ctx)).toBe(true);
     expect(groupMatches(epic, f({ statuses: ["ready"] }), ctx)).toBe(false);
+  });
+
+  it("offers a repository whose only presence is an initiative's queued work as a project", () => {
+    const flow = queuedFlow([{ ...billing, progress: { ...billing.progress, graphReady: [...billing.progress.graphReady, "acme/payroll#5"] } }]);
+    const b = boardState({ flow: true, tree: [ticket(12)] });
+    const d = dispatchOf(b.tree, b.cards, new FlowIndex(flow), { stallThresholdMins: 240, now: NOW });
+    const labels = (known: ReturnType<typeof knownPlaces>) => projectValues(known, new Set()).map((v) => v.label);
+    expect(labels(knownPlaces(b))).toEqual(["acme/widgets"]);
+    expect(labels(withQueuedRepos(knownPlaces(b), d.ticketless))).toEqual(["acme/payroll", "acme/widgets"]);
+    expect(groupMatches(d.ticketless[0]!, f({ projects: ["acme/payroll"] }), filterCtx(b, extOf(flow)))).toBe(true);
   });
 
   it("finds the externally blocked threads in the flow graph", () => {
