@@ -262,6 +262,32 @@ test("the Glance switch protects a customized layout when storage is full", asyn
   await expect(toggle).toHaveAttribute("title", "Return to Classic 3-Column");
 });
 
+for (const blocked of ["switch", "reload"]) {
+  test(`Glance remembers the return preset when storage reads fail on ${blocked}`, async ({ page }) => {
+    const { layouts } = await open(page, [], { layouts: new FakeLayouts("split-triage") });
+    const toggle = page.getByRole("button", { name: "Glance", exact: true });
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("title", "Return to Split Triage");
+    await pickPreset(page, "Classic 3-Column");
+    await page.evaluate((when) => {
+      const denied = () => { throw new DOMException("blocked", "SecurityError"); };
+      Storage.prototype.setItem = denied;
+      if (when === "switch") Storage.prototype.getItem = denied;
+    }, blocked);
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("title", "Return to Classic 3-Column");
+    await expect.poll(() => layouts.buckets.get("desktop")?.active).toBe("glance");
+    if (blocked === "reload") await page.addInitScript(() => {
+      Object.defineProperty(window, "localStorage", { get() { throw new DOMException("blocked", "SecurityError"); } });
+    });
+    await page.reload();
+    await expect(toggle).toBeEnabled();
+    await expect(toggle).toHaveAttribute("title", "Return to Classic 3-Column");
+    await toggle.click();
+    await expect.poll(() => layouts.buckets.get("desktop")?.active).toBe("classic-3-column");
+  });
+}
+
 for (const move of [false, true]) {
   test(`Glance retry ${move ? "leaves focus where the user moved it" : "returns focus to Glance when layouts load"}`, async ({ page }) => {
     const layouts = new FakeLayouts();
