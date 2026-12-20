@@ -13,11 +13,11 @@ export const CONF_GROUPS = [
       ["browser", "This browser"],
       ["themes", "Themes"],
       ["board", "Board"],
-      ["access", "Remote access"],
+      ["access", "Access & pairing"],
     ],
   },
   {
-    label: "Models & automation",
+    label: "Shared models & automation",
     sections: [
       ["launches", "Launches"],
       ["workflow", "Workflow"],
@@ -29,8 +29,8 @@ export const CONF_GROUPS = [
   {
     label: "Advanced",
     sections: [
-      ["decisions", "Decisions"],
-      ["typesafe", "TypeSafe (Jev)"],
+      ["decisions", "Decisions & provider"],
+      ["typesafe", "TypeSafe & API key"],
       ["runtime", "Runtime"],
       ["upstreams", "Tools & upstreams"],
       ["json", "All keys (JSON)"],

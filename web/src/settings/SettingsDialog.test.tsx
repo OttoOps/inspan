@@ -326,14 +326,14 @@ describe("SettingsDialog modes", () => {
       "This browser",
       "Themes",
       "Board",
-      "Remote access",
+      "Access & pairing",
       "Launches",
       "Workflow",
       "Flow queue",
       "Pools",
       "Messages & nudges",
-      "Decisions",
-      "TypeSafe (Jev)",
+      "Decisions & provider",
+      "TypeSafe & API key",
       "Runtime",
       "Tools & upstreams",
       "All keys (JSON)",
@@ -588,7 +588,7 @@ describe("SettingsDialog navigation", () => {
     await user.keyboard("{ArrowUp}");
     expect(screen.getByRole("tab", { name: "This browser" })).toHaveFocus();
     await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}");
-    expect(screen.getByRole("tab", { name: "Remote access" })).toHaveFocus();
+    expect(screen.getByRole("tab", { name: "Access & pairing" })).toHaveFocus();
     await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}");
     expect(screen.getByRole("tab", { name: "Flow queue" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tab", { name: "Flow queue" })).toHaveFocus();
@@ -706,7 +706,7 @@ describe("SettingsDialog fields", () => {
     await user.click(screen.getByLabelText("Also require pairing"));
     await user.click(screen.getByRole("tab", { name: "Board" }));
     expect(screen.queryByLabelText("Remote access mode")).toBeNull();
-    expect(screen.getByRole("tab", { name: "Remote access" })).toHaveAccessibleDescription("Unsaved changes");
+    expect(screen.getByRole("tab", { name: "Access & pairing" })).toHaveAccessibleDescription("Unsaved changes");
     expect(screen.getByRole("tab", { name: "Board" })).not.toHaveAccessibleDescription();
     expect(screen.getByRole("status")).toHaveTextContent("Needs a restart after you save: board.remote.");
     await user.click(screen.getByRole("button", { name: "Save settings" }));
