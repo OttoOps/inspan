@@ -15,8 +15,6 @@ import { createPainter, type ThemePainter } from "./paint";
 import { splitExtension } from "./pack";
 import {
   currentKey,
-  currentModes,
-  entryModes,
   groupPacks,
   heldVariant,
   isApplied,
@@ -38,6 +36,7 @@ import { resolveDark } from "./prefs";
 import type { ThemeFile } from "./schema";
 import { Segmented } from "./Segmented";
 import { ThemeChat, useThemeSessions, type ChatBase } from "./ThemeChat";
+import { ThemeRow } from "./ThemeRow";
 import { ThemeEditor } from "./ThemeEditor";
 import { TARGET_OPTIONS, useSystemDark, type Editing } from "./ThemePicker";
 import { BoardPreview, Wireframe } from "./Wireframe";
@@ -46,15 +45,6 @@ import "./import.css";
 import "./list.css";
 
 const MODE_WORD: Record<Mode, string> = { light: "Light", dark: "Dark" };
-
-function modesWord(modes: readonly Mode[]): string {
-  return modes.length === MODES.length ? "Light and dark" : MODE_WORD[modes[0]!];
-}
-
-function currentWord(modes: readonly Mode[]): string {
-  if (modes.length === MODES.length) return "Current";
-  return `Current for ${modes[0]} mode`;
-}
 
 function packCurrentWord(active: ActiveTheme, group: PackGroup): string {
   const held = packModes(active, group).map((m) => [m, heldVariant(active, group, m)!.name] as const);
@@ -462,7 +452,7 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
         {expanded ? (
           <div id={subId} className="tl-sub">
             <ul className="tl-list" aria-label={`Saved palettes of ${packName(group)}`}>
-              {group.variants.map(row)}
+              {group.variants.map((item) => row(item))}
             </ul>
             {unsaved(group)}
           </div>
@@ -471,32 +461,10 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
     );
   };
 
-  const row = (entry: ThemeEntry) => {
-    const now = currentModes(active, entry.key);
+  const row = (entry: ThemeEntry, group?: string) => {
     const own = entry.group === "library";
-    const modes = entryModes(entry);
-    const generated = MODES.find((m) => !modes.includes(m) && (target === "both" || m === target));
     return (
-      <li key={entry.key} className="tl-row" data-theme-key={entry.key} data-current={now.length ? "" : undefined}>
-        <Wireframe palette={previewOf(entry)} />
-        <span className="tl-text">
-          <span className="tl-name">
-            {entry.name}
-            {entry.detail ? <span className="tp-detail">{entry.detail}</span> : null}
-          </span>
-          <span className="tl-tags">
-            <span className="tl-tag" title="Modes this theme sets its own colors for">
-              {modesWord(modes)}
-            </span>
-            {generated && <span className="tl-derived">{MODE_WORD[generated]} generated</span>}
-            {now.length ? (
-              <span className="tl-tag is-current">
-                <Icon name="clear" small />
-                {currentWord(now)}
-              </span>
-            ) : null}
-          </span>
-        </span>
+      <ThemeRow key={entry.key} entry={entry} active={active} target={target} group={group}>
         <span className="tl-acts">
           <button type="button" className="pbtn" aria-label={applyTo ? `Apply${applyTo}, ${entry.name}` : `Apply ${entry.name}`} disabled={busy || isApplied(active, entry.key, target)} onClick={() => void apply(entry)}>
             Apply{applyTo}
@@ -530,7 +498,7 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
             </span>
           </span>
         ) : null}
-      </li>
+      </ThemeRow>
     );
   };
 
@@ -637,14 +605,17 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
             {stored !== null && mine.length === 0 ? <p className="meta">No themes of your own yet. Import one below, or customize a built-in theme.</p> : null}
             {mine.length ? (
               <ul className="tl-list" aria-labelledby={mineHead}>
-                {listed.map((item) => (isPack(item) ? packRow(item) : row(item)))}
+                {listed.map((item) => (isPack(item) ? packRow(item) : row(item, listed.length > 1 ? mineHead : undefined)))}
               </ul>
             ) : null}
           </details>
           <details className="tl-presets conf-inset conf-fold">
-            <SectionSummary id={builtinHead} title="Built-in themes">{builtins.length} to use or customize</SectionSummary>
+            <SectionSummary id={builtinHead} title="Built-in themes">
+              <span className="tl-count">{builtins.length} to use or customize</span>
+              <span className="tl-guide">Open a theme to apply it, customize a copy or export a file.</span>
+            </SectionSummary>
             <ul className="tl-list" aria-labelledby={builtinHead}>
-              {builtins.map(row)}
+              {builtins.map((item) => row(item, builtinHead))}
             </ul>
           </details>
           {children && (
@@ -658,7 +629,7 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
           )}
           {sessions && (
             <details className="tl-chat conf-inset conf-fold" name={uid} onToggle={(e) => setShowChat(e.currentTarget.open)}>
-              <SectionSummary id={uid + "-chat"} title="Theme chat">{chatLabel}</SectionSummary>
+              <SectionSummary id={uid + "-chat"} title="Theme chat">{showChat && !chatSession ? "Preview a draft here" : chatLabel}</SectionSummary>
               {!editing && chat(listBase, baseEntry.name, true)}
             </details>
           )}

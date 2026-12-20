@@ -114,7 +114,8 @@ function setup(start: ThemePick | null = null, picker = false, stored?: StoredTh
 }
 
 const group = (name: string) => screen.getByRole("list", { name });
-const row = (name: string) => screen.getByRole("button", { name: `Apply ${name}` }).closest("li")!;
+const row = (name: string) => screen.getByText(name, { selector: ".tl-name" }).closest("li")!;
+const choose = async (name: string) => fireEvent.click((await screen.findByText(name, { selector: ".tl-name" })).closest("summary")!);
 
 afterEach(() => {
   for (const el of document.head.querySelectorAll('link[rel="stylesheet"]')) el.remove();
@@ -145,6 +146,7 @@ describe("ThemeList", () => {
     const { user, picks } = setup({ light: "linen", dark: "linen" });
     await waitFor(() => expect(row("Linen")).toHaveTextContent("Current"));
     expect(row("Linen")).not.toHaveTextContent("Current for");
+    await choose("Linen");
     expect(screen.getByRole("button", { name: "Apply Linen" })).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "Apply Quay Night" }));
     expect(await screen.findByRole("status")).toHaveTextContent("Theme: Quay Night.");
@@ -166,6 +168,7 @@ describe("ThemeList", () => {
     expect(await screen.findByRole("status")).toHaveTextContent("Dark theme: Quay Night.");
     expect(picks).toEqual([{ dark: "quay-night" }]);
     expect(apply.closest("li")).toHaveTextContent("Current for dark mode");
+    await choose("Linen");
     expect(screen.getByRole("button", { name: "Apply to Dark, Linen" }).closest("li")).toHaveTextContent("Current for light mode");
     expect(apply).toBeDisabled();
   });
@@ -174,6 +177,7 @@ describe("ThemeList", () => {
     const { user, client } = setup();
     await screen.findByRole("list", { name: "Your themes" });
     vi.mocked(client.pick).mockRejectedValueOnce(new ApiError("http", "the board is busy", 503, null));
+    await choose("Fjord");
     await user.click(screen.getByRole("button", { name: "Apply Fjord" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not switch the theme: the board is busy");
   });
@@ -201,17 +205,20 @@ describe("ThemeList", () => {
   it("customizes a built-in as a copy in your themes", async () => {
     const { user, saves } = setup();
     await screen.findByRole("list", { name: "Your themes" });
+    await choose("Linen");
     await user.click(screen.getByRole("button", { name: "Customize Linen" }));
     const dialog = screen.getByRole("dialog", { name: "Customize Linen" });
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
     await screen.findByText("Theme: Linen copy, saved to your themes.");
     expect(saves.map((s) => [s.id, s.guard])).toEqual([["linen-copy", { create: true }]]);
+    await choose("Linen copy");
     expect(within(group("Your themes")).getByRole("button", { name: "Apply Linen copy" })).toBeDisabled();
   });
 
   it("cancels an edit and puts focus back on its button", async () => {
     const { user, saves } = setup();
     await screen.findByRole("list", { name: "Your themes" });
+    await choose("Fjord");
     await user.click(screen.getByRole("button", { name: "Customize Fjord" }));
     await user.click(within(screen.getByRole("dialog", { name: "Customize Fjord" })).getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -237,6 +244,7 @@ describe("ThemeList", () => {
   it("asks before deleting a theme that could not be saved back, and offers no Undo", async () => {
     expect(checkTheme(MUDDY.id, MUDDY.file, []).ok).toBe(false);
     const { user, removes } = setup(null, false, [NIGHT, MUDDY]);
+    await choose("Muddy");
     await screen.findByRole("button", { name: "Apply Muddy" });
     screen.getByRole("button", { name: "Delete Muddy" }).focus();
     await user.keyboard("{Enter}");
@@ -257,6 +265,7 @@ describe("ThemeList", () => {
 
   it("asks in the editor too before deleting a theme that could not be saved back", async () => {
     const { user, removes } = setup(null, false, [NIGHT, MUDDY]);
+    await choose("Muddy");
     await user.click(await screen.findByRole("button", { name: "Edit Muddy" }));
     const dialog = screen.getByRole("dialog", { name: "Edit Muddy" });
     within(dialog).getByRole("button", { name: "Delete" }).focus();
@@ -276,6 +285,7 @@ describe("ThemeList", () => {
 
   it("asks before saving over a theme that could not be saved back", async () => {
     const { user, saves } = setup(null, false, [NIGHT, MUDDY]);
+    await choose("Muddy");
     await user.click(await screen.findByRole("button", { name: "Edit Muddy" }));
     const dialog = screen.getByRole("dialog", { name: "Edit Muddy" });
     await user.click(within(dialog).getByRole("button", { name: "Remove the text override" }));
@@ -344,6 +354,7 @@ describe("ThemeList", () => {
     const library = new ThemeLibrary(fake.client);
     const { rerender } = render(<ThemeList library={library} active painter={painter} />);
     expand("Built-in themes");
+    await choose("Fjord");
     await user.click(await screen.findByRole("button", { name: "Customize Fjord" }));
     await user.click(within(screen.getByRole("dialog", { name: "Customize Fjord" })).getByRole("button", { name: "Save" }));
     log.length = 0;
@@ -378,6 +389,7 @@ describe("ThemeList", () => {
       const { user } = setup();
       await screen.findByRole("list", { name: "Your themes" });
       await user.click(screen.getByRole("button", { name: "Export Quay Night" }));
+      await choose("Fjord");
       await user.click(screen.getByRole("button", { name: "Export Fjord" }));
       expect(names).toEqual(["quay-night.json", "fjord.json"]);
       expect(JSON.parse(await created[0]!.text())).toEqual(NIGHT.file);
@@ -395,6 +407,7 @@ describe("ThemeList", () => {
     const fake = fakeThemes();
     vi.mocked(fake.client.list).mockRejectedValueOnce(new Error("store is busy"));
     render(<Host library={new ThemeLibrary(fake.client)} />);
+    expand("Your themes");
     expect(await screen.findByText(/Could not load your themes: store is busy/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByRole("button", { name: "Apply Quay Night" })).toBeInTheDocument();
@@ -986,6 +999,7 @@ describe("ThemeList", () => {
     const library = new ThemeLibrary(fake.client);
     const { rerender } = render(<ThemeList library={library} active painter={fakePainter()} />);
     expand("Built-in themes");
+    await choose("Fjord");
     await user.click(await screen.findByRole("button", { name: "Customize Fjord" }));
     await user.click(within(screen.getByRole("dialog", { name: "Customize Fjord" })).getByRole("button", { name: "Save" }));
     rerender(<ThemeList library={library} active={false} painter={fakePainter()} />);

@@ -84,7 +84,15 @@ test("finds each theme source without applying a theme", async ({ page, isMobile
     await search.press("Enter");
     await expect(destination).toBeFocused();
   }
+  const fjord = row(dlg, "theme:fjord").locator("summary");
+  await expect(fjord).toBeVisible();
+  await fjord.focus();
+  await page.keyboard.press("Enter");
   await expect(dlg.getByRole("button", { name: "Apply Fjord" })).toBeVisible();
+  await expect(dlg.getByRole("button", { name: "Export Fjord" })).toBeInViewport();
+  await row(dlg, "theme:harbor").locator("summary").click();
+  await expect(dlg.getByRole("button", { name: "Apply Fjord" })).toBeHidden();
+  await expect(dlg.getByRole("button", { name: "Export Harbor" })).toBeVisible();
   await expect(dlg.getByRole("button", { name: "Edit Quay Night" })).toBeVisible();
   expect(themes.picks).toEqual([]);
   expect(await csp()).toEqual([]);
@@ -93,6 +101,8 @@ test("finds each theme source without applying a theme", async ({ page, isMobile
 test("applies a theme from Settings and the picker shows it", async ({ page, isMobile }) => {
   const { themes } = await openBoard(page, null);
   const dlg = await openThemesTab(page, isMobile, "Built-in themes");
+  await row(dlg, "theme:fjord").locator("summary").click();
+  await expect(row(dlg, "theme:fjord")).toContainText("Both modes for everyone");
   await dlg.getByRole("button", { name: "Apply Fjord" }).click();
   await expect(dlg.getByRole("status").filter({ hasText: "Theme: Fjord." })).toBeVisible();
   await expect(body(page)).toHaveCSS("background-color", rgb(builtinTheme("fjord")!.theme.dark.canvas));
@@ -169,6 +179,7 @@ test("edits a theme from Settings and the picker shows the new name", async ({ p
 test("Escape in the editor leaves Settings open", async ({ page, isMobile }) => {
   await openBoard(page, null);
   const dlg = await openThemesTab(page, isMobile, "Built-in themes");
+  await row(dlg, "theme:linen").locator("summary").click();
   await dlg.getByRole("button", { name: "Customize Linen" }).click();
   const editor = dlg.getByRole("dialog", { name: "Customize Linen" });
   await expect(editor).toBeVisible();
@@ -221,6 +232,7 @@ test("keeps an import preview on the page after the editor is cancelled", async 
   await dlg.getByRole("textbox", { name: "Or paste a theme" }).fill(JSON.stringify(slate));
   await expect(dlg.getByRole("heading", { name: "Preview" })).toBeVisible();
   await expect(body(page)).toHaveCSS("background-color", canvas);
+  await row(dlg, "theme:linen").locator("summary").click();
   await dlg.getByRole("button", { name: "Customize Linen" }).click();
   const editor = dlg.getByRole("dialog", { name: "Customize Linen" });
   await expect(body(page)).toHaveCSS("background-color", rgb(builtinTheme("linen")!.theme.dark.canvas));
@@ -237,6 +249,7 @@ test("keeps an import preview on the page after the editor saves", async ({ page
   const canvas = rgb(resolved("acme-slate", slate).dark.canvas);
   await dlg.getByRole("textbox", { name: "Or paste a theme" }).fill(JSON.stringify(slate));
   await expect(body(page)).toHaveCSS("background-color", canvas);
+  await row(dlg, "theme:linen").locator("summary").click();
   await dlg.getByRole("button", { name: "Customize Linen" }).click();
   await dlg.getByRole("dialog", { name: "Customize Linen" }).getByRole("button", { name: "Save" }).click();
   await expect(dlg.getByRole("status").filter({ hasText: "Theme: Linen copy, saved to your themes." })).toBeVisible();

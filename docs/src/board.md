@@ -2527,21 +2527,29 @@ library. The theme picker's **Import a theme…** opens it too. Like a pick, an
 imported theme is saved on the board for every browser, and nothing here
 touches `config.json` or **Save settings**.
 
-The top of the panel shows the current light and dark themes. Use
-**Your themes**, **Built-in**, **Open VSX** or **Import file** to go
-directly to that part of the library. **Apply to** chooses both modes or
-just one. With one selected, the action reads **Apply to Light** or
-**Apply to Dark**.
+**Current themes** shows the light and dark choices side by side.
+**Apply to** sets the scope of your next choice. Pick **Dark** to change
+the board's dark theme for everyone and keep its light theme. Browsing
+and changing this setting alone leave the board as it is. To change
+which mode you see on your own device, use **This browser**.
 
-**Theme chat**, below your saved themes, keeps one agent on one theme over several
+Open **Your themes** to manage saved themes, **Built-in themes** to pick
+a starting point, **Import a theme** to bring in a theme, or **Theme chat**
+to describe a change. **Open VSX**, **From a file** and **Paste** take
+you straight to their controls. Search for any of them in full Settings
+to open that part of the library.
+
+**Theme chat** keeps one agent on one theme over several
 turns. Type a change, such as "warmer", and Send to start a
 [theme session](#what-the-page-shows) from the board's current theme for
 the mode **Apply to** names. The chat lists each change you sent with the
 agent's reply, or with its status while the agent works: waiting for T3 to
 start it, working, or waiting on you in its thread, which the chat links
 to. Each draft the agent proposes shows under the change it answered, with
-a small preview, and the newest one also shows on the whole page while
-Settings is open. The board pushes each reply and draft as it lands, so
+a small preview. The newest draft colors the page in this browser while
+the chat is open. Closing the row restores the board's colors and keeps
+your conversation. Opening the import tools closes the chat row, and
+opening chat closes the import row. The board pushes each reply and draft as it lands, so
 nothing needs a reload. Send the next change, such as "more contrast on
 muted text", and the same agent works from its latest draft. Pick an
 earlier draft to step back: the page shows it, and the next change starts
@@ -2581,9 +2589,12 @@ In the editor, opened with Edit or Customize, the same chat sits under the
 fields and starts from the theme being edited. There it shows each draft's
 small preview only and leaves the whole page to the editor.
 
-**Your themes** lists the themes you imported or made in the editor.
-**Built-in** lists Default and the built-in themes. Each theme shows a small preview of the board, the modes it
-sets its own colors for (Light, Dark, or Light and dark), and, when it is the
+**Your themes** lists saved themes, including imports and agent drafts.
+If a file supplies colors for only one mode, the board generates the
+other palette. The row identifies that palette when it would be used.
+**Built-in themes** lists Default and the built-in themes. Each saved theme
+shows a small preview, the modes it sets its own colors for (Light, Dark,
+or Light and dark), and, when it is the
 board's theme, **Current** or **Current for light mode** or **Current for
 dark mode**. Its **Apply to** row works like the picker's Theme for row:
 **Apply** sets the theme for both modes, or for Light or Dark alone, and is
@@ -2664,8 +2675,14 @@ Themes with no pack show as before.
   scheme, a T3 Code theme, or a board theme file. Files over 256 KiB are
   refused before they are read.
 
-A file, a paste or a one-palette extension opens a **Preview**. The whole page shows the theme in its
-current mode, and two small previews show its light and dark halves. The name
+A file, a paste or a one-palette extension opens a **Preview**. Only this
+browser previews the theme. Close the import row to see the board again,
+then reopen it to resume. **Save and apply** saves a shared theme and
+uses it for the mode or modes selected under **Apply to**. **Undo**
+restores the previous choice for those same modes, even if you have
+changed the selector since. If both modes use the same saved theme,
+replacing its file changes both. Choose **Keep both and apply** to leave
+the other mode alone. The name
 can be changed, and a list says what the import changed to fit the board, such
 as a color moved in lightness to pass the contrast rules or a source color the
 board kept its own color for. Nothing is saved until **Save and apply**. When
