@@ -2022,11 +2022,13 @@ reply check that arrives while the worker is still starting fails with
   token count depends on the model's tokenizer, so the worker checks the
   context itself, and a state too long for it fails with `unsupported` from
   the worker. An answer must cover exactly the questions asked, each with its
-  own kind. While another answer runs, a question fails at once with `busy`, and one that takes longer
-  than `timeoutSecs`, or the feature's own shorter deadline, fails with
-  `timeout`. An answer that arrives after the model was switched or restarted
-  is dropped as `stale`. Nothing is retried, and the board feature falls back
-  to its own rules. Each answer is recorded under the `unridden` service with
+  own kind. While the worker is answering, foreground calls return `busy`
+  immediately. Background Activity waits for its turn before starting its
+  inference deadline. A caller gets `timeout` after `timeoutSecs` or the
+  feature's shorter deadline. If the worker is still finishing that request,
+  Activity keeps waiting for the worker to be free. Inspan drops an answer
+  as `stale` if the model changed or restarted. The worker does not retry
+  the request. Each answer is recorded under the `unridden` service with
   the weights' sha256 and the feature's rubric version.
 - **Offline.** Running needs no network. Once a model is installed,
   decisions work with the machine offline, and Settings can start, test, stop
