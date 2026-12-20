@@ -379,7 +379,8 @@ describe("Initiatives pane", () => {
     expect(blocks.get("max-width: 960px")).toMatch(/\.ini-tab :is\(\.ini-c-open, \.ini-c-slots\) \{ display: none; \}/);
     expect(blocks.get("max-width: 640px")).toMatch(/\.ini-tab tr\[data-init\] \{[^}]*display: grid/);
     expect(blocks.get("max-width: 640px")).toMatch(/\.ini-tab tr\[data-init\] > td:is\(\.ini-c-open, \.ini-c-slots\) \{ display: none; \}/);
-    expect(blocks.get("max-width: 1120px")).toMatch(/\.ini-glance :is\(td, th\)\.ini-g-mile \{ display: none; \}/);
+    expect(blocks.get("max-width: 1120px")).not.toMatch(/\.ini-g-mile/);
+    expect(blocks.get("max-width: 880px")).toMatch(/\.ini-glance :is\(td, th\)\.ini-g-mile, \.ini-glance \.ini-g-cap \{ display: none; \}/);
   });
 });
 

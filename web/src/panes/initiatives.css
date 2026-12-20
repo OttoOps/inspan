@@ -114,7 +114,9 @@
 .ini-inv-tally { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-2); font-weight: 600; }
 
 .ini-glance {
-  --ini-g-cols: minmax(0, 1fr) 136px 132px minmax(0, 1.5fr) minmax(140px, 0.6fr) 120px 32px;
+  /* The constraint's width in the same row with no Milestone column, so the milestone takes its room from the name. */
+  --ini-g-con: calc((100% - 136px - 132px - 120px - 32px - 5 * 8px) * 1.25 / 2.25);
+  --ini-g-cols: minmax(0, 3fr) 136px 132px var(--ini-g-con) minmax(96px, 2fr) 120px 32px;
   display: block; width: 100%; font-size: 12px; line-height: 18px;
 }
 .ini-glance thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -161,25 +163,34 @@
 .ini-glance .ini-ask { margin-right: 0; white-space: nowrap; }
 .ini-glance .ini-ask-more { margin: 0 0 0 6px; }
 .ini-g-state > .ini-ask-more::before { content: none; }
-.ini-glance td.ini-g-mile { display: flex; flex-wrap: wrap; align-items: center; column-gap: 6px; height: 18px; color: var(--fg-2); }
+.ini-glance td.ini-g-mile { container: ini-g-mile / inline-size; display: flex; flex-wrap: wrap; align-items: center; column-gap: 6px; height: 18px; color: var(--fg-2); }
 .ini-g-lead { display: flex; flex: 0 1 auto; align-items: center; gap: 6px; min-width: 0; }
 .ini-g-mk { flex: none; font-weight: 600; }
+.ini-g-mk .mark { color: inherit; font: inherit; }
+.ini-g-mk .mark-ico { display: none; }
 .ini-g-mile[data-kind="merge"] .ini-g-mk { color: var(--done); }
-.ini-g-ev { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--fg); font: 700 12px/18px var(--mono); }
+.ini-g-ev { display: grid; grid-template-columns: minmax(0, auto) auto; flex: 0 1 auto; color: var(--fg); font: 700 12px/18px var(--mono); }
+.ini-g-repo { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ini-g-num { flex: none; }
 .ini-g-mt, .ini-g-mmore { flex: none; }
+
+@container ini-g-mile (max-width: 139.98px) {
+  .ini-g-lead { gap: 4px; }
+  .ini-g-mk .mark-ico { display: block; }
+  .ini-g-mk .mark-w { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
 .ini-g-cap { color: var(--fg-2); text-align: right; }
 .ini-glance td.ini-g-go { overflow: visible; padding-right: 4px; text-align: right; }
 .ini-glance tr.ini-gone { display: block; padding: 0 8px; }
 .ini-glance tr.ini-gone > td { display: flex; align-items: center; height: 100%; padding: 0 8px; outline: 1px dashed var(--border-strong); outline-offset: -3px; }
 
 @container pane (max-width: 1120px) {
-  .ini-glance { --ini-g-cols: minmax(0, 1fr) 136px 132px minmax(0, 1.25fr) 120px 32px; }
-  .ini-glance :is(td, th).ini-g-mile { display: none; }
+  .ini-glance { --ini-g-cols: minmax(0, 3fr) 124px 124px var(--ini-g-con) minmax(104px, 2fr) 120px 32px; }
 }
 
 @container pane (max-width: 880px) {
   .ini-glance { --ini-g-cols: minmax(0, 1fr) 124px 124px minmax(0, 1fr) 32px; }
-  .ini-glance .ini-g-cap { display: none; }
+  .ini-glance :is(td, th).ini-g-mile, .ini-glance .ini-g-cap { display: none; }
 }
 
 @container pane (max-width: 960px) {
