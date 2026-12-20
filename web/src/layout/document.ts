@@ -8,38 +8,47 @@ export const DOC_SCHEMA = 1;
 export const DOC_REV = 2;
 export const CACHE_PREFIX = "inspan.layout.";
 
-export function readChoice(storage: PrefStorage | null, bucket: Bucket): string | null {
-  const key = `${CACHE_PREFIX}choice.${bucket}`;
+function tryWrite(write: () => void): boolean {
   try {
-    const state: unknown = bucket === "phone" ? null : window.history.state;
-    if (isObject(state) && typeof state[key] === "string") return state[key];
+    write();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function savedChoice(storage: PrefStorage | null, key: string): string | null {
+  try {
     return storage?.getItem(key) ?? null;
   } catch {
     return null;
   }
 }
 
-export function writeChoice(storage: PrefStorage | null, bucket: Bucket, id: string): boolean {
+export function readChoice(storage: PrefStorage | null, bucket: Bucket): string | null {
   const key = `${CACHE_PREFIX}choice.${bucket}`;
-  let saved = false;
-  try {
-    storage?.setItem(key, id);
-    saved = storage !== null;
-  } catch {
-    saved = false;
-  }
+  const saved = savedChoice(storage, key);
   if (bucket === "phone") return saved;
+  const preset = saved?.split(":", 1)[0] ?? null;
   try {
     const state: unknown = window.history.state;
-    const next = isObject(state) ? { ...state } : {};
-    if (saved && !(key in next)) return true;
-    if (saved) delete next[key];
-    else next[key] = id;
-    window.history.replaceState(next, "");
-    return true;
+    const kept = isObject(state) ? state[key] : null;
+    return isObject(kept) && kept.base === saved && typeof kept.id === "string" ? kept.id : preset;
   } catch {
-    return false;
+    return preset;
   }
+}
+
+export function writeChoice(storage: PrefStorage | null, bucket: Bucket, id: string): boolean {
+  const key = `${CACHE_PREFIX}choice.${bucket}`;
+  if (bucket === "phone") return storage !== null && tryWrite(() => storage.setItem(key, id));
+  const base = savedChoice(storage, key);
+  const revision = `${Date.now().toString(36)}${nonce()}`;
+  if (storage && tryWrite(() => storage.setItem(key, `${id}:${revision}`))) return true;
+  return tryWrite(() => {
+    const state: unknown = window.history.state;
+    window.history.replaceState({ ...(isObject(state) ? state : {}), [key]: { id, base } }, "");
+  });
 }
 
 export interface LayoutMeta {
@@ -218,18 +227,10 @@ export function readKept(storage: PrefStorage | null, spare: Map<string, string>
 export function writeKept(storage: PrefStorage | null, spare: Map<string, string>, bucket: Bucket, preset: string, base: JsonValue | null, layout: JsonValue | null): boolean {
   const key = keptKey(bucket, preset);
   const value = layout === null ? "" : JSON.stringify({ base: stableKey(base), layout });
-  const tried = (write: () => void) => {
-    try {
-      write();
-      return true;
-    } catch {
-      return false;
-    }
-  };
   spare.delete(key);
   if (storage) {
-    if (layout === null && tried(() => storage.removeItem(key))) return true;
-    if (tried(() => storage.setItem(key, value))) return true;
+    if (layout === null && tryWrite(() => storage.removeItem(key))) return true;
+    if (tryWrite(() => storage.setItem(key, value))) return true;
   }
   spare.set(key, value);
   return false;

@@ -1453,6 +1453,34 @@ test.describe("every issue and pull request from Glance", () => {
     });
   });
 
+  test("Back and reload keep the latest Glance return preset after storage recovers", async ({ page }) => {
+    const { layouts } = await open(page, [ask(0)], { layouts: new FakeLayouts("split-triage") });
+    const toggle = page.getByRole("button", { name: "Glance", exact: true });
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("title", "Return to Split Triage");
+    await pickPreset(page, "Classic 3-Column");
+    await page.evaluate(() => {
+      Storage.prototype.setItem = () => { throw new DOMException("full", "QuotaExceededError"); };
+    });
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("title", "Return to Classic 3-Column");
+    await expect.poll(() => layouts.buckets.get("desktop")?.active).toBe("glance");
+    await page.reload();
+    await expect(toggle).toHaveAttribute("title", "Return to Classic 3-Column");
+    await tab(page, "Issues in progress").click();
+    const link = issues(page).locator('[data-ask="c0"]');
+    await link.click();
+    await expect(tiles(page).first()).toBeFocused();
+    await pickPreset(page, "Split Triage");
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("title", "Return to Split Triage");
+    await expect.poll(() => layouts.buckets.get("desktop")?.active).toBe("glance");
+    await page.goBack();
+    await expect(link).toBeFocused();
+    await page.reload();
+    await expect(toggle).toHaveAttribute("title", "Return to Split Triage");
+  });
+
   test("switching to Stacked Dispatch shows both lists with their filters, and Glance puts them back behind Initiatives", async ({ page }) => {
     const { layouts } = await openEfforts(page, [snoozed(0)], { state: withLoose(), height: 600 });
     await tab(page, "PRs in progress").click();
