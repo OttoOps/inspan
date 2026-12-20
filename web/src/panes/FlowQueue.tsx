@@ -55,7 +55,7 @@ import "./queue.css";
 export const FLOW_OPEN_KEY = "flow:open";
 export const FLOW_OPEN: Readonly<Record<"blocked" | "skipped", boolean>> = { blocked: true, skipped: true };
 
-export const FLOW_OFF = `Flow queue is off. Nothing is queued or launched from ${FLOW_FORGE.name}. Use Launch to start work, or set Max open tickets under Settings → Flow queue.`;
+export const FLOW_OFF = `Flow queue is off. Nothing is queued or launched from ${FLOW_FORGE.name}. Use Launch to start work, or set the ${SETTING_NAME["flow.maxTickets"]} under Settings → Flow queue.`;
 
 function RefLink({ r, home, near }: { r: RefLike; home: string | null; near?: readonly RefLike[] }) {
   const text = refText(r, home, near);

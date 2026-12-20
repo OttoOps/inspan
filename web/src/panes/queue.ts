@@ -219,7 +219,7 @@ export function waitSentence(w: Pick<WaitReason, "kind" | "hold" | "next">): str
 
 export const SETTING_NAME: Readonly<Record<WaitSetting, string>> = {
   "flow.launch": "Launch mode",
-  "flow.maxTickets": "Max open tickets",
+  "flow.maxTickets": "Flow ticket limit",
   maxTicketsTotal: "Ticket cap",
   maxActiveWork: "Execution slots",
 };

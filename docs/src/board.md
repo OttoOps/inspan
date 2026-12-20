@@ -892,7 +892,7 @@ bottom:
   Ready, Blocked by dependency and Skipped issues side by side, Ready in the
   order the board launches it. [The flow queue](#the-up-next-panel) covers
   what each row shows. Without a `flow` block a one-line note in its place
-  reads "Flow queue is off", names Max open tickets under Settings → Flow queue as
+  reads "Flow queue is off", names the Flow ticket limit under Settings → Flow queue as
   the way to turn it on, and Launch still starts work.
 - **Flow runs,** while there is a [flow run](#launching-a-lane-or-an-epic)
   to show.
@@ -1984,14 +1984,25 @@ and last.
 
 On a phone, choose a section from the list. Expand **Advanced** for providers,
 the API key, runtime limits, tools and JSON. Use the back arrow to return to
-the list or the **Settings section** menu to switch directly. Moving between
-sections keeps your edits.
+the list, or tap the section name at the top to switch directly. Moving between
+sections keeps your edits. On a phone, **All keys (JSON)** shows the service
+file path at the top.
 
 Use **Search settings** or press `/` outside a text field or selector.
 Try `undo`, `reviewer model` or a key such as `board.feed`. Use the arrow keys
 and Enter, or pick a match. Settings opens the section and focuses the
-control, including one inside a closed pool or workflow section. Esc clears
+control, even inside a closed group, pool or workflow section. Esc clears
 the search first.
+
+Rows with an arrow show the current value or a short description. Open
+**Board** → **Move to Settled** to change how long finished tickets stay in
+view. Close the row to see the new duration. **Unsaved** marks a pending
+change. **Needs attention** marks a problem. Saving with an invalid field
+opens its group and takes you to it.
+
+To change the layout for one browser, choose **Change only this browser**
+beside **Default layout**. **Change the board default** takes you back to
+the shared setting. Browsers following the board default pick it up on reload.
 
 | Group | Section | What you can change |
 |---|---|---|
@@ -2007,12 +2018,12 @@ the search first.
 | Advanced | Decisions & provider | The [decision provider](config.md#board-decisions), activity labels, reply checks, [launch suggestions](config.md#launch-suggestions) and the [local model](#local-model-unridden) |
 | | TypeSafe & API key | [TypeSafe](config.md#typesafe) access, model, region, timeout and [API key](#the-typesafe-key) |
 | | Runtime | Timeouts, run limits, watcher interval, hold limits and update checks |
-| | Tools & upstreams | Blocked tools (`deny`) and the `upstreams` JSON editor |
+| | Tools & upstreams | Blocked tools (`deny`) and the `upstreams` JSON editor under **MCP servers** |
 | | All keys (JSON) | The whole service file and a read-only view with defaults filled in |
 
 A dot in the sidebar or **Unsaved** in the list marks sections with edits.
-**Save settings** applies pending service edits together. The footer names
-the affected sections. Model pickers, workflow sections and the TypeSafe key
+When there are service changes to apply, the footer shows **Save settings**.
+It applies pending service edits together and lists the affected sections. Model pickers, workflow sections and the TypeSafe key
 have their own save buttons. Browser preferences take effect immediately.
 Applying a theme changes it for everyone using the board.
 
@@ -2056,9 +2067,15 @@ and effort between the pool and its members.
 
 **Flow queue** previews the launch mode, [ticket cap](config.md#the-ticket-cap)
 and [execution slots](config.md#execution-slots) as you edit. A blank slot
-limit follows the ticket cap. Ask and Auto require **Max open tickets**.
-Off keeps the queue visible without launching issues. To turn the queue
-off too, choose Off and clear **Max open tickets**. The graph still works.
+limit follows the ticket cap. **Ask first** and **Automatic** require a
+**Flow ticket limit**. Manual launches count toward the total ticket cap.
+Open **Ticket cap & execution slots** to adjust both limits. **Off** keeps
+the queue visible without launching issues. To turn the queue off too, choose
+**Off** and clear **Flow ticket limit**. The graph still works.
+
+**Repositories** shows whether Flow discovers repositories or uses an
+explicit list. **Label & milestone filters** narrows which issues can enter
+the queue. Issues that don’t match still appear in the dependency graph.
 
 **Launches** shows the saved models for Ticket, Worker and Ask. On a phone,
 tap a row to edit it. Opening a different row folds the first one and keeps
@@ -2278,8 +2295,9 @@ service, which also applies any hand edit that was waiting in the file. The
 dialog lists those waiting keys before you save. The result depends on the
 checks and the keys you changed.
 
-- An edit that fails Inspan's checks writes nothing. The error shows next to its
-  field and at the top of the dialog, where a click takes you to the field.
+- Settings flags invalid whole numbers as you edit. An edit that fails the
+  service’s checks writes nothing. The error shows next to its field and at
+  the top of the dialog, where a click takes you to the field.
   Validation reports the first error it finds, so the next save can show
   another. When T3 does not answer, the save goes on with pool members that
   Inspan could not check, and the dialog says so. That holds for a retry too. If
@@ -2299,8 +2317,10 @@ checks and the keys you changed.
 In **Pools**, a summary shows each pool's model or mixed drivers, routing
 strategy and which launch defaults use it. When live state is available for
 the unchanged pool, you can see how many members are ready. Open the pool to
-inspect its members. **New pool** and **Instance reserves** jump to the two
-forms below the list.
+inspect its members. **New pool** takes you to the name field.
+**Instance reserves** shows how many instances have capacity set aside.
+Open the row to edit them. When choosing a launch model, select **Pool**
+and use **Manage pools** or **Create a pool** to reach these controls.
 
 Add a pool by name and then choose its driver, model and members.
 The lists hold what T3 offers now. **Type another value** takes one that is
