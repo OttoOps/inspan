@@ -1403,3 +1403,114 @@ test.describe("every issue and pull request from Glance", () => {
     expect(layouts.buckets.get("desktop")?.layout ?? null).toBeNull();
   });
 });
+
+const mile = (page: Page, id: string) => effort(page, id).locator("td.ini-g-mile");
+const milestoneHour = () => hour([started(12, 4), started(43, 6, "gadgets"), started(13, 9), merged(81, 15, ["th-41"]), started(20, 25), merged(90, 30, ["th-60"])]);
+const milestoneCards = () => [snoozed(0), ask(29, { kind: "blocker", label: "widgets#41", ticket: "th-41", text: "Export fails on main.", options: ["retry"] })];
+
+async function inCell(l: ReturnType<typeof pane>, cell: ReturnType<typeof pane>) {
+  const [a, b] = await Promise.all([l.boundingBox(), cell.boundingBox()]);
+  return !!a && !!b && a.width > 0 && a.x >= b.x - 0.5 && a.x + a.width <= b.x + b.width + 0.5;
+}
+
+test("each initiative row names its milestone beside its ask, stall or wait, links it to its evidence, and keeps done over total", async ({ page }) => {
+  const cards = milestoneCards();
+  const { emit } = await openEfforts(page, cards, { width: 1280, height: 800, state: effortBoard(cards, efforts().tree, milestoneHour()) });
+  await slot(page, "initiatives", 1200);
+  await expect(moveHead(page)).toContainText("Last hour · 2 PRs merged · 4 tickets started");
+
+  await expect(mile(page, "run-1")).toHaveText(/^Startedwidgets#12\+1, 1 more change on this initiative in the last hour,\d\d:\d\d$/);
+  await expect(effort(page, "run-1").locator(".ini-g-done")).toContainText("3/8 done");
+  await expect(effort(page, "run-1").locator(".ini-g-state")).toContainText("2 ready · execution slots full");
+
+  const exports = effort(page, "epic:acme/widgets#40");
+  const pr = mile(page, "epic:acme/widgets#40").getByRole("link", { name: "PR acme/widgets#81 on GitHub" });
+  await expect(pr).toHaveAttribute("href", "https://github.com/acme/widgets/pull/81");
+  await expect(mile(page, "epic:acme/widgets#40")).toHaveText(/^Mergedwidgets#81\d\d:\d\d$/);
+  const blocker = exports.getByRole("button", { name: "View the blocker for widgets#41 in Needs you" });
+  await expect(blocker).toBeVisible();
+  expect(await inCell(blocker, exports.locator(".ini-g-state"))).toBe(true);
+  expect(await inCell(pr, mile(page, "epic:acme/widgets#40"))).toBe(true);
+  await expect(exports.locator(".ini-g-done")).toContainText("2/5+ done");
+
+  await expect(effort(page, "milestone:1.4").locator(".ini-g-sig")).toHaveText("Silent 5h");
+  await expect(mile(page, "milestone:1.4")).toHaveText(/^Mergedwidgets#90\d\d:\d\d$/);
+  await expect(effort(page, "track:billing").locator(".ini-g-phase")).toHaveText(", current activity Waiting for CI");
+  await expect(mile(page, "track:billing")).toHaveText(/^Startedwidgets#20\d\d:\d\d$/);
+  await expect(mile(page, "track:billing").getByRole("link", { name: "Issue widgets#20" })).toHaveAttribute("href", "https://github.com/acme/widgets/issues/20");
+  await expect(ini(page).locator("tfoot td.ini-g-mile")).toHaveText("");
+  await expect(ini(page).locator("table.ini-glance")).not.toContainText("gadgets#43");
+
+  const rest = () =>
+    ini(page)
+      .locator("tr[data-init]")
+      .evaluateAll((rows) => rows.map((r) => [...r.querySelectorAll("td:not(.ini-g-mile)")].map((td) => td.textContent)));
+  const busy = await rest();
+  await away(page);
+  await emit(effortBoard(cards, efforts().tree, hour()));
+  await expect(mile(page, "run-1")).toHaveText("");
+  expect(await rest()).toEqual(busy);
+});
+
+for (const theme of ["dark", "light"] as const) {
+  test(`milestones keep rows one line and read clearly in ${theme}, and give way below 1120 px`, async ({ page }, info) => {
+    const cards = [...milestoneCards(), ask(38)];
+    const busy = hour([merged(88, 10, ["th-50"]), ...(milestoneHour().events as Moved[])]);
+    await openEfforts(page, cards, { width: 1280, height: 800, theme, state: effortBoard(cards, efforts().tree, busy) });
+    const rows = ini(page).locator("tr[data-init]");
+    for (const width of [1200, 1140, 1100, 800]) {
+      await slot(page, "initiatives", width);
+      await expect.poll(() => rows.evaluateAll((els) => els.every((el) => Math.round(el.getBoundingClientRect().height) === 32))).toBe(true);
+      await fits(page, "initiatives");
+      expect(await shown(mile(page, "run-1")), `${theme} ${width}`).toBe(width > 1120);
+      if (width > 1120) {
+        const link = mile(page, "epic:acme/widgets#40").getByRole("link");
+        expect(await inCell(link, mile(page, "epic:acme/widgets#40")), `${theme} ${width} link`).toBe(true);
+        expect(await link.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), `${theme} ${width} ref whole`).toBe(true);
+        for (const el of [mile(page, "epic:acme/widgets#40").locator(".ini-g-mk"), mile(page, "run-1").locator(".ini-g-mk"), link, mile(page, "run-1").locator(".ini-g-mt")]) {
+          expect(await contrast(el), `${theme} ${width}`).toBeGreaterThanOrEqual(4.5);
+        }
+        await expect(mile(page, "run-2")).toHaveText(/^Mergedwidgets#88\d\d:\d\d$/);
+        await reasonBesideAsk(page, `${theme} ${width}`);
+        await ini(page).screenshot({ path: info.outputPath(`glance-milestones-${width}.png`) });
+      }
+    }
+  });
+}
+
+test("a milestone holds its place and focus through a live refresh, then shows the newer one", async ({ page }) => {
+  const cards = milestoneCards();
+  const { emit } = await openEfforts(page, cards, { width: 1280, height: 800, state: effortBoard(cards, efforts().tree, milestoneHour()) });
+  await slot(page, "initiatives", 1200);
+  const cell = mile(page, "epic:acme/widgets#40");
+  const link = cell.getByRole("link", { name: "PR acme/widgets#81 on GitHub" });
+  await link.focus();
+  const box = await link.boundingBox();
+  await emit(effortBoard(cards, efforts().tree, hour([merged(95, 1, ["th-41"]), ...milestoneHour().events as Moved[]])));
+  await expect(moveHead(page)).toContainText("Last hour · 3 PRs merged · 4 tickets started");
+  await expect(link).toBeFocused();
+  expect(await link.boundingBox()).toEqual(box);
+  await expect(cell).toHaveText(/^Mergedwidgets#81\+1, 1 more change on this initiative in the last hour,\d\d:\d\d$/);
+  await away(page);
+  await expect(cell).toHaveText(/^Mergedwidgets#95\+1, 1 more change on this initiative in the last hour,\d\d:\d\d$/);
+  await expect(cell.getByRole("link", { name: "PR acme/widgets#95 on GitHub" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/95");
+});
+
+test("a milestone follows the filter and leaves its row on time with no new push", async ({ page }) => {
+  await page.clock.install();
+  const cards = [snoozed(0)];
+  await openEfforts(page, cards, { width: 1280, height: 800, state: effortBoard(cards, efforts().tree, hour([started(12, 30), started(13, 50)], { staleAfter: minsAgo(-90) })) });
+  await slot(page, "initiatives", 1200);
+  await away(page);
+  await expect(mile(page, "run-1")).toHaveText(/^Startedwidgets#12\+1, 1 more change on this initiative in the last hour,\d\d:\d\d$/);
+  const box = await searchBox(page);
+  await box.fill("widgets#13");
+  await expect(mile(page, "run-1")).toHaveText(/^Startedwidgets#13\d\d:\d\d$/);
+  await box.fill("");
+  await away(page);
+  await page.clock.fastForward("10:05");
+  await expect(mile(page, "run-1")).toHaveText(/^Startedwidgets#12\d\d:\d\d$/);
+  await page.clock.fastForward("20:00");
+  await expect(mile(page, "run-1")).toHaveText("");
+  await expect(effort(page, "run-1").locator(".ini-g-done")).toContainText("3/8 done");
+});

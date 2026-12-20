@@ -112,7 +112,7 @@
 .ini-inv-tally { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-2); font-weight: 600; }
 
 .ini-glance {
-  --ini-g-cols: minmax(0, 1fr) 136px 132px minmax(0, 1.25fr) 120px 32px;
+  --ini-g-cols: minmax(0, 1fr) 136px 132px minmax(0, 1.5fr) minmax(140px, 0.6fr) 120px 32px;
   display: block; width: 100%; font-size: 12px; line-height: 18px;
 }
 .ini-glance thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -159,10 +159,21 @@
 .ini-glance .ini-ask { margin-right: 0; white-space: nowrap; }
 .ini-glance .ini-ask-more { margin: 0 0 0 6px; }
 .ini-g-state > .ini-ask-more::before { content: none; }
+.ini-glance td.ini-g-mile { display: flex; flex-wrap: wrap; align-items: center; column-gap: 6px; height: 18px; color: var(--fg-2); }
+.ini-g-lead { display: flex; flex: 0 1 auto; align-items: center; gap: 6px; min-width: 0; }
+.ini-g-mk { flex: none; font-weight: 600; }
+.ini-g-mile[data-kind="merge"] .ini-g-mk { color: var(--done); }
+.ini-g-ev { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--fg); font: 700 12px/18px var(--mono); }
+.ini-g-mt, .ini-g-mmore { flex: none; }
 .ini-g-cap { color: var(--fg-2); text-align: right; }
 .ini-glance td.ini-g-go { overflow: visible; padding-right: 4px; text-align: right; }
 .ini-glance tr.ini-gone { display: block; padding: 0 8px; }
 .ini-glance tr.ini-gone > td { display: flex; align-items: center; height: 100%; padding: 0 8px; outline: 1px dashed var(--border-strong); outline-offset: -3px; }
+
+@container pane (max-width: 1120px) {
+  .ini-glance { --ini-g-cols: minmax(0, 1fr) 136px 132px minmax(0, 1.25fr) 120px 32px; }
+  .ini-glance :is(td, th).ini-g-mile { display: none; }
+}
 
 @container pane (max-width: 880px) {
   .ini-glance { --ini-g-cols: minmax(0, 1fr) 124px 124px minmax(0, 1fr) 32px; }

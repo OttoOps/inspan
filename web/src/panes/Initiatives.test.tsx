@@ -11,11 +11,12 @@ import { at, capacity, issue, wait } from "../test/flow";
 import { flowWith, minsAgo, mountPane, node, NOW, pr, rollup, ticket, worker } from "../test/tickets";
 import { GlanceContext } from "../layout/context";
 import { Initiatives, useInitiativesSummary } from "./Initiatives";
-import { glanceRows, initRows, investigations, keepSlots, launchOf, type InitRow } from "./initiatives";
+import { glanceRows, initRows, investigations, keepSlots, launchOf, placerOf, type InitRow } from "./initiatives";
 import { FlowIndex } from "./needs";
 import { issueLayout, tixTally } from "./issues";
 import { dispatchOf, healthCtx, type LatestActivity } from "./tickets";
 import { stamp } from "../shell/time";
+import { tix } from "../test/history";
 
 function Summary() {
   const s = useInitiativesSummary();
@@ -378,6 +379,7 @@ describe("Initiatives pane", () => {
     expect(blocks.get("max-width: 960px")).toMatch(/\.ini-tab :is\(\.ini-c-open, \.ini-c-slots\) \{ display: none; \}/);
     expect(blocks.get("max-width: 640px")).toMatch(/\.ini-tab tr\[data-init\] \{[^}]*display: grid/);
     expect(blocks.get("max-width: 640px")).toMatch(/\.ini-tab tr\[data-init\] > td:is\(\.ini-c-open, \.ini-c-slots\) \{ display: none; \}/);
+    expect(blocks.get("max-width: 1120px")).toMatch(/\.ini-glance :is\(td, th\)\.ini-g-mile \{ display: none; \}/);
   });
 });
 
@@ -729,7 +731,7 @@ describe("Initiatives in Glance", () => {
     await glance({ flow: true, tree })({ flow });
     expect(document.querySelector("table.ini-glance")).toBeInTheDocument();
     expect(document.querySelector("table.ini-tab")).toBeNull();
-    expect([...document.querySelectorAll("table.ini-glance thead th")].map((th) => th.textContent)).toEqual(["Initiative", "Health", "Done", "Constraint", "Capacity", "Inspect"]);
+    expect([...document.querySelectorAll("table.ini-glance thead th")].map((th) => th.textContent)).toEqual(["Initiative", "Health", "Done", "Constraint", "Milestone", "Capacity", "Inspect"]);
     expect(part("run-1", "ini-g-n")).toHaveTextContent("2/5 done");
     expect(said("run-1")).toBe("2 of 5 done");
     expect(part("run-1", "ini-bar")).toBeInTheDocument();
@@ -1182,6 +1184,46 @@ describe("Initiatives in Glance", () => {
     const tree = [ticket(12, { status: "launching", launch: "joining" }), ticket(13, { status: "stuck", launch: "stuck" }), ticket(14, { status: "running" })];
     await glance({ tree })();
     expect(part("repo:acme/widgets", "ini-g-launch")).toHaveTextContent("1 launching");
+  });
+});
+
+describe("placerOf", () => {
+  const placer = (tree: ReturnType<typeof ticket>[], flow: FlowView | null = null) => {
+    const fx = new FlowIndex(flow);
+    return placerOf(dispatchOf(tree, [], fx, { stallThresholdMins: 240, now: NOW }), fx);
+  };
+
+  it("places a ticket on the initiative row the board puts it on, and never on a repository or standalone row", () => {
+    const tree = [ticket(12, { parentIssue: "acme/widgets#100" }), ticket(13), ticket(14, { repo: null, issue: null, label: "chore" })];
+    const place = placer(tree);
+    expect(place(tix("th-12"))).toBe("epic:acme/widgets#100");
+    expect(place(tix("th-13"))).toBeNull();
+    expect(place(tix("th-14"))).toBeNull();
+    expect(place(tix("th-13", { initiative: "acme/widgets#100" }))).toBeNull();
+  });
+
+  it("places a finished ticket by the flow's rollup, or by its parent epic when exactly one row is that epic", () => {
+    const flow = flowWith(
+      [rollup("run-1", { ticketThreads: ["th-12", "th-30"], epicId: "acme/widgets#100" }), rollup("run-2", { ticketThreads: ["th-13", "th-31"], epicId: "acme/widgets#200" }), rollup("run-3", { ticketThreads: ["th-14"], epicId: "acme/widgets#200" }), rollup("run-9", { ticketThreads: ["th-99"] })],
+      [node(12, "run-1"), node(13, "run-2"), node(14, "run-3")],
+    );
+    const place = placer([ticket(12), ticket(13), ticket(14)], flow);
+    expect(place(tix("th-30"))).toBe("run-1");
+    expect(place(tix("th-99"))).toBeNull();
+    expect(place(tix("th-99", { initiative: "acme/widgets#100" }))).toBeNull();
+    expect(place(tix("th-40", { initiative: "ACME/widgets#100" }))).toBe("run-1");
+    expect(place(tix("th-41", { initiative: "acme/widgets#200" }))).toBeNull();
+    expect(place(tix("th-42", { initiative: "acme/widgets#300" }))).toBeNull();
+    expect(place(tix("th-43", { missing: true, label: null, issue: null }))).toBeNull();
+  });
+
+  it("places a closed ticket by the flow graph's initiative before its recorded parent epic", () => {
+    const flow = flowWith([rollup("run-1", { kind: "lane_run", epicId: null, ticketThreads: ["th-12"] })], [node(12, "run-1"), node(20, "run-1", { state: "closed" }), node(21, "run-9", { state: "closed" })]);
+    const place = placer([ticket(12), ticket(13, { parentIssue: "acme/widgets#100" })], flow);
+    expect(place(tix("th-13"))).toBe("epic:acme/widgets#100");
+    expect(place(tix("th-20", { initiative: "acme/widgets#100" }))).toBe("run-1");
+    expect(place(tix("th-21", { initiative: "acme/widgets#100" }))).toBeNull();
+    expect(place(tix("th-22", { initiative: "acme/widgets#100" }))).toBe("epic:acme/widgets#100");
   });
 });
 

@@ -6,7 +6,7 @@ import { boardState } from "../test/fixtures";
 import { at, history, merge, MIN, start, tix } from "../test/history";
 import { NOW, ticket } from "../test/tickets";
 import { gapText, moveNotes, moveSay } from "./GlanceMovement";
-import { evidenceOf, fresher, movementOf, nextChange, threadLinks } from "./movement";
+import { evidenceOf, fresher, heldMile, milestones, movementOf, nextChange, threadLinks, type Placer, type Scope } from "./movement";
 
 const ids = (h: DispatchHistory, now = NOW) => movementOf(h, now).events.map((e) => e.id);
 
@@ -162,5 +162,102 @@ describe("evidenceOf", () => {
     expect(evidenceOf(start("th-5", 5, { issue: "PROJ-5", label: "PROJ-5" }), links)).toBeNull();
     expect(evidenceOf(start("th-6", 5, { issue: "jira.acme.example/PROJ-6", label: "PROJ-6" }), links)?.href).toBe("https://jira.acme.example/browse/PROJ-6");
     expect(evidenceOf(merge(7, 5, [], { pr: { ...merge(7, 5).pr!, url: "javascript:alert(1)" } }), links)).toBeNull();
+  });
+});
+
+describe("milestones", () => {
+  const RUN: Record<string, string> = { "th-41": "run-1", "th-42": "run-1", "th-50": "run-2" };
+  const place: Placer = (t) => RUN[t.thread] ?? null;
+  const pick = (h: DispatchHistory, now = NOW, scope?: Scope) => Object.fromEntries([...milestones(movementOf(h, now, scope), place)].map(([id, x]) => [id, [x.e.id, x.more]]));
+
+  it("picks each initiative's newest merge over a newer start, else its newest start, and counts the rest", () => {
+    const h = history([start("th-42", 5), start("th-50", 8), merge(7, 20, [tix("th-41")]), start("th-41", 30), merge(9, 40, [tix("th-41")])]);
+
+    expect(pick(h)).toEqual({ "run-1": ["merge:github:acme/widgets#7", 3], "run-2": ["start:th-50", 0] });
+  });
+
+  it("leaves an event with no confirmed initiative to the summary, and counts a merge once per initiative it names", () => {
+    const h = history([start("th-43", 2), merge(7, 20, [tix("th-41"), tix("th-42"), tix("th-50"), tix("th-43")])]);
+
+    expect(pick(h)).toEqual({ "run-1": ["merge:github:acme/widgets#7", 0], "run-2": ["merge:github:acme/widgets#7", 0] });
+    expect(movementOf(h, NOW).events.map((e) => e.id)).toContain("start:th-43");
+  });
+
+  it("names none for an empty hour or a failed read", () => {
+    expect(pick(history([]))).toEqual({});
+    expect(pick(history([start("th-42", 5)], { status: "unavailable", error: "store read failed" }))).toEqual({});
+    expect(milestones(null, place).size).toBe(0);
+  });
+
+  it("takes only what the filter keeps", () => {
+    const h = history([start("th-42", 5), merge(7, 20, [tix("th-41")])]);
+    const scope: Scope = { on: true, history: (e) => e.kind === "start" };
+
+    expect(pick(h, NOW, scope)).toEqual({ "run-1": ["start:th-42", 0] });
+  });
+
+  it("hands over to the next event as one leaves the hour, with no new snapshot", () => {
+    const h = history([start("th-42", 30), merge(7, 50, [tix("th-41")])], { staleAfter: at(-90) });
+    const due = nextChange(h, NOW);
+
+    expect(pick(h, due - 1)).toEqual({ "run-1": ["merge:github:acme/widgets#7", 1] });
+    expect(pick(h, due)).toEqual({ "run-1": ["start:th-42", 0] });
+    expect(pick(h, Date.parse(at(30)) + 60 * MIN + 1000)).toEqual({});
+  });
+
+  it("keeps a newer start through a late older one, and lets a late merge take its place", () => {
+    const now = history([start("th-42", 5)]);
+    const late = history([start("th-42", 5), start("th-41", 25)]);
+    const merged = history([start("th-42", 5), start("th-41", 25), merge(7, 40, [tix("th-41")])]);
+
+    expect(pick(now)).toEqual({ "run-1": ["start:th-42", 0] });
+    expect(pick(late)).toEqual({ "run-1": ["start:th-42", 1] });
+    expect(pick(merged)).toEqual({ "run-1": ["merge:github:acme/widgets#7", 2] });
+  });
+
+  it("places a shared merge only on the rows of the tickets the filter keeps", () => {
+    const m = movementOf(history([merge(7, 20, [tix("th-41"), tix("th-50")])]), NOW);
+    const keep = (_: HistoryEvent, i: number) => i === 0;
+
+    expect([...milestones(m, place, { keep }).keys()]).toEqual(["run-1"]);
+  });
+
+  it("prefers an event it can link, then a merge, then the newest", () => {
+    const m = movementOf(history([start("th-42", 5), start("th-41", 10), merge(7, 20, [tix("th-41")])]), NOW);
+    const by = (linked: (e: HistoryEvent) => boolean) => milestones(m, place, { linked }).get("run-1")?.e.id;
+
+    expect(by((e) => e.id !== "start:th-42")).toBe("merge:github:acme/widgets#7");
+    expect(by((e) => e.id === "start:th-41")).toBe("start:th-41");
+    expect(by(() => false)).toBe("merge:github:acme/widgets#7");
+  });
+
+  it("keeps a held milestone only while its row still has its event, with the row's current count", () => {
+    const was = milestones(movementOf(history([start("th-42", 5), start("th-41", 10), merge(7, 20, [tix("th-41"), tix("th-50")])]), NOW), place);
+    const held = was.get("run-1")!;
+    const newer = milestones(movementOf(history([merge(9, 1, [tix("th-42")]), start("th-42", 5), merge(7, 20, [tix("th-41"), tix("th-50")])], { starts: { total: 3, shown: 1 } }), NOW), place);
+    const moved = milestones(movementOf(history([start("th-42", 5), merge(7, 20, [tix("th-50")])]), NOW), place);
+
+    expect(held.e.id).toBe("merge:github:acme/widgets#7");
+    expect(heldMile(held, newer.get("run-1"))).toMatchObject({ e: held.e, more: 2, atLeast: true });
+    expect(heldMile(held, moved.get("run-1"))?.e.id).toBe("start:th-42");
+    expect(heldMile(held, undefined)).toBeNull();
+    expect(heldMile(null, newer.get("run-1"))).toBeNull();
+  });
+
+  it("gives a held milestone its event's current tickets after the ticket moves to a new thread", () => {
+    const launch = (thread: string): HistoryEvent => ({ ...start(thread, 5), id: "start:launch-9" });
+    const held = milestones(movementOf(history([launch("th-42")]), NOW), place).get("run-1")!;
+    const now = milestones(movementOf(history([launch("th-41")]), NOW), place).get("run-1");
+
+    expect(heldMile(held, now)?.e.tickets.map((t) => t.thread)).toEqual(["th-41"]);
+  });
+
+  it("counts the rest as a floor when the hour is listed only in part", () => {
+    const events = [start("th-42", 5), start("th-41", 10)];
+    const floor = (h: DispatchHistory) => milestones(movementOf(h, NOW), place).get("run-1")?.atLeast;
+
+    expect(floor(history(events))).toBe(false);
+    expect(floor(history(events, { starts: { total: 3, shown: 2 } }))).toBe(true);
+    expect(floor(history(events, { gaps: [{ kind: "watcher", since: at(20) }] }))).toBe(true);
   });
 });

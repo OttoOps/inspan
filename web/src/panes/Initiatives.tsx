@@ -10,15 +10,16 @@ import { usePaneSlot } from "../layout/paneSlot";
 import type { PaneSummary } from "../layout/registry";
 import { focusStop } from "../layout/rowNav";
 import { measureFit } from "../layout/stackedDispatch";
-import { stamp } from "../shell/time";
+import { hm, stamp } from "../shell/time";
 import { useBoard, useBoardStore } from "../store/react";
 import { AskLink, askWord, useAskJump } from "./AskLink";
-import { GlanceMovement } from "./GlanceMovement";
+import { EvidenceLink, GlanceMovement, MOVE_WORD, whenTitle } from "./GlanceMovement";
 import { AGE_TICK_MS, useNow } from "./hooks";
-import { capacityOf, doneOf, glanceRows, initRows, INV_SHAPE, investigations, invTally, invTarget, invWord, keepSlots, type GlanceRow, type InitRow, type Investigation, type Kept } from "./initiatives";
+import { capacityOf, doneOf, glanceRows, initRows, INV_SHAPE, investigations, invTally, invTarget, invWord, keepSlots, placerOf, type GlanceRow, type InitRow, type Investigation, type Kept } from "./initiatives";
 import { isInspected, useInspector, type InspectTarget } from "./inspect";
 import { usePaneHold } from "./liveEdge";
 import { Mark } from "./Mark";
+import { evidenceOf, heldMile, leadTicket, milestones, moveKey, ticketName, useMovement, type Links, type Milestone, type Placer } from "./movement";
 import { age, FlowIndex, shortRef } from "./needs";
 import { visibleAttention } from "./attention";
 import { dispatchOf, healthCtx, minsText } from "./tickets";
@@ -32,6 +33,7 @@ interface InitView {
   asOf: number | null;
   t3Down: boolean;
   filter: BoardFilter;
+  place: Placer;
 }
 
 function useInitRows(now: number): InitView | null {
@@ -50,7 +52,8 @@ function useInitRows(now: number): InitView | null {
     const t3Down = board.service?.t3?.connected === false;
     const inv = investigations(d, { ...ctx, now: read, graph, graphStale, graphGroups: board.flow === true, t3Down });
     const asOf = offline === null ? null : read;
-    if (!filter.on) return { rows: all, all, inv, asOf, t3Down, filter };
+    const place = placerOf(d, fx);
+    if (!filter.on) return { rows: all, all, inv, asOf, t3Down, filter, place };
     const groups = new Map(d.groups.map((g) => [g.id, g]));
     const hit = (id: string) => {
       const g = groups.get(id);
@@ -59,7 +62,7 @@ function useInitRows(now: number): InitView | null {
     const seen = dispatchOf(board.tree, board.cards, fx, { stallThresholdMins: board.stallThresholdMins, now: view.now, attention: visibleAttention(d.attention, filter.card) });
     const nth = new Map(all.flatMap((x) => x.asks.map((a) => [cardKey(a.card), a.nth] as const)));
     const rows = initRows(seen, healthCtx(seen, fx, board.stallThresholdMins, view.now)).map((x) => ({ ...x, asks: x.asks.map((a) => ({ ...a, nth: nth.get(cardKey(a.card)) ?? a.nth })) }));
-    return { rows: rows.filter((x) => hit(x.id)), all, inv: inv.filter((x) => hit(x.init)), asOf, t3Down, filter };
+    return { rows: rows.filter((x) => hit(x.id)), all, inv: inv.filter((x) => hit(x.init)), asOf, t3Down, filter, place };
   }, [view, now, offline, graph, graphStale, filter]);
 }
 
@@ -194,7 +197,50 @@ function GoButton({ x, inspected, onInspect }: { x: InitRow; inspected: boolean;
 
 const glanceAskWord = (c: PlacedCard) => (c.flow ? "launch offer" : askWord(c));
 
-function GlanceLine({ x, inspected, onInspect, jump }: { x: GlanceRow; inspected: boolean; onInspect: OnInspect; jump: Jump }) {
+function mileWhat(x: Milestone): string {
+  const lead = leadTicket(x.e);
+  if (x.e.kind === "start") return `${ticketName(lead) || "a ticket"}${lead?.part ? ` PR ${lead.part}` : ""}`;
+  const tickets = x.e.tickets.map(ticketName).filter(Boolean);
+  return `PR ${x.e.pr?.reference ?? "unknown"}${tickets.length ? ` for ${tickets.join(", ")}` : ""}`;
+}
+
+const moreText = (n: number, atLeast: boolean) => `${atLeast ? "at least " : ""}${n} more ${n === 1 ? "change" : "changes"} on this initiative in the last hour`;
+
+function mileTitle(x: Milestone): string {
+  return `${mileWhat(x)} · ${whenTitle(x.e)}${x.more ? ` · ${moreText(x.more, x.atLeast)}` : ""}`;
+}
+
+function MileCell({ mile, links }: { mile: Milestone | null; links: Links }) {
+  if (!mile) return <td className="ini-g-mile" />;
+  const { e, more, atLeast } = mile;
+  const ev = evidenceOf(e, links);
+  const text = shortRef(ev?.text ?? (e.kind === "merge" ? (e.pr?.reference ?? "a PR") : ticketName(leadTicket(e)) || "a ticket"));
+  return (
+    <td className="ini-g-mile" data-kind={e.kind} title={mileTitle(mile)}>
+      <span className="ini-g-lead">
+        <span className="ini-g-mk">{MOVE_WORD[e.kind]}</span>
+        {ev ? (
+          <EvidenceLink key={`${moveKey(e)}\u0000${ev.href}`} e={e} ev={ev} className="ini-g-ev">
+            {text}
+          </EvidenceLink>
+        ) : (
+          <span className="ini-g-ev">{text}</span>
+        )}
+      </span>
+      {more ? (
+        <span className="ini-g-mmore num">
+          <span aria-hidden="true">+{more}</span>
+          <span className="sr">{`, ${moreText(more, atLeast)},`}</span>
+        </span>
+      ) : null}
+      <time className="ini-g-mt num" dateTime={e.observedAt}>
+        {hm(e.observedAt)}
+      </time>
+    </td>
+  );
+}
+
+function GlanceLine({ x, inspected, onInspect, jump, links }: { x: GlanceRow; inspected: boolean; onInspect: OnInspect; jump: Jump; links: Links }) {
   const done = doneOf(x);
   const cap = capacityOf(x);
   const p = x.progress;
@@ -278,6 +324,7 @@ function GlanceLine({ x, inspected, onInspect, jump }: { x: GlanceRow; inspected
           <span className={`ini-att${tone ? ` ${tone}` : ""}`}>{aside}</span>
         ) : null}
       </td>
+      <MileCell mile={x.mile} links={links} />
       <td className="ini-g-cap num" title={cap.label}>
         <span aria-hidden="true">{cap.text}</span>
         <span className="sr">{cap.label}</span>
@@ -390,6 +437,7 @@ export function Initiatives() {
   const store = useBoardStore();
   useEffect(() => store.watchFlow(), [store]);
   const shown = useInitRows(now);
+  const moved = useMovement();
   const glance = useGlance();
   const flow = useBoard((s) => (s.board?.flow === true ? s.flow : null));
   const { current, inspect } = useInspector();
@@ -449,7 +497,7 @@ export function Initiatives() {
     const a = document.activeElement;
     const k = focusKey.current;
     const spot = k && (!a || a === document.body) ? [...root.querySelectorAll<HTMLElement>("[data-key]")].find((el) => el.dataset.key === k) : undefined;
-    if (spot) (spot.dataset.gone !== undefined ? spot : spot.querySelector<HTMLElement>(".ini-inv-go, .ini-go"))?.focus();
+    if (spot) (spot.dataset.gone !== undefined ? spot : spot.querySelector<HTMLElement>(".ini-inv-go, .ini-go"))?.focus({ preventScroll: true });
     const to = land.current;
     if (to === null) return;
     land.current = null;
@@ -469,13 +517,22 @@ export function Initiatives() {
   const t3Now = shown.t3Down ? "T3 is not connected, so thread states may be stale and silence is not judged" : "";
   const was = hold.held ? frame.current : null;
   const invSlots = keepSlots(inv, was?.inv ?? null, invKey, lastInv.current);
+  const miles = glance ? milestones(moved.movement, shown.place, { keep: shown.filter.historyTicket, linked: (e) => evidenceOf(e, moved.links) !== null }) : new Map<string, Milestone>();
   const ordered = glanceRows(
     rows.map((x) => ({ ...x, asks: [...x.asks].sort((a, b) => Number(!shown.filter.card(a.card)) - Number(!shown.filter.card(b.card))) })),
     inv,
     v && !v.stale && !flow?.error ? v : null,
+    miles,
   );
-  const bodySlots = keepSlots(was ? ordered : ordered.filter((x) => !x.foot), was?.body ?? null, (x) => x.id, lastRow.current);
-  const footSlots = keepSlots(was ? ordered : ordered.filter((x) => x.foot), was?.foot ?? null, (x) => x.id, lastRow.current);
+  const read = moved.movement !== null && moved.movement.state !== "unknown";
+  const settle = (k: Kept<GlanceRow>): Kept<GlanceRow> => {
+    if (!was || k.gone || !k.x.mile) return k;
+    const x = { ...k.x, mile: heldMile(k.x.mile, miles.get(k.key)) };
+    if (x.mile || read) lastRow.current.set(k.key, x);
+    return { ...k, x };
+  };
+  const bodySlots = keepSlots(was ? ordered : ordered.filter((x) => !x.foot), was?.body ?? null, (x) => x.id, lastRow.current).map(settle);
+  const footSlots = keepSlots(was ? ordered : ordered.filter((x) => x.foot), was?.foot ?? null, (x) => x.id, lastRow.current).map(settle);
   const [fresh, asOfText, t3Text] = was?.notes ?? [freshNow, asOfNow, t3Now];
   const placed = new Set([...invSlots, ...bodySlots, ...footSlots].map((x) => x.key));
   const arrived = [...inv.map(invKey), ...rows.map((x) => x.id)].filter((k) => !placed.has(k));
@@ -491,9 +548,9 @@ export function Initiatives() {
     return sizes.current.get(key);
   };
   const row = ({ key, x, gone }: Kept<GlanceRow>) => {
-    if (gone) return <GoneRow key={key} id={key} name={x.name} height={leaving(key)} span={glance ? 6 : 7} />;
+    if (gone) return <GoneRow key={key} id={key} name={x.name} height={leaving(key)} span={7} />;
     const on = isInspected(current, { kind: "init", key: x.id });
-    return glance ? <GlanceLine key={key} x={x} inspected={on} onInspect={onInspect} jump={jump} /> : <Row key={key} x={x} inspected={on} onInspect={onInspect} jump={jump} />;
+    return glance ? <GlanceLine key={key} x={x} inspected={on} onInspect={onInspect} jump={jump} links={moved.links} /> : <Row key={key} x={x} inspected={on} onInspect={onInspect} jump={jump} />;
   };
   const showHeld = () => {
     land.current = arrived[0] ?? null;
@@ -527,7 +584,7 @@ export function Initiatives() {
       <p className="sr" role="status" aria-live="polite">
         {said}
       </p>
-      {glance ? <GlanceMovement held={hold.held} /> : null}
+      {glance ? <GlanceMovement held={hold.held} moved={moved} /> : null}
       {fresh ? (
         <p className="ini-fresh" title={v?.syncedAt ? `Last ${FLOW_FORGE.name} sync ${stamp(v.syncedAt) ?? v.syncedAt}. Live ticket state is current.` : undefined}>
           {fresh}
@@ -544,6 +601,9 @@ export function Initiatives() {
               <th scope="col">Health</th>
               <th scope="col">Done</th>
               <th scope="col">Constraint</th>
+              <th className="ini-g-mile" scope="col">
+                Milestone
+              </th>
               <th scope="col">Capacity</th>
               <th scope="col">
                 <span className="sr">Inspect</span>

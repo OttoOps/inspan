@@ -8,6 +8,7 @@ import type { WaitSetting } from "../api/generated/WaitSetting";
 import type { WaitTarget } from "../api/generated/WaitTarget";
 import { activityOf, type ActivityKind } from "./activity";
 import type { InspectTarget } from "./inspect";
+import type { Milestone, Placer } from "./movement";
 import { FAIL_KINDS, knownCardWord, refKey, rootTail, shortRef, type FlowIndex } from "./needs";
 import { routeOf } from "./prs";
 import { issueId, WAIT_WORD } from "./queue";
@@ -655,6 +656,7 @@ export interface GlanceRow extends InitRow {
   launch: string;
   phase: Phase | null;
   wait: Wait | null;
+  mile: Milestone | null;
 }
 
 function loneFact(x: InitRow, sig: Investigation | null, launch: string): string | undefined {
@@ -696,7 +698,7 @@ export function launchOf(x: InitRow, live: FlowView | null): string {
   return parts.join(" · ");
 }
 
-export function glanceRows(rows: readonly InitRow[], inv: readonly Investigation[], live: FlowView | null): GlanceRow[] {
+export function glanceRows(rows: readonly InitRow[], inv: readonly Investigation[], live: FlowView | null, miles: ReadonlyMap<string, Milestone> = new Map()): GlanceRow[] {
   const byInit = new Map<string, Investigation[]>();
   for (const i of inv) byInit.set(i.init, [...(byInit.get(i.init) ?? []), i]);
   return rows.map((x) => {
@@ -704,8 +706,31 @@ export function glanceRows(rows: readonly InitRow[], inv: readonly Investigation
     const sig = own[0] ?? null;
     const launch = launchOf(x, live);
     const phase = shownPhase(x, sig, launch);
-    return { ...x, sig, sigs: own.length, launch, phase, wait: shownWait(x, sig, launch, phase) };
+    return { ...x, sig, sigs: own.length, launch, phase, wait: shownWait(x, sig, launch, phase), mile: miles.get(x.id) ?? null };
   });
+}
+
+const NOT_EFFORT = new Set<string | undefined>([undefined, AD_HOC, "repo"]);
+
+export function placerOf(d: Pick<Dispatch, "groups" | "groupOf">, fx: FlowIndex): Placer {
+  const kinds = new Map(d.groups.map((g) => [g.id, g.kind]));
+  const effort = (id: string | undefined): string | null => (id !== undefined && !NOT_EFFORT.has(kinds.get(id)) ? id : null);
+  const epics = new Map<string, Set<string>>();
+  for (const g of d.groups) {
+    if (!effort(g.id)) continue;
+    const own = !g.init && g.id.startsWith("epic:") ? g.id.slice(5) : null;
+    for (const ref of [own, g.init?.epicId]) {
+      if (ref) epics.set(refKey(ref), new Set([...(epics.get(refKey(ref)) ?? []), g.id]));
+    }
+  }
+  return (t) => {
+    if (d.groupOf.has(t.thread)) return effort(d.groupOf.get(t.thread));
+    if (fx.initOfThread.has(t.thread)) return effort(fx.initOfThread.get(t.thread));
+    const n = fx.byThread.get(t.thread) ?? (t.issue ? fx.nodes.get(refKey(t.issue)) : undefined);
+    if (n?.initiativeId) return effort(n.initiativeId);
+    const hit = t.initiative ? [...(epics.get(refKey(t.initiative)) ?? [])] : [];
+    return hit.length === 1 ? (hit[0] ?? null) : null;
+  };
 }
 
 export interface DoneView {
