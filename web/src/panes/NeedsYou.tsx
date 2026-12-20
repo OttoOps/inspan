@@ -1793,10 +1793,17 @@ function useCutOff(pane: { current: HTMLElement | null }, key: string | null): b
       setCut(false);
       return;
     }
-    const watch = new IntersectionObserver(([e]) => setCut(!!e && e.intersectionRatio < 1 && body.scrollTop === 0), { root: body, threshold: [0, 1] });
+    let ratio = 1;
+    const update = () => setCut(ratio < 1 && body.scrollTop === 0);
+    const watch = new IntersectionObserver(([e]) => {
+      ratio = e?.intersectionRatio ?? 1;
+      update();
+    }, { root: body, threshold: [0, 1] });
     watch.observe(target);
+    body.addEventListener("scroll", update, { passive: true });
     return () => {
       watch.disconnect();
+      body.removeEventListener("scroll", update);
       setCut(false);
     };
   }, [pane, key]);
@@ -2327,6 +2334,12 @@ export function NeedsYou() {
   const first = glance ? slots[0] : undefined;
   const leadSlot = first && "card" in first && !first.stale ? first : null;
   const cutOff = useCutOff(pane, leadSlot?.key ?? null);
+  const [keepLead, setKeepLead] = useState(false);
+  const lineJump = useRef<HTMLButtonElement>(null);
+  const showLead = !!leadSlot && (cutOff || keepLead);
+  useEffect(() => {
+    if (!showLead) setKeepLead(false);
+  }, [showLead]);
   if (!board || !tree) return <p className="pane-note">Loading the board.</p>;
   const cardIds = new Set(listed.flatMap((x) => ("card" in x ? [x.card.id] : [])));
   const kept = store.keptDrafts().filter((d) => !keyed.has(d.key) && !cardIds.has(d.id));
@@ -2380,8 +2393,17 @@ export function NeedsYou() {
             </p>
           );
         })}
-        {glance ? <GlanceLine tally={tally} offline={offline} stale={stale} shown={slots.length} hiddenAll={all.length - sorted.length} refused={fails.length} free={slots.length ? {} : freeMark} snoozed={<SnoozedGroup cards={snoozed} now={now} announce={announce} onBack={backTo} inline />} lead={cutOff && leadSlot ? (
-              <button type="button" className="nc-jump nc-glance-jump" onClick={(e) => backTo(leadSlot.key, e.detail > 0 ? "still" : "target")}>
+        {glance ? <GlanceLine tally={tally} offline={offline} stale={stale} shown={slots.length} hiddenAll={all.length - sorted.length} refused={fails.length} free={slots.length ? {} : freeMark} snoozed={<SnoozedGroup cards={snoozed} now={now} announce={announce} onBack={backTo} inline />} lead={showLead && leadSlot ? (
+              <button
+                type="button"
+                className="nc-jump nc-glance-jump"
+                onClick={(e) => backTo(leadSlot.key, e.detail > 0 ? "still" : "target")}
+                onPointerEnter={() => setKeepLead(true)}
+                onPointerLeave={() => setKeepLead(document.activeElement === lineJump.current)}
+                onFocus={() => setKeepLead(true)}
+                onBlur={() => setKeepLead(false)}
+                ref={lineJump}
+              >
                 <JumpLabel card={leadSlot.card} now={now} />
               </button>
             ) : null} /> : null}

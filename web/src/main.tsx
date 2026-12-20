@@ -40,7 +40,7 @@ store.start();
 const root = document.getElementById("root");
 if (!root) throw new Error("index.html has no #root element");
 if (initialView(storage) === "dispatch") Workbench.preload().catch(() => undefined);
-window.addEventListener("load", () => void InspectorDrawer.preload().catch(() => undefined), { once: true });
+window.addEventListener("load", () => InspectorDrawer.warm(), { once: true });
 createRoot(root).render(
   <StrictMode>
     <BoardStoreProvider store={store}>

@@ -1816,7 +1816,8 @@ leaving Glance, press **Show all**, or use Focus or Maximize on Needs you.
   two asks snoozed for different spells on one initiative wake apart. At its
   wake time an ask comes back on its own: the line counts it, and it takes
   its place among the due asks, leading only when it outranks them. While
-  the pane is in use it waits like any new ask ([Snoozing a
+  the pane is in use, the ask on top stays where it is and the woken ask
+  joins the list behind it, under **Show all** ([Snoozing a
   card](#snoozing-a-card)).
 - **Filter:** the [filter bar](#filtering-the-page) narrows every part of
   Glance at once. The line keeps the total due and says how many of them the

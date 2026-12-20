@@ -37,8 +37,8 @@ repositories. No live T3 Code service ran.
   `atlas#602`, `ledger#104`, `storefront#203`).
 - Zero, one or six asks due. One is a merge of `acme/ledger#152`; six add a
   blocker on `atlas#400`, two more merges and two questions.
-- Ready issues wait on the flow limit, with 6 of 6 flow slots in use, and
-  each pull request carries the readiness the server sends, such as checks
+- Ready issues wait on the flow limit, with 6 of 6 flow slots held by six
+  named running tickets, and each pull request carries the readiness the server sends, such as checks
   still running on `console#991`.
 - Inference off: no progress note carries an activity label and no wait
   carries a wait reason, so Glance shows no activity chip and no `Likely
@@ -85,8 +85,8 @@ initiative row whole above Issues and PRs.
 
 Both show the merge of `acme/ledger#152` with both answers whole. Glance then
 shows Last hour, `3 PRs merged · 4 tickets started`, both Needs
-investigation rows, with `Silent 6h` on `Docs refresh`, and two initiative
-rows, `Sync engine v2` at `5/12 done`. Stacked Dispatch shows one Needs
+investigation rows, with `Silent 6h` on `Docs refresh`, and three initiative
+rows, from `Sync engine v2` at `5/12 done` to `Docs refresh` at `Stalled 6h`. Stacked Dispatch shows one Needs
 investigation row, so the stall is below the fold, and no initiative row.
 
 The light theme reads the same:
@@ -156,7 +156,16 @@ ask's target was out of sight until the pointer left.
 Now, while the top ask has no room and the line is in view, the line names
 the ask with its action and target. A click on that name shows the ask in
 full; Enter scrolls its target into the area. The rows under the pointer
-stay where they were.
+stay where they were. The name stays while the pointer or focus is on it,
+and comes back when the pane scrolls back to the top.
+
+### The top ask moved when a snoozed ask woke
+
+A lone ask had roomier padding than the top ask in a list. When a snoozed
+ask woke while the pointer rested on the lone ask's answer, the tile took
+the list padding, and the answer moved 2 px left and 8 px up under the
+pointer. Glance now gives a lone ask the list padding too, which also brings
+the stalled row onto the one-due first screen.
 
 ### A focused row hid under the Needs investigation heading
 
@@ -172,7 +181,8 @@ The inspector's code loads the first time it opens. After a network loss
 on a page that had never opened it, a click on a row said the inspector did
 not load. The board now loads the inspector in the background once the page
 has loaded, and the offline check cuts the browser's network before it opens
-a row's details.
+a row's details. If that background load fails, the first open loads the
+code again instead of showing **Try again**.
 
 ## Other states
 
@@ -198,11 +208,13 @@ Playwright's Desktop Chrome and Pixel 7 profiles, with inference off, on
 | Show all with no cap | Initiatives keeps 35% or more | all six asks and every row whole, neither pane scrolls | n/a |
 | Every issue and all 17 pull requests a tab away | pass | | |
 | Each initiative opens its full details, and `Esc` returns | pass | | tap opens details |
-| The full message loads from its own route | pass | | |
+| The full message loads from its own route, with no "changed" warning | pass | | |
 | A new blocker under an open details panel moves nothing | pass | | pass |
 | A new blocker under the pointer waits behind "Show 1 new" | pass | | |
 | A first ask while the pointer rests on Initiatives: named in the line, nothing moves, click and Enter show it | pass | | |
 | The two snoozes on one initiative wake apart into the due count | pass | | |
+| A snooze that wakes under the pointer joins the list behind the top ask, and nothing moves | pass | | |
+| Details open on first use after the background load of the inspector failed | pass | | |
 | Inference off: no activity or `Likely` chip, `Waiting for CI` from the checks | pass | pass | |
 | Offline, with the browser's network cut | pass | | |
 | Filter | pass | | |

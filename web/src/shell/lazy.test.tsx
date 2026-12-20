@@ -29,4 +29,29 @@ describe("lazyPart", () => {
     expect(await screen.findByText("Loaded part")).toBeInTheDocument();
     expect(load).toHaveBeenCalledTimes(2);
   });
+
+  it("asks again on first use after a background warm-up fails, with no Try again", async () => {
+    const load = vi
+      .fn<() => Promise<() => string>>()
+      .mockRejectedValueOnce(new Error("network lost"))
+      .mockResolvedValue(() => "Loaded part");
+    const Part = lazyPart(load);
+    await act(async () => {
+      Part.warm();
+      await Promise.resolve();
+    });
+    expect(load).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      render(
+        <PartGuard name="Inspector">
+          <Suspense fallback="Loading">
+            <Part />
+          </Suspense>
+        </PartGuard>,
+      );
+    });
+    expect(await screen.findByText("Loaded part")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(load).toHaveBeenCalledTimes(2);
+  });
 });
