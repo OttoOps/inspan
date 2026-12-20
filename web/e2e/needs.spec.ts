@@ -1901,32 +1901,86 @@ test("keeps the next card clear of a phone done notice when the held change is a
   await clearOfNotice(page, ["c1"]);
 });
 
-test("keeps a landscape phone's top row clear of three stacked done notices", async ({ page }, testInfo) => {
+test("keeps the next card clear of a late done notice through a later board change", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "phone");
   test.setTimeout(45_000);
-  await page.setViewportSize({ width: 844, height: 390 });
-  const cards = gateCards(8);
+  const { sent, drop, answered, push, cards } = await answerTop(page, true);
+  await sent;
+  await drop();
+  await expect(card(page, "c0")).toHaveCount(0);
+  await page.waitForTimeout(7000);
+  await push({ ...boardState(cards.slice(1, 5)), service: { undoSecs: 3 }, rev: 3 });
+  await expect(card(page, "c5")).toHaveCount(0);
+  await page.waitForTimeout(2000);
+  const before = await card(page, "c1").boundingBox();
+  answered();
+  const toast = page.locator(".nc-toast");
+  await expect(toast).toHaveText(/widgets#10 answered: merge/, { timeout: 8000 });
+  await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
+  const [note, box] = await Promise.all([toast.boundingBox(), card(page, "c1").boundingBox()]);
+  expect(box).toEqual(before);
+  expect(box!.y).toBeGreaterThanOrEqual(note!.y + note!.height);
+});
+
+test("keeps the next card still and clear when a second done notice lands after the cards", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "phone");
+  test.setTimeout(45_000);
+  const cards = gateCards(6);
   const state = { ...boardState(cards), service: { undoSecs: 3 } };
   await serveBoard(page, state);
   const push = await liveStream(page, state);
-  await page.route(/\/api\/cards\/[^/]+\/answer$/, (route) => route.fulfill({ status: 200, json: { ok: true } }));
+  let answered: () => void = () => {};
+  const reply = new Promise<void>((done) => (answered = done));
+  await page.route(/\/api\/cards\/[^/]+\/answer$/, async (route) => {
+    if (route.request().url().includes("/c1/")) await reply;
+    await route.fulfill({ status: 200, json: { ok: true } });
+  });
   await page.goto("./");
-  const body = needsPane(page).locator(".pane-body");
-  for (const id of ["c0", "c1", "c2"]) await card(page, id).locator('button[data-opt="1"]').tap();
-  await body.evaluate((el) => el.scrollTo({ top: 0 }));
-  await expect(page.locator(".nc-toast")).toHaveCount(3, { timeout: 8000 });
-  await push({ ...boardState(cards.slice(3)), service: { undoSecs: 3 }, rev: 2 });
+  await card(page, "c0").locator('button[data-opt="1"]').tap();
+  await card(page, "c1").locator('button[data-opt="1"]').tap();
+  const toast = page.locator(".nc-toast");
+  await expect(toast).toHaveCount(1, { timeout: 8000 });
+  await push({ ...boardState(cards.slice(2)), service: { undoSecs: 3 }, rev: 2 });
   await expect(needsPane(page).locator(".nc-clear")).toHaveText("c0 resolved", { timeout: 10000 });
-  await expect(page.locator(".nc-toast")).toHaveCount(3);
   await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
-  await body.evaluate((el) => el.scrollTo({ top: 0 }));
-  const [dock, view, first, second] = await Promise.all([page.locator(".done-dock").boundingBox(), body.boundingBox(), card(page, "c3").boundingBox(), card(page, "c4").boundingBox()]);
-  for (const box of [first, second]) {
-    expect(box!.y).toBeGreaterThanOrEqual(dock!.y + dock!.height);
-    expect(box!.y).toBeLessThan(view!.y + view!.height);
-  }
-  expect(Math.round(first!.y)).toBe(Math.round(second!.y));
+  const before = await card(page, "c2").boundingBox();
+  answered();
+  await expect(toast).toHaveCount(2, { timeout: 8000 });
+  await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
+  const [dock, box] = await Promise.all([page.locator(".done-dock").boundingBox(), card(page, "c2").boundingBox()]);
+  expect(box).toEqual(before);
+  expect(box!.y).toBeGreaterThanOrEqual(dock!.y + dock!.height);
+  await expect(toast.first()).toBeInViewport();
 });
+
+for (const height of [390, 300]) {
+  test(`keeps a ${height} px tall landscape phone's top row in view and clear of three stacked done notices`, async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== "phone");
+    test.setTimeout(45_000);
+    await page.setViewportSize({ width: 844, height });
+    const cards = gateCards(8);
+    const state = { ...boardState(cards), service: { undoSecs: 3 } };
+    await serveBoard(page, state);
+    const push = await liveStream(page, state);
+    await page.route(/\/api\/cards\/[^/]+\/answer$/, (route) => route.fulfill({ status: 200, json: { ok: true } }));
+    await page.goto("./");
+    const body = needsPane(page).locator(".pane-body");
+    for (const id of ["c2", "c1", "c0"]) await card(page, id).locator('button[data-opt="1"]').tap();
+    await body.evaluate((el) => el.scrollTo({ top: 0 }));
+    await expect(page.locator(".nc-toast")).toHaveCount(3, { timeout: 8000 });
+    await push({ ...boardState(cards.slice(3)), service: { undoSecs: 3 }, rev: 2 });
+    await expect(card(page, "c3")).toBeFocused({ timeout: 10000 });
+    await expect(page.locator(".nc-toast")).toHaveCount(3);
+    await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
+    expect(await body.evaluate((el) => el.scrollTop)).toBe(0);
+    const [dock, view, first, second] = await Promise.all([page.locator(".done-dock").boundingBox(), body.boundingBox(), card(page, "c3").boundingBox(), card(page, "c4").boundingBox()]);
+    for (const box of [first, second]) {
+      expect(box!.y).toBeGreaterThanOrEqual(dock!.y + dock!.height);
+      expect(box!.y).toBeLessThan(view!.y + view!.height - 40);
+    }
+    expect(Math.round(first!.y)).toBe(Math.round(second!.y));
+  });
+}
 
 test("follows Activity & Settled from the keyboard into the view and lets the done notice fade", async ({ page }) => {
   await serveQuick(page, gateCards(2));

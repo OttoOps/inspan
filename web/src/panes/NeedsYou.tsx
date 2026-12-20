@@ -1586,16 +1586,19 @@ function startsInView(el: HTMLElement | null | undefined): boolean {
   const b = body.getBoundingClientRect();
   return top >= b.top && top < b.bottom;
 }
-function underNotice(ul: HTMLElement | null, line: HTMLElement | null): number {
-  const dock = document.querySelector<HTMLElement>(".done-dock");
+const PEEK = 48;
+
+function lineFor(ul: HTMLElement | null, line: HTMLElement | null, debt: number): number {
   const body = ul?.closest<HTMLElement>(".pane-body");
-  if (!ul || !dock || !body) return 0;
-  const d = dock.getBoundingClientRect();
-  const u = ul.getBoundingClientRect();
+  if (!ul || !body) return 0;
   const top = (line ?? ul).getBoundingClientRect().top;
   const b = body.getBoundingClientRect();
-  if (d.left >= u.right || u.left >= d.right || top < b.top - 1) return 0;
-  return Math.max(0, Math.min(Math.ceil(d.bottom - top), Math.floor(b.bottom - top)));
+  if (top < b.top - 1) return 0;
+  const u = ul.getBoundingClientRect();
+  const d = document.querySelector<HTMLElement>(".done-dock")?.getBoundingClientRect();
+  const over = d && d.left < u.right && u.left < d.right ? Math.ceil(d.bottom - top) : 0;
+  const gap = parseFloat(getComputedStyle(ul.parentElement ?? ul).rowGap) || 0;
+  return Math.max(0, Math.min(Math.max(over, debt), Math.floor(b.bottom - top - gap - PEEK)));
 }
 
 function copyDraft(text: string, announce: Announce) {
@@ -1889,7 +1892,7 @@ export function NeedsYou() {
   const land = useRef<"card" | number | { key: string } | null>(null);
   const talkShown = useRef(false);
   const [, bump] = useReducer((x: number) => x + 1, 0);
-  const clear = useRef<{ text: string; h: number; keys: string } | null>(null);
+  const clear = useRef<{ text: string; h: number; keys: string; owe?: string; debt: number } | null>(null);
   const clearLine = useRef<HTMLDivElement>(null);
   const focused = useRef<{ key: string; at: number; el: Element } | null>(null);
   const wasHeld = useRef(false);
@@ -2005,12 +2008,15 @@ export function NeedsYou() {
       const left = gone?.dataset.key;
       const old = left ? last.current.get(left) : undefined;
       const text = left && old ? goneText(left, old.id, slots.some((x) => "card" in x && x.card.id === old.id)) : clear.current?.text;
-      const owed = gone && sends.some((s) => s.key === left && s.phase === "sending") ? Math.ceil(gone.getBoundingClientRect().height) : 0;
-      const h = text ? Math.max(underNotice(ul, clearLine.current), owed) : 0;
-      clear.current = text && h ? { text, h, keys } : null;
+      const sending = (k: string | undefined) => !!k && sends.some((s) => s.key === k && s.phase === "sending");
+      const owe = gone && sending(left) ? left : sending(clear.current?.owe) ? clear.current?.owe : undefined;
+      const debt = !owe ? 0 : owe === left && gone ? Math.ceil(gone.getBoundingClientRect().height) : (clear.current?.debt ?? 0);
+      const h = text ? lineFor(ul, clearLine.current, debt) : 0;
+      clear.current = text && h ? { text, h, keys, owe, debt } : null;
     }
   }
   const lineMade = !!clear.current && clear.current !== lineWas;
+  const lineAt = clear.current ? `${clear.current.keys}\n${clear.current.h}` : "";
   const settle = (el: HTMLElement | null | undefined) => (lineMade && startsInView(el) ? { preventScroll: true } : undefined);
   prior.current = slots.map((x) => x.key);
   for (const x of slots) if ("card" in x) last.current.set(x.key, x.card);
@@ -2169,6 +2175,13 @@ export function NeedsYou() {
     }
     pane.current?.querySelector<HTMLElement>(`.nc-alert[data-notice="${to}"] button`)?.focus();
   });
+  useLayoutEffect(() => {
+    const r = clearLine.current?.getBoundingClientRect();
+    if (!r?.height) return;
+    const root = document.documentElement.style;
+    root.setProperty("--done-dock-floor", `${Math.round(r.bottom)}px`);
+    return () => void root.removeProperty("--done-dock-floor");
+  }, [lineAt]);
   useEffect(flushAskFolds);
   useLayoutEffect(() => {
     const f = focused.current;

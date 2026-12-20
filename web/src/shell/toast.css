@@ -2,7 +2,7 @@
   position: fixed; top: calc(var(--done-dock-top, var(--topbar-h)) + var(--sp-sm)); right: 16px; z-index: 35;
   display: flex; flex-direction: column; gap: var(--sp-sm);
   width: min(400px, calc(100vw - 32px));
-  max-height: calc(100dvh - var(--done-dock-top, var(--topbar-h)) - 2 * var(--sp-sm));
+  max-height: calc(min(100dvh - var(--sp-sm), var(--done-dock-floor, 100dvh)) - var(--done-dock-top, var(--topbar-h)) - var(--sp-sm));
   pointer-events: none;
 }
 .done-dock[data-full] { overflow-y: auto; overscroll-behavior: contain; pointer-events: auto; }
