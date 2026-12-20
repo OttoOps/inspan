@@ -947,7 +947,7 @@ test("goes from Off to a tested, ready local model without a terminal", async ({
   await page.goto("./");
   await fromMenu(page, "Settings");
   const dlg = page.getByRole("dialog", { name: "Settings" });
-  await section(page, isMobile, "Decisions", "decisions");
+  await section(page, isMobile, "Decisions & provider", "decisions");
   await dlg.getByRole("combobox", { name: "Provider" }).selectOption("unridden");
   const local = dlg.getByRole("region", { name: "Local model (Unridden)" });
   await expect(local.getByRole("status")).toHaveText("No model installed.");

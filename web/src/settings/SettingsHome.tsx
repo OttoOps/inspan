@@ -44,7 +44,7 @@ export function SettingsHome({ m, compact, counts, modified, onChoose, onJump }:
       themes: "Shared colors and imports",
       board: "Layout, links, undo and feed",
       access: "Pair a phone or allow access",
-      launches: "Ticket, Worker and Ask",
+      launches: "Ticket, Worker and Ask defaults",
       workflow: "PR reviews, delivery, roles",
       flow: queue === "Off" ? "Off · Set launch rules and limits" : queue,
       pools: n ? `${n} configured · Reserves` : "Routing and reserves",
@@ -105,7 +105,7 @@ export function SettingsHome({ m, compact, counts, modified, onChoose, onJump }:
   const shortcut = (item: Destination, value: string) => (
     <button type="button" className="conf-destination" key={item.label} onClick={() => onJump(item)}>
       <span>{item.label}</span>{" "}
-      <span className="conf-destination-hint">{value}</span>
+      <span className="conf-destination-hint"><bdi>{value}</bdi></span>
       <Icon name="chevron" />
     </button>
   );

@@ -1902,14 +1902,14 @@ the search first.
 | Board & appearance | This browser | [Appearance, density and layout](#this-browser) on this browser |
 | | Themes | [Themes](#themes) for the board, including theme chat and imports |
 | | Board | Default layout, link handling, undo time, activity feed and checks for pull requests and questions |
-| | Remote access | Connection mode, origin, pairing, allowed logins and who can edit the service settings (`board.remote`) |
-| Models & automation | Launches | Ticket, Worker and Ask models, repository and project overrides and launch permissions (`board.runtimeMode`) |
+| | Access & pairing | Connection mode, origin, pairing, allowed logins and who can edit the service settings (`board.remote`) |
+| Shared models & automation | Launches | Ticket, Worker and Ask models, repository and project overrides and launch permissions (`board.runtimeMode`) |
 | | Workflow | Review, passes, credential renewal, delivery, tiers and role bindings in [the workflow config](config.md#the-workflow-config) |
 | | Flow queue | Launch mode, open ticket and execution limits, repository discovery, opt-in filters and file conflicts |
 | | Pools | [Model pools](config.md#pools), their members and [instance reserves](config.md#instance-reserves) |
 | | Messages & nudges | Link timing, wake events, body and reply limits, digest length and the `roles` JSON editor |
-| Advanced | Decisions | The [decision provider](config.md#board-decisions), activity labels, reply checks, [launch suggestions](config.md#launch-suggestions) and the [local model](#local-model-unridden) |
-| | TypeSafe (Jev) | [TypeSafe](config.md#typesafe) access, model, region, timeout and [API key](#the-typesafe-key) |
+| Advanced | Decisions & provider | The [decision provider](config.md#board-decisions), activity labels, reply checks, [launch suggestions](config.md#launch-suggestions) and the [local model](#local-model-unridden) |
+| | TypeSafe & API key | [TypeSafe](config.md#typesafe) access, model, region, timeout and [API key](#the-typesafe-key) |
 | | Runtime | Timeouts, run limits, watcher interval, hold limits and update checks |
 | | Tools & upstreams | Blocked tools (`deny`) and the `upstreams` JSON editor |
 | | All keys (JSON) | The whole service file and a read-only view with defaults filled in |
