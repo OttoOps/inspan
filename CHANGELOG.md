@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.118.0](https://github.com/OttoOps/inspan/compare/v0.117.0...v0.118.0) - 2026-12-20
+
+### Added
+
+- show each initiative's latest milestone
+- *(board)* explain ambiguous waits via provider
+- reach all issues and PRs from Glance
+
+### Fixed
+
+- *(board)* keep done notice off the next card
+- reconcile workers and verify weights in place
+- recover device changes during repair
+- recheck the active quant on runtime reuse
+- recheck Unridden devices before launch
+
 ## [0.117.0](https://github.com/OttoOps/inspan/compare/v0.116.0...v0.117.0) - 2026-12-20
 
 ### Added
