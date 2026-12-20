@@ -1124,4 +1124,28 @@ test.describe("initiative details from a Glance row", () => {
     await expect(drawer(page)).toHaveCount(0);
     await expect(effort(page, next).locator(".ini-go")).toBeFocused();
   });
+
+  test("a stop and a pull request that leave keep their size and the focused link", async ({ page }) => {
+    const { tree } = efforts();
+    const failing = { thread: "w-50", label: "widgets#50 PR 1/2", status: "failed", done: false, upAt: ago(90) };
+    const pr95 = { url: "https://github.com/acme/widgets/pull/95", number: 95, state: "open", verdict: "open" };
+    const with50 = (t50: unknown) => tree.map((t) => ((t as { thread: string }).thread === "th-50" ? t50 : t));
+    const { emit } = await openEfforts(page, [snoozed(0)], { state: effortBoard([snoozed(0)], with50(work(50, { workers: [failing], pr: pr95 }))) });
+    await effort(page, "run-2").locator(".ini-g-name").click();
+    await page.mouse.move(2, 2);
+    const d = drawer(page);
+    await expect(d.getByRole("heading", { level: 2 })).toHaveText("Search reindex");
+    const stop = d.getByRole("region", { name: /Needs investigation/ }).locator("li").first();
+    const pr = d.getByRole("region", { name: /PR chain/ }).locator("li").first();
+    const link = pr.getByRole("link", { name: "PR widgets#95" });
+    await expect(link).toBeVisible();
+    const sizes = [(await stop.boundingBox())?.height, (await pr.boundingBox())?.height];
+    await link.focus();
+
+    await emit(effortBoard([snoozed(0)], with50(work(50, { workers: [{ ...failing, status: "running", upAt: ago(1) }], pr: null }))));
+    await expect(stop).toHaveAttribute("data-gone", "");
+    await expect(pr).toHaveAttribute("data-gone", "");
+    expect([(await stop.boundingBox())?.height, (await pr.boundingBox())?.height]).toEqual(sizes);
+    await expect(link).toBeFocused();
+  });
 });
