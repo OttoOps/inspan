@@ -23,7 +23,7 @@ export function ThemeRow({ entry, active, target, group, feedback, children }: P
     <span className="tl-text">
       <span className="tl-name">
         {entry.name}
-        {entry.detail && <span className="tp-detail">{entry.detail}</span>}
+        {entry.detail && <span className="tp-detail">{entry.group === "default" ? `Follows layout (${entry.detail})` : entry.detail}</span>}
       </span>
       <span className="tl-tags">
         <span className={group && modes.length === 2 ? "sr" : "tl-tag"}>

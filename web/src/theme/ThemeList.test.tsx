@@ -129,6 +129,8 @@ describe("ThemeList", () => {
     expect(within(group("Built-in themes")).getAllByRole("listitem").map((li) => li.dataset.themeKey)).toEqual(["default", ...BUILTIN_THEMES.map((t) => `theme:${t.id}`)]);
     expect(row("Quay Night")).toHaveTextContent("Dark");
     expect(row("Linen")).toHaveTextContent("Light and dark");
+    expect(row("Default")).toHaveTextContent("Follows layout (Dispatch)");
+    expect(screen.getByText("Default follows each person’s layout. Yours is Dispatch.")).toBeVisible();
     expect(row("Quay Night").querySelector(".tp-wire")).not.toBeNull();
     expect(screen.getByText("Import controls")).not.toBeVisible();
     expand("Import a theme");
@@ -140,6 +142,7 @@ describe("ThemeList", () => {
     await waitFor(() => expect(row("Quay Night")).toHaveTextContent("Current for dark mode"));
     expect(row("Linen")).toHaveTextContent("Current for light mode");
     expect(row("Fjord")).not.toHaveTextContent("Current");
+    expect(screen.queryByText(/Default follows each person/)).toBeNull();
   });
 
   it("applies a theme to both modes, marks it, and Undo puts the old pick back", async () => {
