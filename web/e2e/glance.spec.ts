@@ -1004,7 +1004,7 @@ for (const theme of ["dark", "light"] as const) {
 test.describe("initiative details from a Glance row", () => {
   const drawer = (page: Page) => page.getByRole("dialog");
   const lane5 = (id: string, wake: number, text: string, over: Record<string, unknown> = {}) =>
-    ask(193, { id, token: `tok-${id}`, snoozedUntil: later(wake), text: `${text}\n\n- "yes": goes ahead\n- "no": leaves it`, options: ["yes", "no"], ...over });
+    ask(193, { id, token: `tok-${id}`, snoozedUntil: new Date(Date.now() + wake * 60000).toISOString(), text: `${text}\n\n- "yes": goes ahead\n- "no": leaves it`, options: ["yes", "no"], ...over });
 
   test("Enter opens a row's details in place with each snooze apart and Needs you in view, and Escape leaves the board as it was", async ({ page }) => {
     const due = ask(8, { label: "widgets#20", ticket: "th-20" });
