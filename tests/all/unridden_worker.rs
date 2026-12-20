@@ -1156,6 +1156,7 @@ mod linked {
         assert_eq!(wf.decide(short).await.unwrap_err(), DecideError::Timeout);
         assert!(native_events(&dir).len() > 3);
         std::fs::remove_file(file).unwrap();
+        wf.set_activity_deadline(Some(Duration::from_millis(250)));
         assert_eq!(classify(f, "Running tests after a timeout").await, "testing");
         wf.decide(ask()).await.unwrap();
         assert_eq!(f.manager.worker().state, WorkerState::Ready);

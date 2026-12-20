@@ -1839,9 +1839,7 @@ impl Manager {
             undo(&moved);
             return Err(Stop::Cancelled);
         }
-        if plan.fetch_model
-            && let Some(why) = &refusal
-        {
+        if let Some(why) = refusal {
             undo(&moved);
             return Err(Stop::Failed(anyhow!(
                 "{why} Nothing was replaced, and the downloaded files are kept for the next install."
@@ -1850,7 +1848,7 @@ impl Manager {
         if let Some((_, rt)) = built {
             rec.runtime = Some(rt.clone());
         }
-        if !self.active_ready(&rec) && refusal.is_none() {
+        if !self.active_ready(&rec) {
             rec.active = Some(plan.model.id.clone());
         }
         match self.write_record_on(&rec, Some(&device)) {
