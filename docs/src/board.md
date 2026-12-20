@@ -888,7 +888,7 @@ bottom:
   Ready, Blocked by dependency and Skipped issues side by side, Ready in the
   order the board launches it. [The flow queue](#the-up-next-panel) covers
   what each row shows. Without a `flow` block a one-line note in its place
-  reads "Flow queue is off", names Max open tickets in the Flow settings as
+  reads "Flow queue is off", names Max open tickets under Settings → Flow queue as
   the way to turn it on, and Launch still starts work.
 - **Flow runs,** while there is a [flow run](#launching-a-lane-or-an-epic)
   to show.
@@ -1950,8 +1950,15 @@ keeps keys you leave alone and writes a list as a whole. In Pools, choosing
 a member can fill in the pool's driver. **Mixed drivers** moves the model
 and effort between the pool and its members.
 
+**Flow queue** previews the launch mode, [ticket cap](config.md#the-ticket-cap)
+and [execution slots](config.md#execution-slots) as you edit. A blank slot
+limit follows the ticket cap. Ask and Auto require **Max open tickets**.
+Off keeps the queue visible without launching issues. To turn the queue
+off too, choose Off and clear **Max open tickets**. The graph still works.
+
 **Launches** shows the saved models for Ticket, Worker and Ask. On a phone,
-tap a row to edit it. You can open several at once. Each model saves
+tap a row to edit it. Opening a different row folds the first one and keeps
+its unsaved choices until you close Settings. Each model saves
 separately and applies on the next launch or question. Ticket and Worker
 write `models.ticket` and `models.worker` in the workflow config. Ask writes
 `config.json`, so its Save waits until you save or discard pending service
@@ -2245,7 +2252,9 @@ a key, the last one wins and Settings drops the others. When `link`, `board`,
 `board.remote`, `flow` or `flow.optIn` holds a list with entries, the dialog
 edits nothing until `inspan config edit` makes it an object. The JSON editors
 show any literal credential in the file, so use an `${env:NAME}` or
-`${file:path}` reference in `upstreams`.
+`${file:path}` reference in `upstreams`. Under **Tools & upstreams**, open
+**Example servers (disabled)** to see [HTTP and stdio entries](upstreams.md)
+without changing the file. Both examples have `enabled` set to `false`.
 
 ### The TypeSafe key
 
