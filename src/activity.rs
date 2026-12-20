@@ -135,21 +135,14 @@ struct ActivityJob {
     pin_alias: bool,
 }
 
-#[derive(Clone, Copy, Default)]
-enum RenderScan {
-    #[default]
-    Inactive,
-    Pending,
-    Complete(jiff::civil::Date),
-}
-
 #[derive(Default)]
 struct ActivityState {
     in_flight: HashSet<ActivityJob>,
     queue: BTreeSet<ActivityJob>,
     scanning: bool,
     alias_rescan: bool,
-    rendered: RenderScan,
+    published_day: Option<jiff::civil::Date>,
+    scanned_day: Option<jiff::civil::Date>,
     /// Monotonic generation incremented on every effective activity spec change (prevents ABA).
     spec_gen: u64,
     metrics: ActivityMetrics,
@@ -249,7 +242,7 @@ impl ActivityRunner {
         state.queue.clear();
         state.scanning = false;
         state.alias_rescan = false;
-        state.rendered = RenderScan::Inactive;
+        state.scanned_day = None;
     }
 
     pub(crate) fn apply_config_change(&self, prev: &Config, next: &Config, publish: impl FnOnce()) -> bool {
@@ -261,6 +254,7 @@ impl ActivityRunner {
         let changed = prev_spec != next_spec;
         if changed {
             self.invalidate(&mut state);
+            state.published_day = None;
         }
         if state.idle() {
             self.idle.notify_waiters();
@@ -871,18 +865,17 @@ impl Wf {
         self.unridden().map_or_else(|| crate::unridden_run::render_day(|| None), |manager| manager.render_day())
     }
 
-    fn roll_activity_day(self: &Arc<Self>) {
+    fn roll_activity_day(self: &Arc<Self>, ready: bool) {
         let mut state = self.activity.inner.lock().unwrap_or_else(|e| e.into_inner());
-        match state.rendered {
-            RenderScan::Inactive => return,
-            RenderScan::Complete(day) if day == self.render_day() => return,
-            RenderScan::Complete(_) => {
-                state.rendered = RenderScan::Pending;
-                self.changed();
-            }
-            RenderScan::Pending => {}
+        let Some(published) = state.published_day else { return };
+        let today = self.render_day();
+        if published != today {
+            state.published_day = Some(today);
+            self.changed();
         }
-        self.start_activity_scan(&mut state, false);
+        if ready && state.scanned_day != Some(today) {
+            self.start_activity_scan(&mut state, false);
+        }
     }
 
     pub(crate) async fn activity_attempt(
@@ -924,13 +917,16 @@ impl Wf {
         loop {
             tokio::time::sleep(Duration::from_secs(1)).await;
             let cfg = self.config();
-            if !cfg.decisions.activity
-                || cfg.decision_provider() != DecisionProvider::Unridden
-                || !self.unridden().is_some_and(|manager| manager.owns_ready_worker())
-            {
+            if !cfg.decisions.activity || cfg.decision_provider() != DecisionProvider::Unridden {
                 continue;
             }
-            self.roll_activity_day();
+            let ready = self.unridden().is_some_and(|manager| manager.owns_ready_worker());
+            if cfg.decisions.unridden.prepared_activity {
+                self.roll_activity_day(ready);
+            }
+            if !ready {
+                continue;
+            }
             let Ok(notes) = self.store.activity_since(after) else { continue };
             let Some(&newest) = notes.first() else { continue };
             let mut state = self.activity.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -980,17 +976,15 @@ impl Wf {
                 return;
             }
             state.scanning = false;
+            state.published_day = day.map(|d| state.published_day.unwrap_or(d));
             match result {
                 Ok(seqs) => {
-                    state.rendered = day.map_or(RenderScan::Inactive, RenderScan::Complete);
+                    state.scanned_day = day;
                     for seq in seqs {
                         state.enqueue(seq, RUBRIC, pin_alias);
                     }
                 }
                 Err(e) => {
-                    if day.is_some() && matches!(state.rendered, RenderScan::Inactive) {
-                        state.rendered = RenderScan::Pending;
-                    }
                     state.metrics.errors += 1;
                     tracing::warn!("could not list unclassified activity notes: {e:#}");
                 }
@@ -1035,7 +1029,7 @@ impl Wf {
             && let Some(job) = state.queue.pop_last()
         {
             state.in_flight.insert(job);
-            let day = (!matches!(state.rendered, RenderScan::Inactive)).then(|| self.render_day());
+            let day = state.published_day.map(|_| self.render_day());
             let wf = self.clone();
             tokio::spawn(async move {
                 wf.process_activity_job(job).await;

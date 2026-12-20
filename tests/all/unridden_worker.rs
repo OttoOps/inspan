@@ -245,8 +245,8 @@ async fn the_metal_worker_runs_on_the_gpu_and_its_first_start_compile_stays_outs
     l.no_hosted_request();
 
     let nvidia = UnriddenRunConfig { device: "GPU-aaaa-1111".into(), ..Default::default() };
-    let l = Local::mac(nvidia).await;
-    l.f.manager.start_worker(&l.f.h.app.wf.unridden_run_config()).await;
+    let l = Local::mac(UnriddenRunConfig::default()).await;
+    l.f.manager.start_worker(&nvidia).await;
     let view = until(&l.f, WorkerState::Unavailable).await;
     assert!(view.reason.unwrap().contains("only Linux"));
     assert!(lines(&l.f, "launches.jsonl").is_empty());
@@ -445,8 +445,8 @@ async fn the_launcher_prefix_runs_the_worker_and_a_gpu_the_cpu_build_cannot_use_
     assert_eq!(lines(&l.f, "launches.jsonl")[0]["env"]["LANE"], "granted");
 
     let gpu = UnriddenRunConfig { device: "1".into(), ..Default::default() };
-    let l = Local::new(gpu).await;
-    l.f.manager.start_worker(&l.f.h.app.wf.unridden_run_config()).await;
+    let l = Local::new(UnriddenRunConfig::default()).await;
+    l.f.manager.start_worker(&gpu).await;
     let view = until(&l.f, WorkerState::Unavailable).await;
     assert!(view.reason.unwrap().contains("CPU build"));
     assert!(lines(&l.f, "launches.jsonl").is_empty());
@@ -1027,6 +1027,30 @@ mod linked {
     }
 
     #[tokio::test]
+    async fn prepared_activity_expires_badges_while_stopped_without_restarting() {
+        let (l, dir) = prepared_local().await;
+        let f = &l.f;
+        let wf = &f.h.app.wf;
+        ready(&l).await;
+        let handle = f.h.app.store.msg_new("t1", "board", "note", "Running tests", crate::common::T0).unwrap();
+        let tailer = wf.follow_activity_for_test();
+        until_calls(f, 1).await;
+        assert_eq!(label(f, &handle), "testing");
+        f.manager.stop_worker().await;
+        let mut changed = wf.subscribe();
+        std::fs::write(dir.join("day-shift"), "1").unwrap();
+        tokio::time::timeout(Duration::from_secs(4), changed.recv()).await.unwrap().unwrap();
+        assert!(label(f, &handle).is_null());
+        assert_eq!(f.manager.worker().state, WorkerState::Stopped);
+        assert_eq!(wf.activity_metrics().calls, 1);
+        ready(&l).await;
+        until_calls(f, 2).await;
+        assert_eq!(label(f, &handle), "testing");
+        tailer.abort();
+        f.manager.shutdown_worker().await;
+    }
+
+    #[tokio::test]
     async fn prepared_activity_replaces_only_the_expired_label_for_that_rubric() {
         let (l, dir) = prepared_local().await;
         let f = &l.f;
@@ -1132,18 +1156,8 @@ mod linked {
         assert_eq!(wf.decide(short).await.unwrap_err(), DecideError::Timeout);
         assert!(native_events(&dir).len() > 3);
         std::fs::remove_file(file).unwrap();
-        tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                match wf.decide(ask()).await {
-                    Ok(_) => break,
-                    Err(DecideError::Busy) => tokio::time::sleep(Duration::from_millis(20)).await,
-                    other => panic!("{other:?}"),
-                }
-            }
-        })
-        .await
-        .unwrap();
         assert_eq!(classify(f, "Running tests after a timeout").await, "testing");
+        wf.decide(ask()).await.unwrap();
         assert_eq!(f.manager.worker().state, WorkerState::Ready);
         l.no_hosted_request();
         f.manager.shutdown_worker().await;

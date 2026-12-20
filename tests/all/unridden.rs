@@ -1629,6 +1629,29 @@ async fn selected_blackwell_drives_both_the_worker_and_the_quant() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn repair_preserves_cuda_when_a_named_gpu_cannot_be_resolved() {
+    let f = Fixture::quanted(on_device("GPU-0")).await;
+    on_blackwell(&f);
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    let record = f.record();
+    let downloads = f.downloads();
+    for gpus in [Some(vec![gpu(1, (12, 0))]), None] {
+        *f.host.gpus.lock().unwrap() = gpus;
+        for (model, quant) in [("small", None), ("duo", Some(NVFP4))] {
+            let refused = f.manager.install(model, quant).await.unwrap_err();
+            assert!(matches!(refused, Refused::Unsupported(ref why) if why.contains("GPU-0")), "{refused}");
+        }
+        let status = f.manager.status().await;
+        assert!(status.refused.as_deref().is_some_and(|why| why.contains("GPU-0")));
+        assert!(!status.builds_runtime);
+        assert_eq!(f.record(), record);
+        assert_eq!(f.downloads(), downloads);
+        assert_eq!(f.manager.installed().unwrap().flavor, Flavor::Cuda12);
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn a_blackwell_gpu_installs_nvfp4_and_an_override_swaps_in_ud_q4_k_xl() {
     let f = Fixture::quanted(Config::default()).await;
     on_blackwell(&f);
@@ -1713,13 +1736,6 @@ async fn every_other_host_picks_ud_q4_k_xl_and_nvfp4_is_refused_before_any_downl
             set: blackwell,
             gpus: Some(vec![gpu(0, (12, 0)), gpu(1, (8, 9))]),
             says: "compute capability 8.9",
-        },
-        Host {
-            what: "a named GPU nvidia-smi does not list",
-            config: on_device("4"),
-            set: blackwell,
-            gpus: Some(vec![gpu(0, (12, 0))]),
-            says: "runs on the CPU",
         },
         Host {
             what: "an Apple Silicon Mac",
