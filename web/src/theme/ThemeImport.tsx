@@ -352,7 +352,7 @@ export function ThemeImport({ themes, openVsx, active, target = "both", painter:
         return;
       }
       const also = kept ? ` ${kept}` : "";
-      if (!u.choice || u.isCurrent?.() === false) {
+      if (!u.choice || u.isCurrent?.(restored?.active) === false) {
         const paintError = restored ? await store.paint(restored, painter) : null;
         const done = back.length ? `Restored ${joined(back)}.${also}` : "Kept the newer theme selection.";
         if (paintError) say(`${done} ${paintError}. Reload the page to see it.`, null, true);

@@ -23,7 +23,7 @@ export interface LibraryState {
 
 export interface Undo {
   choice: ThemeChoice | null;
-  isCurrent?: () => boolean;
+  isCurrent?: (board?: ActiveTheme) => boolean;
   versions?: ThemeVersions;
   restore?: { id: string; file: ThemeFile; guard: ThemeGuard };
 }
@@ -37,7 +37,7 @@ export interface Notice {
 export interface Settled {
   saved: ThemePicked;
   paintError: string | null;
-  isCurrent: () => boolean;
+  isCurrent: (board?: ActiveTheme) => boolean;
 }
 
 export interface Applied extends Notice {
@@ -346,7 +346,9 @@ export class ThemeLibrary {
       this.observe(saved.active);
       const at = { ...this.changes };
       const modes = MODES.filter((mode) => "theme" in choice || mode in choice);
-      const isCurrent = () => modes.every((mode) => this.changes[mode] === at[mode]);
+      const isCurrent = (board?: ActiveTheme) => modes.every((mode) =>
+        this.changes[mode] === at[mode] && (!board || board[mode] === saved.active[mode]),
+      );
       if (n !== this.picks) {
         painter.release();
         this.wantRepaint = true;
@@ -456,7 +458,7 @@ export class ThemeLibrary {
       if (action.restore) restored = await this.restore(action.restore.id, action.restore.file, action.restore.guard);
       const back = restored;
       if (back && ownVersion(versions, back.theme.id) !== undefined) versions = { ...versions, [back.theme.id]: back.theme.version };
-      const choice = action.isCurrent?.() === false ? null : action.choice;
+      const choice = action.isCurrent?.(back?.active) === false ? null : action.choice;
       if (!choice && !back) {
         painter.release();
         return { text: "Kept the newer theme selection.", undo: null, fail: false };

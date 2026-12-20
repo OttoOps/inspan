@@ -50,9 +50,10 @@ export function ThemeNotice<T>({ notice, busy, onUndo }: Props<T>) {
     if (!el || el.closest("[hidden], details:not([open])")) return;
     const current = document.activeElement;
     if (current?.matches("input, select, textarea, [contenteditable]")) return;
+    if (notice.row && current !== document.body && !el.closest("li")?.contains(current)) return;
     if (current === document.body) el.focus({ preventScroll: true });
     el.scrollIntoView?.({ block: "nearest" });
-  }, [notice.seq]);
+  }, [notice.seq, notice.row]);
 
   const { text, fail, seq, undo } = notice;
   return (
