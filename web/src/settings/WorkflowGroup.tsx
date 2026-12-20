@@ -19,7 +19,7 @@ export function WorkflowGroup({ id, title, description, current, detail, dirty, 
     if (fold.current && (dirty || problem || fold.current.querySelector(".wf-rov[open]"))) fold.current.open = true;
   }, [dirty, problem]);
   return (
-    <section className="wf-sec" id={`wf-sec-${id}`} aria-labelledby={`wf-${id}-h`}>
+    <section className="wf-sec conf-inset" id={`wf-sec-${id}`} aria-labelledby={`wf-${id}-h`}>
       <details ref={fold} className="wf-fold">
         <SectionSummary id={`wf-${id}-h`} title={title} description={description}>
           {problem && <span className="wf-err">Needs attention</span>}

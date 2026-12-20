@@ -1,4 +1,4 @@
-import { useRef, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import type { LaunchOverrideRole as Role } from "../api/board";
 import { ApiError } from "../api/errors";
 import type { LaunchChoice } from "../api/generated/LaunchChoice";
@@ -7,6 +7,7 @@ import { badgeSummary } from "../launch/badges";
 import { formatModelChoice, reserveNote, sourceLabel } from "../launch/refs";
 import { useBoardStore } from "../store/react";
 import { configForm, overrideProblem, savePayload, settle, type ModelsData, type PickerForm } from "./models";
+import { SectionSummary } from "./SectionSummary";
 import { LineText, PickerFields } from "./PickerFields";
 import { stashTake, useAuthStash } from "./stash";
 
@@ -64,6 +65,7 @@ function Feedback({ message }: { message: Message | undefined }) {
 }
 
 interface Props {
+  onDirtyChange?: ((dirty: boolean) => void) | undefined;
   container: RefObject<HTMLDetailsElement | null>;
   data: ModelsData | null;
   keep: boolean;
@@ -160,7 +162,7 @@ function RoleEditor({
   );
 }
 
-export function LaunchOverrides({ data, keep, applied, container }: Props) {
+export function LaunchOverrides({ data, keep, applied, container, onDirtyChange }: Props) {
   const store = useBoardStore();
   const [back] = useState(() => stashTake<Edits>(stash));
   const [open, setOpen] = useState<string | null>(back?.open ?? null);
@@ -168,7 +170,12 @@ export function LaunchOverrides({ data, keep, applied, container }: Props) {
   const [busy, setBusy] = useState(false);
   const summary = useRef<HTMLElement>(null);
   const [message, setMessage] = useState<Message>({ bad: false, text: back ? "Unsaved. Kept from before you signed in." : "" });
-  useAuthStash(stash, () => (keep && Object.keys(drafts).length ? { open, drafts } : null));
+  const dirty = Object.keys(drafts).length > 0;
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+    return () => onDirtyChange?.(false);
+  }, [dirty, onDirtyChange]);
+  useAuthStash(stash, () => (keep && dirty ? { open, drafts } : null));
   if (!data?.launchOverrides) return null;
   const loaded = data;
   const { targets, problems } = data.launchOverrides;
@@ -220,11 +227,12 @@ export function LaunchOverrides({ data, keep, applied, container }: Props) {
   }
 
   return (
-    <details ref={container} id="launch-overrides" className="md-targets" open={!!back}>
-      <summary ref={summary}>
-        Repository and project overrides
-        <span className="md-count">{targets.filter((t) => t.overridden).length} of {targets.length} configured</span>
-      </summary>
+    <details ref={container} id="launch-overrides" className="md-targets conf-inset" open={!!back}>
+      <SectionSummary ref={summary} id="launch-overrides-h" title="Repository and project overrides">
+        {targets.filter((t) => t.overridden).length} of {targets.length} configured
+        {(problems.length > 0 || message.bad) && <span className="conf-flag">Needs attention</span>}
+        {busy ? <span>Saving…</span> : dirty && <span className="md-pending">Unsaved</span>}
+      </SectionSummary>
       <p className="meta">A project overrides its repository, which overrides the defaults below. A profile can replace either choice. A one-time choice wins for that launch. Repository previews exclude project choices.</p>
       {!inline && <Feedback message={message} />}
       {problems.map((p) => (

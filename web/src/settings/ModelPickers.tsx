@@ -33,13 +33,14 @@ export interface ModelPickersProps {
   opened?: number;
   askHeld: boolean;
   onEditState?: (slot: ModelSlot, dirty: boolean, busy: boolean) => void;
+  onOverrideChange?: (dirty: boolean) => void;
   onAskSaving?: () => void;
   onAskSaved?: () => void | Promise<void>;
   keep?: boolean;
   full?: boolean;
 }
 
-export function ModelPickers({ focus, opened = 0, askHeld, onEditState, onAskSaving, onAskSaved, keep = false, full = true }: ModelPickersProps) {
+export function ModelPickers({ focus, opened = 0, askHeld, onEditState, onOverrideChange, onAskSaving, onAskSaved, keep = false, full = true }: ModelPickersProps) {
   const store = useBoardStore();
   const compact = useCompactModels();
   const snap = useBoard((s) => s.models);
@@ -97,7 +98,7 @@ export function ModelPickers({ focus, opened = 0, askHeld, onEditState, onAskSav
           ]}
         />
       )}
-      {full && <LaunchOverrides key={opened} container={overrides} data={data} keep={keep} applied={applied} />}
+      {full && <LaunchOverrides key={opened} onDirtyChange={onOverrideChange} container={overrides} data={data} keep={keep} applied={applied} />}
       {SLOTS.map((slot) => (
         <PickerSection
           key={slot}
@@ -196,7 +197,10 @@ function PickerSection({ slot, compact, data, revealOverrides, focus, opened, he
     };
   }, [focus, opened]);
 
-  const edit = (next: (f: PickerForm) => PickerForm) => setSt((s) => ({ ...s, form: next(s.form), dirty: true }));
+  const edit = (next: (f: PickerForm) => PickerForm) => {
+    if (msg.tone === "good") setMsg({ text: "", tone: "" });
+    setSt((s) => ({ ...s, form: next(s.form), dirty: true }));
+  };
   const settled = (sent: string) => setSt((s) => (JSON.stringify(savePayload(s.form)) === sent ? { ...s, dirty: false } : s));
   const saveOff = !data || busy || held || !formValid(data, form);
   const clearOff = !data || busy || !canClear(data, slot);
@@ -255,9 +259,12 @@ function PickerSection({ slot, compact, data, revealOverrides, focus, opened, he
 
   const editor = (
     <div className="md-editor">
-      {!compact && (
+      {compact ? <p className="meta">{PURPOSE[slot]}</p> : (
         <div className="md-sec-h">
-          <h4 id={id("h")} tabIndex={-1}>{p.title}</h4>
+          <div className="md-title">
+            <h4 id={id("h")} tabIndex={-1}>{p.title}</h4>
+            {cur.dirty && !busy && <span className="md-pending">Unsaved</span>}
+          </div>
           <p className="meta">{PURPOSE[slot]}</p>
         </div>
       )}
@@ -309,11 +316,11 @@ function PickerSection({ slot, compact, data, revealOverrides, focus, opened, he
   );
 
   return (
-    <section className="md-sec" data-picker={slot} aria-labelledby={id("h")}>
+    <section className="md-sec conf-inset" data-picker={slot} aria-labelledby={id("h")}>
       {compact ? (
         <details className="md-fold" name="launch-model" ref={fold}>
-          <SectionSummary id={id("h")} title={p.title} description={PURPOSE[slot]}>
-            {line && <span className={line.bad ? "bad" : undefined}><LineText line={line} /></span>}
+          <SectionSummary id={id("h")} title={p.title}>
+            {line && <span className={line.bad ? "bad" : undefined}>{cur.dirty && !line.bad && "Saved · "}<LineText line={line} /></span>}
             {exceptions.length > 0 && <span className="meta">{exceptions.length === 1 ? "1 override" : `${exceptions.length} overrides`}</span>}
             {busy ? <span className="md-msg">Saving…</span> : msg.tone === "bad"
               ? <span className="md-msg bad">Couldn’t save</span>

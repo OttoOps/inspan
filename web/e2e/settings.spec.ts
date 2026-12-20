@@ -183,7 +183,8 @@ test("reveals a matched field and keeps drafts and errors visible when collapsed
   await expect(summary).toContainText("Unsaved");
   await dlg.getByRole("button", { name: "Change only this browser" }).click();
   await expect(dlg.locator("#pref-layout")).toBeFocused();
-  await section(page, isMobile, "Board", "board");
+  await dlg.getByRole("button", { name: "Change the board default" }).click();
+  await expect(dlg.getByRole("radio", { name: "Dispatch" })).toBeFocused();
   await expect(settle).toBeHidden();
   await expect(summary).toContainText("Unsaved");
   await summary.click();
@@ -303,6 +304,11 @@ test("can compare all saved launch choices and jump to the worker without droppi
   const mode = worker.getByRole("button", { name: "Pool", exact: true });
   await expect(mode).toBeFocused();
   await expect(mode).toBeInViewport();
+  await worker.getByRole("button", { name: "Manage pools" }).click();
+  await expect(dlg.getByRole("textbox", { name: "New pool name" })).toBeVisible();
+  await search.fill("models.worker");
+  await search.press("Enter");
+  await expect(mode).toBeFocused();
   if (isMobile) {
     await expect(effort).toBeHidden();
     await expect(ticket.locator("summary")).toContainText("Unsaved");
@@ -831,7 +837,7 @@ test("edits launch defaults by origin and project and updates both badges live",
   const input = page.locator("#issues");
   await input.fill("next issue 3");
   const dialog = page.getByRole("dialog", { name: "Settings" });
-  const summary = dialog.getByText(/Repository and project overrides/);
+  const summary = dialog.locator("summary").filter({ hasText: "Repository and project overrides" });
   const row = (name: RegExp) => dialog.getByRole("button", { name });
   const ticket = dialog.getByRole("group", { name: "Ticket", exact: true });
   const worker = dialog.getByRole("group", { name: "Worker", exact: true });
@@ -857,8 +863,13 @@ test("edits launch defaults by origin and project and updates both badges live",
   await expect(worker.getByText(/Profile docs/)).toBeVisible();
   await expect(ticket.getByText("Clear ticket")).toHaveCount(0);
   await ticket.getByLabel("Effort").selectOption("high");
+  await summary.click();
+  await expect(summary).toContainText("Unsaved");
+  await summary.click();
+  await expect(ticket.getByLabel("Effort")).toHaveValue("high");
   await ticket.getByText("Save ticket").click();
   await expect(ticket.getByText(/After clearing .*low · .inspan.json/)).toBeVisible();
+  await expect(summary).not.toContainText("Unsaved");
   await worker.getByRole("button", { name: "Pool" }).click();
   await worker.getByText("Save worker").click();
   await expect(worker.getByText(/Personal · pool fast/)).toBeVisible();
@@ -925,7 +936,7 @@ test("clears a missing project and retries a stale edit without replacing the dr
   await fromMenu(page, "Settings");
   await section(page, isMobile, "Launches", "launches");
   const dlg = page.getByRole("dialog", { name: "Settings" });
-  const summary = dlg.getByText(/Repository and project overrides/);
+  const summary = dlg.locator("summary").filter({ hasText: "Repository and project overrides" });
   await summary.click();
   await dlg.getByRole("button", { name: /gone .*Missing project/ }).click();
   await expect(dlg.getByText(/Retired model unavailable/)).toBeVisible();

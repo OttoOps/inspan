@@ -505,7 +505,7 @@ export function TiersSection({
     <WorkflowGroup
       id="tiers"
       title="Tiers"
-      description="Map tier names to models, pools or fallback lists."
+      description="Assign models, pools or fallbacks to tiers."
       current={curSummary}
       saving={!!busyRow || !!ed?.busy}
       dirty={!!ed}
@@ -1055,7 +1055,7 @@ export function RolesSection({
     <WorkflowGroup
       id="roles"
       title="Roles"
-      description="Choose which models handle each repository’s roles."
+      description="Choose models by role and repository."
       current={curSummary}
       saving={!!busyTarget || !!ed?.busy}
       dirty={!!ed}
