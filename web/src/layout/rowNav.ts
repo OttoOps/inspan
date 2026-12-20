@@ -66,6 +66,14 @@ function currentBody(root: ParentNode, active: Element | null): HTMLElement | nu
   return bodies.find((b) => stopsIn(b).length > 0) ?? null;
 }
 
+export function startsInView(el: HTMLElement | null | undefined): boolean {
+  const body = el?.closest<HTMLElement>(".pane-body");
+  if (!el || !body) return false;
+  const top = el.getBoundingClientRect().top;
+  const b = body.getBoundingClientRect();
+  return top >= b.top && top < b.bottom;
+}
+
 export function focusStop(el: HTMLElement, opts?: FocusOptions): void {
   if (el.tabIndex < 0 && !el.hasAttribute("tabindex")) el.tabIndex = -1;
   el.focus(opts);
