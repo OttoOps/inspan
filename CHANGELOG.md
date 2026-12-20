@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.122.0](https://github.com/OttoOps/inspan/compare/v0.121.0...v0.122.0) - 2026-12-20
+
+### Added
+
+- explain Flow limits and nudge pauses
+- simplify model choices and related settings
+- group secondary settings by task
+
+### Fixed
+
+- flag errors in closed launch overrides
+- reveal linked settings from the queue
+
+### Other
+
+- align settings guidance and queue labels
+
 ## [0.121.0](https://github.com/OttoOps/inspan/compare/v0.120.0...v0.121.0) - 2026-12-20
 
 ### Added
