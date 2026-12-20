@@ -322,6 +322,54 @@ async fn busy_timeout_and_unsupported_answers_return_to_the_caller_with_no_hoste
     l.no_hosted_request();
 }
 
+async fn switch_across_device_reload(path: &str, during_spawn: bool) -> Board {
+    let f = crate::unridden::mixed_gpus("GPU-1").await;
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    assert_eq!(f.install("large").await.stage, JobStage::Done);
+    link_fake(&f);
+    f.manager.start_worker(&f.h.app.wf.unridden_run_config()).await;
+    assert!(until(&f, WorkerState::Ready).await.device.unwrap().starts_with("GPU 1"));
+    let b = Board::on(f).await;
+    let (started, finish) = b.f.host.hold_gpus();
+    let reload = async {
+        let (mut started, mut finish) = (started, finish);
+        for _ in 0..if during_spawn { 2 } else { 1 } {
+            started.await.unwrap();
+            let next = b.f.host.hold_gpus();
+            finish.send(()).unwrap();
+            (started, finish) = next;
+        }
+        started.await.unwrap();
+        crate::unridden::set_device(&b.f, "cpu").await;
+        finish.send(()).unwrap();
+    };
+    let url = format!("/api/settings/unridden/{path}");
+    let switch = b.send("PUT", &url, Some(json!({"model":"large"})));
+    let ((code, _), ()) =
+        tokio::time::timeout(Duration::from_secs(15), async { tokio::join!(switch, reload) }).await.unwrap();
+    assert_eq!(code, 200);
+    b
+}
+
+#[tokio::test]
+async fn model_switch_uses_the_latest_device_after_activation() {
+    let b = switch_across_device_reload("active", false).await;
+    let worker = until(&b.f, WorkerState::Ready).await;
+    b.f.manager.shutdown_worker().await;
+    assert_eq!(worker.model.as_deref(), Some("large"));
+    assert_eq!(worker.device.as_deref(), Some("cpu"));
+}
+
+#[tokio::test]
+async fn model_switch_cannot_spawn_on_a_device_changed_during_discovery() {
+    let b = switch_across_device_reload("worker/model", true).await;
+    let worker = b.f.manager.worker();
+    b.f.manager.shutdown_worker().await;
+    assert_eq!(worker.state, WorkerState::Unavailable, "{worker:?}");
+    assert!(worker.reason.unwrap().contains("device changed"));
+    assert_eq!(lines(&b.f, "launches.jsonl").len(), 1);
+}
+
 #[tokio::test]
 async fn an_answer_that_arrives_after_a_model_switch_is_dropped_as_stale() {
     let l = Local::new(UnriddenRunConfig::default()).await;

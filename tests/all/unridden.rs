@@ -152,7 +152,7 @@ impl FakeHost {
     }
 
     /// Holds the next GPU listing: the first channel answers once it starts, and it finishes once the second is sent.
-    fn hold_gpus(&self) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+    pub(crate) fn hold_gpus(&self) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
         let (listing, started) = oneshot::channel();
         let (finish, listed) = oneshot::channel();
         *self.hold.lock().unwrap() = Some((listing, listed));
@@ -1612,7 +1612,7 @@ fn gpu(index: u32, compute: (u32, u32)) -> inspan::unridden_run::Gpu {
 }
 
 #[cfg(unix)]
-async fn mixed_gpus(device: &str) -> Fixture {
+pub(crate) async fn mixed_gpus(device: &str) -> Fixture {
     let f = Fixture::quanted(on_device(device)).await;
     f.host.set(|p| {
         p.driver = Some((570, 1));
@@ -1656,7 +1656,50 @@ async fn auto_cannot_activate_on_an_unusable_installed_cuda_worker() {
         assert_eq!(f.record(), before);
     }
     assert_eq!(f.install("small").await.stage, JobStage::Done);
+    assert_eq!(f.manager.status().await.active.as_deref(), Some("small"), "a CPU bundle cannot retain active NVFP4");
     assert_eq!(f.manager.activate("small").await.unwrap().runtime.unwrap().flavor, Flavor::Cpu);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_recovered_gpu_prevents_an_automatic_downgrade_during_repair() {
+    let f = Fixture::quanted(Config::default()).await;
+    on_blackwell(&f);
+    assert_eq!(f.install("duo").await.stage, JobStage::Done);
+    let before = f.record();
+    let runtimes = f.runtimes();
+    *f.host.gpus.lock().unwrap() = None;
+    let (started, finish) = f.host.hold_gpus();
+    let recover = async {
+        started.await.unwrap();
+        on_blackwell(&f);
+        finish.send(()).unwrap();
+    };
+    let (job, ()) = tokio::join!(f.install("small"), recover);
+    assert_eq!(job.stage, JobStage::Failed, "{job:?}");
+    assert!(job.error.unwrap().contains("CUDA"));
+    assert_eq!(f.runtimes(), runtimes);
+    assert_eq!(f.record(), before);
+    assert_eq!(f.manager.installed().unwrap().flavor, Flavor::Cuda12);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn reactivating_without_downloads_rechecks_the_device_before_writing() {
+    let f = mixed_gpus("1").await;
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    assert_eq!(f.install("duo").await.stage, JobStage::Done);
+    assert!(f.manager.remove_model("small").await.unwrap().active.is_none());
+    let before = f.record();
+    f.manager.install("duo", None).await.unwrap();
+    let (started, finish) = f.host.hold_gpus();
+    tokio::time::timeout(std::time::Duration::from_secs(5), started).await.unwrap().unwrap();
+    set_device(&f, "cpu").await;
+    finish.send(()).unwrap();
+    let job = f.manager.wait().await.unwrap();
+    assert_eq!(job.stage, JobStage::Failed, "{job:?}");
+    assert!(job.error.unwrap().contains("device changed"));
+    assert_eq!(f.record(), before);
 }
 
 #[cfg(unix)]
@@ -1957,7 +2000,7 @@ async fn a_device_change_during_a_swap_keeps_the_working_quant() {
     assert!(f.cached(&f.nvfp4).exists(), "the download is kept for the next install");
 }
 
-async fn set_device(f: &Fixture, device: &str) {
+pub(crate) async fn set_device(f: &Fixture, device: &str) {
     let file = f.h.dir.path().join("inspan-config.json");
     std::fs::write(&file, json!({ "decisions": { "unridden": { "device": device } } }).to_string()).unwrap();
     f.h.app.wf.set_config_path(file);

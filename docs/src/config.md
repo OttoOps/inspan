@@ -1956,7 +1956,13 @@ If you name a GPU by index or UUID and Inspan cannot use it, install and
 repair stop before replacing the runtime. If you switch an installed CUDA
 worker back to `auto`, the first GPU must be usable. Otherwise, select a
 supported GPU, choose `cpu` with a compatible quant, or repair the runtime
-to install a CPU worker. The Settings quant picker lets you install another
+to install a CPU worker. Before replacing CUDA with a CPU worker in `auto`
+mode, Inspan checks again. If CUDA is available again, the install stops
+and keeps the previous runtime. If the replacement worker cannot run the
+active quant, the newly installed model becomes active and the old model
+stays on disk. A device change during discovery can stop an activation or
+startup. Retry it after the configuration has settled.
+The Settings quant picker lets you install another
 compatible quant. Reinstalling keeps the current quant if the device can run it. Inspan refuses a quant the device
 can't run before it downloads anything, again before the new files replace the
 installed quant, when you make the model active, and when it starts the worker.

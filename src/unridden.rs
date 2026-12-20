@@ -689,8 +689,12 @@ impl Manager {
         self
     }
 
+    pub(crate) fn live_config(&self) -> Option<watch::Ref<'_, Arc<Config>>> {
+        self.config.as_ref().map(|c| c.borrow())
+    }
+
     fn device(&self) -> String {
-        self.config.as_ref().map_or_else(|| "auto".into(), |c| c.borrow().decisions.unridden.device.clone())
+        self.live_config().map_or_else(|| "auto".into(), |c| c.decisions.unridden.device.clone())
     }
 
     pub(crate) fn render_day(&self) -> jiff::civil::Date {
@@ -844,7 +848,7 @@ impl Manager {
         let written = std::fs::File::create(&staged)
             .and_then(|mut f| std::io::Write::write_all(&mut f, &bytes).and_then(|()| f.sync_all()))
             .and_then(|()| {
-                let config = self.config.as_ref().map(|c| c.borrow());
+                let config = self.live_config();
                 let now = config.as_ref().map_or("auto", |c| c.decisions.unridden.device.as_str());
                 if device.is_some_and(|d| d != now) {
                     return Ok(false);
@@ -1470,13 +1474,17 @@ impl Manager {
             }
             let mut rec = self.load_record()?;
             if !self.active_ready(&rec) {
-                let refusal = self.no_longer_runs(&plan, &rec, &self.device()).await;
+                let device = self.device();
+                let checked = self.check_install(&plan, &rec, &device).await;
                 if job.cancelled() {
                     return Err(Stop::Cancelled);
                 }
-                if refusal.is_none() {
-                    rec.active = Some(plan.model.id.clone());
-                    self.write_record(&rec)?;
+                checked.map_err(|why| Stop::Failed(anyhow!("{why} The model was not made active.")))?;
+                rec.active = Some(plan.model.id.clone());
+                if !self.write_record_on(&rec, Some(&device))? {
+                    return Err(Stop::Failed(anyhow!(
+                        "decisions.unridden.device changed during the install. The model was not made active."
+                    )));
                 }
             }
             return Ok(Some(format!("{} is already installed", label(&plan.model, &plan.quant))));
@@ -1836,21 +1844,21 @@ impl Manager {
             }
         }
         let device = self.device();
-        let refusal = self.no_longer_runs(plan, &rec, &device).await;
+        let checked = self.check_install(plan, &rec, &device).await;
         if job.cancelled() {
             undo(&moved);
             return Err(Stop::Cancelled);
         }
-        if let Some(why) = refusal {
+        let caps = checked.map_err(|why| {
             undo(&moved);
-            return Err(Stop::Failed(anyhow!(
-                "{why} Nothing was replaced, and the downloaded files are kept for the next install."
-            )));
-        }
+            Stop::Failed(anyhow!("{why} Nothing was replaced, and the downloaded files are kept for the next install."))
+        })?;
         if let Some((_, rt)) = built {
             rec.runtime = Some(rt.clone());
         }
-        if !self.active_ready(&rec) {
+        let active =
+            rec.active.as_deref().and_then(|id| self.manifest.model(id)).and_then(|m| self.ready_quant(&rec, m));
+        if active.is_none_or(|q| built.is_some() && !caps.meets(q.requires)) {
             rec.active = Some(plan.model.id.clone());
         }
         match self.write_record_on(&rec, Some(&device)) {
@@ -1917,17 +1925,25 @@ impl Manager {
         Ok(ModelRecord { quant: Some(plan.quant.id.clone()), ..ModelRecord::of(placed) })
     }
 
-    /// Why the quant `plan` installs no longer runs on the device its worker would take under `device`, as when
-    /// `decisions.unridden.device` changed during the install. `rec` is the record before the install's runtime
-    /// replaces any.
-    async fn no_longer_runs(&self, plan: &Plan, rec: &Record, device: &str) -> Option<String> {
-        let device_caps = match &plan.runtime {
-            Some((flavor, _)) => self.capabilities(*flavor, device).await,
-            None => self.live_capabilities(rec, device).await,
+    async fn check_install(&self, plan: &Plan, rec: &Record, device: &str) -> Result<HardwareCapabilities, String> {
+        let caps = match &plan.runtime {
+            Some((Flavor::Cpu, _))
+                if device == "auto"
+                    && matches!(rec.runtime.as_ref().map(|r| r.flavor), Some(Flavor::Cuda12 | Flavor::Cuda13)) =>
+            {
+                let mut probe = self.host.probe(&self.root).await;
+                let caps = self.install_capabilities(&mut probe, device).await?;
+                if caps.cuda_compute.is_some() {
+                    return Err("CUDA is available again. Retry the install to use the GPU.".into());
+                }
+                caps
+            }
+            Some((flavor, _)) => self.capabilities(*flavor, device).await?,
+            None => self.live_capabilities(rec, device).await?,
         };
-        match device_caps {
-            Ok(caps) => Self::hardware_refusal(&plan.model, &plan.quant, caps),
-            Err(why) => Some(why),
+        match Self::hardware_refusal(&plan.model, &plan.quant, caps) {
+            Some(why) => Err(why),
+            None => Ok(caps),
         }
     }
 
