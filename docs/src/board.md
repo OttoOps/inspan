@@ -3533,7 +3533,8 @@ ticket, card or issue, it opens one item:
     with its part, such as `PR 1/2`, its ticket, state and age.
   - **Backlog and done:** its other issues by standing: waiting on
     dependencies, ready, not started and done. An issue the flow holds
-    blocked counts as waiting on dependencies, whatever holds it.
+    blocked, or its run holds stalled, counts as waiting on dependencies,
+    whatever holds it.
 
   A ticket or pull request opens that item. Tickets, asks, stops and pull
   requests are named by repository and number, such as `widgets#12` and
@@ -5098,27 +5099,29 @@ The top level gains:
   - The Initiatives pane also gives a row, in Glance and the full table alike,
     to an initiative with no open ticket on the board that holds queued work:
     an issue no open ticket holds that this rollup counts in `graphReady`, or
-    the epic's own root in Flow Queue, each counted as ready; or an issue
-    blocked in the flow or stalled in its run, each counted as blocked. A
-    track whose issues wait in the flow queue before its first launch gets
-    one, and so does an epic with queued work after its last ticket closed, or
-    with only its root queued. Standalone, a finished epic, and an initiative
-    whose `ticketThreads` name a ticket the board shows on another row get
-    none, and neither does one whose open issues are all outside the flow, or
-    skipped with no run stalled on them. These rows come after the initiatives
-    with open tickets, in this list's order, and before Standalone. A run or
-    an epic reads done over total, with a queued root counted in the total.
-    Any other counts its open issues with no ticket, such as `2 open · ?
-    total` in Glance and `2 open · ? total · 2 ready` in the full table, whose
-    attention column then gives the launch and blocked waits Glance's
-    constraint gives, such as `1 blocked · run stalled`. Each row counts once
-    in the pane's count and summary, opens in the inspector on its progress
-    and backlog, holds still with the other rows, and matches a search by its
-    name, epic, run or repository, or by a queued issue's reference or title.
-    A status filter matches it by its queued issues' flow state: ready,
-    blocked or blocked: external, and the Project filter lists their
-    repositories. When a ticket joins the initiative, its row turns into a
-    ticketed one in place, and it leaves once no queued work is left.
+    the epic's own root in Flow Queue when its graph node names the epic, each
+    counted as ready; or an issue blocked in the flow or stalled in its run,
+    each counted as blocked, never ready. A track whose issues wait in the
+    flow queue before its first launch gets one, and so does an epic with
+    queued work after its last ticket closed, or with only its root queued.
+    Standalone, a finished epic, and an initiative whose `ticketThreads` name
+    a ticket the board shows on another row get none, and neither does one
+    whose open issues are all outside the flow, or skipped with no run stalled
+    on them. These rows come after the initiatives with open tickets, in this
+    list's order, and before Standalone. A run or an epic reads done over
+    total in Glance, the full table and the inspector alike, with a queued
+    root counted in the total. Any other counts its open issues with no
+    ticket, such as `2 open · ? total` in Glance and `2 open · ? total · 2
+    ready` in the full table, whose attention column then gives the launch and
+    blocked waits Glance's constraint gives, such as `1 blocked · run
+    stalled`, even when no flow list holds the stalled issue. Each row counts
+    once in the pane's count and summary, opens in the inspector on its
+    progress and backlog, holds still with the other rows, and matches a
+    search by its name, epic, run or repository, or by a queued issue's
+    reference or title. A status filter matches it by its queued issues' flow
+    state: ready, blocked or blocked: external, and the Project filter lists
+    their repositories. When a ticket joins the initiative, its row turns into
+    a ticketed one in place, and it leaves once no queued work is left.
   - The Initiatives table's attention column links each open card on the
     initiative back to Needs you by its ticket, such as `widgets#12
     decision` and `widgets#14 blocker`, so two asks stay apart. Two cards
