@@ -40,7 +40,7 @@ export const SHORTCUTS = {
 
 const CUSTOM: Destination[] = [
   ...Object.values(SHORTCUTS),
-  { sec: "pools", label: "Instance reserves", keywords: "usage limit quota", selector: "#conf-panel-pools .conf-group h4" },
+  { sec: "pools", label: "Instance reserves", keywords: "usage limit quota", selector: "#conf-reserves" },
   { sec: "typesafe", label: "API key", keywords: "typesafe.apiKey test replace remove hosted Jev", selector: ".ts-key h3" },
   { sec: "workflow", label: "Review", keywords: "reviewer skill pull request PR repo overrides", selector: "#wf-review" },
   { sec: "workflow", label: "Reviewer model", keywords: "models.reviewer effort fallback pool list", selector: "#wf-reviewer-h, #wf-reviewer-repo-h" },

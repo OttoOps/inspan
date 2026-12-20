@@ -1,11 +1,12 @@
 import { serverSkin, SKIN_WORD, type Skin } from "../theme/prefs";
+import { SettingLink } from "./SectionLinks";
 import { useOptionalPrefs } from "../theme/PrefsContext";
 import { MODE_OPTIONS, Segmented } from "../theme/Segmented";
 
 const BOARD_DEFAULT = "";
 
 function layoutHelp(layout: Skin | null, board: Skin): string {
-  if (!layout) return `Follows the board default. It was ${SKIN_WORD[board]} when you loaded this page.`;
+  if (!layout) return `Follows the board default (${SKIN_WORD[board]} at page load).`;
   return `This browser keeps ${SKIN_WORD[layout]} even if the board default changes.`;
 }
 
@@ -22,11 +23,11 @@ export function BrowserPrefs({ onThemes }: { onThemes?: () => void }) {
           <div className="conf-label">
             <span className="conf-name">Appearance</span>
           </div>
-          <div className="conf-input pref-appearance">
-            <Segmented id="pref-mode" legend="Mode" options={MODE_OPTIONS} value={prefs.theme} onChange={(theme) => setPrefs({ theme })} />
+          <div className="conf-input conf-choices">
+            <Segmented id="pref-mode" legend="Mode" describedBy="pref-appearance-help" options={MODE_OPTIONS} value={prefs.theme} onChange={(theme) => setPrefs({ theme })} />
           </div>
           <p className="meta" id="pref-appearance-help">
-            Follow your system or choose light or dark. Press <kbd>t</kbd> on the board to cycle modes.
+            Press <kbd>t</kbd> on the board to switch modes.
           </p>
         </div>
         <div className="conf-field" data-kind="toggle">
@@ -68,7 +69,8 @@ export function BrowserPrefs({ onThemes }: { onThemes?: () => void }) {
             </select>
           </div>
           <p className="meta" id="pref-layout-help">
-            {layoutHelp(prefs.layout, board)} For a compact overview, open Dispatch and select Glance.
+            {layoutHelp(prefs.layout, board)} For a compact overview, open Dispatch and select Glance.{" "}
+            <SettingLink label="Change the board default" to={{ sec: "board", label: "Default layout", field: "board.layout" }} />
           </p>
         </div>
         {onThemes && (
@@ -79,7 +81,7 @@ export function BrowserPrefs({ onThemes }: { onThemes?: () => void }) {
                 Choose themes…
               </button>
             </div>
-            <p className="meta" id="pref-themes-help">Set colors for every browser. Use one theme for both modes or a different one for each.</p>
+            <p className="meta" id="pref-themes-help">Choose light and dark themes for everyone.</p>
           </div>
         )}
       </div>

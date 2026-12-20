@@ -225,9 +225,24 @@ describe("SettingsDialog Decisions section", () => {
     for (const hosted of [typesafeKey, putTypesafeKey, clearTypesafeKey, testTypesafeKey]) expect(hosted).not.toHaveBeenCalled();
   });
 
+  it("shows which inactive features will start with the provider", async () => {
+    const user = userEvent.setup();
+    const { select } = await provider(user, { decisions: { activity: true, ask: true } });
+    expect(screen.getByText("Activity, Ask · Inactive")).toBeVisible();
+    const activity = screen.getByLabelText("Label current activity");
+    expect(activity).not.toBeVisible();
+    await user.selectOptions(select, "unridden");
+    expect(activity).toBeVisible();
+    expect(activity).toBeChecked();
+    expect(screen.getByText("Activity, Ask")).toBeVisible();
+    await user.selectOptions(select, "off");
+    expect(screen.getByText("Activity, Ask · Inactive")).toBeVisible();
+  });
+
   it("saves the default-off activity labeling opt-in", async () => {
     const user = userEvent.setup();
     const { saveSettings } = await provider(user, {});
+    await user.click(screen.getByText("What the model can do"));
     const toggle = screen.getByLabelText("Label current activity") as HTMLInputElement;
     expect(toggle.checked).toBe(false);
     expect(screen.getByText(/Hosted can charge for past notes/)).toBeVisible();
@@ -240,6 +255,7 @@ describe("SettingsDialog Decisions section", () => {
   it("saves the default-off card reply check opt-in", async () => {
     const user = userEvent.setup();
     const { saveSettings } = await provider(user, {});
+    await user.click(screen.getByText("What the model can do"));
     const toggle = screen.getByLabelText("Check ambiguous card replies") as HTMLInputElement;
     expect(toggle.checked).toBe(false);
     await user.click(toggle);
@@ -249,6 +265,7 @@ describe("SettingsDialog Decisions section", () => {
   it("saves the default-off local Ask answers opt-in", async () => {
     const user = userEvent.setup();
     const { saveSettings } = await provider(user, {});
+    await user.click(screen.getByText("What the model can do"));
     const toggle = screen.getByLabelText("Answer common Ask questions on the board") as HTMLInputElement;
     expect(toggle.checked).toBe(false);
     expect(screen.getByText(/Only the question goes to the provider/)).toBeVisible();
@@ -259,6 +276,7 @@ describe("SettingsDialog Decisions section", () => {
   it("saves the default-off Launch suggestion opt-in", async () => {
     const user = userEvent.setup();
     const { saveSettings } = await provider(user, {});
+    await user.click(screen.getByText("What the model can do"));
     const toggle = screen.getByLabelText("Suggest Launch projects") as HTMLInputElement;
     expect(toggle.checked).toBe(false);
     await user.click(toggle);
@@ -367,7 +385,7 @@ describe("SettingsDialog modes", () => {
     await user.click(launches);
     expect(launches).toHaveAttribute("aria-selected", "true");
     expect(launches).toHaveFocus();
-    expect(screen.getByText("Save each model separately. New choices apply on the next launch or question.")).toBeVisible();
+    expect(screen.getByText("Save each model separately. Defaults apply to everyone’s next launch or question.")).toBeVisible();
     expect(screen.getByTestId("pickers")).toHaveAttribute("data-focus", "");
     expect(screen.getByLabelText("Launch permissions")).toHaveValue("\u0001null");
     expect(screen.queryByRole("button", { name: "Save settings" })).toBeNull();
@@ -421,6 +439,7 @@ describe("SettingsDialog modes", () => {
     expect(dlg).toHaveClass("models-only");
     expect(within(dlg).getByTestId("pickers")).toHaveAttribute("data-focus", "ticket");
     expect(within(dlg).queryByRole("tablist")).toBeNull();
+    expect(within(dlg).queryByText("Change the board default")).toBeNull();
     expect(within(dlg).queryByRole("combobox", { name: "Search settings" })).toBeNull();
     expect(within(dlg).queryByRole("button", { name: "Save settings" })).toBeNull();
     expect(within(dlg).queryByRole("button", { name: "Discard changes" })).toBeNull();
@@ -586,6 +605,9 @@ describe("SettingsDialog navigation", () => {
     await loaded();
     await user.click(screen.getByRole("tab", { name: "Tools & upstreams" }));
     const editor = screen.getByLabelText("Upstreams (JSON)");
+    expect(editor).not.toBeVisible();
+    await user.click(screen.getByText("MCP servers"));
+    expect(editor).toBeVisible();
     const label = "Example servers (disabled)";
     await user.click(screen.getByText(label));
     const servers = JSON.parse(screen.getByLabelText(label).textContent ?? "");

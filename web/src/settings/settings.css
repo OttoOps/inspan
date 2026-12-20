@@ -32,7 +32,7 @@
   content: ""; position: absolute; inset: 2px auto 2px -9px; border-left: 3px solid var(--accent);
 }
 .settings-dlg .conf-field:focus-within > .conf-label :is(label, .conf-name) { color: var(--accent); }
-.settings-dlg .conf-title:focus, .settings-dlg :is(.wf-sub, .conf-group, .tl-group, .ti-source, .ts-key) > :is(h3,h4):focus {
+.settings-dlg .conf-title:focus, .settings-dlg :is(.wf-sub, .tl-group, .ti-source, .ts-key) > :is(h3,h4):focus {
   color: var(--accent); outline: 2px solid var(--accent); outline-offset: 3px;
 }
 .settings-dlg .conf-summary [role="heading"]:focus { outline: 0; }
@@ -79,7 +79,6 @@
 .conf-body:empty { display: none; }
 .conf-body { display: grid; gap: var(--sp-lg); min-width: 0; }
 .conf-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); gap: var(--sp-lg); align-items: start; min-width: 0; }
-.conf-group { display: grid; gap: var(--sp-md); padding-top: var(--sp-md); border-top: 1px solid var(--border); min-width: 0; }
 .conf-field { display: grid; gap: var(--sp-xs); align-content: start; min-width: 0; }
 .conf-label { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 20px; }
 .conf-label label, .conf-name { font-size: 14px; line-height: 20px; font-weight: 600; }
@@ -95,7 +94,6 @@
 .conf-input input[type="number"]:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: var(--accent); }
 .conf-unit { flex: none; }
 .conf-input > .conf-choice, .conf-input > .conf-checks { flex: 1 1 auto; }
-.conf-input.pref-appearance { justify-content: flex-end; }
 .conf-choice { display: grid; gap: var(--sp-xs); min-width: 0; }
 .conf-field textarea { resize: vertical; min-height: 72px; font-family: var(--mono); font-size: 12px; line-height: 18px; }
 .conf-field textarea.conf-json { min-height: 200px; }
@@ -161,9 +159,6 @@ details[open] > .conf-summary [role="heading"] { color: var(--accent); }
 .conf-rows [data-kind="toggle"] .conf-input { align-self: start; }
 .conf-rows [data-kind="number"] .conf-input { max-width: 204px; }
 .conf-rows [data-kind="number"] .conf-unit { min-width: 68px; }
-.conf-group:has(> .conf-rows) { gap: var(--sp-sm); padding-top: 0; border: none; }
-.conf-panel .conf-group:has(> .conf-rows) > h4 { font-size: 16px; }
-#conf-panel-launches .conf-body { border-top: 1px solid var(--border); padding-top: var(--sp-md); }
 @container (min-width: 540px) {
   .conf-rows > .conf-field { grid-template-columns: minmax(0, 1fr) min(43%, 312px); gap: var(--sp-xs) var(--sp-xl); }
   .conf-rows > .conf-field[data-kind="toggle"] { grid-template-columns: minmax(0, 1fr) 72px; }
@@ -173,13 +168,10 @@ details[open] > .conf-summary [role="heading"] { color: var(--accent); }
   .conf-rows > .conf-field:has(.conf-details) .conf-input { align-self: start; }
 }
 @container (max-width: 539px) {
-  .conf-input.pref-appearance { justify-content: flex-start; }
   .conf-rows [data-kind="toggle"] .conf-input { padding-top: 2px; }
 }
 .conf-pools-top { display: grid; align-items: center; gap: var(--sp-xs); min-width: 0; }
 .conf-pools-top .conf-jumps { margin-bottom: 0; }
-.conf-pool { min-width: 0; border-block: 1px solid var(--border); }
-.conf-pool + .conf-pool { margin-top: calc(-1 * var(--sp-lg)); border-top: none; }
 .conf-pool + .conf-add { border-top: none; padding-top: 0; }
 .conf-pool-editor { display: grid; gap: var(--sp-lg); padding: 0 var(--sp-xs) var(--sp-xl); min-width: 0; }
 .conf-pool-editor > .conf-pool-head { justify-content: flex-end; margin-bottom: calc(-1 * var(--sp-sm)); }
@@ -232,19 +224,21 @@ details[open] > .conf-summary [role="heading"] { color: var(--accent); }
   .conf-details summary { padding-top: var(--sp-md); }
 }
 
-.conf-body > .conf-rows, .conf-group > .conf-rows, .conf-fold {
+.conf-body > .conf-rows, .conf-inset {
   border-radius: 10px; border: 1px solid var(--border); padding: 8px 16px;
   background: var(--surface); min-width: 0;
 }
-.conf-fold { padding-block: 0; }
-.conf-fold:has(+ .conf-fold) { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
-.conf-fold + .conf-fold {
-  margin-top: calc(-1 * var(--sp-lg)); border-top: 0;
+.conf-inset { padding-block: 0; }
+.conf-inset:not(.md-targets):has(+ .conf-inset) { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.conf-body > .conf-inset + .conf-inset { margin-top: calc(-1 * var(--sp-lg)); }
+.conf-inset:not(.md-targets) + .conf-inset {
+  border-top: 0;
   border-top-left-radius: 0; border-top-right-radius: 0;
 }
-.conf-fold .conf-summary { padding: 12px 0; min-height: 58px; }
-.conf-fold .conf-summary-value { font-size: 14px; line-height: 20px; color: var(--fg-2); }
-.conf-fold .conf-flag { margin: 0; }
+.conf-inset .conf-summary { padding: 12px 0; min-height: 58px; }
+.conf-inset .conf-summary-value { font-size: 14px; line-height: 20px; }
+.conf-fold .conf-summary-value { color: var(--fg-2); }
+.conf-inset .conf-flag { margin: 0; }
 .conf-fold-body {
   display: grid; gap: 12px; padding: 12px 0 14px; min-width: 0;
   border-top: 1px solid var(--border);
@@ -254,6 +248,8 @@ details[open] > .conf-summary [role="heading"] { color: var(--accent); }
 .conf-rows > .conf-field > .meta { font-size: 14px; line-height: 20px; }
 .conf-rows .conf-label .linkish { font-size: 13px; min-width: 44px; }
 .conf-choices { width: 100%; min-width: 0; }
+.conf-choices > .seg { width: 100%; }
+.conf-choices .seg-opt .ico { flex-shrink: 0; }
 .conf-choices .seg-legend { position: absolute; clip-path: inset(50%); height: 1px; width: 1px; overflow: hidden; }
 .conf-choices .seg-row { background: var(--bg); border-color: var(--border); border-radius: 9px; padding: 3px; }
 .conf-choices .seg-opt {
@@ -265,9 +261,9 @@ details[open] > .conf-summary [role="heading"] { color: var(--accent); }
   color: var(--accent); background: var(--accent-soft); border-color: var(--accent); font-weight: 650;
 }
 @container (max-width: 539px) {
-  .conf-body > .conf-rows, .conf-group > .conf-rows, .conf-fold { padding-inline: 12px; }
-  .conf-fold .conf-summary { row-gap: 2px; }
-  .conf-fold .conf-summary-name [role="heading"], .conf-rows > .conf-field > .conf-label :is(label, .conf-name) {
+  .conf-body > .conf-rows, .conf-inset { padding-inline: 12px; }
+  .conf-inset .conf-summary { row-gap: 2px; }
+  .conf-inset .conf-summary-name [role="heading"], .conf-rows > .conf-field > .conf-label :is(label, .conf-name) {
     font-size: 16px; line-height: 22px; font-weight: 550;
   }
   .conf-choices .seg-opt { min-height: 40px; }

@@ -30,7 +30,7 @@ const SCOPES: Partial<Record<Section, string>> = {
   overview: "",
   launches: "Shared launch defaults",
   workflow: "Shared workflow and repository overrides",
-  browser: "Only this browser",
+  browser: "Personal appearance and layout",
   themes: "Shared appearance",
 };
 
@@ -67,7 +67,8 @@ export function SettingsDialog() {
     setModelEdits((old) => ({ ...old, [slot]: { dirty, busy } }));
   }, []);
   const onSlotState = useCallback((dirty: boolean, busy: boolean) => setSlotEdits({ dirty, busy }), []);
-  const modelDirty = Object.values(modelEdits).some((edit) => edit.dirty);
+  const [overrideDirty, setOverrideDirty] = useState(false);
+  const modelDirty = overrideDirty || Object.values(modelEdits).some((edit) => edit.dirty);
   const savingModel = Object.values(modelEdits).some((edit) => edit.busy);
   const wfDirty = useRef(false);
   const wfBusyRef = useRef(false);
@@ -507,7 +508,7 @@ export function SettingsDialog() {
                 )}
                 {sec === "launches" ? (
                   <>
-                    <p className="meta">Save each model separately. New choices apply on the next launch or question.</p>
+                    <p className="meta">Save each model separately. Defaults apply to everyone’s next launch or question.</p>
                     <div id="settings-pickers" ref={hostFor(pickerHome)} />
                   </>
                 ) : null}
@@ -516,7 +517,7 @@ export function SettingsDialog() {
                 {sec === "themes" ? themesPanel(tab === "themes") : null}
                 {sec === "typesafe" && sec === tab ? (
                   <>
-                    <p className="meta">TypeSafe answers questions without starting a thread. Each question’s content leaves this machine and may incur charges.</p>
+                    <p className="meta">Each question’s content leaves this machine and may incur charges.</p>
                     <TypesafeKey active={open} held={askHeld} revision={m.revision} onSaving={() => m.askSaving("Saving the TypeSafe key.")} onSaved={() => m.askSaved()} />
                   </>
                 ) : null}
@@ -624,6 +625,7 @@ export function SettingsDialog() {
                 opened={opens}
                 askHeld={askHeld}
                 onEditState={onEditState}
+                onOverrideChange={setOverrideDirty}
                 onAskSaving={() => m.askSaving()}
                 onAskSaved={() => m.askSaved()}
                 keep={open}

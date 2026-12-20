@@ -34,11 +34,10 @@ export function SettingsSectionMenu({ tab, counts, modified, onSelect }: Props) 
   return (
     <select id="settings-section" aria-label="Settings section" value={tab} onChange={(e) => onSelect(e.target.value as Section)}>
       {CONF_GROUPS.map((group) => {
-        const choices = group.sections.map(([sec]) => (
-          <option key={sec} value={sec}>
-            {sec !== tab && flag(sec) ? `${PANEL_TITLES[sec]} (${flag(sec)})` : PANEL_TITLES[sec]}
-          </option>
-        ));
+        const choices = group.sections.map(([sec]) => {
+          const state = sec === tab ? "" : flag(sec);
+          return <option key={sec} value={sec}>{PANEL_TITLES[sec]}{state && ` (${state})`}</option>;
+        });
         return group.label ? <optgroup key={group.label} label={group.label}>{choices}</optgroup> : choices;
       })}
     </select>

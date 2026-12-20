@@ -18,10 +18,10 @@ export const WF_TITLES: Record<WorkflowSlot, string> = {
 };
 
 export const WF_HELP: Record<WorkflowSlot, string> = {
-  review: "Choose the skill, model and arguments for PR reviews.",
+  review: "Set the review skill, model and arguments.",
   reviewer: "Choose a model, a pool or a list of reviewers in fallback order.",
   reviewArgs: "Set options for the saved review skill. Changing the skill removes these arguments.",
-  passes: "Run skills on finished work and text before publishing.",
+  passes: "Run skills before publishing work or text.",
   credentials: "Run a renewal skill when a command fails.",
   delivery: "Merge, tag or deploy a pull request.",
 };

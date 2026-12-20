@@ -1101,7 +1101,7 @@ export function WorkflowSlots({
     <div className="wf-box" id="settings-workflow" ref={root}>
       <div className="wf-intro">
         <p className="wf-meta">
-          Save each section separately. Roles use the changes the next time they check their settings.
+          Save each section separately. Changes apply when roles next check their settings.
         </p>
         {d && (
           <button type="button" className="linkish" onClick={() => {

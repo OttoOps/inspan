@@ -6,8 +6,6 @@
 .wf-intro .linkish { flex: none; margin-left: auto; font-size: 13px; }
 .wf-path { padding-top: var(--sp-lg); font-size: 12px; }
 .wf-box > .wf-msg:not(:empty) { padding-bottom: var(--sp-md); }
-.wf-sec { border-top: 1px solid var(--border); min-width: 0; }
-.wf-sec:last-of-type { border-bottom: 1px solid var(--border); }
 .wf-cur { font-size: 13px; line-height: 18px; color: var(--fg-2); overflow-wrap: anywhere; }
 .wf-editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-sm); padding: 0 var(--sp-xs) var(--sp-xl); }
 .wf-editor .conf-details > p { margin-top: var(--sp-sm); }

@@ -30,8 +30,8 @@ function Fold({ m, it }: { m: ConfModel; it: Extract<Item, { t: "fold" }> }) {
   const changed = fields.some(({ spec, key }) => m.bad.has(key) || (spec &&
     !sameJson(getAt(m.base ?? undefined, spec.path), getAt(m.draft ?? undefined, spec.path))));
   return (
-    <details className="conf-fold" open={it.expanded}>
-      <SectionSummary id={id} title={it.head} description="">
+    <details className="conf-fold conf-inset" open={it.expanded}>
+      <SectionSummary id={it.anchor ?? id} title={it.head}>
         {invalid ? <span className="conf-flag">Needs attention</span> : <bdi>{it.summary}</bdi>}
         {changed && <span className="conf-edited">Unsaved</span>}
       </SectionSummary>
@@ -72,13 +72,6 @@ function ItemView({ m, it }: { m: ConfModel; it: Item }) {
       );
     case "fold":
       return <Fold it={it} m={m} />;
-    case "group":
-      return (
-        <div className="conf-group">
-          {it.head === undefined ? null : <h4 tabIndex={-1}>{it.head}</h4>}
-          <Items m={m} items={it.items} />
-        </div>
-      );
     case "named":
       return (
         <div className="conf-field">

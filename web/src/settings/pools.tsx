@@ -19,7 +19,7 @@ export function PoolsHead({ m, hasPools }: { m: ConfModel; hasPools: boolean }) 
   return (
     <div className="conf-pools-top">
       <p className="meta">A pool routes launches between instances. Choose a shared model or set one for each member.</p>
-      {hasPools && <SectionLinks label="Pool controls" links={[["New pool", "#conf-pool-name"], ["Instance reserves", ".conf-group h4"]]} />}
+      {hasPools && <SectionLinks label="Pool controls" links={[["New pool", "#conf-pool-name"], ["Instance reserves", "#conf-reserves"]]} />}
       <div className="conf-pool-head">
         <Live m={m} name={null} index={null} />
         <button className="pbtn quiet" type="button" data-conf="op:pools:refresh" onClick={() => void m.refreshPoolStates()}>
@@ -62,7 +62,7 @@ export function PoolCard({ m, name, used, renaming, children }: { m: ConfModel; 
     if (fold.current && (problem || changed || renaming)) fold.current.open = true;
   }, [problem, changed, renaming]);
   return (
-    <section className="conf-pool" aria-labelledby={id}>
+    <section className="conf-pool conf-inset" aria-labelledby={id}>
       <details ref={fold}>
         <SectionSummary id={id} title={name} description={description}>
           {problem && <span className="conf-err">Needs attention</span>}

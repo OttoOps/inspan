@@ -104,8 +104,7 @@ export type Item =
   | { t: "slot"; uid: string; keys: string[] }
   | { t: "meta"; text: string; part?: string; link?: { label: string; field: string } }
   | { t: "grid"; items: Item[] }
-  | { t: "group"; head?: string; items: Item[] }
-  | { t: "fold"; head: string; summary: string; items: Item[]; expanded?: boolean }
+  | { t: "fold"; head: string; summary: string; items: Item[]; expanded?: boolean; anchor?: string }
   | { t: "named"; label: string; items: Item[] }
   | { t: "details"; label: string; effective: () => Json | undefined }
   | { t: "poolsHead"; hasPools: boolean }
@@ -158,10 +157,6 @@ function amount(value: Json | undefined, unit: string, other = unit): string {
 function together(...values: string[]): string {
   return values.filter(Boolean).join(" · ");
 }
-const group = (head: string | undefined, ...items: (Item | Item[] | null)[]): Item => {
-  const flat = items.flat().filter((x): x is Item => x !== null);
-  return head === undefined ? { t: "group", items: flat } : { t: "group", head, items: flat };
-};
 
 function permissionHelp(mode: Json | undefined): string {
   switch (mode) {
@@ -193,7 +188,7 @@ function launches(m: ConfModel): Item[] {
     grid(
       select(sec, ["board", "runtimeMode"], {
         label: "Launch permissions",
-        help: `For new Ticket and Ask threads. ${permissionHelp(m.shown(["board", "runtimeMode"]))} Change the mode, then use Save settings.`,
+        help: `For new Ticket and Ask threads. ${permissionHelp(m.shown(["board", "runtimeMode"]))} Use Save settings for permissions.`,
         options: [
           ["full-access", "Full access"],
           ["auto", "Auto"],
@@ -580,12 +575,13 @@ function runtime(m: ConfModel): Item[] {
   ];
 }
 
-function upstreams(): Item[] {
+function upstreams(m: ConfModel): Item[] {
   const sec = "upstreams";
   return [
-    lines(sec, ["deny"], { label: "Denied T3 tools", help: "One tool per line. Scripts can't call these. A change applies as soon as you save." }),
-    group(
-      undefined,
+    grid(lines(sec, ["deny"], { label: "Denied T3 tools", help: "Scripts can’t call these tools after you save. Enter one per line." })),
+    fold(
+      "MCP servers",
+      together(amount(count(m.shown(["upstreams"])), "upstream", "upstreams"), "JSON · Needs restart"),
       jsonField(sec, ["upstreams"], {
         label: "Upstreams (JSON)",
         restart: true,
@@ -629,62 +625,70 @@ function decisions(m: ConfModel): Item[] {
   const hosted = followedProvider(m.draft ?? undefined) === "typesafe";
   const provider = getAt(m.draft ?? undefined, ["decisions", "provider"]);
   const selected = provider ?? (hosted ? "typesafe" : "off");
+  const features = [["activity", "Activity"], ["replies", "Replies"], ["ask", "Ask"], ["launch", "Launch"]] as const;
+  const enabled = features.filter(([key]) => m.shown([sec, key]) === true).map(([, name]) => name);
+  const available = selected === "unridden" || (selected === "typesafe" && hosted);
+  const summary = enabled.length
+    ? together(enabled.join(", "), available ? "" : "Inactive")
+    : "Activity, replies, Ask and Launch · All off";
   const hint: Item = selected === "unridden"
-    ? { t: "meta", part: "local", text: "Install a model on the Inspan host to use Local. If it’s unavailable, the board uses its own rules." }
+    ? { t: "meta", part: "local", text: "Local uses a model on the Inspan host. If unavailable, the board uses its own rules." }
     : selected === "typesafe"
       ? {
           t: "meta",
-          text: hosted ? "Hosted sends questions to TypeSafe and can incur charges." : "TypeSafe is off. Enable it and set an API key to use Hosted.",
+          text: hosted ? "Hosted requires a TypeSafe API key." : "TypeSafe is off. Enable it and set an API key to use Hosted.",
           link: { label: "TypeSafe settings", field: "typesafe.enabled" },
         }
       : meta(provider === "off"
-          ? "The board uses its own rules, even if agents can use TypeSafe. The switches below take effect when you choose a provider."
-          : "TypeSafe is off, so the board uses its own rules. Enabling TypeSafe will activate any features you turn on below.");
+          ? "The board uses its own rules. These features stay inactive until you choose a provider."
+          : "TypeSafe is off. Enabling it will activate the features selected below.");
+  const featuresPanel = fold(
+    "What the model can do",
+    summary,
+    grid(
+      toggle(sec, ["decisions", "activity"], {
+        label: "Label current activity",
+        preset: false,
+        help: "Label progress and infer why work is waiting. Hosted can charge for past notes on closed tickets, model changes and repeat checks.",
+        more: {
+          label: "What gets sent and billed",
+          text: "Activity and Issues in progress use these labels. For an unexplained wait, only the words of the open wait are sent. Glance marks the answer as inferred. Hosted can bill for each eligible note without a saved decision for the selected model version and rubric, and once per open wait after each restart or settings change.",
+        },
+      }),
+      toggle(sec, ["decisions", "replies"], {
+        label: "Check ambiguous card replies",
+        preset: false,
+        help: "Distinguish questions, comments and decisions before acting on a reply. Hosted bills each check.",
+        more: {
+          label: "When the board checks a reply",
+          text: "The provider gets the short question, button choices and reply, with redactions. Buttons, Discuss and explicit hold or merge words on ticket cards skip the check. If disabled, slow or unsuccessful, the board uses its own rules after at most about a second.",
+        },
+      }),
+      toggle(sec, ["decisions", "ask"], {
+        label: "Answer common Ask questions on the board",
+        preset: false,
+        help: "Answer questions about tasks, checks and capacity. Only the question goes to the provider. Other requests and unclear answers start a thread.",
+      }),
+      toggle(sec, ["decisions", "launch"], {
+        label: "Suggest Launch projects",
+        preset: false,
+        help: "Confirm a suggested project for a single issue number. Hosted may bill once per qualifying launch.",
+      }),
+    ),
+  );
+  featuresPanel.expanded = available || undefined;
   return [
     slot(sec, [["decisions"]]),
-    meta("Choose which questions a model can answer without starting a thread."),
     grid(
       select(sec, ["decisions", "provider"], {
         label: "Provider",
         preset: null,
         options: [[null, `Follow TypeSafe (now ${hosted ? "Hosted" : "Off"})`], ...DECISION_PROVIDERS],
-        help: "Hosted sends text to TypeSafe and may bill for saved notes and repeat checks. Local runs on the Inspan host, never sends the TypeSafe key and never falls back to TypeSafe.",
+        help: "Hosted sends text to TypeSafe and can bill for saved notes and repeat checks. Local never sends the API key and never falls back to TypeSafe.",
       }),
     ),
     hint,
-    group(
-      "What the model can do",
-      grid(
-        toggle(sec, ["decisions", "activity"], {
-          label: "Label current activity",
-          preset: false,
-          help: "Label progress notes, including saved notes on closed tickets, and infer why work is waiting. Hosted can charge for past notes, model changes and repeated checks of open waits.",
-          more: {
-            label: "What gets sent and billed",
-            text: "Activity and Issues in progress use these labels. For an unexplained wait, only the words of the open wait are sent. Glance marks the answer as inferred. Hosted can bill for each eligible note without a saved decision for the selected model version and rubric, and once per open wait after each restart or settings change.",
-          },
-        }),
-        toggle(sec, ["decisions", "replies"], {
-          label: "Check ambiguous card replies",
-          preset: false,
-          help: "Check whether a typed reply asks, comments or decides before answering a card or relaunching a ticket. Hosted bills each check.",
-          more: {
-            label: "When the board checks a reply",
-            text: "The provider gets the short question, button choices and reply, with redactions. Buttons, Discuss and explicit hold or merge words on ticket cards skip the check. If disabled, slow or unsuccessful, the board uses its own rules after at most about a second.",
-          },
-        }),
-        toggle(sec, ["decisions", "ask"], {
-          label: "Answer common Ask questions on the board",
-          preset: false,
-          help: "Answer questions about pending tasks, failing checks and capacity from board data. Only the question goes to the provider. Other requests and unclear answers still start a thread.",
-        }),
-        toggle(sec, ["decisions", "launch"], {
-          label: "Suggest Launch projects",
-          preset: false,
-          help: "Suggest a project for you to confirm when a Launch line names one issue number. Hosted may bill once per qualifying launch. When off, the thread handles it.",
-        }),
-      ),
-    ),
+    featuresPanel,
   ];
 }
 
@@ -692,14 +696,12 @@ function typesafe(m: ConfModel): Item[] {
   const sec = "typesafe";
   const at = (key: string) => ["typesafe", key];
   const region = TYPESAFE_REGIONS.find(([url]) => url === m.shown(at("baseUrl")))?.[1];
+  const model = m.shown(at("model"));
   const duplicates = count(m.shown(at("reviewDuplicates")));
   return [
     slot(sec, [["typesafe"]]),
-    group(
-      "Access",
-      grid(
-        toggle(sec, at("enabled"), { label: "Enabled", preset: false, help: "Allow Inspan to send questions to TypeSafe. When off, nothing is sent." }),
-      ),
+    grid(
+      toggle(sec, at("enabled"), { label: "Enabled", preset: false, help: "Allow Inspan to send questions to TypeSafe." }),
     ),
     fold(
       "Agent access & review findings",
@@ -711,7 +713,7 @@ function typesafe(m: ConfModel): Item[] {
     ),
     fold(
       "Model and requests",
-      together(region ?? "", amount(m.shown(at("timeoutSecs")), "s timeout")),
+      together(typeof model === "string" ? model : "", region ?? "", amount(m.shown(at("timeoutSecs")), "s timeout")),
       grid(
         text(sec, at("model"), { label: "Model", placeholder: "jev-1.16.0", help: "Pin a version with an ID like jev-1.16.0, or follow updates with an alias like jev-latest." }),
         select(sec, at("baseUrl"), { label: "Region", options: TYPESAFE_REGIONS, help: "US-only processing costs 1.1 times the normal rate." }),
@@ -782,17 +784,27 @@ function instances(m: ConfModel): Item {
   const sec = "pools";
   const all = getAt(m.draft ?? undefined, ["instances"]);
   const head = [
-    meta("Keep a percentage of each instance’s usage for direct work. Pool members inherit this reserve unless you set their own."),
+    meta("Keep part of each instance’s usage for direct work. Members inherit this reserve unless you set their own."),
     slot(sec, [["instances"]]),
   ];
   const ids = instanceIds(m);
-  if (all !== undefined && !isObj(all)) return group("Instance reserves", head, meta("instances is not an object. Fix it under All keys (JSON)."));
-  if (!ids.length) return group("Instance reserves", head, meta("No instances yet. The instances T3 lists show here."));
+  const title = "Instance reserves";
+  const anchor = "conf-reserves";
+  const invalid = all !== undefined && !isObj(all);
+  if (invalid || !ids.length) {
+    const message = invalid ? "Fix instances under All keys (JSON)." : "Instances appear here when T3 lists them.";
+    return { ...fold(title, invalid ? "Check configuration" : "No instances yet", head, meta(message)), anchor };
+  }
   const hint = sharedNamesHint(m);
-  return group(
-    "Instance reserves",
+  const reserved = ids.filter((id) => {
+    const n = getAt(all, [id, "reserve"]);
+    return typeof n === "number" && n > 0;
+  });
+  const panel = fold(
+    title,
+    reserved.length ? `${reserved.length} of ${ids.length} instances with reserves` : "No capacity set aside",
     head,
-    hint ? meta(hint, "shared-names") : null,
+    hint ? [meta(hint, "shared-names")] : [],
     grid(
       ...ids.map((id) => {
         const label = m.instanceName(id);
@@ -804,6 +816,8 @@ function instances(m: ConfModel): Item {
       }),
     ),
   );
+  panel.anchor = anchor;
+  return panel;
 }
 
 function member(m: ConfModel, name: string, pool: JsonObj, value: Json, i: number): Item[] {
@@ -991,7 +1005,7 @@ export function buildSection(m: ConfModel, sec: Section): Item[] {
     case "runtime":
       return runtime(m);
     case "upstreams":
-      return upstreams();
+      return upstreams(m);
     case "decisions":
       return decisions(m);
     case "typesafe":
@@ -1013,7 +1027,7 @@ export function collectFields(sec: Section, items: readonly Item[]): SectionFiel
       if (it.t === "field") out.push({ key: it.f.key, sec, uid: it.f.uid, slot: false, spec: it.f, group });
       else if (it.t === "slot") for (const key of it.keys) out.push({ key, sec, uid: it.uid, slot: true });
       else if (it.t === "grid") walk(it.items, group);
-      else if (it.t === "group" || it.t === "fold") walk(it.items, it.head ?? group);
+      else if (it.t === "fold") walk(it.items, it.head);
       else if (it.t === "named") walk(it.items, it.label);
       else if (it.t === "pool") walk(it.items, it.name);
       else if (it.t === "members") for (const x of it.list) walk(x.items, `${it.name} · Member ${x.index + 1}`);
