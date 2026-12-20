@@ -1,5 +1,30 @@
 # Local model install checks
 
+## Glimmer and Unridden 0.6.1
+
+On 2026-12-19, the Linux installer selected CUDA 13 and NVFP4 for Muse
+Glimmer 1.5 30B on an RTX 5090. The test started with a clean install
+directory and a preloaded download cache. It verified all 17,071,940,487
+bytes, provisioned Python and activated the expected weights. The installed
+worker manifest matched the published archive.
+
+The CPU worker ran six prepared activity decisions on UD-Q4_K_XL. The
+first call and the call after invalidation reused zero tokens. Each of
+the other four reused 492. Repeated notes kept identical logits, prompt
+hashes and answers across intervening notes and cache invalidation.
+
+All four worker archives matched GitHub's published sizes, digests and
+the release checksums. Each advertised `rubric-prefix-v1` and the same
+llama.cpp v1.2.0 revision. A vocabulary-only check using the CUDA 13
+libraries and NVFP4 model matched 2,189 reference cases with a 64 MiB
+stack. A long input failed with the default 8 MiB stack on Linux.
+
+These checks cover the CPU decision path, CUDA installation and tokenizer.
+Full inference on the released CUDA and Metal workers remains unmeasured.
+Glimmer's 18 GiB Metal allowance is provisional.
+
+## Gemma and Unridden 0.5.0
+
 These checks record clean installs of **Local (Unridden)** on an RTX 5090 Linux
 desktop and an M4 Pro MacBook Pro. Each run started with an empty `unridden`
 folder, installed Gemma 4 E4B and Gemma 4 26B-A4B, timed the worker's first and

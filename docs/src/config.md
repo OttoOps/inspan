@@ -1865,8 +1865,9 @@ models:
 |---|---|---|---|
 | Gemma 4 E4B (`e4b`) | about 5.13 GB | Apache-2.0 | The smaller, faster option. On Linux, an NVIDIA GPU or, slowly, the CPU. On a Mac, the Apple GPU with about 6 GiB of memory left free |
 | Gemma 4 26B-A4B (`26b-a4b`) | about 17 GB | Apache-2.0 | The more accurate option. On Linux, about 18 GiB of free GPU memory or, slowly, the CPU. On a Mac, the Apple GPU with about 18 GiB of memory left free |
+| Muse Glimmer 1.5 30B (`glimmer-1.5-30b`) | 16.36 GB NVFP4 or 15.69 GB UD-Q4_K_XL | Apache-2.0 | NVFP4 on a supported Blackwell GPU. UD-Q4_K_XL on other supported GPUs, Apple Silicon or CPU |
 
-The first install also fetches the runtime, which is Unridden 0.5.0's source,
+The first install also fetches the runtime, which is Unridden 0.6.1's source,
 `uv` 0.13.13, CPython 3.12, the API's Python dependencies and the Unridden
 worker for this machine. Unridden publishes its worker for two platforms, and
 inspan installs on either:
@@ -1875,9 +1876,9 @@ inspan installs on either:
   Inspan picks the `cuda13` worker with NVIDIA driver 580.65 or newer,
   `cuda12` with 525.60 or newer, and `cpu` otherwise, or when the GPU is one
   the CUDA workers weren't built for (compute capability 8.0, 8.6, 8.9, 9.0
-  and 12.0 are). The largest worker is about 790 MB.
+  and 12.0 are). The largest worker is about 849 MB.
 - **macOS on Apple Silicon** (`macos-arm64`), with macOS 14 or newer. Inspan
-  picks the `metal` worker, about 3.8 MB, and the `aarch64-apple-darwin`
+  picks the `metal` worker, about 5.6 MB, and the `aarch64-apple-darwin`
   build of `uv`. It runs no `nvidia-smi` and needs no OpenMP there. An Intel
   Mac is refused, and so is an x86-64 inspan running under Rosetta on an
   Apple Silicon Mac: install the `aarch64-apple-darwin` build of inspan
@@ -1889,16 +1890,16 @@ device can run. Under the CUDA worker, that device is the GPU
 `decisions.unridden.device` names, or the first one `nvidia-smi` lists for
 `auto`, as long as the worker was built for it. Under the `metal` worker it is
 the Apple GPU, and in every other case it is the CPU. NVFP4 needs a GPU with
-compute capability 10.0 or newer under the CUDA worker, so a Blackwell GPU
-picks it, and any other machine, or `device: "cpu"`, picks UD-Q4_K_XL. The
+compute capability 10.0 or newer under the CUDA worker. The pinned workers
+include 12.0 (RTX 50 series) and omit 10.0. A 10.0 device therefore gets the
+CPU worker. Glimmer uses UD-Q4_K_XL there and with `device: "cpu"`. The
 Settings quant picker installs another quant the device runs, and an installed
 quant stays when you install the model again. Inspan refuses a quant the device
 can't run before it downloads anything, again before the new files replace the
 installed quant, when you make the model active, and when it starts the worker.
 The last two checks use the device of the installed worker.
 [ADR 0086](https://github.com/OttoOps/inspan/blob/main/docs/adr/0086-select-an-unridden-quant-by-the-workers-hardware.md)
-records how inspan picks a quant. The models above each have one quant,
-UD-Q4_K_XL.
+records how inspan picks a quant. Both Gemma models use UD-Q4_K_XL.
 
 On any other machine inspan refuses the install and says why before it
 downloads anything, and it uses no hosted model in its place. It also checks
@@ -1909,15 +1910,15 @@ write, which leaves out purgeable space, so emptying the Trash or freeing
 purgeable space can make room.
 
 On a Mac the model runs in the memory it shares with macOS and your apps.
-Unridden measured how much each model takes on an M4 Pro, with the GPU at
+Unridden measured how much the two Gemma models take on an M4 Pro, with the GPU at
 the default 2048-token context: leave about 6 GiB free for E4B and about
 18 GiB for 26B-A4B. Inspan keeps 8 GiB more for macOS and your apps, so it
 installs E4B on a Mac with at least 14 GiB of memory and 26B-A4B on one with
-at least 26 GiB. Settings shows each model's figure beside the Mac's memory,
+at least 26 GiB. Glimmer uses the same 26 GiB threshold as 26B-A4B.
+Its 18 GiB allowance is an estimate pending a Metal measurement.
+Settings shows each model's figure beside the Mac's memory,
 and on a Mac short of memory it disables the model that won't fit and names
-the one that does: a 24 GB Mac gets E4B. Each figure is an estimate from one
-machine, not a tested minimum, and close other large apps while the worker
-runs if the Mac starts to swap. A larger `contextTokens` needs more memory
+the one that does: a 24 GB Mac gets E4B. Close other large apps if the Mac starts to swap. A larger `contextTokens` needs more memory
 than these figures, and inspan doesn't check it on a Mac.
 
 - **Pinned and verified.** Each download has a URL, size and sha256 built
@@ -1927,15 +1928,13 @@ than these figures, and inspan doesn't check it on a Mac.
 - **Reuse and retry.** A repeated install fetches nothing. An interrupted
   download keeps what arrived, and a retry resumes it. A cancelled or failed
   install leaves the last working runtime and models in place.
-- **Upgrades.** A new inspan can pin a newer Unridden, as the move from
-  0.4.0 to 0.5.0 did. A runtime built from older pins no longer counts as
-  installed, so Local answers `unavailable` until **Repair runtime** in
+- **Upgrades.** This release moves Unridden from 0.5.0 to 0.6.1. A runtime
+  built from older pins no longer counts as installed, so Local answers `unavailable` until **Repair runtime** in
   Settings, or any install, builds the new one. The model files stay when
   their pins don't change.
-- **Both models.** Both can be installed at once. The first one installed is
-  the active one, and installing the other never changes that while the active
-  one is usable. `PUT /api/settings/unridden/active` switches it. If the
-  active model's file is gone, changed or behind a newer pin, no model is
+- **Active model.** You can install all three models. The first becomes
+  active. Installing another keeps the current selection while it is usable.
+  `PUT /api/settings/unridden/active` switches it. If the active model's file is gone, changed or behind a newer pin, no model is
   active, and the next one you install becomes active.
 - **Where.** Everything lives in the `unridden` folder of inspan's
   [state directory](#state), with an `install.json` that records
@@ -1962,8 +1961,8 @@ than these figures, and inspan doesn't check it on a Mac.
   link if you want one elsewhere: an install refuses otherwise.
 
 [Local model install checks](unridden-checks.md) has the measured install
-times, start times, latency and memory for both models on an RTX 5090 and an
-M4 Pro Mac.
+times, start times, latency and memory for both Gemma models on an RTX 5090 and an
+M4 Pro Mac. It also records the Glimmer release checks.
 [ADR 0076](https://github.com/OttoOps/inspan/blob/main/docs/adr/0076-install-unridden-from-pinned-digests-into-one-managed-folder.md)
 records how the install is pinned and laid out, and
 [ADR 0081](https://github.com/OttoOps/inspan/blob/main/docs/adr/0081-run-unridden-on-apple-silicon-macs-with-the-metal-worker.md)
@@ -1982,7 +1981,7 @@ Three board features ask it when `decisions.provider` is `"unridden"`:
 activity labeling (`decisions.activity`), reply checks (`decisions.replies`)
 and local Ask answers (`decisions.ask`).
 Activity labels are kept under the installed model's weights, so after a
-switch to the other model the board shows only the labels that model gave. A
+switch to another model the board shows only the labels that model gave. A
 reply check that arrives while the worker is still starting fails with
 `unavailable` at once, and the board answers that reply by its own rules.
 
@@ -2000,10 +1999,11 @@ reply check that arrives while the worker is still starting fails with
   so on a Mac keep `timeoutSecs` at its default of 30, or at least 20. Before the worker answers anything, inspan checks that it answers
   choice, score and yes-or-no questions without generating text, reads its
   limits, and asks it a fixed made-up question to confirm that the weights it
-  loaded match the installed model's pinned sha256. Both models report the
-  same model ID, `local-gemma-unridden-v1`, so the digest tells them apart,
-  and inspan checks it on every answer. A worker that exits on its own, fails
-  a check, or reports that its model backend stopped is stopped and stays
+  loaded match the installed model's pinned sha256. Both Gemma models report
+  `local-gemma-unridden-v1`. Glimmer reports `local-muse-glimmer-unridden-v1`.
+  Inspan checks the digest on every answer to distinguish models and quants.
+  A worker that exits on its own, fails a check, or reports that its model
+  backend stopped is stopped and stays
   down with its reason until you start it again. Unridden ends the backend
   when a question outlasts the worker's own timeout, which can be after the
   feature gave up, so after a timeout inspan watches the worker's health
@@ -2137,12 +2137,15 @@ the same v1 request, with the same option order and size limits.
 `decisions.unridden.preparedActivity` also allows a compatible worker to
 reuse the model prefix for the six activity options. This requires local
 decisions, activity labeling, a build linked with the Rust library, and a
-Glimmer worker advertising `rubric-prefix-v1`. Standard builds and the
-currently pinned bundles keep using v1. A worker that advertises this
-capability in its bundle but fails to confirm it during startup is rejected.
+Glimmer worker advertising `rubric-prefix-v1`. The standard Linux and Apple
+Silicon builds include this support. Set `decisions.unridden.preparedActivity`
+to `true` and start the installed Glimmer worker. Gemma, Ask, reply checks
+and workers without that capability use ordinary v1 decisions. A worker
+that advertises the capability but fails to confirm it at startup is rejected.
 
-The opt-in prompt puts the rubric before the redacted note, which can
-change probabilities. It keeps the normal abstention thresholds. Labels
+The opt-in prompt puts the rubric before the redacted note and asks
+Glimmer to distinguish work in progress from plans and completed work.
+This can change probabilities. It keeps the normal abstention thresholds. Labels
 are stored separately by layout and render day because the Glimmer template
 includes the date. When the day turns, Inspan relabels the recent notes once
 in the background, even if no new note arrives. A call that crosses midnight
@@ -2151,12 +2154,15 @@ The worker keeps one handle and drops it on replacement. A change to
 prepared mode takes effect on Start or when the next uncached activity
 note needs the worker. No hosted service is called.
 
-On Unix, build with `cargo build --locked --features unridden` to link
-the Rust library
-([ADR 0088](https://github.com/OttoOps/inspan/blob/main/docs/adr/0088-link-unridden-from-a-pinned-git-revision.md)). Cargo fetches the pinned release tag from the
-[Unridden repository](https://github.com/OttoOps/unridden). The feature
-does not install a model or change the worker bundle. Run
-`tests/support/check-unridden.sh` from the Inspan repository to exercise
+On Linux x86-64, Inspan raises the Glimmer child's soft stack limit to
+64 MiB if it is lower, up to the existing hard limit. A custom launcher
+that resets limits should restore that allowance before starting the
+worker. A smaller stack can interrupt tokenization on long inputs.
+
+On Unix, `cargo build --locked` links the Rust library by default
+([ADR 0089](https://github.com/OttoOps/inspan/blob/main/docs/adr/0089-ship-the-glimmer-worker-with-inspan.md)).
+Use `--no-default-features` to omit it. Building Inspan installs no model.
+Run `tests/support/check-unridden.sh` from the Inspan repository to exercise
 the linked provider with a synthetic CPU backend.
 
 For a smoke test with an existing compatible bundle, set
