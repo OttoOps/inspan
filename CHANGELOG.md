@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.117.0](https://github.com/OttoOps/inspan/compare/v0.116.0...v0.117.0) - 2026-12-20
+
+### Added
+
+- ship Unridden 0.6.1 and Glimmer (ADR 0089)
+- link prepared Unridden activity (ADR 0085)
+- compile fixed local rubrics per worker
+- open Glance initiative details in place
+
+### Fixed
+
+- check the selected GPU during activation
+- give Glimmer room to tokenize long inputs
+- distinguish active work in prepared labels
+- relabel prepared activity when the day turns
+- bind activity keys to native runtime
+
+### Other
+
+- clarify when Activity waits for the worker
+- record Glimmer setup and release checks
+- pin Unridden to the v0.6.0 release tag
+- point ADR 0088 at renumbered ADR 0087
+- renumber the rubric ADRs to 0087 and 0088
+- supersede the Unridden checkout step
+- renumber the rubric ADR to 0086
+- pin published Unridden Rust crate
+- pin the completed Unridden Rust port
+- show how to verify native prefix reuse
+- verify prepared activity without a socket
+- cover Glance initiative details end to end
+
 ## [0.116.0](https://github.com/OttoOps/inspan/compare/v0.115.0...v0.116.0) - 2026-12-20
 
 ### Added
