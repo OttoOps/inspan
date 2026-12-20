@@ -8,6 +8,7 @@ import "dockview-react/dist/styles/dockview.css";
 import "./workbench.css";
 
 const MIN_TRACKED_HEIGHT = 24;
+const KEEP_SCROLL = "[data-keep-scroll]";
 
 const SIGNAL: Record<Urgency, IconName> = { blocker: "blocker", gate: "gate", clear: "clear" };
 
@@ -52,9 +53,16 @@ export function PaneFrame({ spec, panel }: { spec: PaneSpec; panel: DockviewPane
   const headingId = `pane-${spec.id}-title`;
   const bodyId = `pane-${spec.id}-body`;
 
+  const innerKey = (el: HTMLElement) => `${spec.id}>${el.dataset.keepScroll}`;
+
   const restoreScroll = () => {
     const el = body.current;
-    if (el && el.scrollTop !== scrollTop.current) el.scrollTop = scrollTop.current;
+    if (!el) return;
+    if (el.scrollTop !== scrollTop.current) el.scrollTop = scrollTop.current;
+    for (const inner of el.querySelectorAll<HTMLElement>(KEEP_SCROLL)) {
+      const top = controller.scrollOf(innerKey(inner));
+      if (inner.scrollTop !== top) inner.scrollTop = top;
+    }
   };
 
   const settle = () => {
@@ -67,12 +75,20 @@ export function PaneFrame({ spec, panel }: { spec: PaneSpec; panel: DockviewPane
     });
   };
 
+  const tracked = (el: HTMLElement, was: number) =>
+    el.clientHeight >= MIN_TRACKED_HEIGHT && panel.isVisible && settling.current === 0 && !(el.scrollTop < was && el.scrollTop >= el.scrollHeight - el.clientHeight - 1);
+
   const trackScroll = (e: UIEvent<HTMLDivElement>) => {
     const el = e.currentTarget;
-    if (el.clientHeight < MIN_TRACKED_HEIGHT || !panel.isVisible || settling.current !== 0) return;
-    if (el.scrollTop < scrollTop.current && el.scrollTop >= el.scrollHeight - el.clientHeight - 1) return;
+    if (!tracked(el, scrollTop.current)) return;
     scrollTop.current = el.scrollTop;
     controller.keepScroll(spec.id, el.scrollTop);
+  };
+
+  const trackInner = (e: UIEvent<HTMLDivElement>) => {
+    const el = e.target;
+    if (!(el instanceof HTMLElement) || el === e.currentTarget || !el.matches(KEEP_SCROLL)) return;
+    if (tracked(el, controller.scrollOf(innerKey(el)))) controller.keepScroll(innerKey(el), el.scrollTop);
   };
 
   useLayoutEffect(() => {
@@ -149,7 +165,7 @@ export function PaneFrame({ spec, panel }: { spec: PaneSpec; panel: DockviewPane
           </button>
         </div>
       </header>
-      <div className="pane-body" id={bodyId} ref={body} hidden={folded !== null} onScroll={trackScroll}>
+      <div className="pane-body" id={bodyId} ref={body} hidden={folded !== null} onScroll={trackScroll} onScrollCapture={trackInner}>
         <Body />
       </div>
     </section>

@@ -46,6 +46,7 @@
 }
 
 .dockview-theme-inspan .dv-view-container > .dv-view:not(.visible) { visibility: hidden; }
+.dockview-theme-inspan .dv-groupview > .dv-tabs-and-actions-container { margin: var(--pane-inset) var(--pane-inset) 0; border-radius: var(--r-md); overflow: hidden; }
 
 .dockview-theme-inspan .dv-split-view-container > .dv-sash-container > .dv-sash::before {
   content: "";

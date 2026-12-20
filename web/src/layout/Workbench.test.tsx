@@ -462,6 +462,62 @@ describe("Edit Layout", () => {
     expect(pane("issues")).toBeInTheDocument();
   });
 
+  it("keeps Issues in progress and PRs in progress behind Initiatives in Glance, and Escape brings Initiatives back", async () => {
+    const user = userEvent.setup();
+    const { emit } = renderWorkbench({ editing: true });
+    await emit();
+    await user.selectOptions(screen.getByLabelText("Presets"), "Glance");
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    const tab = (name: string) => screen.getByRole("tab", { name });
+    expect(screen.getAllByRole("tab").map((t) => t.getAttribute("aria-label"))).toEqual(["Initiatives", "Issues in progress", "PRs in progress"]);
+    expect(tab("Initiatives")).toHaveAttribute("aria-selected", "true");
+    expect(document.querySelector('[data-pane="issues"]')).toBeNull();
+    expect(document.querySelector('[data-pane="prs"]')).toBeNull();
+    expect(pane("needs")).toBeInTheDocument();
+
+    await user.click(tab("Issues in progress"));
+    expect(pane("issues")).toBeInTheDocument();
+    expect(document.querySelector('[data-pane="initiatives"]')).toBeNull();
+    screen.getByLabelText("Search").focus();
+    await user.keyboard("{Escape}");
+    expect(pane("issues")).toBeInTheDocument();
+    within(pane("issues")).getByRole("button", { name: "Maximize Issues in progress" }).focus();
+    await user.keyboard("{Escape}");
+    expect(pane("initiatives")).toBeInTheDocument();
+    expect(document.querySelector('[data-pane="issues"]')).toBeNull();
+    expect(tab("Issues in progress")).toHaveFocus();
+    expect(tab("Initiatives")).toHaveAttribute("aria-selected", "true");
+    await user.keyboard("{Escape}");
+    expect(pane("initiatives")).toBeInTheDocument();
+    expect(tab("Issues in progress")).toHaveFocus();
+  });
+
+  it("adds the Glance tabs to a Glance layout saved before them, and keeps them off once taken off", async () => {
+    const user = userEvent.setup();
+    const first = renderWorkbench({ editing: true });
+    await user.selectOptions(screen.getByLabelText("Presets"), "Glance");
+    await user.click(toggles().getByRole("button", { name: "Issues in progress" }));
+    await user.click(toggles().getByRole("button", { name: "PRs in progress" }));
+    await waitFor(() => expect(vi.mocked(first.layouts.saveBucket).mock.lastCall?.[1]).toMatchObject({ preset: "glance", layout: { inspan: { rev: 2, hidden: ["issues", "prs"] } } }));
+    const chosen = vi.mocked(first.layouts.saveBucket).mock.lastCall?.[1].layout as { inspan: Record<string, unknown> };
+    first.unmount();
+    const stored = (layout: unknown) => ({ list: vi.fn(async () => boardLayouts({ buckets: [{ bucket: "desktop", active: "glance", layout: layout as never, updatedAt: null }] })) });
+
+    const kept = renderWorkbench({ layouts: stored(chosen) });
+    await kept.emit();
+    await waitFor(() => expect(document.querySelector(".bench")).toHaveAttribute("data-preset", "glance"));
+    expect(screen.queryAllByRole("tab")).toHaveLength(0);
+    expect(pane("initiatives")).toBeInTheDocument();
+    kept.unmount();
+
+    const { rev: _rev, ...legacy } = chosen.inspan;
+    const old = renderWorkbench({ layouts: stored({ ...chosen, inspan: legacy }) });
+    await old.emit();
+    await waitFor(() => expect(screen.getAllByRole("tab").map((t) => t.getAttribute("aria-label"))).toEqual(["Initiatives", "Issues in progress", "PRs in progress"]));
+    expect(screen.getByRole("tab", { name: "Initiatives" })).toHaveAttribute("aria-selected", "true");
+    expect(old.layouts.saveBucket).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["browser storage", () => memoryStorage()],
     ["no browser storage", () => null],

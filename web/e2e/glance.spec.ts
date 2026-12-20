@@ -1170,3 +1170,148 @@ test.describe("initiative details from a Glance row", () => {
     await expect(link).toBeFocused();
   });
 });
+
+test.describe("every issue and pull request from Glance", () => {
+  const tab = (page: Page, name: string) => page.getByRole("tab", { name, exact: true });
+  const issues = (page: Page) => pane(page, "issues");
+  const prs = (page: Page) => pane(page, "prs");
+  const loose = {
+    url: "https://github.com/acme/gadgets/pull/77",
+    number: 77,
+    state: "open",
+    verdict: "open",
+    title: "ci: split the gate by event",
+    source: "standalone",
+    thread: null,
+    threadLink: null,
+    threadTitle: null,
+    issue: null,
+    issueRef: null,
+    issueTitle: null,
+    at: ago(30),
+  };
+  const docs = work(71, { repo: null, issue: null, label: "docs", title: "Refresh the guide", thread: "th-71", status: "running", workers: [running(71)], activeSlots: 1 });
+  const looseRow = (page: Page) => prs(page).locator(`[data-group="ad_hoc"] .pr-row[data-key="pr:${loose.url}"]`);
+  const withLoose = () => ({ ...effortBoard([snoozed(0)], [...efforts().tree, docs]), loosePrs: [loose] });
+
+  async function pauses(page: Page): Promise<string[]> {
+    const paused: string[] = [];
+    await page.route(/\/api\/links\/[^/]+\/pause$/, (route) => {
+      paused.push(decodeURIComponent(new URL(route.request().url()).pathname.split("/")[3] ?? ""));
+      return route.fulfill({ status: 200, json: { ok: true } });
+    });
+    return paused;
+  }
+
+  test("standalone tickets are two actions away from their Glance row and from the Issues tab, and Escape brings Initiatives back to the tab", async ({ page }) => {
+    const paused = await pauses(page);
+    const { layouts } = await openEfforts(page, [snoozed(0)], { state: withLoose() });
+    await expect(tab(page, "Initiatives")).toHaveAttribute("aria-selected", "true");
+    await expect(issues(page)).toHaveCount(0);
+    await expect(prs(page)).toHaveCount(0);
+
+    const solo = effort(page, "ad_hoc");
+    await expect(solo).toContainText("Standalone");
+    await solo.locator(".ini-g-name").click();
+    const d = page.getByRole("dialog");
+    await expect(d.getByRole("heading", { level: 2 })).toHaveText("Standalone");
+    await d.getByRole("region", { name: /Open tickets/ }).getByRole("button", { name: /^chore/ }).click();
+    await expect(d.getByRole("heading", { level: 2 })).toHaveText("Tidy up");
+    await d.getByRole("button", { name: "Pause chore" }).click();
+    await expect.poll(() => paused).toEqual(["th-70"]);
+    await page.keyboard.press("Escape");
+    await expect(d).toHaveCount(0);
+    await expect(solo.locator(".ini-go")).toBeFocused();
+
+    await tab(page, "Initiatives").focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(tab(page, "Issues in progress")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(tab(page, "Issues in progress")).toHaveAttribute("aria-selected", "true");
+    await expect(ini(page)).toHaveCount(0);
+    await expect(line(page)).toBeVisible();
+    const group = issues(page).locator('[data-group="ad_hoc"]');
+    await group.getByRole("button", { name: /^Standalone, 2 tickets/ }).click();
+    const row = group.locator('.ix-row[data-thread="th-71"]');
+    await expect(row).toContainText("docs");
+    await row.getByRole("button", { name: "Pause docs", exact: true }).click();
+    await expect.poll(() => paused).toEqual(["th-70", "th-71"]);
+    const open = row.getByRole("button", { name: "Inspect docs: Refresh the guide" });
+    await open.focus();
+    await page.keyboard.press("Enter");
+    await expect(d.getByRole("heading", { level: 2 })).toHaveText("Refresh the guide");
+    await page.keyboard.press("Escape");
+    await expect(d).toHaveCount(0);
+    await expect(open).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(tab(page, "Initiatives")).toHaveAttribute("aria-selected", "true");
+    await expect(tab(page, "Issues in progress")).toBeFocused();
+    await expect(issues(page)).toHaveCount(0);
+    await expect(solo).toBeVisible();
+    expect(layouts.buckets.get("desktop")?.layout ?? null).toBeNull();
+  });
+
+  test("a loose pull request is one tab away and keeps its own repo", async ({ page }) => {
+    await openEfforts(page, [snoozed(0)], { state: withLoose() });
+    await tab(page, "PRs in progress").click();
+    const row = looseRow(page);
+    await expect(row).toContainText("ci: split the gate by event");
+    await expect(row.getByRole("link", { name: /77/ })).toHaveAttribute("href", loose.url);
+    await page.keyboard.press("Escape");
+    await expect(tab(page, "Initiatives")).toHaveAttribute("aria-selected", "true");
+    await expect(tab(page, "PRs in progress")).toBeFocused();
+    await expect(prs(page)).toHaveCount(0);
+  });
+
+  test.describe("on a touch screen", () => {
+    test.use({ hasTouch: true });
+
+    test("a tap on a tab opens the pull requests and a tap on Initiatives brings it back", async ({ page }) => {
+      await openEfforts(page, [snoozed(0)], { state: withLoose() });
+      await tab(page, "PRs in progress").tap();
+      await expect(looseRow(page)).toContainText("ci: split the gate by event");
+      await tab(page, "Initiatives").tap();
+      await expect(effort(page, "ad_hoc")).toBeVisible();
+      await expect(prs(page)).toHaveCount(0);
+    });
+  });
+
+  test("switching to Stacked Dispatch shows both lists with their filters, and Glance puts them back behind Initiatives", async ({ page }) => {
+    const { layouts } = await openEfforts(page, [snoozed(0)], { state: withLoose(), height: 600 });
+    await tab(page, "PRs in progress").click();
+    const all = (p: Page) => prs(p).getByRole("button", { name: /^All, / });
+    await all(page).click();
+    await expect(all(page)).toHaveAttribute("aria-pressed", "true");
+    await tab(page, "Issues in progress").click();
+    const listed = issues(page).locator(".ix-list");
+    await listed.evaluate((el) => (el.scrollTop = 120));
+    await expect.poll(() => listed.evaluate((el) => el.scrollTop)).toBe(120);
+    await tab(page, "Initiatives").click();
+    await expect(issues(page)).toHaveCount(0);
+    await tab(page, "Issues in progress").click();
+    await expect.poll(() => issues(page).locator(".ix-list").evaluate((el) => el.scrollTop)).toBe(120);
+    const box = await searchBox(page);
+    await box.fill("acme");
+    await away(page);
+
+    await pickPreset(page, "Stacked Dispatch");
+    await expect(page.locator(".bench-dock").getByRole("tab")).toHaveCount(0);
+    await expect(ini(page)).toBeVisible();
+    await expect(issues(page).locator('[data-group="run-1"]')).toBeVisible();
+    await expect(all(page)).toHaveAttribute("aria-pressed", "true");
+    await expect(looseRow(page)).toContainText("ci: split the gate by event");
+    await expect(box).toHaveValue("acme");
+    await expect.poll(() => layouts.buckets.get("desktop")?.active).toBe("stacked-dispatch");
+
+    await pickPreset(page, "Glance");
+    await expect(tab(page, "Initiatives")).toHaveAttribute("aria-selected", "true");
+    await expect(issues(page)).toHaveCount(0);
+    await expect(prs(page)).toHaveCount(0);
+    await expect(box).toHaveValue("acme");
+    await tab(page, "PRs in progress").click();
+    await expect(all(page)).toHaveAttribute("aria-pressed", "true");
+    await expect(looseRow(page)).toContainText("ci: split the gate by event");
+    await expect.poll(() => layouts.buckets.get("desktop")?.active).toBe("glance");
+    expect(layouts.buckets.get("desktop")?.layout ?? null).toBeNull();
+  });
+});
