@@ -261,6 +261,20 @@ describe("ThemeImport from a file or paste", () => {
     ]);
   });
 
+  it.each([false, true])("rechecks Dark when a Light pick overlaps restore (newer Dark pick: %s)", async (changed) => {
+    const { user, library, client, picks, undo } = await replaceDark();
+    const save = client.save.bind(client);
+    vi.mocked(client.save).mockImplementationOnce(async (...args) => {
+      await library.pick({ light: "harbor" }, fakePainter().painter);
+      if (changed) await client.pick({ dark: "harbor" });
+      return save(...args);
+    });
+    await user.click(undo);
+    const dark = changed ? "harbor" : "fjord";
+    await waitFor(() => expect(library.snapshot().active).toEqual({ light: "harbor", dark }));
+    expect(picks).toEqual([{ dark: "dracula" }, { light: "harbor" }, { dark }]);
+  });
+
   it("keeps a newer assignment reported by the version-guarded file restore", async () => {
     const { user, library, client, picks, undo } = await replaceDark();
     await client.pick({ dark: "harbor" });
