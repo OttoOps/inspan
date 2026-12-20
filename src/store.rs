@@ -1578,6 +1578,19 @@ pub(crate) struct DispatchGuard {
     _outbox: std::fs::File,
 }
 
+pub(crate) struct ArchiveDispatch<'a> {
+    _local: tokio::sync::MutexGuard<'a, ()>,
+    file: Option<std::fs::File>,
+}
+
+impl Drop for ArchiveDispatch<'_> {
+    fn drop(&mut self) {
+        if let Some(file) = &self.file {
+            let _ = file.unlock();
+        }
+    }
+}
+
 pub struct Store {
     conn: Mutex<Connection>,
     theme_archive: tokio::sync::Mutex<()>,
@@ -8113,7 +8126,7 @@ impl Store {
 
     // A wall-clock lease can expire while the HTTP client is still able to write.
     // Serialize takeover and dispatch without holding a SQLite transaction across I/O.
-    pub(crate) fn try_archive_dispatch(&self) -> Result<Option<impl Send + '_>> {
+    pub(crate) fn try_archive_dispatch(&self) -> Result<Option<ArchiveDispatch<'_>>> {
         let Ok(local) = self.theme_archive.try_lock() else { return Ok(None) };
         let mut lock = None;
         if let Some(path) = &self.theme_archive_lock {
@@ -8124,7 +8137,7 @@ impl Store {
                 Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
             }
         }
-        Ok(Some((local, lock)))
+        Ok(Some(ArchiveDispatch { _local: local, file: lock }))
     }
 
     pub fn board_theme_batch<E>(
@@ -9397,6 +9410,17 @@ mod tests {
         store.voice_token_set(&voice).unwrap();
         assert_eq!(store.voice_token_get().unwrap(), Some(voice));
         assert_eq!(store.token_get().unwrap(), Some(mcp));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_descriptor_inherited_during_claim_cannot_hold_off_archive_dispatch() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let guard = store.try_archive_dispatch().unwrap().unwrap();
+        let _inherited = guard.file.as_ref().unwrap().try_clone().unwrap();
+        drop(guard);
+        assert!(store.try_archive_dispatch().unwrap().is_some());
     }
 
     #[cfg(unix)]
