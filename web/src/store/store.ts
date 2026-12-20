@@ -394,6 +394,7 @@ function issueLanded(a: IssueAction, before: BoardState | null): (b: BoardState)
 
 const keptOpen = (reply: unknown): boolean => typeof reply === "object" && reply !== null && (reply as { asked?: unknown }).asked === true;
 const commented = (reply: unknown): boolean => typeof reply === "object" && reply !== null && (reply as { comment?: unknown }).comment === true;
+const preparing = (reply: unknown): boolean => typeof reply === "object" && reply !== null && (reply as { preparing?: unknown }).preparing === true;
 const queued = (reply: unknown): boolean => typeof reply === "object" && reply !== null && (reply as { delivery?: unknown }).delivery === "queued";
 const clarifyOf = (reply: unknown): { kind: string; prompt: string; suggest: string | null; discuss: boolean; check: string } | null => {
   const c = typeof reply === "object" && reply !== null ? (reply as { clarify?: unknown }).clarify : null;
@@ -1002,7 +1003,8 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     } else if (o.status === "sent") {
       dropClarify(key);
       const asked = meta.kind === "discuss" || keptOpen(o.value);
-      if (present && !asked) settled.set(key, { key, ...meta, phase: "sent", ms: 0, until: 0, error: null });
+      const launching = !asked && preparing(o.value);
+      if (present && !asked && !launching) settled.set(key, { key, ...meta, phase: "sent", ms: 0, until: 0, error: null });
       const ask = askOf(o.value);
       if (ask) asksHere.set(key, new Set(asksHere.get(key)).add(ask));
       if (meta.kind !== "dismiss" && drafts.get(key)?.trim() === meta.text) {
@@ -1017,6 +1019,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
         notify("done", `${name} stays open: your reply ${how} as a comment, not an answer yet.`, `${name} stays open:`);
       }
       else if (asked) notify("done", `${name} stays open: your reply reads as a question, so the ticket answers on the card.`, `${name} stays open:`);
+      else if (launching) notify("done", `${name} stays open: its fix thread is still preparing, and inspan links it once ready.`, `${name} stays open:`);
       else notify("done", `${name} answered: ${meta.text}`, `${name} answered:`);
     } else if (o.status === "failed") {
       const error = isApiError(o.error) ? o.error.message : String(o.error);

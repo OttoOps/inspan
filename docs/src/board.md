@@ -708,7 +708,7 @@ records these layouts at each reference size.
   up to about 6 seconds for T3 to finish preparing the thread's worktree, so
   a quick setup is linked and resolved in the same reply. When the worktree
   is still preparing after that, the click is accepted with no error: the
-  card stays open, and inspan rechecks the thread for up to 90 seconds and
+  card stays open with its buttons, and inspan rechecks the thread for up to 90 seconds and
   finishes linking, tracking and resolving it as soon as the worktree is
   ready, without waiting for the next board pass. A click on another of the
   pull request's cards meanwhile waits for the first click. If the thread is

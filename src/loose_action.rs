@@ -27,7 +27,8 @@ const CLAIM_WAIT: Duration = Duration::from_secs(10);
 const FOLLOW_UP_WAITS_SECS: [u64; 7] = [2, 3, 5, 5, 10, 15, 20];
 const FOLLOW_UP_BUDGET: Duration = Duration::from_secs(90);
 const READ_ROOM: Duration = Duration::from_millis(250);
-const LINK_BUDGET: Duration = Duration::from_secs(30);
+const BACKGROUND_BUDGET: Duration = Duration::from_secs(30);
+const FOLLOW_UP_ROOM: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -1210,15 +1211,23 @@ impl Wf {
         tokio::spawn(async move {
             let Some(_once) = Launching::claim(&wf, format!("loose-follow-up:{rid}")) else { return };
             let deadline = tokio::time::Instant::now() + FOLLOW_UP_BUDGET;
-            for wait in FOLLOW_UP_WAITS_SECS {
-                tokio::time::sleep_until(deadline.min(tokio::time::Instant::now() + Duration::from_secs(wait))).await;
-                if tokio::time::Instant::now() >= deadline || !wf.pending_loose_waits(&key, &rid) {
+            let last_probe = deadline - FOLLOW_UP_ROOM;
+            let longest = FOLLOW_UP_WAITS_SECS[FOLLOW_UP_WAITS_SECS.len() - 1];
+            let mut waits = FOLLOW_UP_WAITS_SECS.into_iter();
+            loop {
+                let wait = Duration::from_secs(waits.next().unwrap_or(longest));
+                tokio::time::sleep_until(last_probe.min(tokio::time::Instant::now() + wait)).await;
+                if !wf.pending_loose_waits(&key, &rid) {
                     return;
                 }
+                let started = tokio::time::Instant::now();
                 match tokio::time::timeout_at(deadline, Box::pin(wf.reconcile_pending_loose_fix(&key))).await {
                     Ok(Err(e)) => tracing::warn!("reconciling a preparing loose PR fix failed: {e:#}"),
                     Ok(Ok(())) => {}
                     Err(_) => return,
+                }
+                if started >= last_probe {
+                    return;
                 }
             }
         });
@@ -1576,7 +1585,7 @@ impl Wf {
 
         if saved.thread_id.is_none() {
             let Ok(status) =
-                tokio::time::timeout(READY_BUDGET, self.harness().launch_status_with_namespace(&req_id)).await
+                tokio::time::timeout(BACKGROUND_BUDGET, self.harness().launch_status_with_namespace(&req_id)).await
             else {
                 return Ok(());
             };
@@ -1628,7 +1637,7 @@ impl Wf {
                 }
                 Ok((LaunchStatus::NotFound, _)) | Err(HarnessError::Unsupported(_)) => {
                     let Ok(Some((tid, link))) =
-                        tokio::time::timeout(READY_BUDGET, self.verify_expected_thread(&saved)).await
+                        tokio::time::timeout(BACKGROUND_BUDGET, self.verify_expected_thread(&saved)).await
                     else {
                         return Ok(());
                     };
@@ -1645,7 +1654,7 @@ impl Wf {
             }
         }
         let Some(tid) = saved.thread_id.clone() else { return Ok(()) };
-        let Ok(state) = tokio::time::timeout(READY_BUDGET, self.verify_thread_ready(&tid)).await else {
+        let Ok(state) = tokio::time::timeout(BACKGROUND_BUDGET, self.verify_thread_ready(&tid)).await else {
             return Ok(());
         };
         match state {
@@ -1654,7 +1663,8 @@ impl Wf {
                     return Ok(());
                 }
                 let Ok(linked) =
-                    tokio::time::timeout(LINK_BUDGET, self.harness().link_pull_request(&tid, &saved.pr_url)).await
+                    tokio::time::timeout(BACKGROUND_BUDGET, self.harness().link_pull_request(&tid, &saved.pr_url))
+                        .await
                 else {
                     return Ok(());
                 };
@@ -1666,7 +1676,7 @@ impl Wf {
                     return Ok(());
                 }
                 let drain = self.drain_pending_extra_sends(&saved.repo, saved.number, key, &req_id, &tid);
-                let Ok(drained) = tokio::time::timeout(LINK_BUDGET, drain).await else {
+                let Ok(drained) = tokio::time::timeout(BACKGROUND_BUDGET, drain).await else {
                     return Ok(());
                 };
                 if let Err(e) = drained {

@@ -1223,6 +1223,14 @@ describe("board store", () => {
       expect(store.getState().notices[0]?.text).toMatch(/^widgets#12 stays open: your reply reads as a question/);
     });
 
+    it("keeps the card's actions when a fix click is accepted while its thread prepares", async () => {
+      const { store } = await live({ answerCard: vi.fn(async () => ({ card: "c1", launched: true, preparing: true })) });
+      void store.answerCard(store.getState().board!.cards[0]!, "Rebase & resolve");
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(store.getState().sends).toEqual([]);
+      expect(store.getState().notices[0]?.text).toBe("widgets#12 stays open: its fix thread is still preparing, and inspan links it once ready.");
+    });
+
     it("names a comment the ticket got as a comment, not a question", async () => {
       const { store } = await live({ answerCard: vi.fn(async () => ({ ok: true, asked: true, comment: true })) });
       void store.answerCard(store.getState().board!.cards[0]!, "the canary looked fine to me");
