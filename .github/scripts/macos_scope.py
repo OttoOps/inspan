@@ -6,6 +6,7 @@ differently on macOS. Tags always build, sign and install on macOS.
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -14,6 +15,7 @@ from pathlib import Path
 MACOS_PATHS = {
     ".github/workflows/ci.yml",
     ".github/workflows/release.yml",
+    ".github/scripts/ci_scope.py",
     ".github/scripts/macos_scope.py",
     "build.rs",
     "deploy/install.sh",
@@ -45,14 +47,14 @@ def reason_for(path: str, base: str, head: str, repo: Path) -> str | None:
 
 def needs_macos(base: str, head: str = "HEAD", repo: Path | None = None) -> tuple[bool, list[str]]:
     cwd = repo if repo is not None else Path.cwd()
-    raw = git(["diff", "--name-only", "--no-renames", base, head], cwd)
+    raw = git(["diff", "--name-only", "--no-renames", "-z", base, head], cwd)
     if raw is None:
         return True, ["git diff failed, so check macOS to be safe"]
     reasons = []
-    for path in raw.decode("utf-8").splitlines():
+    for path in map(os.fsdecode, raw.split(b"\0")[:-1]):
         why = reason_for(path, base, head, cwd)
         if why:
-            reasons.append(f"{path} {why}")
+            reasons.append(f"{path!r} {why}")
     return bool(reasons), reasons
 
 

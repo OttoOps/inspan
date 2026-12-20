@@ -230,9 +230,18 @@ data and card answers work while Vite reloads your edits. It refuses `/api`
 requests from any other origin, and it does not proxy WebSockets. Check the
 app with `npm run typecheck`, `npm test` and `npm run build`, and run
 `npm run e2e` after `npx playwright install chromium-headless-shell`, or on
-Linux `npx playwright install --with-deps chromium-headless-shell`. CI runs
-all four. Its e2e job serves the `web/dist/` the web job built, with
-`E2E_PREBUILT=1`, so the suite tests the same bundle the binary embeds.
+Linux `npx playwright install --with-deps chromium-headless-shell`.
+
+CI builds `web/dist/` in the bundle job. Playwright serves that artifact
+with `E2E_PREBUILT=1`, so the suite tests the same bundle the binary embeds.
+The web job runs type checking, `npm run e2e:check-shards` and Vitest in
+parallel with the bundle job. On pull requests limited to known native
+inputs, CI still builds the bundle and runs the Rust checks, including
+the API fixtures and bindings. A board input change runs the full suite.
+If a browser test starts reading a file outside `web/`, check its treatment
+in `.github/scripts/ci_scope.py` and add a case to `tests/ci/test_ci_scope.py`.
+See [ADR 0092](../docs/adr/0092-check-the-board-when-its-inputs-change.md).
+
 The board's text uses the system fonts, and their widths differ between
 machines: CI's Ubuntu runner draws them in DejaVu Sans and DejaVu Sans Mono,
 which are wider than most desktop fonts. A test that depends on whether text
