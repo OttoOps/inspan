@@ -53,7 +53,7 @@ CREATE TABLE IF NOT EXISTS pending (
   parent TEXT NOT NULL, label TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (parent, label));
 CREATE TABLE IF NOT EXISTS messages (
   seq INTEGER PRIMARY KEY AUTOINCREMENT, from_id TEXT NOT NULL, to_id TEXT NOT NULL,
-  kind TEXT NOT NULL, body TEXT NOT NULL, at TEXT NOT NULL);
+  kind TEXT NOT NULL, body TEXT NOT NULL, at TEXT NOT NULL, project_id TEXT, repo TEXT);
 CREATE INDEX IF NOT EXISTS messages_from ON messages (from_id, seq);
 CREATE TABLE IF NOT EXISTS outbox (
   id INTEGER PRIMARY KEY AUTOINCREMENT, to_id TEXT NOT NULL, text TEXT NOT NULL,
@@ -1081,6 +1081,12 @@ impl Message {
     }
 }
 
+pub(crate) struct FeedRow {
+    pub message: Message,
+    pub project: Option<String>,
+    pub repo: Option<String>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct MergeWait {
@@ -1716,6 +1722,15 @@ fn is_flow_meta(key: &str) -> bool {
 impl Store {
     fn init_schema(conn: &Connection) -> Result<()> {
         conn.execute_batch(SCHEMA)?;
+        if !conn.column_exists(None, "messages", "project_id")? {
+            let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+            if !tx.column_exists(None, "messages", "project_id")? {
+                tx.execute_batch(
+                    "ALTER TABLE messages ADD COLUMN project_id TEXT; ALTER TABLE messages ADD COLUMN repo TEXT",
+                )?;
+            }
+            tx.commit()?;
+        }
         if !conn.column_exists(None, "messages", "board_note")? {
             let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
             if !tx.column_exists(None, "messages", "board_note")? {
@@ -4659,12 +4674,16 @@ impl Store {
     }
 
     pub fn msgs_recent(&self, kinds: &[&str], to: &[String], limit: usize) -> Result<Vec<Message>> {
+        Ok(self.feed_rows(kinds, to, limit)?.into_iter().map(|row| row.message).collect())
+    }
+
+    pub(crate) fn feed_rows(&self, kinds: &[&str], to: &[String], limit: usize) -> Result<Vec<FeedRow>> {
         if kinds.is_empty() || to.is_empty() {
             return Ok(Vec::new());
         }
         let marks = |n: usize, from: usize| (from..from + n).map(|i| format!("?{i}")).collect::<Vec<_>>().join(", ");
         let sql = format!(
-            "SELECT seq, from_id, to_id, kind, body, at FROM messages WHERE kind IN ({}) AND to_id IN ({}) \
+            "SELECT seq, from_id, to_id, kind, body, at, project_id, repo FROM messages WHERE kind IN ({}) AND to_id IN ({}) \
              ORDER BY seq DESC LIMIT {limit}",
             marks(kinds.len(), 1),
             marks(to.len(), kinds.len() + 1)
@@ -4672,7 +4691,10 @@ impl Store {
         let args: Vec<&str> = kinds.iter().copied().chain(to.iter().map(String::as_str)).collect();
         self.with(|c| {
             let mut st = c.prepare(&sql)?;
-            st.query_map(rusqlite::params_from_iter(args), Self::msg_row)?.collect()
+            st.query_map(rusqlite::params_from_iter(args), |row| {
+                Ok(FeedRow { message: Self::msg_row(row)?, project: row.get(6)?, repo: row.get(7)? })
+            })?
+            .collect()
         })
     }
 
@@ -5251,6 +5273,11 @@ impl Store {
             [board],
         )?;
         for (seq, mut d) in cards {
+            if d["kind"] == "exception" && d["exception"]["ticket"] == old {
+                d["exception"]["ticket"] = Value::from(new);
+                tx.execute("UPDATE waiting SET data = ?2 WHERE seq = ?1", params![seq, d.to_string()])?;
+                continue;
+            }
             let ticket = d["ticket"] == old && d["move"].is_null();
             let worker = d["worker"]["thread"] == old;
             if !ticket && !worker {
@@ -10351,6 +10378,24 @@ mod tests {
         store.link_save(&ln).unwrap();
         let reloaded = store.link_get("mcp:t1").unwrap().unwrap();
         assert_eq!(reloaded.closed_repo.as_deref(), Some("fork/widgets"));
+    }
+
+    #[test]
+    fn an_existing_activity_feed_gains_optional_project_and_repo_placement() {
+        let store = Store::open_memory().unwrap();
+        let handle = store.msg_new("board", "board", "event", "Earlier event", "2026-11-17T12:00:00Z").unwrap();
+        {
+            let c = store.lock();
+            c.execute_batch("ALTER TABLE messages DROP COLUMN project_id; ALTER TABLE messages DROP COLUMN repo")
+                .unwrap();
+            Store::init_schema(&c).unwrap();
+            Store::init_schema(&c).unwrap();
+        }
+        let rows = store.feed_rows(&["event"], &["board".into()], 10).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].message.handle, handle);
+        assert_eq!(rows[0].message.body, "Earlier event");
+        assert!(rows[0].project.is_none() && rows[0].repo.is_none());
     }
 
     #[test]

@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
 use anyhow::{Result, anyhow, bail, ensure};
@@ -128,8 +128,13 @@ impl GithubPush {
             let upstream = local_rev(root, "refs/remotes/origin/HEAD")
                 .await
                 .map_err(|_| anyhow!("Fetch the default branch and set origin/HEAD to review a new branch."))?;
-            let base = bare.read(&["merge-base", &upstream, &self.head]).await?;
-            ensure!(sha(&base), "could not determine a review base");
+            let (status, base) =
+                command_output(bare.git().args(["merge-base", &upstream, &self.head]), Duration::from_secs(15)).await?;
+            ensure!(
+                status.code() != Some(1),
+                Changed("The default branch and the reviewed commit no longer share history.")
+            );
+            ensure!(status.success() && sha(&base), "could not determine a review base");
             ensure!(base != self.head, Changed("The default branch already contains the reviewed commit."));
             base
         } else {
@@ -213,14 +218,14 @@ fn command(program: &str, root: &Path) -> Command {
 
 const VERIFY_ERROR: &str = "could not verify the GitHub push. Check the local refs and the service's access";
 
-async fn command_output(cmd: &mut Command, timeout: Duration) -> Result<(bool, String)> {
+async fn command_output(cmd: &mut Command, timeout: Duration) -> Result<(ExitStatus, String)> {
     let out = async {
         let mut child = cmd.spawn()?;
         let mut bytes = Vec::new();
         child.stdout.take().unwrap().take(8193).read_to_end(&mut bytes).await?;
         ensure!(bytes.len() <= 8192, "command output too long");
         Ok::<_, anyhow::Error>((
-            child.wait().await?.success(),
+            child.wait().await?,
             String::from_utf8(bytes)?.trim_end_matches(['\n', '\r']).to_string(),
         ))
     };
@@ -228,8 +233,8 @@ async fn command_output(cmd: &mut Command, timeout: Duration) -> Result<(bool, S
 }
 
 async fn read(cmd: &mut Command) -> Result<String> {
-    let (success, text) = command_output(cmd, Duration::from_secs(15)).await?;
-    ensure!(success, VERIFY_ERROR);
+    let (status, text) = command_output(cmd, Duration::from_secs(15)).await?;
+    ensure!(status.success(), VERIFY_ERROR);
     Ok(text)
 }
 
@@ -399,7 +404,7 @@ impl Plan {
 
     async fn send(&self, git: &mut Command, url: &str) -> Outcome {
         match command_output(self.update(git, url), Duration::from_secs(60)).await {
-            Ok((success, report)) => self.result(success, &report),
+            Ok((status, report)) => self.result(status.success(), &report),
             Err(_) => Outcome::Unconfirmed,
         }
     }
