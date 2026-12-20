@@ -188,7 +188,8 @@ function launches(m: ConfModel): Item[] {
     grid(
       select(sec, ["board", "runtimeMode"], {
         label: "Launch permissions",
-        help: `For new Ticket and Ask threads. ${permissionHelp(m.shown(["board", "runtimeMode"]))} Use Save settings for permissions.`,
+        help: `For new Ticket and Ask threads. ${permissionHelp(m.shown(["board", "runtimeMode"]))} Use Save settings to apply.`,
+        related: { label: "Choose when Flow launches issues", to: { sec: "flow", field: "flow.launch", label: "Launch mode" } },
         options: [
           ["full-access", "Full access"],
           ["auto", "Auto"],
@@ -228,7 +229,7 @@ function board(m: ConfModel): Item[] {
           ["tab", "New tab"],
         ],
       }),
-      n("undoSecs", { label: "Undo window", unit: "seconds", min: 1, max: 60, help: "Time to undo a reply or dismissal." }),
+      n("undoSecs", { label: "Undo window", unit: "seconds", min: 1, max: 60, help: "Allow 1 to 60 seconds to undo a reply or dismissal." }),
       n("feed", { label: "Activity feed", unit: "entries", min: 0, help: "Recent entries kept on the board." }),
     ),
     fold(
@@ -641,7 +642,7 @@ function decisions(m: ConfModel): Item[] {
         }
       : meta(provider === "off"
           ? "The board uses its own rules. These features stay inactive until you choose a provider."
-          : "TypeSafe is off. Enabling it will activate the features selected below.");
+          : "TypeSafe is off, so the board uses its own rules. Enabling it activates the features selected below.");
   const featuresPanel = fold(
     "What the model can do",
     summary,
@@ -796,13 +797,19 @@ function instances(m: ConfModel): Item {
     return { ...fold(title, invalid ? "Check configuration" : "No instances yet", head, meta(message)), anchor };
   }
   const hint = sharedNamesHint(m);
-  const reserved = ids.filter((id) => {
-    const n = getAt(all, [id, "reserve"]);
-    return typeof n === "number" && n > 0;
+  const reserves = ids.map((id) => {
+    const entry = getAt(all, [id]);
+    if (entry !== undefined && !isObj(entry)) return undefined;
+    const n = getAt(entry, ["reserve"]) ?? 0;
+    return typeof n === "number" && n >= 0 && n <= 100 ? n : undefined;
   });
+  const reserved = reserves.filter((n) => n !== undefined && n > 0).length;
+  const summary = reserves.includes(undefined) ? "Check configuration"
+    : ids.length <= 2 && !hint ? together(...ids.map((id, i) => `${m.instanceName(id)} ${reserves[i]}%`))
+    : reserved ? `${reserved} of ${ids.length} instances with reserves` : "No capacity set aside";
   const panel = fold(
     title,
-    reserved.length ? `${reserved.length} of ${ids.length} instances with reserves` : "No capacity set aside",
+    summary,
     head,
     hint ? [meta(hint, "shared-names")] : [],
     grid(

@@ -14,6 +14,13 @@ export function revealGroup(el: HTMLElement) {
   }
 }
 
+export function revealField(field: HTMLElement): HTMLElement {
+  revealGroup(field);
+  if (field.classList.contains("conf-choices")) return field.querySelector("input:checked") ?? field;
+  if (field.classList.contains("conf-checks")) return field.querySelector("input") ?? field;
+  return field;
+}
+
 interface Props {
   label: string;
   links: readonly (readonly [label: string, selector: string])[];

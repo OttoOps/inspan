@@ -1094,6 +1094,23 @@ test.describe("Wait rows", () => {
     await expect(go).toBeFocused();
   });
 
+  test("opens Launch mode on the selected choice and returns to the waiting row", async ({ page, isMobile }) => {
+    const manual = why("manual", "person", "a person launches it from Plan work", [to.setting("flow.launch")]);
+    await serveQueue(page, flow({ launch: "off", queue: [issue(1, { wait: manual })] }));
+    const file = { flow: { launch: "off" } };
+    await page.route(/\/api\/settings$/, (route) => route.fulfill({ json: { ...SETTINGS, file, values: file } }));
+    await page.route(/\/api\/settings\/(pools|workflow)/, (route) => route.fulfill({ json: { pools: [] } }));
+    await page.goto("#queue");
+    const go = row(page, "acme/widgets#1").getByRole("button", { name: "Open the Launch mode setting, flow.launch" });
+    await press(go, isMobile);
+    const dlg = page.getByRole("dialog", { name: "Settings" });
+    const off = dlg.getByRole("radio", { name: "Off", exact: true });
+    await expect(off).toBeFocused();
+    await expect(off).toBeChecked();
+    await page.keyboard.press("Escape");
+    await expect(go).toBeFocused();
+  });
+
   test("opens a full cap's setting at its field, and closing Settings returns to the row", async ({ page, isMobile }) => {
     const capped = why("capFull", "work", "a worker or ticket anywhere on the board finishes or is paused: the execution slots (maxActiveWork) are full", [to.setting("maxActiveWork")]);
     await serveQueue(page, flow({ free: 0, queue: [issue(1, { wait: capped })], capacity: capOf({ free: 0, heldBy: "execution", execution: { used: 4, cap: 4, free: 0 } }) }));

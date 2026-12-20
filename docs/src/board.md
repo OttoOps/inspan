@@ -2087,7 +2087,8 @@ edits. Other service fields wait while Ask saves.
 
 **Launch permissions** sets the runtime mode for new Ticket and Ask threads.
 The explanation follows your selection. Use **Save settings** to apply this
-change. A model's Save button only saves that model.
+change. A model's Save button only saves that model. To decide when work
+starts, follow **Choose when Flow launches issues** to **Launch mode**.
 
 **Worker launches** sets the model a ticket launches its pull request workers
 with, as a specific model or a pool, like the ticket picker. The saved choice
@@ -2318,8 +2319,8 @@ In **Pools**, a summary shows each pool's model or mixed drivers, routing
 strategy and which launch defaults use it. When live state is available for
 the unchanged pool, you can see how many members are ready. Open the pool to
 inspect its members. **New pool** takes you to the name field.
-**Instance reserves** shows how many instances have capacity set aside.
-Open the row to edit them. When choosing a launch model, select **Pool**
+**Instance reserves** shows the percentages for a short list or a count
+for a larger one. Open the row to edit them. When choosing a launch model, select **Pool**
 and use **Manage pools** or **Create a pool** to reach these controls.
 
 Add a pool by name and then choose its driver, model and members.
