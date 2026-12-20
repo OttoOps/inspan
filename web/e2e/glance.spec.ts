@@ -1505,6 +1505,46 @@ test.describe("every issue and pull request from Glance", () => {
     await expect(link).toBeFocused();
     await page.reload();
     await expect(toggle).toHaveAttribute("title", "Return to Split Triage");
+    await page.addInitScript(() => {
+      Object.defineProperty(window, "localStorage", { get() { throw new DOMException("blocked", "SecurityError"); } });
+    });
+    await page.reload();
+    await expect(toggle).toBeEnabled();
+    await expect(toggle).toHaveAttribute("title", "Return to Split Triage");
+    await toggle.click();
+    await expect.poll(() => layouts.buckets.get("desktop")?.active).toBe("split-triage");
+  });
+
+  test("Forward cannot revive a Glance return preset after the clock moves back", async ({ page }) => {
+    const { layouts } = await open(page, [ask(0)]);
+    const toggle = page.getByRole("button", { name: "Glance", exact: true });
+    await tab(page, "Issues in progress").click();
+    const link = issues(page).locator('[data-ask="c0"]');
+    await link.click();
+    await expect(tiles(page).first()).toBeFocused();
+    await pickPreset(page, "Classic 3-Column");
+    await page.evaluate(() => {
+      const denied = () => { throw new DOMException("blocked", "SecurityError"); };
+      Storage.prototype.getItem = denied;
+      Storage.prototype.setItem = denied;
+    });
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("title", "Return to Classic 3-Column");
+    await expect.poll(() => layouts.buckets.get("desktop")?.active).toBe("glance");
+    await page.reload();
+    await expect(toggle).toHaveAttribute("title", "Return to Classic 3-Column");
+    await page.goBack();
+    await page.clock.setFixedTime(Date.now() - 3600000);
+    await pickPreset(page, "Stacked Dispatch");
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("title", "Return to Stacked Dispatch");
+    await expect.poll(() => layouts.buckets.get("desktop")?.active).toBe("glance");
+    await page.goForward();
+    await page.reload();
+    await expect(toggle).toBeEnabled();
+    await expect(toggle).toHaveAttribute("title", "Return to Stacked Dispatch");
+    await toggle.click();
+    await expect.poll(() => layouts.buckets.get("desktop")?.active).toBe("stacked-dispatch");
   });
 
   test("switching to Stacked Dispatch shows both lists with their filters, and Glance puts them back behind Initiatives", async ({ page }) => {

@@ -25,16 +25,25 @@ function savedChoice(storage: PrefStorage | null, key: string): string | null | 
   }
 }
 
-function historyChoice(key: string) {
+function fallbackChoice(value: unknown) {
+  if (!isObject(value) || typeof value.id !== "string" || typeof value.at !== "number" || !Number.isSafeInteger(value.at)) return null;
+  return { id: value.id, at: value.at, base: value.base };
+}
+
+function tabChoice(key: string) {
+  let tab = null;
+  try {
+    const raw = window.sessionStorage.getItem(key);
+    if (raw) tab = fallbackChoice(JSON.parse(raw));
+  } catch {
+    tab = null;
+  }
   try {
     const state: unknown = window.history.state;
-    const kept = isObject(state) ? state[key] : null;
-    if (isObject(kept) && typeof kept.id === "string" && typeof kept.at === "number") {
-      return { id: kept.id, at: kept.at, base: kept.base };
-    }
-    return null;
+    const entry = isObject(state) ? fallbackChoice(state[key]) : null;
+    return entry && (!tab || entry.at > tab.at) ? entry : tab;
   } catch {
-    return null;
+    return tab;
   }
 }
 
@@ -43,11 +52,20 @@ function choiceTime(saved: string | null | undefined): number {
   return Number.isSafeInteger(time) ? time : 0;
 }
 
+const revisions = new Map<Bucket, number>();
+
+function currentChoice(storage: PrefStorage | null, bucket: Bucket, key: string) {
+  const saved = savedChoice(storage, key);
+  const kept = tabChoice(key);
+  const revision = Math.max(revisions.get(bucket) ?? 0, choiceTime(saved), kept?.at ?? 0);
+  revisions.set(bucket, revision);
+  return { saved, kept, revision };
+}
+
 export function readChoice(storage: PrefStorage | null, bucket: Bucket): string | null {
   const key = `${CACHE_PREFIX}choice.${bucket}`;
-  const saved = savedChoice(storage, key);
-  if (bucket === "phone") return saved ?? null;
-  const kept = historyChoice(key);
+  if (bucket === "phone") return savedChoice(storage, key) ?? null;
+  const { saved, kept } = currentChoice(storage, bucket, key);
   if (kept) {
     if (saved === undefined || kept.base === saved) return kept.id;
     if (kept.base === undefined && kept.at >= choiceTime(saved)) return kept.id;
@@ -58,17 +76,19 @@ export function readChoice(storage: PrefStorage | null, bucket: Bucket): string 
 export function writeChoice(storage: PrefStorage | null, bucket: Bucket, id: string): boolean {
   const key = `${CACHE_PREFIX}choice.${bucket}`;
   if (bucket === "phone") return storage !== null && tryWrite(() => storage.setItem(key, id));
-  const base = savedChoice(storage, key);
-  const kept = historyChoice(key);
-  const at = Math.max(Date.now(), choiceTime(base) + 1, (kept?.at ?? 0) + 1);
+  const { saved: base, kept, revision } = currentChoice(storage, bucket, key);
+  const at = Math.max(Date.now(), revision + 1);
+  revisions.set(bucket, at);
   const choice = `${id}:${at}:${nonce()}`;
   const saved = storage !== null && tryWrite(() => storage.setItem(key, choice));
+  const fallback = { id, at, base: saved ? choice : base };
+  const inTab = tryWrite(() => window.sessionStorage.setItem(key, JSON.stringify(fallback)));
   if (saved && !kept) return true;
   const remembered = tryWrite(() => {
     const state: unknown = window.history.state;
-    window.history.replaceState({ ...(isObject(state) ? state : {}), [key]: { id, at, base: saved ? choice : base } }, "");
+    window.history.replaceState({ ...(isObject(state) ? state : {}), [key]: fallback }, "");
   });
-  return saved || remembered;
+  return saved || inTab || remembered;
 }
 
 export interface LayoutMeta {
