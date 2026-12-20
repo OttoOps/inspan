@@ -10,8 +10,9 @@
 .mv-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .mv-chev { flex: none; width: 14px; color: var(--fg-2); transition: transform 120ms var(--ease-out); }
 .mv-head[aria-expanded="true"] .mv-chev { transform: rotate(90deg); }
-.mv-say { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.mv-say b { color: var(--fg); font-weight: 700; }
+.mv-say { min-width: 0; white-space: normal; }
+.mv-p { white-space: nowrap; }
+.mv-say b { color: var(--fg); font-weight: 700; white-space: nowrap; }
 .mv-n { color: var(--fg); font-weight: 600; }
 .mv-part { flex: none; color: var(--ochre-text); font-weight: 700; }
 .mv-at { flex: none; }

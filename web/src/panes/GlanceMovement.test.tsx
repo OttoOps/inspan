@@ -165,10 +165,39 @@ describe("the last hour in Glance", () => {
     expect(document.activeElement).toBe(link);
     expect(live(rows() as string[])).toEqual(["start:th-43", "start:th-42", "merge:acme/widgets#7"]);
     expect(section().querySelector('[data-move="start:th-43"]')).toHaveAttribute("data-gone");
+    expect(section().querySelector('[data-move="start:th-43"]')).toHaveTextContent(/· no longer listed$/);
     expect(head()).toHaveTextContent("Last hour · 1 PR merged · 2 tickets started");
+    await wait(40 * MIN);
+    await wait(1000);
+    await wait(0);
+    expect(document.activeElement).toBe(link);
+    expect(section().querySelector('[data-move="merge:github:acme/widgets#7"]')).toHaveTextContent(/· no longer in the last hour$/);
     const more = within(section()).getByRole("button", { name: "Show 1 new in Last hour" });
     fireEvent.click(more);
-    expect(live(rows() as string[])).toEqual(["start:th-44", "start:th-42", "merge:acme/widgets#7"]);
+    expect(live(rows() as string[])).toEqual(["start:th-44", "start:th-42"]);
     expect(document.activeElement).toBe(section().querySelector('[data-move="start:th-44"] a'));
+  });
+
+  it("keeps a held start's link and focus when its ticket moves to another thread", async () => {
+    const { emit } = await mount();
+    fireEvent.click(head());
+    const link = within(section()).getByRole("link", { name: "Open the thread for widgets#42" });
+    link.focus();
+    await wait(0);
+    const moved = { ...start("th-45", 15, { label: "widgets#42", issue: "acme/widgets#42" }), id: "start:th-42" };
+    const tree = [TREE[0]!, TREE[2]!, ticket(45, { link: "https://t3.example/thread/th-45" })];
+    await emit(boardState({ rev: 2, tree, history: history([start("th-44", 1), moved, ...HOUR.events.filter((e) => e.kind === "merge")], { asOf: at(-1) }) }));
+    expect(document.activeElement).toBe(link);
+    expect(link).toHaveAttribute("href", "https://t3.example/thread/th-45");
+    expect(within(section()).getByRole("button", { name: "Show 1 new in Last hour" })).toBeInTheDocument();
+  });
+
+  it("marks the hour partial while the board is offline", async () => {
+    const { sources } = await mount(history([]));
+    expect(section()).not.toHaveAttribute("data-partial");
+    await act(async () => sources.last().fail());
+    expect(head()).toHaveTextContent(/^▸Last hour · No recorded changes · partial · as of/);
+    fireEvent.click(head());
+    expect(section()).toHaveTextContent(/The board has been offline since \d\d:\d\d, so later changes are not shown\./);
   });
 });

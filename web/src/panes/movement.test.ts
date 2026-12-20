@@ -20,15 +20,27 @@ describe("movementOf", () => {
     expect(moveSay(m)).toBe("1 PR merged · 2 tickets started");
   });
 
-  it("drops a repeated event and the same merge under another id, keeping the first observation", () => {
-    const again = merge(7, 12, [], { id: "merge:github:Acme/Widgets#7", pr: { ...merge(7, 0).pr!, reference: "Acme/Widgets#7" } });
-    const h = history([merge(7, 20), again, start("th-42", 15), start("th-42", 15)], { merges: { total: 2, shown: 2 }, starts: { total: 2, shown: 2 } });
+  it("drops a repeated event, keeping the first observation, and keeps merges whose references redact alike apart", () => {
+    const h = history([merge(7, 20), merge(7, 12), start("th-42", 15), start("th-42", 15)], { merges: { total: 2, shown: 2 }, starts: { total: 2, shown: 2 } });
 
     const m = movementOf(h, NOW);
 
     expect(m.events.map((e) => e.observedAt)).toEqual([at(15), at(20)]);
     expect(m.merges.count).toBe(1);
     expect(m.starts.count).toBe(1);
+    const pr = { ...merge(7, 0).pr!, repo: "[redacted]", reference: "[redacted]#7" };
+    const alike = history([merge(7, 20, [], { id: "redacted:merge:aa", pr }), merge(7, 12, [], { id: "redacted:merge:bb", pr })]);
+    expect(movementOf(alike, NOW).merges).toEqual({ count: 2, exact: true });
+  });
+
+  it("lets a repeated merge leave the hour with its first observation", () => {
+    const h = history([merge(7, 50), merge(7, 20)], { merges: { total: 2, shown: 2 }, staleAfter: at(-90) });
+    const due = nextChange(h, NOW);
+
+    expect(due).toBe(Date.parse(at(50)) + 60 * MIN + 1000);
+    expect(movementOf(h, due - 1).merges).toEqual({ count: 1, exact: true });
+    expect(movementOf(h, due).state).toBe("empty");
+    expect(movementOf(h, due).merges).toEqual({ count: 0, exact: true });
   });
 
   it("expires an event an hour after inspan saw it, and names that moment for the timer", () => {
@@ -94,6 +106,11 @@ describe("movementOf", () => {
     expect(moveSay(later)).toBe("2+ PRs merged");
     expect(moveNotes(later)).toContain("Listing the newest 2 merges; older ones may still be inside the hour.");
     expect(movementOf(h, NOW + 25 * MIN).merges).toEqual({ count: 1, exact: true });
+    expect(movementOf(h, NOW + 25 * MIN, { on: true, history: (e) => e.id.endsWith("#7") }).merges).toEqual({ count: 1, exact: true });
+    const none = movementOf(h, NOW, { on: true, history: () => false });
+    expect(none.state).toBe("empty");
+    expect(moveSay(none)).toBe("No listed changes match the filter · 2 hidden");
+    expect(moveNotes(none)).toEqual([expect.stringMatching(/^The filter hides all 2 changes listed since \d\d:\d\d\.$/), "The filter can check only the newest 2 merges, so more may match."]);
   });
 
   it("reads Unknown when the read failed and No recorded changes for a verified empty hour", () => {
@@ -106,6 +123,8 @@ describe("movementOf", () => {
     expect(empty.state).toBe("empty");
     expect(empty.gaps).toEqual([]);
     expect(moveSay(empty)).toBe("No recorded changes");
+    const offline = movementOf(history([]), NOW, undefined, Date.parse(at(5)));
+    expect(moveNotes(offline)).toEqual([expect.stringMatching(/^No merges or ticket starts recorded since/), expect.stringMatching(/^The board has been offline since \d\d:\d\d, so later changes are not shown\.$/)]);
   });
 
   it("discloses each gap in plain words", () => {
@@ -140,6 +159,7 @@ describe("evidenceOf", () => {
     expect(evidenceOf(start("th-42", 5, { missing: true }), links)?.thread).toBe(false);
     expect(evidenceOf(start("th-9", 5, { issue: "gitlab.acme.example/team/api#9", label: "api#9" }), links)?.href).toBe("https://gitlab.acme.example/team/api/-/issues/9");
     expect(evidenceOf(start("th-5", 5, { issue: "PROJ-5", label: "PROJ-5" }), links)).toBeNull();
+    expect(evidenceOf(start("th-6", 5, { issue: "jira.acme.example/PROJ-6", label: "PROJ-6" }), links)?.href).toBe("https://jira.acme.example/browse/PROJ-6");
     expect(evidenceOf(merge(7, 5, [], { pr: { ...merge(7, 5).pr!, url: "javascript:alert(1)" } }), links)).toBeNull();
   });
 });

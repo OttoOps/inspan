@@ -14,9 +14,11 @@ function tallyText(t: HistoryTally, one: string, many: string): string {
   return `${t.count}${t.exact ? "" : "+"} ${t.count === 1 && t.exact ? one : many}`;
 }
 
+const checked = (m: Movement) => m.merges.exact && m.starts.exact;
+
 export function moveSay(m: Movement): string {
   if (m.state === "unknown") return "Unknown";
-  if (m.state === "empty") return m.hidden ? `No changes match the filter · ${m.hidden} hidden` : "No recorded changes";
+  if (m.state === "empty") return m.hidden ? `No ${checked(m) ? "" : "listed "}changes match the filter · ${m.hidden} hidden` : "No recorded changes";
   return [m.merges.count ? tallyText(m.merges, "PR merged", "PRs merged") : "", m.starts.count ? tallyText(m.starts, "ticket started", "tickets started") : ""].filter(Boolean).join(" · ");
 }
 
@@ -45,11 +47,12 @@ export function moveNotes(m: Movement): string[] {
   const from = hmAt(m.from);
   const lead =
     m.state === "empty"
-      ? [m.hidden ? `The filter hides all ${m.hidden} changes recorded since ${from}.` : `No merges or ticket starts recorded since ${from}.`]
+      ? [m.hidden ? `The filter hides all ${m.hidden} changes ${checked(m) ? "recorded" : "listed"} since ${from}.` : `No merges or ticket starts recorded since ${from}.`]
       : m.hidden
         ? [`${m.hidden} more hidden by the filter.`]
         : [];
-  return [...lead, ...m.gaps.map(gapText), ...listed(m)];
+  const offline = m.offline !== null ? [`The board has been offline since ${hmAt(m.offline)}, so later changes are not shown.`] : [];
+  return [...lead, ...offline, ...m.gaps.map(gapText), ...listed(m)];
 }
 
 function whenTitle(e: HistoryEvent): string {
@@ -64,7 +67,11 @@ function linkLabel(e: HistoryEvent, text: string, thread: boolean): string {
   return thread ? `Open the thread for ${text}` : `Issue ${text}`;
 }
 
-function Row({ e, links, gone }: { e: HistoryEvent; links: Links; gone: boolean }) {
+type Gone = "hour" | "listed" | null;
+
+const GONE_TEXT = { hour: " · no longer in the last hour", listed: " · no longer listed" };
+
+function Row({ e, links, gone }: { e: HistoryEvent; links: Links; gone: Gone }) {
   const ev = evidenceOf(e, links);
   const lead = leadTicket(e);
   const tickets = e.tickets.map(ticketName).filter(Boolean);
@@ -93,7 +100,7 @@ function Row({ e, links, gone }: { e: HistoryEvent; links: Links; gone: boolean 
           </span>
         )}
         {rest ? <span className="mv-more"> · {rest}</span> : null}
-        {gone ? <span className="mv-gone"> · no longer in the last hour</span> : null}
+        {gone ? <span className="mv-gone">{GONE_TEXT[gone]}</span> : null}
       </span>
     </li>
   );
@@ -128,7 +135,9 @@ export function GlanceMovement({ held }: { held: boolean }) {
   const arrived = m.events.map(moveKey).filter((k) => !placed.has(k));
   frame.current = open ? slots.map((x) => x.key) : null;
   if (!was) last.current = new Map(m.events.map((e) => [moveKey(e), e]));
-  const partial = m.gaps.length > 0;
+  const latest = new Map(m.events.map((e) => [moveKey(e), e]));
+  const goneOf = (e: HistoryEvent): Gone => (Date.parse(e.observedAt) < m.from ? "hour" : "listed");
+  const partial = m.gaps.length > 0 || m.offline !== null;
   const say = moveSay(m);
   const asOf = m.asOf !== null ? hmAt(m.asOf) : "";
   const from = hmAt(m.from);
@@ -149,7 +158,14 @@ export function GlanceMovement({ held }: { held: boolean }) {
             ▸
           </span>
           <span className="mv-say">
-            <b>Last hour</b> · <span className="mv-n num">{say}</span>
+            <b>Last hour</b> ·{" "}
+            <span className="mv-n num">
+              {say.split(" · ").map((p, i) => (
+                <span key={p} className="mv-p">
+                  {i ? ` · ${p}` : p}
+                </span>
+              ))}
+            </span>
           </span>
           {partial ? <span className="mv-part">{"\u00a0· partial"}</span> : null}
           {asOf ? <span className="mv-at num">{`\u00a0· as of ${asOf}`}</span> : null}
@@ -165,7 +181,7 @@ export function GlanceMovement({ held }: { held: boolean }) {
           {slots.length ? (
             <ol className="mv-list" aria-label="Changes in the last hour">
               {slots.map(({ key, x, gone }) => (
-                <Row key={key} e={x} links={links} gone={gone} />
+                <Row key={key} e={latest.get(key) ?? x} links={links} gone={gone ? goneOf(x) : null} />
               ))}
             </ol>
           ) : null}
