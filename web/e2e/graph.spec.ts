@@ -123,6 +123,7 @@ test("opens a node's menu and its lane submenu from the keyboard", async ({ page
   await serveGraph(page);
   await page.goto("#queue");
   await node$(page, 3).focus();
+  await expect(node$(page, 3)).toBeInViewport();
   await page.keyboard.press("Shift+F10");
   const menu = page.getByRole("menu", { name: "Actions for widgets#3" });
   await expect(menu.getByRole("menuitem", { name: "Launch epic widgets#3 as a flow run" })).toBeVisible();
