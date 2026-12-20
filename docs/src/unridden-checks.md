@@ -20,8 +20,8 @@ libraries and NVFP4 model matched 2,189 reference cases with a 64 MiB
 stack. A long input failed with the default 8 MiB stack on Linux.
 
 These checks cover the CPU decision path, CUDA installation and tokenizer.
-Full inference on the released CUDA and Metal workers remains unmeasured.
-Glimmer's 18 GiB Metal allowance is provisional.
+The sections below add the CUDA 12 installs and full inference on the
+released Metal worker, which set Glimmer's Metal allowance to 16 GiB.
 
 ### Glimmer on the CUDA 12 worker
 
@@ -42,14 +42,53 @@ and ship `libcublas.so.12`, `libcublasLt.so.12` and `libcudart.so.12`.
 
 ### Compute capability 10.0
 
-Unridden 0.6.1 is the latest release. Its release workflow builds the CUDA
-workers with `CUDA_ARCHITECTURES` set to `80;86;89;90;120`, and both CUDA
-bundles record that set. Inspan's `cuda_archs` matches it and leaves out
+Unridden 0.6.1, the latest release, builds its CUDA workers with
+`CUDA_ARCHITECTURES` set to `80;86;89;90;120`, and both CUDA bundles record
+that set in `build.json`. Inspan's `cuda_archs` matches it and leaves out
 10.0. In `auto` mode, a compute 10.0 GPU such as a B200 therefore gets the
 CPU worker, and Glimmer runs UD-Q4_K_XL on the CPU. Unridden issue
 [OttoOps/unridden#68](https://github.com/OttoOps/unridden/issues/68) asks for
 10.0 builds, and [#1407](https://github.com/OttoOps/inspan/issues/1407)
 tracks adding 10.0 to `cuda_archs` once a release ships them.
+
+### Glimmer on the Metal worker
+
+On 2026-12-20, an install into an empty scratch folder on the M4 Pro
+MacBook Pro described under [macOS machine and software](#macos-machine-and-software)
+selected the released `macos-arm64-metal` worker and UD-Q4_K_XL. It
+downloaded and verified all 15,709,015,795 bytes in 219.9 s, at about
+68 MB/s, then provisioned Python and activated the expected weights. The
+check called Inspan's install and worker code directly, built from
+`69d2b27`, with normal apps open.
+
+| Measure | Glimmer UD-Q4_K_XL, M4 Pro |
+| --- | ---: |
+| Worker's first start, to ready | 16.73 s |
+| Later start | 11.17 s |
+| **Test** request, four calls | 3,848 to 3,870 ms |
+| Rise in wired memory, idle to loaded | 15,275,442,176 bytes (14.23 GiB) |
+| Rise in wired memory, idle to after **Test** | 15,362,965,504 bytes (14.31 GiB) |
+| Rise in `IOAccelerator` in use system memory, idle to loaded | 15,262,154,752 bytes (14.21 GiB) |
+| Rise in `IOAccelerator` in use system memory, idle to after **Test** | 15,354,118,144 bytes (14.30 GiB) |
+
+All four **Test** calls returned identical answers. The process the worker
+status names is Unridden's Python API, at about 64 MiB resident, so the
+model's memory shows only in the wired and `IOAccelerator` figures. Stopping
+the worker returned wired memory to within 20 MB of idle.
+
+The prepared-activity smoke passed on the Apple GPU. The two cold notes
+processed 520 and 523 tokens, the four warm notes each reused 492, and
+repeated notes kept identical answers across intervening notes and cache
+invalidation. The worker's `build.json` records the `metal` backend, a
+macOS 14.0 deployment target and `rubric-prefix-v1`. Removing the install
+left only the two empty lock files.
+
+Glimmer's Metal allowance is now 16 GiB, which is the largest measured rise
+of 14.31 GiB rounded up to a whole GiB, plus 1 GiB. Unridden's 6 GiB and
+18 GiB figures for E4B and 26B-A4B follow the same rule from their measured
+rises of 4.20 GiB and 16.94 GiB. With Inspan's 8 GiB reserve, Glimmer
+installs on a Mac with at least 24 GiB of memory. This covers one machine
+at the default 2,048-token context.
 
 ## Gemma and Unridden 0.5.0
 
