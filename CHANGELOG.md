@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.120.0](https://github.com/OttoOps/inspan/compare/v0.119.0...v0.120.0) - 2026-12-20
+
+### Added
+
+- surface Glance on Dispatch and phones
+- open settings with a focused overview
+
+### Fixed
+
+- clarify shared settings and pairing
+- let Glance asks grow into spare room
+- keep taller phone done notices off the card
+
+### Other
+
+- release stale run previews in order
+- wait for the requested run preview
+- pin fonts in run overflow fixtures
+- load labels before Preview run clicks
+- prove palette hover changes selection
+- move the pointer to the active palette
+- record final Glance runs and wording
+- record Glance load evidence and guide
+- verify Glance under a realistic load
+- check fixtures outside the source tree
+- check the board by its inputs (ADR 0092)
+- accept a dated wake time in Glance
+- time Glance snoozes from the test's start
+
 ## [0.119.0](https://github.com/OttoOps/inspan/compare/v0.118.0...v0.119.0) - 2026-12-20
 
 ### Added
