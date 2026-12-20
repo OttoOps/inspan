@@ -61,8 +61,16 @@ function DoneToast({ notice, onDismiss, onActivity }: { notice: Notice; onDismis
 }
 
 const BARS = ".app > .top, .app > .tele, .phone-bar";
+const LINE = ".nc-clear";
 
 const shown = (el: HTMLElement | null) => (el && (el.checkVisibility ? el.checkVisibility({ visibilityProperty: true }) : !el.closest("[hidden]")) ? el : null);
+
+function lineFloor(): number {
+  const line = document.querySelector<HTMLElement>(LINE);
+  const r = line?.getBoundingClientRect();
+  const body = line?.closest<HTMLElement>(".pane-body")?.getBoundingClientRect();
+  return r?.height && body && r.top >= body.top - 1 ? Math.round(r.bottom) : 0;
+}
 
 export function DoneToasts({ onActivity }: { onActivity?: () => void }) {
   const store = useBoardStore();
@@ -76,6 +84,9 @@ export function DoneToasts({ onActivity }: { onActivity?: () => void }) {
     const bars = [...document.querySelectorAll<HTMLElement>(BARS)];
     const top = Math.max(0, ...bars.map((b) => Math.round(b.getBoundingClientRect().bottom)));
     el.style.setProperty("--done-dock-top", `${top}px`);
+    const floor = lineFloor();
+    if (floor) el.style.setProperty("--done-dock-floor", `${floor}px`);
+    else el.style.removeProperty("--done-dock-floor");
     el.toggleAttribute("data-full", el.scrollHeight > el.clientHeight + 1);
   };
   const newest = useRef(0);
@@ -97,6 +108,8 @@ export function DoneToasts({ onActivity }: { onActivity?: () => void }) {
       watch.disconnect();
       for (const b of document.querySelectorAll<HTMLElement>(BARS)) watch.observe(b);
       if (dock.current) watch.observe(dock.current);
+      const line = document.querySelector<HTMLElement>(LINE);
+      if (line) watch.observe(line);
       for (const t of dock.current?.children ?? []) watch.observe(t);
       place();
     };

@@ -1590,8 +1590,12 @@ function lineFor(ul: HTMLElement | null, line: HTMLElement | null, debt: number)
   const u = ul.getBoundingClientRect();
   const d = document.querySelector<HTMLElement>(".done-dock")?.getBoundingClientRect();
   const over = d && d.left < u.right && u.left < d.right ? Math.ceil(d.bottom - top) : 0;
-  const gap = parseFloat(getComputedStyle(ul.parentElement ?? ul).rowGap) || 0;
-  return Math.max(0, Math.min(Math.max(over, debt), Math.floor(b.bottom - top - gap - PEEK)));
+  return Math.max(0, Math.min(Math.max(over, debt), roomBelow(ul, top, b)));
+}
+
+function roomBelow(el: HTMLElement, top: number, body: DOMRect): number {
+  const gap = parseFloat(getComputedStyle(el.parentElement ?? el).rowGap) || 0;
+  return Math.floor(body.bottom - top - gap - PEEK);
 }
 
 function copyDraft(text: string, announce: Announce) {
@@ -2008,7 +2012,7 @@ export function NeedsYou() {
     const text = (left[0] && said(left[0].dataset.key!)) || clear.current?.text || [...owed.current.values()].find((o) => o.text)?.text;
     const at = ul ?? pane.current?.querySelector<HTMLElement>(".all-clear, .nc-none") ?? null;
     const h = slots.length && text ? lineFor(at, clearLine.current, debt) : 0;
-    clear.current = text && h ? { text, h, keys } : null;
+    clear.current = text && (h || !slots.length) ? { text, h, keys } : null;
   }
   const lineMade = !!clear.current && clear.current !== lineWas;
   const lineAt = clear.current ? `${clear.current.keys}\n${clear.current.h}` : "";
@@ -2170,24 +2174,22 @@ export function NeedsYou() {
     }
     pane.current?.querySelector<HTMLElement>(`.nc-alert[data-notice="${to}"] button`)?.focus();
   });
-  useLayoutEffect(() => {
-    const line = clearLine.current;
-    if (!line) return;
-    const root = document.documentElement.style;
-    const place = () => {
-      const r = line.getBoundingClientRect();
-      if (r.height) root.setProperty("--done-dock-floor", `${Math.round(r.bottom)}px`);
-      else root.removeProperty("--done-dock-floor");
+  useEffect(() => {
+    if (!lineAt) return;
+    const fit = () => {
+      const line = clearLine.current;
+      const c = clear.current;
+      const body = line?.closest<HTMLElement>(".pane-body")?.getBoundingClientRect();
+      if (!line || !c || !body) return;
+      const top = line.getBoundingClientRect().top;
+      if (top < body.top - 1) return;
+      const h = Math.max(0, Math.min(c.h, roomBelow(line, top, body)));
+      if (h === c.h) return;
+      clear.current = h ? { ...c, h } : null;
+      bump();
     };
-    place();
-    const watch = new ResizeObserver(place);
-    if (line.parentElement) watch.observe(line.parentElement);
-    window.addEventListener("resize", place);
-    return () => {
-      watch.disconnect();
-      window.removeEventListener("resize", place);
-      root.removeProperty("--done-dock-floor");
-    };
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
   }, [lineAt]);
   useEffect(flushAskFolds);
   useLayoutEffect(() => {

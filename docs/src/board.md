@@ -408,10 +408,11 @@ records these layouts at each reference size.
   answer to a card that left the top row is still on its way, the line keeps
   at least that card's own height until the answer lands, through any other
   change to the list, even one that empties it and brings new cards. The
-  line always leaves at least 48 px of the pane below it, so the next row
-  starts in view. While the line is there, the notices end at its bottom
-  edge: a notice that shows later, or a stack too tall for the room, scrolls
-  inside the notice stack, newest on top, rather than reach over a card.
+  line always leaves at least 48 px of the pane below it, and shrinks when
+  the screen gets shorter, so the next row starts in view. While the line
+  is there, the notices end at its bottom edge: a notice that shows later,
+  or a stack too tall for the room, scrolls inside the notice stack, newest
+  on top, rather than reach over a card.
   Dismissing a notice from the keyboard moves focus to the first card
   without scrolling the pane when that card's top is already in view.
   Showing, fading or dismissing a notice moves no card, so that line stays
