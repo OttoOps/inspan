@@ -1814,7 +1814,7 @@ leaving Glance, press **Show all**, or use Focus or Maximize on Needs you.
   reads `Snoozed`, and its constraint says how many, such as `2 snoozed`.
   Its details list each snooze on its own line with its own wake time, so
   two asks snoozed for different spells on one initiative wake apart. At its
-  wake time an ask comes back on its own: the line counts it, and it takes
+  wake time an ask comes back on its own. The line counts it, and it takes
   its place among the due asks, leading only when it outranks them. While
   the pane is in use, the ask on top stays where it is and the woken ask
   joins the list behind it, under **Show all**. An open snoozed list keeps

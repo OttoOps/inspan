@@ -45,7 +45,7 @@ repositories. No live T3 Code service ran.
 - Inference off: no progress note carries an activity label and no wait
   carries a wait reason, so Glance shows no activity chip and no `Likely
   waiting for …` chip. Billing's `Waiting for CI` comes from the checks of
-  `console#991`, not from inference.
+  `console#991`, which need no inference.
 
 A test in [`web/e2e/glance-load.spec.ts`](../../../web/e2e/glance-load.spec.ts)
 checks these counts, so the fixture cannot drift from the load the issue
@@ -152,7 +152,7 @@ pane scrolls.
 
 With nothing due, Needs you is one line. Glance does not resize the panes
 while the pointer rests on Initiatives, so nothing moves under it. A first
-ask arriving then had a tile but no room: the line said `1 due` and the
+ask arriving then had a tile but no room. The line said `1 due`, and the
 ask's target was out of sight until the pointer left.
 
 Now, while the top ask has no room and the line is in view, the line names
@@ -205,7 +205,7 @@ code again instead of showing **Try again**.
 
 `web/e2e/glance-load.spec.ts` ran with Chromium headless shell and
 Playwright's Desktop Chrome and Pixel 7 profiles, with inference off, on
-2026-12-20. Three repeats of the whole spec passed with no failure.
+2026-12-20, on the final revision. Three repeats of the whole spec passed 114 checks with no failure.
 
 | Check | 1280 by 800 | 1440 by 2560 | 390 by 844 phone |
 |---|---|---|---|
@@ -294,11 +294,12 @@ done
 
 ### Results
 
-Not yet observed. The pull request for issue #1344 records the result the
-user reports, or names each target left untested.
+No person has run the timed check yet, so all three targets are untested.
+The automated layout tests show that each answer is on the first screen;
+they cannot show that a person finds it in time.
 
 | Task | Target | Time | Result |
 |---|---|---|---|
-| A | What needs you within 3 seconds, nothing due | not yet observed | |
-| B | What needs you within 3 seconds, six due | not yet observed | |
-| C | Movement, a stall and progress within 10 seconds | not yet observed | |
+| A | What needs you within 3 seconds, nothing due | untested | |
+| B | What needs you within 3 seconds, six due | untested | |
+| C | Movement, a stall and progress within 10 seconds | untested | |
