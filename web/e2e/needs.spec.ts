@@ -1321,10 +1321,12 @@ test.describe("answers that overflow the row", () => {
     const state = { ...boardState([gate]), flow: true };
     await serveBoard(page, state);
     await holdStream(page, state);
-    await page.route(/\/api\/flow$/, (route) => route.fulfill({ status: 200, json: { ...flowOf([]), launch: "ask" } }));
+    const waitingByCause = { personOpenTickets: 0, personLaunchOffers: 0, dependency: 1, slot: 0 };
+    await page.route(/\/api\/flow$/, (route) => route.fulfill({ status: 200, json: { ...flowOf([]), launch: "ask", waitingByCause } }));
     await page.route(/\/api\/flow\/runs\/preview$/, (route) => route.fulfill({ status: 200, json: { slots: 1, free: 1, optIn: [], start: [], wait: [], skipped: [] } }));
     await page.goto("./");
     await expect(page.getByText("Live", { exact: true })).toBeVisible();
+    await expect(page.getByRole("group", { name: /1 on a dependency in the flow queue/ })).toBeVisible();
     await expect(c0(page).getByRole("button", { name: "More for c0 widgets#10" }).locator(".icon-btn-text")).toBeVisible();
   }
 
