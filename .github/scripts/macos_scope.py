@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Print true iff the diff from <base> to HEAD needs a macOS runner.
 
 Pull requests check on Linux only unless they touch code that behaves
@@ -18,6 +17,8 @@ MACOS_PATHS = {
     ".github/scripts/macos_scope.py",
     "build.rs",
     "deploy/install.sh",
+    "src/sandbox.rs",
+    "tests/all/sandbox.rs",
 }
 
 MACOS_NAME_RE = re.compile(r"macos|darwin|apple|launchd|\.plist$", re.IGNORECASE)

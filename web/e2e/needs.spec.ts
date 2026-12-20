@@ -63,9 +63,10 @@ test("holds a reply for five seconds, undoes it, then sends it", async ({ page }
 });
 
 for (const secs of [1, 2, 3, 60]) {
-  test(`drains the undo bar to empty as a ${secs}s undo window sends the reply`, async ({ page, isMobile }) => {
+  const title = secs === 60 ? "sends at the animation deadline for a 60s undo window" : `drains the undo bar to empty as a ${secs}s undo window sends the reply`;
+  test(title, async ({ page, isMobile }) => {
     test.skip(isMobile && secs === 60, "the desktop run covers the longest window");
-    if (secs === 60) await page.clock.install();
+    if (secs === 60) await page.clock.install({ time: new Date("2026-12-01T09:59:45Z") });
     const state = { ...boardState(gateCards(1)), service: { undoSecs: secs } };
     await serveBoard(page, state);
     const push = await liveStream(page, state);
@@ -73,9 +74,11 @@ for (const secs of [1, 2, 3, 60]) {
       const send = window.fetch;
       window.fetch = (...args: Parameters<typeof fetch>) => {
         if (/\/answer$/.test(String(args[0]))) {
-          const drain = document.querySelector<HTMLElement>(".nc-undo-fill")?.getAnimations()[0];
+          const fill = document.querySelector<HTMLElement>(".nc-undo-fill");
+          const drain = fill?.getAnimations()[0];
           const end = drain ? Number(drain.startTime) + Number(drain.effect?.getTiming().duration) : NaN;
-          Object.assign(window, { sent: { at: performance.now(), end } });
+          const fraction = fill ? new DOMMatrix(getComputedStyle(fill).transform).a : NaN;
+          Object.assign(window, { sent: { at: performance.now(), end, fraction } });
         }
         return send(...args);
       };
@@ -84,16 +87,20 @@ for (const secs of [1, 2, 3, 60]) {
     await page.goto("./");
     const c0 = card(page, "c0");
     await expect(page.getByText("Live", { exact: true })).toBeVisible();
+    if (secs === 60) {
+      await page.clock.pauseAt(new Date("2026-12-01T10:00:00Z"));
+      await push(state);
+    }
     await c0.getByRole("button", { name: "merge, reply to c0 widgets#10" }).click();
     const fill = c0.locator(".nc-undo-fill");
     await expect(c0.locator(".nc-undo-secs")).toHaveText(`${secs}s`);
     const start = await fill.evaluate((el) => {
-      const timing = el.getAnimations()[0]?.effect?.getComputedTiming();
-      return { ms: Number(timing?.duration), left: Number(timing?.endTime) - Number(timing?.localTime) };
+      const drain = el.getAnimations()[0];
+      return { ms: Number(drain?.effect?.getTiming().duration), elapsed: performance.now() - Number(drain?.startTime) };
     });
     expect(start.ms).toBe(secs * 1000);
-    expect(start.left).toBeGreaterThan(secs * 1000 - 1000);
-    expect(start.left).toBeLessThanOrEqual(secs * 1000);
+    expect(start.elapsed).toBeGreaterThanOrEqual(0);
+    expect(start.elapsed).toBeLessThan(1000);
     if (secs === 60) {
       for (const remaining of [40, 20]) {
         await page.clock.runFor(20_000);
@@ -101,11 +108,17 @@ for (const secs of [1, 2, 3, 60]) {
         expect(await page.evaluate(() => "sent" in window)).toBe(false);
         await expect(c0.locator(".nc-undo-secs")).toHaveText(`${remaining}s`);
       }
-      await page.clock.runFor(20_000);
+      await page.clock.runFor(19_999);
+      expect(await page.evaluate(() => "sent" in window)).toBe(false);
+      await page.clock.runFor(1);
     }
     await expect.poll(() => page.evaluate(() => "sent" in window)).toBe(true);
-    const sent = await page.evaluate(() => (window as unknown as { sent: { at: number; end: number } }).sent);
-    expect(Math.abs(sent.at - sent.end)).toBeLessThan(50);
+    const sent = await page.evaluate(() => (window as unknown as { sent: { at: number; end: number; fraction: number } }).sent);
+    if (secs === 60) expect(sent.at).toBe(sent.end);
+    else {
+      expect(Math.abs(sent.at - sent.end)).toBeLessThan(50);
+      expect(sent.fraction * start.ms).toBeLessThan(50);
+    }
     await expect(c0.getByText("Sent “merge” to widgets#10. Waiting for the ticket.")).toBeVisible();
     await expect(c0.getByRole("button", { name: /^Undo/ })).toHaveCount(0);
     await expect(c0.locator(".nc-undo-secs")).toHaveCount(0);
@@ -1992,10 +2005,12 @@ test("keeps the next card clear of the done notices after the pane scrolls away 
   test.skip(testInfo.project.name !== "phone");
   const { answered, toast, body } = await twoNotices(page);
   const before = await card(page, "c2").boundingBox();
-  await body.evaluate((el) => el.scrollTo({ top: 60 }));
+  await body.evaluate((el) => el.scrollTo({ top: el.querySelector(".nc-clear")!.getBoundingClientRect().bottom - el.getBoundingClientRect().top + 10 }));
   await noticeFrames(page);
   answered();
   await expect(toast).toHaveCount(2);
+  await noticeLayout(page);
+  await page.setViewportSize({ width: 390, height: 900 });
   await noticeFrames(page);
   await body.evaluate((el) => el.scrollTo({ top: 0 }));
   await noticeFrames(page);

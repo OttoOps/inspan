@@ -113,11 +113,12 @@ async fn the_wall_timeout_stops_a_slow_host_call() {
 #[tokio::test]
 async fn a_memory_bomb_fails_cleanly_and_the_next_run_works() {
     let h = H::new();
-    let allocate = |blocks: u32| {
-        format!("async () => Array.from({{ length: {blocks} }}, () => new ArrayBuffer(16 * 1024 * 1024)).length")
-    };
-    assert_eq!(result(&h.exec(&allocate(3)).await), json!(3));
-    let out = h.exec(&allocate(4)).await;
+    assert_eq!(inspan::sandbox::MEMORY_LIMIT, 64 * 1024 * 1024);
+    let allocate = |mib: u32| format!("async () => new ArrayBuffer({mib} * 1024 * 1024).byteLength");
+    let small = h.exec(&allocate(1)).await;
+    assert!(!small.is_error, "small buffer failed: {}", small.text);
+    assert_eq!(result(&small), json!(1024 * 1024));
+    let out = h.exec(&allocate(64)).await;
     assert!(err_text(&out).contains("out of memory"), "{}", out.text);
     let out = h.exec("async () => { let s = 'x'; for (;;) s = s + s; }").await;
     assert!(out.is_error, "{}", out.text);

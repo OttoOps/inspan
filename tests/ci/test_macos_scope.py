@@ -49,6 +49,7 @@ class TestMacosScope(unittest.TestCase):
 
     def scope(self) -> bool:
         ok, _ = macos_scope.needs_macos(self.base, "HEAD", self.repo)
+        assert isinstance(ok, bool)
         return ok
 
     def test_linux_only_change_skips_macos(self) -> None:
@@ -81,6 +82,14 @@ class TestMacosScope(unittest.TestCase):
         self.write("deploy/com.ottoops.inspan.plist", "<plist/>\n")
         self.commit()
         self.assertTrue(self.scope())
+
+    def test_quickjs_memory_limits_need_macos(self) -> None:
+        for path in ("src/sandbox.rs", "tests/all/sandbox.rs"):
+            with self.subTest(path=path):
+                self.write(path, "fn heap_limit() {}\n")
+                self.commit()
+                self.assertTrue(self.scope())
+                self.base = git(self.repo, "rev-parse", "HEAD")
 
     def test_bad_base_fails_toward_macos(self) -> None:
         ok, _ = macos_scope.needs_macos("0" * 40, "HEAD", self.repo)
