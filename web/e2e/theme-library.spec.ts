@@ -74,6 +74,9 @@ test("finds each theme source without applying a theme", async ({ page, isMobile
   await summary(dlg, "Import a theme").click();
   const search = dlg.getByRole("combobox", { name: "Search settings" });
   for (const [query, destination] of [
+    ["apply to", dlg.getByRole("radio", { name: "Both modes" })],
+    ["import a theme", summary(dlg, "Import a theme")],
+    ["from a file", dlg.getByRole("heading", { name: "From a file" })],
     ["open vsx", dlg.getByRole("searchbox", { name: "Search Open VSX themes" })],
     ["theme chat", dlg.getByRole("textbox", { name: "Describe a theme change" })],
     ["paste a theme", dlg.getByRole("textbox", { name: "Or paste a theme" })],
@@ -93,6 +96,11 @@ test("finds each theme source without applying a theme", async ({ page, isMobile
   await row(dlg, "theme:harbor").locator("summary").click();
   await expect(dlg.getByRole("button", { name: "Apply Fjord" })).toBeHidden();
   await expect(dlg.getByRole("button", { name: "Export Harbor" })).toBeVisible();
+  await search.fill("fjord");
+  await search.press("Enter");
+  await expect(fjord).toBeFocused();
+  await expect(dlg.getByRole("button", { name: "Export Fjord" })).toBeInViewport();
+  await expect(dlg.getByRole("button", { name: "Apply Harbor" })).toBeHidden();
   await expect(dlg.getByRole("button", { name: "Edit Quay Night" })).toBeVisible();
   expect(themes.picks).toEqual([]);
   expect(await csp()).toEqual([]);
@@ -105,6 +113,7 @@ test("applies a theme from Settings and the picker shows it", async ({ page, isM
   await expect(row(dlg, "theme:fjord")).toContainText("Both modes for everyone");
   await dlg.getByRole("button", { name: "Apply Fjord" }).click();
   await expect(dlg.getByRole("status").filter({ hasText: "Theme: Fjord." })).toBeVisible();
+  await expect(row(dlg, "theme:fjord").getByRole("button", { name: "Undo" })).toBeInViewport({ ratio: 1 });
   await expect(body(page)).toHaveCSS("background-color", rgb(builtinTheme("fjord")!.theme.dark.canvas));
   await expect(row(dlg, "theme:fjord")).toContainText("Current");
   await expect(dlg.getByRole("button", { name: "Apply Fjord" })).toBeDisabled();
@@ -120,6 +129,28 @@ test("applies a theme from Settings and the picker shows it", async ({ page, isM
   expect(themes.picks.at(-1)).toEqual({ version: 1, light: "quay-night", versions: { "quay-night": "v0" } });
   await closeSettings(page);
   await expect(await pickerOption(page, "Fjord")).toHaveAccessibleName(/current/);
+});
+
+test("keeps Undo beside a theme in a long library until a later choice replaces it", async ({ page, isMobile }) => {
+  const { themes } = await openBoard(page, null);
+  for (let i = 0; i < 14; i++) {
+    themes.library.set(`sample-${i}`, { ...QUAY, name: `Sample ${i}` });
+  }
+  const dlg = await openThemesTab(page, isMobile, "Your themes", "Built-in themes");
+  await row(dlg, "theme:fjord").locator("summary").click();
+  await dlg.getByRole("button", { name: "Apply Fjord" }).click();
+  const undo = dlg.getByRole("button", { name: "Undo", exact: true });
+  await expect(undo).toBeInViewport({ ratio: 1 });
+  await expect(row(dlg, "theme:fjord").locator("summary")).toBeInViewport();
+  await dlg.getByRole("button", { name: "Paste", exact: true }).click();
+  await dlg.getByLabel("Or paste a theme").fill(JSON.stringify({ ...QUAY, name: "Harbor lights" }));
+  await dlg.getByRole("button", { name: "Save and apply" }).click();
+  await expect(dlg.getByRole("status").filter({ hasText: "Theme: Harbor lights." })).toBeInViewport();
+  await expect(undo).toHaveCount(1);
+  await expect(undo).toBeInViewport({ ratio: 1 });
+  await undo.click();
+  await expect(dlg.getByText("Restored the previous theme.")).toBeInViewport();
+  expect(themes.pick).toEqual({ light: "fjord", dark: "fjord" });
 });
 
 test("previews in this browser and applies and undoes only the chosen mode", async ({ page, isMobile }) => {

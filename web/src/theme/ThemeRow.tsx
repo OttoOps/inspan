@@ -11,10 +11,11 @@ interface Props {
   active: ActiveTheme;
   target: PickTarget;
   group?: string;
+  feedback: ReactNode;
   children: ReactNode;
 }
 
-export function ThemeRow({ entry, active, target, group, children }: Props) {
+export function ThemeRow({ entry, active, target, group, feedback, children }: Props) {
   const now = currentModes(active, entry.key);
   const modes = entryModes(entry);
   const generated = MODES.find((m) => !modes.includes(m) && (target === "both" || m === target));
@@ -28,7 +29,7 @@ export function ThemeRow({ entry, active, target, group, children }: Props) {
         <span className={group && modes.length === 2 ? "sr" : "tl-tag"}>
           {modes.length === 2 ? "Light and dark" : MODE_WORD[modes[0]!]}
         </span>
-        {generated && <span className="tl-derived">{MODE_WORD[generated]} generated</span>}
+        {generated && <span className="tl-derived">Generated {generated} colors</span>}
         {now.length > 0 && (
           <span className="tl-tag is-current">
             <Icon name="clear" small />
@@ -45,6 +46,7 @@ export function ThemeRow({ entry, active, target, group, children }: Props) {
         <Wireframe palette={entry.theme[preview]} />
         {name}
         {children}
+        {feedback}
       </li>
     );
   }
@@ -78,6 +80,7 @@ export function ThemeRow({ entry, active, target, group, children }: Props) {
           {children}
         </div>
       </details>
+      {feedback}
     </li>
   );
 }

@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
+import { ThemeNotice, useThemeNotice } from "./ThemeNotice";
 import { isApiError } from "../api/errors";
 import type { ThemeRevision } from "../api/generated/ThemeRevision";
 import type { ThemeSession } from "../api/generated/ThemeSession";
@@ -34,10 +35,6 @@ export interface ThemeChatProps {
   target: PickTarget;
   shown: boolean;
   paint: boolean;
-}
-
-interface Shown extends Notice {
-  seq: number;
 }
 
 const noop = () => () => {};
@@ -127,14 +124,13 @@ export function ThemeChat({ client, library, sessions, sessionId, onSession, bas
   const [sending, setSending] = useState(false);
   const [acting, setActing] = useState(false);
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState<Shown | null>(null);
+  const { notice, say, clear: clearNotice } = useThemeNotice(library);
   const [previewOn, setPreviewOn] = useState(true);
   const [applied, setApplied] = useState<string | null>(null);
   const [loadError, setLoadError] = useState("");
   const [reload, setReload] = useState(0);
   const [repaint, setRepaint] = useState(0);
   const seen = useRef(new Map<string, ThemeSession>());
-  const seq = useRef(0);
   const reread = useRef(false);
   const chosen = useRef(sessionId);
   chosen.current = sessionId;
@@ -196,11 +192,6 @@ export function ThemeChat({ client, library, sessions, sessionId, onSession, bas
 
   useEffect(() => () => painter.restore(), [painter]);
 
-  const say = (n: Notice) => {
-    seq.current += 1;
-    setNotice({ ...n, seq: seq.current });
-  };
-
   const owns = (entry: ThemeEntry | null): entry is ThemeEntry => !!entry?.proposal?.thread && entry.proposal.thread === live?.thread;
 
   const leave = () => {
@@ -231,7 +222,7 @@ export function ThemeChat({ client, library, sessions, sessionId, onSession, bas
     }
     setSending(true);
     setError("");
-    setNotice(null);
+    clearNotice();
     try {
       const next = following && live ? await client.send(live.id, { request: asked, ...(steppedBack && selected ? { revision: selected.n } : {}) }) : await client.start({ request: asked, basedOn: start!.basedOn, theme: start!.file });
       if (!alive.current) return;
@@ -414,16 +405,7 @@ export function ThemeChat({ client, library, sessions, sessionId, onSession, bas
     }
   };
 
-  const status = notice ? (
-    <div className={`ti-status${notice.fail ? " is-fail" : ""}`} role={notice.fail ? "alert" : "status"}>
-      <span key={notice.seq}>{notice.text}</span>
-      {notice.undo ? (
-        <button type="button" className="pbtn" disabled={acting} onClick={() => void undo()}>
-          Undo
-        </button>
-      ) : null}
-    </div>
-  ) : null;
+  const status = notice && <ThemeNotice notice={notice} busy={acting} onUndo={undo} />;
 
   const errorLine = error ? (
     <p className="tp-note is-fail" role="alert">

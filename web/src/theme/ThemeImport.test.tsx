@@ -53,7 +53,10 @@ function fakeThemes(library: StoredTheme[] = [], start: ThemePick | null = null)
       picks.push(choice);
       const previous = pick;
       pick = "theme" in choice ? { light: choice.theme, dark: choice.theme } : { light: pick?.light ?? null, dark: pick?.dark ?? null, ...choice };
-      return { pick, previous, active: { light: pick.light, dark: pick.dark }, rev: `r${picks.length}` };
+      const previousVersions = Object.fromEntries(
+        stored.filter((t) => t.id === previous?.light || t.id === previous?.dark).map((t) => [t.id, t.version]),
+      );
+      return { pick, previous, previousVersions, active: { light: pick.light, dark: pick.dark }, rev: `r${picks.length}` };
     }),
     describe: vi.fn(),
   };
@@ -114,12 +117,17 @@ function mount(themes: ThemeClient, openVsx: OpenVsxClient = fakeOpenVsx([])) {
 
 const MINE: StoredTheme = { id: "dracula", name: "Dracula", updatedAt: "2026-12-01T00:00:00Z", version: "mine", file: { version: 1, name: "Dracula", appearance: "dark", canvas: "#101820", accent: "#4ea1e8" } };
 
+const QUAY: StoredTheme = {
+  ...MINE, id: "quay", name: "Quay", version: "quay-1",
+  file: { version: 1, name: "Quay", appearance: "dark", canvas: "#1c2024", accent: "#4ea1e8" },
+};
+
 describe("ThemeImport from a file or paste", () => {
   it(
     "previews a pasted theme, saves it, applies it and undoes the apply",
     async () => {
       const user = userEvent.setup();
-      const { client, saves, picks } = fakeThemes([], { light: "quay", dark: "quay" });
+      const { client, saves, picks } = fakeThemes([QUAY], { light: "quay", dark: "quay" });
       const { log } = mount(client);
       await waitFor(() => expect(client.list).toHaveBeenCalled());
       fireEvent.change(screen.getByLabelText("Or paste a theme"), { target: { value: DRACULA } });
@@ -136,6 +144,7 @@ describe("ThemeImport from a file or paste", () => {
       await user.click(screen.getByRole("button", { name: "Undo" }));
       expect(await screen.findByText("Restored the previous theme.")).toBeVisible();
       expect(picks[1]).toEqual({ light: "quay", dark: "quay" });
+      expect(vi.mocked(client.pick).mock.calls[1]?.[1]).toEqual({ quay: "quay-1" });
     },
     TIMEOUT,
   );
@@ -157,6 +166,21 @@ describe("ThemeImport from a file or paste", () => {
     await user.click(screen.getByRole("button", { name: "Undo" }));
     await screen.findByText("Restored the previous theme.");
     expect(picks[1]).toEqual({ [target]: previous[target] });
+  });
+
+  it("uses the restored version when Undo picks a replaced theme in one mode", async () => {
+    const user = userEvent.setup();
+    const { client } = fakeThemes([MINE, QUAY], { light: QUAY.id, dark: MINE.id });
+    render(<ThemeImport themes={client} openVsx={fakeOpenVsx([])} active target="dark" painter={fakePainter().painter} />);
+    await waitFor(() => expect(client.list).toHaveBeenCalled());
+    fireEvent.change(screen.getByLabelText("Or paste a theme"), { target: { value: DRACULA } });
+    await user.click(await screen.findByRole("button", { name: "Replace and apply" }));
+    await user.click(await screen.findByRole("button", { name: "Undo" }));
+    await screen.findByText("Restored Dracula and the previous theme.");
+    expect(vi.mocked(client.pick).mock.calls.map((call) => call.slice(0, 2))).toEqual([
+      [{ dark: MINE.id }, { dracula: "v1" }],
+      [{ dark: MINE.id }, { dracula: "v2" }],
+    ]);
   });
 
   it("warns when replacing an imported theme would repaint the other mode", async () => {
@@ -321,7 +345,7 @@ describe("ThemeImport from a file or paste", () => {
     "puts the replaced file back but picks nothing when Undo answers after the panel closed",
     async () => {
       const user = userEvent.setup();
-      const { client, saves, picks } = fakeThemes([MINE], { light: "quay", dark: "quay" });
+      const { client, saves, picks } = fakeThemes([MINE, QUAY], { light: "quay", dark: "quay" });
       const { unmount, log } = mount(client);
       await waitFor(() => expect(client.list).toHaveBeenCalled());
       fireEvent.change(screen.getByLabelText("Or paste a theme"), { target: { value: DRACULA } });
@@ -398,7 +422,7 @@ describe("ThemeImport from a file or paste", () => {
     "leaves a newer pick on the page when the apply after a save is refused",
     async () => {
       const user = userEvent.setup();
-      const { client, picks } = fakeThemes([], { light: "quay", dark: "quay" });
+      const { client, picks } = fakeThemes([QUAY], { light: "quay", dark: "quay" });
       const library = new ThemeLibrary(client);
       const { painter, log } = fakePainter();
       render(<ThemeImport themes={client} openVsx={fakeOpenVsx([])} active painter={painter} library={library} />);
@@ -448,7 +472,7 @@ describe("ThemeImport from a file or paste", () => {
     "reads the board's pick when the apply is refused after another page changed it",
     async () => {
       const user = userEvent.setup();
-      const { client } = fakeThemes([], { light: "quay", dark: "quay" });
+      const { client } = fakeThemes([QUAY], { light: "quay", dark: "quay" });
       const library = new ThemeLibrary(client);
       const { painter, log } = fakePainter();
       render(<ThemeImport themes={client} openVsx={fakeOpenVsx([])} active painter={painter} library={library} />);
@@ -484,7 +508,7 @@ describe("ThemeImport from a file or paste", () => {
     "puts the replaced theme back on Undo, unless it changed since",
     async () => {
       const user = userEvent.setup();
-      const { client, saves, picks, sneak } = fakeThemes([MINE], { light: "quay", dark: "quay" });
+      const { client, saves, picks, sneak } = fakeThemes([MINE, QUAY], { light: "quay", dark: "quay" });
       mount(client);
       await waitFor(() => expect(client.list).toHaveBeenCalled());
       fireEvent.change(screen.getByLabelText("Or paste a theme"), { target: { value: DRACULA } });

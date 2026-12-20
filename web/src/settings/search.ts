@@ -1,3 +1,5 @@
+import { BUILTIN_THEMES } from "../theme/builtins";
+import { entryKey } from "../theme/picker";
 import { CONF_SECTIONS, sectionLabel, type Section } from "./conf";
 import type { SectionField } from "./sections";
 
@@ -71,10 +73,12 @@ const ALIASES: Record<string, string> = {
 };
 
 const THEME_LINKS = [
+  ["Apply to", ".tl-apply input:checked", "theme both light dark modes scope everyone"],
   ["Your themes", ".tl-saved > summary", "saved custom colors palettes packs edit export delete"],
   ["Built-in themes", ".tl-presets > summary", "customize colors palettes"],
+  ["Import a theme", ".tl-import summary", "add install palette"],
   ["Open VSX", ".ti-search", "import a theme extension VS Code"],
-  ["Import file", ".ti-file-head", "theme json base16 base24"],
+  ["From a file", ".ti-file-head", "import file theme json base16 base24"],
   ["Paste a theme", ".ti-paste", "import json"],
 ] as const;
 
@@ -90,6 +94,9 @@ export function destinations(fields: readonly SectionField[], features: SearchFe
   if (features.themes) {
     for (const [label, selector, keywords] of THEME_LINKS) {
       entries.push({ sec: "themes", label, keywords, selector });
+    }
+    for (const { id, name } of BUILTIN_THEMES) {
+      entries.push({ sec: "themes", label: name, group: "Built-in themes", selector: `[data-theme-key="${entryKey(id)}"] summary` });
     }
   }
   if (features.themeChat) entries.push({ sec: "themes", label: "Theme chat", keywords: "AI describe customize", selector: ".tp-ai-input" });

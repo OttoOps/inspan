@@ -2554,8 +2554,9 @@ which mode you see on your own device, use **This browser**.
 Open **Your themes** to manage saved themes, **Built-in themes** to pick
 a starting point, **Import a theme** to bring in a theme, or **Theme chat**
 to describe a change. **Open VSX**, **From a file** and **Paste** take
-you straight to their controls. Search for any of them in full Settings
-to open that part of the library.
+you straight to their controls. In full Settings you can search for any
+of these tasks or a built-in theme by name. Searching for `Fjord`, for
+example, opens its previews without applying it.
 
 **Theme chat** keeps one agent on one theme over several
 turns. Type a change, such as "warmer", and Send to start a
@@ -2607,20 +2608,21 @@ In the editor, opened with Edit or Customize, the same chat sits under the
 fields and starts from the theme being edited. There it shows each draft's
 small preview only and leaves the whole page to the editor.
 
-**Your themes** lists saved themes, including imports and agent drafts.
-If a file supplies colors for only one mode, the board generates the
-other palette. The row identifies that palette when it would be used.
-**Built-in themes** lists Default and the built-in themes. Each saved theme
-shows a small preview, the modes it sets its own colors for (Light, Dark,
-or Light and dark), and, when it is the
-board's theme, **Current** or **Current for light mode** or **Current for
-dark mode**. Its **Apply to** row works like the picker's Theme for row:
-**Apply** sets the theme for both modes, or for Light or Dark alone, and is
-disabled where the theme already applies. Each theme also has **Edit** (yours)
-or **Customize** (built-in), which opens the picker's editor in place of the
-list and goes back to the list after Save or Cancel, **Export**, which
-downloads its theme file (Dispatch and Workspace have none), and, for your
-themes, **Delete**. The service refuses to delete the board's current theme.
+**Your themes** lists imports, agent drafts and other saved themes.
+**Built-in themes** includes **Default**, which follows the layout you use.
+Open a row to compare the light and dark palettes and see its actions. A
+single saved theme shows its actions immediately. If the file supplies
+colors for only one mode, the board generates the other palette. The row
+identifies that palette when it would be used. **Current**, **Current for
+light mode** and **Current for dark mode** mark the board's choices.
+
+**Apply** uses the modes selected under **Apply to**. It is disabled if the
+theme already applies to those modes. **Edit** for a saved theme and
+**Customize** for a built-in open the editor. Save or Cancel returns you to
+the list. **Export** downloads the theme file where available. Dispatch
+and Workspace have no file. **Delete** removes a saved theme. The service
+refuses to delete a theme the board is using.
+
 Apply, Save and Delete each show a notice with Undo, as the picker does. A
 theme saved before a newer check that it no longer passes cannot be saved back,
 so Delete, here or in the editor, first asks you to choose **Keep it** or
@@ -2700,8 +2702,8 @@ uses it for the mode or modes selected under **Apply to**. **Undo**
 restores the previous choice for those same modes, even if you have
 changed the selector since. If both modes use the same saved theme,
 replacing its file changes both. Choose **Keep both and apply** to leave
-the other mode alone. The name
-can be changed, and a list says what the import changed to fit the board, such
+the other mode alone. You can rename the theme. A list explains which
+colors the import adjusted to fit the board, such
 as a color moved in lightness to pass the contrast rules or a source color the
 board kept its own color for. Nothing is saved until **Save and apply**. When
 the library already holds a theme of the same name, ignoring case, the preview
@@ -2728,12 +2730,12 @@ during an Undo keeps the restored file but does not send the earlier pick. Repla
 the board already shows changes the board's colors as soon as it is saved,
 whether or not it is applied after.
 
-An applied theme sets the pick for both modes, and the panel shows a notice
-with **Undo**, which restores the previous pick. Undo leaves a new imported
-theme in the library. After **Replace and apply**, Undo also saves the replaced
-theme back, unless it changed again since the import replaced it; then Undo
-says so and changes nothing. When the replaced theme is saved but the apply
-fails, Undo still puts the replaced theme back.
+**Undo** leaves a new import in the library. After **Replace and apply**,
+Undo also restores the previous file. If someone has changed that file
+since the import, the panel tells you and leaves their edits alone. If the
+replace succeeded but applying the theme failed, Undo can still restore
+the file. When switching back to a saved theme, Undo checks its version
+so you don't apply someone else's changes by mistake.
 
 ## Updates
 
