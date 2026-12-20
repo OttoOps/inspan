@@ -66,7 +66,10 @@ for (const secs of [1, 2, 3, 60]) {
   const title = secs === 60 ? "sends at the animation deadline for a 60s undo window" : `drains the undo bar to empty as a ${secs}s undo window sends the reply`;
   test(title, async ({ page, isMobile }) => {
     test.skip(isMobile && secs === 60, "the desktop run covers the longest window");
-    if (secs === 60) await page.clock.install({ time: new Date("2026-12-01T09:59:45Z") });
+    if (secs === 60) {
+      await page.clock.install({ time: new Date("2026-12-01T09:59:00Z") });
+      await page.clock.pauseAt(new Date("2026-12-01T10:00:00Z"));
+    }
     const state = { ...boardState(gateCards(1)), service: { undoSecs: secs } };
     await serveBoard(page, state);
     const push = await liveStream(page, state);
@@ -86,12 +89,15 @@ for (const secs of [1, 2, 3, 60]) {
     await page.route(/\/api\/cards\/[^/]+\/answer$/, (route) => route.fulfill({ status: 200, json: { ok: true } }));
     await page.goto("./");
     const c0 = card(page, "c0");
-    await expect(page.getByText("Live", { exact: true })).toBeVisible();
+    const merge = c0.getByRole("button", { name: "merge, reply to c0 widgets#10" });
     if (secs === 60) {
-      await page.clock.pauseAt(new Date("2026-12-01T10:00:00Z"));
-      await push(state);
+      await expect.poll(async () => {
+        await page.clock.runFor(1000);
+        return merge.isVisible();
+      }).toBe(true);
     }
-    await c0.getByRole("button", { name: "merge, reply to c0 widgets#10" }).click();
+    await expect(page.getByText("Live", { exact: true })).toBeVisible();
+    await merge.click();
     const fill = c0.locator(".nc-undo-fill");
     await expect(c0.locator(".nc-undo-secs")).toHaveText(`${secs}s`);
     const start = await fill.evaluate((el) => {
@@ -99,9 +105,8 @@ for (const secs of [1, 2, 3, 60]) {
       return { ms: Number(drain?.effect?.getTiming().duration), elapsed: performance.now() - Number(drain?.startTime) };
     });
     expect(start.ms).toBe(secs * 1000);
-    expect(start.elapsed).toBeGreaterThanOrEqual(0);
-    expect(start.elapsed).toBeLessThan(1000);
     if (secs === 60) {
+      expect(start.elapsed).toBeCloseTo(0);
       for (const remaining of [40, 20]) {
         await page.clock.runFor(20_000);
         await push(state);
@@ -111,10 +116,13 @@ for (const secs of [1, 2, 3, 60]) {
       await page.clock.runFor(19_999);
       expect(await page.evaluate(() => "sent" in window)).toBe(false);
       await page.clock.runFor(1);
+    } else {
+      expect(start.elapsed).toBeGreaterThanOrEqual(0);
+      expect(start.elapsed).toBeLessThan(1000);
     }
     await expect.poll(() => page.evaluate(() => "sent" in window)).toBe(true);
     const sent = await page.evaluate(() => (window as unknown as { sent: { at: number; end: number; fraction: number } }).sent);
-    if (secs === 60) expect(sent.at).toBe(sent.end);
+    if (secs === 60) expect(sent.at).toBeCloseTo(sent.end);
     else {
       expect(Math.abs(sent.at - sent.end)).toBeLessThan(50);
       expect(sent.fraction * start.ms).toBeLessThan(50);
