@@ -10,6 +10,9 @@ import "./workbench.css";
 const MIN_TRACKED_HEIGHT = 24;
 const KEEP_SCROLL = "[data-keep-scroll]";
 
+const scrolls = (el: HTMLElement) => getComputedStyle(el).overflowY !== "visible";
+const offsetIn = (el: HTMLElement, body: HTMLElement) => el.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop;
+
 const SIGNAL: Record<Urgency, IconName> = { blocker: "blocker", gate: "gate", clear: "clear" };
 
 export function SummaryView({ summary: given, folded = false, quietCount = false }: { summary: PaneSummary; folded?: boolean; quietCount?: boolean }) {
@@ -61,7 +64,12 @@ export function PaneFrame({ spec, panel }: { spec: PaneSpec; panel: DockviewPane
     if (el.scrollTop !== scrollTop.current) el.scrollTop = scrollTop.current;
     for (const inner of el.querySelectorAll<HTMLElement>(KEEP_SCROLL)) {
       const top = controller.scrollOf(innerKey(inner));
-      if (inner.scrollTop !== top) inner.scrollTop = top;
+      if (scrolls(inner)) {
+        if (inner.scrollTop !== top) inner.scrollTop = top;
+        continue;
+      }
+      const offset = offsetIn(inner, el);
+      el.scrollTop = top > 0 ? offset + top : Math.min(el.scrollTop, offset);
     }
   };
 
@@ -83,6 +91,9 @@ export function PaneFrame({ spec, panel }: { spec: PaneSpec; panel: DockviewPane
     if (!tracked(el, scrollTop.current)) return;
     scrollTop.current = el.scrollTop;
     controller.keepScroll(spec.id, el.scrollTop);
+    for (const inner of el.querySelectorAll<HTMLElement>(KEEP_SCROLL)) {
+      if (!scrolls(inner)) controller.keepScroll(innerKey(inner), Math.max(0, el.scrollTop - offsetIn(inner, el)));
+    }
   };
 
   const trackInner = (e: UIEvent<HTMLDivElement>) => {

@@ -518,6 +518,25 @@ describe("Edit Layout", () => {
     expect(old.layouts.saveBucket).not.toHaveBeenCalled();
   });
 
+  it("gives a Glance layout saved before the tabs, with Initiatives taken off, the two lists in their own tabs and keeps Initiatives off", async () => {
+    const user = userEvent.setup();
+    const first = renderWorkbench({ editing: true });
+    await user.selectOptions(screen.getByLabelText("Presets"), "Glance");
+    for (const name of ["Initiatives", "Issues in progress", "PRs in progress"]) await user.click(toggles().getByRole("button", { name }));
+    await waitFor(() => expect(vi.mocked(first.layouts.saveBucket).mock.lastCall?.[1]).toMatchObject({ layout: { inspan: { hidden: ["initiatives", "issues", "prs"] } } }));
+    const chosen = vi.mocked(first.layouts.saveBucket).mock.lastCall?.[1].layout as { inspan: Record<string, unknown> };
+    first.unmount();
+    const { rev: _rev, ...legacy } = chosen.inspan;
+
+    const old = renderWorkbench({ layouts: { list: vi.fn(async () => boardLayouts({ buckets: [{ bucket: "desktop", active: "glance", layout: { ...chosen, inspan: legacy } as never, updatedAt: null }] })) } });
+    await old.emit();
+    await waitFor(() => expect(screen.getAllByRole("tab").map((t) => t.getAttribute("aria-label"))).toEqual(["Issues in progress", "PRs in progress"]));
+    expect(screen.getByRole("tab", { name: "Issues in progress" })).toHaveAttribute("aria-selected", "true");
+    expect(pane("needs")).toBeInTheDocument();
+    expect(document.querySelector('[data-pane="initiatives"]')).toBeNull();
+    expect(old.layouts.saveBucket).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["browser storage", () => memoryStorage()],
     ["no browser storage", () => null],

@@ -1193,6 +1193,24 @@ test.describe("every issue and pull request from Glance", () => {
   const docs = work(71, { repo: null, issue: null, label: "docs", title: "Refresh the guide", thread: "th-71", status: "running", workers: [running(71)], activeSlots: 1 });
   const looseRow = (page: Page) => prs(page).locator(`[data-group="ad_hoc"] .pr-row[data-key="pr:${loose.url}"]`);
   const withLoose = () => ({ ...effortBoard([snoozed(0)], [...efforts().tree, docs]), loosePrs: [loose] });
+  const listScroller = (page: Page) =>
+    issues(page).evaluate((el) => (getComputedStyle(el.querySelector<HTMLElement>(".ix-list")!).overflowY === "visible" ? "pane" : "list"));
+  const listTop = (page: Page) =>
+    issues(page).evaluate((el) => {
+      const list = el.querySelector<HTMLElement>(".ix-list")!;
+      if (getComputedStyle(list).overflowY !== "visible") return list.scrollTop;
+      return Math.round(el.querySelector<HTMLElement>(".pane-body")!.getBoundingClientRect().top - list.getBoundingClientRect().top);
+    });
+  const scrollList = (page: Page, top: number) =>
+    issues(page).evaluate((el, top) => {
+      const list = el.querySelector<HTMLElement>(".ix-list")!;
+      if (getComputedStyle(list).overflowY !== "visible") {
+        list.scrollTop = top;
+        return;
+      }
+      const body = el.querySelector<HTMLElement>(".pane-body")!;
+      body.scrollTop += top + list.getBoundingClientRect().top - body.getBoundingClientRect().top;
+    }, top);
 
   async function pauses(page: Page): Promise<string[]> {
     const paused: string[] = [];
@@ -1251,12 +1269,16 @@ test.describe("every issue and pull request from Glance", () => {
     expect(layouts.buckets.get("desktop")?.layout ?? null).toBeNull();
   });
 
-  test("a loose pull request is one tab away and keeps its own repo", async ({ page }) => {
-    await openEfforts(page, [snoozed(0)], { state: withLoose() });
+  test("a lone loose pull request is two actions away and keeps its own repo", async ({ page }) => {
+    await openEfforts(page, [snoozed(0)], { state: { ...effortBoard([snoozed(0)], efforts().tree), loosePrs: [loose] } });
     await tab(page, "PRs in progress").click();
-    const row = looseRow(page);
-    await expect(row).toContainText("ci: split the gate by event");
-    await expect(row.getByRole("link", { name: /77/ })).toHaveAttribute("href", loose.url);
+    const head = prs(page).locator('[data-group="ad_hoc"] .pr-hd');
+    await expect(head).toHaveAttribute("aria-expanded", "false");
+    await expect(head).toHaveAccessibleName(/collapsed: PR acme\/gadgets#77/);
+    await head.click();
+    const link = looseRow(page).getByRole("link", { name: "Open PR acme/gadgets#77", exact: true });
+    await expect(link).toBeVisible();
+    await expect(link).toHaveAttribute("href", loose.url);
     await page.keyboard.press("Escape");
     await expect(tab(page, "Initiatives")).toHaveAttribute("aria-selected", "true");
     await expect(tab(page, "PRs in progress")).toBeFocused();
@@ -1269,6 +1291,7 @@ test.describe("every issue and pull request from Glance", () => {
     test("a tap on a tab opens the pull requests and a tap on Initiatives brings it back", async ({ page }) => {
       await openEfforts(page, [snoozed(0)], { state: withLoose() });
       await tab(page, "PRs in progress").tap();
+      await expect(looseRow(page)).toBeVisible();
       await expect(looseRow(page)).toContainText("ci: split the gate by event");
       await tab(page, "Initiatives").tap();
       await expect(effort(page, "ad_hoc")).toBeVisible();
@@ -1283,17 +1306,28 @@ test.describe("every issue and pull request from Glance", () => {
     await all(page).click();
     await expect(all(page)).toHaveAttribute("aria-pressed", "true");
     await tab(page, "Issues in progress").click();
-    const listed = issues(page).locator(".ix-list");
-    await listed.evaluate((el) => (el.scrollTop = 120));
-    await expect.poll(() => listed.evaluate((el) => el.scrollTop)).toBe(120);
+    expect(await listScroller(page)).toBe("list");
+    await scrollList(page, 120);
+    await expect.poll(() => listTop(page)).toBe(120);
     await tab(page, "Initiatives").click();
     await expect(issues(page)).toHaveCount(0);
     await tab(page, "Issues in progress").click();
-    await expect.poll(() => issues(page).locator(".ix-list").evaluate((el) => el.scrollTop)).toBe(120);
+    await expect.poll(() => listTop(page)).toBe(120);
+
+    await pickPreset(page, "Stacked Dispatch");
+    await expect(page.locator(".bench-dock").getByRole("tab")).toHaveCount(0);
+    expect(await listScroller(page)).toBe("pane");
+    await expect.poll(() => listTop(page)).toBe(120);
+    await scrollList(page, 200);
+    await expect.poll(() => listTop(page)).toBe(200);
+    await pickPreset(page, "Glance");
+    await tab(page, "Issues in progress").click();
+    await expect.poll(() => listTop(page)).toBe(200);
+    await tab(page, "Initiatives").click();
+
     const box = await searchBox(page);
     await box.fill("acme");
     await away(page);
-
     await pickPreset(page, "Stacked Dispatch");
     await expect(page.locator(".bench-dock").getByRole("tab")).toHaveCount(0);
     await expect(ini(page)).toBeVisible();
