@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
-import { Icon } from "../layout/icons";
+import { SectionSummary } from "./SectionSummary";
 
 interface Props {
   id: string;
@@ -21,19 +21,12 @@ export function WorkflowGroup({ id, title, description, current, detail, dirty, 
   return (
     <section className="wf-sec" id={`wf-sec-${id}`} aria-labelledby={`wf-${id}-h`}>
       <details ref={fold} className="wf-fold">
-        <summary>
-          <span className="wf-heading">
-            <span id={`wf-${id}-h`} role="heading" aria-level={4} tabIndex={-1}>{title}</span>
-            <span className="wf-meta">{description}</span>
-          </span>
-          <span className="wf-curs">
-            {problem && <span className="wf-err">Needs attention</span>}
-            {saving ? <span className="wf-msg">Saving…</span> : dirty && <span className="wf-warn">Unsaved</span>}
-            <span className="wf-cur" id={`wf-${id}-cur`}>{current}</span>
-            {detail && <span className="wf-meta" id="wf-reviewer-cur">Reviewer · {detail}</span>}
-          </span>
-          <Icon name="chevron" />
-        </summary>
+        <SectionSummary id={`wf-${id}-h`} title={title} description={description}>
+          {problem && <span className="wf-err">Needs attention</span>}
+          {saving ? <span className="wf-msg">Saving…</span> : dirty && <span className="wf-warn">Unsaved</span>}
+          <span id={`wf-${id}-cur`}>{current}</span>
+          {detail && <span className="wf-meta" id="wf-reviewer-cur">Reviewer · {detail}</span>}
+        </SectionSummary>
         <div className="wf-editor">{children}</div>
       </details>
     </section>

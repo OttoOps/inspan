@@ -103,6 +103,24 @@
   .conf-switch { appearance: auto; }
   .conf-switch::before { display: none; }
 }
+.conf-summary {
+  display: grid; grid-template-columns: minmax(0, 1fr) fit-content(38%) auto; align-items: center;
+  column-gap: var(--sp-md); padding: var(--sp-lg) var(--sp-xs); list-style: none; cursor: pointer;
+}
+.conf-summary::-webkit-details-marker { display: none; }
+.conf-summary:hover { background: var(--surface-hover); }
+.conf-summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.conf-summary > .ico { color: var(--fg-2); transform: rotate(-90deg); }
+details[open] > .conf-summary > .ico { transform: none; color: var(--accent); }
+.conf-summary-name { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+.conf-summary-name [role="heading"] { font-size: 15px; font-weight: 600; line-height: 21px; justify-self: start; }
+details[open] > .conf-summary [role="heading"] { color: var(--accent); }
+.conf-summary-value { display: grid; gap: 2px; font-size: 13px; line-height: 18px; overflow-wrap: anywhere; justify-items: end; min-width: 0; text-align: right; }
+@container (max-width: 539px) {
+  .conf-summary { grid-template-columns: minmax(0, 1fr) auto; row-gap: var(--sp-xs); padding: var(--sp-md) 0; }
+  .conf-summary-value { display: flex; flex-wrap: wrap; gap: 2px var(--sp-sm); grid-column: 1; text-align: left; }
+  .conf-summary > .ico { grid-column: 2; grid-row: 1 / span 2; }
+}
 .conf-details { min-width: 0; }
 .conf-details summary { cursor: pointer; color: var(--accent); font-size: 13px; line-height: 18px; }
 .conf-details pre {
@@ -144,14 +162,30 @@
   .conf-input.pref-appearance { justify-content: flex-start; }
   .conf-rows [data-kind="toggle"] .conf-input { padding-top: 2px; }
 }
-.conf-pool { display: grid; gap: var(--sp-md); padding: var(--sp-md); border: 1px solid var(--border); border-radius: var(--r-md); min-width: 0; }
-.conf-pool-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-sm); }
-.conf-pool-head h4 { margin-right: auto; min-width: 0; }
+.conf-pools-top { display: grid; align-items: center; gap: var(--sp-xs); min-width: 0; }
+.conf-pools-top .conf-jumps { margin-bottom: 0; }
+.conf-pool { min-width: 0; border-block: 1px solid var(--border); }
+.conf-pool + .conf-pool { margin-top: calc(-1 * var(--sp-lg)); border-top: none; }
+.conf-pool + .conf-add { border-top: none; padding-top: 0; }
+.conf-pool-editor { display: grid; gap: var(--sp-lg); padding: 0 var(--sp-xs) var(--sp-xl); min-width: 0; }
+.conf-pool-editor > .conf-pool-head { justify-content: flex-end; margin-block: -8px; }
+.conf-pool-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-xs) var(--sp-sm); }
+.conf-pool-head > .conf-live { flex: 1 1 180px; min-width: 0; }
+.conf-pool > .conf-live { padding-bottom: var(--sp-sm); }
 .conf-member { display: grid; gap: var(--sp-sm); padding-top: var(--sp-md); border-top: 1px solid var(--border); min-width: 0; }
-.conf-member .conf-grid { grid-template-columns: repeat(auto-fill, minmax(min(160px, 100%), 1fr)); }
+.conf-member .conf-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .conf-member-acts { display: flex; flex-wrap: wrap; gap: var(--sp-xs); margin-left: auto; }
+@container (min-width: 635px) {
+  .conf-member .conf-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .conf-member .conf-grid:has(.conf-field:nth-child(6)) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@container (max-width: 539px) {
+  .conf-pool-editor { padding-inline: 0; }
+  .conf-member .conf-grid { gap: var(--sp-md); }
+  .conf-pool-editor > .conf-grid > [data-kind="toggle"] { grid-template-columns: 1fr auto; }
+  .conf-pool-editor > .conf-grid > [data-kind="toggle"] .conf-input { grid-column: 2; grid-row: 1 / span 2; align-self: start; }
+}
 .conf-live { color: var(--fg-2); font-size: 12px; line-height: 16px; overflow-wrap: anywhere; }
-.conf-pool > .conf-live:empty { display: none; }
 .conf-live[data-state="ready"] { color: var(--done); }
 .conf-live[data-state="bad"] { color: var(--fail); }
 .conf-live[data-state="wait"] { color: var(--need); }

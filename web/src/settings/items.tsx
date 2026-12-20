@@ -1,7 +1,7 @@
 import type { ConfModel } from "./model";
 import { Effective, Field, Slot } from "./fields";
 import { SectionLinks } from "./SectionLinks";
-import { AddMember, Members, NewPool, PoolCard, PoolsHead, RenameForm, Live } from "./pools";
+import { AddMember, Members, NewPool, PoolCard, PoolsHead, RenameForm } from "./pools";
 import type { Item } from "./sections";
 
 function itemKey(it: Item, i: number): string {
@@ -61,10 +61,8 @@ function ItemView({ m, it }: { m: ConfModel; it: Item }) {
       );
     case "details":
       return <Effective label={it.label} effective={it.effective} />;
-    case "live":
-      return <Live m={m} name={it.name} index={it.index} />;
     case "poolsHead":
-      return <PoolsHead m={m} />;
+      return <PoolsHead m={m} hasPools={it.hasPools} />;
     case "pool":
       return (
         <PoolCard m={m} name={it.name} used={it.used} renaming={it.renaming}>

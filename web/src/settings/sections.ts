@@ -104,8 +104,7 @@ export type Item =
   | { t: "group"; head?: string; items: Item[] }
   | { t: "named"; label: string; items: Item[] }
   | { t: "details"; label: string; effective: () => Json | undefined }
-  | { t: "live"; name: string | null; index: number | null }
-  | { t: "poolsHead" }
+  | { t: "poolsHead"; hasPools: boolean }
   | { t: "pool"; name: string; used: string[]; renaming: boolean; items: Item[] }
   | { t: "rename"; name: string }
   | { t: "members"; name: string; count: number; list: { index: number; items: Item[] }[] }
@@ -608,8 +607,8 @@ function instanceReserve(m: ConfModel, id: Json | undefined): number | null {
 
 function inheritedReserve(m: ConfModel, id: Json | undefined, overridden: boolean): Inherit {
   const v = instanceReserve(m, id);
-  const from = v === null ? "0%, as no instance default is set" : `${v}% from instance ${m.instanceName(typeof id === "string" ? id : "")}`;
-  return { placeholder: String(v === null ? 0 : v), note: (overridden ? "Overrides " : "Unset, so it inherits ") + from + "." };
+  const from = v === null ? "the 0% default" : `${v}% from ${m.instanceName(typeof id === "string" ? id : "")}`;
+  return { placeholder: String(v ?? 0), note: (overridden ? "Overrides " : "Inherits ") + from + "." };
 }
 
 export function instanceIds(m: ConfModel): string[] {
@@ -639,10 +638,7 @@ function instances(m: ConfModel): Item {
   const sec = "pools";
   const all = getAt(m.draft ?? undefined, ["instances"]);
   const head = [
-    meta(
-      "The share of each instance's usage, from 0 to 100, that pool launches leave for work that names the instance directly. " +
-        "A pool member on the instance inherits it unless the member sets its own reserve.",
-    ),
+    meta("Keep a percentage of each instance’s usage for direct work. Pool members inherit this reserve unless you set their own."),
     slot(sec, [["instances"]]),
   ];
   const ids = instanceIds(m);
@@ -710,20 +706,20 @@ function member(m: ConfModel, name: string, pool: JsonObj, value: Json, i: numbe
             list: efforts(provider(), draftAt(at("model"))),
           })
         : null,
-      num(sec, at("weight"), { label: "Weight", min: 1, preset: 1, reset: false, help: "Share of launches. 1 or more." }),
+      num(sec, at("weight"), { label: "Weight", min: 1, preset: 1, reset: false, help: "Relative share of launches. Minimum 1." }),
       num(sec, at("reserve"), {
         label: "Reserve",
         unit: "%",
         min: 0,
         max: 100,
         step: "any",
-        help: "Held for direct work. From 0 to 100.",
+        help: "Keep 0 to 100% for direct work.",
         presetText: "Inherited",
         resetText: "Inherit",
         resetLabel: `Clear the reserve of ${who} so it inherits its instance's`,
         inherit: inheritedReserve(m, draftAt(at("instanceId")), draftAt(at("reserve")) !== undefined),
       }),
-      num(sec, at("cost"), { label: "Cost", min: 0, step: "any", preset: 1, reset: false, help: "Read by cheapest. 0 or more." }),
+      num(sec, at("cost"), { label: "Cost", min: 0, step: "any", preset: 1, reset: false, help: "Used by Cheapest. Minimum 0." }),
     ),
   ];
 }
@@ -736,8 +732,9 @@ function poolItem(m: ConfModel, name: string): Item {
   const origin = m.poolOrigin(name);
   const used = (
     [
-      ["ticket", "Ticket launches use this pool"],
-      ["ask", "The ask box uses this pool"],
+      ["ticket", "Ticket"],
+      ["worker", "Worker"],
+      ["ask", "Ask"],
     ] as const
   )
     .filter(([which]) => d?.[which]?.mode === "pool" && d[which]?.pool === origin)
@@ -753,13 +750,12 @@ function poolItem(m: ConfModel, name: string): Item {
   const mixed = pool.mixed === true;
   const drivers = () => m.providers().filter((p) => p.driver === getAt(m.draft ?? undefined, [...path, "driver"]));
   items.push(
-    { t: "live", name, index: null },
     grid(
       toggle(sec, [...path, "mixed"], {
         label: "Mixed drivers",
         preset: false,
         reset: false,
-        help: "On: each member has its own model and effort. Switching off keeps the first member's.",
+        help: "Use a model and effort per member. Turning this off keeps the first member’s choices.",
         change: (on) => m.setMixed(name, on),
       }),
       mixed ? null : choice(sec, [...path, "driver"], { label: "Driver", name: "Driver of " + name, empty: "Choose a driver", list: unique(m.providers().map((p) => p.driver)) }),
@@ -825,7 +821,7 @@ function pools(m: ConfModel): Item[] {
   const names = Object.keys(all ?? {});
   return [
     s,
-    { t: "poolsHead" },
+    { t: "poolsHead", hasPools: names.length > 0 },
     ...(names.length ? [] : [meta("No pools yet.")]),
     ...names.map((name) => poolItem(m, name)),
     { t: "newPool" },

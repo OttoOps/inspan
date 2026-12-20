@@ -29,6 +29,11 @@ function hostFor(holder: HTMLElement) {
   };
 }
 
+function revealGroup(el: HTMLElement) {
+  const group = el.closest<HTMLDetailsElement>(".wf-fold, .conf-pool details");
+  if (group) group.open = true;
+}
+
 function isPhone(): boolean {
   return typeof window.matchMedia === "function" && window.matchMedia("(max-width: 699px)").matches;
 }
@@ -169,8 +174,7 @@ export function SettingsDialog() {
     const focusTarget = () => {
       const el = root.querySelector<HTMLElement>(selector);
       if (!el) return false;
-      const group = el.closest<HTMLDetailsElement>(".wf-fold");
-      if (group) group.open = true;
+      revealGroup(el);
       el.focus({ preventScroll: true });
       if (document.activeElement !== el) return false;
       el.scrollIntoView?.({ block: "center" });
@@ -197,6 +201,7 @@ export function SettingsDialog() {
       req.uid !== undefined ? x.dataset.uid === req.uid : x.dataset.conf === req.key,
     );
     if (el?.classList.contains("conf-checks")) el = el.querySelector("input") ?? el;
+    if (el) revealGroup(el);
     el?.focus();
     if (req.uid && el) {
       if (document.activeElement === el) el.scrollIntoView?.({ block: "center" });
