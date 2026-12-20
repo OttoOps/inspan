@@ -207,6 +207,6 @@ describe("the last hour in Glance", () => {
     await act(async () => sources.last().fail());
     expect(head()).toHaveTextContent(/^▸Last hour · No recorded changes · partial · as of/);
     fireEvent.click(head());
-    expect(section()).toHaveTextContent(`The board has been offline since ${hmAt(NOW + 2 * MIN)}, so later changes are not shown.`);
+    expect(section()).toHaveTextContent(`The board has been offline since ${hmAt(NOW + 2 * MIN)}; changes after ${hmAt(NOW)} are not shown.`);
   });
 });

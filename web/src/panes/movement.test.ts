@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { DispatchHistory } from "../api/generated/DispatchHistory";
 import type { HistoryEvent } from "../api/generated/HistoryEvent";
+import { hmAt } from "../shell/time";
 import { boardState } from "../test/fixtures";
 import { at, history, merge, MIN, start, tix } from "../test/history";
 import { NOW, ticket } from "../test/tickets";
@@ -123,8 +124,8 @@ describe("movementOf", () => {
     expect(empty.state).toBe("empty");
     expect(empty.gaps).toEqual([]);
     expect(moveSay(empty)).toBe("No recorded changes");
-    const offline = movementOf(history([]), NOW, undefined, Date.parse(at(5)));
-    expect(moveNotes(offline)).toEqual([expect.stringMatching(/^No merges or ticket starts recorded since/), expect.stringMatching(/^The board has been offline since \d\d:\d\d, so later changes are not shown\.$/)]);
+    const offline = movementOf(history([], { asOf: at(-3) }), NOW, undefined, Date.parse(at(5)));
+    expect(moveNotes(offline)).toEqual([expect.stringMatching(/^No merges or ticket starts recorded since/), `The board has been offline since ${hmAt(Date.parse(at(5)))}; changes after ${hmAt(Date.parse(at(-3)))} are not shown.`]);
   });
 
   it("discloses each gap in plain words", () => {
