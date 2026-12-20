@@ -1963,6 +1963,7 @@ async fn run_sequential_ops(
                             let id = h.github.pr(REPO, pr_num)["id"].as_str().unwrap().to_string();
                             if reassigned_id {
                                 h.github.reassign_id(REPO, pr_num);
+                                model.reassign_id(pr_num);
                             }
                             id
                         }

@@ -1,0 +1,8 @@
+# source: seed 481525952453
+# failure: wakes diverged from the shadow model
+{"op":"pr_opened","worker":1,"short_sha":true,"no_ci":false}
+{"op":"wf_merge","ticket":1,"pr":0,"stale":false}
+{"op":"fake_set_prs","worker":1,"pr":0}
+{"op":"gh_remove_pr","pr":1}
+{"op":"pr_opened","worker":1,"short_sha":true,"no_ci":false}
+{"op":"reconcile"}

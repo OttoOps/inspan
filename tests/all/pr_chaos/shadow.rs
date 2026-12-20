@@ -55,6 +55,7 @@ pub struct CardM {
     pub pr: Option<u64>,
     pub head: Option<String>,
     pub ready: bool,
+    id_ok: bool,
     pub at: String,
     pub tag: Tag,
     pub options: Option<Vec<String>>,
@@ -587,6 +588,7 @@ impl Model {
             pr: None,
             head: None,
             ready: false,
+            id_ok: true,
             at: String::new(),
             tag: Tag::Plain,
             options: None,
@@ -741,6 +743,9 @@ impl Model {
 
     pub fn pr_opened(&mut self, w: &str, number: u64, sha: &str, no_ci: bool, gh: &BTreeMap<u64, GhPrModel>) -> String {
         let ok = self.route_ok(w, number);
+        if ok {
+            self.refresh(w);
+        }
         if ok
             && !gh[&number].exists
             && !no_ci
@@ -749,9 +754,6 @@ impl Model {
             return "open".into();
         }
         self.remember(w, number, sha, false, false, Some(no_ci));
-        if ok {
-            self.refresh(w);
-        }
         if !ok || !gh[&number].exists || no_ci {
             self.worker_send(w, "event", None, None);
             return "ticket".into();
@@ -1152,6 +1154,12 @@ impl Model {
 
     pub fn wait_put(&mut self, pr: u64, w: WaitM) {
         self.waits.insert(pr, w);
+    }
+
+    pub fn reassign_id(&mut self, pr: u64) {
+        for card in self.cards.iter_mut().filter(|c| c.pr == Some(pr)) {
+            card.id_ok = false;
+        }
     }
 
     fn mark(&mut self, pr: u64, event: &str, to: &str) -> bool {
@@ -1559,6 +1567,7 @@ impl Model {
                     c.kind == "gate"
                         && c.worker.is_none()
                         && c.ready
+                        && c.id_ok
                         && c.head.as_deref().is_some_and(|h| same_head(h, &head))
                 })
                 .and_then(|c| c.ticket.clone())

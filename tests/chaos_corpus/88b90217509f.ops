@@ -1,0 +1,6 @@
+# source: seed 481525850916
+# failure: forbidden wake: GitHub told link after it let go of it
+{"op":"pr_ready","worker":0,"short_sha":false}
+{"op":"merge_wait_put","pr":0,"ticket":0,"reassigned_id":true}
+{"op":"merge_wait_put","pr":0,"ticket":0,"reassigned_id":false}
+{"op":"reconcile"}
