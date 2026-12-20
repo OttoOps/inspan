@@ -109,6 +109,23 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+it("preserves an unrecognized layout alongside the supported options", async () => {
+  const user = userEvent.setup();
+  const settings = vi.fn(async () => view({ board: { layout: "future-layout" } }));
+  const { saveSettings } = renderDialog({ settings });
+  await openDialog(user);
+  await loaded();
+  await user.click(screen.getByRole("tab", { name: "Board" }));
+  const layout = screen.getByRole("combobox", { name: "Default layout" });
+  expect(layout).toHaveValue("future-layout");
+  expect(within(layout).getByRole("option", { name: "future-layout (current value)" })).toBeVisible();
+  await editFeed(user, "42");
+  await user.click(screen.getByRole("button", { name: "Save settings" }));
+  await waitFor(() => expect(saveSettings).toHaveBeenCalledWith(expect.objectContaining({
+    file: { board: { layout: "future-layout", feed: 42 } },
+  })));
+});
+
 describe("SettingsDialog Decisions section", () => {
   const DEC_DEFAULTS: JsonObj = { ...DEFAULTS, typesafe: { enabled: false, sandbox: false }, decisions: { activity: false, ask: false, launch: false } };
 
@@ -260,7 +277,9 @@ describe("SettingsDialog TypeSafe section", () => {
     await loaded();
     await user.click(screen.getByRole("tab", { name: /^TypeSafe/ }));
     expect(screen.getByText(/content leaves this machine/)).toBeVisible();
+    await user.click(screen.getByText("Model and requests"));
     const region = screen.getByLabelText("Region") as HTMLSelectElement;
+    expect(region).toBeVisible();
     expect([...region.options].map((o) => o.value)).toEqual(expect.arrayContaining(["https://api.typesafe.ai", "https://api.us.typesafe.ai"]));
     const key = (await screen.findByLabelText("API key", { selector: "input" })) as HTMLInputElement;
     await waitFor(() => expect(key).toBeEnabled());
@@ -280,6 +299,7 @@ describe("SettingsDialog TypeSafe section", () => {
     await openDialog(user);
     await loaded();
     await user.click(screen.getByRole("tab", { name: /^TypeSafe/ }));
+    await user.click(screen.getByText("Agent access & review findings"));
     expect(screen.getByText(/call typesafe\.ask, billed to this key/)).toBeVisible();
     await user.click(screen.getByLabelText("Agent access"));
     await user.click(screen.getByRole("button", { name: "Save settings" }));
@@ -536,20 +556,23 @@ describe("SettingsDialog navigation", () => {
     await loaded();
     await user.click(screen.getByRole("tab", { name: "Flow queue" }));
     expect(screen.getByText(/The queue is off/)).toBeVisible();
-    const max = screen.getByLabelText("Max open tickets");
-    const mode = screen.getByLabelText("Launch mode");
-    await user.selectOptions(mode, "auto");
+    const max = screen.getByLabelText("Flow ticket limit");
+    const mode = within(screen.getByRole("group", { name: "Launch mode" }));
+    await user.click(mode.getByRole("radio", { name: "Automatic" }));
     expect(max).toHaveAttribute("aria-invalid", "true");
     await user.click(screen.getByRole("button", { name: "Save settings" }));
     expect(max).toHaveFocus();
     expect(saveSettings).not.toHaveBeenCalled();
     await user.type(max, "2");
-    expect(screen.getByText(/Launch ready issues automatically.*2 Flow tickets, 6 total and 6 execution slots \(from ticket cap\)/)).toBeVisible();
+    expect(screen.getByText(/Launch ready issues without asking/)).toBeVisible();
+    expect(screen.getByText(/Flow can use 2 of 6 tickets/)).toBeVisible();
+    expect(screen.getByText("6 tickets total · 6 slots · Follows cap")).toBeVisible();
+    await user.click(screen.getByText("Ticket cap & execution slots"));
     await user.type(screen.getByLabelText("Execution slots"), "4");
-    expect(screen.getByText(/2 Flow tickets, 6 total and 4 execution slots\. Changes apply on save/)).toBeVisible();
-    await user.selectOptions(mode, "ask");
-    expect(screen.getByText(/Ask before launching ready issues/)).toBeVisible();
-    await user.selectOptions(mode, "off");
+    expect(screen.getByText("6 tickets total · 4 slots")).toBeVisible();
+    await user.click(mode.getByRole("radio", { name: "Ask first" }));
+    expect(screen.getByText(/Confirm individual issues first/)).toBeVisible();
+    await user.click(mode.getByRole("radio", { name: "Off" }));
     expect(screen.getByText(/Keep the queue visible/)).toBeVisible();
     await user.clear(max);
     expect(screen.getByText(/The queue is off/)).toBeVisible();
@@ -571,7 +594,8 @@ describe("SettingsDialog navigation", () => {
       { enabled: false, transport: "stdio", stdio: { command: "my-mcp-server" } },
     ]);
     expect(editor).toHaveValue("[]");
-    expect(screen.getByRole("button", { name: "Save settings" })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.queryByRole("button", { name: "Save settings" })).toBeNull();
+    expect(document.getElementById("settings-save")).toHaveAttribute("aria-disabled", "true");
     expect(saveSettings).not.toHaveBeenCalled();
   });
 
@@ -592,7 +616,7 @@ describe("SettingsDialog navigation", () => {
     await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}");
     expect(screen.getByRole("tab", { name: "Flow queue" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tab", { name: "Flow queue" })).toHaveFocus();
-    expect(screen.getByLabelText("Max open tickets")).toBeInTheDocument();
+    expect(screen.getByLabelText("Flow ticket limit")).toBeInTheDocument();
     await user.keyboard("{End}");
     expect(screen.getByRole("tab", { name: "All keys (JSON)" })).toHaveFocus();
     await user.keyboard("{ArrowDown}");
@@ -708,15 +732,18 @@ describe("SettingsDialog fields", () => {
     await openDialog(user);
     await loaded();
     await user.type(screen.getByRole("combobox", { name: "Search settings" }), "board.remote.mode{Enter}");
-    const mode = screen.getByLabelText("Remote access mode");
-    expect(mode).toHaveFocus();
+    const mode = within(screen.getByRole("group", { name: "Remote access mode" }));
+    expect(mode.getByRole("radio", { name: "Off" })).toHaveFocus();
+    expect(screen.getByText(/You can save them now for later/)).not.toBeVisible();
+    await user.click(screen.getByText("Tailscale permissions"));
     expect(screen.getByText(/You can save them now for later/)).toBeVisible();
-    await user.selectOptions(mode, "tailscale");
+    await user.click(screen.getByText("Tailscale permissions"));
+    await user.click(mode.getByRole("radio", { name: "Tailscale" }));
     expect(screen.getByText(/Only allowed logins with full access/)).toBeVisible();
     await user.type(screen.getByLabelText("Board origin"), "https://board.example.com");
     await user.click(screen.getByLabelText("Also require pairing"));
     await user.click(screen.getByRole("tab", { name: "Board" }));
-    expect(screen.queryByLabelText("Remote access mode")).toBeNull();
+    expect(screen.queryByRole("group", { name: "Remote access mode" })).toBeNull();
     expect(screen.getByRole("tab", { name: "Access & pairing" })).toHaveAccessibleDescription("Unsaved changes");
     expect(screen.getByRole("tab", { name: "Board" })).not.toHaveAccessibleDescription();
     expect(screen.getByRole("status")).toHaveTextContent("Needs a restart after you save: board.remote.");
@@ -794,7 +821,8 @@ describe("SettingsDialog save", () => {
     expect(saveSettings).toHaveBeenCalledWith({ revision: "r1", file: { board: { feed: 150 } } });
     expect(screen.getByRole("status")).toHaveTextContent("Saved. Waiting for a restart: maxConcurrentRuns.");
     expect(await screen.findByText("Saved and waiting for a restart: maxConcurrentRuns.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save settings" })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.queryByRole("button", { name: "Save settings" })).toBeNull();
+    expect(document.getElementById("settings-save")).toHaveAttribute("aria-disabled", "true");
   });
 
   it("shows a 422's field errors on the field, flags its tab and goes to it", async () => {
@@ -842,9 +870,10 @@ describe("SettingsDialog save", () => {
     await openDialog(user);
     await loaded();
     await user.click(screen.getByRole("tab", { name: "Board" }));
-    const discard = screen.getByRole("button", { name: "Discard changes" });
-    expect(discard).toHaveAttribute("aria-disabled", "true");
+    expect(screen.queryByRole("button", { name: "Discard changes" })).toBeNull();
+    expect(document.getElementById("settings-discard")).toHaveAttribute("aria-disabled", "true");
     await editFeed(user, "42");
+    const discard = screen.getByRole("button", { name: "Discard changes" });
     expect(discard).not.toHaveAttribute("aria-disabled");
     await user.click(discard);
     expect(feed()).toHaveValue(200);

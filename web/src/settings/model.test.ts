@@ -32,6 +32,28 @@ function model(view: SettingsView = settingsView(), env: Partial<ConfEnv> = {}) 
 }
 
 describe("ConfModel edits", () => {
+  it("marks invalid whole numbers without losing the draft or rejecting fractional holds", async () => {
+    const { m, env } = model();
+    m.commit(["board", "undoSecs"], 61);
+    m.commit(["board", "settleAfterHours"], -1);
+    m.commit(["board", "feed"], 7.5);
+    m.commit(["maxHoldMinutes"], 1.5);
+    expect(m.problems()).toEqual(expect.arrayContaining([
+      { field: "board.undoSecs", message: "Enter 60 or less." },
+      { field: "board.settleAfterHours", message: "Enter 0 or more." },
+      { field: "board.feed", message: "Enter a whole number." },
+    ]));
+    await m.save();
+    expect(env.save).not.toHaveBeenCalled();
+    expect(m.shown(["board", "settleAfterHours"])).toBe(-1);
+    m.commit(["board", "undoSecs"], 60);
+    m.commit(["board", "settleAfterHours"], 0);
+    m.commit(["board", "feed"], 8);
+    expect(m.problems()).toEqual([]);
+    await m.save();
+    expect(env.save).toHaveBeenCalledOnce();
+  });
+
   it("unsets a value typed back to its default when the file never set it", () => {
     const { m } = model();
     m.commit(["board", "feed"], 100);

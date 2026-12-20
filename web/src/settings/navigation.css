@@ -2,7 +2,7 @@
   display: flex; align-items: center; gap: var(--sp-md); flex: none; position: relative;
   padding: var(--sp-md) var(--sp-lg) var(--sp-md) var(--sp-xl); border-bottom: 1px solid var(--border);
 }
-.conf-head > div:first-of-type { min-width: 0; flex: 1; }
+.conf-heading { min-width: 0; flex: 1; }
 .conf-head h2 { margin: 0; font: 650 18px/24px var(--sans); letter-spacing: -0.02em; }
 .conf-path:not([hidden]) { display: flex; gap: var(--sp-sm); color: var(--fg-2); font-size: 12px; line-height: 16px; }
 .conf-path .mono { overflow: hidden; text-overflow: ellipsis; direction: rtl; }
@@ -44,8 +44,8 @@
 .conf-results p { padding: var(--sp-md); }
 
 .conf-main { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 232px minmax(0, 1fr); }
-.conf-nav { padding: var(--sp-lg) var(--sp-md); background: var(--surface-receded); border-right: 1px solid var(--border); overflow-y: auto; }
-.conf-nav select { display: none; }
+.conf-nav { padding: var(--sp-lg) var(--sp-md); background: var(--surface); border-right: 1px solid var(--border); overflow-y: auto; }
+#settings-section { display: none; }
 .conf-tabs { display: grid; gap: 2px; }
 .conf-category { color: var(--fg-3); font-size: 12px; line-height: 18px; font-weight: 600; padding: var(--sp-lg) 10px var(--sp-xs); }
 .conf-category:first-child { padding-top: 0; }
@@ -66,19 +66,29 @@
   .conf-category { padding-top: 10px; }
 }
 @media (max-width: 699px) {
-  .conf-head { padding: var(--sp-sm) var(--sp-md); gap: var(--sp-md); }
-  .conf-head h2 { font-size: 16px; }
-  .conf-head > div:first-of-type { flex: 0 0 auto; }
-  .conf-head .conf-path { position: absolute; left: var(--sp-md); bottom: 6px; width: calc(100% - 24px); }
-  .conf-head:has(.conf-path:not([hidden])) { padding-bottom: 26px; }
-  #settings-close { margin-left: auto; width: 38px; height: 40px; }
-  .conf-search { flex: 1; position: static; height: 40px; }
+  .conf-head {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 10px;
+    padding: 8px 16px 10px;
+  }
+  .conf-head:has(#settings-back) { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .conf-head:has(#settings-back) #settings-h {
+    position: absolute; clip-path: inset(50%); height: 1px; width: 1px; overflow: hidden;
+  }
+  .conf-head .conf-path { justify-content: center; }
+  .conf-head:has(#settings-back) #settings-section {
+    display: block; min-height: 34px; width: 100%; text-align: center;
+    font: 650 18px/23px var(--sans); border: 0; color: var(--fg); background: var(--surface); cursor: pointer;
+  }
+  #settings-close, #settings-back { width: 44px; height: 44px; }
+  #settings-close { margin-right: -10px; }
+  #settings-back { margin-left: -10px; }
+  #settings-back .ico { transform: rotate(90deg); width: 20px; height: 20px; }
+  .conf-search { grid-column: 1 / -1; grid-row: 2; position: static; width: auto; height: 40px; }
   .conf-search input { font-size: 16px; }
   .conf-search kbd { display: none; }
-  .conf-results { right: var(--sp-sm); left: var(--sp-sm); width: auto; top: calc(100% - 22px); }
+  .conf-results { right: var(--sp-sm); left: var(--sp-sm); width: auto; top: calc(100% - 8px); }
   .conf-results li { padding: var(--sp-sm) var(--sp-md); min-height: 52px; }
-  .conf-main { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-  .conf-nav { padding: var(--sp-sm) var(--sp-md); border-right: 0; border-bottom: 1px solid var(--border); }
-  .conf-nav select { display: block; font-size: 16px; font-weight: 600; min-height: 40px; }
-  .conf-tabs { display: none; }
+  .conf-main { display: flex; flex-direction: column; }
+  .conf-main .conf-panels { flex: 1; }
+  .conf-nav { display: none; }
 }

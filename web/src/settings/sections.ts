@@ -1,4 +1,5 @@
 import { FLOW_FORGE } from "../forge";
+import { SHORTCUTS, type Destination } from "./search";
 import {
   CONF_LEGACY,
   CONF_MEMBER_STATE,
@@ -28,6 +29,7 @@ interface FieldOpts {
   label: string;
   help?: string;
   more?: { label: string; text: string };
+  related?: { label: string; to: Destination };
   unit?: string;
   restart?: boolean;
   reset?: boolean;
@@ -59,6 +61,7 @@ export interface TextOpts extends FieldOpts {
   placeholder?: string;
 }
 export interface SelectOpts extends FieldOpts {
+  segmented?: boolean;
   options: readonly (readonly [string | null, string])[];
   preset?: Json;
 }
@@ -102,6 +105,7 @@ export type Item =
   | { t: "meta"; text: string; part?: string; link?: { label: string; field: string } }
   | { t: "grid"; items: Item[] }
   | { t: "group"; head?: string; items: Item[] }
+  | { t: "fold"; head: string; summary: string; items: Item[]; expanded?: boolean }
   | { t: "named"; label: string; items: Item[] }
   | { t: "details"; label: string; effective: () => Json | undefined }
   | { t: "poolsHead"; hasPools: boolean }
@@ -139,6 +143,21 @@ function slot(sec: Section, paths: Path[]): Item {
 
 const meta = (t: string, part?: string): Item => (part ? { t: "meta", text: t, part } : { t: "meta", text: t });
 const grid = (...items: (Item | null)[]): Item => ({ t: "grid", items: items.filter((x): x is Item => x !== null) });
+function fold(head: string, summary: string, ...items: (Item | Item[])[]): Extract<Item, { t: "fold" }> {
+  return { t: "fold", head, summary, items: items.flat() };
+}
+
+function count(value: Json | undefined): number {
+  return Array.isArray(value) ? value.length : 0;
+}
+
+function amount(value: Json | undefined, unit: string, other = unit): string {
+  return typeof value === "number" ? `${value} ${value === 1 ? unit : other}` : "";
+}
+
+function together(...values: string[]): string {
+  return values.filter(Boolean).join(" · ");
+}
 const group = (head: string | undefined, ...items: (Item | Item[] | null)[]): Item => {
   const flat = items.flat().filter((x): x is Item => x !== null);
   return head === undefined ? { t: "group", items: flat } : { t: "group", head, items: flat };
@@ -187,40 +206,52 @@ function launches(m: ConfModel): Item[] {
   ];
 }
 
-function board(): Item[] {
+function board(m: ConfModel): Item[] {
   const sec = "board";
+  const value = (key: string) => m.shown(["board", key]);
+  const idle = value("reconcileIdleMinutes");
+  const settle = value("settleAfterHours");
   const n = (key: string, o: NumberOpts) => num(sec, ["board", key], o);
   return [
     slot(sec, [["board"]]),
     grid(
       select(sec, ["board", "layout"], {
         label: "Default layout",
+        segmented: true,
         options: [
           ["dispatch", "Dispatch"],
           ["workspace", "Workspace"],
         ],
-        help: "Applies on the next page load to browsers set to Board default. Change your own layout in This browser.",
+        help: "Applies on reload to browsers using the board default.",
+        related: { label: "Change only this browser", to: SHORTCUTS.layout },
       }),
       select(sec, ["board", "openLinks"], {
         label: "Open thread links in",
+        segmented: true,
         options: [
           ["desktop", "Desktop app"],
           ["tab", "New tab"],
         ],
       }),
-      n("undoSecs", { label: "Undo window", unit: "seconds", min: 1, max: 60, help: "Wait this long before sending a reply or dismissal. Choose 1 to 60 seconds." }),
-      n("feed", { label: "Activity feed", unit: "entries", min: 0, help: "How many recent entries to keep on the page." }),
-      n("settleAfterHours", { label: "Settle after", unit: "hours", min: 0, help: "Move finished tickets and closed questions to Settled. Set to 0 to keep them in view." }),
+      n("undoSecs", { label: "Undo window", unit: "seconds", min: 1, max: 60, help: "Time to undo a reply or dismissal." }),
+      n("feed", { label: "Activity feed", unit: "entries", min: 0, help: "Recent entries kept on the board." }),
     ),
-    group(
+    fold(
+      "Move to Settled",
+      settle === 0 ? "Never" : amount(settle, "hour", "hours"),
+      grid(n("settleAfterHours", { label: "Settle after", unit: "hours", min: 0, help: "Move finished tickets and closed questions to Settled. Set to 0 to keep them in view." })),
+    ),
+    fold(
       "Pull request checks",
+      idle === 0 ? "Off" : together(amount(value("reconcileActiveMinutes"), "min queued"), amount(idle, "min idle")),
       grid(
-        n("reconcileActiveMinutes", { label: "PR check, merge queued", unit: "minutes", min: 1, help: "Check at least as often as when idle. Minimum 1 minute." }),
+        n("reconcileActiveMinutes", { label: "PR check, merge queued", unit: "minutes", min: idle === 0 ? 0 : 1, help: "Check at least as often as when idle. Minimum 1 minute when checks are on." }),
         n("reconcileIdleMinutes", { label: "PR check, idle", unit: "minutes", min: 0, help: "Set to 0 to turn off checks." }),
       ),
     ),
-    group(
-      "Ask",
+    fold(
+      "Ask timing",
+      together(amount(value("askPollSecs"), "s poll"), amount(value("askTimeoutMinutes"), "min timeout")),
       grid(
         n("askPollSecs", { label: "Ask poll", unit: "seconds", min: 0, help: "How often to check an open question. The shortest interval is 1 second." }),
         n("askTimeoutMinutes", { label: "Ask timeout", unit: "minutes", min: 0, help: "How long a question can run." }),
@@ -232,20 +263,33 @@ function board(): Item[] {
 function access(m: ConfModel): Item[] {
   const sec = "access";
   const remote = (key: string) => ["board", "remote", key];
-  const tailscale = m.shown(remote("mode"), "off") === "tailscale";
+  const mode = m.shown(remote("mode"), "off");
+  const tailscale = mode === "tailscale";
+  const allowed = count(m.shown(remote("allowUsers")));
+  const editors = count(m.shown(remote("settingsUsers")));
+  const loginSummary = together(
+    allowed ? amount(allowed, "allowed login", "allowed logins") : "Host login only",
+    editors ? amount(editors, "settings login", "settings logins") : "Host manages settings",
+    m.shown(remote("requirePairing")) ? "Pairing required" : "",
+  );
   return [
     slot(sec, [["board", "remote"]]),
-    meta("Restart Inspan after saving to apply access changes. Until then, anyone you remove still has access.", "restart"),
+    meta("Access changes need a restart after saving. Removed users keep access until then.", "restart"),
     grid(
       select(sec, remote("mode"), {
         label: "Remote access mode",
+        segmented: true,
         preset: "off",
         options: [
           ["off", "Off"],
           ["pairing", "Pairing"],
           ["tailscale", "Tailscale"],
         ],
-        help: "Pair a device with this board or allow specific Tailscale logins. Only Tailscale supports remote access to all settings.",
+        help: mode === "pairing"
+          ? "Paired devices can use the board and change launch models and themes. Only Tailscale supports full settings access."
+          : tailscale
+            ? "Choose who can open the board and who can edit all settings below."
+            : "No remote access. Only Tailscale supports full settings access.",
       }),
       text(sec, remote("origin"), {
         label: "Board origin",
@@ -253,25 +297,29 @@ function access(m: ConfModel): Item[] {
         help: "Enter an HTTPS origin without a path. Required when remote access is on.",
       }),
     ),
-    group(
-      "Tailscale permissions",
-      meta(tailscale
-        ? "Only allowed logins with full access can edit service settings. Other remote users get launch models, browser preferences and themes."
-        : "These permissions only apply in Tailscale mode. You can save them now for later."),
-      grid(
-        lines(sec, remote("allowUsers"), {
-          label: "Allowed Tailscale logins",
-          preset: [],
-          help: "Who can open the board. Enter one login per line. An empty list allows only this host’s login.",
-        }),
-        toggle(sec, remote("requirePairing"), { label: "Also require pairing", preset: false, help: "Ask allowed Tailscale users to pair each device." }),
-        lines(sec, remote("settingsUsers"), {
-          label: "Full settings access",
-          preset: [],
-          help: "Enter one allowed Tailscale login per line. An empty list limits full Settings to this host’s login.",
-        }),
+    {
+      ...fold(
+        "Tailscale permissions",
+        tailscale ? loginSummary : "Inactive in this mode",
+        meta(tailscale
+          ? "Only allowed logins with full access can edit service settings. Other remote users get launch models, browser preferences and themes."
+          : "These permissions only apply in Tailscale mode. You can save them now for later."),
+        grid(
+          lines(sec, remote("allowUsers"), {
+            label: "Allowed Tailscale logins",
+            preset: [],
+            help: "Who can open the board. Enter one login per line. An empty list allows only this host’s login.",
+          }),
+          toggle(sec, remote("requirePairing"), { label: "Also require pairing", preset: false, help: "Ask allowed Tailscale users to pair each device." }),
+          lines(sec, remote("settingsUsers"), {
+            label: "Full settings access",
+            preset: [],
+            help: "Enter one allowed Tailscale login per line. An empty list limits full Settings to this host’s login.",
+          }),
+        ),
       ),
-    ),
+      expanded: tailscale || undefined,
+    },
   ];
 }
 
@@ -300,80 +348,107 @@ export function flowReposNote(m: ConfModel): string {
   return `Auto-discovering from active T3 projects (no ${FLOW_FORGE.name} remotes found yet).`;
 }
 
-function flowSummary(m: ConfModel, mode: Json | undefined, max: Json | undefined, cap: Json | undefined): string {
+export function flowLimits(m: ConfModel) {
+  const max = getAt(m.draft ?? undefined, ["flow", "maxTickets"]);
+  const cap = m.shown(["maxTicketsTotal"]);
   const active = getAt(m.draft ?? undefined, ["maxActiveWork"]);
-  const values = [max, cap, active].filter((v) => v != null);
-  if (values.some((v) => typeof v !== "number" || !Number.isInteger(v) || v < 1) || m.flowLimitProblems().length ||
-      ["flow.maxTickets", "maxTicketsTotal", "maxActiveWork"].some((k) => m.bad.has(k))) {
-    return "Check the ticket and execution limits before saving.";
+  const preset = typeof max === "number" ? "ask" : "off";
+  const mode = m.shown(["flow", "launch"], preset);
+  const invalid = [max, cap, active].some((v) => v != null && (typeof v !== "number" || !Number.isInteger(v) || v < 1))
+    || ["flow.maxTickets", "maxTicketsTotal", "maxActiveWork"].some((key) => m.bad.has(key))
+    || m.flowLimitProblems().length > 0;
+  return { max, cap, active, mode, preset, invalid };
+}
+
+function launchHelp(mode: Json | undefined, max: Json | undefined): string {
+  switch (mode) {
+    case "auto":
+      return "Launch ready issues without asking. Check your repositories and filters before saving.";
+    case "ask":
+      return "Confirm individual issues first. Automatic skips this step. Flow runs start their own issues automatically.";
+    case "off":
+      return max == null ? "The queue is off. Set a ticket limit to turn it on." : "Keep the queue visible without launching issues. Clear the ticket limit to turn the queue off.";
+    default:
+      return "Check the launch mode before saving.";
   }
-  if (typeof max !== "number") {
-    return "The queue is off. Set Max open tickets to turn it on. The graph still shows open issues.";
-  }
-  const action = mode === "auto" ? "Launch ready issues automatically."
-    : mode === "ask" ? "Ask before launching ready issues."
-    : mode === "off" ? "Keep the queue visible without launching issues."
-    : "Check the launch mode before saving.";
-  if (typeof cap !== "number") return action;
-  const slots = typeof active === "number" ? active : cap;
-  const limits = `Up to ${max} Flow ticket${max === 1 ? "" : "s"}, ${cap} total and ${slots} execution slot${slots === 1 ? "" : "s"}`;
-  return `${action} ${limits}${active == null ? " (from ticket cap)" : ""}. Changes apply on save.`;
 }
 
 function flow(m: ConfModel): Item[] {
   const sec = "flow";
   const at = (...keys: string[]) => ["flow", ...keys];
-  const max = getAt(m.draft ?? undefined, at("maxTickets"));
-  const preset = typeof max === "number" ? "ask" : "off";
-  const cap = m.shown(["maxTicketsTotal"]);
+  const { max, cap, active, mode, preset, invalid } = flowLimits(m);
   const shownCap = typeof cap === "number" ? String(cap) : "";
+  const explicit = count(m.shown(at("repos")));
+  const include = count(m.shown(at("includeRepos")));
+  const exclude = count(m.shown(at("excludeRepos")));
+  const repos = together(explicit ? `${explicit} specified` : "From active T3 projects", include ? `${include} added` : "", exclude ? `${exclude} excluded` : "");
+  const label = m.shown(at("optIn", "label"));
+  const milestone = m.shown(at("optIn", "milestone"));
+  const filter = together(
+    typeof label === "string" && label ? `Label “${label}”` : "",
+    typeof milestone === "string" && milestone ? `Milestone “${milestone}”` : "",
+  );
   const slots: Inherit =
-    typeof getAt(m.draft ?? undefined, ["maxActiveWork"]) === "number"
+    typeof active === "number"
       ? { placeholder: shownCap, note: "Clear it to follow the ticket cap." }
       : { placeholder: shownCap, note: `Unset, so it follows the ticket cap${shownCap ? ` (${shownCap})` : ""}.` };
   return [
     slot(sec, [["flow"]]),
-    meta(flowSummary(m, m.shown(at("launch"), preset), max, cap), "flow-summary"),
     grid(
       select(sec, at("launch"), {
         label: "Launch mode",
+        segmented: true,
         preset,
         options: [
-          ["ask", "Ask (raise launch card)"],
-          ["auto", "Auto (launch automatically)"],
-          ["off", "Off (no launches)"],
+          ["off", "Off"],
+          ["ask", "Ask first"],
+          ["auto", "Automatic"],
         ],
-        help: "Ask shows a launch card. Members of a Flow run still launch automatically in Ask mode.",
+        help: launchHelp(mode, max),
       }),
       num(sec, at("maxTickets"), {
-        label: "Max open tickets",
+        label: "Flow ticket limit",
         unit: "tickets",
         min: 1,
         placeholder: "Off",
-        help: "Set a limit to enable the queue. To disable it, choose Off and clear the limit.",
+        help: invalid ? "Check the ticket and execution limits before saving."
+          : typeof max === "number" && typeof cap === "number"
+            ? `Flow can use ${max} of ${cap} tickets. Manual launches count toward the total.`
+            : "Limits how many open tickets come from Flow.",
       }),
-      num(sec, ["maxTicketsTotal"], {
-        label: "Ticket cap",
-        unit: "tickets",
-        min: 1,
-        help: "Includes manual launches. Epic watchers don’t count.",
-      }),
-      num(sec, ["maxActiveWork"], {
-        label: "Execution slots",
-        unit: "slots",
-        min: 1,
-        help: "Limit parallel work. Choose a value between Max open tickets and Ticket cap.",
-        more: { label: "How slots are counted", text: "Each active ticket uses at least one slot, then one per unpaused worker including those still launching. Paused tickets and epic watchers use none." },
-        inherit: slots,
-      }),
-      toggle(sec, at("serializeFileConflicts"), {
+    ),
+    fold(
+      "Ticket cap & execution slots",
+      together(amount(cap, "ticket total", "tickets total"), amount(active ?? cap, "slot", "slots"), active == null ? "Follows cap" : ""),
+      grid(
+        num(sec, ["maxTicketsTotal"], {
+          label: "Ticket cap",
+          unit: "tickets",
+          min: 1,
+          help: "Includes manual launches. Epic watchers don’t count.",
+        }),
+        num(sec, ["maxActiveWork"], {
+          label: "Execution slots",
+          unit: "slots",
+          min: 1,
+          help: "Parallel work, between the Flow ticket limit and the total cap.",
+          more: { label: "How slots are counted", text: "Each active ticket uses at least one slot, then one per unpaused worker including those still launching. Paused tickets and epic watchers use none." },
+          inherit: slots,
+        }),
+      ),
+    ),
+    fold(
+      "File conflicts",
+      m.shown(at("serializeFileConflicts")) ? "Wait for overlapping work" : "Allow overlapping work",
+      grid(toggle(sec, at("serializeFileConflicts"), {
         label: "Serialize file conflicts",
         preset: false,
         help: "Hold issues whose touched files overlap an open running ticket, and avoid launching conflicting ready issues at once.",
-      }),
+      })),
     ),
-    group(
+    fold(
       "Repositories",
+      repos,
       { t: "meta", text: flowReposNote(m), part: "flow-repos" },
       grid(
         lines(sec, at("repos"), {
@@ -397,9 +472,10 @@ function flow(m: ConfModel): Item[] {
         }),
       ),
     ),
-    group(
-      "Queue filter (opt-in)",
-      meta("Optional filter for which open issues enter the flow queue. Leave both blank to include every open issue in covered repositories. Filtered-out issues still appear in the dependency graph."),
+    fold(
+      "Label & milestone filters",
+      filter || "All open issues",
+      meta("Leave both blank for all open issues. Filtered issues stay on the dependency graph."),
       slot(sec, [at("optIn")]),
       grid(
         text(sec, at("optIn", "label"), {
@@ -439,21 +515,27 @@ function links(m: ConfModel): Item[] {
   return [
     slot(sec, [["link"]]),
     grid(
-      n(["link", "down"], { label: "Nudge after", unit: "minutes", min: 1, help: "How long a thread can sit idle before it gets a nudge." }),
-      n(["link", "miss"], { label: "Escalate after", unit: "nudges", min: 1, help: "How many unanswered nudges trigger an escalation." }),
-      n(["link", "stall"], { label: "Report a stall after", unit: "minutes", min: 1, help: "Notify the parent when a busy thread sends nothing this long. Must exceed the nudge interval." }),
+      n(["link", "down"], { label: "Nudge after", unit: "minutes", min: 1, help: "Remind an idle thread." }),
+      n(["link", "miss"], { label: "Escalate after", unit: "nudges", min: 1, help: "Count only unanswered nudges." }),
+      n(["link", "stall"], { label: "Report a stall after", unit: "minutes", min: 1, help: "Alert the parent if a busy thread goes silent. Must exceed the nudge interval." }),
     ),
-    group(
-      "Messages",
+    fold(
+      "Message limits",
+      "Wake, reply and digest length",
       grid(
         n(["bodyCap"], { label: "Wake body cap", unit: "characters", min: 0, help: "Characters of a wake sent inline." }),
         n(["replyCap"], { label: "Reply body cap", unit: "characters", min: 0, help: "Characters of a reply sent inline." }),
         n(["digestLines"], { label: "Digest", unit: "lines", min: 0, help: "Lines of notes to include in the next wake." }),
       ),
+    ),
+    fold(
+      "Wake events",
+      `${count(m.shown(["wake"]))} of ${CONF_WAKE.length} selected`,
       checks(sec, ["wake"], { label: "Kinds that wake the receiver", options: CONF_WAKE, help: "Other kinds are stored as notes." }),
     ),
-    group(
-      undefined,
+    fold(
+      "Message roles",
+      isObj(m.draft?.roles) && Object.keys(m.draft.roles).length ? "Custom JSON" : "Defaults · Edit JSON",
       jsonField(
         sec,
         ["roles"],
@@ -468,18 +550,25 @@ function links(m: ConfModel): Item[] {
   ];
 }
 
-function runtime(): Item[] {
+function runtime(m: ConfModel): Item[] {
   const sec = "runtime";
   const n = (key: string, o: NumberOpts) => num(sec, [key], o);
   return [
     grid(
       toggle(sec, ["updateCheck"], { label: "Check for updates" }),
       n("watcherIntervalSecs", { label: "Watcher interval", unit: "seconds", min: 0, help: "Less than 5 runs as 5." }),
-      n("maxHoldMinutes", { label: "Longest wake hold", unit: "minutes", min: 0, step: "any", help: "How long a wake to a busy thread waits." }),
-      n("limitHoldMinutes", { label: "Usage limit hold", unit: "minutes", min: 1, max: 10080, help: "From 1 to 10080, which is a week." }),
     ),
-    group(
+    fold(
+      "Hold times",
+      together(amount(m.shown(["maxHoldMinutes"]), "min for wakes"), amount(m.shown(["limitHoldMinutes"]), "min at limit")),
+      grid(
+        n("maxHoldMinutes", { label: "Longest wake hold", unit: "minutes", min: 0, step: "any", help: "How long a wake to a busy thread waits." }),
+        n("limitHoldMinutes", { label: "Usage limit hold", unit: "minutes", min: 1, max: 10080, help: "From 1 to 10080, which is a week." }),
+      ),
+    ),
+    fold(
       "Script limits",
+      together(amount(m.shown(["maxConcurrentRuns"]), "run at once", "runs at once"), amount(m.shown(["cpuBudgetMs"]), "ms CPU")),
       grid(
         n("cpuBudgetMs", { label: "CPU per run", unit: "ms", min: 0, help: "JavaScript CPU time. Waits don't count." }),
         n("defaultTimeoutMs", { label: "Default timeout", unit: "ms", min: 0, help: "Runs as at least 100 and at most the longest timeout." }),
@@ -599,21 +688,30 @@ function decisions(m: ConfModel): Item[] {
   ];
 }
 
-function typesafe(): Item[] {
+function typesafe(m: ConfModel): Item[] {
   const sec = "typesafe";
   const at = (key: string) => ["typesafe", key];
+  const region = TYPESAFE_REGIONS.find(([url]) => url === m.shown(at("baseUrl")))?.[1];
+  const duplicates = count(m.shown(at("reviewDuplicates")));
   return [
     slot(sec, [["typesafe"]]),
     group(
       "Access",
       grid(
         toggle(sec, at("enabled"), { label: "Enabled", preset: false, help: "Allow Inspan to send questions to TypeSafe. When off, nothing is sent." }),
+      ),
+    ),
+    fold(
+      "Agent access & review findings",
+      together(m.shown(at("sandbox")) ? "Agents allowed" : "Agents off", duplicates ? amount(duplicates, "repository", "repositories") : ""),
+      grid(
         toggle(sec, at("sandbox"), { label: "Agent access", preset: false, help: "Allow agents to call typesafe.ask, billed to this key. Requires TypeSafe to be enabled." }),
         lines(sec, at("reviewDuplicates"), { label: "Duplicate review findings", preset: [], placeholder: "owner/repo", help: "List one repository per line to send redacted pairs of review findings for a worker to confirm as duplicates. Leave empty to send nothing. Requires TypeSafe to be enabled." }),
       ),
     ),
-    group(
+    fold(
       "Model and requests",
+      together(region ?? "", amount(m.shown(at("timeoutSecs")), "s timeout")),
       grid(
         text(sec, at("model"), { label: "Model", placeholder: "jev-1.16.0", help: "Pin a version with an ID like jev-1.16.0, or follow updates with an alias like jev-latest." }),
         select(sec, at("baseUrl"), { label: "Region", options: TYPESAFE_REGIONS, help: "US-only processing costs 1.1 times the normal rate." }),
@@ -883,7 +981,7 @@ export function buildSection(m: ConfModel, sec: Section): Item[] {
     case "pools":
       return pools(m);
     case "board":
-      return board();
+      return board(m);
     case "access":
       return access(m);
     case "flow":
@@ -891,13 +989,13 @@ export function buildSection(m: ConfModel, sec: Section): Item[] {
     case "links":
       return links(m);
     case "runtime":
-      return runtime();
+      return runtime(m);
     case "upstreams":
       return upstreams();
     case "decisions":
       return decisions(m);
     case "typesafe":
-      return typesafe();
+      return typesafe(m);
     case "json":
       return allKeys(m);
   }
@@ -915,7 +1013,7 @@ export function collectFields(sec: Section, items: readonly Item[]): SectionFiel
       if (it.t === "field") out.push({ key: it.f.key, sec, uid: it.f.uid, slot: false, spec: it.f, group });
       else if (it.t === "slot") for (const key of it.keys) out.push({ key, sec, uid: it.uid, slot: true });
       else if (it.t === "grid") walk(it.items, group);
-      else if (it.t === "group") walk(it.items, it.head);
+      else if (it.t === "group" || it.t === "fold") walk(it.items, it.head ?? group);
       else if (it.t === "named") walk(it.items, it.label);
       else if (it.t === "pool") walk(it.items, it.name);
       else if (it.t === "members") for (const x of it.list) walk(x.items, `${it.name} · Member ${x.index + 1}`);

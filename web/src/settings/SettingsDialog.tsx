@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import type { ModelSlot } from "../api/board";
 import { useBoard, useBoardStore } from "../store/react";
@@ -11,9 +11,9 @@ import { ThemeList } from "../theme/ThemeList";
 import { BrowserPrefs } from "./BrowserPrefs";
 import { Icon } from "../layout/icons";
 import { SettingsHome } from "./SettingsHome";
-import { SettingsNav } from "./SettingsNav";
+import { SettingsNav, SettingsSectionMenu } from "./SettingsNav";
 import { SettingsSearch } from "./SettingsSearch";
-import { SectionLinks } from "./SectionLinks";
+import { revealGroup, SectionLinks, SettingsJump } from "./SectionLinks";
 import { usePhone } from "./phone";
 import { PANEL_TITLES, THEME_LINKS, type Destination } from "./search";
 import { Items } from "./items";
@@ -40,11 +40,6 @@ function hostFor(holder: HTMLElement) {
   };
 }
 
-function revealGroup(el: HTMLElement) {
-  const group = el.closest<HTMLDetailsElement>(".wf-fold, .md-fold, .conf-pool details, .conf-more");
-  if (group) group.open = true;
-}
-
 export function SettingsDialog() {
   const settings = useSettings();
   const store = useBoardStore();
@@ -57,6 +52,8 @@ export function SettingsDialog() {
   const search = useRef<HTMLInputElement>(null);
   const jump = useRef<string | null>(null);
   const keep = useRef<HTMLButtonElement>(null);
+  const actions = useRef<HTMLDivElement>(null);
+  const feedback = useRef<HTMLParagraphElement>(null);
   const notesBox = useRef<HTMLDivElement>(null);
   const notesFocus = useRef(false);
   const confirmFrom = useRef<Element | null>(null);
@@ -99,7 +96,7 @@ export function SettingsDialog() {
         activeConf: (sec) => {
           const body = bodies.current.get(sec);
           const active = document.activeElement;
-          return body && active instanceof HTMLElement && body.contains(active) ? active.dataset.conf : undefined;
+          return body && active instanceof HTMLElement && body.contains(active) ? active.closest<HTMLElement>("[data-conf]")?.dataset.conf : undefined;
         },
       }),
   );
@@ -144,7 +141,8 @@ export function SettingsDialog() {
       } else root?.querySelector<HTMLElement>("#settings-h")?.focus();
       return;
     }
-    root?.querySelector<HTMLElement>(compact ? "#settings-section" : `#conf-tab-${m.tab}`)?.focus();
+    if (compact && document.activeElement?.id === "settings-section") return;
+    root?.querySelector<HTMLElement>(compact ? "#settings-back" : `#conf-tab-${m.tab}`)?.focus();
   };
 
   const choose = (sec: Section) => {
@@ -235,6 +233,7 @@ export function SettingsDialog() {
     let el = [...root.querySelectorAll<HTMLElement>("[data-conf], [data-uid]")].find((x) =>
       req.uid !== undefined ? x.dataset.uid === req.uid : x.dataset.conf === req.key,
     );
+    if (el?.classList.contains("conf-choices")) el = el.querySelector("input:checked") ?? el;
     if (el?.classList.contains("conf-checks")) el = el.querySelector("input") ?? el;
     if (el) revealGroup(el);
     el?.focus();
@@ -253,6 +252,11 @@ export function SettingsDialog() {
   }, [alertSeq, m]);
 
   const confirming = m.confirming;
+  const showActions = settings.open && full && (m.busy || m.dirty() || m.canSave());
+  useLayoutEffect(() => {
+    if (!showActions && !confirming && actions.current?.contains(document.activeElement)) feedback.current?.focus();
+  }, [showActions, confirming]);
+
   useLayoutEffect(() => {
     if (!settings.open) return;
     if (confirming) {
@@ -382,18 +386,24 @@ export function SettingsDialog() {
   const sections = open && full ? m.sections() : new Map<Section, never[]>();
   const fields = [...sections].flatMap(([sec, items]) => collectFields(sec, items));
   const scope = SCOPES[m.tab];
-  const head = (
+  const head = (menu?: ReactNode) => (
     <div className="conf-head">
       {full && compact && !overview && (
-        <button className="pbtn quiet" type="button" id="settings-back" aria-label="Back to all settings" onClick={() => choose("overview")}>
+        <button className="pbtn quiet" type="button" id="settings-back" aria-label="Back to all settings" aria-description={PANEL_TITLES[m.tab]} onClick={() => choose("overview")}>
           <Icon name="chevron" />
         </button>
       )}
-      <div>
+      <div className="conf-heading">
         <h2 id="settings-h" tabIndex={-1}>Settings</h2>
+        {menu}
         {full ? (
           <p className="conf-path clip" id="settings-path" hidden={overview} title={m.data?.path}>
-            {scope ?? <>Shared board settings <span className="mono"><bdi dir="ltr">{m.data?.path}</bdi></span></>}
+            {scope ?? (
+              <>
+                {compact && m.tab === "json" ? null : <span>Shared board · Save to apply</span>}
+                {(!compact || m.tab === "json") && <span className="mono"><bdi dir="ltr">{m.data?.path}</bdi></span>}
+              </>
+            )}
           </p>
         ) : null}
       </div>
@@ -416,7 +426,7 @@ export function SettingsDialog() {
   if (open && !full) {
     body = (
       <>
-        {head}
+        {head()}
         <div id="settings-models">
           <h3>Launch models</h3>
           <p className="meta">These defaults apply to everyone on the board. Save each model separately.</p>
@@ -442,18 +452,17 @@ export function SettingsDialog() {
       </>
     );
   } else if (open) {
-    const painted = paintProblems(fields, m.problems(), m.bad);
+    const painted = paintProblems(fields, m.problems(fields), m.bad);
     const dirty = m.dirty();
     const tab = m.tab;
     const modified = m.modifiedSections(fields);
-    const showActions = scope === undefined || dirty || m.busy || m.canSave();
     const pending = [...modified].map((sec) => sec === "launches" ? "Launch permissions" : sectionLabel(sec));
     if (modelDirty) modified.add("launches");
     if (slotEdits.dirty || roleEdits) modified.add("workflow");
     const status = m.status();
     body = (
       <FieldErrors.Provider value={painted.errors}>
-        {head}
+        {head(<SettingsSectionMenu tab={tab} counts={painted.counts} modified={modified} onSelect={choose} />)}
         <div
           className="conf-notes"
           id="settings-notes"
@@ -532,7 +541,7 @@ export function SettingsDialog() {
           </div>
         </div>
         <div className={showActions || confirming || status ? "conf-foot" : "sr"}>
-          <p className={"conf-said" + (m.bad.size ? " bad" : "")} id="settings-status" role="status">
+          <p className={"conf-said" + (m.bad.size ? " bad" : "")} id="settings-status" role="status" ref={feedback} tabIndex={-1}>
             {status}
             {pending.length > 0 && !confirming && !m.busy && !m.bad.size && (
               <span className="conf-pending">
@@ -569,7 +578,7 @@ export function SettingsDialog() {
               Discard and close
             </button>
           </div>
-          <div className="conf-acts" id="settings-acts" hidden={confirming || !showActions}>
+          <div className="conf-acts" id="settings-acts" ref={actions} hidden={confirming || !showActions}>
             <button
               className="pbtn quiet"
               type="button"
@@ -605,36 +614,38 @@ export function SettingsDialog() {
         if (settings.open) settings.close();
       }}
     >
-      {body}
-      {opens
-        ? createPortal(
-            <ModelPickers
-              full={full}
-              focus={full || compact || settings.section === "themes" ? picker : (picker ?? "ticket")}
-              opened={opens}
-              askHeld={askHeld}
-              onEditState={onEditState}
-              onAskSaving={() => m.askSaving()}
-              onAskSaved={() => m.askSaved()}
-              keep={open}
-            />,
-            pickerHome,
-          )
-        : null}
-      {opens && full
-        ? createPortal(
-            <WorkflowSlots
-              active={open && m.tab === "workflow"}
-              opened={opens}
-              reset={wfReset}
-              keep={open}
-              onSlotState={onSlotState}
-              onDirtyChange={onWfDirty}
-              onBusyChange={onWfBusy}
-            />,
-            flowHome,
-          )
-        : null}
+      <SettingsJump.Provider value={full ? goTo : null}>
+        {body}
+        {opens
+          ? createPortal(
+              <ModelPickers
+                full={full}
+                focus={full || compact || settings.section === "themes" ? picker : (picker ?? "ticket")}
+                opened={opens}
+                askHeld={askHeld}
+                onEditState={onEditState}
+                onAskSaving={() => m.askSaving()}
+                onAskSaved={() => m.askSaved()}
+                keep={open}
+              />,
+              pickerHome,
+            )
+          : null}
+        {opens && full
+          ? createPortal(
+              <WorkflowSlots
+                active={open && m.tab === "workflow"}
+                opened={opens}
+                reset={wfReset}
+                keep={open}
+                onSlotState={onSlotState}
+                onDirtyChange={onWfDirty}
+                onBusyChange={onWfBusy}
+              />,
+              flowHome,
+            )
+          : null}
+      </SettingsJump.Provider>
     </dialog>
   );
 }

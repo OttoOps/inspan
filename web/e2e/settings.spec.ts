@@ -4,7 +4,7 @@ import type { LaunchChoice } from "../src/api/generated/LaunchChoice";
 import { boardState, fromMenu, gateCards, liveStream, menuItem, serveBoard, watchCsp } from "./board";
 
 const DEFAULTS = {
-  board: { feed: 200, undoSecs: 5, openLinks: "desktop", remote: { mode: "off", allowUsers: [], requirePairing: false, settingsUsers: [] } },
+  board: { feed: 200, undoSecs: 5, settleAfterHours: 24, layout: "dispatch", openLinks: "desktop", remote: { mode: "off", allowUsers: [], requirePairing: false, settingsUsers: [] } },
   maxTicketsTotal: 6,
   maxConcurrentRuns: 4,
   link: { down: 10, miss: 3, stall: 30 },
@@ -123,6 +123,7 @@ test("starts with choices, goes straight to a setting and returns to the same pl
   }
   await expect(undo).toHaveValue("9");
   await dlg.getByRole("button", { name: "Discard changes" }).click();
+  await expect(dlg.locator("#settings-status")).toBeFocused();
   await (isMobile ? back : overview).click();
   if (isMobile) {
     await home.locator("summary").tap();
@@ -160,6 +161,70 @@ test("keeps overview and a pending edit across phone and desktop navigation", as
   await expect(dlg.getByRole("tab", { name: "Launches" })).toHaveAccessibleDescription("Unsaved changes");
   await dlg.getByRole("button", { name: /^Ticket launches Codex A/ }).click();
   await expect(effort).toHaveValue("low");
+});
+
+test("reveals a matched field and keeps drafts and errors visible when collapsed", async ({ page, isMobile }) => {
+  const sent = await serve(page);
+  await page.goto("./");
+  await fromMenu(page, "Settings");
+  const dlg = page.getByRole("dialog", { name: "Settings" });
+  await section(page, isMobile, "Board", "board");
+  const summary = dlg.locator("summary").filter({ hasText: "Move to Settled" });
+  await expect(summary).toContainText("24 hours");
+  const settle = dlg.getByRole("spinbutton", { name: "Settle after" });
+  await expect(settle).toBeHidden();
+  const search = dlg.getByRole("combobox", { name: "Search settings" });
+  await search.fill("board.settleAfterHours");
+  await search.press("Enter");
+  await expect(settle).toBeFocused();
+  await settle.fill("0");
+  await summary.click();
+  await expect(summary).toContainText("Never");
+  await expect(summary).toContainText("Unsaved");
+  await dlg.getByRole("button", { name: "Change only this browser" }).click();
+  await expect(dlg.locator("#pref-layout")).toBeFocused();
+  await section(page, isMobile, "Board", "board");
+  await expect(settle).toBeHidden();
+  await expect(summary).toContainText("Unsaved");
+  await summary.click();
+  await expect(settle).toHaveValue("0");
+  await settle.fill("-1");
+  await summary.click();
+  await expect(summary).toContainText("Needs attention");
+  await dlg.getByRole("button", { name: "Save settings" }).click();
+  await expect(settle).toBeFocused();
+  await expect(settle).toHaveAttribute("aria-invalid", "true");
+  await settle.fill("12");
+  await dlg.getByRole("button", { name: "Save settings" }).click();
+  await expect.poll(() => sent[0]?.body).toMatchObject({ file: { board: { feed: 150, settleAfterHours: 12 } } });
+  expect(sent).toHaveLength(1);
+});
+
+test("changes short choices by keyboard, returns focus on reset and opens active permissions", async ({ page, isMobile }) => {
+  const sent = await serve(page);
+  await page.goto("./");
+  await fromMenu(page, "Settings");
+  const dlg = page.getByRole("dialog", { name: "Settings" });
+  await section(page, isMobile, "Board", "board");
+  const layout = dlg.getByRole("group", { name: "Default layout" });
+  const dispatch = layout.getByRole("radio", { name: "Dispatch" });
+  await dispatch.press("ArrowRight");
+  await expect(layout.getByRole("radio", { name: "Workspace" })).toBeChecked();
+  await dlg.getByRole("button", { name: "Reset Default layout to Dispatch" }).click();
+  await expect(dispatch).toBeFocused();
+  await expect(dispatch).toBeChecked();
+  await expect(dlg.getByRole("button", { name: "Save settings" })).toBeHidden();
+  const search = dlg.getByRole("combobox", { name: "Search settings" });
+  await search.fill("board.remote.mode");
+  await search.press("Enter");
+  const mode = dlg.getByRole("group", { name: "Remote access mode" });
+  await expect(mode.getByRole("radio", { name: "Off" })).toBeFocused();
+  const active = dlg.getByText(/Only allowed logins/);
+  await expect(active).toBeHidden();
+  await mode.getByRole("radio", { name: "Tailscale" }).check();
+  await expect(active).toBeVisible();
+  await expect(dlg.getByText(/Removed users keep access/)).toBeVisible();
+  expect(sent).toHaveLength(0);
 });
 
 test("finds a nested reviewer, preserves edits and clears search before closing Settings", async ({ page, isMobile }) => {
@@ -326,12 +391,18 @@ test("saves a ticket model, a service setting and a workflow slot from Settings"
   });
 
   await section(page, isMobile, "Board", "board");
-  await expect(dlg.getByText(SETTINGS.path, { exact: true })).toBeVisible();
+  if (isMobile) {
+    await expect(dlg.getByText("Shared board · Save to apply")).toBeVisible();
+    await section(page, isMobile, "All keys", "json");
+    await expect(dlg.getByText(SETTINGS.path, { exact: true })).toBeVisible();
+    await section(page, isMobile, "Board", "board");
+  } else await expect(dlg.getByText(SETTINGS.path, { exact: true })).toBeVisible();
   const feed = dlg.getByRole("spinbutton", { name: "Activity feed" });
   await feed.fill("120");
   await expect(dlg.getByRole("status").filter({ hasText: "Unsaved changes" })).toBeVisible();
   await dlg.getByRole("button", { name: "Save settings" }).click();
   await expect(dlg.getByRole("status").filter({ hasText: "Saved. Waiting for a restart: maxConcurrentRuns." })).toBeVisible();
+  await expect(dlg.locator("#settings-status")).toBeFocused();
   const put = sent.find((s) => s.path === "/api/settings");
   expect(put?.method).toBe("PUT");
   expect(put?.body).toMatchObject({ revision: "r1", file: { board: { feed: 120 }, maxConcurrentRuns: 8 } });

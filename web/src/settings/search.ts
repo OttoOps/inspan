@@ -29,6 +29,7 @@ export const PANEL_TITLES: Record<Section, string> = {
 };
 
 export const SHORTCUTS = {
+  pool: { sec: "pools", label: "New pool", keywords: "add create name", selector: "#conf-pool-name" },
   ticket: { sec: "launches", label: "Ticket launches", keywords: "model models.ticket instance provider effort pool", selector: '[data-picker="ticket"] [aria-pressed="true"]' },
   worker: { sec: "launches", label: "Worker launches", keywords: "model models.worker PR instance provider effort pool", selector: '[data-picker="worker"] [aria-pressed="true"]' },
   ask: { sec: "launches", label: "Ask box", keywords: "model board.askModel board.askPool board.askInstanceId board.askEffort provider", selector: '[data-picker="ask"] [aria-pressed="true"]' },
@@ -39,7 +40,6 @@ export const SHORTCUTS = {
 
 const CUSTOM: Destination[] = [
   ...Object.values(SHORTCUTS),
-  { sec: "pools", label: "New pool", keywords: "add create name", selector: "#conf-pool-name" },
   { sec: "pools", label: "Instance reserves", keywords: "usage limit quota", selector: "#conf-panel-pools .conf-group h4" },
   { sec: "typesafe", label: "API key", keywords: "typesafe.apiKey test replace remove hosted Jev", selector: ".ts-key h3" },
   { sec: "workflow", label: "Review", keywords: "reviewer skill pull request PR repo overrides", selector: "#wf-review" },
@@ -62,7 +62,7 @@ const ALIASES: Record<string, string> = {
   "board.undoSecs": "delay dismiss reply",
   "maxActiveWork": "concurrency concurrent workers parallelism capacity",
   "maxTicketsTotal": "concurrent tickets capacity limit",
-  "flow.maxTickets": "queue concurrency automatic launches",
+  "flow.maxTickets": "max open tickets queue concurrency automatic launches",
   "flow.serializeFileConflicts": "overlapping files",
   "decisions.provider": "AI local model install download Unridden hosted TypeSafe Jev",
   "upstreams": "MCP servers tools integrations",

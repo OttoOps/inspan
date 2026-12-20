@@ -29,6 +29,22 @@ interface Props {
   onSelect: (sec: Section) => void;
 }
 
+export function SettingsSectionMenu({ tab, counts, modified, onSelect }: Props) {
+  const flag = (sec: Section) => errorWords(counts.get(sec) ?? 0) || (modified.has(sec) ? "Unsaved" : "");
+  return (
+    <select id="settings-section" aria-label="Settings section" value={tab} onChange={(e) => onSelect(e.target.value as Section)}>
+      {CONF_GROUPS.map((group) => {
+        const choices = group.sections.map(([sec]) => (
+          <option key={sec} value={sec}>
+            {sec !== tab && flag(sec) ? `${PANEL_TITLES[sec]} (${flag(sec)})` : PANEL_TITLES[sec]}
+          </option>
+        ));
+        return group.label ? <optgroup key={group.label} label={group.label}>{choices}</optgroup> : choices;
+      })}
+    </select>
+  );
+}
+
 export function SettingsNav({ tab, counts, modified, onSelect }: Props) {
   const list = useRef<HTMLDivElement>(null);
   function onKey(e: KeyboardEvent<HTMLDivElement>) {
@@ -42,19 +58,8 @@ export function SettingsNav({ tab, counts, modified, onSelect }: Props) {
     list.current?.querySelector<HTMLElement>(`#conf-tab-${next}`)?.focus();
   }
 
-  const flag = (sec: Section) => errorWords(counts.get(sec) ?? 0) || (modified.has(sec) ? "Unsaved" : "");
   return (
     <div className="conf-nav">
-      <select id="settings-section" aria-label="Settings section" value={tab} onChange={(e) => onSelect(e.target.value as Section)}>
-        {CONF_GROUPS.map((group) => {
-          const choices = group.sections.map(([sec]) => (
-            <option key={sec} value={sec}>
-              {flag(sec) ? `${PANEL_TITLES[sec]} (${flag(sec)})` : PANEL_TITLES[sec]}
-            </option>
-          ));
-          return group.label ? <optgroup key={group.label} label={group.label}>{choices}</optgroup> : choices;
-        })}
-      </select>
       <div ref={list} className="conf-tabs" id="settings-tabs" role="tablist" aria-label="Settings sections" aria-orientation="vertical" onKeyDown={onKey}>
         {CONF_GROUPS.map((group) => (
           <Fragment key={group.label}>
@@ -75,7 +80,7 @@ export function SettingsNav({ tab, counts, modified, onSelect }: Props) {
                 <Icon name={ICONS[sec]} />
                 <span>{label}</span>
                 {counts.has(sec) ? (
-                  <span className="conf-flag">{flag(sec)}</span>
+                  <span className="conf-flag">{errorWords(counts.get(sec) ?? 0)}</span>
                 ) : modified.has(sec) ? (
                   <span className="conf-dot" title="Unsaved changes" aria-hidden="true" />
                 ) : null}
