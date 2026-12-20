@@ -22,6 +22,7 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test --locked
 python3 -m unittest discover -s tests/skills -v
+python3 -m unittest discover -s tests/ci -v
 shellcheck deploy/*.sh              # when you change an installer
 actionlint                          # when you change a workflow
 ```

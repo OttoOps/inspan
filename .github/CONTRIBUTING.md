@@ -177,6 +177,8 @@ Run the checks CI runs, from the repository root:
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test --locked
+python3 -m unittest discover -s tests/skills -v
+python3 -m unittest discover -s tests/ci -v
 shellcheck deploy/*.sh              # when you change an installer
 actionlint                          # when you change a workflow
 ```
@@ -231,6 +233,11 @@ requests from any other origin, and it does not proxy WebSockets. Check the
 app with `npm run typecheck`, `npm test` and `npm run build`, and run
 `npm run e2e` after `npx playwright install chromium-headless-shell`, or on
 Linux `npx playwright install --with-deps chromium-headless-shell`.
+
+The `changes` job runs the Python suites on every change. They check the
+docs and changelog too. The Rust tests exercise `deploy/install.sh` and
+compile the routing example in `docs/evals/t3-routing/variants/W.json`,
+so changing either file selects the native checks.
 
 CI builds `web/dist/` in the bundle job. Playwright serves that artifact
 with `E2E_PREBUILT=1`, so the suite tests the same bundle the binary embeds.

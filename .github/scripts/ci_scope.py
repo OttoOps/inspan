@@ -12,21 +12,24 @@ from macos_scope import needs_macos
 
 LINUX = ["ubuntu-latest", "ubuntu-24.04-arm"]
 EVERY = [*LINUX, "macos-15"]
-SERVICE_FILES = {"deploy/inspan.service", "deploy/com.ottoops.inspan.plist"}
+NATIVE_FILES = {
+    "deploy/inspan.service",
+    "deploy/com.ottoops.inspan.plist",
+    "deploy/install.sh",
+    "docs/evals/t3-routing/variants/W.json",
+}
 
 
 def build_input(path: str) -> bool:
-    if path == ".github/workflows/ci.yml" or path in SERVICE_FILES:
+    if path == ".github/workflows/ci.yml" or path in NATIVE_FILES:
         return True
     if path.startswith(".github/scripts/") and path.endswith(".py"):
         return True
     if path.startswith(("docs/", "deploy/", ".github/")):
         return False
-    if "/" not in path and (
-        path.endswith(".md") or path in {"LICENSE", "NOTICE", ".coderabbit.yaml", ".gitignore"}
-    ):
-        return False
-    return True
+    if "/" in path:
+        return True
+    return not path.endswith(".md") and path not in {"LICENSE", "NOTICE", ".coderabbit.yaml", ".gitignore"}
 
 
 def native_only(path: str) -> bool:
@@ -34,7 +37,7 @@ def native_only(path: str) -> bool:
         (path.startswith("src/") and path.endswith(".rs"))
         or path.startswith(("tests/", "skills/", "fuzz/", ".cargo/"))
         or path in {"Cargo.toml", "Cargo.lock", "rustfmt.toml"}
-        or path in SERVICE_FILES
+        or path in NATIVE_FILES
     )
 
 
