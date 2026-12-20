@@ -1576,6 +1576,9 @@ If the saved layouts fail to load, press **Try again** beside the message
 to enable the button. If this browser can't keep a copy of your changes,
 the button leaves your layout in place. Open **Menu** > **Edit layout**
 and save the arrangement as a named preset before switching.
+When browser storage is full, the board can still remember the return
+preset for a reload of this tab using the current history entry. If that
+also fails, use **Edit layout** > **Presets** to switch manually.
 
 On larger screens, **Edit layout** in the top bar's Menu opens a bar
 over the panes:

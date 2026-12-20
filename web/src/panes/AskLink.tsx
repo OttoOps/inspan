@@ -140,7 +140,7 @@ function originOf(from: HTMLElement | null, ask: string, reveal: RevealPane, hos
   const tab = root.dataset.askTab;
   const show = home ? reveal : (host?.reveal ?? reveal);
   const restore: RevealPane = tab ? (id) => show(host?.owns(tab) ? tab : id) : show;
-  return { pane, scope, home: !!home, ask, row: row && root.contains(row) ? (row.dataset.key ?? null) : null, el: from, root, reveal: restore, max: wb?.isMaximized(pane) ? wb : null };
+  return { pane, scope, home: !!(home || tab), ask, row: row && root.contains(row) ? (row.dataset.key ?? null) : null, el: from, root, reveal: restore, max: wb?.isMaximized(pane) ? wb : null };
 }
 
 export function useAskJump(say?: (text: string) => void): (card: PlacedCard, from: HTMLElement | null) => void {

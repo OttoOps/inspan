@@ -9,17 +9,33 @@ export const DOC_REV = 2;
 export const CACHE_PREFIX = "inspan.layout.";
 
 export function readChoice(storage: PrefStorage | null, bucket: Bucket): string | null {
+  const key = `${CACHE_PREFIX}choice.${bucket}`;
   try {
-    return storage?.getItem(`${CACHE_PREFIX}choice.${bucket}`) ?? null;
+    const state: unknown = bucket === "phone" ? null : window.history.state;
+    if (isObject(state) && typeof state[key] === "string") return state[key];
+    return storage?.getItem(key) ?? null;
   } catch {
     return null;
   }
 }
 
 export function writeChoice(storage: PrefStorage | null, bucket: Bucket, id: string): boolean {
-  if (!storage) return false;
+  const key = `${CACHE_PREFIX}choice.${bucket}`;
+  let saved = false;
   try {
-    storage.setItem(`${CACHE_PREFIX}choice.${bucket}`, id);
+    storage?.setItem(key, id);
+    saved = storage !== null;
+  } catch {
+    saved = false;
+  }
+  if (bucket === "phone") return saved;
+  try {
+    const state: unknown = window.history.state;
+    const next = isObject(state) ? { ...state } : {};
+    if (saved && !(key in next)) return true;
+    if (saved) delete next[key];
+    else next[key] = id;
+    window.history.replaceState(next, "");
     return true;
   } catch {
     return false;

@@ -219,6 +219,7 @@ async function away(page: Page) {
 
 test("the Glance switch protects a customized layout when storage is full", async ({ page }) => {
   const { layouts } = await open(page, [], { layouts: new FakeLayouts() });
+  await page.evaluate(() => localStorage.setItem("inspan.layout.choice.desktop", "classic-3-column"));
   await fromMenu(page, "Edit layout");
   await page.getByRole("group", { name: "Panes on the board" }).getByRole("button", { name: "Initiatives" }).click();
   await page.getByRole("button", { name: "Done", exact: true }).click();
@@ -246,28 +247,47 @@ test("the Glance switch protects a customized layout when storage is full", asyn
   await expect(warning).toHaveCount(0);
   await page.getByRole("button", { name: "Done", exact: true }).click();
   await toggle.click();
-  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await expect(toggle).toHaveAttribute("title", "Return to My triage");
+  await expect.poll(() => layouts.buckets.get("desktop")?.active).toBe("glance");
+  await page.reload();
+  await expect(toggle).toHaveAttribute("title", "Return to My triage");
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-pressed", "false");
   await expect(pane(page, "initiatives")).toHaveCount(0);
+  await pickPreset(page, "Classic 3-Column");
+  await expect.poll(() => layouts.buckets.get("desktop")?.active).toBe("classic-3-column");
+  await toggle.click();
+  await expect.poll(() => layouts.buckets.get("desktop")?.active).toBe("glance");
+  await page.reload();
+  await expect(toggle).toHaveAttribute("title", "Return to Classic 3-Column");
 });
 
-test("Glance offers a retry when saved layouts fail to load", async ({ page }) => {
-  const layouts = new FakeLayouts();
-  const handle = layouts.handle.bind(layouts);
-  let offline = true;
-  layouts.handle = (route) => offline ? route.fulfill({ status: 503, json: { error: "Restarting" } }) : handle(route);
-  await open(page, [], { layouts });
-  const toggle = page.getByRole("button", { name: "Glance", exact: true });
-  await expect(toggle).toBeDisabled();
-  await expect(page.getByRole("alert").filter({ hasText: /Glance/ })).toBeVisible();
-  offline = false;
-  await page.getByRole("button", { name: "Try again" }).click();
-  await expect(toggle).toBeEnabled();
-  expect(layouts.puts).toEqual([]);
-  await toggle.click();
-  await expect(line(page)).toBeVisible();
-});
+for (const move of [false, true]) {
+  test(`Glance retry ${move ? "leaves focus where the user moved it" : "returns focus to Glance when layouts load"}`, async ({ page }) => {
+    const layouts = new FakeLayouts();
+    const handle = layouts.handle.bind(layouts);
+    let release = () => {};
+    const held = new Promise<void>((done) => (release = done));
+    layouts.handle = (route) => route.fulfill({ status: 503, json: { error: "Restarting" } });
+    await open(page, [], { layouts });
+    const toggle = page.getByRole("button", { name: "Glance", exact: true });
+    const retry = page.getByRole("button", { name: "Try again" });
+    const menu = page.getByRole("button", { name: "Menu", exact: true });
+    await expect(toggle).toBeDisabled();
+    await expect(page.getByRole("alert").filter({ hasText: /Glance/ })).toBeVisible();
+    layouts.handle = (route) => held.then(() => handle(route));
+    await retry.press("Enter");
+    await expect(retry).toBeDisabled();
+    await expect(retry).toBeFocused();
+    if (move) await menu.focus();
+    release();
+    await expect(toggle).toBeEnabled();
+    await expect(move ? menu : toggle).toBeFocused();
+    expect(layouts.puts).toEqual([]);
+    await toggle.click();
+    await expect(line(page)).toBeVisible();
+  });
+}
 
 test("the visible Glance button returns to the previous preset after a reload", async ({ page }) => {
   const { layouts } = await open(page, [], { layouts: new FakeLayouts("classic-3-column") });

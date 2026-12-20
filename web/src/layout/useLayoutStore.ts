@@ -108,7 +108,7 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
   const [previous, setPrevious] = useState(() => readChoice(storage, bucket));
   const activeRef = useRef(active);
   const [error, setError] = useState<string | null>(null);
-  const [switchBlocked, setSwitchBlocked] = useState(false);
+  const [switchError, setSwitchError] = useState<string | null>(null);
   const allCustom = useMemo(() => customPresets(data), [data]);
   const custom = useMemo(() => allCustom.filter((p) => p.bucket === null || p.bucket === bucket), [allCustom, bucket]);
   const allCustomRef = useRef(allCustom);
@@ -121,7 +121,7 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
   const fallback = builtins.find((b) => b.id === FALLBACK_PRESET) ?? builtins[0];
 
   const markActive = useCallback((id: string) => {
-    setSwitchBlocked(false);
+    setSwitchError(null);
     activeRef.current = id;
     setActive(id);
   }, []);
@@ -287,14 +287,17 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
       const from = activeRef.current;
       const fresh = mode === "reset";
       if (from !== id) {
-        const protect = mode === "glance" && own.current !== null;
         if (own.current !== null) {
           const backedUp = writeKept(storage, spare, bucket, from, baseOf(from), own.current);
-          if (protect && !backedUp) return setSwitchBlocked(true);
+          if (mode === "glance" && !backedUp) {
+            return setSwitchError("This browser couldn't keep your layout. Save it as a preset in Edit layout before switching.");
+          }
         }
         if (id === GLANCE_PRESET) {
           const remembered = writeChoice(storage, bucket, from);
-          if (protect && !remembered) return setSwitchBlocked(true);
+          if (mode === "glance" && !remembered) {
+            return setSwitchError("This browser couldn't remember the return preset. Use Menu > Edit layout > Presets to switch manually.");
+          }
           setPrevious(from);
         }
       }
@@ -404,6 +407,6 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
     reload: () => void store.refreshLayouts(),
     savePreset,
     toggle,
-    error: switchBlocked ? "This browser couldn't keep your layout. Save it as a preset in Edit layout before switching." : error,
+    error: switchError ?? error,
   };
 }

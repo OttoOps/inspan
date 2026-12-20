@@ -568,6 +568,23 @@ test.describe("phone", () => {
     await expect(page.getByRole("tab", { name: /^Needs you/ })).toHaveAttribute("aria-selected", "true");
   });
 
+  test("Back retraces a decision jump from Issues and then one from Glance", async ({ page }) => {
+    await open(page, phoneBoard());
+    await page.getByRole("tab", { name: "Glance" }).tap();
+    const initiative = page.locator('tr[data-init="epic:acme/widgets#12"] [data-ask="c1"]');
+    const card = page.locator('article[data-card="c1"]');
+    await initiative.tap();
+    await expect(card).toBeFocused();
+    await page.getByRole("tab", { name: /^Issues in progress/ }).tap();
+    const issue = pane(page, "issues").locator('[data-ask="c1"]').first();
+    await issue.tap();
+    await expect(card).toBeFocused();
+    await page.goBack();
+    await expect(issue).toBeFocused();
+    await page.goBack();
+    await expect(initiative).toBeFocused();
+  });
+
   test("Back returns to the Glance initiative and switching sections keeps an unsent draft", async ({ page }) => {
     const posts = await open(page, phoneBoard());
     const glance = page.getByRole("tab", { name: "Glance" });
