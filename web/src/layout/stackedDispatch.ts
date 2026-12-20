@@ -21,14 +21,18 @@ export interface Slot {
 
 export function placeSlots(api: DockviewApi, panes: readonly PaneSpec[], slots: readonly Slot[]): void {
   const byId = new Map(panes.map((p) => [p.id, p]));
+  const standIns = new Map<string, string>();
   for (const slot of slots) {
     const spec = byId.get(slot.id);
     if (!spec || api.getPanel(spec.id)) continue;
     if (slot.behind) {
-      if (!api.getPanel(slot.behind)) continue;
-      const panel = api.addPanel({ id: spec.id, component: spec.id, title: spec.title, position: { referencePanel: slot.behind, direction: "within" }, inactive: true });
-      panel.group.api.setConstraints(stackConstraints(panel.group.panels.flatMap((p) => byId.get(p.id) ?? [])));
-      continue;
+      const anchor = api.getPanel(slot.behind) ? slot.behind : standIns.get(slot.behind);
+      if (anchor) {
+        const panel = api.addPanel({ id: spec.id, component: spec.id, title: spec.title, position: { referencePanel: anchor, direction: "within" }, inactive: true });
+        panel.group.api.setConstraints(stackConstraints(panel.group.panels.flatMap((p) => byId.get(p.id) ?? [])));
+        continue;
+      }
+      standIns.set(slot.behind, spec.id);
     }
     const reference = slot.below ?? slot.right;
     const position =
@@ -284,7 +288,7 @@ function needsFit(stack: Stack): Pick<Arrangement, "fits" | "fit"> {
 const GLANCE: readonly Slot[] = [
   { id: "needs" },
   { id: "initiatives", below: "needs" },
-  { id: "issues", behind: "initiatives" },
+  { id: "issues", behind: "initiatives", below: "needs" },
   { id: "prs", behind: "initiatives" },
 ];
 

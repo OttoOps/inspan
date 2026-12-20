@@ -84,7 +84,7 @@ export function ticketRepo(t: Ticket): string {
 
 export function prNumIn(pr: TreePr & { number: number | string }, t: Ticket | null): string {
   const repo = prRepoName(pr);
-  return !repo || (t && repo.toLowerCase() === ticketRepo(t)) ? changeNum(pr) : `${repo}${changeNum(pr)}`;
+  return !repo || (t && !(t.loose && !t.issue) && repo.toLowerCase() === ticketRepo(t)) ? changeNum(pr) : `${repo}${changeNum(pr)}`;
 }
 
 export function prRefIn(pr: TreePr & { number: number | string }, t: Ticket | null): string {

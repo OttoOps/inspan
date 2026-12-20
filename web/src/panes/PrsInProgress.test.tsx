@@ -530,7 +530,7 @@ describe("PRs in progress pane", () => {
       await mount({ tree: [ticket(604)], loosePrs: [standalone] });
       const row = group("ad_hoc").querySelector<HTMLElement>(`[data-key="${url(638)}"]`)!;
       expect(head("ad_hoc")).toHaveTextContent("Standalone");
-      expect(within(row).getByRole("link", { name: "Open PR #638" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/638");
+      expect(within(row).getByRole("link", { name: "Open PR acme/widgets#638" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/638");
       expect(within(row).getByText("ci: split the gate by event")).toBeInTheDocument();
       expect(within(row).getByText("CI failing")).toBeInTheDocument();
       expect(row).not.toHaveAttribute("data-thread");

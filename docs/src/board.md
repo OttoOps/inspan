@@ -659,7 +659,8 @@ records these layouts at each reference size.
   taking the other owners and the rest in turn on later checks. The row
   carries the pull request's title, which search matches along with its
   number, and the same readiness, cards and caps as any other row: at most
-  50 standalone rows, within the board's 200. A pull request already on the
+  50 standalone rows, within the board's 200. A standalone row with no issue
+  names its repository, such as `PR acme/gadgets#77`. A pull request already on the
   board some other way never becomes one, and a standalone row leaves once a
   ticket, worker or link shows its pull request, or once a thread reports it
   or T3 links it to a thread that reported an issue, which takes it over. It
@@ -1692,14 +1693,16 @@ default, and picking it again under **Presets** brings back the full panes.
   Initiatives, below Needs you. Every ticket and pull request is a tab away,
   and the two lists take no room until you open one. Click or tap a tab, or
   move along the tabs with the arrow keys and press Enter. They are the same
-  panes as in Stacked Dispatch, with the same rows, inspector and actions.
-  Tickets that belong to no initiative are under Standalone in Issues in
-  progress, and pull requests that no ticket claims are under Standalone in
-  PRs in progress. `Esc` brings Initiatives back and leaves focus on the tab
-  you had open, though while the inspector is open, `Esc` closes the
-  inspector first. Each list keeps its own filter, grouping and scroll when
-  you switch tabs. A Glance layout saved before these tabs existed gets them
-  when it loads, and a tab you take off under **Edit layout** stays off.
+  panes as in Stacked Dispatch, with the same rows, inspector and actions. A
+  quiet group starts folded, as it does there, and a click or tap on its
+  header opens it. Tickets that belong to no initiative are under Standalone
+  in Issues in progress, and pull requests that no ticket claims are under
+  Standalone in PRs in progress. `Esc` on the open tab or in its list brings
+  Initiatives back and leaves focus on that tab, though while the inspector
+  is open, `Esc` closes the inspector first. Each list keeps its own filter,
+  grouping and scroll when you switch tabs or presets. A Glance layout saved
+  before these tabs existed gets them when it loads, and a tab you take off
+  under **Edit layout** stays off.
 
 Switching between Glance and another preset keeps the filter, reply drafts,
 replies counting down to send, each pane's scroll and the changes you made to
