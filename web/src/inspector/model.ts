@@ -12,7 +12,7 @@ import type { InspectTarget } from "../panes/inspect";
 import { issueLayout, markOf, noteBy, noteOf as noteText, prChip, stateWord, ticketPill, WORDS, type IssueGroup, type PrChip, type RowDeco } from "../panes/issues";
 import type { MarkState } from "../panes/Mark";
 import { findNew } from "../panes/newIssues";
-import { FAIL_KINDS, knownCardWord, parseAsk, refKey, safeUrl, shortRef, type Ask, type FlowIndex } from "../panes/needs";
+import { FAIL_KINDS, knownCardWord, parseAsk, refKey, safeUrl, shortRef, tidy, untok, type Ask, type FlowIndex } from "../panes/needs";
 import { livePr, prExec, prRepoName, prRows, prState, routeOf, type LivePr, type PrRow } from "../panes/prs";
 import { openPrMeta, prLinkLabel } from "../panes/queue";
 import {
@@ -901,7 +901,8 @@ export function stepOf(t: Ticket): string {
 
 export function noteOf(t: Ticket): { word: string; head: string; iso: string | null; at: string | null } | null {
   const last = (t.latest ?? t.last) as Last | null | undefined;
-  const head = last ? noteText(t).trim() : "";
+  const due = last?.kind === "gate" && !last.dismissed && !last.answered;
+  const head = !last ? "" : (due ? untok(tidy(last.head ?? "")) : noteText(t)).trim();
   if (!last || !head) return null;
   const word = LAST_WORD[last.kind ?? ""] ?? "Latest message";
   const by = noteBy(t);

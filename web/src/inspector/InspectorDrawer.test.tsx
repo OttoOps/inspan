@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BoardState } from "../api/generated/BoardState";
 import type { FlowView } from "../api/generated/FlowView";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
+import type { PlacedCard } from "../api/generated/PlacedCard";
 import { Initiatives } from "../panes/Initiatives";
 import { IssuesInProgress } from "../panes/IssuesInProgress";
 import { isInspected, useInspector, type InspectTarget } from "../panes/inspect";
@@ -254,7 +255,7 @@ describe("Inspector drawer", () => {
           last: { kind: "note", head: "Split into two PRs", iso: minsAgo(30), at: "10:00" },
           latest: { kind: "note", head: "Opened PR #81 for review", iso: minsAgo(4), at: "10:26", role: "worker", label: "widgets#12 PR 1/2 build", thread: "w-12" },
         }),
-        ticket(13, { status: "idle", lastProgressAt: minsAgo(20), step: { n: 2, of: 3 } }),
+        ticket(13, { status: "idle", lastProgressAt: minsAgo(20), step: { n: 2, of: 3 }, last: { kind: "gate", head: "Ship the docs change?", iso: minsAgo(5), at: "10:25" } }),
       ];
       const cards = [
         card({ id: "c1", ticket: "th-12", label: "widgets#12", text: "Merge #81 at d4db97c?" }),
@@ -287,7 +288,10 @@ describe("Inspector drawer", () => {
       expect(first).toHaveTextContent("PR 1/2");
       expect(first.querySelector(".insp-znote")).toHaveTextContent("Latest note from PR 1/2 build: Opened PR #81 for review · 4m");
       expect(first.querySelector(".insp-znote")).not.toHaveTextContent("Split into two PRs");
-      expect(within(tix).getByRole("button", { name: /widgets#13/ }).closest("li")).toHaveTextContent("PR 2/3");
+      const second = within(tix).getByRole("button", { name: /widgets#13/ }).closest("li") as HTMLElement;
+      expect(second).toHaveTextContent("PR 2/3");
+      expect(second.querySelector(".insp-znote")).toHaveTextContent("Ship the docs change?");
+      expect(second.querySelector(".insp-znote")).not.toHaveTextContent("Answered");
 
       await user.click(within(items[2] as HTMLElement).getByRole("button", { name: "Inspect widgets#13" }));
       expect(within(drawer()).getByRole("heading", { level: 2 })).toHaveTextContent("Ticket 13");
@@ -377,6 +381,22 @@ describe("Inspector drawer", () => {
       expect(drawer()).toHaveAttribute("data-gone");
       await user.click(within(drawer()).getByRole("button", { name: "Go to Needs you, 1 card" }));
       expect(goToCard).toHaveBeenCalledWith(null);
+    });
+
+    it("keeps a stop's held row on the report it named when another report takes its place", async () => {
+      const tree = [ticket(12, { status: "running" }), ticket(13, { workers: [worker("w-13", { status: "failed", label: "widgets#13 PR 1/2", upAt: minsAgo(90) })] })];
+      const report = (id: string) => card({ id, kind: "report", ticket: "th-13", label: "widgets#13", text: `Build failed (${id})`, worker: { thread: "w-13", label: "widgets#13 PR 1/2" } as PlacedCard["worker"] });
+      const f = flowWith([rollup("run-1")], [node(12, "run-1"), node(13, "run-1")]);
+      const { user, emit } = await mount({ flow: true, tree, cards: [report("r1")] }, { flow: f });
+      await user.click(screen.getByRole("button", { name: "Inspect Initiative run-1" }));
+      const rows = () => [...within(drawer()).getByRole("region", { name: /Needs investigation/ }).querySelectorAll<HTMLElement>("li")];
+      expect(rows()).toHaveLength(1);
+      await emit(boardState({ flow: true, tree, cards: [report("r2")], rev: 2 }));
+      const [old, now] = rows() as [HTMLElement, HTMLElement];
+      expect(old).toHaveAttribute("data-gone", "");
+      expect(now).not.toHaveAttribute("data-gone");
+      await user.click(within(old).getByRole("button", { name: "Inspect widgets#13 PR 1/2" }));
+      expect(within(drawer()).getByRole("heading", { level: 2 })).toHaveTextContent("Initiative run-1");
     });
 
     it("names each ticket and pull request by its exact repository when two repos share an issue number", async () => {

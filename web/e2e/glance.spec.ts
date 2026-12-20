@@ -1106,7 +1106,6 @@ test.describe("initiative details from a Glance row", () => {
     const gone = tix.locator("li[data-gone]");
     await expect(gone).toHaveCount(1);
     await expect(gone).toContainText("widgets#13 left the board.");
-    await expect(gone.locator(".mark-w")).toHaveText("gone");
     expect((await gone.boundingBox())?.height).toBe(tall);
     await expect(tix.locator(".insp-zk")).toHaveText(["widgets#12", "widgets#13"]);
     const refused = gone.getByRole("button", { name: /widgets#13/ });

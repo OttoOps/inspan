@@ -263,8 +263,9 @@ function FullBtn({ c }: { c: PlacedCard }) {
   const { close } = useInspector();
   const key = cardKey(c);
   const live = useBoard((s) => !!s.board?.cards.some((x) => cardKey(x) === key));
+  const gone = useContext(GoneContext);
   const refuse = useContext(RefuseContext);
-  if (!live) return null;
+  if (!live && !refuse) return null;
   return (
     <IconButton
       icon="message"
@@ -272,9 +273,9 @@ function FullBtn({ c }: { c: PlacedCard }) {
       name={`Full message for card ${cardLabel(c)}`}
       className="insp-btn insp-ic"
       aria-haspopup="dialog"
-      aria-disabled={refuse ? true : undefined}
+      aria-disabled={gone || undefined}
       onClick={(e) => {
-        if (refuse) return refuse();
+        if (gone) return refuse?.();
         if (canShowModal()) return open(key, e.currentTarget);
         close(false);
         open(key, null);
@@ -1055,7 +1056,7 @@ function AskItem({ k, name, env }: { k: Kept<InitAskItem>; name: (ref: string) =
     <li className="insp-card" data-ask-item={a.c.id} data-snoozed={a.snoozed ? "" : undefined} data-gone={k.gone ? "" : undefined}>
       <Held gone={k.gone} said={`${a.c.id} for ${ref} is no longer waiting.`} env={env}>
         <span className="insp-cask">
-          <Mark state={k.gone ? "idle" : a.snoozed ? "wait" : v.mark} word={k.gone ? "gone" : a.snoozed ? "snoozed" : v.word} pill />
+          <Mark state={k.gone ? "idle" : a.snoozed ? "wait" : v.mark} word={a.snoozed ? "snoozed" : v.word} pill />
           {thread ? (
             <Btn className="insp-link insp-zk" label={`Inspect ${ref}`} onClick={() => env.go({ kind: "ticket", key: thread, worker: null, card: a.c.id })}>
               {ref}
@@ -1089,8 +1090,8 @@ function InitBody({ hit, env }: { hit: Hit & { kind: "init" }; env: Env }) {
   const x = initRowOf(g, ctx);
   const launch = new Map(g.rows.map((r) => [r.key, r.t.thread ? "" : `~${r.t.launchId ?? ""}`]));
   const asks = useHeld(g.id, x ? initAsks(g, x, ctx) : [], (a) => cardKey(a.c));
-  const inv = useHeld(g.id, initInvestigations(g, ctx, graphStale), (i) => `${i.key}>${i.thread ?? i.pending ?? ""}@${i.worker ?? ""}${launch.get(i.pending ?? "") ?? ""}`);
-  const tix = useHeld(g.id, zoomTickets(g, ctx), (it) => (it.sub ? `sub:${it.sub.ref}` : `${it.r.key}${launch.get(it.r.key) ?? ""}`));
+  const inv = useHeld(g.id, initInvestigations(g, ctx, graphStale), (i) => `${i.key}>${i.thread ?? i.pending ?? ""}@${i.worker ?? ""}#${i.ask ?? ""}${launch.get(i.pending ?? "") ?? ""}`);
+  const tix = useHeld(g.id, zoomTickets(g, ctx), (it) => (it.sub ? `sub:${it.sub.ref}` : it.r.key));
   const prs = useHeld(g.id, zoomPrs(g, ctx), (r) => `${r.key}>${r.t.thread ?? r.t.label ?? ""}@${r.w ? (r.w.thread ?? r.w.label ?? "") : ""}`);
   if (!x) return null;
   const p = x.progress;
@@ -1146,7 +1147,7 @@ function InitBody({ hit, env }: { hit: Hit & { kind: "init" }; env: Env }) {
                 <li key={k.key} data-inv={i.key} data-gone={k.gone ? "" : undefined}>
                   <Held gone={k.gone} said={`${i.work} no longer needs investigation.`} env={env}>
                     <span className="insp-zinv">
-                      <Mark state={k.gone ? "idle" : INV_SHAPE[i.kind]} word={k.gone ? "gone" : invWord(i)} />
+                      <Mark state={k.gone ? "idle" : INV_SHAPE[i.kind]} word={invWord(i)} />
                       <span className="insp-zt">{i.work + (i.impact ? ` · ${i.impact}` : "")}</span>
                     </span>
                     <span className="insp-zr">
@@ -1230,7 +1231,7 @@ function InitBody({ hit, env }: { hit: Hit & { kind: "init" }; env: Env }) {
                     </Btn>
                     <span className="insp-zr">
                       {step ? <span className="num">{step}</span> : null}
-                      <Mark state={gone ? "idle" : it.pill[0]} word={gone ? "gone" : it.pill[1]} pill />
+                      <Mark state={gone ? "idle" : it.pill[0]} word={it.pill[1]} pill />
                     </span>
                     {note ? (
                       <p className="insp-znote" title={note.head}>
@@ -1272,7 +1273,7 @@ function InitBody({ hit, env }: { hit: Hit & { kind: "init" }; env: Env }) {
                     <span className="insp-zr">
                       {part ? <span className="num">{part}</span> : null}
                       <span>{name(ticketRef(r.t))}</span>
-                      <Mark state={gone ? "idle" : r.s.mark} word={gone ? "gone" : cap(r.s.word)} pill />
+                      <Mark state={gone ? "idle" : r.s.mark} word={cap(r.s.word)} pill />
                       <Age iso={src.upAt} local={src.lastUp} now={ctx.now} />
                     </span>
                   </Held>
