@@ -1,9 +1,12 @@
 ---
-status: accepted
+status: "superseded by ADR 0091 for a bucket's default preset; the rest stands"
 date: 2026-12-02
 ---
 
 # Bundled board frontend with SQLite layouts
+
+[ADR 0091](0091-open-unset-desktop-layouts-in-glance.md) supersedes the
+default preset a bucket falls back to. The rest of this decision stands.
 
 ## Context and problem statement
 
