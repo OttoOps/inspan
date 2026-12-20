@@ -193,7 +193,8 @@ async fn upstreams_end_to_end_over_http() {
          `fake` (Fake MCP server for inspan tests.), `web` (Example web API). \
          When a task takes more than one T3 call, chain them in one `execute` and return only what you need, \
          instead of separate `mcp__t3-code__*` calls; background waits, delegate_task and previews stay direct. \
-         Prefer these over the web or a browser for the same data."
+         Prefer these over the web or a browser for the same data. \
+         For one-time process approvals or a branch push the App cannot make, search for `wf.exception` to ask the owner on the board."
     );
 
     let found = s

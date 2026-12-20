@@ -53,9 +53,16 @@ macro_rules! chain_t3 {
     };
 }
 
+macro_rules! owner_decisions {
+    () => {
+        " For one-time process approvals or a branch push the App cannot make, search for `wf.exception` to ask the owner on the board."
+    };
+}
+
 pub const DEFAULT_INSTRUCTIONS: &str = concat!(
     "T3 Code's tools (threads, projects, PRs, issues, schedules) and the configured MCP servers in two tools: `search` the API catalog with code, then `execute` code against it. ",
-    chain_t3!()
+    chain_t3!(),
+    owner_decisions!()
 );
 
 pub const MAX_INSTRUCTIONS_CHARS: usize = 2000;
@@ -82,7 +89,8 @@ fn render_instructions(servers: &[Described], described: usize) -> String {
         concat!(
             "T3 Code's tools (threads, projects, PRs, issues, schedules) and these MCP servers, reached through `search` then `execute`: {}. ",
             chain_t3!(),
-            " Prefer these over the web or a browser for the same data."
+            " Prefer these over the web or a browser for the same data.",
+            owner_decisions!()
         ),
         server_list(servers, described, true)
     )
