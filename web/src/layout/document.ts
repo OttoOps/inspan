@@ -17,38 +17,58 @@ function tryWrite(write: () => void): boolean {
   }
 }
 
-function savedChoice(storage: PrefStorage | null, key: string): string | null {
+function savedChoice(storage: PrefStorage | null, key: string): string | null | undefined {
   try {
-    return storage?.getItem(key) ?? null;
+    return storage?.getItem(key);
+  } catch {
+    return undefined;
+  }
+}
+
+function historyChoice(key: string) {
+  try {
+    const state: unknown = window.history.state;
+    const kept = isObject(state) ? state[key] : null;
+    if (isObject(kept) && typeof kept.id === "string" && typeof kept.at === "number") {
+      return { id: kept.id, at: kept.at, base: kept.base };
+    }
+    return null;
   } catch {
     return null;
   }
 }
 
+function choiceTime(saved: string | null | undefined): number {
+  const time = Number(saved?.split(":")[1]);
+  return Number.isSafeInteger(time) ? time : 0;
+}
+
 export function readChoice(storage: PrefStorage | null, bucket: Bucket): string | null {
   const key = `${CACHE_PREFIX}choice.${bucket}`;
   const saved = savedChoice(storage, key);
-  if (bucket === "phone") return saved;
-  const preset = saved?.split(":", 1)[0] ?? null;
-  try {
-    const state: unknown = window.history.state;
-    const kept = isObject(state) ? state[key] : null;
-    return isObject(kept) && kept.base === saved && typeof kept.id === "string" ? kept.id : preset;
-  } catch {
-    return preset;
+  if (bucket === "phone") return saved ?? null;
+  const kept = historyChoice(key);
+  if (kept) {
+    if (saved === undefined || kept.base === saved) return kept.id;
+    if (kept.base === undefined && kept.at >= choiceTime(saved)) return kept.id;
   }
+  return saved?.split(":", 1)[0] ?? null;
 }
 
 export function writeChoice(storage: PrefStorage | null, bucket: Bucket, id: string): boolean {
   const key = `${CACHE_PREFIX}choice.${bucket}`;
   if (bucket === "phone") return storage !== null && tryWrite(() => storage.setItem(key, id));
   const base = savedChoice(storage, key);
-  const revision = `${Date.now().toString(36)}${nonce()}`;
-  if (storage && tryWrite(() => storage.setItem(key, `${id}:${revision}`))) return true;
-  return tryWrite(() => {
+  const kept = historyChoice(key);
+  const at = Math.max(Date.now(), choiceTime(base) + 1, (kept?.at ?? 0) + 1);
+  const choice = `${id}:${at}:${nonce()}`;
+  const saved = storage !== null && tryWrite(() => storage.setItem(key, choice));
+  if (saved && !kept) return true;
+  const remembered = tryWrite(() => {
     const state: unknown = window.history.state;
-    window.history.replaceState({ ...(isObject(state) ? state : {}), [key]: { id, base } }, "");
+    window.history.replaceState({ ...(isObject(state) ? state : {}), [key]: { id, at, base: saved ? choice : base } }, "");
   });
+  return saved || remembered;
 }
 
 export interface LayoutMeta {

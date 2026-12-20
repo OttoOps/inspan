@@ -159,6 +159,23 @@ describe("layout documents", () => {
     expect(readChoice(storage, "tablet")).toBeNull();
   });
 
+  it("uses a return preset chosen without storage until the next saved choice, even after Back", () => {
+    const storage = memory();
+    const initial: unknown = window.history.state;
+    try {
+      writeChoice(storage, "desktop", "split-triage");
+      writeChoice(null, "desktop", "classic-3-column");
+      const earlier: unknown = window.history.state;
+      expect(readChoice(storage, "desktop")).toBe("classic-3-column");
+      writeChoice(storage, "desktop", "split-triage");
+      expect(readChoice(null, "desktop")).toBe("split-triage");
+      window.history.replaceState(earlier, "");
+      expect(readChoice(storage, "desktop")).toBe("split-triage");
+    } finally {
+      window.history.replaceState(initial, "");
+    }
+  });
+
   it("works without storage, with storage that throws, and with junk in it", () => {
     const throwing = {
       getItem: () => {
