@@ -1795,6 +1795,37 @@ async fn cpu_repair_refuses_a_replacement_that_exceeds_the_worker_limit() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn adopting_linked_weights_preserves_the_installed_file_stamp() {
+    let f = Fixture::new().await;
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    let cached = f.cached(&f.large);
+    std::fs::write(&cached, &f.large).unwrap();
+    std::fs::hard_link(&cached, f.large_file()).unwrap();
+    assert_eq!(f.install("large").await.stage, JobStage::Done);
+    assert!(f.manager.status().await.models.iter().find(|m| m.id == "large").unwrap().installed);
+    f.manager.activate("large").await.unwrap();
+    assert_eq!(f.manager.installed().unwrap().weights, sha(&f.large));
+    assert!(cached.exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn adopting_weights_leaves_a_different_same_size_cache_entry_alone() {
+    let f = Fixture::new().await;
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    let cached = f.cached(&f.large);
+    let mut other = f.large.clone();
+    other[0] ^= 0xff;
+    std::fs::write(&cached, &other).unwrap();
+    std::fs::write(f.large_file(), &f.large).unwrap();
+    let fetched = f.downloads();
+    assert_eq!(f.install("large").await.stage, JobStage::Done);
+    assert_eq!(f.downloads(), fetched);
+    assert_eq!(std::fs::read(cached).unwrap(), other);
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn publishing_a_late_copy_retires_only_the_unchanged_download() {
     for replaced in [false, true] {
         let f = mixed_gpus("1").await;

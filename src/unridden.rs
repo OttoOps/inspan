@@ -1528,7 +1528,11 @@ impl Manager {
                 if !md.is_file() || md.len() != a.size {
                     return None;
                 }
-                Some((path, stamp_of(&md)?))
+                #[cfg(unix)]
+                if std::os::unix::fs::MetadataExt::nlink(&md) != 1 {
+                    return None;
+                }
+                Some((path, stamp_of(&md)?, a))
             })
             .collect();
         let committed = self.commit(job, &plan, built.as_ref(), &files).await;
@@ -1540,8 +1544,9 @@ impl Manager {
         if let Some(old) = committed? {
             self.retire_runtime(&old).await;
         }
-        for (path, before) in completed {
-            if !linked(&cache) && stamp(&path) == Some(before) {
+        for (path, before, a) in completed {
+            let same_file = || !linked(&cache) && stamp(&path).as_ref() == Some(&before);
+            if same_file() && unchanged(&path, a.size, &a.sha256).await.unwrap_or(false) && same_file() {
                 let _ = std::fs::remove_file(path);
             }
         }
