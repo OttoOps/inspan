@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { BucketLayout } from "../api/generated/BucketLayout";
-import type { Bucket, BucketSave, LayoutClient } from "../api/layouts";
+import { defaultPresetFor, type Bucket, type BucketSave, type LayoutClient } from "../api/layouts";
 import { SaveQueue } from "./saveQueue";
 
 function deferredClient() {
@@ -12,7 +12,7 @@ function deferredClient() {
     saveBucket: vi.fn(
       (bucket: Bucket, save: BucketSave) =>
         new Promise<BucketLayout>((resolve, reject) => {
-          calls.push({ bucket, save, finish: (ok) => (ok ? resolve({ bucket, active: save.preset, layout: null, updatedAt: null }) : reject(new Error("down"))) });
+          calls.push({ bucket, save, finish: (ok) => (ok ? resolve({ bucket, active: save.preset, defaultPreset: defaultPresetFor(bucket), layout: null, updatedAt: null }) : reject(new Error("down"))) });
         }),
     ),
   };

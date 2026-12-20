@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { boardState, FakeLayouts, fromMenu, gateCards, holdStream, liveStream, menuItem, pickLayout, serveBoard, serveLayouts, watchCsp } from "./board";
+import { boardState, FakeLayouts, fromMenu, gateCards, holdStream, liveStream, menuItem, PICKED_AT, pickLayout, serveBoard, serveLayouts, watchCsp } from "./board";
 import { flowOf } from "./flow";
 
 let violations: (() => Promise<string[]>) | null = null;
@@ -8,8 +8,7 @@ let layouts = new FakeLayouts();
 async function open(page: Page, width = 1400) {
   await page.setViewportSize({ width, height: 900 });
   violations = await watchCsp(page);
-  await serveBoard(page, boardState(gateCards(3)));
-  await serveLayouts(page, layouts);
+  await serveBoard(page, boardState(gateCards(3)), layouts);
   await page.goto("./");
 }
 
@@ -549,6 +548,78 @@ test.describe("desktop", () => {
     expect((await box(pane(page, "needs"))).y).toBeLessThan((await box(pane(page, "issues"))).y);
   });
 
+  test("opens Glance when nothing is saved, and Stacked Dispatch is one pick away and stays after a reload", async ({ page }) => {
+    layouts = new FakeLayouts(null);
+    await open(page);
+    await ready(page);
+    await expect(page.locator(".bench")).toHaveAttribute("data-preset", "glance");
+    await expect(pane(page, "initiatives")).toBeVisible();
+    for (const name of ["Issues in progress", "PRs in progress"]) await expect(page.getByRole("tab", { name, exact: true })).toBeVisible();
+    await expect(pane(page, "issues")).toHaveCount(0);
+    expect(layouts.puts).toEqual([]);
+
+    await editLayout(page);
+    const presets = page.getByLabel("Presets");
+    await expect(presets).toHaveValue("glance");
+    await presets.selectOption({ label: "Stacked Dispatch" });
+    for (const id of ["needs", "initiatives", "issues", "prs"]) await expect(pane(page, id)).toBeVisible();
+    await expect.poll(() => savedDesktop()?.active).toBe("stacked-dispatch");
+
+    await page.reload();
+    await ready(page);
+    await expect(page.locator(".bench")).toHaveAttribute("data-preset", "stacked-dispatch");
+    for (const id of ["needs", "initiatives", "issues", "prs"]) await expect(pane(page, id)).toBeVisible();
+  });
+
+  test("Reset keeps a desktop with nothing saved on Glance, and a Stacked Dispatch pick on Stacked Dispatch", async ({ page }) => {
+    layouts = new FakeLayouts(null);
+    await open(page);
+    await ready(page);
+    await editLayout(page);
+    const reset = page.getByRole("toolbar", { name: "Edit layout" }).getByRole("button", { name: "Reset", exact: true });
+    await reset.click();
+    await expect(page.locator(".bench")).toHaveAttribute("data-preset", "glance");
+    await expect.poll(() => layouts.puts.at(-1)).toEqual({ id: "desktop", body: { version: 1, preset: "glance", layout: null } });
+
+    await page.getByLabel("Presets").selectOption({ label: "Stacked Dispatch" });
+    await expect.poll(() => savedDesktop()?.active).toBe("stacked-dispatch");
+    await reset.click();
+    await expect(page.locator(".bench")).toHaveAttribute("data-preset", "stacked-dispatch");
+    await expect(pane(page, "prs")).toBeVisible();
+    await expect.poll(() => layouts.puts.at(-1)).toEqual({ id: "desktop", body: { version: 1, preset: "stacked-dispatch", layout: null } });
+
+    await page.reload();
+    await ready(page);
+    await expect(page.locator(".bench")).toHaveAttribute("data-preset", "stacked-dispatch");
+  });
+
+  test("keeps the Stacked Dispatch pick an older build saved and cached, and opens a width class it never saved in Glance", async ({ page }) => {
+    layouts = new FakeLayouts(null);
+    layouts.buckets.set("desktop", { bucket: "desktop", active: "stacked-dispatch", layout: null, updatedAt: PICKED_AT });
+    await page.addInitScript(() => {
+      for (const bucket of ["tablet", "desktop"]) {
+        const key = `inspan.layout.${bucket}`;
+        if (localStorage.getItem(key) === null) localStorage.setItem(key, JSON.stringify({ preset: "stacked-dispatch", layout: null }));
+      }
+    });
+    await open(page);
+    await ready(page);
+    const bench = page.locator(".bench");
+    await expect(bench).toHaveAttribute("data-preset", "stacked-dispatch");
+    for (const id of ["needs", "initiatives", "issues", "prs"]) await expect(pane(page, id)).toBeVisible();
+
+    await page.setViewportSize({ width: 1000, height: 900 });
+    await expect(bench).toHaveAttribute("data-preset", "glance");
+    await expect.poll(() => page.evaluate(() => localStorage.getItem("inspan.layout.tablet"))).toBe(JSON.stringify({ preset: "glance", layout: null }));
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await expect(bench).toHaveAttribute("data-preset", "stacked-dispatch");
+
+    await page.reload();
+    await ready(page);
+    await expect(bench).toHaveAttribute("data-preset", "stacked-dispatch");
+    expect(layouts.puts).toEqual([]);
+  });
+
   test("a phone-width window shows the tab bar and leaves the desktop layout alone", async ({ page }) => {
     await open(page);
     await ready(page);
@@ -1039,6 +1110,17 @@ test.describe("phone", () => {
     await expect(page.getByRole("tab", { name: /PRs in progress/ })).toBeFocused();
     await expect(page.locator("[role=tabpanel][data-pane]")).toHaveAttribute("data-pane", "prs");
 
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    expect(layouts.puts).toEqual([]);
+  });
+
+  test("keeps the tab bar when nothing is saved for any width class", async ({ page }) => {
+    layouts = new FakeLayouts(null);
+    await open(page, 390);
+    await expect(page.getByRole("tablist", { name: "Board sections" })).toBeVisible();
+    await expect(page.locator("[role=tabpanel][data-pane]")).toHaveAttribute("data-pane", "needs");
+    await expect(page.locator(".dv-dockview")).toHaveCount(0);
+    await expect(page.locator(".nc-glance")).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     expect(layouts.puts).toEqual([]);
   });

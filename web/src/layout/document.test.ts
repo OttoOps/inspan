@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { boardLayouts } from "../test/fixtures";
-import { CACHE_PREFIX, presetIdFor, readCache, readKept, readLayout, serverSource, stableKey, unfold, writeCache, writeKept } from "./document";
+import { CACHE_PREFIX, defaultSource, presetIdFor, readCache, readKept, readLayout, serverSource, stableKey, unfold, writeCache, writeKept } from "./document";
 
 const IDS = ["needs", "initiatives", "issues", "prs"];
 
@@ -115,11 +115,29 @@ describe("layout documents", () => {
   });
 
   it("resolves the server's layout for a bucket, and nothing from a malformed reply", () => {
-    const layouts = boardLayouts({ buckets: [{ bucket: "desktop", active: "split-triage", layout: null, updatedAt: null }] });
+    const layouts = boardLayouts({ buckets: [{ bucket: "desktop", active: "split-triage", defaultPreset: "glance", layout: null, updatedAt: null }] });
     expect(serverSource(layouts, "desktop")).toEqual({ preset: "split-triage", layout: null });
-    expect(serverSource(layouts, "tablet")).toEqual({ preset: "stacked-dispatch", layout: null });
+    expect(serverSource(layouts, "tablet")).toEqual({ preset: "glance", layout: null });
+    expect(serverSource(layouts, "phone")).toEqual({ preset: "stacked-dispatch", layout: null });
     expect(serverSource({}, "desktop")).toBeNull();
     expect(serverSource(null, "desktop")).toBeNull();
+  });
+
+  it("opens an unset bucket in Glance wider than a phone, and a phone in Stacked Dispatch", () => {
+    expect(defaultSource("phone")).toEqual({ preset: "stacked-dispatch", layout: null });
+    for (const bucket of ["tablet", "desktop", "ultrawide"] as const) expect(defaultSource(bucket)).toEqual({ preset: "glance", layout: null });
+  });
+
+  it("keeps a saved Stacked Dispatch pick and its arrangement on a desktop bucket", () => {
+    const own = { own: true };
+    const layouts = boardLayouts({
+      buckets: [
+        { bucket: "desktop", active: "stacked-dispatch", defaultPreset: "glance", layout: null, updatedAt: "2026-12-03T10:00:00Z" },
+        { bucket: "ultrawide", active: "stacked-dispatch", defaultPreset: "glance", layout: own, updatedAt: "2026-12-03T10:00:00Z" },
+      ],
+    });
+    expect(serverSource(layouts, "desktop")).toEqual({ preset: "stacked-dispatch", layout: null });
+    expect(serverSource(layouts, "ultrawide")).toEqual({ preset: "stacked-dispatch", layout: own });
   });
 
   it("caches a bucket's layout and reads it back", () => {

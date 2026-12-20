@@ -2,4 +2,4 @@
 import type { BucketLayout } from "./BucketLayout";
 import type { LayoutPreset } from "./LayoutPreset";
 
-export type BoardLayouts = { version: number, defaultPreset: string, maxBytes: number, buckets: Array<BucketLayout>, presets: Array<LayoutPreset>, discarded: Array<string>, };
+export type BoardLayouts = { version: number, fallbackPreset: string, maxBytes: number, buckets: Array<BucketLayout>, presets: Array<LayoutPreset>, discarded: Array<string>, };

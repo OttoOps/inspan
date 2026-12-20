@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page, type Request } from "@playwright/test";
-import { boardState, contrast, fits, fromMenu, holdStream, liveStream, pane, pickLayout, searchBox, serveBoard, shown, slot, watchCsp } from "./board";
+import { boardState, contrast, FakeLayouts, fits, fromMenu, holdStream, liveStream, pane, pickLayout, searchBox, serveBoard, shown, slot, watchCsp } from "./board";
 
 let violations: (() => Promise<string[]>) | null = null;
 
@@ -80,9 +80,9 @@ function dispatch() {
   return { ...boardState(cards), tree, counts: { cards: 1, tickets: tree.length, running: 1, settled: 0, newIssues: 0 } };
 }
 
-async function open(page: Page, state: object = dispatch()): Promise<Request[]> {
+async function open(page: Page, state: object = dispatch(), layouts = new FakeLayouts()): Promise<Request[]> {
   const posts: Request[] = [];
-  await serveBoard(page, state);
+  await serveBoard(page, state, layouts);
   await holdStream(page, state);
   await page.route(/\/api\/cards\/[^/]+\/answer$/, async (route) => {
     posts.push(route.request());
@@ -400,6 +400,29 @@ test.describe("desktop", () => {
     const was = await hd.getAttribute("aria-expanded");
     await hd.click();
     await expect(hd).toHaveAttribute("aria-expanded", was === "true" ? "false" : "true");
+  });
+
+  test("opens Glance when nothing is saved, with every ticket and pull request a tab away, and keeps it through a phone-width round trip", async ({ page }) => {
+    await open(page, dispatch(), new FakeLayouts(null));
+    const bench = page.locator(".bench");
+    await expect(bench).toHaveAttribute("data-preset", "glance");
+    await expect(pane(page, "initiatives").locator('tr[data-init="epic:acme/widgets#12"]')).toContainText("Needs you");
+    await expect(pane(page, "issues")).toHaveCount(0);
+    await page.getByRole("tab", { name: "Issues in progress", exact: true }).click();
+    await expect(pane(page, "issues")).toBeVisible();
+    await page.getByRole("tab", { name: "PRs in progress", exact: true }).click();
+    await expect(pane(page, "prs")).toBeVisible();
+    await page.getByRole("tab", { name: "Initiatives", exact: true }).click();
+    await expect(pane(page, "initiatives")).toBeVisible();
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.getByRole("tablist", { name: "Board sections" })).toBeVisible();
+    await expect(page.locator(".dv-dockview")).toHaveCount(0);
+    await noSideScroll(page);
+
+    await page.setViewportSize({ width: 1400, height: 1000 });
+    await expect(bench).toHaveAttribute("data-preset", "glance");
+    await expect(pane(page, "initiatives")).toBeVisible();
   });
 
   test("restores the desktop preset, sidebar and text labels after a phone-width round trip", async ({ page }) => {

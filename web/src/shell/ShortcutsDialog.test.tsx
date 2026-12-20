@@ -6,7 +6,7 @@ import { QUERY_DELAY_MS } from "../filter/controller";
 import { IDLE_MS } from "../panes/liveEdge";
 import { BoardStoreProvider } from "../store/react";
 import { createBoardStore, type BoardStore } from "../store/store";
-import { boardLayouts, boardState, card } from "../test/fixtures";
+import { boardLayouts, boardState, card, pickedBuckets } from "../test/fixtures";
 import { NOW, ticket } from "../test/tickets";
 import { fakeEventSources } from "../test/fakeEventSource";
 import { App } from "./App";
@@ -30,7 +30,7 @@ const rowFor = (pred: (k: string) => boolean) => KEYS.find(([k]) => pred(k));
 async function renderApp(state = boardState({ cards: [card()] })) {
   const sources = fakeEventSources();
   const api = fakeApi({ state: vi.fn(() => new Promise<never>(() => {})) });
-  const layouts: LayoutClient = { list: vi.fn(async () => boardLayouts()), saveBucket: vi.fn(), savePreset: vi.fn(), remove: vi.fn() };
+  const layouts: LayoutClient = { list: vi.fn(async () => boardLayouts({ buckets: pickedBuckets() })), saveBucket: vi.fn(), savePreset: vi.fn(), remove: vi.fn() };
   const store = createBoardStore({ api, layouts, eventSource: sources.factory, loopback: true });
   stores.push(store);
   store.start();

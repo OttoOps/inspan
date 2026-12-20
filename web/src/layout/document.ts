@@ -1,7 +1,7 @@
 import type { DockviewApi, SerializedDockview } from "dockview-react";
 import type { BoardLayouts } from "../api/generated/BoardLayouts";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
-import { BUCKETS, DEFAULT_PRESET, isBuiltinPreset, resolveLayout, type Bucket } from "../api/layouts";
+import { BUCKETS, defaultPresetFor, isBuiltinPreset, resolveLayout, type Bucket } from "../api/layouts";
 import type { PrefStorage } from "../theme/prefs";
 
 export const DOC_SCHEMA = 1;
@@ -21,7 +21,9 @@ export interface LayoutSource {
   layout: JsonValue | null;
 }
 
-export const DEFAULT_SOURCE: LayoutSource = { preset: DEFAULT_PRESET, layout: null };
+export function defaultSource(bucket: Bucket): LayoutSource {
+  return { preset: defaultPresetFor(bucket), layout: null };
+}
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -133,7 +135,7 @@ export function stableKey(value: unknown): string {
 }
 
 function isBoardLayouts(value: unknown): value is BoardLayouts {
-  return isObject(value) && Array.isArray(value.buckets) && Array.isArray(value.presets) && typeof value.defaultPreset === "string";
+  return isObject(value) && Array.isArray(value.buckets) && Array.isArray(value.presets) && typeof value.fallbackPreset === "string";
 }
 
 export function serverSource(layouts: unknown, bucket: Bucket): LayoutSource | null {

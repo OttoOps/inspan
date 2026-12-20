@@ -54,22 +54,26 @@ export function gateCards(count: number, blockers = 0) {
   }));
 }
 
-export async function serveBoard(page: Page, state: unknown): Promise<void> {
+export async function serveBoard(page: Page, state: unknown, layouts = new FakeLayouts()): Promise<void> {
   await page.route("**/api/events", (route) =>
     route.fulfill({ status: 200, contentType: "text/event-stream", body: `event: state\ndata: ${JSON.stringify(state)}\n\n` }),
   );
   await page.route(/\/api\/state/, (route) => route.fulfill({ status: 200, json: state }));
   await page.route(/\/api\/(flow|usage-stats)/, (route) => route.fulfill({ status: 200, json: {} }));
   await page.route(/\/api\/models$/, (route) => route.fulfill({ status: 200, json: { instanceLabels: {} } }));
-  const layouts = new FakeLayouts();
-  await page.route(/\/api\/board\/layouts/, (route) => layouts.handle(route));
+  await serveLayouts(page, layouts);
 }
 
-const SERVED = JSON.parse(readFileSync(new URL("../src/api/fixtures/board-layouts.json", import.meta.url), "utf8")) as { defaultPreset: string; presets: SavedPreset[] };
+const SERVED = JSON.parse(readFileSync(new URL("../src/api/fixtures/board-layouts.json", import.meta.url), "utf8")) as {
+  fallbackPreset: string;
+  buckets: SavedBucket[];
+  presets: SavedPreset[];
+};
 
 export interface SavedBucket {
   bucket: string;
   active: string;
+  defaultPreset?: string;
   layout: unknown;
   updatedAt: string | null;
 }
@@ -83,17 +87,30 @@ export interface SavedPreset {
   updatedAt: string | null;
 }
 
+export const PICKED_AT = "2026-12-03T10:00:00Z";
+const CACHE_PREFIX = "inspan.layout.";
+
 export class FakeLayouts {
   readonly buckets = new Map<string, SavedBucket>();
   readonly presets = new Map<string, SavedPreset>();
   readonly puts: { id: string; body: Record<string, unknown> }[] = [];
 
+  constructor(readonly picked: string | null = "stacked-dispatch") {}
+
+  private pick(): Partial<SavedBucket> {
+    return this.picked ? { active: this.picked, updatedAt: PICKED_AT } : {};
+  }
+
+  firstPaint(): [string, string][] {
+    return this.picked ? SERVED.buckets.map((b) => [CACHE_PREFIX + b.bucket, JSON.stringify({ preset: this.picked, layout: null })]) : [];
+  }
+
   list() {
     return {
       version: 1,
-      defaultPreset: SERVED.defaultPreset,
+      fallbackPreset: SERVED.fallbackPreset,
       maxBytes: 262144,
-      buckets: [...this.buckets.values()],
+      buckets: SERVED.buckets.map((unset) => ({ ...unset, ...this.pick(), ...this.buckets.get(unset.bucket), defaultPreset: unset.defaultPreset })),
       presets: [...SERVED.presets, ...this.presets.values()],
       discarded: [],
     };
@@ -108,7 +125,8 @@ export class FakeLayouts {
     this.puts.push({ id, body });
     const at = "2026-12-03T10:00:00Z";
     if (["phone", "tablet", "desktop", "ultrawide"].includes(id)) {
-      const bucket = { bucket: id, active: String(body.preset), layout: body.layout ?? null, updatedAt: at };
+      const defaultPreset = SERVED.buckets.find((b) => b.bucket === id)?.defaultPreset;
+      const bucket = { bucket: id, active: String(body.preset), defaultPreset, layout: body.layout ?? null, updatedAt: at };
       this.buckets.set(id, bucket);
       return route.fulfill({ status: 200, json: { bucket } });
     }
@@ -148,6 +166,16 @@ export async function pickLayout(page: Page, layout: "" | "dispatch" | "workspac
 }
 
 export async function serveLayouts(page: Page, layouts = new FakeLayouts()): Promise<FakeLayouts> {
+  const cached = layouts.firstPaint();
+  if (cached.length) {
+    await page.addInitScript((pairs: [string, string][]) => {
+      try {
+        for (const [key, value] of pairs) if (localStorage.getItem(key) === null) localStorage.setItem(key, value);
+      } catch {
+        return;
+      }
+    }, cached);
+  }
   await page.route(/\/api\/board\/layouts/, (route) => layouts.handle(route));
   return layouts;
 }

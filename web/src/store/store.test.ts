@@ -111,7 +111,7 @@ describe("board store", () => {
     expect(layouts.list).toHaveBeenCalledTimes(1);
     expect(store.getState().flow.data?.enabled).toBe(true);
     expect(store.getState().usage.data?.window).toBe("24h");
-    expect(store.getState().layouts.data?.defaultPreset).toBe("stacked-dispatch");
+    expect(store.getState().layouts.data?.fallbackPreset).toBe("stacked-dispatch");
   });
 
   it("asks for the saved layouts again a few times when reading them fails", async () => {
@@ -123,7 +123,7 @@ describe("board store", () => {
     expect(store.getState().layouts.error).not.toBeNull();
     list.mockResolvedValueOnce(boardLayouts());
     await vi.advanceTimersByTimeAsync(LAYOUTS_RETRY_MS);
-    expect(store.getState().layouts.data?.defaultPreset).toBe("stacked-dispatch");
+    expect(store.getState().layouts.data?.fallbackPreset).toBe("stacked-dispatch");
     const calls = list.mock.calls.length;
     await vi.advanceTimersByTimeAsync(LAYOUTS_RETRY_MS * 20);
     expect(list).toHaveBeenCalledTimes(calls);
@@ -164,7 +164,7 @@ describe("board store", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(store.getState().board?.rev).toBe(1);
     expect(layouts.list).toHaveBeenCalledTimes(1);
-    expect(store.getState().layouts.data?.defaultPreset).toBe("stacked-dispatch");
+    expect(store.getState().layouts.data?.fallbackPreset).toBe("stacked-dispatch");
     expect(store.getState().connection).toBe("connecting");
     expect(isStale(store.getState())).toBe(true);
   });

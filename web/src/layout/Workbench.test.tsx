@@ -9,12 +9,12 @@ import { ApiError } from "../api/errors";
 import type { BoardState } from "../api/generated/BoardState";
 import type { ContextBody } from "../api/generated/ContextBody";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
-import type { Bucket, LayoutClient } from "../api/layouts";
+import { defaultPresetFor, STACKED_DISPATCH, type Bucket, type LayoutClient } from "../api/layouts";
 import { DISPATCH_PANES, DOCKABLE_PANES } from "../panes";
 import { BoardStoreProvider } from "../store/react";
 import { createBoardStore } from "../store/store";
 import { fakeEventSources } from "../test/fakeEventSource";
-import { boardLayouts, boardState, card, flowView, newIssue, usageStats } from "../test/fixtures";
+import { boardLayouts, boardState, card, flowView, newIssue, pickedBuckets, pickedCache, usageStats } from "../test/fixtures";
 import { ticket } from "../test/tickets";
 import { BUILTIN_ARRANGEMENTS } from "./presets";
 import type { PrefStorage } from "../theme/prefs";
@@ -33,6 +33,7 @@ interface Setup {
   bucket?: Bucket;
   editing?: boolean;
   storage?: PrefStorage | null;
+  preset?: string | null;
   layouts?: Partial<LayoutClient>;
   dock?: boolean;
   reveal?: (id: string) => void;
@@ -63,7 +64,8 @@ function Harness({ initial, lost, ...props }: Omit<WorkbenchProps, "editing" | "
   );
 }
 
-function renderWorkbench({ sidebar = false, bucket = "desktop", editing = false, storage = null, layouts: client = {}, dock = false, reveal = () => {}, lost = () => {} }: Setup = {}) {
+function renderWorkbench({ sidebar = false, bucket = "desktop", editing = false, storage: given, preset = STACKED_DISPATCH, layouts: client = {}, dock = false, reveal = () => {}, lost = () => {} }: Setup = {}) {
+  const storage = given === undefined ? (preset ? memoryStorage(pickedCache(preset)) : null) : given;
   const sources = fakeEventSources();
   const api: BoardApi = {
     state: vi.fn(() => new Promise<never>(() => {})),
@@ -103,8 +105,8 @@ function renderWorkbench({ sidebar = false, bucket = "desktop", editing = false,
     ...settingsFakes(),
   };
   const layouts: LayoutClient = {
-    list: vi.fn(async () => boardLayouts()),
-    saveBucket: vi.fn(async (b: Bucket, save) => ({ bucket: b, active: save.preset, layout: save.layout ?? null, updatedAt: null })),
+    list: vi.fn(async () => boardLayouts(preset ? { buckets: pickedBuckets(preset) } : {})),
+    saveBucket: vi.fn(async (b: Bucket, save) => ({ bucket: b, active: save.preset, defaultPreset: defaultPresetFor(b), layout: save.layout ?? null, updatedAt: null })),
     savePreset: vi.fn(async (id: string, save) => ({ id, name: save.name, builtin: false, bucket: null, layout: save.layout, updatedAt: null })),
     remove: vi.fn(),
     ...client,
@@ -501,7 +503,7 @@ describe("Edit Layout", () => {
     await waitFor(() => expect(vi.mocked(first.layouts.saveBucket).mock.lastCall?.[1]).toMatchObject({ preset: "glance", layout: { inspan: { rev: 2, hidden: ["issues", "prs"] } } }));
     const chosen = vi.mocked(first.layouts.saveBucket).mock.lastCall?.[1].layout as { inspan: Record<string, unknown> };
     first.unmount();
-    const stored = (layout: unknown) => ({ list: vi.fn(async () => boardLayouts({ buckets: [{ bucket: "desktop", active: "glance", layout: layout as never, updatedAt: null }] })) });
+    const stored = (layout: unknown) => ({ list: vi.fn(async () => boardLayouts({ buckets: [{ bucket: "desktop", active: "glance", defaultPreset: "glance", layout: layout as never, updatedAt: null }] })) });
 
     const kept = renderWorkbench({ layouts: stored(chosen) });
     await kept.emit();
@@ -528,7 +530,7 @@ describe("Edit Layout", () => {
     first.unmount();
     const { rev: _rev, ...legacy } = chosen.inspan;
 
-    const old = renderWorkbench({ layouts: { list: vi.fn(async () => boardLayouts({ buckets: [{ bucket: "desktop", active: "glance", layout: { ...chosen, inspan: legacy } as never, updatedAt: null }] })) } });
+    const old = renderWorkbench({ layouts: { list: vi.fn(async () => boardLayouts({ buckets: [{ bucket: "desktop", active: "glance", defaultPreset: "glance", layout: { ...chosen, inspan: legacy } as never, updatedAt: null }] })) } });
     await old.emit();
     await waitFor(() => expect(screen.getAllByRole("tab").map((t) => t.getAttribute("aria-label"))).toEqual(["Issues in progress", "PRs in progress"]));
     expect(screen.getByRole("tab", { name: "Issues in progress" })).toHaveAttribute("aria-selected", "true");
@@ -555,7 +557,7 @@ describe("Edit Layout", () => {
     expect(needs).toBeTruthy();
     const { rev: _rev, ...legacy } = chosen.inspan;
 
-    const old = renderWorkbench({ layouts: { list: vi.fn(async () => boardLayouts({ buckets: [{ bucket: "desktop", active: "glance", layout: { ...chosen, activeGroup: needs, inspan: legacy } as never, updatedAt: null }] })) } });
+    const old = renderWorkbench({ layouts: { list: vi.fn(async () => boardLayouts({ buckets: [{ bucket: "desktop", active: "glance", defaultPreset: "glance", layout: { ...chosen, activeGroup: needs, inspan: legacy } as never, updatedAt: null }] })) } });
     await old.emit();
     await waitFor(() => expect(screen.getAllByRole("tab").map((t) => t.getAttribute("aria-label"))).toEqual([kept, other]));
     expect(screen.getByRole("tab", { name: kept })).toHaveAttribute("aria-selected", "true");
@@ -756,7 +758,7 @@ describe("Edit Layout", () => {
 describe("saved layouts", () => {
   it("does not save a border press that moved nothing while the saved layout arrived", async () => {
     const { emit, layouts } = renderWorkbench({
-      layouts: { list: vi.fn(async () => boardLayouts({ buckets: [{ bucket: "desktop", active: "split-triage", layout: null, updatedAt: null }] })) },
+      layouts: { list: vi.fn(async () => boardLayouts({ buckets: [{ bucket: "desktop", active: "split-triage", defaultPreset: "glance", layout: null, updatedAt: null }] })) },
     });
     const sash = document.querySelector<HTMLElement>(".dv-sash");
     if (!sash) throw new Error("no sash");
@@ -820,7 +822,7 @@ describe("saved layouts", () => {
   it("restores the bucket's saved layout from the server", async () => {
     const layout = await savedDoc();
     const { emit } = renderWorkbench({
-      layouts: { list: vi.fn(async () => boardLayouts({ buckets: [{ bucket: "desktop", active: "stacked-dispatch", layout: layout as never, updatedAt: null }] })) },
+      layouts: { list: vi.fn(async () => boardLayouts({ buckets: [{ bucket: "desktop", active: "stacked-dispatch", defaultPreset: "glance", layout: layout as never, updatedAt: null }] })) },
     });
     expect(pane("prs")).toBeInTheDocument();
     await emit();
@@ -848,11 +850,90 @@ describe("saved layouts", () => {
     const storage = memoryStorage();
     const { emit } = renderWorkbench({
       storage,
-      layouts: { list: vi.fn(async () => boardLayouts({ buckets: [{ bucket: "desktop", active: "split-triage", layout: null, updatedAt: null }] })) },
+      layouts: { list: vi.fn(async () => boardLayouts({ buckets: [{ bucket: "desktop", active: "split-triage", defaultPreset: "glance", layout: null, updatedAt: null }] })) },
     });
     await emit();
     await waitFor(() => expect(storage.data.get(`${CACHE_PREFIX}desktop`)).toBe(JSON.stringify({ preset: "split-triage", layout: null })));
     expect(document.querySelector('[data-pane="prs"]')).toBeNull();
+  });
+});
+
+describe("the default for a bucket with nothing saved", () => {
+  const preset = () => document.querySelector(".bench")?.getAttribute("data-preset");
+  const unset = (bucket: Bucket) => ({ bucket, active: defaultPresetFor(bucket), defaultPreset: defaultPresetFor(bucket), layout: null, updatedAt: null });
+
+  it.each(["tablet", "desktop", "ultrawide"] as const)("opens an unset %s bucket in Glance and saves nothing until you change it", async (bucket) => {
+    const { emit, layouts } = renderWorkbench({ bucket, preset: null });
+    expect(preset()).toBe("glance");
+    await emit();
+    await waitFor(() => expect(layouts.list).toHaveBeenCalled());
+    expect(preset()).toBe("glance");
+    expect(pane("initiatives")).toBeInTheDocument();
+    expect(layouts.saveBucket).not.toHaveBeenCalled();
+  });
+
+  it("keeps an unset desktop bucket on Glance through Reset, and Stacked Dispatch is one pick away", async () => {
+    const user = userEvent.setup();
+    const { emit, layouts } = renderWorkbench({ editing: true, preset: null });
+    await emit();
+    expect(screen.getByLabelText("Presets")).toHaveValue("glance");
+    await user.click(screen.getByRole("button", { name: "Reset" }));
+    expect(preset()).toBe("glance");
+    await waitFor(() => expect(layouts.saveBucket).toHaveBeenLastCalledWith("desktop", { preset: "glance", layout: null }));
+    await user.selectOptions(screen.getByLabelText("Presets"), "Stacked Dispatch");
+    expect(preset()).toBe("stacked-dispatch");
+    expect(pane("issues")).toBeInTheDocument();
+    expect(pane("prs")).toBeInTheDocument();
+    await waitFor(() => expect(layouts.saveBucket).toHaveBeenLastCalledWith("desktop", { preset: "stacked-dispatch", layout: null }));
+  });
+
+  it("brings back an explicit Stacked Dispatch pick after a reload, and Reset keeps it", async () => {
+    const user = userEvent.setup();
+    const storage = memoryStorage();
+    const first = renderWorkbench({ editing: true, preset: null, storage });
+    await first.emit();
+    await user.selectOptions(screen.getByLabelText("Presets"), "Stacked Dispatch");
+    await waitFor(() => expect(first.layouts.saveBucket).toHaveBeenLastCalledWith("desktop", { preset: "stacked-dispatch", layout: null }));
+    first.unmount();
+
+    const saved = { ...unset("desktop"), active: "stacked-dispatch", updatedAt: "2026-12-03T10:00:00Z" };
+    const again = renderWorkbench({ editing: true, preset: null, storage, layouts: { list: vi.fn(async () => boardLayouts({ buckets: [saved] })) } });
+    expect(preset()).toBe("stacked-dispatch");
+    await again.emit();
+    await waitFor(() => expect(again.layouts.list).toHaveBeenCalled());
+    expect(preset()).toBe("stacked-dispatch");
+    await user.click(screen.getByRole("button", { name: "Reset" }));
+    expect(preset()).toBe("stacked-dispatch");
+    await waitFor(() => expect(again.layouts.saveBucket).toHaveBeenLastCalledWith("desktop", { preset: "stacked-dispatch", layout: null }));
+  });
+
+  it("moves a bucket an older board cached as Stacked Dispatch to Glance once the server says nothing is saved", async () => {
+    const storage = memoryStorage({ [`${CACHE_PREFIX}desktop`]: JSON.stringify({ preset: "stacked-dispatch", layout: null }) });
+    const { emit, layouts } = renderWorkbench({ preset: null, storage, layouts: { list: vi.fn(async () => boardLayouts({ buckets: [unset("desktop")] })) } });
+    expect(preset()).toBe("stacked-dispatch");
+    await emit();
+    await waitFor(() => expect(preset()).toBe("glance"));
+    expect(storage.data.get(`${CACHE_PREFIX}desktop`)).toBe(JSON.stringify({ preset: "glance", layout: null }));
+    expect(layouts.saveBucket).not.toHaveBeenCalled();
+  });
+
+  it("keeps a Stacked Dispatch layout an older board saved and cached", async () => {
+    const user = userEvent.setup();
+    const first = renderWorkbench({ editing: true });
+    await user.click(toggles().getByRole("button", { name: "PRs in progress" }));
+    const layout = await savedLayout(first.layouts);
+    first.unmount();
+    const storage = memoryStorage({ [`${CACHE_PREFIX}desktop`]: JSON.stringify({ preset: "stacked-dispatch", layout }) });
+    const saved = { ...unset("desktop"), active: "stacked-dispatch", layout: layout as never, updatedAt: "2026-12-03T10:00:00Z" };
+    const { emit, layouts } = renderWorkbench({ preset: null, storage, layouts: { list: vi.fn(async () => boardLayouts({ buckets: [saved] })) } });
+    expect(preset()).toBe("stacked-dispatch");
+    expect(document.querySelector('[data-pane="prs"]')).toBeNull();
+    await emit();
+    await waitFor(() => expect(layouts.list).toHaveBeenCalled());
+    expect(preset()).toBe("stacked-dispatch");
+    expect(document.querySelector('[data-pane="prs"]')).toBeNull();
+    expect(pane("issues")).toBeInTheDocument();
+    expect(layouts.saveBucket).not.toHaveBeenCalled();
   });
 });
 
@@ -902,7 +983,7 @@ describe("docking panes from other views", () => {
     first.unmount();
     const { emit } = renderWorkbench({
       dock: true,
-      layouts: { list: vi.fn(async () => boardLayouts({ buckets: [{ bucket: "desktop", active: "stacked-dispatch", layout: layout as never, updatedAt: null }] })) },
+      layouts: { list: vi.fn(async () => boardLayouts({ buckets: [{ bucket: "desktop", active: "stacked-dispatch", defaultPreset: "glance", layout: layout as never, updatedAt: null }] })) },
     });
     await emit();
     await waitFor(() => expect(document.querySelector('[data-pane="activity"]')).toBeInTheDocument());
@@ -918,7 +999,7 @@ describe("docking panes from other views", () => {
     first.unmount();
     const { emit } = renderWorkbench({
       dock: true,
-      layouts: { list: vi.fn(async () => boardLayouts({ buckets: [{ bucket: "desktop", active: "stacked-dispatch", layout: layout as never, updatedAt: null }] })) },
+      layouts: { list: vi.fn(async () => boardLayouts({ buckets: [{ bucket: "desktop", active: "stacked-dispatch", defaultPreset: "glance", layout: layout as never, updatedAt: null }] })) },
     });
     await emit();
     await waitFor(() => expect(document.querySelector('[data-pane="prs"]')).toBeNull());

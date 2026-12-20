@@ -12,12 +12,14 @@ pub const MAX_LAYOUT_BYTES: usize = 256 * 1024;
 pub const MAX_BODY_BYTES: usize = MAX_LAYOUT_BYTES + 4 * 1024;
 pub const MAX_PRESETS: usize = 50;
 pub const BUCKETS: &[&str] = &["phone", "tablet", "desktop", "ultrawide"];
-pub const DEFAULT_PRESET: &str = "stacked-dispatch";
+pub const STACKED_DISPATCH: &str = "stacked-dispatch";
+pub const GLANCE: &str = "glance";
+pub const FALLBACK_PRESET: &str = STACKED_DISPATCH;
 pub const BUILTIN_PRESETS: &[(&str, &str)] = &[
-    ("stacked-dispatch", "Stacked Dispatch"),
+    (STACKED_DISPATCH, "Stacked Dispatch"),
     ("classic-3-column", "Classic 3-Column"),
     ("split-triage", "Split Triage"),
-    ("glance", "Glance"),
+    (GLANCE, "Glance"),
 ];
 const MAX_ID: usize = 64;
 const MAX_NAME: usize = 60;
@@ -64,6 +66,7 @@ pub struct LayoutPreset {
 pub struct BucketLayout {
     pub bucket: String,
     pub active: String,
+    pub default_preset: String,
     pub layout: Option<Value>,
     pub updated_at: Option<String>,
 }
@@ -73,7 +76,7 @@ pub struct BucketLayout {
 #[serde(rename_all = "camelCase")]
 pub struct BoardLayouts {
     pub version: u32,
-    pub default_preset: String,
+    pub fallback_preset: String,
     pub max_bytes: usize,
     pub buckets: Vec<BucketLayout>,
     pub presets: Vec<LayoutPreset>,
@@ -126,6 +129,10 @@ fn invalid(msg: impl Into<String>) -> LayoutError {
 
 fn is_bucket(id: &str) -> bool {
     BUCKETS.contains(&id)
+}
+
+pub fn default_preset(bucket: &str) -> &'static str {
+    if bucket == "phone" { STACKED_DISPATCH } else { GLANCE }
 }
 
 fn builtin(id: &str) -> Option<&'static str> {
@@ -244,11 +251,13 @@ fn fits(preset: &LayoutPreset, bucket: &str) -> bool {
     preset.bucket.as_deref().is_none_or(|b| b == bucket)
 }
 
-fn bucket_view(bucket: &str, doc: Option<(&BucketBody, &str)>, presets: &[LayoutPreset]) -> BucketLayout {
+fn bucket_view(bucket: &str, doc: Option<(&BucketBody, &str)>, unread: bool, presets: &[LayoutPreset]) -> BucketLayout {
+    let default = default_preset(bucket);
     let Some((doc, at)) = doc else {
         return BucketLayout {
             bucket: bucket.to_string(),
-            active: DEFAULT_PRESET.into(),
+            active: if unread { FALLBACK_PRESET } else { default }.into(),
+            default_preset: default.into(),
             layout: None,
             updated_at: None,
         };
@@ -256,7 +265,8 @@ fn bucket_view(bucket: &str, doc: Option<(&BucketBody, &str)>, presets: &[Layout
     let known = presets.iter().any(|p| p.id == doc.preset && fits(p, bucket));
     BucketLayout {
         bucket: bucket.to_string(),
-        active: if known { doc.preset.clone() } else { DEFAULT_PRESET.into() },
+        active: if known { doc.preset.clone() } else { FALLBACK_PRESET.into() },
+        default_preset: default.into(),
         layout: doc.layout.clone(),
         updated_at: Some(at.to_string()),
     }
@@ -268,6 +278,7 @@ impl Wf {
         let mut discarded = Vec::new();
         let mut custom = Vec::new();
         let mut saved = Vec::new();
+        let mut unread = Vec::new();
         for row in &rows {
             match row.kind.as_str() {
                 PRESET => match read_preset(row) {
@@ -276,7 +287,10 @@ impl Wf {
                 },
                 BUCKET => match read_bucket(row) {
                     Some(doc) => saved.push((row.id.as_str(), doc, row.updated_at.as_str())),
-                    None => discarded.push(row.id.clone()),
+                    None => {
+                        unread.push(row.id.as_str());
+                        discarded.push(row.id.clone());
+                    }
                 },
                 _ => discarded.push(row.id.clone()),
             }
@@ -287,12 +301,12 @@ impl Wf {
             .iter()
             .map(|b| {
                 let doc = saved.iter().find(|(id, _, _)| id == b).map(|(_, doc, at)| (doc, *at));
-                bucket_view(b, doc, &presets)
+                bucket_view(b, doc, unread.contains(b), &presets)
             })
             .collect();
         Ok(BoardLayouts {
             version: LAYOUT_VERSION,
-            default_preset: DEFAULT_PRESET.into(),
+            fallback_preset: FALLBACK_PRESET.into(),
             max_bytes: MAX_LAYOUT_BYTES,
             buckets,
             presets,
@@ -368,8 +382,13 @@ impl Wf {
                 None => Err(invalid(format!("no layout preset {:?}", doc.preset))),
             }
         })??;
-        let saved =
-            BucketLayout { bucket: bucket.to_string(), active: doc.preset, layout: doc.layout, updated_at: Some(at) };
+        let saved = BucketLayout {
+            bucket: bucket.to_string(),
+            active: doc.preset,
+            default_preset: default_preset(bucket).into(),
+            layout: doc.layout,
+            updated_at: Some(at),
+        };
         Ok((created, LayoutSaved::Bucket(saved)))
     }
 

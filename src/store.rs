@@ -1871,7 +1871,7 @@ impl Store {
     }
 
     fn upgrade_builtin_preset_ids(conn: &Connection) -> Result<()> {
-        use crate::board_layouts::{BUILTIN_PRESETS, DEFAULT_PRESET};
+        use crate::board_layouts::{BUILTIN_PRESETS, FALLBACK_PRESET};
         let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
         let seen: String = tx
             .query_row("SELECT value FROM meta WHERE key = ?1", [BUILTIN_PRESETS_SEEN], |r| r.get(0))
@@ -1917,7 +1917,7 @@ impl Store {
                 follow(id, &to, only.as_deref())?;
             }
             if !seen.contains(id) {
-                follow(id, DEFAULT_PRESET, None)?;
+                follow(id, FALLBACK_PRESET, None)?;
             }
         }
         let all: Vec<&str> = BUILTIN_PRESETS.iter().map(|(id, _)| *id).collect();
@@ -10390,7 +10390,7 @@ mod tests {
     }
 
     #[test]
-    fn a_bucket_left_on_a_deleted_preset_with_a_new_built_in_id_keeps_the_default_and_later_picks_stay() {
+    fn a_bucket_left_on_a_deleted_preset_with_a_new_built_in_id_keeps_stacked_dispatch_and_later_picks_stay() {
         let store = Store::open_memory().unwrap();
         put_layout(&store, "bucket", "desktop", r#"{"version":1,"preset":"glance","layout":{"grid":1}}"#);
         reopen_before_glance(&store);
