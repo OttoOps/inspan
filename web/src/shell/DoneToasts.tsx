@@ -65,11 +65,14 @@ const LINE = ".nc-clear";
 
 const shown = (el: HTMLElement | null) => (el && (el.checkVisibility ? el.checkVisibility({ visibilityProperty: true }) : !el.closest("[hidden]")) ? el : null);
 
-function lineFloor(): number {
+function lineFloor(dock: HTMLElement): number {
   const line = document.querySelector<HTMLElement>(LINE);
   const r = line?.getBoundingClientRect();
   const body = line?.closest<HTMLElement>(".pane-body")?.getBoundingClientRect();
-  return r?.height && body && r.top >= body.top - 1 ? Math.round(r.bottom) : 0;
+  if (!r?.height || !body || r.bottom <= body.top + 1) return 0;
+  const first = dock.firstElementChild as HTMLElement | null;
+  const whole = first ? dock.getBoundingClientRect().top + first.offsetTop + first.offsetHeight : 0;
+  return Math.round(Math.max(r.bottom, whole));
 }
 
 export function DoneToasts({ onActivity }: { onActivity?: () => void }) {
@@ -84,7 +87,7 @@ export function DoneToasts({ onActivity }: { onActivity?: () => void }) {
     const bars = [...document.querySelectorAll<HTMLElement>(BARS)];
     const top = Math.max(0, ...bars.map((b) => Math.round(b.getBoundingClientRect().bottom)));
     el.style.setProperty("--done-dock-top", `${top}px`);
-    const floor = lineFloor();
+    const floor = lineFloor(el);
     if (floor) el.style.setProperty("--done-dock-floor", `${floor}px`);
     else el.style.removeProperty("--done-dock-floor");
     el.toggleAttribute("data-full", el.scrollHeight > el.clientHeight + 1);

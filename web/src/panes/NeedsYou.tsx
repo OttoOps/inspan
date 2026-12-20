@@ -2179,10 +2179,10 @@ export function NeedsYou() {
     const fit = () => {
       const line = clearLine.current;
       const c = clear.current;
-      const body = line?.closest<HTMLElement>(".pane-body")?.getBoundingClientRect();
-      if (!line || !c || !body) return;
-      const top = line.getBoundingClientRect().top;
-      if (top < body.top - 1) return;
+      const scroller = line?.closest<HTMLElement>(".pane-body");
+      if (!line || !c || !scroller) return;
+      const body = scroller.getBoundingClientRect();
+      const top = line.getBoundingClientRect().top + scroller.scrollTop;
       const h = Math.max(0, Math.min(c.h, roomBelow(line, top, body)));
       if (h === c.h) return;
       clear.current = h ? { ...c, h } : null;
