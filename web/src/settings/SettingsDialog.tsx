@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import type { ModelSlot } from "../api/board";
 import { useBoard, useBoardStore } from "../store/react";
 import { collectFields } from "./sections";
-import { CONF_POOL_POLL_MS, CONF_SECTIONS, getAt, paintProblems, problemLine, type Section } from "./conf";
+import { CONF_POOL_POLL_MS, CONF_SECTIONS, getAt, paintProblems, problemLine, sectionLabel, type Section } from "./conf";
 import { FieldErrors } from "./fields";
 import { useOptionalPrefs } from "../theme/PrefsContext";
 import { ThemeImport } from "../theme/ThemeImport";
@@ -13,6 +13,7 @@ import { Icon } from "../layout/icons";
 import { SettingsNav } from "./SettingsNav";
 import { SettingsSearch } from "./SettingsSearch";
 import { SectionLinks } from "./SectionLinks";
+import { isPhone } from "./phone";
 import { PANEL_TITLES, THEME_LINKS, type Destination } from "./search";
 import { Items } from "./items";
 import { ConfModel, type SettingsModels } from "./model";
@@ -24,6 +25,13 @@ import { Unridden } from "./Unridden";
 import { WorkflowSlots } from "./WorkflowSlots";
 import "./settings.css";
 
+const SCOPES: Partial<Record<Section, string>> = {
+  launches: "Shared launch defaults",
+  workflow: "Workflow defaults and repository overrides",
+  browser: "Local preferences",
+  themes: "Shared appearance",
+};
+
 function hostFor(holder: HTMLElement) {
   return (el: HTMLElement | null) => {
     if (el && holder.parentNode !== el) el.appendChild(holder);
@@ -31,12 +39,8 @@ function hostFor(holder: HTMLElement) {
 }
 
 function revealGroup(el: HTMLElement) {
-  const group = el.closest<HTMLDetailsElement>(".wf-fold, .conf-pool details");
+  const group = el.closest<HTMLDetailsElement>(".wf-fold, .md-fold, .conf-pool details");
   if (group) group.open = true;
-}
-
-function isPhone(): boolean {
-  return typeof window.matchMedia === "function" && window.matchMedia("(max-width: 699px)").matches;
 }
 
 export function SettingsDialog() {
@@ -347,13 +351,14 @@ export function SettingsDialog() {
 
   const sections = open && full ? m.sections() : new Map<Section, never[]>();
   const fields = [...sections].flatMap(([sec, items]) => collectFields(sec, items));
+  const scope = SCOPES[m.tab];
   const head = (
     <div className="conf-head">
       <div>
         <h2 id="settings-h">Settings</h2>
         {full ? (
-          <p className="conf-path mono clip" id="settings-path" title={m.data?.path}>
-            {m.data?.path ?? ""}
+          <p className="conf-path clip" id="settings-path" title={m.data?.path}>
+            {scope ?? <>Board service <span className="mono">{m.data?.path}</span></>}
           </p>
         ) : null}
       </div>
@@ -403,8 +408,10 @@ export function SettingsDialog() {
     const painted = paintProblems(fields, m.problems(), m.bad);
     const dirty = m.dirty();
     const tab = m.tab;
-    const independent = tab === "browser" || tab === "themes" || tab === "workflow" || tab === "launches";
-    const showActions = !independent || dirty || m.busy || m.canSave();
+    const modified = m.modifiedSections(fields);
+    const showActions = !scope || dirty || m.busy || m.canSave();
+    const pending = [...modified].map((sec) => sec === "launches" ? "Launch permissions" : sectionLabel(sec));
+    const status = m.status();
     body = (
       <FieldErrors.Provider value={painted.errors}>
         {head}
@@ -442,7 +449,7 @@ export function SettingsDialog() {
           ))}
         </div>
         <div className="conf-main">
-          <SettingsNav tab={tab} counts={painted.counts} modified={m.modifiedSections(fields)} onSelect={(sec) => m.showSection(sec)} />
+          <SettingsNav tab={tab} counts={painted.counts} modified={modified} onSelect={(sec) => m.showSection(sec)} />
           <div className="conf-panels" id="settings-panels" ref={panels} tabIndex={m.locked(tab) ? 0 : undefined}>
             {CONF_SECTIONS.map(([sec]) => (
               <section key={sec} className="conf-panel" id={`conf-panel-${sec}`} role="tabpanel" aria-labelledby={`conf-tab-${sec}`} hidden={sec !== tab}>
@@ -482,9 +489,15 @@ export function SettingsDialog() {
             ))}
           </div>
         </div>
-        <div className={showActions || confirming || m.status() ? "conf-foot" : "sr"}>
+        <div className={showActions || confirming || status ? "conf-foot" : "sr"}>
           <p className={"conf-said" + (m.bad.size ? " bad" : "")} id="settings-status" role="status">
-            {m.status()}
+            {status}
+            {pending.length > 0 && !confirming && !m.busy && !m.bad.size && (
+              <span className="conf-pending">
+                {pending.slice(0, 3).join(" · ")}
+                {pending.length > 3 ? ` +${pending.length - 3} more` : ""}
+              </span>
+            )}
           </p>
           <p className="sr" id="settings-alert" role="alert">
             {alertText}

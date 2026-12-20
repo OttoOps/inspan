@@ -23,6 +23,13 @@ export function SettingsSearch({ input, fields, features, onPick }: Props) {
     list.current?.children[active]?.scrollIntoView?.({ block: "nearest" });
   }, [query, active]);
 
+  function location(d: Destination): string {
+    const label = sectionLabel(d.sec);
+    const parts = [label, d.group];
+    if (d.field && query.includes(".")) parts.push(d.field);
+    return parts.filter((part) => part && part !== d.label).join(" / ") || "Settings section";
+  }
+
   function change(text: string) {
     setQuery(text);
     setIndex(0);
@@ -89,7 +96,7 @@ export function SettingsSearch({ input, fields, features, onPick }: Props) {
                 onClick={() => pick(d)}
               >
                 <span>{d.label}</span>
-                <small>{[sectionLabel(d.sec), d.group].filter(Boolean).join(" / ")}</small>
+                <small>{location(d)}</small>
               </li>
             ))}
           </ul>

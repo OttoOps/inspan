@@ -18,12 +18,23 @@
 .settings-dlg .clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .settings-dlg .linkish {
   border: 0; background: none; padding: 0; cursor: pointer; color: var(--accent);
-  font: inherit; text-align: left;
+  font: inherit; text-align: left; min-height: 24px;
 }
 .settings-dlg .linkish:hover, .settings-dlg .linkish:focus-visible { text-decoration: underline; text-underline-offset: 2px; }
 .conf-jumps { display: flex; flex-wrap: wrap; gap: 0 var(--sp-lg); margin-bottom: var(--sp-sm); font-size: 13px; font-weight: 500; }
 .conf-jumps .linkish { min-height: 32px; }
 .tl-lib > .conf-jumps { margin: -4px 0; }
+.settings-dlg :is(.conf-field, .md-sec, .wf-sub, .wf-fields, .conf-summary, .tl-group, .ti-source) { position: relative; }
+.settings-dlg :is(.conf-field, .md-sec, .wf-fields):focus-within::before,
+.settings-dlg :is(.wf-sub, .conf-summary, .tl-group, .ti-source):has(> h4:focus, [role="heading"]:focus)::before {
+  content: ""; position: absolute; inset: 2px auto 2px -9px; border-left: 3px solid var(--accent);
+}
+.settings-dlg .conf-field:focus-within > .conf-label :is(label, .conf-name) { color: var(--accent); }
+.settings-dlg .conf-title:focus, .settings-dlg :is(.wf-sub, .conf-group, .tl-group, .ti-source, .ts-key) > :is(h3,h4):focus {
+  color: var(--accent); outline: 2px solid var(--accent); outline-offset: 3px;
+}
+.settings-dlg .conf-summary [role="heading"]:focus { outline: 0; }
+.settings-dlg .conf-details > summary { min-height: 24px; }
 .conf-panels, #settings-models { scroll-padding-block: var(--sp-lg); }
 .settings-dlg .pbtn[aria-disabled="true"] { opacity: 0.55; cursor: not-allowed; }
 .settings-dlg .pbtn.conf-go { background: var(--go); border-color: var(--go); color: var(--go-ink); }
@@ -169,7 +180,7 @@ details[open] > .conf-summary [role="heading"] { color: var(--accent); }
 .conf-pool + .conf-pool { margin-top: calc(-1 * var(--sp-lg)); border-top: none; }
 .conf-pool + .conf-add { border-top: none; padding-top: 0; }
 .conf-pool-editor { display: grid; gap: var(--sp-lg); padding: 0 var(--sp-xs) var(--sp-xl); min-width: 0; }
-.conf-pool-editor > .conf-pool-head { justify-content: flex-end; margin-block: -8px; }
+.conf-pool-editor > .conf-pool-head { justify-content: flex-end; margin-bottom: calc(-1 * var(--sp-sm)); }
 .conf-pool-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-xs) var(--sp-sm); }
 .conf-pool-head > .conf-live { flex: 1 1 180px; min-width: 0; }
 .conf-pool > .conf-live { padding-bottom: var(--sp-sm); }
@@ -199,6 +210,7 @@ details[open] > .conf-summary [role="heading"] { color: var(--accent); }
 .conf-said { flex: 1 1 200px; min-width: 0; color: var(--fg-2); font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
 .conf-said:empty { display: none; }
 .conf-said.bad { color: var(--fail); }
+.conf-pending { padding-inline-start: var(--sp-sm); color: var(--fg); }
 .conf-acts { display: flex; flex-wrap: wrap; margin-left: auto; align-items: center; justify-content: flex-end; gap: var(--sp-sm); }
 .conf-acts > span { font-size: 13px; line-height: 18px; }
 
@@ -215,6 +227,6 @@ details[open] > .conf-summary [role="heading"] { color: var(--accent); }
   .settings-dlg select { min-height: 40px; }
   .settings-dlg :is(input[type="text"], input[type="password"]), .conf-input input[type="number"] { height: 40px; font-size: 16px; }
   .settings-dlg .conf-field textarea { font-size: 16px; line-height: 20px; }
-  .conf-check, .conf-details summary { min-height: 40px; }
+  .conf-check, .settings-dlg .conf-details > summary { min-height: 40px; }
   .conf-details summary { padding-top: var(--sp-md); }
 }

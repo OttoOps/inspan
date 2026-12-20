@@ -134,6 +134,39 @@ test("finds a nested reviewer, preserves edits and clears search before closing 
   expect(sent).toEqual([]);
 });
 
+test("can compare all saved launch choices and jump to the worker without dropping a draft", async ({ page, isMobile }) => {
+  const sent = await serve(page);
+  await page.goto("./");
+  await fromMenu(page, "Settings");
+  const dlg = page.getByRole("dialog", { name: "Settings" });
+  const worker = dlg.getByRole("region", { name: "Worker launches" });
+  const ticket = dlg.getByRole("region", { name: "Ticket launches" });
+  const ask = dlg.getByRole("region", { name: "Ask box" });
+  const search = dlg.getByRole("combobox", { name: "Search settings" });
+  if (isMobile) {
+    for (const row of [ticket, worker, ask]) {
+      await expect(row.locator("summary")).toBeInViewport();
+      await expect(row.getByRole("button", { name: "Pool", exact: true })).toBeHidden();
+    }
+    await ticket.locator("summary").tap();
+  }
+  const effort = ticket.getByRole("combobox", { name: "Effort" });
+  await effort.selectOption("low");
+  if (isMobile) {
+    await ticket.locator("summary").tap();
+    await expect(ticket.locator("summary")).toContainText("Unsaved");
+  }
+  await search.fill("models.worker");
+  await search.press("Enter");
+  const mode = worker.getByRole("button", { name: "Specific model" });
+  await expect(mode).toBeFocused();
+  await expect(mode).toBeInViewport();
+  if (isMobile) await ticket.locator("summary").tap();
+  await expect(effort).toHaveValue("low");
+  await expect(mode).toBeVisible();
+  expect(sent).toEqual([]);
+});
+
 test("finds an exact pool member and opens only its pool", async ({ page }) => {
   const sent = await serve(page);
   const pool = { driver: "codex", model: "gpt-5", members: [{ instanceId: "codex-a" }] };
@@ -171,9 +204,10 @@ test("saves a ticket model, a service setting and a workflow slot from Settings"
   await fromMenu(page, "Settings");
   const dlg = page.getByRole("dialog", { name: "Settings" });
   await expect(dlg).toBeVisible();
-  await expect(dlg.getByText("/home/me/.config/inspan/config.json").first()).toBeVisible();
+  await expect(dlg.getByText("Shared launch defaults")).toBeVisible();
 
   const ticket = dlg.getByRole("region", { name: "Ticket launches" });
+  if (isMobile) await ticket.locator("summary").click();
   await ticket.getByRole("combobox", { name: "Effort" }).selectOption("low");
   await ticket.getByRole("button", { name: "Save ticket model" }).click();
   await expect(ticket.getByText("Saved.")).toBeVisible();
@@ -184,6 +218,7 @@ test("saves a ticket model, a service setting and a workflow slot from Settings"
   });
 
   await section(page, isMobile, "Board", "board");
+  await expect(dlg.getByText(SETTINGS.path, { exact: true })).toBeVisible();
   const feed = dlg.getByRole("spinbutton", { name: "Activity feed" });
   await feed.fill("120");
   await expect(dlg.getByRole("status").filter({ hasText: "Unsaved changes" })).toBeVisible();

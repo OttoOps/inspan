@@ -174,6 +174,7 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
   }, [fetched, stored]);
   const mode = targetMode(target, dark);
 
+  const applyTo = target === "both" ? "" : ` to ${MODE_WORD[target]}`;
   const apply = async (entry: ThemeEntry, as: PickTarget = target) => {
     if (busy) return;
     setBusy(true);
@@ -475,8 +476,8 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
           </span>
         </span>
         <span className="tl-acts">
-          <button type="button" className="pbtn" aria-label={`Apply ${entry.name}`} disabled={busy || isApplied(active, entry.key, target)} onClick={() => void apply(entry)}>
-            Apply
+          <button type="button" className="pbtn" aria-label={applyTo ? `Apply${applyTo}, ${entry.name}` : `Apply ${entry.name}`} disabled={busy || isApplied(active, entry.key, target)} onClick={() => void apply(entry)}>
+            Apply{applyTo}
           </button>
           <button type="button" className="pbtn quiet tl-edit" aria-label={`${own ? "Edit" : "Customize"} ${entry.name}`} aria-disabled={busy || undefined} onClick={() => busy || edit(entry)}>
             {own ? "Edit" : "Customize"}
@@ -586,7 +587,6 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
             </div>
           ) : null}
           {navigation}
-          {chat(listBase, baseEntry.name, true)}
           <section className="tl-group" aria-labelledby={mineHead}>
             <h4 id={mineHead} className="tl-head" tabIndex={-1}>
               Your themes
@@ -607,6 +607,7 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
               </ul>
             ) : null}
           </section>
+          {chat(listBase, baseEntry.name, true)}
           <section className="tl-group" aria-labelledby={builtinHead}>
             <h4 id={builtinHead} className="tl-builtin" tabIndex={-1}>Built-in</h4>
             <ul className="tl-list" aria-labelledby={builtinHead}>

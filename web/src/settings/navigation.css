@@ -5,6 +5,7 @@
 .conf-head > div:first-child { min-width: 0; flex: 1; }
 .conf-head h2 { margin: 0; font: 650 18px/24px var(--sans); letter-spacing: -0.02em; }
 .conf-path { color: var(--fg-2); font-size: 12px; line-height: 16px; }
+.conf-path .mono { margin-left: var(--sp-xs); }
 #settings-close { flex: none; height: 36px; width: 36px; }
 #settings-close .ico { width: 20px; height: 20px; }
 
@@ -33,13 +34,13 @@
 }
 .conf-results ul { max-height: min(380px, 50dvh); overflow-y: auto; overscroll-behavior: contain; }
 .conf-results li {
-  display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap;
-  gap: 2px var(--sp-md); padding: 9px 10px; cursor: pointer; color: var(--fg);
+  display: grid; gap: 2px; padding: 8px 10px; cursor: pointer; color: var(--fg);
   border-radius: var(--r-sm); overflow-wrap: anywhere;
 }
 .conf-results li:hover { background: var(--surface-hover); }
 .conf-results li[aria-selected="true"] { background: var(--accent-soft); outline: 1px solid var(--accent); outline-offset: -1px; }
 .conf-results small { font-size: 12px; color: var(--fg-2); }
+.conf-results li > span { font-weight: 550; }
 .conf-results p { padding: var(--sp-md); }
 
 .conf-main { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 232px minmax(0, 1fr); }
@@ -65,7 +66,7 @@
   .conf-category { padding-top: 10px; }
 }
 @media (max-width: 699px) {
-  .conf-head { padding: var(--sp-sm) var(--sp-md); gap: var(--sp-sm); }
+  .conf-head { padding: var(--sp-sm) var(--sp-md); gap: var(--sp-md); }
   .conf-head h2 { font-size: 16px; }
   .conf-head > div:first-child { flex: 0 0 auto; }
   .conf-head .conf-path { position: absolute; left: var(--sp-md); bottom: 6px; width: calc(100% - 24px); }
@@ -75,7 +76,7 @@
   .conf-search input { font-size: 16px; }
   .conf-search kbd { display: none; }
   .conf-results { right: var(--sp-sm); left: var(--sp-sm); width: auto; top: calc(100% - 22px); }
-  .conf-results li { padding: var(--sp-md); }
+  .conf-results li { padding: var(--sp-sm) var(--sp-md); min-height: 52px; }
   .conf-main { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .conf-nav { padding: var(--sp-sm) var(--sp-md); border-right: 0; border-bottom: 1px solid var(--border); }
   .conf-nav select { display: block; }
