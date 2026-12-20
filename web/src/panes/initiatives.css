@@ -185,7 +185,7 @@
 .ini-glance tr.ini-gone > td { display: flex; align-items: center; height: 100%; padding: 0 8px; outline: 1px dashed var(--border-strong); outline-offset: -3px; }
 
 @container pane (max-width: 1120px) {
-  .ini-glance { --ini-g-cols: minmax(0, 3fr) 124px 124px var(--ini-g-con) minmax(76px, 2fr) 120px 32px; }
+  .ini-glance { --ini-g-cols: minmax(0, 3fr) 124px 124px var(--ini-g-con) minmax(104px, 2fr) 120px 32px; }
 }
 
 @container pane (max-width: 880px) {
