@@ -1147,5 +1147,10 @@ test.describe("initiative details from a Glance row", () => {
     await expect(pr).toHaveAttribute("data-gone", "");
     expect([(await stop.boundingBox())?.height, (await pr.boundingBox())?.height]).toEqual(sizes);
     await expect(link).toBeFocused();
+    let popups = 0;
+    page.on("popup", () => void popups++);
+    await page.keyboard.press("Enter");
+    await expect(page.locator('p.sr[role="status"]').filter({ hasText: "PR widgets#95 left the chain." })).toHaveCount(1);
+    expect(popups).toBe(0);
   });
 });
