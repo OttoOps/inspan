@@ -34,6 +34,7 @@
 .te-list { display: grid; gap: 2px; margin: 0; padding-left: 18px; color: var(--fg); font-size: 12.5px; line-height: 17px; overflow-wrap: anywhere; }
 .te-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; padding-top: var(--sp-sm); border-top: 1px solid var(--border); }
 .te-side { display: inline-flex; gap: 6px; }
+.te-impact { flex-basis: 100%; font: 400 13px/19px var(--sans); color: var(--fg-2); }
 .te-foot .pbtn:disabled { opacity: 0.55; cursor: not-allowed; }
 .te-save { border-color: var(--blue-bd); }
 .te-delete { color: var(--red-text); }

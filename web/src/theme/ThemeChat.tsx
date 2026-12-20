@@ -453,11 +453,12 @@ export function ThemeChat({ client, library, sessions, sessionId, onSession, bas
     </form>
   );
 
+  const Heading = paint ? "h4" : "h3";
   if (!sessionId || !live) {
     const others = sessions ?? [];
     return (
       <section className="tc" aria-labelledby={`${uid}-h`}>
-        <h4 id={`${uid}-h`}>Theme chat</h4>
+        <Heading id={`${uid}-h`}>Theme chat</Heading>
         <p className="meta">Ask an agent to adjust {baseName}. {paint && "Only you see the preview. "}Drafts are saved in the shared library.</p>
         {status}
         {form("Describe a theme change", "Try warmer colors…")}
@@ -494,7 +495,7 @@ export function ThemeChat({ client, library, sessions, sessionId, onSession, bas
   return (
     <section className="tc" aria-labelledby={`${uid}-h`}>
       <div className="tc-head">
-        <h4 id={`${uid}-h`}>Theme chat</h4>
+        <Heading id={`${uid}-h`}>Theme chat</Heading>
         <span className="meta">
           {live.turns.length} of {MAX_TURNS} changes{live.link ? ", " : ""}
           {threadLink(live, "open its thread")}
@@ -572,6 +573,7 @@ export function ThemeChat({ client, library, sessions, sessionId, onSession, bas
               {steppedBack ? ". Your next change starts from this draft." : ", the latest."}
               {previewing ? " Shown on the board." : ""}
             </span>
+            <span className="meta" id={`${uid}-scope`}>Applies to {target === "both" ? "both modes" : `${target} mode`} for everyone.</span>
           </span>
           <span className="tl-acts">
             {steppedBack ? (
@@ -587,7 +589,7 @@ export function ThemeChat({ client, library, sessions, sessionId, onSession, bas
             <button type="button" className="pbtn quiet" disabled={acting || sending || dropped} onClick={() => void end(true)}>
               Discard
             </button>
-            <button type="button" className="pbtn" disabled={acting || sending || dropped} onClick={() => void apply()}>
+            <button type="button" className="pbtn" aria-describedby={`${uid}-scope`} disabled={acting || sending || dropped} onClick={() => void apply()}>
               Apply
             </button>
           </span>

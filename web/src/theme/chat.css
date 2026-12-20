@@ -1,5 +1,5 @@
 .tc { display: grid; gap: var(--sp-sm); min-width: 0; padding: var(--sp-md); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); }
-.tc h4 { margin: 0; }
+.tc :is(h3, h4) { margin: 0; }
 .tc a { color: inherit; text-decoration: underline; }
 .tc-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-sm); }
 .tc-head .pbtn { margin-left: auto; }

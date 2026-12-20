@@ -2545,7 +2545,9 @@ library. The theme picker's **Import a theme…** opens it too. Like a pick, an
 imported theme is saved on the board for every browser, and nothing here
 touches `config.json` or **Save settings**.
 
-**Current themes** shows the light and dark choices side by side.
+**Current themes** shows the light and dark choices side by side. Select
+a name or preview to find that theme and its actions in the library.
+This also works for one palette in a pack.
 **Apply to** sets the scope of your next choice. Pick **Dark** to change
 the board's dark theme for everyone and keep its light theme. Browsing
 and changing this setting alone leave the board as it is. To change
@@ -2618,8 +2620,10 @@ light mode** and **Current for dark mode** mark the board's choices.
 
 **Apply** uses the modes selected under **Apply to**. It is disabled if the
 theme already applies to those modes. **Edit** for a saved theme and
-**Customize** for a built-in open the editor. Save or Cancel returns you to
-the list. **Export** downloads the theme file where available. Dispatch
+**Customize** for a built-in open the editor. Check the note beside
+**Save** for which modes will change for everyone. Saving over a theme
+also affects the other mode if it uses that file. Save or Cancel returns
+you to the list. **Export** downloads the theme file where available. Dispatch
 and Workspace have no file. **Delete** removes a saved theme. The service
 refuses to delete a theme the board is using.
 

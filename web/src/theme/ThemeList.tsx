@@ -53,6 +53,25 @@ function savedLabel(mine: readonly ThemeEntry[]) {
   return `${mine.length} saved`;
 }
 
+function showTheme(root: HTMLElement | null, key: string, fromPreview = false) {
+  const row = root?.querySelector<HTMLElement>(`[data-theme-key="${CSS.escape(key)}"]`);
+  const summary = fromPreview && row?.querySelector<HTMLElement>(".tl-choice > summary");
+  const target = summary || row?.querySelector<HTMLElement>(".tl-edit") || root?.querySelector<HTMLElement>(".tl-saved > summary");
+  if (!target) return;
+  revealGroup(target);
+  target.focus({ preventScroll: true });
+  (row ?? target).scrollIntoView?.({ block: "nearest" });
+}
+
+function saveEffect({ pick, target }: Editing, active: ActiveTheme): string {
+  if (pick === "both") return "Saving applies this theme to both modes for everyone.";
+  const other = pick === "light" ? "dark" : "light";
+  if (target.id && active[other] === target.id) {
+    return `Saving changes both modes for everyone. The ${other} theme uses this file too.`;
+  }
+  return `Saving applies this theme to ${pick} mode for everyone.`;
+}
+
 function packCurrentWord(active: ActiveTheme, group: PackGroup): string {
   const held = packModes(active, group).map((m) => [m, heldVariant(active, group, m)!.name] as const);
   if (held.length === MODES.length && held[0]![1] === held[1]![1]) return `Current: ${held[0]![1]}`;
@@ -147,13 +166,8 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
     const key = back.current;
     if (editing || !key) return;
     back.current = null;
-    const row = root.current?.querySelector<HTMLElement>(`[data-theme-key="${CSS.escape(key)}"]`);
-    const target = row?.querySelector<HTMLElement>(".tl-edit") ?? root.current?.querySelector<HTMLElement>(".tl-saved > summary");
-    if (target) {
-      revealGroup(target);
-      target.focus();
-    }
-  }, [editing]);
+    showTheme(root.current, key);
+  }, [editing, opened]);
 
   useLayoutEffect(() => {
     const key = confirming ?? deleteBack.current;
@@ -276,6 +290,15 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
       if (!next.delete(key)) next.add(key);
       return next;
     });
+  };
+
+  const locate = (entry: ThemeEntry) => {
+    if (entry.pack && !opened.has(entry.pack.key)) {
+      back.current = entry.key;
+      toggle(entry.pack.key);
+    } else {
+      showTheme(root.current, entry.key, true);
+    }
   };
 
   const fetchPack = async (group: PackGroup) => {
@@ -534,6 +557,7 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
       {editing ? (
         <ThemeEditor
           target={editing.target}
+          saveEffect={saveEffect(editing, active)}
           startMode={editing.mode}
           takenIds={(stored ?? []).map((t) => t.id)}
           themes={library.writer}
@@ -562,8 +586,15 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
                   <div className="tl-mode" key={m}>
                     <dt>{MODE_WORD[m]}</dt>
                     <dd>
-                      {entry && <BoardPreview palette={entry.theme[m]} />}
-                      <strong>{entry?.name ?? (stored || loadError ? "Unavailable" : "Loading…")}</strong>
+                      {entry ? (
+                        <>
+                          <BoardPreview palette={entry.theme[m]} />
+                          <button type="button" className="linkish tl-locate" aria-label={`Show ${entry.name} in the library, current for ${m} mode`} onClick={() => locate(entry)}>
+                            <span>{entry.name}</span>
+                            <Icon name="chevron" small />
+                          </button>
+                        </>
+                      ) : <strong>{stored || loadError ? "Unavailable" : "Loading…"}</strong>}
                     </dd>
                   </div>
                 );
