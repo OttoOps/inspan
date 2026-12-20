@@ -13,7 +13,7 @@ import { Icon } from "../layout/icons";
 import { SettingsNav } from "./SettingsNav";
 import { SettingsSearch } from "./SettingsSearch";
 import { SectionLinks } from "./SectionLinks";
-import { isPhone } from "./phone";
+import { usePhone } from "./phone";
 import { PANEL_TITLES, THEME_LINKS, type Destination } from "./search";
 import { Items } from "./items";
 import { ConfModel, type SettingsModels } from "./model";
@@ -48,6 +48,7 @@ export function SettingsDialog() {
   const store = useBoardStore();
   const models = useBoard((s) => s.models);
   const full = settings.access === "full";
+  const compact = usePhone();
   const dialog = useRef<HTMLDialogElement>(null);
   const panels = useRef<HTMLDivElement>(null);
   const bodies = useRef(new Map<Section, HTMLDivElement>());
@@ -118,7 +119,7 @@ export function SettingsDialog() {
     if (settings.open) setOpens((n) => n + 1);
   }
 
-  const focusNav = () => dialog.current?.querySelector<HTMLElement>(isPhone() ? "#settings-section" : `#conf-tab-${m.tab}`)?.focus();
+  const focusNav = () => dialog.current?.querySelector<HTMLElement>(compact ? "#settings-section" : `#conf-tab-${m.tab}`)?.focus();
 
   const goTo = (d: Destination) => {
     if (d.field !== undefined) return m.goTo(d.field);
@@ -174,7 +175,7 @@ export function SettingsDialog() {
     jump.current = null;
     if (!selector) return;
     const root = box.querySelector<HTMLElement>(`#conf-panel-${m.tab}`);
-    const heading = root?.querySelector<HTMLElement>(".conf-title");
+    const heading = compact ? dialog.current?.querySelector<HTMLElement>("#settings-section") : root?.querySelector<HTMLElement>(".conf-title");
     if (!root || !heading) return;
     const focusTarget = () => {
       const el = root.querySelector<HTMLElement>(selector);
@@ -453,7 +454,7 @@ export function SettingsDialog() {
           <div className="conf-panels" id="settings-panels" ref={panels} tabIndex={m.locked(tab) ? 0 : undefined}>
             {CONF_SECTIONS.map(([sec]) => (
               <section key={sec} className="conf-panel" id={`conf-panel-${sec}`} role="tabpanel" aria-labelledby={`conf-tab-${sec}`} hidden={sec !== tab}>
-                <h3 className="conf-title" tabIndex={-1}>{PANEL_TITLES[sec]}</h3>
+                <h3 className={compact ? "sr" : "conf-title"} tabIndex={-1}>{PANEL_TITLES[sec]}</h3>
                 {sec === "launches" ? (
                   <>
                     <p className="meta">Save each model separately. New choices apply on the next launch or question.</p>

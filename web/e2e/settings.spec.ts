@@ -152,18 +152,43 @@ test("can compare all saved launch choices and jump to the worker without droppi
   }
   const effort = ticket.getByRole("combobox", { name: "Effort" });
   await effort.selectOption("low");
-  if (isMobile) {
-    await ticket.locator("summary").tap();
-    await expect(ticket.locator("summary")).toContainText("Unsaved");
-  }
   await search.fill("models.worker");
   await search.press("Enter");
   const mode = worker.getByRole("button", { name: "Specific model" });
   await expect(mode).toBeFocused();
   await expect(mode).toBeInViewport();
-  if (isMobile) await ticket.locator("summary").tap();
+  if (isMobile) {
+    await expect(effort).toBeHidden();
+    await expect(ticket.locator("summary")).toContainText("Unsaved");
+    await ticket.locator("summary").tap();
+    await expect(mode).toBeHidden();
+    await expect(ticket.locator("details")).toHaveAttribute("open", "");
+  } else {
+    await expect(mode).toBeVisible();
+  }
   await expect(effort).toHaveValue("low");
-  await expect(mode).toBeVisible();
+  await expect(effort).toBeVisible();
+  expect(sent).toEqual([]);
+});
+
+test("keeps a model edit through a narrow window and a return to desktop", async ({ page }) => {
+  const sent = await serve(page);
+  await page.setViewportSize({ width: 1280, height: 850 });
+  await page.goto("./");
+  await fromMenu(page, "Settings");
+  const dlg = page.getByRole("dialog", { name: "Settings" });
+  const ticket = dlg.getByRole("region", { name: "Ticket launches" });
+  const worker = dlg.getByRole("region", { name: "Worker launches" });
+  const effort = ticket.getByRole("combobox", { name: "Effort" });
+  await effort.selectOption("low");
+  await page.setViewportSize({ width: 820, height: 850 });
+  await expect(ticket.locator("summary")).toContainText("Unsaved");
+  await expect(effort).toHaveValue("low");
+  await worker.locator("summary").click();
+  await expect(effort).toBeHidden();
+  await page.setViewportSize({ width: 1280, height: 850 });
+  await expect(effort).toHaveValue("low");
+  await expect(worker.getByRole("button", { name: "Specific model" })).toBeVisible();
   expect(sent).toEqual([]);
 });
 
