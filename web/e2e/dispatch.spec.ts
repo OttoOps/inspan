@@ -803,6 +803,7 @@ test.describe("phone", () => {
   });
 
   test("keeps Undo working while a header change holds taps on the cards", async ({ page }) => {
+    await page.clock.install();
     await page.setViewportSize({ width: 320, height: 640 });
     await page.addInitScript(() => localStorage.setItem("t3board.layout", "workspace"));
     const state = phoneBoard();
@@ -825,11 +826,12 @@ test.describe("phone", () => {
     await page.touchscreen.tap(u.x + u.width / 2, u.y + u.height / 2);
     await expect(tile.getByRole("button", { name: "approve, reply to c2 gizmo#30" })).toBeVisible();
     expect(await tile.innerText()).not.toContain("Sending");
-    await page.waitForTimeout(5500);
+    await page.clock.runFor(5500);
     expect(posts).toEqual([]);
   });
 
   test("keeps Undo working on a pending card that showing held arrivals just moved", async ({ page }) => {
+    await page.clock.install();
     await page.setViewportSize({ width: 390, height: 844 });
     await page.addInitScript(() => localStorage.setItem("t3board.layout", "workspace"));
     const state = phoneBoard();
@@ -861,7 +863,7 @@ test.describe("phone", () => {
     const u = await box(undo);
     await page.touchscreen.tap(u.x + u.width / 2, u.y + u.height / 2);
     await expect(tile.getByRole("button", { name: "approve, reply to c2 gizmo#30" })).toBeVisible();
-    await page.waitForTimeout(5500);
+    await page.clock.runFor(5500);
     expect(posts).toEqual([]);
   });
 

@@ -44,6 +44,7 @@ test("holds new cards while the pointer rests on Needs you and keeps a line for 
 });
 
 test("shows a card that arrives after the last card was answered, with no refresh", async ({ page }) => {
+  await page.clock.install();
   const [c0, c1, c2] = gateCards(3);
   const first = { ...boardState([c0]), tree: [ticket(10), ticket(11), ticket(12)] };
   const emit = await liveStream(page, first);
@@ -53,10 +54,12 @@ test("shows a card that arrives after the last card was answered, with no refres
   const needs = pane(page, "needs");
   const answer = needs.getByRole("button", { name: "merge, reply to c0 widgets#10" });
   await answer.click();
+  await page.clock.runFor(5000);
   await expect(needs.getByText("Sent “merge” to widgets#10. Waiting for the ticket.")).toBeVisible({ timeout: 8000 });
   await emit({ ...first, rev: 2, cards: [] });
   await expect(needs.locator(".nc-gone")).toHaveText("c0 resolved");
   await page.mouse.move(0, 0);
+  await page.clock.runFor(1500);
   await expect(needs.locator(".all-clear")).toBeVisible({ timeout: 9000 });
   await emit({ ...first, rev: 3, cards: [c1] });
   await expect(needs.locator('article[data-card="c1"]')).toBeVisible();
@@ -65,6 +68,7 @@ test("shows a card that arrives after the last card was answered, with no refres
   await emit({ ...first, rev: 4, cards: [] });
   await expect(needs.locator(".nc-gone")).toHaveText("c1 resolved");
   await page.mouse.move(0, 0);
+  await page.clock.runFor(1500);
   await expect(needs.locator(".all-clear")).toBeVisible({ timeout: 9000 });
   await needs.locator(".all-clear").hover();
   await emit({ ...first, rev: 5, cards: [c2] });
@@ -980,6 +984,7 @@ test.describe("Initiatives holds still while it is in use", () => {
   });
 
   test("holds while its list is scrolled a little from the top", async ({ page }) => {
+    await page.clock.install();
     await page.setViewportSize({ width: 1440, height: 900 });
     const first = evidenceBoard();
     const emit = await liveStream(page, first);
@@ -993,7 +998,8 @@ test.describe("Initiatives holds still while it is in use", () => {
     await body.evaluate((el) => {
       el.scrollTop = 6;
     });
-    await page.waitForTimeout(6500);
+    await frames(page);
+    await page.clock.runFor(6500);
     await emit({ ...first, rev: 2, tree: [...(first.tree as Tree), ledger] });
     const news = page.getByRole("button", { name: "Show 1 new in Initiatives" });
     await expect(news).toBeVisible();
