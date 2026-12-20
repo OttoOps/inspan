@@ -86,7 +86,8 @@ async fn initialize_list_and_call_over_http() {
         "T3 Code's tools (threads, projects, PRs, issues, schedules) and the configured MCP servers in two tools: \
          `search` the API catalog with code, then `execute` code against it. \
          When a task takes more than one T3 call, chain them in one `execute` and return only what you need, \
-         instead of separate `mcp__t3-code__*` calls; background waits, delegate_task and previews stay direct."
+         instead of separate `mcp__t3-code__*` calls; background waits, delegate_task and previews stay direct. \
+         For one-time process approvals or a branch push the App cannot make, search for `wf.exception` to ask the owner on the board."
     );
 
     let r = s.rpc(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}), None).await;

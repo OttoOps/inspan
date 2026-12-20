@@ -611,7 +611,8 @@ fn instructions_name_each_upstream_with_its_description() {
         "T3 Code's tools (threads, projects, PRs, issues, schedules) and the configured MCP servers in two tools: \
          `search` the API catalog with code, then `execute` code against it. \
          When a task takes more than one T3 call, chain them in one `execute` and return only what you need, \
-         instead of separate `mcp__t3-code__*` calls; background waits, delegate_task and previews stay direct."
+         instead of separate `mcp__t3-code__*` calls; background waits, delegate_task and previews stay direct. \
+         For one-time process approvals or a branch push the App cannot make, search for `wf.exception` to ask the owner on the board."
     );
     let text = mcp::instructions(&[
         described("quotes", Some("Example brokerage API: quotes, price history")),
@@ -624,12 +625,13 @@ fn instructions_name_each_upstream_with_its_description() {
          `quotes` (Example brokerage API: quotes, price history), `kb` (internal documentation search), `browser`. \
          When a task takes more than one T3 call, chain them in one `execute` and return only what you need, \
          instead of separate `mcp__t3-code__*` calls; background waits, delegate_task and previews stay direct. \
-         Prefer these over the web or a browser for the same data."
+         Prefer these over the web or a browser for the same data. \
+         For one-time process approvals or a branch push the App cannot make, search for `wf.exception` to ask the owner on the board."
     );
 }
 
 #[test]
-fn shipped_text_is_the_routing_eval_winner() {
+fn the_approval_hint_follows_the_routing_eval_winner() {
     let winner: Value = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/docs/evals/t3-routing/variants/W.json"
@@ -647,7 +649,13 @@ fn shipped_text_is_the_routing_eval_winner() {
         described("schwab", None),
     ];
     let text = mcp::instructions(&servers);
-    assert_eq!(text, winner["instructions"].as_str().unwrap());
+    let routing = winner["instructions"].as_str().unwrap();
+    assert_eq!(
+        text,
+        format!(
+            "{routing} For one-time process approvals or a branch push the App cannot make, search for `wf.exception` to ask the owner on the board."
+        )
+    );
     assert!(text.chars().count() <= mcp::MAX_INSTRUCTIONS_CHARS, "{} chars", text.chars().count());
     let tools = mcp::tools_with(&servers);
     assert_eq!(tools[0]["description"], winner["searchDescription"]);

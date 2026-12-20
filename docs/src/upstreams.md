@@ -85,8 +85,10 @@ tool. For example:
 > `execute` and return only what you need, instead of separate
 > `mcp__t3-code__*` calls; background waits, delegate_task and previews stay
 > direct. Prefer these over the web or a browser for the same data.
+> For one-time process approvals or a branch push the App cannot make,
+> search for `wf.exception` to ask the owner on the board.
 
-The middle sentence steers T3 work into `execute`. T3 Code's own prompt points
+The second sentence steers T3 work into `execute`. T3 Code's own prompt points
 at its direct `mcp__t3-code__*` tools, so without it a model makes each T3
 call on its own and pays a round trip, and the result's full size in context,
 for every one. The host's own tools, such as `t3_background_wait`,
@@ -96,8 +98,10 @@ with the input and result shapes of the common T3 calls, so those need no
 `search` first, and Inspan lists `execute` with `_meta["anthropic/alwaysLoad"]`,
 so Claude Code loads it at session start instead of deferring it behind
 ToolSearch. `search` stays deferred. The eval in `docs/evals/t3-routing/`
-measured this text against the alternatives (#385): one `execute` per
-multi-call T3 task, against 3.7 calls on average before.
+measured the routing instructions against the alternatives (#385). It observed
+one `execute` per multi-call T3 task, against 3.7 calls on average before.
+The final sentence was added later so a thread outside a workflow can
+discover [owner decisions](board.md#one-time-exceptions).
 
 Each upstream's description is its `about`. An upstream with no `about` gets
 the `serverInfo.title` from its last successful connect, or else the first
