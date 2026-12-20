@@ -45,6 +45,8 @@ export interface LayoutStore {
   apply(id: string): void;
   reset(): void;
   resettable: boolean;
+  loadError: string | null;
+  reload(): void;
   savePreset(name: string): Promise<string | null>;
   toggle(id: string): void;
   error: string | null;
@@ -84,6 +86,7 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
   const store = useBoardStore();
   const queue = saveQueueFor(store.layoutClient);
   const data = useBoard((s) => s.layouts.data);
+  const loadFailure = useBoard((s) => (s.layouts.data === null && !s.layouts.loading ? s.layouts.error : null));
   const ids = useMemo(() => panes.map((p) => p.id), [panes]);
   const baseIds = useMemo(() => base.map((p) => p.id), [base]);
   const api = useRef<DockviewApi | null>(null);
@@ -373,6 +376,8 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
     apply: choose,
     reset: () => choose(activeRef.current, true),
     resettable: data !== null,
+    loadError: loadFailure === null ? null : message(loadFailure),
+    reload: () => void store.refreshLayouts(),
     savePreset,
     toggle,
     error,
