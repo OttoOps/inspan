@@ -109,8 +109,12 @@ jobs:
           echo "RUSTFLAGS=-C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --locked --features test-sentinels --test all sentinel_acceptance
-      - name: Compile the nightly chaos target
-        run: CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo check --manifest-path fuzz/Cargo.toml --bin decode_ops
+      - name: Type-check the chaos harness and verify its dependencies on stable
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+        run: |
+          cargo check --manifest-path fuzz/Cargo.toml --bin decode_ops
+          python3 .github/scripts/check_fuzz_lock.py
 
   bundle:
     name: bundle

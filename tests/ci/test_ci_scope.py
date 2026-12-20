@@ -149,6 +149,26 @@ class TestScope(unittest.TestCase):
         self.commit()
         self.assertEqual(self.scope(), (True, True, LINUX))
 
+    def test_only_the_local_release_version_may_drift_in_the_fuzz_lock(self) -> None:
+        def check(local: str, dep: str) -> int:
+            self.write(
+                "fuzz/Cargo.lock",
+                f'[[package]]\nname = "inspan"\nversion = "{local}"\n'
+                f'[[package]]\nname = "arbitrary"\nversion = "{dep}"\n',
+            )
+            return subprocess.run(
+                [sys.executable, SCOPE.with_name("check_fuzz_lock.py")],
+                cwd=self.repo,
+                capture_output=True,
+                check=False,
+            ).returncode
+
+        self.assertNotEqual(check("0.9.0", "1.0.0"), 0)
+        self.commit()
+        self.assertEqual(check("0.9.0", "1.0.0"), 0)
+        self.assertEqual(check("1.0.0", "1.0.0"), 0)
+        self.assertNotEqual(check("1.0.0", "1.1.0"), 0)
+
     def test_a_stale_event_base_does_not_count_other_merged_changes(self) -> None:
         old = self.base
         self.write("web/elsewhere.ts")
