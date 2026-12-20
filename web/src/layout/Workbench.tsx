@@ -7,7 +7,7 @@ import {
   type IDockviewPanelProps,
 } from "dockview-react";
 import { createPortal } from "react-dom";
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FunctionComponent, type RefObject } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FunctionComponent, type RefObject } from "react";
 import { GLANCE_PRESET, type Bucket } from "../api/layouts";
 import { modalOpen, singleKey, typingInto } from "../shell/keys";
 import type { PrefStorage } from "../theme/prefs";
@@ -323,6 +323,13 @@ function DockBench({ panes: base, dock: docks = NO_DOCK, presets, sidebar, bucke
   const glanceSelected = layout.active === GLANCE_PRESET;
   const beforeGlance = layout.beforeGlance;
   const glance = glanceSelected && !needsMaximized;
+  const glanceButton = useRef<HTMLButtonElement>(null);
+  const [retry, setRetry] = useState<HTMLButtonElement | null>(null);
+  useLayoutEffect(() => {
+    if (!retry || (!layout.loadError && !layout.resettable)) return;
+    if (layout.resettable && document.activeElement === retry) glanceButton.current?.focus();
+    setRetry(null);
+  }, [retry, layout.loadError, layout.resettable]);
   const prior = useRef<{ max: string | null; front: string | null; folded: FoldState | null } | null>(null);
   const applying = useRef(false);
 
@@ -527,6 +534,7 @@ function DockBench({ panes: base, dock: docks = NO_DOCK, presets, sidebar, bucke
         <PaneNavContext.Provider value={revealHere}>
           {glanceSlot && beforeGlance ? createPortal(
             <button
+              ref={glanceButton}
               type="button"
               className="glance-toggle"
               aria-pressed={glanceSelected}
@@ -542,10 +550,19 @@ function DockBench({ panes: base, dock: docks = NO_DOCK, presets, sidebar, bucke
             {sidebar ? <Sidebar panes={base} docked={extra} rail={rail} onToggle={toggleRail} /> : null}
             <div className="bench-main">
               {editing ? <EditBar panes={base} dock={extra} layout={layout} onDone={() => onEditingChange(false)} /> : null}
-              {!editing && glanceSlot && layout.loadError ? (
+              {!editing && glanceSlot && (layout.loadError || retry) ? (
                 <div className="layout-problem" role="alert">
-                  Glance needs your saved layouts. {layout.loadError}{" "}
-                  <button type="button" className="edit-btn" onClick={layout.reload}>
+                  {layout.loadError ? `Glance needs your saved layouts. ${layout.loadError}` : "Loading saved layouts…"}{" "}
+                  <button
+                    type="button"
+                    className="edit-btn"
+                    aria-disabled={!!retry}
+                    onClick={(event) => {
+                      if (retry) return;
+                      setRetry(event.currentTarget);
+                      layout.reload();
+                    }}
+                  >
                     Try again
                   </button>
                 </div>
