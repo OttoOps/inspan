@@ -2185,6 +2185,7 @@ test("keeps a done notice whole when a phone turns from landscape to portrait wi
   const landscape = await toast.boundingBox();
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 844 });
+    await noticeFrames(page);
     await expect(toast.getByRole("button", { name: "Dismiss this notice" })).toBeInViewport({ ratio: 1 });
     expect(await page.locator(".done-dock").evaluate((el) => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
     const [note, box] = await Promise.all([toast.boundingBox(), next.boundingBox()]);
