@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { ThemeNotice, useThemeNotice } from "./ThemeNotice";
 import { isApiError } from "../api/errors";
 import type { OpenVsxInstall } from "../api/generated/OpenVsxInstall";
 import type { ActiveTheme } from "../api/generated/ActiveTheme";
@@ -10,7 +11,7 @@ import { revealGroup, SectionLinks } from "../settings/SectionLinks";
 import { SectionSummary } from "../settings/SectionSummary";
 import { downloadFile, editTarget, exportText, seedFile } from "./editor";
 import { installSources, keepBoth, nextName, openVsxError, prepare, problemLine, savedPalette, type Palette } from "./import/flow";
-import { errorText, restorable, type Notice, type ThemeLibrary, type Undo } from "./library";
+import { errorText, restorable, type ThemeLibrary, type Undo } from "./library";
 import { createPainter, type ThemePainter } from "./paint";
 import { splitExtension } from "./pack";
 import {
@@ -46,6 +47,12 @@ import "./list.css";
 
 const MODE_WORD: Record<Mode, string> = { light: "Light", dark: "Dark" };
 
+function savedLabel(mine: readonly ThemeEntry[]) {
+  if (!mine.length) return "None saved";
+  if (mine.length === 1) return `1 saved · ${mine[0]!.name}`;
+  return `${mine.length} saved`;
+}
+
 function packCurrentWord(active: ActiveTheme, group: PackGroup): string {
   const held = packModes(active, group).map((m) => [m, heldVariant(active, group, m)!.name] as const);
   if (held.length === MODES.length && held[0]![1] === held[1]![1]) return `Current: ${held[0]![1]}`;
@@ -57,10 +64,6 @@ const paletteWord = (n: number) => (n === 1 ? "1 palette saved" : `${n} palettes
 const packName = (group: PackGroup) => `${group.label} ${group.version}`;
 
 const conflict = (e: unknown) => isApiError(e) && e.status === 412;
-
-interface Shown extends Notice {
-  seq: number;
-}
 
 type Fetched = { state: "loading" } | { state: "failed"; error: string } | { state: "ready"; installed: OpenVsxInstall };
 
@@ -89,7 +92,7 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
   const [target, setTarget] = useState<PickTarget>("both");
   const [editing, setEditing] = useState<Editing | null>(null);
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<Shown | null>(null);
+  const { notice, say, clear: clearNotice } = useThemeNotice(library);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
   const [fetched, setFetched] = useState<Readonly<Record<string, Fetched>>>({});
@@ -98,7 +101,6 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
   const editorBusy = useRef(false);
   const editingNow = useRef<Editing | null>(null);
   editingNow.current = editing;
-  const seq = useRef(0);
   const back = useRef<string | null>(null);
   const deleteBack = useRef<string | null>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -161,11 +163,6 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
     row?.querySelector<HTMLElement>(confirming ? ".tl-keep" : ".tl-delete")?.focus();
   }, [confirming]);
 
-  const say = useCallback((n: Notice) => {
-    seq.current += 1;
-    setNotice({ ...n, seq: seq.current });
-  }, []);
-
   const entries = themeEntries(skin, stored ?? []);
   const pending = useMemo(() => {
     const themes = stored ?? [];
@@ -184,11 +181,11 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
 
   const applyTo = target === "both" ? "" : ` to ${MODE_WORD[target]}`;
   const previewOf = (entry: ThemeEntry) => entry.theme[target === "both" && entry.file ? entry.file.appearance : mode];
-  const apply = async (entry: ThemeEntry, as: PickTarget = target) => {
+  const apply = async (entry: ThemeEntry, as: PickTarget = target, row = entry.key) => {
     if (busy) return;
     setBusy(true);
     try {
-      say(await library.apply(entry, as, painter, dark, currentKey(active, targetMode(as, dark) === "dark")));
+      say(await library.apply(entry, as, painter, dark, currentKey(active, targetMode(as, dark) === "dark")), row);
     } finally {
       setBusy(false);
     }
@@ -198,7 +195,7 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
     if (busy) return;
     setBusy(true);
     try {
-      say(await library.undo(action, painter, dark));
+      say(await library.undo(action, painter, dark), notice?.row);
     } finally {
       setBusy(false);
     }
@@ -236,7 +233,7 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
 
   const edit = (entry: ThemeEntry) => {
     back.current = entry.key;
-    setNotice(null);
+    clearNotice();
     setEditing({
       target: editTarget(entry, mode),
       mode,
@@ -443,12 +440,13 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
               aria-label={v.name}
               aria-pressed={v.key === pressed?.key}
               aria-disabled={busy || undefined}
-              onClick={() => (busy || isApplied(active, v.key, as) ? undefined : void apply(v, as))}
+              onClick={() => (busy || isApplied(active, v.key, as) ? undefined : void apply(v, as, group.key))}
             >
               {short[i]}
             </button>
           ))}
         </span>
+        {feedback(group.key)}
         {expanded ? (
           <div id={subId} className="tl-sub">
             <ul className="tl-list" aria-label={`Saved palettes of ${packName(group)}`}>
@@ -464,7 +462,7 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
   const row = (entry: ThemeEntry, group?: string) => {
     const own = entry.group === "library";
     return (
-      <ThemeRow key={entry.key} entry={entry} active={active} target={target} group={group}>
+      <ThemeRow key={entry.key} entry={entry} active={active} target={target} group={group} feedback={feedback(entry.key)}>
         <span className="tl-acts">
           <button type="button" className="pbtn" aria-label={applyTo ? `Apply${applyTo}, ${entry.name}` : `Apply ${entry.name}`} disabled={busy || isApplied(active, entry.key, target)} onClick={() => void apply(entry)}>
             Apply{applyTo}
@@ -505,6 +503,7 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
   const mine = entries.filter((e) => e.group === "library");
   const listed = groupPacks(mine);
   const builtins = entries.filter((e) => e.group !== "library");
+  const feedback = (row?: string) => notice && notice.row === row && <ThemeNotice notice={notice} busy={busy} onUndo={undo} />;
   const mineHead = `${uid}-mine`;
   const baseEntry = entries.find((e) => e.key === currentKey(active, mode === "dark")) ?? entries[0]!;
   const listBase = (): ChatBase | null => (stored === null ? null : { basedOn: baseEntry.id, file: baseEntry.file ?? seedFile(baseEntry.baseName, baseEntry.theme, mode) });
@@ -526,8 +525,7 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
       />
     ) : null;
   const builtinHead = `${uid}-builtin`;
-  const saved = loadError ? "Could not load · Retry" : stored === null ? "Loading…" : mine.length === 0 ? "None saved" :
-    mine.length === 1 ? `1 saved · ${mine[0]!.name}` : `${mine.length} saved`;
+  const saved = loadError ? "Could not load · Retry" : stored === null ? "Loading…" : savedLabel(mine);
   const scope = target === "both" ? "both modes" : `${target} mode`;
   const chatLabel = chatSession ? "Continue your session" : `Ask an agent to adjust ${baseEntry.name}`;
 
@@ -580,16 +578,7 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
             <Segmented legend="Apply to" describedBy={uid + "-scope"} options={TARGET_OPTIONS} value={target} onChange={setTarget} />
           </div>
         </div>
-        {notice ? (
-          <div className={`ti-status${notice.fail ? " is-fail" : ""}`} role={notice.fail ? "alert" : "status"}>
-            <span key={notice.seq}>{notice.text}</span>
-            {notice.undo ? (
-              <button type="button" className="pbtn" disabled={busy} onClick={() => notice.undo && void undo(notice.undo)}>
-                Undo
-              </button>
-            ) : null}
-          </div>
-        ) : null}
+        {feedback()}
         <div className="tl-tasks">
           <details className="tl-saved conf-inset conf-fold">
             <SectionSummary id={mineHead} title="Your themes">{saved}</SectionSummary>
