@@ -11,6 +11,7 @@ import { modalOpen } from "../shell/keys";
 import { stubShowModal } from "../test/dialog";
 import { boardState, card, flowView, newIssue, splitPlan } from "../test/fixtures";
 import { flowWith, minsAgo, mountPane, node, NOW, pr, rollup, ticket, worker } from "../test/tickets";
+import { queuedFlow } from "../test/queued";
 import { ComposerProvider, useComposer } from "../launch/ComposerProvider";
 import { VoiceProvider } from "../voice/Voice";
 import { InspectorDrawer } from "./InspectorDrawer";
@@ -370,11 +371,22 @@ describe("Inspector drawer", () => {
       expect(live).toHaveTextContent(`widgets#${by === 12 ? 15 : 12}`);
     });
 
+    it("opens an initiative with queued work and no ticket on its progress and backlog", async () => {
+      const { user } = await mount({ flow: true, tree: [ticket(12, { status: "running" })] }, { flow: queuedFlow() });
+      await user.click(screen.getByRole("button", { name: "Inspect Billing" }));
+      const d = drawer();
+      expect(within(d).getByRole("heading", { level: 2 })).toHaveTextContent("Billing");
+      expect(within(d).getByRole("region", { name: "Progress" })).toHaveTextContent("2 open · 2 ready");
+      expect(within(d).getByRole("region", { name: "Backlog and done" })).toHaveTextContent("Ready (2): widgets#30, widgets#31");
+      expect(within(d).getByRole("button", { name: "Inspect widgets#30: Invoice export" })).toBeInTheDocument();
+      expect(within(d).queryByRole("region", { name: /Open tickets/ })).toBeNull();
+    });
+
     it("keeps the board-wide Needs you button working after the inspected initiative leaves", async () => {
       const other = ticket(20, { status: "running" });
       const tree = [ticket(12, { status: "running" }), other];
       const cards = [card({ id: "c9", ticket: "th-20", label: "widgets#20", text: "Merge #90?" })];
-      const f = flowWith([rollup("run-1")], [node(12, "run-1")]);
+      const f = flowWith([rollup("run-1", { progress: { ...rollup("x").progress, ready: 0, graphReady: [] } })], [node(12, "run-1")]);
       const { user, emit } = await mount({ flow: true, tree, cards }, { flow: f });
       await user.click(screen.getByRole("button", { name: "Inspect Initiative run-1" }));
       await emit(boardState({ flow: true, tree: [other], cards, rev: 2 }));

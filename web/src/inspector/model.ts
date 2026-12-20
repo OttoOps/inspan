@@ -76,7 +76,7 @@ export const graphNode = (c: Ctx, id: string | null | undefined): GraphNode | nu
 
 export function find(t: InspectTarget, c: Ctx): Hit | null {
   if (t.kind === "init") {
-    const g = c.d.groups.find((x) => x.id === t.key);
+    const g = c.d.groups.find((x) => x.id === t.key) ?? c.d.ticketless.find((x) => x.id === t.key);
     return g ? { kind: "init", g } : null;
   }
   if (t.kind === "issue") {
@@ -106,7 +106,7 @@ export function graphTarget(n: GraphNode, c: Ctx): InspectTarget {
 }
 
 export function goneSaid(t: InspectTarget): string {
-  if (t.kind === "init") return "This initiative has no open tickets now.";
+  if (t.kind === "init") return "This initiative has no open tickets or queued work now.";
   if (t.kind === "issue") return "This issue is no longer in the graph.";
   if (t.kind === "new") return "This issue is no longer in Triage.";
   if (t.kind === "card") return `Card ${t.key} was resolved.`;
@@ -705,7 +705,7 @@ export function hitGroup(h: Hit, c: Ctx): TicketGroup | null {
   const g = th ? c.d.groups.find((x) => x.rows.some((r) => r.t.thread === th)) : undefined;
   if (g) return g;
   const n = nodeOfHit(h, c);
-  return (n?.initiativeId && c.d.groups.find((x) => x.id === n.initiativeId)) || null;
+  return (n?.initiativeId && (c.d.groups.find((x) => x.id === n.initiativeId) ?? c.d.ticketless.find((x) => x.id === n.initiativeId))) || null;
 }
 
 export function hitLabel(h: Hit): string {

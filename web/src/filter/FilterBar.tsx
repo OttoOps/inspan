@@ -348,7 +348,7 @@ export function useBoardMiss(): BoardMiss | null {
     const q = filter.q.trim();
     if (!f.on || !view) return null;
     const { board, d } = view;
-    if (board.cards.some(f.card) || d.open.some(f.ticket) || d.groups.some(f.group) || prRows(d.tickets, board.cards, loosePrs(board.loosePrs)).some(f.pr)) return null;
+    if (board.cards.some(f.card) || d.open.some(f.ticket) || d.groups.some(f.group) || d.ticketless.some(f.group) || prRows(d.tickets, board.cards, loosePrs(board.loosePrs)).some(f.pr)) return null;
     if (board.newIssues.some(f.newIssue) || board.dismissedIssues.some(f.newIssue)) return null;
     if (flowRowsOf(board.flow ? flow : null).some((r) => f.flowIssue(r.i, r.phase))) return null;
     if (feedOf(board).some(f.feed) || settledItems(board, "").some(f.settled)) return null;

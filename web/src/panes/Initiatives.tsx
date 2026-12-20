@@ -56,7 +56,7 @@ function useInitRows(now: number): InitView | null {
     const asOf = offline === null ? null : read;
     const place = placerOf(d, fx);
     if (!filter.on) return { rows: all, all, inv, asOf, t3Down, filter, place };
-    const groups = new Map(d.groups.map((g) => [g.id, g]));
+    const groups = new Map([...d.groups, ...d.ticketless].map((g) => [g.id, g]));
     const hit = (id: string) => {
       const g = groups.get(id);
       return !!g && filter.group(g);
@@ -354,7 +354,7 @@ function GlanceLine({ x, inspected, onInspect, jump, links }: { x: GlanceRow; in
   );
 }
 
-function Row({ x, inspected, onInspect, jump }: { x: InitRow; inspected: boolean; onInspect: OnInspect; jump: Jump }) {
+function Row({ x, inspected, onInspect, jump }: { x: GlanceRow; inspected: boolean; onInspect: OnInspect; jump: Jump }) {
   const { progress: p } = x;
   const asks = x.asks;
   const prog = p.lead + (p.rest ? ` · ${p.rest}` : "");
@@ -399,6 +399,7 @@ function Row({ x, inspected, onInspect, jump }: { x: InitRow; inspected: boolean
           <AskLink key={a.card.id} card={a.card} target={a.nth ? `${a.target} (${a.nth})` : a.target} text={`${a.target} ${askWord(a.card)}${a.nth ? ` ${a.nth}` : ""}`} className="ini-ask" jump={jump} />
         ))}
         {x.asks.length > ASKS_SHOWN ? <span className="ini-ask-more num">+{x.asks.length - ASKS_SHOWN} in Needs you</span> : null}
+        {x.queued !== null && x.launch ? <span className="ini-launch">{x.launch}</span> : null}
         {x.aside.text ? (
           <span className={`ini-att${x.aside.tone ? ` ${x.aside.tone}` : ""}`} title={x.aside.text}>
             {x.aside.text}
