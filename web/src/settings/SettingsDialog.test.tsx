@@ -601,14 +601,30 @@ describe("SettingsDialog navigation", () => {
     expect(screen.getByText(/Flow can use 2 of 6 tickets/)).toBeVisible();
     expect(screen.getByText("6 tickets total · 6 slots · Follows cap")).toBeVisible();
     await user.click(screen.getByText("Ticket cap & execution slots"));
+    expect(screen.getByText(/Set between 2 and 6 slots/)).toBeVisible();
     await user.type(screen.getByLabelText("Execution slots"), "4");
     expect(screen.getByText("6 tickets total · 4 slots")).toBeVisible();
+    await user.clear(max);
+    await user.type(max, "6");
+    expect(screen.getByText(/Both limits match. Use 6 slots/)).toBeVisible();
     await user.click(mode.getByRole("radio", { name: "Ask first" }));
     expect(screen.getByText(/Confirm individual issues first/)).toBeVisible();
     await user.click(mode.getByRole("radio", { name: "Off" }));
-    expect(screen.getByText(/Keep the queue visible/)).toBeVisible();
+    expect(screen.getByText(/Keep the queue visible/)).toHaveTextContent("including those in runs");
     await user.clear(max);
     expect(screen.getByText(/The queue is off/)).toBeVisible();
+    expect(saveSettings).not.toHaveBeenCalled();
+  });
+
+  it("points a search for stopping nudges to the per-thread option", async () => {
+    const user = userEvent.setup();
+    const { saveSettings } = renderDialog();
+    await openDialog(user);
+    await loaded();
+    await user.type(screen.getByRole("combobox", { name: "Search settings" }), "stop nudges{Enter}");
+    expect(screen.getByLabelText("Nudge after")).toHaveFocus();
+    await user.click(screen.getByText("Can I pause nudges?"));
+    expect(screen.getByText(/choose a snooze time/)).toHaveTextContent("at least one minute");
     expect(saveSettings).not.toHaveBeenCalled();
   });
 

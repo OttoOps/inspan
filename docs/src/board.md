@@ -2057,9 +2057,14 @@ and effort between the pool and its members.
 and [execution slots](config.md#execution-slots) as you edit. A blank slot
 limit follows the ticket cap. **Ask first** and **Automatic** require a
 **Flow ticket limit**. Manual launches count toward the total ticket cap.
-Open **Ticket cap & execution slots** to adjust both limits. **Off** keeps
-the queue visible without launching issues. To turn the queue off too, choose
+Open **Ticket cap & execution slots** to see the valid slot range and
+adjust both limits. **Off** keeps the queue visible and stops new launches
+from Flow, including those in runs. To turn the queue off too, choose
 **Off** and clear **Flow ticket limit**. The graph still works.
+
+Under **Messages & nudges**, **Nudge after** sets the default idle interval
+in minutes. The minimum is one minute. To pause nudges and escalations for
+one thread, [snooze its open card](#snoozing-a-card) from the **More** menu.
 
 **Repositories** shows whether Flow discovers repositories or uses an
 explicit list. **Label & milestone filters** narrows which issues can enter
