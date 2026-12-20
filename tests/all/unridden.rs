@@ -600,6 +600,7 @@ async fn a_failed_runtime_upgrade_keeps_the_runtime_that_worked() {
         p.driver = Some((590, 1));
         p.compute = Some((8, 9));
     });
+    *f.host.gpus.lock().unwrap() = Some(vec![gpu(0, (8, 9))]);
     let status = f.manager.status().await;
     assert!(status.runtime.is_some() && status.builds_runtime, "a new worker flavor rebuilds the runtime: {status:?}");
     let job = f.install("small").await;
@@ -1052,8 +1053,10 @@ async fn a_gpu_the_cuda_workers_were_not_built_for_gets_the_cpu_worker() {
         p.driver = Some((590, 1));
         p.compute = Some((7, 5));
     });
+    *f.host.gpus.lock().unwrap() = Some(vec![gpu(0, (7, 5))]);
     assert_eq!(f.manager.status().await.flavor, Some(Flavor::Cpu));
     f.host.set(|p| p.compute = Some((8, 9)));
+    *f.host.gpus.lock().unwrap() = Some(vec![gpu(0, (8, 9))]);
     assert_eq!(f.manager.status().await.flavor, Some(Flavor::Cuda13));
 }
 
@@ -1609,15 +1612,86 @@ fn gpu(index: u32, compute: (u32, u32)) -> inspan::unridden_run::Gpu {
 }
 
 #[cfg(unix)]
+async fn mixed_gpus(device: &str) -> Fixture {
+    let f = Fixture::quanted(on_device(device)).await;
+    f.host.set(|p| {
+        p.driver = Some((570, 1));
+        p.compute = Some((7, 5));
+    });
+    *f.host.gpus.lock().unwrap() = Some(vec![gpu(0, (7, 5)), gpu(1, (12, 0))]);
+    f
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn activation_without_a_current_runtime_uses_the_selected_gpu() {
+    let f = mixed_gpus("GPU-1").await;
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    assert_eq!(f.install("duo").await.stage, JobStage::Done);
+    let mut rec = f.record();
+    rec["runtime"]["version"] = json!("0.5.0");
+    std::fs::write(f.root().join("install.json"), serde_json::to_vec(&rec).unwrap()).unwrap();
+    let status = f.manager.status().await;
+    assert!(status.runtime.is_none() && status.builds_runtime);
+    assert!(duo(&status).quants.iter().any(|q| q.installed && q.runs && q.id == NVFP4));
+    assert_eq!(f.manager.activate("duo").await.unwrap().active.as_deref(), Some("duo"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn auto_cannot_activate_on_an_unusable_installed_cuda_worker() {
+    let f = mixed_gpus("1").await;
+    assert_eq!(f.install("duo").await.stage, JobStage::Done);
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    let before = f.record();
+    set_device(&f, "auto").await;
+    for gpus in [Some(vec![gpu(0, (7, 5)), gpu(1, (12, 0))]), None] {
+        *f.host.gpus.lock().unwrap() = gpus;
+        let status = f.manager.status().await;
+        assert_eq!(status.runtime.unwrap().flavor, Flavor::Cuda12);
+        assert!(status.builds_runtime && status.flavor == Some(Flavor::Cpu));
+        let small = status.models.iter().find(|m| m.id == "small").unwrap();
+        assert!(small.installed && !small.quants.iter().any(|q| q.runs));
+        assert!(matches!(f.manager.activate("small").await, Err(Refused::Unsupported(_))));
+        assert_eq!(f.record(), before);
+    }
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    assert_eq!(f.manager.activate("small").await.unwrap().runtime.unwrap().flavor, Flavor::Cpu);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn activation_does_not_publish_a_choice_checked_on_a_previous_device() {
+    let f = mixed_gpus("GPU-1").await;
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    assert_eq!(f.install("duo").await.stage, JobStage::Done);
+    let before = f.record();
+    let (started, finish) = f.host.hold_gpus();
+    let switch = async {
+        started.await.unwrap();
+        set_device(&f, "cpu").await;
+        finish.send(()).unwrap();
+    };
+    let (result, ()) = tokio::join!(f.manager.activate("duo"), switch);
+    assert!(matches!(result, Err(Refused::Unsupported(why)) if why.contains("device changed")));
+    assert_eq!(f.record(), before);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn auto_chooses_an_actual_cpu_bundle_if_cuda_discovery_fails() {
+    let f = Fixture::quanted(Config::default()).await;
+    f.host.set(blackwell);
+    assert_eq!(f.manager.status().await.flavor, Some(Flavor::Cpu));
+    assert_eq!(f.install("duo").await.stage, JobStage::Done);
+    assert_eq!(f.manager.installed().unwrap().flavor, Flavor::Cpu);
+}
+
+#[cfg(unix)]
 #[tokio::test]
 async fn selected_blackwell_drives_both_the_worker_and_the_quant() {
     for device in ["1", "GPU-1"] {
-        let f = Fixture::quanted(on_device(device)).await;
-        f.host.set(|p| {
-            p.driver = Some((570, 1));
-            p.compute = Some((7, 5));
-        });
-        *f.host.gpus.lock().unwrap() = Some(vec![gpu(0, (7, 5)), gpu(1, (12, 0))]);
+        let f = mixed_gpus(device).await;
         let status = f.manager.status().await;
         assert_eq!(status.flavor, Some(Flavor::Cuda12), "{device}");
         assert_eq!(duo(&status).quant, NVFP4);

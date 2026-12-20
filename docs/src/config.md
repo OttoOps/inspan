@@ -1873,10 +1873,11 @@ worker for this machine. Unridden publishes its worker for two platforms, and
 inspan installs on either:
 
 - **Linux x86-64**, with glibc 2.39 or newer and OpenMP's `libgomp.so.1`.
-  Inspan picks the `cuda13` worker with NVIDIA driver 580.65 or newer,
-  `cuda12` with 525.60 or newer, and `cpu` otherwise, or when the GPU is one
-  the CUDA workers weren't built for (compute capability 8.0, 8.6, 8.9, 9.0
-  and 12.0 are). The largest worker is about 849 MB.
+  For a supported GPU, Inspan picks the `cuda13` worker with NVIDIA driver
+  580.65 or newer and `cuda12` with 525.60 or newer. The CUDA workers support
+  compute capabilities 8.0, 8.6, 8.9, 9.0 and 12.0. In `auto` mode an install
+  picks the CPU worker when the driver or first GPU is missing or unsupported.
+  The largest worker is about 849 MB.
 - **macOS on Apple Silicon** (`macos-arm64`), with macOS 14 or newer. Inspan
   picks the `metal` worker, about 5.6 MB, and the `aarch64-apple-darwin`
   build of `uv`. It runs no `nvidia-smi` and needs no OpenMP there. An Intel
@@ -1894,12 +1895,16 @@ compute capability 10.0 or newer under the CUDA worker. The pinned workers
 include 12.0 (RTX 50 series) and omit 10.0. A 10.0 device therefore gets the
 CPU worker in `auto` mode. Glimmer uses UD-Q4_K_XL there and with `device: "cpu"`.
 If you name a GPU by index or UUID and Inspan cannot use it, install and
-repair stop before replacing the runtime. Check the selected GPU or set
-`device` to `auto` or `cpu`. The Settings quant picker installs another quant the device runs, and an installed
-quant stays when you install the model again. Inspan refuses a quant the device
+repair stop before replacing the runtime. If you switch an installed CUDA
+worker back to `auto`, the first GPU must be usable. Otherwise, select a
+supported GPU, choose `cpu` with a compatible quant, or repair the runtime
+to install a CPU worker. The Settings quant picker lets you install another
+compatible quant. Reinstalling keeps the current quant if the device can run it. Inspan refuses a quant the device
 can't run before it downloads anything, again before the new files replace the
 installed quant, when you make the model active, and when it starts the worker.
-The last two checks use the device of the installed worker.
+Activation checks the installed worker when it is current. If the runtime
+needs repair, activation checks the worker the installer would select for
+the configured device. Startup always checks the installed worker.
 [ADR 0086](https://github.com/OttoOps/inspan/blob/main/docs/adr/0086-select-an-unridden-quant-by-the-workers-hardware.md)
 records how inspan picks a quant. Both Gemma models use UD-Q4_K_XL.
 
@@ -2104,7 +2109,7 @@ the worker's next start:
 | Key | Default | Does |
 |---|---|---|
 | `preparedActivity` | `false` | Opt into the rubric-first activity prompt on a linked Rust build with a compatible Glimmer worker. See [Prepared activity](#prepared-activity). |
-| `device` | `auto` | Where the worker runs. `auto` uses the first GPU `nvidia-smi` lists, which is the one the install picked the worker's flavor for, the Apple GPU for the `metal` worker, or the CPU for the `cpu` worker. On Linux, a GPU index as `nvidia-smi` lists it, such as `"1"`, or a GPU UUID picks another GPU, and inspan refuses to start on a GPU the installed worker wasn't built for. Those two forms name NVIDIA GPUs, so on a Mac inspan refuses to start with them and says to use `auto` or `cpu`. `cpu` runs the model on the CPU, slowly. Inspan passes the chosen NVIDIA GPU to the worker by its UUID in `CUDA_VISIBLE_DEVICES`, because `nvidia-smi`'s index and CUDA's device number can differ. |
+| `device` | `auto` | Where the worker runs. `auto` uses the first GPU `nvidia-smi` lists for a CUDA worker, the Apple GPU for the `metal` worker, or the CPU for the `cpu` worker. On Linux, a GPU index as `nvidia-smi` lists it, such as `"1"`, or a GPU UUID picks another GPU, and inspan refuses to start on a GPU the installed worker wasn't built for. Those two forms name NVIDIA GPUs, so on a Mac inspan refuses to start with them and says to use `auto` or `cpu`. `cpu` runs the model on the CPU, slowly. Inspan passes the chosen NVIDIA GPU to the worker by its UUID in `CUDA_VISIBLE_DEVICES`, because `nvidia-smi`'s index and CUDA's device number can differ. |
 | `launcher` | `[]` | Words put in front of the worker's command, such as a wrapper that queues GPU jobs on a shared machine: `["gpu-queue", "run", "--"]`. Inspan stops the wrapper and everything it starts together. |
 | `contextTokens` | Unridden's 2048 | The model's context, 256 to 131072 tokens. A longer one fits a longer state and uses more memory. |
 | `threads` | Unridden's 8 | CPU threads, 1 to 256. |
