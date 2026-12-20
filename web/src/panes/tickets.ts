@@ -1,3 +1,4 @@
+import { cardThread } from "../api/board";
 import type { GraphNode } from "../api/generated/GraphNode";
 import type { InitiativeRollup } from "../api/generated/InitiativeRollup";
 import type { PlacedCard } from "../api/generated/PlacedCard";
@@ -193,14 +194,20 @@ export function minsText(m: number): string {
   return m >= 60 ? `${Math.floor(m / 60)}h` : `${Math.max(0, m)}m`;
 }
 
-export function needsOf(cards: readonly PlacedCard[], fx: FlowIndex, tree: readonly JsonValue[]): Map<string, PlacedCard[]> {
+export function cardsByThread(cards: readonly PlacedCard[]): Map<string, PlacedCard[]> {
   const m = new Map<string, PlacedCard[]>();
   for (const c of cards) {
-    if (!c.ticket) continue;
-    const list = m.get(c.ticket) ?? [];
+    const thread = cardThread(c);
+    if (!thread) continue;
+    const list = m.get(thread) ?? [];
     list.push(c);
-    m.set(c.ticket, list);
+    m.set(thread, list);
   }
+  return m;
+}
+
+export function needsOf(cards: readonly PlacedCard[], fx: FlowIndex, tree: readonly JsonValue[]): Map<string, PlacedCard[]> {
+  const m = cardsByThread(cards);
   for (const [k, v] of m) m.set(k, sortCards(v, fx, tree));
   return m;
 }
@@ -382,14 +389,9 @@ export function dispatchOf(
   const attention = opts.attention ?? attentionOf(cards, opts.now, opts.held);
   const owed = attention.due;
   const needs = needsOf(owed, fx, tree);
-  const byTicket = (cs: readonly PlacedCard[]) => {
-    const m = new Map<string, PlacedCard[]>();
-    for (const c of cs) if (c.ticket) m.set(c.ticket, [...(m.get(c.ticket) ?? []), c]);
-    return m;
-  };
-  const waits = byTicket(attention.snoozed);
-  const pends = byTicket(attention.pending);
-  const opens = byTicket(attention.open);
+  const waits = cardsByThread(attention.snoozed);
+  const pends = cardsByThread(attention.pending);
+  const opens = cardsByThread(attention.open);
   const cardRank = new Map(sortCards(owed, fx, tree).map((c, i) => [c.id, i]));
   const every = tickets.filter((t) => !t.done);
   const keep = opts.keep;

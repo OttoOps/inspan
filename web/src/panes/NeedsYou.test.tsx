@@ -16,7 +16,7 @@ import type { LayoutClient } from "../api/layouts";
 import { BoardStoreProvider } from "../store/react";
 import { createBoardStore } from "../store/store";
 import { pr, ticket, worker } from "../test/tickets";
-import { boardLayouts, boardState, card, flowView, usageStats } from "../test/fixtures";
+import { boardLayouts, boardState, card, exceptionCard, flowView, usageStats } from "../test/fixtures";
 import { fakeEventSources } from "../test/fakeEventSource";
 import { FullProvider } from "./FullMessage";
 import { InspectProvider, type InspectTarget } from "./inspect";
@@ -189,18 +189,8 @@ describe("Needs you pane", () => {
     vi.useRealTimers();
   });
 
-  const exception = (overrides: Partial<PlacedCard> = {}) => card({
-    kind: "exception", ticket: null, label: "One-time exception", options: [], handle: null,
-    text: "Allow once? Run the smoke test early",
-    exception: {
-      thread: "loose", project: null, request: "one", expiresAt: "2026-12-01T11:30:00Z",
-      scope: { kind: "process", action: "Run the smoke test early", target: "staging at build 284", reason: "The deployment window closes soon." },
-    },
-    ...overrides,
-  });
-
   it.each(["approve", "deny"] as const)("requires review before an owner can %s one exception", async (decision) => {
-    const item = exception();
+    const item = exceptionCard("loose");
     const { api, user } = await mount(boardState({ cards: [item] }));
     expect(screen.queryByRole("button", { name: "Approve once" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Review exception" }));
@@ -216,7 +206,7 @@ describe("Needs you pane", () => {
     expect(api.answerCard).not.toHaveBeenCalled();
   });
 
-  const githubPush = () => exception({
+  const githubPush = () => exceptionCard("loose", {
     exception: {
       thread: "worker", project: "widgets", request: "push-1", expiresAt: "2026-12-01T11:30:00Z",
       scope: { kind: "githubPush", repo: "acme/widgets", branch: "ci/check-inputs", login: "owner", before: "new", head: "a".repeat(40), reason: "Workflow changes need your approval." },
@@ -268,7 +258,7 @@ describe("Needs you pane", () => {
   });
 
   it("keeps a refused exception open and never answers a replacement with the same short id", async () => {
-    const item = exception();
+    const item = exceptionCard("loose");
     const { api, user, emit } = await mount(boardState({ cards: [item] }), {
       api: { decideException: vi.fn(async () => { throw new ApiError("http", "Pair your browser first", 403); }) },
     });
@@ -276,7 +266,7 @@ describe("Needs you pane", () => {
     await user.click(screen.getByRole("button", { name: "Approve once" }));
     await tick(0);
     expect(within(screen.getByRole("dialog")).getByRole("alert")).toHaveTextContent("Pair your browser first");
-    await emit(boardState({ cards: [exception({ token: "new" })] }));
+    await emit(boardState({ cards: [exceptionCard("loose", { token: "new" })] }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(api.decideException).toHaveBeenCalledTimes(1);
     expect(api.answerCard).not.toHaveBeenCalled();

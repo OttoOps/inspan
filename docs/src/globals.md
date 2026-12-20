@@ -1369,7 +1369,7 @@ either kind while the run is active or paused. Issues outside every run keep `fl
   or `done`. An epic run also carries `epicNode`, the epic's GitHub node ID,
   when the run recorded one.
   `progress` counts a `running` member under `blocked` in place of `running`
-  while its ticket holds an open blocker or gate card, so `done`, `running`,
+  while its ticket has an open blocker, gate or exception, so `done`, `running`,
   `blocked`, `stalled`, `ready`, `waiting` and `skipped` add up to `total`.
   A member is `stalled` when it has no open ticket, its latest ticket closed
   with a `handoff` or `closed` message, and its issue is still open in the
@@ -1609,7 +1609,7 @@ Its `members` is empty, and `map` carries the run's Jira side:
 | Field | What it holds |
 | --- | --- |
 | `url`, `title` | The map's browse URL and summary. |
-| `watchers` | The open board tickets on the map itself, each `{ label, thread?, link?, status, blocked? }`. `status` is `running`, `waiting`, `idle`, `failed`, `gone` or `unknown` from its T3 thread, `paused` for a paused ticket, or `launching` before its thread exists, and `blocked` is `true` while the ticket holds an open blocker or gate card. |
+| `watchers` | The open board tickets on the map itself, each `{ label, thread?, link?, status, blocked? }`. `status` is `running`, `waiting`, `idle`, `failed`, `gone` or `unknown` from its T3 thread, `paused` for a paused ticket, or `launching` before its thread exists, and `blocked` is `true` while the ticket has an open blocker, gate or exception. |
 | `children` | The run's approved children in their approved order, then any other child of the map. Each has `site`, `key`, `url`, `title`, `status`, `reason`, `on`, which lists the keys it waits on, `why` and `ticket`, its board ticket in the `watchers` shape. |
 
 A child's `status` is one a GitHub member has. `reason` names why a `skipped`
@@ -1633,8 +1633,8 @@ names their runs. While a launch is under way, the map rows and the Flow
 queue both come from the plan that counts that launch. A `ready` child that
 changes the same files as a running child or one the next pick launches has
 `reason: "fileConflict"`. `progress` counts the children, and it counts a
-`running` child under `blocked` while its ticket holds an open blocker or
-gate card.
+`running` child under `blocked` while its ticket has an open blocker, gate
+or exception.
 
 The run list plans each child from the map's last read, by a refresh or a
 start, against the board as it is now. A child's ticket closing or a new gate

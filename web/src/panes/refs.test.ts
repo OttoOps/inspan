@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
-import { boardState, card, newIssue } from "../test/fixtures";
+import { boardState, card, exceptionCard, newIssue } from "../test/fixtures";
 import { pr, ticket, worker } from "../test/tickets";
 import { mdInline, mdPlain } from "./markdown";
 import { refIndex, resolveTok, tokSplit } from "./refs";
@@ -47,6 +47,12 @@ describe("board reference tokens", () => {
     for (const id of ["acme/widgets#12", "widgets#12", "WIDGETS#12"]) expect(resolveTok(ix, tok("ticket", id), LATER)).toMatchObject({ kind: "ticket", label: "widgets#12", mk: "need", cards: [{ id: "b7" }] });
     expect(resolveTok(ix, tok("ticket", "widgets#5"), LATER)).toMatchObject({ kind: "ticket", settled: true, mk: "done", word: "settled" });
     expect(resolveTok(ix, tok("ticket", "widgets#99"), LATER)).toBeNull();
+  });
+
+  it("shows an exception on the requesting ticket reference", () => {
+    const ask = exceptionCard("th-12");
+    const ix = refIndex({ ...board(), cards: [ask] });
+    expect(resolveTok(ix, tok("ticket", "widgets#12"), LATER)).toMatchObject({ kind: "ticket", mk: "need", cards: [ask] });
   });
 
   it("resolves a worker by its label and by the ticket's ref", () => {

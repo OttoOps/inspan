@@ -236,7 +236,7 @@ impl<'a> CardsOn<'a> {
                 Some(pick) => offers.push((c, renames.key(&pick.repo, pick.number))),
                 None => {
                     person += 1;
-                    match (c.ticket.as_deref(), c.label.as_deref()) {
+                    match (c.waiting_thread(), c.label.as_deref()) {
                         (Some(t), _) => by_thread.entry(t).or_default().push(c),
                         (None, Some(l)) if c.kind == "report" => by_label.entry(l).or_default().push(c),
                         _ => {}
@@ -1722,6 +1722,27 @@ mod tests {
         assert_eq!(ids, ["epic:PROJ-1", "epic:acme/w#1"]);
         assert_eq!(init(&v, "epic:acme/w#1").slots.used, 3);
         assert_eq!(init(&v, "epic:PROJ-1").slots.used, 2);
+    }
+
+    #[test]
+    fn a_ticket_waiting_for_an_exception_counts_as_needing_the_owner() {
+        let mut v = view(true, Some(vec![ticketed(node("acme/w#1"), "t1")]));
+        let tree = [ticket("t1", Some("acme/w#1"), None, "running", NOW)];
+        let mut ask = card("x1", "exception", None, None);
+        ask.exception = Some(
+            serde_json::from_value(json!({
+                "thread": "t1", "request": "one", "expiresAt": NOW,
+                "scope": {"kind":"process", "action":"Run early", "target":"Staging", "reason":"Window closing"}
+            }))
+            .unwrap(),
+        );
+        let cards = [ask];
+        annotate(&mut v, &tree, &cards, &HashMap::new(), now());
+        let initiative = init(&v, AD_HOC);
+        assert_eq!(initiative.health.state, "needs_you");
+        assert_eq!(initiative.progress.needs_you, 1);
+        assert!(crate::board::carded_tickets(&cards).contains("t1"));
+        assert!(crate::board::held_by(&cards).contains("t1"));
     }
 
     #[test]

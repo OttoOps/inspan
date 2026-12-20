@@ -1,3 +1,4 @@
+import { cardThread } from "../api/board";
 import type { BoardState } from "../api/generated/BoardState";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
@@ -140,7 +141,7 @@ export function refIndex(board: BoardState): RefIndex {
 }
 
 function ticketRef(ix: RefIndex, t: Ticket): Ref {
-  const cards = ix.allCards.filter((c) => c.ticket && c.ticket === t.thread);
+  const cards = t.thread ? ix.allCards.filter((c) => cardThread(c) === t.thread) : [];
   const st = ticketState(t, cards);
   const onGh = !t.tracker || t.tracker === "github";
   const gi = onGh ? ghIssue(t.issue) : null;

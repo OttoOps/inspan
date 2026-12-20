@@ -32,6 +32,18 @@ export function card(overrides: Partial<PlacedCard> = {}): PlacedCard {
   };
 }
 
+export function exceptionCard(thread: string, overrides: Partial<PlacedCard> = {}): PlacedCard {
+  return card({
+    kind: "exception", ticket: null, label: "One-time exception", options: [], handle: null,
+    text: "Allow once? Run the smoke test early",
+    exception: {
+      thread, project: null, request: "one", expiresAt: "2026-12-01T11:30:00Z",
+      scope: { kind: "process", action: "Run the smoke test early", target: "staging at build 284", reason: "The deployment window closes soon." },
+    },
+    ...overrides,
+  });
+}
+
 export function boardState(overrides: Partial<BoardState> = {}): BoardState {
   return {
     rev: 1,

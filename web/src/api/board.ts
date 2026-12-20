@@ -64,6 +64,15 @@ export function cardKey(card: Pick<PlacedCard, "id" | "at" | "ticket" | "handle"
   return `${card.id}\u0000${cardInstance(card)}`;
 }
 
+export function cardThread(card: Pick<PlacedCard, "ticket" | "exception">): string | null {
+  return card.exception?.thread ?? card.ticket;
+}
+
+export function heldThread(card: PlacedCard): string | null {
+  if (card.resolved) return null;
+  return card.kind === "gate" || card.kind === "blocker" || card.kind === "exception" ? cardThread(card) : null;
+}
+
 export type LaunchStep = "retry" | "drop";
 
 export interface LaunchReply {

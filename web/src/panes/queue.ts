@@ -1,3 +1,4 @@
+import { heldThread } from "../api/board";
 import type { BlockedIssue } from "../api/generated/BlockedIssue";
 import type { FlowCapacity } from "../api/generated/FlowCapacity";
 import type { FlowIssue } from "../api/generated/FlowIssue";
@@ -469,8 +470,6 @@ export interface WaitInput {
   live?: boolean;
 }
 
-const HOLDS = new Set(["blocker", "gate"]);
-
 type Pinned = Pick<RefLike, "repo" | "number"> & { node?: string | null | undefined };
 
 const same = (a: Pick<RefLike, "repo" | "number">, b: Pick<RefLike, "repo" | "number">) => refKey(issueId(a)) === refKey(issueId(b));
@@ -585,7 +584,10 @@ export function memberWait(r: RunView, m: RunEntry, { v, cards, live = true }: W
   const open = cards.filter((c) => !c.resolved);
   if (m.status === "running") {
     const threads = new Set(ticketsOn(v, m).flatMap((t) => (t.thread ? [t.thread] : [])));
-    const held = open.filter((c) => HOLDS.has(c.kind) && !!c.ticket && threads.has(c.ticket));
+    const held = open.filter((c) => {
+      const thread = heldThread(c);
+      return thread && threads.has(thread);
+    });
     return held.length ? { kind: "person", parts: ["Its ticket waits on you: ", ...joinParts(held.map((card) => ({ card })))] } : null;
   }
   if (m.status === "stalled") {
@@ -658,7 +660,7 @@ export function memberWait(r: RunView, m: RunEntry, { v, cards, live = true }: W
   return { kind: "dependency", parts: [`${m.why || "Waits on a blocker"}.`] };
 }
 
-const asksOn = (thread: string | undefined, cards: readonly PlacedCard[]) => (thread ? cards.filter((k) => !k.resolved && HOLDS.has(k.kind) && k.ticket === thread) : []);
+const asksOn = (thread: string | undefined, cards: readonly PlacedCard[]) => (thread ? cards.filter((c) => heldThread(c) === thread) : []);
 
 export function childWait(r: RunView, c: RunChild, cards: readonly PlacedCard[]): MemberWait | null {
   if (!runOpen(r)) return null;

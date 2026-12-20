@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type FormEvent, type FocusEvent, type KeyboardEvent, type MouseEvent, type MutableRefObject, type PointerEvent, type ReactNode, type Ref } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { setPaneNews } from "./paneNews";
-import { cardInstance, cardKey, decisionOf as decisionSeq } from "../api/board";
+import { cardInstance, cardKey, cardThread, decisionOf as decisionSeq } from "../api/board";
 import type { BoardState } from "../api/generated/BoardState";
 import type { CardAsk } from "../api/generated/CardAsk";
 import type { PlacedCard } from "../api/generated/PlacedCard";
@@ -1899,7 +1899,7 @@ export function NeedsYou() {
     const ask = asks.get(key);
     const review = ask?.link && safeUrl(ask.link.href) ? ask.link : null;
     const link = safeUrl(card.link);
-    const thread = card.ticket;
+    const thread = cardThread(card);
     return {
       label: `Actions for card ${name}`,
       items: [
