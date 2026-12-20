@@ -2,9 +2,9 @@
   display: flex; align-items: center; gap: var(--sp-md); flex: none; position: relative;
   padding: var(--sp-md) var(--sp-lg) var(--sp-md) var(--sp-xl); border-bottom: 1px solid var(--border);
 }
-.conf-head > div:first-child { min-width: 0; flex: 1; }
+.conf-head > div:first-of-type { min-width: 0; flex: 1; }
 .conf-head h2 { margin: 0; font: 650 18px/24px var(--sans); letter-spacing: -0.02em; }
-.conf-path { display: flex; gap: var(--sp-sm); color: var(--fg-2); font-size: 12px; line-height: 16px; }
+.conf-path:not([hidden]) { display: flex; gap: var(--sp-sm); color: var(--fg-2); font-size: 12px; line-height: 16px; }
 .conf-path .mono { overflow: hidden; text-overflow: ellipsis; direction: rtl; }
 #settings-close { flex: none; height: 36px; width: 36px; }
 #settings-close .ico { width: 20px; height: 20px; }
@@ -61,16 +61,16 @@
 .conf-flag { flex: none; margin-left: auto; color: var(--fail); font-size: 12px; font-weight: 600; }
 .conf-dot { flex: none; margin-left: auto; width: 7px; height: 7px; border-radius: 50%; background: var(--need); }
 
-@media (max-height: 760px) {
+@media (max-height: 799px) {
   .conf-tab { min-height: 30px; padding-block: 5px; }
   .conf-category { padding-top: 10px; }
 }
 @media (max-width: 699px) {
   .conf-head { padding: var(--sp-sm) var(--sp-md); gap: var(--sp-md); }
   .conf-head h2 { font-size: 16px; }
-  .conf-head > div:first-child { flex: 0 0 auto; }
+  .conf-head > div:first-of-type { flex: 0 0 auto; }
   .conf-head .conf-path { position: absolute; left: var(--sp-md); bottom: 6px; width: calc(100% - 24px); }
-  .conf-head:has(.conf-path) { padding-bottom: 26px; }
+  .conf-head:has(.conf-path:not([hidden])) { padding-bottom: 26px; }
   #settings-close { margin-left: auto; width: 38px; height: 40px; }
   .conf-search { flex: 1; position: static; height: 40px; }
   .conf-search input { font-size: 16px; }

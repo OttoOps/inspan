@@ -154,7 +154,7 @@ async function openBoard(page: Page) {
 async function openThemesTab(page: Page, isMobile: boolean): Promise<Locator> {
   await fromMenu(page, "Settings");
   const dlg = page.getByRole("dialog", { name: "Settings" });
-  if (isMobile) await dlg.getByRole("combobox", { name: "Settings section" }).selectOption("themes");
+  if (isMobile) await dlg.getByRole("button", { name: /^Themes/ }).click();
   else await dlg.getByRole("tab", { name: "Themes", exact: true }).click();
   await expect(dlg.getByRole("list", { name: "Built-in" })).toBeVisible();
   return dlg.getByRole("region", { name: "Theme chat" });

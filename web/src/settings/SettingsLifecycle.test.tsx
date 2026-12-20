@@ -130,6 +130,7 @@ describe("Settings across opens and access changes", () => {
     const putModel = vi.fn(() => new Promise<JsonValue>((r) => (done = r)));
     setup({ putModel });
     await user.click(screen.getByRole("button", { name: "Open settings" }));
+    await user.click(within(dialog()).getByRole("tab", { name: "Launches" }));
     const save = await within(region("Ticket launches")).findByRole("button", { name: "Save ticket model" });
     await waitFor(() => expect(save).toBeEnabled());
     await user.click(save);

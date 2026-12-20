@@ -11,6 +11,7 @@ export interface Destination {
 }
 
 export const PANEL_TITLES: Record<Section, string> = {
+  overview: "Overview",
   launches: "Launch models",
   pools: "Model pools",
   decisions: "Board decisions",
@@ -27,16 +28,20 @@ export const PANEL_TITLES: Record<Section, string> = {
   json: "All keys (JSON)",
 };
 
+export const SHORTCUTS = {
+  ticket: { sec: "launches", label: "Ticket launches", keywords: "model models.ticket instance provider effort pool", selector: '[data-picker="ticket"] [aria-pressed="true"]' },
+  worker: { sec: "launches", label: "Worker launches", keywords: "model models.worker PR instance provider effort pool", selector: '[data-picker="worker"] [aria-pressed="true"]' },
+  ask: { sec: "launches", label: "Ask box", keywords: "model board.askModel board.askPool board.askInstanceId board.askEffort provider", selector: '[data-picker="ask"] [aria-pressed="true"]' },
+  appearance: { sec: "browser", label: "Appearance", keywords: "dark light system mode color theme", selector: "#pref-appearance input:checked" },
+  density: { sec: "browser", label: "Compact rows", keywords: "density comfortable spacing", selector: "#pref-density" },
+  layout: { sec: "browser", label: "Layout", keywords: "personal workspace dispatch layout default this browser density", selector: "#pref-layout" },
+} satisfies Record<string, Destination>;
+
 const CUSTOM: Destination[] = [
-  { sec: "launches", label: "Ticket launches", keywords: "model models.ticket instance provider effort pool", selector: '[data-picker="ticket"] [aria-pressed="true"]' },
-  { sec: "launches", label: "Worker launches", keywords: "model models.worker PR instance provider effort pool", selector: '[data-picker="worker"] [aria-pressed="true"]' },
-  { sec: "launches", label: "Ask box", keywords: "model board.askModel board.askPool board.askInstanceId board.askEffort provider", selector: '[data-picker="ask"] [aria-pressed="true"]' },
+  ...Object.values(SHORTCUTS),
   { sec: "pools", label: "New pool", keywords: "add create name", selector: "#conf-pool-name" },
   { sec: "pools", label: "Instance reserves", keywords: "usage limit quota", selector: "#conf-panel-pools .conf-group h4" },
   { sec: "typesafe", label: "API key", keywords: "typesafe.apiKey test replace remove hosted Jev", selector: ".ts-key h3" },
-  { sec: "browser", label: "Appearance", keywords: "dark light system mode color theme", selector: "#pref-appearance input:checked" },
-  { sec: "browser", label: "Compact rows", keywords: "density comfortable spacing", selector: "#pref-density" },
-  { sec: "browser", label: "Layout", keywords: "workspace dispatch default", selector: "#pref-layout" },
   { sec: "workflow", label: "Review", keywords: "reviewer skill pull request PR repo overrides", selector: "#wf-review" },
   { sec: "workflow", label: "Reviewer model", keywords: "models.reviewer effort fallback pool list", selector: "#wf-reviewer-h, #wf-reviewer-repo-h" },
   { sec: "workflow", label: "Review arguments", keywords: "review.args rounds focus review-loop", selector: "#wf-reviewArgs-h, #wf-reviewArgs-repo-h" },

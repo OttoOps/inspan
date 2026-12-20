@@ -156,10 +156,10 @@ export async function pickLayout(page: Page, layout: "" | "dispatch" | "workspac
   const dialog = page.getByRole("dialog", { name: "Settings" });
   const region = dialog.getByRole("region", { name: "This browser" });
   const tab = dialog.getByRole("tab", { name: "This browser" });
-  const section = dialog.getByRole("combobox", { name: "Settings section" });
+  const section = dialog.getByRole("button", { name: /^Appearance & layout/ });
   await expect(region.or(tab).or(section).first()).toBeVisible();
   if (await tab.isVisible()) await tab.click();
-  else if (await section.isVisible()) await section.selectOption("browser");
+  else if (await section.isVisible()) await section.click();
   await dialog.getByRole("combobox", { name: "Layout" }).selectOption(layout);
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(dialog).toBeHidden();

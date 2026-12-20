@@ -82,9 +82,85 @@ async function serve(page: Page) {
 
 async function section(page: Page, isMobile: boolean, name: string, value: string) {
   const dlg = page.getByRole("dialog", { name: "Settings" });
-  if (isMobile) await dlg.getByRole("combobox", { name: "Settings section" }).selectOption(value);
-  else await dlg.getByRole("tab", { name, exact: true }).click();
+  if (!isMobile) return dlg.getByRole("tab", { name, exact: true }).click();
+  const index = dlg.getByRole("navigation", { name: "All settings" });
+  const picker = dlg.getByRole("combobox", { name: "Settings section" });
+  await expect(index.or(picker)).toBeVisible();
+  if (await picker.isVisible()) return picker.selectOption(value);
+  const row = index.locator(`[data-settings-destination="${value}"]`);
+  if (!await row.isVisible()) await index.locator("summary").click();
+  await row.click();
 }
+
+test("starts with choices, goes straight to a setting and returns to the same place", async ({ page, isMobile }) => {
+  const sent = await serve(page);
+  await page.goto("./");
+  await fromMenu(page, "Settings");
+  const dlg = page.getByRole("dialog", { name: "Settings" });
+  const home = dlg.getByRole("navigation", { name: isMobile ? "All settings" : "Settings shortcuts" });
+  await expect(home).toBeVisible();
+  await expect(dlg.locator("#settings-panels :is(input, select, textarea):visible")).toHaveCount(0);
+  await expect(dlg.getByRole("button", { name: /Save|Reset/ })).toHaveCount(0);
+  const back = dlg.getByRole("button", { name: "Back to all settings" });
+  const overview = dlg.getByRole("tab", { name: "Overview" });
+  if (isMobile) {
+    await expect(dlg.getByRole("heading", { name: "Settings", exact: true })).toBeFocused();
+    await home.getByRole("button", { name: /^Board defaults/ }).tap();
+  } else {
+    await expect(overview).toBeFocused();
+    await home.getByRole("button", { name: /^Undo window 5 seconds/ }).click();
+    await expect(dlg.getByRole("spinbutton", { name: "Undo window" })).toBeFocused();
+  }
+  const undo = dlg.getByRole("spinbutton", { name: "Undo window" });
+  await undo.fill("9");
+  await (isMobile ? back : overview).click();
+  if (isMobile) {
+    const board = home.getByRole("button", { name: /^Board defaults.*Unsaved/ });
+    await expect(board).toBeFocused();
+    await board.tap();
+  } else {
+    await home.getByRole("button", { name: /^Undo window 9 seconds/ }).click();
+  }
+  await expect(undo).toHaveValue("9");
+  await dlg.getByRole("button", { name: "Discard changes" }).click();
+  await (isMobile ? back : overview).click();
+  if (isMobile) {
+    await home.locator("summary").tap();
+    const tools = home.getByRole("button", { name: /^Tools & upstreams/ });
+    await tools.tap();
+    await expect(dlg.getByRole("combobox", { name: "Settings section" })).toHaveValue("upstreams");
+    await back.tap();
+    await expect(tools).toBeFocused();
+    await expect(tools).toBeInViewport();
+  } else {
+    await home.getByRole("button", { name: /^Ticket launches Codex A/ }).click();
+    await expect(dlg.getByRole("region", { name: "Ticket launches" }).locator('[aria-pressed="true"]')).toBeFocused();
+    await overview.click();
+    await home.getByRole("button", { name: /^Compact rows/ }).click();
+    await expect(dlg.getByRole("switch", { name: "Compact rows" })).toBeFocused();
+  }
+  expect(sent).toEqual([]);
+});
+
+test("keeps overview and a pending edit across phone and desktop navigation", async ({ page }) => {
+  await serve(page);
+  await page.setViewportSize({ width: 390, height: 775 });
+  await page.goto("./");
+  await fromMenu(page, "Settings");
+  const dlg = page.getByRole("dialog", { name: "Settings" });
+  const index = dlg.getByRole("navigation", { name: "All settings" });
+  await index.getByRole("button", { name: /^Launch models/ }).click();
+  const ticket = dlg.getByRole("region", { name: "Ticket launches" });
+  await ticket.locator("summary").click();
+  const effort = ticket.getByRole("combobox", { name: "Effort" });
+  await effort.selectOption("low");
+  await dlg.getByRole("button", { name: "Back to all settings" }).click();
+  await expect(index.getByRole("button", { name: /^Launch models.*Unsaved/ })).toBeFocused();
+  await page.setViewportSize({ width: 1180, height: 810 });
+  await expect(dlg.getByRole("tab", { name: "Launches" })).toHaveAccessibleDescription("Unsaved changes");
+  await dlg.getByRole("button", { name: /^Ticket launches Codex A/ }).click();
+  await expect(effort).toHaveValue("low");
+});
 
 test("finds a nested reviewer, preserves edits and clears search before closing Settings", async ({ page, isMobile }) => {
   const sent = await serve(page);
@@ -141,6 +217,7 @@ test("can compare all saved launch choices and jump to the worker without droppi
   await page.route(/\/api\/models$/, (r) => r.fulfill({ json: { ...MODELS, pools: [pool], worker: workerModel } }));
   await page.goto("./");
   await fromMenu(page, "Settings");
+  await section(page, isMobile, "Launches", "launches");
   const dlg = page.getByRole("dialog", { name: "Settings" });
   const worker = dlg.getByRole("region", { name: "Worker launches" });
   const ticket = dlg.getByRole("region", { name: "Ticket launches" });
@@ -180,6 +257,7 @@ test("keeps a model edit through a narrow window and a return to desktop", async
   await page.setViewportSize({ width: 1280, height: 850 });
   await page.goto("./");
   await fromMenu(page, "Settings");
+  await section(page, false, "Launches", "launches");
   const dlg = page.getByRole("dialog", { name: "Settings" });
   const ticket = dlg.getByRole("region", { name: "Ticket launches" });
   const worker = dlg.getByRole("region", { name: "Worker launches" });
@@ -231,9 +309,10 @@ test("saves a ticket model, a service setting and a workflow slot from Settings"
   await page.goto("./");
   const open = page.getByRole("button", { name: "Menu", exact: true });
   await fromMenu(page, "Settings");
+  await section(page, isMobile, "Launches", "launches");
   const dlg = page.getByRole("dialog", { name: "Settings" });
   await expect(dlg).toBeVisible();
-  await expect(dlg.getByText("Shared launch defaults")).toBeVisible();
+  await expect(dlg.locator("#settings-path")).toHaveText("Shared launch defaults");
 
   const ticket = dlg.getByRole("region", { name: "Ticket launches" });
   if (isMobile) await ticket.locator("summary").click();
@@ -638,7 +717,7 @@ async function serveOverrides(page: Page) {
   return { sent, restart() { session = "after"; rev = 1; } };
 }
 
-test("refreshes a profile-only reserve warning while editing a project", async ({ page }) => {
+test("refreshes a profile-only reserve warning while editing a project", async ({ page, isMobile }) => {
   await page.clock.install();
   await serve(page);
   let left = 40;
@@ -657,6 +736,7 @@ test("refreshes a profile-only reserve warning while editing a project", async (
   });
   await page.goto("./");
   await fromMenu(page, "Settings");
+  await section(page, isMobile, "Launches", "launches");
   const dialog = page.getByRole("dialog", { name: "Settings" });
   await dialog.getByText("Repository and project overrides").click();
   await dialog.getByRole("button", { name: /^widgets Project/ }).click();
@@ -768,10 +848,11 @@ test("edits launch defaults by origin and project and updates both badges live",
   await badges("gpt-5 · high", "provider default");
 });
 
-test("clears a missing project and retries a stale edit without replacing the draft", async ({ page }) => {
+test("clears a missing project and retries a stale edit without replacing the draft", async ({ page, isMobile }) => {
   const api = await serveOverrides(page);
   await page.goto("./");
   await fromMenu(page, "Settings");
+  await section(page, isMobile, "Launches", "launches");
   const dlg = page.getByRole("dialog", { name: "Settings" });
   const summary = dlg.getByText(/Repository and project overrides/);
   await summary.click();

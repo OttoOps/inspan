@@ -143,7 +143,7 @@ export class ConfModel {
   askNote = "Saving the ask model.";
   said = "";
   seq = 0;
-  tab: Section = "launches";
+  tab: Section = "overview";
   isOpen = false;
   confirming = false;
   live: LivePool[] | null = null;
@@ -832,7 +832,7 @@ export class ConfModel {
     if (sec === "pools") void this.refreshPoolStates();
   }
 
-  open(picker: ModelSlot | null): void {
+  open(picker: ModelSlot | null, section?: Section | null): void {
     this.isOpen = true;
     this.confirming = false;
     if (!this.dirty()) {
@@ -842,7 +842,7 @@ export class ConfModel {
       this.said = "";
     }
     this.saveError = "";
-    if (picker) this.tab = "launches";
+    this.tab = section ?? (picker ? "launches" : "overview");
     this.buildAll();
     this.focusReq = picker ? null : { nav: true };
     this.showSection(this.tab);

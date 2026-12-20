@@ -1949,38 +1949,45 @@ The voice routes are in [HTTP routes](#http-routes).
 
 ## Settings
 
-Open **Menu** and choose **Settings**. In the full dialog, use **Search settings**
-or press `/` outside a text field or selector. Try `undo`, `reviewer model` or a
-key such as `board.feed`. Use the arrow keys and Enter, or pick a match. Settings
-opens the right section and focuses the control, including one inside a closed
-pool or workflow section. Esc clears the search first.
+Open **Menu** and choose **Settings**. On a wide screen, **Overview** shows
+your browser preferences, the shared launch models and common board settings.
+Choose a row to go straight to its controls. Use the sidebar to browse all
+sections. Up and Down move between sections, Home and End go to the first
+and last.
 
-On a wide screen, use the sidebar or move between its sections with Up and
-Down. Home and End go to the first and last sections. A narrow screen puts the
-same groups in the **Settings section** menu above the controls.
+On a phone, choose a section from the list. Expand **Advanced** for providers,
+the API key, runtime limits, tools and JSON. Use the back arrow to return to
+the list or the **Settings section** menu to switch directly. Moving between
+sections keeps your edits.
+
+Use **Search settings** or press `/` outside a text field or selector.
+Try `undo`, `reviewer model` or a key such as `board.feed`. Use the arrow keys
+and Enter, or pick a match. Settings opens the section and focuses the
+control, including one inside a closed pool or workflow section. Esc clears
+the search first.
 
 | Group | Section | What you can change |
 |---|---|---|
-| Models & providers | Launches | Ticket, Worker and Ask models, repository and project overrides and launch permissions (`board.runtimeMode`) |
-| | Pools | [Model pools](config.md#pools), their members and [instance reserves](config.md#instance-reserves) |
-| | Decisions | The [decision provider](config.md#board-decisions), activity labels, reply checks, [launch suggestions](config.md#launch-suggestions) and the [local model](#local-model-unridden) |
-| | TypeSafe (Jev) | [TypeSafe](config.md#typesafe) access, model, region, timeout and [API key](#the-typesafe-key) |
-| Board & devices | Board | Default layout, link handling, undo time, activity feed and checks for pull requests and questions |
-| | This browser | [Appearance, density and layout](#this-browser) on this browser |
+| Board & appearance | This browser | [Appearance, density and layout](#this-browser) on this browser |
 | | Themes | [Themes](#themes) for the board, including theme chat and imports |
+| | Board | Default layout, link handling, undo time, activity feed and checks for pull requests and questions |
 | | Remote access | Connection mode, origin, pairing, allowed logins and who can edit the service settings (`board.remote`) |
-| Automation | Flow queue | Launch mode, open ticket and execution limits, repository discovery, opt-in filters and file conflicts |
+| Models & automation | Launches | Ticket, Worker and Ask models, repository and project overrides and launch permissions (`board.runtimeMode`) |
 | | Workflow | Review, passes, credential renewal, delivery, tiers and role bindings in [the workflow config](config.md#the-workflow-config) |
+| | Flow queue | Launch mode, open ticket and execution limits, repository discovery, opt-in filters and file conflicts |
+| | Pools | [Model pools](config.md#pools), their members and [instance reserves](config.md#instance-reserves) |
 | | Messages & nudges | Link timing, wake events, body and reply limits, digest length and the `roles` JSON editor |
-| Advanced | Runtime | Timeouts, run limits, watcher interval, hold limits and update checks |
+| Advanced | Decisions | The [decision provider](config.md#board-decisions), activity labels, reply checks, [launch suggestions](config.md#launch-suggestions) and the [local model](#local-model-unridden) |
+| | TypeSafe (Jev) | [TypeSafe](config.md#typesafe) access, model, region, timeout and [API key](#the-typesafe-key) |
+| | Runtime | Timeouts, run limits, watcher interval, hold limits and update checks |
 | | Tools & upstreams | Blocked tools (`deny`) and the `upstreams` JSON editor |
 | | All keys (JSON) | The whole service file and a read-only view with defaults filled in |
 
-**Save settings** applies pending service edits together. A dot beside a section
-or **Unsaved** in the menu marks those edits. The footer names the affected
-sections. Model pickers, workflow sections and the TypeSafe key have their
-own save buttons. Browser preferences take effect immediately. Applying a
-theme changes it for everyone using the board.
+A dot in the sidebar or **Unsaved** in the list marks sections with edits.
+**Save settings** applies pending service edits together. The footer names
+the affected sections. Model pickers, workflow sections and the TypeSafe key
+have their own save buttons. Browser preferences take effect immediately.
+Applying a theme changes it for everyone using the board.
 
 A loopback connection gives you the full settings dialog. A remote board
 gets it only when its own `GET /api/settings` answers 200. All of the following
