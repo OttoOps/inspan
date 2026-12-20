@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 
 use axum::extract::{Form, State};
@@ -14,7 +15,6 @@ use inspan::t3::{T3Client, T3Error};
 use inspan::t3_http::HttpT3;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use tokio::net::TcpSocket;
 
 #[derive(Default)]
 struct Fake {
@@ -385,18 +385,26 @@ fn fake_t3(state: S) -> Router {
         .with_state(state)
 }
 
-fn bind_t3(port: u16) -> TcpSocket {
-    let socket = TcpSocket::new_v4().unwrap();
-    socket.set_reuseaddr(true).unwrap();
-    socket.bind(([127, 0, 0, 1], port).into()).unwrap();
-    socket
+fn t3_listener(socket: &TcpListener) -> tokio::net::TcpListener {
+    tokio::net::TcpListener::from_std(socket.try_clone().unwrap()).unwrap()
 }
 
-fn t3_up(socket: TcpSocket, state: S) -> tokio::runtime::Runtime {
+async fn while_t3_is_down<T>(socket: &TcpListener, check: impl Future<Output = T>) -> T {
+    let listener = t3_listener(socket);
+    tokio::pin!(check);
+    loop {
+        tokio::select! {
+            result = &mut check => return result,
+            connection = listener.accept() => drop(connection.unwrap()),
+        }
+    }
+}
+
+fn t3_up(socket: &TcpListener, state: S) -> tokio::runtime::Runtime {
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
     let listener = {
         let _enter = rt.enter();
-        socket.listen(64).unwrap()
+        t3_listener(socket)
     };
     rt.spawn(async move {
         axum::serve(listener, fake_t3(state)).await.unwrap();
@@ -434,8 +442,9 @@ async fn in_child(test: &str) -> bool {
     false
 }
 
-fn t3_runtime_socket() -> TcpSocket {
-    let socket = bind_t3(0);
+fn t3_runtime_socket() -> TcpListener {
+    let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+    socket.set_nonblocking(true).unwrap();
     let port = socket.local_addr().unwrap().port();
     let home = std::path::PathBuf::from(std::env::var_os("T3CODE_HOME").unwrap());
     std::fs::create_dir_all(home.join("userdata")).unwrap();
@@ -447,7 +456,7 @@ fn t3_runtime_socket() -> TcpSocket {
     socket
 }
 
-fn signed_in_app() -> (TcpSocket, Arc<Store>, Arc<inspan::app::App>) {
+fn signed_in_app() -> (TcpListener, Arc<Store>, Arc<inspan::app::App>) {
     use inspan::fake::{FakeDesktop, FakeGitHub, FakeGitLab, FakeRemotes, FakeTailscale};
     use inspan::store::StoredToken;
 
@@ -485,7 +494,6 @@ async fn reconnects_when_t3_starts_after_inspan_and_restarts() {
         return;
     }
     let (socket, store, app) = signed_in_app();
-    let port = socket.local_addr().unwrap().port();
     store.outbox_push("mcp:launch:1", "hello", "m1", "2026-11-28T00:00:00.000Z").unwrap();
     let state: S = Arc::new(Mutex::new(Fake { issued: vec!["tok-1".into()], ..Fake::default() }));
 
@@ -494,15 +502,18 @@ async fn reconnects_when_t3_starts_after_inspan_and_restarts() {
     connect::spawn(app.clone(), retry);
     let banner = || app.wf.service_view()["t3"].clone();
 
-    until("a failed first attempt", Duration::from_secs(5), || {
-        banner()["lastError"].as_str().is_some_and(|e| e.contains("T3 is unreachable"))
+    while_t3_is_down(&socket, async {
+        until("a failed first attempt", Duration::from_secs(5), || {
+            banner()["lastError"].as_str().is_some_and(|e| e.contains("T3 is unreachable"))
+        })
+        .await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
     })
     .await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(banner()["connected"], false);
     assert_eq!(store.outbox_all().unwrap().len(), 1, "the failed delivery stays queued");
 
-    let first = t3_up(socket, state.clone());
+    let first = t3_up(&socket, state.clone());
     let took = until("reconnect", Duration::from_secs(5), || banner()["connected"] == true).await;
     assert!(took < retry.max + Duration::from_millis(500), "reconnected after {took:?}");
     assert_eq!(banner()["lastError"], Value::Null);
@@ -510,17 +521,14 @@ async fn reconnects_when_t3_starts_after_inspan_and_restarts() {
     until("the queued delivery", Duration::from_secs(5), || store.outbox_all().unwrap().is_empty()).await;
     assert!(state.lock().unwrap().sent.contains(&"mcp:launch:1".to_string()));
 
-    let restarted = tokio::task::spawn_blocking(move || {
-        drop(first);
-        bind_t3(port)
-    })
-    .await
-    .unwrap();
-    assert!(app.t3.call("t3_thread_read", json!({"threadId": "x"})).await.is_err());
+    tokio::task::spawn_blocking(move || drop(first)).await.unwrap();
+    let read = || app.t3.call("t3_thread_read", json!({"threadId": "x"}));
+    let err = while_t3_is_down(&socket, read()).await.unwrap_err();
+    assert!(err.message().contains("T3 is unreachable"), "{}", err.message());
     assert_eq!(banner()["connected"], false);
     store.outbox_push("mcp:launch:2", "again", "m2", "2026-11-28T00:00:00.000Z").unwrap();
 
-    let second = t3_up(restarted, state.clone());
+    let second = t3_up(&socket, state.clone());
     let took = until("reconnect after a T3 restart", Duration::from_secs(5), || banner()["connected"] == true).await;
     assert!(took < retry.max * 2 + Duration::from_millis(500), "reconnected after {took:?}");
     until("the delivery queued while T3 restarted", Duration::from_secs(5), || store.outbox_all().unwrap().is_empty())
@@ -529,8 +537,8 @@ async fn reconnects_when_t3_starts_after_inspan_and_restarts() {
 
     let next = t3_runtime_socket();
     tokio::task::spawn_blocking(move || drop(second)).await.unwrap();
-    let moved = t3_up(next, state.clone());
-    app.t3.call("t3_thread_read", json!({"threadId": "x"})).await.expect("the first call after T3 moves ports");
+    let moved = t3_up(&next, state.clone());
+    while_t3_is_down(&socket, read()).await.expect("the first call after T3 moves ports");
     moved.shutdown_background();
 }
 
@@ -546,7 +554,7 @@ async fn recovers_from_a_stalled(method: &'static str, slow_initialize: Option<s
         slow_initialize,
         ..Fake::default()
     }));
-    let server = t3_up(socket, state.clone());
+    let server = t3_up(&socket, state.clone());
     let retry = Retry { first: Duration::from_millis(50), max: Duration::from_millis(250) };
     inspan::watcher::spawn(app.clone());
     connect::spawn(app.clone(), retry);
@@ -801,7 +809,7 @@ async fn t3_redirects_are_not_followed() {
     let (socket, store, _) = signed_in_app();
     let redirect = Router::new()
         .route("/mcp", post(move || async move { (StatusCode::TEMPORARY_REDIRECT, [("location", target)]) }));
-    let listener = socket.listen(64).unwrap();
+    let listener = t3_listener(&socket);
     tokio::spawn(async move { axum::serve(listener, redirect).await.unwrap() });
 
     let t3 = HttpT3::new(store, Arc::new(SystemClock));
@@ -880,7 +888,7 @@ async fn checked_map_launch_succeeds_across_http_401_reauth() {
         .route("/oauth/mcp/token", post(token))
         .route("/mcp", post(mcp))
         .with_state(state.clone());
-    let listener = socket.listen(64).unwrap();
+    let listener = t3_listener(&socket);
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
 
     let preview = app.wf.dispatch("flow.preview", None, json!({"epic": "PROJ-1"})).await.unwrap();
