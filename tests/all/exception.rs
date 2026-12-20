@@ -162,6 +162,8 @@ async fn approvals_expire_and_cannot_be_claimed_twice_across_processes() {
     assert!(statuses.contains(&json!("granted")) && statuses.contains(&json!("used")), "{statuses:?}");
     let req = request(&s.h).await;
     assert!(decide(&s, &only_card(&s).await, "approve").await.status().is_success());
+    s.h.clock.advance_minutes(-1);
+    assert_eq!(take(&s.h, &req).await["status"], "expired");
     s.h.clock.advance_minutes(61);
     assert_eq!(take(&s.h, &req).await["status"], "expired");
 }
@@ -523,6 +525,24 @@ async fn an_owner_push_checks_the_login_and_never_retries_a_lost_reply() {
         return;
     }
 
+    let req = s.h.wf(WORKER, "exception", input.clone()).await;
+    let card = only_card(&s).await;
+    let gate = inspan::fake::Gate::new();
+    s.h.fake.fault(inspan::fake::Rule::on("t3_thread_read").target(WORKER).call(2).gate(&gate));
+    let (attempt, ()) = tokio::join!(decide(&s, &card, "push"), async {
+        tokio::time::timeout(std::time::Duration::from_secs(10), gate.arrived()).await.unwrap();
+        assert_eq!(take(&s.h, &req).await["status"], "pushing");
+        assert!(!decide(&s, &card, "push").await.status().is_success());
+        s.h.peer().store.board_session_revoke_all(T0).unwrap();
+        gate.release();
+    });
+    let stopped = attempt.json::<Value>().await.unwrap();
+    assert_eq!(stopped["status"], "stopped", "{stopped}");
+    assert!(stopped["detail"].as_str().unwrap().contains("approval"));
+    assert_eq!(tip(), input["before"]);
+    assert!(!home.join("updates").exists());
+    assert_eq!(take(&s.h, &req).await["status"], "stopped");
+
     for status in ["pushed", "unconfirmed"] {
         if status == "unconfirmed" {
             fs::write(home.join("lost"), "").unwrap();
@@ -542,5 +562,5 @@ async fn an_owner_push_checks_the_login_and_never_retries_a_lost_reply() {
     }
     s.h.app.wf.tick().await.unwrap();
     assert_eq!(fs::read_to_string(home.join("updates")).unwrap(), "push\npush\n");
-    assert_eq!(s.h.sent().len(), 3);
+    assert_eq!(s.h.sent().len(), 4);
 }
