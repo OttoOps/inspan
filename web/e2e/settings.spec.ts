@@ -23,7 +23,7 @@ const MODELS = {
   ask: { mode: "model", instanceId: "codex-a", provider: "codex-a", model: "gpt-5", source: "default" },
 };
 const WORKFLOW = {
-  configPath: "/home/me/.config/inspan/config.json",
+  configPath: "/home/me/.config/inspan/workflow.json",
   configError: null,
   configProblems: [],
   slots: {
@@ -117,7 +117,8 @@ test("saves a ticket model, a service setting and a workflow slot from Settings"
 
   await section(page, isMobile, "Workflow", "workflow");
   const review = dlg.getByRole("region", { name: "Review" });
-  await review.getByRole("combobox", { name: "Reviewer" }).selectOption("sol-loop");
+  await review.locator("summary").first().click();
+  await review.getByRole("combobox", { name: "Review skill" }).selectOption("sol-loop");
   await review.getByRole("button", { name: "Save review", exact: true }).click();
   await expect.poll(() => sent.find((s) => s.path === "/api/settings/workflow/review")).toEqual({
     method: "PUT",
@@ -125,7 +126,9 @@ test("saves a ticket model, a service setting and a workflow slot from Settings"
     body: { value: "sol-loop" },
   });
 
-  await expect(review.getByText("model reviewer: unset (the review skill's own default) [default]")).toBeVisible();
+  await expect(review.getByText("Reviewer · Skill default")).toBeVisible();
+  await review.getByText("View resolved configuration").click();
+  await expect(review.getByText(/model reviewer: unset/)).toBeVisible();
   const reviewer = review.getByRole("group", { name: "Reviewer model" });
   await reviewer.getByRole("button", { name: "Add reviewer" }).click();
   await reviewer.getByRole("group", { name: "Reviewer 1" }).getByRole("combobox", { name: "Effort" }).selectOption("low");
@@ -174,7 +177,8 @@ test("adds a per-repo override from Settings > Workflow", async ({ page, isMobil
   const dlg = page.getByRole("dialog", { name: "Settings" });
   await section(page, isMobile, "Workflow", "workflow");
   const passes = dlg.getByRole("region", { name: "Passes" });
-  await passes.getByText("Per-repo overrides (2)").click();
+  await expect(passes.getByText("Needs attention", { exact: true })).toBeVisible();
+  await expect(passes.getByText("Per-repo overrides (2)")).toBeVisible();
   await expect(passes.getByText('workflow.json.repos["acme/gizmo"].passes: must be a list')).toBeVisible();
   await expect(passes.getByText(".inspan.json (read-only)")).toBeVisible();
   await passes.getByRole("button", { name: "Add override" }).click();
@@ -341,6 +345,7 @@ test("edits tiers and repo role bindings from Settings > Workflow", async ({ pag
 
   // Add a custom tier pointing at pool "opus".
   const tiersSec = dlg.getByRole("region", { name: "Tiers" });
+  await dlg.getByRole("button", { name: "Expand all" }).click();
   await expect(tiersSec.getByText("claude-opus-5-5 effort high")).toBeVisible();
   await tiersSec.getByRole("button", { name: "Add tier" }).click();
   const tierEd = tiersSec.getByRole("group", { name: "Add a custom tier" });

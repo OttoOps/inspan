@@ -169,6 +169,8 @@ export function SettingsDialog() {
     const focusTarget = () => {
       const el = root.querySelector<HTMLElement>(selector);
       if (!el) return false;
+      const group = el.closest<HTMLDetailsElement>(".wf-fold");
+      if (group) group.open = true;
       el.focus({ preventScroll: true });
       if (document.activeElement !== el) return false;
       el.scrollIntoView?.({ block: "center" });

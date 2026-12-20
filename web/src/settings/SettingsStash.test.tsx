@@ -96,7 +96,7 @@ describe("Settings drafts across a refused session", () => {
     await waitFor(() => expect(effort).not.toBeDisabled());
     await user.selectOptions(effort, "low");
     await user.click(within(dialog()).getByRole("tab", { name: "Workflow" }));
-    await user.selectOptions(await within(region("Review")).findByRole("combobox", { name: "Reviewer" }), "sol-loop");
+    await user.selectOptions(await within(region("Review")).findByRole("combobox", { name: "Review skill" }), "sol-loop");
     await user.click(within(dialog()).getByRole("tab", { name: "Board" }));
     const feed = await within(dialog()).findByRole("spinbutton", { name: "Activity feed" });
     await user.clear(feed);
@@ -112,7 +112,7 @@ describe("Settings drafts across a refused session", () => {
     await user.click(within(dialog()).getByRole("tab", { name: "Launches" }));
     expect(within(region("Ticket launches")).getByRole("combobox", { name: "Effort" })).toHaveValue("low");
     await user.click(within(dialog()).getByRole("tab", { name: "Workflow" }));
-    expect(await within(region("Review")).findByRole("combobox", { name: "Reviewer" })).toHaveValue("sol-loop");
+    expect(await within(region("Review")).findByRole("combobox", { name: "Review skill" })).toHaveValue("sol-loop");
     expect(Object.keys(sessionStorage)).toEqual([]);
 
     await user.click(within(dialog()).getByRole("button", { name: "Discard changes" }));
