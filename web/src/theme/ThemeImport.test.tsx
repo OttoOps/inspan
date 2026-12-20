@@ -168,6 +168,23 @@ describe("ThemeImport from a file or paste", () => {
     expect(picks[1]).toEqual({ [target]: previous[target] });
   });
 
+  it("retires an import's Undo only when its mode changes, even if later selected again", async () => {
+    const user = userEvent.setup();
+    const { client } = fakeThemes([], { light: "linen", dark: "fjord" });
+    const library = new ThemeLibrary(client);
+    render(<ThemeImport themes={client} library={library} openVsx={fakeOpenVsx([])} active target="dark" painter={fakePainter().painter} />);
+    await waitFor(() => expect(client.list).toHaveBeenCalled());
+    fireEvent.change(screen.getByLabelText("Or paste a theme"), { target: { value: DRACULA } });
+    await user.click(await screen.findByRole("button", { name: "Save and apply" }));
+    await screen.findByRole("button", { name: "Undo" });
+    act(() => library.setActive({ light: "fjord", dark: "dracula" }));
+    expect(screen.getByRole("button", { name: "Undo" })).toBeVisible();
+    act(() => library.setActive({ light: "fjord", dark: "harbor" }));
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+    act(() => library.setActive({ light: "fjord", dark: "dracula" }));
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  });
+
   it("uses the restored version when Undo picks a replaced theme in one mode", async () => {
     const user = userEvent.setup();
     const { client } = fakeThemes([MINE, QUAY], { light: QUAY.id, dark: MINE.id });
