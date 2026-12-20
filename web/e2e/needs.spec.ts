@@ -37,6 +37,7 @@ async function showAll(page: Page) {
 }
 
 test("holds a reply for five seconds, undoes it, then sends it", async ({ page }) => {
+  await page.clock.install();
   const posts = await serveCards(page, gateCards(2));
   const c0 = card(page, "c0");
   await expect(page.getByText("Live", { exact: true })).toBeVisible();
@@ -49,10 +50,11 @@ test("holds a reply for five seconds, undoes it, then sends it", async ({ page }
   await expect(c0.locator(".nc-undo-secs")).toHaveText(/^[1-5]s$/);
   await undo.click();
   await expect(c0.getByRole("button", { name: "merge, reply to c0 widgets#10" })).toBeFocused();
-  await page.waitForTimeout(5500);
+  await page.clock.runFor(5500);
   expect(posts).toEqual([]);
 
   await c0.getByRole("button", { name: "merge, reply to c0 widgets#10" }).click();
+  await page.clock.runFor(5000);
   await expect(c0.getByText("Sent “merge” to widgets#10. Waiting for the ticket.")).toBeVisible({ timeout: 8000 });
   expect(posts).toHaveLength(1);
   expect(posts[0]?.url()).toMatch(/\/api\/cards\/c0\/answer$/);
@@ -63,7 +65,7 @@ test("holds a reply for five seconds, undoes it, then sends it", async ({ page }
 for (const secs of [1, 2, 3, 60]) {
   test(`drains the undo bar to empty as a ${secs}s undo window sends the reply`, async ({ page, isMobile }) => {
     test.skip(isMobile && secs === 60, "the desktop run covers the longest window");
-    test.setTimeout(secs * 1000 + 30_000);
+    if (secs === 60) await page.clock.install();
     const state = { ...boardState(gateCards(1)), service: { undoSecs: secs } };
     await serveBoard(page, state);
     const push = await liveStream(page, state);
@@ -92,11 +94,16 @@ for (const secs of [1, 2, 3, 60]) {
     expect(start.ms).toBe(secs * 1000);
     expect(start.left).toBeGreaterThan(secs * 1000 - 1000);
     expect(start.left).toBeLessThanOrEqual(secs * 1000);
-    for (let at = 20_000; at < secs * 1000; at += 20_000) {
-      await page.waitForTimeout(20_000);
-      await push(state);
+    if (secs === 60) {
+      for (const remaining of [40, 20]) {
+        await page.clock.runFor(20_000);
+        await push(state);
+        expect(await page.evaluate(() => "sent" in window)).toBe(false);
+        await expect(c0.locator(".nc-undo-secs")).toHaveText(`${remaining}s`);
+      }
+      await page.clock.runFor(20_000);
     }
-    await expect.poll(() => page.evaluate(() => "sent" in window), { timeout: secs * 1000 + 3000 }).toBe(true);
+    await expect.poll(() => page.evaluate(() => "sent" in window)).toBe(true);
     const sent = await page.evaluate(() => (window as unknown as { sent: { at: number; end: number } }).sent);
     expect(Math.abs(sent.at - sent.end)).toBeLessThan(50);
     await expect(c0.getByText("Sent “merge” to widgets#10. Waiting for the ticket.")).toBeVisible();
@@ -1816,33 +1823,52 @@ test("keeps the next card whole below the phone tabs when a tapped tall card res
   expect(box!.y + box!.height).toBeLessThanOrEqual(view!.y + view!.height);
 });
 
+async function noticeFrames(page: Page) {
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+}
+
+async function noticeLayout(page: Page) {
+  await page.evaluate(() => Promise.all(document.getAnimations()
+    .filter((a) => !(a instanceof CSSAnimation && a.animationName === "nc-arrive"))
+    .map((a) => a.finished)));
+}
+
+const noticeUndoMs = 3000;
+const touchAndIdleMs = 6000;
+
+async function noticeBoard(page: Page, cards: unknown[]) {
+  await page.clock.install();
+  const state = (next: unknown[], rev: number) => ({ ...boardState(next), rev, service: { undoSecs: noticeUndoMs / 1000 } });
+  const initial = state(cards, 1);
+  await serveBoard(page, initial);
+  const emit = await liveStream(page, initial);
+  const push = (next: unknown[], rev: number) => emit(state(next, rev));
+  const resolve = async (next: unknown[]) => {
+    await push(next, 2);
+    await expect(needsPane(page).locator(".nc-item[data-gone]").first()).toBeAttached();
+    await page.clock.runFor(touchAndIdleMs - noticeUndoMs);
+  };
+  return { push, resolve };
+}
+
 async function answerTop(page: Page, late = false) {
   const cards = gateCards(6);
-  const state = { ...boardState(cards), service: { undoSecs: 3 } };
-  await serveBoard(page, state);
-  const push = await liveStream(page, state);
-  let answered: () => void = () => {};
-  const reply = new Promise<void>((done) => (answered = done));
-  let asked: () => void = () => {};
-  const sent = new Promise<void>((done) => (asked = done));
-  await page.route(/\/api\/cards\/[^/]+\/answer$/, async (route) => {
-    asked();
-    if (late) await reply;
-    await route.fulfill({ status: 200, json: { ok: true } });
-  });
+  const { push, resolve } = await noticeBoard(page, cards);
+  const { sent, answered } = await heldReply(page, "c0");
+  if (!late) answered();
   await page.goto("./");
   await expect(card(page, "c1")).toBeAttached();
   await card(page, "c0").locator('button[data-opt="1"]').tap();
-  const drop = () => push({ ...boardState(cards.slice(1)), service: { undoSecs: 3 }, rev: 2 });
-  return { sent, drop, answered, push, cards };
+  await page.clock.runFor(noticeUndoMs);
+  return { sent, drop: () => resolve(cards.slice(1)), answered, push, cards };
 }
 
 async function clearOfNotice(page: Page, ids: string[]) {
   const toast = page.locator(".nc-toast");
   const body = needsPane(page).locator(".pane-body");
-  await expect(card(page, ids[0]!)).toBeFocused({ timeout: 10000 });
+  await expect(card(page, ids[0]!)).toBeFocused();
   await expect(toast).toBeVisible();
-  await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
+  await noticeLayout(page);
   expect(await body.evaluate((el) => el.scrollTop)).toBe(0);
   const [note, view] = await Promise.all([toast.boundingBox(), body.boundingBox()]);
   const boxes = await Promise.all(ids.map((id) => card(page, id).boundingBox()));
@@ -1852,7 +1878,8 @@ async function clearOfNotice(page: Page, ids: string[]) {
   }
   expect(new Set(boxes.map((b) => Math.round(b!.y))).size).toBe(1);
   await expect(needsPane(page).locator(".nc-clear")).toHaveText("c0 resolved");
-  await expect(toast).toBeHidden({ timeout: 8000 });
+  await page.clock.runFor(5000);
+  await expect(toast).toBeHidden();
   expect(await Promise.all(ids.map((id) => card(page, id).boundingBox()))).toEqual(boxes);
   expect(await body.evaluate((el) => el.scrollTop)).toBe(0);
 }
@@ -1860,7 +1887,7 @@ async function clearOfNotice(page: Page, ids: string[]) {
 test("keeps the next card clear of a phone done notice when the top card resolves, and still when it fades", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "phone");
   const { drop } = await answerTop(page);
-  await expect(page.locator(".nc-toast")).toHaveText(/widgets#10 answered: merge/, { timeout: 8000 });
+  await expect(page.locator(".nc-toast")).toHaveText(/widgets#10 answered: merge/);
   await drop();
   await clearOfNotice(page, ["c1"]);
   const [view, box] = await Promise.all([needsPane(page).locator(".pane-body").boundingBox(), card(page, "c1").boundingBox()]);
@@ -1871,22 +1898,22 @@ test("keeps both cards of a landscape phone's top row clear of the done notice w
   test.skip(testInfo.project.name !== "phone");
   await page.setViewportSize({ width: 844, height: 390 });
   const { drop } = await answerTop(page);
-  await expect(page.locator(".nc-toast")).toHaveText(/widgets#10 answered: merge/, { timeout: 8000 });
+  await expect(page.locator(".nc-toast")).toHaveText(/widgets#10 answered: merge/);
   await drop();
   await clearOfNotice(page, ["c1", "c2"]);
 });
 
 test("keeps the next card still and clear of a phone done notice whose answer response lands after the card is gone", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "phone");
-  test.setTimeout(45_000);
   const { sent, drop, answered } = await answerTop(page, true);
   await sent;
   await drop();
   await expect(card(page, "c0")).toHaveCount(0);
-  await page.waitForTimeout(7000);
+  await page.clock.runFor(7000);
+  await noticeLayout(page);
   const before = await card(page, "c1").boundingBox();
   answered();
-  await expect(page.locator(".nc-toast")).toHaveText(/widgets#10 answered: merge/, { timeout: 8000 });
+  await expect(page.locator(".nc-toast")).toHaveText(/widgets#10 answered: merge/);
   expect(await card(page, "c1").boundingBox()).toEqual(before);
   await clearOfNotice(page, ["c1"]);
 });
@@ -1894,8 +1921,8 @@ test("keeps the next card still and clear of a phone done notice whose answer re
 test("keeps the next card clear of a phone done notice when the held change is applied from the Needs you tab", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "phone");
   const { push, cards } = await answerTop(page);
-  await expect(page.locator(".nc-toast")).toHaveText(/widgets#10 answered: merge/, { timeout: 8000 });
-  await push({ ...boardState([...cards.slice(1), gateCards(7)[6]!]), service: { undoSecs: 3 }, rev: 2 });
+  await expect(page.locator(".nc-toast")).toHaveText(/widgets#10 answered: merge/);
+  await push([...cards.slice(1), gateCards(7)[6]!], 2);
   await expect(needsPane(page).locator(".nc-item[data-gone]")).toHaveCount(1);
   await page.getByRole("tab", { name: /^Needs you, .*select to show$/ }).tap();
   await clearOfNotice(page, ["c1"]);
@@ -1903,50 +1930,49 @@ test("keeps the next card clear of a phone done notice when the held change is a
 
 test("keeps the next card clear of a late done notice through a later board change", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "phone");
-  test.setTimeout(45_000);
   const { sent, drop, answered, push, cards } = await answerTop(page, true);
   await sent;
   await drop();
   await expect(card(page, "c0")).toHaveCount(0);
-  await page.waitForTimeout(7000);
-  await push({ ...boardState(cards.slice(1, 5)), service: { undoSecs: 3 }, rev: 3 });
+  await page.clock.runFor(7000);
+  await noticeLayout(page);
+  await push(cards.slice(1, 5), 3);
   await expect(card(page, "c5")).toHaveCount(0);
-  await page.waitForTimeout(2000);
+  await page.clock.runFor(2000);
   const before = await card(page, "c1").boundingBox();
   answered();
   const toast = page.locator(".nc-toast");
-  await expect(toast).toHaveText(/widgets#10 answered: merge/, { timeout: 8000 });
-  await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
+  await expect(toast).toHaveText(/widgets#10 answered: merge/);
+  await noticeLayout(page);
   const [note, box] = await Promise.all([toast.boundingBox(), card(page, "c1").boundingBox()]);
   expect(box).toEqual(before);
   expect(box!.y).toBeGreaterThanOrEqual(note!.y + note!.height);
 });
 
-test("keeps the next card still and clear when a second done notice lands after the cards", async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name !== "phone");
-  test.setTimeout(45_000);
+async function twoNotices(page: Page) {
   const cards = gateCards(6);
-  const state = { ...boardState(cards), service: { undoSecs: 3 } };
-  await serveBoard(page, state);
-  const push = await liveStream(page, state);
-  let answered: () => void = () => {};
-  const reply = new Promise<void>((done) => (answered = done));
-  await page.route(/\/api\/cards\/[^/]+\/answer$/, async (route) => {
-    if (route.request().url().includes("/c1/")) await reply;
-    await route.fulfill({ status: 200, json: { ok: true } });
-  });
+  const { resolve } = await noticeBoard(page, cards);
+  const { sent, answered } = await heldReply(page, "c1");
   await page.goto("./");
   await card(page, "c0").locator('button[data-opt="1"]').tap();
   await card(page, "c1").locator('button[data-opt="1"]').tap();
+  await page.clock.runFor(noticeUndoMs);
+  await sent;
   const toast = page.locator(".nc-toast");
-  await expect(toast).toHaveCount(1, { timeout: 8000 });
-  await push({ ...boardState(cards.slice(2)), service: { undoSecs: 3 }, rev: 2 });
-  await expect(needsPane(page).locator(".nc-clear")).toHaveText("c0 resolved", { timeout: 10000 });
-  await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
+  await expect(toast).toHaveCount(1);
+  await resolve(cards.slice(2));
+  await expect(needsPane(page).locator(".nc-clear")).toHaveText("c0 resolved");
+  await noticeLayout(page);
+  return { answered, toast, body: needsPane(page).locator(".pane-body") };
+}
+
+test("keeps the next card still and clear when a second done notice lands after the cards", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "phone");
+  const { answered, toast } = await twoNotices(page);
   const before = await card(page, "c2").boundingBox();
   answered();
-  await expect(toast).toHaveCount(2, { timeout: 8000 });
-  await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
+  await expect(toast).toHaveCount(2);
+  await noticeLayout(page);
   const [dock, box] = await Promise.all([page.locator(".done-dock").boundingBox(), card(page, "c2").boundingBox()]);
   expect(box).toEqual(before);
   expect(box!.y).toBeGreaterThanOrEqual(dock!.y + dock!.height);
@@ -1955,30 +1981,15 @@ test("keeps the next card still and clear when a second done notice lands after 
 
 test("keeps the next card clear of the done notices after the pane scrolls away and back", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "phone");
-  test.setTimeout(45_000);
-  const cards = gateCards(6);
-  const state = { ...boardState(cards), service: { undoSecs: 3 } };
-  await serveBoard(page, state);
-  const push = await liveStream(page, state);
-  const { answered } = await heldReply(page, "c1");
-  await page.goto("./");
-  await card(page, "c0").locator('button[data-opt="1"]').tap();
-  await card(page, "c1").locator('button[data-opt="1"]').tap();
-  const toast = page.locator(".nc-toast");
-  await expect(toast).toHaveCount(1, { timeout: 8000 });
-  await push({ ...boardState(cards.slice(2)), service: { undoSecs: 3 }, rev: 2 });
-  await expect(needsPane(page).locator(".nc-clear")).toHaveText("c0 resolved", { timeout: 10000 });
-  await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
+  const { answered, toast, body } = await twoNotices(page);
   const before = await card(page, "c2").boundingBox();
-  const body = needsPane(page).locator(".pane-body");
-  const frames = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
   await body.evaluate((el) => el.scrollTo({ top: 60 }));
-  await frames();
+  await noticeFrames(page);
   answered();
-  await expect(toast).toHaveCount(2, { timeout: 8000 });
-  await frames();
+  await expect(toast).toHaveCount(2);
+  await noticeFrames(page);
   await body.evaluate((el) => el.scrollTo({ top: 0 }));
-  await frames();
+  await noticeFrames(page);
   const [dock, box] = await Promise.all([page.locator(".done-dock").boundingBox(), card(page, "c2").boundingBox()]);
   await expect(toast).toHaveCount(2);
   expect(box).toEqual(before);
@@ -1987,55 +1998,44 @@ test("keeps the next card clear of the done notices after the pane scrolls away 
 
 test("keeps the done notice stack to the newest notice while the pane is scrolled partway past the dashed line", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "phone");
-  test.setTimeout(45_000);
-  const cards = gateCards(6);
-  const state = { ...boardState(cards), service: { undoSecs: 3 } };
-  await serveBoard(page, state);
-  const push = await liveStream(page, state);
-  const { answered } = await heldReply(page, "c1");
-  await page.goto("./");
-  await card(page, "c0").locator('button[data-opt="1"]').tap();
-  await card(page, "c1").locator('button[data-opt="1"]').tap();
-  const toast = page.locator(".nc-toast");
-  await expect(toast).toHaveCount(1, { timeout: 8000 });
-  await push({ ...boardState(cards.slice(2)), service: { undoSecs: 3 }, rev: 2 });
-  await expect(needsPane(page).locator(".nc-clear")).toHaveText("c0 resolved", { timeout: 10000 });
-  await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
-  const body = needsPane(page).locator(".pane-body");
-  const frames = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  const { answered, toast, body } = await twoNotices(page);
   await body.evaluate((el) => el.scrollTo({ top: 12 }));
-  await frames();
+  await noticeFrames(page);
   const [line, view] = await Promise.all([needsPane(page).locator(".nc-clear").boundingBox(), body.boundingBox()]);
   expect(line!.y).toBeLessThan(view!.y);
   expect(line!.y + line!.height).toBeGreaterThan(view!.y);
   answered();
-  await expect(toast).toHaveCount(2, { timeout: 8000 });
-  await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
-  await frames();
+  await expect(toast).toHaveCount(2);
+  await noticeLayout(page);
+  await noticeFrames(page);
   const [dock, newest] = await Promise.all([page.locator(".done-dock").boundingBox(), toast.first().boundingBox()]);
   expect(newest!.y + newest!.height).toBeLessThanOrEqual(dock!.y + dock!.height + 1);
   expect(dock!.y + dock!.height).toBeLessThanOrEqual(Math.max(line!.y + line!.height, newest!.y + newest!.height) + 1);
 });
 
+async function stackedNotices(page: Page) {
+  const cards = gateCards(8);
+  const { resolve } = await noticeBoard(page, cards);
+  await page.route(/\/api\/cards\/[^/]+\/answer$/, (route) => route.fulfill({ status: 200, json: { ok: true } }));
+  await page.goto("./");
+  const body = needsPane(page).locator(".pane-body");
+  for (const id of ["c2", "c1", "c0"]) await card(page, id).locator('button[data-opt="1"]').tap();
+  await body.evaluate((el) => el.scrollTo({ top: 0 }));
+  await noticeFrames(page);
+  await page.clock.runFor(noticeUndoMs);
+  await expect(page.locator(".nc-toast")).toHaveCount(3);
+  await resolve(cards.slice(3));
+  await expect(card(page, "c3")).toBeFocused();
+  await expect(page.locator(".nc-toast")).toHaveCount(3);
+  await noticeLayout(page);
+  return body;
+}
+
 for (const height of [390, 300]) {
   test(`keeps a ${height} px tall landscape phone's top row in view and clear of three stacked done notices`, async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== "phone");
-    test.setTimeout(45_000);
     await page.setViewportSize({ width: 844, height });
-    const cards = gateCards(8);
-    const state = { ...boardState(cards), service: { undoSecs: 3 } };
-    await serveBoard(page, state);
-    const push = await liveStream(page, state);
-    await page.route(/\/api\/cards\/[^/]+\/answer$/, (route) => route.fulfill({ status: 200, json: { ok: true } }));
-    await page.goto("./");
-    const body = needsPane(page).locator(".pane-body");
-    for (const id of ["c2", "c1", "c0"]) await card(page, id).locator('button[data-opt="1"]').tap();
-    await body.evaluate((el) => el.scrollTo({ top: 0 }));
-    await expect(page.locator(".nc-toast")).toHaveCount(3, { timeout: 8000 });
-    await push({ ...boardState(cards.slice(3)), service: { undoSecs: 3 }, rev: 2 });
-    await expect(card(page, "c3")).toBeFocused({ timeout: 10000 });
-    await expect(page.locator(".nc-toast")).toHaveCount(3);
-    await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
+    const body = await stackedNotices(page);
     expect(await body.evaluate((el) => el.scrollTop)).toBe(0);
     const [dock, view, first, second] = await Promise.all([page.locator(".done-dock").boundingBox(), body.boundingBox(), card(page, "c3").boundingBox(), card(page, "c4").boundingBox()]);
     for (const box of [first, second]) {
@@ -2065,29 +2065,15 @@ for (const height of [390, 300]) {
 
 test("keeps a landscape phone's top row in view when the pane shrinks while scrolled away from three stacked done notices", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "phone");
-  test.setTimeout(45_000);
   await page.setViewportSize({ width: 844, height: 390 });
-  const cards = gateCards(8);
-  const state = { ...boardState(cards), service: { undoSecs: 3 } };
-  await serveBoard(page, state);
-  const push = await liveStream(page, state);
-  await page.route(/\/api\/cards\/[^/]+\/answer$/, (route) => route.fulfill({ status: 200, json: { ok: true } }));
-  await page.goto("./");
-  const body = needsPane(page).locator(".pane-body");
-  for (const id of ["c2", "c1", "c0"]) await card(page, id).locator('button[data-opt="1"]').tap();
-  await body.evaluate((el) => el.scrollTo({ top: 0 }));
-  await expect(page.locator(".nc-toast")).toHaveCount(3, { timeout: 8000 });
-  await push({ ...boardState(cards.slice(3)), service: { undoSecs: 3 }, rev: 2 });
-  await expect(card(page, "c3")).toBeFocused({ timeout: 10000 });
-  await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
-  const frames = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  const body = await stackedNotices(page);
   await body.evaluate((el) => el.scrollTo({ top: 60 }));
-  await frames();
+  await noticeFrames(page);
   expect(await body.evaluate((el) => el.scrollTop)).toBe(60);
   await page.setViewportSize({ width: 844, height: 300 });
-  await frames();
+  await noticeFrames(page);
   await body.evaluate((el) => el.scrollTo({ top: 0 }));
-  await frames();
+  await noticeFrames(page);
   const view = await body.boundingBox();
   await expect.poll(async () => (await card(page, "c3").boundingBox())!.y).toBeLessThan(view!.y + view!.height - 40);
 });
@@ -2108,12 +2094,12 @@ async function heldReply(page: Page, id: string) {
 }
 
 async function stillAndClear(page: Page, id: string, answered: () => void) {
-  await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
+  await noticeLayout(page);
   const before = await card(page, id).boundingBox();
   answered();
   const toast = page.locator(".nc-toast");
-  await expect(toast).toHaveText(/answered: merge/, { timeout: 8000 });
-  await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
+  await expect(toast).toHaveText(/answered: merge/);
+  await noticeLayout(page);
   const [note, box] = await Promise.all([toast.boundingBox(), card(page, id).boundingBox()]);
   expect(box).toEqual(before);
   expect(box!.y).toBeGreaterThanOrEqual(note!.y + note!.height);
@@ -2121,37 +2107,38 @@ async function stillAndClear(page: Page, id: string, answered: () => void) {
 
 test("keeps a landscape phone's new top row clear of a late notice for the right-hand card when one board drops the whole row", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "phone");
-  test.setTimeout(45_000);
   await page.setViewportSize({ width: 844, height: 390 });
   const cards = gateCards(6);
-  const state = { ...boardState(cards), service: { undoSecs: 3 } };
-  await serveBoard(page, state);
-  const push = await liveStream(page, state);
+  const { resolve } = await noticeBoard(page, cards);
   const { sent, answered } = await heldReply(page, "c1");
   await page.goto("./");
   await card(page, "c1").locator('button[data-opt="1"]').tap();
+  await page.clock.runFor(noticeUndoMs);
   await sent;
-  await push({ ...boardState(cards.slice(2)), service: { undoSecs: 3 }, rev: 2 });
+  await resolve(cards.slice(2));
   await expect(card(page, "c1")).toHaveCount(0);
-  await expect(needsPane(page).locator(".nc-clear")).toHaveText("c0 resolved", { timeout: 10000 });
+  await expect(needsPane(page).locator(".nc-clear")).toHaveText("c0 resolved");
   await stillAndClear(page, "c3", answered);
 });
 
-test("keeps the first new card clear of a late notice whose card emptied the list", async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name !== "phone");
-  test.setTimeout(45_000);
+async function emptyAfterReply(page: Page) {
   const cards = gateCards(2);
-  const state = { ...boardState(cards.slice(0, 1)), service: { undoSecs: 3 } };
-  await serveBoard(page, state);
-  const push = await liveStream(page, state);
+  const { push, resolve } = await noticeBoard(page, cards.slice(0, 1));
   const { sent, answered } = await heldReply(page, "c0");
   await page.goto("./");
   await card(page, "c0").locator('button[data-opt="1"]').tap();
+  await page.clock.runFor(noticeUndoMs);
   await sent;
-  await push({ ...boardState([]), service: { undoSecs: 3 }, rev: 2 });
-  await expect(page.locator(".all-clear")).toBeVisible({ timeout: 10000 });
-  await page.waitForTimeout(1500);
-  await push({ ...boardState(cards.slice(1)), service: { undoSecs: 3 }, rev: 3 });
+  await resolve([]);
+  await expect(page.locator(".all-clear")).toBeVisible();
+  return { refill: () => push(cards.slice(1), 3), answered };
+}
+
+test("keeps the first new card clear of a late notice whose card emptied the list", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "phone");
+  const { refill, answered } = await emptyAfterReply(page);
+  await page.clock.runFor(1500);
+  await refill();
   await expect(card(page, "c1")).toBeVisible();
   await expect(needsPane(page).locator(".nc-clear")).toHaveText("c0 resolved");
   await stillAndClear(page, "c1", answered);
@@ -2159,23 +2146,13 @@ test("keeps the first new card clear of a late notice whose card emptied the lis
 
 test("keeps the first new card clear of a done notice that showed after its card emptied the list", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "phone");
-  test.setTimeout(45_000);
-  const cards = gateCards(2);
-  const state = { ...boardState(cards.slice(0, 1)), service: { undoSecs: 3 } };
-  await serveBoard(page, state);
-  const push = await liveStream(page, state);
-  const { sent, answered } = await heldReply(page, "c0");
-  await page.goto("./");
-  await card(page, "c0").locator('button[data-opt="1"]').tap();
-  await sent;
-  await push({ ...boardState([]), service: { undoSecs: 3 }, rev: 2 });
-  await expect(page.locator(".all-clear")).toBeVisible({ timeout: 10000 });
+  const { refill, answered } = await emptyAfterReply(page);
   answered();
   const toast = page.locator(".nc-toast");
-  await expect(toast).toHaveText(/answered: merge/, { timeout: 8000 });
-  await push({ ...boardState(cards.slice(1)), service: { undoSecs: 3 }, rev: 3 });
+  await expect(toast).toHaveText(/answered: merge/);
+  await refill();
   await expect(needsPane(page).locator(".nc-clear")).toHaveText("c0 resolved");
-  await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
+  await noticeLayout(page);
   const [note, box] = await Promise.all([toast.boundingBox(), card(page, "c1").boundingBox()]);
   expect(box!.y).toBeGreaterThanOrEqual(note!.y + note!.height);
 });
@@ -2184,9 +2161,9 @@ test("keeps a done notice whole when Search and filters opens on a phone with th
   test.skip(testInfo.project.name !== "phone");
   const { drop } = await answerTop(page);
   const toast = page.locator(".nc-toast");
-  await expect(toast).toHaveText(/widgets#10 answered: merge/, { timeout: 8000 });
+  await expect(toast).toHaveText(/widgets#10 answered: merge/);
   await drop();
-  await expect(needsPane(page).locator(".nc-clear")).toHaveText("c0 resolved", { timeout: 10000 });
+  await expect(needsPane(page).locator(".nc-clear")).toHaveText("c0 resolved");
   await page.getByRole("button", { name: /^Search and filters/ }).tap();
   await expect(toast.getByRole("button", { name: "Dismiss this notice" })).toBeInViewport({ ratio: 1 });
   expect(await page.locator(".done-dock").evaluate((el) => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
@@ -2197,11 +2174,11 @@ test("keeps a done notice whole when a phone turns from landscape to portrait wi
   await page.setViewportSize({ width: 844, height: 390 });
   const { drop } = await answerTop(page);
   const toast = page.locator(".nc-toast");
-  await expect(toast).toHaveText(/widgets#10 answered: merge/, { timeout: 8000 });
+  await expect(toast).toHaveText(/widgets#10 answered: merge/);
   await drop();
-  await expect(needsPane(page).locator(".nc-clear")).toHaveText("c0 resolved", { timeout: 10000 });
+  await expect(needsPane(page).locator(".nc-clear")).toHaveText("c0 resolved");
   const next = card(page, "c1");
-  await next.evaluate((el) => Promise.all(el.closest("li")!.getAnimations().map((a) => a.finished)));
+  await noticeLayout(page);
   const landscape = await toast.boundingBox();
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 844 });
