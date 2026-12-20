@@ -570,12 +570,12 @@ fn plain(name: &str) -> bool {
 }
 
 /// One of a model's files an install still has to fetch, by the name it takes in the models folder. `leftover`
-/// says a file of its pinned size already sits at that name, which the install may verify and adopt.
+/// holds the stamp of a file of its pinned size already there, which the install may verify in place.
 #[derive(Clone)]
 struct Fetch {
     name: String,
     artifact: Artifact,
-    leftover: bool,
+    leftover: Option<String>,
 }
 
 #[derive(Clone)]
@@ -595,7 +595,7 @@ impl Plan {
     }
 
     fn leftover(&self) -> bool {
-        self.fetch.iter().any(|f| f.leftover)
+        self.fetch.iter().any(|f| f.leftover.is_some())
     }
 }
 
@@ -698,7 +698,7 @@ impl Manager {
         self.config.as_ref().map(|c| c.borrow())
     }
 
-    pub(crate) fn device(&self) -> String {
+    fn device(&self) -> String {
         self.live_config().map_or_else(|| "auto".into(), |c| c.decisions.unridden.device.clone())
     }
 
@@ -1137,7 +1137,9 @@ impl Manager {
                 .map(|(file, a)| {
                     let name = disk_name(file, a);
                     let leftover = std::fs::symlink_metadata(self.model_path(&name))
-                        .is_ok_and(|m| m.is_file() && m.len() == a.size);
+                        .ok()
+                        .filter(|m| m.is_file() && m.len() == a.size)
+                        .and_then(|m| stamp_of(&m));
                     Fetch { name, artifact: a.clone(), leftover }
                 })
                 .collect()
@@ -1151,7 +1153,7 @@ impl Manager {
         std::fs::metadata(self.root.join(DOWNLOADS).join(&a.sha256)).is_ok_and(|m| m.len() == a.size)
     }
 
-    fn room(&self, plan: &Plan, leftover: bool) -> u64 {
+    fn room(&self, plan: &Plan) -> u64 {
         let have = |a: &Artifact| {
             if self.cached(a) {
                 return a.size;
@@ -1169,7 +1171,7 @@ impl Manager {
         let model: u64 = plan
             .fetch
             .iter()
-            .filter(|f| !(leftover && f.leftover))
+            .filter(|f| f.leftover.is_none())
             .map(|f| f.artifact.size.saturating_sub(have(&f.artifact)))
             .sum();
         runtime + model
@@ -1201,7 +1203,7 @@ impl Manager {
                 file: q.file.clone(),
                 shards: q.shards.iter().map(|s| s.file.clone()).collect(),
                 size: q.size(),
-                required: plan.as_ref().map_or(0, |plan| self.room(plan, true)),
+                required: plan.as_ref().map_or(0, |plan| self.room(plan)),
                 downloads: plan
                     .iter()
                     .flat_map(|p| p.downloads())
@@ -1367,7 +1369,7 @@ impl Manager {
             }
         }
         let plan = self.plan(&rec, &pin, &quant, &probe);
-        let need = self.room(&plan, true);
+        let need = self.room(&plan);
         if need > free {
             return Err(Refused::NoSpace(format!(
                 "installing {} needs about {} of free disk space in {}, and it has {}. Nothing was downloaded.",
@@ -1474,22 +1476,25 @@ impl Manager {
         }
     }
 
-    async fn run(&self, job: &Job, plan: Plan) -> Result<Option<String>, Stop> {
+    async fn run(&self, job: &Job, mut plan: Plan) -> Result<Option<String>, Stop> {
         let downloads = plan.downloads();
         if downloads.is_empty() && plan.runtime.is_none() && !plan.fetch_model {
             self.commit(job, &plan, None, &BTreeMap::new()).await?;
             return Ok(Some(format!("{} is already installed", label(&plan.model, &plan.quant))));
         }
         if plan.fetch_model {
-            for f in &plan.fetch {
-                self.adopt(job, f).await?;
-            }
+            let check_room = plan.leftover();
             let rec = self.load_record()?;
-            for f in &plan.fetch {
+            for f in &mut plan.fetch {
+                let path = self.model_path(&f.name);
+                if f.leftover.is_some() && holds(job, &path, f.artifact.size, &f.artifact.sha256).await? {
+                    continue;
+                }
+                f.leftover = None;
                 self.clear_way(job, &rec, &f.name, &f.artifact).await?;
             }
-            let need = self.room(&plan, false);
-            if plan.leftover() && self.host.probe(&self.root).await.free.is_none_or(|free| need > free) {
+            let need = self.room(&plan);
+            if check_room && self.host.probe(&self.root).await.free.is_none_or(|free| need > free) {
                 return Err(Stop::Failed(anyhow!(
                     "installing {} now needs about {} of free disk space in {}, and it has less. Nothing was downloaded.",
                     label(&plan.model, &plan.quant),
@@ -1501,7 +1506,9 @@ impl Manager {
         let mut files = BTreeMap::new();
         let mut base = 0;
         for a in &downloads {
-            files.insert(a.sha256.clone(), self.fetch(job, a, base).await?);
+            if !plan.fetch.iter().any(|f| f.leftover.is_some() && f.artifact.sha256 == a.sha256) {
+                files.insert(a.sha256.clone(), self.fetch(job, a, base).await?);
+            }
             base += a.size;
         }
         let built = match &plan.runtime {
@@ -1767,19 +1774,6 @@ impl Manager {
         Ok(())
     }
 
-    async fn adopt(&self, job: &Job, f: &Fetch) -> Result<(), Stop> {
-        let a = &f.artifact;
-        let stranded = self.model_path(&f.name);
-        let done = self.root.join(DOWNLOADS).join(&a.sha256);
-        let cached = std::fs::symlink_metadata(&done).is_ok_and(|m| m.is_file() && m.len() == a.size);
-        if cached || !holds(job, &stranded, a.size, &a.sha256).await? {
-            return Ok(());
-        }
-        std::fs::create_dir_all(self.root.join(DOWNLOADS)).context("creating the downloads folder")?;
-        std::fs::rename(&stranded, done).with_context(|| format!("reusing {}", stranded.display()))?;
-        Ok(())
-    }
-
     /// Checks that `name` in the models folder is empty, holds a file inspan wrote, or holds `a`. Answers true when
     /// it is empty, so the move into it must not replace a file that appears there afterwards.
     async fn clear_way(&self, job: &Job, rec: &Record, name: &str, a: &Artifact) -> Result<bool, Stop> {
@@ -1812,11 +1806,13 @@ impl Manager {
         built: Option<&(String, RuntimeRecord)>,
         files: &BTreeMap<String, PathBuf>,
     ) -> Result<Option<String>, Stop> {
+        let _ops = self.runtime.hold().await;
         let _g = self.record_lock.lock().await;
         if job.cancelled() {
             return Err(Stop::Cancelled);
         }
         let mut rec = self.load_record()?;
+        let old_active = rec.active.clone();
         let old_runtime = rec.runtime.clone();
         let mut old_model = None;
         let mut moved = Vec::new();
@@ -1866,6 +1862,10 @@ impl Manager {
         } else if !plan.fetch_model && built.is_none() {
             return Ok(None);
         }
+        if !self.model_ready(&rec, &plan.model) {
+            undo(&moved);
+            return Err(Stop::Failed(anyhow!("Model files changed during the install. Retry the install.")));
+        }
         match self.write_record_on(&rec, Some(&cfg)) {
             Ok(true) => {}
             Ok(false) => {
@@ -1879,6 +1879,13 @@ impl Manager {
                 undo(&moved);
                 return Err(e.into());
             }
+        }
+        if (built.is_some()
+            || old_active != rec.active
+            || plan.fetch_model && rec.active.as_ref() == Some(&plan.model.id))
+            && let Some(spec) = self.launch_spec()
+        {
+            self.runtime.reconcile_install(&spec).await;
         }
         for old in old_model.iter().flat_map(ModelRecord::files) {
             if !Self::named(&rec, &old.file) {
@@ -1905,6 +1912,15 @@ impl Manager {
                 placed.push(self.kept(rec, a).ok_or_else(|| anyhow!("{} is no longer on disk; install again", a.id))?);
                 continue;
             };
+            if f.leftover.is_some() {
+                placed.push(FileRecord {
+                    file: f.name.clone(),
+                    sha256: a.sha256.clone(),
+                    size: a.size,
+                    stamp: f.leftover.clone(),
+                });
+                continue;
+            }
             let from = files.get(&a.sha256).ok_or_else(|| anyhow!("{} was not downloaded", a.id))?;
             let to = self.model_path(&f.name);
             if job.cancelled() {
