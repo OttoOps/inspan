@@ -1,4 +1,4 @@
-import { firstRow, focusStop, openerOf } from "../layout/rowNav";
+import { firstRow, focusStop, openerOf, stopOf, stopsIn } from "../layout/rowNav";
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 export type InspectTarget =
@@ -22,6 +22,7 @@ interface Opener {
   el: HTMLElement | null;
   sub: InspectTarget;
   pane: HTMLElement | null;
+  near: string[];
 }
 
 interface Restore {
@@ -51,12 +52,35 @@ function paneOf(el: HTMLElement | null): HTMLElement | null {
   return el?.closest<HTMLElement>("[data-pane]") ?? null;
 }
 
+function nearOf(el: HTMLElement | null, pane: HTMLElement | null): string[] {
+  const row = stopOf(el);
+  if (!row || !pane) return [];
+  const all = stopsIn(pane);
+  const i = all.indexOf(row);
+  if (i < 0) return [];
+  return [...all.slice(i + 1), ...all.slice(0, i).reverse()].flatMap((r) => (r.dataset.key ? [r.dataset.key] : []));
+}
+
+function openerAt(el: HTMLElement | null, sub: InspectTarget): Opener {
+  const pane = paneOf(el);
+  return { el, sub, pane, near: nearOf(el, pane) };
+}
+
+function neighbour(pane: HTMLElement, near: readonly string[]): HTMLElement | null {
+  const rows = stopsIn(pane);
+  for (const key of near) {
+    const row = rows.find((r) => r.dataset.key === key && shown(r));
+    if (row) return row;
+  }
+  return null;
+}
+
 function restoreFocus(opener: Opener | null): void {
   if (!opener) return;
   const el = opener.el && shown(opener.el) ? opener.el : subjectElement(opener.sub);
   if (el) return el.focus();
   const pane = opener.pane?.isConnected ? opener.pane : null;
-  const stop = pane ? firstRow(pane) : undefined;
+  const stop = pane ? (neighbour(pane, opener.near) ?? firstRow(pane)) : undefined;
   if (stop) return focusStop(openerOf(stop) ?? stop);
   pane?.querySelector<HTMLElement>("button:not([disabled]), a[href]")?.focus();
 }
@@ -80,9 +104,9 @@ export function InspectProvider({
         scroll.current = [...document.querySelectorAll<HTMLElement>(".pane-body")].map((el) => [el, el.scrollTop]);
         const active = document.activeElement;
         const el = from ?? (active instanceof HTMLElement && active !== document.body ? active : null);
-        opener.current = { el, sub: target, pane: paneOf(el) };
+        opener.current = openerAt(el, target);
       } else if (from) {
-        opener.current = { el: from, sub: target, pane: paneOf(from) };
+        opener.current = openerAt(from, target);
       }
       open.current = true;
       restore.current = null;

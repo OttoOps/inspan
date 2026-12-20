@@ -7,6 +7,7 @@ import type { WaitReason } from "../api/generated/WaitReason";
 import type { WaitSetting } from "../api/generated/WaitSetting";
 import type { WaitTarget } from "../api/generated/WaitTarget";
 import { activityOf, type ActivityKind } from "./activity";
+import type { InspectTarget } from "./inspect";
 import { FAIL_KINDS, knownCardWord, refKey, rootTail, shortRef, type FlowIndex } from "./needs";
 import { routeOf } from "./prs";
 import { issueId, WAIT_WORD } from "./queue";
@@ -361,6 +362,26 @@ export interface Investigation {
   worker: string | null;
   pending: string | null;
   trace: string | null;
+}
+
+export const INV_SHAPE: Record<InvKind, "pause" | "fail" | "alert"> = {
+  silent: "pause",
+  stalled: "pause",
+  failed: "fail",
+  stuck: "fail",
+  gone: "fail",
+  escalated: "alert",
+  blocker: "alert",
+};
+
+export function invWord(x: Investigation): string {
+  const dur = x.mins !== null ? minsText(x.mins) : "";
+  return dur ? `${x.reason} ${dur}` : x.reason;
+}
+
+export function invTarget(x: Investigation): InspectTarget {
+  if (x.thread) return { kind: "ticket", key: x.thread, worker: x.worker, card: x.ask };
+  return x.pending ? { kind: "issue", key: x.pending } : { kind: "init", key: x.init };
 }
 
 export interface InvContext extends InitContext {

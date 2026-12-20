@@ -13,13 +13,15 @@ import { markOf, pendingActs, stateWord, WORDS } from "../panes/issues";
 import { Mark, type MarkState } from "../panes/Mark";
 import { Markdown } from "../panes/Markdown";
 import { RefTime } from "../panes/RefChip";
-import { useAttention } from "../panes/attention";
+import { useAttention, wakeAt } from "../panes/attention";
 import { SplitSummary } from "../panes/SplitSummary";
 import { mdBlocks } from "../panes/markdown";
 import { actKey, coverOf, coverPr, coversOf, DONE_WORD, newLabels, statusOf } from "../panes/newIssues";
 import { CoverBadge, RouteAct } from "../panes/NewIssues";
+import { INV_SHAPE, invTarget, invWord, type Investigation, type Kept } from "../panes/initiatives";
 import { age, FlowIndex, safeUrl, shortRef } from "../panes/needs";
-import { livePr, prKey, prTitle, shortLabel } from "../panes/prs";
+import { wakeText } from "../panes/snooze";
+import { livePr, prTitle, shortLabel } from "../panes/prs";
 import { openPrMeta, prLinkLabel } from "../panes/queue";
 import { ticketState, titleOf, workerState, type PlanBrief, type Ticket } from "../panes/tickets";
 import { useDispatch } from "../panes/useDispatch";
@@ -54,6 +56,9 @@ import {
   initRowOf,
   isCut,
   graphTicket,
+  holdOrder,
+  initAsks,
+  initInvestigations,
   isPendingNode,
   joinedTarget,
   LAST_WORD,
@@ -70,15 +75,24 @@ import {
   ticketCards,
   ticketIds,
   pickedPr,
+  noteOf,
+  prExact,
+  prPart,
+  prPathRef,
+  refNamer,
+  stepOf,
   ticketIssueUrl,
   ticketPr,
+  ticketRef,
   workerIds,
   workerKey,
   zoomName,
   zoomPrs,
   zoomTickets,
   type DepEntry,
+  type InitAskItem,
   type Suggested,
+  type ZoomItem,
   type Ctx,
   type Hit,
   type Last,
@@ -88,7 +102,7 @@ import { epicRef } from "../graph/model";
 import { useOpenRun } from "../graph/RunDialog";
 import { useTraceOnGraph } from "../graph/trace";
 import { DepEdit, EdgeActs, OptInSwitch } from "./DepEdit";
-import { Btn, ExtLink, GoneContext, IdChips, PrPill, RcPanel, Sec, T3Link, type Disclosure } from "./parts";
+import { Btn, ExtLink, GoneContext, IdChips, PrPill, RcPanel, RefuseContext, Sec, T3Link, type Disclosure } from "./parts";
 import { IconButton } from "../layout/IconButton";
 import "./inspector.css";
 
@@ -1005,16 +1019,85 @@ function NewBody({ i, env }: { i: NewIssueView; env: Env }) {
   );
 }
 
+function useHeld<T>(scope: string, items: readonly T[], keyOf: (x: T) => string): Kept<T>[] {
+  const was = useRef<{ scope: string; map: Map<string, T> } | null>(null);
+  const { list, next } = holdOrder(items, keyOf, was.current?.scope === scope ? was.current.map : null);
+  useLayoutEffect(() => {
+    was.current = { scope, map: next };
+  });
+  return list;
+}
+
+function Held({ gone, said, env, children }: { gone: boolean; said: string; env: Env; children: ReactNode }) {
+  if (!gone) return <>{children}</>;
+  return (
+    <GoneContext.Provider value>
+      <RefuseContext.Provider value={() => env.say(said)}>
+        {children}
+        <span className="insp-zleft">{said}</span>
+      </RefuseContext.Provider>
+    </GoneContext.Provider>
+  );
+}
+
+function AskItem({ k, name, env }: { k: Kept<InitAskItem>; name: (ref: string) => string; env: Env }) {
+  const a = k.x;
+  const v = cardView(a.c);
+  const ref = name(a.ref);
+  const until = a.snoozed ? wakeAt(a.c) : null;
+  const thread = a.thread;
+  const wakes = until !== null ? `Snoozed, wakes ${wakeText(until, env.ctx.now)}` : a.snoozed ? "Snoozed" : "";
+  return (
+    <li className="insp-card" data-ask-item={a.c.id} data-snoozed={a.snoozed ? "" : undefined} data-gone={k.gone ? "" : undefined}>
+      <Held gone={k.gone} said={`${a.c.id} for ${ref} is no longer waiting.`} env={env}>
+        <span className="insp-cask">
+          <Mark state={a.snoozed ? "wait" : v.mark} word={a.snoozed ? "snoozed" : v.word} pill />
+          {thread ? (
+            <Btn className="insp-link insp-zk" label={`Inspect ${ref}`} onClick={() => env.go({ kind: "ticket", key: thread, worker: null, card: a.c.id })}>
+              {ref}
+            </Btn>
+          ) : (
+            <span className="insp-zk">{ref}</span>
+          )}
+        </span>
+        <span className="insp-dq">{v.ask.ask}</span>
+        {wakes || a.c.readyWhen ? <span className="insp-meta">{[wakes, a.c.readyWhen ? `ready when ${a.c.readyWhen}` : ""].filter(Boolean).join(" · ")}</span> : null}
+        <span className="insp-cacts">
+          <FullBtn c={a.c} />
+          <Btn label={`Go to card ${cardLabel(a.c)} in Needs you`} onClick={() => env.goCard(a.c.id)}>
+            {`Go to card ${a.c.id}`}
+          </Btn>
+        </span>
+      </Held>
+    </li>
+  );
+}
+
+const invKeyOf = (x: Investigation) => (x.worker ? `${x.key}@${x.worker}` : x.key);
+const tixKeyOf = (it: ZoomItem) => (it.sub ? `sub:${it.sub.ref}` : it.r.key);
+
 function InitBody({ hit, env }: { hit: Hit & { kind: "init" }; env: Env }) {
   const { ctx } = env;
   const g = hit.g;
+  const graphStale = useBoard((s) => s.flow.error !== null || s.flow.data?.stale === true);
   const x = initRowOf(g, ctx);
+  const asks = useHeld(g.id, x ? initAsks(g, x, ctx) : [], (a) => cardKey(a.c));
+  const inv = useHeld(g.id, initInvestigations(g, ctx, graphStale), invKeyOf);
+  const tix = useHeld(g.id, zoomTickets(g, ctx), tixKeyOf);
+  const prs = useHeld(g.id, zoomPrs(g, ctx), (r) => r.key);
   if (!x) return null;
   const p = x.progress;
   const chains = blockerChains(g, ctx);
-  const tix = zoomTickets(g, ctx);
-  const prs = zoomPrs(g, ctx);
   const blog = backlogOf(g, ctx);
+  const name = refNamer([
+    ...g.rows.map((r) => ticketRef(r.t)),
+    ...tix.flatMap((k) => (k.x.r ? [ticketRef(k.x.r.t)] : [])),
+    ...asks.map((k) => k.x.ref),
+    ...prs.flatMap((k) => (k.x.pr ? [prPathRef(k.x.pr)] : [])),
+    ...(blog ?? []).flatMap((b) => b.ids),
+  ]);
+  const due = asks.filter((k) => !k.gone && !k.x.snoozed).length;
+  const later = asks.filter((k) => !k.gone && k.x.snoozed).length;
   const ticket = (r: { t: Ticket }, worker: string | null = null, pr: string | null = null): InspectTarget => ({ kind: "ticket", key: r.t.thread ?? "", worker, ...(pr ? { pr } : {}) });
   return (
     <>
@@ -1037,11 +1120,47 @@ function InitBody({ hit, env }: { hit: Hit & { kind: "init" }; env: Env }) {
           </span>
         </div>
       </Sec>
+      {asks.length ? (
+        <Sec uid={env.uid} name="zasks" title="Needs you" n={[due ? `${due} due` : "", later ? `${later} snoozed` : ""].filter(Boolean).join(" · ")}>
+          <ul className="insp-list">
+            {asks.map((k) => (
+              <AskItem key={k.key} k={k} name={name} env={env} />
+            ))}
+          </ul>
+        </Sec>
+      ) : null}
+      {inv.length ? (
+        <Sec uid={env.uid} name="zinv" title="Needs investigation" n={inv.filter((k) => !k.gone).length}>
+          <ul className="insp-zl">
+            {inv.map((k) => {
+              const i = k.x;
+              const to = invTarget(i);
+              return (
+                <li key={k.key} data-inv={i.key} data-gone={k.gone ? "" : undefined}>
+                  <Held gone={k.gone} said={`${i.work} no longer needs investigation.`} env={env}>
+                    <span className="insp-zinv">
+                      <Mark state={INV_SHAPE[i.kind]} word={invWord(i)} />
+                      <span className="insp-zt">{i.work + (i.impact ? ` · ${i.impact}` : "")}</span>
+                    </span>
+                    <span className="insp-zr">
+                      {to.kind === "init" ? null : (
+                        <Btn className="insp-btn insp-sm" label={`Inspect ${i.work}`} onClick={() => env.go(to)}>
+                          Inspect
+                        </Btn>
+                      )}
+                    </span>
+                  </Held>
+                </li>
+              );
+            })}
+          </ul>
+        </Sec>
+      ) : null}
       {chains.length ? (
         <Sec uid={env.uid} name="chain" title="Blocker chain" n={chains.length}>
           <div className="insp-chains">
             {chains.map(({ r, rows, pr, ask, askWord }) => {
-              const label = shortRef(r.t.issue || r.t.label);
+              const label = name(ticketRef(r.t));
               const direct = rows.filter((d) => d.direct);
               const adds = rows.filter((d) => !d.direct);
               return (
@@ -1049,7 +1168,7 @@ function InitBody({ hit, env }: { hit: Hit & { kind: "init" }; env: Env }) {
                   <p className="insp-ch1">
                     <b>{`${label} ${titleOf(r.t)}`}</b>
                     {pr ? (
-                      <ExtLink className="insp-prl" href={pr.pr.url} label={`${changeRef(pr.pr)} ${pr.said} for ${r.t.label}${forgeTag(pr.pr.url)}`}>
+                      <ExtLink className="insp-prl" href={pr.pr.url} label={`${prExact(pr.pr, name)} ${pr.said} for ${r.t.label}${forgeTag(pr.pr.url)}`}>
                         <Mark state={pr.mark} word={`${changeNum(pr.pr)} ${pr.word}`} pill />
                       </ExtLink>
                     ) : null}
@@ -1083,45 +1202,73 @@ function InitBody({ hit, env }: { hit: Hit & { kind: "init" }; env: Env }) {
       {tix.length ? (
         <Sec uid={env.uid} name="ztix" title="Open tickets" n={g.rows.length}>
           <ul className="insp-zl">
-            {tix.map((it) =>
-              it.sub ? (
-                <li key={`sub:${it.sub.ref}`} className="insp-child">
-                  <span className="insp-zt">{`Nested sub-epic ${shortRef(it.sub.ref)}${it.sub.title ? `: ${it.sub.title}` : ""}`}</span>
+            {tix.map(({ key, x: it, gone }) => {
+              if (it.sub) {
+                return (
+                  <li key={key} className="insp-child">
+                    <span className="insp-zt">{`Nested sub-epic ${shortRef(it.sub.ref)}${it.sub.title ? `: ${it.sub.title}` : ""}`}</span>
+                  </li>
+                );
+              }
+              const ref = name(ticketRef(it.r.t));
+              const step = stepOf(it.r.t);
+              const note = noteOf(it.r.t);
+              return (
+                <li key={key} className={it.rel === "child" ? "insp-child" : it.rel === "nested" ? "insp-nested" : undefined} data-thread-item={it.r.t.thread ?? undefined} data-gone={gone ? "" : undefined}>
+                  <Held gone={gone} said={`${ref} left the board.`} env={env}>
+                    <Btn className="insp-zgo" onClick={() => env.go(ticket(it.r))}>
+                      <span className="insp-zk">{ref}</span>
+                      <span className="insp-zt">{titleOf(it.r.t)}</span>
+                      {it.r.watcher ? <span className="insp-zw">epic watcher</span> : null}
+                    </Btn>
+                    <span className="insp-zr">
+                      {step ? <span className="num">{step}</span> : null}
+                      <Mark state={it.pill[0]} word={it.pill[1]} pill />
+                    </span>
+                    {note ? (
+                      <p className="insp-znote" title={note.head}>
+                        <b>{`${note.word}: `}</b>
+                        {note.head}
+                        {" · "}
+                        <Age iso={note.iso} local={note.at} now={ctx.now} />
+                      </p>
+                    ) : null}
+                  </Held>
                 </li>
-              ) : (
-                <li key={it.r.key} className={it.rel === "child" ? "insp-child" : it.rel === "nested" ? "insp-nested" : undefined}>
-                  <Btn className="insp-zgo" onClick={() => env.go(ticket(it.r))}>
-                    <span className="insp-zk">{shortRef(it.r.t.issue || it.r.t.label)}</span>
-                    <span className="insp-zt">{titleOf(it.r.t)}</span>
-                    {it.r.watcher ? <span className="insp-zw">epic watcher</span> : null}
-                  </Btn>
-                  <span className="insp-zr">
-                    <Mark state={it.pill[0]} word={it.pill[1]} pill />
-                  </span>
-                </li>
-              ),
-            )}
+              );
+            })}
           </ul>
         </Sec>
       ) : null}
       {prs.length ? (
-        <Sec uid={env.uid} name="zprs" title="Active PRs" n={prs.length}>
+        <Sec uid={env.uid} name="zprs" title="PR chain" n={prs.filter((k) => !k.gone).length}>
           <ul className="insp-zl">
-            {prs.map((r) => {
+            {prs.map(({ key, x: r, gone }) => {
               const src = r.w ?? r.t;
+              const exact = r.pr ? prExact(r.pr, name) : "";
+              const part = prPart(r);
               return (
-                <li key={r.key}>
-                  <span className="insp-zpr">
-                    {r.pr ? <ExtLink href={r.pr.url} label={`${changeRef(r.pr)}${forgeTag(r.pr.url)}`}>{changeRef(r.pr)}</ExtLink> : null}
-                    <Btn className="insp-zgo" onClick={() => env.go(ticket(r, r.w ? (r.w.thread ?? r.w.label ?? null) : null, r.pr?.url ?? null))}>
-                      <span className="insp-zt">{prTitle(r)}</span>
-                    </Btn>
-                  </span>
-                  <span className="insp-zr">
-                    <span>{prKey(r.t)}</span>
-                    <Mark state={r.s.mark} word={cap(r.s.word)} pill />
-                    <Age iso={src.upAt} local={src.lastUp} now={ctx.now} />
-                  </span>
+                <li key={key} data-gone={gone ? "" : undefined}>
+                  <Held gone={gone} said={`${exact || prTitle(r)} left the chain.`} env={env}>
+                    <span className="insp-zpr">
+                      {r.pr && !gone ? (
+                        <ExtLink href={r.pr.url} label={`${exact}${forgeTag(r.pr.url)}`}>
+                          {exact}
+                        </ExtLink>
+                      ) : (
+                        <span>{exact}</span>
+                      )}
+                      <Btn className="insp-zgo" onClick={() => env.go(ticket(r, r.w ? (r.w.thread ?? r.w.label ?? null) : null, r.pr?.url ?? null))}>
+                        <span className="insp-zt">{prTitle(r)}</span>
+                      </Btn>
+                    </span>
+                    <span className="insp-zr">
+                      {part ? <span className="num">{part}</span> : null}
+                      <span>{name(ticketRef(r.t))}</span>
+                      <Mark state={r.s.mark} word={cap(r.s.word)} pill />
+                      <Age iso={src.upAt} local={src.lastUp} now={ctx.now} />
+                    </span>
+                  </Held>
                 </li>
               );
             })}
@@ -1140,11 +1287,11 @@ function InitBody({ hit, env }: { hit: Hit & { kind: "init" }; env: Env }) {
                     <span key={id}>
                       {i ? ", " : ""}
                       {n ? (
-                        <Btn className="insp-link" label={`Inspect ${shortRef(id)}${n.title ? `: ${n.title}` : ""}`} onClick={() => env.go(graphTarget(n, ctx))}>
-                          {shortRef(id)}
+                        <Btn className="insp-link" label={`Inspect ${name(id)}${n.title ? `: ${n.title}` : ""}`} onClick={() => env.go(graphTarget(n, ctx))}>
+                          {name(id)}
                         </Btn>
                       ) : (
-                        shortRef(id)
+                        name(id)
                       )}
                     </span>
                   );
@@ -1305,6 +1452,13 @@ export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: Inspect
     setSaid(opened);
   }, [fresh]);
 
+  const seenNeeds = useRef(needs);
+  useEffect(() => {
+    const was = seenNeeds.current;
+    seenNeeds.current = needs;
+    if (current && !docked && needs > was) setSaid(`Needs you ${needs}: ${needs - was === 1 ? "a new ask is" : `${needs - was} new asks are`} due.`);
+  }, [needs, current, docked]);
+
   useEffect(() => {
     if (current || !wasOpen.current) return;
     wasOpen.current = false;
@@ -1436,6 +1590,7 @@ export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: Inspect
   const cardId = sub?.kind === "card" ? sub.key : sub?.kind === "ticket" ? sub.card : null;
   const hidden = !!cardId && !!awake?.some((c) => (sub?.kind === "ticket" ? isTargetCard(sub, c) && c.ticket === sub.key : c.id === cardId));
   const queueText = waiting > 0 ? "No card in Needs you matches the filter." : "Nothing needs you right now.";
+  const quiet = !tally ? "" : !tally.live ? "Board offline" : tally.hidden ? `${tally.hidden} due, hidden by the filter` : `Nothing due${tally.snoozed ? ` · ${tally.snoozed} snoozed` : ""}`;
   const leave = onLeave ?? (() => close(true));
   const dismiss = docked
     ? () => {
@@ -1533,6 +1688,10 @@ export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: Inspect
                 <Btn className="insp-btn insp-need" label={`Go to Needs you, ${needs} ${needs === 1 ? "card" : "cards"}`} onClick={() => goCard(null)}>
                   {`Needs you ${needs}`}
                 </Btn>
+              ) : quiet ? (
+                <span className="insp-needq" data-needs="quiet">
+                  {quiet}
+                </span>
               ) : null}
               {docked ? null : (
                 <button type="button" className="insp-btn" aria-label="Close details" title="Close details (Esc)" onClick={() => close(true)}>

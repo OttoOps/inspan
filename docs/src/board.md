@@ -1678,6 +1678,15 @@ default, and picking it again under **Presets** brings back the full panes.
   "Skip to Initiatives" reach the rows as in the other presets, and a live
   update holds the rows the same way. The other presets keep the full
   Initiatives table.
+- A click, a tap or Enter on a row opens that initiative's details in
+  [the inspector](#the-inspector): its asks in Needs you, each snooze on its
+  own, its stops, its tickets with their current step and latest note, its
+  PR chain and its blockers. The decision area stays on the board behind it,
+  and the inspector's top bar keeps the Needs you count, or says
+  `Nothing due · 2 snoozed`. Closing it, with Close or `Esc`, puts focus back
+  on the row, or on the row that took its place when a live update removed
+  it, and leaves the filter, the snoozed list, reply drafts and the scroll as
+  they were.
 
 Switching between Glance and another preset keeps the filter, reply drafts,
 replies counting down to send, each pane's scroll and the changes you made to
@@ -3145,14 +3154,32 @@ The inspector zooms in two levels. The `›` button at the end of an
 anywhere on the row, opens the initiative. From there, or straight from any
 ticket, card or issue, it opens one item:
 
-- **Initiative.** Its health and execution slots, its progress, the blocker chain (each
-  blocked ticket that holds other issues, with its card, the issues it holds
-  directly, the ones it adds further down, an Inspect button and **Trace on
-Graph**, which opens that initiative on Queue & Graph with the blocker
-focused), its open
-  tickets in the order Issues in progress shows them, its open pull requests,
-  and its other issues by standing: waiting on dependencies, ready, not
-  started and done. A ticket or pull request opens that item.
+- **Initiative.** Its health and execution slots, its progress, then:
+  - **Needs you:** every ask on it and every launch offer for one of its
+    issues, then each snoozed ask on its own line with when it wakes and what
+    it waits for, such as "Snoozed, wakes in 1h 0m, at 14:05 · ready when
+    after the release". Each names its ticket, which opens that ticket, and
+    has Full message and Go to card, which closes the inspector and focuses
+    that exact card in Needs you, opening the snoozed list when it is there.
+  - **Needs investigation:** each of its stops as Needs investigation names
+    it, such as `Worker failed 1h` on `widgets#50 PR 1/2`, with Inspect.
+  - **Blocker chain:** each blocked ticket that holds other issues, with its
+    card, the issues it holds directly, the ones it adds further down, an
+    Inspect button and **Trace on Graph**, which opens that initiative on
+    Queue & Graph with the blocker focused.
+  - **Open tickets:** in the order Issues in progress shows them, each with
+    its state, its current step, such as `PR 2/3` or `Step 2/3`, and the
+    first line of its latest note, gate or handoff with its age.
+  - **PR chain:** its open pull requests, ticket by ticket in part order, each
+    with its part, such as `PR 1/2`, its ticket, state and age.
+  - **Backlog and done:** its other issues by standing: waiting on
+    dependencies, ready, not started and done.
+
+  A ticket or pull request opens that item. Tickets, asks and pull requests
+  are named by repository and number, such as `widgets#12` and
+  `PR widgets#81`, with the owner added, `acme/widgets#12`, when another
+  repository of the same name has the same number, so two repositories'
+  `#12` never read alike.
 - **Item.** The sections below, plus **Downstream impact** when the item holds
   other issues: each issue it unlocks directly, then each one further down
   with the direct unlock it comes through, tagged when it sits in another
@@ -3162,7 +3189,11 @@ A top bar over both levels holds a breadcrumb, `Initiatives / Sync engine v2 /
 widgets#103`, a `Needs you 4` button and Close. The initiative in the
 breadcrumb steps back to the initiative, and Initiatives closes the inspector.
 `Needs you 4`, which the telemetry line also shows while the inspector is
-open, closes it and focuses the top card in one click.
+open, closes it and focuses the top card in one click. With nothing due, the
+top bar says so in its place, such as `Nothing due · 2 snoozed`,
+`2 due, hidden by the filter` or `Board offline`. An ask that falls due while
+the inspector is open brings the button back and is announced, and the
+inspector stays where it was.
 
 - **Header.** The ticket or issue as `repo#N`, the PR part such as `PR 2/5`
   when a worker's label or `part` names one, the same issue, pull request and
@@ -3240,11 +3271,19 @@ open, closes it and focuses the top card in one click.
 
 The inspector follows its item while the board updates. If the item leaves the
 board, the inspector says so, keeps the last details it had and disables its
-buttons. Opening another item replaces what it shows. Enter on a row that has
+buttons. In an initiative, an ask, stop, ticket or pull request that leaves
+stays in its place, marked as gone, such as "widgets#13 left the board.",
+until the inspector moves to another item or closes. Its buttons do nothing
+but say so, so a click never lands on the item that would have moved into
+its place, and new ones join the end of their list. Opening another item
+replaces what it shows. Enter on a row that has
 left the board but still holds focus opens nothing and announces that the item
 is gone. `Esc` or the close button closes the inspector, puts the lists back
 at the scroll offsets they had when it opened and puts focus back on the item
-that opened it. The next `Esc` clears an active search. While
+that opened it. When that row has left too, focus goes to the row that took
+its place, or to the one above when it was the last. The filter, open
+disclosures such as the snoozed list, and reply drafts stay as they were. The
+next `Esc` clears an active search. While
 the inspector is open, the single-key shortcuts stay off except the `g` jumps,
 which close it before they move focus. Go to card closes it too.
 

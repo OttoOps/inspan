@@ -69,6 +69,7 @@ a.insp-btn, a.insp-btn:hover { color: var(--fg); text-decoration: none; }
 .insp-btn.insp-need { height: 26px; background: var(--ochre-bg); border-color: var(--ochre-bd); color: var(--ochre-text); font-weight: 700; }
 .insp-btn.insp-need:hover { border-color: var(--ochre); }
 .insp-top .insp-btn { height: 26px; }
+.insp-needq { display: inline-flex; align-items: center; min-height: 26px; padding: 0 4px; color: var(--fg-2); font-size: 12px; line-height: 16px; white-space: nowrap; }
 
 .insp-link {
   display: inline; min-width: 0; max-width: 100%; padding: 0; border: 0; background: none;
@@ -260,6 +261,12 @@ button.insp-rc-sum:hover { text-decoration: underline; text-underline-offset: 2p
 .insp-zt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .insp-zw { flex: none; color: var(--fg-2); font-size: 11px; }
 .insp-zr { display: flex; align-items: center; gap: 8px; color: var(--fg-2); font-size: 12px; }
+.insp-zl > li > .insp-znote, .insp-zl > li > .insp-zleft { grid-column: 1 / -1; }
+.insp-znote { min-width: 0; color: var(--fg-2); font-size: 12px; line-height: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.insp-znote b { color: var(--fg); font-weight: 600; }
+.insp-zleft { color: var(--fg-2); font-size: 12px; line-height: 16px; font-style: italic; }
+.insp-zinv { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.insp-cask { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
 .insp-zpr { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 8px; min-width: 0; }
 .insp-zpr > a { font: 600 12px/18px var(--mono); }
 .insp-blog { display: grid; gap: 6px; color: var(--fg-2); font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
