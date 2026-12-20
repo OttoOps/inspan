@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.121.0](https://github.com/OttoOps/inspan/compare/v0.120.0...v0.121.0) - 2026-12-20
+
+### Added
+
+- surface owner approvals to loose threads
+- approve one action on the board
+
+### Fixed
+
+- show exceptions on the waiting ticket
+- preserve layouts and focus in Glance
+
+### Other
+
+- keep old requests off a new ticket
+- verify the exact action and review labels
+- revoke approval while checking the push
+- guide one-time approvals (ADR 0093)
+
 ## [0.120.0](https://github.com/OttoOps/inspan/compare/v0.119.0...v0.120.0) - 2026-12-20
 
 ### Added
