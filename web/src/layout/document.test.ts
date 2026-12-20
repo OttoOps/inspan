@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { boardLayouts } from "../test/fixtures";
-import { CACHE_PREFIX, defaultSource, presetIdFor, readCache, readKept, readLayout, serverSource, stableKey, unfold, writeCache, writeKept } from "./document";
+import { CACHE_PREFIX, defaultSource, presetIdFor, readCache, readChoice, readKept, readLayout, serverSource, stableKey, unfold, writeCache, writeChoice, writeKept } from "./document";
 
 const IDS = ["needs", "initiatives", "issues", "prs"];
 
@@ -146,6 +146,17 @@ describe("layout documents", () => {
     expect(storage.data.has(`${CACHE_PREFIX}desktop`)).toBe(true);
     expect(readCache(storage, "desktop")).toEqual({ preset: "focus", layout: { a: 1 } });
     expect(readCache(storage, "tablet")).toBeNull();
+  });
+
+  it("reads older return presets and keeps phone tab choices independent", () => {
+    const storage = memory();
+    storage.setItem(`${CACHE_PREFIX}choice.desktop`, "classic-3-column");
+    expect(readChoice(storage, "desktop")).toBe("classic-3-column");
+    expect(writeChoice(storage, "phone", "glance")).toBe(true);
+    expect(writeChoice(storage, "desktop", "split-triage")).toBe(true);
+    expect(readChoice(storage, "desktop")).toBe("split-triage");
+    expect(readChoice(storage, "phone")).toBe("glance");
+    expect(readChoice(storage, "tablet")).toBeNull();
   });
 
   it("works without storage, with storage that throws, and with junk in it", () => {
