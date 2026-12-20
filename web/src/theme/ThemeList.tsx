@@ -166,9 +166,15 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
 
   useLayoutEffect(() => {
     if (!shown || !detached || !feedbackHost) return;
-    const focus = document.activeElement;
-    if (focus && root.current?.contains(focus)) focus.scrollIntoView?.({ block: "nearest" });
-  }, [shown, detached, feedbackHost, notice]);
+    const panel = root.current?.closest(".conf-panels, #settings-models");
+    if (!panel) return;
+    const observer = new ResizeObserver(() => {
+      const focus = document.activeElement;
+      if (focus && root.current?.contains(focus)) focus.scrollIntoView?.({ block: "nearest" });
+    });
+    observer.observe(panel);
+    return () => observer.disconnect();
+  }, [shown, detached, feedbackHost]);
 
   useLayoutEffect(() => {
     if (!destination) return;

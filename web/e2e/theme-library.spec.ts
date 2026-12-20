@@ -288,18 +288,29 @@ test("keeps a pending search until the user finishes a theme edit", async ({ pag
   expect(themes.saves).toEqual([]);
 });
 
-for (const [query, selector, collapse] of [
+function pauseResponse() {
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  return { pending, release };
+}
+
+for (const [query, selector, collapse, error] of [
   ["Default", '[data-theme-key="default"] summary', true],
   ["Linen", '[data-theme-key="theme:linen"] summary', true],
   ["Linen", '[data-theme-key="theme:linen"] summary', false],
-  ["From a file", ".ti-file-head", true],
+  ["From a file", ".ti-file-head", true, "before"],
+  ["From a file", ".ti-file-head", true, "after"],
 ] as const) {
-  test(`keeps ${query} and Undo in view during a save with Your themes ${collapse ? "closed" : "open"}`, async ({ page, isMobile }) => {
-    const short = query === "From a file";
-    const name = short ? "W".repeat(48) : "Quay Dusk";
-    if (short) {
+  const scenario = error ? `a load error ${error} saving` : `Your themes ${collapse ? "closed" : "open"}`;
+  test(`keeps ${query} and Undo in view during a save with ${scenario}`, async ({ page, isMobile }) => {
+    const name = error ? "W".repeat(48) : "Quay Dusk";
+    const load = error === "after" ? pauseResponse() : null;
+    if (error) {
       await page.setViewportSize(isMobile ? { width: 320, height: 360 } : { width: 1024, height: 390 });
-      await page.route(/\/api\/settings$/, (route) => route.fulfill({ status: 500, json: { error: "The settings file could not be read." } }));
+      await page.route(/\/api\/settings$/, async (route) => {
+        if (load) await load.pending;
+        await route.fulfill({ status: 500, json: { error: "The settings file could not be read." } });
+      });
     }
     await openBoard(page, null);
     const dlg = await openThemesTab(page, isMobile, "Your themes");
@@ -311,10 +322,9 @@ for (const [query, selector, collapse] of [
     await search.press("Enter");
     await expect(editor.getByText("Save or cancel this edit to open Fjord.")).toBeVisible();
     const result = dlg.locator(selector);
-    let release!: () => void;
-    const pending = new Promise<void>((resolve) => { release = resolve; });
+    const save = pauseResponse();
     await page.route(/\/api\/board\/theme$/, async (route) => {
-      await pending;
+      await save.pending;
       await route.fallback();
     }, { times: 1 });
     try {
@@ -326,12 +336,17 @@ for (const [query, selector, collapse] of [
       await expect(result).toBeFocused();
       await expect(result).toBeInViewport({ ratio: 1 });
     } finally {
-      release();
+      save.release();
     }
     const undo = dlg.getByRole("button", { name: "Undo" });
+    if (load) {
+      await expect(undo).toBeInViewport({ ratio: 1 });
+      await expect(result).toBeInViewport({ ratio: 1 });
+      load.release();
+    }
+    if (error) await expect(dlg.getByRole("button", { name: "Try again" })).toBeInViewport({ ratio: 1 });
     await expect(undo).toBeInViewport({ ratio: 1 });
     await expect(dlg.getByText(`Theme: ${name}, saved to your themes.`)).toBeInViewport({ ratio: 1 });
-    if (short) await expect(dlg.getByRole("button", { name: "Try again" })).toBeInViewport({ ratio: 1 });
     await expect(result).toBeFocused();
     await expect(result).toBeInViewport({ ratio: 1 });
     await undo.click();
