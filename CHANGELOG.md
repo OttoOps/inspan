@@ -7,6 +7,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.119.0](https://github.com/OttoOps/inspan/compare/v0.118.0...v0.119.0) - 2026-12-20
+
+### Added
+
+- clarify shared choices on paired devices
+- preview Flow limits and upstream examples
+- keep one model editor open on phones
+- adapt model controls to small screens
+- show active themes and link import tools
+- surface pool use and availability
+- make worker workflows scannable
+- clarify model choices and setting scope
+- group and search board settings
+- default unset desktop layouts to Glance
+
+### Fixed
+
+- make shared settings and limits explicit
+- release archive locks before dispatch
+- refit the notice gap on phone rotation
+- restore the nightly chaos fuzz target
+
+### Other
+
+- explain settings search and save behavior
+- add ADR 0091 for the Glance default
+- check both sides of the sandbox cap
+- keep one listener across T3 restarts
+- explain the browser test boundaries
+- measure rotation after a layout pass
+- control idle and undo windows in the board
+- set private modes on launch fixtures
+- control TypeSafe queue admission and expiry
+- advance long board timers in Playwright
+- balance Playwright across both viewports
+- isolate concurrent TypeSafe deadlines
+- track PR identity in chaos replays
+- reserve ports across service restarts
+- freeze row timestamps during live updates
+- model verified PR report replays
+
 ## [0.118.0](https://github.com/OttoOps/inspan/compare/v0.117.0...v0.118.0) - 2026-12-20
 
 ### Added
