@@ -939,6 +939,22 @@ describe("the default for a bucket with nothing saved", () => {
     expect(layouts.saveBucket).toHaveBeenCalledTimes(1);
   });
 
+  it("says why Reset waits when the saved layouts did not load, and Try again brings it back", async () => {
+    const user = userEvent.setup();
+    const saved = { ...unset("desktop"), active: "stacked-dispatch", updatedAt: "2026-12-03T10:00:00Z" };
+    const list = vi.fn<() => Promise<BoardLayouts>>().mockRejectedValueOnce(new ApiError("http", "inspan is restarting", 503, null)).mockResolvedValue(boardLayouts({ buckets: [saved] }));
+    const { emit, layouts } = renderWorkbench({ editing: true, preset: null, layouts: { list } });
+    await emit();
+    const bar = within(screen.getByRole("toolbar", { name: "Edit layout" }));
+    expect(await bar.findByRole("alert")).toHaveTextContent("Reset waits for the saved layouts, which did not load: inspan is restarting");
+    expect(bar.getByRole("button", { name: "Reset" })).toBeDisabled();
+    await user.click(bar.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(preset()).toBe("stacked-dispatch"));
+    expect(bar.queryByRole("alert")).toBeNull();
+    await user.click(bar.getByRole("button", { name: "Reset" }));
+    await waitFor(() => expect(layouts.saveBucket).toHaveBeenLastCalledWith("desktop", { preset: "stacked-dispatch", layout: null }));
+  });
+
   it("moves a bucket an older board cached as Stacked Dispatch to Glance once the server says nothing is saved", async () => {
     const storage = memoryStorage({ [`${CACHE_PREFIX}desktop`]: JSON.stringify({ preset: "stacked-dispatch", layout: null }) });
     const { emit, layouts } = renderWorkbench({ preset: null, storage, layouts: { list: vi.fn(async () => boardLayouts({ buckets: [unset("desktop")] })) } });

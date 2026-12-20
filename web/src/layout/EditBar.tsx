@@ -112,6 +112,16 @@ export function EditBar({ panes, dock = [], layout, onDone }: { panes: readonly 
           Done
         </button>
       </div>
+      {layout.loadError ? (
+        <div className="edit-save">
+          <p className="edit-problem" role="alert">
+            Reset waits for the saved layouts, which did not load: {layout.loadError}
+          </p>
+          <button type="button" className="edit-btn" onClick={layout.reload}>
+            Try again
+          </button>
+        </div>
+      ) : null}
       {saving ? <SaveForm layout={layout} onClose={() => setSaving(false)} /> : null}
     </div>
   );

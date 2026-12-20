@@ -135,8 +135,8 @@ words.
 Dispatch's four panes fill the window, and each pane scrolls its own list.
 Their arrangement comes from a preset, as
 [Dispatch layouts](#dispatch-layouts) describes. Wherever Dispatch shows
-several panes at once, it opens in [Glance](#glance) until you pick a preset
-for that width class.
+several panes at once, a width class with no saved layout opens in
+[Glance](#glance).
 Stacked Dispatch sizes Needs you to what it holds, puts Initiatives under it, and
 sets Issues in progress and PRs in progress side by side below, Issues in
 progress a little wider. Each pane first gets the height of its first row:
@@ -1567,7 +1567,7 @@ over the panes:
   PRs in progress as three columns; Split Triage, with Needs you beside
   Issues in progress; and Glance, the default, with a compact Needs you over Initiatives,
   and Issues in progress and PRs in progress as tabs behind Initiatives
-  (see [Glance](#glance)). A width class you have never set opens in Glance.
+  (see [Glance](#glance)). A width class with no saved layout opens in Glance.
   Once you pick a preset, change the arrangement or press **Reset**, the
   class keeps that preset, Stacked Dispatch included, through reloads and
   upgrades. A pane that a preset leaves out stays hidden until
@@ -1580,7 +1580,9 @@ over the panes:
   The changes you saved move to the saved preset, so the preset you started
   from comes back with its own arrangement when you pick it again.
 - **Reset** puts the current preset's own arrangement back and forgets the
-  changes kept for it.
+  changes kept for it. It waits until the saved layouts have loaded, so it
+  never saves over a preset you picked in another browser, and if they fail
+  to load the bar says so and offers **Try again**.
 - The pane buttons show or hide each Dispatch pane, and the board always
   keeps one. **Dock** brings a pane from another view into Dispatch: New
   issues, Activity, Finished, Dependency graph, Flow queue, Flow runs or
@@ -1590,8 +1592,8 @@ over the panes:
 #### Glance
 
 Glance answers "does anything need me?" in one line and gives Initiatives the
-rest of the height. Wherever Dispatch shows several panes at once, it opens
-in Glance until you pick another preset for that width class; picking Stacked Dispatch under
+rest of the height. Wherever Dispatch shows several panes at once, a width
+class with no saved layout opens in it; picking Stacked Dispatch under
 **Presets** brings back the full panes, and the class keeps it.
 
 - **Nothing due:** Needs you is one line, such as "Nothing needs you now",
