@@ -37,9 +37,11 @@ repositories. No live T3 Code service ran.
   `atlas#602`, `ledger#104`, `storefront#203`).
 - Zero, one or six asks due. One is a merge of `acme/ledger#152`; six add a
   blocker on `atlas#400`, two more merges and two questions.
-- Ready issues wait on the flow limit, with 6 of 6 flow slots held by six
-  named running tickets, and each pull request carries the readiness the server sends, such as checks
-  still running on `console#991`.
+- Ready issues wait on the flow limit. The flow covers `acme/ledger` and
+  `acme/atlas`, where the ready issues are, and all 11 open tickets there
+  hold its 11 slots, as the server counts them. Each pull request carries
+  the readiness the server sends, such as checks still running on
+  `console#991`.
 - Inference off: no progress note carries an activity label and no wait
   carries a wait reason, so Glance shows no activity chip and no `Likely
   waiting for …` chip. Billing's `Waiting for CI` comes from the checks of
@@ -167,6 +169,11 @@ the list padding, and the answer moved 2 px left and 8 px up under the
 pointer. Glance now gives a lone ask the list padding too, which also brings
 the stalled row onto the one-due first screen.
 
+With the snoozed list open above the asks, the woken ask's row left the
+list, and the answer under the pointer moved 96 px up. While Needs you is in
+use, the open list now keeps that row, marked **Awake**, and drops it once
+you move away.
+
 ### A focused row hid under the Needs investigation heading
 
 At 150% zoom on a 1280 by 800 window, Initiatives keeps 30 px under the top
@@ -208,12 +215,12 @@ Playwright's Desktop Chrome and Pixel 7 profiles, with inference off, on
 | Show all with no cap | Initiatives keeps 35% or more | all six asks and every row whole, neither pane scrolls | n/a |
 | Every issue and all 17 pull requests a tab away | pass | | |
 | Each initiative opens its full details, and `Esc` returns | pass | | tap opens details |
-| The full message loads from its own route, with no "changed" warning | pass | | |
+| The full message loads the top ask's own body from its own route, with no "changed" warning | pass | | |
 | A new blocker under an open details panel moves nothing | pass | | pass |
 | A new blocker under the pointer waits behind "Show 1 new" | pass | | |
-| A first ask while the pointer rests on Initiatives: named in the line, nothing moves, click and Enter show it | pass | | |
+| A first ask while the pointer rests on Initiatives: named in the line, nothing moves, click and Enter show it, and the name stays under the pointer after focus moves on | pass | | |
 | The two snoozes on one initiative wake apart into the due count | pass | | |
-| A snooze that wakes under the pointer joins the list behind the top ask, and nothing moves | pass | | |
+| A snooze that wakes under the pointer joins the list behind the top ask, and nothing moves, with the snoozed list closed or open | pass | | |
 | Details open on first use after the background load of the inspector failed | pass | | |
 | Inference off: no activity or `Likely` chip, `Waiting for CI` from the checks | pass | pass | |
 | Offline, with the browser's network cut | pass | | |

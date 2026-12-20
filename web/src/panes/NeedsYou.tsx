@@ -1643,7 +1643,7 @@ export function snoozedHeadFor(root: ParentNode, key: string): HTMLElement | nul
   return group.querySelector<HTMLElement>('.nc-snz-head[aria-expanded="false"]');
 }
 
-function SnoozedGroup({ cards, now, announce, onBack, inline = false }: { cards: readonly PlacedCard[]; now: number; announce: Announce; onBack: (key: string) => boolean; inline?: boolean }) {
+function SnoozedGroup({ cards, now, announce, onBack, held = false, inline = false }: { cards: readonly PlacedCard[]; now: number; announce: Announce; onBack: (key: string) => boolean; held?: boolean; inline?: boolean }) {
   const store = useBoardStore();
   const tree = useBoard((s) => s.board?.tree);
   const [open, setOpen] = useState(false);
@@ -1658,6 +1658,10 @@ function SnoozedGroup({ cards, now, announce, onBack, inline = false }: { cards:
   const sig = keys.join("\n");
   const listed = useRef<string[]>([]);
   const had = useRef<string | null>(null);
+  const fresh = new Map(cards.map((c) => [cardKey(c), c]));
+  const rows = useRef<readonly PlacedCard[]>(cards);
+  const shown = held && open ? rows.current.map((c) => fresh.get(cardKey(c)) ?? c) : cards;
+  rows.current = shown;
   stayIn.current = section.current?.closest<HTMLElement>(".nc-pane") ?? stayIn.current;
   const active = document.activeElement;
   had.current = active && section.current?.contains(active) ? (active.closest<HTMLElement>(".nc-snz")?.dataset.key ?? "") : null;
@@ -1676,12 +1680,12 @@ function SnoozedGroup({ cards, now, announce, onBack, inline = false }: { cards:
     stayIn.current?.querySelector<HTMLElement>("article.nc, .nc-gone, .all-clear, .nc-none")?.focus({ preventScroll: true });
   }, [sig]);
   useEffect(() => {
-    if (!cards.length) setOpen(false);
-  }, [cards.length]);
-  if (!cards.length) return null;
+    if (!shown.length) setOpen(false);
+  }, [shown.length]);
+  if (!shown.length) return null;
   const wake = (card: PlacedCard) => {
     const key = cardKey(card);
-    if (waking.has(key)) return;
+    if (waking.has(key) || !fresh.has(key)) return;
     setWaking((was) => new Set(was).add(key));
     setStuck((was) => new Set([...was].filter((k) => k !== key)));
     const who = card.label ?? card.id;
@@ -1708,9 +1712,10 @@ function SnoozedGroup({ cards, now, announce, onBack, inline = false }: { cards:
       </button>
       {open ? (
         <ul ref={list} id={id} className="nc-snz-list" aria-label="Snoozed">
-          {cards.map((card) => {
+          {shown.map((card) => {
             const key = cardKey(card);
             const name = cardName(card);
+            const awake = !fresh.has(key);
             const parsed = parseAsk(card, true);
             const t = tileText(card, parsed, tree ? ticketTitle(ticketOf(card, tree)) : "");
             const ask = (isMergeGate(card) ? parsed.ask : "") || (t.heading ? t.rest : t.lead === card.id ? "" : t.lead) || parsed.ask;
@@ -1724,13 +1729,13 @@ function SnoozedGroup({ cards, now, announce, onBack, inline = false }: { cards:
                 </span>
                 {ask ? <span className="nc-snz-ask">{untok(ask)}</span> : null}
                 {card.readyWhen ? <span className="nc-snz-ready">Ready when: {card.readyWhen}</span> : null}
-                {until !== null ? (
+                {until !== null && !awake ? (
                   <span className="nc-snz-at num" title={new Date(until).toLocaleString()}>
                     Wakes {wakeText(until, Math.max(now, Date.now()))}
                   </span>
                 ) : null}
-                <button type="button" className="nc-btn nc-snz-wake" aria-label={`Wake ${name} now${target !== (card.label ?? card.id) ? `, for ${target}` : ""}`} aria-disabled={waking.has(key) ? "true" : undefined} onClick={() => wake(card)}>
-                  Wake now
+                <button type="button" className="nc-btn nc-snz-wake" aria-label={awake ? `${name} is awake and back in Needs you` : `Wake ${name} now${target !== (card.label ?? card.id) ? `, for ${target}` : ""}`} aria-disabled={waking.has(key) || awake ? "true" : undefined} onClick={() => wake(card)}>
+                  {awake ? "Awake" : "Wake now"}
                 </button>
                 {stuck.has(key) ? (
                   <p className="nc-err nc-snz-err" role="alert">
@@ -2352,11 +2357,10 @@ export function NeedsYou() {
   const first = glance ? slots[0] : undefined;
   const leadSlot = first && "card" in first && !first.stale ? first : null;
   const cutOff = useCutOff(pane, leadSlot?.key ?? null);
-  const [keepLead, setKeepLead] = useState(false);
-  const lineJump = useRef<HTMLButtonElement>(null);
-  const showLead = !!leadSlot && (cutOff || keepLead);
+  const [keepLead, setKeepLead] = useState({ pointer: false, focus: false });
+  const showLead = !!leadSlot && (cutOff || keepLead.pointer || keepLead.focus);
   useEffect(() => {
-    if (!showLead) setKeepLead(false);
+    if (!showLead) setKeepLead((k) => (k.pointer || k.focus ? { pointer: false, focus: false } : k));
   }, [showLead]);
   if (!board || !tree) return <p className="pane-note">Loading the board.</p>;
   const cardIds = new Set(listed.flatMap((x) => ("card" in x ? [x.card.id] : [])));
@@ -2411,16 +2415,15 @@ export function NeedsYou() {
             </p>
           );
         })}
-        {glance ? <GlanceLine tally={tally} offline={offline} stale={stale} shown={slots.length} hiddenAll={all.length - sorted.length} refused={fails.length} free={slots.length ? {} : freeMark} snoozed={<SnoozedGroup cards={snoozed} now={now} announce={announce} onBack={backTo} inline />} lead={showLead && leadSlot ? (
+        {glance ? <GlanceLine tally={tally} offline={offline} stale={stale} shown={slots.length} hiddenAll={all.length - sorted.length} refused={fails.length} free={slots.length ? {} : freeMark} snoozed={<SnoozedGroup cards={snoozed} now={now} announce={announce} onBack={backTo} held={held} inline />} lead={showLead && leadSlot ? (
               <button
                 type="button"
                 className="nc-jump nc-glance-jump"
                 onClick={(e) => backTo(leadSlot.key, e.detail > 0 ? "still" : "target")}
-                onPointerEnter={() => setKeepLead(true)}
-                onPointerLeave={() => setKeepLead(document.activeElement === lineJump.current)}
-                onFocus={() => setKeepLead(true)}
-                onBlur={() => setKeepLead(false)}
-                ref={lineJump}
+                onPointerEnter={() => setKeepLead((k) => ({ ...k, pointer: true }))}
+                onPointerLeave={() => setKeepLead((k) => ({ ...k, pointer: false }))}
+                onFocus={() => setKeepLead((k) => ({ ...k, focus: true }))}
+                onBlur={() => setKeepLead((k) => ({ ...k, focus: false }))}
               >
                 <JumpLabel card={leadSlot.card} now={now} />
               </button>
