@@ -1041,7 +1041,7 @@ test.describe("initiative details from a Glance row", () => {
     const items = asks.locator("[data-ask-item]");
     await expect(items).toHaveCount(2);
     await expect(items.nth(0)).toContainText("Turn on the export flag?");
-    await expect(items.nth(0)).toContainText(/Snoozed, wakes in 1h 0m, at \S+ · ready when after the release/);
+    await expect(items.nth(0)).toContainText(/Snoozed, wakes in 1h 0m, at (?:\d{4}-\d{2}-\d{2} )?\d{2}:\d{2} · ready when after the release/);
     await expect(items.nth(1)).toContainText("Ship the docs change?");
     await expect(items.nth(1)).toContainText(/Snoozed, wakes in 2h 0m/);
     const tix = d.getByRole("region", { name: /Open tickets/ });
