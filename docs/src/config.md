@@ -2272,7 +2272,8 @@ each note on cold and warm calls.
 
 | Key | Default | Does |
 |---|---|---|
-| `updateCheck` | `true` | Check GitHub for a newer release: the service every hour, the CLI at most once a day. `false` turns off the CLI notice, the board's update button and the service's checks; `inspan update` still works. See [Update](getting-started.md#update). |
+| `updateCheck` | `true` | Enable service release checks and the CLI notice. The CLI checks at most once a day. Turning this off also disconnects the release relay and hides the board offer. Explicit `inspan update` still works. See [Update](getting-started.md#update). |
+| `updatePush` | `true` | When checks are enabled and the release source is the default, listen for announcements over HTTPS at `https://inspan-release.x8mzpth1zawyt.us-west-2.cs.amazonlightsail.com/releases/json`. The relay sees your public IP address. The service checks GitHub hourly when push is off, disconnected or using a different source. |
 
 ### Upstreams
 

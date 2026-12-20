@@ -7,6 +7,8 @@ use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+pub mod watch;
+
 pub const REPO: &str = "OttoOps/inspan";
 pub const RELEASES: &str = "https://github.com/OttoOps/inspan/releases";
 pub const RELEASES_ENV: &str = "INSPAN_RELEASES_URL";

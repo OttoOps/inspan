@@ -353,6 +353,7 @@ export interface SettingsApi extends Pick<BoardApi, "putRepoModel" | "clearRepoM
   workflow(signal?: AbortSignal): Promise<JsonValue>;
   putWorkflowSlot(slot: WorkflowSlot, value: JsonValue): Promise<JsonValue>;
   clearWorkflowSlot(slot: WorkflowSlot): Promise<JsonValue>;
+  checkUpdate(): Promise<unknown>;
   startUpdate(): Promise<UpdateStarted>;
   putRepoOverride(slot: WorkflowSlot, repo: string, value: JsonValue, rev: number, session: string | null): Promise<JsonValue>;
   clearRepoOverride(slot: WorkflowSlot, repo: string, rev: number, session: string | null): Promise<JsonValue>;
@@ -1302,6 +1303,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       workflow: (signal) => owner(() => options.api.workflow(signalOf(signal))),
       putWorkflowSlot: (slot, value) => owner(() => options.api.putWorkflowSlot(slot, value)),
       clearWorkflowSlot: (slot) => owner(() => options.api.clearWorkflowSlot(slot)),
+      checkUpdate: () => owner(() => options.api.checkUpdate()),
       startUpdate: () => owner(() => options.api.startUpdate()),
       putRepoOverride: (slot, repo, value, rev, session) => owner(() => options.api.putRepoOverride(slot, repo, value, rev, session)),
       clearRepoOverride: (slot, repo, rev, session) => owner(() => options.api.clearRepoOverride(slot, repo, rev, session)),

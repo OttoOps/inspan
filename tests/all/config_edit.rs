@@ -114,6 +114,7 @@ pub(crate) fn every_kind_of_key() -> Vec<(&'static str, Value)> {
         ("digestLines", json!(7)),
         ("limitHoldMinutes", json!(90)),
         ("updateCheck", json!(false)),
+        ("updatePush", json!(false)),
         ("roles.overseer.children.ticket.stall", json!(500)),
         ("roles.overseer.children.ticket.down", json!(80)),
         ("roles.overseer.children.ticket.miss", json!(4)),

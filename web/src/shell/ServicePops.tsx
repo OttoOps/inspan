@@ -514,7 +514,12 @@ export function UpdateButton({ storage, session: sessionProp, reload = reloadPag
                   ? line
                   : `Inspan ${view.latest} is out; you run ${view.current}.`
           }
-          onClick={() => (view.kind === "reload" ? reload() : shown ? close(true) : setOpen(true))}
+          onClick={() => {
+            if (view.kind === "reload") return reload();
+            if (shown) return close(true);
+            setOpen(true);
+            if (!inFlight && !progress) void store.settings.checkUpdate().catch(() => {});
+          }}
         >
           <Icon name="update" />
           <span className="hl">{label}</span>

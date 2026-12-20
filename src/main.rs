@@ -853,50 +853,6 @@ async fn print_update_notice() {
     }
 }
 
-fn spawn_release_checks(app: Arc<App>, state_dir: PathBuf) {
-    if release::check_disabled(true) {
-        return;
-    }
-    tokio::spawn(async move {
-        let Ok(releases) = release::releases_url() else { return };
-        let mut changes = app.wf.config_changes();
-        if changes.wait_for(|c| c.update_check).await.is_err() {
-            return;
-        }
-        let every = release::SERVICE_EVERY;
-        let mut announced: Option<Version> = None;
-        let mut wait = std::time::Duration::from_secs(5);
-        if let Some(c) = release::read_own_cache(&state_dir)
-            && let Some(v) = c.version()
-        {
-            app.wf.set_release(v);
-            if let Some(age) = c.age().and_then(|a| a.try_into().ok()) {
-                wait = every.saturating_sub(age).max(wait);
-            }
-        }
-        loop {
-            tokio::time::sleep(wait).await;
-            if changes.wait_for(|c| c.update_check).await.is_err() {
-                return;
-            }
-            wait = every;
-            match release::latest(&releases).await {
-                Ok(v) => {
-                    if let Err(e) = release::write_cache(&state_dir, &release::Checked::now(&v)) {
-                        tracing::debug!("update check cache: {e:#}");
-                    }
-                    if v > Version::current() && announced.as_ref() != Some(&v) {
-                        announced = Some(v.clone());
-                        tracing::info!(latest = %v, "a newer inspan release is out; run `inspan update`");
-                    }
-                    app.wf.set_release(v);
-                }
-                Err(e) => tracing::debug!("update check: {e:#}"),
-            }
-        }
-    });
-}
-
 async fn shutdown_signal() {
     let signal = tokio::select! {
         _ = tokio::signal::ctrl_c() => "interrupt",
@@ -1652,7 +1608,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 server::bind(port.port).await.with_context(|| format!("binding 127.0.0.1:{}", port.port))?;
             tracing::info!(%addr, store = %app.store.path().display(), "inspan serving MCP at /mcp");
             tokio::spawn(warm_up(app.clone()));
-            spawn_release_checks(app.clone(), state_dir(&state));
+            release::watch::spawn(app.wf.clone(), state_dir(&state));
             if port.port != 0 {
                 app.wf.set_updater(
                     inspan::board_update::Updater::new(

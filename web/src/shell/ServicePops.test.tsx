@@ -50,6 +50,28 @@ describe("Update button", () => {
     expect(within(pop).getByRole("button", { name: "Copied" })).toBeInTheDocument();
   });
 
+  it("rechecks when opened and follows newer releases through confirmation", async () => {
+    const user = userEvent.setup();
+    const checkUpdate = vi.fn(async () => { throw new Error("offline"); });
+    const { emit } = renderPops(memoryStorage(), { checkUpdate });
+    await emit({ update: offer });
+    const button = screen.getByRole("button", { name: "Update to 0.36.0" });
+    expect(checkUpdate).not.toHaveBeenCalled();
+    await user.click(button);
+    const pop = screen.getByRole("group", { name: "inspan update" });
+    expect(checkUpdate).toHaveBeenCalledTimes(1);
+    expect(pop).toHaveTextContent("0.36.0 is out");
+    const notes = "https://example.test/releases/tag/v0.37.0";
+    await emit({ update: { ...offer, latest: "0.37.0", notes } });
+    expect(button).toHaveAccessibleName("Update to 0.37.0");
+    expect(pop).toHaveTextContent("Inspan 0.37.0 is out; you run 0.35.0.");
+    expect(within(pop).getByRole("link", { name: "Release notes" })).toHaveAttribute("href", notes);
+    await user.click(within(pop).getByRole("button", { name: "Update now" }));
+    await emit({ update: { ...offer, latest: "0.38.0" } });
+    expect(pop).toHaveTextContent("0.38.0 when it last checked");
+    expect(checkUpdate).toHaveBeenCalledTimes(1);
+  });
+
   it("closes on Escape back to its button, and on a click elsewhere", async () => {
     const user = userEvent.setup();
     const { emit } = renderPops();

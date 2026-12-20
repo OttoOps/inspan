@@ -330,14 +330,23 @@ it as the installed binary (`~/.local/bin/inspan`, or
 `%LOCALAPPDATA%\Programs\inspan\inspan.exe`). A build from a checkout
 updates with `deploy/install.sh --from-source` instead.
 
-`inspan --version`, `inspan --help` and a bare `inspan` end with a notice when a
-newer release is out. The service checks every hour, the CLI at most once
-a day, and both share the answer in `update-check.json` in the state directory.
-The notice goes to stderr, and only when stderr is a terminal, so scripts that
-read `inspan --version` see no change. The board shows the same news in its
-header; see [The board](board.md#updates). Set `updateCheck` to `false` in the
-config, or `INSPAN_NO_UPDATE_CHECK=1`, to turn the checks off. They are also off
-when `CI` is set.
+The service checks GitHub at startup and listens for release announcements
+over one outbound HTTPS connection to the Inspan relay on AWS. When it
+connects, reconnects or receives an announcement, it asks GitHub for the
+latest version. The board updates in place. Opening the update panel
+also requests a fresh check. See [The board](board.md#updates).
+
+The relay sees the service's public IP address. The service sends no board
+data or credentials. Set `updatePush` to `false` to skip the relay and check
+GitHub hourly. The service also checks hourly while disconnected or when
+you use a different release source.
+
+`inspan --version`, `inspan --help` and a bare `inspan` show a notice on
+stderr when it is a terminal and a newer release is available. The CLI
+checks at most once a day and shares `update-check.json` in the state
+directory with the service. Set `updateCheck` to `false` or
+`INSPAN_NO_UPDATE_CHECK=1` to disable both checks and the relay connection.
+Setting `CI` also disables them.
 
 ## Commands
 

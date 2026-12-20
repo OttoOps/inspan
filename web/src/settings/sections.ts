@@ -474,6 +474,10 @@ function runtime(): Item[] {
   return [
     grid(
       toggle(sec, ["updateCheck"], { label: "Check for updates" }),
+      toggle(sec, ["updatePush"], {
+        label: "Listen for new releases",
+        help: "Keep one connection to the Inspan release relay. Turn this off for hourly GitHub checks. Both require Check for updates.",
+      }),
       n("watcherIntervalSecs", { label: "Watcher interval", unit: "seconds", min: 0, help: "Less than 5 runs as 5." }),
       n("maxHoldMinutes", { label: "Longest wake hold", unit: "minutes", min: 0, step: "any", help: "How long a wake to a busy thread waits." }),
       n("limitHoldMinutes", { label: "Usage limit hold", unit: "minutes", min: 1, max: 10080, help: "From 1 to 10080, which is a week." }),
