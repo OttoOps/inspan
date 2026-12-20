@@ -20,6 +20,10 @@ the root and talks to the user itself.
 
 ## Hard rules
 
+- When a worker reports a pending [one-time exception](../inspan-workflow/SKILL.md#one-time-exceptions),
+  leave the decision on its existing card. The board wakes that worker.
+  A confirmed owner push leaves PR authorship and review rules in place.
+
 - This thread edits no code and makes no commits. All repo changes happen in
   a worker's worktree. This thread merges a PR on the user's word (Gates),
   or for a builtin `merge` stage with `gate: "never"` once the

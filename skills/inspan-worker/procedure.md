@@ -259,6 +259,12 @@ does not.
 
 ## 3. Open the PR and watch it
 
+When the App lacks permission for this branch push, including a change to
+`.github/workflows/`, follow [One-time exceptions](../inspan-workflow/SKILL.md#one-time-exceptions).
+Use the `githubPush` request in this worker and tell the orchestrator in a
+note. The owner's decision covers only that push. Keep all identity checks,
+the App's PR authorship and review requirements in place.
+
 1. Finish the PR description from the review's draft: bring it up to date
    with the fixes the review led to, keeping the `review-loop` sign-off line
    (`Reviewed with review-loop: ...`) and provenance section intact so
@@ -390,6 +396,12 @@ orchestrator does those and messages you. Never merge the PR yourself,
 through `gh`, `glab`, `wf.merge`, or T3's merge button or PR action.
 
 ## 4. On a wake
+
+- **One-time exception:** read the result in this thread with
+  `wf.exception.take({request})`. For a confirmed push verify the remote
+  tip, resume at the step after pushing and report the head. See
+  [One-time exceptions](../inspan-workflow/SKILL.md#one-time-exceptions)
+  for all other outcomes.
 
 - **A check failed:** on GitHub, when the base branch requires checks
   (`gh pr checks <number> --required`) and this one is not among them, it
@@ -684,6 +696,10 @@ Send first, settle second, every time. A settled thread with an unsent
 handoff leaves the orchestrator waiting on a message that will never arrive.
 
 ## 7. On a human gate
+
+For a one-off departure from the usual process, first use
+[One-time exceptions](../inspan-workflow/SKILL.md#one-time-exceptions).
+Keep ordinary merge, release and sign-in gates on their existing paths.
 
 Some steps only a person can do: a login, a decision, a review. When you
 reach one, send the orchestrator one `gate` message

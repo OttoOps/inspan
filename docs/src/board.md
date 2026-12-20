@@ -442,7 +442,7 @@ records these layouts at each reference size.
   `POST /api/cards/{id}/discuss`, which Discuss uses. Discuss opens the
   same box as Reply, labeled "Ask about this card", with an Ask button, and
   the question waits out the same Undo. The ticket gets "The user asks about
-  <card>", the card stays open marked as asked, with the question and its
+  `<card>`", the card stays open marked as asked, with the question and its
   time, and the ticket answers on the card with `wf.cardReply`, so the
   answer shows under the question. The card's top line carries an `Asked`
   tag, `Answered` once every question has its answer. Under the ask, the
@@ -451,7 +451,7 @@ records these layouts at each reference size.
   focused row, opens the questions, and a second one folds them again. Each
   question then shows as one line with how long ago you asked it and
   whether it is answered, and a tap on that line opens the thread's answer
-  with who sent it and when, or "Waiting for <ticket> to answer". A long
+  with who sent it and when, or "Waiting for `<ticket>` to answer". A long
   answer folds to four lines, with "Show the whole answer" to open it.
   The card then waits for your answer as before, and its ticket and worker
   are not nudged meanwhile. A card holds at most 20 questions.
@@ -2909,6 +2909,101 @@ without a reload. The running counts always come from the live board state,
 even when a read fails. A collapsed panel reads nothing, and the panel stays
 hidden until the watcher's first routing pass. A failed read shows under the
 panel with a Retry button.
+
+## One-time exceptions
+
+When the normal process cannot handle an action, the requesting thread
+can ask for one decision in **Needs you**. It works even if the thread
+has no ticket. Open **Review exception** to see the action, target,
+reason and expiry. Use **Open the thread** to inspect the work. Only the
+dedicated buttons can decide. Closing the dialog leaves the request open.
+
+### Pair for approvals
+
+From your own terminal on the host, run
+
+```sh
+inspan board pair --approvals
+```
+
+Open the private link or scan its QR code on your own device. Choose
+**Trust this browser**. The link expires after five minutes and works
+once. Keep it out of chat, logs and screenshots. This separate session
+lasts 30 days. `inspan board sessions` marks it with `[approvals]`.
+Use `inspan board revoke <session-id>` to remove it, including unclaimed
+process approvals.
+
+The command uses the configured Tailscale board when available. You
+must already have settings access there. For a local board use
+`inspan board pair --approvals --local`, adding `--port` for a custom
+port. Open the link on the host at the exact loopback address it prints.
+Remote pairing mode without a Tailscale owner cannot approve actions.
+Normal board use needs no additional pairing.
+
+### Process decisions
+
+```js
+async () => wf.exception({
+  kind: "process",
+  action: "Run a smoke test before the release window",
+  target: "acme/widgets staging build 284",
+  reason: "Staging shuts down before the scheduled run."
+})
+```
+
+The response contains `status: "pending"`, `card`, `request` and
+`expiresAt`. An identical request returns the same card. Each thread can
+have one pending request, for up to 24 hours. Withdraw it with
+`wf.exception.cancel({request})` if the target changes. The watcher
+holds idle nudges while a thread waits.
+
+**Approve once** wakes the requesting thread. It has one hour to call
+`wf.exception.take({request})`. Only `granted` carries the approved
+scope. Check that it still matches before acting once. A second claim
+returns `used`. A process decision records your permission for a procedure
+you control. It gives no additional tool or account access.
+
+### GitHub pushes
+
+```js
+async () => wf.exception({
+  kind: "githubPush",
+  repo: "acme/widgets",
+  branch: "ci/check-inputs",
+  head: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  before: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  login: "owner",
+  reason: "The GitHub App cannot push the workflow change."
+})
+```
+
+The thread supplies the full local commit id and the expected remote tip.
+For a new branch use `before: "new"`. The service checks the local branch
+in the thread's T3 project, requires a single matching origin push URL
+and calculates the commit range. For creation it uses the merge base
+with the locally tracked `origin/HEAD`. Keep that ref up to date.
+
+Review the account, branch, full commit ids and the commits in the thread.
+The file count describes the final diff. The workflow warning covers
+intermediate commits too. A branch workflow can run before PR review.
+**Push once** asks the service to perform this push immediately with
+the named, active GitHub CLI login on the host. It refuses the remote
+default branch, branch rewrites, a changed target or an account mismatch.
+Only new branches and fast-forwards are supported. The
+[GitHub App rules](github-app.md#git-credential-helper) still govern
+the agent's own commands.
+
+The decision goes to the original thread. If delivery fails, the watcher
+retries that notification only while the thread still has the same
+workflow. A replacement thread needs its own request.
+For pushes, `wf.exception.take({request})`
+only reads status. `pushing` means the attempt has started. `pushed`
+means Git confirmed success. `stopped` means the checks prevented a
+write. Its `detail` field explains what to correct. For `unconfirmed`,
+inspect the remote before doing anything
+else. The service never retries a push, including after a restart.
+**Deny** closes either type of request and tells the thread to continue
+within the normal rules.
 
 ## Reply buttons
 
@@ -6160,7 +6255,9 @@ return the updated workflow view.
 | `GET /api/plans/{id}` | One split plan from `wf.split`, with its launches |
 | `POST /api/cards/{id}/answer` `{text, decision?, check?}` | Reply to the card's ticket and resolve it, unless the text is a question, which goes as `discuss` does. With [`decisions.replies`](config.md#board-decisions) on, a reply the provider reads as a comment goes to the ticket, keeps the card open and answers with `asked: true` and `comment: true`. A free-text reply may instead answer `{card, at, token, clarify: {kind, prompt, suggest, discuss, check}}` and change nothing; `decision: true` sends the reply as your answer without the check, and needs that `at`, `token` and `check` ([Ambiguous card replies](#ambiguous-card-replies)); a flow launch card takes `launch` or `skip` instead ([The flow](#the-flow)), and an escalate card runs its buttons ([Escalation cards](#escalation-cards)) |
 | `POST /api/cards/{id}/discuss` `{text, check?}` | Ask the card's ticket a question and keep the card open, marked as asked. `check`, from a clarification, needs the card's `at` and `token` from that clarification too, and refuses the question if the card was replaced, moved to another ticket or worker, or changed its buttons since ([Ambiguous card replies](#ambiguous-card-replies)) |
-| `POST /api/cards/{id}/dismiss` | Resolve without messaging |
+| `POST /api/cards/{id}/exception` `{at, token, request, decision}` | Decide a [one-time exception](#one-time-exceptions) with `deny`, `approve` for a process or `push` for a GitHub push. Requires settings access and, for approval, a paired approval browser. |
+| `GET /pair-approvals`, `POST /api/pair-approvals` `{token, label?}` | [Pair for approvals](#pair-for-approvals) from loopback or an authorized Tailscale owner session. |
+| `POST /api/cards/{id}/dismiss` | Resolve without messaging. Use **Deny** for a one-time exception. |
 | `POST /api/cards/{id}/snooze` `{token, until, readyWhen?}` | Snooze the open card with that `token` until `until`, an ISO 8601 time still ahead, with an optional `readyWhen` of up to 500 characters; a second snooze replaces the first. Answers `{card, snoozedUntil, readyWhen}`; 400 for a missing `token`, a time that is not ahead or a field it does not know, and 404 when no open card has that id and `token` ([Snoozing a card](#snoozing-a-card)) |
 | `POST /api/cards/{id}/wake` `{token}` | Wake the snoozed card with that `token` now. Answers `{card, woke}`, with `woke: false` when the card was not snoozed |
 | `POST /api/launch` `{issues: [...], modelOverrides?}` | `wf.launchTicket` for each (at most 20 nonblank entries); each entry is an issue reference string or `{issue, project?, answer?, modelOverrides?}` with an explicit T3 project id or title, or `answer`, your reply to a question about that line. `modelOverrides` is `{ticket?, worker?}`, the [This launch only](#this-launch-only) choices, and each role is `{mode: "inherit"}` (the same as leaving it out), `{mode: "pool", pool}` or `{mode: "model", provider, model, effort?}`, with `provider` the exact provider instance id. The body's `modelOverrides` applies to every entry, and an entry's own replaces it whole, so `{}` on an entry inherits both roles. A blank `pool`, `provider`, `model` or `effort` in a choice an entry launches with, or an unknown field in an entry or in `modelOverrides`, is 400. Nothing is written to any config. A line launched with an explicit Ticket choice reports `modelSource: "launch"`, plus `pool` for a pool pick, and fails with `ok: false` and an `error` when that choice is unavailable, never falling back. A Jira key in any case, bare or after a host, is an issue reference here and launches under its upper-case key. A string that is not an issue reference is read as [project shorthand](#what-the-page-shows) (`widgets issue 380`), and the rest go to the board's model. Each result echoes the entry as `issue` and adds `resolution`: `ref` for a reference, `shorthand` with the reference it became under `resolved`, `clarify` with `ok: false`, a `question` and `options` (`{project, title, issue}`, each launchable as `{issue, project}`), `model` with `pending: true`, `resolve` and `slot` while the model works, or `unresolved` with `ok: false` and a short `error` when nothing was launched. A `model` line is also pending while T3 has not confirmed the model's thread, which inspan resends. Lines sent again, with the same answers and the same effective `modelOverrides`, while the same lines are still with the model get that model's `resolve` back, and no second model starts. When T3 has not confirmed that model's thread yet, sending them again also resends it. An entry refused at the [ticket cap](config.md#the-ticket-cap) comes back with `ok: false`, `atCap: true` and the error card |
@@ -6255,6 +6352,6 @@ Direct loopback requests require `Host` to be `127.0.0.1:<port>`,
 `Origin`. When `board.remote` is enabled, remote requests must match the
 configured `https://` `origin` and pass remote authentication (except `GET /pair`
 and `POST /api/pair` in pairing mode, which sit before session auth). Every
-mutating board route (except `POST /api/pair`, which requires
+mutating board route (except the two pairing endpoints, which require
 `Content-Type: application/json`) also requires the `X-Inspan-CSRF` header, which
 the page reads from its embedded token. See [Security model](security.md#network).

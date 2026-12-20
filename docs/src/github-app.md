@@ -619,8 +619,10 @@ line on standard error that says why. That happens when:
 - the request's path names no valid owner, or the config cannot be read.
 
 An owner or repository the App does not reach is looked up again after 15
-minutes, and until then git stops without asking GitHub again. To push
-there with your own login, run git from a terminal outside T3 Code.
+minutes, and until then git stops without asking GitHub again. For a
+single branch push to the project's origin, an agent can ask for an
+[owner push](board.md#one-time-exceptions). You can also push yourself
+from a terminal outside T3 Code.
 
 It ignores `store` and `erase`.
 
@@ -716,11 +718,14 @@ or changes a file under `.github/workflows/`. Each workflow definition on a
 branch an agent pushed came from `main` or from a person's own push, never
 from the App.
 
-An agent can still edit a workflow in its worktree, but it cannot push the
-change. You push that branch from a terminal outside T3 Code with your own
-login, and code owner review asks for your approval of the `.github/` change
-before it merges. Over HTTPS with `gh` as git's credential helper, your
-login needs the `workflow` scope first:
+An agent can prepare a workflow change and request a
+[one-time push](board.md#one-time-exceptions) with `wf.exception` and
+`kind: "githubPush"`. Review the commits before choosing **Push once**.
+The board service uses your named GitHub CLI login for that push. You can
+also push from your own terminal outside T3 Code. The App's permissions,
+PR authorship and code owner review stay the same. For an HTTPS push of
+a workflow change with a GitHub CLI OAuth login, that login needs the
+`workflow` scope. If needed, run this yourself in your terminal.
 
 ```sh
 gh auth refresh --hostname github.com --scopes workflow

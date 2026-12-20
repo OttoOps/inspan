@@ -213,6 +213,11 @@ parent and a child, and the service keeps every link and message in its store.
   with the [board](board.md). `wf.launchTicket` and `wf.dispatch` throw, and
   leave an error card, when the board is at its
   [ticket cap](config.md#the-ticket-cap). They do not check `maxActiveWork`.
+- `wf.exception` opens [one owner decision](board.md#one-time-exceptions)
+  from a ticket, worker or unlinked thread. `wf.exception.cancel({request})`
+  withdraws a pending request. `wf.exception.take({request})` claims an
+  approved process action once or reads the result of a GitHub push.
+  No `wf` call can approve the request or switch logins.
 - `wf.issue({ url, title?, note?, blockedBy?, parent?, track?, priority?, sync? })`
   reports a GitHub issue the calling thread just filed. The board lists it under
   [new issues](board.md#new-issues) with the filing thread and the time. The call
