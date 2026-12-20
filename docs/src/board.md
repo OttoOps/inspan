@@ -1584,12 +1584,13 @@ default, and picking it again under **Presets** brings back the full panes.
   after "as of" is when inspan read the hour. Each event leaves the line an
   hour after inspan saw it, on its own timer, with no new update needed.
 - The line counts only what the filter keeps, or says "No changes match the
-  filter · 3 hidden". It says "No recorded changes" when inspan read the hour
-  and found nothing, and "Unknown" when the read failed; Needs you and the
-  initiative rows work either way. "partial" after the counts means the
-  record has a gap: recording started inside the hour, the last full merge
-  check is too old, which also happens when the board stays offline, or a
-  merge failed to save. A `+` after a count, such as `50+ PRs merged`, means
+  filter · 3 hidden", or "No listed changes match the filter" when inspan
+  sent only the newest 50 of a kind and the filter cannot check the rest. It
+  says "No recorded changes" when inspan read the hour and found nothing, and
+  "Unknown" when the read failed; Needs you and the initiative rows work
+  either way. "partial" after the counts means the record has a gap:
+  recording started inside the hour, the last full merge check is too old,
+  the board is offline, or a merge failed to save. A `+` after a count, such as `50+ PRs merged`, means
   at least that many: inspan sends the newest 50 events of each kind, so the
   filter cannot check older ones, and once the hour moves on the board cannot
   tell which of them have left it.
@@ -1601,9 +1602,11 @@ default, and picking it again under **Presets** brings back the full panes.
   notes say what each gap leaves out, how many events the filter hides, and
   when the list shows only the newest 50 of a kind. While the pointer or
   keyboard focus is in Initiatives, or the pane is scrolled, the open list
-  holds still: a new event waits behind an "N new" button, and one that has
-  passed the hour stays in place, marked "no longer in the last hour". Below
-  520 px the line leaves out "as of".
+  holds still: a new event waits behind an "N new" button, one that has
+  passed the hour stays in place, marked "no longer in the last hour", and
+  one that left the list for another reason, such as a newer event pushing it
+  past the newest 50, is marked "no longer listed". Below 520 px the line
+  leaves out "as of", and the counts wrap rather than cut off.
 - **Initiatives:** each initiative is one line of the same height at every
   width, with its name, its health, its issues done out of the known total,
   the constraint on it now, and its capacity. The total comes from

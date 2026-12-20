@@ -10,6 +10,7 @@ import { liveHistory, type HistoryTally } from "../api/history";
 import { useBoardFilter } from "../filter/FilterProvider";
 import { gitlabIssueUrl } from "../forge";
 import { issueUrl } from "../inspector/model";
+import { parseIssueRef } from "../launch/refs";
 import { useBoard } from "../store/react";
 import { AGE_TICK_MS, useDeadline } from "./hooks";
 import { safeUrl } from "./needs";
@@ -28,6 +29,7 @@ export interface Movement {
   hidden: number;
   sent: Record<HistoryKind, number>;
   gaps: HistoryGap[];
+  offline: number | null;
   error: string | null;
 }
 
@@ -45,9 +47,7 @@ const at = (iso: string | null | undefined) => {
 
 const toSecond = (ms: number) => Math.floor(ms / 1000) * 1000;
 
-export function moveKey(e: HistoryEvent): string {
-  return e.kind === "merge" && e.pr ? `merge:${e.pr.forge}:${e.pr.reference.toLowerCase()}` : e.id;
-}
+export const moveKey = (e: HistoryEvent): string => e.id;
 
 export function fresher(kept: DispatchHistory | null, next: DispatchHistory | null | undefined): DispatchHistory | null {
   if (!next) return null;
@@ -57,12 +57,18 @@ export function fresher(kept: DispatchHistory | null, next: DispatchHistory | nu
   return was !== null && now !== null && now < was ? kept : next;
 }
 
-function dedupe(events: readonly HistoryEvent[]): { events: HistoryEvent[]; dupes: Record<HistoryKind, number> } {
+function dedupe(events: readonly HistoryEvent[], sent: readonly HistoryEvent[], from: number): { events: HistoryEvent[]; dupes: Record<HistoryKind, number> } {
+  const first = new Map<string, number>();
+  for (const e of sent) first.set(moveKey(e), Math.min(first.get(moveKey(e)) ?? Infinity, at(e.observedAt) ?? Infinity));
   const byKey = new Map<string, HistoryEvent>();
   const dupes: Record<HistoryKind, number> = { merge: 0, start: 0 };
   for (const e of events) {
     const key = moveKey(e);
     const had = byKey.get(key);
+    if ((first.get(key) ?? Infinity) < from) {
+      dupes[e.kind] += 1;
+      continue;
+    }
     if (!had) {
       byKey.set(key, e);
       continue;
@@ -74,20 +80,21 @@ function dedupe(events: readonly HistoryEvent[]): { events: HistoryEvent[]; dupe
   return { events: sorted, dupes };
 }
 
-export function movementOf(h: DispatchHistory | null | undefined, now: number, scope: Scope = ALL): Movement {
+export function movementOf(h: DispatchHistory | null | undefined, now: number, scope: Scope = ALL, offline: number | null = null): Movement {
   const live = liveHistory(h, now);
   const asOf = at(h?.asOf);
   const sent = { merge: h?.merges.shown ?? 0, start: h?.starts.shown ?? 0 };
-  const base = { from: live.from, asOf, filtered: scope.on, sent };
+  const base = { from: live.from, asOf, filtered: scope.on, sent, offline };
   if (live.status === "unavailable") return { ...base, state: "unknown", events: [], merges: live.merges, starts: live.starts, hidden: 0, gaps: [], error: live.error };
-  const { events: all, dupes } = dedupe(live.events);
+  const { events: all, dupes } = dedupe(live.events, h?.events ?? [], live.from);
   const events = scope.on ? all.filter(scope.history) : all;
   const tally = (kind: HistoryKind): HistoryTally => {
     const t = kind === "merge" ? live.merges : live.starts;
     const held = all.filter((e) => e.kind === kind).length;
     if (!scope.on) return t.exact ? { count: Math.max(held, t.count - dupes[kind]), exact: true } : { count: held, exact: false };
     const c = kind === "merge" ? h?.merges : h?.starts;
-    return { count: events.filter((e) => e.kind === kind).length, exact: t.exact && (!c || c.total <= c.shown) };
+    const left = live.events.filter((e) => e.kind === kind).length;
+    return { count: events.filter((e) => e.kind === kind).length, exact: t.exact && (!c || c.total <= c.shown || left < c.shown) };
   };
   const merges = tally("merge");
   const starts = tally("start");
@@ -144,6 +151,8 @@ function issueHref(issue: string | null): string | null {
   if (gitlab) return gitlab;
   const hosted = safeUrl(s);
   if (hosted) return hosted;
+  const ref = parseIssueRef(s);
+  if (ref?.tracker === "jira" && ref.site) return safeUrl(`https://${ref.site}/browse/${ref.key}`);
   return /^[\w.-]+\/[\w.-]+#\d+$/.test(s) ? issueUrl(s, null) : null;
 }
 
@@ -171,6 +180,7 @@ export function useMovement(): { movement: Movement | null; links: Links } {
   const settled = useBoard((s) => s.board?.settled);
   const links = useMemo(() => threadLinks(tree && settled ? { tree, settled } : null), [tree, settled]);
   const filter = useBoardFilter();
+  const offline = useBoard((s) => (s.board && s.connection !== "live" ? (s.boardAt ?? s.offlineSince) : null));
   const kept = useRef<DispatchHistory | null>(null);
   const history = raw === undefined ? null : fresher(kept.current, raw);
   kept.current = history;
@@ -180,6 +190,6 @@ export function useMovement(): { movement: Movement | null; links: Links } {
     return () => window.clearInterval(timer);
   }, []);
   useDeadline(nextChange(history, now), setNow);
-  const movement = raw === undefined ? null : movementOf(history, now, filter);
+  const movement = raw === undefined ? null : movementOf(history, now, filter, offline);
   return { movement, links };
 }
