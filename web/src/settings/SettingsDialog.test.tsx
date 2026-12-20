@@ -311,6 +311,25 @@ describe("SettingsDialog TypeSafe section", () => {
     expect(sent.typesafe).toEqual({ enabled: true, baseUrl: "https://api.us.typesafe.ai" });
   });
 
+  it("distinguishes configured agent access and review findings from active use", async () => {
+    const user = userEvent.setup();
+    const file = { typesafe: { enabled: false, sandbox: true, reviewDuplicates: ["acme/widgets"] } };
+    renderDialog({ settings: vi.fn(async () => view(file, { defaults: TS_DEFAULTS })) });
+    await openDialog(user);
+    await loaded();
+    await user.click(screen.getByRole("tab", { name: /^TypeSafe/ }));
+    const summary = screen.getByText("Agent access & review findings").closest("summary")!;
+    expect(summary).toHaveTextContent("Inactive while TypeSafe is off");
+    expect(summary).not.toHaveTextContent("Agents allowed");
+    await user.click(screen.getByLabelText("Enabled"));
+    expect(summary).toHaveTextContent("Agents allowed · 1 repository");
+    await user.click(screen.getByLabelText("Enabled"));
+    expect(summary).toHaveTextContent("Inactive while TypeSafe is off");
+    await user.click(summary);
+    expect(screen.getByLabelText("Agent access")).toBeChecked();
+    expect(screen.getByLabelText("Duplicate review findings")).toHaveValue("acme/widgets");
+  });
+
   it("saves agent access as its own switch", async () => {
     const user = userEvent.setup();
     const { saveSettings } = renderDialog({ settings: vi.fn(async () => view({}, { defaults: TS_DEFAULTS })) });
@@ -616,15 +635,34 @@ describe("SettingsDialog navigation", () => {
     expect(saveSettings).not.toHaveBeenCalled();
   });
 
-  it("points a search for stopping nudges to the per-thread option", async () => {
+  it("shows the effective Ask polling interval and preserves the configured zero", async () => {
+    const user = userEvent.setup();
+    renderDialog({ settings: vi.fn(async () => view({ board: { askPollSecs: 0 } })) });
+    await openDialog(user);
+    await loaded();
+    await user.click(screen.getByRole("tab", { name: "Board" }));
+    const summary = screen.getByText("Ask timing").closest("summary")!;
+    expect(summary).toHaveTextContent("1 s poll");
+    await user.click(summary);
+    const poll = screen.getByLabelText("Ask poll");
+    expect(poll).toHaveValue(0);
+    await user.clear(poll);
+    await user.type(poll, "12");
+    expect(summary).toHaveTextContent("12 s poll");
+  });
+
+  it("opens snooze instructions directly and keeps nudge timing separately searchable", async () => {
     const user = userEvent.setup();
     const { saveSettings } = renderDialog();
     await openDialog(user);
     await loaded();
-    await user.type(screen.getByRole("combobox", { name: "Search settings" }), "stop nudges{Enter}");
-    expect(screen.getByLabelText("Nudge after")).toHaveFocus();
-    await user.click(screen.getByText("Can I pause nudges?"));
+    const search = screen.getByRole("combobox", { name: "Search settings" });
+    await user.type(search, "stop nudges{Enter}");
+    expect(screen.getByText("Can I pause nudges?")).toHaveFocus();
+    expect(screen.getByText(/choose a snooze time/)).toBeVisible();
     expect(screen.getByText(/choose a snooze time/)).toHaveTextContent("at least one minute");
+    await user.type(search, "nudge interval{Enter}");
+    expect(screen.getByLabelText("Nudge after")).toHaveFocus();
     expect(saveSettings).not.toHaveBeenCalled();
   });
 

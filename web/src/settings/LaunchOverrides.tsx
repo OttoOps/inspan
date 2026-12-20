@@ -131,7 +131,7 @@ function RoleEditor({
       )}
       {checkedIn && !checkedBelow && <p className="meta">Checked in (read-only) · {choice(checkedIn, data)}</p>}
       {profiles.map((p) => (
-        <p className="meta" key={p.name}>
+        <p className={p.choice.error ? "md-msg bad" : "meta"} key={p.name}>
           Profile {p.name} ({sourceLabel(p.source)}) uses {choice(p.choice, data)} instead.
         </p>
       ))}
@@ -179,9 +179,15 @@ export function LaunchOverrides({ data, keep, applied, container, onDirtyChange 
   if (!data?.launchOverrides) return null;
   const loaded = data;
   const { targets, problems } = data.launchOverrides;
-  const hasErrors = problems.length > 0 || message.bad || targets.some(
-    (t) => t.problems.length > 0 || roles.some((role) => t[role].effective.error),
-  );
+  const flagged = new Set(targets.filter((target) =>
+    target.problems.length > 0 || roles.some((role) => {
+      const id = `${editorId(target)}:${role}`;
+      const { effective, profiles } = target[role];
+      return effective.error || profiles.some((p) => p.choice.error)
+        || (message.bad && message.id === id) || (drafts[id] && overrideProblem(data, drafts[id].form));
+    }),
+  ));
+  const hasErrors = problems.length > 0 || message.bad || flagged.size > 0;
   const rev = data.modelsRev;
   const session = data.modelsSession ?? null;
   const active = targets.find((t) => editorId(t) === open);
@@ -257,7 +263,7 @@ export function LaunchOverrides({ data, keep, applied, container, onDirtyChange 
                   {target.kind === "repo" ? "Repository" : target.missing ? "Missing project" : "Project"}
                   {sample && ` · Preview for ${labels.get(sample.id)}`}
                 </small>
-                {target.problems.length > 0 && <small className="bad">Needs attention</small>}
+                {flagged.has(target) && <small className="bad">Needs attention</small>}
               </span>
               {roles.map((role) => {
                 const { effective, saved } = target[role];

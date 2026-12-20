@@ -28,7 +28,7 @@ export interface Option {
 interface FieldOpts {
   label: string;
   help?: string;
-  more?: { label: string; text: string };
+  more?: { label: string; text: string; keywords?: string };
   related?: { label: string; to: Destination };
   unit?: string;
   restart?: boolean;
@@ -207,6 +207,7 @@ function board(m: ConfModel): Item[] {
   const value = (key: string) => m.shown(["board", key]);
   const idle = value("reconcileIdleMinutes");
   const settle = value("settleAfterHours");
+  const poll = value("askPollSecs");
   const n = (key: string, o: NumberOpts) => num(sec, ["board", key], o);
   return [
     slot(sec, [["board"]]),
@@ -247,7 +248,7 @@ function board(m: ConfModel): Item[] {
     ),
     fold(
       "Ask timing",
-      together(amount(value("askPollSecs"), "s poll"), amount(value("askTimeoutMinutes"), "min timeout")),
+      together(amount(poll === 0 ? 1 : poll, "s poll"), amount(value("askTimeoutMinutes"), "min timeout")),
       grid(
         n("askPollSecs", { label: "Ask poll", unit: "seconds", min: 0, help: "How often to check an open question. The shortest interval is 1 second." }),
         n("askTimeoutMinutes", { label: "Ask timeout", unit: "minutes", min: 0, help: "How long a question can run." }),
@@ -525,6 +526,7 @@ function links(m: ConfModel): Item[] {
         help: "Remind an idle thread.",
         more: {
           label: "Can I pause nudges?",
+          keywords: "stop mute disable turn off",
           text: "To pause reminders and escalations for one thread, open More on its card and choose a snooze time. The board requires a nudge interval of at least one minute.",
         },
       }),
@@ -722,7 +724,9 @@ function typesafe(m: ConfModel): Item[] {
     ),
     fold(
       "Agent access & review findings",
-      together(m.shown(at("sandbox")) ? "Agents allowed" : "Agents off", duplicates ? amount(duplicates, "repository", "repositories") : ""),
+      m.shown(at("enabled"))
+        ? together(m.shown(at("sandbox")) ? "Agents allowed" : "Agents off", duplicates ? amount(duplicates, "repository", "repositories") : "")
+        : "Inactive while TypeSafe is off",
       grid(
         toggle(sec, at("sandbox"), { label: "Agent access", preset: false, help: "Allow agents to call typesafe.ask, billed to this key. Requires TypeSafe to be enabled." }),
         lines(sec, at("reviewDuplicates"), { label: "Duplicate review findings", preset: [], placeholder: "owner/repo", help: "List one repository per line to send redacted pairs of review findings for a worker to confirm as duplicates. Leave empty to send nothing. Requires TypeSafe to be enabled." }),
