@@ -123,7 +123,7 @@ export function App({ initialPrefs, storage, loopback = isLoopbackHost(window.lo
 }
 
 export const Workbench = lazyPart(() => import("../layout/Workbench").then((m) => m.Workbench));
-const InspectorDrawer = lazyPart(() => import("../inspector").then((m) => m.InspectorDrawer));
+export const InspectorDrawer = lazyPart(() => import("../inspector").then((m) => m.InspectorDrawer));
 const Composer = lazyPart(() => import("../launch/Composer").then((m) => m.Composer));
 const SettingsDialog = lazyPart(() => import("../settings/SettingsDialog").then((m) => m.SettingsDialog));
 

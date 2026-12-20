@@ -1628,10 +1628,15 @@ leaving Glance, press **Show all**, or use Focus or Maximize on Needs you.
   the dock or more when the top ask's answers need it, and gives the room back
   to Initiatives when the ask is answered. On a tall window, where every
   Initiatives row fits in less than the other 40%, the area can grow past 60%
-  into the room Initiatives does not need, so **Show all** lists every ask
-  without a scroll bar while each initiative still shows whole.
+  into the room Initiatives does not need, so **Show all** lists more asks
+  before it scrolls while each initiative still shows whole. When the asks
+  need more than that, Needs you scrolls.
   It holds still while the pointer or keyboard focus is in it: a new ask
-  waits behind a "1 new" button.
+  waits behind a "1 new" button. While the pointer rests on another pane,
+  the area waits to grow, so nothing moves under the pointer. If the top
+  ask has no room to show yet, such as the first ask arriving while you
+  point at an initiative, the line names it with its action and target,
+  and a click or Enter on that name brings the ask into view.
 - **Last hour:** one line at the top of Initiatives says what moved in the
   last hour, such as "Last hour · 3 PRs merged · 3 tickets started · as of
   13:25", from `history` in `/api/state`. Merges and ticket starts count
@@ -1763,7 +1768,10 @@ leaving Glance, press **Show all**, or use Focus or Maximize on Needs you.
   health mark, and the constraint at 420 px.
 - The Needs investigation heading, with its count and a tally such as
   `1 failed · 1 silent`, stays at the top of the pane while the list
-  scrolls, and the decision area stays above the pane. `j`, `k`, Enter and
+  scrolls, and the decision area stays above the pane. When the pane is too
+  short to show its first row whole, such as at 150% zoom with an ask open,
+  the heading scrolls with the rows, so a row with keyboard focus is never
+  hidden under it. `j`, `k`, Enter and
   "Skip to Initiatives" reach the rows as in the other presets, and a live
   update holds the rows the same way. The other presets keep the full
   Initiatives table.
@@ -1807,8 +1815,9 @@ leaving Glance, press **Show all**, or use Focus or Maximize on Needs you.
   reads `Snoozed`, and its constraint says how many, such as `2 snoozed`.
   Its details list each snooze on its own line with its own wake time, so
   two asks snoozed for different spells on one initiative wake apart. At its
-  wake time an ask comes back to the Needs you count and the top tile on its
-  own, held like any new ask while the pane is in use ([Snoozing a
+  wake time an ask comes back on its own: the line counts it, and it takes
+  its place among the due asks, leading only when it outranks them. While
+  the pane is in use it waits like any new ask ([Snoozing a
   card](#snoozing-a-card)).
 - **Filter:** the [filter bar](#filtering-the-page) narrows every part of
   Glance at once. The line keeps the total due and says how many of them the

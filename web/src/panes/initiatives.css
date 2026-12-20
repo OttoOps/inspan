@@ -109,6 +109,8 @@
   background: var(--surface); box-shadow: 0 calc(-1 * var(--sp-md)) 0 var(--surface);
 }
 .pane-body:has(.ini-inv-pin) { scroll-padding-top: calc(var(--sp-md) + 26px); }
+.pane-body[data-tight] .ini-inv-pin { position: static; box-shadow: none; }
+.pane-body[data-tight]:has(.ini-inv-pin) { scroll-padding-top: 0; }
 .ini-inv-tally { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-2); font-weight: 600; }
 
 .ini-glance {

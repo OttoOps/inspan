@@ -516,4 +516,5 @@ a.nc-pr:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; b
 .nc-glance .nc-snoozed[data-inline] { display: contents; }
 .nc-glance .nc-snoozed[data-inline] .nc-btn.nc-snz-head { margin-left: 0; }
 .nc-glance .nc-snz-list { flex: 1 0 100%; }
+.nc-glance .nc-glance-jump { flex: 1 1 280px; width: auto; min-width: 0; min-height: 0; border-top: 0; border-radius: var(--r-md); background: var(--surface-2); }
 .nc-pane[data-glance] .nc-list { grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 720px)); }

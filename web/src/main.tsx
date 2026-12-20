@@ -5,7 +5,7 @@ import { isLoopbackHost, readCsrfToken } from "./api/csrf";
 import { createHttpClient } from "./api/http";
 import { createLayoutClient } from "./api/layouts";
 import { createOpenVsxClient, createThemeClient, createThemeSessionClient } from "./api/themes";
-import { App, Workbench } from "./shell/App";
+import { App, InspectorDrawer, Workbench } from "./shell/App";
 import { initialView } from "./shell/views";
 import { browserEventSource } from "./store/eventSource";
 import { BoardStoreProvider } from "./store/react";
@@ -40,6 +40,7 @@ store.start();
 const root = document.getElementById("root");
 if (!root) throw new Error("index.html has no #root element");
 if (initialView(storage) === "dispatch") Workbench.preload().catch(() => undefined);
+window.addEventListener("load", () => void InspectorDrawer.preload().catch(() => undefined), { once: true });
 createRoot(root).render(
   <StrictMode>
     <BoardStoreProvider store={store}>
