@@ -625,7 +625,7 @@ cancelled. A launch at the cap is refused: it launches
 nothing, returns an error that names the cap, and leaves an error card on the
 board. The flow queue holds instead, and picks again when a ticket closes.
 Nothing raises the cap at run time; change it in the config, from the
-board's [Settings](board.md#settings) under **Flow**, or from the
+board's [Settings](board.md#settings) under **Flow queue**, or from the
 `inspan-setup` flow step. `flow.maxTickets` must not be above it: a
 config that sets it higher fails validation, and Settings refuses to save it.
 The board header shows the count against the cap, such as
@@ -1130,7 +1130,7 @@ issues. Viewing the graph never enables auto-launching or the flow queue.
 Add a `flow` block when you want to override which repositories are covered, or
 to enable the flow queue and automatic ticket launches as
 [The flow](board.md#the-flow) describes. You can set every `flow` key from the
-board's [Settings](board.md#settings) under **Flow**, from the
+board's [Settings](board.md#settings) under **Flow queue**, from the
 `inspan-setup` interview, or with `inspan config` without editing JSON by
 hand, and changes apply on reload with no restart. Existing `flow` blocks keep
 working unchanged, except one that sets `flow.maxTickets` above 8: it needs

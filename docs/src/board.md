@@ -1879,10 +1879,42 @@ The voice routes are in [HTTP routes](#http-routes).
 
 ## Settings
 
-On a board you open at a loopback address, **Settings** in the top bar's Menu
-opens Settings, which edits all of Inspan's `config.json`. A remote board gets the
-full dialog only when its own `GET /api/settings` answers 200, which needs all
-of these:
+Open **Menu** and choose **Settings**. In the full dialog, use **Search settings**
+or press `/` outside a text field or selector. Try `undo`, `reviewer model` or a
+key such as `board.feed`. Use the arrow keys and Enter, or pick a match. Settings
+opens the right section and focuses the control, including one inside a closed
+pool or workflow section. Esc clears the search first.
+
+On a wide screen, use the sidebar or move between its sections with Up and
+Down. Home and End go to the first and last sections. A narrow screen puts the
+same groups in the **Settings section** menu above the controls.
+
+| Group | Section | What you can change |
+|---|---|---|
+| Models & providers | Launches | Ticket, Worker and Ask models, repository and project overrides and launch permissions (`board.runtimeMode`) |
+| | Pools | [Model pools](config.md#pools), their members and [instance reserves](config.md#instance-reserves) |
+| | Decisions | The [decision provider](config.md#board-decisions), activity labels, reply checks, [launch suggestions](config.md#launch-suggestions) and the [local model](#local-model-unridden) |
+| | TypeSafe (Jev) | [TypeSafe](config.md#typesafe) access, model, region, timeout and [API key](#the-typesafe-key) |
+| Board & devices | Board | Default layout, link handling, undo time, activity feed and checks for pull requests and questions |
+| | This browser | [Appearance, density and layout](#this-browser) on this browser |
+| | Themes | [Themes](#themes) for the board, including theme chat and imports |
+| | Remote access | Connection mode, origin, pairing, allowed logins and who can edit the service settings (`board.remote`) |
+| Automation | Flow queue | Launch mode, open ticket and execution limits, repository discovery, opt-in filters and file conflicts |
+| | Workflow | Review, passes, credential renewal, delivery, tiers and role bindings in [the workflow config](config.md#the-workflow-config) |
+| | Messages & nudges | Link timing, wake events, body and reply limits, digest length and the `roles` JSON editor |
+| Advanced | Runtime | Timeouts, run limits, watcher interval, hold limits and update checks |
+| | Tools & upstreams | Blocked tools (`deny`) and the `upstreams` JSON editor |
+| | All keys (JSON) | The whole service file and a read-only view with defaults filled in |
+
+**Save settings** applies pending service edits together. A dot beside a section
+or **Unsaved** in the menu marks those edits. The footer names the affected
+sections. Model pickers, workflow sections and the TypeSafe key have their
+own save buttons. Browser preferences take effect immediately. Applying a
+theme changes it for everyone using the board.
+
+A loopback connection gives you the full settings dialog. A remote board
+gets it only when its own `GET /api/settings` answers 200. All of the following
+must hold.
 
 - `board.remote.mode` is `"tailscale"`.
 - The Tailscale login is in `board.remote.settingsUsers` or, when that list is
@@ -1893,11 +1925,11 @@ of these:
 Any other remote board, including a pairing-mode session and an allowed
 Tailscale user who is not a settings user, gets 403 from the
 [settings API](#settings-api), and its Menu opens Settings with only the
-ticket, worker and ask model pickers, which save as usual, and
-[This browser](#this-browser) below them. A 503 means the owner check could
-not read the host's Tailscale login; the board shows the pickers and This
-browser only, and asks again the next time Settings opens. When the check
-answers 200 while that smaller dialog is open with focus in This browser,
+Ticket, Worker and Ask model pickers, [This browser](#this-browser) and
+[Themes](#themes). A 503 means the owner check could not read the host's
+Tailscale login. The board shows the same limited settings and asks again
+the next time Settings opens. When the check answers 200 while that
+smaller dialog is open with focus in This browser,
 the full dialog opens on This browser with the same control focused. See
 [Board settings](security.md#board-settings) for why, and for what a remote
 read returns.
@@ -1911,52 +1943,42 @@ and a workflow slot whose text looks like one is left out; Settings says when it
 left something out. A conflict with a file changed on disk stays open across
 the sign-in, so Save stays blocked until you resolve it.
 
-| Section | Holds |
-|---|---|
-| Launches | The Ticket, Worker and Ask model pickers, repository and project overrides for Ticket and Worker, and `board.runtimeMode` |
-| Workflow | The `review`, `passes`, `credentials` and `delivery` slots of the Inspan workflow config, the reviewer model `models.reviewer` and review arguments `review.args`, each with its own Save and Clear and per-repository overrides under `repos`, plus the user `tiers` editor and per-repository `roles` bindings |
-| Pools | Each [pool](config.md#pools) and its members, with each member's live state, and the [instance reserves](config.md#instance-reserves) |
-| Board | The other `board` keys, such as `feed`, the GitHub check intervals, `openLinks`, `layout` and `remote` |
-| This browser | Compact rows and Layout for this browser only, described [below](#this-browser) |
-| Themes | Theme import into the board's library, described [below](#themes) |
-| Flow | Launch mode, `maxTickets`, the ticket cap `maxTicketsTotal`, the execution slots `maxActiveWork`, repository discovery (`repos`, `includeRepos`, `excludeRepos`), queue opt-in filter (`optIn.label`, `optIn.milestone`), and `serializeFileConflicts` |
-| Workflow links | `link`, `wake`, the body and reply caps, `digestLines`, and a JSON editor for `roles` |
-| Runtime | Timeouts, run limits, the watcher interval, the hold limits and `updateCheck` |
-| Upstreams and deny list | `deny`, one tool per line, and a JSON editor for `upstreams` |
-| Decisions | The [`decisions.provider`](config.md#board-decisions) picker (Off, Hosted (TypeSafe Jev), Local (Unridden), or the default following TypeSafe's Enabled switch), the default-off [`decisions.activity`](config.md#board-decisions) toggle for labeling current activity from progress notes, the default-off [`decisions.replies`](config.md#board-decisions) toggle, Check ambiguous card replies, the default-off [`decisions.launch`](config.md#launch-suggestions) toggle for suggesting a Launch line's project, and the local model's install and worker, described [below](#local-model-unridden) |
-| TypeSafe (Jev) | The [`typesafe`](config.md#typesafe) switch, agent access (`typesafe.sandbox`), model, region and timeout, and the API key, described [below](#the-typesafe-key) |
-| All keys (JSON) | An editor for the whole file, and a read-only view of every key with its default |
+Use **All keys (JSON)** for a key with no control of its own, such as
+`board.ticketModel`. Hover over a field label to see its key. **Reset** takes
+an explicit value out of the file so the default applies again. Settings
+keeps keys you leave alone and writes a list as a whole. In Pools, choosing
+a member can fill in the pool's driver. **Mixed drivers** moves the model
+and effort between the pool and its members.
 
-Edit a key that has no control of its own, such as the older
-`board.ticketModel`, under All keys (JSON). Outside Pools, a field shows
-**Default** when the file does not set its key, and **Reset** takes the key out
-of the file so the default applies again. Settings leaves the keys you don't
-edit as the file has them, and it writes a list whole. In Pools, choosing a
-member can fill in the pool's driver, and turning **Mixed** on or off moves the
-model and effort between the pool and its members. Each field shows the value
-that Save will write.
+**Launches** shows the saved models for Ticket, Worker and Ask. On a phone,
+tap a row to edit it. You can open several at once. Each model saves
+separately and applies on the next launch or question. Ticket and Worker
+write `models.ticket` and `models.worker` in the workflow config. Ask writes
+`config.json`, so its Save waits until you save or discard pending service
+edits. Other service fields wait while Ask saves.
 
-The three model pickers save on their own. The ticket and worker pickers write
-`models.ticket` and `models.worker` in the workflow config, which is a
-different file. The ask picker writes `config.json`, so its Save is off while
-you have other unsaved changes. The other fields wait while it saves.
+**Launch permissions** sets the runtime mode for new Ticket and Ask threads.
+The explanation follows your selection. Use **Save settings** to apply this
+change. A model's Save button only saves that model.
 
 **Worker launches** sets the model a ticket launches its pull request workers
-with, as a specific model or a pool, like the ticket picker. Its heading shows
-the value in effect and where it comes from: `user config`, or `default` when
-`models.worker` is unset. The default is the same one `wf.slot("models")`
+with, as a specific model or a pool, like the ticket picker. The saved choice
+shows `user config` when set and `default` when `models.worker` is unset. The default is the same one `wf.slot("models")`
 gives workers: `claude-opus-5-5` at high effort when T3 offers it on Claude,
-and otherwise the provider's default model, which the heading shows as
-"provider default". **Clear** takes `models.worker` out of the user config, as
+and otherwise the provider's default model, shown as "provider default".
+**Use workflow default** removes `models.worker` from the user config, as
 `printf '{}\n' | inspan setup write --unset models.worker` does, so the default
-applies again. A save keeps every other key in the workflow config as it was.
-When the workflow config fails its checks, or names a version other than 1,
-the save writes nothing and shows the checker's message.
+applies again. Repository and project overrides still apply. A save keeps
+every other key in the workflow config as it was. When the workflow config
+fails its checks, or names a version other than 1, the save writes nothing
+and shows the checker's message.
 
 In **Launches**, expand **Repository and project overrides** to see the
-Ticket and Worker choices in effect for each target. The count includes
-targets that inherit both choices. Choose a repository to set a default
-across worktrees with that origin. Choose a T3 project to change just that
+Ticket and Worker choices in effect for each target. The summary shows how
+many targets have overrides out of all targets, including those that inherit
+both choices. When a model has overrides, the link beside it takes you to
+them. Choose a repository to set a default across worktrees with that
+origin. Choose a T3 project to change just that
 project, even if it shares an origin with another project or has no origin.
 The board saves the project ID, so renaming the project leaves its choices
 in place.
@@ -1985,25 +2007,25 @@ has a [reserve](config.md#instance-reserves) above zero. This includes
 inherited and checked-in choices and models only a profile uses. The
 warning appears or clears as usage changes, and your draft stays open.
 
-**Workflow** edits the user-config layer of four
-[slots](getting-started.md#slots) in the Inspan workflow config,
-[`workflow.json`](config.md#the-workflow-config), the same file the worker picker writes.
-Each slot has its own section, Save and Clear, and Save settings does not
-include them. A section's heading shows the slot in effect and its layer:
-`[user]`, or `[default]` when the user config leaves it unset.
+**Workflow** shows the current choices for four [slots](getting-started.md#slots),
+plus Tiers and Roles. Open a row or choose **Expand all**. Each slot saves
+separately in [`workflow.json`](config.md#the-workflow-config), the same
+file the Worker picker writes. The summary identifies a saved value or a
+default. **View resolved configuration** shows the full slot description.
+Warnings and errors appear in the section that needs attention. Use
+**Restore default** to remove a slot from your user config.
 
 | Section | Edits |
 |---|---|
-| Review | `review`: one installed skill, or **None**, which saves `null` and turns the review off. Below it, **Reviewer model** sets `models.reviewer` and **Review arguments** sets `review.args` (see below). Clear also removes `review.args`. |
+| Review | `review`: one installed skill, or **None**, which saves `null` and turns the review off. Below it, **Reviewer model** sets `models.reviewer` and **Review arguments** sets `review.args` (see below). Changing the skill or restoring the default also removes `review.args`. |
 | Passes | `passes`: an ordered list of installed skills. **Add pass**, **Up**, **Down** and **Remove** change the list, and an empty list turns passes off. |
 | Credential renewal | `credentials`: rows of a `match` pattern and the skill that renews it. Patterns use Rust regex syntax, so a pattern the checks refuse shows its error under its row. |
 | Delivery | `delivery`. **Mode** picks `merge`, or `tag-deploy` and its deploy skill. **Steps (JSON)** edits the whole block as JSON, for `steps` and `closeAfter`. A config that already uses `steps` or `closeAfter` opens in Steps. Switching from Mode to Steps fills in the steps that mode stands for. |
 
 The skill lists hold the skills installed for your user, under
 `~/.claude/skills`, `~/.agents/skills`, `~/.codex/skills`,
-`~/.gemini/config/skills` and enabled plugins. **Clear** takes the key out of
-the file, so the slot's default applies again, as
-`printf '{}\n' | inspan setup write --unset <slot>` does.
+`~/.gemini/config/skills` and enabled plugins. **Restore default** removes the
+key, just as `printf '{}\n' | inspan setup write --unset <slot>` does.
 
 **Per-repo overrides (n)**, under each section and under Reviewer model and
 Review arguments, lists the repositories that set that slot apart from the
@@ -2060,13 +2082,13 @@ it takes the first of them and warns that the review is not independent
 ([the workflow config](config.md#the-workflow-config)). Save writes one row
 as a single model or pool, and more rows as a list. Each row is checked as the
 launch pickers check theirs, and a row the checks refuse shows its error under
-it. **Clear** takes `models.reviewer` out of the file, so the review skill
-picks its own reviewer; the section names `review-loop`'s built-in default,
-read from the bundled skill. The Review heading shows the reviewer in effect as
-`inspan slots` prints it, such as
-`model reviewer: gemini-4-neon effort medium on antigravity [user]`, and a
-project whose `.inspan.json` or `AGENTS.md` sets `models.reviewer` is listed
-under it, read-only.
+it. **Use skill default** removes `models.reviewer` so the skill picks its
+own reviewer. When the active skill is `review-loop`, you can see its
+bundled default beside the model controls. The Review summary includes
+the reviewer. Open **View resolved configuration** for the full
+`inspan slots` output for Review and its reviewer. If a project sets
+`models.reviewer` in `.inspan.json` or `AGENTS.md`, its choice appears
+under **Per-repo overrides** as read-only.
 
 **Review arguments**, under Review, sets `review.args`, the arguments the
 worker passes to the review skill. With `review-loop` saved as the review
@@ -2078,14 +2100,14 @@ concurrency stays open with evidence, or when the user asks; its report then
 names the extension and its reason, the open finding or the user's request.
 Saved arguments that hold other keys, and any other review skill, open as one
 raw **Arguments** field. Save writes `review` as `{"skill": ..., "args": ...}`
-and Clear writes it back as the bare skill name, so neither changes the
-review skill. Saving the same review skill again keeps the arguments, and
+and **Remove arguments** writes it back as the bare skill name. Neither
+changes the review skill. Saving the same review skill again keeps the arguments, and
 choosing a different one removes them, since they were written for the old
 skill. Arguments that span lines keep their line breaks; the browser's text
 field turns a `\r\n` line ending into `\n`. While Review or Review arguments
 is saving, the other one waits, and Save sends the skill the block shows: when
 the file names another skill by then (a save from another tab, or a reply
-that never arrived), the save or Clear is refused and the section reloads. The arguments go
+that never arrived), the change is refused and the section reloads. The arguments go
 with a review skill saved in the user config, so the block asks you to save
 one first while Review is unset, and it hides while Review is **None**. A
 project whose `.inspan.json` or `AGENTS.md` sets `review` is listed under it
@@ -2139,11 +2161,11 @@ the save. A save keeps every other key in the file as it was, and it fails when 
 the file fails its checks; clearing the broken slot fixes that. The roles pick
 up a change the next time they look the slot up, with no restart.
 
-**Save settings** writes every section at once and pauses editing until it
-finishes. It then [reloads](config.md#reload) the service, which also applies
-any hand edit that was waiting in the file. The dialog lists those waiting keys
-before you save.
-A save can end in these ways:
+**Save settings** writes the pending changes to `config.json` and pauses
+service edits until it finishes. It then [reloads](config.md#reload) the
+service, which also applies any hand edit that was waiting in the file. The
+dialog lists those waiting keys before you save. The result depends on the
+checks and the keys you changed.
 
 - An edit that fails Inspan's checks writes nothing. The error shows next to its
   field and at the top of the dialog, where a click takes you to the field.
@@ -2163,7 +2185,13 @@ A save can end in these ways:
   dialog marks the first three fields **Needs restart** and lists every key
   that still waits, earlier changes included.
 
-In Pools, add a pool by name and then choose its driver, model and members.
+In **Pools**, a summary shows each pool's model or mixed drivers, routing
+strategy and which launch defaults use it. When live state is available for
+the unchanged pool, you can see how many members are ready. Open the pool to
+inspect its members. **New pool** and **Instance reserves** jump to the two
+forms below the list.
+
+Add a pool by name and then choose its driver, model and members.
 The lists hold what T3 offers now. **Type another value** takes one that is
 missing, such as when T3 is down or leaves a model off its short list. The
 states beside the members describe the pool the service runs, so they change
@@ -2177,7 +2205,7 @@ one `instances` already names, with its default reserve. A member's
 overrides it for that pool, and **Inherit** clears the override so the member
 takes its instance's reserve again.
 
-**Rename** on a pool card takes a new name, which is trimmed and must not
+**Rename** inside a pool takes a new name, which is trimmed and must not
 match another pool. The rename also moves `board.askPool` and legacy
 `board.pool` in the draft. When you save, Inspan moves `models.ticket` and
 `models.worker` in the user workflow config too, if they name the pool. A
@@ -2187,10 +2215,10 @@ pool. Discard changes brings the old name back. Pick history and launch
 routing start again under the new name, as [Pools](config.md#pools)
 explains.
 
-Esc closes the dialog, and it asks before it drops unsaved changes to the
-file. A model picker's unsaved choice doesn't count: opening Settings again
-discards it. The arrow keys move between sections, and a
-narrow window shows the sections as a menu.
+Esc closes the dialog when search is clear. Settings asks before dropping
+unsaved service edits and tier or role changes. Save a model choice or a
+workflow slot with its own button before closing. Reopening Settings
+discards unsaved model and slot choices.
 
 The dialog holds an edit it can't save as shown:
 
@@ -2338,7 +2366,7 @@ start times, latency, and memory on an RTX 5090 and an M4 Pro Mac.
 This browser's own display choices sit in Settings under **This browser**:
 **Appearance**, **Compact rows** and **Layout**. They are not part of
 `config.json`. Appearance carries the same **Mode** row as the theme picker,
-and its **Choose themes…** button closes Settings and opens the picker, after
+and **Choose themes…** under **Shared themes** opens the picker after
 asking to discard any unsaved settings. Each
 takes effect at once, is kept in this browser's local storage, and leaves
 **Save settings** alone. Other open tabs of the board in the same browser
@@ -2360,7 +2388,13 @@ library. The theme picker's **Import a theme…** opens it too. Like a pick, an
 imported theme is saved on the board for every browser, and nothing here
 touches `config.json` or **Save settings**.
 
-**Theme chat**, above the list, keeps one agent on one theme over several
+The top of the panel shows the current light and dark themes. Use
+**Your themes**, **Built-in**, **Open VSX** or **Import file** to go
+directly to that part of the library. **Apply to** chooses both modes or
+just one. With one selected, the action reads **Apply to Light** or
+**Apply to Dark**.
+
+**Theme chat**, below your saved themes, keeps one agent on one theme over several
 turns. Type a change, such as "warmer", and Send to start a
 [theme session](#what-the-page-shows) from the board's current theme for
 the mode **Apply to** names. The chat lists each change you sent with the
@@ -2408,9 +2442,8 @@ In the editor, opened with Edit or Customize, the same chat sits under the
 fields and starts from the theme being edited. There it shows each draft's
 small preview only and leaves the whole page to the editor.
 
-The list comes next, in two groups: **Your themes**, the themes saved to the
-board, imported or made in the editor, and **Built-in**, Default and the
-built-in themes. Each theme shows a small preview of the board, the modes it
+**Your themes** lists the themes you imported or made in the editor.
+**Built-in** lists Default and the built-in themes. Each theme shows a small preview of the board, the modes it
 sets its own colors for (Light, Dark, or Light and dark), and, when it is the
 board's theme, **Current** or **Current for light mode** or **Current for
 dark mode**. Its **Apply to** row works like the picker's Theme for row:
@@ -3760,7 +3793,7 @@ inspector. `coveredBy` badges stay on every row as evidence.
 ## The flow
 
 With a [`flow` block](config.md#flow) in the config, which you can set from
-[Settings](#settings) under **Flow**, from `inspan-setup`, or with
+[Settings](#settings) under **Flow queue**, from `inspan-setup`, or with
 `inspan config`, the board starts the next ready issue when a ticket slot opens.
 A slot opens when a flow ticket sends its
 handoff or `closed`, when its link closes because its thread is gone or
