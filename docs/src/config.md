@@ -1952,6 +1952,8 @@ the Apple GPU, and in every other case it is the CPU. NVFP4 needs a GPU with
 compute capability 10.0 or newer under the CUDA worker. The pinned workers
 include 12.0 (RTX 50 series) and omit 10.0. A 10.0 device therefore gets the
 CPU worker in `auto` mode. Glimmer uses UD-Q4_K_XL there and with `device: "cpu"`.
+[#1407](https://github.com/OttoOps/inspan/issues/1407) tracks adding 10.0
+once an Unridden release builds it.
 If you name a GPU by index or UUID and Inspan cannot use it, install and
 repair stop before replacing the runtime. If you switch an installed CUDA
 worker back to `auto`, the first GPU must be usable. Otherwise, select a
