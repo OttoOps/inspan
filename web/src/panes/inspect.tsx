@@ -77,7 +77,8 @@ function neighbour(pane: HTMLElement, near: readonly string[]): HTMLElement | nu
 
 function restoreFocus(opener: Opener | null): void {
   if (!opener) return;
-  const el = opener.el && shown(opener.el) ? opener.el : subjectElement(opener.sub);
+  if (opener.el && shown(opener.el)) return opener.el.focus({ preventScroll: true });
+  const el = subjectElement(opener.sub);
   if (el) return el.focus();
   const pane = opener.pane?.isConnected ? opener.pane : null;
   const stop = pane ? (neighbour(pane, opener.near) ?? firstRow(pane)) : undefined;

@@ -18,7 +18,7 @@ import { SplitSummary } from "../panes/SplitSummary";
 import { mdBlocks } from "../panes/markdown";
 import { actKey, coverOf, coverPr, coversOf, DONE_WORD, newLabels, statusOf } from "../panes/newIssues";
 import { CoverBadge, RouteAct } from "../panes/NewIssues";
-import { INV_SHAPE, invTarget, invWord, type Investigation, type Kept } from "../panes/initiatives";
+import { INV_SHAPE, invTarget, invWord, type Kept } from "../panes/initiatives";
 import { age, FlowIndex, safeUrl, shortRef } from "../panes/needs";
 import { wakeText } from "../panes/snooze";
 import { livePr, prTitle, shortLabel } from "../panes/prs";
@@ -92,7 +92,6 @@ import {
   type DepEntry,
   type InitAskItem,
   type Suggested,
-  type ZoomItem,
   type Ctx,
   type Hit,
   type Last,
@@ -264,6 +263,7 @@ function FullBtn({ c }: { c: PlacedCard }) {
   const { close } = useInspector();
   const key = cardKey(c);
   const live = useBoard((s) => !!s.board?.cards.some((x) => cardKey(x) === key));
+  const refuse = useContext(RefuseContext);
   if (!live) return null;
   return (
     <IconButton
@@ -272,7 +272,9 @@ function FullBtn({ c }: { c: PlacedCard }) {
       name={`Full message for card ${cardLabel(c)}`}
       className="insp-btn insp-ic"
       aria-haspopup="dialog"
+      aria-disabled={refuse ? true : undefined}
       onClick={(e) => {
+        if (refuse) return refuse();
         if (canShowModal()) return open(key, e.currentTarget);
         close(false);
         open(key, null);
@@ -1029,12 +1031,13 @@ function useHeld<T>(scope: string, items: readonly T[], keyOf: (x: T) => string)
 }
 
 function Held({ gone, said, env, children }: { gone: boolean; said: string; env: Env; children: ReactNode }) {
-  if (!gone) return <>{children}</>;
+  const outer = useContext(GoneContext);
+  const refuse = useContext(RefuseContext);
   return (
-    <GoneContext.Provider value>
-      <RefuseContext.Provider value={() => env.say(said)}>
+    <GoneContext.Provider value={outer || gone}>
+      <RefuseContext.Provider value={gone ? () => env.say(said) : refuse}>
         {children}
-        <span className="insp-zleft">{said}</span>
+        {gone ? <span className="sr">{said}</span> : null}
       </RefuseContext.Provider>
     </GoneContext.Provider>
   );
@@ -1046,14 +1049,19 @@ function AskItem({ k, name, env }: { k: Kept<InitAskItem>; name: (ref: string) =
   const ref = name(a.ref);
   const until = a.snoozed ? wakeAt(a.c) : null;
   const thread = a.thread;
+  const node = thread ? null : graphNode(env.ctx, a.ref);
   const wakes = until !== null ? `Snoozed, wakes ${wakeText(until, env.ctx.now)}` : a.snoozed ? "Snoozed" : "";
   return (
     <li className="insp-card" data-ask-item={a.c.id} data-snoozed={a.snoozed ? "" : undefined} data-gone={k.gone ? "" : undefined}>
       <Held gone={k.gone} said={`${a.c.id} for ${ref} is no longer waiting.`} env={env}>
         <span className="insp-cask">
-          <Mark state={a.snoozed ? "wait" : v.mark} word={a.snoozed ? "snoozed" : v.word} pill />
+          <Mark state={k.gone ? "idle" : a.snoozed ? "wait" : v.mark} word={k.gone ? "gone" : a.snoozed ? "snoozed" : v.word} pill />
           {thread ? (
             <Btn className="insp-link insp-zk" label={`Inspect ${ref}`} onClick={() => env.go({ kind: "ticket", key: thread, worker: null, card: a.c.id })}>
+              {ref}
+            </Btn>
+          ) : node ? (
+            <Btn className="insp-link insp-zk" label={`Inspect ${ref}`} onClick={() => env.go(graphTarget(node, env.ctx))}>
               {ref}
             </Btn>
           ) : (
@@ -1063,7 +1071,7 @@ function AskItem({ k, name, env }: { k: Kept<InitAskItem>; name: (ref: string) =
         <span className="insp-dq">{v.ask.ask}</span>
         {wakes || a.c.readyWhen ? <span className="insp-meta">{[wakes, a.c.readyWhen ? `ready when ${a.c.readyWhen}` : ""].filter(Boolean).join(" · ")}</span> : null}
         <span className="insp-cacts">
-          <FullBtn c={a.c} />
+          {a.snoozed ? null : <FullBtn c={a.c} />}
           <Btn label={`Go to card ${cardLabel(a.c)} in Needs you`} onClick={() => env.goCard(a.c.id)}>
             {`Go to card ${a.c.id}`}
           </Btn>
@@ -1073,18 +1081,17 @@ function AskItem({ k, name, env }: { k: Kept<InitAskItem>; name: (ref: string) =
   );
 }
 
-const invKeyOf = (x: Investigation) => (x.worker ? `${x.key}@${x.worker}` : x.key);
-const tixKeyOf = (it: ZoomItem) => (it.sub ? `sub:${it.sub.ref}` : it.r.key);
 
 function InitBody({ hit, env }: { hit: Hit & { kind: "init" }; env: Env }) {
   const { ctx } = env;
   const g = hit.g;
   const graphStale = useBoard((s) => s.flow.error !== null || s.flow.data?.stale === true);
   const x = initRowOf(g, ctx);
+  const launch = new Map(g.rows.map((r) => [r.key, r.t.thread ? "" : `~${r.t.launchId ?? ""}`]));
   const asks = useHeld(g.id, x ? initAsks(g, x, ctx) : [], (a) => cardKey(a.c));
-  const inv = useHeld(g.id, initInvestigations(g, ctx, graphStale), invKeyOf);
-  const tix = useHeld(g.id, zoomTickets(g, ctx), tixKeyOf);
-  const prs = useHeld(g.id, zoomPrs(g, ctx), (r) => r.key);
+  const inv = useHeld(g.id, initInvestigations(g, ctx, graphStale), (i) => `${i.key}>${i.thread ?? i.pending ?? ""}@${i.worker ?? ""}${launch.get(i.pending ?? "") ?? ""}`);
+  const tix = useHeld(g.id, zoomTickets(g, ctx), (it) => (it.sub ? `sub:${it.sub.ref}` : `${it.r.key}${launch.get(it.r.key) ?? ""}`));
+  const prs = useHeld(g.id, zoomPrs(g, ctx), (r) => `${r.key}>${r.t.thread ?? r.t.label ?? ""}@${r.w ? (r.w.thread ?? r.w.label ?? "") : ""}`);
   if (!x) return null;
   const p = x.progress;
   const chains = blockerChains(g, ctx);
@@ -1139,7 +1146,7 @@ function InitBody({ hit, env }: { hit: Hit & { kind: "init" }; env: Env }) {
                 <li key={k.key} data-inv={i.key} data-gone={k.gone ? "" : undefined}>
                   <Held gone={k.gone} said={`${i.work} no longer needs investigation.`} env={env}>
                     <span className="insp-zinv">
-                      <Mark state={INV_SHAPE[i.kind]} word={invWord(i)} />
+                      <Mark state={k.gone ? "idle" : INV_SHAPE[i.kind]} word={k.gone ? "gone" : invWord(i)} />
                       <span className="insp-zt">{i.work + (i.impact ? ` · ${i.impact}` : "")}</span>
                     </span>
                     <span className="insp-zr">
@@ -1223,7 +1230,7 @@ function InitBody({ hit, env }: { hit: Hit & { kind: "init" }; env: Env }) {
                     </Btn>
                     <span className="insp-zr">
                       {step ? <span className="num">{step}</span> : null}
-                      <Mark state={it.pill[0]} word={it.pill[1]} pill />
+                      <Mark state={gone ? "idle" : it.pill[0]} word={gone ? "gone" : it.pill[1]} pill />
                     </span>
                     {note ? (
                       <p className="insp-znote" title={note.head}>
@@ -1265,7 +1272,7 @@ function InitBody({ hit, env }: { hit: Hit & { kind: "init" }; env: Env }) {
                     <span className="insp-zr">
                       {part ? <span className="num">{part}</span> : null}
                       <span>{name(ticketRef(r.t))}</span>
-                      <Mark state={r.s.mark} word={cap(r.s.word)} pill />
+                      <Mark state={gone ? "idle" : r.s.mark} word={gone ? "gone" : cap(r.s.word)} pill />
                       <Age iso={src.upAt} local={src.lastUp} now={ctx.now} />
                     </span>
                   </Held>
@@ -1685,9 +1692,11 @@ export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: Inspect
               {docked ? (
                 leaveBtn
               ) : needs > 0 ? (
-                <Btn className="insp-btn insp-need" label={`Go to Needs you, ${needs} ${needs === 1 ? "card" : "cards"}`} onClick={() => goCard(null)}>
-                  {`Needs you ${needs}`}
-                </Btn>
+                <GoneContext.Provider value={false}>
+                  <Btn className="insp-btn insp-need" label={`Go to Needs you, ${needs} ${needs === 1 ? "card" : "cards"}`} onClick={() => goCard(null)}>
+                    {`Needs you ${needs}`}
+                  </Btn>
+                </GoneContext.Provider>
               ) : quiet ? (
                 <span className="insp-needq" data-needs="quiet">
                   {quiet}

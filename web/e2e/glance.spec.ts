@@ -1097,6 +1097,7 @@ test.describe("initiative details from a Glance row", () => {
     await expect(d.getByRole("heading", { level: 2 })).toHaveText("Sync engine v2");
     const tix = d.getByRole("region", { name: /Open tickets/ });
     await expect(tix.locator(".insp-zk")).toHaveText(["widgets#12", "widgets#13"]);
+    const tall = (await tix.locator("li").nth(1).boundingBox())?.height;
 
     const { tree, rollups } = efforts();
     const left = tree.filter((t) => (t as { thread: string }).thread !== "th-13");
@@ -1105,6 +1106,8 @@ test.describe("initiative details from a Glance row", () => {
     const gone = tix.locator("li[data-gone]");
     await expect(gone).toHaveCount(1);
     await expect(gone).toContainText("widgets#13 left the board.");
+    await expect(gone.locator(".mark-w")).toHaveText("gone");
+    expect((await gone.boundingBox())?.height).toBe(tall);
     await expect(tix.locator(".insp-zk")).toHaveText(["widgets#12", "widgets#13"]);
     const refused = gone.getByRole("button", { name: /widgets#13/ });
     await expect(refused).toHaveAttribute("aria-disabled", "true");

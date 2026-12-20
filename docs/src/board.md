@@ -3158,9 +3158,11 @@ ticket, card or issue, it opens one item:
   - **Needs you:** every ask on it and every launch offer for one of its
     issues, then each snoozed ask on its own line with when it wakes and what
     it waits for, such as "Snoozed, wakes in 1h 0m, at 14:05 · ready when
-    after the release". Each names its ticket, which opens that ticket, and
-    has Full message and Go to card, which closes the inspector and focuses
-    that exact card in Needs you, opening the snoozed list when it is there.
+    after the release". Each names its ticket, which opens that ticket (a
+    launch offer names its issue, which opens that issue), and has Go to
+    card, which closes the inspector and focuses that exact card in Needs
+    you, opening the snoozed list when it is there. An ask that is due also
+    has Full message.
   - **Needs investigation:** each of its stops as Needs investigation names
     it, such as `Worker failed 1h` on `widgets#50 PR 1/2`, with Inspect.
   - **Blocker chain:** each blocked ticket that holds other issues, with its
@@ -3169,7 +3171,8 @@ ticket, card or issue, it opens one item:
     Queue & Graph with the blocker focused.
   - **Open tickets:** in the order Issues in progress shows them, each with
     its state, its current step, such as `PR 2/3` or `Step 2/3`, and the
-    first line of its latest note, gate or handoff with its age.
+    latest note, gate or handoff from it or its workers, naming the worker
+    that sent it, with its age.
   - **PR chain:** its open pull requests, ticket by ticket in part order, each
     with its part, such as `PR 1/2`, its ticket, state and age.
   - **Backlog and done:** its other issues by standing: waiting on
@@ -3272,10 +3275,11 @@ inspector stays where it was.
 The inspector follows its item while the board updates. If the item leaves the
 board, the inspector says so, keeps the last details it had and disables its
 buttons. In an initiative, an ask, stop, ticket or pull request that leaves
-stays in its place, marked as gone, such as "widgets#13 left the board.",
+stays in its place at the same height, struck through and marked `gone`,
 until the inspector moves to another item or closes. Its buttons do nothing
-but say so, so a click never lands on the item that would have moved into
-its place, and new ones join the end of their list. Opening another item
+but say why, such as "widgets#13 left the board.", so a click never lands on
+the item that would have moved into its place, and new ones join the end of
+their list. Opening another item
 replaces what it shows. Enter on a row that has
 left the board but still holds focus opens nothing and announces that the item
 is gone. `Esc` or the close button closes the inspector, puts the lists back
