@@ -166,21 +166,29 @@ export interface GlancePlan {
   height: number;
   needs: Measured;
   least: number;
+  below?: number;
 }
 
-export function glanceCap(height: number, least: number, keep = 0): number {
-  return Math.min(height - least, Math.max(keep, Math.round(height * GLANCE_NEEDS_SHARE)));
+export function glanceCap(height: number, least: number, keep = 0, below = height): number {
+  return Math.min(height - least, Math.max(keep, Math.round(height * GLANCE_NEEDS_SHARE), height - below));
 }
 
-export function planGlance({ height, needs, least }: GlancePlan): Sizes {
+export function planGlance({ height, needs, least, below }: GlancePlan): Sizes {
   const keep = needs.keep ?? needs.first;
-  const cap = glanceCap(height, least, keep);
+  const cap = glanceCap(height, least, keep, below);
   const top = needs.natural <= cap ? needs.natural : Math.min(cap, Math.max(keep, fitHeight({ natural: needs.natural, rows: needs.rows, room: cap })));
   return { needs: top, initiatives: Math.max(0, height - top) };
 }
 
 function bodyOf(group: DockviewGroupPanel, id: string): HTMLElement | null {
   return group.panels.length === 1 ? group.element.querySelector<HTMLElement>(`[data-pane='${id}'] > .pane-body`) : null;
+}
+
+function wholeHeight(group: DockviewGroupPanel | undefined, id: string): number | undefined {
+  if (group?.activePanel?.id !== id) return undefined;
+  const body = group.element.querySelector<HTMLElement>(`[data-pane='${id}'] > .pane-body`);
+  const m = body ? measureFit(body) : null;
+  return body && m ? chromeOf(group, body) + m.natural : undefined;
 }
 
 function chromeOf(group: DockviewGroupPanel, body: HTMLElement): number {
@@ -247,7 +255,8 @@ function fitStack(api: DockviewApi, group: DockviewGroupPanel, allow?: (from: nu
   const glance = stack === "glance";
   const work = glance ? 0 : workFloor(api);
   const least = below?.minimumHeight ?? 0;
-  const room = (glance ? glanceCap(api.height, least) : api.height - work - least) - chrome;
+  const whole = glance ? wholeHeight(below, "initiatives") : undefined;
+  const room = (glance ? glanceCap(api.height, least, 0, whole) : api.height - work - least) - chrome;
   const was = body.dataset.room;
   const view = body.ownerDocument.defaultView;
   const size = view ? `${view.innerWidth}x${view.innerHeight}` : "";
@@ -260,7 +269,7 @@ function fitStack(api: DockviewApi, group: DockviewGroupPanel, allow?: (from: nu
   setRoom(body, room);
   const measured = measureFit(body);
   if (!measured) return null;
-  const sizes = glance ? planGlance({ height: api.height, needs: plus(chrome, measured), least }) : planBelow(api, below, chrome, measured, work);
+  const sizes = glance ? planGlance({ height: api.height, needs: plus(chrome, measured), least, below: whole }) : planBelow(api, below, chrome, measured, work);
   if (Math.abs(sizes.needs - group.api.height) < 1 && (!below || Math.abs(sizes.initiatives - below.api.height) < 1)) return "same";
   if (allow && !allow(group.api.height, sizes.needs)) return "held";
   group.api.setSize({ height: sizes.needs });
