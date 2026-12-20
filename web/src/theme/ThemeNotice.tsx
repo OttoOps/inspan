@@ -1,4 +1,4 @@
-import { useCallback, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 import type { ActiveTheme } from "../api/generated/ActiveTheme";
 import type { ThemeChoice } from "../api/themes";
 import type { ThemeLibrary, Undo } from "./library";
@@ -30,13 +30,16 @@ function superseded({ undo, active, fail }: Shown<Change>, now: ActiveTheme) {
 
 export function useThemeNotice<T extends Change = Undo>(library: ThemeLibrary) {
   const [shown, setShown] = useState<Shown<T> | null>(null);
-  const { active } = useSyncExternalStore(library.subscribe, library.snapshot);
   const seq = useRef(0);
+  useLayoutEffect(() => library.subscribe(() => {
+    const { active } = library.snapshot();
+    setShown((last) => last && superseded(last, active) ? null : last);
+  }), [library]);
   const say = useCallback((result: Result<T>, row?: string) => {
     setShown({ ...result, row, active: library.snapshot().active, seq: ++seq.current });
   }, [library]);
   const clear = useCallback(() => setShown(null), []);
-  return { notice: shown && !superseded(shown, active) ? shown : null, say, clear };
+  return { notice: shown, say, clear };
 }
 
 interface Props<T> {
