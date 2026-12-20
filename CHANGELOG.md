@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.123.0](https://github.com/OttoOps/inspan/compare/v0.122.0...v0.123.0) - 2026-12-20
+
+### Added
+
+- build a live phone Glance dashboard
+
+### Other
+
+- let graph focus scroll before Shift+F10
+
 ## [0.122.0](https://github.com/OttoOps/inspan/compare/v0.121.0...v0.122.0) - 2026-12-20
 
 ### Added
