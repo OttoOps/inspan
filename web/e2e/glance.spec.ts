@@ -850,7 +850,7 @@ test("an initiative with queued work and no ticket gets one row in Glance and th
   await away(page);
   await pickPreset(page, "Stacked Dispatch");
   await expect(ini(page).locator("table.ini-tab")).toBeVisible();
-  await expect(row.locator(".ini-c-prog")).toHaveText("2 open · 2 ready");
+  await expect(row.locator(".ini-c-prog")).toHaveText("2 open · ? total · 2 ready");
   await expect(row.locator(".ini-c-att")).toHaveText("2 ready · execution slots full");
 });
 

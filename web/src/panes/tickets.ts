@@ -495,16 +495,24 @@ function queuedGroups(fx: FlowIndex, every: readonly Ticket[], names: Map<string
   return [...fx.rollups.values()].flatMap((i): TicketGroup[] => {
     if (i.id === AD_HOC || i.completed || grouped(i.id) || (i.ticketThreads ?? []).some((th) => live.has(th))) return [];
     const p = i.progress;
-    const ready = new Set(p.graphReady.map(refKey));
+    const node = (id: string) => fx.nodes.get(refKey(id)) ?? null;
+    const listed = new Set([...p.graphReady, ...p.graphWaiting, ...p.graphSkipped, ...p.graphDone].map(refKey));
+    const root = i.epicId ? node(i.epicId) : null;
+    const rootQueued = root && root.state !== "closed" && !listed.has(refKey(root.id)) && (root.flowList === "queue" || root.flowList === "blocked") ? [root.id] : [];
+    const inQueue = (id: string) => node(id)?.flowList === "queue";
+    const progress = { ...p, graphReady: [...p.graphReady, ...rootQueued.filter(inQueue)], graphWaiting: [...p.graphWaiting, ...rootQueued.filter((id) => !inQueue(id))] };
+    const ready = new Set(progress.graphReady.map(refKey));
+    const run = i.runId ? fx.view?.runs?.find((r) => r.id === i.runId) : undefined;
+    const stalled = new Set((run?.members ?? []).filter((e) => e.status === "stalled").map((e) => refKey(`${e.repo}#${e.number}`)));
     const seen = new Set<string>();
-    const queued = [...p.graphReady, ...p.graphWaiting, ...p.graphSkipped]
+    const queued = [...progress.graphReady, ...progress.graphWaiting, ...p.graphSkipped]
       .filter((id) => !held.has(refKey(id)) && !seen.has(refKey(id)) && !!seen.add(refKey(id)))
       .map((id): QueuedIssue => {
-        const n = fx.nodes.get(refKey(id)) ?? null;
-        const phase = [ready.has(refKey(id)) || n?.ready ? "ready" : "", n?.flowList === "blocked" ? "blocked" : "", n?.external ? "external" : ""].filter(Boolean);
+        const n = node(id);
+        const phase = [ready.has(refKey(id)) || n?.ready ? "ready" : "", n?.flowList === "blocked" || stalled.has(refKey(id)) ? "blocked" : "", n?.external ? "external" : ""].filter(Boolean);
         return { id, n, phase };
       });
     if (!queued.some((q) => q.phase.includes("ready") || q.phase.includes("blocked"))) return [];
-    return [{ id: i.id, ...groupInfo(i.id, fx, every, names), rows: [], all: [], attention: false, stall: null, queued }];
+    return [{ id: i.id, ...groupInfo(i.id, fx, every, names), init: { ...i, progress }, rows: [], all: [], attention: false, stall: null, queued }];
   });
 }

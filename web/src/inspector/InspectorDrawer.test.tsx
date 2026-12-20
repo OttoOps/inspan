@@ -376,7 +376,7 @@ describe("Inspector drawer", () => {
       await user.click(screen.getByRole("button", { name: "Inspect Billing" }));
       const d = drawer();
       expect(within(d).getByRole("heading", { level: 2 })).toHaveTextContent("Billing");
-      expect(within(d).getByRole("region", { name: "Progress" })).toHaveTextContent("2 open · 2 ready");
+      expect(within(d).getByRole("region", { name: "Progress" })).toHaveTextContent("2 open · ? total · 2 ready");
       expect(within(d).getByRole("region", { name: "Backlog and done" })).toHaveTextContent("Ready (2): widgets#30, widgets#31");
       expect(within(d).getByRole("button", { name: "Inspect widgets#30: Invoice export" })).toBeInTheDocument();
       expect(within(d).queryByRole("region", { name: /Open tickets/ })).toBeNull();

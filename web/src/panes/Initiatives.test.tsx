@@ -11,13 +11,13 @@ import { at, capacity, issue, wait } from "../test/flow";
 import { flowWith, minsAgo, mountPane, node, NOW, pr, rollup, ticket, worker } from "../test/tickets";
 import { GlanceContext } from "../layout/context";
 import { Initiatives, useInitiativesSummary } from "./Initiatives";
-import { glanceRows, initRows, investigations, keepSlots, launchOf, placerOf, type InitRow } from "./initiatives";
+import { glanceRows, initRows, investigations, keepSlots, launchOf, placerOf } from "./initiatives";
 import { FlowIndex } from "./needs";
 import { issueLayout, tixTally } from "./issues";
 import { dispatchOf, healthCtx, type LatestActivity } from "./tickets";
 import { stamp } from "../shell/time";
 import { tix } from "../test/history";
-import { billing, exportsEpic, noProgress, queuedFlow } from "../test/queued";
+import { billing, exportsEpic, noProgress, queuedFlow, rootedFlow } from "../test/queued";
 
 function Summary() {
   const s = useInitiativesSummary();
@@ -860,7 +860,7 @@ describe("Initiatives in Glance", () => {
   });
 
   it("names what holds ready work back from launching from the flow's own waits, and only from a live read", () => {
-    const x = { ready: 2, launching: 1, readyIds: ["acme/widgets#30", "acme/widgets#31"], queued: null, blockedIds: [] } as InitRow;
+    const x = { ready: 2, launching: 1, readyIds: ["acme/widgets#30", "acme/widgets#31"], queued: null, blockedIds: [] };
     const live = (w30: WaitReason, w31: WaitReason = wait("queued"), cap = capacity()) =>
       flowWith([], [], { queue: [issue(30, { wait: w30 }), issue(31, { wait: w31 }), issue(99, { wait: wait("offered") })], capacity: cap });
     const execution = wait("capFull", [at.setting("maxActiveWork")]);
@@ -1282,7 +1282,7 @@ describe("Initiatives with queued work and no ticket", () => {
   it("gives a track and an epic with queued work a row in the full table after the ticketed ones, counted once", async () => {
     const { user, inspected } = await mount({ flow: true, tree })({ flow: queuedFlow() });
     expect(ids()).toEqual(["run-1", "track:billing", "epic:acme/widgets#40"]);
-    expect(cells("track:billing")).toEqual(["Billingtrack billing", "Idle", "2 open · 2 ready", "", "0", "2 ready · execution slots full", "›"]);
+    expect(cells("track:billing")).toEqual(["Billingtrack billing", "Idle", "2 open · ? total · 2 ready", "", "0", "2 ready · execution slots full", "›"]);
     expect(cells("epic:acme/widgets#40")).toEqual(["Export formatsepic widgets#40 · no run", "Idle", "1/3 done · 2 waiting", "", "0", "1 blocked · open blocker", "›"]);
     expect(screen.getByTestId("summary")).toHaveTextContent(/^3$/);
     await user.click(screen.getByRole("button", { name: "Inspect Billing" }));
@@ -1309,6 +1309,15 @@ describe("Initiatives with queued work and no ticket", () => {
     expect(part("epic:acme/widgets#40", "ini-g-state")).toHaveTextContent(/^1 blocked$/);
   });
 
+  it("counts an epic's queued root as ready and a run's stalled members as blocked, each with the flow's wait", async () => {
+    await glance({ flow: true, tree })({ flow: rootedFlow() });
+    expect(part("epic:acme/widgets#50", "ini-g-done")).toHaveTextContent("1/2 done");
+    expect(part("epic:acme/widgets#50", "ini-g-state")).toHaveTextContent("1 ready · execution slots full");
+    expect(part("run-7", "ini-g-done")).toHaveTextContent("0/2 done");
+    expect(part("run-7", "ini-g-state")).toHaveTextContent("2 blocked · run stalled");
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^3$/);
+  });
+
   it("leaves out work outside the flow, a finished epic, Standalone, an issue a ticket holds and a rollup whose ticket sits on another row", async () => {
     const id = (n: number) => `acme/widgets#${n}`;
     const outside = rollup("milestone:1.5", { kind: "milestone", name: "Milestone 1.5", runId: null, epicId: null, progress: { ...noProgress, waiting: 1, graphWaiting: [id(43)] } });
@@ -1324,7 +1333,7 @@ describe("Initiatives with queued work and no ticket", () => {
 
   it("keeps one row when a ticket joins the initiative, and takes the ticket's issue out of its queued work", async () => {
     const { emit } = await mount({ flow: true, tree })({ flow: queuedFlow() });
-    expect(cells("track:billing")[2]).toBe("2 open · 2 ready");
+    expect(cells("track:billing")[2]).toBe("2 open · ? total · 2 ready");
     await emit(boardState({ flow: true, tree: [...tree, ticket(30)], rev: 2 }));
     expect(ids()).toEqual(["run-1", "track:billing", "epic:acme/widgets#40"]);
     expect(cells("track:billing").slice(2, 4)).toEqual(["1 open · 1 idle · 1 ready", "widgets#30"]);

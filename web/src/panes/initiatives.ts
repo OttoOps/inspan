@@ -189,7 +189,7 @@ export function progressOf(g: TicketGroup, c: Counts, asks = true): Progress {
   const open = g.rows.filter((r) => !r.watcher);
   const only = open.length === 1 ? open[0] : undefined;
   const route = only && !trackerOf(g) ? routeOf(only.t) : null;
-  const lead = c.total !== null ? `${c.done}/${c.total} done` : route ? `Step ${route.step}/${route.of}` : `${g.queued ? queuedCount(c) : open.length} open`;
+  const lead = c.total !== null ? `${c.done}/${c.total} done` : route ? `Step ${route.step}/${route.of}` : g.queued ? `${queuedCount(c)} open · ? total` : `${open.length} open`;
   const parts: [number, string][] = [
     [route && c.total === null ? route.merged : 0, "merged"],
     [c.running, "running"],
@@ -693,7 +693,7 @@ function holdWord(w: WaitReason): string {
   return cap ?? HOLD_WORD[w.kind] ?? word.charAt(0).toLowerCase() + word.slice(1);
 }
 
-export function launchOf(x: InitRow, live: FlowView | null): string {
+export function launchOf(x: Pick<InitRow, "launching" | "ready" | "readyIds" | "queued" | "blockedIds">, live: FlowView | null): string {
   const parts: string[] = [];
   if (x.launching) parts.push(`${x.launching} launching`);
   if (x.ready) {
@@ -704,7 +704,7 @@ export function launchOf(x: InitRow, live: FlowView | null): string {
   }
   if (x.queued !== null && x.blockedIds.length) {
     const mine = new Set(x.blockedIds);
-    const w = live?.blocked.find((b) => !!b.wait && mine.has(refKey(issueId(b))))?.wait;
+    const w = (live ? [...live.blocked, ...live.queue, ...live.skipped] : []).find((b) => !!b.wait && mine.has(refKey(issueId(b))))?.wait;
     parts.push(`${x.blockedIds.length} blocked${w ? ` · ${holdWord(w)}` : ""}`);
   }
   return parts.join(" · ");

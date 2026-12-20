@@ -7,14 +7,14 @@ import { feedOf, settledItems } from "../panes/activity";
 import { isFail } from "../panes/needs";
 import { loosePrs, prRows } from "../panes/prs";
 import { flowRowsOf } from "../panes/queue";
-import { useDispatch } from "../panes/useDispatch";
+import { useDispatch, type DispatchView } from "../panes/useDispatch";
 import { modalOpen, singleKey } from "../shell/keys";
 import { useBoard } from "../store/react";
 import { describeSpec } from "./contexts";
 import { editedOf, type FilterController } from "./controller";
 import { useBoardFilter, useFilterController, useFilterState, useHiddenCards } from "./FilterProvider";
 import { gitlabRepos, lookupOf, reposOf, type Lookup } from "./lookup";
-import { CARD_KINDS, filtering, knownPlaces, type Filter, PHASES, placeHit, projectValues, type FacetKey, type Known, type ProjectValue } from "./match";
+import { CARD_KINDS, filtering, knownPlaces, type Filter, PHASES, placeHit, projectValues, withQueuedRepos, type FacetKey, type Known, type ProjectValue } from "./match";
 import "./filter.css";
 
 const FACETS: readonly { key: FacetKey; name: string }[] = [
@@ -339,10 +339,9 @@ export interface BoardMiss {
   lookup: Lookup | null;
 }
 
-export function useBoardMiss(): BoardMiss | null {
+function useBoardMiss(view: DispatchView | null): BoardMiss | null {
   const { filter } = useFilterState();
   const f = useBoardFilter();
-  const view = useDispatch(0);
   const flow = useBoard((s) => s.flow.data);
   return useMemo(() => {
     const q = filter.q.trim();
@@ -369,9 +368,10 @@ export function FilterBar() {
   const ctl = useFilterController();
   const s = useFilterState();
   const board = useBoard((x) => x.board);
-  const known = useMemo(() => knownPlaces(board), [board]);
+  const view = useDispatch(0);
+  const known = useMemo(() => withQueuedRepos(knownPlaces(board), view?.d.ticketless ?? []), [board, view]);
   const hidden = useHiddenCards();
-  const miss = useBoardMiss();
+  const miss = useBoardMiss(view);
   const reveal = useRevealPane();
   const [open, setOpenState] = useState<Popover>(null);
   const [expanded, setExpanded] = useState(false);

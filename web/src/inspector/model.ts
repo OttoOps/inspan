@@ -796,9 +796,11 @@ export interface Backlog {
 export function backlogOf(g: TicketGroup, c: Ctx): Backlog[] | null {
   if (!c.fx.enabled || g.kind === AD_HOC) return null;
   const live = new Set(g.rows.map((r) => (r.n ? refKey(r.n.id) : "")).filter(Boolean));
-  const nodes = [...c.fx.nodes.values()].filter((n) => n.initiativeId === g.id && !live.has(refKey(n.id)) && !n.subIssues.length);
+  const queued = new Set((g.queued ?? []).map((q) => refKey(q.id)));
+  const nodes = [...c.fx.nodes.values()].filter((n) => n.initiativeId === g.id && !live.has(refKey(n.id)) && (!n.subIssues.length || queued.has(refKey(n.id))));
   const open = (n: GraphNode) => n.state !== "closed";
   const held = (n: GraphNode) =>
+    n.flowList === "blocked" ||
     n.blockedBy.some((b) => {
       const m = graphNode(c, b);
       return !m || open(m);
