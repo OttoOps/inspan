@@ -476,9 +476,9 @@ export function ThemeChat({ client, library, sessions, sessionId, onSession, bas
     return (
       <section className="tc" aria-labelledby={`${uid}-h`}>
         <h4 id={`${uid}-h`}>Theme chat</h4>
-        <p className="meta">Ask an agent to adjust {baseName}. Each draft previews on the board.</p>
+        <p className="meta">Ask an agent to adjust {baseName}. {paint && "Only you see the preview. "}Drafts are saved in the shared library.</p>
         {status}
-        {form("Describe a theme change", "Warmer, more contrast on muted text…")}
+        {form("Describe a theme change", "Try warmer colors…")}
         {errorLine}
         {others.length >= MAX_SESSIONS ? <p className="meta">The board keeps {MAX_SESSIONS} theme sessions. Starting another ends the oldest one with no change running.</p> : null}
         {others.length > 0 ? (

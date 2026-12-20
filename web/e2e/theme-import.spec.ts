@@ -242,7 +242,7 @@ async function openImport(page: Page, steps: Steps) {
 async function expectApplied(page: Page, board: FakeBoard, id: string, name: string) {
   const dlg = page.getByRole("dialog", { name: "Settings" });
   await expect(dlg.getByRole("status").filter({ hasText: `Theme: ${name}.` })).toBeVisible();
-  expect(board.picks.at(-1)).toEqual({ version: 1, theme: id });
+  expect(board.picks.at(-1)).toEqual({ version: 1, theme: id, versions: { [id]: board.library.find((t) => t.id === id)!.version } });
   await expect(page.locator("link#inspan-theme")).toHaveAttribute("data-dark", id);
   await expect(page.locator("body")).toHaveCSS("background-color", rgb(board.resolved(id).dark.canvas));
   expect(await page.evaluate(() => document.documentElement.getAttribute("style") ?? "")).not.toContain("--theme-");
@@ -504,7 +504,8 @@ test("opens the import panel from Settings", async ({ page, isMobile }) => {
   if (isMobile) await steps.take(() => dlg.getByRole("button", { name: /^Themes/ }).click());
   else await steps.take(() => dlg.getByRole("tab", { name: "Themes", exact: true }).click());
   const paste = dlg.getByRole("textbox", { name: "Or paste a theme" });
-  await steps.take(() => paste.click());
+  await steps.take(() => dlg.getByRole("button", { name: "Paste", exact: true }).click());
+  await expect(paste).toBeFocused();
   await steps.take(() => paste.fill(fixture("dracula.vscode.jsonc")));
   await steps.take(() => dlg.getByRole("button", { name: "Save and apply" }).click());
   await expectApplied(page, board, "dracula", "Dracula");
@@ -666,6 +667,7 @@ test("switches Catppuccin palettes from Settings and the top-bar picker, and sav
   }
   await dlg.getByRole("button", { name: "Done" }).click();
   const pack = "Catppuccin for VSCode 3.17.0";
+  await steps.take(() => dlg.getByText("Your themes", { exact: true }).click());
   const switcher = dlg.getByRole("group", { name: `Switch ${pack} palette` });
   await expect(switcher.getByRole("button", { name: "Catppuccin Latte" })).toHaveAttribute("aria-pressed", "true");
   const searches = board.searches.length;

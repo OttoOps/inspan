@@ -9,7 +9,7 @@ import { FORMAT_WORD, keepBoth, openVsxError, preparePalettes, prepare, problemL
 import type { ImportFormat } from "./import";
 import { errorText, restorable, ThemeLibrary } from "./library";
 import { createPainter, type ThemePainter } from "./paint";
-import { undoChoice } from "./picker";
+import { choiceFor, modeOf, pickWord, targetMode, undoChoice, type PickTarget } from "./picker";
 import { useOptionalPrefs } from "./PrefsContext";
 import { resolveDark } from "./prefs";
 import type { ResolvedTheme } from "./resolve";
@@ -62,7 +62,7 @@ export interface ThemeImportProps {
   themes: ThemeClient;
   openVsx: OpenVsxClient;
   active: boolean;
-  focusSeq?: number;
+  target?: PickTarget;
   painter?: ThemePainter;
   library?: ThemeLibrary;
 }
@@ -92,7 +92,7 @@ function Wires({ theme }: { theme: ResolvedTheme }) {
   );
 }
 
-export function ThemeImport({ themes, openVsx, active, focusSeq = 0, painter: given, library: shared }: ThemeImportProps) {
+export function ThemeImport({ themes, openVsx, active, target = "both", painter: given, library: shared }: ThemeImportProps) {
   const [painter] = useState(() => given ?? createPainter());
   const [own] = useState(() => (shared ? null : new ThemeLibrary(themes)));
   const store = shared ?? own!;
@@ -152,13 +152,6 @@ export function ThemeImport({ themes, openVsx, active, focusSeq = 0, painter: gi
     if (active) store.ensure();
   }, [active, library, loadError, store]);
 
-  const focused = useRef(0);
-  useEffect(() => {
-    if (!active || focusSeq === focused.current) return;
-    focused.current = focusSeq;
-    search.current?.focus();
-  }, [active, focusSeq]);
-
   const prepared = useMemo(() => {
     if (result?.kind !== "candidate") return null;
     const source = result.name === null ? result.source : { ...result.source, name: result.name };
@@ -211,21 +204,22 @@ export function ThemeImport({ themes, openVsx, active, focusSeq = 0, painter: gi
   const apply = useCallback(
     async (saved: ThemeSaved, theme: ResolvedTheme, restores: Restore[]) => {
       const { id, name } = saved.theme;
-      painter.hold(theme, dark);
+      painter.hold(targetMode(target, dark) === modeOf(dark) ? theme : null, dark);
       let settled;
       try {
-        settled = await store.pick({ theme: id }, painter);
+        settled = await store.pick(choiceFor(id, target), painter, { [id]: saved.theme.version });
       } catch (e) {
         painter.release();
         void store.repaint();
         say(`${name} is in your library, but the board could not apply it: ${errorText(e)}`, restores.length ? { choice: null, restores } : null, true);
         return;
       }
-      const undo = { choice: undoChoice(settled.saved.previous, "both"), restores };
-      if (settled.paintError) say(`Theme ${name} is saved, but ${settled.paintError}. Reload the page to see it.`, undo, true);
-      else say(`Theme: ${name}.`, undo);
+      const undo = { choice: undoChoice(settled.saved.previous, target), restores };
+      const word = pickWord(target);
+      if (settled.paintError) say(`${word} ${name} is saved, but ${settled.paintError}. Reload the page to see it.`, undo, true);
+      else say(`${word}: ${name}.`, undo);
     },
-    [store, painter, dark, say],
+    [store, painter, dark, say, target],
   );
 
   const saveAndApply = useCallback(
@@ -515,6 +509,8 @@ export function ThemeImport({ themes, openVsx, active, focusSeq = 0, painter: gi
   };
 
   const clashing = candidate?.clash ?? null;
+  const other = target === "light" ? "dark" : "light";
+  const replacesOther = target !== "both" && clashing && boardActive[other] === clashing.id;
   const confirming = clashing !== null && asking === clashing.id && !restorable(clashing.id, clashing.file);
   const ready = library !== null && !busy && !loadError;
   useLayoutEffect(() => {
@@ -651,7 +647,7 @@ export function ThemeImport({ themes, openVsx, active, focusSeq = 0, painter: gi
         </h4>
         <p className="meta">
           {candidate ? `A ${FORMAT_WORD[candidate.format]} from ${result.source.from}. ` : `From ${result.source.from}. `}
-          The board shows it now. Nothing is saved until you save it.
+          Only you see this preview. Applying it changes {target === "both" ? "both modes" : `${target} mode`} for everyone.
         </p>
         {candidate ? <Wires theme={candidate.theme} /> : null}
         <div className="ti-field">
@@ -671,6 +667,7 @@ export function ThemeImport({ themes, openVsx, active, focusSeq = 0, painter: gi
         {clashing ? (
           <p className="ti-clash">
             A theme named “{clashing.name}” is already in your library. Replace it, or keep both and save this one as a new theme.
+            {replacesOther && ` Replacing it also changes ${other} mode. Keep both to leave ${other} mode as it is.`}
           </p>
         ) : null}
         {candidate?.notes.length ? (
@@ -746,8 +743,7 @@ export function ThemeImport({ themes, openVsx, active, focusSeq = 0, painter: gi
   return (
     <div className="ti" id="theme-import">
       <p className="meta">
-        Add a theme to the board's library from Open VSX, or from a VS Code theme, a base16 or base24 scheme, a T3 Code theme or a board theme file. Themes
-        are saved on the board for every browser.
+        Preview here before saving to the shared library. Import VS Code, base16, base24, T3 Code or board themes.
       </p>
       {status ? (
         <div className={`ti-status${status.fail ? " is-fail" : ""}`} role={status.fail ? "alert" : "status"}>

@@ -6,6 +6,8 @@ import type { ThemeDeleted } from "../api/generated/ThemeDeleted";
 import type { ThemeSaved } from "../api/generated/ThemeSaved";
 import type { OpenVsxClient, ThemeSessionClient } from "../api/themes";
 import { Icon } from "../layout/icons";
+import { revealGroup, SectionLinks } from "../settings/SectionLinks";
+import { SectionSummary } from "../settings/SectionSummary";
 import { downloadFile, editTarget, exportText, seedFile } from "./editor";
 import { installSources, keepBoth, nextName, openVsxError, prepare, problemLine, savedPalette, type Palette } from "./import/flow";
 import { errorText, restorable, type Notice, type ThemeLibrary, type Undo } from "./library";
@@ -38,7 +40,7 @@ import { Segmented } from "./Segmented";
 import { ThemeChat, useThemeSessions, type ChatBase } from "./ThemeChat";
 import { ThemeEditor } from "./ThemeEditor";
 import { TARGET_OPTIONS, useSystemDark, type Editing } from "./ThemePicker";
-import { Wireframe } from "./Wireframe";
+import { BoardPreview, Wireframe } from "./Wireframe";
 import "./picker.css";
 import "./import.css";
 import "./list.css";
@@ -78,13 +80,15 @@ export interface ThemeListProps {
   active: boolean;
   painter?: ThemePainter;
   sessions?: ThemeSessionClient;
-  navigation?: ReactNode;
-  children?: (suspended: boolean) => ReactNode;
+  importFocus?: number;
+  children?: (suspended: boolean, target: PickTarget) => ReactNode;
 }
 
-export function ThemeList({ library, openVsx, active: shown, painter: given, sessions, navigation, children }: ThemeListProps) {
+export function ThemeList({ library, openVsx, active: shown, painter: given, sessions, importFocus = 0, children }: ThemeListProps) {
   const [painter] = useState(() => given ?? createPainter());
   const [chatPainter] = useState(() => createPainter());
+  const [showChat, setShowChat] = useState(false);
+  const [showImport, setShowImport] = useState(false);
   const [chatSession, setChatSession] = useState<string | null>(null);
   const liveSessions = useThemeSessions();
   const prefsControl = useOptionalPrefs();
@@ -109,6 +113,16 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
   const deleteBack = useRef<string | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const uid = useId();
+  const importRequest = useRef(0);
+
+  useEffect(() => {
+    if (!shown || editing || !importFocus || importRequest.current === importFocus) return;
+    const input = root.current?.querySelector<HTMLInputElement>(".ti-search");
+    if (!input) return;
+    importRequest.current = importFocus;
+    revealGroup(input);
+    input.focus();
+  }, [shown, editing, importFocus]);
 
   useEffect(() => {
     if (shown) void library.load();
@@ -142,7 +156,11 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
     if (editing || !key) return;
     back.current = null;
     const row = root.current?.querySelector<HTMLElement>(`[data-theme-key="${CSS.escape(key)}"]`);
-    (row?.querySelector<HTMLElement>(".tl-edit") ?? root.current?.querySelector<HTMLElement>(".tl-head"))?.focus();
+    const target = row?.querySelector<HTMLElement>(".tl-edit") ?? root.current?.querySelector<HTMLElement>(".tl-saved > summary");
+    if (target) {
+      revealGroup(target);
+      target.focus();
+    }
   }, [editing]);
 
   useLayoutEffect(() => {
@@ -175,6 +193,7 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
   const mode = targetMode(target, dark);
 
   const applyTo = target === "both" ? "" : ` to ${MODE_WORD[target]}`;
+  const previewOf = (entry: ThemeEntry) => entry.theme[target === "both" && entry.file ? entry.file.appearance : mode];
   const apply = async (entry: ThemeEntry, as: PickTarget = target) => {
     if (busy) return;
     setBusy(true);
@@ -213,7 +232,7 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
     try {
       const deleted = await library.track(() => library.writer.remove(id, entry.version ? { version: entry.version } : undefined));
       say(await library.deleted(deleted, file, painter));
-      root.current?.querySelector<HTMLElement>(".tl-head")?.focus();
+      root.current?.querySelector<HTMLElement>(".tl-saved [role=heading]")?.focus();
     } catch (e) {
       say({
         text: `Could not delete ${entry.name}: ${errorText(e)}`,
@@ -261,7 +280,7 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
       setEditing(null);
     }
     say(await library.deleted(deleted, file, mine ? painter : null));
-    if (mine) root.current?.querySelector<HTMLElement>(".tl-head")?.focus();
+    if (mine) root.current?.querySelector<HTMLElement>(".tl-saved [role=heading]")?.focus();
   };
 
   const toggle = (key: string) => {
@@ -403,7 +422,7 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
     const short = shortNames(group.variants.map((v) => v.name));
     return (
       <li key={group.key} className="tl-row tl-pack" data-pack-key={group.key} data-current={held ? "" : undefined}>
-        <Wireframe palette={shownOne.theme[mode]} />
+        <Wireframe palette={previewOf(shownOne)} />
         <span className="tl-text">
           <span className="tl-name">
             {group.label}
@@ -455,9 +474,11 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
   const row = (entry: ThemeEntry) => {
     const now = currentModes(active, entry.key);
     const own = entry.group === "library";
+    const modes = entryModes(entry);
+    const generated = MODES.find((m) => !modes.includes(m) && (target === "both" || m === target));
     return (
       <li key={entry.key} className="tl-row" data-theme-key={entry.key} data-current={now.length ? "" : undefined}>
-        <Wireframe palette={entry.theme[mode]} />
+        <Wireframe palette={previewOf(entry)} />
         <span className="tl-text">
           <span className="tl-name">
             {entry.name}
@@ -465,8 +486,9 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
           </span>
           <span className="tl-tags">
             <span className="tl-tag" title="Modes this theme sets its own colors for">
-              {modesWord(entryModes(entry))}
+              {modesWord(modes)}
             </span>
+            {generated && <span className="tl-derived">{MODE_WORD[generated]} generated</span>}
             {now.length ? (
               <span className="tl-tag is-current">
                 <Icon name="clear" small />
@@ -531,14 +553,15 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
         painter={chatPainter}
         dark={dark}
         target={target}
-        shown={shown}
+        shown={shown && (!paint || showChat)}
         paint={paint}
       />
     ) : null;
   const builtinHead = `${uid}-builtin`;
-  const currentName = (dark: boolean) => entries.find((e) => e.key === currentKey(active, dark))?.name;
-  const lightName = currentName(false);
-  const darkName = currentName(true);
+  const saved = loadError ? "Could not load · Retry" : stored === null ? "Loading…" : mine.length === 0 ? "None saved" :
+    mine.length === 1 ? `1 saved · ${mine[0]!.name}` : `${mine.length} saved`;
+  const scope = target === "both" ? "both modes" : `${target} mode`;
+  const chatLabel = chatSession ? "Continue your session" : `Ask an agent to adjust ${baseEntry.name}`;
 
   return (
     <div className="tl" ref={root}>
@@ -561,36 +584,47 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
           paused={!shown}
           describe={sessions ? (file) => chat(() => ({ basedOn: editing.from, file }), "the theme you are editing", false) : undefined}
         />
-      ) : (
-        <div className="tl-lib">
-          <div className="tl-top">
-            <p className="meta">Applying a theme changes the board for everyone.</p>
-            {lightName && darkName && (
-              <p className="tl-current">
-                {lightName === darkName && active.light === active.dark ? (
-                  <>Both modes use <strong>{lightName}</strong></>
-                ) : (
-                  <><span>Light <strong>{lightName}</strong></span><span>Dark <strong>{darkName}</strong></span></>
-                )}
-              </p>
-            )}
-            <Segmented legend="Apply to" options={TARGET_OPTIONS} value={target} onChange={setTarget} />
+      ) : null}
+      <div className="tl-lib" hidden={editing !== null}>
+        <div className="tl-top">
+          <div className="tl-assignment">
+            <h4>Current themes</h4>
+            <dl className="tl-current">
+              {MODES.map((m) => {
+                const entry = entries.find((e) => e.key === currentKey(active, m === "dark"));
+                return (
+                  <div className="tl-mode" key={m}>
+                    <dt>{MODE_WORD[m]}</dt>
+                    <dd>
+                      {entry && <BoardPreview palette={entry.theme[m]} />}
+                      <strong>{entry?.name ?? (stored || loadError ? "Unavailable" : "Loading…")}</strong>
+                    </dd>
+                  </div>
+                );
+              })}
+            </dl>
           </div>
-          {notice ? (
-            <div className={`ti-status${notice.fail ? " is-fail" : ""}`} role={notice.fail ? "alert" : "status"}>
-              <span key={notice.seq}>{notice.text}</span>
-              {notice.undo ? (
-                <button type="button" className="pbtn" disabled={busy} onClick={() => notice.undo && void undo(notice.undo)}>
-                  Undo
-                </button>
-              ) : null}
+          <div className="tl-apply">
+            <div>
+              <span className="tl-label" aria-hidden="true">Apply to</span>
+              <p className="meta" id={uid + "-scope"}>Applying a theme changes {scope} for everyone.</p>
             </div>
-          ) : null}
-          {navigation}
-          <section className="tl-group" aria-labelledby={mineHead}>
-            <h4 id={mineHead} className="tl-head" tabIndex={-1}>
-              Your themes
-            </h4>
+            <Segmented legend="Apply to" describedBy={uid + "-scope"} options={TARGET_OPTIONS} value={target} onChange={setTarget} />
+          </div>
+        </div>
+        {notice ? (
+          <div className={`ti-status${notice.fail ? " is-fail" : ""}`} role={notice.fail ? "alert" : "status"}>
+            <span key={notice.seq}>{notice.text}</span>
+            {notice.undo ? (
+              <button type="button" className="pbtn" disabled={busy} onClick={() => notice.undo && void undo(notice.undo)}>
+                Undo
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+        <div className="tl-tasks">
+          <details className="tl-saved conf-inset conf-fold">
+            <SectionSummary id={mineHead} title="Your themes">{saved}</SectionSummary>
             {stored === null && !loadError ? <p className="meta">Loading your themes…</p> : null}
             {loadError ? (
               <p className="ti-status is-fail">
@@ -606,18 +640,29 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
                 {listed.map((item) => (isPack(item) ? packRow(item) : row(item)))}
               </ul>
             ) : null}
-          </section>
-          {chat(listBase, baseEntry.name, true)}
-          <section className="tl-group" aria-labelledby={builtinHead}>
-            <h4 id={builtinHead} className="tl-builtin" tabIndex={-1}>Built-in</h4>
+          </details>
+          <details className="tl-presets conf-inset conf-fold">
+            <SectionSummary id={builtinHead} title="Built-in themes">{builtins.length} to use or customize</SectionSummary>
             <ul className="tl-list" aria-labelledby={builtinHead}>
               {builtins.map(row)}
             </ul>
-          </section>
+          </details>
+          {children && (
+            <div className="tl-import conf-inset conf-fold">
+              <details name={uid} onToggle={(e) => setShowImport(e.currentTarget.open)}>
+                <SectionSummary id={uid + "-import"} title="Import a theme">Open VSX, a file or pasted text</SectionSummary>
+                {children(editing !== null || !showImport, target)}
+              </details>
+              <SectionLinks label="Import source" links={[["Open VSX", ".ti-search"], ["From a file", ".ti-file-head"], ["Paste", ".ti-paste"]]} />
+            </div>
+          )}
+          {sessions && (
+            <details className="tl-chat conf-inset conf-fold" name={uid} onToggle={(e) => setShowChat(e.currentTarget.open)}>
+              <SectionSummary id={uid + "-chat"} title="Theme chat">{chatLabel}</SectionSummary>
+              {!editing && chat(listBase, baseEntry.name, true)}
+            </details>
+          )}
         </div>
-      )}
-      <div className="tl-more" hidden={editing !== null}>
-        {children?.(editing !== null)}
       </div>
     </div>
   );

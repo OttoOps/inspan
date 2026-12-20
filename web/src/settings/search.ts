@@ -70,11 +70,12 @@ const ALIASES: Record<string, string> = {
   "": "config.json raw configuration file harness",
 };
 
-export const THEME_LINKS = [
-  ["Your themes", ".tl-head"],
-  ["Built-in", ".tl-builtin"],
-  ["Open VSX", ".ti-search"],
-  ["Import file", ".ti-file-head"],
+const THEME_LINKS = [
+  ["Your themes", ".tl-saved > summary", "saved custom colors palettes packs edit export delete"],
+  ["Built-in themes", ".tl-presets > summary", "customize colors palettes"],
+  ["Open VSX", ".ti-search", "import a theme extension VS Code"],
+  ["Import file", ".ti-file-head", "theme json base16 base24"],
+  ["Paste a theme", ".ti-paste", "import json"],
 ] as const;
 
 export interface SearchFeatures {
@@ -87,8 +88,7 @@ export function destinations(fields: readonly SectionField[], features: SearchFe
   const entries: Destination[] = CONF_SECTIONS.map(([sec, label]) => ({ sec, label: PANEL_TITLES[sec], keywords: label }));
   entries.push(...CUSTOM);
   if (features.themes) {
-    for (const [label, selector] of THEME_LINKS) {
-      const keywords = label === "Open VSX" ? "import theme extension VS Code" : label === "Import file" ? "theme paste json" : "customize colors";
+    for (const [label, selector, keywords] of THEME_LINKS) {
       entries.push({ sec: "themes", label, keywords, selector });
     }
   }

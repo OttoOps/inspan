@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { boardState, fromMenu, serveBoard, watchCsp } from "./board";
 import { E2E_REMOTE_HOST } from "./hosts";
+import { FakeThemes } from "./themes";
 
 const port = Number(process.env.E2E_PORT ?? 4174);
 const ORIGIN = `http://${E2E_REMOTE_HOST}:${port}`;
@@ -59,6 +60,26 @@ test("explains a Tailscale login the board does not allow", async ({ page }) => 
   await expect(page.getByRole("heading", { level: 1, name: "Access denied" })).toBeVisible();
   await expect(page.getByText("eve@example.com", { exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Open pairing page" })).toHaveCount(0);
+});
+
+test("a paired browser reaches theme tools without service config access", async ({ page }) => {
+  await serveBoard(page, boardState());
+  const themes = new FakeThemes({ light: "linen", dark: "quay-night" });
+  await themes.serve(page);
+  await page.route((url) => url.pathname === "/", (route) => route.continue());
+  await page.route(/\/api\/settings$/, (route) => route.fulfill({ status: 403, json: { error: "Board owner only." } }));
+  await page.goto(REMOTE);
+  await fromMenu(page, "Settings");
+  const dlg = page.getByRole("dialog", { name: "Settings" });
+  const section = dlg.getByRole("region", { name: "Themes", exact: true });
+  await expect(section.locator(".tl-current")).toContainText("Quay Night");
+  await expect(section.getByRole("button", { name: "Delete Quay Night" })).toBeHidden();
+  await section.getByRole("button", { name: "Open VSX" }).click();
+  await expect(section.getByRole("searchbox", { name: "Search Open VSX themes" })).toBeFocused();
+  await expect(dlg.getByRole("button", { name: "Close", exact: true })).toBeInViewport();
+  expect(await dlg.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
+  await expect(dlg.getByRole("button", { name: "Save settings" })).toHaveCount(0);
+  expect(themes.picks).toEqual([]);
 });
 
 test("a paired device that may not edit the service config gets the model pickers and its own density and layout", async ({ page, isMobile }) => {

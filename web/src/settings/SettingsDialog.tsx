@@ -13,9 +13,9 @@ import { Icon } from "../layout/icons";
 import { SettingsHome } from "./SettingsHome";
 import { SettingsNav, SettingsSectionMenu } from "./SettingsNav";
 import { SettingsSearch } from "./SettingsSearch";
-import { revealField, revealGroup, SectionLinks, SettingsJump } from "./SectionLinks";
+import { revealField, revealGroup, SettingsJump } from "./SectionLinks";
 import { usePhone } from "./phone";
-import { PANEL_TITLES, THEME_LINKS, type Destination } from "./search";
+import { PANEL_TITLES, type Destination } from "./search";
 import { Items } from "./items";
 import { ConfModel, type SettingsModels } from "./model";
 import { ModelPickers } from "./ModelPickers";
@@ -324,9 +324,9 @@ export function SettingsDialog() {
         openVsx={clients.openVsx}
         sessions={clients.sessions}
         active={shown}
-        navigation={<SectionLinks label="Theme library" links={THEME_LINKS} />}
+        importFocus={importFocus}
       >
-        {(suspended) => <ThemeImport themes={clients.themes} openVsx={clients.openVsx} library={clients.library} active={shown && !suspended} focusSeq={importFocus} />}
+        {(suspended, target) => <ThemeImport themes={clients.themes} openVsx={clients.openVsx} library={clients.library} active={shown && !suspended} target={target} />}
       </ThemeList>
     ) : (
       <p className="meta">Themes cannot be imported here.</p>
