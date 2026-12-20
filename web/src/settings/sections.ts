@@ -475,7 +475,7 @@ function decisions(m: ConfModel): Item[] {
       toggle(sec, ["decisions", "activity"], {
         label: "Label current activity",
         preset: false,
-        help: "Label new and saved progress notes in Activity and Issues in progress. This includes all retained notes from closed tickets. Hosted can bill for each eligible note without a saved decision for the selected model version and rubric. Changing models can incur new charges for previously labeled notes.",
+        help: "Label new and saved progress notes in Activity and Issues in progress. This includes all retained notes from closed tickets. It also asks why a quiet ticket waits when only the free text of its or its workers' open waits explains it, sending just those words, and Glance shows the answer as inferred. Hosted can bill for each eligible note without a saved decision for the selected model version and rubric, and once for each open wait's words after every restart or settings change. Changing models can incur new charges for previously labeled notes.",
       }),
       toggle(sec, ["decisions", "replies"], {
         label: "Check ambiguous card replies",

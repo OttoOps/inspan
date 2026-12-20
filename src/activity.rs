@@ -23,9 +23,9 @@ pub const MIN_TOP_PROB: f64 = 0.55;
 pub const MIN_MARGIN: f64 = 0.15;
 
 pub(crate) const QUESTION_NAME: &str = "activity";
-const UNCLEAR_CHOICE: &str = "unclear";
+pub(crate) const UNCLEAR_CHOICE: &str = "unclear";
 
-const SECRET_PREFIXES: &[&str] =
+pub(crate) const SECRET_PREFIXES: &[&str] =
     &["tsk-", "sk-", "ghp_", "gho_", "ghu_", "ghs_", "github_pat_", "glpat-", "xoxb-", "xoxp-", "AIza", "AKIA"];
 
 const FULL_LINE_HEADERS: &[&str] = &["authorization", "proxy-authorization", "cookie", "set-cookie"];
@@ -117,8 +117,8 @@ pub struct ActivityMetrics {
 /// Captures the effective dispatch settings for a job so config reloads invalidate
 /// queued and in-flight work deterministically.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct ActivitySpec {
-    provider: DecisionProvider,
+pub(crate) struct ActivitySpec {
+    pub(crate) provider: DecisionProvider,
     prepared: Option<crate::unridden_run::UnriddenRunConfig>,
     configured_model: String,
     base_url: Option<String>,
@@ -172,7 +172,7 @@ pub(crate) struct ActivityPermit {
 pub(crate) struct ActivityRunner {
     /// Serializes final generation checks, label writes, and alias publication against config reloads.
     /// Lock ordering: `commit_lock` -> `inner` (and `commit_lock` -> `store`). Never reversed.
-    commit_lock: Mutex<()>,
+    pub(crate) commit_lock: Mutex<()>,
     inner: Mutex<ActivityState>,
     idle: tokio::sync::Notify,
     spec_tx: tokio::sync::watch::Sender<u64>,
@@ -214,7 +214,7 @@ impl ActivityRunner {
         }
     }
 
-    fn deadline(&self) -> Duration {
+    pub(crate) fn deadline(&self) -> Duration {
         #[cfg(any(test, feature = "test-faults"))]
         if let Some(d) = *self.deadline_override.lock().unwrap_or_else(|e| e.into_inner()) {
             return d;
@@ -262,16 +262,16 @@ impl ActivityRunner {
         changed
     }
 
-    fn current_gen(&self) -> u64 {
+    pub(crate) fn current_gen(&self) -> u64 {
         *self.spec_tx.borrow()
     }
 
-    fn subscribe_gen(&self) -> tokio::sync::watch::Receiver<u64> {
+    pub(crate) fn subscribe_gen(&self) -> tokio::sync::watch::Receiver<u64> {
         self.spec_tx.subscribe()
     }
 }
 
-fn configured_spec(config: &Config, rubric: &str) -> Option<ActivitySpec> {
+pub(crate) fn configured_spec(config: &Config, rubric: &str) -> Option<ActivitySpec> {
     if !config.decisions.activity {
         return None;
     }
@@ -291,7 +291,11 @@ fn configured_spec(config: &Config, rubric: &str) -> Option<ActivitySpec> {
 }
 
 impl ActivitySpec {
-    fn hosted(config: &crate::typesafe::TypesafeConfig, rubric: &str) -> Self {
+    pub(crate) fn unprepared(self) -> Self {
+        Self { prepared: None, ..self }
+    }
+
+    pub(crate) fn hosted(config: &crate::typesafe::TypesafeConfig, rubric: &str) -> Self {
         Self {
             provider: DecisionProvider::Typesafe,
             prepared: None,
@@ -361,13 +365,18 @@ pub fn build_query(excerpt: &str, rubric: &str, deadline: Duration) -> Decide {
 }
 
 pub fn decide_label(decision: &Decision) -> Option<ActivityLabel> {
-    let Verdict::Choice { choice, confidence, probabilities } = decision.answers.get(QUESTION_NAME)? else {
+    confident_choice(decision, QUESTION_NAME).and_then(ActivityLabel::from_choice)
+}
+
+/// The answer to a bounded choice question when the model is sure of it, and `None` when it chose "unclear",
+/// was unsure, or split its answer between two choices.
+pub(crate) fn confident_choice<'d>(decision: &'d Decision, question: &str) -> Option<&'d str> {
+    let Verdict::Choice { choice, confidence, probabilities } = decision.answers.get(question)? else {
         return None;
     };
     if choice == UNCLEAR_CHOICE {
         return None;
     }
-    let label = ActivityLabel::from_choice(choice)?;
     if !confidence.is_finite() || *confidence < MIN_CONFIDENCE {
         return None;
     }
@@ -380,7 +389,7 @@ pub fn decide_label(decision: &Decision) -> Option<ActivityLabel> {
     if !runner_up.is_finite() || (top - runner_up) < MIN_MARGIN {
         return None;
     }
-    Some(label)
+    Some(choice)
 }
 
 pub fn prepare_excerpt(raw: &str, redact: &dyn Fn(String) -> String) -> Option<String> {
@@ -788,12 +797,12 @@ fn is_jwt_like(word: &str) -> bool {
     }
 }
 
-fn has_substantive_text(text: &str) -> bool {
+pub(crate) fn has_substantive_text(text: &str) -> bool {
     let without_redacted = text.replace(REDACTED, "");
     without_redacted.chars().any(char::is_alphabetic)
 }
 
-async fn wait_for_gen_change(gen_rx: &mut tokio::sync::watch::Receiver<u64>, expected_gen: u64) {
+pub(crate) async fn wait_for_gen_change(gen_rx: &mut tokio::sync::watch::Receiver<u64>, expected_gen: u64) {
     loop {
         if *gen_rx.borrow() != expected_gen {
             return;
@@ -828,7 +837,7 @@ impl Wf {
         self.resolved_key(&spec).map(|key| key.cache_key())
     }
 
-    fn resolved_key(&self, spec: &ActivitySpec) -> Option<DecisionKey> {
+    pub(crate) fn resolved_key(&self, spec: &ActivitySpec) -> Option<DecisionKey> {
         self.resolve(spec).map(|(key, _)| key)
     }
 

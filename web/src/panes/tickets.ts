@@ -55,6 +55,11 @@ export interface ReadyWait {
   since: string | null;
 }
 
+export interface InferredWait {
+  reason?: string | null;
+  provider?: string | null;
+}
+
 export interface TreeWorker {
   thread?: string | null;
   link?: string | null;
@@ -77,6 +82,7 @@ export interface TreeWorker {
   statusAt?: string | null;
   statusStale?: StatusStale | null;
   readyWait?: ReadyWait | null;
+  inferredWait?: InferredWait | null;
 }
 
 export interface Ticket extends TreeWorker {

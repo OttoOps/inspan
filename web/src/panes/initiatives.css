@@ -149,12 +149,13 @@
 .ini-g-ref { color: var(--fg); }
 .ini-g-state > .ini-att-phase { display: flex; flex-wrap: wrap; align-items: center; column-gap: 6px; height: 18px; }
 .ini-att-fact { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ini-g-phase {
+.ini-g-phase, .ini-g-wait {
   position: relative; flex: none; box-sizing: border-box; height: 18px; padding: 0 7px;
   border: 1px solid var(--border-strong); border-radius: 9px;
   background: var(--surface-2); color: var(--fg);
   font: 600 11px/16px var(--sans); white-space: nowrap;
 }
+.ini-g-wait[data-inferred] { border-style: dashed; font-style: italic; font-weight: 500; }
 .ini-glance .ini-ask { margin-right: 0; white-space: nowrap; }
 .ini-glance .ini-ask-more { margin: 0 0 0 6px; }
 .ini-g-state > .ini-ask-more::before { content: none; }

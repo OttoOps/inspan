@@ -195,6 +195,7 @@ impl std::error::Error for DecideError {}
 pub enum FixedRubric {
     Activity,
     Ask,
+    Wait,
 }
 
 impl FixedRubric {
@@ -202,6 +203,7 @@ impl FixedRubric {
         match self {
             Self::Activity => crate::activity::questions(),
             Self::Ask => crate::ask_local::questions(),
+            Self::Wait => crate::wait_label::questions(),
         }
     }
 }
@@ -246,6 +248,7 @@ struct Typesafe<'w> {
     config: TypesafeConfig,
     activity: bool,
     model: Option<String>,
+    gate: Option<crate::typesafe::Gate<'w>>,
 }
 
 impl Decider for Typesafe<'_> {
@@ -272,7 +275,7 @@ impl Decider for Typesafe<'_> {
             };
             let answered = self
                 .wf
-                .typesafe_call(self.config.clone(), ask, Some(&rubric), self.activity)
+                .typesafe_call_gated(self.config.clone(), ask, Some(&rubric), self.activity, self.gate)
                 .await
                 .map_err(DecideError::Typesafe)?;
             let answers =
@@ -286,6 +289,7 @@ impl Decider for Typesafe<'_> {
 /// can't answer returns to the caller's own rules.
 struct Unridden<'w> {
     wf: &'w Wf,
+    gate: Option<crate::typesafe::Gate<'w>>,
 }
 
 impl Decider for Unridden<'_> {
@@ -294,7 +298,8 @@ impl Decider for Unridden<'_> {
     }
 
     fn decide(&self, ask: Decide) -> BoxFut<'_, Result<Decision, DecideError>> {
-        Box::pin(self.wf.unridden_decide(ask.state, WorkerUse::Decision(ask.questions), ask.rubric, ask.deadline))
+        let usage = WorkerUse::Decision(ask.questions);
+        Box::pin(self.wf.unridden_decide(ask.state, usage, ask.rubric, ask.deadline, self.gate))
     }
 
     fn decide_fixed(
@@ -304,7 +309,8 @@ impl Decider for Unridden<'_> {
         rubric: String,
         deadline: Duration,
     ) -> BoxFut<'_, Result<Decision, DecideError>> {
-        Box::pin(self.wf.unridden_decide(Value::String(state), WorkerUse::Fixed(fixed), rubric, Some(deadline)))
+        let usage = WorkerUse::Fixed(fixed);
+        Box::pin(self.wf.unridden_decide(Value::String(state), usage, rubric, Some(deadline), self.gate))
     }
 }
 
@@ -327,13 +333,14 @@ impl Wf {
         config: &crate::config::Config,
         activity: bool,
         model: Option<String>,
+        gate: Option<crate::typesafe::Gate<'a>>,
     ) -> Box<dyn Decider + 'a> {
         match config.decision_provider() {
             DecisionProvider::Off => Box::new(Off),
             DecisionProvider::Typesafe => {
-                Box::new(Typesafe { wf: self, config: config.typesafe.clone(), activity, model })
+                Box::new(Typesafe { wf: self, config: config.typesafe.clone(), activity, model, gate })
             }
-            DecisionProvider::Unridden => Box::new(Unridden { wf: self }),
+            DecisionProvider::Unridden => Box::new(Unridden { wf: self, gate }),
         }
     }
 
@@ -341,14 +348,14 @@ impl Wf {
     pub async fn decide(&self, ask: Decide) -> Result<Decision, DecideError> {
         let config = self.config();
         check_rubric(&ask.rubric)?;
-        self.decider_for(&config, false, None).decide(ask).await
+        self.decider_for(&config, false, None, None).decide(ask).await
     }
 
     /// Asks the provider a caller's config snapshot selects, so the caller's opt-in check and the provider it
     /// reaches read the same configuration.
     pub(crate) async fn decide_in(&self, config: &crate::config::Config, ask: Decide) -> Result<Decision, DecideError> {
         check_rubric(&ask.rubric)?;
-        self.decider_for(config, false, None).decide(ask).await
+        self.decider_for(config, false, None, None).decide(ask).await
     }
 
     /// Asks the provider selected by a caller-supplied config snapshot so opt-in checks and provider
@@ -363,8 +370,23 @@ impl Wf {
         model: Option<String>,
     ) -> Result<Decision, DecideError> {
         check_rubric(rubric)?;
-        self.decider_for(config, fixed == FixedRubric::Activity, model)
+        self.decider_for(config, fixed == FixedRubric::Activity, model, None)
             .decide_fixed(fixed, state, rubric.into(), deadline)
+            .await
+    }
+
+    /// Asks which wait an open gate's words describe, under the activity opt-in's limits. A `gate` runs before
+    /// every hosted attempt, and on the local worker once it is free to answer.
+    pub(crate) async fn decide_wait(
+        &self,
+        config: &crate::config::Config,
+        excerpt: String,
+        deadline: Duration,
+        model: Option<String>,
+        gate: Option<crate::typesafe::Gate<'_>>,
+    ) -> Result<Decision, DecideError> {
+        self.decider_for(config, true, model, gate)
+            .decide_fixed(FixedRubric::Wait, excerpt, crate::wait_label::RUBRIC.into(), deadline)
             .await
     }
 }

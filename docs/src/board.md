@@ -1669,6 +1669,23 @@ default, and picking it again under **Presets** brings back the full panes.
   from the fact: when both do not fit, the chip drops out whole. The order,
   health, counts, done total, capacity, asks, snoozes, Needs investigation
   and every action read the same with labels present or absent.
+- When the constraint is down to one quiet ticket's idle or silent fact,
+  a chip may say what it waits on. A pull request ready to merge once its
+  checks pass, in a merge queue, or with checks still running gives
+  `Waiting for CI` from the checks themselves. Otherwise, when every open
+  wait on the ticket and its open workers has the same sure
+  [wait reason](config.md#wait-reasons) from the decision provider, the chip
+  reads `Likely waiting for approval`, `input`, `CI` or `review`, with a
+  dashed border and italic text so it never reads as a fact. Its tooltip
+  names its source: the pull request checks, or the provider and the wait's
+  own words. A ticket with a card, a paused ticket or worker, a snoozed ask,
+  or a fact two tickets share shows no chip. Neither does a ticket whose
+  waits have different reasons or an unsure answer, or one with a protocol
+  wait on the ticket or any of its workers, unless its checks give
+  `Waiting for CI`. A line that shows an activity chip keeps it. Like the
+  activity chip, the wait chip never takes room from the fact, drops out
+  whole, and leaves the order, health, counts, done total, capacity, asks,
+  snoozes, Needs investigation and every action the same.
 - The capacity, such as `2 workers · 3 slots`, counts the running workers
   apart from the execution slots the initiative's tickets hold, as the
   telemetry line does. Narrower panes drop the capacity at 880 px, the bar

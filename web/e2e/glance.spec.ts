@@ -745,6 +745,57 @@ for (const theme of ["dark", "light"] as const) {
   });
 }
 
+for (const theme of ["dark", "light"] as const) {
+  test(`an inferred wait sits beside its idle fact, marked as inferred, whole or gone in ${theme}`, async ({ page }) => {
+    const legal = work(80, { gate: "waiting_for_the_legal_team_to_approve_the_license", gateSince: ago(20), inferredWait: { reason: "external_approval", provider: "typesafe" }, lastProgressAt: ago(20), upAt: ago(20) });
+    const checks = work(81, { readyWait: { pr: "acme/widgets#81", head: "abc1234", since: ago(5) }, lastProgressAt: ago(15), upAt: ago(15) });
+    const tree = [...efforts().tree, legal, checks];
+    const rollups = [
+      ...efforts().rollups,
+      { id: "track:legal", name: "Legal review", kind: "track", done: 0, total: null, threads: ["th-80"] },
+      { id: "track:checks", name: "Checks", kind: "track", done: 0, total: null, threads: ["th-81"] },
+    ];
+    const cards = [snoozed(0)];
+    await openEfforts(page, cards, { state: effortBoard(cards, tree), flow: effortFlow(rollups), width: 1280, height: 800, theme });
+    const row = effort(page, "track:legal");
+    const chip = row.locator(".ini-g-wait");
+    await expect(row.locator(".ini-att-fact")).toHaveText("widgets#80 idle 20m");
+    await expect(chip).toHaveText(", Likely waiting for approval");
+    await expect(chip).toHaveAttribute("data-inferred", "");
+    await expect(chip).toHaveAttribute("title", 'Wait of widgets#80, inferred by TypeSafe Jev from its open wait "waiting for the legal team to approve the license"');
+    await expect(row.locator(".ini-g-state")).toHaveAttribute("title", "widgets#80 idle 20m, likely waiting for approval");
+    await expect(row.locator(".ini-g-health")).toContainText("Idle");
+    const fixed = effort(page, "track:checks").locator(".ini-g-wait");
+    await expect(fixed).toHaveText(", Waiting for CI");
+    expect(await fixed.getAttribute("data-inferred")).toBeNull();
+    expect(await chip.evaluate((el) => getComputedStyle(el).borderTopStyle)).toBe("dashed");
+    expect(await fixed.evaluate((el) => getComputedStyle(el).borderTopStyle)).toBe("solid");
+    for (const width of [1200, 800, 600, 440]) {
+      await slot(page, "initiatives", width);
+      await fits(page, "initiatives");
+      for (const id of ["track:legal", "track:checks"]) {
+        const fit = await effort(page, id)
+          .locator(".ini-att")
+          .evaluate((att) => {
+            const fact = att.querySelector(".ini-att-fact")!;
+            const a = att.getBoundingClientRect();
+            const c = att.querySelector(".ini-g-wait")!.getBoundingClientRect();
+            return {
+              whole: c.top >= a.top - 0.5 && c.bottom <= a.bottom + 0.5 && c.right <= a.right + 0.5,
+              gone: c.top >= a.bottom - 0.5,
+              factWhole: fact.scrollWidth <= fact.clientWidth + 1,
+              factFits: fact.scrollWidth <= att.clientWidth + 1,
+            };
+          });
+        expect(fit.whole !== fit.gone, `${theme} ${width} ${id} wait whole or gone`).toBe(true);
+        expect(fit.factWhole, `${theme} ${width} ${id} fact keeps its room`).toBe(fit.factFits);
+        if (width >= 1200) expect(fit.whole, `${theme} ${width} ${id} wait shown`).toBe(true);
+        if (fit.whole) expect(await contrast(effort(page, id).locator(".ini-g-wait")), `${theme} ${width} ${id} wait`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+}
+
 test("a long investigation reason stays whole beside an ask, and the stop's issue gives way first", async ({ page }) => {
   const tree = efforts().tree.map((t) =>
     (t as { thread: string }).thread === "th-50" ? work(50, { workers: [{ thread: "w-50", label: "widgets#50 PR 1/2", status: "gone", done: false, upAt: ago(144 * 60) }] }) : t,

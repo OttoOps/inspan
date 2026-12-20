@@ -1649,7 +1649,7 @@ is set to.
 | Key | Default | Does |
 |---|---|---|
 | `provider` | unset | Picks the board decision model: `off`, `typesafe` or `unridden`. When unset or `null`, follows `typesafe.enabled` (`typesafe` while `true`, `off` while `false`). |
-| `activity` | `false` | Separate opt-in that classifies each eligible board progress note into a current activity label (`implementation`, `testing`, `review`, `waiting for CI`, `addressing feedback`, or `unclear` to omit). Off by default, even when `typesafe.enabled` is `true`. |
+| `activity` | `false` | Separate opt-in that classifies each eligible board progress note into a current activity label (`implementation`, `testing`, `review`, `waiting for CI`, `addressing feedback`, or `unclear` to omit), and each eligible open wait into a [wait reason](#wait-reasons). Off by default, even when `typesafe.enabled` is `true`. |
 | `replies` | `false` | Separate opt-in that checks a free-text card reply before it answers a card or relaunches a finished ticket, as [Ambiguous card replies](board.md#ambiguous-card-replies) describes. Off by default, even when `typesafe.enabled` is `true`. |
 | `ask` | `false` | Separate opt-in that answers common read-only [Ask](board.md#settings) questions from the board's own data, with no T3 thread. See [Local Ask answers](#local-ask-answers). Off by default, even when `typesafe.enabled` is `true`. |
 | `launch` | `false` | Separate opt-in that asks the provider which project a Launch line names before the line goes to the board model's thread. Off by default, even when `typesafe.enabled` is `true`. See [Launch suggestions](#launch-suggestions). |
@@ -1714,6 +1714,64 @@ Only the latest message can supply the ticket's current label. A late answer
 can label an older note in Activity without changing the ticket. When disabled,
 unclear or unavailable, the label stays blank. Note storage, wakes, workflow
 state, ordering and capacity are independent of classification.
+
+#### Wait reasons
+
+With `decisions.activity` on, inspan also asks the provider why a quiet
+ticket waits when the only explanation it has is free text. A wait is the
+name a ticket on the board, or one of its open workers, gave a wait it
+opened, usually in its own words with `wf.gate({ open: "..." })`. Inspan
+asks about a ticket's waits only while all of these hold:
+
+- T3 Code last reported the ticket and its open workers idle, and no read
+  has failed since.
+- The ticket has no open card, and nothing on it is paused.
+- No pull request is ready to merge once its checks pass, sits in a merge
+  queue, or is still running its checks.
+- No wait on the ticket or its workers is a protocol wait such as `merge`,
+  `review`, `user`, `epic_run`, `delivery:...` or `relay:...`.
+
+Inspan stores a wait's words joined by underscores, which hides where a
+credential starts and ends, so it sends a wait whole or not at all. It
+withholds any wait that the redaction used for activity excerpts would
+change, such as one with a credential field, a URL query or a configured
+secret, and any wait that holds the start of a known credential, such as
+`ghp_` or `sk-`. That list covers common shapes and will miss others, so
+keep credentials out of a wait.
+
+The provider picks one reason from `external approval`, `missing input`,
+`CI` and `review`, or answers `unclear`. Each request contains only the
+wait's own words, with long opaque tokens replaced, cut to 200 characters.
+It never contains the ticket's name, its thread or any other board data,
+and inspan never logs it. With `unridden`, a wait always goes over the
+standard local route, even when
+[`preparedActivity`](#prepared-activity) is on.
+
+Only the HTTP board server asks. It looks at the open waits every 5
+seconds and sends up to four hosted wait requests at a time, beside the
+activity labels' own four. With `unridden`, the local model answers one
+request at a time across both. Refreshing the board or opening another
+browser never starts a check.
+While a wait stays open, inspan asks about its words once, and asks again
+when the words change. A wait that closes and opens again with the same
+words may keep its answer or be asked about again. Answers live in memory
+for the provider, model and rubric that gave them, so after a restart or a
+change to the decision settings, inspan asks about each open wait once
+more.
+
+Inspan checks that the wait is still eligible just before it sends, again
+before each hosted retry, and with `unridden` again once the local model is
+free to answer. It drops an answer that arrives after its wait changed or
+closed, after the settings changed, or once the wait stopped being
+eligible, and asks again if the wait becomes eligible. An unsure, unclear,
+timed-out or failed answer leaves the board's own text in place, and inspan
+does not ask again for that wait until it restarts or the settings change.
+With `unridden` selected and the model not installed, nothing is asked and
+nothing goes to TypeSafe.
+
+[Glance](board.md#glance) shows a sure answer beside the idle fact as an
+inferred reason. The board's state, counts, priority, health, snoozes,
+routing and actions never depend on it.
 
 #### Launch suggestions
 
