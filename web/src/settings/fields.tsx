@@ -55,7 +55,7 @@ function Shell({ m, f, ids, help, group, onReset, children }: ShellProps) {
   const err = useContext(FieldErrors).get(f.uid);
   const set = getAt(m.draft ?? undefined, f.path) !== undefined || m.bad.has(f.key);
   return (
-    <div className="conf-field">
+    <div className="conf-field" data-kind={f.kind}>
       <div className="conf-label">
         {group ? (
           <span className="conf-name" id={ids.id + "-name"}>
@@ -67,9 +67,7 @@ function Shell({ m, f, ids, help, group, onReset, children }: ShellProps) {
         {f.restart ? <span className="conf-restart">Needs restart</span> : null}
         {f.reset === false ? null : (
           <>
-            <span className="conf-default" hidden={set}>
-              {f.presetText ?? "Default"}
-            </span>
+            {f.presetText && !set && <span className="conf-default">{f.presetText}</span>}
             <button className="linkish" type="button" hidden={!set} aria-label={f.resetLabel ?? `Reset ${f.label} to default`} onClick={onReset}>
               {f.resetText ?? "Reset"}
             </button>
@@ -89,6 +87,12 @@ function Shell({ m, f, ids, help, group, onReset, children }: ShellProps) {
           {help}
         </p>
       ) : null}
+      {f.more && (
+        <details className="conf-details">
+          <summary>{f.more.label}</summary>
+          <p className="meta">{f.more.text}</p>
+        </details>
+      )}
       <p className="conf-err" id={ids.id + "-err"} hidden={!err}>
         {err}
       </p>

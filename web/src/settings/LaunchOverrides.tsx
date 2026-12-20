@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type RefObject } from "react";
 import type { LaunchOverrideRole as Role } from "../api/board";
 import { ApiError } from "../api/errors";
 import type { LaunchChoice } from "../api/generated/LaunchChoice";
@@ -64,6 +64,7 @@ function Feedback({ message }: { message: Message | undefined }) {
 }
 
 interface Props {
+  container: RefObject<HTMLDetailsElement | null>;
   data: ModelsData | null;
   keep: boolean;
   applied: (reply: unknown) => ModelsData | null;
@@ -159,7 +160,7 @@ function RoleEditor({
   );
 }
 
-export function LaunchOverrides({ data, keep, applied }: Props) {
+export function LaunchOverrides({ data, keep, applied, container }: Props) {
   const store = useBoardStore();
   const [back] = useState(() => stashTake<Edits>(stash));
   const [open, setOpen] = useState<string | null>(back?.open ?? null);
@@ -219,9 +220,12 @@ export function LaunchOverrides({ data, keep, applied }: Props) {
   }
 
   return (
-    <details className="md-targets" open={!!back}>
-      <summary ref={summary}>Repository and project overrides ({targets.length})</summary>
-      <p className="meta">Repository previews exclude project choices. A project choice wins over its repository. A profile can replace either choice. A one-time launch choice wins for that launch.</p>
+    <details ref={container} id="launch-overrides" className="md-targets" open={!!back}>
+      <summary ref={summary}>
+        Repository and project overrides
+        <span className="md-count">{targets.filter((t) => t.overridden).length} of {targets.length} configured</span>
+      </summary>
+      <p className="meta">A project overrides its repository, which overrides the defaults below. A profile can replace either choice. A one-time choice wins for that launch. Repository previews exclude project choices.</p>
       {!inline && <Feedback message={message} />}
       {problems.map((p) => (
         <p className="md-msg bad" key={p}>
@@ -235,9 +239,9 @@ export function LaunchOverrides({ data, keep, applied }: Props) {
         const sample = target.projects.length > 1 && target.projects.find((p) => labels.has(p.id));
         return (
           <div className="md-target" key={row}>
-            <button type="button" className="md-pair" aria-expanded={expanded} disabled={busy} onClick={() => setOpen(expanded ? null : row)}>
+            <button type="button" className="md-pair" data-target={target.id} aria-expanded={expanded} disabled={busy} onClick={() => setOpen(expanded ? null : row)}>
               <span>
-                <strong>{target.label}</strong>
+                <strong>{target.label}</strong>{" "}
                 <small>
                   {target.kind === "repo" ? "Repository" : target.missing ? "Missing project" : "Project"}
                   {sample && ` · Preview for ${labels.get(sample.id)}`}

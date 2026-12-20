@@ -52,6 +52,34 @@
 .md-msg.good { color: var(--done); }
 @media (max-width: 540px) { .md-grid { grid-template-columns: minmax(0, 1fr); } }
 
+.md-sec[data-picker] { grid-template-columns: minmax(0, 1fr); gap: var(--sp-md); padding: var(--sp-lg) 0; }
+.md-sec[data-picker] > .md-sec-h { display: grid; gap: 2px; }
+.md-sec[data-picker] h3 { scroll-margin-top: var(--sp-lg); }
+.md-sec[data-picker] > .md-msg:empty { position: absolute; }
+.md-sec[data-picker] .md-acts { justify-content: flex-end; }
+.md-sec[data-picker] .md-cur { flex: 1 1 220px; }
+.md-sec[data-picker] .md-cur > span:first-child { margin-right: var(--sp-xs); font-weight: 600; }
+.md-sec[data-picker] .md-cur > span:nth-child(2) { color: var(--fg); }
+.md-sec[data-picker] .md-cur .linkish { margin-left: var(--sp-sm); overflow-wrap: anywhere; }
+.md-sec[data-picker] .md-cur.bad > span { color: var(--fail); }
+.md-sec[data-picker] .md-field { min-width: 0; }
+@container (min-width: 540px) {
+  #settings-pickers .conf-jumps { display: none; }
+  .md-sec[data-picker] { grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-sm) var(--sp-md); padding-block: var(--sp-md); }
+  .md-sec[data-picker] > :is(.md-fields, .md-acts, .md-ovr, .md-msg, .meta) { grid-column: 1 / -1; }
+  .md-sec[data-picker] > .md-modes { align-self: center; }
+  .md-sec[data-picker] > .md-fields { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: var(--sp-md); }
+  .md-sec[data-picker] .md-grid { gap: var(--sp-md); }
+  .md-sec[data-picker] .md-fields > .meta { align-self: end; padding-block: 6px; }
+}
+@container (min-width: 320px) and (max-width: 539px) {
+  .md-sec[data-picker] .md-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+}
+@container (max-width: 539px) {
+  .md-sec[data-picker] .md-cur { flex-basis: 100%; }
+  .md-sec[data-picker] .md-acts { justify-content: start; }
+}
+
 .md-targets {
   min-width: 0; padding: var(--sp-sm) 10px; background: var(--surface-2);
   border: 1px solid var(--border); border-radius: var(--r-md);
@@ -59,6 +87,10 @@
   container-type: inline-size;
 }
 .md-targets > summary { cursor: pointer; font-weight: 600; padding: var(--sp-xs) 0; }
+.md-count { float: right; color: var(--fg-2); font-size: 12px; font-weight: 400; }
+@container (max-width: 440px) {
+  .md-count { display: block; float: none; padding-left: 14px; }
+}
 .md-targets > summary:focus-visible, .md-pair:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .md-targets .meta, .md-pair small { display: block; font-size: 12px; line-height: 16px; color: var(--fg-2); }
 .md-targets > p:not(:empty) { margin: var(--sp-sm) 0; }

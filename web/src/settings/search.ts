@@ -18,11 +18,12 @@ export const PANEL_TITLES: Record<Section, string> = {
   board: "Board defaults",
   browser: "This browser",
   themes: "Themes",
+  access: "Remote access",
   flow: "Flow queue",
   workflow: "Worker workflow",
-  links: "Workflow links",
+  links: "Messages & nudges",
   runtime: "Runtime",
-  upstreams: "Upstreams and deny list",
+  upstreams: "Tools & upstreams",
   json: "All keys (JSON)",
 };
 
@@ -51,7 +52,11 @@ const CUSTOM: Destination[] = [
 
 const ALIASES: Record<string, string> = {
   "board.runtimeMode": "permissions approval access",
-  "board.remote.mode": "remote access pairing tailscale",
+  "board.remote.mode": "remote access pairing tailscale permissions devices",
+  "board.remote.settingsUsers": "admin permissions allow owner",
+  "link.down": "workflow links idle nudge",
+  "link.miss": "workflow links escalate",
+  "link.stall": "workflow links stall",
   "board.undoSecs": "delay dismiss reply",
   "maxActiveWork": "concurrency concurrent workers parallelism capacity",
   "maxTicketsTotal": "concurrent tickets capacity limit",
@@ -59,7 +64,7 @@ const ALIASES: Record<string, string> = {
   "flow.serializeFileConflicts": "overlapping files",
   "decisions.provider": "AI local model install download Unridden hosted TypeSafe Jev",
   "upstreams": "MCP servers tools integrations",
-  "deny": "MCP block tools permissions",
+  "deny": "MCP block tools permissions deny list",
   "": "config.json raw configuration file harness",
 };
 
@@ -70,7 +75,7 @@ export function destinations(fields: readonly SectionField[], overrides: boolean
   for (const { sec, spec, key, group } of fields) {
     if (!spec) continue;
     const options = spec.kind === "select" ? spec.options.flat() : spec.kind === "checks" ? spec.options : [];
-    const keywords = [ALIASES[key], spec.unit, spec.help, ...options].join(" ");
+    const keywords = [ALIASES[key], spec.unit, spec.help, spec.more?.label, spec.more?.text, ...options].join(" ");
     entries.push({ sec, label: spec.label, group, field: key, keywords });
   }
   return entries;

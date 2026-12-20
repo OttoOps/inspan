@@ -23,6 +23,7 @@ import {
 import { stashTake, useAuthStash } from "./stash";
 import { LaunchOverrides } from "./LaunchOverrides";
 import { LineText, PickerFields } from "./PickerFields";
+import { SectionLinks } from "./SectionLinks";
 import "./models.css";
 
 export interface ModelPickersProps {
@@ -40,9 +41,20 @@ export function ModelPickers({ focus, opened = 0, askHeld, onAskSaving, onAskSav
   const snap = useBoard((s) => s.models);
   const [overlay, setOverlay] = useState<Overlay | null>(null);
   const [said, setSaid] = useState("");
+  const overrides = useRef<HTMLDetailsElement>(null);
   const data = latestModels(snap.data, snap.at, overlay);
   const refreshErr = snap.error ? `Could not refresh models: ${snap.error.message}` : null;
   const errs = modelsErrors(data, refreshErr);
+
+  const revealOverrides = (target?: string) => {
+    const box = overrides.current;
+    if (!box) return;
+    box.open = true;
+    const match = [...box.querySelectorAll<HTMLButtonElement>(".md-pair:enabled")].find((row) => row.dataset.target === target);
+    const el = match ?? box.querySelector("summary");
+    el?.focus({ preventScroll: true });
+    el?.scrollIntoView?.({ block: "center" });
+  };
 
   useEffect(() => {
     void store.refreshModels();
@@ -68,13 +80,22 @@ export function ModelPickers({ focus, opened = 0, askHeld, onAskSaving, onAskSav
         {said}
       </p>
       {errs ? <p className="md-msg bad">{errs}</p> : null}
-      {full && <LaunchOverrides key={opened} data={data} keep={keep} applied={applied} />}
+      <SectionLinks
+        label="Jump to launch settings"
+        links={[
+          ["Ticket", '[data-picker="ticket"] h3'],
+          ["Worker", '[data-picker="worker"] h3'],
+          ["Ask", '[data-picker="ask"] h3'],
+          ...(full ? [["Launch permissions", '[data-conf="board.runtimeMode"]'] as const] : [["This browser", "#settings-browser-h"] as const, ["Themes", "#settings-themes-h"] as const]),
+        ]}
+      />
+      {full && <LaunchOverrides key={opened} container={overrides} data={data} keep={keep} applied={applied} />}
       {SLOTS.map((slot) => (
         <PickerSection
           key={slot}
           slot={slot}
           data={data}
-          showOverrides={!full || !data?.launchOverrides}
+          revealOverrides={full && data?.launchOverrides ? revealOverrides : null}
           focus={focus === slot}
           opened={opened}
           held={slot === "ask" && askHeld}
@@ -91,7 +112,7 @@ export function ModelPickers({ focus, opened = 0, askHeld, onAskSaving, onAskSav
 interface SectionProps {
   slot: ModelSlot;
   data: ModelsData | null;
-  showOverrides: boolean;
+  revealOverrides: ((target?: string) => void) | null;
   focus: boolean;
   opened: number;
   held: boolean;
@@ -121,7 +142,7 @@ function restored(slot: ModelSlot, data: ModelsData | null): SectionState | null
   return { seen: data, form: data ? syncForm(data, slot, form, true) : form, dirty: true };
 }
 
-function PickerSection({ slot, data, showOverrides, focus, opened, held, keep, applied, announce, onSaving, onSaved }: SectionProps) {
+function PickerSection({ slot, data, revealOverrides, focus, opened, held, keep, applied, announce, onSaving, onSaved }: SectionProps) {
   const store = useBoardStore();
   const p = PICKERS[slot];
   const ids = useId();
@@ -164,7 +185,10 @@ function PickerSection({ slot, data, showOverrides, focus, opened, held, keep, a
   const saveOff = !data || busy || held || !formValid(data, form);
   const clearOff = !data || busy || !canClear(data, slot);
   const line = data ? currentLine(data, slot) : null;
-  const ovrs = showOverrides && p.overrides ? overrideLines(data, p.overrides) : [];
+  const ovrs = !revealOverrides && p.overrides ? overrideLines(data, p.overrides) : [];
+  const exceptions = !revealOverrides || slot === "ask" ? [] : data?.launchOverrides?.targets.filter((t) =>
+    !t.missing && (t[slot].saved || (t.kind === "repo" && t[slot].checkedIn))
+  ) ?? [];
 
   async function save() {
     if (saveOff) return;
@@ -207,10 +231,9 @@ function PickerSection({ slot, data, showOverrides, focus, opened, held, keep, a
   return (
     <section className="md-sec" data-picker={slot} aria-labelledby={id("h")}>
       <div className="md-sec-h">
-        <h3 id={id("h")}>{p.title}</h3>
-        <span className={line?.bad ? "md-cur bad" : "md-cur"}>{line ? <LineText line={line} /> : null}</span>
+        <h3 id={id("h")} tabIndex={-1}>{p.title}</h3>
+        <p className="meta">{PURPOSE[slot]}</p>
       </div>
-      <Blurb slot={slot} />
       <PickerFields data={data} group={p.group} form={form} edit={edit} modeBtns={modeBtns} />
       {ovrs.length ? (
         <div className="md-ovr">
@@ -224,39 +247,43 @@ function PickerSection({ slot, data, showOverrides, focus, opened, held, keep, a
           </ul>
         </div>
       ) : null}
+      {held && <p className="meta" id="settings-ask-hold">Save or discard pending settings changes before saving the Ask model.</p>}
       <div className="md-acts">
-        <button className="pbtn go" type="button" disabled={saveOff} onClick={() => void save()}>
+        {line && (
+          <span className={line.bad ? "md-cur bad" : "md-cur"}>
+            <span>{line.bad ? "Check model" : "Current"}</span> <span><LineText line={line} /></span>
+            {revealOverrides && exceptions.length > 0 && (
+              <a
+                href="#launch-overrides"
+                className="linkish"
+                onClick={(e) => {
+                  e.preventDefault();
+                  revealOverrides(exceptions.length === 1 ? exceptions[0]?.id : undefined);
+                }}
+              >
+                {exceptions.length === 1 ? `Override for ${exceptions[0]?.label}` : `${exceptions.length} overrides`}
+              </a>
+            )}
+          </span>
+        )}
+        {slot === "worker" && (
+          <button className="pbtn quiet" type="button" disabled={clearOff} onClick={() => void clear()}>
+            Use workflow default
+          </button>
+        )}
+        <button className={cur.dirty && !saveOff ? "pbtn go" : "pbtn"} type="button" disabled={saveOff} aria-describedby={held ? "settings-ask-hold" : undefined} onClick={() => void save()}>
           {p.save}
         </button>
-        {slot === "worker" ? (
-          <button className="pbtn" type="button" disabled={clearOff} onClick={() => void clear()}>
-            Clear
-          </button>
-        ) : null}
-        <span className={msg.tone ? `md-msg ${msg.tone}` : "md-msg"} aria-live="polite">
-          {msg.text}
-        </span>
       </div>
+      <span className={msg.tone ? `md-msg ${msg.tone}` : "md-msg"} aria-live="polite">
+        {msg.text}
+      </span>
     </section>
   );
 }
 
-function Blurb({ slot }: { slot: ModelSlot }) {
-  if (slot === "ticket")
-    return (
-      <p className="meta">
-        Writes the user-config layer of <code className="mono">models.ticket</code>. Takes effect on the next launch with no restart.
-      </p>
-    );
-  if (slot === "worker")
-    return (
-      <p className="meta">
-        Writes the user-config layer of <code className="mono">models.worker</code>, the model a ticket launches its PR workers with. Clear removes it, so workers get the workflow default again. Repository and project choices still apply. Takes effect on the next worker launch with no restart.
-      </p>
-    );
-  return (
-    <p className="meta">
-      Saves to Inspan&apos;s <code className="mono">board</code> config. Takes effect on the next question with no restart.
-    </p>
-  );
-}
+const PURPOSE: Record<ModelSlot, string> = {
+  ticket: "Coordinates work on a new ticket.",
+  worker: "Works on a ticket’s pull requests.",
+  ask: "Answers new questions that start a thread.",
+};

@@ -130,7 +130,7 @@ describe("SettingsDialog Decisions section", () => {
     const user = userEvent.setup();
     const { saveSettings, select } = await provider(user, {});
     expect([...select.options].map((o) => o.value)).toEqual([OPT_NULL, "off", "typesafe", "unridden"]);
-    expect(select.selectedOptions[0]?.textContent).toBe("Follow TypeSafe's Enabled switch (now Off) (default)");
+    expect(select.selectedOptions[0]?.textContent).toBe("Follow TypeSafe (now Off) (default)");
     expect(screen.getByText(/never falls back to TypeSafe/)).toBeVisible();
     await user.selectOptions(select, "unridden");
     expect((await sent(user, saveSettings)).decisions).toEqual({ provider: "unridden" });
@@ -146,7 +146,7 @@ describe("SettingsDialog Decisions section", () => {
   it("follows the TypeSafe switch while unset, so an upgrade keeps hosted decisions", async () => {
     const user = userEvent.setup();
     const { saveSettings, select } = await provider(user, { typesafe: { enabled: true } });
-    expect(select.selectedOptions[0]?.textContent).toBe("Follow TypeSafe's Enabled switch (now Hosted) (default)");
+    expect(select.selectedOptions[0]?.textContent).toBe("Follow TypeSafe (now Hosted) (default)");
     await user.selectOptions(select, "off");
     const file = await sent(user, saveSettings);
     expect(file.decisions).toEqual({ provider: "off" });
@@ -213,6 +213,8 @@ describe("SettingsDialog Decisions section", () => {
     const { saveSettings } = await provider(user, {});
     const toggle = screen.getByLabelText("Label current activity") as HTMLInputElement;
     expect(toggle.checked).toBe(false);
+    expect(screen.getByText(/Hosted can charge for past notes/)).toBeVisible();
+    await user.click(screen.getByText("What gets sent and billed"));
     expect(screen.getByText(/Hosted can bill for each eligible note without a saved decision for the selected model version and rubric/)).toBeVisible();
     await user.click(toggle);
     expect((await sent(user, saveSettings)).decisions).toEqual({ activity: true });
@@ -327,11 +329,12 @@ describe("SettingsDialog modes", () => {
       "Board",
       "This browser",
       "Themes",
-      "Flow",
+      "Remote access",
+      "Flow queue",
       "Workflow",
-      "Workflow links",
+      "Messages & nudges",
       "Runtime",
-      "Upstreams and deny list",
+      "Tools & upstreams",
       "All keys (JSON)",
     ]);
     const launches = screen.getByRole("tab", { name: "Launches" });
@@ -511,8 +514,10 @@ describe("SettingsDialog navigation", () => {
     await user.keyboard("{ArrowDown}");
     expect(screen.getByRole("tab", { name: "Themes" })).toHaveAttribute("aria-selected", "true");
     await user.keyboard("{ArrowDown}");
-    expect(screen.getByRole("tab", { name: "Flow" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("tab", { name: "Flow" })).toHaveFocus();
+    expect(screen.getByRole("tab", { name: "Remote access" })).toHaveFocus();
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByRole("tab", { name: "Flow queue" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "Flow queue" })).toHaveFocus();
     expect(screen.getByLabelText("Max open tickets")).toBeInTheDocument();
     await user.keyboard("{End}");
     expect(screen.getByRole("tab", { name: "All keys (JSON)" })).toHaveFocus();
@@ -611,7 +616,32 @@ describe("SettingsDialog loading", () => {
 });
 
 describe("SettingsDialog fields", () => {
-  it("shows Default until a field is set, then a Reset that puts the default back", async () => {
+  it("keeps remote permissions separate from board defaults and writes the same service keys", async () => {
+    const user = userEvent.setup();
+    const { saveSettings } = renderDialog();
+    await openDialog(user);
+    await loaded();
+    await user.type(screen.getByRole("combobox", { name: "Search settings" }), "board.remote.mode{Enter}");
+    const mode = screen.getByLabelText("Remote access mode");
+    expect(mode).toHaveFocus();
+    expect(screen.getByText(/You can save them now for later/)).toBeVisible();
+    await user.selectOptions(mode, "tailscale");
+    expect(screen.getByText(/Only allowed logins with full access/)).toBeVisible();
+    await user.type(screen.getByLabelText("Board origin"), "https://board.example.com");
+    await user.click(screen.getByLabelText("Also require pairing"));
+    await user.click(screen.getByRole("tab", { name: "Board" }));
+    expect(screen.queryByLabelText("Remote access mode")).toBeNull();
+    expect(screen.getByRole("tab", { name: "Remote access" })).toHaveAccessibleDescription("Unsaved changes");
+    expect(screen.getByRole("tab", { name: "Board" })).not.toHaveAccessibleDescription();
+    expect(screen.getByRole("status")).toHaveTextContent("Needs a restart after you save: board.remote.");
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(saveSettings).toHaveBeenCalledWith({
+      revision: "r1",
+      file: { board: { remote: { mode: "tailscale", origin: "https://board.example.com", requirePairing: true } } },
+    }));
+  });
+
+  it("offers Reset for a field with a custom value and puts the default back", async () => {
     const user = userEvent.setup();
     renderDialog();
     await openDialog(user);
@@ -696,7 +726,7 @@ describe("SettingsDialog save", () => {
     expect(within(field).getByText("must be at least 1")).toBeVisible();
     expect(screen.getByRole("tab", { name: /Board/ })).toHaveTextContent("1 error");
     expect(feed()).toHaveFocus();
-    await user.click(screen.getByRole("tab", { name: "Flow" }));
+    await user.click(screen.getByRole("tab", { name: "Flow queue" }));
     await user.click(screen.getByRole("button", { name: "board.feed: must be at least 1" }));
     expect(screen.getByRole("tab", { name: /Board/ })).toHaveAttribute("aria-selected", "true");
     expect(feed()).toHaveFocus();
