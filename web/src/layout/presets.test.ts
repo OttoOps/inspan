@@ -1,6 +1,17 @@
 import { describe, expect, it } from "vitest";
 import served from "../api/fixtures/board-layouts.json";
-import { BUCKETS, BUILTIN_PRESETS, DEFAULT_PRESET, GLANCE_PRESET, LAYOUT_VERSION, MAX_LAYOUT_BYTES, isBuiltinPreset } from "../api/layouts";
+import {
+  BUCKETS,
+  BUILTIN_PRESETS,
+  FALLBACK_PRESET,
+  GLANCE_PRESET,
+  LAYOUT_VERSION,
+  MAX_LAYOUT_BYTES,
+  STACKED_DISPATCH,
+  defaultPresetFor,
+  isBuiltinPreset,
+  type Bucket,
+} from "../api/layouts";
 import { boardLayouts } from "../test/fixtures";
 import { BUILTIN_ARRANGEMENTS } from "./presets";
 
@@ -12,11 +23,19 @@ describe("the layout preset contract", () => {
     expect(BUILTIN_ARRANGEMENTS.map(({ id, name }) => ({ id, name }))).toEqual(builtins);
   });
 
-  it("keeps Stacked Dispatch the default and offers Glance as a built-in", () => {
-    expect(DEFAULT_PRESET).toBe(served.defaultPreset);
-    expect(DEFAULT_PRESET).toBe("stacked-dispatch");
+  it("opens an unset phone in Stacked Dispatch and every wider bucket in Glance, as the server does", () => {
+    expect(BUCKETS.map(defaultPresetFor)).toEqual([STACKED_DISPATCH, GLANCE_PRESET, GLANCE_PRESET, GLANCE_PRESET]);
     expect(isBuiltinPreset(GLANCE_PRESET)).toBe(true);
-    expect(served.buckets.every((b) => b.active === DEFAULT_PRESET)).toBe(true);
+    for (const b of served.buckets) {
+      expect(b.defaultPreset).toBe(defaultPresetFor(b.bucket as Bucket));
+      expect(b.active).toBe(b.defaultPreset);
+      expect(b.updatedAt).toBeNull();
+    }
+  });
+
+  it("falls back to Stacked Dispatch for a saved bucket whose preset is gone, as the server does", () => {
+    expect(FALLBACK_PRESET).toBe(served.fallbackPreset);
+    expect(FALLBACK_PRESET).toBe(STACKED_DISPATCH);
   });
 
   it("agrees on the version, the size cap and the buckets", () => {

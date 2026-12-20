@@ -8,7 +8,7 @@ import { BoardStoreProvider } from "../store/react";
 import { createBoardStore } from "../store/store";
 import { stubShowModal } from "../test/dialog";
 import { fakeEventSources } from "../test/fakeEventSource";
-import { boardLayouts, boardState, card, splitPlan } from "../test/fixtures";
+import { boardLayouts, boardState, card, splitPlan, pickedBuckets } from "../test/fixtures";
 import { ticket } from "../test/tickets";
 
 describe("Full message from the drawer", () => {
@@ -28,7 +28,7 @@ describe("Full message from the drawer", () => {
     const sources = fakeEventSources();
     const answerCard = vi.fn(async () => ({ ok: true }));
     const api = fakeApi({ state: vi.fn(() => new Promise<never>(() => {})), answerCard });
-    const layouts: LayoutClient = { list: vi.fn(async () => boardLayouts()), saveBucket: vi.fn(), savePreset: vi.fn(), remove: vi.fn() };
+    const layouts: LayoutClient = { list: vi.fn(async () => boardLayouts({ buckets: pickedBuckets() })), saveBucket: vi.fn(), savePreset: vi.fn(), remove: vi.fn() };
     const store = createBoardStore({ api, layouts, eventSource: sources.factory, loopback: true });
     store.start();
     window.innerWidth = 390;
@@ -56,7 +56,7 @@ describe("Full message from the drawer", () => {
     const user = userEvent.setup();
     const sources = fakeEventSources();
     const api = fakeApi({ state: vi.fn(() => new Promise<never>(() => {})) });
-    const layouts: LayoutClient = { list: vi.fn(async () => boardLayouts()), saveBucket: vi.fn(), savePreset: vi.fn(), remove: vi.fn() };
+    const layouts: LayoutClient = { list: vi.fn(async () => boardLayouts({ buckets: pickedBuckets() })), saveBucket: vi.fn(), savePreset: vi.fn(), remove: vi.fn() };
     const store = createBoardStore({ api, layouts, eventSource: sources.factory, loopback: true });
     store.start();
     render(
@@ -85,7 +85,7 @@ describe("Full message from the drawer", () => {
     const planText = "\n\n**Split plan p7** for widgets#12: 2 PRs, in merge order\n\n1. **Store the plan**";
     const body = `**ACTION NEEDED:** reply "approve" to start PR 1 of 2${planText}\n\nCause: widgets main red: e2e`;
     const api = fakeApi({ state: vi.fn(() => new Promise<never>(() => {})), message: vi.fn(async () => ({ body, from: "th-12", planText })) });
-    const layouts: LayoutClient = { list: vi.fn(async () => boardLayouts()), saveBucket: vi.fn(), savePreset: vi.fn(), remove: vi.fn() };
+    const layouts: LayoutClient = { list: vi.fn(async () => boardLayouts({ buckets: pickedBuckets() })), saveBucket: vi.fn(), savePreset: vi.fn(), remove: vi.fn() };
     const store = createBoardStore({ api, layouts, eventSource: sources.factory, loopback: true });
     store.start();
     render(
@@ -112,7 +112,7 @@ describe("Full message from the drawer", () => {
     const planText = "\n\n**Split plan p7** for widgets#12: 2 PRs, in merge order\n\n1. **Store the plan**";
     const body = `**ACTION NEEDED:** reply "approve" to start PR 1 of 2\n\nQuoted from before:${planText}\n\nMore context.${planText}\n\nCause: widgets main red: e2e`;
     const api = fakeApi({ state: vi.fn(() => new Promise<never>(() => {})), message: vi.fn(async () => ({ body, from: "th-12", planText })) });
-    const layouts: LayoutClient = { list: vi.fn(async () => boardLayouts()), saveBucket: vi.fn(), savePreset: vi.fn(), remove: vi.fn() };
+    const layouts: LayoutClient = { list: vi.fn(async () => boardLayouts({ buckets: pickedBuckets() })), saveBucket: vi.fn(), savePreset: vi.fn(), remove: vi.fn() };
     const store = createBoardStore({ api, layouts, eventSource: sources.factory, loopback: true });
     store.start();
     render(
@@ -138,7 +138,7 @@ describe("Full message from the drawer", () => {
     const plan = splitPlan();
     const cardContext = vi.fn(async () => ({ thread: "th-12", handle: "m1", message: "Now rebasing onto main after a newer commit." }));
     const api = fakeApi({ state: vi.fn(() => new Promise<never>(() => {})), cardContext, message: vi.fn(async () => ({ body: "**ACTION NEEDED:** reply \"approve\" to start PR 1 of 2", from: "th-12" })) });
-    const layouts: LayoutClient = { list: vi.fn(async () => boardLayouts()), saveBucket: vi.fn(), savePreset: vi.fn(), remove: vi.fn() };
+    const layouts: LayoutClient = { list: vi.fn(async () => boardLayouts({ buckets: pickedBuckets() })), saveBucket: vi.fn(), savePreset: vi.fn(), remove: vi.fn() };
     const store = createBoardStore({ api, layouts, eventSource: sources.factory, loopback: true });
     store.start();
     render(

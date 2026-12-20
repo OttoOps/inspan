@@ -41,7 +41,7 @@ async fn board_layouts_start_from_the_built_in_presets() {
     let s = start(H::new()).await;
     let v = s.get("/api/board/layouts").await;
     assert_eq!(v["version"], 1);
-    assert_eq!(v["defaultPreset"], "stacked-dispatch");
+    assert_eq!(v["fallbackPreset"], "stacked-dispatch");
     assert_eq!(v["maxBytes"], 256 * 1024);
     assert_eq!(
         preset_ids(&v),
@@ -50,10 +50,14 @@ async fn board_layouts_start_from_the_built_in_presets() {
     assert!(v["presets"].as_array().unwrap().iter().all(|p| p["builtin"] == true && p["layout"].is_null()), "{v}");
     let buckets: Vec<Value> = v["buckets"].as_array().unwrap().iter().map(|b| b["bucket"].clone()).collect();
     assert_eq!(buckets, [json!("phone"), json!("tablet"), json!("desktop"), json!("ultrawide")]);
-    for b in v["buckets"].as_array().unwrap() {
+    for (name, want) in
+        [("phone", "stacked-dispatch"), ("tablet", "glance"), ("desktop", "glance"), ("ultrawide", "glance")]
+    {
+        let b = bucket(&v, name);
         assert_eq!(
-            (&b["active"], &b["layout"], &b["updatedAt"]),
-            (&json!("stacked-dispatch"), &Value::Null, &Value::Null)
+            (&b["active"], &b["defaultPreset"], &b["layout"], &b["updatedAt"]),
+            (&json!(want), &json!(want), &Value::Null, &Value::Null),
+            "{name}"
         );
     }
     assert_eq!(v["discarded"], json!([]));
@@ -86,7 +90,7 @@ async fn board_layouts_round_trip_presets_and_bucket_layouts_across_a_restart() 
     assert_eq!(code, 201, "{saved}");
     assert_eq!(
         saved["bucket"],
-        json!({"bucket": "desktop", "active": "focus", "layout": dock("issues"), "updatedAt": at(5)})
+        json!({"bucket": "desktop", "active": "focus", "defaultPreset": "glance", "layout": dock("issues"), "updatedAt": at(5)})
     );
     let phone = json!({"version": 1, "preset": "split-triage"});
     let (code, saved) = layout(&s, Method::PUT, "phone", Some(phone.clone()), Some(&csrf)).await;
@@ -106,7 +110,7 @@ async fn board_layouts_round_trip_presets_and_bucket_layouts_across_a_restart() 
     assert_eq!(v["presets"][builtins], updated["preset"]);
     assert_eq!(bucket(&v, "desktop")["layout"], dock("issues"));
     assert_eq!(bucket(&v, "phone")["active"], "split-triage");
-    assert_eq!(bucket(&v, "tablet")["active"], "stacked-dispatch");
+    assert_eq!(bucket(&v, "tablet")["active"], "glance");
 
     let (code, gone) = layout(&s, Method::DELETE, "focus", None, Some(&csrf)).await;
     assert_eq!((code, &gone), (200, &json!({"deleted": "focus"})));
@@ -124,7 +128,8 @@ async fn board_layouts_round_trip_presets_and_bucket_layouts_across_a_restart() 
 
     let s = s.restart().await;
     let v = s.get("/api/board/layouts").await;
-    assert_eq!(bucket(&v, "desktop")["updatedAt"], Value::Null);
+    let desk = bucket(&v, "desktop");
+    assert_eq!((&desk["active"], &desk["layout"], &desk["updatedAt"]), (&json!("glance"), &Value::Null, &Value::Null));
     assert_eq!(bucket(&v, "phone")["active"], "split-triage");
 }
 
@@ -294,12 +299,8 @@ async fn stored_layouts_that_are_corrupt_or_outdated_fall_back_to_the_defaults()
         v["discarded"],
         json!(["desktop", "tablet", "watch", "future", "garbled", "nested", "rootless", "shapeless"])
     );
-    for b in ["desktop", "tablet", "ultrawide"] {
-        assert_eq!(
-            (&bucket(&v, b)["active"], &bucket(&v, b)["layout"]),
-            (&json!("stacked-dispatch"), &Value::Null),
-            "{b}"
-        );
+    for (b, want) in [("desktop", "stacked-dispatch"), ("tablet", "stacked-dispatch"), ("ultrawide", "glance")] {
+        assert_eq!((&bucket(&v, b)["active"], &bucket(&v, b)["layout"]), (&json!(want), &Value::Null), "{b}");
     }
     assert_eq!(bucket(&v, "phone")["active"], "good");
 
@@ -365,6 +366,44 @@ async fn a_bucket_can_only_follow_a_preset_scoped_to_it_or_to_none() {
     let moved = json!({"version": 1, "name": "Wide", "bucket": "desktop", "layout": dock("prs")});
     assert_eq!(layout(&s, Method::PUT, "wide", Some(moved), Some(&csrf)).await.0, 200);
     assert_eq!(bucket(&s.get("/api/board/layouts").await, "ultrawide")["active"], "stacked-dispatch");
+}
+
+#[tokio::test]
+async fn an_upgraded_store_keeps_every_saved_bucket_and_opens_the_unset_ones_in_glance() {
+    let s = start(H::new()).await;
+    let raw = [
+        ("bucket", "desktop", json!({"version": 1, "preset": "stacked-dispatch"}).to_string()),
+        ("bucket", "ultrawide", json!({"version": 1, "preset": "stacked-dispatch", "layout": dock("prs")}).to_string()),
+    ];
+    for (kind, id, data) in raw {
+        s.h.app.store.board_layout_put(kind, id, &data, T0, |_| Ok::<(), ()>(())).unwrap().unwrap();
+    }
+    let s = s.restart().await;
+    let csrf = s.csrf();
+    let v = s.get("/api/board/layouts").await;
+    let view = |v: &Value, b: &str| {
+        let b = bucket(v, b);
+        (b["active"].clone(), b["layout"].clone(), b["updatedAt"].clone())
+    };
+    assert_eq!(view(&v, "desktop"), (json!("stacked-dispatch"), Value::Null, json!(T0)));
+    assert_eq!(view(&v, "ultrawide"), (json!("stacked-dispatch"), dock("prs"), json!(T0)));
+    assert_eq!(view(&v, "tablet"), (json!("glance"), Value::Null, Value::Null));
+    assert_eq!(view(&v, "phone"), (json!("stacked-dispatch"), Value::Null, Value::Null));
+
+    let reset = json!({"version": 1, "preset": "stacked-dispatch"});
+    assert_eq!(layout(&s, Method::PUT, "ultrawide", Some(reset), Some(&csrf)).await.0, 200);
+    let pick = json!({"version": 1, "preset": "glance"});
+    assert_eq!(layout(&s, Method::PUT, "tablet", Some(pick), Some(&csrf)).await.0, 201);
+    let s = s.restart().await;
+    let v = s.get("/api/board/layouts").await;
+    assert_eq!(view(&v, "desktop"), (json!("stacked-dispatch"), Value::Null, json!(T0)));
+    assert_eq!(view(&v, "ultrawide").0, "stacked-dispatch");
+    assert_eq!(view(&v, "ultrawide").1, Value::Null);
+    assert_eq!(view(&v, "tablet").0, "glance");
+
+    let csrf = s.csrf();
+    assert_eq!(layout(&s, Method::DELETE, "desktop", None, Some(&csrf)).await.0, 200);
+    assert_eq!(view(&s.get("/api/board/layouts").await, "desktop"), (json!("glance"), Value::Null, Value::Null));
 }
 
 const LAYOUTS_FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/web/src/api/fixtures/board-layouts.json");

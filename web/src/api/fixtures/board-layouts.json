@@ -1,29 +1,33 @@
 {
   "version": 1,
-  "defaultPreset": "stacked-dispatch",
+  "fallbackPreset": "stacked-dispatch",
   "maxBytes": 262144,
   "buckets": [
     {
       "bucket": "phone",
       "active": "stacked-dispatch",
+      "defaultPreset": "stacked-dispatch",
       "layout": null,
       "updatedAt": null
     },
     {
       "bucket": "tablet",
-      "active": "stacked-dispatch",
+      "active": "glance",
+      "defaultPreset": "glance",
       "layout": null,
       "updatedAt": null
     },
     {
       "bucket": "desktop",
-      "active": "stacked-dispatch",
+      "active": "glance",
+      "defaultPreset": "glance",
       "layout": null,
       "updatedAt": null
     },
     {
       "bucket": "ultrawide",
-      "active": "stacked-dispatch",
+      "active": "glance",
+      "defaultPreset": "glance",
       "layout": null,
       "updatedAt": null
     }

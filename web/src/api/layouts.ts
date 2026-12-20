@@ -11,9 +11,10 @@ export const LAYOUT_VERSION = 1;
 export const MAX_LAYOUT_BYTES = 256 * 1024;
 export const BUCKETS = ["phone", "tablet", "desktop", "ultrawide"] as const;
 export type Bucket = (typeof BUCKETS)[number];
-export const BUILTIN_PRESETS = ["stacked-dispatch", "classic-3-column", "split-triage", "glance"] as const;
-export const DEFAULT_PRESET = "stacked-dispatch";
+export const STACKED_DISPATCH = "stacked-dispatch";
 export const GLANCE_PRESET = "glance";
+export const FALLBACK_PRESET = STACKED_DISPATCH;
+export const BUILTIN_PRESETS = [STACKED_DISPATCH, "classic-3-column", "split-triage", GLANCE_PRESET] as const;
 
 export const BUCKET_MAX_WIDTH: Readonly<Record<Exclude<Bucket, "ultrawide">, number>> = {
   phone: 720,
@@ -26,6 +27,10 @@ export function bucketFor(width: number): Bucket {
   if (width <= BUCKET_MAX_WIDTH.tablet) return "tablet";
   if (width <= BUCKET_MAX_WIDTH.desktop) return "desktop";
   return "ultrawide";
+}
+
+export function defaultPresetFor(bucket: Bucket): string {
+  return bucket === "phone" ? STACKED_DISPATCH : GLANCE_PRESET;
 }
 
 export function isBuiltinPreset(id: string): boolean {
@@ -42,9 +47,9 @@ export interface ResolvedLayout {
 export function resolveLayout(layouts: BoardLayouts, bucket: Bucket): ResolvedLayout {
   const row = layouts.buckets.find((b) => b.bucket === bucket);
   const byId = (id: string) => layouts.presets.find((p) => p.id === id) ?? null;
-  const active = row ? byId(row.active) : null;
-  const preset = active ?? byId(layouts.defaultPreset);
-  const presetId = preset?.id ?? layouts.defaultPreset;
+  const fallback = row ? layouts.fallbackPreset : defaultPresetFor(bucket);
+  const preset = (row ? byId(row.active) : null) ?? byId(fallback);
+  const presetId = preset?.id ?? fallback;
   const layout = row?.layout ?? preset?.layout ?? null;
   return { bucket, preset, presetId, layout };
 }

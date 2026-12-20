@@ -3,13 +3,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isApiError } from "../api/errors";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import type { LayoutPreset } from "../api/generated/LayoutPreset";
-import { DEFAULT_PRESET, type Bucket } from "../api/layouts";
+import { defaultPresetFor, FALLBACK_PRESET, type Bucket } from "../api/layouts";
 import { useBoard, useBoardStore } from "../store/react";
 import type { PrefStorage } from "../theme/prefs";
 import type { WorkbenchController } from "./controller";
 import {
   asJson,
-  DEFAULT_SOURCE,
+  defaultSource,
   DOC_REV,
   presetIdFor,
   readCache,
@@ -96,8 +96,8 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
   const own = useRef<JsonValue | null>(null);
   const paused = useRef<{ fit: BuiltinPreset["arrangement"] | null; saves: number } | null>(null);
   const spare = spareFor(store);
-  const [active, setActive] = useState(DEFAULT_PRESET);
-  const activeRef = useRef(DEFAULT_PRESET);
+  const [active, setActive] = useState(() => defaultPresetFor(bucket));
+  const activeRef = useRef(active);
   const [error, setError] = useState<string | null>(null);
   const allCustom = useMemo(() => customPresets(data), [data]);
   const custom = useMemo(() => allCustom.filter((p) => p.bucket === null || p.bucket === bucket), [allCustom, bucket]);
@@ -108,7 +108,7 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
 
   const builtin = useCallback((id: string) => builtins.find((b) => b.id === id) ?? null, [builtins]);
   const baseOf = useCallback((id: string) => customRef.current.find((p) => p.id === id)?.layout ?? null, []);
-  const fallback = builtins.find((b) => b.id === DEFAULT_PRESET) ?? builtins[0];
+  const fallback = builtins.find((b) => b.id === FALLBACK_PRESET) ?? builtins[0];
 
   const markActive = useCallback((id: string) => {
     activeRef.current = id;
@@ -163,7 +163,7 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
           pendingSize.current = preset.arrangement;
           fitter.current = preset.arrangement.fit ? preset.arrangement : null;
         }
-        markActive(loaded ? source.preset : (preset?.id ?? DEFAULT_PRESET));
+        markActive(loaded ? source.preset : (preset?.id ?? FALLBACK_PRESET));
         own.current = loaded && stableKey(source.layout) !== stableKey(baseOf(source.preset)) ? source.layout : null;
         applied.current = stableKey(source);
       } finally {
@@ -253,7 +253,7 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
       const server = serverSource(store.getState().layouts.data, bucket);
       const cached = readCache(storage, bucket);
       const unsettled = queue.pending(bucket) || queue.unread(bucket);
-      load((unsettled ? (cached ?? server) : (server ?? cached)) ?? DEFAULT_SOURCE);
+      load((unsettled ? (cached ?? server) : (server ?? cached)) ?? defaultSource(bucket));
       const failed = queue.failure(bucket);
       if (failed) setError(`Layout not saved: ${message(failed)}`);
     },

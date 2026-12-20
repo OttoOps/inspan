@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { boardLayouts, fakeFetch, headersOf } from "../test/fixtures";
 import { CSRF_HEADER } from "./csrf";
 import { createHttpClient } from "./http";
-import { BUILTIN_PRESETS, bucketFor, createLayoutClient, LAYOUT_VERSION, resolveLayout } from "./layouts";
+import { BUCKETS, BUILTIN_PRESETS, bucketFor, createLayoutClient, LAYOUT_VERSION, resolveLayout } from "./layouts";
 
 function client(reply: Parameters<typeof fakeFetch>[0], maxBytes?: number) {
   const f = fakeFetch(reply);
@@ -19,7 +19,7 @@ describe("layout client", () => {
   });
 
   it("saves a bucket with the layout version and unwraps the reply", async () => {
-    const saved = { bucket: "desktop", active: "split-triage", layout: { grid: 1 }, updatedAt: "2026-12-01T10:00:00Z" };
+    const saved = { bucket: "desktop", active: "split-triage", defaultPreset: "glance", layout: { grid: 1 }, updatedAt: "2026-12-01T10:00:00Z" };
     const { layouts, calls } = client(() => ({ status: 201, body: { bucket: saved } }));
     await expect(layouts.saveBucket("desktop", { preset: "split-triage", layout: { grid: 1 } })).resolves.toEqual(saved);
     expect(calls[0]?.url).toBe("/api/board/layouts/desktop");
@@ -31,7 +31,7 @@ describe("layout client", () => {
   it("leaves the layout out of a bucket save that only switches preset", async () => {
     const { layouts, calls } = client(() => ({
       status: 200,
-      body: { bucket: { bucket: "phone", active: "stacked-dispatch", layout: null, updatedAt: null } },
+      body: { bucket: { bucket: "phone", active: "stacked-dispatch", defaultPreset: "stacked-dispatch", layout: null, updatedAt: null } },
     }));
     await layouts.saveBucket("phone", { preset: "stacked-dispatch" });
     expect(JSON.parse(String(calls[0]?.init.body))).toEqual({ version: 1, preset: "stacked-dispatch" });
@@ -98,19 +98,30 @@ describe("bucketFor", () => {
 describe("resolveLayout", () => {
   it("uses the bucket's own saved document over its preset", () => {
     const layouts = boardLayouts({
-      buckets: [{ bucket: "desktop", active: "split-triage", layout: { own: true }, updatedAt: null }],
+      buckets: [{ bucket: "desktop", active: "split-triage", defaultPreset: "glance", layout: { own: true }, updatedAt: null }],
     });
     expect(resolveLayout(layouts, "desktop")).toMatchObject({ presetId: "split-triage", layout: { own: true } });
   });
 
-  it("falls back to the default preset when the active one is gone", () => {
-    const layouts = boardLayouts({ buckets: [{ bucket: "tablet", active: "deleted", layout: null, updatedAt: null }] });
+  it("falls back to Stacked Dispatch when a saved bucket's preset is gone", () => {
+    const layouts = boardLayouts({ buckets: [{ bucket: "tablet", active: "deleted", defaultPreset: "glance", layout: null, updatedAt: "2026-12-03T10:00:00Z" }] });
     expect(resolveLayout(layouts, "tablet")).toMatchObject({ presetId: "stacked-dispatch", layout: null });
+  });
+
+  it("opens a bucket the reply leaves out in its default: Stacked Dispatch on a phone, Glance wider", () => {
+    const layouts = boardLayouts({ buckets: [] });
+    expect(BUCKETS.map((b) => resolveLayout(layouts, b).presetId)).toEqual(["stacked-dispatch", "glance", "glance", "glance"]);
+    expect(resolveLayout(layouts, "desktop")).toMatchObject({ preset: { id: "glance", builtin: true }, layout: null });
+  });
+
+  it("keeps an explicit Stacked Dispatch pick on a desktop bucket", () => {
+    const layouts = boardLayouts({ buckets: [{ bucket: "desktop", active: "stacked-dispatch", defaultPreset: "glance", layout: null, updatedAt: "2026-12-03T10:00:00Z" }] });
+    expect(resolveLayout(layouts, "desktop")).toMatchObject({ presetId: "stacked-dispatch", layout: null });
   });
 
   it("uses a custom preset's document when the bucket has none", () => {
     const layouts = boardLayouts({
-      buckets: [{ bucket: "phone", active: "mine", layout: null, updatedAt: null }],
+      buckets: [{ bucket: "phone", active: "mine", defaultPreset: "stacked-dispatch", layout: null, updatedAt: null }],
       presets: [
         ...boardLayouts().presets,
         { id: "mine", name: "Mine", builtin: false, bucket: "phone", layout: { mine: 1 }, updatedAt: null },

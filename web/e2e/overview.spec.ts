@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { pinFonts, boardState, FakeLayouts, liveStream, openFilters, pane, serveBoard, serveLayouts, watchCsp } from "./board";
+import { pinFonts, boardState, FakeLayouts, liveStream, openFilters, pane, serveBoard, watchCsp } from "./board";
 import { ASKS_BY_COUNT, evidenceBoard } from "./evidence";
 
 let violations: (() => Promise<string[]>) | null = null;
@@ -70,12 +70,11 @@ function board(asks: number, degraded = false) {
   };
 }
 
-async function openLive<S extends object>(page: Page, width: number, height: number, state: S) {
+async function openLive<S extends object>(page: Page, width: number, height: number, state: S, layouts = new FakeLayouts()) {
   await page.setViewportSize({ width, height });
   violations = await watchCsp(page);
   const emit = await liveStream(page, state);
-  await serveBoard(page, state);
-  await serveLayouts(page, new FakeLayouts());
+  await serveBoard(page, state, layouts);
   await page.goto("./");
   await expect(pane(page, "needs")).toBeVisible();
   let rev = 1;
@@ -131,6 +130,28 @@ const DESKTOP: readonly [number, number][] = [
 const DOCK = ["needs", "initiatives", "issues", "prs"] as const;
 
 test.describe("the default Overview at desktop sizes", () => {
+  test.skip(({ isMobile }) => isMobile, "Glance runs at desktop width");
+
+  for (const [width, height] of DESKTOP) {
+    test(`opens Glance when nothing is saved and keeps Needs you and the first initiatives in view at ${width} by ${height} for 0 and 1 asks`, async ({ page }) => {
+      const layouts = new FakeLayouts(null);
+      const emit = await openLive(page, width, height, board(0), layouts);
+      await blur(page);
+      await expect(page.locator(".bench")).toHaveAttribute("data-preset", "glance");
+      await expect(pane(page, "needs").locator(".nc-glance")).toBeVisible();
+      for (const name of ["Issues in progress", "PRs in progress"]) await expect(page.getByRole("tab", { name, exact: true })).toBeVisible();
+      await expect.poll(() => clipped(page, ["initiatives"])).toEqual([]);
+      await emit(board(1));
+      await expect(pane(page, "needs").locator("article.nc")).toHaveCount(1);
+      await expect(pane(page, "needs").locator("article.nc .nc-target")).toBeInViewport({ ratio: 1 });
+      await expect.poll(() => clipped(page, ["initiatives"])).toEqual([]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      expect(layouts.puts).toEqual([]);
+    });
+  }
+});
+
+test.describe("the Stacked Dispatch Overview at desktop sizes", () => {
   test.skip(({ isMobile }) => isMobile, "Stacked Dispatch runs at desktop width");
 
   for (const [width, height] of DESKTOP) {

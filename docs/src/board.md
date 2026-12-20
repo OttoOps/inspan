@@ -134,8 +134,9 @@ words.
 
 Dispatch's four panes fill the window, and each pane scrolls its own list.
 Their arrangement comes from a preset, as
-[Dispatch layouts](#dispatch-layouts) describes. The default, Stacked
-Dispatch, sizes Needs you to what it holds, puts Initiatives under it, and
+[Dispatch layouts](#dispatch-layouts) describes. A window wider than 720 px
+opens in [Glance](#glance) until you pick a preset for its width class.
+Stacked Dispatch sizes Needs you to what it holds, puts Initiatives under it, and
 sets Issues in progress and PRs in progress side by side below, Issues in
 progress a little wider. Each pane first gets the height of its first row:
 Needs you's first row of tiles, or one line when nothing waits; Initiatives'
@@ -1559,12 +1560,15 @@ On Dispatch, wider than 720 px, **Edit layout** in the top bar's Menu opens a ba
 over the panes:
 
 - **Presets** picks an arrangement. The built-in ones are Stacked Dispatch,
-  the default, which stacks Needs you, then Initiatives, then Issues in
+  which stacks Needs you, then Initiatives, then Issues in
   progress beside PRs in progress; Classic 3-Column, with Needs you, Issues in progress and
   PRs in progress as three columns; Split Triage, with Needs you beside
-  Issues in progress; and Glance, with a compact Needs you over Initiatives,
+  Issues in progress; and Glance, the default, with a compact Needs you over Initiatives,
   and Issues in progress and PRs in progress as tabs behind Initiatives
-  (see [Glance](#glance)). A pane that a preset leaves out stays hidden until
+  (see [Glance](#glance)). A width class you have never set opens in Glance.
+  Once you pick a preset, change the arrangement or press **Reset**, the
+  class keeps that preset, Stacked Dispatch included, through reloads and
+  upgrades. A pane that a preset leaves out stays hidden until
   you show it. The presets you saved follow the built-in ones. Picking a
   preset you changed earlier in this bucket, such as by hiding a pane, brings
   those changes back; this browser keeps them. A preset you saved under a
@@ -1584,8 +1588,9 @@ over the panes:
 #### Glance
 
 Glance answers "does anything need me?" in one line and gives Initiatives the
-rest of the height. Pick it under **Presets**; Stacked Dispatch stays the
-default, and picking it again under **Presets** brings back the full panes.
+rest of the height. A window wider than 720 px opens in it until you pick
+another preset for that width class; picking Stacked Dispatch under
+**Presets** brings back the full panes, and the class keeps it.
 
 - **Nothing due:** Needs you is one line, such as "Nothing needs you now",
   with the snoozed cards behind a disclosure such as **2 snoozed**. It only
@@ -6073,9 +6078,9 @@ return the updated workflow view.
 | `GET /api/contexts` | `{contexts: [...]}`, sorted by name; each is `{id, name, spec, createdAt, updatedAt}`, and `spec` is `{projects, statuses, kinds, q?}`. Each project is a T3 project id, or, for an item with no project id, its lowercased `owner/repo` or title. A context saved before project ids holds an `owner/repo` or a project title instead, and an item matches it ignoring case |
 | `PUT /api/contexts/{id}` `{name, spec}` | Create the context (201) or replace its name and filter (200), answering `{context, rev}`. Leave out `spec` to rename an existing context, or `name` to change only its filter; either form needs the context to exist (404 if it does not). `id` is 1 to 64 letters, digits, `-` or `_`. Names are unique ignoring case (409), at most 60 characters, and never "All". Statuses are `running`, `waiting`, `blocked`, `done`, `paused`, `pr-green`, `pr-review`, `alert`, `ready` and `external`, and kinds are the card kinds. The board keeps at most 100 contexts |
 | `DELETE /api/contexts/{id}` | Delete the context (404 if there is none), answering `{deleted, rev}` |
-| `GET /api/board/layouts` | The board's saved layouts, kept in `store.db`: `{version, defaultPreset, maxBytes, buckets, presets, discarded}`. `buckets` holds one `{bucket, active, layout, updatedAt}` per viewport bucket (`phone`, `tablet`, `desktop`, `ultrawide`): `active` is the preset the bucket follows and `layout` the bucket's own saved dockview document, or `null` for the preset's. `presets` lists the built-in presets (Stacked Dispatch, Classic 3-Column, Split Triage, Glance, with `builtin: true` and `layout: null`), then the custom ones by name, each `{id, name, builtin, bucket, layout, updatedAt}`. A stored document that is unreadable, or saved under another schema version, is left out and its id listed in `discarded`; its bucket falls back to `defaultPreset`, as does a bucket whose preset was deleted or is now scoped to another bucket |
+| `GET /api/board/layouts` | The board's saved layouts, kept in `store.db`: `{version, fallbackPreset, maxBytes, buckets, presets, discarded}`. `buckets` holds one `{bucket, active, defaultPreset, layout, updatedAt}` per viewport bucket (`phone`, `tablet`, `desktop`, `ultrawide`): `active` is the preset the bucket follows, `defaultPreset` the one it follows while nothing is saved for it (`glance` for `tablet`, `desktop` and `ultrawide`, and `stacked-dispatch` for `phone`, which shows one pane at a time whatever its preset), `layout` the bucket's own saved dockview document, or `null` for the preset's, and `updatedAt` when it was saved, or `null` when nothing is. `presets` lists the built-in presets (Stacked Dispatch, Classic 3-Column, Split Triage, Glance, with `builtin: true` and `layout: null`), then the custom ones by name, each `{id, name, builtin, bucket, layout, updatedAt}`. A stored document that is unreadable, or saved under another schema version, is left out and its id listed in `discarded`. A bucket whose saved document was left out falls back to `fallbackPreset`, `stacked-dispatch`, as does a bucket whose preset was deleted or is now scoped to another bucket |
 | `PUT /api/board/layouts/{id}` | Save a layout, 201 when new and 200 when replaced. For a bucket id, the body is `{version: 1, preset, layout?}` and the answer `{bucket}`; `preset` must exist and be scoped to that bucket or to none (400). For any other id, it is a custom preset, `{version: 1, name, bucket?, layout}`, answering `{preset}`. `id` is 1 to 64 lowercase letters, digits, `-` or `_`. A `layout` is a dockview document of at most 256 KiB (400): a `panels` object and a `grid` whose `root` is a branch, where each branch's `data` is an array of branches and leaves and each leaf's `data` is an object; a larger body is refused with 413. Names are unique ignoring case, the built-in names included (409), and at most 60 characters. The built-in presets cannot be changed (403), and the board keeps at most 50 custom presets |
-| `DELETE /api/board/layouts/{id}` | Delete a custom preset, or a bucket's saved layout so the bucket goes back to the default, answering `{deleted}`; 404 if there is none, 403 for a built-in preset |
+| `DELETE /api/board/layouts/{id}` | Delete a custom preset, or a bucket's saved layout so the bucket goes back to its `defaultPreset`, answering `{deleted}`; 404 if there is none, 403 for a built-in preset |
 | `GET /api/board/themes` | The board's themes, kept in `store.db`: `{version, defaultTheme, maxThemes, builtins, themes, pick, active, rev, discarded}`. `builtins` lists Dispatch, Workspace and the seeded built-ins, each `{id, name, exact, file}`, where `exact` marks the two that keep today's skin colors and `file` is the seeded theme file (`null` for those two). `themes` lists the library, sorted by name, each `{id, name, file, updatedAt, version, proposal?}`, where `version` changes with every write to that theme. `proposal` marks a draft an agent proposed with [`wf.theme.propose`](globals.md#wftheme) that the user has not applied, as `{thread, basedOn, at}`, which hold the proposing thread, the theme it changes and the time it arrived, with `null` for a thread or theme the call did not name. Picking the theme applies the draft and removes the mark, and a save through `PUT /api/board/themes/{id}` or a delete removes it too. `pick` is the stored `{light, dark}` pick, or `null`, and `active` the ids the stylesheet paints for each mode, where `null` means the skin's own colors. `rev` names the current stylesheet, or `null` when nothing is picked. A stored theme or pick that is unreadable is listed in `discarded`, and a picked theme that no longer passes the checks falls back to the skin's colors |
 | `PUT /api/board/themes/{id}` | Save a theme file to the library, 201 when new and 200 when replaced, answering `{theme, active, rev}`. The file is checked as the board checks it: `{version: 1, name, appearance, canvas, accent, colors?, variants?, source?}`, colors only, a name of 1 to 48 characters, a `source` of `{kind, label?, pack?}`, where `pack` is `{extension, version, palette}`: the Open VSX extension id (`namespace.name`), its version and the palette's label in it, kept only on a source of kind `openvsx`, opaque `canvas`, `surface`, `header` and `code`, a canvas that reads as its appearance, and hex or `rgb()` colors. Then every mode is resolved and must pass the contrast and signal-band checks. A refusal is 400 with `{error, problems, refusals}`: each problem names its `path`, and each refusal its `mode`, `role` and, for contrast, the `pair`, the `ratio` and the `min` it needed. Ids match `[a-z0-9][a-z0-9-]{0,47}`; a built-in id or `system`, `light`, `dark` or `t3-code` is refused with 403. A body over 32 KiB is refused with 413, and the board keeps at most 50 themes. A new theme whose id the stored pick still names, left by a delete from before deletes of the picked theme were refused, is a 400 until the board's theme is picked again. `If-Match` and `If-None-Match` take `*` or a list of quoted versions, as HTTP defines them: `If-None-Match: *` saves only a new theme, `If-Match` with a theme's `version` saves only over that version, and a failed condition is 412 |
 | `DELETE /api/board/themes/{id}` | Delete a library theme, answering `{deleted, active, rev}`; 404 if there is none, 403 for a built-in or reserved id, and 400 while the pick names it for either mode, so a later theme saved under the same id is never painted without a new pick. `If-Match` with a theme's `version` deletes only that version, and a failed `If-Match` or `If-None-Match` is 412. With `?draft` (or `?draft=`, `?draft=1`, `?draft=true`), the delete goes through only while the theme still carries its `proposal` mark, and is 412 once it was applied or saved; any other query is a 400 that deletes nothing |

@@ -1,4 +1,5 @@
 import type { BoardLayouts } from "../api/generated/BoardLayouts";
+import type { BucketLayout } from "../api/generated/BucketLayout";
 import type { BoardState } from "../api/generated/BoardState";
 import type { DispatchHistory } from "../api/generated/DispatchHistory";
 import type { FlowView } from "../api/generated/FlowView";
@@ -9,6 +10,8 @@ import type { PlanPr } from "../api/generated/PlanPr";
 import type { SplitPlan } from "../api/generated/SplitPlan";
 import type { UsageStats } from "../api/generated/UsageStats";
 import served from "../api/fixtures/board-layouts.json";
+import { BUCKETS, defaultPresetFor, STACKED_DISPATCH } from "../api/layouts";
+import { CACHE_PREFIX } from "../layout/document";
 
 export function card(overrides: Partial<PlacedCard> = {}): PlacedCard {
   return {
@@ -146,13 +149,23 @@ export function usageStats(overrides: Partial<UsageStats> = {}): UsageStats {
 export function boardLayouts(overrides: Partial<BoardLayouts> = {}): BoardLayouts {
   return {
     version: 1,
-    defaultPreset: served.defaultPreset,
+    fallbackPreset: served.fallbackPreset,
     maxBytes: served.maxBytes,
     buckets: [],
     presets: structuredClone(served.presets),
     discarded: [],
     ...overrides,
   };
+}
+
+export const PICKED_AT = "2026-12-03T10:00:00Z";
+
+export function pickedBuckets(preset: string = STACKED_DISPATCH): BucketLayout[] {
+  return BUCKETS.map((bucket) => ({ bucket, active: preset, defaultPreset: defaultPresetFor(bucket), layout: null, updatedAt: PICKED_AT }));
+}
+
+export function pickedCache(preset: string = STACKED_DISPATCH): Record<string, string> {
+  return Object.fromEntries(BUCKETS.map((bucket) => [CACHE_PREFIX + bucket, JSON.stringify({ preset, layout: null })]));
 }
 
 export interface Call {

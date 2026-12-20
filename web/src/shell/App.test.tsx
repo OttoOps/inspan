@@ -8,7 +8,7 @@ import type { ThemeClient } from "../api/themes";
 import { BoardStoreProvider } from "../store/react";
 import { createBoardStore } from "../store/store";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
-import { boardLayouts, boardState, card, flowView, newIssue } from "../test/fixtures";
+import { boardLayouts, boardState, card, flowView, newIssue, pickedBuckets, pickedCache } from "../test/fixtures";
 import { ticket } from "../test/tickets";
 import { fakeEventSources } from "../test/fakeEventSource";
 import { loadPrefs, PREF_KEYS, type PrefStorage, type Prefs } from "../theme/prefs";
@@ -33,7 +33,7 @@ const DARK: Prefs = { theme: "dark", density: "comfortable", skin: "dispatch", l
 function renderApp(state: BoardApi["state"] = () => new Promise<never>(() => {}), opts: { prefs?: Prefs; storage?: PrefStorage | null; api?: Partial<BoardApi>; themes?: ThemeClient } = {}) {
   const sources = fakeEventSources();
   const api = fakeApi({ state: vi.fn(state), ...opts.api });
-  const layouts: LayoutClient = { list: vi.fn(async () => boardLayouts()), saveBucket: vi.fn(), savePreset: vi.fn(), remove: vi.fn() };
+  const layouts: LayoutClient = { list: vi.fn(async () => boardLayouts({ buckets: pickedBuckets() })), saveBucket: vi.fn(), savePreset: vi.fn(), remove: vi.fn() };
   const store = createBoardStore({ api, layouts, eventSource: sources.factory, loopback: true });
   store.start();
   render(
@@ -52,7 +52,7 @@ afterEach(() => setShortcutsOn(true));
 
 describe("App shell", () => {
   it("shows a loading line until the first snapshot arrives", () => {
-    renderApp();
+    renderApp(undefined, { storage: memoryStorage(pickedCache()) });
     expect(screen.getAllByText("Loading the board.")).toHaveLength(4);
     expect(screen.getByText("Connecting")).toBeInTheDocument();
   });
