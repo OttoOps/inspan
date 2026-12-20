@@ -8,9 +8,21 @@ use tempfile::TempDir;
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
+use super::Outcome;
 use crate::board::{PushOrigins, github_remote_path};
 use crate::github_app;
 use crate::wf::Wf;
+
+#[derive(Debug)]
+pub(super) struct Changed(pub &'static str);
+
+impl std::fmt::Display for Changed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for Changed {}
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -95,13 +107,11 @@ impl GithubPush {
             .and_then(|p| p.workspace_root)
             .filter(|s| Path::new(s).is_absolute())
             .ok_or_else(|| anyhow!("this thread needs an active project with a local checkout"))?;
-        let PushOrigins::Urls(urls) = wf.remotes.origin_push_urls(&root).await else {
-            bail!("could not verify the project's origin push URL");
+        match wf.remotes.origin_push_urls(&root).await {
+            PushOrigins::Unavailable => bail!("could not verify the project's origin push URL"),
+            PushOrigins::Urls(urls) if urls.len() == 1 && matches_origin(&urls[0], &self.repo) => {}
+            _ => bail!(Changed("The project must push to exactly the reviewed GitHub repository on origin.")),
         };
-        ensure!(
-            urls.len() == 1 && matches_origin(&urls[0], &self.repo),
-            "the project must push to exactly this GitHub repository on origin"
-        );
         Ok(PathBuf::from(root))
     }
 
@@ -115,18 +125,17 @@ impl GithubPush {
         self.verify_head(root).await?;
         let bare = Bare::open(root).await?;
         let base = if self.before == "new" {
-            let upstream = local_rev(root, "refs/remotes/origin/HEAD").await
-                .map_err(|_|anyhow!("an up-to-date origin/HEAD is required to review a new branch. Fetch the default branch and set origin/HEAD"))?;
+            let upstream = local_rev(root, "refs/remotes/origin/HEAD")
+                .await
+                .map_err(|_| anyhow!("Fetch the default branch and set origin/HEAD to review a new branch."))?;
             let base = bare.read(&["merge-base", &upstream, &self.head]).await?;
             ensure!(sha(&base), "could not determine a review base");
+            ensure!(base != self.head, Changed("The default branch already contains the reviewed commit."));
             base
         } else {
             self.before.clone()
         };
-        ensure!(
-            base != self.head && bare.ancestor(&base, &self.head).await,
-            "only a new branch with new commits or a fast-forward can be approved"
-        );
+        ensure!(bare.ancestor(&base, &self.head).await, "only a fast-forward can be approved");
         let range = format!("{base}..{}", self.head);
         let commits = bare.read(&["rev-list", "--count", &range]).await?.parse()?;
         let workflows = !bare
@@ -146,9 +155,18 @@ impl GithubPush {
     }
 
     async fn verify_head(&self, root: &Path) -> Result<()> {
+        let reference = self.reference();
+        let tip = read(command("git", root).args([
+            "for-each-ref",
+            "--count=1",
+            "--format=%(objectname) %(refname)",
+            "--",
+            &reference,
+        ]))
+        .await?;
         ensure!(
-            local_rev(root, &self.reference()).await? == self.head,
-            "the local branch moved. Request approval for its current commit"
+            tip == format!("{} {reference}", self.head),
+            Changed("The local branch moved or disappeared. Request approval for the current commit.")
         );
         Ok(())
     }
@@ -193,19 +211,26 @@ fn command(program: &str, root: &Path) -> Command {
     cmd
 }
 
-async fn read(cmd: &mut Command) -> Result<String> {
+const VERIFY_ERROR: &str = "could not verify the GitHub push. Check the local refs and the service's access";
+
+async fn command_output(cmd: &mut Command, timeout: Duration) -> Result<(bool, String)> {
     let out = async {
         let mut child = cmd.spawn()?;
         let mut bytes = Vec::new();
         child.stdout.take().unwrap().take(8193).read_to_end(&mut bytes).await?;
-        ensure!(bytes.len() <= 8192 && child.wait().await?.success(), "command failed");
-        Ok::<_, anyhow::Error>(String::from_utf8(bytes)?.trim_end_matches(['\n', '\r']).to_string())
+        ensure!(bytes.len() <= 8192, "command output too long");
+        Ok::<_, anyhow::Error>((
+            child.wait().await?.success(),
+            String::from_utf8(bytes)?.trim_end_matches(['\n', '\r']).to_string(),
+        ))
     };
-    tokio::time::timeout(Duration::from_secs(15), out)
-        .await
-        .ok()
-        .and_then(Result::ok)
-        .ok_or_else(|| anyhow!("could not verify the GitHub push. Check the local refs and the service's access"))
+    tokio::time::timeout(timeout, out).await.ok().and_then(Result::ok).ok_or_else(|| anyhow!(VERIFY_ERROR))
+}
+
+async fn read(cmd: &mut Command) -> Result<String> {
+    let (success, text) = command_output(cmd, Duration::from_secs(15)).await?;
+    ensure!(success, VERIFY_ERROR);
+    Ok(text)
 }
 
 async fn local_rev(root: &Path, reference: &str) -> Result<String> {
@@ -216,6 +241,10 @@ async fn local_rev(root: &Path, reference: &str) -> Result<String> {
 
 impl Bare {
     async fn open(root: &Path) -> Result<Self> {
+        ensure!(
+            read(command("git", root).args(["rev-parse", "--is-shallow-repository"])).await? == "false",
+            "Review requires complete history. Run git fetch --unshallow in the checkout before requesting a push."
+        );
         let objects =
             read(command("git", root).args(["rev-parse", "--path-format=absolute", "--git-path", "objects"])).await?;
         let mut paths = std::env::split_paths(&objects);
@@ -302,7 +331,7 @@ impl Plan {
         self.push.verify_head(&self.root).await.map_err(|_| "The local branch changed since the request.")
     }
 
-    pub(super) async fn preflight(&self) -> Result<(), &'static str> {
+    pub(super) async fn check_login(&self) -> Result<(), &'static str> {
         if github_app::agent_session() || github_app::token_in_env() || crate::agent_github::require_github_app() {
             return Err("Run the board service outside an agent session with the owner's normal GitHub CLI login.");
         }
@@ -319,12 +348,14 @@ impl Plan {
         if !login.eq_ignore_ascii_case(&self.push.login) {
             return Err("The active GitHub login does not match the reviewed account.");
         }
-        self.check_remote(&mut self.transport(), &self.url()).await
+        Ok(())
     }
 
-    pub(super) async fn recheck(&self, wf: &Wf, project: Option<&str>) -> Result<()> {
-        ensure!(self.push.project_root(wf, project).await? == self.root, "the project checkout moved");
-        self.push.verify_head(&self.root).await
+    pub(super) async fn recheck(&self, wf: &Wf, project: Option<&str>) -> Result<(), &'static str> {
+        if self.push.project_root(wf, project).await.as_ref().ok() != Some(&self.root) {
+            return Err("Could not confirm the reviewed checkout and push target.");
+        }
+        self.check_remote(&mut self.transport(), &self.url()).await
     }
 
     fn expected(&self) -> Option<&str> {
@@ -344,10 +375,37 @@ impl Plan {
         ])
     }
 
-    pub(super) async fn publish(&self) -> bool {
-        let mut git = self.transport();
-        let update = self.update(&mut git, &self.url()).stdout(Stdio::null()).status();
-        matches!(tokio::time::timeout(Duration::from_secs(60), update).await, Ok(Ok(status)) if status.success())
+    fn result(&self, success: bool, report: &str) -> Outcome {
+        let update = format!("{}:{}", self.push.head, self.push.reference());
+        let mut rows = report.lines().filter(|line| line.contains('\t'));
+        let Some((flag, row)) = rows.next().and_then(|line| line.split_once('\t')) else { return Outcome::Unconfirmed };
+        let Some((target, summary)) = row.split_once('\t') else { return Outcome::Unconfirmed };
+        if target != update || rows.next().is_some() {
+            return Outcome::Unconfirmed;
+        }
+        match flag {
+            "*" if success && self.expected().is_none() => Outcome::Pushed,
+            " " if success && self.expected().is_some() => Outcome::Pushed,
+            "=" if success => Outcome::Current,
+            "!" if !success && summary.starts_with("[remote rejected]") => {
+                Outcome::Rejected("GitHub refused the update. Check repository rules and workflow permissions.")
+            }
+            "!" if !success && summary.starts_with("[rejected]") => {
+                Outcome::Rejected("Git refused the update. Check the remote branch and expected commit.")
+            }
+            _ => Outcome::Unconfirmed,
+        }
+    }
+
+    async fn send(&self, git: &mut Command, url: &str) -> Outcome {
+        match command_output(self.update(git, url), Duration::from_secs(60)).await {
+            Ok((success, report)) => self.result(success, &report),
+            Err(_) => Outcome::Unconfirmed,
+        }
+    }
+
+    pub(super) async fn publish(&self) -> Outcome {
+        self.send(&mut self.transport(), &self.url()).await
     }
 }
 

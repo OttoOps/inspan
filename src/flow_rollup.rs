@@ -1731,7 +1731,7 @@ mod tests {
         let mut ask = card("x1", "exception", None, None);
         ask.exception = Some(
             serde_json::from_value(json!({
-                "thread": "t1", "request": "one", "expiresAt": NOW,
+                "thread": "worker", "ticket": "t1", "request": "one", "expiresAt": NOW,
                 "scope": {"kind":"process", "action":"Run early", "target":"Staging", "reason":"Window closing"}
             }))
             .unwrap(),

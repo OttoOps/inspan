@@ -65,7 +65,7 @@ export function cardKey(card: Pick<PlacedCard, "id" | "at" | "ticket" | "handle"
 }
 
 export function cardThread(card: Pick<PlacedCard, "ticket" | "exception">): string | null {
-  return card.exception?.thread ?? card.ticket;
+  return card.exception?.ticket ?? card.exception?.thread ?? card.ticket;
 }
 
 export function heldThread(card: PlacedCard): string | null {
@@ -367,7 +367,7 @@ export interface VoiceText {
 export type ExceptionChoice = "approve" | "deny" | "push";
 export interface ExceptionResult {
   request: string;
-  status: "approved" | "denied" | "pushed" | "stopped" | "unconfirmed";
+  status: "approved" | "denied" | "pushed" | "unchanged" | "rejected" | "stopped" | "unconfirmed";
   detail?: string | null;
 }
 

@@ -72,7 +72,7 @@ impl Repo {
     }
 
     async fn push(&self, plan: &Plan) -> bool {
-        read(plan.update(&mut Self::transport(plan), self.url())).await.is_ok()
+        plan.send(&mut Self::transport(plan), self.url()).await == Outcome::Pushed
     }
 
     async fn next(&mut self) {
@@ -104,6 +104,38 @@ async fn creates_and_fast_forwards_only_the_pinned_branch_from_an_isolated_repo(
         git(r.remote.path(), &["for-each-ref", "--format=%(refname)"]).await,
         "refs/heads/ci/board\nrefs/heads/trunk"
     );
+}
+
+#[tokio::test]
+async fn distinguish_an_update_from_an_already_current_or_rejected_branch() {
+    let mut r = Repo::new().await;
+    for _ in 0..2 {
+        let plan = r.plan().await;
+        assert!(r.push(&plan).await);
+        assert_eq!(plan.send(&mut Repo::transport(&plan), r.url()).await, Outcome::Current);
+        assert_eq!(r.tip().await, r.spec.head);
+        r.next().await;
+    }
+    let plan = r.plan().await;
+    git(r.remote.path(), &["update-ref", &r.spec.reference(), &r.base]).await;
+    assert!(matches!(plan.send(&mut Repo::transport(&plan), r.url()).await, Outcome::Rejected(_)));
+    let row = format!("{}:{}", r.spec.head, r.spec.reference());
+    let refused = plan.result(false, &format!("!\t{row}\t[remote rejected] (server details)"));
+    assert!(matches!(refused, Outcome::Rejected(_)));
+    assert!(!refused.detail().unwrap().contains("server details"));
+    let ff = format!(" \t{row}\tbefore..after");
+    assert_eq!(plan.result(true, &ff), Outcome::Pushed);
+    assert_eq!(plan.result(false, &ff), Outcome::Unconfirmed);
+    assert_eq!(plan.result(true, &format!("*\t{row}\t[new branch]")), Outcome::Unconfirmed);
+    assert_eq!(plan.result(false, &format!("=\t{row}\t[up to date]")), Outcome::Unconfirmed);
+    assert_eq!(plan.result(false, &format!("!\t{row}\t[remote failure]")), Outcome::Unconfirmed);
+    assert_eq!(plan.result(true, &format!("!\t{row}\t[rejected]")), Outcome::Unconfirmed);
+    assert_eq!(plan.result(true, &format!("!\t{row}\t[remote rejected]")), Outcome::Unconfirmed);
+    assert_eq!(plan.result(true, ""), Outcome::Unconfirmed);
+    assert_eq!(plan.result(true, &ff.replace("ci/board", "ci/other")), Outcome::Unconfirmed);
+    assert_eq!(plan.result(true, &format!("{ff}\n{ff}")), Outcome::Unconfirmed);
+    let another = ff.replace("ci/board", "ci/other");
+    assert_eq!(plan.result(true, &format!("{ff}\n{another}")), Outcome::Unconfirmed);
 }
 
 #[tokio::test]
@@ -139,6 +171,14 @@ async fn protects_a_nonstandard_default_branch_and_refuses_rewinds() {
     std::mem::swap(&mut r.spec.before, &mut r.spec.head);
     git(root, &["update-ref", &r.spec.reference(), &r.base]).await;
     assert!(r.spec.prepare_from(root).await.is_err());
+}
+
+#[tokio::test]
+async fn shallow_history_explains_how_to_finish_review() {
+    let r = Repo::new().await;
+    std::fs::write(r.source.path().join(".git/shallow"), format!("{}\n", r.base)).unwrap();
+    let error = r.spec.prepare_from(r.source.path()).await.err().unwrap().to_string();
+    assert!(error.contains("git fetch --unshallow"), "{error}");
 }
 
 #[tokio::test]
@@ -226,18 +266,19 @@ async fn only_one_decision_can_start_a_push_and_a_crash_cannot_rearm_it() {
     let req = ExceptionCard {
         request: "push".into(),
         thread: "thread".into(),
+        ticket: None,
         project: Some("proj".into()),
         expires_at: end.into(),
         scope: ExceptionScope::GithubPush(r.spec.clone()),
         review: Some(plan.review),
     };
     let item = WaitingItem { id: String::new(), text: req.scope.question(), from: None, link: None, at: start.into() };
-    store.open_exception(&req, item.clone()).unwrap();
+    store.open_exception(req.clone(), item.clone()).unwrap();
     let seq = store.waiting_data(BOARD, false).unwrap()[0].3;
     assert!(store.resolve_exception(seq, &req, Outcome::Approved, start, session).is_err());
     assert!(store.resolve_exception(seq, &req, Outcome::Pushing, start, None).is_err());
     assert!(store.resolve_exception(seq, &req, Outcome::Pushing, start, session).unwrap().is_none());
-    assert!(store.open_exception(&req, item).unwrap_err().to_string().contains("in progress"));
+    assert!(store.open_exception(req.clone(), item).unwrap_err().to_string().contains("in progress"));
     assert!(store.check_push(seq, &req, start).is_ok());
     assert!(store.resolve_exception(seq, &req, Outcome::Pushing, start, session).is_err());
     assert!(store.outbox_all().unwrap().is_empty());

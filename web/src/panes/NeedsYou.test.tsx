@@ -223,6 +223,7 @@ describe("Needs you pane", () => {
     expect(modal.getByText("Base").nextElementSibling).toHaveTextContent("b".repeat(40));
     expect(modal.getByText("Push").nextElementSibling).toHaveTextContent("a".repeat(40));
     expect(modal.getByText("2 commits, 1 file in the final diff")).toBeVisible();
+    expect(modal.getByText(/Git locks only the branch tip/)).toHaveTextContent("See Activity for the result.");
   });
 
   it.each(["expired", "missing review"] as const)("keeps denial available on a push with %s", async (why) => {
@@ -236,6 +237,24 @@ describe("Needs you pane", () => {
     expect(modal.getByRole("status")).toHaveTextContent(why === "expired" ? "expired" : "review is missing");
     await user.click(modal.getByRole("button", { name: "Deny" }));
     expect(api.decideException).toHaveBeenCalledExactlyOnceWith(item, "deny");
+  });
+
+  it.each([
+    ["unchanged", "Inspan made no update."],
+    ["rejected", "Push rejected. Check repository rules."],
+    ["stopped", "Push stopped before sending. Check repository rules."],
+  ] as const)("explains a push that finished as %s without offering a retry", async (status, message) => {
+    const item = githubPush();
+    const decide = vi.fn<BoardApi["decideException"]>(async () => ({ request: "push-1", status, detail: "Check repository rules." }));
+    const { user } = await mount(boardState({ cards: [item] }), { api: { decideException: decide } });
+    await user.click(screen.getByRole("button", { name: "Review exception" }));
+    const modal = within(screen.getByRole("dialog"));
+    const push = modal.getByRole("button", { name: "Push once as @owner" });
+    await user.click(push);
+    await tick(0);
+    expect(modal.getByRole("status")).toHaveTextContent(message);
+    expect(push).toBeDisabled();
+    expect(decide).toHaveBeenCalledExactlyOnceWith(item, "push");
   });
 
   it.each(["lost response", "unconfirmed", "wrong request", "wrong decision"] as const)("does not offer a second push after %s", async (why) => {

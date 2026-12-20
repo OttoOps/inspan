@@ -140,6 +140,7 @@ export function ownState(s: string | undefined): OwnState {
 
 export function workerState(w: TreeWorker, cards: readonly PlacedCard[]): TicketState {
   if (w.done) return "done";
+  if (w.thread && cards.some((c) => !c.resolved && c.exception?.thread === w.thread)) return "need";
   const s = ownState(w.status);
   if (s === "idle" && w.gate && cards.some((c) => c.kind === "gate")) return "need";
   return s;
@@ -334,7 +335,7 @@ export function healthCtx(d: Pick<Dispatch, "attention">, fx: FlowIndex, stallTh
 
 export function liveRow(r: TicketRow): boolean {
   const workers = (r.t.workers ?? []).filter((w) => !w.done);
-  const owner = (c: PlacedCard) => workers.find((w) => !!w.thread && w.thread === c.worker?.thread)?.thread ?? r.t.thread;
+  const owner = (c: PlacedCard) => workers.find((w) => !!w.thread && w.thread === (c.worker?.thread ?? c.exception?.thread))?.thread ?? r.t.thread;
   const owners = new Set(r.open.map(owner));
   return [{ status: r.t.status, thread: r.t.thread }, ...workers].some(({ status, thread }) => {
     const s = ownState(status);

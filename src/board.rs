@@ -1020,7 +1020,7 @@ pub struct CardRef<'a> {
 
 impl Card {
     pub(crate) fn waiting_thread(&self) -> Option<&str> {
-        self.exception.as_ref().map(|e| e.thread.as_str()).or(self.ticket.as_deref())
+        self.exception.as_ref().map(|e| e.ticket.as_deref().unwrap_or(&e.thread)).or(self.ticket.as_deref())
     }
 
     fn home(&self) -> Option<&str> {
@@ -4415,17 +4415,16 @@ impl Wf {
     }
 
     pub(crate) fn links_awaiting_input(&self) -> Result<HashSet<String>> {
-        Ok(self
-            .cards()?
-            .into_iter()
-            .filter_map(|c| {
-                if let Some(req) = c.exception {
-                    return Some(req.thread);
-                }
-                c.snoozed_until?;
-                c.worker.map(|w| w.thread).or(c.ticket)
-            })
-            .collect())
+        let mut held = HashSet::new();
+        for c in self.cards()? {
+            if let Some(req) = c.exception {
+                held.insert(req.thread);
+                held.extend(req.ticket);
+            } else if c.snoozed_until.is_some() {
+                held.extend(c.worker.map(|w| w.thread).or(c.ticket));
+            }
+        }
+        Ok(held)
     }
 
     pub fn feed(&self, limit: usize) -> Result<Vec<Value>> {

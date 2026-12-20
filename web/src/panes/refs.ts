@@ -163,7 +163,7 @@ function ticketRef(ix: RefIndex, t: Ticket): Ref {
 function workerRef(ix: RefIndex, w: TreeWorker): Ref | null {
   const t = ix.owner.get(w);
   if (!t) return null;
-  const cards = ix.allCards.filter((c) => c.ticket && c.ticket === t.thread);
+  const cards = ix.allCards.filter((c) => t.thread && cardThread(c) === t.thread);
   const mk = ix.settled.has(t) ? "done" : workerState(w, cards);
   return { kind: "worker", w, t, mk, word: WORDS[mk], label: w.label ?? "", link: safeUrl(w.link) };
 }

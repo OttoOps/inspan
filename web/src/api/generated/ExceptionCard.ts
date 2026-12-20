@@ -2,4 +2,4 @@
 import type { ExceptionScope } from "./ExceptionScope";
 import type { PushReview } from "./PushReview";
 
-export type ExceptionCard = { request: string, thread: string, project: string | null, expiresAt: string, scope: ExceptionScope, review?: PushReview | null, };
+export type ExceptionCard = { request: string, thread: string, ticket?: string | null, project: string | null, expiresAt: string, scope: ExceptionScope, review?: PushReview | null, };

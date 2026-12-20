@@ -100,6 +100,9 @@ workflow changes in the requesting thread so the owner can review them.
 Use the owner's known GitHub login, the project's single GitHub origin,
 the local branch name and full commit ids. Use `before: "new"` only for
 a branch known to be absent. A failed lookup leaves its state unknown.
+Use a full checkout and a working branch. The service checks the remote
+default before pushing. Only a repository rule can enforce that restriction
+if the default changes during the push.
 
 ```js
 async () => wf.exception({
@@ -112,8 +115,9 @@ async () => wf.exception({
 
 The owner's click runs this specific push. An agent never pairs a browser,
 switches login or changes the App permissions. For this request
-`wf.exception.take({request})` only reports status. On `pushed`, verify
-the remote tip and resume the normal PR procedure. On `stopped`, report
+`wf.exception.take({request})` only reports status. On `pushed` or `unchanged`,
+verify the remote tip and resume the normal PR procedure. `unchanged`
+means the branch was already current. On `stopped` or `rejected`, report
 the reason in `detail` and address it before a new decision. On `unconfirmed`,
 check the remote before reporting the outcome. Never replay a push.
 If the request is obsolete, withdraw it with

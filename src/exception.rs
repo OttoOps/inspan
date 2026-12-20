@@ -24,6 +24,8 @@ pub enum ExceptionScope {
 pub struct ExceptionCard {
     pub request: String,
     pub thread: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ticket: Option<String>,
     pub project: Option<String>,
     pub expires_at: String,
     pub scope: ExceptionScope,
@@ -60,11 +62,13 @@ impl Decision {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Outcome {
     Approved,
     Pushing,
     Pushed,
+    Current,
+    Rejected(&'static str),
     Stopped(&'static str),
     Unconfirmed,
     Denied,
@@ -79,6 +83,8 @@ impl Outcome {
             Self::Approved => "approved",
             Self::Pushing => "pushing",
             Self::Pushed => "pushed",
+            Self::Current => "unchanged",
+            Self::Rejected(_) => "rejected",
             Self::Stopped(_) => "stopped",
             Self::Unconfirmed => "unconfirmed",
             Self::Denied => "denied",
@@ -92,6 +98,8 @@ impl Outcome {
             Self::Approved => "Approved for one attempt",
             Self::Pushing => "GitHub push in progress",
             Self::Pushed => "GitHub push confirmed",
+            Self::Current => "The branch already pointed to the reviewed commit. Inspan made no update",
+            Self::Rejected(_) => "GitHub push rejected",
             Self::Stopped(_) => "GitHub push stopped before sending",
             Self::Unconfirmed => "GitHub push unconfirmed. Check the remote before doing anything else",
             Self::Denied => "Exception denied",
@@ -102,7 +110,23 @@ impl Outcome {
     }
 
     pub(crate) fn detail(self) -> Option<&'static str> {
-        if let Self::Stopped(why) = self { Some(why) } else { None }
+        match self {
+            Self::Stopped(why) | Self::Rejected(why) => Some(why),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn finishes_push(self) -> bool {
+        matches!(self, Self::Pushed | Self::Current | Self::Stopped(_) | Self::Rejected(_) | Self::Unconfirmed)
+    }
+
+    pub(crate) fn activity(self, card: &ExceptionCard) -> Option<String> {
+        let ExceptionScope::GithubPush(p) = &card.scope else { return None };
+        if self != Self::Pushing && !self.finishes_push() {
+            return None;
+        }
+        let detail = self.detail().map(|s| format!(" {s}")).unwrap_or_default();
+        Some(format!("{}. {} branch {} at {} as @{}.{}", self.note(), p.repo, p.branch, p.head, p.login, detail))
     }
 
     pub(crate) fn message(self, card: &ExceptionCard) -> String {
@@ -111,16 +135,9 @@ impl Outcome {
             format!(
                 "The owner approved exception {id} for one attempt. Before acting, call wf.exception.take({{request: \"{id}\"}}) within one hour. Only a granted result authorizes the exact scope returned. Recheck the target and stop if anything changed. This does not grant credentials or change any other rule."
             )
-        } else if matches!(self, Self::Pushed | Self::Stopped(_) | Self::Unconfirmed)
-            && let ExceptionScope::GithubPush(p) = &card.scope
-        {
-            let reason = self.detail().map(|s| format!(" {s}")).unwrap_or_default();
+        } else if let Some(activity) = self.activity(card) {
             format!(
-                "Exception {id}. {}.{reason} Target {} branch {} at {}. The owner made this decision on the board. Check the remote tip, report the result and resume normal work. Do not repeat the push or switch accounts.",
-                self.note(),
-                p.repo,
-                p.branch,
-                p.head
+                "Exception {id}. {activity} The owner made this decision on the board. Check the remote tip, report the result and resume normal work. Do not repeat the push or switch accounts."
             )
         } else {
             format!(
@@ -226,12 +243,13 @@ impl Wf {
         let request = ExceptionCard {
             request: crate::pairing::generate_token(),
             thread: me.into(),
+            ticket: None,
             project: th.project_id,
             expires_at: iso(plus_minutes(now, 24.0 * 60.0)),
             scope,
             review,
         };
-        self.store.open_exception(&request, item)
+        self.store.open_exception(request, item)
     }
 
     pub(crate) async fn take_exception(&self, me: &str, id: RequestId) -> Result<Value> {
@@ -273,8 +291,14 @@ impl Wf {
             (Choice::Approve, ExceptionScope::Process { .. }) => Outcome::Approved,
             (Choice::Deny, _) => Outcome::Denied,
             (Choice::Push, ExceptionScope::GithubPush(p)) => {
-                let plan = p.prepare(self, request.project.as_deref()).await?;
-                ensure!(request.review.as_ref() == Some(&plan.review), "the local review changed. Request a new card");
+                let plan = match p.prepare(self, request.project.as_deref()).await {
+                    Ok(plan) if request.review.as_ref() == Some(&plan.review) => Ok(plan),
+                    Ok(_) => Err("The local review changed. Request a new card."),
+                    Err(e) => match e.downcast::<push::Changed>() {
+                        Ok(changed) => Err(changed.0),
+                        Err(other) => return Err(other),
+                    },
+                };
                 let seq = card.seq;
                 return self
                     .detached("one-time push", move |me| async move { me.push_once(seq, request, plan, session).await })
@@ -287,48 +311,56 @@ impl Wf {
         self.changed();
         self.kick_watcher();
         let mut result = json!({"card":id,"status":outcome.status(),"request":a.request});
-        if let Some(handle) = handle {
-            result["wake"] = self.deliver_queued(&request.thread, &handle).await?;
-        }
+        self.wake_requester(&request, handle, &mut result).await;
         Ok(result)
+    }
+
+    async fn wake_requester(&self, request: &ExceptionCard, handle: Option<String>, result: &mut Value) {
+        if let Some(handle) = handle {
+            result["wake"] = self.deliver_queued(&request.thread, &handle).await.unwrap_or_else(|_| {
+                json!({"handle":handle, "delivery":"queued", "detail":"Decision saved. Check delivery in the requesting thread."})
+            });
+        }
     }
 
     async fn push_once(
         &self,
         seq: i64,
         request: ExceptionCard,
-        plan: push::Plan,
+        plan: Result<push::Plan, &'static str>,
         session: Option<i64>,
     ) -> Result<Value> {
         self.store.resolve_exception(seq, &request, Outcome::Pushing, &self.now(), session)?;
+        self.changed();
         let check = async {
-            plan.preflight().await?;
+            let plan = plan?;
+            plan.check_login().await?;
             let th =
                 self.requester(&request.thread).await.map_err(|_| "The requesting thread is no longer available.")?;
             if th.project_id != request.project {
                 return Err("The requesting thread changed projects.");
             }
-            plan.recheck(self, request.project.as_deref())
-                .await
-                .map_err(|_| "Could not confirm the reviewed checkout, branch and push target.")?;
+            plan.recheck(self, request.project.as_deref()).await?;
             self.store
                 .check_push(seq, &request, &self.now())
-                .map_err(|_| "The request or its approval is no longer valid.")
+                .map_err(|_| "The request or its approval is no longer valid.")?;
+            Ok(plan)
         }
         .await;
         let outcome = match check {
             Err(why) => Outcome::Stopped(why),
-            Ok(()) if plan.publish().await => Outcome::Pushed,
-            Ok(()) => Outcome::Unconfirmed,
+            Ok(plan) => plan.publish().await,
         };
         let _g = self.lock.lock().await;
-        let handle = self.store.resolve_exception(seq, &request, outcome, &self.now(), session)?;
+        let saved = self.store.resolve_exception(seq, &request, outcome, &self.now(), session);
         self.changed();
         self.kick_watcher();
+        let Ok(handle) = saved else {
+            tracing::warn!("could not record the GitHub push result, check the remote");
+            return Ok(json!({"request":request.request,"status":"unconfirmed"}));
+        };
         let mut result = json!({"request":request.request,"status":outcome.status(),"detail":outcome.detail()});
-        if let Some(handle) = handle {
-            result["wake"] = self.deliver_queued(&request.thread, &handle).await?;
-        }
+        self.wake_requester(&request, handle, &mut result).await;
         Ok(result)
     }
 

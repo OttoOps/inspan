@@ -50,8 +50,12 @@ It checks the T3 project and GitHub origin and uses a temporary bare
 repository with the project's objects. It uses a fixed HTTPS GitHub URL,
 no redirects, no project hooks or credential helpers, and GitHub CLI's
 credential helper for the named account. Inspan checks ancestry and an
-explicit lease on one ref. Neither a credential nor a Git command is
-returned to the requesting thread.
+explicit lease on one ref. It refuses the default branch advertised
+before the push. A lease protects the branch tip only. To enforce this
+restriction even when an administrator changes the default between the
+check and the write, require pull requests on the default branch in the
+repository, including for the approving account. Neither a credential
+nor a Git command is returned to the requesting thread.
 
 ## Board settings
 

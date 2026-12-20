@@ -2852,7 +2852,8 @@ The response contains `status: "pending"`, `card`, `request` and
 `expiresAt`. An identical request returns the same card. Each thread can
 have one pending request, for up to 24 hours. Withdraw it with
 `wf.exception.cancel({request})` if the target changes. The watcher
-holds idle nudges while a thread waits.
+holds idle nudges while a thread waits. If a worker asks, the ticket
+shows that it needs you. Only that worker receives and claims the decision.
 
 **Approve once** wakes the requesting thread. It has one hour to call
 `wf.exception.take({request})`. Only `granted` carries the approved
@@ -2878,27 +2879,41 @@ The thread supplies the full local commit id and the expected remote tip.
 For a new branch use `before: "new"`. The service checks the local branch
 in the thread's T3 project, requires a single matching origin push URL
 and calculates the commit range. For creation it uses the merge base
-with the locally tracked `origin/HEAD`. Keep that ref up to date.
+with the locally tracked `origin/HEAD`. Keep that ref up to date. Review
+requires complete history. In a shallow checkout run `git fetch --unshallow`
+before requesting a push.
 
 Review the account, branch, full commit ids and the commits in the thread.
 The file count describes the final diff. The workflow warning covers
 intermediate commits too. A branch workflow can run before PR review.
 **Push once** asks the service to perform this push immediately with
-the named, active GitHub CLI login on the host. It refuses the remote
-default branch, branch rewrites, a changed target or an account mismatch.
-Only new branches and fast-forwards are supported. The
+the named, active GitHub CLI login on the host. Only new branches and
+fast-forwards are supported. The service stops on a changed target or an
+account mismatch. It checks the remote default branch just before pushing
+and refuses that branch. Git pins the destination commit. An administrator
+can still change which branch is the default after the check. Keep a
+repository rule requiring PRs on the default branch. The
 [GitHub App rules](github-app.md#git-credential-helper) still govern
 the agent's own commands.
 
 The decision goes to the original thread. If delivery fails, the watcher
 retries that notification only while the thread still has the same
 workflow. A replacement thread needs its own request.
-For pushes, `wf.exception.take({request})`
-only reads status. `pushing` means the attempt has started. `pushed`
-means Git confirmed success. `stopped` means the checks prevented a
-write. Its `detail` field explains what to correct. For `unconfirmed`,
-inspect the remote before doing anything
-else. The service never retries a push, including after a restart.
+Check **Activity** for the start and outcome of a push, even after a
+reload. For pushes, `wf.exception.take({request})` only reads status.
+
+| Status | What happened |
+| --- | --- |
+| `pushing` | The service started the attempt. Wait for the outcome. |
+| `pushed` | Git confirmed that this push updated the branch. |
+| `unchanged` | The branch already pointed to the reviewed commit. Inspan made no update. |
+| `stopped` | A check stopped the push before sending. Read `detail` for the reason. |
+| `rejected` | Git or GitHub refused the update. Read `detail` and check the remote. |
+| `unconfirmed` | The outcome is unknown. Check the remote before continuing. |
+
+The service never retries a push, including after a restart. If it cannot
+save the outcome, the watcher marks the attempt unconfirmed after five
+minutes once storage is available again.
 **Deny** closes either type of request and tells the thread to continue
 within the normal rules.
 

@@ -1195,16 +1195,18 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
         throw error;
       }
       if (result?.request !== card.exception.request || result.status === "unconfirmed") return uncertain();
-      const expected = { approved: "approve", denied: "deny", pushed: "push", stopped: "push" };
+      const expected = { approved: "approve", denied: "deny", pushed: "push", unchanged: "push", rejected: "push", stopped: "push" };
       if (expected[result.status] !== decision) return uncertain();
       const messages = {
         approved: "Approved once.",
         denied: "Exception denied.",
         pushed: "GitHub push confirmed.",
+        unchanged: "The branch already pointed to the reviewed commit. Inspan made no update.",
+        rejected: `Push rejected. ${result.detail ?? "Check the remote branch and repository rules."}`,
         stopped: `Push stopped before sending. ${result.detail ?? "Check the branch and login."}`,
       };
       const message = messages[result.status];
-      notify(result.status === "stopped" ? "fail" : "done", message);
+      notify(result.status === "stopped" || result.status === "rejected" ? "fail" : "done", message);
       return message;
     },
     answerCard: (card, text, confirm) =>
