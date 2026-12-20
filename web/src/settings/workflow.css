@@ -8,21 +8,7 @@
 .wf-box > .wf-msg:not(:empty) { padding-bottom: var(--sp-md); }
 .wf-sec { border-top: 1px solid var(--border); min-width: 0; }
 .wf-sec:last-of-type { border-bottom: 1px solid var(--border); }
-.wf-fold > summary {
-  display: grid; grid-template-columns: minmax(0, 1fr) fit-content(38%) auto; align-items: center;
-  column-gap: var(--sp-md); padding: var(--sp-lg) var(--sp-xs); list-style: none; cursor: pointer;
-}
-.wf-fold > summary::-webkit-details-marker { display: none; }
-.wf-fold > summary:hover { background: var(--surface-hover); }
-.wf-fold > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
-.wf-fold > summary > .ico { color: var(--fg-2); transform: rotate(-90deg); }
-.wf-fold[open] > summary > .ico { transform: none; color: var(--accent); }
-.wf-heading { display: grid; gap: 3px; min-width: 0; }
-.wf-heading [role="heading"] { font-size: 15px; font-weight: 600; line-height: 21px; justify-self: start; }
-.wf-fold[open] > summary [role="heading"] { color: var(--accent); }
-.wf-curs { display: grid; gap: 2px; justify-items: end; min-width: 0; text-align: right; }
 .wf-cur { font-size: 13px; line-height: 18px; color: var(--fg-2); overflow-wrap: anywhere; }
-.wf-curs .wf-cur { color: var(--fg); }
 .wf-editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-sm); padding: 0 var(--sp-xs) var(--sp-xl); }
 .wf-editor .conf-details > p { margin-top: var(--sp-sm); }
 .wf-resolution pre {
@@ -30,9 +16,6 @@
   font: 12px/18px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere;
 }
 @container (max-width: 539px) {
-  .wf-fold > summary { grid-template-columns: minmax(0, 1fr) auto; row-gap: var(--sp-xs); padding: var(--sp-md) 0; }
-  .wf-curs { display: flex; flex-wrap: wrap; gap: 2px var(--sp-sm); grid-column: 1; text-align: left; }
-  .wf-fold > summary > .ico { grid-column: 2; grid-row: 1 / span 2; }
   .wf-editor { padding-inline: 0; }
   .wf-intro { flex-wrap: wrap; padding-bottom: var(--sp-xs); gap: var(--sp-xs); }
   .wf-intro .linkish { min-height: 36px; margin-left: 0; }

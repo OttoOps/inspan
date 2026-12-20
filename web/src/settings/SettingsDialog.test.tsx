@@ -825,6 +825,35 @@ describe("SettingsDialog pools", () => {
     providers: [{ id: "codex-a", driver: "codex", models: [{ id: "gpt-5", efforts: ["low", "high"] }] }],
   }));
 
+  it("opens the right pool for a search result and keeps a reserve draft on return", async () => {
+    const user = userEvent.setup();
+    const file = { pools: { fast: pools.fast, spare: pools.fast } };
+    const settingsPools = vi.fn(async () => ({ pools: [{ pool: "fast", members: [{ instanceId: "codex-a", state: "ready" }] }] }));
+    const { saveSettings, store } = renderDialog({ settings: vi.fn(async () => view(file)), models, settingsPools });
+    await act(() => store.refreshModels());
+    await openDialog(user);
+    await loaded();
+    const search = screen.getByRole("combobox", { name: "Search settings" });
+    await user.type(search, "spare reserve");
+    await user.click(screen.getByRole("option", { name: /Reserve.*spare · Member 1/ }));
+    const fast = screen.getByRole("region", { name: "fast" });
+    const spare = () => screen.getByRole("region", { name: "spare" });
+    await within(fast).findByText("1 of 1 ready");
+    expect(fast.querySelector("details")).not.toHaveAttribute("open");
+    expect(spare().querySelector("details")).toHaveAttribute("open");
+    expect(within(spare()).getByLabelText("Reserve")).toHaveFocus();
+    await user.keyboard("18");
+    await user.click(screen.getByRole("tab", { name: "Board" }));
+    await user.click(screen.getByRole("tab", { name: "Pools" }));
+    expect(within(spare()).getByLabelText("Reserve")).toHaveValue(18);
+    expect(spare().querySelector("details")).toHaveAttribute("open");
+    await user.click(screen.getByRole("button", { name: "New pool" }));
+    expect(screen.getByLabelText("New pool name")).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Instance reserves" }));
+    expect(screen.getByRole("heading", { name: "Instance reserves" })).toHaveFocus();
+    expect(saveSettings).not.toHaveBeenCalled();
+  });
+
   it("renames a pool and sends the rename with the save", async () => {
     const user = userEvent.setup();
     const settings = vi.fn(async () => view({ pools }));
@@ -833,7 +862,7 @@ describe("SettingsDialog pools", () => {
     await openDialog(user);
     await loaded();
     await user.click(screen.getByRole("tab", { name: "Pools" }));
-    expect(screen.getByRole("heading", { name: "fast" })).toBeInTheDocument();
+    await user.click(screen.getByRole("heading", { name: "fast" }));
     await user.click(screen.getByRole("button", { name: "Rename pool fast" }));
     const name = screen.getByRole("textbox", { name: "New name for pool fast" });
     expect(name).toHaveFocus();

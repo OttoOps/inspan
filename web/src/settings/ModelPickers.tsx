@@ -284,6 +284,6 @@ function PickerSection({ slot, data, revealOverrides, focus, opened, held, keep,
 
 const PURPOSE: Record<ModelSlot, string> = {
   ticket: "Coordinates work on a new ticket.",
-  worker: "Works on a ticket’s pull requests.",
+  worker: "Works on pull requests. Project and repository overrides still apply.",
   ask: "Answers new questions that start a thread.",
 };
