@@ -1732,8 +1732,8 @@ async fn a_recovered_gpu_prevents_an_automatic_downgrade_during_repair() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn retrying_a_repair_on_ada_reuses_cuda_but_cannot_keep_active_nvfp4() {
-    for installed in [true, false] {
+async fn reusing_cuda_on_ada_or_cpu_cannot_keep_active_nvfp4() {
+    for (device, installed) in [("auto", true), ("auto", false), ("cpu", true), ("cpu", false)] {
         let f = Fixture::quanted(Config::default()).await;
         on_blackwell(&f);
         assert_eq!(f.install("duo").await.stage, JobStage::Done);
@@ -1742,11 +1742,15 @@ async fn retrying_a_repair_on_ada_reuses_cuda_but_cannot_keep_active_nvfp4() {
         }
         let runtimes = f.runtimes();
         assert_eq!(f.record()["active"], "duo");
-        f.host.set(|p| p.compute = Some((8, 9)));
-        *f.host.gpus.lock().unwrap() = Some(vec![gpu(0, (8, 9))]);
+        if device == "cpu" {
+            set_device(&f, device).await;
+        } else {
+            f.host.set(|p| p.compute = Some((8, 9)));
+            *f.host.gpus.lock().unwrap() = Some(vec![gpu(0, (8, 9))]);
+        }
         assert_eq!(f.install("small").await.stage, JobStage::Done);
         assert_eq!(f.runtimes(), runtimes);
-        assert_eq!(f.record()["active"], "small", "already installed: {installed}");
+        assert_eq!(f.record()["active"], "small", "device: {device}, already installed: {installed}");
         assert_eq!(f.manager.installed().unwrap().flavor, Flavor::Cuda12);
     }
 }
@@ -1781,6 +1785,41 @@ async fn cpu_repair_refuses_a_replacement_that_exceeds_the_worker_limit() {
     assert_eq!(f.install("small").await.stage, JobStage::Done);
     assert_eq!(f.record()["active"], "small");
     assert_eq!(f.manager.installed().unwrap().flavor, Flavor::Cpu);
+    *f.host.worker_limit.lock().unwrap() = None;
+    let fetched = f.downloads();
+    assert_eq!(f.install("large").await.stage, JobStage::Done);
+    assert_eq!(f.downloads(), fetched);
+    assert_eq!(std::fs::read(f.large_file()).unwrap(), f.large);
+    assert!(!f.cached(&f.large).exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn publishing_a_late_copy_retires_only_the_unchanged_download() {
+    for replaced in [false, true] {
+        let f = mixed_gpus("1").await;
+        assert_eq!(f.install("small").await.stage, JobStage::Done);
+        f.release.mode("/large.gguf", Mode::CopyOnRequest(f.large_file()));
+        f.manager.install("large", None).await.unwrap();
+        let (started, finish) = f.host.hold_gpus();
+        tokio::time::timeout(std::time::Duration::from_secs(5), started).await.unwrap().unwrap();
+        let cached = f.cached(&f.large);
+        assert_eq!(std::fs::read(&cached).unwrap(), f.large);
+        let other = vec![42; f.large.len()];
+        if replaced {
+            std::fs::remove_file(&cached).unwrap();
+            std::fs::write(&cached, &other).unwrap();
+        }
+        finish.send(()).unwrap();
+        let job = f.manager.wait().await.unwrap();
+        assert_eq!(job.stage, JobStage::Done, "{job:?}");
+        assert_eq!(std::fs::read(f.large_file()).unwrap(), f.large);
+        if replaced {
+            assert_eq!(std::fs::read(cached).unwrap(), other);
+        } else {
+            assert!(!cached.exists());
+        }
+    }
 }
 
 #[cfg(unix)]
