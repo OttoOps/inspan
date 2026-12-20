@@ -95,6 +95,7 @@ export function DoneToasts({ onActivity }: { onActivity?: () => void }) {
     const bind = () => {
       watch.disconnect();
       for (const b of document.querySelectorAll<HTMLElement>(BARS)) watch.observe(b);
+      if (dock.current) watch.observe(dock.current);
       for (const t of dock.current?.children ?? []) watch.observe(t);
       place();
     };
