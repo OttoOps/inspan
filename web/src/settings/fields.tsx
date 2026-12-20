@@ -92,7 +92,7 @@ function Shell({ m, f, ids, help, group, onReset, children }: ShellProps) {
       ) : null}
       {f.more && (
         <details className="conf-details">
-          <summary>{f.more.label}</summary>
+          <summary data-help-for={f.key}>{f.more.label}</summary>
           <p className="meta">{f.more.text}</p>
         </details>
       )}

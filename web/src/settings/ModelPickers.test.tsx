@@ -312,6 +312,40 @@ describe("launch overrides", () => {
     expect(screen.getByText("Invalid project choice")).toBeVisible();
   });
 
+  it("flags an unavailable profile choice even when the default is valid", async () => {
+    const user = userEvent.setup();
+    const profiles = [{ name: "docs", source: "user", choice: choice({ error: "Profile model unavailable" }) }];
+    const project = { ...entry, worker: { ...entry.worker, profiles } };
+    await setup({}, {}, models({ launchOverrides: { targets: [project], problems: [] } }));
+    const summary = screen.getByText("Repository and project overrides").closest("summary")!;
+    expect(summary).toHaveTextContent("Needs attention");
+    await user.click(summary);
+    const row = screen.getByRole("button", { name: /widgets · p2/ });
+    expect(row).toHaveTextContent("Needs attention");
+    await user.click(row);
+    expect(screen.getByText(/Profile model unavailable/)).toBeVisible();
+  });
+
+  it("keeps invalid drafts visible at both levels until the choice is complete", async () => {
+    const user = userEvent.setup();
+    await setup({}, {}, view);
+    await expand(user);
+    await user.selectOptions(ticket().getByLabelText("Instance"), "codex-1");
+    const summary = screen.getByText("Repository and project overrides").closest("summary")!;
+    const row = screen.getByRole("button", { name: /widgets · p2/ });
+    await user.click(row);
+    expect(row).toHaveTextContent("Needs attention");
+    expect(screen.getByRole("button", { name: /^acme\/widgets/ })).not.toHaveTextContent("Needs attention");
+    await user.click(summary);
+    expect(summary).toHaveTextContent("Needs attention");
+    await user.click(summary);
+    await user.click(row);
+    await user.selectOptions(ticket().getByLabelText("Effort"), "medium");
+    expect(row).not.toHaveTextContent("Needs attention");
+    expect(summary).not.toHaveTextContent("Needs attention");
+    expect(summary).toHaveTextContent("Unsaved");
+  });
+
   it("opens the matching override from a global picker without losing the global draft", async () => {
     const user = userEvent.setup();
     const other = target("project", "p3", { label: "Sandbox", worker: role(choice(), checked) });

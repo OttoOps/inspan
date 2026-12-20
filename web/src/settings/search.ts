@@ -56,7 +56,7 @@ const ALIASES: Record<string, string> = {
   "board.runtimeMode": "permissions approval access",
   "board.remote.mode": "remote access pairing tailscale permissions devices",
   "board.remote.settingsUsers": "admin permissions allow owner",
-  "link.down": "workflow links idle nudge stop mute disable turn off nudges snooze",
+  "link.down": "workflow links idle nudge interval nudges",
   "link.miss": "workflow links escalate",
   "link.stall": "workflow links stall",
   "board.undoSecs": "delay dismiss reply",
@@ -97,8 +97,12 @@ export function destinations(fields: readonly SectionField[], features: SearchFe
   for (const { sec, spec, key, group } of fields) {
     if (!spec) continue;
     const options = spec.kind === "select" ? spec.options.flat() : spec.kind === "checks" ? spec.options : [];
-    const keywords = [ALIASES[key], spec.unit, spec.help, spec.more?.label, spec.more?.text, ...options].join(" ");
+    const keywords = [ALIASES[key], spec.unit, spec.help, ...options].join(" ");
     entries.push({ sec, label: spec.label, group, field: key, keywords });
+    if (spec.more) {
+      const { label, text, keywords } = spec.more;
+      entries.push({ sec, label, group, keywords: [keywords, text].join(" "), selector: `[data-help-for="${key}"]` });
+    }
   }
   return entries;
 }
