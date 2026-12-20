@@ -412,6 +412,10 @@ describe("SettingsDialog modes", () => {
     expect(mode).toHaveAccessibleDescription(/reviews actions automatically/);
     await user.selectOptions(mode, "approval-required");
     expect(mode).toHaveAccessibleDescription(/Expect approval requests/);
+    await user.click(screen.getByRole("button", { name: "Choose when Flow launches issues" }));
+    expect(screen.getByRole("radio", { name: "Off" })).toHaveFocus();
+    await user.click(screen.getByRole("tab", { name: "Launches" }));
+    expect(screen.getByLabelText("Launch permissions")).toHaveValue("approval-required");
     expect(saveSettings).not.toHaveBeenCalled();
     expect(screen.getByRole("status")).toHaveTextContent(/Unsaved changes.*Launch permissions/);
     await user.click(screen.getByRole("button", { name: "Save settings" }));

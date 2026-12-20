@@ -13,7 +13,7 @@ import { Icon } from "../layout/icons";
 import { SettingsHome } from "./SettingsHome";
 import { SettingsNav, SettingsSectionMenu } from "./SettingsNav";
 import { SettingsSearch } from "./SettingsSearch";
-import { revealGroup, SectionLinks, SettingsJump } from "./SectionLinks";
+import { revealField, revealGroup, SectionLinks, SettingsJump } from "./SectionLinks";
 import { usePhone } from "./phone";
 import { PANEL_TITLES, THEME_LINKS, type Destination } from "./search";
 import { Items } from "./items";
@@ -231,12 +231,10 @@ export function SettingsDialog() {
     if (req.nav) return void focusNav();
     const root = (req.sec && bodies.current.get(req.sec)) || panels.current;
     if (!root) return;
-    let el = [...root.querySelectorAll<HTMLElement>("[data-conf], [data-uid]")].find((x) =>
+    const field = [...root.querySelectorAll<HTMLElement>("[data-conf], [data-uid]")].find((x) =>
       req.uid !== undefined ? x.dataset.uid === req.uid : x.dataset.conf === req.key,
     );
-    if (el?.classList.contains("conf-choices")) el = el.querySelector("input:checked") ?? el;
-    if (el?.classList.contains("conf-checks")) el = el.querySelector("input") ?? el;
-    if (el) revealGroup(el);
+    const el = field && revealField(field);
     el?.focus();
     if (req.uid && el) {
       if (document.activeElement === el) el.scrollIntoView?.({ block: "center" });

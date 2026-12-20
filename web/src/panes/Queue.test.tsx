@@ -158,7 +158,7 @@ describe("Flow queue pane", () => {
     function Spy() {
       const s = useSettings();
       if (s.open) shown.push(s.section);
-      return null;
+      return <dialog id="settings-dlg" open={s.open}><details><summary>Options</summary></details></dialog>;
     }
     const capped = wait("manual", [at.setting("flow.launch")], { next: "a person launches it from Plan work: flow.launch is off, so nothing starts on its own" });
     const { user } = await mountPane(
@@ -176,9 +176,10 @@ describe("Flow queue pane", () => {
     expect(shown.at(-1)).toBe("flow");
     const late = document.createElement("input");
     late.dataset.uid = "flow|enum|flow.launch";
-    setTimeout(() => document.body.append(late), 2300);
+    const group = document.querySelector<HTMLDetailsElement>("#settings-dlg details")!;
+    setTimeout(() => group.append(late), 2300);
     await waitFor(() => expect(late).toHaveFocus(), { timeout: 4000 });
-    late.remove();
+    expect(group.open).toBe(true);
     expect(document.querySelector('[data-part="capacity"]')).toHaveTextContent("Nothing starts on its own: launch issues from Plan work.");
   });
 
