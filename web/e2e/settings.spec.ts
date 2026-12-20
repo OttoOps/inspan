@@ -848,6 +848,7 @@ test("edits launch defaults by origin and project and updates both badges live",
   async function edit() {
     await page.getByRole("button", { name: "Change the launch model in Settings" }).click();
     await expect(row(/· next/)).toBeHidden();
+    await expect(summary).toContainText("Needs attention");
     await summary.press("Enter");
     await row(/· next/).press("Space");
   }
@@ -943,6 +944,7 @@ test("clears a missing project and retries a stale edit without replacing the dr
   await expect(dlg.getByText("Save ticket", { exact: true })).toHaveCount(0);
   await dlg.getByText("Clear ticket").click();
   await expect(summary).toContainText("2 of 6 configured");
+  await expect(summary).toContainText("Needs attention");
   await dlg.getByRole("button", { name: /· next/ }).click();
   const ticket = dlg.getByRole("group", { name: "Ticket", exact: true });
   await ticket.getByLabel("Effort").selectOption("high");
