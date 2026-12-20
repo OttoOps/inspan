@@ -24,7 +24,11 @@ export function placeSlots(api: DockviewApi, panes: readonly PaneSpec[], slots: 
   const standIns = new Map<string, string>();
   for (const slot of slots) {
     const spec = byId.get(slot.id);
-    if (!spec || api.getPanel(spec.id)) continue;
+    if (!spec) continue;
+    if (api.getPanel(spec.id)) {
+      if (slot.behind && !api.getPanel(slot.behind) && !standIns.has(slot.behind)) standIns.set(slot.behind, spec.id);
+      continue;
+    }
     if (slot.behind) {
       const anchor = api.getPanel(slot.behind) ? slot.behind : standIns.get(slot.behind);
       if (anchor) {

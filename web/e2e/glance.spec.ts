@@ -1323,6 +1323,8 @@ test.describe("every issue and pull request from Glance", () => {
     await pickPreset(page, "Glance");
     await tab(page, "Issues in progress").click();
     await expect.poll(() => listTop(page)).toBe(200);
+    await scrollList(page, 0);
+    await expect.poll(() => listTop(page)).toBe(0);
     await tab(page, "Initiatives").click();
 
     const box = await searchBox(page);
@@ -1330,6 +1332,7 @@ test.describe("every issue and pull request from Glance", () => {
     await away(page);
     await pickPreset(page, "Stacked Dispatch");
     await expect(page.locator(".bench-dock").getByRole("tab")).toHaveCount(0);
+    await expect.poll(() => issues(page).locator(".pane-body").evaluate((el) => el.scrollTop)).toBe(0);
     await expect(ini(page)).toBeVisible();
     await expect(issues(page).locator('[data-group="run-1"]')).toBeVisible();
     await expect(all(page)).toHaveAttribute("aria-pressed", "true");
