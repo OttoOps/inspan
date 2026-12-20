@@ -1985,6 +1985,13 @@ for (const height of [390, 300]) {
     await expect(card(page, "c3")).toBeFocused();
     expect(await body.evaluate((el) => el.scrollTop)).toBe(0);
     expect(await card(page, "c3").boundingBox()).toEqual(first);
+    if (height === 300) return;
+    await page.setViewportSize({ width: 844, height: 300 });
+    const view2 = await body.boundingBox();
+    await expect.poll(async () => (await card(page, "c3").boundingBox())!.y).toBeLessThan(view2!.y + view2!.height - 40);
+    const box2 = await card(page, "c3").boundingBox();
+    await expect.poll(async () => { const d = await page.locator(".done-dock").boundingBox(); return d!.y + d!.height; }).toBeLessThanOrEqual(box2!.y);
+    await expect(page.locator(".nc-toast").first().getByRole("button", { name: "Dismiss this notice" })).toBeInViewport({ ratio: 1 });
   });
 }
 
@@ -2051,6 +2058,41 @@ test("keeps the first new card clear of a late notice whose card emptied the lis
   await expect(card(page, "c1")).toBeVisible();
   await expect(needsPane(page).locator(".nc-clear")).toHaveText("c0 resolved");
   await stillAndClear(page, "c1", answered);
+});
+
+test("keeps the first new card clear of a done notice that showed after its card emptied the list", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "phone");
+  test.setTimeout(45_000);
+  const cards = gateCards(2);
+  const state = { ...boardState(cards.slice(0, 1)), service: { undoSecs: 3 } };
+  await serveBoard(page, state);
+  const push = await liveStream(page, state);
+  const { sent, answered } = await heldReply(page, "c0");
+  await page.goto("./");
+  await card(page, "c0").locator('button[data-opt="1"]').tap();
+  await sent;
+  await push({ ...boardState([]), service: { undoSecs: 3 }, rev: 2 });
+  await expect(page.locator(".all-clear")).toBeVisible({ timeout: 10000 });
+  answered();
+  const toast = page.locator(".nc-toast");
+  await expect(toast).toHaveText(/answered: merge/, { timeout: 8000 });
+  await push({ ...boardState(cards.slice(1)), service: { undoSecs: 3 }, rev: 3 });
+  await expect(needsPane(page).locator(".nc-clear")).toHaveText("c0 resolved");
+  await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
+  const [note, box] = await Promise.all([toast.boundingBox(), card(page, "c1").boundingBox()]);
+  expect(box!.y).toBeGreaterThanOrEqual(note!.y + note!.height);
+});
+
+test("keeps a done notice whole when Search and filters opens on a phone with the line up", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "phone");
+  const { drop } = await answerTop(page);
+  const toast = page.locator(".nc-toast");
+  await expect(toast).toHaveText(/widgets#10 answered: merge/, { timeout: 8000 });
+  await drop();
+  await expect(needsPane(page).locator(".nc-clear")).toHaveText("c0 resolved", { timeout: 10000 });
+  await page.getByRole("button", { name: /^Search and filters/ }).tap();
+  await expect(toast.getByRole("button", { name: "Dismiss this notice" })).toBeInViewport({ ratio: 1 });
+  expect(await page.locator(".done-dock").evaluate((el) => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
 });
 
 test("keeps a done notice whole when a phone turns from landscape to portrait with the line up", async ({ page }, testInfo) => {
