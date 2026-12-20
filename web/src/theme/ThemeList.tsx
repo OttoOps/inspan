@@ -177,7 +177,7 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
     row?.querySelector<HTMLElement>(confirming ? ".tl-keep" : ".tl-delete")?.focus();
   }, [confirming]);
 
-  const entries = themeEntries(skin, stored ?? []);
+  const entries = useMemo(() => themeEntries(skin, stored ?? []), [skin, stored]);
   const pending = useMemo(() => {
     const themes = stored ?? [];
     const out = new Map<string, Palette[]>();
