@@ -7,7 +7,7 @@ use inspan::typesafe::{Client, TypesafeConfig};
 use serde_json::{Value, json};
 
 use crate::common::*;
-use crate::typesafe::{Logs, MARKER, Mock, Reply, key_file, noul_answer, ok, start, status};
+use crate::typesafe::{Logs, MARKER, Mock, Reply, key_file, noul_answer, ok, recorded_calls, start, status};
 
 const ASK: &str = r#"typesafe.ask({ state: "private state text", questions: { private_question: { type: "noul", instructions: "Which tools should t3 order?" } } })"#;
 
@@ -309,12 +309,8 @@ async fn a_call_the_run_leaves_behind_still_finishes_and_counts() {
     let left = ASK.replace("questions:", "timeoutMs: 300, questions:");
     let code = format!(r#"async () => {{ {left}; await mem.get("x"); throw new Error("a sibling failed"); }}"#);
     assert!(err_text(&h.exec(&code).await).contains("a sibling failed"));
-    let started = Instant::now();
-    while h.app.wf.api_usage("typesafe", None).unwrap().calls == 0 && started.elapsed() < Duration::from_secs(5) {
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    let usage = recorded_calls(&h, 1).await;
     assert_eq!(mock.requests(), 1);
-    let usage = h.app.wf.api_usage("typesafe", None).unwrap();
     assert_eq!(usage.outcomes, [("timeout".to_string(), 1)].into());
 }
 
@@ -336,13 +332,6 @@ async fn leave_running(h: &H, timeout_ms: u64) {
     assert_eq!(result(&h.exec(&code).await), 1);
 }
 
-async fn counted(h: &H, n: usize) {
-    let started = Instant::now();
-    while h.app.wf.api_usage("typesafe", None).unwrap().calls < n as u64 && started.elapsed() < Duration::from_secs(5) {
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-}
-
 #[tokio::test]
 async fn asks_left_running_hold_their_slots_into_later_runs() {
     let dir = tempfile::tempdir().unwrap();
@@ -352,8 +341,8 @@ async fn asks_left_running_hold_their_slots_into_later_runs() {
     let quick = ASK.replace("questions:", "timeoutMs: 200, questions:");
     assert_eq!(result(&h.exec(&caught(&quick)).await)["code"], "timeout");
     assert_eq!(mock.requests(), n);
-    counted(&h, n).await;
-    assert_eq!(h.app.wf.api_usage("typesafe", None).unwrap().outcomes, [("timeout".to_string(), n as u64)].into());
+    let usage = recorded_calls(&h, n as u64).await;
+    assert_eq!(usage.outcomes, [("timeout".to_string(), n as u64)].into());
     assert_eq!(mock.requests(), n);
 }
 
@@ -365,7 +354,7 @@ async fn an_ask_still_waiting_for_a_slot_ends_with_its_run() {
     leave_running(&h, 500).await;
     let code = format!(r#"async () => {{ {ASK}.catch(() => null); await mem.get("x"); return 1; }}"#);
     assert_eq!(result(&h.exec(&code).await), 1);
-    counted(&h, n).await;
+    recorded_calls(&h, n as u64).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(mock.requests(), n);
 }
@@ -401,8 +390,8 @@ async fn a_run_hands_the_host_at_most_its_byte_budget_of_asks_at_once() {
     let (h, mock) = with_mock(access(dir.path(), true, true), vec![Reply::Stall]).await;
     let code = r#"async () => {
         const state = Array(120).fill("x".repeat(100_000));
-        const one = () => typesafe.ask({ state, questions: { q: { type: "noul" } }, timeoutMs: 1500 }).then(() => "ok", (e) => e.code);
-        return await Promise.all([one(), one(), one()]);
+        const one = (timeoutMs) => typesafe.ask({ state, questions: { q: { type: "noul" } }, timeoutMs }).then(() => "ok", (e) => e.code);
+        return await Promise.all([one(2000), one(2000), one(500)]);
     }"#;
     assert_eq!(result(&h.exec(code).await), json!(["timeout", "timeout", "timeout"]));
     assert_eq!(mock.requests(), 2, "the third waits in the run until its time has passed");
