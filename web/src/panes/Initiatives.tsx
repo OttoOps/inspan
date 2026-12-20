@@ -222,7 +222,8 @@ function GlanceLine({ x, inspected, onInspect, jump }: { x: GlanceRow; inspected
   const ask = asks[0];
   const silent = sig?.kind === "silent";
   const facts = silent ? x.aside.facts.filter((f) => !f.startsWith("Silent ")) : x.aside.facts;
-  const aside = facts.slice(0, x.asks.length ? 1 : 2).join(" · ");
+  const ph = x.phase;
+  const aside = ph ? `${ph.fact}, current activity ${ph.label}` : facts.slice(0, x.asks.length ? 1 : 2).join(" · ");
   const askText = ask ? `${ask.target} ${glanceAskWord(ask.card)}${ask.nth ? ` ${ask.nth}` : ""}` : "";
   const tone = silent ? "" : x.aside.tone;
   const said = [
@@ -275,7 +276,17 @@ function GlanceLine({ x, inspected, onInspect, jump }: { x: GlanceRow; inspected
           </>
         ) : null}
         {x.launch ? <span className="ini-g-launch">{x.launch}</span> : null}
-        {aside ? <span className={`ini-att${tone ? ` ${tone}` : ""}`}>{aside}</span> : null}
+        {ph ? (
+          <span className={`ini-att ini-att-phase${tone ? ` ${tone}` : ""}`}>
+            <span className="ini-att-fact">{ph.fact}</span>
+            <span className="ini-g-phase" data-activity={ph.code} title={`Current activity of ${ph.ref}, from its latest progress note`}>
+              <span className="sr">, current activity </span>
+              {ph.label}
+            </span>
+          </span>
+        ) : aside ? (
+          <span className={`ini-att${tone ? ` ${tone}` : ""}`}>{aside}</span>
+        ) : null}
       </td>
       <td className="ini-g-cap num" title={cap.label}>
         <span aria-hidden="true">{cap.text}</span>

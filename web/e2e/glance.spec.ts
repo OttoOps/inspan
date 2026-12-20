@@ -415,7 +415,12 @@ function efforts(): { tree: unknown[]; rollups: Effort[] } {
   const tree = [
     work(12, { status: "running", workers: [running(12), running(112)], activeSlots: 2, lastProgressAt: ago(3) }),
     work(13, { activeSlots: 1 }),
-    work(20, { status: "running", workers: [running(20)], activeSlots: 1 }),
+    work(20, {
+      status: "running",
+      workers: [running(20)],
+      activeSlots: 1,
+      latest: { handle: "m20", kind: "note", head: "Pushed the fix, waiting for CI", activity: "waiting_for_ci", iso: ago(2), thread: "w-20", label: "widgets#20 PR 1/1", role: "worker" },
+    }),
     work(41, { progress: { step: 2, of: 3, merged: 1 } }),
     work(50, { workers: [{ thread: "w-50", label: "widgets#50 PR 1/2", status: "failed", done: false, upAt: ago(90) }] }),
     work(60, { lastProgressAt: ago(300), upAt: ago(300) }),
@@ -505,6 +510,9 @@ test("Glance gives each initiative one row with done over total, an explicit unk
   await expect(billing.locator(".ini-g-done")).toContainText("1 open · ? total");
   await expect(billing.locator(".ini-g-done .sr")).toHaveText("1 ticket open, done and total unknown");
   await expect(billing.locator(".ini-bar")).toHaveCount(0);
+  await expect(billing.locator(".ini-att")).toContainText("widgets#20 running");
+  await expect(billing.locator(".ini-g-phase")).toHaveText(", current activity Waiting for CI");
+  await expect(billing.locator(".ini-g-phase")).toHaveAttribute("title", "Current activity of widgets#20, from its latest progress note");
 
   const exports = effort(page, "epic:acme/widgets#40");
   await expect(exports.locator(".ini-g-done")).toContainText("2/5+ done");
@@ -657,6 +665,23 @@ for (const theme of ["dark", "light"] as const) {
       }
       if (width > 420) {
         expect(await contrast(sync.locator(".ini-g-launch")), `${theme} ${width} state`).toBeGreaterThanOrEqual(4.5);
+        const phase = await effort(page, "track:billing")
+          .locator(".ini-att")
+          .evaluate((att) => {
+            const fact = att.querySelector(".ini-att-fact")!;
+            const a = att.getBoundingClientRect();
+            const c = att.querySelector(".ini-g-phase")!.getBoundingClientRect();
+            return {
+              whole: c.top >= a.top - 0.5 && c.bottom <= a.bottom + 0.5 && c.right <= a.right + 0.5,
+              gone: c.top >= a.bottom - 0.5,
+              factWhole: fact.scrollWidth <= fact.clientWidth + 1,
+              factFits: fact.scrollWidth <= att.clientWidth + 1,
+            };
+          });
+        expect(phase.whole !== phase.gone, `${theme} ${width} phase whole or gone`).toBe(true);
+        expect(phase.factWhole, `${theme} ${width} fact keeps its room`).toBe(phase.factFits);
+        if (width >= 1200) expect(phase.whole, `${theme} ${width} phase shown`).toBe(true);
+        if (phase.whole) expect(await contrast(effort(page, "track:billing").locator(".ini-g-phase")), `${theme} ${width} phase`).toBeGreaterThanOrEqual(4.5);
         await reasonBesideAsk(page, `${theme} ${width}`);
       }
       expect(await contrast(ini(page).locator(".ini-inv-tally")), `${theme} ${width} tally`).toBeGreaterThanOrEqual(4.5);
