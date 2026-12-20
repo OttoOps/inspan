@@ -66,10 +66,10 @@ function currentBody(root: ParentNode, active: Element | null): HTMLElement | nu
   return bodies.find((b) => stopsIn(b).length > 0) ?? null;
 }
 
-export function focusStop(el: HTMLElement): void {
+export function focusStop(el: HTMLElement, opts?: FocusOptions): void {
   if (el.tabIndex < 0 && !el.hasAttribute("tabindex")) el.tabIndex = -1;
-  el.focus();
-  el.scrollIntoView?.({ block: "nearest" });
+  el.focus(opts);
+  if (!opts?.preventScroll) el.scrollIntoView?.({ block: "nearest" });
 }
 
 export function moveRow(root: ParentNode, active: Element | null, delta: 1 | -1): HTMLElement | null {

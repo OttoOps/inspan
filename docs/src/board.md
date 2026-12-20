@@ -358,12 +358,9 @@ records these layouts at each reference size.
   While you use the pane, its cards hold still, so the card under your
   pointer or your focus stays where you aimed. The pane is in use while a
   mouse or pen is over it, its title bar included, while focus is in it or
-  in a menu or dialog it opened, while an answer waits out its Undo, while
-  an answer is still on its way after its card has left the board and other
-  cards remain (for up to 10 seconds, so its done notice shows before the
-  cards move up), while a reply is being dictated, for 5 seconds after a
-  touch or a scroll in it, and while its list is scrolled away from the
-  top. A collapsed pane is
+  in a menu or dialog it opened, while an answer waits out its Undo, while a
+  reply is being dictated, for 5 seconds after a touch or a scroll in it,
+  and while its list is scrolled away from the top. A collapsed pane is
   never in use, so it takes every change at once and shows them when you
   expand it. Switching to another window or hiding the tab lets go of the
   focus and the pointer left in the pane, so it takes new cards while you
@@ -407,7 +404,9 @@ records these layouts at each reference size.
   top row while a done notice floats over the top of the list, as it does
   on a phone, its dashed line stays above the cards and ends at the
   notice's bottom edge, so the cards that move up start below the notice
-  and focus moves to the next card without scrolling the pane. Showing,
+  and focus moves to the next card without scrolling the pane. If that
+  card's answer is still on its way, the line keeps at least the card's own
+  height, so the notice that shows when the answer lands covers no card. Showing,
   fading or dismissing a notice moves no card, so that line stays after the
   notice goes, until the list next changes. "N new" applies the
   held changes at once and focuses the first card. A changed card's dashed

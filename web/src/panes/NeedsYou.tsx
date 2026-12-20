@@ -47,7 +47,6 @@ const GONE = "gone";
 
 const UNDO_TICK_MS = 100;
 const STRIP_ROOM = 240;
-export const SEND_HOLD_MS = 10_000;
 export const TILE_LIMIT = 4;
 
 export function showAllFor(root: ParentNode, key: string): HTMLElement | null {
@@ -1574,12 +1573,19 @@ function boxesOf(ul: HTMLElement | null): Map<string, Box> {
   return out;
 }
 
-function topRow(ul: HTMLElement | null): string[] {
+function topRow(ul: HTMLElement | null): HTMLElement[] {
   const items = itemsOf(ul).filter((li) => li.dataset.key);
   const first = items[0]?.offsetTop;
-  return items.filter((li) => li.offsetTop === first).map((li) => li.dataset.key!);
+  return items.filter((li) => li.offsetTop === first);
 }
 
+function startsInView(el: HTMLElement | null | undefined): boolean {
+  const body = el?.closest<HTMLElement>(".pane-body");
+  if (!el || !body) return false;
+  const top = el.getBoundingClientRect().top;
+  const b = body.getBoundingClientRect();
+  return top >= b.top && top < b.bottom;
+}
 function underNotice(ul: HTMLElement | null, line: HTMLElement | null): number {
   const dock = document.querySelector<HTMLElement>(".done-dock");
   const body = ul?.closest<HTMLElement>(".pane-body");
@@ -1587,8 +1593,9 @@ function underNotice(ul: HTMLElement | null, line: HTMLElement | null): number {
   const d = dock.getBoundingClientRect();
   const u = ul.getBoundingClientRect();
   const top = (line ?? ul).getBoundingClientRect().top;
-  if (d.left >= u.right || u.left >= d.right || top < body.getBoundingClientRect().top - 1) return 0;
-  return Math.max(0, Math.min(Math.ceil(d.bottom - top), Math.floor(body.clientHeight / 2)));
+  const b = body.getBoundingClientRect();
+  if (d.left >= u.right || u.left >= d.right || top < b.top - 1) return 0;
+  return Math.max(0, Math.min(Math.ceil(d.bottom - top), Math.floor(b.bottom - top)));
 }
 
 function copyDraft(text: string, announce: Announce) {
@@ -1866,12 +1873,7 @@ export function NeedsYou() {
   const listedKeys = useRef(new Set<string>());
   const allOn = useRef(false);
   const onCardMenu = useCallback((open: boolean) => setCardMenus((n) => n + (open ? 1 : -1)), []);
-  const sendingAt = useRef(new Map<string, number>());
-  const sending = new Set(sends.filter((s) => s.phase === "sending" && !!cards?.length && !cards.some((c) => c.id === s.id)).map((s) => s.key));
-  for (const k of sendingAt.current.keys()) if (!sending.has(k)) sendingAt.current.delete(k);
-  for (const k of sending) if (!sendingAt.current.has(k)) sendingAt.current.set(k, Date.now());
-  const sentBy = Math.max(-Infinity, ...[...sendingAt.current.values()].map((t) => t + SEND_HOLD_MS));
-  const busy = sends.some((s) => s.phase === "waiting" && !!cards?.some((c) => c.id === s.id && cardInstance(c) === s.inst)) || Date.now() < sentBy || !!dictSnap.session?.slot?.startsWith(REPLY_SLOT) || menu !== null || cardMenus > 0;
+  const busy = sends.some((s) => s.phase === "waiting" && !!cards?.some((c) => c.id === s.id && cardInstance(c) === s.inst)) || !!dictSnap.session?.slot?.startsWith(REPLY_SLOT) || menu !== null || cardMenus > 0;
   const pane = useRef<HTMLDivElement>(null);
   const [frame, setFrame] = useState<HTMLElement | null>(null);
   const [folded, setFolded] = useState(false);
@@ -1887,7 +1889,6 @@ export function NeedsYou() {
   const land = useRef<"card" | number | { key: string } | null>(null);
   const talkShown = useRef(false);
   const [, bump] = useReducer((x: number) => x + 1, 0);
-  useDeadline(sentBy > Date.now() ? sentBy : Infinity, bump);
   const clear = useRef<{ text: string; h: number; keys: string } | null>(null);
   const clearLine = useRef<HTMLDivElement>(null);
   const focused = useRef<{ key: string; at: number; el: Element } | null>(null);
@@ -1995,18 +1996,22 @@ export function NeedsYou() {
   const unlistedKey = (k: string) => hidden.includes(k);
   for (const k of sizes.current.keys()) if (!keyed.has(k)) sizes.current.delete(k);
   const lineWas = clear.current;
-  if (!prior.current || !slots.length) clear.current = null;
+  if (!slots.length) clear.current = null;
   else if (fresh) {
     const keys = slots.map((x) => x.key).join("\n");
     if (keys !== clear.current?.keys) {
-      const left = topRow(hold.list.el()).find((k) => !keyed.has(k));
+      const ul = hold.list.el();
+      const gone = topRow(ul).find((li) => !keyed.has(li.dataset.key!));
+      const left = gone?.dataset.key;
       const old = left ? last.current.get(left) : undefined;
       const text = left && old ? goneText(left, old.id, slots.some((x) => "card" in x && x.card.id === old.id)) : clear.current?.text;
-      const h = text ? underNotice(hold.list.el(), clearLine.current) : 0;
+      const owed = gone && sends.some((s) => s.key === left && s.phase === "sending") ? Math.ceil(gone.getBoundingClientRect().height) : 0;
+      const h = text ? Math.max(underNotice(ul, clearLine.current), owed) : 0;
       clear.current = text && h ? { text, h, keys } : null;
     }
   }
   const lineMade = !!clear.current && clear.current !== lineWas;
+  const settle = (el: HTMLElement | null | undefined) => (lineMade && startsInView(el) ? { preventScroll: true } : undefined);
   prior.current = slots.map((x) => x.key);
   for (const x of slots) if ("card" in x) last.current.set(x.key, x.card);
   const known = seenKeys.current;
@@ -2159,7 +2164,7 @@ export function NeedsYou() {
     }
     if (to === "card") {
       const first = hold.list.el()?.querySelector<HTMLElement>("article.nc");
-      if (first) focusStop(first);
+      if (first) focusStop(first, settle(first));
       return;
     }
     pane.current?.querySelector<HTMLElement>(`.nc-alert[data-notice="${to}"] button`)?.focus();
@@ -2181,7 +2186,8 @@ export function NeedsYou() {
     if (!lost) return;
     focused.current = null;
     const next = items[Math.min(Math.max(f.at, 0), items.length - 1)];
-    hold.place(next?.querySelector<HTMLElement>("article.nc, .nc-gone") ?? root.querySelector<HTMLElement>(".all-clear, .nc-none"), lineMade ? { preventScroll: true } : undefined);
+    const to = next?.querySelector<HTMLElement>("article.nc, .nc-gone") ?? root.querySelector<HTMLElement>(".all-clear, .nc-none");
+    hold.place(to, settle(to));
   });
   useLayoutEffect(() => {
     wasHeld.current = held;
@@ -2318,7 +2324,7 @@ export function NeedsYou() {
         {glance ? <GlanceLine tally={tally} offline={offline} stale={stale} shown={slots.length} hiddenAll={all.length - sorted.length} refused={fails.length} free={slots.length ? {} : freeMark} snoozed={<SnoozedGroup cards={snoozed} now={now} announce={announce} onBack={backTo} inline />} /> : null}
         {strip && !stripSlot ? strip : null}
         {slots.length && clear.current ? (
-          <div ref={clearLine} className="nc-gone nc-clear" style={{ blockSize: clear.current.h }}>
+          <div ref={clearLine} className="nc-clear" style={{ blockSize: clear.current.h }}>
             <span className="nc-gone-text">{clear.current.text}</span>
           </div>
         ) : null}

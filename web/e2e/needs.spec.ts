@@ -1834,7 +1834,7 @@ async function answerTop(page: Page, late = false) {
   await expect(card(page, "c1")).toBeAttached();
   await card(page, "c0").locator('button[data-opt="1"]').tap();
   const drop = () => push({ ...boardState(cards.slice(1)), service: { undoSecs: 3 }, rev: 2 });
-  return { sent, drop, answered };
+  return { sent, drop, answered, push, cards };
 }
 
 async function clearOfNotice(page: Page, ids: string[]) {
@@ -1889,6 +1889,43 @@ test("keeps the next card still and clear of a phone done notice whose answer re
   await expect(page.locator(".nc-toast")).toHaveText(/widgets#10 answered: merge/, { timeout: 8000 });
   expect(await card(page, "c1").boundingBox()).toEqual(before);
   await clearOfNotice(page, ["c1"]);
+});
+
+test("keeps the next card clear of a phone done notice when the held change is applied from the Needs you tab", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "phone");
+  const { push, cards } = await answerTop(page);
+  await expect(page.locator(".nc-toast")).toHaveText(/widgets#10 answered: merge/, { timeout: 8000 });
+  await push({ ...boardState([...cards.slice(1), gateCards(7)[6]!]), service: { undoSecs: 3 }, rev: 2 });
+  await expect(needsPane(page).locator(".nc-item[data-gone]")).toHaveCount(1);
+  await page.getByRole("tab", { name: /^Needs you, .*select to show$/ }).tap();
+  await clearOfNotice(page, ["c1"]);
+});
+
+test("keeps a landscape phone's top row clear of three stacked done notices", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "phone");
+  test.setTimeout(45_000);
+  await page.setViewportSize({ width: 844, height: 390 });
+  const cards = gateCards(8);
+  const state = { ...boardState(cards), service: { undoSecs: 3 } };
+  await serveBoard(page, state);
+  const push = await liveStream(page, state);
+  await page.route(/\/api\/cards\/[^/]+\/answer$/, (route) => route.fulfill({ status: 200, json: { ok: true } }));
+  await page.goto("./");
+  const body = needsPane(page).locator(".pane-body");
+  for (const id of ["c0", "c1", "c2"]) await card(page, id).locator('button[data-opt="1"]').tap();
+  await body.evaluate((el) => el.scrollTo({ top: 0 }));
+  await expect(page.locator(".nc-toast")).toHaveCount(3, { timeout: 8000 });
+  await push({ ...boardState(cards.slice(3)), service: { undoSecs: 3 }, rev: 2 });
+  await expect(needsPane(page).locator(".nc-clear")).toHaveText("c0 resolved", { timeout: 10000 });
+  await expect(page.locator(".nc-toast")).toHaveCount(3);
+  await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
+  await body.evaluate((el) => el.scrollTo({ top: 0 }));
+  const [dock, view, first, second] = await Promise.all([page.locator(".done-dock").boundingBox(), body.boundingBox(), card(page, "c3").boundingBox(), card(page, "c4").boundingBox()]);
+  for (const box of [first, second]) {
+    expect(box!.y).toBeGreaterThanOrEqual(dock!.y + dock!.height);
+    expect(box!.y).toBeLessThan(view!.y + view!.height);
+  }
+  expect(Math.round(first!.y)).toBe(Math.round(second!.y));
 });
 
 test("follows Activity & Settled from the keyboard into the view and lets the done notice fade", async ({ page }) => {
