@@ -862,35 +862,39 @@ test("an arriving event holds the open list, its focus and the pane's scroll, th
   await expect(moveRows(page).first().getByRole("link")).toBeFocused();
 });
 
-test("a partial hour with a held arrival keeps its whole summary in view, and its rows in place, at 400 px", async ({ page }) => {
-  const cards = [snoozed(0)];
-  const partial = { recordedSince: minsAgo(30), gaps: [{ kind: "recording", since: minsAgo(30) }] };
-  const known = [started(42, 12), started(43, 20, "gadgets")];
-  const { emit } = await openEfforts(page, cards, { width: 1280, height: 800, state: effortBoard(cards, efforts().tree, hour(known, partial)) });
-  await slot(page, "initiatives", 400);
-  await moveHead(page).click();
-  const link = moveRows(page).first().getByRole("link");
-  await link.focus();
-  const box = await link.boundingBox();
-  await emit(effortBoard(cards, efforts().tree, hour([merged(7, 1, ["th-41"]), ...known], partial)));
-  const more = moves(page).getByRole("button", { name: "Show 1 new in Last hour" });
-  await expect(more).toBeVisible();
-  await expect(moveHead(page)).toHaveText(/^▸Last hour · 1 PR merged · 2 tickets started\s· partial\s· as of \d\d:\d\d$/);
-  await expect(link).toBeFocused();
-  expect(await link.boundingBox()).toEqual(box);
-  const whole = await moves(page).evaluate((el) => {
-    const say = el.querySelector<HTMLElement>(".mv-say")!;
-    const box = say.getBoundingClientRect();
-    const head = el.querySelector(".mv-head")!.getBoundingClientRect();
-    const next = el.querySelector(".mv-new")!.getBoundingClientRect();
-    const inside = [...say.querySelectorAll("b, .mv-p")].every((c) => {
-      const r = c.getBoundingClientRect();
-      return r.width > 0 && r.left >= box.left - 0.5 && r.right <= box.right + 0.5;
+for (const width of [400, 524]) {
+  test(`a partial hour with held arrivals keeps its whole summary in view, and its rows in place, at ${width} px`, async ({ page }) => {
+    const cards = [snoozed(0)];
+    const partial = { recordedSince: minsAgo(30), gaps: [{ kind: "recording", since: minsAgo(30) }] };
+    const known = [started(42, 12), started(43, 20, "gadgets")];
+    const { emit } = await openEfforts(page, cards, { width: 1280, height: 800, state: effortBoard(cards, efforts().tree, hour(known, partial)) });
+    await slot(page, "initiatives", width);
+    await moveHead(page).click();
+    expect((await moveHead(page).boundingBox())?.height ?? 0, "room for a second line whatever the fonts").toBeGreaterThanOrEqual(43);
+    const link = moveRows(page).first().getByRole("link");
+    await link.focus();
+    const box = await link.boundingBox();
+    const batch = [...Array.from({ length: 50 }, (_, i) => merged(100 + i, 1, ["th-41"])), ...Array.from({ length: 48 }, (_, i) => started(500 + i, 2))];
+    await emit(effortBoard(cards, efforts().tree, hour([...batch, ...known], partial)));
+    const more = moves(page).getByRole("button", { name: "Show 98 new in Last hour" });
+    await expect(more).toBeVisible();
+    await expect(moveHead(page)).toHaveText(/^▸Last hour · 50 PRs merged · 50 tickets started\s· partial\s· as of \d\d:\d\d$/);
+    await expect(link).toBeFocused();
+    expect(await link.boundingBox()).toEqual(box);
+    const whole = await moves(page).evaluate((el) => {
+      const say = el.querySelector<HTMLElement>(".mv-say")!;
+      const box = say.getBoundingClientRect();
+      const head = el.querySelector(".mv-head")!.getBoundingClientRect();
+      const next = el.querySelector(".mv-new")!.getBoundingClientRect();
+      const inside = [...say.querySelectorAll("b, .mv-p")].every((c) => {
+        const r = c.getBoundingClientRect();
+        return r.width > 0 && r.left >= box.left - 0.5 && r.right <= box.right + 0.5;
+      });
+      return inside && say.scrollWidth <= say.clientWidth + 1 && box.right <= head.right && head.right <= next.left;
     });
-    return inside && say.scrollWidth <= say.clientWidth + 1 && box.right <= head.right && head.right <= next.left;
+    expect(whole).toBe(true);
   });
-  expect(whole).toBe(true);
-});
+}
 
 for (const theme of ["dark", "light"] as const) {
   test(`the last hour stays one readable line from wide to narrow in ${theme}, and Unknown leaves decisions and initiatives usable`, async ({ page }, info) => {

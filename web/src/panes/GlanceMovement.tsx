@@ -51,7 +51,7 @@ export function moveNotes(m: Movement): string[] {
       : m.hidden
         ? [`${m.hidden} more hidden by the filter.`]
         : [];
-  const offline = m.offline !== null ? [`The board has been offline since ${hmAt(m.offline)}, so later changes are not shown.`] : [];
+  const offline = m.offline !== null ? [`The board has been offline since ${hmAt(m.offline)}; changes after ${hmAt(m.asOf ?? m.offline)} are not shown.`] : [];
   return [...lead, ...offline, ...m.gaps.map(gapText), ...listed(m)];
 }
 
@@ -130,7 +130,7 @@ export function GlanceMovement({ held }: { held: boolean }) {
     frame.current = null;
   }
   const was = open && held && m.state !== "unknown" ? frame.current : null;
-  if (was) for (const e of m.events) last.current.set(moveKey(e), e);
+  if (was) for (const e of m.events) if (last.current.has(moveKey(e))) last.current.set(moveKey(e), e);
   const slots = keepSlots(m.events, was, moveKey, last.current);
   const placed = new Set(slots.map((x) => x.key));
   const arrived = m.events.map(moveKey).filter((k) => !placed.has(k));
