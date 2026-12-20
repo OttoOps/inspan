@@ -13,6 +13,7 @@ import { measureFit } from "../layout/stackedDispatch";
 import { stamp } from "../shell/time";
 import { useBoard, useBoardStore } from "../store/react";
 import { AskLink, askWord, useAskJump } from "./AskLink";
+import { GlanceMovement } from "./GlanceMovement";
 import { AGE_TICK_MS, useNow } from "./hooks";
 import { capacityOf, doneOf, glanceRows, initRows, investigations, invTally, keepSlots, type GlanceRow, type InitRow, type Investigation, type Kept } from "./initiatives";
 import { isInspected, useInspector, type InspectTarget } from "./inspect";
@@ -526,6 +527,7 @@ export function Initiatives() {
       <p className="sr" role="status" aria-live="polite">
         {said}
       </p>
+      {glance ? <GlanceMovement held={hold.held} /> : null}
       {fresh ? (
         <p className="ini-fresh" title={v?.syncedAt ? `Last ${FLOW_FORGE.name} sync ${stamp(v.syncedAt) ?? v.syncedAt}. Live ticket state is current.` : undefined}>
           {fresh}

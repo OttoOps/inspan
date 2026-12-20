@@ -1575,6 +1575,35 @@ default, and picking it again under **Presets** brings back the full panes.
   to Initiatives when the ask is answered.
   It holds still while the pointer or keyboard focus is in it: a new ask
   waits behind a "1 new" button.
+- **Last hour:** one line at the top of Initiatives says what moved in the
+  last hour, such as "Last hour · 3 PRs merged · 3 tickets started · as of
+  13:25", from `history` in `/api/state`. Merges and ticket starts count
+  apart. A merge counts from when inspan saw it merged, which can be a few
+  minutes after the forge merged it, and a start from when its ticket opened
+  on the board, so a ticket that has since finished still counts. The time
+  after "as of" is when inspan read the hour. Each event leaves the line an
+  hour after inspan saw it, on its own timer, with no new update needed.
+- The line counts only what the filter keeps, or says "No changes match the
+  filter · 3 hidden". It says "No recorded changes" when inspan read the hour
+  and found nothing, and "Unknown" when the read failed; Needs you and the
+  initiative rows work either way. "partial" after the counts means the
+  record has a gap: recording started inside the hour, the last full merge
+  check is too old, which also happens when the board stays offline, or a
+  merge failed to save. A `+` after a count, such as `50+ PRs merged`, means
+  at least that many: inspan sends the newest 50 events of each kind, so the
+  filter cannot check older ones, and once the hour moves on the board cannot
+  tell which of them have left it.
+- Click the line, or press Enter or Space on it, to list each event, newest
+  first: when inspan saw it, with the forge's merge time in its tooltip;
+  Merged or Started; and the work item, linked to its evidence. A merge links
+  its PR and names the tickets it belongs to; a start links its ticket's
+  thread, or its issue once the thread has left the board. Below the list,
+  notes say what each gap leaves out, how many events the filter hides, and
+  when the list shows only the newest 50 of a kind. While the pointer or
+  keyboard focus is in Initiatives, or the pane is scrolled, the open list
+  holds still: a new event waits behind an "N new" button, and one that has
+  passed the hour stays in place, marked "no longer in the last hour". Below
+  520 px the line leaves out "as of".
 - **Initiatives:** each initiative is one line of the same height at every
   width, with its name, its health, its issues done out of the known total,
   the constraint on it now, and its capacity. The total comes from

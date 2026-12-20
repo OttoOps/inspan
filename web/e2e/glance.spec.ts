@@ -59,10 +59,65 @@ function ask(i: number, over: Record<string, unknown> = {}) {
 
 const snoozed = (i: number) => ask(i, { snoozedUntil: later(60), readyWhen: "after the release" });
 
-function board(cards: unknown[], tickets = 8) {
+interface Moved {
+  id: string;
+  kind: "merge" | "start";
+  observedAt: string;
+}
+
+const minsAgo = (m: number) => new Date(Date.now() - m * 60000).toISOString();
+
+function merged(n: number, mins: number, threads: string[] = []): Moved {
+  return {
+    id: `merge:github:acme/widgets#${n}`,
+    kind: "merge",
+    observedAt: minsAgo(mins),
+    mergedAt: minsAgo(mins + 2),
+    pr: { forge: "github", repo: "acme/widgets", number: n, reference: `acme/widgets#${n}`, url: `https://github.com/acme/widgets/pull/${n}` },
+    tickets: threads.map((t) => ({ thread: t, missing: false, label: t.replace("th-", "widgets#"), issue: t.replace("th-", "acme/widgets#"), part: null, initiative: null, done: false })),
+    repo: "acme/widgets",
+    project: null,
+  } as Moved;
+}
+
+function started(n: number, mins: number, repo = "widgets"): Moved {
+  const label = `${repo}#${n}`;
+  return {
+    id: `start:th-${n}`,
+    kind: "start",
+    observedAt: minsAgo(mins),
+    mergedAt: null,
+    pr: null,
+    tickets: [{ thread: `th-${n}`, missing: false, label, issue: `acme/${label}`, part: null, initiative: null, done: false }],
+    repo: `acme/${repo}`,
+    project: null,
+  } as Moved;
+}
+
+function hour(events: Moved[] = [], over: Record<string, unknown> = {}) {
+  const count = (kind: string) => events.filter((e) => e.kind === kind).length;
+  return {
+    status: "complete",
+    windowMins: 60,
+    from: minsAgo(60),
+    asOf: minsAgo(0),
+    recordedSince: minsAgo(240),
+    observedThrough: minsAgo(1),
+    staleAfter: minsAgo(-30),
+    gaps: [],
+    merges: { total: count("merge"), shown: count("merge") },
+    starts: { total: count("start"), shown: count("start") },
+    truncated: false,
+    events,
+    error: null,
+    ...over,
+  };
+}
+
+function board(cards: unknown[], tickets = 8, history: unknown = hour()) {
   const tree = Array.from({ length: tickets }, (_, i) => ticket(i));
   const base = boardState(cards);
-  return { ...base, tree, counts: { cards: cards.length, tickets: tree.length, running: 4, settled: 0, newIssues: 0 } };
+  return { ...base, tree, history, counts: { cards: cards.length, tickets: tree.length, running: 4, settled: 0, newIssues: 0 } };
 }
 
 interface StreamWindow {
@@ -433,8 +488,8 @@ function efforts(): { tree: unknown[]; rollups: Effort[] } {
   return { tree, rollups };
 }
 
-function effortBoard(cards: unknown[], tree = efforts().tree) {
-  const base = board(cards, 0);
+function effortBoard(cards: unknown[], tree = efforts().tree, history: unknown = hour()) {
+  const base = board(cards, 0, history);
   return { ...base, flow: true, tree, counts: { ...base.counts, tickets: tree.length } };
 }
 
@@ -706,3 +761,132 @@ test("switching to Stacked Dispatch and back keeps Initiatives' scroll and the f
   await expect(ini(page).locator(".ini-glance tbody tr[data-init]")).toHaveCount(1);
   await expect(effort(page, "track:lane-3").locator(".ini-g-done")).toContainText("1 open · ? total");
 });
+
+const moves = (page: Page) => ini(page).getByRole("region", { name: "Last hour" });
+const moveHead = (page: Page) => moves(page).locator(".mv-head");
+const moveRows = (page: Page) => moves(page).locator("[data-move]");
+const busyHour = () => hour([started(43, 6, "gadgets"), started(42, 12), merged(7, 20, ["th-41"])]);
+
+test("the last hour sits on one line between the decision area and Initiatives and opens from the keyboard to linked evidence", async ({ page }) => {
+  await openEfforts(page, [snoozed(0)], { state: effortBoard([snoozed(0)], efforts().tree, busyHour()) });
+  await expect(moveHead(page)).toHaveText(/^▸Last hour · 1 PR merged · 2 tickets started\s· as of \d\d:\d\d$/);
+  const [say, move, inv] = await Promise.all([line(page).boundingBox(), moves(page).boundingBox(), ini(page).locator(".ini-inv-pin").boundingBox()]);
+  expect(move!.y).toBeGreaterThan(say!.y + say!.height);
+  expect(move!.y + move!.height).toBeLessThanOrEqual(inv!.y + 1);
+  expect(move!.height).toBeLessThan(40);
+
+  await moveHead(page).focus();
+  await page.keyboard.press("Enter");
+  await expect(moveHead(page)).toHaveAttribute("aria-expanded", "true");
+  const list = moves(page).getByRole("list", { name: "Changes in the last hour" });
+  await expect(list.getByRole("listitem")).toHaveText([/^\d\d:\d\dStartedgadgets#43$/, /^\d\d:\d\dStartedwidgets#42$/, /^\d\d:\d\dMergedacme\/widgets#7 · widgets#41$/]);
+  await expect(list.getByRole("link", { name: "PR acme/widgets#7 on GitHub" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/7");
+  await expect(list.getByRole("link", { name: "Issue gadgets#43" })).toHaveAttribute("href", "https://github.com/acme/gadgets/issues/43");
+  await page.keyboard.press("Tab");
+  await expect(list.getByRole("link", { name: "Issue gadgets#43" })).toBeFocused();
+  await moveHead(page).focus();
+  await page.keyboard.press(" ");
+  await expect(moveHead(page)).toHaveAttribute("aria-expanded", "false");
+  await expect(list).toHaveCount(0);
+  await expect(effort(page, "run-1")).toBeVisible();
+});
+
+test("each event leaves the last hour on time with no new push", async ({ page }) => {
+  await page.clock.install();
+  await open(page, [snoozed(0)], { state: board([snoozed(0)], 8, hour([started(42, 30), merged(7, 50)], { staleAfter: minsAgo(-90) })) });
+  await expect(moveHead(page)).toContainText("Last hour · 1 PR merged · 1 ticket started");
+  await moveHead(page).click();
+  await away(page);
+  await expect(moveRows(page)).toHaveCount(2);
+  await page.clock.fastForward("10:05");
+  await expect(moveHead(page)).toContainText("Last hour · 1 ticket started");
+  await expect(moveRows(page)).toHaveCount(1);
+  await page.clock.fastForward("20:00");
+  await expect(moveHead(page)).toContainText("Last hour · No recorded changes");
+  await expect(moves(page)).toContainText(/No merges or ticket starts recorded since \d\d:\d\d\./);
+  await expect(line(page)).toBeVisible();
+});
+
+test("a late update lands by when inspan saw it, and an older response never rolls the hour back", async ({ page }) => {
+  const { emit } = await open(page, [snoozed(0)], { state: board([snoozed(0)], 8, hour([started(42, 12)])) });
+  await moveHead(page).click();
+  await away(page);
+  await emit(board([snoozed(0)], 8, hour([started(42, 12), merged(9, 25), merged(5, 61)])));
+  await expect(moveRows(page)).toHaveText([/Startedwidgets#42$/, /Mergedacme\/widgets#9$/]);
+  await expect(moveHead(page)).toContainText("Last hour · 1 PR merged · 1 ticket started");
+
+  await emit(board([snoozed(0), snoozed(1)], 8, hour([started(42, 12)], { asOf: minsAgo(5) })));
+  await expect(line(page).getByRole("button", { name: "2 snoozed" })).toBeVisible();
+  await expect(moveHead(page)).toContainText("Last hour · 1 PR merged · 1 ticket started");
+  await expect(moveRows(page)).toHaveCount(2);
+});
+
+test("the last hour counts only what the filter keeps", async ({ page }) => {
+  await open(page, [snoozed(0)], { state: board([snoozed(0)], 8, busyHour()) });
+  const box = await searchBox(page);
+  await box.fill("gadgets");
+  await expect(moveHead(page)).toContainText("Last hour · 1 ticket started");
+  await moveHead(page).click();
+  await expect(moveRows(page)).toHaveCount(1);
+  await expect(moves(page)).toContainText("2 more hidden by the filter.");
+  await box.fill("nothing-matches-this");
+  await expect(moveHead(page)).toContainText("Last hour · No changes match the filter · 3 hidden");
+  await box.fill("");
+  await expect(moveHead(page)).toContainText("Last hour · 1 PR merged · 2 tickets started");
+});
+
+test("an arriving event holds the open list, its focus and the pane's scroll, then shows from N new", async ({ page }) => {
+  const events = Array.from({ length: 8 }, (_, i) => started(300 + i, 5 + i * 5));
+  const { emit } = await openEfforts(page, [snoozed(0)], { height: 700, state: effortBoard([snoozed(0)], efforts().tree, hour(events)) });
+  await moveHead(page).click();
+  await expect(moveRows(page)).toHaveCount(8);
+  const body = ini(page).locator(".pane-body");
+  await body.evaluate((el) => (el.scrollTop = 60));
+  await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBe(60);
+  const link = moveRows(page).nth(4).getByRole("link");
+  await link.focus();
+  const box = await link.boundingBox();
+
+  await emit(effortBoard([snoozed(0)], efforts().tree, hour([started(400, 1), ...events])));
+  const more = moves(page).getByRole("button", { name: "Show 1 new in Last hour" });
+  await expect(more).toBeVisible();
+  await expect(moveHead(page)).toContainText("Last hour · 9 tickets started");
+  await expect(link).toBeFocused();
+  expect(await link.boundingBox()).toEqual(box);
+  expect(await body.evaluate((el) => el.scrollTop)).toBe(60);
+  await expect(moveRows(page)).toHaveCount(8);
+
+  await more.click();
+  await expect(moveRows(page)).toHaveCount(9);
+  await expect(moveRows(page).first()).toHaveAttribute("data-move", "start:th-400");
+  await expect(moveRows(page).first().getByRole("link")).toBeFocused();
+});
+
+for (const theme of ["dark", "light"] as const) {
+  test(`the last hour stays one readable line from wide to narrow in ${theme}, and Unknown leaves decisions and initiatives usable`, async ({ page }, info) => {
+    const cards = [snoozed(0), ask(38)];
+    const { emit } = await openEfforts(page, cards, { width: 1280, height: 800, theme, state: effortBoard(cards, efforts().tree, busyHour()) });
+    for (const width of [1200, 600, 400]) {
+      await slot(page, "initiatives", width);
+      await expect.poll(async () => (await moves(page).boundingBox())?.height ?? 0).toBeLessThan(40);
+      await fits(page, "initiatives");
+      expect(await contrast(moveHead(page).locator(".mv-n")), `${theme} ${width}`).toBeGreaterThanOrEqual(4.5);
+      expect(await shown(moveHead(page).locator(".mv-at"))).toBe(width > 520);
+      await ini(page).screenshot({ path: info.outputPath(`glance-last-hour-${width}.png`) });
+    }
+    await slot(page, "initiatives", 1200);
+    await moveHead(page).click();
+    for (const el of [moveRows(page).first().locator(".mv-t"), moveRows(page).first().locator(".mv-a"), moveRows(page).last().locator(".mv-k")]) {
+      expect(await contrast(el), `${theme} open`).toBeGreaterThanOrEqual(4.5);
+    }
+    await ini(page).screenshot({ path: info.outputPath("glance-last-hour-open.png") });
+
+    await emit(effortBoard(cards, efforts().tree, hour([], { status: "unavailable", error: "store read failed" })));
+    await expect(moveHead(page)).toContainText("Last hour · Unknown");
+    await expect(moves(page)).toContainText("Inspan could not read what moved in the last hour: store read failed.");
+    expect(await contrast(moveHead(page).locator(".mv-n")), `${theme} unknown`).toBeGreaterThanOrEqual(4.5);
+    await expect(effort(page, "run-1").locator(".ini-g-done")).toContainText("3/8 done");
+    await expect(tiles(page).first().getByRole("button", { name: /^merge, reply to/ })).toBeVisible();
+    await page.screenshot({ scale: "css", path: info.outputPath("glance-last-hour-unknown.png") });
+  });
+}
