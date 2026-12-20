@@ -21,7 +21,7 @@ import { fakeEventSources } from "../test/fakeEventSource";
 import { FullProvider } from "./FullMessage";
 import { InspectProvider, type InspectTarget } from "./inspect";
 import { GUARD_MS, IDLE_MS } from "./liveEdge";
-import { NeedsYou, useNeedsYouSummary } from "./NeedsYou";
+import { NeedsYou, SEND_HOLD_MS, useNeedsYouSummary } from "./NeedsYou";
 import { FOLD_KEY, forgetAskFolds } from "./askFold";
 import { OPT_EVENT } from "./RefChip";
 import { setShortcutsOn } from "../shell/shortcuts";
@@ -1790,6 +1790,40 @@ describe("Needs you pane", () => {
     await user.keyboard("{Enter}");
     expect(document.activeElement).not.toBe(document.body);
     expect(document.querySelector(".nc-pane")).toContainElement(document.activeElement as HTMLElement);
+  });
+
+  const inFlight = async () => {
+    const sent = { reply: (_: unknown) => {} };
+    const answerCard = vi.fn<BoardApi["answerCard"]>(() => new Promise((done) => (sent.reply = done)));
+    const next = card({ id: "c2", token: "t2", at: "2026-12-01T10:10:00Z" });
+    const { user, emit } = await mount(boardState({ cards: [card(), next] }), { api: { answerCard } });
+    await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }));
+    await tick(5000);
+    expect(answerCard).toHaveBeenCalledTimes(1);
+    await emit(boardState({ rev: 2, cards: [next] }));
+    await away(user);
+    expect(screen.getByLabelText("c1 resolved")).toBeInTheDocument();
+    return sent;
+  };
+
+  it("keeps a resolved card's dashed line while its answer is on its way, and lands the cards once it comes back", async () => {
+    const sent = await inFlight();
+    await tick(SEND_HOLD_MS / 2);
+    expect(screen.getByLabelText("c1 resolved")).toBeInTheDocument();
+    await act(async () => sent.reply({ ok: true }));
+    await tick(IDLE_MS);
+    expect(screen.queryByLabelText("c1 resolved")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("article").map((el) => el.dataset.card)).toEqual(["c2"]);
+  });
+
+  it("lands the cards when a resolved card's answer gets no response for ten seconds", async () => {
+    await inFlight();
+    await tick(SEND_HOLD_MS / 2);
+    expect(screen.getByLabelText("c1 resolved")).toBeInTheDocument();
+    await tick(SEND_HOLD_MS / 2);
+    await tick(IDLE_MS);
+    expect(screen.queryByLabelText("c1 resolved")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("article").map((el) => el.dataset.card)).toEqual(["c2"]);
   });
 
   it("moves focus to the next notice when one of two is dismissed by keyboard", async () => {

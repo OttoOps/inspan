@@ -47,6 +47,7 @@ const GONE = "gone";
 
 const UNDO_TICK_MS = 100;
 const STRIP_ROOM = 240;
+export const SEND_HOLD_MS = 10_000;
 export const TILE_LIMIT = 4;
 
 export function showAllFor(root: ParentNode, key: string): HTMLElement | null {
@@ -1573,6 +1574,23 @@ function boxesOf(ul: HTMLElement | null): Map<string, Box> {
   return out;
 }
 
+function topRow(ul: HTMLElement | null): string[] {
+  const items = itemsOf(ul).filter((li) => li.dataset.key);
+  const first = items[0]?.offsetTop;
+  return items.filter((li) => li.offsetTop === first).map((li) => li.dataset.key!);
+}
+
+function underNotice(ul: HTMLElement | null, line: HTMLElement | null): number {
+  const dock = document.querySelector<HTMLElement>(".done-dock");
+  const body = ul?.closest<HTMLElement>(".pane-body");
+  if (!ul || !dock || !body) return 0;
+  const d = dock.getBoundingClientRect();
+  const u = ul.getBoundingClientRect();
+  const top = (line ?? ul).getBoundingClientRect().top;
+  if (d.left >= u.right || u.left >= d.right || top < body.getBoundingClientRect().top - 1) return 0;
+  return Math.max(0, Math.min(Math.ceil(d.bottom - top), Math.floor(body.clientHeight / 2)));
+}
+
 function copyDraft(text: string, announce: Announce) {
   if (!navigator.clipboard) return announce("Could not copy your draft.");
   void navigator.clipboard.writeText(text).then(
@@ -1848,7 +1866,12 @@ export function NeedsYou() {
   const listedKeys = useRef(new Set<string>());
   const allOn = useRef(false);
   const onCardMenu = useCallback((open: boolean) => setCardMenus((n) => n + (open ? 1 : -1)), []);
-  const busy = sends.some((s) => s.phase === "waiting" && !!cards?.some((c) => c.id === s.id && cardInstance(c) === s.inst)) || !!dictSnap.session?.slot?.startsWith(REPLY_SLOT) || menu !== null || cardMenus > 0;
+  const sendingAt = useRef(new Map<string, number>());
+  const sending = new Set(sends.filter((s) => s.phase === "sending" && !!cards?.length && !cards.some((c) => c.id === s.id)).map((s) => s.key));
+  for (const k of sendingAt.current.keys()) if (!sending.has(k)) sendingAt.current.delete(k);
+  for (const k of sending) if (!sendingAt.current.has(k)) sendingAt.current.set(k, Date.now());
+  const sentBy = Math.max(-Infinity, ...[...sendingAt.current.values()].map((t) => t + SEND_HOLD_MS));
+  const busy = sends.some((s) => s.phase === "waiting" && !!cards?.some((c) => c.id === s.id && cardInstance(c) === s.inst)) || Date.now() < sentBy || !!dictSnap.session?.slot?.startsWith(REPLY_SLOT) || menu !== null || cardMenus > 0;
   const pane = useRef<HTMLDivElement>(null);
   const [frame, setFrame] = useState<HTMLElement | null>(null);
   const [folded, setFolded] = useState(false);
@@ -1864,6 +1887,9 @@ export function NeedsYou() {
   const land = useRef<"card" | number | { key: string } | null>(null);
   const talkShown = useRef(false);
   const [, bump] = useReducer((x: number) => x + 1, 0);
+  useDeadline(sentBy > Date.now() ? sentBy : Infinity, bump);
+  const clear = useRef<{ text: string; h: number; keys: string } | null>(null);
+  const clearLine = useRef<HTMLDivElement>(null);
   const focused = useRef<{ key: string; at: number; el: Element } | null>(null);
   const wasHeld = useRef(false);
   const lead = useRef<string | null>(null);
@@ -1896,7 +1922,10 @@ export function NeedsYou() {
   let talk = 0;
   const talkKeys: string[] = [];
   const slots: Slot[] = [];
+  const goneText = (k: string, id: string, changed: boolean) => (changed ? `${id} changed` : all.some((c) => cardKey(c) === k) ? `${id} hidden by the filter` : snoozedIds.has(k) ? `${id} snoozed` : `${id} resolved`);
+  let fresh = false;
   if (!held || !prior.current || (bareLast.current && !prior.current.length)) {
+    fresh = true;
     reveal.current.clear();
     bnKept.current = bn;
     fullIds.current = new Set(fails.map((n) => n.id));
@@ -1938,8 +1967,7 @@ export function NeedsYou() {
       }
       const li = lis.get(k);
       if (li && li.dataset.gone === undefined) sizes.current.set(k, li.getBoundingClientRect().height);
-      const text = swap.length ? `${old.id} changed` : all.some((c) => cardKey(c) === k) ? `${old.id} hidden by the filter` : snoozedIds.has(k) ? `${old.id} snoozed` : `${old.id} resolved`;
-      slots.push({ key: k, gone: text, id: old.id, changed: swap.length > 0 });
+      slots.push({ key: k, gone: goneText(k, old.id, swap.length > 0), id: old.id, changed: swap.length > 0 });
       changes += swap.length;
     }
     for (const x of returning) slots.push({ key: cardKey(x.card), ...x });
@@ -1966,6 +1994,19 @@ export function NeedsYou() {
   listedKeys.current = new Set(listed.map((x) => x.key));
   const unlistedKey = (k: string) => hidden.includes(k);
   for (const k of sizes.current.keys()) if (!keyed.has(k)) sizes.current.delete(k);
+  const lineWas = clear.current;
+  if (!prior.current || !slots.length) clear.current = null;
+  else if (fresh) {
+    const keys = slots.map((x) => x.key).join("\n");
+    if (keys !== clear.current?.keys) {
+      const left = topRow(hold.list.el()).find((k) => !keyed.has(k));
+      const old = left ? last.current.get(left) : undefined;
+      const text = left && old ? goneText(left, old.id, slots.some((x) => "card" in x && x.card.id === old.id)) : clear.current?.text;
+      const h = text ? underNotice(hold.list.el(), clearLine.current) : 0;
+      clear.current = text && h ? { text, h, keys } : null;
+    }
+  }
+  const lineMade = !!clear.current && clear.current !== lineWas;
   prior.current = slots.map((x) => x.key);
   for (const x of slots) if ("card" in x) last.current.set(x.key, x.card);
   const known = seenKeys.current;
@@ -2140,7 +2181,7 @@ export function NeedsYou() {
     if (!lost) return;
     focused.current = null;
     const next = items[Math.min(Math.max(f.at, 0), items.length - 1)];
-    hold.place(next?.querySelector<HTMLElement>("article.nc, .nc-gone") ?? root.querySelector<HTMLElement>(".all-clear, .nc-none"));
+    hold.place(next?.querySelector<HTMLElement>("article.nc, .nc-gone") ?? root.querySelector<HTMLElement>(".all-clear, .nc-none"), lineMade ? { preventScroll: true } : undefined);
   });
   useLayoutEffect(() => {
     wasHeld.current = held;
@@ -2276,6 +2317,11 @@ export function NeedsYou() {
         })}
         {glance ? <GlanceLine tally={tally} offline={offline} stale={stale} shown={slots.length} hiddenAll={all.length - sorted.length} refused={fails.length} free={slots.length ? {} : freeMark} snoozed={<SnoozedGroup cards={snoozed} now={now} announce={announce} onBack={backTo} inline />} /> : null}
         {strip && !stripSlot ? strip : null}
+        {slots.length && clear.current ? (
+          <div ref={clearLine} className="nc-gone nc-clear" style={{ blockSize: clear.current.h }}>
+            <span className="nc-gone-text">{clear.current.text}</span>
+          </div>
+        ) : null}
         {slots.length ? (
             <ul ref={hold.list.ref} id={listId} className="nc-list" aria-label="Needs you" data-pin={pinNext ? "" : undefined} {...menuOn} onClickCapture={guardClick}>
               {rows.map((x) => {

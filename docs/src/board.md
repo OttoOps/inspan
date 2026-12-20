@@ -358,9 +358,12 @@ records these layouts at each reference size.
   While you use the pane, its cards hold still, so the card under your
   pointer or your focus stays where you aimed. The pane is in use while a
   mouse or pen is over it, its title bar included, while focus is in it or
-  in a menu or dialog it opened, while an answer waits out its Undo, while a
-  reply is being dictated, for 5 seconds after a touch or a scroll in it,
-  and while its list is scrolled away from the top. A collapsed pane is
+  in a menu or dialog it opened, while an answer waits out its Undo, while
+  an answer is still on its way after its card has left the board and other
+  cards remain (for up to 10 seconds, so its done notice shows before the
+  cards move up), while a reply is being dictated, for 5 seconds after a
+  touch or a scroll in it, and while its list is scrolled away from the
+  top. A collapsed pane is
   never in use, so it takes every change at once and shows them when you
   expand it. Switching to another window or hiding the tab lets go of the
   focus and the pointer left in the pane, so it takes new cards while you
@@ -400,7 +403,13 @@ records these layouts at each reference size.
   so that it cannot land on a card you did not aim at. The same 400 ms guard
   covers every card when the pane moves on screen, such as when a status
   change makes the header taller or shorter. Neither guard holds a card's
-  Undo, so a pending reply can always be cancelled. "N new" applies the
+  Undo, so a pending reply can always be cancelled. When a card leaves the
+  top row while a done notice floats over the top of the list, as it does
+  on a phone, its dashed line stays above the cards and ends at the
+  notice's bottom edge, so the cards that move up start below the notice
+  and focus moves to the next card without scrolling the pane. Showing,
+  fading or dismissing a notice moves no card, so that line stays after the
+  notice goes, until the list next changes. "N new" applies the
   held changes at once and focuses the first card. A changed card's dashed
   line has "Show the new card". A reply draft stays with the card it was
   written for, so the new version of that card offers "Use your earlier

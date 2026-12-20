@@ -1816,6 +1816,81 @@ test("keeps the next card whole below the phone tabs when a tapped tall card res
   expect(box!.y + box!.height).toBeLessThanOrEqual(view!.y + view!.height);
 });
 
+async function answerTop(page: Page, late = false) {
+  const cards = gateCards(6);
+  const state = { ...boardState(cards), service: { undoSecs: 3 } };
+  await serveBoard(page, state);
+  const push = await liveStream(page, state);
+  let answered: () => void = () => {};
+  const reply = new Promise<void>((done) => (answered = done));
+  let asked: () => void = () => {};
+  const sent = new Promise<void>((done) => (asked = done));
+  await page.route(/\/api\/cards\/[^/]+\/answer$/, async (route) => {
+    asked();
+    if (late) await reply;
+    await route.fulfill({ status: 200, json: { ok: true } });
+  });
+  await page.goto("./");
+  await expect(card(page, "c1")).toBeAttached();
+  await card(page, "c0").locator('button[data-opt="1"]').tap();
+  const drop = () => push({ ...boardState(cards.slice(1)), service: { undoSecs: 3 }, rev: 2 });
+  return { sent, drop, answered };
+}
+
+async function clearOfNotice(page: Page, ids: string[]) {
+  const toast = page.locator(".nc-toast");
+  const body = needsPane(page).locator(".pane-body");
+  await expect(card(page, ids[0]!)).toBeFocused({ timeout: 10000 });
+  await expect(toast).toBeVisible();
+  await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
+  expect(await body.evaluate((el) => el.scrollTop)).toBe(0);
+  const [note, view] = await Promise.all([toast.boundingBox(), body.boundingBox()]);
+  const boxes = await Promise.all(ids.map((id) => card(page, id).boundingBox()));
+  for (const [i, box] of boxes.entries()) {
+    expect(box!.y, `${ids[i]} starts below the notice`).toBeGreaterThanOrEqual(note!.y + note!.height);
+    expect(box!.y, `${ids[i]} starts in the pane`).toBeLessThan(view!.y + view!.height);
+  }
+  expect(new Set(boxes.map((b) => Math.round(b!.y))).size).toBe(1);
+  await expect(needsPane(page).locator(".nc-clear")).toHaveText("c0 resolved");
+  await expect(toast).toBeHidden({ timeout: 8000 });
+  expect(await Promise.all(ids.map((id) => card(page, id).boundingBox()))).toEqual(boxes);
+  expect(await body.evaluate((el) => el.scrollTop)).toBe(0);
+}
+
+test("keeps the next card clear of a phone done notice when the top card resolves, and still when it fades", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "phone");
+  const { drop } = await answerTop(page);
+  await expect(page.locator(".nc-toast")).toHaveText(/widgets#10 answered: merge/, { timeout: 8000 });
+  await drop();
+  await clearOfNotice(page, ["c1"]);
+  const [view, box] = await Promise.all([needsPane(page).locator(".pane-body").boundingBox(), card(page, "c1").boundingBox()]);
+  expect(box!.y + box!.height).toBeLessThanOrEqual(view!.y + view!.height);
+});
+
+test("keeps both cards of a landscape phone's top row clear of the done notice when the top card resolves", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "phone");
+  await page.setViewportSize({ width: 844, height: 390 });
+  const { drop } = await answerTop(page);
+  await expect(page.locator(".nc-toast")).toHaveText(/widgets#10 answered: merge/, { timeout: 8000 });
+  await drop();
+  await clearOfNotice(page, ["c1", "c2"]);
+});
+
+test("keeps the next card still and clear of a phone done notice whose answer response lands after the card is gone", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "phone");
+  test.setTimeout(45_000);
+  const { sent, drop, answered } = await answerTop(page, true);
+  await sent;
+  await drop();
+  await expect(card(page, "c0")).toHaveCount(0);
+  await page.waitForTimeout(7000);
+  const before = await card(page, "c1").boundingBox();
+  answered();
+  await expect(page.locator(".nc-toast")).toHaveText(/widgets#10 answered: merge/, { timeout: 8000 });
+  expect(await card(page, "c1").boundingBox()).toEqual(before);
+  await clearOfNotice(page, ["c1"]);
+});
+
 test("follows Activity & Settled from the keyboard into the view and lets the done notice fade", async ({ page }) => {
   await serveQuick(page, gateCards(2));
   await card(page, "c1").getByRole("button", { name: /^merge, reply to / }).click();
