@@ -1,0 +1,5 @@
+# source: seed 481525900156
+# failure: wf.pr status diverged from the shadow model
+{"op":"pr_opened","worker":0,"short_sha":true,"no_ci":false}
+{"op":"gh_remove_pr","pr":0}
+{"op":"pr_opened","worker":0,"short_sha":true,"no_ci":false}

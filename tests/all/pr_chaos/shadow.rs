@@ -95,6 +95,7 @@ pub struct LinkM {
     pub gate: Option<String>,
     pub gate_pr: Option<u64>,
     pub pr: Option<PrM>,
+    checked_report: Option<(u64, String)>,
     pub label: String,
     pub opened: String,
     pub worker: bool,
@@ -602,6 +603,7 @@ impl Model {
             gate: None,
             gate_pr: None,
             pr: None,
+            checked_report: None,
             label: label.into(),
             opened,
             worker: false,
@@ -619,6 +621,7 @@ impl Model {
             gate: None,
             gate_pr: None,
             pr: None,
+            checked_report: None,
             label: label.into(),
             opened,
             worker: true,
@@ -738,6 +741,13 @@ impl Model {
 
     pub fn pr_opened(&mut self, w: &str, number: u64, sha: &str, no_ci: bool, gh: &BTreeMap<u64, GhPrModel>) -> String {
         let ok = self.route_ok(w, number);
+        if ok
+            && !gh[&number].exists
+            && !no_ci
+            && self.links[w].checked_report.as_ref().is_some_and(|(n, head)| *n == number && head == sha)
+        {
+            return "open".into();
+        }
         self.remember(w, number, sha, false, false, Some(no_ci));
         if ok {
             self.refresh(w);
@@ -746,6 +756,7 @@ impl Model {
             self.worker_send(w, "event", None, None);
             return "ticket".into();
         }
+        self.link(w).checked_report = Some((number, sha.into()));
         "open".into()
     }
 
