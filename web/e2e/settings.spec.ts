@@ -86,6 +86,84 @@ async function section(page: Page, isMobile: boolean, name: string, value: strin
   else await dlg.getByRole("tab", { name, exact: true }).click();
 }
 
+test("finds a nested reviewer, preserves edits and clears search before closing Settings", async ({ page, isMobile }) => {
+  const sent = await serve(page);
+  await page.goto("./");
+  await fromMenu(page, "Settings");
+  const dlg = page.getByRole("dialog", { name: "Settings" });
+  const search = dlg.getByRole("combobox", { name: "Search settings" });
+  await expect(search).toBeVisible();
+  await expect(dlg.getByRole("button", { name: "Save settings" })).toBeHidden();
+  if (isMobile) await search.tap();
+  else await page.keyboard.press("/");
+  await expect(search).toBeFocused();
+  await search.fill("reviewer model");
+  const match = dlg.getByRole("option", { name: /Reviewer model.*Workflow/ });
+  if (isMobile) await match.tap();
+  else await search.press("Enter");
+  const reviewer = dlg.getByRole("heading", { name: "Reviewer model" });
+  await expect(reviewer).toBeFocused();
+  await expect(reviewer).toBeInViewport();
+  await expect(dlg.getByRole("button", { name: "Add reviewer" })).toBeVisible();
+  const skill = dlg.getByRole("combobox", { name: "Review skill" });
+  await skill.selectOption("sol-loop");
+  await dlg.getByRole("button", { name: "Expand all" }).click();
+  await dlg.getByRole("button", { name: "Collapse all" }).click();
+  await expect(skill).toBeHidden();
+  await expect(dlg.getByRole("region", { name: "Review" }).getByText("Unsaved")).toBeVisible();
+  await search.fill("board.feed");
+  await search.press("Enter");
+  const feed = dlg.getByRole("spinbutton", { name: "Activity feed" });
+  await expect(feed).toBeFocused();
+  await feed.fill("52");
+  await search.fill("review");
+  await search.press("Enter");
+  await expect(skill).toBeFocused();
+  await expect(skill).toHaveValue("sol-loop");
+  await expect(dlg.locator("#settings-status")).toContainText("Unsaved changes");
+  await search.fill("activity feed");
+  await search.press("Enter");
+  await expect(feed).toHaveValue("52");
+  await search.fill("no matches for this");
+  await expect(dlg.getByText(/No matches/)).toBeVisible();
+  await search.press("Escape");
+  await expect(search).toHaveValue("");
+  await expect(dlg).toBeVisible();
+  await search.press("Escape");
+  await expect(dlg.getByRole("button", { name: "Keep editing" })).toBeFocused();
+  expect(sent).toEqual([]);
+});
+
+test("finds an exact pool member and opens only its pool", async ({ page }) => {
+  const sent = await serve(page);
+  const pool = { driver: "codex", model: "gpt-5", members: [{ instanceId: "codex-a" }] };
+  const file = { ...FILE, pools: { fast: pool, spare: pool } };
+  await page.route(/\/api\/settings$/, (r) => r.fulfill({ json: { ...SETTINGS, file, values: file, running: file } }));
+  await page.goto("./");
+  await fromMenu(page, "Settings");
+  const dlg = page.getByRole("dialog", { name: "Settings" });
+  const search = dlg.getByRole("combobox", { name: "Search settings" });
+  await search.fill("spare reserve");
+  await dlg.getByRole("option", { name: /Reserve.*spare · Member 1/ }).click();
+  const selected = dlg.getByRole("region", { name: "spare" });
+  const reserve = selected.getByLabel("Reserve", { exact: true });
+  await expect(reserve).toBeFocused();
+  await expect(reserve).toBeInViewport();
+  await expect(dlg.getByRole("region", { name: "fast" }).getByLabel("Reserve", { exact: true })).toBeHidden();
+  await reserve.fill("27");
+  await selected.locator("summary").click();
+  await expect(selected.getByText("Unsaved")).toBeVisible();
+  await search.fill("pools.spare.members.0.reserve");
+  await search.press("Enter");
+  await expect(reserve).toHaveValue("27");
+  await expect(reserve).toBeFocused();
+  await dlg.getByRole("button", { name: "New pool" }).click();
+  await expect(dlg.getByLabel("New pool name")).toBeFocused();
+  await dlg.getByRole("button", { name: "Instance reserves" }).click();
+  await expect(dlg.getByRole("heading", { name: "Instance reserves" })).toBeFocused();
+  expect(sent).toEqual([]);
+});
+
 test("saves a ticket model, a service setting and a workflow slot from Settings", async ({ page, isMobile }) => {
   const sent = await serve(page);
   await page.goto("./");

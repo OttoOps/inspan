@@ -37,9 +37,6 @@ const CUSTOM: Destination[] = [
   { sec: "browser", label: "Appearance", keywords: "dark light system mode color theme", selector: "#pref-appearance input:checked" },
   { sec: "browser", label: "Compact rows", keywords: "density comfortable spacing", selector: "#pref-density" },
   { sec: "browser", label: "Layout", keywords: "workspace dispatch default", selector: "#pref-layout" },
-  { sec: "themes", label: "Theme chat", keywords: "AI describe customize", selector: ".tp-ai-input" },
-  { sec: "themes", label: "Import a theme", keywords: "open vsx extension VS Code", selector: ".ti-search" },
-  { sec: "themes", label: "Theme from a file", keywords: "import paste json", selector: ".ti-paste" },
   { sec: "workflow", label: "Review", keywords: "reviewer skill pull request PR repo overrides", selector: "#wf-review" },
   { sec: "workflow", label: "Reviewer model", keywords: "models.reviewer effort fallback pool list", selector: "#wf-reviewer-h, #wf-reviewer-repo-h" },
   { sec: "workflow", label: "Review arguments", keywords: "review.args rounds focus review-loop", selector: "#wf-reviewArgs-h, #wf-reviewArgs-repo-h" },
@@ -68,10 +65,30 @@ const ALIASES: Record<string, string> = {
   "": "config.json raw configuration file harness",
 };
 
-export function destinations(fields: readonly SectionField[], overrides: boolean): Destination[] {
+export const THEME_LINKS = [
+  ["Your themes", ".tl-head"],
+  ["Built-in", ".tl-builtin"],
+  ["Open VSX", ".ti-search"],
+  ["Import file", ".ti-file-head"],
+] as const;
+
+export interface SearchFeatures {
+  overrides: boolean;
+  themes: boolean;
+  themeChat: boolean;
+}
+
+export function destinations(fields: readonly SectionField[], features: SearchFeatures): Destination[] {
   const entries: Destination[] = CONF_SECTIONS.map(([sec, label]) => ({ sec, label: PANEL_TITLES[sec], keywords: label }));
   entries.push(...CUSTOM);
-  if (overrides) entries.push({ sec: "launches", label: "Repository and project overrides", keywords: "repo models ticket worker", selector: ".md-targets > summary" });
+  if (features.themes) {
+    for (const [label, selector] of THEME_LINKS) {
+      const keywords = label === "Open VSX" ? "import theme extension VS Code" : label === "Import file" ? "theme paste json" : "customize colors";
+      entries.push({ sec: "themes", label, keywords, selector });
+    }
+  }
+  if (features.themeChat) entries.push({ sec: "themes", label: "Theme chat", keywords: "AI describe customize", selector: ".tp-ai-input" });
+  if (features.overrides) entries.push({ sec: "launches", label: "Repository and project overrides", keywords: "repo models ticket worker", selector: ".md-targets > summary" });
   for (const { sec, spec, key, group } of fields) {
     if (!spec) continue;
     const options = spec.kind === "select" ? spec.options.flat() : spec.kind === "checks" ? spec.options : [];

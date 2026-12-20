@@ -12,7 +12,8 @@ import { BrowserPrefs } from "./BrowserPrefs";
 import { Icon } from "../layout/icons";
 import { SettingsNav } from "./SettingsNav";
 import { SettingsSearch } from "./SettingsSearch";
-import { PANEL_TITLES, type Destination } from "./search";
+import { SectionLinks } from "./SectionLinks";
+import { PANEL_TITLES, THEME_LINKS, type Destination } from "./search";
 import { Items } from "./items";
 import { ConfModel, type SettingsModels } from "./model";
 import { ModelPickers } from "./ModelPickers";
@@ -281,7 +282,13 @@ export function SettingsDialog() {
   const importFocus = settings.section === "themes" ? settings.sectionSeq : 0;
   const themesPanel = (shown: boolean) =>
     clients ? (
-      <ThemeList library={clients.library} openVsx={clients.openVsx} sessions={clients.sessions} active={shown}>
+      <ThemeList
+        library={clients.library}
+        openVsx={clients.openVsx}
+        sessions={clients.sessions}
+        active={shown}
+        navigation={<SectionLinks label="Theme library" links={THEME_LINKS} />}
+      >
         {(suspended) => <ThemeImport themes={clients.themes} openVsx={clients.openVsx} library={clients.library} active={shown && !suspended} focusSeq={importFocus} />}
       </ThemeList>
     ) : (
@@ -350,7 +357,14 @@ export function SettingsDialog() {
           </p>
         ) : null}
       </div>
-      {full && <SettingsSearch input={search} fields={fields} overrides={!!m.models?.launchOverrides} onPick={goTo} />}
+      {full && (
+        <SettingsSearch
+          input={search}
+          fields={fields}
+          features={{ overrides: !!m.models?.launchOverrides, themes: !!clients, themeChat: !!clients?.sessions }}
+          onPick={goTo}
+        />
+      )}
       <button className="pbtn quiet" type="button" id="settings-close" aria-label="Close" title="Close settings (Esc)" onClick={closeReq}>
         <Icon name="dismiss" />
       </button>

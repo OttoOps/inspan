@@ -476,7 +476,7 @@ export function ThemeChat({ client, library, sessions, sessionId, onSession, bas
     return (
       <section className="tc" aria-labelledby={`${uid}-h`}>
         <h4 id={`${uid}-h`}>Theme chat</h4>
-        <p className="meta">Describe a change and keep adjusting it with one agent. It starts from {baseName}, and each draft shows on the board as it lands.</p>
+        <p className="meta">Ask an agent to adjust {baseName}. Each draft previews on the board.</p>
         {status}
         {form("Describe a theme change", "Warmer, more contrast on muted text…")}
         {errorLine}

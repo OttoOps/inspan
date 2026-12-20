@@ -52,6 +52,26 @@ test("lists every theme and marks the current pair", async ({ page, isMobile }) 
   expect(await csp()).toEqual([]);
 });
 
+test("finds each theme source without applying a theme", async ({ page, isMobile }) => {
+  const { csp, themes } = await openBoard(page, { light: "linen", dark: "quay-night" });
+  const dlg = await openThemesTab(page, isMobile);
+  await expect(dlg.locator(".tl-current")).toContainText("Light Linen");
+  await expect(dlg.locator(".tl-current")).toContainText("Dark Quay Night");
+  const links = dlg.getByRole("navigation", { name: "Theme library" });
+  await links.getByRole("button", { name: "Import file" }).click();
+  await expect(dlg.getByRole("heading", { name: "From a file" })).toBeFocused();
+  await links.getByRole("button", { name: "Built-in" }).click();
+  await expect(dlg.getByRole("heading", { name: "Built-in" })).toBeFocused();
+  const search = dlg.getByRole("combobox", { name: "Search settings" });
+  await search.fill("open vsx");
+  await search.press("Enter");
+  await expect(dlg.getByRole("searchbox", { name: "Search Open VSX themes" })).toBeFocused();
+  await links.getByRole("button", { name: "Your themes" }).click();
+  await expect(dlg.getByRole("heading", { name: "Your themes" })).toBeFocused();
+  expect(themes.picks).toEqual([]);
+  expect(await csp()).toEqual([]);
+});
+
 test("applies a theme from Settings and the picker shows it", async ({ page, isMobile }) => {
   const { themes } = await openBoard(page, null);
   const dlg = await openThemesTab(page, isMobile);
