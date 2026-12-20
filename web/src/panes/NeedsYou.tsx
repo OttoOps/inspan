@@ -1587,15 +1587,16 @@ function lineFor(ul: HTMLElement | null, line: HTMLElement | null, debt: number)
   const top = (line ?? ul).getBoundingClientRect().top;
   const b = body.getBoundingClientRect();
   if (top < b.top - 1) return 0;
-  const u = ul.getBoundingClientRect();
-  const d = document.querySelector<HTMLElement>(".done-dock")?.getBoundingClientRect();
-  const over = d && d.left < u.right && u.left < d.right ? Math.ceil(d.bottom - top) : 0;
-  return Math.max(0, Math.min(Math.max(over, debt), roomBelow(ul, top, b)));
+  return fitLine(ul, top, b, debt);
 }
 
-function roomBelow(el: HTMLElement, top: number, body: DOMRect): number {
+function fitLine(el: HTMLElement, top: number, body: DOMRect, reserved: number): number {
+  const u = el.getBoundingClientRect();
+  const d = document.querySelector<HTMLElement>(".done-dock")?.getBoundingClientRect();
+  const over = d && d.left < u.right && u.left < d.right ? Math.ceil(d.bottom - top) : 0;
   const gap = parseFloat(getComputedStyle(el.parentElement ?? el).rowGap) || 0;
-  return Math.floor(body.bottom - top - gap - PEEK);
+  const room = Math.floor(body.bottom - top - gap - PEEK);
+  return Math.max(0, Math.min(Math.max(over, reserved), room));
 }
 
 function copyDraft(text: string, announce: Announce) {
@@ -2183,7 +2184,7 @@ export function NeedsYou() {
       if (!line || !c || !scroller) return;
       const body = scroller.getBoundingClientRect();
       const top = line.getBoundingClientRect().top + scroller.scrollTop;
-      const h = Math.max(0, Math.min(c.h, roomBelow(line, top, body)));
+      const h = fitLine(line, top, body, c.h);
       if (h === c.h) return;
       clear.current = h ? { ...c, h } : null;
       bump();
