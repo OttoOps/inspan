@@ -1,17 +1,21 @@
-import { useId, useLayoutEffect, useReducer, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { useContext, useId, useLayoutEffect, useReducer, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { HistoryEvent } from "../api/generated/HistoryEvent";
 import type { HistoryGap } from "../api/generated/HistoryGap";
 import type { HistoryKind } from "../api/generated/HistoryKind";
 import type { HistoryTally } from "../api/history";
 import { forgeLabel, onForge } from "../forge";
 import { useBoardFilter } from "../filter/FilterProvider";
+import { GlanceContext } from "../layout/context";
+import { Icon } from "../layout/icons";
+import { age } from "./needs";
+import { periodsOf, PhoneTimeline } from "./PhoneTimeline";
 import { hm, hmAt, stamp } from "../shell/time";
 import { useBoardStore } from "../store/react";
 import { keepSlots } from "./initiatives";
 import { evidenceOf, leadTicket, moveKey, ticketName, type Evidence, type Links, type Moved, type Movement } from "./movement";
 import "./movement.css";
 
-function tallyText(t: HistoryTally, one: string, many: string): string {
+function tallyText(t: HistoryTally, one: string, many = one): string {
   return `${t.count}${t.exact ? "" : "+"} ${t.count === 1 && t.exact ? one : many}`;
 }
 
@@ -70,14 +74,15 @@ function linkLabel(e: HistoryEvent, text: string, thread: boolean): string {
   return thread ? `Open the thread for ${text}` : `Issue ${text}`;
 }
 
-export function EvidenceLink({ e, ev, className, children }: { e: HistoryEvent; ev: Evidence; className: string; children?: ReactNode }) {
+export function EvidenceLink({ e, ev, className, children, title }: { e: HistoryEvent; ev: Evidence; className: string; children?: ReactNode; title?: string }) {
+  const label = linkLabel(e, ev.text, ev.thread);
   const store = useBoardStore();
   const open = (m: MouseEvent<HTMLAnchorElement>) => {
     if (!ev.thread || m.button !== 0 || m.ctrlKey || m.metaKey || m.shiftKey || m.altKey) return;
     if (store.openThread(ev.href)) m.preventDefault();
   };
   return (
-    <a className={className} href={ev.href} target="_blank" rel="noopener noreferrer" aria-label={linkLabel(e, ev.text, ev.thread)} onClick={open}>
+    <a className={className} href={ev.href} target="_blank" rel="noopener noreferrer" aria-label={title && title !== ev.text ? `${title}, ${label}` : label} onClick={open}>
       {children ?? ev.text}
     </a>
   );
@@ -114,10 +119,42 @@ function Row({ e, links, gone }: { e: HistoryEvent; links: Links; gone: Gone }) 
   );
 }
 
+function Recent({ e, links, now }: { e: HistoryEvent; links: Links; now: number }) {
+  const ev = evidenceOf(e, links);
+  const lead = leadTicket(e);
+  const name = ticketName(lead) || ev?.text || e.pr?.reference || "a PR";
+  return (
+    <li className="pg-recent" data-move={moveKey(e)} data-kind={e.kind} tabIndex={-1}>
+      <Icon name={e.kind === "merge" ? "prs" : "resume"} />
+      <span>
+        {ev ? <EvidenceLink e={e} ev={ev} className="pg-evidence" title={name}>{name}</EvidenceLink> : <b>{name}</b>}
+        <span>{MOVE_WORD[e.kind]}{lead?.initiative ? ` · ${lead.initiative}` : ""}</span>
+      </span>
+      <time dateTime={e.observedAt} title={whenTitle(e)}>{age(e.observedAt, now)}</time>
+    </li>
+  );
+}
+
+function PhoneTotals({ m }: { m: Movement }) {
+  return (
+    <span className="mv-say">
+      <b>Last hour <Icon name="chevron" small /></b>
+      {m.state === "moved" ? (
+        <span className="pg-totals">
+          <span><Icon name="prs" /> {tallyText(m.merges, "merged")}</span>
+          <span><Icon name="resume" /> {tallyText(m.starts, "started")}</span>
+        </span>
+      ) : <span className="mv-n">{moveSay(m)}</span>}
+    </span>
+  );
+}
+
 export function GlanceMovement({ held, moved }: { held: boolean; moved: Moved }) {
   const { movement: m, links } = moved;
   const { sig } = useBoardFilter();
+  const phone = useContext(GlanceContext) === "phone";
   const [open, setOpen] = useState(false);
+  const [selected, setSelected] = useState<number | null>(null);
   const seenSig = useRef(sig);
   const id = useId();
   const section = useRef<HTMLElement>(null);
@@ -133,20 +170,32 @@ export function GlanceMovement({ held, moved }: { held: boolean; moved: Moved })
     (row?.querySelector<HTMLElement>("a") ?? row)?.focus();
   });
   if (!m) return null;
-  if (seenSig.current !== sig) {
+  const filterChanged = seenSig.current !== sig;
+  if (filterChanged) {
     seenSig.current = sig;
     frame.current = null;
   }
-  const was = open && held && m.state !== "unknown" ? frame.current : null;
+  const periods = phone && m.events.length ? periodsOf(m) : null;
+  if ((!periods || filterChanged) && selected !== null) setSelected(null);
+  const period = selected !== null ? periods?.[selected] : undefined;
+  const showList = open || phone;
+  const was = showList && held && m.state !== "unknown" ? frame.current : null;
   if (was) for (const e of m.events) if (last.current.has(moveKey(e))) last.current.set(moveKey(e), e);
   const slots = keepSlots(m.events, was, moveKey, last.current);
   const placed = new Set(slots.map((x) => x.key));
   const arrived = m.events.map(moveKey).filter((k) => !placed.has(k));
-  frame.current = open ? slots.map((x) => x.key) : null;
+  frame.current = showList ? slots.map((x) => x.key) : null;
   if (!was) last.current = new Map(m.events.map((e) => [moveKey(e), e]));
   const goneOf = (e: HistoryEvent): Gone => (Date.parse(e.observedAt) < m.from ? "hour" : "listed");
-  const partial = m.gaps.length > 0 || m.offline !== null;
+  const partial = m.gaps.length > 0 || m.offline !== null ||
+    (phone && m.state !== "unknown" && (!checked(m) || m.events.length < m.merges.count + m.starts.count));
   const say = moveSay(m);
+  const notes = showList ? moveNotes(m) : [];
+  const toggle = () => {
+    setSelected(null);
+    setOpen((o) => !o);
+  };
+  const visible = open ? slots : period ? slots.filter((s) => period.keys.has(s.key)) : slots.slice(0, 3);
   const asOf = m.asOf !== null ? hmAt(m.asOf) : "";
   const from = hmAt(m.from);
   const title =
@@ -154,6 +203,10 @@ export function GlanceMovement({ held, moved }: { held: boolean; moved: Moved })
       ? "Inspan could not read its record of the last hour."
       : `Merges inspan saw and tickets that started since ${from}. Each time is when inspan saw the change${asOf ? `, read at ${asOf}` : ""}.`;
   const showNew = () => {
+    if (phone) {
+      setOpen(true);
+      setSelected(null);
+    }
     land.current = arrived[0] ?? null;
     frame.current = null;
     bump();
@@ -161,20 +214,24 @@ export function GlanceMovement({ held, moved }: { held: boolean; moved: Moved })
   return (
     <section ref={section} className="mv" aria-label="Last hour" data-state={m.state} data-partial={partial ? "" : undefined}>
       <div className="mv-line">
-        <button type="button" className="mv-head" aria-expanded={open} aria-controls={open ? id : undefined} title={title} onClick={() => setOpen((o) => !o)}>
-          <span className="mv-chev" aria-hidden="true">
-            ▸
-          </span>
-          <span className="mv-say">
-            <b>Last hour</b> ·{" "}
-            <span className="mv-n num">
-              {say.split(" · ").map((p, i) => (
-                <span key={p} className="mv-p">
-                  {i ? ` · ${p}` : p}
+        <button type="button" className="mv-head" aria-expanded={open} aria-controls={showList ? id : undefined} title={title} onClick={toggle}>
+          {phone ? <PhoneTotals m={m} /> : (
+            <>
+              <span className="mv-chev" aria-hidden="true">
+                ▸
+              </span>
+              <span className="mv-say">
+                <b>Last hour</b> ·{" "}
+                <span className="mv-n num">
+                  {say.split(" · ").map((p, i) => (
+                    <span key={p} className="mv-p">
+                      {i ? ` · ${p}` : p}
+                    </span>
+                  ))}
                 </span>
-              ))}
-            </span>
-          </span>
+              </span>
+            </>
+          )}
           {partial ? <span className="mv-part">{"\u00a0· partial"}</span> : null}
           {asOf ? <span className="mv-at num">{`\u00a0· as of ${asOf}`}</span> : null}
         </button>
@@ -184,16 +241,31 @@ export function GlanceMovement({ held, moved }: { held: boolean; moved: Moved })
           </button>
         ) : null}
       </div>
-      {open ? (
+      {periods ? (
+        <PhoneTimeline key={sig} periods={periods} selected={selected} choose={(i) => {
+          setSelected(i);
+          setOpen(false);
+        }} />
+      ) : null}
+      {showList ? (
         <div id={id} className="mv-body">
-          {slots.length ? (
+          {phone && slots.length ? (
+            <div className="pg-latest">
+              <h3>{open ? "All changes" : period ? period.label : "Latest"}</h3>
+              <button type="button" onClick={toggle}>{open ? "Show less" : "See all"}</button>
+            </div>
+          ) : null}
+          {period && !visible.length ? <p className="mv-note">No listed changes in this interval.</p> : null}
+          {visible.length ? (
             <ol className="mv-list" aria-label="Changes in the last hour">
-              {slots.map(({ key, x, gone }) => (
+              {visible.map(({ key, x, gone }) => phone && !open && !gone ? (
+                <Recent key={key} e={x} links={links} now={m.from + 60 * 60_000} />
+              ) : (
                 <Row key={key} e={x} links={links} gone={gone ? goneOf(x) : null} />
               ))}
             </ol>
           ) : null}
-          {moveNotes(m).map((n) => (
+          {notes.map((n) => (
             <p key={n} className="mv-note">
               {n}
             </p>

@@ -1,9 +1,9 @@
-import { useMemo, useRef, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { asksOf } from "../panes/activity";
 import { useBoard } from "../store/react";
 import { useOptionalComposer } from "../launch/ComposerProvider";
 import { IconButton } from "../layout/IconButton";
-import type { IconName } from "../layout/icons";
+import { Icon, type IconName } from "../layout/icons";
 import type { ThemeClient } from "../api/themes";
 import type { ThemeLibrary } from "../theme/library";
 import type { PrefStorage, Prefs, PrefsPatch, ThemePref } from "../theme/prefs";
@@ -62,8 +62,17 @@ export function TopBar({ prefs, setPrefs, canEdit, editing, onEditingChange, sto
     onSettings && { id: "settings", icon: "settings", label: "Settings", dialog: true, run: () => onSettings(menu.current ?? document.body) },
     { id: "keys", icon: "keyboard", label: "Keyboard shortcuts", keys: "?", dialog: true, run: onShortcuts },
   ];
+  const [expanded, setExpanded] = useState(false);
   return (
     <header className="top">
+      <button type="button" className="glance-menu" aria-label="Glance, board views and filters" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+        <svg width="28" height="26" viewBox="0 0 28 26" fill="none" strokeWidth="4.5" strokeLinecap="round" aria-hidden="true">
+          <path stroke="var(--pg-mint)" d="M3 20V9Q3 4 8 4H11" />
+          <path stroke="var(--pg-sky)" d="M11 22V12Q11 7 16 7H19" />
+          <path stroke="var(--pg-violet)" d="M19 23V15Q19 10 24 10H25" />
+        </svg>
+        Glance <Icon name={expanded ? "collapse" : "expand"} small />
+      </button>
       <span className="brand">
         <BrandMark />
         <h1>Inspan</h1>

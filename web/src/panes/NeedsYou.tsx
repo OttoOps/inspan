@@ -36,7 +36,7 @@ import { focusStop, startsInView } from "../layout/rowNav";
 import { ROOM_EVENT, layoutTop } from "../layout/stackedDispatch";
 import { usePaneSlot } from "../layout/paneSlot";
 import { singleKey } from "../shell/keys";
-import { GlanceContext, useGlance } from "../layout/context";
+import { GlanceContext, PhoneOverviewSlot, useGlance } from "../layout/context";
 import { useRevealPane } from "../layout/nav";
 import { useNeedsTally } from "../filter/useNeedsYouCount";
 import { targetOf, useAttention, type Tally } from "./attention";
@@ -608,7 +608,27 @@ function JumpLabel({ card, now }: { card: PlacedCard; now: number }) {
   );
 }
 
-function DecisionJump({ slot, now, jump }: { slot: Slot; now: number; jump: (key: string) => void }) {
+function phoneQuestion(card: PlacedCard) {
+  const text = tileText(card, parseAsk(card, true), "");
+  return plain(text.said || text.lead);
+}
+
+function PhoneQuestion({ card, now }: { card: PlacedCard; now: number }) {
+  const decision = useDecision(card);
+  const target = decision.target?.replace(/^issue /, "") ?? `Check target · ${card.label || card.id}`;
+  const elapsed = age(card.at, now);
+  return (
+    <>
+      <span className="pg-target" data-long={target.length + elapsed.length > 20 ? "" : undefined}>
+        <span>{target}</span> · {elapsed}
+      </span>
+      <strong>{phoneQuestion(card)}</strong>
+      <span className="pg-arrow" aria-hidden="true">→</span>
+    </>
+  );
+}
+
+function DecisionJump({ slot, now, jump, phone }: { phone?: boolean; slot: Slot; now: number; jump: (key: string) => void }) {
   const button = useRef<HTMLButtonElement>(null);
   const height = useRef(0);
   const card = "card" in slot && !slot.stale ? slot.card : null;
@@ -627,7 +647,7 @@ function DecisionJump({ slot, now, jump }: { slot: Slot; now: number; jump: (key
       aria-disabled={card ? undefined : true}
       style={!card && height.current ? { minHeight: height.current } : undefined}
     >
-      {card ? <JumpLabel card={card} now={now} /> : "gone" in slot ? slot.gone : "Decision changed"}
+      {card ? phone ? <PhoneQuestion card={card} now={now} /> : <JumpLabel card={card} now={now} /> : "gone" in slot ? slot.gone : "Decision changed"}
     </button>
   );
 }
@@ -1790,7 +1810,7 @@ export function glanceSay(t: Tally | null, o: { offline: boolean; stale: boolean
 function GlanceLine({ tally, offline, stale, shown, hiddenAll, refused, free, snoozed, lead }: { tally: Tally | null; offline: boolean; stale: boolean; shown: number; hiddenAll: number; refused: number; free: Record<string, string>; snoozed: ReactNode; lead: ReactNode }) {
   const say = glanceSay(tally, { offline, stale, shown, hiddenAll, refused });
   return (
-    <div className="nc-glance" data-clear={say.clear ? "" : undefined}>
+    <div className="nc-glance" data-simple={say.icon === "gate" && !tally?.pending ? "" : undefined} data-clear={say.clear ? "" : undefined}>
       <p className={shown ? "nc-glance-say" : say.clear ? "nc-glance-say all-clear" : "nc-glance-say nc-none"} role="status" tabIndex={shown ? undefined : -1} {...free}>
         <Icon name={say.icon} small />
         <span className="all-clear-text">{say.text}</span>
@@ -1841,6 +1861,7 @@ export function NeedsYou() {
   const notices = useBoard((s) => s.notices);
   const store = useBoardStore();
   const glance = useContext(GlanceContext);
+  const overview = useContext(PhoneOverviewSlot);
   const revealPane = useRevealPane();
   const tally = useNeedsTally();
   const limit = glance ? 1 : TILE_LIMIT;
@@ -2323,7 +2344,8 @@ export function NeedsYou() {
   useEffect(() => {
     const box = hold.list.el()?.closest<HTMLElement>(".pane-body");
     if (!box || typeof ResizeObserver === "undefined") return;
-    const place = () => (box.getClientRects().length ? box.getBoundingClientRect().top : null);
+    const scroll = box.closest<HTMLElement>(".phone-page[role=tabpanel]");
+    const place = () => (box.getClientRects().length ? box.getBoundingClientRect().top + (scroll?.scrollTop ?? 0) : null);
     let top = place();
     const check = () => {
       const now = place();
@@ -2333,7 +2355,7 @@ export function NeedsYou() {
     const watch = new ResizeObserver(check);
     watch.observe(box);
     return () => watch.disconnect();
-  }, [hasList]);
+  }, [hasList, glance, overview]);
   const guardClick = (e: MouseEvent<HTMLUListElement>) => {
     menuOn.onClickCapture(e);
     if (e.detail === 0 || e.isPropagationStopped()) return;
@@ -2376,7 +2398,7 @@ export function NeedsYou() {
   const leadSlot = first && "card" in first && !first.stale ? first : null;
   const cutOff = useCutOff(pane, leadSlot?.key ?? null);
   const [keepLead, setKeepLead] = useState({ pointer: false, focus: false });
-  const showLead = !!leadSlot && (cutOff || keepLead.pointer || keepLead.focus);
+  const showLead = glance !== "phone" && !!leadSlot && (cutOff || keepLead.pointer || keepLead.focus);
   useEffect(() => {
     if (!showLead) setKeepLead((k) => (k.pointer || k.focus ? { pointer: false, focus: false } : k));
   }, [showLead]);
@@ -2386,6 +2408,7 @@ export function NeedsYou() {
   bareLast.current = !slots.length && !kept.length && !snoozed.length && !full.length;
   const goneOnly = !kept.length && slots.every((x) => "gone" in x && !x.changed && !store.draft(x.key));
   const freeMark = { [HOLD_FREE]: "" };
+  const nextAsk = glance === "phone" && !whole ? askable.find((x) => unlistedKey(x.key)) : null;
   const rows: (Slot | "fold")[] = [...listed];
   if (allOn.current) rows.splice(whole || glance ? rows.length : columns, 0, "fold");
   const jump = (key: string) => {
@@ -2472,6 +2495,7 @@ export function NeedsYou() {
                           data-hidden={JSON.stringify(hidden)}
                           onClick={canFold ? toggleAll : undefined}
                         >
+                          {nextAsk && "card" in nextAsk ? <span className="pg-next">Next · {phoneQuestion(nextAsk.card)}</span> : null}
                           {whole ? "Show fewer" : "Show all"}
                         </button>
                       </div>
@@ -2510,7 +2534,7 @@ export function NeedsYou() {
                 if (glance === "phone" && !whole && !pinned(x)) {
                   return (
                     <li key={key} className="nc-item" data-key={key}>
-                      <DecisionJump slot={x} now={now} jump={jump} />
+                      <DecisionJump slot={x} now={now} jump={jump} phone />
                     </li>
                   );
                 }
