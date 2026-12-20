@@ -1,3 +1,246 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glance · Inspan prototype</title>
+<style>
+:root {
+  color-scheme: dark light;
+  --paper: var(--background, light-dark(#f6f7fb, #101116));
+  --ink: var(--foreground, light-dark(#181923, #f6f7fc));
+  --dim: color-mix(in srgb, var(--ink) 68%, var(--paper));
+  --line: color-mix(in srgb, var(--ink) 13%, var(--paper));
+  --wash: color-mix(in srgb, var(--ink) 7%, var(--paper));
+  --mint: #63ecc2;
+  --sky: #68c4ff;
+  --orchid: #d89aff;
+  --peach: #ffab95;
+  --action: light-dark(#834400, #ffbe5c);
+  --merge: light-dark(#007557, #53e4ba);
+  --start: light-dark(#135ec3, #70bfff);
+  --warn: light-dark(#af341e, #ffab95);
+  --focus: var(--ring, #509fff);
+  --curve: cubic-bezier(.16, 1, .3, 1);
+  --edge: 18px;
+  --tile: 21px;
+}
+* {box-sizing: border-box}
+body {
+  margin: 0;
+  color: var(--ink);
+  font: 400 1rem/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", var(--font-sans, system-ui), sans-serif;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
+  scrollbar-color: var(--line) transparent;
+}
+::selection {background: #397edd; color: white}
+h1,h2,h3,p {margin:0}
+button,select {color:inherit; font:inherit; cursor:pointer; border:0; background:none; padding:0; touch-action:manipulation; -webkit-tap-highlight-color:transparent}
+button {text-align:left; transition:background .15s, transform .2s var(--curve)}
+button:active {transform:scale(.985)}
+button:focus-visible,select:focus-visible,.chooser:focus-within {outline:3px solid var(--focus); outline-offset:2px}
+svg {display:block; flex-shrink:0}
+main {max-width:920px; margin-inline:auto; container-type:inline-size}
+header, .row, .key, .number, .meta, .tag, .chooser, .choice, .control, .counts, .brand {display:flex;align-items:center}
+header,.spread {justify-content:space-between}
+header {min-height:64px; gap:10px; margin:0 2px 5px}
+.brand {gap:10px}
+h1 {font-size:1.94rem; letter-spacing:-.038em; line-height:1.1; font-weight:745}
+h2 {font-size:1.19rem; line-height:1.28; letter-spacing:-.025em; font-weight:680}
+h3 {font-size:1.05rem; letter-spacing:-.016em}
+.chooser {position:relative; min-height:44px; gap:7px; font-size:.86rem; font-weight:600; border-radius:24px}
+.chooser:before {position:absolute; inset:4px 0; content:""; background:var(--wash); border-radius:23px; z-index:-1}
+.chooser {padding:0 13px}
+.chooser select {opacity:0; position:absolute; inset:0; width:100%; height:100%; font-size:1rem}
+.chooser option {color:CanvasText; background:Canvas}
+.grid,.stack {display:grid; gap:14px; align-content:start; min-width:0}
+.grid {padding-bottom:12px}
+.overview {
+  --ink: #f6f8ff;
+  --dim: #bbc1d2;
+  --focus: #9cceff;
+  color:var(--ink);
+  background:radial-gradient(ellipse at 9% 90%,#202d3d 0,transparent 63%),linear-gradient(126deg,#212536,#191b26 75%);
+  border-radius:var(--tile);
+  padding:var(--edge);
+  box-shadow:inset 0 0 0 1px #d7e4ff10;
+}
+.status {display:flex; gap:12px; justify-content:space-between; align-items:center; padding-bottom:13px; margin-bottom:10px; border-bottom:1px solid #dfe2ff1c}
+.counts {display:flex;gap:12px; font-size:.82rem; font-weight:580; letter-spacing:-.01em}
+.number,.tag,.meta {gap:5px}
+.number {white-space:nowrap}
+.number.alert {color:var(--peach)}
+.number.clear {color:var(--dim)}
+.body {display:grid; grid-template-columns:minmax(118px,1fr) minmax(153px,1.08fr); gap:16px; align-items:center}
+.dial {display:block; width:100%; margin:0 auto; border-radius:50%; max-width:223px}
+.dial svg {width:100%; height:auto; overflow:visible}
+.orbit {transform-origin:100px 100px; animation:arrive .82s var(--curve) both}
+@keyframes arrive {from {transform:rotate(-24deg) scale(.93);opacity:.58} to {transform:rotate(0) scale(1);opacity:1}}
+.key {min-height:54px; padding:7px 0; gap:8px; width:100%; border-radius:10px}
+.key+.key {border-top:1px solid #eaf1ff12; border-radius:0}
+.keycopy {flex:1; min-width:0}
+.key strong {font-size:.94rem; font-weight:620; letter-spacing:-.02em; display:block; overflow-wrap:anywhere}
+.key small {margin-top:3px; display:flex; gap:6px; align-items:center; color:var(--dim); font-size:.81rem}
+.key b {font-size:.84rem; font-weight:640; color:var(--tone)}
+.dot {display:inline-block; width:9px; height:9px; background:var(--tone); border-radius:50%; flex:none}
+.key .dot {align-self:flex-start; margin-top:6px}
+.subtle {color:var(--dim)}
+.chev {opacity:.58}
+.problem {color:var(--peach)}
+.card {display:block; width:100%; border-radius:var(--tile); padding:var(--edge)}
+.decision {
+  background:linear-gradient(104deg,color-mix(in srgb,var(--action) 15%,var(--paper)), color-mix(in srgb,var(--action) 6%,var(--paper)));
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--action) 20%,transparent);
+}
+.asktop {color:var(--action); font-size:.91rem; font-weight:660; gap:7px}
+.asktop .meta {margin-left:auto; color:var(--dim); font-weight:500; font-size:.82rem; text-align:right}
+.askbody {margin-top:9px; gap:12px}
+.question {font-size:1.29rem; line-height:1.24; letter-spacing:-.025em; font-weight:650; text-wrap:balance}
+.go {width:34px; height:34px; display:grid; place-items:center; background:#ffbd55; color:#3b2406; border-radius:50%; flex:none}
+.quiet {background:var(--wash); gap:12px; display:flex; align-items:center}
+.quiet span {display:block; color:var(--dim); font-size:.89rem; margin-top:3px}
+.quiet svg {color:var(--merge)}
+.quiet.blocked svg {color:var(--warn)}
+.time {padding: 4px 2px 0; width:100%; border-radius:12px}
+.time h2 {font-size:1.24rem}
+.time .row {gap:6px}
+.time .summary {display:flex; gap:16px; align-items:center; font-size:.89rem; font-weight:600; margin:10px 0 6px}
+.tag {gap:6px}
+.merged {--event:var(--merge)}
+.started {--event:var(--start)}
+.tag svg {color:var(--event)}
+.chart {padding-top:7px}
+.bars {display:flex; gap:4px; align-items:flex-end; height:64px}
+.column {flex:1; height:100%; display:flex; flex-direction:column; justify-content:flex-end; gap:2px; position:relative}
+.column i {border-radius:4px; min-height:4px; background:var(--line)}
+.column .start {background: linear-gradient(#66bcff,#3387f6)}
+.column .merge {background: linear-gradient(#77f3c0,#1dbb8e)}
+.scale {display:flex; justify-content:space-between; font-size:.76rem; color:var(--dim); margin:8px 0 0; font-weight:500}
+.empty {display:block; color:var(--dim); margin:13px 0; font-size:.94rem}
+.summary .empty {margin:0; font-weight:500}
+.recent {margin:19px 2px 0}
+.recent h2 {font-size:1.08rem}
+.event {display:flex; align-items:center; gap:12px; padding:12px 0; width:100%}
+.event+.event {border-top:1px solid var(--line)}
+.event strong {display:block; font-size:.95rem; line-height:1.3; letter-spacing:-.012em; font-weight:585}
+.event small {color:var(--dim); font-size:.8rem}
+.bubble {flex:none; width:35px; height:35px; border-radius:50%; display:grid; place-items:center; color:var(--event); background:color-mix(in srgb,var(--event) 13%,transparent)}
+.age {margin-left:auto; color:var(--dim); white-space:nowrap; font-size:.81rem; font-weight:500}
+.more {color:var(--start); font-size:.88rem; font-weight:620; min-height:44px; padding:0 2px 0 12px; border-radius:8px}
+.dialogue {display:none}
+dialog {color:var(--ink); background:var(--paper); border:1px solid var(--line); width:min(435px,calc(100% - 12px)); max-width:none; padding:0; border-radius:25px; max-height:calc(100% - 24px); overscroll-behavior:contain; scrollbar-width:thin; box-shadow:0 18px 55px #0004}
+dialog[open] {animation:lift .26s var(--curve)}
+@keyframes lift {from {opacity:.5; transform:translateY(22px)}}
+dialog::backdrop {background:#080b1588; backdrop-filter:blur(5px)}
+dialog .head {position:sticky; top:0; z-index:1; padding:10px 12px 10px 20px; background:var(--paper); border-bottom:1px solid var(--line)}
+dialog h2 {font-size:1.23rem}
+dialog .content {padding:16px 20px 20px}
+dialog .content h3 {font-size:1.25rem; line-height:1.27; margin:7px 0}
+dialog .content p {font-size:.96rem; line-height:1.48; color:var(--dim); margin:.5em 0}
+dialog .control {width:44px; height:44px; border-radius:50%; background:var(--wash); justify-content:center; flex:none}
+.detail {padding:14px 0 16px}
+.detail:first-child {padding-top:0}
+.detail+.detail {border-top:1px solid var(--line)}
+.choice {margin-top:14px; gap:8px}
+.choice button,.primary {font-weight:630; border-radius:14px; background:var(--wash); min-height:46px; padding:9px 16px; text-align:center}
+.choice button:first-child,.primary {color:#321d02; background:#ffbd55; flex:1}
+.info {font-weight:600; font-size:.87rem; color:var(--dim); gap:6px}
+.reply {margin-top:10px; width:100%; padding:11px 12px; font:inherit; resize:vertical; border:1px solid var(--line); color:var(--ink); background:var(--wash); border-radius:12px; caret-color:var(--action)}
+.reply:focus-visible {outline:2px solid var(--focus)}
+details {margin-top:12px}
+summary {font-weight:560; color:var(--start); font-size:.95rem; padding:11px 0; cursor:pointer}
+.track {display:flex; gap:3px; margin:14px 0}
+.track i {height:12px; border-radius:5px; flex:1; background:var(--line)}
+.track i.filled {background:var(--tone)}
+.notice {display:flex; justify-content:space-between; gap:12px; align-items:center; padding:4px 12px; color:var(--ink); background:var(--wash); font-size:.9rem; border-radius:14px}
+.notice:empty {display:none}
+.notice button {color:var(--start); min-height:44px; font-weight:650; padding:0 6px}
+.skip {position:absolute; left:-9999px}
+.skip:focus {left:6px; top:6px; padding:12px; background:var(--paper); color:var(--ink); z-index:5}
+@media (hover:hover) {
+  .key:hover,.control:hover,.event:is(button):hover {background:#8792a21a}
+  .decision:hover {box-shadow:inset 0 0 0 1px var(--action)}
+  .dial:hover {transform:scale(1.02)}
+  .more:hover,summary:hover {text-decoration:underline; text-underline-offset:4px}
+}
+@media (prefers-reduced-motion:reduce) {
+  *,*::before,*::after {animation:none!important; transition:none!important; transform:none!important}
+}
+@container (max-width:355px) {
+  .grid {--edge:13px; --tile:17px; gap:11px}
+  header {min-height:55px}
+  h1 {font-size:1.68rem}
+  .status {padding-bottom:10px; margin-bottom:5px}
+  .status h2 {font-size:1.02rem}
+  .counts {font-size:.76rem; gap:8px}
+  .number {gap:3px}
+  .body {gap:10px; grid-template-columns: minmax(98px,.87fr) minmax(136px,1.13fr)}
+  .key {gap:6px; min-height:49px; padding:5px 0}
+  .key strong {font-size:.88rem}
+  .key small,.key b {font-size:.79rem}
+  .asktop {font-size:.85rem}
+  .asktop .meta {font-size:.79rem}
+  .question {font-size:1.14rem}
+  .bars {height:49px; gap:3px}
+  .time .summary {margin-top:7px}
+  .recent {margin-top:10px}
+}
+@container (min-width:625px) {
+  .grid {grid-template-columns: 1.08fr 1fr; gap:24px}
+  .grid .stack {--edge:16px}
+  .body {gap:10px; grid-template-columns:minmax(106px,1fr) minmax(146px,1.15fr)}
+  .status h2 {font-size:1.07rem}
+  .counts {gap:9px; font-size:.8rem}
+  .recent {margin-top:12px}
+  .event {padding:10px 0}
+  .key {gap:5px}
+  .key strong {font-size:.91rem}
+}
+@container (max-width:285px) {
+  .status {flex-wrap:wrap; gap:5px}
+  .body {display:flex; flex-direction:column}
+  .dial {max-width:144px}
+  .legend {width:100%}
+  .asktop {flex-wrap:wrap}
+  .time .summary {flex-wrap:wrap}
+}
+@media(max-width:520px) {
+  dialog {margin:auto auto 6px; width:calc(100% - 12px)}
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#decisions">Skip to decisions</a>
+<main>
+  <header>
+    <div class="brand">
+      <svg viewBox="0 0 34 34" width="31" height="31" fill="none" stroke-width="5.1" stroke-linecap="round" aria-hidden="true">
+        <path d="M4 25V12a6 6 0 0 1 6-6h3" stroke="var(--merge)"/>
+        <path d="M13 27V15a6 6 0 0 1 6-6h3" stroke="var(--start)"/>
+        <path d="M22 28V18a6 6 0 0 1 6-6h2" stroke="#b080ff"/>
+      </svg>
+      <h1>Glance</h1>
+    </div>
+    <label class="chooser">Demo
+      <svg width="13" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d="m3 5 4 4 4-4"/></svg>
+      <select aria-label="Demo scenario" id="scene"></select>
+    </label>
+  </header>
+  <div class="grid">
+    <div class="stack">
+      <section id="overview" class="overview" aria-label="Initiative progress"></section>
+      <section id="decisions" tabindex="-1" aria-label="Decisions"></section>
+      <div id="notice" class="notice" role="status"></div>
+    </div>
+    <section id="activity" aria-label="Activity"></section>
+  </div>
+</main>
+<dialog id="sheet" aria-labelledby="sheet-title">
+  <div class="head row spread"><h2 id="sheet-title"></h2><button type="button" class="control" aria-label="Close"></button></div>
+  <div class="content"></div>
+</dialog>
 <script id="samples" type="application/json">
 [
   {
@@ -72,3 +315,217 @@
   }
 ]
 </script>
+<script>
+"use strict";
+const samples = JSON.parse(document.getElementById("samples").textContent);
+const $ = selector => document.querySelector(selector);
+const paths = {
+  next: "m9 5 7 7-7 7",
+  arrow: "M5 12h14m-6-6 6 6-6 6",
+  active: "M2 12h4l3-8 5 16 3-8h5",
+  stop: "M7 3h10l4 4v10l-4 4H7l-4-4V7zM8.5 12h7",
+  check: "M4 12.5 9 18 20 6",
+  question: "M9 18H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-3l-4 3.5V18z M10 9a2 2 0 1 1 3 1.7c-.7.4-1 .7-1 1.4 M12 14.7h.01",
+  merge: "M8.5 5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0ZM6 8v8.5m0-9C6 12 13 15 16 15m5 0a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0ZM8.5 19a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Z",
+  start: "M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0ZM10 8.5l5.5 3.5-5.5 3.5z",
+  close: "m6 6 12 12M18 6 6 18",
+  clock: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 6v6l4 2",
+};
+function icon(key, size=18, cls="") {
+  return '<svg class="'+cls+'" width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+paths[key]+'"/></svg>';
+}
+const sheet = $("#sheet");
+const picker = $("#scene");
+const age = n => n >= 60 ? Math.floor(n/60)+"h "+n%60+"m" : n+"m";
+const tone = i => ["var(--mint)", "var(--sky)", "var(--orchid)"][i];
+const next = icon("next", 15, "chev");
+let sample, focusTarget, hasHistory = false;
+const submitted = new Set();
+const drafts = new Map();
+
+function rings() {
+  const finished = sample.projects.reduce((sum, p) => sum+p.done,0);
+  const arcs = sample.projects.map((p,i) => {
+    const r = 88 - i*22;
+    const value = p.done/p.total;
+    const col = [["#09b99b","#88ffd1"],["#3762fa","#58ddff"],["#9043ef","#ecaaff"]][i];
+    const a = value*2*Math.PI;
+    const x = 100+r*Math.sin(a), y = 100-r*Math.cos(a);
+    const track = '<circle cx="100" cy="100" r="'+r+'" fill="none" stroke="'+col[1]+'" stroke-opacity=".145" stroke-width="18"/>';
+    const stroke = '<circle cx="100" cy="100" r="'+r+'" fill="none" stroke="url(#g'+i+')" stroke-width="18" pathLength="100" stroke-dasharray="'+(value*100)+' 100" stroke-linecap="round" transform="rotate(-90 100 100)"/>';
+    const tip = '<circle cx="'+x+'" cy="'+y+'" r="5" fill="#fff" fill-opacity=".94"/>';
+    return '<g class="orbit" style="animation-delay:'+i*55+'ms"><linearGradient id="g'+i+'" x1="0" y1="1" x2="1" y2="0"><stop stop-color="'+col[0]+'"/><stop offset="1" stop-color="'+col[1]+'"/></linearGradient>'+track+(value > 0 ? stroke+tip : "")+'</g>';
+  });
+  return '<svg viewBox="0 0 200 200" aria-hidden="true">'+arcs.join("")+
+    '<g text-anchor="middle"><text x="100" y="101" font-size="32" font-weight="680" letter-spacing="-1" fill="#f7f9ff">'+finished+'</text><text x="100" y="118" font-size="15" fill="#c5cbda">done</text></g></svg>';
+}
+
+function progress() {
+  const projects = sample.projects;
+  const running = projects.reduce((n,p) => n+p.running,0);
+  const blocked = projects.filter(p => p.blocked).length;
+  $(".overview").innerHTML =
+    '<div class="status"><h2>Initiatives</h2><div class="counts"><span class="number">'+icon("active",16)+running+' running</span>'+
+    (blocked ? '<span class="number alert">'+icon("stop",15)+blocked+' blocked</span>' : '<span class="number clear">'+icon("check",15)+'No blocks</span>')+
+    '</div></div><div class="body"><button class="dial" data-project="all" aria-label="View all initiatives, '+projects.reduce((n,p)=>n+p.done,0)+' tasks done">'+rings()+'</button>'+
+    '<div class="legend">'+projects.map((p,i) =>
+      '<button class="key" style="--tone:'+tone(i)+'" data-project="'+i+'"><span class="dot"></span><span class="keycopy"><strong>'+p.name+
+      '</strong><small><b>'+p.done+'/'+p.total+'</b>'+(p.blocked ? '<span class="problem">Blocked</span>' : p.running ? ' · '+p.running+' active' : p.done===p.total ? 'Complete' : 'done')+
+      '</small></span>'+next+'</button>'
+    ).join("")+'</div></div>';
+}
+function pending() {
+  return sample.asks.filter(q => !submitted.has(q));
+}
+function decisions() {
+  const asks = pending();
+  const lead = asks[0];
+  const blocked = sample.projects.find(p => p.blocked);
+  const panel = $("#decisions");
+  if (lead) {
+    panel.innerHTML =
+      '<button class="decision card" data-ask="all">'+
+      '<span class="row asktop">'+icon("question",19)+asks.length+(asks.length===1?" decision":" decisions")+
+      '<span class="meta">'+sample.projects[lead.project].name+' · '+age(lead.age)+'</span></span>'+
+      '<span class="row spread askbody"><span class="question">'+lead.text+'</span><span class="go">'+icon("arrow",20)+'</span></span></button>';
+  } else {
+    panel.innerHTML = '<div class="quiet card '+(blocked?"blocked":"")+'">'+icon(blocked?"stop":"check",22)+
+      '<div><h2>No decisions waiting</h2><span>'+
+      (blocked ? blocked.name+' · '+blocked.blocked : sample.projects.every(p => p.done===p.total) ? "All three initiatives are complete." : "Work is moving without your input.")+'</span></div></div>';
+  }
+  $("#notice").innerHTML = submitted.size ? '<span>Demo only · '+submitted.size+' answered</span><button data-undo>Undo</button>' : "";
+}
+function activityRow(e, interactive) {
+  const [mins, kind, i, title] = e;
+  const tag = interactive ? "button" : "div";
+  const merged = kind==="merge";
+  return '<'+tag+' class="event '+(merged?"merged":"started")+'"'+(interactive?' data-project="'+i+'"':'')+'>'+
+    '<span class="bubble">'+icon(kind,18)+'</span><span><strong>'+title+'</strong><small>'+
+    (merged?"Merged":"Started")+' · '+sample.projects[i].name+'</small></span><span class="age">'+age(mins)+'</span></'+tag+'>';
+}
+function chart(events) {
+  const bins = Array.from({length:30}, () => ({merge:0,start:0}));
+  for (const [time,kind] of events) bins[Math.floor((60-time)/2)][kind]++;
+  const max = Math.max(...bins.map(b=>b.merge+b.start),1);
+  const bar = (n,kind) => n ? '<i class="'+kind+'" style="height:calc('+100*n/max+'% - 1px)"></i>' : "";
+  return '<div class="chart" aria-hidden="true"><div class="bars">'+bins.map(b =>
+    '<div class="column">'+(b.merge||b.start ? bar(b.merge,"merge")+bar(b.start,"start") : "<i></i>")+'</div>'
+  ).join("")+'</div><div class="scale"><span>60m</span><span>45m</span><span>30m</span><span>15m</span><span>Now</span></div></div>';
+}
+function activity() {
+  const events = sample.events;
+  const merges = events?.filter(e => e[1]==="merge").length ?? 0;
+  const recent = events?.length ? '<div class="recent"><div class="row spread"><h2>Latest</h2><button class="more" data-log>See all</button></div>'+
+    events.slice(0,3).map(e=>activityRow(e,true)).join("")+'</div>' : "";
+  const content = events?.length ?
+    '<div class="summary"><span class="tag merged">'+icon("merge",17)+merges+' merged</span><span class="tag started">'+icon("start",17)+(events.length-merges)+' started</span></div>'+chart(events) :
+    '<span class="empty">'+(events?"No recorded changes":"History unavailable")+'</span>';
+  const top = '<div class="row"><h2>Last hour</h2>'+(events?.length ? next : "")+'</div>'+content;
+  $("#activity").innerHTML = (events?.length ? '<button class="time" data-log>'+top+'</button>' : '<div class="time">'+top+'</div>')+recent;
+}
+
+function openSheet(title,body) {
+  if (!sheet.open) {
+    focusTarget = document.activeElement;
+    try {
+      history.pushState({glanceSheet:true},"");
+      hasHistory = true;
+    } catch {hasHistory=false}
+  }
+  $("#sheet-title").textContent = title;
+  $(".content").innerHTML = body;
+  if (!sheet.open) sheet.showModal();
+  sheet.scrollTop=0;
+  $(".control").focus({preventScroll:true});
+}
+function closeSheet() {
+  if (!sheet.open) return;
+  sheet.close();
+  if (hasHistory) history.back();
+  hasHistory=false;
+  const fallback = $("#decisions button") ?? $("#notice button") ?? picker;
+  (focusTarget?.isConnected ? focusTarget : fallback).focus({preventScroll:true});
+}
+function showProjects(id) {
+  const parts = sample.projects.map((p,i) => {
+    if (id!=="all" && i!==Number(id)) return "";
+    const requests = pending().filter(q=>q.project===i);
+    const events = sample.events?.filter(e=>e[2]===i) ?? [];
+    return '<div class="detail" style="--tone:'+tone(i)+'"><div class="info row"><span class="dot"></span>'+p.done+' of '+p.total+' complete · '+p.running+' running</div>'+
+      '<h3>'+p.name+'</h3><div class="track" aria-hidden="true">'+Array.from({length:p.total},(_,j)=>'<i class="'+(j<p.done?'filled':'')+'"></i>').join("")+'</div>'+
+      (p.blocked?'<strong class="tag" style="color:var(--warn)">'+icon("stop")+'Blocked · '+p.blocked+'</strong>':"")+
+      '<p>'+p.work+'</p>'+(requests.length?'<button class="more" data-ask="'+i+'">Review '+requests.length+(requests.length===1?" decision":" decisions")+'</button>':"")+
+      (id!=="all" ? '<h3>Last hour</h3>'+(events.length?events.map(e=>activityRow(e,false)).join(""):'<p>'+(sample.events?"No recorded changes":"History unavailable")+'</p>') : "")+'</div>';
+  });
+  openSheet(id==="all"?"Initiatives":"Initiative",parts.join(""));
+}
+function showAsks(id) {
+  const asks = pending().filter(q=>id==="all" || q.project===Number(id));
+  openSheet("Decisions",'<div class="info">Demo only. Replies stay in this preview.</div>'+asks.map(q=>{
+    const i=sample.asks.indexOf(q);
+    return '<div class="detail"><div class="info row">'+sample.projects[q.project].name+' · '+age(q.age)+' ago</div><h3>'+q.text+'</h3><p>'+q.detail+'</p>'+
+      '<div class="choice"><button data-answer="'+i+'">'+q.action+'</button><button data-answer="'+i+'">Hold</button></div>'+
+      '<details'+(drafts.has(q)?" open":"")+'><summary>Write a reply</summary><form data-reply="'+i+'"><textarea rows="3" class="reply" aria-label="Reply to '+q.text+'" required></textarea><button class="primary" type="submit">Send demo reply</button></form></details></div>';
+  }).join(""));
+  sheet.querySelectorAll("form").forEach(form=>{
+    const q = sample.asks[Number(form.dataset.reply)];
+    form.querySelector("textarea").value = drafts.get(q) ?? "";
+  });
+}
+function reply(i) {
+  submitted.add(sample.asks[Number(i)]);
+  decisions();
+  closeSheet();
+}
+function changeScene(index) {
+  picker.value=String(index);
+  sample=samples[index];
+  submitted.clear();
+  drafts.clear();
+  progress();
+  decisions();
+  activity();
+}
+document.addEventListener("click",event=>{
+  const btn=event.target.closest("button");
+  if (!btn) return;
+  const d=btn.dataset;
+  if (d.project!==undefined) showProjects(d.project);
+  else if (d.ask!==undefined) showAsks(d.ask);
+  else if (d.answer!==undefined) reply(d.answer);
+  else if (d.undo!==undefined) {
+    submitted.delete([...submitted].at(-1));
+    decisions();
+    $("#decisions button").focus({preventScroll:true});
+  } else if (d.log!==undefined) {
+    openSheet("Last hour",'<div class="info">Each bar covers two minutes.</div>'+sample.events.map(e=>activityRow(e,false)).join(""));
+  } else if (btn.classList.contains("control")) closeSheet();
+});
+sheet.addEventListener("input",e=>{
+  const t=e.target;
+  if (t.matches("textarea")) drafts.set(sample.asks[Number(t.form.dataset.reply)],t.value);
+});
+sheet.addEventListener("submit",e=>{
+  e.preventDefault();
+  const field=e.target.querySelector("textarea");
+  if (field.value.trim()) reply(e.target.dataset.reply);
+  else field.focus();
+});
+sheet.addEventListener("cancel",e=>{e.preventDefault();closeSheet()});
+sheet.addEventListener("click",e=>{
+  if (e.target!==sheet) return;
+  const b=sheet.getBoundingClientRect();
+  if (e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom) closeSheet();
+});
+window.addEventListener("popstate",()=>{
+  hasHistory=false;
+  closeSheet();
+});
+$(".control").innerHTML=icon("close",20);
+samples.forEach((s,i)=>picker.add(new Option(s.name,String(i))));
+picker.addEventListener("change",()=>changeScene(Number(picker.value)));
+const at=Number(new URLSearchParams(location.search).get("scene"));
+changeScene(Number.isInteger(at) && samples[at] ? at : 0);
+</script>
+</body>
+</html>
