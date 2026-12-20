@@ -23,6 +23,34 @@ These checks cover the CPU decision path, CUDA installation and tokenizer.
 Full inference on the released CUDA and Metal workers remains unmeasured.
 Glimmer's 18 GiB Metal allowance is provisional.
 
+### Glimmer on the CUDA 12 worker
+
+On 2026-12-20, two installs in empty scratch directories selected the
+released `linux-x64-cuda12` worker on the same RTX 5090. Its driver,
+620.73, qualifies for `cuda13`, so a wrapper made `nvidia-smi` report
+driver 575.57.08 during the installs only. Each install started from
+preloaded downloads, verified every byte, provisioned Python and activated
+the expected weights.
+
+| Install | Quant picked | Bytes verified | Start to installed |
+| --- | --- | ---: | ---: |
+| `auto` | NVFP4 | 17,227,783,183 | 190.0 s |
+| `ud-q4_k_xl` named | UD-Q4_K_XL | 16,555,310,159 | 190.7 s |
+
+Both installed `build.json` files list CUDA architectures `80;86;89;90;120`
+and ship `libcublas.so.12`, `libcublasLt.so.12` and `libcudart.so.12`.
+
+### Compute capability 10.0
+
+Unridden 0.6.1 is the latest release. Its release workflow builds the CUDA
+workers with `CUDA_ARCHITECTURES` set to `80;86;89;90;120`, and both CUDA
+bundles record that set. Inspan's `cuda_archs` matches it and leaves out
+10.0. In `auto` mode, a compute 10.0 GPU such as a B200 therefore gets the
+CPU worker, and Glimmer runs UD-Q4_K_XL on the CPU. Unridden issue
+[OttoOps/unridden#68](https://github.com/OttoOps/unridden/issues/68) asks for
+10.0 builds, and [#1407](https://github.com/OttoOps/inspan/issues/1407)
+tracks adding 10.0 to `cuda_archs` once a release ships them.
+
 ## Gemma and Unridden 0.5.0
 
 These checks record clean installs of **Local (Unridden)** on an RTX 5090 Linux
