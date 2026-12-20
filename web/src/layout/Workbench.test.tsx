@@ -537,12 +537,15 @@ describe("Edit Layout", () => {
     expect(old.layouts.saveBucket).not.toHaveBeenCalled();
   });
 
-  it("puts PRs in progress behind Issues in progress in a Glance layout saved before the tabs with Initiatives off, and leaves Needs you in front", async () => {
+  it.each([
+    ["Issues in progress", "issues", "PRs in progress", "prs"],
+    ["PRs in progress", "prs", "Issues in progress", "issues"],
+  ])("adds the other list behind %s in a Glance layout saved before the tabs with Initiatives off, and leaves Needs you in front", async (kept, keptId, other, otherId) => {
     const user = userEvent.setup();
     const first = renderWorkbench({ editing: true });
     await user.selectOptions(screen.getByLabelText("Presets"), "Glance");
-    for (const name of ["Initiatives", "PRs in progress"]) await user.click(toggles().getByRole("button", { name }));
-    await waitFor(() => expect(vi.mocked(first.layouts.saveBucket).mock.lastCall?.[1]).toMatchObject({ layout: { inspan: { hidden: ["initiatives", "prs"] } } }));
+    for (const name of ["Initiatives", other]) await user.click(toggles().getByRole("button", { name }));
+    await waitFor(() => expect(vi.mocked(first.layouts.saveBucket).mock.lastCall?.[1]).toMatchObject({ layout: { inspan: { hidden: ["initiatives", otherId] } } }));
     type Node = { type: string; data: Node[] | { id: string; views: string[] } };
     const chosen = vi.mocked(first.layouts.saveBucket).mock.lastCall?.[1].layout as { inspan: Record<string, unknown>; grid: { root: Node } };
     first.unmount();
@@ -554,10 +557,10 @@ describe("Edit Layout", () => {
 
     const old = renderWorkbench({ layouts: { list: vi.fn(async () => boardLayouts({ buckets: [{ bucket: "desktop", active: "glance", layout: { ...chosen, activeGroup: needs, inspan: legacy } as never, updatedAt: null }] })) } });
     await old.emit();
-    await waitFor(() => expect(screen.getAllByRole("tab").map((t) => t.getAttribute("aria-label"))).toEqual(["Issues in progress", "PRs in progress"]));
-    expect(screen.getByRole("tab", { name: "Issues in progress" })).toHaveAttribute("aria-selected", "true");
+    await waitFor(() => expect(screen.getAllByRole("tab").map((t) => t.getAttribute("aria-label"))).toEqual([kept, other]));
+    expect(screen.getByRole("tab", { name: kept })).toHaveAttribute("aria-selected", "true");
     expect(pane("needs")).toBeInTheDocument();
-    expect(pane("issues")).toBeInTheDocument();
+    expect(pane(keptId)).toBeInTheDocument();
   });
 
   it.each([
