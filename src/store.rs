@@ -8414,6 +8414,14 @@ impl Store {
         if !tx.prepare_cached("SELECT 1 FROM messages WHERE seq = ?1 AND board_note = 1")?.exists([seq])? {
             return Ok(ActivityWrite::Stale);
         }
+        if cache_key.starts_with("daily:")
+            && let Some((scope, _)) = cache_key.rsplit_once(':')
+        {
+            tx.execute(
+                "DELETE FROM activity_labels WHERE handle = ?1 AND cache_key >= ?2 AND cache_key < ?3",
+                params![handle, format!("{scope}:"), cache_key],
+            )?;
+        }
         let outcome = if label.is_some() { "labeled" } else { "abstained" };
         let stored = tx.execute(
             "INSERT INTO activity_labels (handle, cache_key, label, outcome, resolved_model, at)

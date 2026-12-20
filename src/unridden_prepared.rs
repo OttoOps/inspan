@@ -4,8 +4,9 @@ use std::time::Duration;
 
 use anyhow::{Result, ensure};
 use axum::Json;
-use axum::extract::{DefaultBodyLimit, RawQuery, State};
-use axum::http::StatusCode;
+use axum::extract::{DefaultBodyLimit, RawQuery, Request, State};
+use axum::http::{Method, StatusCode};
+use axum::middleware::{Next, from_fn};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use serde_json::{Value, json};
@@ -122,10 +123,18 @@ impl Worker {
         );
         let state = Arc::new(Activity { engine: engine.clone(), handle: Mutex::new(None), folder });
         let activity = post(classify).with_state(state).layer(DefaultBodyLimit::max(limit));
-        let app = unridden::router(engine).route(route(), activity);
+        let app = unridden::router(engine).route(route(), activity).route_layer(from_fn(finish_decision));
         axum::serve(tokio::net::UnixListener::bind(self.uds)?, app).await?;
         Ok(())
     }
+}
+
+async fn finish_decision(req: Request, next: Next) -> Response {
+    if req.method() != Method::POST {
+        return next.run(req).await;
+    }
+    // The engine lends its native session to the in-flight decision. A caller timeout must not drop that session.
+    tokio::spawn(next.run(req)).await.unwrap_or_else(|_| unavailable())
 }
 
 struct Activity {
@@ -142,13 +151,6 @@ async fn classify(
     if query != Some(format!("day={}", crate::unridden_run::render_day(|| activity.folder.clone()))) {
         return StatusCode::CONFLICT.into_response();
     }
-    match tokio::spawn(evaluate(activity, note)).await {
-        Ok(response) => response,
-        Err(_) => unavailable(),
-    }
-}
-
-async fn evaluate(activity: Arc<Activity>, note: String) -> Response {
     let Ok(mut slot) = activity.handle.try_lock() else { return StatusCode::TOO_MANY_REQUESTS.into_response() };
     let engine = &activity.engine;
     if engine.prepared_capability() != Some(CAPABILITY) {

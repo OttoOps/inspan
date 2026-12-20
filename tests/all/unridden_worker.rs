@@ -812,17 +812,16 @@ mod linked {
     use super::*;
 
     async fn prepared_local() -> (Local, PathBuf) {
+        prepared_with_launcher(r#"shift; exec "$0" "$@""#).await
+    }
+
+    async fn prepared_with_launcher(script: &str) -> (Local, PathBuf) {
         use sha2::{Digest, Sha256};
 
         let run = UnriddenRunConfig {
             prepared_activity: true,
             device: "cpu".into(),
-            launcher: vec![
-                "sh".into(),
-                "-c".into(),
-                r#"shift; exec "$0" "$@""#.into(),
-                env!("CARGO_BIN_EXE_inspan").into(),
-            ],
+            launcher: vec!["sh".into(), "-c".into(), script.into(), env!("CARGO_BIN_EXE_inspan").into()],
             ..Default::default()
         };
         let mut l = Local::build(run, true).await;
@@ -868,6 +867,15 @@ mod linked {
         let wf = &f.h.app.wf;
         wf.wait_activity_idle().await;
         wf.feed(50).unwrap().into_iter().find(|m| m["handle"] == handle).unwrap()["activity"].clone()
+    }
+
+    #[tokio::test]
+    async fn prepared_activity_ignores_a_launchers_timezone_in_the_native_template() {
+        let (l, dir) = prepared_with_launcher(r#"export TZ=Pacific/Kiritimati; shift; exec "$0" "$@""#).await;
+        ready(&l).await;
+        assert_eq!(classify(&l.f, "Running tests in a new time zone").await, "testing");
+        assert_eq!(native_events(&dir).last().unwrap()["tzOverride"], false);
+        l.f.manager.shutdown_worker().await;
     }
 
     #[tokio::test]
@@ -975,6 +983,83 @@ mod linked {
     }
 
     #[tokio::test]
+    async fn prepared_activity_retries_the_first_scan_and_follows_the_next_day() {
+        let (l, dir) = prepared_local().await;
+        let f = &l.f;
+        let wf = &f.h.app.wf;
+        ready(&l).await;
+        let handle = f.h.app.store.msg_new("t1", "board", "note", "Running tests", crate::common::T0).unwrap();
+        let db = rusqlite::Connection::open(f.h.app.store.path()).unwrap();
+        db.execute_batch("ALTER TABLE activity_labels RENAME TO activity_labels_hidden").unwrap();
+        let errors = wf.activity_metrics().errors;
+        let tailer = wf.follow_activity_for_test();
+        wf.wait_activity_idle().await;
+        assert!(wf.activity_metrics().errors > errors);
+        db.execute_batch("ALTER TABLE activity_labels_hidden RENAME TO activity_labels").unwrap();
+        until_calls(f, 1).await;
+        assert_eq!(label(f, &handle), "testing");
+        std::fs::write(dir.join("day-shift"), "1").unwrap();
+        until_calls(f, 2).await;
+        assert_eq!(label(f, &handle), "testing");
+        tailer.abort();
+        f.manager.shutdown_worker().await;
+    }
+
+    #[tokio::test]
+    async fn prepared_activity_refreshes_the_board_when_todays_answer_abstains() {
+        let (l, dir) = prepared_local().await;
+        let f = &l.f;
+        let wf = &f.h.app.wf;
+        ready(&l).await;
+        let handle = f.h.app.store.msg_new("t1", "board", "note", "Running tests", crate::common::T0).unwrap();
+        let tailer = wf.follow_activity_for_test();
+        until_calls(f, 1).await;
+        assert_eq!(label(f, &handle), "testing");
+        std::fs::write(dir.join("control.json"), r#"{"abstain":true}"#).unwrap();
+        let mut changed = wf.subscribe();
+        std::fs::write(dir.join("day-shift"), "1").unwrap();
+        until_calls(f, 2).await;
+        assert_eq!(wf.activity_metrics().abstained, 1);
+        assert!(label(f, &handle).is_null());
+        changed.try_recv().expect("invalidate yesterday's badge even without a replacement");
+        tailer.abort();
+        f.manager.shutdown_worker().await;
+    }
+
+    #[tokio::test]
+    async fn prepared_activity_replaces_only_the_expired_label_for_that_rubric() {
+        let (l, dir) = prepared_local().await;
+        let f = &l.f;
+        let wf = &f.h.app.wf;
+        ready(&l).await;
+        let handle = f.h.app.store.msg_new("t1", "board", "note", "Running tests", crate::common::T0).unwrap();
+        let tailer = wf.follow_activity_for_test();
+        until_calls(f, 1).await;
+        let db = rusqlite::Connection::open(f.h.app.store.path()).unwrap();
+        db.execute(
+            "INSERT INTO activity_labels (handle,cache_key,label,outcome,resolved_model,at)
+             SELECT handle,'ordinary',label,outcome,resolved_model,at FROM activity_labels WHERE handle = ?1",
+            [&handle],
+        )
+        .unwrap();
+        for offset in 1..=2 {
+            std::fs::write(dir.join("day-shift"), offset.to_string()).unwrap();
+            until_calls(f, offset + 1).await;
+            assert_eq!(label(f, &handle), "testing");
+            let counts: (u32, u32) = db
+                .query_row(
+                    "SELECT count(*),sum(cache_key='ordinary') FROM activity_labels WHERE handle = ?1",
+                    [&handle],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .unwrap();
+            assert_eq!(counts, (2, 1));
+        }
+        tailer.abort();
+        f.manager.shutdown_worker().await;
+    }
+
+    #[tokio::test]
     async fn prepared_activity_retries_a_rollover_scan_that_failed() {
         let (l, dir) = prepared_local().await;
         let f = &l.f;
@@ -1031,6 +1116,35 @@ mod linked {
         assert_eq!(usage.outcomes.get("ok"), Some(&1));
         assert_eq!(label(f, &handle), "testing");
         tailer.abort();
+        l.no_hosted_request();
+        f.manager.shutdown_worker().await;
+    }
+
+    #[tokio::test]
+    async fn a_v1_timeout_leaves_the_shared_worker_ready_for_both_routes() {
+        let (l, dir) = prepared_local().await;
+        let f = &l.f;
+        let wf = &f.h.app.wf;
+        ready(&l).await;
+        let file = dir.join("control.json");
+        std::fs::write(&file, r#"{"delay":900}"#).unwrap();
+        let short = Decide { deadline: Some(Duration::from_millis(300)), ..ask() };
+        assert_eq!(wf.decide(short).await.unwrap_err(), DecideError::Timeout);
+        assert!(native_events(&dir).len() > 3);
+        std::fs::remove_file(file).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                match wf.decide(ask()).await {
+                    Ok(_) => break,
+                    Err(DecideError::Busy) => tokio::time::sleep(Duration::from_millis(20)).await,
+                    other => panic!("{other:?}"),
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(classify(f, "Running tests after a timeout").await, "testing");
+        assert_eq!(f.manager.worker().state, WorkerState::Ready);
         l.no_hosted_request();
         f.manager.shutdown_worker().await;
     }

@@ -210,8 +210,8 @@ pub(crate) fn render_day(worker: impl FnOnce() -> Option<PathBuf>) -> jiff::civi
 impl PreparedActivity {
     pub(crate) fn version(&self, rubric: &str, day: jiff::civil::Date) -> String {
         use sha2::{Digest, Sha256};
-        let hash = Sha256::new().chain_update(self.scope).chain_update(day.to_string()).chain_update(rubric).finalize();
-        format!("activity-p1-{}", crate::unridden::hex(&hash[..24]))
+        let hash = Sha256::new().chain_update(self.scope).chain_update(rubric).finalize();
+        format!("activity-p1-{}.{day}", crate::unridden::hex(&hash[..20]))
     }
 }
 

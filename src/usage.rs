@@ -164,7 +164,18 @@ pub struct DecisionKey {
 
 impl DecisionKey {
     pub fn cache_key(&self) -> String {
-        serde_json::to_string(&(&self.provider, &self.model, &self.weights, &self.rubric)).expect("strings serialize")
+        let identity = |rubric: &str| {
+            serde_json::to_string(&(&self.provider, &self.model, &self.weights, rubric)).expect("strings serialize")
+        };
+        if self.provider == "unridden"
+            && self.model == crate::unridden_pins::GLIMMER_API_MODEL
+            && let Some((scope, day)) = self.rubric.rsplit_once('.')
+            && scope.starts_with("activity-p1-")
+            && day.parse::<jiff::civil::Date>().is_ok()
+        {
+            return format!("daily:{}:{day}", identity(scope));
+        }
+        identity(&self.rubric)
     }
 }
 

@@ -2038,6 +2038,11 @@ fn finish_runtime(rt: tokio::runtime::Runtime, grace: std::time::Duration) {
 
 fn main() -> ExitCode {
     platform::adopt_legacy_env();
+    #[cfg(all(unix, feature = "unridden"))]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("unridden-worker")) {
+        // SAFETY: before Tokio starts, this child is single-threaded. The template must use the board's system date.
+        unsafe { std::env::remove_var("TZ") };
+    }
     match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
         Ok(rt) => {
             let code = rt.block_on(cli_main());
