@@ -16,7 +16,8 @@ test.afterEach(async ({}, testInfo) => {
   expect(seen).toEqual([]);
 });
 
-const ago = (m: number) => new Date(Date.now() - m * 60000).toISOString();
+const now = Date.now();
+const ago = (m: number) => new Date(now - m * 60000).toISOString();
 
 function ticket(n: number) {
   return { thread: `th-${n}`, label: `widgets#${n}`, issue: `acme/widgets#${n}`, repo: "acme/widgets", title: `Ticket ${n}`, status: "running", done: false, workers: [], upAt: ago(10), lastProgressAt: ago(10) };
@@ -371,7 +372,6 @@ test.describe("Show N new leaves the pane's buttons where they were", () => {
     test(`keeps the rows below a retitled row still while ${p.name} holds, then wraps the new title`, async ({ page }) => {
       await page.setViewportSize({ width: 390, height: 844 });
       const long = "A much longer title that a live update gives this row so that it wraps onto a second line";
-      const retitled = (n: number) => ({ ...p.item(n), title: long });
       const first = { ...boardState(), tree: [p.item(10), p.item(11), p.item(12)] };
       const emit = await liveStream(page, first);
       await serveBoard(page, first);
@@ -384,11 +384,12 @@ test.describe("Show N new leaves the pane's buttons where they were", () => {
       const top = rows.nth(0);
       const below = rows.nth(1);
       const last = rows.nth(2);
+      await expect(top.locator(p.title)).toHaveText("Ticket 10");
       const was = (await top.boundingBox())!.height;
       await last.hover();
       await frames(page);
       const before = await boxes(rows);
-      await emit({ ...first, rev: 2, tree: [retitled(10), p.item(11), p.item(12)] });
+      await emit({ ...first, rev: 2, tree: first.tree.map((row, i) => i === 0 ? { ...row, title: long } : row) });
       await expect(top.locator(p.title)).toHaveText(long);
       await frames(page);
       expect(await boxes(rows)).toEqual(before);
