@@ -1334,7 +1334,20 @@ test.describe("answers that overflow the row", () => {
   const c0 = (page: Page) => card(page, "c0");
   const chip = (page: Page) => c0(page).locator(".nc-plus");
   const answer = (page: Page, n: number) => c0(page).locator(`[data-opt="${n}"]`);
-  const labels = (page: Page) => fromMenu(page, "Show text labels");
+  async function labeledRun(page: Page, options: string[]) {
+    await page.setViewportSize({ width: 1800, height: 900 });
+    await page.addInitScript(() => localStorage.setItem("t3board.labels", "on"));
+    const gate = { ...gateCards(1)[0]!, options, text: "Run the epic?", run: { epic: "acme/widgets#10" } };
+    const state = { ...boardState([gate]), flow: true };
+    await serveBoard(page, state);
+    await holdStream(page, state);
+    await page.route(/\/api\/flow$/, (route) => route.fulfill({ status: 200, json: { ...flowOf([]), launch: "ask" } }));
+    await page.route(/\/api\/flow\/runs\/preview$/, (route) => route.fulfill({ status: 200, json: { slots: 1, free: 1, optIn: [], start: [], wait: [], skipped: [] } }));
+    await page.goto("./");
+    await expect(page.getByText("Live", { exact: true })).toBeVisible();
+    await expect(c0(page).getByRole("button", { name: "More for c0 widgets#10" }).locator(".icon-btn-text")).toBeVisible();
+  }
+
   async function choiceGate(page: Page, extra: Record<string, unknown> = {}) {
     await page.setViewportSize({ width: 1800, height: 900 });
     const cards = gateCards(1);
@@ -1420,8 +1433,7 @@ test.describe("answers that overflow the row", () => {
   });
 
   test("moves Preview run into More when the labelled row has no room for it", async ({ page }) => {
-    await choiceGate(page, { options: ["start run", "split serially"], run: { epic: "acme/widgets#10" } });
-    await labels(page);
+    await labeledRun(page, ["start run", "split serially"]);
     await slot(page, 240);
     await expect(c0(page).locator('[data-part="runbtn"]')).toBeHidden();
     await expect(chip(page)).toBeHidden();
@@ -1482,18 +1494,7 @@ test.describe("answers that overflow the row", () => {
   });
 
   test("returns focus to the card when Preview run moved into More while its dialog was open", async ({ page }) => {
-    await page.setViewportSize({ width: 1800, height: 900 });
-    const cards: unknown[] = gateCards(1);
-    cards[0] = { ...(cards[0] as object), options: ["start run", "split serially"], text: "Run the epic?", run: { epic: "acme/widgets#10" } };
-    const state = { ...boardState(cards), flow: true };
-    await serveBoard(page, state);
-    await holdStream(page, state);
-    await page.route(/\/api\/flow$/, (route) =>
-      route.fulfill({ status: 200, json: { enabled: true, launch: "ask", maxTickets: 2, maxTicketsTotal: 4, free: 1, running: [], queue: [], blocked: [], skipped: [], graph: { nodes: [], edges: [], warnings: [] }, runs: [] } }),
-    );
-    await page.route(/\/api\/flow\/runs\/preview$/, (route) => route.fulfill({ status: 200, json: { slots: 1, free: 1, optIn: [], start: [], wait: [], skipped: [] } }));
-    await page.goto("./");
-    await labels(page);
+    await labeledRun(page, ["start run", "split serially"]);
     await slot(page, 1200);
     await c0(page).locator('[data-part="runbtn"]').click();
     const dialog = page.getByRole("dialog");
@@ -1505,18 +1506,7 @@ test.describe("answers that overflow the row", () => {
   });
 
   test("returns focus to the card when widening hides the +N chip that opened Preview run", async ({ page }) => {
-    await page.setViewportSize({ width: 1800, height: 900 });
-    const cards: unknown[] = gateCards(1);
-    cards[0] = { ...(cards[0] as object), options: choice, text: "Run the epic?", run: { epic: "acme/widgets#10" } };
-    const state = { ...boardState(cards), flow: true };
-    await serveBoard(page, state);
-    await holdStream(page, state);
-    await page.route(/\/api\/flow$/, (route) =>
-      route.fulfill({ status: 200, json: { enabled: true, launch: "ask", maxTickets: 2, maxTicketsTotal: 4, free: 1, running: [], queue: [], blocked: [], skipped: [], graph: { nodes: [], edges: [], warnings: [] }, runs: [] } }),
-    );
-    await page.route(/\/api\/flow\/runs\/preview$/, (route) => route.fulfill({ status: 200, json: { slots: 1, free: 1, optIn: [], start: [], wait: [], skipped: [] } }));
-    await page.goto("./");
-    await labels(page);
+    await labeledRun(page, choice);
     await slot(page, 240);
     await chip(page).click();
     await page.getByRole("menuitem", { name: "Preview the run over widgets#10's sub-issues" }).click();
