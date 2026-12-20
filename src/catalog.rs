@@ -264,6 +264,30 @@ pub fn builtins() -> Vec<Entry> {
             obj(json!({"card": {"type": "string"}, "answer": {"type": "string"}, "msg": {"type": "string"}}), &["card", "answer"]),
         ),
         builtin(
+            "wf.exception",
+            "wf",
+            "Ask for one owner decision in Needs You from any thread. Use githubPush when the GitHub App cannot push a working branch, including a workflow edit. Give the project origin, exact branch, full local and remote commit ids (before = new for creation), intended login and reason. Only the owner's click can run it. Never switch accounts or include credentials. For a process exception name one action and precise target. Wait for the wake, then call wf.exception.take.",
+            "wf.exception(input: { kind: \"process\"; action: string; target: string; reason: string } | { kind: \"githubPush\"; repo: string; branch: string; head: string; before: string; login: string; reason: string }): Promise<{ status: \"pending\"; card: string; request: string; expiresAt: string }>;",
+            json!({"oneOf":[
+                obj(json!({"kind":{"const":"process"},"action":{"type":"string","maxLength":240},"target":{"type":"string","maxLength":240},"reason":{"type":"string","maxLength":600}}), &["kind","action","target","reason"]),
+                obj(json!({"kind":{"const":"githubPush"},"repo":{"type":"string"},"branch":{"type":"string","maxLength":200},"head":{"type":"string","pattern":"^[0-9a-f]{40}$"},"before":{"type":"string","pattern":"^(new|[0-9a-f]{40})$"},"login":{"type":"string"},"reason":{"type":"string","maxLength":600}}), &["kind","repo","branch","head","before","login","reason"])
+            ]}),
+        ),
+        builtin(
+            "wf.exception.take",
+            "wf",
+            "Claim this thread's process exception once within an hour. Only granted authorizes one attempt at exactly the returned scope. Recheck the target. For githubPush this only reads the result. Verify the remote and never repeat the push.",
+            "wf.exception.take(input: { request: string }): Promise<{ request: string; status: \"granted\"; scope: { kind: \"process\"; action: string; target: string; reason: string } } | { request: string; status: \"stopped\"; detail: string } | { request: string; status: \"pending\" | \"denied\" | \"expired\" | \"used\" | \"cancelled\" | \"pushing\" | \"pushed\" | \"unconfirmed\" }>;",
+            obj(json!({"request":{"type":"string"}}), &["request"]),
+        ),
+        builtin(
+            "wf.exception.cancel",
+            "wf",
+            "Withdraw this thread's open request if it is no longer needed or its target changed. Cannot approve or restore a request.",
+            "wf.exception.cancel(input: { request: string }): Promise<{ status: \"cancelled\"; request: string }>;",
+            obj(json!({"request":{"type":"string"}}), &["request"]),
+        ),
+        builtin(
             "wf.gate",
             "wf",
             "Open a gate while you wait on a person ({open: \"merge\"}); the watcher does not nudge you until {clear: true}.",

@@ -15,6 +15,8 @@ use crate::report_state::{ReportGithub, ReportRead, ReportState};
 use crate::tokens::RunTokens;
 use crate::usage::ApiCall;
 
+mod exceptions;
+
 const KEEP_SPLIT_PLANS: i64 = 2000;
 const MAX_PLAN_MESSAGES: usize = 32;
 
@@ -57,7 +59,7 @@ CREATE TABLE IF NOT EXISTS outbox (
   id INTEGER PRIMARY KEY AUTOINCREMENT, to_id TEXT NOT NULL, text TEXT NOT NULL,
   handle TEXT NOT NULL, queued TEXT NOT NULL, allow_closed INTEGER NOT NULL DEFAULT 0, adopted_from TEXT,
   target_binding INTEGER, target_map TEXT, client_request_id TEXT, map_terminal_seq INTEGER,
-  map_decision_meta TEXT, to_binding INTEGER, to_epoch INTEGER);
+  map_decision_meta TEXT, to_binding INTEGER, to_epoch INTEGER, pinned INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS outbox_dropped (handle TEXT PRIMARY KEY, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS waiting (
   seq INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, id TEXT NOT NULL, text TEXT NOT NULL,
@@ -240,7 +242,10 @@ BEGIN
 END;";
 
 const STALE_FOR: &str = "to_id = ?1 AND (to_binding < (SELECT CAST(value AS INTEGER) FROM meta WHERE key = ?2)
-    OR (to_epoch <> 0 AND (SELECT coalesce(json_extract(data, '$.epoch'), 0) FROM links WHERE child = ?1) NOT IN (0, to_epoch)))";
+    OR (to_epoch <> 0 AND (SELECT coalesce(json_extract(data, '$.epoch'), 0) FROM links WHERE child = ?1) NOT IN (0, to_epoch))
+    OR (pinned AND (
+        to_binding IS NOT (SELECT coalesce(json_extract(data, '$.binding'), 0) FROM links WHERE child = ?1)
+        OR to_epoch IS NOT (SELECT coalesce(json_extract(data, '$.epoch'), 0) FROM links WHERE child = ?1))))";
 
 fn next_epoch(tx: &rusqlite::Transaction) -> Result<i64> {
     Ok(tx.query_row(
@@ -278,9 +283,10 @@ fn retarget_jira_requests(tx: &rusqlite::Transaction, from: &str, to: Option<&st
     Ok(())
 }
 
-fn drop_stale(tx: &rusqlite::Transaction, thread: &str, at: &str) -> Result<()> {
+fn drop_before_move(tx: &rusqlite::Transaction, thread: &str, at: &str) -> Result<()> {
     let handles: Vec<String> = {
-        let mut st = tx.prepare(&format!("DELETE FROM outbox WHERE {STALE_FOR} RETURNING handle"))?;
+        let mut st =
+            tx.prepare(&format!("DELETE FROM outbox WHERE {STALE_FOR} OR (to_id = ?1 AND pinned) RETURNING handle"))?;
         st.query_map(params![thread, task_binding_key(thread)], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
     };
     Store::note_dropped_in(tx, &handles, millis(at))?;
@@ -1770,6 +1776,10 @@ impl Store {
         if has_data == 0 {
             conn.execute_batch("ALTER TABLE waiting ADD COLUMN data TEXT")?;
         }
+        conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS waiting_exceptions ON waiting(owner, json_extract(data, '$.exception.request'))
+             WHERE json_valid(data) AND json_extract(data, '$.kind') = 'exception'",
+        )?;
         let has_allow_closed: i64 =
             conn.query_row("SELECT COUNT(*) FROM pragma_table_info('outbox') WHERE name = 'allow_closed'", [], |r| {
                 r.get(0)
@@ -1831,6 +1841,13 @@ impl Store {
             let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
             if !tx.column_exists(None, "outbox", "to_epoch")? {
                 tx.execute_batch("ALTER TABLE outbox ADD COLUMN to_epoch INTEGER")?;
+            }
+            tx.commit()?;
+        }
+        if !conn.column_exists(None, "outbox", "pinned")? {
+            let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+            if !tx.column_exists(None, "outbox", "pinned")? {
+                tx.execute_batch("ALTER TABLE outbox ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")?;
             }
             tx.commit()?;
         }
@@ -4423,19 +4440,23 @@ impl Store {
         if Self::resolve_seq(&tx, owner, seq, Some(note), at)? == 0 {
             return Ok(None);
         }
-        let handle = match tell {
-            Some(t) => {
-                let handle = Self::msg_insert(&tx, t.from, t.to, t.kind, t.body, at)?;
-                tx.execute(
-                    "INSERT INTO outbox (to_id, text, handle, queued, to_binding, to_epoch) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                    params![t.to, text(&handle), handle, at, t.stamp.map(|s| s.binding), t.stamp.map(|s| s.epoch)],
-                )?;
-                Some(handle)
-            }
-            None => None,
-        };
+        let handle = tell.map(|t| Self::queue_tell(&tx, t, at, text)).transpose()?;
         self.commit(tx)?;
         Ok(Some(handle))
+    }
+
+    fn queue_tell(
+        tx: &rusqlite::Transaction<'_>,
+        t: Tell<'_>,
+        at: &str,
+        text: impl FnOnce(&str) -> String,
+    ) -> Result<String> {
+        let handle = Self::msg_insert(tx, t.from, t.to, t.kind, t.body, at)?;
+        tx.execute(
+            "INSERT INTO outbox (to_id, text, handle, queued, to_binding, to_epoch) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![t.to, text(&handle), handle, at, t.stamp.map(|s| s.binding), t.stamp.map(|s| s.epoch)],
+        )?;
+        Ok(handle)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -5250,10 +5271,10 @@ impl Store {
                 params![seq, d.to_string(), link, relink, was_ticket, d["worker"]["link"].as_str()],
             )?;
         }
-        drop_stale(&tx, old, at)?;
+        drop_before_move(&tx, old, at)?;
         retarget_jira_requests(&tx, old, moved_binding.map(|_| new))?;
         if moved_binding.is_some() {
-            drop_stale(&tx, new, at)?;
+            drop_before_move(&tx, new, at)?;
             tx.execute("DELETE FROM meta WHERE key = ?1", [task_binding_key(new)])?;
             tx.execute(
                 "UPDATE meta SET key = ?2 WHERE key = ?1",
@@ -5419,7 +5440,7 @@ impl Store {
             }
         }
         retarget_jira_requests(&tx, from, None)?;
-        drop_stale(&tx, from, at)?;
+        drop_before_move(&tx, from, at)?;
         if to == crate::board::BOARD {
             let gone: Vec<String> = {
                 let mut st = tx.prepare("DELETE FROM outbox WHERE to_id = ?1 RETURNING handle")?;
@@ -8939,7 +8960,8 @@ impl Store {
     pub fn board_sessions_active(&self, now_iso: &str) -> Result<Vec<BoardSession>> {
         let rows: Vec<BoardSession> = self.with(|c| {
             let mut st =
-                c.prepare("SELECT seq, label, created_at, last_seen_at, expires_at FROM board_sessions ORDER BY seq")?;
+                c.prepare("SELECT seq, CASE WHEN token_hash LIKE 'approval:%' THEN '[approvals] ' || COALESCE(label, '') ELSE label END,
+                           created_at, last_seen_at, expires_at FROM board_sessions ORDER BY seq")?;
             st.query_map([], |r| {
                 let seq: i64 = r.get(0)?;
                 Ok(BoardSession {

@@ -216,6 +216,19 @@ async fn a_send_after_a_nudge_resets_the_count() {
 }
 
 #[tokio::test]
+async fn a_worker_waits_for_its_one_time_decision_without_touching_its_gate() {
+    let h = H::new();
+    link_ticket_worker(&h).await;
+    let input = json!({"kind":"process","action":"Run an extra check","target":"application build 8","reason":"The release window is changing."});
+    let request = h.wf(WORKER, "exception", input).await;
+    assert!(h.tick(120).await.is_empty());
+    assert_eq!(link(&h, WORKER).gate, None);
+    assert_eq!(link(&h, WORKER).nudges, 0);
+    h.wf(WORKER, "exception.cancel", json!({"request":request["request"]})).await;
+    assert_eq!(h.tick(121).await, vec!["nudge #41 PR 1/2 (1/2)"]);
+}
+
+#[tokio::test]
 async fn an_open_gate_suppresses_nudges() {
     let h = H::new();
     link_ticket_worker(&h).await;

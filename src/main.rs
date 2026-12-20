@@ -433,6 +433,14 @@ enum BoardCmd {
     },
     /// Mint a single-use 5-minute pairing URL and print a QR code for a remote browser
     Pair {
+        /// Pair this browser for one-time decisions only. Run from your own terminal.
+        #[arg(long)]
+        approvals: bool,
+        /// Use the local board even when a Tailscale board is configured
+        #[arg(long, requires = "approvals")]
+        local: bool,
+        #[command(flatten)]
+        port: PortArgs,
         /// Optional label for the paired browser (e.g. "Phone", "Laptop")
         #[arg(long)]
         label: Option<String>,
@@ -533,11 +541,24 @@ fn run_board(cmd: BoardCmd) -> Result<ExitCode> {
                 }
             }
         }
-        BoardCmd::Pair { label, json, no_qr, state } => {
+        BoardCmd::Pair { label, json, no_qr, approvals, local, port, state } => {
+            if approvals && github_app::agent_session() {
+                bail!("only the owner can pair an approval browser from their terminal");
+            }
             let cfg_path = config::default_path();
             let cfg = Config::load(&cfg_path)?;
-            let origin = match cfg.board.active_remote_config() {
-                Some((remote, origin)) if remote.pairing_enabled() => origin,
+            let store = Store::open(&state_dir(&state))?;
+            let minted = match cfg.board.active_remote_config() {
+                Some((remote, origin)) if approvals && !local && remote.mode == RemoteMode::Tailscale => {
+                    pairing::mint_approval_token(&store, &origin.canonical(), label.as_deref(), now)?
+                }
+                _ if approvals => {
+                    let origin = format!("http://127.0.0.1:{}", port.port);
+                    pairing::mint_approval_token(&store, &origin, label.as_deref(), now)?
+                }
+                Some((remote, origin)) if remote.pairing_enabled() => {
+                    pairing::mint_pairing_token(&store, &origin, label.as_deref(), now)?
+                }
                 Some((remote, _)) if remote.mode == RemoteMode::Tailscale => {
                     bail!(
                         "board.remote.mode is \"tailscale\" with requirePairing disabled; \
@@ -554,11 +575,14 @@ fn run_board(cmd: BoardCmd) -> Result<ExitCode> {
                     );
                 }
             };
-            let store = Store::open(&state_dir(&state))?;
-            let minted = pairing::mint_pairing_token(&store, &origin, label.as_deref(), now)?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&minted)?);
             } else {
+                if approvals {
+                    println!(
+                        "Open this private link only on your own browser. It can approve one-time requests for 30 days."
+                    );
+                }
                 if !no_qr {
                     println!("{}", pairing::render_qr(&minted.url)?);
                 }
@@ -1980,8 +2004,13 @@ async fn run_github_app(cmd: GithubAppCmd) -> Result<ExitCode> {
                     print!("{}", github_app::credential_answer(&token));
                 }
                 Err(why) => {
+                    let hint = if request.is_github() {
+                        ". If a branch push needs permission the App lacks, ask the owner with wf.exception and kind githubPush."
+                    } else {
+                        ""
+                    };
                     eprintln!(
-                        "{}",
+                        "{}{hint}",
                         github_app::fallback_line(&why, "git stops here instead of using your own GitHub login")
                     );
                     print!("{}", github_app::CREDENTIAL_QUIT);

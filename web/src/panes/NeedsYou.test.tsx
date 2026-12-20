@@ -189,6 +189,88 @@ describe("Needs you pane", () => {
     vi.useRealTimers();
   });
 
+  const exception = (overrides: Partial<PlacedCard> = {}) => card({
+    kind: "exception", ticket: null, label: "One-time exception", options: [], handle: null,
+    text: "Allow once? Run the smoke test early",
+    exception: {
+      thread: "loose", project: null, request: "one", expiresAt: "2026-12-01T11:30:00Z",
+      scope: { kind: "process", action: "Run the smoke test early", target: "staging at build 284", reason: "The deployment window closes soon." },
+    },
+    ...overrides,
+  });
+
+  it.each(["approve", "deny"] as const)("requires review before an owner can %s one exception", async (decision) => {
+    const item = exception();
+    const { api, user } = await mount(boardState({ cards: [item] }));
+    expect(screen.queryByRole("button", { name: "Approve once" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Review exception" }));
+    const modal = within(screen.getByRole("dialog"));
+    expect(modal.getByText("Run the smoke test early")).toBeVisible();
+    expect(modal.getByText("staging at build 284")).toBeVisible();
+    expect(modal.getByText("The deployment window closes soon.")).toBeVisible();
+    expect(api.decideException).not.toHaveBeenCalled();
+    const button = modal.getByRole("button", { name: decision === "approve" ? "Approve once" : "Deny" });
+    await user.click(button);
+    expect(button).toBeDisabled();
+    expect(api.decideException).toHaveBeenCalledExactlyOnceWith(item, decision);
+    expect(api.answerCard).not.toHaveBeenCalled();
+  });
+
+  const githubPush = () => exception({
+    exception: {
+      thread: "worker", project: "widgets", request: "push-1", expiresAt: "2026-12-01T11:30:00Z",
+      scope: { kind: "githubPush", repo: "acme/widgets", branch: "ci/check-inputs", login: "owner", before: "new", head: "a".repeat(40), reason: "Workflow changes need your approval." },
+      review: { base: "b".repeat(40), commits: 2, files: 1, workflows: true },
+    },
+  });
+
+  it.each(["expired", "missing review"] as const)("keeps denial available on a push with %s", async (why) => {
+    const item = githubPush();
+    if (why === "expired") item.exception!.expiresAt = "2026-12-01T10:30:00Z";
+    else delete item.exception!.review;
+    const { user, api } = await mount(boardState({ cards: [item] }));
+    await user.click(screen.getByRole("button", { name: "Review exception" }));
+    const modal = within(screen.getByRole("dialog"));
+    expect(modal.getByRole("button", { name: "Push once as @owner" })).toBeDisabled();
+    expect(modal.getByRole("status")).toHaveTextContent(why === "expired" ? "expired" : "review is missing");
+    await user.click(modal.getByRole("button", { name: "Deny" }));
+    expect(api.decideException).toHaveBeenCalledExactlyOnceWith(item, "deny");
+  });
+
+  it.each(["lost response", "unconfirmed", "wrong request", "wrong decision"] as const)("does not offer a second push after %s", async (why) => {
+    const item = githubPush();
+    const decide = vi.fn<BoardApi["decideException"]>(async () => {
+      if (why === "lost response") throw new ApiError("network", "Connection lost");
+      if (why === "wrong request") return { request: "old", status: "pushed" };
+      return { request: "push-1", status: why === "unconfirmed" ? "unconfirmed" : "approved" };
+    });
+    const { user } = await mount(boardState({ cards: [item] }), { api: { decideException: decide } });
+    await user.click(screen.getByRole("button", { name: "Review exception" }));
+    const modal = within(screen.getByRole("dialog"));
+    const push = modal.getByRole("button", { name: "Push once as @owner" });
+    await user.click(push);
+    await tick(0);
+    expect(modal.getByRole("status")).toHaveTextContent("GitHub push unconfirmed. Check the remote branch");
+    expect(push).toBeDisabled();
+    expect(modal.getByRole("button", { name: "Deny" })).toBeDisabled();
+    expect(decide).toHaveBeenCalledExactlyOnceWith(item, "push");
+  });
+
+  it("keeps a refused exception open and never answers a replacement with the same short id", async () => {
+    const item = exception();
+    const { api, user, emit } = await mount(boardState({ cards: [item] }), {
+      api: { decideException: vi.fn(async () => { throw new ApiError("http", "Pair your browser first", 403); }) },
+    });
+    await user.click(screen.getByRole("button", { name: "Review exception" }));
+    await user.click(screen.getByRole("button", { name: "Approve once" }));
+    await tick(0);
+    expect(within(screen.getByRole("dialog")).getByRole("alert")).toHaveTextContent("Pair your browser first");
+    await emit(boardState({ cards: [exception({ token: "new" })] }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(api.decideException).toHaveBeenCalledTimes(1);
+    expect(api.answerCard).not.toHaveBeenCalled();
+  });
+
   it("shows a single-line all-clear strip when nothing waits", async () => {
     await mount(boardState());
     expect(screen.getByText("All clear. Nothing is waiting on you.")).toBeInTheDocument();

@@ -17,6 +17,7 @@ mod config_paths;
 mod config_reload;
 mod decide;
 mod detached;
+mod exception;
 mod flow;
 mod flow_bulk;
 mod flow_chaos;

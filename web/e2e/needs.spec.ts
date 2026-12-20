@@ -36,6 +36,49 @@ async function showAll(page: Page) {
   await needs.locator(".pane-body").evaluate((el) => (el.scrollTop = 0));
 }
 
+test("reviews the exact one-time GitHub push before posting the owner's decision", async ({ page }, info) => {
+  const before = "9".repeat(40);
+  const head = "a".repeat(40);
+  const scope = { kind: "githubPush", repo: "acme/widgets", branch: "ci/check-board-inputs", login: "owner", before, head,
+    reason: "The agent App cannot publish the updated workflow." };
+  const item = {
+    ...gateCards(1)[0], label: "One-time exception", kind: "exception", ticket: null, options: [], handle: null,
+    link: "https://t3.example.test/t/one", text: "Push ci/check-board-inputs as @owner?",
+    exception: { request: "one", thread: "thread-1", project: null, scope,
+      expiresAt: new Date(Date.now() + 86_400_000).toISOString(), review: { base: before, commits: 2, files: 3, workflows: true } },
+  };
+  const sent: Request[] = [];
+  await page.route("**/api/cards/c0/exception", async (route) => {
+    sent.push(route.request());
+    if (sent.length === 1) {
+      await route.fulfill({ status: 403, json: { error: "Pair this browser for approvals first." } });
+    } else {
+      await route.fulfill({ status: 200, json: { request: "one", status: "pushed" } });
+    }
+  });
+  const ordinary = await serveCards(page, [item]);
+  const review = card(page, "c0").getByRole("button", { name: "Review exception" });
+  await review.click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText(head)).toBeVisible();
+  await expect(dialog.getByText(before, { exact: true })).toBeVisible();
+  await expect(dialog.getByText("This includes workflow changes.")).toBeVisible();
+  await expect(dialog.getByText(scope.reason)).toBeVisible();
+  const push = dialog.getByRole("button", { name: "Push once as @owner" });
+  expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  expect(await dialog.locator(".nc-dlg-body").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await page.screenshot({ scale: "css", path: info.outputPath("review-push.png") });
+  expect(sent).toHaveLength(0);
+  await push.click();
+  await expect(dialog.getByRole("alert")).toHaveText("Pair this browser for approvals first.");
+  await push.click();
+  await expect(push).toBeDisabled();
+  await expect(dialog.getByRole("status")).toHaveText("GitHub push confirmed.");
+  expect(sent).toHaveLength(2);
+  expect(sent[1]!.postDataJSON()).toEqual({ request: "one", decision: "push", token: item.token, at: item.at });
+  expect(ordinary).toEqual([]);
+});
+
 test("holds a reply for five seconds, undoes it, then sends it", async ({ page }) => {
   await page.clock.install();
   const posts = await serveCards(page, gateCards(2));

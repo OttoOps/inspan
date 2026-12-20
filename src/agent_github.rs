@@ -2538,7 +2538,7 @@ pub async fn run_gh() -> ExitCode {
     })
 }
 
-fn require_github_app() -> bool {
+pub(crate) fn require_github_app() -> bool {
     std::env::var("INSPAN_REQUIRE_GITHUB_APP")
         .ok()
         .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))

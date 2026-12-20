@@ -114,6 +114,12 @@
   const labelInput = document.getElementById("label");
   const submitBtn = document.getElementById("submit");
   const home = "/";
+  const approvals = location.pathname === "/pair-approvals";
+  if (approvals) {
+    document.querySelector("h1").textContent = "Pair for one-time decisions";
+    statusEl.textContent = "Only continue on your own device. This browser can approve one-time requests for 30 days.";
+    submitBtn.textContent = "Trust this browser";
+  }
 
   function extractToken(raw) {
     const s = String(raw || "").trim();
@@ -132,7 +138,7 @@
     statusEl.textContent = "Pairing this browser...";
     try {
       const payload = label ? { token, label } : { token };
-      const res = await fetch("/api/pair", {
+      const res = await fetch(approvals ? "/api/pair-approvals" : "/api/pair", {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
@@ -149,7 +155,7 @@
         if (data && typeof data.error === "string") msg = data.error;
       } catch (_) {}
       showError(msg);
-      statusEl.textContent = "Run inspan board pair on the host to mint a fresh link.";
+      statusEl.textContent = approvals ? "Run inspan board pair --approvals on the host for a fresh link." : "Run inspan board pair on the host to mint a fresh link.";
       form.hidden = false;
     } catch (_) {
       showError("Could not reach the board to complete pairing.");
@@ -176,7 +182,10 @@
   if (location.hash) {
     try { history.replaceState(null, "", location.pathname + location.search); } catch (_) {}
   }
-  if (frag) {
+  if (frag && approvals) {
+    tokenInput.value = frag;
+    form.hidden = false;
+  } else if (frag) {
     form.hidden = true;
     redeem(frag, undefined);
   }

@@ -15,6 +15,7 @@ export function composerFakes(): Pick<BoardApi, "launch" | "launchStatus" | "ask
 
 export function settingsFakes(): Pick<
   BoardApi,
+  | "decideException"
   | "putModel"
   | "clearModel"
   | "putRepoModel"
@@ -49,6 +50,10 @@ export function settingsFakes(): Pick<
   | "startUpdate"
 > {
   return {
+    decideException: vi.fn<BoardApi["decideException"]>(async (card, decision) => {
+      const result = { push: "pushed", approve: "approved", deny: "denied" } as const;
+      return { request: card.exception!.request, status: result[decision] };
+    }),
     putModel: vi.fn(async () => ({})),
     clearModel: vi.fn(async () => ({})),
     putRepoModel: vi.fn(async () => ({})),
