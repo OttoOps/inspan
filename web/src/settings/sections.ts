@@ -350,7 +350,7 @@ function flow(m: ConfModel): Item[] {
         unit: "tickets",
         min: 1,
         placeholder: "Off",
-        help: "Limits open Flow tickets. To disable the queue, choose Off and clear this limit.",
+        help: "Set a limit to enable the queue. To disable it, choose Off and clear the limit.",
       }),
       num(sec, ["maxTicketsTotal"], {
         label: "Ticket cap",
