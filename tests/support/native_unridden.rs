@@ -65,13 +65,15 @@ pub fn run(args: &[String]) {
             let used = if warm { 12 } else { 0 };
             let n = q["labels"].as_array().unwrap().len();
             let mut logits = vec![0; n];
-            logits[usize::from(state.contains("Running tests"))] = 8;
+            if c["abstain"] != true {
+                logits[usize::from(state.contains("Running tests"))] = 8;
+            }
             writeln!(
                 events,
                 "{}",
                 json!({
                     "handle":handle,"warm":warm,"prefix":hash(prefix.as_bytes()),"prompt":hash(text.as_bytes()),
-                    "leaked":text.contains("do-not-retain"),"generated":0
+                    "leaked":text.contains("do-not-retain"),"generated":0,"tzOverride":std::env::var_os("TZ").is_some()
                 })
             )
             .unwrap();

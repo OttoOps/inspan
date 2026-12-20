@@ -14,7 +14,7 @@ use tokio::sync::watch;
 use crate::config::Config;
 use crate::t3::BoxFut;
 use crate::unridden_pins::{
-    Artifact, Flavor, GIB, HardwareCapabilities, MACOS_ARM64, Manifest, Model, Quant, host_platform,
+    Artifact, Flavor, GIB, HardwareCapabilities, LINUX_X64, MACOS_ARM64, Manifest, Model, Quant, host_platform,
 };
 use crate::unridden_run::{
     Gpu, LaunchSpec, Runtime, clear_far_launch_dirs, clear_launch_dir, detach, launch_dir_pid, pick_device,
@@ -798,6 +798,15 @@ impl Manager {
         }
     }
 
+    async fn install_capabilities(&self, probe: &mut Probe, device: &str) -> HardwareCapabilities {
+        if probe.platform == LINUX_X64 && !matches!(device, "auto" | "cpu") {
+            let caps = self.capabilities(Flavor::for_driver(probe.driver), device).await;
+            probe.compute = caps.cuda_compute;
+            return caps;
+        }
+        self.capabilities(self.flavor(probe), device).await
+    }
+
     /// What the device a worker of `flavor` would run on can do, picked the way a launch picks it: under the CUDA
     /// worker, the GPU `device` names, or for `auto` the first one nvidia-smi lists, when the worker was built for
     /// it; under the Metal worker, the Apple GPU; otherwise the CPU.
@@ -1148,11 +1157,11 @@ impl Manager {
     }
 
     pub async fn status(&self) -> UnriddenStatus {
-        let probe = self.host.probe(&self.root).await;
+        let mut probe = self.host.probe(&self.root).await;
         let rec = self.read_record();
-        let flavor = self.flavor(&probe);
         let device = self.device();
-        let caps = self.capabilities(flavor, &device).await;
+        let caps = self.install_capabilities(&mut probe, &device).await;
+        let flavor = self.flavor(&probe);
         let live_flavor = self.live_flavor(&rec, &probe);
         let live = if live_flavor == flavor { caps } else { self.capabilities(live_flavor, &device).await };
         let refused = self.refusal(&probe);
@@ -1227,7 +1236,7 @@ impl Manager {
             refused,
             folder: self.root.to_string_lossy().into_owned(),
             version: self.manifest.runtime.version.clone(),
-            flavor: self.manifest.runtime.publishes(&probe.platform).then(|| self.flavor(&probe)),
+            flavor: self.manifest.runtime.publishes(&probe.platform).then_some(flavor),
             free: probe.free,
             memory: probe.memory,
             runtime: self.runtime_ready(&rec).map(|rt| UnriddenRuntime { version: rt.version, flavor: rt.flavor }),
@@ -1281,7 +1290,7 @@ impl Manager {
         let Some(folder) = self.try_lock().await? else {
             return Err(Refused::Busy);
         };
-        let probe = self.host.probe(&self.root).await;
+        let mut probe = self.host.probe(&self.root).await;
         let Some(free) = probe.free.map(|now| now.min(free)) else {
             return Err(Refused::NoSpace(format!(
                 "inspan could not read the free disk space in {}, so it downloaded nothing",
@@ -1289,7 +1298,7 @@ impl Manager {
             )));
         };
         let rec = self.load_record()?;
-        let caps = self.capabilities(self.flavor(&probe), &self.device()).await;
+        let caps = self.install_capabilities(&mut probe, &self.device()).await;
         let quant = match asked {
             Some(q) => q,
             None => {

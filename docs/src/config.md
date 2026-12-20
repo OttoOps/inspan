@@ -1932,6 +1932,10 @@ than these figures, and inspan doesn't check it on a Mac.
   built from older pins no longer counts as installed, so Local answers `unavailable` until **Repair runtime** in
   Settings, or any install, builds the new one. The model files stay when
   their pins don't change.
+- **Downgrades.** To return to an Inspan release that uses Unridden 0.5.0,
+  first select an installed Gemma model. Remove `preparedActivity` from
+  `decisions.unridden` even if its value is `false`. Older versions reject
+  the key. After switching versions, run **Repair runtime** in Settings.
 - **Active model.** You can install all three models. The first becomes
   active. Installing another keeps the current selection while it is usable.
   `PUT /api/settings/unridden/active` switches it. If the active model's file is gone, changed or behind a newer pin, no model is
@@ -2149,8 +2153,11 @@ This can change probabilities. It keeps the normal abstention thresholds. Labels
 are stored separately by layout and render day because the Glimmer template
 includes the date. When the day turns, Inspan relabels the recent notes once
 in the background, even if no new note arrives. A call that crosses midnight
-is discarded and asked again under the new day. No note or answer becomes part of the reusable prefix.
-The worker keeps one handle and drops it on replacement. A change to
+is discarded and asked again under the new day. A new decision replaces
+older days' labels for that note and rubric on the same worker configuration.
+No note or answer becomes part of the reusable prefix.
+Replacing the worker drops the handle. If only the prefix is evicted, the
+worker keeps the handle and rebuilds the prefix on the next call. A change to
 prepared mode takes effect on Start or when the next uncached activity
 note needs the worker. No hosted service is called.
 

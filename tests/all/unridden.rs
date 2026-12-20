@@ -1610,6 +1610,25 @@ fn gpu(index: u32, compute: (u32, u32)) -> inspan::unridden_run::Gpu {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn selected_blackwell_drives_both_the_worker_and_the_quant() {
+    for device in ["1", "GPU-1"] {
+        let f = Fixture::quanted(on_device(device)).await;
+        f.host.set(|p| {
+            p.driver = Some((570, 1));
+            p.compute = Some((7, 5));
+        });
+        *f.host.gpus.lock().unwrap() = Some(vec![gpu(0, (7, 5)), gpu(1, (12, 0))]);
+        let status = f.manager.status().await;
+        assert_eq!(status.flavor, Some(Flavor::Cuda12), "{device}");
+        assert_eq!(duo(&status).quant, NVFP4);
+        let job = f.install("duo").await;
+        assert_eq!((job.stage, job.quant.as_str()), (JobStage::Done, NVFP4), "{job:?}");
+        assert_eq!(f.manager.installed().unwrap().flavor, Flavor::Cuda12);
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn a_blackwell_gpu_installs_nvfp4_and_an_override_swaps_in_ud_q4_k_xl() {
     let f = Fixture::quanted(Config::default()).await;
     on_blackwell(&f);
