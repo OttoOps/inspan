@@ -37,6 +37,8 @@ jobs:
           fi
           python3 .github/scripts/ci_scope.py "$BASE" >> "$GITHUB_OUTPUT"
           cat "$GITHUB_OUTPUT"
+      - run: python3 -m unittest discover -s tests/skills -v
+      - run: python3 -m unittest discover -s tests/ci -v
 
   platform:
     name: check (${{ matrix.os }})
@@ -80,10 +82,6 @@ jobs:
           comment=$(readelf -p .comment target/debug/inspan)
           printf '%s\n' "$comment"
           grep -q 'mold ' <<< "$comment"
-      - if: matrix.os == 'ubuntu-latest'
-        run: python3 -m unittest discover -s tests/skills -v
-      - if: matrix.os == 'ubuntu-latest'
-        run: python3 -m unittest discover -s tests/ci -v
 
   sentinel:
     name: sentinel

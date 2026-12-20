@@ -107,10 +107,12 @@ class TestScope(unittest.TestCase):
                 self.assertEqual(self.scope(), (True, True, EVERY if mac else LINUX))
                 self.base = self.git("rev-parse", "HEAD")
 
-    def test_shipped_service_definitions_are_native_inputs(self) -> None:
+    def test_native_inputs_outside_the_rust_tree(self) -> None:
         for path, runners in [
             ("deploy/inspan.service", LINUX),
             ("deploy/com.ottoops.inspan.plist", EVERY),
+            ("deploy/install.sh", EVERY),
+            ("docs/evals/t3-routing/variants/W.json", LINUX),
         ]:
             with self.subTest(path=path):
                 self.write(path)
@@ -126,7 +128,8 @@ class TestScope(unittest.TestCase):
     def test_docs_and_release_only(self) -> None:
         for path in [
             "docs/guide.md",
-            "deploy/install.sh",
+            "docs/evals/t3-routing/README.md",
+            "deploy/install.ps1",
             ".github/scripts/install_legacy.sh",
             "README.md",
             "LICENSE",
