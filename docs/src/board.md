@@ -1594,8 +1594,16 @@ over the panes:
 
 Glance answers "does anything need me?" in one line and gives Initiatives the
 rest of the height. Wherever Dispatch shows several panes at once, a width
-class with no saved layout opens in it; picking Stacked Dispatch under
-**Presets** brings back the full panes, and the class keeps it.
+class with no saved layout opens in it. A phone, and any window where
+Dispatch shows one pane at a time, keeps the section bar and the full panes.
+
+To go back to the full panes, open the top bar's Menu, choose **Edit
+layout**, pick **Stacked Dispatch** under **Presets**, and press **Done** or
+`Esc`. The width class keeps Stacked Dispatch through reloads and upgrades,
+and another browser on the same board opens it too, until you pick another
+preset. Glance comes back the same way. **Reset** stays on the preset you
+are on and puts back its own arrangement. To read every ask in full without
+leaving Glance, press **Show all**, or use Focus or Maximize on Needs you.
 
 - **Nothing due:** Needs you is one line, such as "Nothing needs you now",
   with the snoozed cards behind a disclosure such as **2 snoozed**. It only
@@ -1618,7 +1626,10 @@ class with no saved layout opens in it; picking Stacked Dispatch under
   presets.
 - Until you drag its border, the area grows to fit the top ask, up to 60% of
   the dock or more when the top ask's answers need it, and gives the room back
-  to Initiatives when the ask is answered.
+  to Initiatives when the ask is answered. On a tall window, where every
+  Initiatives row fits in less than the other 40%, the area can grow past 60%
+  into the room Initiatives does not need, so **Show all** lists every ask
+  without a scroll bar while each initiative still shows whole.
   It holds still while the pointer or keyboard focus is in it: a new ask
   waits behind a "1 new" button.
 - **Last hour:** one line at the top of Initiatives says what moved in the
@@ -1779,6 +1790,53 @@ class with no saved layout opens in it; picking Stacked Dispatch under
   grouping and scroll when you switch tabs or presets. A Glance layout saved
   before these tabs existed gets them when it loads, and a tab you take off
   under **Edit layout** stays off.
+
+- **Getting around:** Tab reaches the top ask's answers, **Show all** and
+  the snoozed disclosure, and Enter or Space opens the disclosure.
+  "Skip to Initiatives" moves focus to the first row, Needs investigation
+  first; `j` and `k` move between rows, Enter opens the row's details and
+  `Esc` closes them. On the tabs above Initiatives, the arrow keys move
+  between Initiatives, Issues in progress and PRs in progress, Enter opens
+  one, and `Esc` brings Initiatives back. Browser zoom shrinks the window
+  the board lays out for: a 1280 by 800 window at 200% zoom is 640 px wide,
+  so Dispatch shows one pane at a time with the section bar, as on a phone.
+- **Snoozes:** a snoozed ask leaves the Needs you count and waits behind the
+  line's snoozed disclosure, such as **2 snoozed**. Opening it lists each
+  snoozed ask with its ticket, when it wakes and its ready-when note, each
+  with a **Wake** button. An initiative whose only open asks are snoozed
+  reads `Snoozed`, and its constraint says how many, such as `2 snoozed`.
+  Its details list each snooze on its own line with its own wake time, so
+  two asks snoozed for different spells on one initiative wake apart. At its
+  wake time an ask comes back to the Needs you count and the top tile on its
+  own, held like any new ask while the pane is in use ([Snoozing a
+  card](#snoozing-a-card)).
+- **Filter:** the [filter bar](#filtering-the-page) narrows every part of
+  Glance at once. The line keeps the total due and says how many of them the
+  filter hides, such as "6 due · 4 hidden by the filter", or "1 due, hidden
+  by the filter" when it hides them all, and the top ask is the first one the
+  filter keeps. The snoozed disclosure counts only the snoozed asks the
+  filter keeps. Initiatives, Needs investigation, the Last hour line and each
+  row's milestone show only what the filter keeps, so "atlas" leaves the
+  initiatives with `acme/atlas` work and counts only its merges and starts.
+  Go to card in an initiative's details says when the filter hides that ask.
+- **Timing:** the decision line, the Last hour line and the rows each
+  follow their own clock. A new ask counts in the line at once; only its
+  tile waits behind "1 new", while the pointer or keyboard focus is in Needs
+  you. The Last hour line and the milestones follow the record and its
+  timers as described above. Initiatives rows, their health and their order
+  hold still while the pointer or focus is in the pane, for 5 seconds after
+  a touch or a scroll in it, and while it is scrolled away from the top, as
+  in every preset. So a row's health, such as `Blocked on you` after a
+  blocker arrives, catches up once you scroll Initiatives back to the top
+  and leave it, while the line above already counts the ask.
+- **With inference off:** with `decisions.provider` set to `off`, or
+  [`decisions.activity`](config.md#board-decisions) left off, the board
+  labels no progress note and gives no wait reason, so the only things
+  missing are the activity chip and the `Likely waiting for …` chip. The
+  decision line, every ask and answer, the snoozes, Last hour and the
+  milestones, each row's health, done total, constraint and capacity, Needs
+  investigation, the details, the tabs, and `Waiting for CI` from a pull
+  request's own checks all work the same.
 
 Switching between Glance and another preset keeps the filter, reply drafts,
 replies counting down to send, each pane's scroll and the changes you made to
