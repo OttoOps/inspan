@@ -361,12 +361,19 @@ function launchHelp(mode: Json | undefined, max: Json | undefined): string {
     case "auto":
       return "Launch ready issues without asking. Check your repositories and filters before saving.";
     case "ask":
-      return "Confirm individual issues first. Automatic skips this step. Flow runs start their own issues automatically.";
+      return "Confirm individual issues first. Issues in a Flow run still launch automatically.";
     case "off":
-      return max == null ? "The queue is off. Set a ticket limit to turn it on." : "Keep the queue visible without launching issues. Clear the ticket limit to turn the queue off.";
+      return max == null ? "The queue is off. Set a ticket limit to turn it on." : "Keep the queue visible. Flow stops launching issues, including those in runs. Clear the ticket limit to hide the queue.";
     default:
       return "Check the launch mode before saving.";
   }
+}
+
+function slotRange(min: Json | undefined, cap: Json | undefined): string {
+  if (typeof min !== "number" || !Number.isInteger(min) || min < 1 ||
+      typeof cap !== "number" || !Number.isInteger(cap) || cap < min) return "Parallel work, up to the ticket cap.";
+  if (min === cap) return `Both limits match. Use ${amount(cap, "slot", "slots")}.`;
+  return `Set between ${min} and ${cap} slots for parallel work.`;
 }
 
 function flow(m: ConfModel): Item[] {
@@ -427,7 +434,7 @@ function flow(m: ConfModel): Item[] {
           label: "Execution slots",
           unit: "slots",
           min: 1,
-          help: "Parallel work, between the Flow ticket limit and the total cap.",
+          help: slotRange(max, cap),
           more: { label: "How slots are counted", text: "Each active ticket uses at least one slot, then one per unpaused worker including those still launching. Paused tickets and epic watchers use none." },
           inherit: slots,
         }),
@@ -511,7 +518,16 @@ function links(m: ConfModel): Item[] {
   return [
     slot(sec, [["link"]]),
     grid(
-      n(["link", "down"], { label: "Nudge after", unit: "minutes", min: 1, help: "Remind an idle thread." }),
+      n(["link", "down"], {
+        label: "Nudge after",
+        unit: "minutes",
+        min: 1,
+        help: "Remind an idle thread.",
+        more: {
+          label: "Can I pause nudges?",
+          text: "To pause reminders and escalations for one thread, open More on its card and choose a snooze time. The board requires a nudge interval of at least one minute.",
+        },
+      }),
       n(["link", "miss"], { label: "Escalate after", unit: "nudges", min: 1, help: "Count only unanswered nudges." }),
       n(["link", "stall"], { label: "Report a stall after", unit: "minutes", min: 1, help: "Alert the parent if a busy thread goes silent. Must exceed the nudge interval." }),
     ),

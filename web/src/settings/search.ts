@@ -56,7 +56,7 @@ const ALIASES: Record<string, string> = {
   "board.runtimeMode": "permissions approval access",
   "board.remote.mode": "remote access pairing tailscale permissions devices",
   "board.remote.settingsUsers": "admin permissions allow owner",
-  "link.down": "workflow links idle nudge",
+  "link.down": "workflow links idle nudge stop mute disable turn off nudges snooze",
   "link.miss": "workflow links escalate",
   "link.stall": "workflow links stall",
   "board.undoSecs": "delay dismiss reply",
