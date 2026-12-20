@@ -692,7 +692,8 @@ test("switches Catppuccin palettes from Settings and the top-bar picker, and sav
   const option = picker.locator('[role="option"][data-pack-key]');
   await expect(option).toHaveCount(1);
   await expect(option).toHaveAttribute("data-theme-key", "theme:catppuccin-frappe");
-  await option.dispatchEvent("pointerover");
+  await option.getByText("Catppuccin Frappé", { exact: true }).hover();
+  await expect(option).toHaveAttribute("aria-selected", "true");
   await expect(picker.getByRole("button", { name: "Show the next palette of Catppuccin for VSCode: Catppuccin Mocha" })).toBeVisible();
   const box = (await picker.boundingBox())!;
   for (const b of await picker.locator(".tp-foot .pbtn").all()) {
