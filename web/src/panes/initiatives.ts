@@ -125,6 +125,8 @@ export interface InitRow {
   runId: string | null;
   phases: Phase[];
   waits: Wait[];
+  queued: number | null;
+  blockedIds: string[];
 }
 
 export interface Attention {
@@ -187,7 +189,7 @@ export function progressOf(g: TicketGroup, c: Counts, asks = true): Progress {
   const open = g.rows.filter((r) => !r.watcher);
   const only = open.length === 1 ? open[0] : undefined;
   const route = only && !trackerOf(g) ? routeOf(only.t) : null;
-  const lead = c.total !== null ? `${c.done}/${c.total} done` : route ? `Step ${route.step}/${route.of}` : `${open.length} open`;
+  const lead = c.total !== null ? `${c.done}/${c.total} done` : route ? `Step ${route.step}/${route.of}` : `${g.queued ? queuedCount(c) : open.length} open`;
   const parts: [number, string][] = [
     [route && c.total === null ? route.merged : 0, "merged"],
     [c.running, "running"],
@@ -215,6 +217,8 @@ export function progressOf(g: TicketGroup, c: Counts, asks = true): Progress {
   ];
   return { lead, rest: rest.join(" · "), segs: segs.filter(([, n]) => n > 0), sum: segs.reduce((a, [, n]) => a + n, 0) };
 }
+
+const queuedCount = (c: Counts) => c.waiting + c.ready + c.skipped;
 
 function joinRefs(refs: string[]): string {
   return refs.map((x, i) => (i ? rootTail(refs[i - 1] ?? "", x) : shortRef(x))).join("/");
@@ -408,9 +412,11 @@ export function initRows(d: Dispatch, ctx: InitContext): InitRow[] {
       runId: g.init?.runId ?? null,
       phases: phasesOf(g),
       waits: waitsOf(g, health, ctx),
+      queued: g.queued ? queuedCount(counts) : null,
+      blockedIds: (g.queued ?? []).filter((q) => q.phase.includes("blocked")).map((q) => refKey(q.id)),
     };
   };
-  return [...d.groups.filter((g) => g.kind !== AD_HOC), ...d.groups.filter((g) => g.kind === AD_HOC)].map(rowOf);
+  return [...d.groups.filter((g) => g.kind !== AD_HOC), ...d.ticketless, ...d.groups.filter((g) => g.kind === AD_HOC)].map(rowOf);
 }
 
 export type InvKind = "failed" | "stuck" | "gone" | "escalated" | "blocker" | "stalled" | "silent";
@@ -676,14 +682,15 @@ function shownWait(x: InitRow, sig: Investigation | null, launch: string, phase:
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-const HOLD_WORD: Partial<Record<WaitKind, string>> = { manual: "launch off", offered: "launch offered", runSlot: "run slots full" };
+const HOLD_WORD: Partial<Record<WaitKind, string>> = { manual: "launch off", offered: "launch offered", runSlot: "run slots full", blocker: "open blocker" };
 
 const CAP_WORD: Partial<Record<WaitSetting, string>> = { maxActiveWork: "execution slots full", maxTicketsTotal: "ticket cap full" };
 
 function holdWord(w: WaitReason): string {
   const key = w.targets.find((t): t is Extract<WaitTarget, { kind: "setting" }> => t.kind === "setting")?.key;
   const cap = w.kind === "capFull" && key ? CAP_WORD[key] : undefined;
-  return cap ?? HOLD_WORD[w.kind] ?? WAIT_WORD[w.kind].toLowerCase();
+  const word = WAIT_WORD[w.kind];
+  return cap ?? HOLD_WORD[w.kind] ?? word.charAt(0).toLowerCase() + word.slice(1);
 }
 
 export function launchOf(x: InitRow, live: FlowView | null): string {
@@ -694,6 +701,11 @@ export function launchOf(x: InitRow, live: FlowView | null): string {
     const order = live ? startOrder(live.queue.filter((i) => mine.has(refKey(issueId(i))))) : [];
     const w = (order.find((i) => !runHeld(i)) ?? order[0])?.wait;
     parts.push(`${x.ready} ready${w ? ` · ${holdWord(w)}` : ""}`);
+  }
+  if (x.queued !== null && x.blockedIds.length) {
+    const mine = new Set(x.blockedIds);
+    const w = live?.blocked.find((b) => !!b.wait && mine.has(refKey(issueId(b))))?.wait;
+    parts.push(`${x.blockedIds.length} blocked${w ? ` · ${holdWord(w)}` : ""}`);
   }
   return parts.join(" · ");
 }
@@ -712,11 +724,12 @@ export function glanceRows(rows: readonly InitRow[], inv: readonly Investigation
 
 const NOT_EFFORT = new Set<string | undefined>([undefined, AD_HOC, "repo"]);
 
-export function placerOf(d: Pick<Dispatch, "groups" | "groupOf">, fx: FlowIndex): Placer {
-  const kinds = new Map(d.groups.map((g) => [g.id, g.kind]));
+export function placerOf(d: Pick<Dispatch, "groups" | "groupOf" | "ticketless">, fx: FlowIndex): Placer {
+  const all = [...d.groups, ...d.ticketless];
+  const kinds = new Map(all.map((g) => [g.id, g.kind]));
   const effort = (id: string | undefined): string | null => (id !== undefined && !NOT_EFFORT.has(kinds.get(id)) ? id : null);
   const epics = new Map<string, Set<string>>();
-  for (const g of d.groups) {
+  for (const g of all) {
     if (!effort(g.id)) continue;
     const own = !g.init && g.id.startsWith("epic:") ? g.id.slice(5) : null;
     for (const ref of [own, g.init?.epicId]) {
@@ -743,6 +756,7 @@ export interface DoneView {
 
 export function doneOf(x: InitRow): DoneView {
   if (x.foot) return { n: String(x.open), rest: " open", word: "", label: `${plural(x.open, "ticket")} open, standalone work has no total`, bar: false };
+  if (x.total === null && x.queued !== null) return { n: String(x.queued), rest: " open · ?", word: " total", label: `${plural(x.queued, "issue")} open with no ticket yet, done and total unknown`, bar: false };
   if (x.total === null) return { n: String(x.open), rest: " open · ?", word: " total", label: `${plural(x.open, "ticket")} open, done and total unknown`, bar: false };
   return {
     n: String(x.done),

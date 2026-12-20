@@ -557,6 +557,7 @@ interface Effort {
   total: number | null;
   more?: boolean;
   ready?: number;
+  from?: number;
   threads: string[];
 }
 
@@ -582,7 +583,7 @@ function rollupOf(e: Effort) {
       ready: e.ready ?? 0,
       skipped: 0,
       graphWaiting: [],
-      graphReady: ids(900, e.ready ?? 0),
+      graphReady: ids(e.from ?? 900, e.ready ?? 0),
       graphDone: ids(800, e.done),
       graphSkipped: [],
       moreSubIssues: e.more ? true : null,
@@ -628,12 +629,13 @@ function effortBoard(cards: unknown[], tree = efforts().tree, history: unknown =
 }
 
 function queued(e: Effort) {
+  const at = e.from ?? 900;
   return Array.from({ length: e.ready ?? 0 }, (_, i) => ({
     repo: "acme/widgets",
-    number: 900 + i,
-    label: `widgets#${900 + i}`,
-    url: `https://github.com/acme/widgets/issues/${900 + i}`,
-    title: `Widgets issue ${900 + i}`,
+    number: at + i,
+    label: `widgets#${at + i}`,
+    url: `https://github.com/acme/widgets/issues/${at + i}`,
+    title: `Widgets issue ${at + i}`,
     priority: null,
     milestone: null,
     createdAt: ago(60),
@@ -812,6 +814,44 @@ test("a live refresh updates a row in place, and holds the rows while the pointe
   await expect(effort(page, "track:docs")).toBeVisible();
   await expect(sync.locator(".ini-g-done")).toContainText("5/8 done");
   await expect(effort(page, "track:docs").locator(".ini-g-done")).toContainText("1 open · ? total");
+});
+
+test("an initiative with queued work and no ticket gets one row in Glance and the full table, opens, matches a search and holds like the rest", async ({ page }) => {
+  const { tree, rollups } = efforts();
+  const payouts: Effort = { id: "track:payouts", name: "Payouts", kind: "track", done: 0, total: null, ready: 2, from: 950, threads: [] };
+  const { emit, flow } = await openEfforts(page, [snoozed(0)], { flow: effortFlow([...rollups, payouts]) });
+  await expect(ini(page).locator("tr[data-init]")).toHaveCount(5 + FILLER + 2);
+  const row = effort(page, "track:payouts");
+  await expect(row.locator(".ini-g-name")).toContainText("Payouts");
+  await expect(row.locator(".ini-g-done")).toContainText("2 open · ? total");
+  await expect(row.locator(".ini-g-done .sr")).toHaveText("2 issues open with no ticket yet, done and total unknown");
+  await expect(row.locator(".ini-g-state")).toContainText("2 ready · execution slots full");
+
+  await effort(page, "run-1").locator(".ini-name").hover();
+  const refunds: Effort = { ...payouts, id: "track:refunds", name: "Refunds", from: 960 };
+  flow.now = effortFlow([...rollups, payouts, refunds]);
+  await emit(effortBoard([snoozed(0)], tree.filter((t) => (t as { thread: string }).thread !== "th-70")));
+  await expect(ini(page).getByRole("button", { name: "Show 1 new in Initiatives" })).toBeVisible();
+  await expect(effort(page, "track:refunds")).toHaveCount(0);
+  await away(page);
+  await expect(effort(page, "track:refunds").locator(".ini-g-state")).toContainText("2 ready · execution slots full");
+
+  await row.locator(".ini-g-name").click();
+  const drawer = page.getByRole("dialog");
+  await expect(drawer.getByRole("heading", { level: 2 })).toHaveText("Payouts");
+  await page.keyboard.press("Escape");
+  await expect(drawer).toHaveCount(0);
+
+  const box = await searchBox(page);
+  await box.fill("Payouts");
+  await expect(ini(page).locator("tbody tr[data-init]")).toHaveCount(1);
+  await expect(row).toBeVisible();
+  await box.fill("");
+  await away(page);
+  await pickPreset(page, "Stacked Dispatch");
+  await expect(ini(page).locator("table.ini-tab")).toBeVisible();
+  await expect(row.locator(".ini-c-prog")).toHaveText("2 open · 2 ready");
+  await expect(row.locator(".ini-c-att")).toHaveText("2 ready · execution slots full");
 });
 
 async function reasonBesideAsk(page: Page, label: string, whole = true) {
@@ -1315,7 +1355,7 @@ test.describe("initiative details from a Glance row", () => {
     flow.now = effortFlow(rollups.filter((r) => r.id !== "run-1"));
     await emit(effortBoard([snoozed(0)], left.filter((t) => (t as { thread: string }).thread !== "th-12")));
     await expect(d).toHaveAttribute("data-gone", "");
-    await expect(d).toContainText("This initiative has no open tickets now.");
+    await expect(d).toContainText("This initiative has no open tickets or queued work now.");
     await expect(effort(page, "run-1")).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(drawer(page)).toHaveCount(0);

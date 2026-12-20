@@ -240,6 +240,12 @@ export interface TicketRow {
   watcher: boolean;
 }
 
+export interface QueuedIssue {
+  id: string;
+  n: GraphNode | null;
+  phase: string[];
+}
+
 export interface TicketGroup {
   id: string;
   name: string;
@@ -250,6 +256,7 @@ export interface TicketGroup {
   all: TicketRow[];
   attention: boolean;
   stall: number | null;
+  queued?: QueuedIssue[];
 }
 
 export interface Dispatch {
@@ -258,6 +265,7 @@ export interface Dispatch {
   open: Ticket[];
   needs: Map<string, PlacedCard[]>;
   groups: TicketGroup[];
+  ticketless: TicketGroup[];
   groupOf: Map<string, string>;
   held: Set<string>;
   attention: Attention;
@@ -477,5 +485,26 @@ export function dispatchOf(
   );
   const held = new Set<string>();
   for (const t of every) for (const k of [t.issue, t.liveIssue, t.thread ? fx.byThread.get(t.thread)?.id : null]) if (k) held.add(refKey(k));
-  return { tickets, every, open, needs, groups, groupOf, held, attention, waits, pends };
+  const ticketless = queuedGroups(fx, every, names, held, (id) => byId.has(id) || full.has(id));
+  return { tickets, every, open, needs, groups, ticketless, groupOf, held, attention, waits, pends };
+}
+
+function queuedGroups(fx: FlowIndex, every: readonly Ticket[], names: Map<string, string>, held: ReadonlySet<string>, grouped: (id: string) => boolean): TicketGroup[] {
+  if (!fx.enabled) return [];
+  const live = new Set(every.map((t) => t.thread).filter(Boolean));
+  return [...fx.rollups.values()].flatMap((i): TicketGroup[] => {
+    if (i.id === AD_HOC || i.completed || grouped(i.id) || (i.ticketThreads ?? []).some((th) => live.has(th))) return [];
+    const p = i.progress;
+    const ready = new Set(p.graphReady.map(refKey));
+    const seen = new Set<string>();
+    const queued = [...p.graphReady, ...p.graphWaiting, ...p.graphSkipped]
+      .filter((id) => !held.has(refKey(id)) && !seen.has(refKey(id)) && !!seen.add(refKey(id)))
+      .map((id): QueuedIssue => {
+        const n = fx.nodes.get(refKey(id)) ?? null;
+        const phase = [ready.has(refKey(id)) || n?.ready ? "ready" : "", n?.flowList === "blocked" ? "blocked" : "", n?.external ? "external" : ""].filter(Boolean);
+        return { id, n, phase };
+      });
+    if (!queued.some((q) => q.phase.includes("ready") || q.phase.includes("blocked"))) return [];
+    return [{ id: i.id, ...groupInfo(i.id, fx, every, names), rows: [], all: [], attention: false, stall: null, queued }];
+  });
 }

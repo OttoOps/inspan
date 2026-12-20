@@ -1711,7 +1711,10 @@ use Focus or Maximize on Needs you.
   milestone, a repository, an epic with the flow off, and a Jira or GitLab
   group read like `2 open · ? total`: the flow counts neither their closed
   issues nor their total, and a pull request's step never stands in for
-  either. Standalone work counts its open tickets, such as `2 open`.
+  either. Standalone work counts its open tickets, such as `2 open`. An
+  initiative with queued work and no open ticket has a row too, after the
+  initiatives with open tickets: a run or an epic reads done over total, and
+  any other counts its open issues with no ticket, such as `2 open · ? total`.
 - The constraint gives, in this order and cut short to the line: what
   stopped, as Needs investigation names it, such as `Worker failed 1h ·
   widgets#50`; a link to an ask in Needs you that the stop does not already
@@ -1720,12 +1723,15 @@ use Focus or Maximize on Needs you.
   it would lead with, such as `2 ready · execution slots full`, `ticket cap
   full`, `flow limit full`, `run slots full`, `run paused`, `run starts it`,
   `launch offered` or `launch off`, left out while the flow read is stale or
-  failed; then the facts the full table's attention column gives, such as a
-  snooze, leaving out a silence the stop already names. The whole line is in
-  the constraint's tooltip. When the line is cut short, the launch state and
-  the facts give way first, then the stop's issue, then the link, which
-  keeps a short stub you can still click. The stop's reason stays whole
-  unless the column is too narrow for it and that stub.
+  failed; for an initiative with no open ticket, its issues blocked in the
+  flow, with the wait of the first one Flow Queue lists, such as `1 blocked ·
+  open blocker` or `2 blocked · open PR`, the wait again left out while the
+  read is stale or failed; then the facts the full table's attention column
+  gives, such as a snooze, leaving out a silence the stop already names. The
+  whole line is in the constraint's tooltip. When the line is cut short, the
+  launch state and the facts give way first, then the stop's issue, then the
+  link, which keeps a short stub you can still click. The stop's reason stays
+  whole unless the column is too narrow for it and that stub.
 - When the constraint is down to one running ticket, and
   [`decisions.activity`](config.md#board-decisions) labeled that ticket's
   latest progress note, a chip with the label, such as `Waiting for CI`,
@@ -5088,6 +5094,26 @@ The top level gains:
     and a member that gains a ticket anywhere on the board counts once. A filter in Issues in
     progress hides rows but leaves a group's stall and its watcher's run
     line counting every ticket in it.
+  - The Initiatives pane also gives a row, in every preset, to an initiative
+    with no open ticket on the board that holds queued work: an issue no
+    open ticket holds that this rollup counts in `graphReady`, or that sits
+    blocked in the flow. A track whose issues wait in the flow queue before
+    its first launch gets one, and so does an epic with queued work after its
+    last ticket closed. Standalone, a finished epic, and an initiative whose
+    `ticketThreads` name a ticket the board shows on another row get none,
+    and neither does one whose open issues are all outside the flow or
+    skipped. These rows come after the initiatives with open tickets, in this
+    list's order, and before Standalone. A run or an epic reads done over
+    total. Any other counts its open issues with no ticket, such as `2 open ·
+    ? total` in Glance and `2 open · 2 ready` in the full table, whose
+    attention column then gives the launch and blocked waits Glance's
+    constraint gives. Each row counts once in the pane's count and summary,
+    opens in the inspector on its progress and backlog, holds still with the
+    other rows, and matches a search by its name, epic, run or repository,
+    or by a queued issue's reference or title. A status filter matches it by
+    its queued issues' flow state: ready, blocked or blocked: external. When a
+    ticket joins the initiative, its row turns into a ticketed one in place,
+    and it leaves once no queued work is left.
   - The Initiatives table's attention column links each open card on the
     initiative back to Needs you by its ticket, such as `widgets#12
     decision` and `widgets#14 blocker`, so two asks stay apart. Two cards

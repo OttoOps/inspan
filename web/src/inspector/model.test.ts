@@ -6,7 +6,8 @@ import { FlowIndex } from "../panes/needs";
 import { dispatchOf, type Ticket } from "../panes/tickets";
 import { boardState, exceptionCard, flowView } from "../test/fixtures";
 import { node, NOW, ticket } from "../test/tickets";
-import { cardLeftSaid, ctxOf, depsOf, holdOrder, laneSaid, prExact, refNamer, resolve, SHOWN_SUGGESTIONS, ticketPr, type Deps } from "./model";
+import { queuedFlow } from "../test/queued";
+import { backlogOf, cardLeftSaid, ctxOf, depsOf, find, goneSaid, hitGroup, holdOrder, initRowOf, laneSaid, prExact, refNamer, resolve, SHOWN_SUGGESTIONS, ticketPr, type Deps } from "./model";
 
 const pr = (n: number) => ({ url: `https://github.com/acme/widgets/pull/${n}`, number: n, state: "open" });
 
@@ -21,6 +22,20 @@ it("inspects the ticket holding an exception and leaves loose requests on their 
   expect(target).toMatchObject({ kind: "ticket", key: "th-12", card: ask.id });
   expect(cardLeftSaid(target, { kind: "ticket", t: d.tickets[0]!, settled: false }, ctx)).toBe("");
   expect(resolve({ kind: "card", key: loose.id }, ctx)).toEqual({ kind: "card", key: loose.id });
+});
+
+it("inspects an initiative with queued work and no ticket, and leads its queued issues back to it", () => {
+  const board = boardState({ flow: true, tree: [ticket(12)] });
+  const fx = new FlowIndex(queuedFlow());
+  const d = dispatchOf(board.tree, board.cards, fx, { stallThresholdMins: board.stallThresholdMins, now: NOW });
+  const ctx = ctxOf(board, fx, d, NOW);
+  const hit = find({ kind: "init", key: "track:billing" }, ctx);
+  if (hit?.kind !== "init") throw new Error("no initiative hit");
+  expect(hit.g.id).toBe("track:billing");
+  expect(initRowOf(hit.g, ctx)).toMatchObject({ name: "Billing", queued: 2, ready: 2, open: 0 });
+  expect(backlogOf(hit.g, ctx)).toEqual([{ word: "Ready", ids: ["acme/widgets#30", "acme/widgets#31"] }]);
+  expect(hitGroup({ kind: "issue", n: fx.nodes.get("acme/widgets#42")! }, ctx)?.id).toBe("epic:acme/widgets#40");
+  expect(goneSaid({ kind: "init", key: "track:billing" })).toBe("This initiative has no open tickets or queued work now.");
 });
 
 describe("ticketPr", () => {

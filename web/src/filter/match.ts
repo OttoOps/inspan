@@ -7,7 +7,7 @@ import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import type { FeedEntry, SettledItem } from "../panes/activity";
 import { FAIL_KINDS } from "../panes/needs";
 import { livePr, loosePrs, prExec, prRepo, prRows, type LivePr, type PrRow } from "../panes/prs";
-import { cardsByThread, ticketsOf, ticketState, type Ticket, type TicketGroup, type TreeWorker } from "../panes/tickets";
+import { cardsByThread, ticketsOf, ticketState, type QueuedIssue, type Ticket, type TicketGroup, type TreeWorker } from "../panes/tickets";
 
 export type FacetKey = "projects" | "statuses" | "kinds";
 export const FACET_KEYS: readonly FacetKey[] = ["projects", "statuses", "kinds"];
@@ -290,12 +290,18 @@ export function groupText(g: TicketGroup): unknown[] {
   return [g.name, g.sub, g.id.replace(/^(?:epic|repo):/, ""), g.init?.epicId, g.init?.runId, g.init?.repo];
 }
 
+function queuedDesc(q: QueuedIssue): Desc {
+  const repo = q.n?.repo || q.id.slice(0, q.id.lastIndexOf("#"));
+  return { place: repo ? { id: "", repo, title: "" } : null, phase: q.phase.length ? q.phase : null, text: [q.id, q.n?.label, q.n?.title, repo] };
+}
+
 export function groupMatches(g: TicketGroup, f: Filter, ctx: FilterCtx): boolean {
-  if (g.rows.some((r) => matches(ticketDesc(r.t, ctx), f, ctx.known))) return true;
+  const items = [...g.rows.map((r) => ticketDesc(r.t, ctx)), ...(g.queued ?? []).map(queuedDesc)];
+  if (items.some((d) => matches(d, f, ctx.known))) return true;
   const terms = termsOf(f.q);
   if (!terms.length || !textHit(groupText(g), terms)) return false;
   const facets = { ...f, q: "" };
-  return g.rows.some((r) => matches(ticketDesc(r.t, ctx), facets, ctx.known));
+  return items.some((d) => matches(d, facets, ctx.known));
 }
 
 export function shownCount(n: number, total: number, on: boolean): number | string {

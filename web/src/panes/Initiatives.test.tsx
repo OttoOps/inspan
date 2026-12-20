@@ -17,6 +17,7 @@ import { issueLayout, tixTally } from "./issues";
 import { dispatchOf, healthCtx, type LatestActivity } from "./tickets";
 import { stamp } from "../shell/time";
 import { tix } from "../test/history";
+import { billing, exportsEpic, noProgress, queuedFlow } from "../test/queued";
 
 function Summary() {
   const s = useInitiativesSummary();
@@ -858,7 +859,7 @@ describe("Initiatives in Glance", () => {
   });
 
   it("names what holds ready work back from launching from the flow's own waits, and only from a live read", () => {
-    const x = { ready: 2, launching: 1, readyIds: ["acme/widgets#30", "acme/widgets#31"] } as InitRow;
+    const x = { ready: 2, launching: 1, readyIds: ["acme/widgets#30", "acme/widgets#31"], queued: null, blockedIds: [] } as InitRow;
     const live = (w30: WaitReason, w31: WaitReason = wait("queued"), cap = capacity()) =>
       flowWith([], [], { queue: [issue(30, { wait: w30 }), issue(31, { wait: w31 }), issue(99, { wait: wait("offered") })], capacity: cap });
     const execution = wait("capFull", [at.setting("maxActiveWork")]);
@@ -1204,11 +1205,19 @@ describe("placerOf", () => {
 
   it("places a finished ticket by the flow's rollup, or by its parent epic when exactly one row is that epic", () => {
     const flow = flowWith(
-      [rollup("run-1", { ticketThreads: ["th-12", "th-30"], epicId: "acme/widgets#100" }), rollup("run-2", { ticketThreads: ["th-13", "th-31"], epicId: "acme/widgets#200" }), rollup("run-3", { ticketThreads: ["th-14"], epicId: "acme/widgets#200" }), rollup("run-9", { ticketThreads: ["th-99"] })],
+      [
+        rollup("run-1", { ticketThreads: ["th-12", "th-30"], epicId: "acme/widgets#100" }),
+        rollup("run-2", { ticketThreads: ["th-13", "th-31"], epicId: "acme/widgets#200" }),
+        rollup("run-3", { ticketThreads: ["th-14"], epicId: "acme/widgets#200" }),
+        rollup("run-8", { ticketThreads: ["th-88"], epicId: "acme/widgets#800" }),
+        rollup("run-9", { ticketThreads: ["th-99"], progress: { ...rollup("x").progress, ready: 0, graphReady: [] } }),
+      ],
       [node(12, "run-1"), node(13, "run-2"), node(14, "run-3")],
     );
     const place = placer([ticket(12), ticket(13), ticket(14)], flow);
     expect(place(tix("th-30"))).toBe("run-1");
+    expect(place(tix("th-88"))).toBe("run-8");
+    expect(place(tix("th-89", { initiative: "acme/widgets#800" }))).toBe("run-8");
     expect(place(tix("th-99"))).toBeNull();
     expect(place(tix("th-99", { initiative: "acme/widgets#100" }))).toBeNull();
     expect(place(tix("th-40", { initiative: "ACME/widgets#100" }))).toBe("run-1");
@@ -1242,5 +1251,107 @@ describe("keepSlots", () => {
       { key: "a", x: { k: "a", v: 1 }, gone: true },
       { key: "b", x: { k: "b", v: 1 }, gone: false },
     ]);
+  });
+});
+
+describe("Initiatives with queued work and no ticket", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ now: NOW });
+    vi.stubGlobal("jest", { advanceTimersByTime: (ms: number) => vi.advanceTimersByTime(ms) });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  const tree = [ticket(12, { status: "running" })];
+  const ids = () => [...document.querySelectorAll<HTMLElement>("tbody tr[data-init]")].map((r) => r.dataset.init);
+  const glance = (...args: Parameters<typeof boardState>) => (opts: { flow?: FlowView } = {}) =>
+    mountPane(
+      <GlanceContext.Provider value={true}>
+        <Summary />
+        <Initiatives />
+      </GlanceContext.Provider>,
+      boardState(...args),
+      opts,
+    );
+  const part = (id: string, cls: string) => row(id).querySelector<HTMLElement>(`.${cls}`);
+  const bar = (id: string) => [...(part(id, "ini-bar")?.children ?? [])].map((s) => [s.className, (s as HTMLElement).style.flexGrow]);
+
+  it("gives a track and an epic with queued work a row in the full table after the ticketed ones, counted once", async () => {
+    const { user, inspected } = await mount({ flow: true, tree })({ flow: queuedFlow() });
+    expect(ids()).toEqual(["run-1", "track:billing", "epic:acme/widgets#40"]);
+    expect(cells("track:billing")).toEqual(["Billingtrack billing", "Idle", "2 open · 2 ready", "", "0", "2 ready · execution slots full", "›"]);
+    expect(cells("epic:acme/widgets#40")).toEqual(["Export formatsepic widgets#40 · no run", "Idle", "1/3 done · 2 waiting", "", "0", "1 blocked · open blocker", "›"]);
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^3$/);
+    await user.click(screen.getByRole("button", { name: "Inspect Billing" }));
+    expect(inspected).toEqual([{ kind: "init", key: "track:billing" }]);
+  });
+
+  it("reads done over the known total or an explicit unknown total in Glance, and the flow's waits only from a live read", async () => {
+    await glance({ flow: true, tree })({ flow: queuedFlow() });
+    expect(part("track:billing", "ini-g-done")).toHaveTextContent("2 open · ? total");
+    expect(part("track:billing", "ini-g-done")?.querySelector(".sr")).toHaveTextContent("2 issues open with no ticket yet, done and total unknown");
+    expect(part("track:billing", "ini-bar")).toBeNull();
+    expect(part("track:billing", "ini-g-state")).toHaveTextContent("2 ready · execution slots full");
+    expect(part("epic:acme/widgets#40", "ini-g-done")).toHaveTextContent("1/3 done");
+    expect(part("epic:acme/widgets#40", "ini-g-done")?.querySelector(".sr")).toHaveTextContent("1 of 3 done");
+    expect(bar("epic:acme/widgets#40")).toEqual([
+      ["g-done", "1"],
+      ["g-wait", "2"],
+    ]);
+    expect(part("epic:acme/widgets#40", "ini-g-state")).toHaveTextContent("1 blocked · open blocker");
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^3$/);
+    cleanup();
+    await glance({ flow: true, tree })({ flow: queuedFlow(undefined, { stale: true }) });
+    expect(part("track:billing", "ini-g-state")).toHaveTextContent(/^2 ready$/);
+    expect(part("epic:acme/widgets#40", "ini-g-state")).toHaveTextContent(/^1 blocked$/);
+  });
+
+  it("leaves out work outside the flow, a finished epic, Standalone, an issue a ticket holds and a rollup whose ticket sits on another row", async () => {
+    const id = (n: number) => `acme/widgets#${n}`;
+    const outside = rollup("milestone:1.5", { kind: "milestone", name: "Milestone 1.5", runId: null, epicId: null, progress: { ...noProgress, waiting: 1, graphWaiting: [id(43)] } });
+    const finished = { ...exportsEpic, id: "epic:acme/widgets#50", epicId: id(50), completed: true };
+    const adHoc = rollup("ad_hoc", { kind: "ad_hoc", name: "Standalone", runId: null, epicId: null, progress: { ...noProgress, ready: 1, graphReady: [id(31)] } });
+    const held = { ...billing, id: "track:ops", name: "Ops", progress: { ...noProgress, ready: 1, graphReady: [id(12)] } };
+    const elsewhere = { ...billing, id: "run-2", kind: "epic_run", runId: "run-2", ticketThreads: ["th-12"] };
+    const flow = queuedFlow([outside, finished, adHoc, held]);
+    await mount({ flow: true, tree })({ flow: { ...flow, initiatives: [elsewhere, ...(flow.initiatives ?? [])] } });
+    expect(ids()).toEqual(["run-1"]);
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^1$/);
+  });
+
+  it("keeps one row when a ticket joins the initiative, and takes the ticket's issue out of its queued work", async () => {
+    const { emit } = await mount({ flow: true, tree })({ flow: queuedFlow() });
+    expect(cells("track:billing")[2]).toBe("2 open · 2 ready");
+    await emit(boardState({ flow: true, tree: [...tree, ticket(30)], rev: 2 }));
+    expect(ids()).toEqual(["run-1", "track:billing", "epic:acme/widgets#40"]);
+    expect(cells("track:billing").slice(2, 4)).toEqual(["1 open · 1 idle · 1 ready", "widgets#30"]);
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^3$/);
+  });
+
+  it("finds the row by its name and its queued issues under a search", async () => {
+    const { user } = await mountPane(
+      <FilterProvider storage={null}>
+        <FilterBar />
+        <Summary />
+        <Initiatives />
+      </FilterProvider>,
+      boardState({ flow: true, tree }),
+      { flow: queuedFlow() },
+    );
+    const box = screen.getByRole("searchbox", { name: "Search the board" });
+    const search = async (q: string) => {
+      await user.clear(box);
+      await user.type(box, q);
+      await act(async () => void (await vi.advanceTimersByTimeAsync(200)));
+    };
+    await search("invoice");
+    expect(ids()).toEqual(["track:billing"]);
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^1\/3$/);
+    await search("export formats");
+    expect(ids()).toEqual(["epic:acme/widgets#40"]);
+    await search("widgets#43");
+    expect(ids()).toEqual(["epic:acme/widgets#40"]);
   });
 });

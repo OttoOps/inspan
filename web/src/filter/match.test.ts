@@ -5,6 +5,7 @@ import { prRows } from "../panes/prs";
 import { dispatchOf, ticketsOf, type Ticket } from "../panes/tickets";
 import { boardState, card, exceptionCard, newIssue } from "../test/fixtures";
 import { flowWith, node, NOW, pr, rollup, ticket, worker } from "../test/tickets";
+import { queuedFlow } from "../test/queued";
 import { describeSpec, filterOf, normSpec, specKey } from "./contexts";
 import { gitlabRepos, lookupOf, reposOf } from "./lookup";
 import { cardDesc, extOf, filterCtx, filtering, groupMatches, knownPlaces, matches, NO_FILTER, phaseOf, placeMatch, prDesc, projectValues, settledDesc, shownCount, ticketDesc, type Filter, termsOf, textHit } from "./match";
@@ -147,6 +148,24 @@ describe("filter matching", () => {
     expect(groupMatches(g, f({ q: "pane", projects: ["acme/widgets"] }), ctx)).toBe(true);
     expect(groupMatches(g, f({ statuses: ["paused"] }), ctx)).toBe(false);
     expect(groupMatches(g, f({ kinds: ["gate"] }), ctx)).toBe(true);
+  });
+
+  it("matches an initiative with no ticket by its name or its queued issues, with their flow phase", () => {
+    const flow = queuedFlow();
+    const b = boardState({ flow: true, tree: [ticket(12)] });
+    const d = dispatchOf(b.tree, b.cards, new FlowIndex(flow), { stallThresholdMins: 240, now: NOW });
+    const ctx = filterCtx(b, extOf(flow));
+    const track = d.ticketless.find((x) => x.id === "track:billing")!;
+    const epic = d.ticketless.find((x) => x.id === "epic:acme/widgets#40")!;
+    expect(groupMatches(track, f({ q: "billing" }), ctx)).toBe(true);
+    expect(groupMatches(track, f({ q: "invoice" }), ctx)).toBe(true);
+    expect(groupMatches(track, f({ q: "zzzqqq" }), ctx)).toBe(false);
+    expect(groupMatches(track, f({ statuses: ["ready"] }), ctx)).toBe(true);
+    expect(groupMatches(track, f({ q: "billing", statuses: ["running"] }), ctx)).toBe(false);
+    expect(groupMatches(track, f({ q: "billing", projects: ["acme/widgets"] }), ctx)).toBe(true);
+    expect(groupMatches(track, f({ q: "billing", projects: ["acme/gizmo"] }), ctx)).toBe(false);
+    expect(groupMatches(epic, f({ statuses: ["blocked"] }), ctx)).toBe(true);
+    expect(groupMatches(epic, f({ statuses: ["ready"] }), ctx)).toBe(false);
   });
 
   it("finds the externally blocked threads in the flow graph", () => {
