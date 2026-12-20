@@ -1595,6 +1595,7 @@ async function opaqueInEveryTheme(page: Page, toast: Locator) {
 }
 
 test("floats a done notice below the top bar, opaque, then fades it, without moving a card", async ({ page }) => {
+  await page.clock.install();
   const cards = gateCards(4);
   cards[0] = { ...cards[0]!, options: Array.from({ length: 8 }, (_, i) => `Deploy option ${i + 1} to every region and keep the canary running`) };
   await serveCards(page, cards);
@@ -1613,6 +1614,7 @@ test("floats a done notice below the top bar, opaque, then fades it, without mov
   const before = await spots();
 
   await last.getByRole("button", { name: /^merge, reply to / }).click();
+  await page.clock.runFor(5000);
   await page.mouse.move(0, 0);
   const toast = page.locator(".nc-toast");
   await expect(toast).toHaveText(/widgets#\d+ answered: merge/, { timeout: 8000 });
@@ -1628,7 +1630,8 @@ test("floats a done notice below the top bar, opaque, then fades it, without mov
   const onScreen = () => tiles.evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().top)));
   const held = await onScreen();
   await link.blur();
-  await expect(toast).toBeHidden({ timeout: 8000 });
+  await page.clock.runFor(5000);
+  await expect(toast).toBeHidden();
   expect(await onScreen()).toEqual(held);
   expect(await spots()).toEqual(before);
 });
@@ -2192,8 +2195,10 @@ test("keeps a done notice whole when a phone turns from landscape to portrait wi
 });
 
 test("follows Activity & Settled from the keyboard into the view and lets the done notice fade", async ({ page }) => {
+  await page.clock.install();
   await serveQuick(page, gateCards(2));
   await card(page, "c1").getByRole("button", { name: /^merge, reply to / }).click();
+  await page.clock.runFor(1000);
   await page.mouse.move(0, 0);
   const toast = page.locator(".nc-toast");
   await expect(toast).toBeVisible({ timeout: 8000 });
@@ -2202,12 +2207,15 @@ test("follows Activity & Settled from the keyboard into the view and lets the do
   await link.press("Enter");
   await expect(page.locator("#vtab-activity")).toHaveAttribute("aria-selected", "true");
   await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest(".nc-toast"))).toBe(false);
-  await expect(toast).toBeHidden({ timeout: 8000 });
+  await page.clock.runFor(5000);
+  await expect(toast).toBeHidden();
 });
 
 test("moves focus off the done notice when Activity & Settled is followed from the Activity view", async ({ page }) => {
+  await page.clock.install();
   await serveQuick(page, gateCards(2));
   await card(page, "c1").getByRole("button", { name: /^merge, reply to / }).click();
+  await page.clock.runFor(1000);
   const toast = page.locator(".nc-toast");
   await expect(toast).toBeVisible({ timeout: 8000 });
   await page.locator("#vtab-activity").click();
@@ -2217,7 +2225,8 @@ test("moves focus off the done notice when Activity & Settled is followed from t
   await link.focus();
   await link.press("Enter");
   await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest(".nc-toast"))).toBe(false);
-  await expect(toast).toBeHidden({ timeout: 8000 });
+  await page.clock.runFor(5000);
+  await expect(toast).toBeHidden();
 });
 
 test("leaves the view alone when Activity & Settled is ctrl-clicked", async ({ page, isMobile }) => {
@@ -2446,6 +2455,7 @@ test.describe("top bottleneck badge", () => {
 
   test("swallows a tap on the pinned chain so nothing under it answers", async ({ page, isMobile }) => {
     test.skip(!isMobile, "taps a touch screen");
+    await page.clock.install();
     const posts: string[] = [];
     await page.route(/\/api\/cards\/[^/]+\/(answer|dismiss)$/, async (route) => {
       posts.push(new URL(route.request().url()).pathname);
@@ -2467,7 +2477,7 @@ test.describe("top bottleneck badge", () => {
     expect(covered, "the chain covers an answer button").not.toBeNull();
     await page.touchscreen.tap(covered!.x, covered!.y);
     await expect(tip(page)).toBeVisible();
-    await page.waitForTimeout(6000);
+    await page.clock.runFor(6000);
     expect(posts, `tapped over ${covered!.name}`).toEqual([]);
   });
 
@@ -2561,6 +2571,7 @@ test.describe("top bottleneck badge", () => {
 
 test.describe("holding cards still while the pane is in use", () => {
   async function setUp(page: Page, how: "hover" | "focus" | "none", bnAt: number | null = null, width = 0) {
+    await page.clock.install();
     await page.setViewportSize({ width: 2000, height: 1250 });
     await page.addInitScript(() => {
       const seen: number[] = [];
@@ -2595,6 +2606,7 @@ test.describe("holding cards still while the pane is in use", () => {
     const release = async () => {
       if (how === "hover") await page.mouse.move(0, 0);
       else await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      await page.clock.runFor(1000);
     };
     return {
       cards,
@@ -2629,7 +2641,7 @@ test.describe("holding cards still while the pane is in use", () => {
       const blocker = { ...s.cards[0]!, id: "c9", kind: "blocker", label: "widgets#19", ticket: "thread-9", token: "tok-9", text: "CI is red", options: [] };
       await s.emit({ ...s.first, rev: 2, cards: [...s.cards, blocker] });
       await expect(s.needs.getByRole("button", { name: "Show 1 new - 1 blocker in Needs you" })).toBeVisible();
-      await page.waitForTimeout(1500);
+      await page.clock.runFor(1500);
       await still(page, "c2", s.before);
       await s.release();
       await expect.poll(() => order(page)).toEqual(["c9", "c0", "c1", "c2"]);
@@ -2643,7 +2655,7 @@ test.describe("holding cards still while the pane is in use", () => {
       await s.emit({ ...s.first, rev: 2, cards: s.cards.slice(1) });
       const stand = s.needs.locator(".nc-gone");
       await expect(stand).toHaveText("c0 resolved");
-      await page.waitForTimeout(5000);
+      await page.clock.runFor(5000);
       await still(page, "c2", s.before);
       const box = await stand.boundingBox();
       expect(box!.height).toBeCloseTo(gone!.height, 0);
@@ -2683,6 +2695,7 @@ test.describe("holding cards still while the pane is in use", () => {
       await c1.getByRole("button", { name: /^merge, reply to c1 / }).focus();
       await page.keyboard.press("Enter");
     } else await c1.getByRole("button", { name: /^merge, reply to c1 / }).click();
+    if (how === "answer") await page.clock.runFor(5000);
     await posted;
     const rest = s.cards.filter((c) => c.id !== "c1");
     const asleep = { ...s.cards[1]!, snoozedUntil: new Date(Date.now() + 3600_000).toISOString() };
@@ -2703,19 +2716,20 @@ test.describe("holding cards still while the pane is in use", () => {
       test.skip(isMobile, "points a mouse at a desktop pane");
       const s = await setUp(page, "hover");
       const stand = await resolveC1(page, s, how, false);
-      await page.waitForTimeout(1500);
+      await page.clock.runFor(1500);
       await expect(stand).toHaveCount(1);
       const title = s.needs.locator(".pane-title");
       await pointAt(page, title);
-      await page.waitForTimeout(1500);
+      await page.clock.runFor(1500);
       await expect(stand).toHaveCount(1);
       const initiatives = page.locator('.pane[data-pane="initiatives"]');
       await pointAt(page, initiatives);
-      await page.waitForTimeout(300);
+      await page.clock.runFor(300);
       await pointAt(page, title);
-      await page.waitForTimeout(1500);
+      await page.clock.runFor(1500);
       await expect(stand).toHaveCount(1);
       await pointAt(page, initiatives);
+      await page.clock.runFor(1000);
       await expect(stand).toHaveCount(0);
       await expect(s.needs.locator(".nc-wait")).toHaveCount(0);
       expect(await order(page)).toEqual(["c0", "c2", "c3"]);
@@ -2727,10 +2741,10 @@ test.describe("holding cards still while the pane is in use", () => {
     const s = await setUp(page, "hover");
     await s.needs.getByRole("button", { name: "Collapse Needs you" }).click();
     await expect(s.needs).toHaveAttribute("data-folded", /.+/);
-    await page.waitForTimeout(1500);
+    await page.clock.runFor(1500);
     await s.needs.getByRole("button", { name: "Expand Needs you" }).click();
     await expect(s.needs).not.toHaveAttribute("data-folded");
-    await page.waitForTimeout(1500);
+    await page.clock.runFor(1500);
     const blocker = { ...s.cards[0]!, id: "c9", kind: "blocker", label: "widgets#19", ticket: "thread-9", token: "tok-9", text: "CI is red", options: [] };
     await s.emit({ ...s.first, rev: 2, cards: [...s.cards, blocker] });
     await expect(s.needs.getByRole("button", { name: "Show 1 new - 1 blocker in Needs you" })).toBeVisible();
@@ -2744,7 +2758,7 @@ test.describe("holding cards still while the pane is in use", () => {
     await expect(s.needs).toHaveAttribute("data-folded", /.+/);
     await s.needs.getByRole("button", { name: "Expand Needs you" }).tap();
     await expect(s.needs).not.toHaveAttribute("data-folded");
-    await page.waitForTimeout(6500);
+    await page.clock.runFor(6500);
     const blocker = { ...s.cards[0]!, id: "c9", kind: "blocker", label: "widgets#19", ticket: "thread-9", token: "tok-9", text: "CI is red", options: [] };
     await s.emit({ ...s.first, rev: 2, cards: [...s.cards, blocker] });
     await expect.poll(() => order(page)).toEqual(["c9", "c0", "c1", "c2"]);
@@ -2757,7 +2771,7 @@ test.describe("holding cards still while the pane is in use", () => {
     await pointAt(page, page.locator('.pane[data-pane="initiatives"]'));
     await pointAt(page, s.needs.locator(".pane-title"), 1);
     await page.mouse.move(...(await s.needs.locator(".pane-title").boundingBox().then((b) => [b!.x + 4, b!.y + b!.height / 2] as const)));
-    await page.waitForTimeout(1500);
+    await page.clock.runFor(1500);
     const blocker = { ...s.cards[0]!, id: "c9", kind: "blocker", label: "widgets#19", ticket: "thread-9", token: "tok-9", text: "CI is red", options: [] };
     await s.emit({ ...s.first, rev: 2, cards: [...s.cards, blocker] });
     await expect(s.needs.getByRole("button", { name: "Show 1 new - 1 blocker in Needs you" })).toBeVisible();
@@ -2769,7 +2783,7 @@ test.describe("holding cards still while the pane is in use", () => {
     const s = await setUp(page, "focus");
     const stand = await resolveC1(page, s, "answer", true);
     await pointAt(page, page.locator('.pane[data-pane="initiatives"]'));
-    await page.waitForTimeout(2000);
+    await page.clock.runFor(2000);
     await expect(stand).toHaveCount(1);
     await expect(stand).toBeFocused();
     await s.release();
@@ -2784,7 +2798,7 @@ test.describe("holding cards still while the pane is in use", () => {
     const gone = await card(page, "c1").boundingBox();
     await s.emit({ ...s.first, rev: 2, cards: [s.cards[0], ...s.cards.slice(2)] });
     await expect(s.needs.locator(".nc-gone")).toHaveText("c1 resolved");
-    await page.waitForTimeout(1500);
+    await page.clock.runFor(1500);
     await still(page, "c2", s.before);
     expect((await s.needs.locator(".nc-gone").boundingBox())!.height).toBeCloseTo(gone!.height, 0);
   });
@@ -2800,7 +2814,7 @@ test.describe("holding cards still while the pane is in use", () => {
     await s.emit({ ...s.first, rev: 2, cards: [changed, ...s.cards.slice(1)] });
     await expect(s.needs.locator(".nc-gone")).toContainText("c0 changed");
     await expect.poll(() => s.flows()).toBeGreaterThan(was);
-    await page.waitForTimeout(1500);
+    await page.clock.runFor(1500);
     await still(page, "c2", before);
     await expect(card(page, "c1").getByText("Top bottleneck")).toBeVisible();
     await expect(card(page, "c3").getByText("Top bottleneck")).toHaveCount(0);
@@ -2960,11 +2974,13 @@ test("shows the focused card when dismissing a done notice leaves a list that fi
 });
 
 test("keeps cards still when a done notice rewraps before it fades", async ({ page }) => {
+  await page.clock.install();
   const cards = gateCards(4);
   cards[3] = { ...cards[3]!, options: ["Hold the deploy until the canary has run in both regions for a full day and the error budget recovers", "hold"] };
   await serveQuick(page, cards);
   const tiles = page.locator("article.nc");
   await card(page, "c3").getByRole("button", { name: /^Hold the deploy .*, reply to c3/ }).click();
+  await page.clock.runFor(1000);
   const toast = page.locator(".nc-toast");
   await expect(toast).toHaveText(/widgets#13 answered: Hold the deploy/, { timeout: 8000 });
   await page.mouse.move(0, 0);
@@ -2978,7 +2994,8 @@ test("keeps cards still when a done notice rewraps before it fades", async ({ pa
   const tops = () => tiles.evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().top)));
   const held = await tops();
   await link.blur();
-  await expect(toast).toBeHidden({ timeout: 8000 });
+  await page.clock.runFor(5000);
+  await expect(toast).toBeHidden();
   expect(await tops()).toEqual(held);
 });
 
@@ -3007,6 +3024,7 @@ test("keeps a wrapped done notice's controls reachable in a minimum-height pane"
 });
 
 test("floats a done notice clear of the all-clear message, and keeps it when Needs you collapses", async ({ page, isMobile }) => {
+  await page.clock.install();
   const state = boardState(gateCards(1));
   await serveBoard(page, state);
   const push = await liveStream(page, state);
@@ -3014,12 +3032,14 @@ test("floats a done notice clear of the all-clear message, and keeps it when Nee
   await page.goto("./");
 
   await card(page, "c0").getByRole("button", { name: /^merge, reply to / }).click();
+  await page.clock.runFor(5000);
   const toast = page.locator(".nc-toast");
   await expect(toast).toHaveText(/widgets#10 answered: merge/, { timeout: 8000 });
   const link = toast.getByRole("link", { name: "Activity & Settled" });
   await push({ ...boardState([]), rev: 2 });
   await letGo(page);
   await link.focus();
+  await page.clock.runFor(1500);
   const clear = page.locator(".all-clear");
   await expect(clear).toBeVisible({ timeout: 10000 });
   await expect(toast).toBeVisible();
