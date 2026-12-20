@@ -1231,3 +1231,43 @@ impl Host for ExecHost {
         Box::pin(async move { ctx.app.host_op(&op, args, &ctx).await.map_err(|e| ctx.app.redact(e)) })
     }
 }
+
+#[test]
+fn typesafe_releases_queued_asks_only_when_their_bytes_fit() {
+    let rt = rquickjs::Runtime::new().unwrap();
+    let context = rquickjs::Context::full(&rt).unwrap();
+    context.with(|ctx| {
+        let room = crate::typesafe_sandbox::room(true);
+        ctx.eval::<(), _>(format!("globalThis.__typesafe = {room}")).unwrap();
+        ctx.eval::<(), _>(
+            r#"
+            globalThis.__names = globalThis.__upstreams = [];
+            let now = 1000;
+            Date.now = () => now;
+            const pending = [];
+            globalThis.__host = (op, json) => new Promise(resolve => {
+                pending.push({ resolve, askedAt: JSON.parse(json)[0] });
+            });
+            "#,
+        )
+        .unwrap();
+        ctx.eval::<(), _>(EXEC_PRELUDE).unwrap();
+        let asks = ctx
+            .eval::<rquickjs::Promise, _>(
+                r#"(async () => {
+                    const state = Array(120).fill("x".repeat(100_000));
+                    const ask = () => typesafe.ask({ state, questions: { q: { type: "noul" } } });
+                    const first = ask();
+                    ask();
+                    ask();
+                    const sent = pending.length;
+                    now += 2000;
+                    pending[0].resolve(JSON.stringify({ ok: true, value: { answer: true } }));
+                    await first;
+                    return [sent, pending.length, pending[2]?.askedAt ?? 0];
+                })()"#,
+            )
+            .unwrap();
+        assert_eq!(asks.finish::<Vec<usize>>().unwrap(), [2, 3, 1000]);
+    });
+}
