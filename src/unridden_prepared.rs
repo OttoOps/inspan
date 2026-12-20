@@ -20,8 +20,22 @@ const CAPABILITY: &str = "rubric-prefix-v1";
 const COMPILER: &str = "unridden-rubric-first-v1";
 const ADAPTER: &str = "inspan-activity-v1";
 
-static QUESTION: LazyLock<Value> =
-    LazyLock::new(|| json!(activity::questions().remove(activity::QUESTION_NAME).unwrap()));
+const CURRENT_ACTIVITY: &str = "Classify the one thing the agent is doing now, using the note only as evidence. Count work that \
+    is underway, starting, still running or being waited on, even if phrased as a terse status. A \
+    new action supersedes a completed one. Ignore proposed next steps. If nothing fits or two \
+    distinct activities are equally active, choose unclear. Use these distinctions:\n\
+    - A review round starting, running, extended or waiting on a second local reviewer is review.\n\
+    - Fixing requested changes takes precedence over the review that requested them.\n\
+    - Local checks in progress are testing. Remote jobs or deployment checks pending, queued or \
+    under watch mean waiting for CI.\n\
+    - A finished review, a list of results, a handoff, a merge, a ticket launch or waiting on a \
+    person does not by itself imply active work.";
+
+static QUESTION: LazyLock<Value> = LazyLock::new(|| {
+    let mut question = json!(activity::questions().remove(activity::QUESTION_NAME).unwrap());
+    question["instructions"] = json!(CURRENT_ACTIVITY);
+    question
+});
 static ROUTE: LazyLock<String> = LazyLock::new(|| format!("/inspan/activity/{}", fingerprint(&QUESTION)));
 
 fn fingerprint(question: &Value) -> String {
@@ -249,6 +263,9 @@ mod tests {
     fn every_ordered_choice_and_instruction_participates_in_the_route() {
         let mut q = QUESTION.clone();
         let original = fingerprint(&q);
+        let ordinary = json!(activity::questions().remove(activity::QUESTION_NAME).unwrap());
+        assert_eq!(q["criteria"].to_string(), ordinary["criteria"].to_string());
+        assert_ne!(original, fingerprint(&ordinary));
         let criteria = q["criteria"].as_object_mut().unwrap();
         let implementation = criteria.shift_remove("implementation").unwrap();
         criteria.insert("implementation".into(), implementation);
