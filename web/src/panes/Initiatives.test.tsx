@@ -1318,6 +1318,10 @@ describe("Initiatives with queued work and no ticket", () => {
     cleanup();
     await mount({ flow: true, tree })({ flow: rootedFlow() });
     expect(cells("epic:acme/widgets#50")[2]).toBe("1/2 done · 1 ready");
+    cleanup();
+    const more = rootedFlow();
+    await mount({ flow: true, tree })({ flow: { ...more, initiatives: (more.initiatives ?? []).map((i) => (i.id === "epic:acme/widgets#50" ? { ...i, progress: { ...i.progress, moreSubIssues: true } } : i)) } });
+    expect(cells("epic:acme/widgets#50")[2]).toBe("1/2+ done · 1 ready");
     expect(cells("run-7")[2]).toBe("0/2 done · 2 waiting");
     cleanup();
     await glance({ flow: true, tree })({ flow: { ...rootedFlow(), queue: [], skipped: [] } });
