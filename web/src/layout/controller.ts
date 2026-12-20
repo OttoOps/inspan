@@ -363,6 +363,19 @@ export class WorkbenchController {
     else this.maximize(id);
   }
 
+  bringBack(id: string, from: EventTarget | null): boolean {
+    const panel = this.api?.getPanel(id);
+    const group = panel?.group;
+    const front = group?.activePanel;
+    if (!panel || !group || !front || front === panel || this.editing || this.anyMaximized()) return false;
+    const doc = group.element.ownerDocument;
+    if (!(from instanceof Node) || !(group.element.contains(from) || from === doc.body)) return false;
+    const tab = front.view.tab.element.closest<HTMLElement>('[role="tab"]');
+    panel.api.setActive();
+    tab?.focus();
+    return true;
+  }
+
   reveal(id: string): void {
     const panel = this.api?.getPanel(id);
     if (!panel) return;

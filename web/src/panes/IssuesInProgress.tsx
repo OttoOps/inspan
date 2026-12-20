@@ -812,7 +812,9 @@ export function IssuesInProgress() {
   useLayoutEffect(() => {
     const body = pane.current?.parentElement;
     if (!body) return;
-    const measure = () => setShort(body.clientHeight < SHORT_DOCK);
+    const measure = () => {
+      if (body.isConnected) setShort(body.clientHeight < SHORT_DOCK);
+    };
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(body);
@@ -957,6 +959,7 @@ export function IssuesInProgress() {
         <div
           ref={edge.ref}
           className="ix-list"
+          data-keep-scroll="list"
           role="list"
           aria-label="Issues in progress"
           {...menuOn}

@@ -5,10 +5,12 @@ import { BUCKETS, DEFAULT_PRESET, isBuiltinPreset, resolveLayout, type Bucket } 
 import type { PrefStorage } from "../theme/prefs";
 
 export const DOC_SCHEMA = 1;
+export const DOC_REV = 2;
 export const CACHE_PREFIX = "inspan.layout.";
 
 export interface LayoutMeta {
   schema: typeof DOC_SCHEMA;
+  rev?: number;
   hidden: string[];
 }
 
@@ -86,7 +88,7 @@ export function serializeLayout(api: DockviewApi, paneIds: readonly string[], fo
     return Math.max(0, ...paneIdsUnder(node).map((id) => api.getPanel(id)?.group[axis] ?? 0));
   });
   const shown = new Set(api.panels.map((p) => p.id));
-  return { ...doc, grid, inspan: { schema: DOC_SCHEMA, hidden: paneIds.filter((id) => !shown.has(id)) } };
+  return { ...doc, grid, inspan: { schema: DOC_SCHEMA, rev: DOC_REV, hidden: paneIds.filter((id) => !shown.has(id)) } };
 }
 
 function leafViews(node: unknown, out: string[]): boolean {
@@ -120,7 +122,8 @@ export function readLayout(value: unknown, paneIds: readonly string[]): LayoutDo
   const hidden = Array.isArray(value.inspan.hidden)
     ? value.inspan.hidden.filter((id): id is string => typeof id === "string" && known.has(id) && !shown.has(id))
     : [];
-  return { ...(value as unknown as SerializedDockview), inspan: { schema: DOC_SCHEMA, hidden } };
+  const rev = typeof value.inspan.rev === "number" ? value.inspan.rev : undefined;
+  return { ...(value as unknown as SerializedDockview), inspan: { schema: DOC_SCHEMA, ...(rev === undefined ? {} : { rev }), hidden } };
 }
 
 export function stableKey(value: unknown): string {

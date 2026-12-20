@@ -1544,7 +1544,8 @@ over the panes:
   the default, which stacks Needs you, then Initiatives, then Issues in
   progress beside PRs in progress; Classic 3-Column, with Needs you, Issues in progress and
   PRs in progress as three columns; Split Triage, with Needs you beside
-  Issues in progress; and Glance, with a compact Needs you over Initiatives
+  Issues in progress; and Glance, with a compact Needs you over Initiatives,
+  and Issues in progress and PRs in progress as tabs behind Initiatives
   (see [Glance](#glance)). A pane that a preset leaves out stays hidden until
   you show it. The presets you saved follow the built-in ones. Picking a
   preset you changed earlier in this bucket, such as by hiding a pane, brings
@@ -1687,6 +1688,18 @@ default, and picking it again under **Presets** brings back the full panes.
   on the row, or on the row that took its place when a live update removed
   it, and leaves the filter, the snoozed list, reply drafts and the scroll as
   they were.
+- **Issues in progress** and **PRs in progress** are tabs behind
+  Initiatives, below Needs you. Every ticket and pull request is a tab away,
+  and the two lists take no room until you open one. Click or tap a tab, or
+  move along the tabs with the arrow keys and press Enter. They are the same
+  panes as in Stacked Dispatch, with the same rows, inspector and actions.
+  Tickets that belong to no initiative are under Standalone in Issues in
+  progress, and pull requests that no ticket claims are under Standalone in
+  PRs in progress. `Esc` brings Initiatives back and leaves focus on the tab
+  you had open, though while the inspector is open, `Esc` closes the
+  inspector first. Each list keeps its own filter, grouping and scroll when
+  you switch tabs. A Glance layout saved before these tabs existed gets them
+  when it loads, and a tab you take off under **Edit layout** stays off.
 
 Switching between Glance and another preset keeps the filter, reply drafts,
 replies counting down to send, each pane's scroll and the changes you made to

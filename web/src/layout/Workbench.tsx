@@ -56,6 +56,7 @@ function contentWidth(el: HTMLElement): number {
 }
 
 const REVEAL_MS = 1000;
+const GLANCE_HOME = "initiatives";
 
 function scrollToPane(dock: HTMLElement, id: string): boolean {
   const el = dock.querySelector(`[data-pane="${id}"]`)?.closest(".dv-groupview");
@@ -501,6 +502,10 @@ function DockBench({ panes: base, dock: docks = NO_DOCK, presets, sidebar, bucke
       if (e.key === "Escape" && editing && !typingInto(e.target)) {
         e.preventDefault();
         onEditingChange(false);
+        return;
+      }
+      if (e.key === "Escape" && layoutRef.current.active === GLANCE_PRESET && !typingInto(e.target) && !modalOpen() && controller.bringBack(GLANCE_HOME, e.target)) {
+        e.preventDefault();
         return;
       }
       if (sidebar && e.key === "[" && singleKey(e)) {

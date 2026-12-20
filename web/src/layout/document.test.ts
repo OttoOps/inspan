@@ -24,6 +24,12 @@ describe("layout documents", () => {
     expect(read?.inspan.hidden).toEqual(["prs"]);
   });
 
+  it("keeps the revision a document was saved at, and reads one saved before revisions as having none", () => {
+    expect(readLayout(doc({ inspan: { schema: 1, rev: 2, hidden: ["prs"] } }), IDS)?.inspan.rev).toBe(2);
+    expect(readLayout(doc(), IDS)?.inspan).toEqual({ schema: 1, hidden: ["prs"] });
+    expect(readLayout(doc({ inspan: { schema: 1, rev: "2", hidden: [] } }), IDS)?.inspan.rev).toBeUndefined();
+  });
+
   it.each([
     ["an older schema", doc({ inspan: { schema: 0, hidden: [] } })],
     ["no schema marker", doc({ inspan: undefined })],

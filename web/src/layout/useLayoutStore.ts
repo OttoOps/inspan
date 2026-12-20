@@ -10,6 +10,7 @@ import type { WorkbenchController } from "./controller";
 import {
   asJson,
   DEFAULT_SOURCE,
+  DOC_REV,
   presetIdFor,
   readCache,
   readKept,
@@ -155,6 +156,7 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
         if (loaded && doc) {
           const hidden = new Set(doc.inspan.hidden);
           for (const id of baseIds) if (!hidden.has(id) && !dock.getPanel(id)) controller.show(id);
+          if ((doc.inspan.rev ?? 1) < DOC_REV) builtin(source.preset)?.arrangement.adopt?.(dock, panes);
           pendingSize.current = null;
         } else if (preset) {
           preset.arrangement.place(dock, panes);

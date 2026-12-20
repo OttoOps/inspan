@@ -1,11 +1,12 @@
 import type { DockviewApi, DockviewGroupPanel } from "dockview-react";
-import { groupConstraints } from "./controller";
+import { groupConstraints, stackConstraints } from "./controller";
 import type { PaneSpec } from "./registry";
 
 export type FitResult = "fitted" | "same" | "held";
 
 export interface Arrangement {
   place(api: DockviewApi, panes: readonly PaneSpec[]): void;
+  adopt?(api: DockviewApi, panes: readonly PaneSpec[]): void;
   size(api: DockviewApi): void;
   fits?: string;
   fit?(api: DockviewApi, allow: (from: number, to: number) => boolean): FitResult;
@@ -15,13 +16,20 @@ export interface Slot {
   id: string;
   below?: string;
   right?: string;
+  behind?: string;
 }
 
 export function placeSlots(api: DockviewApi, panes: readonly PaneSpec[], slots: readonly Slot[]): void {
   const byId = new Map(panes.map((p) => [p.id, p]));
   for (const slot of slots) {
     const spec = byId.get(slot.id);
-    if (!spec) continue;
+    if (!spec || api.getPanel(spec.id)) continue;
+    if (slot.behind) {
+      if (!api.getPanel(slot.behind)) continue;
+      const panel = api.addPanel({ id: spec.id, component: spec.id, title: spec.title, position: { referencePanel: slot.behind, direction: "within" }, inactive: true });
+      panel.group.api.setConstraints(stackConstraints(panel.group.panels.flatMap((p) => byId.get(p.id) ?? [])));
+      continue;
+    }
     const reference = slot.below ?? slot.right;
     const position =
       reference && api.getPanel(reference)
@@ -276,11 +284,16 @@ function needsFit(stack: Stack): Pick<Arrangement, "fits" | "fit"> {
 const GLANCE: readonly Slot[] = [
   { id: "needs" },
   { id: "initiatives", below: "needs" },
+  { id: "issues", behind: "initiatives" },
+  { id: "prs", behind: "initiatives" },
 ];
 
 export const glanceDispatch: Arrangement = {
   place(api, panes) {
     placeSlots(api, panes, GLANCE);
+  },
+  adopt(api, panes) {
+    placeSlots(api, panes, GLANCE.filter((s) => s.behind));
   },
   size(api) {
     const needs = api.getPanel("needs")?.group;
