@@ -498,7 +498,7 @@ function queuedGroups(fx: FlowIndex, every: readonly Ticket[], names: Map<string
     const node = (id: string) => fx.nodes.get(refKey(id)) ?? null;
     const listed = new Set([...p.graphReady, ...p.graphWaiting, ...p.graphSkipped, ...p.graphDone].map(refKey));
     const root = i.epicId ? node(i.epicId) : null;
-    const rootQueued = root && root.state !== "closed" && !listed.has(refKey(root.id)) && (root.flowList === "queue" || root.flowList === "blocked") ? [root.id] : [];
+    const rootQueued = root && root.initiativeId === i.id && root.state !== "closed" && !listed.has(refKey(root.id)) && (root.flowList === "queue" || root.flowList === "blocked") ? [root.id] : [];
     const inQueue = (id: string) => node(id)?.flowList === "queue";
     const progress = { ...p, graphReady: [...p.graphReady, ...rootQueued.filter(inQueue)], graphWaiting: [...p.graphWaiting, ...rootQueued.filter((id) => !inQueue(id))] };
     const ready = new Set(progress.graphReady.map(refKey));
@@ -509,7 +509,8 @@ function queuedGroups(fx: FlowIndex, every: readonly Ticket[], names: Map<string
       .filter((id) => !held.has(refKey(id)) && !seen.has(refKey(id)) && !!seen.add(refKey(id)))
       .map((id): QueuedIssue => {
         const n = node(id);
-        const phase = [ready.has(refKey(id)) || n?.ready ? "ready" : "", n?.flowList === "blocked" || stalled.has(refKey(id)) ? "blocked" : "", n?.external ? "external" : ""].filter(Boolean);
+        const stall = stalled.has(refKey(id));
+        const phase = [!stall && (ready.has(refKey(id)) || n?.ready) ? "ready" : "", stall || n?.flowList === "blocked" ? "blocked" : "", n?.external ? "external" : ""].filter(Boolean);
         return { id, n, phase };
       });
     if (!queued.some((q) => q.phase.includes("ready") || q.phase.includes("blocked"))) return [];

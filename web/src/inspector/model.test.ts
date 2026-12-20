@@ -51,7 +51,7 @@ it("lists an issue the flow holds blocked with no open dependency under waiting,
   expect(backlogOf(hit.g, ctx)).toEqual([{ word: "Waiting on dependencies", ids: ["acme/widgets#42", "acme/widgets#43"] }]);
 });
 
-it("lists an epic's queued root in the backlog of its row with no ticket", () => {
+it("lists an epic's queued root in the backlog of its row with no ticket, and a run's stalled members as waiting", () => {
   const board = boardState({ flow: true, tree: [ticket(12)] });
   const fx = new FlowIndex(rootedFlow());
   const d = dispatchOf(board.tree, board.cards, fx, { stallThresholdMins: board.stallThresholdMins, now: NOW });
@@ -62,6 +62,10 @@ it("lists an epic's queued root in the backlog of its row with no ticket", () =>
     { word: "Ready", ids: ["acme/widgets#50"] },
     { word: "Done", ids: ["acme/widgets#51"] },
   ]);
+  const stalled = find({ kind: "init", key: "run-7" }, ctx);
+  if (stalled?.kind !== "init") throw new Error("no run hit");
+  expect(stalled.g.queued?.map((q) => q.phase)).toEqual([["blocked"], ["blocked"]]);
+  expect(backlogOf(stalled.g, ctx)).toEqual([{ word: "Waiting on dependencies", ids: ["acme/widgets#70", "acme/widgets#71"] }]);
 });
 
 describe("ticketPr", () => {

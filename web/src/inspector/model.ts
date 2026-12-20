@@ -798,8 +798,11 @@ export function backlogOf(g: TicketGroup, c: Ctx): Backlog[] | null {
   const live = new Set(g.rows.map((r) => (r.n ? refKey(r.n.id) : "")).filter(Boolean));
   const queued = new Set((g.queued ?? []).map((q) => refKey(q.id)));
   const nodes = [...c.fx.nodes.values()].filter((n) => n.initiativeId === g.id && !live.has(refKey(n.id)) && (!n.subIssues.length || queued.has(refKey(n.id))));
+  const stuck = new Set((g.queued ?? []).filter((q) => q.phase.includes("blocked")).map((q) => refKey(q.id)));
   const open = (n: GraphNode) => n.state !== "closed";
+  const ready = (n: GraphNode) => n.ready && !stuck.has(refKey(n.id));
   const held = (n: GraphNode) =>
+    stuck.has(refKey(n.id)) ||
     n.flowList === "blocked" ||
     n.blockedBy.some((b) => {
       const m = graphNode(c, b);
@@ -811,9 +814,9 @@ export function backlogOf(g: TicketGroup, c: Ctx): Backlog[] | null {
       .map((n) => n.id)
       .sort((a, b) => shortRef(a).localeCompare(shortRef(b), undefined, { numeric: true }));
   const out: Backlog[] = [
-    { word: "Waiting on dependencies", ids: by((n) => open(n) && !n.ready && held(n)) },
-    { word: "Ready", ids: by((n) => open(n) && n.ready) },
-    { word: "Not started", ids: by((n) => open(n) && !n.ready && !held(n)) },
+    { word: "Waiting on dependencies", ids: by((n) => open(n) && !ready(n) && held(n)) },
+    { word: "Ready", ids: by((n) => open(n) && ready(n)) },
+    { word: "Not started", ids: by((n) => open(n) && !ready(n) && !held(n)) },
     { word: "Done", ids: by((n) => !open(n)) },
   ];
   return out.filter((b) => b.ids.length);

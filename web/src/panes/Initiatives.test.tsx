@@ -1316,6 +1316,20 @@ describe("Initiatives with queued work and no ticket", () => {
     expect(part("run-7", "ini-g-done")).toHaveTextContent("0/2 done");
     expect(part("run-7", "ini-g-state")).toHaveTextContent("2 blocked · run stalled");
     expect(screen.getByTestId("summary")).toHaveTextContent(/^3$/);
+    cleanup();
+    await mount({ flow: true, tree })({ flow: rootedFlow() });
+    expect(cells("epic:acme/widgets#50")[2]).toBe("1/2 done · 1 ready");
+    expect(cells("run-7")[2]).toBe("0/2 done · 2 waiting");
+    cleanup();
+    await glance({ flow: true, tree })({ flow: { ...rootedFlow(), queue: [], skipped: [] } });
+    expect(part("run-7", "ini-g-state")).toHaveTextContent("2 blocked · run stalled");
+  });
+
+  it("leaves an epic's root to the initiative its graph node names", async () => {
+    const flow = rootedFlow();
+    const nodes = (flow.graph?.nodes ?? []).map((n) => (n.id === "acme/widgets#50" ? { ...n, initiativeId: "run-7" } : n));
+    await mount({ flow: true, tree })({ flow: { ...flow, graph: { nodes, edges: [], warnings: [] } } });
+    expect(ids()).toEqual(["run-1", "run-7"]);
   });
 
   it("leaves out work outside the flow, a finished epic, Standalone, an issue a ticket holds and a rollup whose ticket sits on another row", async () => {
