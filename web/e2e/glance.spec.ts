@@ -1715,7 +1715,8 @@ test("a milestone takes its room from the name, so the constraint keeps an ask, 
   const rollups = [...efforts().rollups, { id: "track:checks", name: "Checks", kind: "track", done: 0, total: null, threads: ["th-82"] }];
   const cards = [...milestoneCards(), ask(1), ask(38)];
   const jira = { ...started(82, 20), tickets: [{ thread: "th-82", missing: false, label: "PLATFORM-1234", issue: null, part: null, initiative: null, done: false }] };
-  const busy = hour([merged(1234567, 5, ["th-60"]), merged(88, 10, ["th-50"]), jira, ...(milestoneHour().events as Moved[])]);
+  const gitlab = { ...started(13, 2), id: "start:th-13:again", tickets: [{ thread: "th-13", missing: false, label: "https://gitlab.example.test:8443/team/widgets/-/issues/13 (2)", issue: "acme/widgets#13", part: null, initiative: null, done: false }] };
+  const busy = hour([gitlab, merged(1234567, 5, ["th-60"]), merged(88, 10, ["th-50"]), jira, ...(milestoneHour().events as Moved[])]);
   await openEfforts(page, cards, { width: 1600, height: 800, state: effortBoard(cards, tree, busy), flow: effortFlow(rollups) });
   const sync = effort(page, "run-1");
   await expect(sync.locator(".ini-g-launch")).toHaveText("2 ready · execution slots full");
@@ -1733,6 +1734,7 @@ test("a milestone takes its room from the name, so the constraint keeps an ask, 
   }
   await expect(mile(page, "milestone:1.4").locator(".ini-g-num")).toHaveText("#1234567");
   await expect(mile(page, "track:checks").locator(".ini-g-num")).toHaveText("-1234");
+  await expect(mile(page, "run-1").locator(".ini-g-num")).toHaveText("/13 (2)");
   for (const width of [1100, 1000, 900, 883]) {
     await slot(page, "initiatives", width);
     await fits(page, "initiatives");
