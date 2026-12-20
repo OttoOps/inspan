@@ -38,3 +38,21 @@ export function Wireframe({ palette }: { palette: ResolvedPalette }) {
     </span>
   );
 }
+
+export function BoardPreview({ palette }: { palette: ResolvedPalette }) {
+  return (
+    <span className="tl-preview" style={wireStyle(palette)} aria-hidden="true">
+      <span className="tl-bar"><span className="tp-wire-go" /></span>
+      <span className="tl-board">
+        <span className="tl-lane">
+          <span className="tl-item is-alert" />
+          <span className="tl-item is-working" />
+        </span>
+        <span className="tl-lane">
+          <span className="tl-item is-done" />
+          <span className="tl-item is-blocked" />
+        </span>
+      </span>
+    </span>
+  );
+}

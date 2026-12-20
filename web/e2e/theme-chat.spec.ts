@@ -156,7 +156,7 @@ async function openThemesTab(page: Page, isMobile: boolean): Promise<Locator> {
   const dlg = page.getByRole("dialog", { name: "Settings" });
   if (isMobile) await dlg.getByRole("button", { name: /^Themes/ }).click();
   else await dlg.getByRole("tab", { name: "Themes", exact: true }).click();
-  await expect(dlg.getByRole("list", { name: "Built-in" })).toBeVisible();
+  await dlg.locator(".tl-chat > summary").click();
   return dlg.getByRole("region", { name: "Theme chat" });
 }
 
@@ -184,6 +184,15 @@ test("iterates on a theme in Settings over several turns, previews each draft, s
   await sessions.status("ts1", "answered", "Warmed the canvas.");
   await expect(changes(chat).first()).toContainText("Warmed the canvas.");
   await expect(body(page)).toHaveCSS("background-color", rgb(WARM_CANVAS));
+  const summary = page.locator(".tl-chat > summary");
+  await chat.getByRole("textbox", { name: "Next change" }).fill("try warmer");
+  await summary.click();
+  await expect(body(page)).toHaveCSS("background-color", dispatchCanvas());
+  await expect(summary).toContainText("Continue");
+  await summary.click();
+  await expect(body(page)).toHaveCSS("background-color", rgb(WARM_CANVAS));
+  await expect(chat.getByRole("textbox", { name: "Next change" })).toHaveValue("try warmer");
+  await page.locator(".tl-saved > summary").click();
   await expect(page.getByRole("dialog", { name: "Settings" }).getByRole("list", { name: "Your themes" })).toContainText("Dispatch Warm");
 
   await send(chat, "Next change", "warmer still");

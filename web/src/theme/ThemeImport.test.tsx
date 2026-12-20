@@ -140,6 +140,38 @@ describe("ThemeImport from a file or paste", () => {
     TIMEOUT,
   );
 
+  it.each(["light", "dark"] as const)("limits import and Undo to %s mode", async (target) => {
+    const user = userEvent.setup();
+    const previous = { light: "linen", dark: "fjord" };
+    const { client, picks } = fakeThemes([], previous);
+    const { painter } = fakePainter();
+    const openVsx = fakeOpenVsx([]);
+    const { rerender } = render(<ThemeImport themes={client} openVsx={openVsx} active target={target} painter={painter} />);
+    await waitFor(() => expect(client.list).toHaveBeenCalled());
+    fireEvent.change(screen.getByLabelText("Or paste a theme"), { target: { value: DRACULA } });
+    expect(await screen.findByText(new RegExp(`changes ${target} mode for everyone`))).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Save and apply" }));
+    await screen.findByRole("button", { name: "Undo" });
+    expect(picks).toEqual([{ [target]: "dracula" }]);
+    rerender(<ThemeImport themes={client} openVsx={openVsx} active target="both" painter={painter} />);
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    await screen.findByText("Restored the previous theme.");
+    expect(picks[1]).toEqual({ [target]: previous[target] });
+  });
+
+  it("warns when replacing an imported theme would repaint the other mode", async () => {
+    const user = userEvent.setup();
+    const { client, picks, saves } = fakeThemes([MINE], { light: MINE.id, dark: null });
+    render(<ThemeImport themes={client} openVsx={fakeOpenVsx([])} active target="dark" painter={fakePainter().painter} />);
+    await waitFor(() => expect(client.list).toHaveBeenCalled());
+    fireEvent.change(screen.getByLabelText("Or paste a theme"), { target: { value: DRACULA } });
+    expect(await screen.findByText(/Replacing it also changes light mode/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Keep both and apply" }));
+    await screen.findByRole("button", { name: "Undo" });
+    expect(saves[0]?.[0]).not.toEqual(MINE.id);
+    expect(picks).toEqual([{ dark: saves[0]![0] }]);
+  });
+
   it(
     "renames, replaces or keeps both on a name clash",
     async () => {

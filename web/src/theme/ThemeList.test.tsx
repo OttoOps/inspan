@@ -99,11 +99,17 @@ function Host({ library, picker = false, openVsx }: { library: ThemeLibrary; pic
   );
 }
 
+function expand(section: string) {
+  fireEvent.click(screen.getByRole("heading", { name: section }).closest("summary")!);
+}
+
 function setup(start: ThemePick | null = null, picker = false, stored?: StoredTheme[], openVsx?: OpenVsxClient) {
   const user = userEvent.setup();
   const fake = fakeThemes(start, stored);
   const library = new ThemeLibrary(fake.client);
   render(<Host library={library} picker={picker} openVsx={openVsx} />);
+  expand("Your themes");
+  expand("Built-in themes");
   return { user, library, ...fake };
 }
 
@@ -119,10 +125,12 @@ describe("ThemeList", () => {
     setup();
     await screen.findByRole("list", { name: "Your themes" });
     expect(within(group("Your themes")).getAllByRole("listitem").map((li) => li.dataset.themeKey)).toEqual(["theme:quay-night"]);
-    expect(within(group("Built-in")).getAllByRole("listitem").map((li) => li.dataset.themeKey)).toEqual(["default", ...BUILTIN_THEMES.map((t) => `theme:${t.id}`)]);
+    expect(within(group("Built-in themes")).getAllByRole("listitem").map((li) => li.dataset.themeKey)).toEqual(["default", ...BUILTIN_THEMES.map((t) => `theme:${t.id}`)]);
     expect(row("Quay Night")).toHaveTextContent("Dark");
     expect(row("Linen")).toHaveTextContent("Light and dark");
     expect(row("Quay Night").querySelector(".tp-wire")).not.toBeNull();
+    expect(screen.getByText("Import controls")).not.toBeVisible();
+    expand("Import a theme");
     expect(screen.getByText("Import controls")).toBeVisible();
   });
 
@@ -172,6 +180,7 @@ describe("ThemeList", () => {
 
   it("edits a stored theme in place, applies it, and goes back to the list", async () => {
     const { user, saves, picks } = setup();
+    expand("Import a theme");
     await screen.findByRole("list", { name: "Your themes" });
     await user.click(screen.getByRole("button", { name: "Edit Quay Night" }));
     const dialog = screen.getByRole("dialog", { name: "Edit Quay Night" });
@@ -334,6 +343,7 @@ describe("ThemeList", () => {
     const painter: ThemePainter = { ...fakePainter(), preview: () => void log.push("preview"), restore: () => void log.push("restore") };
     const library = new ThemeLibrary(fake.client);
     const { rerender } = render(<ThemeList library={library} active painter={painter} />);
+    expand("Built-in themes");
     await user.click(await screen.findByRole("button", { name: "Customize Fjord" }));
     await user.click(within(screen.getByRole("dialog", { name: "Customize Fjord" })).getByRole("button", { name: "Save" }));
     log.length = 0;
@@ -934,6 +944,7 @@ describe("ThemeList", () => {
     const painter: ThemePainter = { ...fakePainter(), preview: (t) => void log.push(`preview ${t.dark.canvas}`), restore: () => void log.push("restore") };
     const library = new ThemeLibrary(fake.client);
     const { rerender } = render(<ThemeList library={library} active painter={painter} />);
+    expand("Your themes");
     await user.click(await screen.findByRole("button", { name: "Edit Quay Night" }));
     const dialog = screen.getByRole("dialog", { name: "Edit Quay Night" });
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
@@ -974,6 +985,7 @@ describe("ThemeList", () => {
     vi.mocked(fake.client.save).mockImplementationOnce((id, file, guard) => real(id, file, guard).then((v) => new Promise((resolve) => (land = () => resolve(v)))));
     const library = new ThemeLibrary(fake.client);
     const { rerender } = render(<ThemeList library={library} active painter={fakePainter()} />);
+    expand("Built-in themes");
     await user.click(await screen.findByRole("button", { name: "Customize Fjord" }));
     await user.click(within(screen.getByRole("dialog", { name: "Customize Fjord" })).getByRole("button", { name: "Save" }));
     rerender(<ThemeList library={library} active={false} painter={fakePainter()} />);
@@ -988,6 +1000,7 @@ describe("ThemeList", () => {
     const fake = fakeThemes();
     const library = new ThemeLibrary(fake.client);
     const { rerender } = render(<ThemeList library={library} active={false} painter={fakePainter()} />);
+    expand("Your themes");
     expect(fake.client.list).not.toHaveBeenCalled();
     rerender(<ThemeList library={library} active painter={fakePainter()} />);
     await screen.findByRole("button", { name: "Apply Quay Night" });
@@ -1280,6 +1293,7 @@ describe("ThemeList packs", () => {
     const library = new ThemeLibrary(fake.client);
     const user = userEvent.setup();
     const { unmount } = render(<ThemeList library={library} openVsx={openVsx} active painter={fakePainter()} />);
+    expand("Your themes");
     await user.click(await screen.findByRole("button", { name: `Manage the palettes of ${NAME}` }));
     await user.click(screen.getByRole("button", { name: `Find the other palettes of ${NAME}` }));
     expect(signal?.aborted).toBe(false);
