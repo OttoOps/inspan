@@ -1056,7 +1056,7 @@ function AskItem({ k, name, env }: { k: Kept<InitAskItem>; name: (ref: string) =
     <li className="insp-card" data-ask-item={a.c.id} data-snoozed={a.snoozed ? "" : undefined} data-gone={k.gone ? "" : undefined}>
       <Held gone={k.gone} said={`${a.c.id} for ${ref} is no longer waiting.`} env={env}>
         <span className="insp-cask">
-          <Mark state={k.gone ? "idle" : a.snoozed ? "wait" : v.mark} word={a.snoozed ? "snoozed" : v.word} pill />
+          <Mark state={a.snoozed ? "wait" : v.mark} word={a.snoozed ? "snoozed" : v.word} pill />
           {thread ? (
             <Btn className="insp-link insp-zk" label={`Inspect ${ref}`} onClick={() => env.go({ kind: "ticket", key: thread, worker: null, card: a.c.id })}>
               {ref}
@@ -1089,8 +1089,9 @@ function InitBody({ hit, env }: { hit: Hit & { kind: "init" }; env: Env }) {
   const graphStale = useBoard((s) => s.flow.error !== null || s.flow.data?.stale === true);
   const x = initRowOf(g, ctx);
   const launch = new Map(g.rows.map((r) => [r.key, r.t.thread ? "" : `~${r.t.launchId ?? ""}`]));
+  const askKey = new Map([...ctx.d.attention.open, ...g.rows.flatMap((r) => [...r.cards, ...r.pending, ...r.snoozed])].map((c) => [c.id, cardKey(c)]));
   const asks = useHeld(g.id, x ? initAsks(g, x, ctx) : [], (a) => cardKey(a.c));
-  const inv = useHeld(g.id, initInvestigations(g, ctx, graphStale), (i) => `${i.key}>${i.thread ?? i.pending ?? ""}@${i.worker ?? ""}#${i.ask ?? ""}${launch.get(i.pending ?? "") ?? ""}`);
+  const inv = useHeld(g.id, initInvestigations(g, ctx, graphStale), (i) => `${i.key}>${i.thread ?? i.pending ?? ""}@${i.worker ?? ""}#${(i.ask && askKey.get(i.ask)) ?? i.ask ?? ""}${launch.get(i.pending ?? "") ?? ""}`);
   const tix = useHeld(g.id, zoomTickets(g, ctx), (it) => (it.sub ? `sub:${it.sub.ref}` : it.r.key));
   const prs = useHeld(g.id, zoomPrs(g, ctx), (r) => `${r.key}>${r.t.thread ?? r.t.label ?? ""}@${r.w ? (r.w.thread ?? r.w.label ?? "") : ""}`);
   if (!x) return null;
@@ -1147,7 +1148,7 @@ function InitBody({ hit, env }: { hit: Hit & { kind: "init" }; env: Env }) {
                 <li key={k.key} data-inv={i.key} data-gone={k.gone ? "" : undefined}>
                   <Held gone={k.gone} said={`${i.work} no longer needs investigation.`} env={env}>
                     <span className="insp-zinv">
-                      <Mark state={k.gone ? "idle" : INV_SHAPE[i.kind]} word={invWord(i)} />
+                      <Mark state={INV_SHAPE[i.kind]} word={invWord(i)} />
                       <span className="insp-zt">{i.work + (i.impact ? ` · ${i.impact}` : "")}</span>
                     </span>
                     <span className="insp-zr">
@@ -1231,7 +1232,7 @@ function InitBody({ hit, env }: { hit: Hit & { kind: "init" }; env: Env }) {
                     </Btn>
                     <span className="insp-zr">
                       {step ? <span className="num">{step}</span> : null}
-                      <Mark state={gone ? "idle" : it.pill[0]} word={it.pill[1]} pill />
+                      <Mark state={it.pill[0]} word={it.pill[1]} pill />
                     </span>
                     {note ? (
                       <p className="insp-znote" title={note.head}>
@@ -1259,7 +1260,7 @@ function InitBody({ hit, env }: { hit: Hit & { kind: "init" }; env: Env }) {
                 <li key={key} data-gone={gone ? "" : undefined}>
                   <Held gone={gone} said={`${exact || prTitle(r)} left the chain.`} env={env}>
                     <span className="insp-zpr">
-                      {r.pr && !gone ? (
+                      {r.pr ? (
                         <ExtLink href={r.pr.url} label={`${exact}${forgeTag(r.pr.url)}`}>
                           {exact}
                         </ExtLink>
@@ -1273,7 +1274,7 @@ function InitBody({ hit, env }: { hit: Hit & { kind: "init" }; env: Env }) {
                     <span className="insp-zr">
                       {part ? <span className="num">{part}</span> : null}
                       <span>{name(ticketRef(r.t))}</span>
-                      <Mark state={gone ? "idle" : r.s.mark} word={cap(r.s.word)} pill />
+                      <Mark state={r.s.mark} word={cap(r.s.word)} pill />
                       <Age iso={src.upAt} local={src.lastUp} now={ctx.now} />
                     </span>
                   </Held>

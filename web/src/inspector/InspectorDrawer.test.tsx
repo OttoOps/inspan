@@ -383,15 +383,15 @@ describe("Inspector drawer", () => {
       expect(goToCard).toHaveBeenCalledWith(null);
     });
 
-    it("keeps a stop's held row on the report it named when another report takes its place", async () => {
+    it("keeps a stop's held row on the report it named when another report, even one reusing its id, takes its place", async () => {
       const tree = [ticket(12, { status: "running" }), ticket(13, { workers: [worker("w-13", { status: "failed", label: "widgets#13 PR 1/2", upAt: minsAgo(90) })] })];
-      const report = (id: string) => card({ id, kind: "report", ticket: "th-13", label: "widgets#13", text: `Build failed (${id})`, worker: { thread: "w-13", label: "widgets#13 PR 1/2" } as PlacedCard["worker"] });
+      const report = (id: string, token: string) => card({ id, token, handle: token, kind: "report", ticket: "th-13", label: "widgets#13", text: `Build failed (${token})`, worker: { thread: "w-13", label: "widgets#13 PR 1/2" } as PlacedCard["worker"] });
       const f = flowWith([rollup("run-1")], [node(12, "run-1"), node(13, "run-1")]);
-      const { user, emit } = await mount({ flow: true, tree, cards: [report("r1")] }, { flow: f });
+      const { user, emit } = await mount({ flow: true, tree, cards: [report("r1", "tok-a")] }, { flow: f });
       await user.click(screen.getByRole("button", { name: "Inspect Initiative run-1" }));
       const rows = () => [...within(drawer()).getByRole("region", { name: /Needs investigation/ }).querySelectorAll<HTMLElement>("li")];
       expect(rows()).toHaveLength(1);
-      await emit(boardState({ flow: true, tree, cards: [report("r2")], rev: 2 }));
+      await emit(boardState({ flow: true, tree, cards: [report("r1", "tok-b")], rev: 2 }));
       const [old, now] = rows() as [HTMLElement, HTMLElement];
       expect(old).toHaveAttribute("data-gone", "");
       expect(now).not.toHaveAttribute("data-gone");
