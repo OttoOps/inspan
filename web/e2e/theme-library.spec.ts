@@ -106,6 +106,32 @@ test("finds each theme source without applying a theme", async ({ page, isMobile
   expect(await csp()).toEqual([]);
 });
 
+test("locates either current theme without changing the modes or saving", async ({ page, isMobile }) => {
+  const { themes, csp } = await openBoard(page, { light: "linen", dark: "quay-night" });
+  const dlg = await openThemesTab(page, isMobile);
+  const light = dlg.locator(".tl-mode").filter({ has: page.getByRole("button", { name: /Show Linen in the library/ }) });
+  const preview = await light.locator(".tl-preview").boundingBox();
+  if (!preview) throw new Error("Light preview is missing");
+  await page.mouse.click(preview.x + preview.width / 2, preview.y + preview.height / 2);
+  await expect(row(dlg, "theme:linen").locator("summary")).toBeFocused();
+  await expect(dlg.getByRole("button", { name: "Customize Linen" })).toBeInViewport();
+  await expect(dlg.getByRole("radio", { name: "Both modes" })).toBeChecked();
+  await dlg.getByRole("radio", { name: "Light", exact: true }).check();
+  await dlg.getByRole("button", { name: /Show Quay Night in the library/ }).press("Enter");
+  const edit = dlg.getByRole("button", { name: "Edit Quay Night" });
+  await expect(edit).toBeFocused();
+  await expect(edit).toBeInViewport();
+  await expect(dlg.getByRole("radio", { name: "Light", exact: true })).toBeChecked();
+  await edit.click();
+  const editor = dlg.getByRole("dialog", { name: "Edit Quay Night" });
+  await expect(editor.getByRole("button", { name: "Save", exact: true })).toHaveAccessibleDescription(/both modes for everyone.*dark theme uses this file/i);
+  await editor.getByRole("button", { name: "Cancel" }).click();
+  await expect(edit).toBeFocused();
+  expect(themes.picks).toEqual([]);
+  expect(themes.saves).toEqual([]);
+  expect(await csp()).toEqual([]);
+});
+
 test("applies a theme from Settings and the picker shows it", async ({ page, isMobile }) => {
   const { themes } = await openBoard(page, null);
   const dlg = await openThemesTab(page, isMobile, "Built-in themes");

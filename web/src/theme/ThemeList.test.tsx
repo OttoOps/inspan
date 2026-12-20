@@ -1078,6 +1078,15 @@ describe("ThemeList packs", () => {
     expect(screen.queryByRole("button", { name: "Apply Catppuccin Latte" })).toBeNull();
   });
 
+  it("opens the correct saved pack at the current palette without switching", async () => {
+    const { user, picks } = setup({ light: "linen", dark: MOCHA.id }, false, PACK);
+    const current = await screen.findByRole("button", { name: /Show Catppuccin Mocha in the library/ });
+    expand("Your themes");
+    await user.click(current);
+    expect(screen.getByRole("button", { name: "Edit Catppuccin Mocha" })).toHaveFocus();
+    expect(picks).toEqual([]);
+  });
+
   it("switches palettes at once for both modes when the pack holds both", async () => {
     const { user, picks } = setup({ light: "catppuccin-mocha", dark: "catppuccin-mocha" }, false, PACK);
     await screen.findByRole("list", { name: "Your themes" });

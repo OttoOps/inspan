@@ -119,6 +119,7 @@ function ColorField({ id, label, value, invalid, note, onChange, onBad, onReset,
 
 export interface ThemeEditorProps {
   target: EditTarget;
+  saveEffect?: string;
   startMode: Appearance;
   takenIds: readonly string[];
   themes: ThemeClient;
@@ -134,7 +135,7 @@ export interface ThemeEditorProps {
   paused?: boolean;
 }
 
-export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCancel, onSaved, onDeleted, onBusy, onTouch, onWriting, locked = false, describe, paused = false }: ThemeEditorProps) {
+export function ThemeEditor({ target, saveEffect, startMode, takenIds, themes, painter, onCancel, onSaved, onDeleted, onBusy, onTouch, onWriting, locked = false, describe, paused = false }: ThemeEditorProps) {
   const [file, setFile] = useState<ThemeFile>(target.file);
   const [mode, setMode] = useState<Appearance>(startMode);
   const [busy, setBusy] = useState<"save" | "delete" | null>(null);
@@ -437,6 +438,7 @@ export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCa
         {describe ? describe(check.file ?? file, mode) : null}
       </div>
       <div className="te-foot">
+        {saveEffect && confirm !== "delete" && <span className="te-impact" id={fieldId("effect")}>{saveEffect}</span>}
         {confirm === "delete" ? (
           <div className="te-confirm" role="group" aria-label={`Delete ${target.baseName} for good?`}>
             <p className="te-warn" role="alert">
@@ -460,7 +462,7 @@ export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCa
               <button type="button" ref={keepRef} className="pbtn" onClick={keep}>
                 Keep editing
               </button>
-              <button type="button" className="pbtn te-save" disabled={!canSave} onClick={() => void save(true)}>
+              <button type="button" className="pbtn te-save" aria-describedby={saveEffect ? fieldId("effect") : undefined} disabled={!canSave} onClick={() => void save(true)}>
                 Save over it
               </button>
             </span>
@@ -481,7 +483,7 @@ export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCa
             Cancel
           </button>
           {confirm !== "save" ? (
-            <button type="button" ref={saveRef} className="pbtn te-save" disabled={!canSave} onClick={() => void save(false)}>
+            <button type="button" ref={saveRef} className="pbtn te-save" aria-describedby={saveEffect && confirm !== "delete" ? fieldId("effect") : undefined} disabled={!canSave} onClick={() => void save(false)}>
               Save
             </button>
           ) : null}
