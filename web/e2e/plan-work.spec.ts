@@ -265,6 +265,8 @@ async function openPlan(page: Page, isMobile: boolean) {
 }
 
 test("picks one of two same-titled epics, previews it again on a slot change, ignores the stale reply, and lands on the run", async ({ page, isMobile }) => {
+  let release = () => {};
+  const firstPreview = new Promise<void>((done) => (release = done));
   const shown = (slots: number) => ({
     slots,
     free: 1,
@@ -275,7 +277,7 @@ test("picks one of two same-titled epics, previews it again on a slot change, ig
   });
   const sent = await serveRuns(page, {
     preview: async (b) => {
-      if (b.slots === 2) await new Promise((r) => setTimeout(r, 1500));
+      if (b.slots === 2) await firstPreview;
       return shown(Number(b.slots));
     },
     start: (b) => ({ reply: { run: { id: "run-7", members: [1] }, optIn: [], preview: shown(Number(b.slots)) }, run: runOf("run-7", { kind: "epic", epic: "beta/widgets#8" }, 1) }),
@@ -291,9 +293,15 @@ test("picks one of two same-titled epics, previews it again on a slot change, ig
   const rd = page.getByRole("dialog", { name: "Launch epic widgets#8" });
   await expect(rd).toContainText("beta/widgets#8: Gizmo epic.");
   const slots = rd.getByRole("spinbutton", { name: "Run slots" });
+  await expect.poll(() => sent.map((s) => s.body.slots)).toEqual([2]);
   await slots.fill("1");
   await expect(rd.getByRole("status")).toHaveText("Starts 1 now and 0 as they free.");
-  await page.waitForTimeout(1800);
+  const stale = page.waitForResponse(/\/api\/flow\/runs\/preview$/);
+  release();
+  const response = await stale;
+  expect(response.ok()).toBe(true);
+  await response.finished();
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
   await expect(rd.getByRole("status")).toHaveText("Starts 1 now and 0 as they free.");
   await expect(rd.locator('[data-part="optin"]')).toHaveCount(0);
   expect(sent.map((s) => s.body)).toEqual([
