@@ -123,11 +123,16 @@ async fn release_host() -> (Arc<Release>, String) {
 
 pub(crate) struct FakeHost {
     probe: Mutex<Probe>,
+    worker_limit: Mutex<Option<u64>>,
     pub(crate) gpus: Mutex<Option<Vec<inspan::unridden_run::Gpu>>>,
     hold: Mutex<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>,
 }
 
 impl Host for FakeHost {
+    fn worker_memory_limit(&self) -> Option<u64> {
+        *self.worker_limit.lock().unwrap()
+    }
+
     fn probe<'a>(&'a self, _: &'a Path) -> BoxFut<'a, Probe> {
         let probe = self.probe.lock().unwrap().clone();
         Box::pin(async move { probe })
@@ -372,6 +377,7 @@ impl Fixture {
             });
         }
         let host = Arc::new(FakeHost {
+            worker_limit: Mutex::new(None),
             probe: Mutex::new(Probe {
                 platform: LINUX_X64.into(),
                 machine: "acme-desktop".into(),
@@ -1718,6 +1724,50 @@ async fn a_recovered_gpu_prevents_an_automatic_downgrade_during_repair() {
     assert_eq!(f.runtimes(), runtimes);
     assert_eq!(f.record(), before);
     assert_eq!(f.manager.installed().unwrap().flavor, Flavor::Cuda12);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn retrying_a_repair_on_ada_reuses_cuda_but_cannot_keep_active_nvfp4() {
+    for installed in [true, false] {
+        let f = Fixture::quanted(Config::default()).await;
+        on_blackwell(&f);
+        assert_eq!(f.install("duo").await.stage, JobStage::Done);
+        if installed {
+            assert_eq!(f.install("small").await.stage, JobStage::Done);
+        }
+        let runtimes = f.runtimes();
+        assert_eq!(f.record()["active"], "duo");
+        f.host.set(|p| p.compute = Some((8, 9)));
+        *f.host.gpus.lock().unwrap() = Some(vec![gpu(0, (8, 9))]);
+        assert_eq!(f.install("small").await.stage, JobStage::Done);
+        assert_eq!(f.runtimes(), runtimes);
+        assert_eq!(f.record()["active"], "small", "already installed: {installed}");
+        assert_eq!(f.manager.installed().unwrap().flavor, Flavor::Cuda12);
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn cpu_repair_refuses_a_replacement_that_exceeds_the_worker_limit() {
+    let mut cfg = Config::default();
+    cfg.decisions.unridden.context_tokens = Some(4096);
+    let f = Fixture::quanted(cfg).await;
+    on_blackwell(&f);
+    assert_eq!(f.install("duo").await.stage, JobStage::Done);
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    let before = f.record();
+    let runtimes = f.runtimes();
+    *f.host.gpus.lock().unwrap() = None;
+    *f.host.worker_limit.lock().unwrap() = Some(2 * GIB + 250_000);
+    let job = f.install("large").await;
+    assert_eq!(job.stage, JobStage::Failed, "{job:?}");
+    assert!(job.error.unwrap().contains("MemoryMax"));
+    assert_eq!(f.record(), before);
+    assert_eq!(f.runtimes(), runtimes);
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    assert_eq!(f.record()["active"], "small");
+    assert_eq!(f.manager.installed().unwrap().flavor, Flavor::Cpu);
 }
 
 #[cfg(unix)]

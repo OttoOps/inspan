@@ -375,12 +375,12 @@ fn hardware_refusal(spec: &LaunchSpec, device: &Device) -> Option<String> {
 
 const MEMORY_MARGIN: u64 = 1 << 30;
 const CONTEXT_BYTES: u64 = 256 * 1024;
-const DEFAULT_CONTEXT: u32 = 2048;
+pub(crate) const DEFAULT_CONTEXT: u32 = 2048;
 
 /// The lowest memory limit, `memory.max` or `memory.high`, of inspan's cgroup and every cgroup above it, on Linux
 /// with cgroup v2. The worker runs in inspan's cgroup, so that limit is its limit too.
 #[cfg(target_os = "linux")]
-fn memory_limit() -> Option<u64> {
+pub(crate) fn memory_limit() -> Option<u64> {
     let own = std::fs::read_to_string("/proc/self/cgroup").ok()?;
     let path = own.lines().find_map(|l| l.strip_prefix("0::"))?.trim().to_string();
     let root = Path::new("/sys/fs/cgroup");
@@ -399,7 +399,7 @@ fn memory_limit() -> Option<u64> {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn memory_limit() -> Option<u64> {
+pub(crate) fn memory_limit() -> Option<u64> {
     None
 }
 
@@ -411,6 +411,10 @@ fn memory_refusal(limit: Option<u64>, spec: &LaunchSpec, device: &Device, contex
     let cpu = *device == Device::Cpu;
     let files = cpu.then_some(&spec.model_path).into_iter().chain(&spec.shard_paths);
     let held = files.map(|f| std::fs::metadata(f).map(|m| m.len()).ok()).sum::<Option<u64>>()?;
+    worker_memory_refusal(limit, held, cpu, context_tokens)
+}
+
+pub(crate) fn worker_memory_refusal(limit: u64, held: u64, cpu: bool, context_tokens: u32) -> Option<String> {
     if held == 0 {
         return None;
     }
@@ -636,6 +640,7 @@ pub(crate) enum WorkerUse {
 enum Spawned {
     Started(Arc<Process>),
     Missing,
+    Changed,
     Refused(String),
 }
 
@@ -803,11 +808,30 @@ impl Manager {
     }
 
     async fn launch(self: &Arc<Self>, cfg: &UnriddenRunConfig) {
-        if self.runtime().closing.load(Ordering::SeqCst) {
-            self.runtime().set(|s| s.phase = Phase::Stopped);
-            return;
-        }
-        match self.spawn_worker(cfg).await {
+        let mut cfg = cfg.clone();
+        let mut retried = false;
+        let spawned = loop {
+            if self.runtime().closing.load(Ordering::SeqCst) {
+                self.runtime().set(|s| s.phase = Phase::Stopped);
+                return;
+            }
+            let before = self.device();
+            let result = self.spawn_worker(&cfg).await;
+            let conflict = match &result {
+                Spawned::Changed => true,
+                Spawned::Refused(_) => before != self.device(),
+                _ => false,
+            };
+            if !conflict {
+                break result;
+            }
+            if retried {
+                break Spawned::Changed;
+            }
+            cfg = self.worker_config();
+            retried = true;
+        };
+        match spawned {
             Spawned::Started(p) => {
                 self.runtime().set(|s| {
                     s.phase = Phase::Starting;
@@ -817,7 +841,7 @@ impl Manager {
                 let startup = Duration::from_secs(cfg.startup_timeout_secs);
                 tokio::spawn(async move { m.boot(p, startup).await });
             }
-            Spawned::Missing => self.runtime().set(|s| s.phase = Phase::Idle),
+            Spawned::Missing | Spawned::Changed => self.runtime().set(|s| s.phase = Phase::Idle),
             Spawned::Refused(why) => {
                 tracing::warn!("the Unridden worker did not start: {why}");
                 self.runtime().set(|s| s.phase = Phase::Failed(why));
@@ -844,7 +868,8 @@ impl Manager {
         if let Some(why) = hardware_refusal(&spec, &device) {
             return Spawned::Refused(why);
         }
-        if let Some(why) = memory_refusal(memory_limit(), &spec, &device, cfg.context_tokens.unwrap_or(DEFAULT_CONTEXT))
+        if let Some(why) =
+            memory_refusal(self.worker_memory_limit(), &spec, &device, cfg.context_tokens.unwrap_or(DEFAULT_CONTEXT))
         {
             return Spawned::Refused(why);
         }
@@ -874,15 +899,16 @@ impl Manager {
         let socket = dir.path.join(SOCKET);
         let (argv, env) = command_line(&spec, &device, cfg, &socket, linked.as_deref());
         let log = dir.path.join(LOG);
-        let spawned = dir.open_log().and_then(|out| {
+        let spawned = {
             let live = self.live_config();
             if live.as_ref().is_some_and(|c| c.decisions.unridden.device != cfg.device) {
-                return Err(std::io::Error::other(
-                    "decisions.unridden.device changed during startup. Start the worker again.",
-                ));
+                dir.clear();
+                return Spawned::Changed;
             }
-            spawn(&argv, &env, &spec.runtime.join("source"), out, &lease, &spec.installed.api_model)
-        });
+            dir.open_log().and_then(|out| {
+                spawn(&argv, &env, &spec.runtime.join("source"), out, &lease, &spec.installed.api_model)
+            })
+        };
         let child = match spawned {
             Ok(c) => c,
             Err(e) => {
