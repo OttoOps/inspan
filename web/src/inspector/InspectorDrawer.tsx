@@ -5,6 +5,7 @@ import type { NewIssueView } from "../api/generated/NewIssueView";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { SplitPlan } from "../api/generated/SplitPlan";
 import { changeNum, changeRef, forgeTag, isForgeUrl, onForge } from "../forge";
+import { useBoardFilter } from "../filter/FilterProvider";
 import { useNeedsTally } from "../filter/useNeedsYouCount";
 import { canShowModal, useOpenFull } from "../panes/FullMessage";
 import { AGE_TICK_MS, useNow } from "../panes/hooks";
@@ -18,7 +19,7 @@ import { SplitSummary } from "../panes/SplitSummary";
 import { mdBlocks } from "../panes/markdown";
 import { actKey, coverOf, coverPr, coversOf, DONE_WORD, newLabels, statusOf } from "../panes/newIssues";
 import { CoverBadge, RouteAct } from "../panes/NewIssues";
-import { INV_SHAPE, invTarget, invWord, type Kept } from "../panes/initiatives";
+import { INV_SHAPE, invTarget, invWord, type Investigation, type Kept } from "../panes/initiatives";
 import { age, FlowIndex, safeUrl, shortRef } from "../panes/needs";
 import { wakeText } from "../panes/snooze";
 import { livePr, prTitle, shortLabel } from "../panes/prs";
@@ -1051,6 +1052,7 @@ function AskItem({ k, name, env }: { k: Kept<InitAskItem>; name: (ref: string) =
   const until = a.snoozed ? wakeAt(a.c) : null;
   const thread = a.thread;
   const node = thread ? null : graphNode(env.ctx, a.ref);
+  const filter = useBoardFilter();
   const wakes = until !== null ? `Snoozed, wakes ${wakeText(until, env.ctx.now)}` : a.snoozed ? "Snoozed" : "";
   return (
     <li className="insp-card" data-ask-item={a.c.id} data-snoozed={a.snoozed ? "" : undefined} data-gone={k.gone ? "" : undefined}>
@@ -1073,7 +1075,7 @@ function AskItem({ k, name, env }: { k: Kept<InitAskItem>; name: (ref: string) =
         {wakes || a.c.readyWhen ? <span className="insp-meta">{[wakes, a.c.readyWhen ? `ready when ${a.c.readyWhen}` : ""].filter(Boolean).join(" · ")}</span> : null}
         <span className="insp-cacts">
           {a.snoozed ? null : <FullBtn c={a.c} />}
-          <Btn label={`Go to card ${cardLabel(a.c)} in Needs you`} onClick={() => env.goCard(a.c.id)}>
+          <Btn label={`Go to card ${cardLabel(a.c)} in Needs you`} onClick={() => (filter.on && !filter.card(a.c) ? env.say(`${a.c.id} is hidden by the filter. Clear the filter to reach it.`) : env.goCard(a.c.id))}>
             {`Go to card ${a.c.id}`}
           </Btn>
         </span>
@@ -1105,6 +1107,12 @@ function InitBody({ hit, env }: { hit: Hit & { kind: "init" }; env: Env }) {
     ...prs.flatMap((k) => (k.x.pr ? [prPathRef(k.x.pr)] : [])),
     ...(blog ?? []).flatMap((b) => b.ids),
   ]);
+  const invWork = (i: Investigation) => {
+    const r = g.rows.find((r) => (i.thread ? r.t.thread === i.thread : !!i.pending && i.pending === `pending:${r.t.label}`));
+    const ref = r ? ticketRef(r.t) : "";
+    const short = ref ? shortRef(ref) : "";
+    return short && (i.work === short || i.work.startsWith(`${short} `)) ? name(ref) + i.work.slice(short.length) : i.work;
+  };
   const due = asks.filter((k) => !k.gone && !k.x.snoozed).length;
   const later = asks.filter((k) => !k.gone && k.x.snoozed).length;
   const ticket = (r: { t: Ticket }, worker: string | null = null, pr: string | null = null): InspectTarget => ({ kind: "ticket", key: r.t.thread ?? "", worker, ...(pr ? { pr } : {}) });
@@ -1144,16 +1152,17 @@ function InitBody({ hit, env }: { hit: Hit & { kind: "init" }; env: Env }) {
             {inv.map((k) => {
               const i = k.x;
               const to = invTarget(i);
+              const work = invWork(i);
               return (
                 <li key={k.key} data-inv={i.key} data-gone={k.gone ? "" : undefined}>
-                  <Held gone={k.gone} said={`${i.work} no longer needs investigation.`} env={env}>
+                  <Held gone={k.gone} said={`${work} no longer needs investigation.`} env={env}>
                     <span className="insp-zinv">
                       <Mark state={INV_SHAPE[i.kind]} word={invWord(i)} />
-                      <span className="insp-zt">{i.work + (i.impact ? ` · ${i.impact}` : "")}</span>
+                      <span className="insp-zt">{work + (i.impact ? ` · ${i.impact}` : "")}</span>
                     </span>
                     <span className="insp-zr">
                       {to.kind === "init" ? null : (
-                        <Btn className="insp-btn insp-sm" label={`Inspect ${i.work}`} onClick={() => env.go(to)}>
+                        <Btn className="insp-btn insp-sm" label={`Inspect ${work}`} onClick={() => env.go(to)}>
                           Inspect
                         </Btn>
                       )}
@@ -1377,6 +1386,7 @@ export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: Inspect
   const needs = tally?.due ?? 0;
   const listed = needs + (tally?.pending ?? 0);
   const attention = useAttention();
+  const filter = useBoardFilter();
   const awake = attention?.awake;
   const waiting = attention?.due.length ?? 0;
   const uid = useId();
@@ -1461,12 +1471,14 @@ export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: Inspect
     setSaid(opened);
   }, [fresh]);
 
-  const seenNeeds = useRef(needs);
+  const dueIds = (attention?.due ?? []).filter(filter.card).map((c) => c.id).join("\n");
+  const seenDue = useRef(dueIds);
   useEffect(() => {
-    const was = seenNeeds.current;
-    seenNeeds.current = needs;
-    if (current && !docked && needs > was) setSaid(`Needs you ${needs}: ${needs - was === 1 ? "a new ask is" : `${needs - was} new asks are`} due.`);
-  }, [needs, current, docked]);
+    const was = new Set(seenDue.current.split("\n"));
+    seenDue.current = dueIds;
+    const n = dueIds ? dueIds.split("\n").filter((k) => !was.has(k)).length : 0;
+    if (current && !docked && n) setSaid(`Needs you ${needs}: ${n === 1 ? "a new ask is" : `${n} new asks are`} due.`);
+  }, [dueIds, needs, current, docked]);
 
   useEffect(() => {
     if (current || !wasOpen.current) return;
