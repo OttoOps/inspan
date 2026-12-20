@@ -71,7 +71,7 @@ export function ExceptionDecision({ card, request, now, blocked }: Props) {
       ) : null}
       <p className="nc-dlg-meta">
         {push
-          ? "Inspan pushes once. The agent receives only the result."
+          ? "Inspan checks the default branch before pushing. Git locks only the branch tip. Keep branch protection on. See Activity for the result. The agent gets no account access."
           : "Only the requesting thread can claim this decision, once within one hour. It gets no account access. The usual rules still apply to every other action."}
       </p>
       <div className="nc-exception-choices">

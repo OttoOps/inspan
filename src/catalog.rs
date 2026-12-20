@@ -277,7 +277,7 @@ pub fn builtins() -> Vec<Entry> {
             "wf.exception.take",
             "wf",
             "Claim this thread's process exception once within an hour. Only granted authorizes one attempt at exactly the returned scope. Recheck the target. For githubPush this only reads the result. Verify the remote and never repeat the push.",
-            "wf.exception.take(input: { request: string }): Promise<{ request: string; status: \"granted\"; scope: { kind: \"process\"; action: string; target: string; reason: string } } | { request: string; status: \"stopped\"; detail: string } | { request: string; status: \"pending\" | \"denied\" | \"expired\" | \"used\" | \"cancelled\" | \"pushing\" | \"pushed\" | \"unconfirmed\" }>;",
+            "wf.exception.take(input: { request: string }): Promise<{ request: string; status: \"granted\"; scope: { kind: \"process\"; action: string; target: string; reason: string } } | { request: string; status: \"stopped\" | \"rejected\"; detail: string } | { request: string; status: \"pending\" | \"denied\" | \"expired\" | \"used\" | \"cancelled\" | \"pushing\" | \"pushed\" | \"unchanged\" | \"unconfirmed\" }>;",
             obj(json!({"request":{"type":"string"}}), &["request"]),
         ),
         builtin(

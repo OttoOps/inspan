@@ -55,6 +55,14 @@ describe("board reference tokens", () => {
     expect(resolveTok(ix, tok("ticket", "widgets#12"), LATER)).toMatchObject({ kind: "ticket", mk: "need", cards: [ask] });
   });
 
+  it("holds the worker and its parent ticket for the same decision", () => {
+    const ask = exceptionCard("w-12");
+    ask.exception!.ticket = "th-12";
+    const ix = refIndex({ ...board(), cards: [ask] });
+    expect(resolveTok(ix, tok("worker", "#12 PR 2/4"), LATER)).toMatchObject({ mk: "need" });
+    expect(resolveTok(ix, tok("ticket", "widgets#12"), LATER)).toMatchObject({ mk: "need", cards: [ask] });
+  });
+
   it("resolves a worker by its label and by the ticket's ref", () => {
     const ix = refIndex(board());
     expect(resolveTok(ix, tok("worker", "#12 PR 2/4"), LATER)).toMatchObject({ kind: "worker", label: "#12 PR 2/4", link: "https://app.t3.codes/threads/p/w-12" });

@@ -169,6 +169,25 @@ async fn approvals_expire_and_cannot_be_claimed_twice_across_processes() {
 }
 
 #[tokio::test]
+async fn a_worker_holds_its_ticket_but_only_the_worker_can_claim_the_decision() {
+    let s = start(H::new()).await;
+    s.h.wf(TICKET, "join", json!({"parent":"board","label":"widgets#50","role":"ticket","issue":"acme/widgets#50"}))
+        .await;
+    s.h.wf(WORKER, "join", json!({"parent":TICKET,"label":"#50 PR 1/1","role":"worker"})).await;
+    let req = request(&s.h).await;
+    let card = only_card(&s).await;
+    assert_eq!(card["exception"]["thread"], WORKER);
+    assert_eq!(card["exception"]["ticket"], TICKET);
+    assert!(card["ticket"].is_null());
+    assert_eq!(request(&s.h).await, req);
+    let out = decide(&s, &card, "approve").await;
+    assert!(out.status().is_success());
+    assert_eq!(s.h.sent().last().unwrap()["threadId"], WORKER);
+    s.h.wf_err(TICKET, "exception.take", json!({"request":req["request"]})).await;
+    assert_eq!(take(&s.h, &req).await["status"], "granted");
+}
+
+#[tokio::test]
 async fn a_queued_decision_stays_with_its_original_thread_and_workflow() {
     for change in ["join", "move", "same"] {
         let s = start(H::new()).await;
@@ -419,14 +438,45 @@ async fn a_push_card_pins_the_project_and_requires_a_specific_owner_action() {
     assert!(!decide(&s, &c, "approve").await.status().is_success());
     let post = format!("/api/cards/{}/exception", c["id"].as_str().unwrap());
     assert_eq!(s.post(&post, decision(&c, "push"), Some(&s.csrf()), None).await.status(), 403);
+    s.h.remotes.set_push_unavailable(root);
+    assert!(!decide(&s, &c, "push").await.status().is_success());
+    assert_eq!(take(&s.h, &req).await["status"], "pending");
     s.h.remotes.set_push(root, "https://github.com/other/repo.git");
-    assert!(!decide(&s, &c, "push").await.status().is_success());
+    let stopped = decide(&s, &c, "push").await.json::<Value>().await.unwrap();
+    assert_eq!(stopped["status"], "stopped");
+    assert_eq!(take(&s.h, &req).await["status"], "stopped");
     s.h.remotes.set_push(root, "https://github.com/acme/widgets.git");
+    let req = s.h.wf(WORKER, "exception", input.clone()).await;
+    let c = only_card(&s).await;
     git(dir.path(), &["commit", "-q", "--allow-empty", "-m", "new work"]);
-    assert!(!decide(&s, &c, "push").await.status().is_success());
-    assert!(s.h.sent().is_empty());
-    assert!(decide(&s, &c, "deny").await.status().is_success());
-    assert_eq!(take(&s.h, &req).await["status"], "denied");
+    let stale = decide(&s, &c, "push").await.json::<Value>().await.unwrap();
+    assert_eq!(stale["status"], "stopped");
+    assert!(stale["detail"].as_str().unwrap().contains("branch"));
+    assert_eq!(take(&s.h, &req).await["status"], "stopped");
+    assert_eq!(s.h.sent().len(), 2);
+    assert!(s.h.app.wf.cards().unwrap().is_empty());
+    let mut next = input;
+    next["head"] = json!(git(dir.path(), &["rev-parse", "HEAD"]));
+    assert_eq!(s.h.wf(WORKER, "exception", next).await["status"], "pending");
+}
+
+#[tokio::test]
+async fn a_new_branch_already_in_the_default_history_releases_its_card() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut input = push_candidate(dir.path());
+    let s = start(H::new()).await;
+    project(&s, dir.path().to_str().unwrap());
+    let upstream = "refs/remotes/origin/HEAD";
+    git(dir.path(), &["update-ref", upstream, input["before"].as_str().unwrap()]);
+    input["before"] = json!("new");
+    let req = s.h.wf(WORKER, "exception", input).await;
+    let c = only_card(&s).await;
+    git(dir.path(), &["update-ref", upstream, "HEAD"]);
+    let res = decide(&s, &c, "push").await;
+    assert_eq!(res.status(), 200);
+    assert_eq!(take(&s.h, &req).await["status"], "stopped");
+    assert_eq!(s.h.sent().len(), 1);
+    assert!(s.h.app.wf.cards().unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -566,6 +616,23 @@ async fn an_owner_push_checks_the_login_and_never_retries_a_lost_reply() {
     assert!(!home.join("updates").exists());
     assert_eq!(take(&s.h, &req).await["status"], "stopped");
 
+    let req = s.h.wf(WORKER, "exception", input.clone()).await;
+    let card = only_card(&s).await;
+    let gate = inspan::fake::Gate::new();
+    s.h.fake.fault(inspan::fake::Rule::on("t3_thread_read").target(WORKER).call(2).gate(&gate));
+    let (attempt, ()) = tokio::join!(decide(&s, &card, "push"), async {
+        tokio::time::timeout(std::time::Duration::from_secs(10), gate.arrived()).await.unwrap();
+        git(&remote, &["symbolic-ref", "HEAD", "refs/heads/ci/board"]);
+        gate.release();
+    });
+    let result = attempt.json::<Value>().await.unwrap();
+    assert_eq!(result["status"], "stopped", "{result}");
+    assert!(result["detail"].as_str().unwrap().contains("default"));
+    assert_eq!(tip(), input["before"]);
+    assert!(!home.join("updates").exists());
+    assert_eq!(take(&s.h, &req).await["status"], "stopped");
+    git(&remote, &["symbolic-ref", "HEAD", "refs/heads/trunk"]);
+
     for status in ["pushed", "unconfirmed"] {
         if status == "unconfirmed" {
             fs::write(home.join("lost"), "").unwrap();
@@ -585,5 +652,37 @@ async fn an_owner_push_checks_the_login_and_never_retries_a_lost_reply() {
     }
     s.h.app.wf.tick().await.unwrap();
     assert_eq!(fs::read_to_string(home.join("updates")).unwrap(), "push\npush\n");
-    assert_eq!(s.h.sent().len(), 4);
+    assert_eq!(s.h.sent().len(), 5);
+    let feed = s.get("/api/state").await["feed"].clone();
+    let latest = feed[0]["head"].as_str().unwrap();
+    assert!(
+        latest.contains("unconfirmed") && latest.contains("acme/widgets") && latest.contains("ci/board"),
+        "{latest}"
+    );
+
+    fs::remove_file(home.join("lost")).unwrap();
+    input["before"] = input["head"].clone();
+    git(&root, &["commit", "-q", "--allow-empty", "-m", "storage outage"]);
+    input["head"] = json!(git(&root, &["rev-parse", "HEAD"]));
+    let req = s.h.wf(WORKER, "exception", input.clone()).await;
+    let card = only_card(&s).await;
+    let db = rusqlite::Connection::open(s.h.app.store.path()).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER fail_push_result BEFORE UPDATE ON waiting
+        WHEN json_extract(NEW.data, '$.decision') = 'pushed'
+        BEGIN SELECT RAISE(FAIL, 'cannot store result'); END;",
+    )
+    .unwrap();
+    let uncertain = decide(&s, &card, "push").await.json::<Value>().await.unwrap();
+    assert_eq!(uncertain["status"], "unconfirmed", "{uncertain}");
+    assert_eq!(tip(), input["head"]);
+    assert!(!decide(&s, &card, "push").await.status().is_success());
+    assert_eq!(take(&s.h, &req).await["status"], "pushing");
+    assert!(s.get("/api/state").await["feed"][0]["head"].as_str().unwrap().contains("in progress"));
+    db.execute_batch("DROP TRIGGER fail_push_result").unwrap();
+    s.h.clock.advance_minutes(6);
+    s.h.app.wf.tick().await.unwrap();
+    assert_eq!(take(&s.h, &req).await["status"], "unconfirmed");
+    assert!(s.get("/api/state").await["feed"][0]["head"].as_str().unwrap().contains("unconfirmed"));
+    assert_eq!(fs::read_to_string(home.join("updates")).unwrap(), "push\npush\npush\n");
 }

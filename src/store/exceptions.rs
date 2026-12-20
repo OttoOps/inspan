@@ -13,10 +13,14 @@ fn link(c: &Connection, thread: &str) -> Result<Option<Link>> {
     Ok(raw.as_deref().map(serde_json::from_str).transpose()?)
 }
 
+fn active(c: &Connection, thread: &str) -> Result<Option<Link>> {
+    let caller = link(c, thread)?;
+    ensure!(caller.as_ref().is_none_or(|l| !l.closed), "the requesting thread's link has closed");
+    Ok(caller)
+}
+
 fn binding(c: &Connection, thread: &str) -> Result<Option<Stamp>> {
-    let Some(link) = link(c, thread)? else { return Ok(None) };
-    ensure!(!link.closed, "the requesting thread's link has closed");
-    Ok(Some(link.stamp()))
+    Ok(active(c, thread)?.as_ref().map(Link::stamp))
 }
 
 fn still_bound(link: Option<&Link>, data: &Value) -> bool {
@@ -35,10 +39,14 @@ fn trusted(c: &Connection, session: Option<i64>, at: &str) -> Result<bool> {
 }
 
 impl Store {
-    pub(crate) fn open_exception(&self, request: &ExceptionCard, mut item: WaitingItem) -> Result<Value> {
+    pub(crate) fn open_exception(&self, mut request: ExceptionCard, mut item: WaitingItem) -> Result<Value> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let stamp = binding(&tx, &request.thread)?;
+        let caller = active(&tx, &request.thread)?;
+        let stamp = caller.as_ref().map(Link::stamp);
+        if let Some(worker) = caller.filter(|l| l.role == "worker" && l.parent != BOARD) {
+            request.ticket = active(&tx, &worker.parent)?.filter(|l| l.parent == BOARD).map(|l| l.child);
+        }
         let existing: Option<(String, String)> = tx
             .query_row(
                 "SELECT id, data FROM waiting WHERE owner = ?1
@@ -87,7 +95,7 @@ impl Store {
     ) -> Result<Option<String>> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let finishing = matches!(outcome, Outcome::Pushed | Outcome::Stopped(_) | Outcome::Unconfirmed);
+        let finishing = outcome.finishes_push();
         let raw: Option<String> = tx
             .query_row(
                 "SELECT data FROM waiting WHERE owner = ?1 AND seq = ?2
@@ -118,13 +126,16 @@ impl Store {
             ensure!(current, "the requesting thread's link changed");
             ensure!(request.expires_at.as_str() > at, "this request expired");
         }
-        let body = outcome.message(request);
+        if let Some(event) = outcome.activity(request) {
+            Self::msg_insert(&tx, BOARD, BOARD, "event", &event, at)?;
+        }
         tx.execute(
             "UPDATE waiting SET resolved_at = ?3, note = ?4, data = json_set(data, '$.decision', ?5, '$.approver', ?6, '$.detail', ?7)
              WHERE owner = ?1 AND seq = ?2",
             params![BOARD, seq, at, outcome.note(), outcome.status(), session.or_else(|| data["approver"].as_i64()),outcome.detail()],
         )?;
         let handle = if current && !matches!(outcome, Outcome::Cancelled | Outcome::Pushing) {
+            let body = outcome.message(request);
             let tell = Tell {
                 from: BOARD,
                 to: &request.thread,
@@ -219,8 +230,10 @@ impl Store {
         };
         match data["decision"].as_str() {
             Some("approved") if matches!(request.scope, ExceptionScope::Process { .. }) => {}
-            Some(status @ ("pushing" | "pushed" | "unconfirmed")) => return Ok(state(status)),
-            Some("stopped") => return Ok(json!({"request":id,"status":"stopped","detail":data["detail"]})),
+            Some(status @ ("pushing" | "pushed" | "unchanged" | "unconfirmed")) => return Ok(state(status)),
+            Some(status @ ("stopped" | "rejected")) => {
+                return Ok(json!({"request":id,"status":status,"detail":data["detail"]}));
+            }
             Some("denied") => return Ok(state("denied")),
             Some("expired") => return Ok(state("expired")),
             _ => return Ok(state("cancelled")),

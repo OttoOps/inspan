@@ -292,10 +292,11 @@ describe("run member waits", () => {
     expect(memberWait(r, r.members[1]!, { v, cards })).toBeNull();
   });
 
-  it("links an open exception to its requesting ticket in GitHub runs and Jira maps", () => {
+  it.each(["th-4", "worker"])("links a request by %s to its ticket in GitHub runs and Jira maps", (thread) => {
     const r = run("r", "active", { members: [member(4, "running"), member(5, "running")] });
     const v = flowView({ running: [tk(4, "th-4"), tk(5, "th-5")] });
-    const ask = exceptionCard("th-4", { id: "x4" });
+    const ask = exceptionCard(thread, { id: "x4" });
+    if (thread !== "th-4") ask.exception!.ticket = "th-4";
     const cards = [exceptionCard("other"), ask, exceptionCard("th-5", { id: "x5", resolved: "2026-12-01 03:00" })];
     const ticket = { label: "ACME-4", thread: "th-4", status: "running" };
     const child = { site: "acme", key: ticket.label, url: "https://jira.example/ACME-4", ticket, status: "running", why: "" };

@@ -721,7 +721,9 @@ from the App.
 An agent can prepare a workflow change and request a
 [one-time push](board.md#one-time-exceptions) with `wf.exception` and
 `kind: "githubPush"`. Review the commits before choosing **Push once**.
-The board service uses your named GitHub CLI login for that push. You can
+The board service uses your named GitHub CLI login for that push. Keep a
+PR rule on the default branch for this account too. The board checks the
+current default before pushing, but Git cannot lock that setting. You can
 also push from your own terminal outside T3 Code. The App's permissions,
 PR authorship and code owner review stay the same. For an HTTPS push of
 a workflow change with a GitHub CLI OAuth login, that login needs the
