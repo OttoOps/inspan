@@ -1,0 +1,87 @@
+import { Fragment, useRef, type KeyboardEvent } from "react";
+import { Icon, type IconName } from "../layout/icons";
+import { CONF_GROUPS, errorWords, SECTION_IDS, type Section } from "./conf";
+import "./navigation.css";
+
+const ICONS: Record<Section, IconName> = {
+  launches: "launch",
+  pools: "routing",
+  decisions: "gate",
+  typesafe: "key",
+  board: "overview",
+  browser: "rail",
+  themes: "palette",
+  flow: "queue",
+  workflow: "graph",
+  links: "discuss",
+  runtime: "activity",
+  upstreams: "plug",
+  json: "braces",
+};
+
+interface Props {
+  tab: Section;
+  counts: ReadonlyMap<Section, number>;
+  modified: ReadonlySet<Section>;
+  onSelect: (sec: Section) => void;
+}
+
+export function SettingsNav({ tab, counts, modified, onSelect }: Props) {
+  const list = useRef<HTMLDivElement>(null);
+  function onKey(e: KeyboardEvent<HTMLDivElement>) {
+    const i = SECTION_IDS.indexOf(tab);
+    const n = SECTION_IDS.length;
+    const target = { ArrowDown: (i + 1) % n, ArrowUp: (i + n - 1) % n, Home: 0, End: n - 1 };
+    const next = SECTION_IDS[target[e.key as keyof typeof target]];
+    if (!next) return;
+    e.preventDefault();
+    onSelect(next);
+    list.current?.querySelector<HTMLElement>(`#conf-tab-${next}`)?.focus();
+  }
+
+  const flag = (sec: Section) => errorWords(counts.get(sec) ?? 0) || (modified.has(sec) ? "Unsaved" : "");
+  return (
+    <div className="conf-nav">
+      <select id="settings-section" aria-label="Settings section" value={tab} onChange={(e) => onSelect(e.target.value as Section)}>
+        {CONF_GROUPS.map((group) => (
+          <optgroup key={group.label} label={group.label}>
+            {group.sections.map(([sec, label]) => (
+              <option key={sec} value={sec}>
+                {flag(sec) ? `${label} (${flag(sec)})` : label}
+              </option>
+            ))}
+          </optgroup>
+        ))}
+      </select>
+      <div ref={list} className="conf-tabs" id="settings-tabs" role="tablist" aria-label="Settings sections" aria-orientation="vertical" onKeyDown={onKey}>
+        {CONF_GROUPS.map((group) => (
+          <Fragment key={group.label}>
+            <div className="conf-category" aria-hidden="true">{group.label}</div>
+            {group.sections.map(([sec, label]) => (
+              <button
+                key={sec}
+                className="conf-tab"
+                type="button"
+                role="tab"
+                id={`conf-tab-${sec}`}
+                aria-controls={`conf-panel-${sec}`}
+                aria-selected={sec === tab}
+                aria-description={modified.has(sec) ? "Unsaved changes" : undefined}
+                tabIndex={sec === tab ? 0 : -1}
+                onClick={() => onSelect(sec)}
+              >
+                <Icon name={ICONS[sec]} />
+                <span>{label}</span>
+                {counts.has(sec) ? (
+                  <span className="conf-flag">{flag(sec)}</span>
+                ) : modified.has(sec) ? (
+                  <span className="conf-dot" title="Unsaved changes" aria-hidden="true" />
+                ) : null}
+              </button>
+            ))}
+          </Fragment>
+        ))}
+      </div>
+    </div>
+  );
+}

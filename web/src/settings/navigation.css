@@ -1,0 +1,83 @@
+.conf-head {
+  display: flex; align-items: center; gap: var(--sp-md); flex: none; position: relative;
+  padding: var(--sp-md) var(--sp-lg) var(--sp-md) var(--sp-xl); border-bottom: 1px solid var(--border);
+}
+.conf-head > div:first-child { min-width: 0; flex: 1; }
+.conf-head h2 { margin: 0; font: 650 18px/24px var(--sans); letter-spacing: -0.02em; }
+.conf-path { color: var(--fg-2); font-size: 12px; line-height: 16px; }
+#settings-close { flex: none; height: 36px; width: 36px; }
+#settings-close .ico { width: 20px; height: 20px; }
+
+.conf-search {
+  display: flex; align-items: center; gap: var(--sp-sm); width: min(40%, 360px); min-width: 0;
+  background: var(--bg); color: var(--fg-2); border: 1px solid var(--border-strong);
+  border-radius: var(--r-md); height: 36px; padding: 0 8px 0 10px; position: relative;
+}
+.conf-search:focus-within { outline: 2px solid var(--accent); outline-offset: -1px; }
+.conf-search input {
+  flex: 1; min-width: 0; border: none; background: transparent; color: var(--fg);
+  outline: none; font-size: 14px; padding: 0; height: 100%;
+}
+.conf-search input::placeholder { color: var(--fg-2); opacity: 1; }
+.conf-search button {
+  display: grid; place-items: center; border: 0; padding: 0; background: none; cursor: pointer;
+  width: 32px; height: 32px; margin-right: -6px; border-radius: var(--r-sm);
+}
+.conf-search button:hover { background: var(--surface-hover); color: var(--fg); }
+.conf-search kbd { border: 1px solid var(--border-strong); border-radius: var(--r-sm); padding: 0 5px; font: 12px/18px var(--mono); }
+.conf-search:focus-within kbd { visibility: hidden; }
+.conf-results {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 2; padding: var(--sp-xs);
+  width: max(100%, min(424px, 60vw)); border-radius: var(--r-md); border: 1px solid var(--border-strong);
+  background: var(--surface-2); box-shadow: var(--shadow-pop); font-size: 14px;
+}
+.conf-results ul { max-height: min(380px, 50dvh); overflow-y: auto; overscroll-behavior: contain; }
+.conf-results li {
+  display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap;
+  gap: 2px var(--sp-md); padding: 9px 10px; cursor: pointer; color: var(--fg);
+  border-radius: var(--r-sm); overflow-wrap: anywhere;
+}
+.conf-results li:hover { background: var(--surface-hover); }
+.conf-results li[aria-selected="true"] { background: var(--accent-soft); outline: 1px solid var(--accent); outline-offset: -1px; }
+.conf-results small { font-size: 12px; color: var(--fg-2); }
+.conf-results p { padding: var(--sp-md); }
+
+.conf-main { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 232px minmax(0, 1fr); }
+.conf-nav { padding: var(--sp-lg) var(--sp-md); background: var(--surface-receded); border-right: 1px solid var(--border); overflow-y: auto; }
+.conf-nav select { display: none; }
+.conf-tabs { display: grid; gap: 2px; }
+.conf-category { color: var(--fg-3); font-size: 12px; line-height: 18px; font-weight: 600; padding: var(--sp-lg) 10px var(--sp-xs); }
+.conf-category:first-child { padding-top: 0; }
+.conf-tab {
+  display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 6px 10px;
+  border: 0; border-radius: var(--r-md); background: transparent; color: var(--fg); cursor: pointer;
+  text-align: left; font-size: 14px; line-height: 19px;
+}
+.conf-tab .ico { color: var(--fg-2); }
+.conf-tab:hover { background: var(--surface-hover); }
+.conf-tab[aria-selected="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.conf-tab[aria-selected="true"] .ico { color: inherit; }
+.conf-flag { flex: none; margin-left: auto; color: var(--fail); font-size: 12px; font-weight: 600; }
+.conf-dot { flex: none; margin-left: auto; width: 7px; height: 7px; border-radius: 50%; background: var(--need); }
+
+@media (max-height: 760px) {
+  .conf-tab { min-height: 30px; padding-block: 5px; }
+  .conf-category { padding-top: 10px; }
+}
+@media (max-width: 699px) {
+  .conf-head { padding: var(--sp-sm) var(--sp-md); gap: var(--sp-sm); }
+  .conf-head h2 { font-size: 16px; }
+  .conf-head > div:first-child { flex: 0 0 auto; }
+  .conf-head .conf-path { position: absolute; left: var(--sp-md); bottom: 6px; width: calc(100% - 24px); }
+  .conf-head:has(.conf-path) { padding-bottom: 26px; }
+  #settings-close { margin-left: auto; width: 38px; height: 40px; }
+  .conf-search { flex: 1; position: static; height: 40px; }
+  .conf-search input { font-size: 16px; }
+  .conf-search kbd { display: none; }
+  .conf-results { right: var(--sp-sm); left: var(--sp-sm); width: auto; top: calc(100% - 18px); }
+  .conf-results li { padding: var(--sp-md); }
+  .conf-main { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .conf-nav { padding: var(--sp-sm) var(--sp-md); border-right: 0; border-bottom: 1px solid var(--border); }
+  .conf-nav select { display: block; }
+  .conf-tabs { display: none; }
+}

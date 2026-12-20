@@ -5,30 +5,52 @@ export type Json = JsonValue;
 export type JsonObj = { [key in string]: Json };
 export type Path = readonly string[];
 
-export const CONF_SECTIONS = [
-  ["launches", "Launches"],
-  ["workflow", "Workflow"],
-  ["pools", "Pools"],
-  ["board", "Board"],
-  ["browser", "This browser"],
-  ["themes", "Themes"],
-  ["flow", "Flow"],
-  ["links", "Workflow links"],
-  ["runtime", "Runtime"],
-  ["upstreams", "Upstreams and deny list"],
-  ["decisions", "Decisions"],
-  ["typesafe", "TypeSafe (Jev)"],
-  ["json", "All keys (JSON)"],
+export const CONF_GROUPS = [
+  {
+    label: "Models & providers",
+    sections: [
+      ["launches", "Launches"],
+      ["pools", "Pools"],
+      ["decisions", "Decisions"],
+      ["typesafe", "TypeSafe (Jev)"],
+    ],
+  },
+  {
+    label: "Board & appearance",
+    sections: [
+      ["board", "Board"],
+      ["browser", "This browser"],
+      ["themes", "Themes"],
+    ],
+  },
+  {
+    label: "Automation",
+    sections: [
+      ["flow", "Flow"],
+      ["workflow", "Workflow"],
+      ["links", "Workflow links"],
+    ],
+  },
+  {
+    label: "Advanced",
+    sections: [
+      ["runtime", "Runtime"],
+      ["upstreams", "Upstreams and deny list"],
+      ["json", "All keys (JSON)"],
+    ],
+  },
 ] as const;
 
-export type Section = (typeof CONF_SECTIONS)[number][0];
+type SectionEntry = (typeof CONF_GROUPS)[number]["sections"][number];
+export type Section = SectionEntry[0];
+export const CONF_SECTIONS = CONF_GROUPS.flatMap<SectionEntry>((group) => group.sections);
 export const SECTION_IDS: readonly Section[] = CONF_SECTIONS.map(([id]) => id);
 
 export function sectionLabel(sec: Section): string {
   return CONF_SECTIONS.find(([id]) => id === sec)?.[1] ?? sec;
 }
 
-export const CONF_RESTART: readonly Path[] = [["maxConcurrentRuns"], ["upstreams"], ["board", "remote"]];
+export const CONF_RESTART: readonly Path[] = [["maxConcurrentRuns"], ["upstreams"], ["board", "remote"], ["harness"]];
 export const CONF_WAKE = ["event", "gate", "blocker", "handoff", "closed", "report", "escalate", "reply"];
 export const CONF_LEGACY = ["instanceId", "pool", "ticketModel", "ticketEffort"];
 export const CONF_MEMBER_STATE: Readonly<Record<string, readonly [string, string]>> = {

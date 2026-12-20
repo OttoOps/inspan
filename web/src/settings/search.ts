@@ -1,0 +1,104 @@
+import { CONF_SECTIONS, sectionLabel, type Section } from "./conf";
+import type { SectionField } from "./sections";
+
+export interface Destination {
+  sec: Section;
+  label: string;
+  group?: string;
+  field?: string;
+  selector?: string;
+  keywords?: string;
+}
+
+export const PANEL_TITLES: Record<Section, string> = {
+  launches: "Launch models",
+  pools: "Model pools",
+  decisions: "Board decisions",
+  typesafe: "TypeSafe (Jev)",
+  board: "Board defaults",
+  browser: "This browser",
+  themes: "Themes",
+  flow: "Flow queue",
+  workflow: "Worker workflow",
+  links: "Workflow links",
+  runtime: "Runtime",
+  upstreams: "Upstreams and deny list",
+  json: "All keys (JSON)",
+};
+
+const CUSTOM: Destination[] = [
+  { sec: "launches", label: "Ticket launches", keywords: "model models.ticket instance provider effort pool", selector: '[data-picker="ticket"] [aria-pressed="true"]' },
+  { sec: "launches", label: "Worker launches", keywords: "model models.worker PR instance provider effort pool", selector: '[data-picker="worker"] [aria-pressed="true"]' },
+  { sec: "launches", label: "Ask box", keywords: "model board.askModel board.askPool board.askInstanceId board.askEffort provider", selector: '[data-picker="ask"] [aria-pressed="true"]' },
+  { sec: "pools", label: "New pool", keywords: "add create name", selector: "#conf-pool-name" },
+  { sec: "pools", label: "Instance reserves", keywords: "usage limit quota", selector: "#conf-panel-pools .conf-group h4" },
+  { sec: "typesafe", label: "API key", keywords: "typesafe.apiKey test replace remove hosted Jev", selector: ".ts-key h3" },
+  { sec: "browser", label: "Appearance", keywords: "dark light system mode color theme", selector: "#pref-appearance input:checked" },
+  { sec: "browser", label: "Compact rows", keywords: "density comfortable spacing", selector: "#pref-density" },
+  { sec: "browser", label: "Layout", keywords: "workspace dispatch default", selector: "#pref-layout" },
+  { sec: "themes", label: "Theme chat", keywords: "AI describe customize", selector: ".tp-ai-input" },
+  { sec: "themes", label: "Import a theme", keywords: "open vsx extension VS Code", selector: ".ti-search" },
+  { sec: "themes", label: "Theme from a file", keywords: "import paste json", selector: ".ti-paste" },
+  { sec: "workflow", label: "Review", keywords: "reviewer skill pull request PR repo overrides", selector: "#wf-review" },
+  { sec: "workflow", label: "Reviewer model", keywords: "models.reviewer effort fallback pool list", selector: "#wf-reviewer-h, #wf-reviewer-repo-h" },
+  { sec: "workflow", label: "Review arguments", keywords: "review.args rounds focus review-loop", selector: "#wf-reviewArgs-h, #wf-reviewArgs-repo-h" },
+  { sec: "workflow", label: "Passes", keywords: "skills worker before publishing repo overrides", selector: "#wf-passes-h" },
+  { sec: "workflow", label: "Credential renewal", keywords: "credentials patterns authentication regex", selector: "#wf-credentials-h" },
+  { sec: "workflow", label: "Delivery", keywords: "merge tag deploy steps", selector: "#wf-delivery-h" },
+  { sec: "workflow", label: "Tiers", keywords: "model fallback senior mid fast", selector: "#wf-tiers-h" },
+  { sec: "workflow", label: "Roles", keywords: "repository bindings project developer reviewer", selector: "#wf-roles-h" },
+];
+
+const ALIASES: Record<string, string> = {
+  "board.runtimeMode": "permissions approval access",
+  "board.remote.mode": "remote access pairing tailscale",
+  "board.undoSecs": "delay dismiss reply",
+  "maxActiveWork": "concurrency concurrent workers parallelism capacity",
+  "maxTicketsTotal": "concurrent tickets capacity limit",
+  "flow.maxTickets": "queue concurrency automatic launches",
+  "flow.serializeFileConflicts": "overlapping files",
+  "decisions.provider": "AI local model install download Unridden hosted TypeSafe Jev",
+  "upstreams": "MCP servers tools integrations",
+  "deny": "MCP block tools permissions",
+  "": "config.json raw configuration file harness",
+};
+
+export function destinations(fields: readonly SectionField[], overrides: boolean): Destination[] {
+  const entries: Destination[] = CONF_SECTIONS.map(([sec, label]) => ({ sec, label: PANEL_TITLES[sec], keywords: label }));
+  entries.push(...CUSTOM);
+  if (overrides) entries.push({ sec: "launches", label: "Repository and project overrides", keywords: "repo models ticket worker", selector: ".md-targets > summary" });
+  for (const { sec, spec, key, group } of fields) {
+    if (!spec) continue;
+    const options = spec.kind === "select" ? spec.options.flat() : spec.kind === "checks" ? spec.options : [];
+    const keywords = [ALIASES[key], spec.unit, spec.help, ...options].join(" ");
+    entries.push({ sec, label: spec.label, group, field: key, keywords });
+  }
+  return entries;
+}
+
+function words(text: string): string {
+  return text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+
+export function searchSettings(entries: readonly Destination[], input: string): Destination[] {
+  const query = words(input);
+  if (!query) return [];
+  const parts = query.split(" ");
+  return entries
+    .map((d) => {
+      const name = words(d.label);
+      const key = words(d.field ?? "");
+      const title = words([d.group, d.label, d.field, sectionLabel(d.sec)].join(" "));
+      const text = title + " " + words(d.keywords ?? "");
+      const rank = name === query || key === query ? 0
+        : name.startsWith(query) ? 1
+        : name.includes(query) || key.includes(query) ? 2
+        : parts.every((part) => title.includes(part)) ? 3
+        : parts.every((part) => text.includes(part)) ? 4
+        : -1;
+      return { d, rank };
+    })
+    .filter(({ rank }) => rank >= 0)
+    .sort((a, b) => a.rank - b.rank)
+    .map(({ d }) => d);
+}

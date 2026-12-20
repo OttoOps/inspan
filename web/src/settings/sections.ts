@@ -794,14 +794,22 @@ export function buildSection(m: ConfModel, sec: Section): Item[] {
   }
 }
 
-export function collectFields(sec: Section, items: readonly Item[]): FieldRef[] {
-  const out: FieldRef[] = [];
-  const walk = (list: readonly Item[]) => {
+export interface SectionField extends FieldRef {
+  spec?: FieldSpec;
+  group?: string;
+}
+
+export function collectFields(sec: Section, items: readonly Item[]): SectionField[] {
+  const out: SectionField[] = [];
+  const walk = (list: readonly Item[], group?: string) => {
     for (const it of list) {
-      if (it.t === "field") out.push({ key: it.f.key, sec, uid: it.f.uid, slot: false });
+      if (it.t === "field") out.push({ key: it.f.key, sec, uid: it.f.uid, slot: false, spec: it.f, group });
       else if (it.t === "slot") for (const key of it.keys) out.push({ key, sec, uid: it.uid, slot: true });
-      else if (it.t === "grid" || it.t === "group" || it.t === "named" || it.t === "pool") walk(it.items);
-      else if (it.t === "members") for (const x of it.list) walk(x.items);
+      else if (it.t === "grid") walk(it.items, group);
+      else if (it.t === "group") walk(it.items, it.head);
+      else if (it.t === "named") walk(it.items, it.label);
+      else if (it.t === "pool") walk(it.items, it.name);
+      else if (it.t === "members") for (const x of it.list) walk(x.items, `${it.name} · Member ${x.index + 1}`);
     }
   };
   walk(items);

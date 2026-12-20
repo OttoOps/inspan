@@ -216,6 +216,19 @@ export class ConfModel {
     return !!this.draft && (this.bad.size > 0 || !!this.newPool.trim() || this.renameHeld() || !sameJson(this.base, this.draft));
   }
 
+  modifiedSections(fields: readonly FieldRef[]): Set<Section> {
+    const sections = new Set<Section>();
+    if (!this.draft) return sections;
+    if (this.newPool.trim() || this.renameHeld()) sections.add("pools");
+    const before = { board: {}, ...this.base };
+    const after = { board: {}, ...this.draft };
+    for (const key of [...changedPaths(before, after), ...this.bad.keys()]) {
+      sections.add(fieldFor(fields, key)?.sec ?? "json");
+    }
+    if (!sections.size && !sameJson(this.base, this.draft)) sections.add("json");
+    return sections;
+  }
+
   otherBad(): string | undefined {
     return this.bad.has("") ? undefined : [...this.bad.keys()][0];
   }

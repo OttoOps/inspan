@@ -105,7 +105,7 @@ export function TypesafeKey({ active, held, revision = null, onSaving, onSaved }
   return (
     <section className="md-sec ts-key" aria-labelledby={`${id}-h`}>
       <div className="md-sec-h">
-        <h3 id={`${id}-h`}>API key</h3>
+        <h3 tabIndex={-1} id={`${id}-h`}>API key</h3>
         <span className={line.tone === "bad" ? "md-cur bad" : "md-cur"} id="typesafe-key-state" role="status">
           {line.text}
         </span>

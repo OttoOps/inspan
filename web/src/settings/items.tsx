@@ -41,7 +41,7 @@ function ItemView({ m, it }: { m: ConfModel; it: Item }) {
     case "group":
       return (
         <div className="conf-group">
-          {it.head === undefined ? null : <h4>{it.head}</h4>}
+          {it.head === undefined ? null : <h4 tabIndex={-1}>{it.head}</h4>}
           <Items m={m} items={it.items} />
         </div>
       );

@@ -503,7 +503,7 @@ export function TiersSection({
   return (
     <section className="wf-sec" id="wf-sec-tiers" aria-labelledby="wf-tiers-h">
       <div className="wf-sec-h">
-        <h3 id="wf-tiers-h">Tiers</h3>
+        <h3 tabIndex={-1} id="wf-tiers-h">Tiers</h3>
         <span className="wf-cur" id="wf-tiers-cur">
           {curSummary}
         </span>
@@ -1052,7 +1052,7 @@ export function RolesSection({
   return (
     <section className="wf-sec" id="wf-sec-roles" aria-labelledby="wf-roles-h">
       <div className="wf-sec-h">
-        <h3 id="wf-roles-h">Roles</h3>
+        <h3 tabIndex={-1} id="wf-roles-h">Roles</h3>
         <span className="wf-cur" id="wf-roles-cur">
           {curSummary}
         </span>

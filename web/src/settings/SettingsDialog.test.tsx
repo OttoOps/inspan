@@ -321,26 +321,26 @@ describe("SettingsDialog modes", () => {
     const tabs = within(dlg).getAllByRole("tab");
     expect(tabs.map((t) => t.textContent)).toEqual([
       "Launches",
-      "Workflow",
       "Pools",
+      "Decisions",
+      "TypeSafe (Jev)",
       "Board",
       "This browser",
       "Themes",
       "Flow",
+      "Workflow",
       "Workflow links",
       "Runtime",
       "Upstreams and deny list",
-      "Decisions",
-      "TypeSafe (Jev)",
       "All keys (JSON)",
     ]);
     const launches = screen.getByRole("tab", { name: "Launches" });
     expect(launches).toHaveAttribute("aria-selected", "true");
     expect(launches).toHaveFocus();
-    expect(screen.getByText("The ticket, worker and ask models save on their own, with their own Save buttons.")).toBeVisible();
+    expect(screen.getByText("Save each model separately. New choices apply on the next launch or question.")).toBeVisible();
     expect(screen.getByTestId("pickers")).toHaveAttribute("data-focus", "");
     expect(screen.getByLabelText("Runtime mode")).toHaveValue("\u0001null");
-    expect(screen.getByRole("button", { name: "Save settings" })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.queryByRole("button", { name: "Save settings" })).toBeNull();
     expect(settings).toHaveBeenCalledTimes(1);
     await user.click(screen.getByRole("button", { name: "Close" }));
     expect(dlg).not.toHaveAttribute("open");
@@ -370,6 +370,7 @@ describe("SettingsDialog modes", () => {
     expect(dlg).toHaveClass("models-only");
     expect(within(dlg).getByTestId("pickers")).toHaveAttribute("data-focus", "ticket");
     expect(within(dlg).queryByRole("tablist")).toBeNull();
+    expect(within(dlg).queryByRole("combobox", { name: "Search settings" })).toBeNull();
     expect(within(dlg).queryByRole("button", { name: "Save settings" })).toBeNull();
     expect(within(dlg).queryByRole("button", { name: "Discard changes" })).toBeNull();
     expect(settings).toHaveBeenCalledTimes(1);
@@ -395,7 +396,7 @@ describe("SettingsDialog, this browser", () => {
     await user.selectOptions(layout, "workspace");
     expect(storage.data.get(PREF_KEYS.skin)).toBe("workspace");
     expect(within(panel).getByText(/^This browser keeps Workspace/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save settings" })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.queryByRole("button", { name: "Save settings" })).toBeNull();
     expect(saveSettings).not.toHaveBeenCalled();
   });
 
@@ -522,6 +523,51 @@ describe("SettingsDialog navigation", () => {
     await user.keyboard("{Home}");
     expect(screen.getByRole("tab", { name: "Launches" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tab", { name: "Board" })).toHaveAttribute("tabindex", "-1");
+  });
+
+  it("finds controls by key and everyday language without changing or saving the draft", async () => {
+    const user = userEvent.setup();
+    const { saveSettings } = renderDialog();
+    await openDialog(user);
+    await loaded();
+    const search = screen.getByRole("combobox", { name: "Search settings" });
+    await user.keyboard("/");
+    expect(search).toHaveFocus();
+    await user.keyboard("board.undoSecs{Enter}");
+    expect(screen.getByLabelText("Undo window")).toHaveFocus();
+    await editFeed(user, "42");
+    await user.type(search, "concurrency");
+    expect(screen.getByRole("option", { name: /Execution slots/ })).toBeInTheDocument();
+    await user.click(screen.getByRole("option", { name: /Execution slots/ }));
+    expect(screen.getByLabelText("Execution slots")).toHaveFocus();
+    expect(screen.getByRole("tab", { name: "Board" })).toHaveAccessibleDescription("Unsaved changes");
+    await user.type(search, "activity feed{Enter}");
+    expect(feed()).toHaveFocus();
+    expect(feed()).toHaveValue(42);
+    expect(saveSettings).not.toHaveBeenCalled();
+  });
+
+  it("navigates search matches and dismisses search before closing the dialog", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    const dialog = await openDialog(user);
+    await loaded();
+    const search = screen.getByRole("combobox", { name: "Search settings" });
+    await user.type(search, "layout");
+    const matches = within(screen.getByRole("listbox")).getAllByRole("option");
+    expect(matches.length).toBeGreaterThan(1);
+    await user.keyboard("{ArrowUp}");
+    expect(matches.at(-1)).toHaveAttribute("aria-selected", "true");
+    await user.keyboard("{ArrowDown}{Enter}");
+    expect(screen.getByLabelText("Layout")).toHaveFocus();
+    await user.type(search, "nonsenseinput");
+    expect(screen.getByText(/No matches/)).toBeVisible();
+    await user.keyboard("{Escape}");
+    expect(search).toHaveFocus();
+    expect(search).toHaveValue("");
+    expect(dialog).toHaveAttribute("open");
+    await user.keyboard("{Escape}");
+    expect(dialog).not.toHaveAttribute("open");
   });
 
   it("switches sections from the phone select", async () => {
@@ -679,6 +725,7 @@ describe("SettingsDialog save", () => {
     renderDialog();
     await openDialog(user);
     await loaded();
+    await user.click(screen.getByRole("tab", { name: "Board" }));
     const discard = screen.getByRole("button", { name: "Discard changes" });
     expect(discard).toHaveAttribute("aria-disabled", "true");
     await editFeed(user, "42");
