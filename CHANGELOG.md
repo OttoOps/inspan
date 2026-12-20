@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.124.0](https://github.com/OttoOps/inspan/compare/v0.123.0...v0.124.0) - 2026-12-20
+
+### Added
+
+- explain how default follows the layout
+- find active themes from their previews
+- compare light and dark board palettes
+- simplify theme choices and import scope
+
+### Fixed
+
+- reuse unchanged theme palettes
+- expire obsolete theme undo actions
+- keep theme changes clear and reversible
+
+### Other
+
+- stabilize TypeSafe logs and usage counts
+
 ## [0.123.0](https://github.com/OttoOps/inspan/compare/v0.122.0...v0.123.0) - 2026-12-20
 
 ### Added
