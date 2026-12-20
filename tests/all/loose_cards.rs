@@ -1245,6 +1245,45 @@ async fn a_slow_read_that_started_before_the_last_probe_gets_one_more_read() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_background_read_slower_than_the_click_wait_still_links_the_thread() {
+    let h = H::new();
+    let c = conflict_card(&h).await;
+    h.fake.set_launch_initial_status(Some("preparing"));
+    let out = h.app.wf.answer_at(&c.id, "Rebase & resolve", &CardRef::default()).await.unwrap();
+    assert_eq!(out["preparing"], true, "{out}");
+
+    for n in 1..=20 {
+        let slow = Gate::new();
+        h.fake.fault(Rule::on("t3_thread_read").target("launch:1").call(n).gate_after_effect(&slow));
+        tokio::spawn(async move {
+            slow.arrived().await;
+            tokio::time::sleep(std::time::Duration::from_secs(7)).await;
+            slow.release();
+        });
+    }
+    h.fake.update("launch:1", json!({"status": "running"}));
+    tokio::time::sleep(std::time::Duration::from_secs(80)).await;
+    assert!(h.app.store.link_get("launch:1").unwrap().is_some());
+    assert!(pr_cards(&h).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_worktree_ready_late_in_the_follow_up_is_still_linked_by_it() {
+    let h = H::new();
+    let c = conflict_card(&h).await;
+    h.fake.set_launch_initial_status(Some("preparing"));
+    let out = h.app.wf.answer_at(&c.id, "Rebase & resolve", &CardRef::default()).await.unwrap();
+    assert_eq!(out["preparing"], true, "{out}");
+
+    tokio::time::sleep(std::time::Duration::from_secs(64)).await;
+    assert!(h.app.store.link_get("launch:1").unwrap().is_none());
+    h.fake.update("launch:1", json!({"status": "running"}));
+    tokio::time::sleep(std::time::Duration::from_secs(26)).await;
+    assert!(h.app.store.link_get("launch:1").unwrap().is_some());
+    assert!(pr_cards(&h).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_queued_instruction_whose_send_is_slow_to_answer_is_sent_once() {
     let h = H::new();
     let (conflict, checks) = conflict_and_checks_cards(&h).await;
