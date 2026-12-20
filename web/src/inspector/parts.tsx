@@ -50,14 +50,28 @@ export function Btn({ className, label, title, busy, expanded, controls, pressed
 
 export function ExtLink({ href, label, className, title, children }: { href: string; label?: string; className?: string; title?: string; children: ReactNode }) {
   const refuse = useContext(RefuseContext);
-  const stop = refuse
-    ? (e: MouseEvent<HTMLAnchorElement>) => {
-        e.preventDefault();
-        refuse();
-      }
-    : undefined;
+  if (refuse) {
+    return (
+      <a
+        className={className}
+        role="link"
+        tabIndex={0}
+        aria-label={label}
+        title={title}
+        aria-disabled
+        onClick={refuse}
+        onKeyDown={(e) => {
+          if (e.key !== "Enter") return;
+          e.preventDefault();
+          refuse();
+        }}
+      >
+        {children}
+      </a>
+    );
+  }
   return (
-    <a className={className} href={href} target="_blank" rel="noopener noreferrer" aria-label={label} title={title} aria-disabled={refuse ? true : undefined} onClick={stop} onAuxClick={stop}>
+    <a className={className} href={href} target="_blank" rel="noopener noreferrer" aria-label={label} title={title}>
       {children}
     </a>
   );
