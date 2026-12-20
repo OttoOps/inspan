@@ -356,6 +356,7 @@ test("shows a partial start when the flow changed and an opt-in failed, then lan
   await press(isMobile, d.getByRole("list", { name: "Epics and lanes" }).getByRole("button", { name: /^Preview a run of lane core:/ }));
   const rd = page.getByRole("dialog", { name: "Launch lane core" });
   await expect(rd).toContainText("Its issues are in acme/gadgets, acme/widgets.");
+  await expect(rd.getByRole("status")).toHaveText("Starts 1 now and 1 as it frees. Opts in 1 first.");
   await press(isMobile, rd.getByRole("button", { name: "Start run" }));
   const out = rd.locator('[data-part="outcome"]');
   await expect(out).toContainText("The flow changed after the preview: acme/gadgets#2 now starts at once.");
@@ -405,6 +406,7 @@ test("reports a start the service refused after every opt-in failed, previews ag
   await box.fill("core");
   await box.press("Enter");
   const rd = page.getByRole("dialog", { name: "Launch lane core" });
+  await expect(rd.getByRole("status")).toHaveText("Starts 1 now and 0 as they free. Opts in 1 first.");
   await press(isMobile, rd.getByRole("button", { name: "Start run" }));
   await expect.poll(() => sent.filter((s) => s.path === "/api/flow/runs/preview").length).toBe(2);
   await expect(rd.getByRole("status")).toHaveText("Could not start the run: nothing to run: no issue in lane core could be opted in. The preview runs again first. Starts 1 now and 0 as they free. Opts in 1 first.");
