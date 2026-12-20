@@ -799,8 +799,12 @@ impl Manager {
     }
 
     async fn install_capabilities(&self, probe: &mut Probe, device: &str) -> Result<HardwareCapabilities, String> {
-        if probe.platform == LINUX_X64 && !matches!(device, "auto" | "cpu") {
-            let caps = self.capabilities(Flavor::for_driver(probe.driver), device).await?;
+        if probe.platform == LINUX_X64 && device != "cpu" {
+            let caps = match self.capabilities(Flavor::for_driver(probe.driver), device).await {
+                Ok(caps) => caps,
+                Err(_) if device == "auto" => HardwareCapabilities::cpu(),
+                Err(why) => return Err(why),
+            };
             probe.compute = caps.cuda_compute;
             return Ok(caps);
         }
@@ -815,16 +819,15 @@ impl Manager {
             Flavor::Cuda12 | Flavor::Cuda13 => self.host.gpus().await,
             _ => None,
         };
-        match pick_device(flavor, device, gpus.as_deref(), &self.manifest.runtime.cuda_archs) {
-            Ok(d) => Ok(d.capabilities()),
-            Err(_) if device == "auto" => Ok(HardwareCapabilities::cpu()),
-            Err(why) => Err(why),
-        }
+        pick_device(flavor, device, gpus.as_deref(), &self.manifest.runtime.cuda_archs).map(|d| d.capabilities())
     }
 
-    /// The flavor of the worker a launch starts: the installed runtime's, or else the one an install would build.
-    fn live_flavor(&self, rec: &Record, probe: &Probe) -> Flavor {
-        self.runtime_ready(rec).map_or_else(|| self.flavor(probe), |rt| rt.flavor)
+    async fn live_capabilities(&self, rec: &Record, device: &str) -> Result<HardwareCapabilities, String> {
+        if let Some(rt) = self.runtime_ready(rec) {
+            return self.capabilities(rt.flavor, device).await;
+        }
+        let mut probe = self.host.probe(&self.root).await;
+        self.install_capabilities(&mut probe, device).await
     }
 
     fn write_record(&self, rec: &Record) -> Result<()> {
@@ -1165,11 +1168,10 @@ impl Manager {
         let device = self.device();
         let selected = self.install_capabilities(&mut probe, &device).await;
         let flavor = self.flavor(&probe);
-        let live_flavor = self.live_flavor(&rec, &probe);
-        let live = if live_flavor == flavor {
-            selected.as_ref().ok().copied()
-        } else {
-            self.capabilities(live_flavor, &device).await.ok()
+        let runtime = self.runtime_ready(&rec);
+        let live = match &runtime {
+            Some(rt) if rt.flavor != flavor => self.capabilities(rt.flavor, &device).await.ok(),
+            _ => selected.as_ref().ok().copied(),
         };
         let refused = self.refusal(&probe).or_else(|| selected.as_ref().err().cloned());
         let caps = selected.ok();
@@ -1250,7 +1252,7 @@ impl Manager {
             flavor: self.manifest.runtime.publishes(&probe.platform).then_some(flavor),
             free: probe.free,
             memory: probe.memory,
-            runtime: self.runtime_ready(&rec).map(|rt| UnriddenRuntime { version: rt.version, flavor: rt.flavor }),
+            runtime: runtime.map(|rt| UnriddenRuntime { version: rt.version, flavor: rt.flavor }),
             active: rec.active.clone().filter(|a| self.manifest.model(a).is_some_and(|m| self.model_ready(&rec, m))),
             models,
             job: self.current().map(|j| j.view()),
@@ -1919,11 +1921,11 @@ impl Manager {
     /// `decisions.unridden.device` changed during the install. `rec` is the record before the install's runtime
     /// replaces any.
     async fn no_longer_runs(&self, plan: &Plan, rec: &Record, device: &str) -> Option<String> {
-        let flavor = match &plan.runtime {
-            Some((flavor, _)) => *flavor,
-            None => self.live_flavor(rec, &self.host.probe(&self.root).await),
+        let device_caps = match &plan.runtime {
+            Some((flavor, _)) => self.capabilities(*flavor, device).await,
+            None => self.live_capabilities(rec, device).await,
         };
-        match self.capabilities(flavor, device).await {
+        match device_caps {
             Ok(caps) => Self::hardware_refusal(&plan.model, &plan.quant, caps),
             Err(why) => Some(why),
         }
@@ -1948,7 +1950,6 @@ impl Manager {
     /// as.
     pub async fn activate(&self, model: &str) -> Result<UnriddenStatus, Refused> {
         let pin = self.manifest.model(model).ok_or_else(|| Refused::UnknownModel(model.into()))?;
-        let probe = self.host.probe(&self.root).await;
         {
             let _g = self.record_lock.lock().await;
             let Some(_folder) = self.try_lock().await? else {
@@ -1958,15 +1959,18 @@ impl Manager {
             let Some(quant) = self.ready_quant(&rec, pin) else {
                 return Err(Refused::NotInstalled(model.into()));
             };
-            let caps = self
-                .capabilities(self.live_flavor(&rec, &probe), &self.device())
-                .await
-                .map_err(Refused::Unsupported)?;
+            let device = self.device();
+            let caps = self.live_capabilities(&rec, &device).await.map_err(Refused::Unsupported)?;
             if let Some(why) = Self::hardware_refusal(pin, quant, caps) {
                 return Err(Refused::Unsupported(format!("{why} {} was not made active.", pin.name)));
             }
             rec.active = Some(pin.id.clone());
-            self.write_record(&rec)?;
+            if !self.write_record_on(&rec, Some(&device))? {
+                return Err(Refused::Unsupported(format!(
+                    "decisions.unridden.device changed during activation. {} was not made active.",
+                    pin.name
+                )));
+            }
         }
         Ok(self.status().await)
     }
