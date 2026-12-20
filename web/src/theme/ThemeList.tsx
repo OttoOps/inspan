@@ -33,7 +33,7 @@ import {
   type ThemeEntry,
 } from "./picker";
 import { useOptionalPrefs } from "./PrefsContext";
-import { resolveDark } from "./prefs";
+import { resolveDark, SKIN_WORD } from "./prefs";
 import type { ThemeFile } from "./schema";
 import { Segmented } from "./Segmented";
 import { ThemeChat, useThemeSessions, type ChatBase } from "./ThemeChat";
@@ -600,6 +600,9 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, ses
                 );
               })}
             </dl>
+            {(active.light === null || active.dark === null) && (
+              <p className="meta">Default follows each person’s layout. Yours is {SKIN_WORD[skin]}.</p>
+            )}
           </div>
           <div className="tl-apply">
             <div>
