@@ -115,6 +115,7 @@ pub mod unridden_run;
 pub mod upgrade;
 pub mod upstream;
 pub mod usage;
+pub mod wait_label;
 pub mod watcher;
 pub mod web;
 pub mod wf;

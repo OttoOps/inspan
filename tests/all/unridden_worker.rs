@@ -613,6 +613,67 @@ async fn an_activity_label_from_the_local_model_shows_on_the_board() {
 }
 
 #[tokio::test]
+async fn a_wait_label_from_the_local_model_shows_on_the_board_with_no_hosted_request() {
+    let l = Local::build(UnriddenRunConfig::default(), true).await;
+    ready(&l).await;
+    let (mock, client) = (l.mock, l.client);
+    l.f.h.app.wf.set_wait_scan_every(Some(Duration::from_millis(50)));
+    let b = Board::on(l.f).await;
+    b.f.h.fake.put(inspan::fake::thread("t1", "idle", "2026-11-17T12:00:00Z"));
+    b.f.h.wf("t1", "join", json!({ "parent": "board", "label": "widgets#12", "role": "ticket" })).await;
+    b.f.h.wf("t1", "gate", json!({ "open": "waiting for the security team to sign off" })).await;
+    let mut state = Value::Null;
+    for _ in 0..300 {
+        state = b.send("GET", "/api/state", None).await.1;
+        if !state["tree"][0]["inferredWait"].is_null() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(
+        state["tree"][0]["inferredWait"],
+        json!({ "reason": "external_approval", "provider": "unridden" }),
+        "the server's own follower asks: {state}"
+    );
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    tokio::time::timeout(Duration::from_secs(15), b.f.h.app.wf.wait_labels_idle()).await.unwrap();
+    assert_eq!(lines(&b.f, "requests.jsonl").len(), 2, "one warmup and one wait label across scans");
+    assert_eq!(client.asked(), 0);
+    assert_eq!(mock.requests(), 0);
+}
+
+#[tokio::test]
+async fn a_wait_that_changes_while_the_local_worker_is_busy_is_never_sent() {
+    let l = Local::build(UnriddenRunConfig::default(), true).await;
+    ready(&l).await;
+    let (mock, client) = (l.mock, l.client);
+    l.f.h.app.wf.set_wait_scan_every(Some(Duration::from_secs(3600)));
+    let b = Board::on(l.f).await;
+    b.f.h.fake.put(inspan::fake::thread("t1", "idle", "2026-11-17T12:00:00Z"));
+    b.f.h.wf("t1", "join", json!({ "parent": "board", "label": "widgets#12", "role": "ticket" })).await;
+    b.f.h.wf("t1", "gate", json!({ "open": "waiting for the security team to sign off" })).await;
+    control(&b.f, json!({ "delayMs": 1500 }));
+    let m = b.f.manager.clone();
+    let test = tokio::spawn(async move { m.test_worker(&UnriddenRunConfig::default()).await });
+    until_requests(&b.f, 2).await;
+    control(&b.f, json!({}));
+    b.f.h.app.wf.scan_waits();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while b.f.h.app.wf.wait_metrics().calls == 0 {
+        assert!(Instant::now() < deadline, "the wait was never asked about");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    b.f.h.wf("t1", "gate", json!({ "open": "waiting for the design review" })).await;
+    assert!(test.await.unwrap().ok);
+    tokio::time::timeout(Duration::from_secs(15), b.f.h.app.wf.wait_labels_idle()).await.unwrap();
+    assert_eq!(lines(&b.f, "requests.jsonl").len(), 2, "one warmup and one worker test, and no wait label");
+    assert_eq!(b.f.h.app.wf.wait_metrics().stale_discarded, 1);
+    assert_eq!(client.asked(), 0);
+    assert_eq!(mock.requests(), 0);
+    b.f.manager.shutdown_worker().await;
+}
+
+#[tokio::test]
 async fn activity_worker_owner_picks_up_a_note_from_another_server() {
     let l = Local::build(UnriddenRunConfig::default(), true).await;
     ready(&l).await;

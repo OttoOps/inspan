@@ -424,6 +424,10 @@ async fn serve_within(
 ) -> std::io::Result<Option<Instant>> {
     let port = listener.local_addr()?.port();
     let activity = start_activity(Some(app.clone()));
+    let waits = app.wf.clone().follow_waits();
+    let activity = async move {
+        tokio::join!(activity, waits);
+    };
     let open = Open::default();
     let (closing, mut close_by) = tokio::sync::oneshot::channel::<Instant>();
     let draining = app.clone();

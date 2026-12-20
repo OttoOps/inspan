@@ -77,6 +77,26 @@ export interface Phase {
   label: string;
 }
 
+export type WaitCode = "external_approval" | "missing_input" | "ci" | "review";
+
+export const WAIT_LABELS: Readonly<Record<WaitCode, string>> = {
+  external_approval: "Waiting for approval",
+  missing_input: "Waiting for input",
+  ci: "Waiting for CI",
+  review: "Waiting for review",
+};
+
+const PROVIDER_WORD: Readonly<Record<string, string>> = { typesafe: "TypeSafe Jev", unridden: "the local model" };
+
+export interface Wait {
+  fact: string;
+  ref: string;
+  code: WaitCode;
+  label: string;
+  inferred: boolean;
+  source: string;
+}
+
 export interface InitRow {
   id: string;
   name: string;
@@ -103,6 +123,7 @@ export interface InitRow {
   launching: number;
   runId: string | null;
   phases: Phase[];
+  waits: Wait[];
 }
 
 export interface Attention {
@@ -227,6 +248,58 @@ function phasesOf(g: TicketGroup): Phase[] {
   return [...by.values()].filter((p): p is Phase => p !== null);
 }
 
+const quietRow = (r: TicketRow) => !r.watcher && !r.cards.length && !r.pending.length && !r.snoozed.length;
+
+function silentRows(g: TicketGroup): TicketRow[] {
+  return g.rows.filter((r) => quietRow(r) && (r.st === "idle" || r.st === "pause"));
+}
+
+function silentFact(health: Health, quiet: readonly TicketRow[]): string {
+  const refs = quiet.map((r) => r.t.issue || r.t.label);
+  return `Silent ${minsText(health.mins ?? 0)}${refs.length ? ` (${joinRefs(refs)})` : ""} · no card`;
+}
+
+function idleFact(r: TicketRow, now: number): string {
+  const m = sinceMins(r.t, now);
+  return `${r.t.label} ${TALLY[r.st] ?? r.st}${m !== null ? ` ${minsText(m)}` : ""}`;
+}
+
+const PROTOCOL_GATES = new Set(["merge", "review", "user", "epic_run"]);
+const protocolGate = (g: string) => PROTOCOL_GATES.has(g) || g.startsWith("delivery:") || g.startsWith("relay:");
+const isWaitCode = (c: unknown): c is WaitCode => typeof c === "string" && Object.hasOwn(WAIT_LABELS, c);
+
+function waitOf(t: Ticket): Omit<Wait, "fact"> | null {
+  const nodes = [t, ...(t.workers ?? []).filter((w) => !w.done)];
+  if (nodes.some((x) => x.paused === true || x.status === "paused")) return null;
+  const ref = t.label;
+  if (nodes.some((x) => !!x.readyWait || ciPending(x))) return { ref, code: "ci", label: WAIT_LABELS.ci, inferred: false, source: `Wait of ${ref}, from its pull request checks` };
+  if (nodes.some((x) => !!x.gate && protocolGate(x.gate))) return null;
+  const gated = nodes.filter((x): x is TreeWorker & { gate: string } => !!x.gate);
+  const codes = new Set(gated.map((x) => x.inferredWait?.reason));
+  const code = codes.size === 1 ? [...codes][0] : undefined;
+  const first = gated[0];
+  if (!first || !isWaitCode(code)) return null;
+  const by = PROVIDER_WORD[first.inferredWait?.provider ?? ""] ?? "the decision model";
+  const label = WAIT_LABELS[code];
+  return { ref, code, label: `Likely ${label.charAt(0).toLowerCase()}${label.slice(1)}`, inferred: true, source: `Wait of ${ref}, inferred by ${by} from its open wait "${first.gate.replace(/_+/g, " ").trim()}"` };
+}
+
+function waitsOf(g: TicketGroup, health: Health, ctx: InitContext): Wait[] {
+  const by = new Map<string, Wait | null>();
+  const add = (fact: string, r: TicketRow) => {
+    const w = r.st === "idle" ? waitOf(r.t) : null;
+    by.set(fact, w && !by.has(fact) ? { fact, ...w } : null);
+  };
+  if (health.state === "stalled") {
+    const quiet = silentRows(g);
+    const only = quiet.length === 1 ? quiet[0] : undefined;
+    if (only) add(silentFact(health, quiet), only);
+  } else {
+    for (const r of g.rows) if (quietRow(r) && r.st === "idle") add(idleFact(r, ctx.now), r);
+  }
+  return [...by.values()].filter((w): w is Wait => w !== null);
+}
+
 function attentionOf(g: TicketGroup, health: Health, ctx: InitContext, asks: readonly InitAsk[] | null = null): Attention {
   const facts: string[] = [];
   let tone: Attention["tone"] = "";
@@ -242,8 +315,7 @@ function attentionOf(g: TicketGroup, health: Health, ctx: InitContext, asks: rea
     if (carded.some((r) => r.st === "blocked")) tone = "a-blk";
   }
   if (health.state === "stalled") {
-    const quiet = g.rows.filter((r) => !r.watcher && !r.snoozed.length && !r.pending.length && (r.st === "idle" || r.st === "pause")).map((r) => r.t.issue || r.t.label);
-    facts.push(`Silent ${minsText(health.mins ?? 0)}${quiet.length ? ` (${joinRefs(quiet)})` : ""} · no card`);
+    facts.push(silentFact(health, silentRows(g)));
     tone = tone || "a-stall";
   }
   for (const i of ctx.fx.rollups.values()) {
@@ -253,13 +325,7 @@ function attentionOf(g: TicketGroup, health: Health, ctx: InitContext, asks: rea
   const listed = new Set(snoozedOf(g).map(cardKey));
   const waits = listed.size + offersOf(g, ctx, ctx.snoozed ?? []).filter((c) => !listed.has(cardKey(c))).length;
   if (waits) facts[health.state === "snoozed" ? "unshift" : "push"](`${waits} snoozed`);
-  if (health.state !== "stalled") {
-    for (const r of g.rows) {
-      if (r.watcher || (r.st !== "idle" && r.st !== "pause") || r.cards.length || r.pending.length || r.snoozed.length) continue;
-      const m = sinceMins(r.t, ctx.now);
-      facts.push(`${r.t.label} ${TALLY[r.st] ?? r.st}${m !== null ? ` ${minsText(m)}` : ""}`);
-    }
-  }
+  if (health.state !== "stalled") for (const r of silentRows(g)) facts.push(idleFact(r, ctx.now));
   const asked = !!asks?.length;
   if (!facts.length && !asked) for (const r of g.rows) if (!r.watcher && r.st === "run") facts.push(runFact(r));
   const all = [...new Set(facts)];
@@ -340,6 +406,7 @@ export function initRows(d: Dispatch, ctx: InitContext): InitRow[] {
       launching: work.filter((r) => (!!r.t.launch && r.t.launch !== "stuck") || ownState(r.t.status) === "launch").length,
       runId: g.init?.runId ?? null,
       phases: phasesOf(g),
+      waits: waitsOf(g, health, ctx),
     };
   };
   return [...d.groups.filter((g) => g.kind !== AD_HOC), ...d.groups.filter((g) => g.kind === AD_HOC)].map(rowOf);
@@ -587,12 +654,22 @@ export interface GlanceRow extends InitRow {
   sigs: number;
   launch: string;
   phase: Phase | null;
+  wait: Wait | null;
+}
+
+function loneFact(x: InitRow, sig: Investigation | null, launch: string): string | undefined {
+  const only = x.aside.facts.length === 1 ? x.aside.facts[0] : undefined;
+  return sig || launch || x.asks.length || x.offers.length ? undefined : only;
 }
 
 function shownPhase(x: InitRow, sig: Investigation | null, launch: string): Phase | null {
-  const only = x.aside.facts.length === 1 ? x.aside.facts[0] : undefined;
-  if (sig || launch || x.asks.length || x.offers.length || only === undefined) return null;
-  return x.phases.find((p) => p.fact === only) ?? null;
+  const only = loneFact(x, sig, launch);
+  return only === undefined ? null : (x.phases.find((p) => p.fact === only) ?? null);
+}
+
+function shownWait(x: InitRow, sig: Investigation | null, launch: string, phase: Phase | null): Wait | null {
+  const only = loneFact(x, sig, launch);
+  return phase || only === undefined ? null : (x.waits.find((w) => w.fact === only) ?? null);
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -626,7 +703,8 @@ export function glanceRows(rows: readonly InitRow[], inv: readonly Investigation
     const own = byInit.get(x.id) ?? [];
     const sig = own[0] ?? null;
     const launch = launchOf(x, live);
-    return { ...x, sig, sigs: own.length, launch, phase: shownPhase(x, sig, launch) };
+    const phase = shownPhase(x, sig, launch);
+    return { ...x, sig, sigs: own.length, launch, phase, wait: shownWait(x, sig, launch, phase) };
   });
 }
 

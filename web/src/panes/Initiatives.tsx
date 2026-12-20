@@ -204,7 +204,8 @@ function GlanceLine({ x, inspected, onInspect, jump }: { x: GlanceRow; inspected
   const silent = sig?.kind === "silent";
   const facts = silent ? x.aside.facts.filter((f) => !f.startsWith("Silent ")) : x.aside.facts;
   const ph = x.phase;
-  const aside = ph ? `${ph.fact}, current activity ${ph.label}` : facts.slice(0, x.asks.length ? 1 : 2).join(" · ");
+  const wt = x.wait;
+  const aside = ph ? `${ph.fact}, current activity ${ph.label}` : wt ? `${wt.fact}, ${wt.label.charAt(0).toLowerCase()}${wt.label.slice(1)}` : facts.slice(0, x.asks.length ? 1 : 2).join(" · ");
   const askText = ask ? `${ask.target} ${glanceAskWord(ask.card)}${ask.nth ? ` ${ask.nth}` : ""}` : "";
   const tone = silent ? "" : x.aside.tone;
   const said = [
@@ -263,6 +264,14 @@ function GlanceLine({ x, inspected, onInspect, jump }: { x: GlanceRow; inspected
             <span className="ini-g-phase" data-activity={ph.code} title={`Current activity of ${ph.ref}, from its latest progress note`}>
               <span className="sr">, current activity </span>
               {ph.label}
+            </span>
+          </span>
+        ) : wt ? (
+          <span className={`ini-att ini-att-phase${tone ? ` ${tone}` : ""}`}>
+            <span className="ini-att-fact">{wt.fact}</span>
+            <span className="ini-g-wait" data-wait={wt.code} data-inferred={wt.inferred ? "" : undefined} title={wt.source}>
+              <span className="sr">, </span>
+              {wt.label}
             </span>
           </span>
         ) : aside ? (

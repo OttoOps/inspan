@@ -1035,6 +1035,149 @@ describe("Initiatives in Glance", () => {
     ]);
   });
 
+  const inferred = (reason: string, provider = "typesafe") => ({ inferredWait: { reason, provider } });
+  const waits = () =>
+    [...document.querySelectorAll<HTMLElement>(".ini-g-wait")].map((w) => [w.closest("tr")?.dataset.init, w.dataset.wait, w.dataset.inferred !== undefined, w.textContent, w.title]);
+  const repoAt = (repo: string, n: number) => ({ repo: `acme/${repo}`, issue: `acme/${repo}#${n}`, label: `${repo}#${n}`, thread: `th-${repo}-${n}` });
+
+  it("explains a quiet ticket's wait from its pull request checks first, and marks an inferred wait with its source", async () => {
+    const tree = [
+      ticket(12, { readyWait: { pr: "acme/widgets#81", head: "abc1234", since: minsAgo(5) }, gate: "waiting_for_legal", ...inferred("external_approval") }),
+      ticket(20, { ...repoAt("ledger", 20), gate: "waiting_for_the_legal_team_to_approve", ...inferred("external_approval") }),
+      ticket(30, { ...repoAt("gizmo", 30), workers: [worker("w-30", { gate: "need_the_staging_password", ...inferred("missing_input", "unridden") })] }),
+      ticket(40, { ...repoAt("tools", 40), gate: "merge", workers: [worker("w-40", { pr: pr(82, { readiness: { checks: "pending" } }) })] }),
+    ];
+    await glance({ tree })();
+    expect(waits()).toEqual([
+      ["repo:acme/gizmo", "missing_input", true, ", Likely waiting for input", 'Wait of gizmo#30, inferred by the local model from its open wait "need the staging password"'],
+      ["repo:acme/ledger", "external_approval", true, ", Likely waiting for approval", 'Wait of ledger#20, inferred by TypeSafe Jev from its open wait "waiting for the legal team to approve"'],
+      ["repo:acme/tools", "ci", false, ", Waiting for CI", "Wait of tools#40, from its pull request checks"],
+      ["repo:acme/widgets", "ci", false, ", Waiting for CI", "Wait of widgets#12, from its pull request checks"],
+    ]);
+    const state = part("repo:acme/ledger", "ini-g-state");
+    expect(state.querySelector(".ini-att-fact")).toHaveTextContent(/^ledger#20 idle 10m$/);
+    expect(state.querySelector(".ini-att")).toHaveTextContent(/^ledger#20 idle 10m, Likely waiting for approval$/);
+    expect(state).toHaveAttribute("title", "ledger#20 idle 10m, likely waiting for approval");
+    expect(part("repo:acme/widgets", "ini-g-state")).toHaveAttribute("title", "widgets#12 idle 10m, waiting for CI");
+  });
+
+  it("explains a lone silent ticket that holds an open wait, which is no silence to investigate", async () => {
+    await glance({ tree: [ticket(20, { ...repoAt("ledger", 20), lastProgressAt: minsAgo(300), gate: "waiting_on_the_vendor_to_sign", ...inferred("external_approval") })] })();
+    expect(document.querySelector("[data-inv]")).toBeNull();
+    expect(part("repo:acme/ledger", "ini-att-fact")).toHaveTextContent(/^Silent 5h \(ledger#20\) · no card$/);
+    expect(waits()).toEqual([["repo:acme/ledger", "external_approval", true, ", Likely waiting for approval", 'Wait of ledger#20, inferred by TypeSafe Jev from its open wait "waiting on the vendor to sign"']]);
+  });
+
+  it("keeps the deterministic text when a wait is unexplained, disputed, beside a protocol wait, paused, asked about, snoozed or shares the line", async () => {
+    const tree = [
+      ticket(10, { ...repoAt("bare", 10), gate: "holding_for_a_bit" }),
+      ticket(11, { ...repoAt("split", 11), workers: [worker("w-a", { gate: "waiting_for_legal", ...inferred("external_approval") }), worker("w-b", { gate: "waiting_on_ci", ...inferred("ci") })] }),
+      ticket(12, { ...repoAt("half", 12), gate: "waiting_for_legal", ...inferred("external_approval"), workers: [worker("w-c", { gate: "something_else" })] }),
+      ticket(13, { ...repoAt("named", 13), gate: "review", ...inferred("review") }),
+      ticket(22, { ...repoAt("mixed", 22), gate: "merge", workers: [worker("w-m", { gate: "waiting_for_legal", ...inferred("external_approval") })] }),
+      ticket(14, { ...repoAt("odd", 14), gate: "waiting_for_legal", ...inferred("testing") }),
+      ticket(15, { ...repoAt("held", 15), status: "paused", paused: true, gate: "waiting_for_legal", ...inferred("external_approval") }),
+      ticket(16, { ...repoAt("asked", 16), gate: "waiting_for_legal", ...inferred("external_approval") }),
+      ticket(17, { ...repoAt("later", 17), gate: "waiting_for_legal", ...inferred("external_approval") }),
+      ticket(18, { ...repoAt("pair", 18), gate: "waiting_for_legal", ...inferred("external_approval") }),
+      ticket(19, { ...repoAt("pair", 19), gate: "waiting_for_legal", ...inferred("external_approval") }),
+      ticket(21, { ...repoAt("live", 21), status: "running", gate: "waiting_for_legal", ...inferred("external_approval") }),
+    ];
+    const cards = [
+      card({ id: "c1", ticket: "th-asked-16", label: "asked#16" }),
+      card({ id: "c2", ticket: "th-later-17", label: "later#17", snoozedUntil: new Date(NOW + 3_600_000).toISOString() }),
+    ];
+    await glance({ tree, cards })();
+    expect(waits()).toEqual([]);
+    const att = (r: string) => part(`repo:acme/${r}`, "ini-g-state").querySelector(".ini-att")?.textContent ?? null;
+    expect(Object.fromEntries(["bare", "split", "half", "named", "mixed", "odd", "held", "asked", "later", "pair", "live"].map((r) => [r, att(r)]))).toEqual({
+      bare: "bare#10 idle 10m",
+      split: "split#11 idle 10m",
+      half: "half#12 idle 10m",
+      named: "named#13 idle 10m",
+      mixed: "mixed#22 idle 10m",
+      odd: "odd#14 idle 10m",
+      held: "held#15 paused 10m",
+      asked: null,
+      later: "1 snoozed",
+      pair: "pair#18 idle 10m · pair#19 idle 10m",
+      live: "live#21 running",
+    });
+  });
+
+  it("keeps the full table as it was, with no wait", async () => {
+    await mount({ tree: [ticket(12, { gate: "waiting_for_legal", ...inferred("external_approval") })] })();
+    expect(waits()).toEqual([]);
+    expect(row("repo:acme/widgets").querySelector(".ini-c-att")).toHaveTextContent(/^widgets#12 idle 10m$/);
+  });
+
+  it("leaves order, health, counts, progress, capacity, asks, snoozes, investigations and actions alone with waits present or absent", async () => {
+    const labelled = [
+      ticket(12, { gate: "waiting_for_legal", ...inferred("external_approval"), workers: [worker("w-12", { gate: "need_the_key", ...inferred("external_approval") })] }),
+      ticket(20, { ...repoAt("ledger", 20), lastProgressAt: minsAgo(300), gate: "waiting_on_the_vendor", ...inferred("review", "unridden") }),
+      ticket(30, { ...repoAt("gizmo", 30), status: "failed", lastProgressAt: minsAgo(180), gate: "waiting_for_ci", ...inferred("ci") }),
+      ticket(40, { ...repoAt("tools", 40), gate: "waiting_for_legal", ...inferred("missing_input") }),
+      ticket(41, { ...repoAt("tools", 41), gate: "waiting_for_legal", ...inferred("missing_input") }),
+    ];
+    const bare = labelled.map((t) => {
+      const x = t as unknown as { inferredWait?: unknown; workers?: Record<string, unknown>[] };
+      const { inferredWait: _, ...rest } = x;
+      return { ...rest, workers: (x.workers ?? []).map(({ inferredWait: __, ...w }) => w) } as unknown as typeof t;
+    });
+    const cards = [card({ id: "c5", ticket: "th-tools-41", label: "tools#41", snoozedUntil: new Date(NOW + 3_600_000).toISOString() })];
+    const view = (tree: typeof labelled) => {
+      const fx = new FlowIndex(null);
+      const d = dispatchOf(tree, cards, fx, { stallThresholdMins: 240, now: NOW });
+      const ctx = healthCtx(d, fx, 240, NOW);
+      const inv = investigations(d, { ...ctx, graph: fx, graphStale: false, graphGroups: true, t3Down: false });
+      return { rows: glanceRows(initRows(d, ctx), inv, null), inv };
+    };
+    const [on, off] = [view(labelled), view(bare)];
+    expect(Object.fromEntries(on.rows.map((x) => [x.id, [x.waits.map((w) => w.code), x.wait?.code ?? null]]))).toEqual({
+      "repo:acme/widgets": [["external_approval"], "external_approval"],
+      "repo:acme/ledger": [["review"], "review"],
+      "repo:acme/gizmo": [[], null],
+      "repo:acme/tools": [["missing_input"], null],
+    });
+    expect(off.rows.flatMap((x) => [...x.waits, ...(x.wait ? [x.wait] : [])])).toEqual([]);
+    expect(on.rows.map(({ waits: _, wait: __, ...x }) => x)).toEqual(off.rows.map(({ waits: _, wait: __, ...x }) => x));
+    expect(on.inv).toEqual(off.inv);
+
+    const seen = async (tree: typeof labelled) => {
+      const { user, inspected } = await mountPane(
+        <GlanceContext.Provider value={true}>
+          <Summary />
+          <Initiatives />
+        </GlanceContext.Provider>,
+        boardState({ tree, cards }),
+      );
+      const out = {
+        summary: screen.getByTestId("summary").textContent,
+        inv: [...document.querySelectorAll<HTMLElement>("[data-inv]")].map((e) => [e.dataset.inv, e.textContent]),
+        rows: [...document.querySelectorAll<HTMLElement>("tr[data-init]")].map((r) => {
+          const state = r.querySelector<HTMLElement>(".ini-g-state")!.cloneNode(true) as HTMLElement;
+          for (const w of state.querySelectorAll(".ini-g-wait")) w.remove();
+          return {
+            id: r.dataset.init,
+            mark: r.dataset.mark,
+            cells: [...r.querySelectorAll("td:not(.ini-g-state)")].map((td) => td.textContent),
+            state: state.querySelector(".ini-att-fact")?.textContent ?? state.textContent,
+            buttons: [...r.querySelectorAll("button")].map((b) => b.getAttribute("aria-label")),
+          };
+        }),
+      };
+      await user.click(within(row("repo:acme/gizmo")).getByRole("button", { name: "Inspect acme/gizmo" }));
+      const shown = waits().length;
+      cleanup();
+      return { out, inspected: [...inspected], shown };
+    };
+    const [a, b] = [await seen(labelled), await seen(bare)];
+    expect(a.shown).toBe(2);
+    expect(b.shown).toBe(0);
+    expect(a.out).toEqual(b.out);
+    expect(a.inspected).toEqual(b.inspected);
+  });
+
   it("counts a launch under way, not a stuck one, as launching", async () => {
     const tree = [ticket(12, { status: "launching", launch: "joining" }), ticket(13, { status: "stuck", launch: "stuck" }), ticket(14, { status: "running" })];
     await glance({ tree })();

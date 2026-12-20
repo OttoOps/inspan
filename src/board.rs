@@ -2242,6 +2242,10 @@ pub(crate) fn held_by(cards: &[Card]) -> HashSet<String> {
         .collect()
 }
 
+pub(crate) fn carded_tickets(cards: &[Card]) -> HashSet<String> {
+    cards.iter().filter(|c| c.resolved.is_none()).filter_map(|c| c.ticket.clone()).collect()
+}
+
 pub(crate) fn tracker_of(issue: Option<&str>) -> Option<Value> {
     issue.and_then(parse_issue).map(|i| json!(i.tracker))
 }
@@ -9873,6 +9877,7 @@ impl Wf {
     pub fn tree(&self) -> Result<Vec<Value>> {
         let mut tree = self.tree_raw()?;
         self.decorate_activity(&mut tree, &mut []);
+        self.decorate_waits(&mut tree);
         Ok(tree)
     }
 
@@ -10048,6 +10053,7 @@ impl Wf {
             capacity_of(slots, self.config().max_tickets_total, self.config().active_work_cap(), &tree, &raw_cards);
         let mut feed = self.feed_raw(self.config().board.feed)?;
         self.decorate_activity(&mut tree, &mut feed);
+        self.decorate_waits(&mut tree);
         let asks = self.asks()?;
         let (settled, settled_total) = self.settled()?;
         let contexts = self.contexts()?;

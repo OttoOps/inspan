@@ -945,6 +945,7 @@ impl Manager {
         budget: Option<Duration>,
         cfg: &UnriddenRunConfig,
         usage: WorkerUse,
+        gate: Option<crate::typesafe::Gate<'_>>,
     ) -> Asked {
         let Some(spec) = self.launch_spec() else { return Asked::refused(DecideError::unavailable(not_installed())) };
         let (phase, current) = self.runtime().snapshot();
@@ -981,9 +982,9 @@ impl Manager {
             return Asked::refused(DecideError::unavailable("the local model is still starting"));
         };
         let launched = Duration::from_secs(p.timeout_secs);
-        let (serving, start) = if matches!(usage, WorkerUse::Fixed(FixedRubric::Activity)) {
+        let (serving, start) = if matches!(usage, WorkerUse::Fixed(FixedRubric::Activity | FixedRubric::Wait)) {
             let held = p.serving.clone().lock_owned().await;
-            if self.runtime().current_launch() != Some(p.launch_id) {
+            if self.runtime().current_launch() != Some(p.launch_id) || gate.is_some_and(|still| !still()) {
                 return Asked::refused(DecideError::Stale);
             }
             (held, tokio::time::Instant::now())
@@ -1107,7 +1108,8 @@ impl Manager {
 
     pub async fn test_worker(self: &Arc<Self>, cfg: &UnriddenRunConfig) -> UnriddenTest {
         let (state, questions) = synthetic();
-        let asked = self.ask_worker(state, tokio::time::Instant::now(), None, cfg, WorkerUse::Test(questions)).await;
+        let asked =
+            self.ask_worker(state, tokio::time::Instant::now(), None, cfg, WorkerUse::Test(questions), None).await;
         let latency_ms = asked.sent.as_ref().map(|s| s.latency.as_millis() as u64);
         let worker = self.worker();
         match asked.result {
@@ -1228,6 +1230,7 @@ fn unsupported(detail: impl Into<String>) -> DecideError {
 struct Rubrics {
     activity: OnceLock<Result<CompiledRubric, DecideError>>,
     ask: OnceLock<Result<CompiledRubric, DecideError>>,
+    wait: OnceLock<Result<CompiledRubric, DecideError>>,
 }
 
 impl Rubrics {
@@ -1235,6 +1238,7 @@ impl Rubrics {
         let slot = match fixed {
             FixedRubric::Activity => &self.activity,
             FixedRubric::Ask => &self.ask,
+            FixedRubric::Wait => &self.wait,
         };
         slot.get_or_init(|| CompiledRubric::new(fixed.questions(), limits, model)).as_ref()
     }
@@ -2377,11 +2381,12 @@ impl Wf {
         usage: WorkerUse,
         rubric: String,
         deadline: Option<Duration>,
+        gate: Option<crate::typesafe::Gate<'_>>,
     ) -> Result<Decision, DecideError> {
         let Some(m) = self.unridden() else { return Err(DecideError::unavailable(not_installed())) };
         let cfg = self.config().decisions.unridden.clone();
         let start = tokio::time::Instant::now();
-        let asked = m.ask_worker(state, start, deadline, &cfg, usage).await;
+        let asked = m.ask_worker(state, start, deadline, &cfg, usage, gate).await;
         let rubric = match asked.sent.as_ref().and_then(|s| s.prepared.as_ref()) {
             Some((prepared, day)) => prepared.version(&rubric, *day),
             None => rubric,

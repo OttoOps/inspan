@@ -29,6 +29,7 @@ pub(crate) enum Reply {
     Stall,
     StalledBody(u16, Vec<(&'static str, String)>),
     Redirect,
+    After(Arc<tokio::sync::Notify>, Box<Reply>),
 }
 
 #[derive(Default)]
@@ -62,7 +63,13 @@ async fn answer(State(mock): State<Arc<Mock>>, headers: HeaderMap, body: Bytes) 
         let mut replies = mock.replies.lock().unwrap();
         if replies.len() > 1 { replies.pop_front() } else { replies.front().cloned() }
     };
-    match reply.expect("the mock has a reply") {
+    let mut reply = reply.expect("the mock has a reply");
+    while let Reply::After(release, then) = reply {
+        release.notified().await;
+        reply = *then;
+    }
+    match reply {
+        Reply::After(..) => unreachable!("unwrapped above"),
         Reply::Json(status, body, headers) => {
             let mut response = (StatusCode::from_u16(status).unwrap(), body.to_string()).into_response();
             response.headers_mut().insert("content-type", "application/json".parse().unwrap());
