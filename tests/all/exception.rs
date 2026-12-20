@@ -169,6 +169,21 @@ async fn approvals_expire_and_cannot_be_claimed_twice_across_processes() {
 }
 
 #[tokio::test]
+async fn an_adoption_outside_the_board_releases_the_previous_ticket() {
+    let s = start(H::new()).await;
+    s.h.wf(TICKET, "join", json!({"parent":"board","label":"widgets#50","role":"ticket"})).await;
+    s.h.wf(WORKER, "join", json!({"parent":TICKET,"label":"#50 PR 1/1","role":"worker"})).await;
+    let req = request(&s.h).await;
+    assert_eq!(only_card(&s).await["exception"]["ticket"], TICKET);
+    s.h.wf(BOSS, "adopt", json!({"from":TICKET})).await;
+    let card = only_card(&s).await;
+    assert!(card["exception"]["ticket"].is_null());
+    assert_eq!(card["exception"]["thread"], WORKER);
+    assert!(decide(&s, &card, "deny").await.status().is_success());
+    assert_eq!(take(&s.h, &req).await["status"], "denied");
+}
+
+#[tokio::test]
 async fn a_worker_holds_its_ticket_but_only_the_worker_can_claim_the_decision() {
     let s = start(H::new()).await;
     s.h.wf(TICKET, "join", json!({"parent":"board","label":"widgets#50","role":"ticket","issue":"acme/widgets#50"}))
@@ -180,9 +195,17 @@ async fn a_worker_holds_its_ticket_but_only_the_worker_can_claim_the_decision() 
     assert_eq!(card["exception"]["ticket"], TICKET);
     assert!(card["ticket"].is_null());
     assert_eq!(request(&s.h).await, req);
-    crate::relay::rebind(&s.h, TICKET, BOSS, Some("https://t3/moved"));
+    s.h.wf(BOSS, "join", json!({"parent":"board","label":"widgets#50 again","role":"ticket"})).await;
+    s.h.wf(BOSS, "adopt", json!({"from":TICKET})).await;
+    let adopted = only_card(&s).await;
+    assert_eq!(adopted["exception"]["ticket"], BOSS);
+    assert_eq!(adopted["exception"]["thread"], WORKER);
+    assert!(adopted["ticket"].is_null());
+    let replacement = "mcp:replacement";
+    s.h.fake.put(inspan::fake::thread(replacement, "idle", T0));
+    crate::relay::rebind(&s.h, BOSS, replacement, Some("https://t3/moved"));
     let moved = only_card(&s).await;
-    assert_eq!(moved["exception"]["ticket"], BOSS);
+    assert_eq!(moved["exception"]["ticket"], replacement);
     assert_eq!(moved["exception"]["thread"], WORKER);
     assert_eq!(moved["link"], card["link"]);
     assert_eq!(request(&s.h).await, req);
@@ -191,7 +214,11 @@ async fn a_worker_holds_its_ticket_but_only_the_worker_can_claim_the_decision() 
     assert_eq!(s.h.sent().last().unwrap()["threadId"], WORKER);
     s.h.wf_err(TICKET, "exception.take", json!({"request":req["request"]})).await;
     s.h.wf_err(BOSS, "exception.take", json!({"request":req["request"]})).await;
+    s.h.wf_err(replacement, "exception.take", json!({"request":req["request"]})).await;
     assert_eq!(take(&s.h, &req).await["status"], "granted");
+    let next = request(&s.h).await;
+    s.h.wf(WORKER, "exception.cancel", json!({"request":next["request"]})).await;
+    assert!(s.h.app.wf.cards().unwrap().is_empty());
 }
 
 #[tokio::test]

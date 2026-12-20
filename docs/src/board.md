@@ -2955,8 +2955,9 @@ The response contains `status: "pending"`, `card`, `request` and
 `expiresAt`. An identical request returns the same card. Each thread can
 have one pending request, for up to 24 hours. Withdraw it with
 `wf.exception.cancel({request})` if the target changes. The watcher
-holds idle nudges while a thread waits. If a worker asks, the ticket
-shows that it needs you. Only that worker receives and claims the decision.
+holds idle nudges while a thread waits. If a worker asks, its current
+ticket shows that it needs you. The indicator follows the worker when
+another ticket adopts it. Only the worker can claim the decision.
 
 **Approve once** wakes the requesting thread. It has one hour to call
 `wf.exception.take({request})`. Only `granted` carries the approved

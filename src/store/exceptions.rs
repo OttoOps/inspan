@@ -39,14 +39,20 @@ fn trusted(c: &Connection, session: Option<i64>, at: &str) -> Result<bool> {
 }
 
 impl Store {
-    pub(crate) fn open_exception(&self, mut request: ExceptionCard, mut item: WaitingItem) -> Result<Value> {
+    pub(crate) fn exception_ticket(&self, thread: &str, data: &Value) -> Result<Option<String>> {
+        let worker = self.links_where(
+            "WHERE child = ?1 AND closed = 0 AND EXISTS (
+               SELECT 1 FROM links AS ticket WHERE ticket.child = links.parent AND ticket.parent = ?2 AND ticket.closed = 0
+             )",
+            params![thread, BOARD],
+        )?.pop();
+        Ok(worker.filter(|w| w.role == "worker" && still_bound(Some(w), data)).map(|w| w.parent))
+    }
+
+    pub(crate) fn open_exception(&self, request: ExceptionCard, mut item: WaitingItem) -> Result<Value> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let caller = active(&tx, &request.thread)?;
-        let stamp = caller.as_ref().map(Link::stamp);
-        if let Some(worker) = caller.filter(|l| l.role == "worker" && l.parent != BOARD) {
-            request.ticket = active(&tx, &worker.parent)?.filter(|l| l.parent == BOARD).map(|l| l.child);
-        }
+        let stamp = binding(&tx, &request.thread)?;
         let existing: Option<(String, String)> = tx
             .query_row(
                 "SELECT id, data FROM waiting WHERE owner = ?1

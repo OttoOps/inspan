@@ -5273,11 +5273,6 @@ impl Store {
             [board],
         )?;
         for (seq, mut d) in cards {
-            if d["kind"] == "exception" && d["exception"]["ticket"] == old {
-                d["exception"]["ticket"] = Value::from(new);
-                tx.execute("UPDATE waiting SET data = ?2 WHERE seq = ?1", params![seq, d.to_string()])?;
-                continue;
-            }
             let ticket = d["ticket"] == old && d["move"].is_null();
             let worker = d["worker"]["thread"] == old;
             if !ticket && !worker {
