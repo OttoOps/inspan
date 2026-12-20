@@ -32,13 +32,14 @@ export interface ModelPickersProps {
   focus: ModelSlot | null;
   opened?: number;
   askHeld: boolean;
+  onEditState?: (slot: ModelSlot, dirty: boolean, busy: boolean) => void;
   onAskSaving?: () => void;
   onAskSaved?: () => void | Promise<void>;
   keep?: boolean;
   full?: boolean;
 }
 
-export function ModelPickers({ focus, opened = 0, askHeld, onAskSaving, onAskSaved, keep = false, full = true }: ModelPickersProps) {
+export function ModelPickers({ focus, opened = 0, askHeld, onEditState, onAskSaving, onAskSaved, keep = false, full = true }: ModelPickersProps) {
   const store = useBoardStore();
   const compact = useCompactModels();
   const snap = useBoard((s) => s.models);
@@ -110,6 +111,7 @@ export function ModelPickers({ focus, opened = 0, askHeld, onAskSaving, onAskSav
           keep={keep}
           applied={applied}
           announce={setSaid}
+          onEditState={onEditState}
           {...(slot === "ask" ? { onSaving: onAskSaving, onSaved: onAskSaved } : {})}
         />
       ))}
@@ -128,6 +130,7 @@ interface SectionProps {
   keep: boolean;
   applied: (reply: unknown) => ModelsData | null;
   announce: (text: string) => void;
+  onEditState: ModelPickersProps["onEditState"];
   onSaving?: (() => void) | undefined;
   onSaved?: (() => void | Promise<void>) | undefined;
 }
@@ -151,7 +154,7 @@ function restored(slot: ModelSlot, data: ModelsData | null): SectionState | null
   return { seen: data, form: data ? syncForm(data, slot, form, true) : form, dirty: true };
 }
 
-function PickerSection({ slot, compact, data, revealOverrides, focus, opened, held, keep, applied, announce, onSaving, onSaved }: SectionProps) {
+function PickerSection({ slot, compact, data, revealOverrides, focus, opened, held, keep, applied, announce, onEditState, onSaving, onSaved }: SectionProps) {
   const store = useBoardStore();
   const p = PICKERS[slot];
   const ids = useId();
@@ -174,6 +177,9 @@ function PickerSection({ slot, compact, data, revealOverrides, focus, opened, he
     setSt(cur);
   }
   const { form } = cur;
+  useLayoutEffect(() => {
+    onEditState?.(slot, cur.dirty, busy);
+  }, [slot, cur.dirty, busy, onEditState]);
   useAuthStash(`models:${slot}`, () => (keep && cur.dirty ? { form: cur.form } : null));
 
   const fold = useRef<HTMLDetailsElement>(null);

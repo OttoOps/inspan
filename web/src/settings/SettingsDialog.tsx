@@ -10,6 +10,7 @@ import { ThemeImport } from "../theme/ThemeImport";
 import { ThemeList } from "../theme/ThemeList";
 import { BrowserPrefs } from "./BrowserPrefs";
 import { Icon } from "../layout/icons";
+import { SettingsHome } from "./SettingsHome";
 import { SettingsNav } from "./SettingsNav";
 import { SettingsSearch } from "./SettingsSearch";
 import { SectionLinks } from "./SectionLinks";
@@ -26,6 +27,7 @@ import { WorkflowSlots } from "./WorkflowSlots";
 import "./settings.css";
 
 const SCOPES: Partial<Record<Section, string>> = {
+  overview: "",
   launches: "Shared launch defaults",
   workflow: "Shared workflow and repository overrides",
   browser: "Only this browser",
@@ -39,7 +41,7 @@ function hostFor(holder: HTMLElement) {
 }
 
 function revealGroup(el: HTMLElement) {
-  const group = el.closest<HTMLDetailsElement>(".wf-fold, .md-fold, .conf-pool details");
+  const group = el.closest<HTMLDetailsElement>(".wf-fold, .md-fold, .conf-pool details, .conf-more");
   if (group) group.open = true;
 }
 
@@ -58,14 +60,25 @@ export function SettingsDialog() {
   const notesBox = useRef<HTMLDivElement>(null);
   const notesFocus = useRef(false);
   const confirmFrom = useRef<Element | null>(null);
+  const limitedView = useRef(false);
   const browserFocus = useRef<string | null>(null);
   const refocus = useRef<string | null>(null);
   const themesAfter = useRef(false);
+  const [modelEdits, setModelEdits] = useState<Partial<Record<ModelSlot, { dirty: boolean; busy: boolean }>>>({});
+  const [slotEdits, setSlotEdits] = useState({ dirty: false, busy: false });
+  const onEditState = useCallback((slot: ModelSlot, dirty: boolean, busy: boolean) => {
+    setModelEdits((old) => ({ ...old, [slot]: { dirty, busy } }));
+  }, []);
+  const onSlotState = useCallback((dirty: boolean, busy: boolean) => setSlotEdits({ dirty, busy }), []);
+  const modelDirty = Object.values(modelEdits).some((edit) => edit.dirty);
+  const savingModel = Object.values(modelEdits).some((edit) => edit.busy);
   const wfDirty = useRef(false);
   const wfBusyRef = useRef(false);
+  const [roleEdits, setRoleEdits] = useState(false);
   const [wfBusy, setWfBusy] = useState(false);
   const onWfDirty = useCallback((dirty: boolean) => {
     wfDirty.current = dirty;
+    setRoleEdits(dirty);
   }, []);
   const onWfBusy = useCallback((busy: boolean) => {
     wfBusyRef.current = busy;
@@ -119,7 +132,26 @@ export function SettingsDialog() {
     if (settings.open) setOpens((n) => n + 1);
   }
 
-  const focusNav = () => dialog.current?.querySelector<HTMLElement>(compact ? "#settings-section" : `#conf-tab-${m.tab}`)?.focus();
+  const overview = m.tab === "overview";
+  const backTo = useRef<Section | null>(null);
+  const focusNav = () => {
+    const root = dialog.current;
+    if (compact && overview) {
+      const dest = backTo.current && root?.querySelector<HTMLElement>(`[data-settings-destination="${backTo.current}"]`);
+      if (dest) {
+        revealGroup(dest);
+        dest.focus();
+      } else root?.querySelector<HTMLElement>("#settings-h")?.focus();
+      return;
+    }
+    root?.querySelector<HTMLElement>(compact ? "#settings-section" : `#conf-tab-${m.tab}`)?.focus();
+  };
+
+  const choose = (sec: Section) => {
+    if (sec === "overview") backTo.current = m.tab;
+    m.focusReq = { nav: true };
+    m.showSection(sec);
+  };
 
   const goTo = (d: Destination) => {
     if (d.field !== undefined) return m.goTo(d.field);
@@ -143,19 +175,16 @@ export function SettingsDialog() {
   useLayoutEffect(() => {
     if (!settings.open) browserFocus.current = null;
     if (settings.open && full && !m.isOpen) {
-      m.open(picker);
+      backTo.current = null;
       const kept = browserFocus.current;
       browserFocus.current = null;
-      if (kept) {
-        m.showSection("browser");
-        m.focusReq = null;
-        refocus.current = kept;
-      } else if (settings.section) {
-        m.showSection(settings.section);
-        m.focusReq = null;
-      }
+      const pending = savingModel || (limitedView.current && modelDirty) ? "launches" : slotEdits.busy ? "workflow" : null;
+      m.open(picker, kept ? "browser" : settings.section ?? (picker ? null : pending));
+      if (kept || settings.section) m.focusReq = null;
+      if (kept) refocus.current = kept;
     } else if (!settings.open && m.isOpen) m.closed();
-  }, [settings.open, full, picker, m, settings.section]);
+    limitedView.current = settings.open && !full;
+  }, [settings.open, full, picker, m, settings.section, savingModel, modelDirty, slotEdits.busy]);
 
   useLayoutEffect(() => {
     const id = refocus.current;
@@ -175,7 +204,7 @@ export function SettingsDialog() {
     jump.current = null;
     if (!selector) return;
     const root = box.querySelector<HTMLElement>(`#conf-panel-${m.tab}`);
-    const heading = compact ? dialog.current?.querySelector<HTMLElement>("#settings-section") : root?.querySelector<HTMLElement>(".conf-title");
+    const heading = compact ? dialog.current?.querySelector<HTMLElement>(m.tab === "overview" ? "#settings-h" : "#settings-section") : root?.querySelector<HTMLElement>(".conf-title");
     if (!root || !heading) return;
     const focusTarget = () => {
       const el = root.querySelector<HTMLElement>(selector);
@@ -355,10 +384,15 @@ export function SettingsDialog() {
   const scope = SCOPES[m.tab];
   const head = (
     <div className="conf-head">
+      {full && compact && !overview && (
+        <button className="pbtn quiet" type="button" id="settings-back" aria-label="Back to all settings" onClick={() => choose("overview")}>
+          <Icon name="chevron" />
+        </button>
+      )}
       <div>
-        <h2 id="settings-h">Settings</h2>
+        <h2 id="settings-h" tabIndex={-1}>Settings</h2>
         {full ? (
-          <p className="conf-path clip" id="settings-path" title={m.data?.path}>
+          <p className="conf-path clip" id="settings-path" hidden={overview} title={m.data?.path}>
             {scope ?? <>Shared board settings <span className="mono"><bdi dir="ltr">{m.data?.path}</bdi></span></>}
           </p>
         ) : null}
@@ -412,8 +446,10 @@ export function SettingsDialog() {
     const dirty = m.dirty();
     const tab = m.tab;
     const modified = m.modifiedSections(fields);
-    const showActions = !scope || dirty || m.busy || m.canSave();
+    const showActions = scope === undefined || dirty || m.busy || m.canSave();
     const pending = [...modified].map((sec) => sec === "launches" ? "Launch permissions" : sectionLabel(sec));
+    if (modelDirty) modified.add("launches");
+    if (slotEdits.dirty || roleEdits) modified.add("workflow");
     const status = m.status();
     body = (
       <FieldErrors.Provider value={painted.errors}>
@@ -451,12 +487,15 @@ export function SettingsDialog() {
             </div>
           ))}
         </div>
-        <div className="conf-main">
-          <SettingsNav tab={tab} counts={painted.counts} modified={modified} onSelect={(sec) => m.showSection(sec)} />
+        <div className={overview ? "conf-main is-home" : "conf-main"}>
+          <SettingsNav tab={tab} counts={painted.counts} modified={modified} onSelect={choose} />
           <div className="conf-panels" id="settings-panels" ref={panels} tabIndex={m.locked(tab) ? 0 : undefined}>
             {CONF_SECTIONS.map(([sec]) => (
               <section key={sec} className="conf-panel" id={`conf-panel-${sec}`} role="tabpanel" aria-labelledby={`conf-tab-${sec}`} hidden={sec !== tab}>
-                <h3 className={compact ? "sr" : "conf-title"} tabIndex={-1}>{PANEL_TITLES[sec]}</h3>
+                <h3 className={compact || sec === "overview" ? "sr" : "conf-title"} tabIndex={-1}>{PANEL_TITLES[sec]}</h3>
+                {sec === "overview" && (
+                  <SettingsHome m={m} compact={compact} counts={painted.counts} modified={modified} onChoose={choose} onJump={goTo} />
+                )}
                 {sec === "launches" ? (
                   <>
                     <p className="meta">Save each model separately. New choices apply on the next launch or question.</p>
@@ -481,7 +520,7 @@ export function SettingsDialog() {
                     else bodies.current.delete(sec);
                   }}
                 >
-                  {sec !== tab || sec === "workflow" || sec === "browser" || sec === "themes" ? null : m.draft ? (
+                  {sec === "overview" || sec !== tab || sec === "workflow" || sec === "browser" || sec === "themes" ? null : m.draft ? (
                     <Items m={m} items={sections.get(sec) ?? []} />
                   ) : (
                     <p className="meta">{m.data ? "This file can't be edited here." : "Loading settings..."}</p>
@@ -574,6 +613,7 @@ export function SettingsDialog() {
               focus={full || compact || settings.section === "themes" ? picker : (picker ?? "ticket")}
               opened={opens}
               askHeld={askHeld}
+              onEditState={onEditState}
               onAskSaving={() => m.askSaving()}
               onAskSaved={() => m.askSaved()}
               keep={open}
@@ -588,6 +628,7 @@ export function SettingsDialog() {
               opened={opens}
               reset={wfReset}
               keep={open}
+              onSlotState={onSlotState}
               onDirtyChange={onWfDirty}
               onBusyChange={onWfBusy}
             />,

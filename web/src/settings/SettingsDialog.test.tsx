@@ -314,7 +314,7 @@ describe("SettingsDialog TypeSafe section", () => {
 });
 
 describe("SettingsDialog modes", () => {
-  it("opens the full dialog on Launches with every section, loading the settings each time it opens", async () => {
+  it("opens the full dialog on Overview with every section, loading the settings each time it opens", async () => {
     const user = userEvent.setup();
     const { settings } = renderDialog();
     const dlg = await openDialog(user);
@@ -322,22 +322,29 @@ describe("SettingsDialog modes", () => {
     expect(dlg).toHaveAttribute("open");
     const tabs = within(dlg).getAllByRole("tab");
     expect(tabs.map((t) => t.textContent)).toEqual([
-      "Launches",
-      "Pools",
-      "Decisions",
-      "TypeSafe (Jev)",
-      "Board",
+      "Overview",
       "This browser",
       "Themes",
+      "Board",
       "Remote access",
-      "Flow queue",
+      "Launches",
       "Workflow",
+      "Flow queue",
+      "Pools",
       "Messages & nudges",
+      "Decisions",
+      "TypeSafe (Jev)",
       "Runtime",
       "Tools & upstreams",
       "All keys (JSON)",
     ]);
+    const overview = screen.getByRole("tab", { name: "Overview" });
+    expect(overview).toHaveAttribute("aria-selected", "true");
+    expect(overview).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Undo window 5 seconds" })).toBeVisible();
+    expect(screen.queryByLabelText("Launch permissions")).toBeNull();
     const launches = screen.getByRole("tab", { name: "Launches" });
+    await user.click(launches);
     expect(launches).toHaveAttribute("aria-selected", "true");
     expect(launches).toHaveFocus();
     expect(screen.getByText("Save each model separately. New choices apply on the next launch or question.")).toBeVisible();
@@ -350,6 +357,7 @@ describe("SettingsDialog modes", () => {
     expect(screen.getByRole("button", { name: "Open settings" })).toHaveFocus();
     await openDialog(user);
     await waitFor(() => expect(settings).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole("tab", { name: "Overview" })).toHaveFocus();
   });
 
   it("explains the selected permissions and saves them outside the model editors", async () => {
@@ -357,6 +365,7 @@ describe("SettingsDialog modes", () => {
     const { saveSettings } = renderDialog();
     await openDialog(user);
     await loaded();
+    await user.click(screen.getByRole("tab", { name: "Launches" }));
     const mode = screen.getByLabelText("Launch permissions");
     expect(mode).toHaveAccessibleDescription(/T3 chooses the permissions/);
     await user.selectOptions(mode, "full-access");
@@ -574,24 +583,24 @@ describe("SettingsDialog navigation", () => {
     await user.click(screen.getByRole("tab", { name: "Board" }));
     expect(screen.getByRole("tabpanel", { name: "Board" })).toBeVisible();
     expect(feed()).toHaveValue(200);
-    await user.keyboard("{ArrowDown}");
-    expect(screen.getByRole("tab", { name: "This browser" })).toHaveAttribute("aria-selected", "true");
-    await user.keyboard("{ArrowDown}");
+    await user.keyboard("{ArrowUp}");
     expect(screen.getByRole("tab", { name: "Themes" })).toHaveAttribute("aria-selected", "true");
-    await user.keyboard("{ArrowDown}");
+    await user.keyboard("{ArrowUp}");
+    expect(screen.getByRole("tab", { name: "This browser" })).toHaveFocus();
+    await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}");
     expect(screen.getByRole("tab", { name: "Remote access" })).toHaveFocus();
-    await user.keyboard("{ArrowDown}");
+    await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}");
     expect(screen.getByRole("tab", { name: "Flow queue" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tab", { name: "Flow queue" })).toHaveFocus();
     expect(screen.getByLabelText("Max open tickets")).toBeInTheDocument();
     await user.keyboard("{End}");
     expect(screen.getByRole("tab", { name: "All keys (JSON)" })).toHaveFocus();
     await user.keyboard("{ArrowDown}");
-    expect(screen.getByRole("tab", { name: "Launches" })).toHaveFocus();
+    expect(screen.getByRole("tab", { name: "Overview" })).toHaveFocus();
     await user.keyboard("{ArrowUp}");
     expect(screen.getByRole("tab", { name: "All keys (JSON)" })).toHaveAttribute("aria-selected", "true");
     await user.keyboard("{Home}");
-    expect(screen.getByRole("tab", { name: "Launches" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tab", { name: "Board" })).toHaveAttribute("tabindex", "-1");
   });
 

@@ -25,7 +25,8 @@ export function SettingsSearch({ input, fields, features, onPick }: Props) {
 
   function location(d: Destination): string {
     const label = sectionLabel(d.sec);
-    const parts = [label, d.group];
+    const scope = d.sec === "browser" ? "This browser only" : d.sec === "overview" ? undefined : "Shared";
+    const parts = [scope, d.sec === "browser" ? undefined : label, d.group];
     if (d.field && query.includes(".")) parts.push(d.field);
     return parts.filter((part) => part && part !== d.label).join(" / ") || "Settings section";
   }

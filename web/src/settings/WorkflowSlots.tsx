@@ -833,6 +833,7 @@ export function WorkflowSlots({
   keep = false,
   onDirtyChange,
   onBusyChange,
+  onSlotState,
 }: {
   active: boolean;
   opened?: number;
@@ -840,12 +841,18 @@ export function WorkflowSlots({
   keep?: boolean;
   onDirtyChange?: (dirty: boolean) => void;
   onBusyChange?: (busy: boolean) => void;
+  onSlotState?: (dirty: boolean, busy: boolean) => void;
 }) {
   const store = useBoardStore();
   const models = asModelsData(useBoard((b) => b.models.data));
   const [first] = useState(() => wfRestore(stashTake<WfStash>("workflow")));
   const st = useRef<WfState>(first);
   const [view, setView] = useState<WfState>(first);
+  const edited = Object.values(view.dirty).some(Boolean);
+  const writing = Object.values(view.busy).some(Boolean);
+  useEffect(() => {
+    onSlotState?.(edited, writing);
+  }, [edited, writing, onSlotState]);
   const dirtyParts = useRef({ tiers: false, roles: false });
   const inFlight = useRef(0);
   const reportDirty = useCallback(

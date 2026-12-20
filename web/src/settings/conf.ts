@@ -6,35 +6,31 @@ export type JsonObj = { [key in string]: Json };
 export type Path = readonly string[];
 
 export const CONF_GROUPS = [
+  { label: "", sections: [["overview", "Overview"]] },
   {
-    label: "Models & providers",
+    label: "Board & appearance",
     sections: [
-      ["launches", "Launches"],
-      ["pools", "Pools"],
-      ["decisions", "Decisions"],
-      ["typesafe", "TypeSafe (Jev)"],
-    ],
-  },
-  {
-    label: "Board & devices",
-    sections: [
-      ["board", "Board"],
       ["browser", "This browser"],
       ["themes", "Themes"],
+      ["board", "Board"],
       ["access", "Remote access"],
     ],
   },
   {
-    label: "Automation",
+    label: "Models & automation",
     sections: [
-      ["flow", "Flow queue"],
+      ["launches", "Launches"],
       ["workflow", "Workflow"],
+      ["flow", "Flow queue"],
+      ["pools", "Pools"],
       ["links", "Messages & nudges"],
     ],
   },
   {
     label: "Advanced",
     sections: [
+      ["decisions", "Decisions"],
+      ["typesafe", "TypeSafe (Jev)"],
       ["runtime", "Runtime"],
       ["upstreams", "Tools & upstreams"],
       ["json", "All keys (JSON)"],

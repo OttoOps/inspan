@@ -4,13 +4,14 @@ import { CONF_GROUPS, errorWords, SECTION_IDS, type Section } from "./conf";
 import { PANEL_TITLES } from "./search";
 import "./navigation.css";
 
-const ICONS: Record<Section, IconName> = {
-  launches: "launch",
+export const ICONS: Record<Section, IconName> = {
+  overview: "overview",
+  launches: "runs",
   pools: "routing",
   decisions: "gate",
   typesafe: "key",
-  board: "overview",
-  browser: "rail",
+  board: "settings",
+  browser: "themeSystem",
   themes: "palette",
   access: "shield",
   flow: "queue",
@@ -45,20 +46,19 @@ export function SettingsNav({ tab, counts, modified, onSelect }: Props) {
   return (
     <div className="conf-nav">
       <select id="settings-section" aria-label="Settings section" value={tab} onChange={(e) => onSelect(e.target.value as Section)}>
-        {CONF_GROUPS.map((group) => (
-          <optgroup key={group.label} label={group.label}>
-            {group.sections.map(([sec]) => (
-              <option key={sec} value={sec}>
-                {flag(sec) ? `${PANEL_TITLES[sec]} (${flag(sec)})` : PANEL_TITLES[sec]}
-              </option>
-            ))}
-          </optgroup>
-        ))}
+        {CONF_GROUPS.map((group) => {
+          const choices = group.sections.map(([sec]) => (
+            <option key={sec} value={sec}>
+              {flag(sec) ? `${PANEL_TITLES[sec]} (${flag(sec)})` : PANEL_TITLES[sec]}
+            </option>
+          ));
+          return group.label ? <optgroup key={group.label} label={group.label}>{choices}</optgroup> : choices;
+        })}
       </select>
       <div ref={list} className="conf-tabs" id="settings-tabs" role="tablist" aria-label="Settings sections" aria-orientation="vertical" onKeyDown={onKey}>
         {CONF_GROUPS.map((group) => (
           <Fragment key={group.label}>
-            <div className="conf-category" aria-hidden="true">{group.label}</div>
+            {group.label && <div className="conf-category" aria-hidden="true">{group.label}</div>}
             {group.sections.map(([sec, label]) => (
               <button
                 key={sec}
