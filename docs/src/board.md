@@ -1804,7 +1804,8 @@ use Focus or Maximize on Needs you.
   of `Merged` or `Started`, which a screen reader still reads. Narrower
   still, the rest of the reference, such as the repository name or Jira
   project key, gives way before the number, as in `widg…#81`, and a number
-  of up to seven digits stays whole from 881 px up. A milestone leaves its row
+  of up to seven digits stays whole with a suffix such as ` (2)` from 881 px
+  up. A milestone leaves its row
   when its change leaves the hour, and the next one takes its place. While
   the rows hold still, a held row keeps its milestone and your focus on its
   link as long as the change is still that row's, and its `+N` follows the

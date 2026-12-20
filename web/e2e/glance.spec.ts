@@ -1695,7 +1695,7 @@ for (const theme of ["dark", "light"] as const) {
         const link = exports.getByRole("link", { name: "PR acme/widgets#81 on GitHub" });
         expect(await inCell(link, exports), `${theme} ${width} link`).toBe(true);
         const full = width >= 1440;
-        expect(await milestoneForm(exports), `${theme} ${width} form`).toEqual({ mark: !full, word: full, num: true, repo: full || width >= 1000 });
+        expect(await milestoneForm(exports), `${theme} ${width} form`).toEqual({ mark: !full, word: full, num: true, repo: true });
         await expect(exports.locator(".ini-g-mk")).toHaveText("Merged");
         for (const el of [exports.locator(".ini-g-mk"), mile(page, "run-1").locator(".ini-g-mk"), link, mile(page, "run-1").locator(".ini-g-mt")]) {
           expect(await contrast(el), `${theme} ${width}`).toBeGreaterThanOrEqual(4.5);
@@ -1714,16 +1714,17 @@ test("a milestone takes its room from the name, so the constraint keeps an ask, 
   const tree = [...efforts().tree, checks];
   const rollups = [...efforts().rollups, { id: "track:checks", name: "Checks", kind: "track", done: 0, total: null, threads: ["th-82"] }];
   const cards = [...milestoneCards(), ask(1), ask(38)];
-  const jira = { ...started(82, 20), tickets: [{ thread: "th-82", missing: false, label: "PLATFORM-1234", issue: null, part: null, initiative: null, done: false }] };
+  const jira = { ...started(82, 20), tickets: [{ thread: "th-82", missing: false, label: "PLATFORM-1234567 (2)", issue: null, part: null, initiative: null, done: false }] };
   const gitlab = { ...started(13, 2), id: "start:th-13:again", tickets: [{ thread: "th-13", missing: false, label: "https://gitlab.example.test:8443/team/widgets/-/issues/13 (2)", issue: "acme/widgets#13", part: null, initiative: null, done: false }] };
   const busy = hour([gitlab, merged(1234567, 5, ["th-60"]), merged(88, 10, ["th-50"]), jira, ...(milestoneHour().events as Moved[])]);
   await openEfforts(page, cards, { width: 1600, height: 800, state: effortBoard(cards, tree, busy), flow: effortFlow(rollups) });
   const sync = effort(page, "run-1");
   await expect(sync.locator(".ini-g-launch")).toHaveText("2 ready · execution slots full");
   await expect(sync.locator(".ini-ask")).toHaveText("widgets#13 decision");
-  for (let width = 890; width <= 1320; width += 10) {
+  for (let width = 890; width <= 1340; width += 10) {
     await slot(page, "initiatives", width);
     await keepsRoom(page, `${width}`);
+    expect((await milestoneForm(mile(page, "track:checks"))).num, `${width} a seven-digit number and its suffix shown`).toBe(true);
   }
   for (const width of [1300, 1240, 1200, 1160]) {
     await slot(page, "initiatives", width);
@@ -1733,12 +1734,15 @@ test("a milestone takes its room from the name, so the constraint keeps an ask, 
     expect((await milestoneForm(mile(page, "run-1"))).num, `${width} milestone shown`).toBe(true);
   }
   await expect(mile(page, "milestone:1.4").locator(".ini-g-num")).toHaveText("#1234567");
-  await expect(mile(page, "track:checks").locator(".ini-g-num")).toHaveText("-1234");
+  await expect(mile(page, "track:checks").locator(".ini-g-num")).toHaveText("-1234567 (2)");
   await expect(mile(page, "run-1").locator(".ini-g-num")).toHaveText("/13 (2)");
   for (const width of [1100, 1000, 900, 883]) {
     await slot(page, "initiatives", width);
     await fits(page, "initiatives");
-    if (width === 883) expect(await ini(page).evaluate((el) => el.clientWidth), "the narrowest width that shows milestones").toBe(881);
+    if (width === 883) {
+      expect(await ini(page).evaluate((el) => el.clientWidth), "the narrowest width that shows milestones").toBe(881);
+      expect((await milestoneForm(mile(page, "milestone:1.4"))).repo, "the repository gives way before the number").toBe(false);
+    }
     for (const id of ["run-1", "run-2", "epic:acme/widgets#40", "milestone:1.4", "track:billing", "track:checks"]) {
       expect((await milestoneForm(mile(page, id))).num, `${width} ${id} milestone shown`).toBe(true);
     }
