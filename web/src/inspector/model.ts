@@ -9,7 +9,7 @@ import { changeNum, forgeLabel, gitlabIssueUrl, onForge } from "../forge";
 import { wakeAt } from "../panes/attention";
 import { initRows, investigations, snoozedOf, type InitRow, type Investigation, type Kept } from "../panes/initiatives";
 import type { InspectTarget } from "../panes/inspect";
-import { issueLayout, markOf, prChip, stateWord, ticketPill, WORDS, type IssueGroup, type PrChip, type RowDeco } from "../panes/issues";
+import { issueLayout, markOf, noteBy, noteOf as noteText, prChip, stateWord, ticketPill, WORDS, type IssueGroup, type PrChip, type RowDeco } from "../panes/issues";
 import type { MarkState } from "../panes/Mark";
 import { findNew } from "../panes/newIssues";
 import { FAIL_KINDS, knownCardWord, parseAsk, refKey, safeUrl, shortRef, type Ask, type FlowIndex } from "../panes/needs";
@@ -765,7 +765,7 @@ export function zoomTickets(g: TicketGroup, c: Ctx): ZoomItem[] {
   });
 }
 
-const partOf = (r: PrRow) => r.w?.step?.n ?? Number(/\bPR (\d+)\/\d+\b/.exec(r.w?.label ?? "")?.[1] ?? 0);
+const partOf = (r: PrRow) => (r.w ?? r.t).step?.n ?? Number(/\bPR (\d+)\/\d+\b/.exec(r.w?.label ?? "")?.[1] ?? 0);
 
 export function zoomPrs(g: TicketGroup, c: Ctx): PrRow[] {
   const at = new Map(g.rows.map((r, i) => [r.t.thread, i] as const));
@@ -780,10 +780,9 @@ export function zoomPrs(g: TicketGroup, c: Ctx): PrRow[] {
 }
 
 export function prPart(r: PrRow): string {
-  if (!r.w) return "";
   const n = partOf(r);
-  const m = /\bPR \d+\/(\d+)\b/.exec(r.w.label ?? "");
-  const of = r.w.step?.of || r.of || (m ? Number(m[1]) : 0);
+  const m = /\bPR \d+\/(\d+)\b/.exec(r.w?.label ?? "");
+  const of = (r.w ?? r.t).step?.of || r.of || (m ? Number(m[1]) : 0);
   return n ? `PR ${n}/${Math.max(of, n)}` : "";
 }
 
@@ -894,15 +893,17 @@ export function initInvestigations(g: TicketGroup, c: Ctx, graphStale: boolean):
 }
 
 export function stepOf(t: Ticket): string {
-  const part = partTag(t, null);
+  const part = partTag(t, null) || (t.step?.n ? `PR ${t.step.n}/${Math.max(t.step.of || 0, t.step.n)}` : "");
   if (part) return part;
   const r = routeOf(t);
   return r ? `Step ${r.step}/${r.of}` : "";
 }
 
 export function noteOf(t: Ticket): { word: string; head: string; iso: string | null; at: string | null } | null {
-  const last = t.last as Last | null | undefined;
-  const head = (last?.head ?? "").split("\n").find((l) => l.trim())?.trim() ?? "";
+  const last = (t.latest ?? t.last) as Last | null | undefined;
+  const head = last ? noteText(t).trim() : "";
   if (!last || !head) return null;
-  return { word: LAST_WORD[last.kind ?? ""] ?? "Latest message", head, iso: last.iso ?? null, at: last.at ?? null };
+  const word = LAST_WORD[last.kind ?? ""] ?? "Latest message";
+  const by = noteBy(t);
+  return { word: by ? `${word} from ${by}` : word, head, iso: last.iso ?? null, at: last.at ?? null };
 }

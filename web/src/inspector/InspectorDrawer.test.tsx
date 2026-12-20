@@ -251,9 +251,10 @@ describe("Inspector drawer", () => {
         ticket(12, {
           status: "running",
           workers: [worker("w-12", { status: "running", label: "widgets#12 PR 1/2 build", pr: pr(81) })],
-          last: { kind: "note", head: "Opened PR #81 for review\nChecks are running.", iso: minsAgo(4), at: "10:26" },
+          last: { kind: "note", head: "Split into two PRs", iso: minsAgo(30), at: "10:00" },
+          latest: { kind: "note", head: "Opened PR #81 for review", iso: minsAgo(4), at: "10:26", role: "worker", label: "widgets#12 PR 1/2 build", thread: "w-12" },
         }),
-        ticket(13, { status: "idle", lastProgressAt: minsAgo(20) }),
+        ticket(13, { status: "idle", lastProgressAt: minsAgo(20), step: { n: 2, of: 3 } }),
       ];
       const cards = [
         card({ id: "c1", ticket: "th-12", label: "widgets#12", text: "Merge #81 at d4db97c?" }),
@@ -277,13 +278,16 @@ describe("Inspector drawer", () => {
       expect(items[1]).toHaveTextContent(/Snoozed, wakes in 1h 0m, at \S+ · ready when after the release/);
       expect(items[2]).toHaveTextContent(/Snoozed, wakes in 2h/);
       expect(within(items[2] as HTMLElement).getByRole("button", { name: "Go to card s2 widgets#13 in Needs you" })).toBeInTheDocument();
+      expect(within(items[0] as HTMLElement).getByRole("button", { name: /^Full message/ })).toBeInTheDocument();
+      expect(within(items[2] as HTMLElement).queryByRole("button", { name: /^Full message/ })).toBeNull();
       expect(within(d).getByRole("button", { name: "Go to Needs you, 1 card" })).toHaveTextContent("Needs you 1");
 
       const tix = within(d).getByRole("region", { name: /Open tickets/ });
       const first = within(tix).getByRole("button", { name: /widgets#12/ }).closest("li") as HTMLElement;
       expect(first).toHaveTextContent("PR 1/2");
-      expect(first.querySelector(".insp-znote")).toHaveTextContent("Latest note: Opened PR #81 for review · 4m");
-      expect(first.querySelector(".insp-znote")).not.toHaveTextContent("Checks are running.");
+      expect(first.querySelector(".insp-znote")).toHaveTextContent("Latest note from PR 1/2 build: Opened PR #81 for review · 4m");
+      expect(first.querySelector(".insp-znote")).not.toHaveTextContent("Split into two PRs");
+      expect(within(tix).getByRole("button", { name: /widgets#13/ }).closest("li")).toHaveTextContent("PR 2/3");
 
       await user.click(within(items[2] as HTMLElement).getByRole("button", { name: "Inspect widgets#13" }));
       expect(within(drawer()).getByRole("heading", { level: 2 })).toHaveTextContent("Ticket 13");
@@ -323,6 +327,8 @@ describe("Inspector drawer", () => {
       await user.click(screen.getByRole("button", { name: "Inspect Initiative run-1" }));
       const keys = () => [...within(drawer()).getByRole("region", { name: /Open tickets/ }).querySelectorAll<HTMLElement>("li")].map((li) => li.querySelector(".insp-zk")?.textContent);
       expect(keys()).toEqual(["widgets#12", "widgets#15", "widgets#13"]);
+      const held = within(within(drawer()).getByRole("region", { name: /Open tickets/ })).getByRole("button", { name: /widgets#15/ });
+      held.focus();
       await emit(boardState({ flow: true, tree: [...tree], rev: 2 }));
       const tix = within(drawer()).getByRole("region", { name: /Open tickets/ });
       const rows = [...tix.querySelectorAll<HTMLElement>("li")];
@@ -330,12 +336,47 @@ describe("Inspector drawer", () => {
       expect(rows[1]).toHaveAttribute("data-gone", "");
       expect(rows[1]).toHaveTextContent("widgets#15 left the board.");
       const left = within(rows[1] as HTMLElement).getByRole("button", { name: /widgets#15/ });
+      expect(left).toBe(held);
+      expect(left).toHaveFocus();
       expect(left).toHaveAttribute("aria-disabled", "true");
       await user.click(left);
       expect(within(drawer()).getByRole("heading", { level: 2 })).toHaveTextContent("Initiative run-1");
       expect(announced()).toContain("widgets#15 left the board.");
       await user.click(within(rows[2] as HTMLElement).getByRole("button", { name: /widgets#13/ }));
       expect(within(drawer()).getByRole("heading", { level: 2 })).toHaveTextContent("Ticket 13");
+    });
+
+    it("keeps a PR row with the ticket that reported it when that ticket leaves and another still reports the PR", async () => {
+      const t12 = ticket(12, { status: "running", pr: pr(81) });
+      const t15 = ticket(15, { status: "running", pr: pr(81) });
+      const tree = [t12, t15];
+      const f = flowWith([rollup("run-1")], [node(12, "run-1"), node(15, "run-1")]);
+      const { user, emit } = await mount({ flow: true, tree }, { flow: f });
+      await user.click(screen.getByRole("button", { name: "Inspect Initiative run-1" }));
+      const rows = () => [...within(drawer()).getByRole("region", { name: /PR chain/ }).querySelectorAll<HTMLElement>("li")];
+      expect(rows()).toHaveLength(1);
+      const [first] = rows() as [HTMLElement];
+      const by = first.textContent?.includes("widgets#12") ? 12 : 15;
+      await emit(boardState({ flow: true, tree: [by === 12 ? t15 : t12], rev: 2 }));
+      const [gone, live] = rows() as [HTMLElement, HTMLElement];
+      expect(gone).toHaveAttribute("data-gone", "");
+      expect(live).not.toHaveAttribute("data-gone");
+      await user.click(gone.querySelector("button.insp-zgo") as HTMLElement);
+      expect(within(drawer()).getByRole("heading", { level: 2 })).toHaveTextContent("Initiative run-1");
+      expect(live).toHaveTextContent(`widgets#${by === 12 ? 15 : 12}`);
+    });
+
+    it("keeps the board-wide Needs you button working after the inspected initiative leaves", async () => {
+      const other = ticket(20, { status: "running" });
+      const tree = [ticket(12, { status: "running" }), other];
+      const cards = [card({ id: "c9", ticket: "th-20", label: "widgets#20", text: "Merge #90?" })];
+      const f = flowWith([rollup("run-1")], [node(12, "run-1")]);
+      const { user, emit } = await mount({ flow: true, tree, cards }, { flow: f });
+      await user.click(screen.getByRole("button", { name: "Inspect Initiative run-1" }));
+      await emit(boardState({ flow: true, tree: [other], cards, rev: 2 }));
+      expect(drawer()).toHaveAttribute("data-gone");
+      await user.click(within(drawer()).getByRole("button", { name: "Go to Needs you, 1 card" }));
+      expect(goToCard).toHaveBeenCalledWith(null);
     });
 
     it("names each ticket and pull request by its exact repository when two repos share an issue number", async () => {
