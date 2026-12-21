@@ -86,6 +86,32 @@ number, layout, board, order, exposure time, verbatim answers, scores
 and any help given. Report passes and attempts by layout and board
 separately from the automated checks.
 
+## Changes across visits
+
+Run the original first-screen checks alongside the live-update cases.
+
+```sh
+npm --prefix web run e2e -- glance-first-screen.spec.ts glance-visit.spec.ts
+```
+
+The [visit cases](../../../web/e2e/glance-visit.spec.ts) exercise the
+built board on phone and desktop. A merge can arrive while the dependency
+is still open. The dependency can then close while the project waits.
+A running worker can also share a project with blocked work. Check the
+worker list and both dependency links to distinguish those states.
+The [summary tests](../../../web/src/panes/glanceBrief.test.ts) cover
+long titles, ambiguous names and requests whose conditions matter.
+
+For a five-second comparison, assign each unfamiliar reader to one
+build and one unseen workload. Balance assignments within each device
+size. Use the same board, time, history and unscaled viewport in both
+builds. Hide the screen after five seconds. Ask about running work, a
+blocker and its cause, the next request and its target, and the latest
+change. Score each answer against the recorded data before disclosing
+the build. Keep partial or interrupted exposures, repeat readers and
+informal design feedback separate. No independent recall rate has been
+established. Word counts and browser checks describe the presentation.
+
 ## Fixtures
 
 Every screenshot and check here uses synthetic data with made-up `acme/*`

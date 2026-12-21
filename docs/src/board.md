@@ -1647,19 +1647,24 @@ If you hid it, choose **Menu** > **Edit layout**, turn on **Initiatives**
 and press **Done**. Finish editing and restore any maximized pane to
 see the overview.
 
-- Read the headline for the state of the work in view. The worker
-  count just below it covers the whole board. A project can have a
-  blocked task and a worker running on something else. A waiting ticket
-  can still hold an execution slot.
-- **Last hour** counts recorded merges and ticket starts. It shows the
-  most recent change and its age. Open it for the timeline and source
-  links. A merge can have a title, a linked ticket or just a pull request
-  reference. A merge alone never means that dependent work has resumed.
+- Read the headline for the state of the work in view. A project can
+  have a blocked task and a worker running on something else. Glance
+  highlights the cause next to the blocked project. Open that row to
+  see the work and its dependencies.
+- The worker count covers the whole board. On busy boards, **Running**
+  names the projects if they fit and account for every running worker.
+  Select it to see the workers. A ticket can be active without a worker.
+  A waiting ticket can still hold an execution slot.
+- **Last hour** counts recorded merges and ticket starts. A busy board
+  can show just the latest event and its age. Open that event for the
+  timeline and source links. A merge can have a title, a linked ticket
+  or just a pull request reference. A merge alone never means that
+  dependent work has resumed.
 - **Current work** includes initiatives with open tickets or queued work.
   **All groups** adds unstarted and completed initiatives and one group
   for standalone work. Glance starts on All groups if only those groups
-  remain. Look above the chart for running standalone work and below it
-  for a count of blockers outside Current work.
+  remain. Glance also flags running standalone work and blockers
+  outside Current work.
 - Each project counts once. Follow the lines to the status labels. An
   arrow means moving, a stop means blocked, an exclamation mark means
   stalled, a circle means a request, two bars mean waiting and a check
@@ -1667,8 +1672,7 @@ see the overview.
   groups are in view. The labels always give the counts. Select a status
   to see its projects. Select it again or use **Clear status filter** to
   return. **See all** expands a short list.
-- A line pulses briefly when the board reports running work. **Running**
-  on a blocked project names the work that can still proceed. The text
+- A line pulses briefly when the board reports running work. The text
   stays visible with reduced motion. If all Glance knows is how long a
   ticket has gone without progress, it says the cause is unknown.
   Known waits include PR checks and snoozes with wake times.
@@ -1679,13 +1683,17 @@ see the overview.
   fraction is known and there's room. Glance shows **Completed** once
   the flow confirms completion. All counted issues can be done while
   a launch still waits.
-- **Waiting for you** shows the request, its target and age. One group
-  can have several requests. The list includes requests outside Current
-  work until you pick a status, which limits it to the selected groups.
-  Select a request to review the options in **Needs you**. Use **Full
-  message** there to check the original wording. Opening a request sends
-  nothing. Back returns to the same request if it's still available.
-  When nothing is due, snoozed requests stay separate.
+- **For you** shows the first request, its target and how many are due.
+  A single project can have several requests. On busy boards, scroll
+  down for more or use **See all** to expand a longer list. The count
+  includes requests outside Current work until you pick a status, which
+  limits it to the selected groups.
+- If a request accepts either a screenshot or a written answer, the
+  preview may show just the written option. Open the request in **Needs
+  you** to review the options and age. Use **Full message** there to
+  check the original wording. Opening a request sends nothing. Back
+  returns to the same request if it's still available. When nothing
+  is due, snoozed requests stay separate.
 - **Since your last visit** or **Since** followed by a time highlights
   changes to projects the browser saw on both visits. Expand it to see
   the previous and current states. Select a change to inspect the project.
@@ -1702,7 +1710,7 @@ see the overview.
 - Search and board filters narrow the work and the changes in Last hour.
   A matching initiative keeps its tickets, workers and blockers even
   when the filter hides a request. Glance says how many requests are
-  hidden. The heading still counts workers board-wide.
+  hidden. The overview still counts workers board-wide.
 - The **workers running** and **open tickets** links below the rows cover
   all matching groups, including Standalone. Open tickets include launches
   waiting to join and epic watchers. A ticket with two running workers
