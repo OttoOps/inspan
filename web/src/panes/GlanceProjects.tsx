@@ -64,14 +64,15 @@ function WorkRow({ slot: { x, gone }, names, onInspect }: Pick<ProjectsProps, "n
 
 export function GlanceProjects(props: ProjectsProps) {
   const { bands, phone, names, affected, onSelect, onInspect, selected, hasRequests } = props;
-  const priority = ({ x }: Kept<GlanceRow>) => x.stall ? 0 : x.motion ? 1 : affected.has(x.id) ? 2 : 3;
+  const priority = ({ x }: Kept<GlanceRow>) => x.stall ? 0 : x.motion ? 1 : affected.has(x.id) ? 2 : x.delay ? 3 : 4;
   const [expanded, expand] = useState<GlanceState | null>(null);
   const count = (state: GlanceState) => bands.find(b => b.state === state)?.items.length ?? 0;
   const stuck = count("blocked") + count("stalled");
   const changedBlock = bands.some(b => b.state === "blocked" && b.items.some(s => affected.has(s.x.id)));
-  const stuckLimit = phone && hasRequests ? (count("stalled") || changedBlock ? 2 : 1) : 4;
+  const stuckLimit = !phone ? 4 : !hasRequests || count("stalled") || changedBlock ? 2 : 1;
   const parallel = bands.find(b => b.state === "needs")?.items.find(s => s.x.motion && !s.x.stall);
-  const dense = bands.reduce((sum, b) => sum + b.count, 0) > 16;
+  const size = bands.reduce((sum, b) => sum + b.count, 0);
+  const dense = size > 16;
   const waits: Kept<GlanceRow>[] = [];
   const rows = bands.map(({ items, state }, index) => {
     const blocked = state === "blocked";
@@ -89,7 +90,8 @@ export function GlanceProjects(props: ProjectsProps) {
       return state !== "waiting";
     });
     const total = issue ? stuck : candidates.length;
-    const limit = issue ? stuckLimit : state === "moving" ? (dense ? 1 : 3) : hasRequests ? 1 : 3;
+    const simple = hasRequests || (phone && size > 5 && stuck > 0);
+    const limit = issue ? stuckLimit : state === "moving" ? (dense ? 1 : 3) : simple ? 1 : 3;
     const open = expanded === key;
     const control = !selected && total > limit && (state !== "stalled" || !count("blocked"));
     const quota = blocked && count("stalled") ? limit - 1 : state === "stalled" ? Math.max(1, limit - count("blocked")) : limit;

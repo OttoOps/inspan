@@ -10,7 +10,7 @@ import { glanceState, type GlanceScope, type GlanceState, type glancePortfolio, 
 import { GlanceChanges } from "./GlanceChanges";
 import { arrivedSince, useGlanceVisit } from "./glanceVisit";
 import { GlanceProjects, Progress } from "./GlanceProjects";
-import { downstream, headline, projectNames } from "./glanceBrief";
+import { downstream, headline, projectNames, taskTitle } from "./glanceBrief";
 import { LastHour } from "./GlanceMovement";
 import { type GlanceRow, unread } from "./initiatives";
 import type { Moved } from "./movement";
@@ -49,8 +49,9 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
   const all = included.items;
   const outside = scope === "current" ? lists.all.items.filter(({ x, gone }) => !gone && !x.current && glanceState(x) === "blocked").length : 0;
   const clearance = [
-    outside ? `${outside} blocked outside Current work · See All groups` : !counts.some(c => c.state === "blocked") && (filter.on ? "No blocks in filtered work" : "No blocks"),
+    !outside && !counts.some(c => c.state === "blocked") && (filter.on ? "No blocks in filtered work" : "No blocks"),
     !d.attention.due.length && !d.attention.pending.length && "Nothing due",
+    !filter.on && !d.attention.due.length && d.attention.waits.length > 0 && `${d.attention.waits.length} snoozed`,
   ].filter(Boolean).join(" · ");
   const rows = counts.find(c => c.state === selected)?.items ?? all;
   const asks = useMemo(() => keepCausesTogether(sortCards(d.attention.due, fx, board.tree), board.causes).filter(filter.card), [d, fx, board, filter]);
@@ -99,9 +100,12 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
   const affected = downstream(all, fx, new Set(related));
   const lead = headline(all, scope === "current", uncertain, asks.length);
   const running = all.filter(s => !s.gone && s.x.workers.length);
+  const other = !selected && scope === "current" && !uncertain && !filter.on && !changes
+    ? lists.all.items.find(s => !s.gone && !s.x.current && s.x.motion)?.x
+    : null;
   const only = running.length === 1 && running[0]!.x.workers.length === active ? names.get(running[0]!.key) : null;
   const calm = !uncertain && !filter.on && !changes && !selected && !d.attention.due.length && !d.attention.pending.length &&
-    !outside && active != null && counts.every(b => b.state === "done" || b.state === "moving") &&
+    !other && !outside && !d.attention.waits.length && active != null && counts.every(b => b.state === "done" || b.state === "moving") &&
     (active === 0 || counts.some(b => b.state === "moving"));
   const quiet = calm && active === 0 && counts.every(b => b.state === "done");
   const workName = (row: GlanceRow) => names.get(row.id) ?? row.name;
@@ -131,7 +135,14 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
   });
   const requests = cards.length ? (
     <section className="pg-requests" ref={requestsList}>
-      <h3>Waiting for you <span>{cards.filter(c => byKey.has(cardKey(c))).length} due {selected ? "in selection" : filter.on ? "in view" : "board-wide"}</span></h3>
+      <header className="pg-request-heading">
+        <h3>Waiting for you <span>{cards.filter(c => byKey.has(cardKey(c))).length} due {selected ? "in selection" : filter.on ? "in view" : "board-wide"}</span></h3>
+        {!selected && cards.length > 3 ? (
+          <button type="button" className="pg-link" aria-expanded={more} onClick={() => expand(!more)}>
+            {more ? "Show fewer" : "See all"}<span className="sr">{more ? " requests" : ` ${cards.length} requests`}</span>
+          </button>
+        ) : null}
+      </header>
       {(more || selected || revealRestored ? cards : cards.slice(0, 3)).map(c => {
         const key = cardKey(c);
         const fresh = byKey.get(key);
@@ -154,7 +165,6 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
           </div>
         );
       })}
-      {!selected && cards.length > 3 ? <button type="button" className="pg-link" onClick={() => expand(!more)}>{more ? "Show fewer requests" : `See all ${cards.length} requests`}</button> : null}
     </section>
   ) : null;
   return (
@@ -185,7 +195,13 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
           {d.attention.pending.length ? <button type="button" onClick={() => onDetails("needs")}>{d.attention.pending.length} pending · Review replies</button> : null}
         </div>
       ) : null}
-      {!uncertain && !changes && !selected && !outside && clearance ? <p className="pg-clear">{clearance}</p> : null}
+      {!uncertain && !changes && !selected && clearance ? <p className="pg-clear">{clearance}</p> : null}
+      {other ? (
+        <button type="button" className="pg-elsewhere" onClick={e => onInspect(other.id, e.currentTarget)}>
+          <span><b>{workName(other)}</b> · Running · {taskTitle(other.motion)}</span>
+          <Icon name="chevron" small />
+        </button>
+      ) : null}
       {!all.length ? <p className="pg-clear">{filter.on ? "No matching initiatives" : uncertain ? "Progress unconfirmed" : "No current initiatives"}</p> : null}
       <div className="pg-columns">
         {counts.length ? (
@@ -209,7 +225,11 @@ export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, r
         {requests}
       </div>
       {selected ? <button type="button" className="pg-link" onClick={() => reset(scope)}>Clear status filter</button> : null}
-      {outside && !uncertain && !changes && !selected ? <p className="pg-clear">{clearance}</p> : null}
+      {outside && !uncertain && !changes && !selected ? (
+        <button type="button" className="pg-link" onClick={() => reset("all")}>
+          {outside} blocked outside Current work · Show all <Icon name="chevron" small />
+        </button>
+      ) : null}
       <div className="pg-scopes">
         <div role="group" aria-label="Work included">
           <button type="button" title="Initiatives with open tickets or queued work" {...control("current")} aria-pressed={scope === "current"}>Current work <b>{lists.current.count}</b></button>
