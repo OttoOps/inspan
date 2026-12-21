@@ -2132,6 +2132,25 @@ async fn a_blackwell_gpu_installs_nvfp4_and_an_override_swaps_in_ud_q4_k_xl() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn a_quant_swap_keeps_the_old_weights_while_a_launch_holds_the_worker_lease() {
+    let f = Fixture::quanted(Config::default()).await;
+    on_blackwell(&f);
+    assert_eq!(f.install("duo").await.stage, JobStage::Done);
+    let old = f.model(&f.nvfp4, "duo-nvfp4");
+    let lease = std::fs::File::open(f.root().join(".worker.inspan-lock")).unwrap();
+    lease.lock().unwrap();
+
+    assert_eq!(f.install_quant("duo", Some(UD_Q4_K_XL)).await.stage, JobStage::Done);
+    assert_eq!(f.manager.installed().unwrap().weights, sha(&f.duo_ud));
+    assert_eq!(std::fs::read(&old).unwrap(), f.nvfp4);
+
+    drop(lease);
+    f.manager.remove_all().await.unwrap();
+    assert!(!old.exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn every_other_host_picks_ud_q4_k_xl_and_nvfp4_is_refused_before_any_download() {
     struct Host {
         what: &'static str,
