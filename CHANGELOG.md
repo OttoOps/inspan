@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.127.0](https://github.com/OttoOps/inspan/compare/v0.126.0...v0.127.0) - 2026-12-21
+
+### Added
+
+- explain Glance workers, waits and movement
+- put action first in Glance decisions
+
+### Fixed
+
+- show every snoozed wait in Glance
+- wrap Glance requests beneath the arrow
+- fit Glance requests on narrow phones
+- keep Glance decisions tied to evidence
+- guard Glance quotes and clipped replies
+
 ## [0.126.0](https://github.com/OttoOps/inspan/compare/v0.125.1...v0.126.0) - 2026-12-21
 
 ### Added
