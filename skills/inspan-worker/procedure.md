@@ -36,7 +36,7 @@ body. Your PR's own steps (opened, updated, ready to merge) go through
 orchestrator what it still has to see. The kinds this procedure sends with
 `wf.send`: `note` (routine progress that needs nothing from the
 orchestrator: built, review started, checks green, a skipped slot), `event`
-(work with its own issue, step 5), `gate` (review findings and step 7),
+(watch recovery or work with its own issue, step 5), `gate` (review findings and step 7),
 `blocker` (a stop: wrong checkout, wrong identity; it leads with `ask`, below),
 and `handoff` (step 6).
 
@@ -48,8 +48,9 @@ and `handoff` (step 6).
   by its full URL across pages. Save its `watching` value for step 3 item 6.
   Even with a live watch, read the current head, state, checks, conflicts,
   comments and review threads and handle missed events under step 4.
-  On GitHub use `pull_request_read` with checks, comments and threads,
-  following the cursors, or the equivalent forge reads. On GitLab use
+  On GitHub call T3's `pull_request_read` directly in this thread with
+  checks, comments and threads. Follow the cursors or use equivalent
+  forge reads. On GitLab use
   `glab mr view <iid> --output json`: its `state`, `sha`,
   `detailed_merge_status` (`conflict` is a conflict) and the MR's pipeline,
   which is its `head_pipeline` unless that pipeline's `ref` is a merge
@@ -342,8 +343,9 @@ the App's PR authorship and review requirements in place.
    prevents App-routed `gh pr create` on a routed repository, stop before
    creating the PR and send a `blocker` to the orchestrator rather than
    falling back to `pull_request_create` or a personal login. After
-   `gh pr create` and the link in item 3, confirm the forge recorded the configured App bot as the
-   PR's author (`gh pr view <number> --json author`); if it did not, do not
+   `gh pr create` and the link in item 3, confirm the forge recorded the
+   configured App bot as the PR's author (`gh pr view <number> --json author`).
+   If it did not, do not
    continue toward merge - stop and report the mismatch as a `blocker`
    below. On non-routed GitHub repositories (no `githubApp` configured or
    confirmed outside the installation, where an installed `gh` shim stops
@@ -398,13 +400,18 @@ the App's PR authorship and review requirements in place.
    as the worker. Finish all reports, including any `updated`, `ready` or
    gate, first. Keep a live watch. If missing, call `watch_pull_request`
    last with the exact URL and `until: "merged"`. Require `watching: true`
-   for that PR and end the turn.
-   If unavailable, refused or unconfirmed, state the URL, head, failure and
-   need for manual checks until you can resume and restore the watch.
-   Tell the orchestrator before yielding if the tool is missing. If the
-   last call fails, put that warning in the final reply and relay it on
-   the next wake. When T3 refuses the watch for a GitLab MR, keep checking
-   the pipeline, conflicts and new comments on each link nudge.
+   for that PR and end the turn. Handle two outcomes immediately:
+   - When registration reports `checksState: "passing"` or `"failing"`
+     that you haven't handled, treat the result as a step 4 wake now.
+     Follow `next`. Recheck the live head, checks and reviews before
+     sending `ready`. T3 won't wake you for checks that already passed.
+     Keep the confirmed watch.
+   - When the watch is unavailable, refused or unconfirmed on an open PR,
+     send the orchestrator
+     `await wf.send({ kind: "event", wake: true, body: "Watch unconfirmed for <URL> at <sha> (<reason>). Check manually and wake me to restore the watch." })`
+     before yielding. Keep any open gate. State the gap in the final reply
+     too. When T3 refuses the watch for a GitLab MR, check the pipeline,
+     conflicts and new comments on each link nudge.
 
 The watcher wakes you on failed checks, passed checks, comments, reviews
 and conflicts. A merge wake does not authorize handoff. Wait for inspan

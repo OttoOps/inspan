@@ -79,8 +79,9 @@ is installed, still write the `## Flow` block and skip the inspan call.
 
 ## PR ownership
 
-**File only.** Report the issue and stop. If you're only reporting someone
-else's PR, leave ownership, the branch and its watch alone.
+**File only.** Report the issue and stop. To report someone else's PR,
+give the requester its URL directly. Don't link it, watch it or call
+`wf.pr`. A loose report reserves the board entry for your thread.
 
 **File and fix.** You own the PR you open or take over until it merges,
 closes or you explicitly hand it off. Linking it, reading its checks
@@ -100,6 +101,7 @@ and reporting it on the board start no watch, even with `status: "loose"`.
 3. Follow **Confirm the PR watch** in `inspan-workflow`. Keep a live watch.
    If the open PR is unwatched, call `watch_pull_request` last with its URL
    and `until: "merged"`. Require `watching: true` for that PR before
-   claiming monitoring, then end the turn. If the watch is
-   unavailable, refused or unconfirmed, tell the user or orchestrator the
-   URL, head and reason. Arrange manual checks and resume to restore the watch.
+   claiming monitoring, then end the turn. Treat checks that need action
+   at registration as an immediate wake. If the watch is unavailable,
+   refused or unconfirmed, tell the user or orchestrator the URL, head
+   and reason now. Arrange manual checks and resume to restore the watch.

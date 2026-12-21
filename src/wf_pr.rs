@@ -20,14 +20,15 @@ use crate::store::{Link, LinkPr, LoosePr, LooseSource, PrBrief};
 use crate::wf::{ExpectedBinding, HANDLED, NO_CALLER, RememberOpened, SendArgs, WATCHER, Wf, header};
 use crate::wf_slots::Reported;
 
-pub(crate) const WATCH_GUIDANCE: &str = "If asked to file only, stop after wf.issue. If reporting only, leave another \
-    owner's PR and watch alone. For file and fix, own the PR you open or take over until closure or explicit handoff. \
+pub(crate) const WATCH_GUIDANCE: &str = "If asked to file only, stop after wf.issue. If reporting only, tell the user \
+    the PR URL directly. Do not link it, watch it or call wf.pr, which reserves the board entry for your thread. \
+    For file and fix, own the PR you open or take over until closure or explicit handoff. \
     Linking, reading checks and wf.pr (including loose) start no watch. Owners and workers check list_thread_pull_requests \
     for the exact URL on open and resume. Handle missed failures, comments, reviews and conflicts. For conflicts, \
     rebase onto the current base, verify and push with --force-with-lease. Keep approval and merge gates. Report the \
     current head with wf.pr (updated after a push). Only if open and unwatched, call watch_pull_request last with \
-    that URL. Require watching: true for that PR. If unavailable or unconfirmed, report why and arrange manual \
-    checks until you can restore the watch.";
+    that URL. Require watching: true for that PR. Treat checks already passed as an immediate wake. If unavailable \
+    or unconfirmed, tell the user or orchestrator the URL, head and reason now. Arrange manual checks until restored.";
 
 const PR_FORMAT: &[(&str, &[&str])] =
     &[("Summary", &["```"]), ("Evidence", &["Before:", "After:"]), ("Merge Danger", &["Door:", "Blast Radius:"])];
