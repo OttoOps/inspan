@@ -378,6 +378,35 @@ async fn launching_a_reused_slug_leaves_the_only_verified_report_in_place_even_o
 }
 
 #[tokio::test]
+async fn a_launch_through_an_old_redirect_follows_the_node_and_keeps_its_close_policy_on_retry() {
+    let h = H::new();
+    map_widgets(&h);
+    result(&h.exec_as(WORKER, REPORT).await);
+    let moved = found_as("acme/widgets#41", "Acme/widgets", &at(1), "I_old", "Acme/new", 41);
+    h.app.wf.apply_report_reads(&[moved]).await.unwrap();
+    let mut current = github_issue(41, "Moved", &[], T0);
+    current["id"] = json!("I_old");
+    current["state"] = json!("CLOSED");
+    h.github.set_issue("Acme/new", current);
+    h.github.alias_repo("Acme/widgets", "Acme/new");
+    h.fake.fault(Rule::on("t3_thread_launch").call(1).fail(Failure::down("T3 restarting")));
+    let out = h.exec("async () => wf.launchTicket({ issue: 'Acme/widgets#41' })").await;
+    assert!(out.text.contains("did not confirm launching"), "{}", out.text);
+    let p = h.app.store.pending_all().unwrap().remove(0);
+    assert_eq!(p.identity.issue_node.as_deref(), Some("I_old"));
+    assert_eq!(p.launch.new_issue_seq, Some(1));
+    h.app.wf.resume_launches().await.unwrap();
+    assert!(h.app.store.new_issues().unwrap().is_empty());
+    let p = h.app.store.pending_all().unwrap().remove(0);
+    h.fake.put(thread(p.thread.as_deref().unwrap(), "error", T0));
+    let retry = h.app.wf.retry_launch(&p.label, p.launch_id.as_deref().unwrap()).await.unwrap();
+    assert_eq!(retry["ok"], true, "{retry}");
+    let p = h.app.store.pending_all().unwrap().remove(0);
+    let drop = h.app.wf.drop_launch(&p.label, p.launch_id.as_deref().unwrap()).await.unwrap();
+    assert_eq!(drop["report"], "n1", "{drop}");
+}
+
+#[tokio::test]
 async fn a_slug_launch_and_drop_follow_the_current_node_past_an_unverified_report() {
     let h = H::new();
     map_widgets(&h);
@@ -1335,6 +1364,35 @@ async fn aliases_keep_independent_read_eligibility_and_exact_launch_recovery() {
     h.clock.set(&at(41));
     h.app.wf.reconcile().await.unwrap();
     assert!(h.app.store.new_issue_get(3).unwrap().unwrap().dismissed_at.is_some());
+}
+
+#[tokio::test]
+async fn an_archived_dismissal_follows_an_alias_but_does_not_hide_another_filings_reopen() {
+    let h = H::new();
+    on_github(&h, "Acme/widgets", 41);
+    h.github.alias_repo("Acme/first", "Acme/widgets");
+    h.github.alias_repo("Acme/third", "Acme/widgets");
+    report_issue(&h, "Acme/first", 41).await;
+    report_issue(&h, "Acme/widgets", 41).await;
+    h.clock.set(&at(1));
+    h.app.wf.reconcile().await.unwrap();
+    h.app.wf.dismiss_new_issue("n1").await.unwrap();
+    assert!(h.app.store.new_issue_launch_seq(1).unwrap());
+    assert!(h.app.store.new_issue_launch_seq(2).unwrap());
+    report_issue(&h, "Acme/third", 41).await;
+    h.clock.set(&at(2));
+    h.app.wf.reconcile().await.unwrap();
+    let alias = h.app.store.new_issue_get(3).unwrap().unwrap();
+    assert!(alias.dismissed_at.is_some());
+    h.github.update_issue("Acme/widgets", 41, json!({"state": "CLOSED", "closedAt": at(3)}));
+    h.clock.advance_minutes(360);
+    h.app.wf.reconcile().await.unwrap();
+    h.github.update_issue("Acme/widgets", 41, json!({"state": "OPEN", "closedAt": null}));
+    h.clock.advance_minutes(360);
+    h.app.wf.reconcile().await.unwrap();
+    assert!(h.app.store.new_issue_get(2).unwrap().unwrap().github.reopened());
+    assert_eq!(h.app.store.new_issue_get(3).unwrap().unwrap(), alias);
+    assert_eq!(new_ids(&snapshot(&h)["newIssues"]), [json!("n2")]);
 }
 
 #[tokio::test]
@@ -3412,6 +3470,42 @@ async fn launch_again_resend_refuses_when_the_open_issue_node_moved() {
     assert!(h.fake.launched().is_empty(), "resend must not launch a thread for another issue");
     assert!(h.app.store.pending_all().unwrap().is_empty(), "pending launch must roll back");
     assert!(!h.github.operations().contains(&"setIssueStatus".to_string()), "no Status write");
+}
+
+#[tokio::test]
+async fn launch_and_replay_leave_a_report_verified_as_another_node_during_dispatch() {
+    for resend in [false, true] {
+        let h = H::new();
+        map_widgets(&h);
+        result(&h.exec_as(WORKER, REPORT).await);
+        let mut issue = github_issue(41, "New", &[], T0);
+        issue["id"] = json!("I_new");
+        h.github.set_issue("Acme/widgets", issue);
+        let args = || launch_args_with_node("Acme/widgets#41", "I_new");
+        if resend {
+            h.fake.fault(Rule::on("t3_thread_launch").call(1).fail(Failure::down("T3 restarting")));
+            assert_eq!(h.app.wf.launch_ticket(args()).await.unwrap()["pending"], true);
+        }
+        let gate = Gate::new();
+        h.fake.fault(Rule::on("t3_thread_launch").call(1).gate(&gate));
+        let launch = async {
+            if resend {
+                h.app.wf.resume_launches().await.unwrap();
+            } else {
+                assert_eq!(h.app.wf.launch_ticket(args()).await.unwrap()["ok"], true);
+            }
+        };
+        let verify = async {
+            gate.arrived().await;
+            let pending = h.app.store.pending_all().unwrap().remove(0);
+            assert_eq!(pending.launch.new_issue_seq, Some(1));
+            h.app.wf.apply_report_reads(&[read_of("acme/widgets#41", "Acme/widgets", &at(1), false)]).await.unwrap();
+            gate.release();
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(10), async { tokio::join!(launch, verify) }).await.unwrap();
+        assert_eq!(h.app.store.new_issue_get(1).unwrap().unwrap().github.node_id.as_deref(), Some("I_Acme/widgets#41"));
+        assert!(h.app.store.launched_reports().unwrap().is_empty());
+    }
 }
 
 #[tokio::test]
