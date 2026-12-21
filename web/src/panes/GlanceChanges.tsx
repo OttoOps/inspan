@@ -12,33 +12,53 @@ function status({ state, running }: Transition["now"]) {
   return running ? `${label[state]}, also running` : label[state];
 }
 
+export function transitionText({ before, now }: Transition) {
+  if (before.state === now.state) return now.running ? "now running" : "no longer running";
+  if (before.state === "blocked") {
+    if (now.state === "moving" && now.running) return "unblocked and running";
+    if (now.state === "waiting" && !now.running) return "unblocked, still waiting";
+  }
+  if (now.state === "done") return "completed";
+  if (now.state === "needs") return "now needs you";
+  return `now ${status(now)}`;
+}
+
+const priority: Record<GlanceState, number> = { blocked: 0, stalled: 1, needs: 2, moving: 3, done: 4, waiting: 5 };
+
 interface ChangesProps {
   since: ReturnType<typeof useGlanceVisit>["since"];
   names: Map<string, string>;
+  arrivals: number;
+  onArrivals: () => void;
   onInspect: (id: string, from: HTMLElement) => void;
   onHistory: () => void;
 }
 
-export function GlanceChanges({ since, names, onInspect, onHistory }: ChangesProps) {
+export function GlanceChanges({ since, names, arrivals, onArrivals, onInspect, onHistory }: ChangesProps) {
   if (!since) return null;
-  const changes = since.changes.filter(change => names.has(change.id));
+  const changes = since.changes.filter(change => names.has(change.id))
+    .sort((a, b) => priority[a.now.state] - priority[b.now.state]);
   const { activity, at } = since;
   const lead = changes[0];
-  if (!lead && !activity) return null;
+  if (!lead && !activity && !arrivals) return null;
   const recent = activity && [
     activity.merges && `${activity.merges} ${activity.merges === 1 ? "merge" : "merges"}`,
     activity.starts && `${activity.starts} ${activity.starts === 1 ? "start" : "starts"}`,
   ].filter(Boolean).join(" · ");
+  const incoming = arrivals ? `${arrivals} new ${arrivals === 1 ? "request" : "requests"}` : "";
   const title = stamp(new Date(at).toISOString());
+  const sameDay = new Date(at).toDateString() === new Date().toDateString();
   return (
     <details className="pg-changes">
       <summary>
-        <span>Since your last visit</span>
-        {lead ? <b data-state={lead.now.state}>{names.get(lead.id)} · {status(lead.now)}{changes.length > 1 ? ` +${changes.length - 1}` : ""}</b> : <b>{recent}</b>}
+        <span>{sameDay ? `Since ${hmAt(at)}` : "Since your last visit"}</span>
+        {lead ? <b data-state={lead.now.state}>{names.get(lead.id)} · {transitionText(lead)}{changes.length > 1 ? ` +${changes.length - 1}` : ""}</b> : null}
+        {incoming ? <b data-state="needs">{incoming}</b> : !lead ? <b>{recent}</b> : null}
         <Icon name="chevron" small />
       </summary>
       <div className="pg-then">
-        <span>Compared with {title ?? hmAt(at)} on this device</span>
+        <span>Compared with your last visit at {title ?? hmAt(at)} on this device</span>
+        {incoming ? <button type="button" onClick={onArrivals}>Review {incoming}<Icon name="chevron" small /></button> : null}
         {changes.map(({ id, before, now }) => (
           <button key={id} type="button" onClick={e => onInspect(id, e.currentTarget)}>
             <b>{names.get(id)}</b>

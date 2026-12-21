@@ -35,6 +35,7 @@ export function readVisit(store: PrefStorage | null, now: number): Visit | null 
     if (!raw || raw.length > 32_768) return null;
     const v: Visit = JSON.parse(raw);
     if (!time(v.at) || v.at > now || now - v.at > WEEK || !code(v.session) || (v.through !== null && !time(v.through))) return null;
+    if (!v.groups || typeof v.groups !== "object") return null;
     const groups = Object.entries(v.groups);
     if (Array.isArray(v.groups) || groups.length > MAX_GROUPS || groups.some(([key, o]) => !code(key) || !STATES.includes(o.state) || typeof o.running !== "boolean")) return null;
     return v;
@@ -89,12 +90,18 @@ export function recentActivity(previous: Visit, m: Movement | null) {
   return { merges, starts: events.length - merges };
 }
 
-export function useGlanceVisit(session: string, items: Kept<GlanceRow>[], movement: Movement | null, enabled: boolean) {
+export function arrivedSince(at: string, since: { from: number | null; to: number | null } | null) {
+  if (!since?.from || !since.to) return false;
+  const arrived = Date.parse(at);
+  return arrived > since.from && arrived <= since.to;
+}
+
+export function useGlanceVisit(session: string, items: Kept<GlanceRow>[], movement: Movement | null, enabled: boolean, held: boolean) {
   const heading = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
   const [previous, setPrevious] = useState(() => readVisit(safeStorage(), Date.now()));
   const [identity, setIdentity] = useState<{ input: string; keys: Awaited<ReturnType<typeof visitKeys>> }>();
-  const groups = items.filter(s => !s.gone && !s.x.foot).slice(0, MAX_GROUPS);
+  const groups = items.filter(s => !s.gone && !s.x.foot).slice(0, MAX_GROUPS).sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
   const ids = groups.map(s => s.key);
   const input = JSON.stringify([session, ids]);
 
@@ -108,9 +115,9 @@ export function useGlanceVisit(session: string, items: Kept<GlanceRow>[], moveme
       show();
     };
     const observer = new IntersectionObserver(([entry]) => {
-      here = !!entry?.isIntersecting;
+      here = !!entry?.isIntersecting && entry.intersectionRatio >= .5;
       show();
-    });
+    }, { threshold: .5 });
     observer.observe(el);
     document.addEventListener("visibilitychange", resume);
     return () => {
@@ -135,7 +142,7 @@ export function useGlanceVisit(session: string, items: Kept<GlanceRow>[], moveme
     session: keys.board,
     groups: Object.fromEntries(groups.map(({ x }, i) => [keys.groups[i]!, { state: glanceState(x), running: !!x.motion }])),
   } : null;
-  const frame = current && visible ? JSON.stringify([current.session, current.groups]) : null;
+  const frame = current && visible && !held ? JSON.stringify([current.session, current.groups, movement?.events[0]?.id]) : null;
   const sample = useRef<Visit | null>(null);
   const seen = useRef<string | null>(null);
   useEffect(() => {
@@ -157,5 +164,9 @@ export function useGlanceVisit(session: string, items: Kept<GlanceRow>[], moveme
   }, [frame]);
 
   if (!previous || !current || !keys || previous.session !== current.session) return { heading, since: null };
-  return { heading, since: { at: previous.at, changes: changedGroups(previous, current, ids, keys.groups), activity: recentActivity(previous, movement) } };
+  const changes = changedGroups(previous, current, ids, keys.groups);
+  return { heading, since: {
+    at: previous.at, from: previous.through, to: current.through,
+    changes, activity: recentActivity(previous, movement),
+  } };
 }
