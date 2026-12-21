@@ -1641,6 +1641,22 @@ fn epic_ticket_brief(
              that previews a flow run over them. Follow the inspan-ticket skill's \"Epic runs\" section: wait for \
              the user's answer on that card before you split anything."
         ),
+        EpicLaunch::MapOffer { preview, complete: true } if preview.start.is_empty() && preview.wait.is_empty() => {
+            let children = preview
+                .skipped
+                .iter()
+                .filter(|e| e.reason == Some("unrouted"))
+                .map(|e| e.url.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            let children = truncate_chars(&children, 2000);
+            format!(
+                "{label} is a Jira map. No run card was issued because children lack T3 destinations. \
+                 Check the full unrouted list in wf.flow.preview using the original browse URL. \
+                 Confirm destinations and retry preview before proposing a serial split. \
+                 Wait for approval before starting a run. Unrouted children: {children}"
+            )
+        }
         EpicLaunch::MapOffer { .. } => format!(
             "{label} is a Jira map with child issues. In place of a serial split, inspan put a card on the board \
              that previews a flow run over them. Follow the inspan-ticket skill's \"Jira map runs\" section: wait \
@@ -6071,8 +6087,14 @@ impl Wf {
                     .inspect_err(|e| tracing::warn!("{label}: building its run preview offer failed: {e:#}"))
                     .ok()
             }
-            Some(EpicLaunch::MapOffer { preview, complete }) => {
-                map_run_offer(&label, preview, *complete, Some(project_id.clone()))
+            Some(EpicLaunch::MapOffer { preview, complete })
+                if !complete || !preview.start.is_empty() || !preview.wait.is_empty() =>
+            {
+                let scope = format!(
+                    "{label} (approve only if all {} children on {} belong in T3 project {project_id:?})",
+                    issue.scope, preview.target.site
+                );
+                map_run_offer(&scope, preview, *complete, Some(project_id.clone()))
                     .inspect_err(|e| tracing::warn!("{label}: building its map run preview offer failed: {e:#}"))
                     .ok()
             }
@@ -6133,6 +6155,9 @@ impl Wf {
                         tracing::warn!("{label} launched, but offering its map run preview failed: {e:#}");
                     }
                 }
+            }
+            (Some(EpicLaunch::MapOffer { preview, .. }), None) => {
+                out["epicRun"] = json!({"preview": preview});
             }
             (Some(EpicLaunch::MapUnread(why)), _) => {
                 out["epicRun"] = json!({"unread": why});

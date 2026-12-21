@@ -969,7 +969,10 @@ fn map_launch_failure(map: &JiraRef, read: &Reading, trackers: &TrackersConfig) 
     match read.reason {
         Some(Reason::NoAccess) if trackers.site_access(site).is_none() => missing_map_reader(site, key),
         Some(Reason::NoAccess | Reason::WrongSite) => {
-            format!("Inspan could not use the Jira CLI for {key} on {site}. Check trackers.sites and the CLI sign-in.")
+            format!(
+                "Inspan could not use the Jira CLI for {key} on {site}. Check that its config names this site \
+                 and the CLI is signed in. Every site under trackers.sites needs a readable config and a distinct login."
+            )
         }
         Some(Reason::Denied) => format!("Jira denied access to {key} on {site}. Check the reader's permissions."),
         Some(Reason::Missing) => format!("Jira could not find {key} on {site}. Check the key and browse permissions."),
@@ -1493,11 +1496,19 @@ impl Wf {
                 Ok(ProjectMatch::MappedMissing { source, wanted }) => {
                     format!("{source} maps to T3 project {wanted:?}, which was not found")
                 }
-                Ok(ProjectMatch::Missing) => format!(
-                    "Cannot launch {} because no T3 project is mapped for it on {}. Confirm its destination. \
-                     Use one explicit project only if all children on the map's site with its key prefix belong there.",
-                    c.key, c.site
-                ),
+                Ok(ProjectMatch::Missing) => {
+                    let mut why = format!(
+                        "Cannot launch {} because no T3 project is mapped for it on {}. Check trackers.jira.{} \
+                         and trackers.hosts. Confirm the destination before changing a shared route.",
+                        c.key, c.site, issue.scope
+                    );
+                    if same_jira_project(map, &c.site, &c.key) {
+                        why.push_str(
+                            " Use one explicit project only if all children on the map's site with its key prefix belong there.",
+                        );
+                    }
+                    why
+                }
                 Err(e) => format!("{e:#}"),
             };
             out.insert(MapMember::of(c).id(), why);
@@ -1583,10 +1594,12 @@ impl Wf {
             let (plan, free) = self.plan_map_in(&graph, None, slots, cap_free, &snapshot, cfg.serialize_file_conflicts);
             let complete = read_in_full(&graph, &map).is_ok();
             let preview = map_preview_of(graph.clone(), map.clone(), slots, free, plan);
-            if !preview.start.is_empty() || !preview.wait.is_empty() {
+            if !complete
+                || !preview.start.is_empty()
+                || !preview.wait.is_empty()
+                || preview.skipped.iter().any(|e| e.reason == Some("unrouted"))
+            {
                 Some(EpicLaunch::MapOffer { preview: Box::new(preview), complete })
-            } else if !complete {
-                Some(EpicLaunch::MapOffer { preview: Box::new(preview), complete: false })
             } else {
                 None
             }

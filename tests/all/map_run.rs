@@ -1075,6 +1075,11 @@ async fn launch_offers_jira_map_card_from_key_or_url_and_handles_decline_and_sta
     assert_eq!(cards.len(), 1, "{cards:?}");
     let card = &cards[0];
     assert_eq!(card.options, vec!["start run", "split serially"]);
+    assert!(
+        card.text.contains("all PROJ children") && card.text.contains(SITE) && card.text.contains("p-widgets"),
+        "{}",
+        card.text
+    );
     let rc = card.run.as_ref().unwrap();
     assert_eq!(rc.site.as_deref(), Some(SITE));
     assert_eq!(rc.key.as_deref(), Some("PROJ-1"));
@@ -1165,6 +1170,63 @@ async fn launch_carries_the_site_or_key_problem_into_the_ticket_without_claiming
     assert!(s.h.app.wf.cards().unwrap().is_empty());
     assert!(s.h.app.store.jira_requests().unwrap().is_empty());
     assert!(runs(&s.h).is_empty());
+}
+
+#[tokio::test]
+async fn launch_keeps_unrouted_children_visible_without_offering_to_start_an_empty_run() {
+    let h = mapping(8, 2);
+    map(&h, &["OTHER-2", "OTHER-3"]);
+    for key in ["OTHER-2", "OTHER-3"] {
+        child(&h, key, &[]);
+    }
+    let row = result(&h.exec("async () => wf.launchTicket({ issue: 'PROJ-1' })").await);
+    let epic = &row["epicRun"];
+    let p = &epic["preview"];
+    assert_eq!(p["membershipConfirmed"], true, "{row:#}");
+    assert!(epic.get("unread").is_none() && epic.get("card").is_none());
+    assert_eq!(keys(&p["skipped"]), ["OTHER-2", "OTHER-3"]);
+    let launches = h.fake.launched();
+    let brief = launches[0]["message"].as_str().unwrap();
+    for e in p["skipped"].as_array().unwrap() {
+        assert_eq!(e["reason"], "unrouted", "{e}");
+        let why = e["why"].as_str().unwrap();
+        assert!(why.contains("trackers.jira.OTHER") && !why.contains("explicit project"), "{why}");
+        assert!(brief.contains(e["url"].as_str().unwrap()), "{brief}");
+    }
+    let join = brief.lines().find(|l| l.starts_with("async () =>")).unwrap();
+    result(&h.exec_as(row["thread"].as_str().unwrap(), join).await);
+    assert!(h.app.wf.cards().unwrap().is_empty());
+    assert!(runs(&h).is_empty());
+    assert_eq!(h.fake.launched().len(), 1);
+}
+
+#[tokio::test]
+async fn launch_explains_the_distinct_login_requirement_without_copying_configs() {
+    let cfg = Config::from_value(json!({
+        "flow": { "maxTickets": 2, "launch": "ask" },
+        "trackers": { "sites": {
+            SITE: { "cli": "jira-acme", "config": "acme.yml" },
+            "other.acme.example": { "cli": "jira-other", "config": "other.yml" }
+        }}
+    }))
+    .unwrap();
+    let h = H::build(Vec::new(), cfg);
+    h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
+    for site in [SITE, "other.acme.example"] {
+        h.jira.set_bound(
+            site,
+            inspan::jira::Bound::To(inspan::jira::Snapshot::new("private config", Some("shared-login"))),
+        );
+    }
+    let row = result(
+        &h.exec(&format!("async () => wf.launchTicket({{ issue: '{BASE}/browse/{MAP}', project: 'p-widgets' }})"))
+            .await,
+    );
+    let why = row["epicRun"]["unread"].as_str().unwrap();
+    assert!(why.contains(SITE) && why.contains("distinct login"), "{why}");
+    assert!(!why.contains("shared-login") && !why.contains("private config"), "{why}");
+    assert!(h.fake.launched()[0]["message"].as_str().unwrap().contains(why));
+    assert!(h.jira.calls().is_empty());
 }
 
 #[tokio::test]
