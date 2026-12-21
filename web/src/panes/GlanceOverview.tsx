@@ -1,186 +1,296 @@
-import { useId, useLayoutEffect, useRef } from "react";
-import { Icon } from "../layout/icons";
-import { glanceState, STATUS_LABEL, type glancePortfolio, type GlanceList } from "./glance";
-import { doneOf, type GlanceRow, type Kept } from "./initiatives";
+import { useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { cardKey } from "../api/board";
+import type { PlacedCard } from "../api/generated/PlacedCard";
+import { useBoardFilter } from "../filter/FilterProvider";
+import { GlanceContext, GlanceOverviewSlot } from "../layout/context";
+import { Icon, type IconName } from "../layout/icons";
+import { useBoard } from "../store/react";
+import { isStale } from "../store/store";
+import { glanceState, STATUS_LABEL, workReason, type GlanceScope, type GlanceState, type glancePortfolio, type GlanceList } from "./glance";
+import { LastHour } from "./GlanceMovement";
+import { doneOf, type GlanceRow, type Kept, unread } from "./initiatives";
+import type { Moved } from "./movement";
+import { isFail, keepCausesTogether, sortCards } from "./needs";
+import { RequestPreview } from "./NeedsYou";
+import type { DispatchView } from "./useDispatch";
 
-interface Entry {
-  id: string;
-  name: string;
-  progress: string;
-  label: string;
-  done: number;
-  total: number | null;
-  blocked: boolean;
-  status: string;
-  inspect: boolean;
-}
-
-function entry({ x, gone }: Kept<GlanceRow>): Entry {
-  const d = doneOf(x);
-  const blocked = !gone && x.mark === "fail";
-  const state = glanceState(x);
-  const running = x.workers.length ? `${x.workers.length} running` : "";
-  const label = blocked ? "Blocked" : state === "stalled" ? "Stalled" : state === "needs" ? "Needs you" : x.stale ? "Status unconfirmed" : "";
-  return {
-    id: x.id, name: x.name, progress: gone ? "" : d.n + d.rest, label: gone ? "" : d.label,
-    done: x.done, total: !gone && d.bar && !x.more ? x.total : null, blocked,
-    status: gone ? "No longer listed" : [label, running].filter(Boolean).join(" · ") || x.word,
-    inspect: !gone,
-  };
-}
-
-const COLORS = [["var(--pg-mint)", "var(--s3)"], ["var(--pg-sky)", "var(--blue)"], ["var(--pg-violet)", "var(--s4)"]] as const;
-
-function Rings({ entries, onPick }: { entries: Entry[]; onPick: (id: string) => void }) {
-  const id = useId();
-  return (
-    <svg className="pg-rings" viewBox="0 0 200 200" aria-hidden="true">
-      {entries.map((e, index) => {
-        const r = 88 - index * 22;
-        const part = e.total ? Math.max(0, Math.min(1, e.done / e.total)) : 0;
-        const angle = Math.PI * 2 * part;
-        const [start, end] = COLORS[index]!;
-        return (
-          <g key={e.id} fill="none" strokeWidth="18">
-            <linearGradient id={id + index} x1="0" x2="0" y1="0" y2="1">
-              <stop stopColor={start} />
-              <stop offset="1" stopColor={end} />
-            </linearGradient>
-            <circle cx="100" cy="100" r={r} stroke={start} strokeOpacity=".15" strokeDasharray={e.total ? undefined : "3 7"} />
-            {part > 0 ? (
-              <>
-                <circle cx="100" cy="100" r={r} transform="rotate(-90 100 100)" stroke={`url(#${id}${index})`} strokeLinecap="round" pathLength="100" strokeDasharray={`${part * 100} 100`} />
-                <circle cx={100 + r * Math.sin(angle)} cy={100 - r * Math.cos(angle)} r="5" fill="var(--header-fg)" />
-              </>
-            ) : null}
-            <circle className={e.inspect ? "pg-ring-hit" : undefined} data-ring={e.id} cx="100" cy="100" r={r} strokeWidth="22"
-              pointerEvents="stroke" stroke="transparent" onClick={e.inspect ? () => onPick(e.id) : undefined}>
-              {e.inspect ? <title>{`Inspect ${e.name}`}</title> : null}
-            </circle>
-          </g>
-        );
-      })}
-    </svg>
-  );
-}
+const icons: Record<GlanceState, IconName> = {
+  moving: "activity", blocked: "blocker", stalled: "snooze", needs: "ask", waiting: "pause", done: "clear",
+};
 
 interface OverviewProps {
   lists: ReturnType<typeof glancePortfolio>;
-  filtered: boolean;
-  uncertain: boolean;
-  onInspect: (id: string, from: HTMLElement) => void;
-  status: OverviewProps["lists"]["statuses"][number] | undefined;
+  chosen: GlanceScope | null;
+  selected: GlanceState | null;
+  onShow: (next: GlanceList, stay?: boolean) => void;
+  view: DispatchView;
+  moved: Moved;
   refresh: () => void;
-  onShow: (list: GlanceList, stay?: boolean) => void;
+  onInspect: (id: string, from: HTMLElement) => void;
+  onDetails: (what: "initiatives" | "history" | "needs" | "details") => void;
+  jump: (card: PlacedCard, from: HTMLElement) => void;
 }
 
-export function GlanceOverview({ lists, status, refresh, filtered, uncertain, onInspect, onShow }: OverviewProps) {
-  const buttons = useRef(new Map<string, HTMLButtonElement>());
-  const inspectRing = (id: string) => {
-    const button = buttons.current.get(id);
-    if (button) onInspect(id, button);
+function Progress({ row }: { row: GlanceRow }) {
+  const d = doneOf(row);
+  return (
+    <span className="pg-progress" title={d.label}>
+      {d.bar && !row.more && row.total ? <progress aria-hidden="true" value={row.done} max={row.total} /> : null}
+      <span aria-hidden="true">{d.n}{row.total === null ? " open" : d.rest}</span>
+      <span className="sr">{d.label}</span>
+    </span>
+  );
+}
+
+function workName(row: GlanceRow) {
+  return row.name.replace(/^Epic:\s+/i, "");
+}
+
+function WorkRow({ slot: { x, gone }, onInspect }: { slot: Kept<GlanceRow>; onInspect: OverviewProps["onInspect"] }) {
+  const state = glanceState(x);
+  const name = workName(x);
+  const why = workReason(x);
+  return (
+    <button
+      type="button"
+      className="pg-work"
+      data-state={state}
+      data-work={x.id}
+      aria-disabled={gone || undefined}
+      title={gone ? undefined : `${x.name} · ${why}`}
+      onClick={gone ? undefined : e => onInspect(x.id, e.currentTarget)}
+    >
+      <Icon name={icons[state]} />
+      <span className="pg-name">{name}</span>
+      {gone ? null : <Progress row={x} />}
+      <span className="pg-why">
+        <span className="sr">{x.word} · </span>
+        {gone ? "No longer listed" : why}
+      </span>
+      <Icon name="chevron" small />
+    </button>
+  );
+}
+
+function WorkList({ title, list, limit, moving, onInspect }: {
+  title: string;
+  list: Kept<GlanceRow>[];
+  limit: number;
+  moving: boolean;
+  onInspect: OverviewProps["onInspect"];
+}) {
+  const [expanded, expand] = useState(false);
+  if (!list.length) return null;
+  const compact = moving && list.length === 2;
+  const showAll = list.length > limit || compact;
+  const visible = expanded ? list : list.slice(0, limit);
+  const stalled = list.find(s => s.x.stall || glanceState(s.x) === "stalled");
+  if (stalled && !visible.includes(stalled)) visible[limit - 1] = stalled;
+  return (
+    <section className="pg-lane" data-compact={moving && !expanded ? "" : undefined}>
+      <h3>
+        {title}
+        {list.some(s => s.x.total !== null) && list.length <= limit ? <span>Issues done</span> : null}
+        {showAll ? (
+          <button type="button" className="pg-rest" data-small={compact ? "" : undefined} aria-expanded={expanded} onClick={() => expand(!expanded)}>
+            {expanded ? "Show fewer" : `See all ${list.length}`}
+          </button>
+        ) : null}
+      </h3>
+      {visible.map(s => <WorkRow key={s.key} slot={s} onInspect={onInspect} />)}
+    </section>
+  );
+}
+
+function StatusTicks({ count, total }: { count: number; total: number }) {
+  return (
+    <span className="pg-ticks" aria-hidden="true">
+      {Array.from({ length: total <= 40 ? count : 1 }, (_, i) => <i key={i} />)}
+    </span>
+  );
+}
+
+export function GlanceOverview({ lists, chosen, selected, onShow, view, moved, refresh, onInspect, onDetails, jump }: OverviewProps) {
+  const { d, board, fx, now } = view;
+  const phone = useContext(GlanceContext) === "phone";
+  const filter = useBoardFilter();
+  const offline = useBoard(s => s.connection !== "live");
+  const stale = useBoard(isStale);
+  const syncing = useBoard(s => s.board?.flow && !s.flow.data && !s.flow.error);
+  const down = board.service?.t3?.connected === false;
+  const selection = useContext(GlanceOverviewSlot)?.selection;
+  const saved = selection?.current?.filter === filter.sig ? selection.current : null;
+  const [more, expand] = useState(saved?.more ?? false);
+  useLayoutEffect(() => {
+    if (selection) selection.current = { filter: filter.sig, scope: chosen, status: selected, more };
+  }, [selection, filter.sig, chosen, selected, more]);
+  const { scope, statuses: counts, included, held } = lists;
+  const all = included.items;
+  const legend = counts.length > 3 || counts.some(c => c.count * 6 < all.length);
+  const rows = counts.find(c => c.state === selected)?.items ?? all;
+  const asks = useMemo(() => keepCausesTogether(sortCards(d.attention.due, fx, board.tree), board.causes).filter(filter.card), [d, fx, board, filter]);
+  const kept = useRef(asks);
+  const pending = useRef(new Set<string>());
+  const restored = phone && pending.current.size ? asks.filter(c => pending.current.has(cardKey(c))) : [];
+  const heldAsks = held ? [...kept.current, ...restored.filter(c => !kept.current.some(k => cardKey(k) === cardKey(c)))] : asks;
+  const revealRestored = restored.some(c => heldAsks.findIndex(k => cardKey(k) === cardKey(c)) >= 3);
+  useLayoutEffect(() => {
+    kept.current = heldAsks;
+    pending.current = new Set(d.attention.pending.map(cardKey));
+    if (revealRestored) expand(true);
+  });
+  const byKey = new Map(asks.map(c => [cardKey(c), c]));
+  const changes = lists.updates || (held && (
+    asks.length !== heldAsks.length || asks.some((c, i) => cardKey(heldAsks[i]!) !== cardKey(c))
+  ));
+  const keptRows = useRef(new Map<string, GlanceRow>());
+  const cardRows = new Map<string, GlanceRow>();
+  for (const { x, gone } of lists.all.items) if (!gone) {
+    const source = lists.latest?.get(x.id) ?? x;
+    for (const a of [...source.asks, ...source.offers]) cardRows.set(cardKey(a.card), x);
+  }
+  if (held) for (const card of heldAsks) {
+    const key = cardKey(card);
+    const previous = keptRows.current.get(key);
+    if (previous && !byKey.has(key)) cardRows.set(key, previous);
+  }
+  useLayoutEffect(() => { keptRows.current = cardRows; });
+  const visibleIds = new Set(rows.map(s => s.x.id));
+  const cards = heldAsks.filter(c => {
+    const row = cardRows.get(cardKey(c));
+    return !selected || (row && visibleIds.has(row.id));
+  });
+  const active = board.capacity?.activeRunningWorkers;
+  const unconfirmed = d.every.some(unread);
+  const workers = active == null ? "Worker count unknown" : active === 0 ? "No workers running" : `${active} ${active === 1 ? "worker" : "workers"} running`;
+  const idle = d.every.filter(t => !t.isEpicWatcher && !unread(t) && t.status === "idle" && !t.workers?.some(w => !w.done && w.status === "running")).length;
+  const uncertain = offline || stale || syncing || down || unconfirmed;
+  const hidden = d.attention.due.length - asks.length;
+  const reset = (next: GlanceScope) => {
+    onShow(next, true);
+    expand(false);
   };
-  const rows = status?.items ?? lists.included.items;
-  const partial = uncertain || lists.stale;
-  const total = lists.all.count;
-  const blocked = lists.statuses.some(({ state, count }) => state === "blocked" && count > 0);
-  const workers = lists.workers.count;
-  const tickets = lists.tickets.count;
-  const control = (list: "current" | "tickets" | "workers") => ({
+  const control = (list: GlanceScope | "tickets" | "workers") => ({
     disabled: !lists[list].items.length,
     "aria-disabled": !lists[list].count || undefined,
-    onClick: () => { if (lists[list].count) onShow(list); },
+    onClick: () => {
+      if (!lists[list].count) return;
+      if (list === "current" || list === "all") reset(list);
+      else onShow(list);
+    },
   });
-  const view = status?.state ?? lists.scope;
-  const dial = useRef<HTMLDivElement>(null);
-  const chart = useRef<{ view: GlanceList; keys: string[] } | null>(null);
-  const held = lists.held && chart.current?.view === view
-    ? chart.current.keys.flatMap(key => rows.find(row => row.key === key) ?? [])
-    : [];
-  const slots = held.length === Math.min(rows.length, COLORS.length) ? held : rows.slice(0, COLORS.length);
-  const liveBlock = ({ x, gone }: Kept<GlanceRow>) => !gone && x.mark === "fail";
-  const firstBlock = rows.find(liveBlock);
-  if (firstBlock && !slots.some(liveBlock)) {
-    const ring = dial.current?.querySelector("[data-ring]:hover")?.getAttribute("data-ring");
-    const free = ({ key }: Kept<GlanceRow>) => key !== ring && !buttons.current.get(key)?.matches(":focus, :hover");
-    const gone = slots.findLastIndex(slot => slot.gone && free(slot));
-    const index = gone >= 0 ? gone : slots.findLastIndex(free);
-    if (index >= 0) slots[index] = firstBlock;
-  }
-  useLayoutEffect(() => {
-    chart.current = { view, keys: slots.map(slot => slot.key) };
-  });
-  const entries = slots.map(entry);
-  return (
-    <section className="pg-hero" aria-label="Initiative progress" tabIndex={-1}>
-      <div className="pg-summary">
-        <div className="pg-scopes" role="group" aria-label="Work included">
-          <button type="button" title="Initiatives with open tickets or queued work" aria-pressed={lists.scope === "current"} {...control("current")}>
-            Current work {lists.current.count}
-          </button>
-          <button type="button" title="Include standalone, unstarted and completed work" aria-pressed={lists.scope === "all"} onClick={() => onShow("all")}>
-            All groups {total}
-          </button>
-        </div>
-        <div className="pg-status" role="group" aria-label="Filter by group status">
-          {lists.statuses.map(({ state, count }) => (
-            <button type="button" key={state} data-state={state} data-warn={state === "blocked" ? "" : undefined} aria-pressed={status?.state === state} aria-disabled={!count || undefined}
-              onClick={(e) => count > 0 && onShow(status?.state === state ? lists.scope : state, e.detail === 0)}>
-              {count} {state === "needs" && count === 1 ? "needs you" : STATUS_LABEL[state]}
+  const lane = (title: string, list: Kept<GlanceRow>[], limit = 4, moving = false) => list.length ? (
+    <WorkList key={title} title={title} list={list} moving={moving && !selected} limit={selected ? list.length : limit} onInspect={onInspect} />
+  ) : null;
+  const matching = (state: GlanceState) => rows.filter(({ x }) => glanceState(x) === state);
+  const requests = cards.length ? (
+    <section className="pg-requests" data-blocker={isFail(cards[0]!) ? "" : undefined}>
+      <h3>Waiting for you <span>{cards.filter(c => byKey.has(cardKey(c))).length} due {selected ? "in selection" : filter.on ? "in view" : "board-wide"}</span></h3>
+      {(more || selected || revealRestored ? cards : cards.slice(0, 3)).map(c => {
+        const key = cardKey(c);
+        const fresh = byKey.get(key);
+        const row = cardRows.get(key);
+        const linkParent = row && ((glanceState(row) === "needs" && !row.motion && !row.stall) || !visibleIds.has(row.id));
+        return (
+          <div className="pg-request" key={key}>
+            <button type="button" className="pg-question" data-ask={c.id} data-request-key={key} aria-disabled={!fresh || undefined} onClick={fresh ? e => jump(fresh, e.currentTarget) : undefined}>
+              {fresh ? <RequestPreview card={fresh} now={now} initiative={row && !linkParent ? workName(row) : undefined} /> : <strong>Request changed</strong>}
             </button>
-          ))}
-          {!blocked ? <span>{partial ? "Unconfirmed" : lists.updates ? "On hold" : "No blocks"}</span> : null}
-        </div>
-        <div className="pg-work" role="group" aria-label="Across all matching groups">
-          <button type="button" {...control("workers")}>
-            <Icon name="activity" />{workers} {workers === 1 ? "worker" : "workers"} running
-          </button>
-          <button type="button" {...control("tickets")}>
-            {tickets} open {tickets === 1 ? "ticket" : "tickets"}
-          </button>
-        </div>
-      </div>
-      {partial || filtered ? (
-        <p>{[partial && "Last known", lists.stale && "Status unconfirmed", filtered && "Filtered"].filter(Boolean).join(" · ")}</p>
-      ) : null}
-      {entries.length ? (
-        <div className="pg-chart">
-          <div className="pg-dial" ref={dial}>
-            {lists.updates ? (
-              <button type="button" title="Show updates" aria-label="Show updates" onClick={(e) => {
-                e.currentTarget.closest<HTMLElement>(".pg-hero")?.focus();
-                refresh();
-              }}>
-                <Icon name="retry" />
+            {row && linkParent ? (
+              <button type="button" className="pg-parent" title={row.name} aria-disabled={!fresh || undefined} onClick={fresh ? e => onInspect(row.id, e.currentTarget) : undefined}>
+                <span>{workName(row)}</span>
+                <Progress row={row} />
               </button>
-            ) : (
-              <button type="button" onClick={() => onShow("all")} aria-label={`View all ${total} ${total === 1 ? "group" : "groups"}`}>
-                <span>All {total}</span>
-              </button>
-            )}
-            <Rings entries={entries} onPick={inspectRing} />
+            ) : null}
           </div>
-          <div className="pg-legend">
-            {entries.map((e) => (
-              <button
-                key={e.id}
-                ref={(node) => {
-                  if (node) buttons.current.set(e.id, node);
-                  else buttons.current.delete(e.id);
-                }}
-                type="button"
-                title={e.name}
-                aria-disabled={!e.inspect || undefined}
-                onClick={(event) => e.inspect && onInspect(e.id, event.currentTarget)}
-              >
-                <b>{e.name.replace(/^Epic: +/i, "")}</b>
-                <span><strong aria-label={e.label}>{e.progress}</strong> <span data-blocked={e.blocked ? "" : undefined}>{e.status}</span></span>
-                {e.inspect ? <Icon name="chevron" small /> : null}
-              </button>
+        );
+      })}
+      {!selected && cards.length > 3 ? <button type="button" className="pg-link" onClick={() => expand(!more)}>{more ? "Show fewer requests" : `See all ${cards.length} requests`}</button> : null}
+    </section>
+  ) : null;
+  const needs = matching("needs");
+  const moving = lane("What’s moving", rows.filter(({ x }) => glanceState(x) === "moving" || (glanceState(x) === "needs" && x.motion && !x.stall)), 2, true);
+  const stuck = lane("What’s stuck", [...matching("blocked"), ...matching("stalled"), ...needs.filter(({ x }) => x.stall)], phone && cards.length ? 2 : 4);
+  const remaining = lane("Needs attention", needs.filter(({ x }) => !x.motion && !x.stall && !cards.some(c => cardRows.get(cardKey(c)) === x)));
+  const waiting = lane("Waiting", matching("waiting"));
+  const done = lane("Completed", matching("done"));
+  return (
+    <section className="pg-hero" tabIndex={-1} data-hold-free="" aria-label="Initiative progress" data-ask-home="initiatives" data-ask-tab={phone ? "glance" : undefined}>
+      <div className="pg-intro">
+        <div className="pg-heading">
+          <h2>{offline ? "Board offline" : down || unconfirmed ? "Worker status unconfirmed" : workers}</h2>
+          {changes ? (
+            <button type="button" className="pg-update" onClick={e => {
+              e.currentTarget.closest<HTMLElement>(".pg-hero")?.focus({ preventScroll: true });
+              refresh();
+            }}>Show updates</button>
+          ) : (
+            <span>{filter.on ? "Board-wide workers · Filtered work" : idle ? `${idle} idle ${idle === 1 ? "ticket" : "tickets"}` : null}</span>
+          )}
+        </div>
+        <LastHour movement={moved.movement} view={view} onOpen={() => onDetails("history")} />
+      </div>
+      {uncertain || hidden || d.attention.pending.length ? (
+        <div className="pg-note" role="status">
+          {offline || down ? `Last known work · ${workers}` : unconfirmed ? `Last known · ${workers}` : null}
+          {stale && !offline ? " Board stale · Check sync" : syncing ? " Updating initiatives" : null}
+          {hidden ? ` ${hidden} due, hidden by the filter` : null}
+          {d.attention.pending.length ? <button type="button" onClick={() => onDetails("needs")}>{d.attention.pending.length} pending · Review replies</button> : null}
+        </div>
+      ) : null}
+      <div className="pg-scopes">
+        <div role="group" aria-label="Work included">
+          <button type="button" title="Initiatives with open tickets or queued work" {...control("current")} aria-pressed={scope === "current"}>Current work <b>{lists.current.count}</b></button>
+          <button type="button" title="Include standalone, unstarted and completed work" {...control("all")} aria-pressed={scope === "all"}>All groups <b>{lists.all.count}</b></button>
+        </div>
+        <span>{scope === "current" ? "Open tickets and queued work" : "Includes standalone and completed work"}</span>
+        {!phone ? <button type="button" className="pg-link" onClick={() => onDetails("details")}>Board details <Icon name="expand" small /></button> : null}
+      </div>
+      <div className="pg-summary" role="group" aria-label="Filter by initiative status" data-legend={legend ? "" : undefined}>
+        {legend ? (
+          <div className="pg-distribution" aria-hidden="true">
+            {counts.map(({ state, count }) => (
+              <span key={state} data-state={state} data-dim={selected && selected !== state ? "" : undefined} style={{ flexGrow: count }}>
+                <StatusTicks count={count} total={all.length} />
+              </span>
             ))}
           </div>
+        ) : null}
+        {counts.map(({ state, count }) => (
+          <button key={state} type="button" data-state={state} aria-pressed={state === selected} aria-disabled={!count || undefined} style={legend ? undefined : { flexGrow: count }} onClick={event => {
+            if (!count) return;
+            const keyboard = event.detail === 0;
+            const stayInOverview = phone ? !keyboard : keyboard;
+            onShow(state === selected ? scope : state, stayInOverview || state === selected);
+            expand(false);
+          }}>
+            {legend ? null : <StatusTicks count={count} total={all.length} />}
+            <span><Icon name={icons[state]} small />{count} {state === "needs" && count === 1 ? "needs you" : STATUS_LABEL[state]}</span>
+          </button>
+        ))}
+      </div>
+      {selected ? <button type="button" className="pg-link" onClick={() => reset(scope)}>Clear status filter</button> : null}
+      {!uncertain && !changes && !selected && (!counts.some(c => c.state === "blocked") || !d.attention.due.length) ? (
+        <p className="pg-clear">{[!counts.some(c => c.state === "blocked") && "No blocks", !d.attention.due.length && !d.attention.pending.length && "Nothing due"].filter(Boolean).join(" · ")}</p>
+      ) : null}
+      {!all.length ? <p className="pg-clear">{filter.on ? "No matching initiatives" : uncertain ? "Progress unconfirmed" : "No current initiatives"}</p> : null}
+      <div className="pg-columns">
+        {moving || stuck || remaining || waiting || done ? (
+          <div className="pg-groups">
+            {moving}{stuck}{remaining}
+            {waiting || done ? <div className="pg-later">{waiting}{done}</div> : null}
+          </div>
+        ) : null}
+        {requests}
+      </div>
+      <div className="pg-links">
+        <div className="pg-activity" role="group" aria-label="Across all matching groups">
+          <button type="button" {...control("workers")}>{lists.workers.count} {lists.workers.count === 1 ? "worker" : "workers"} running</button>
+          <button type="button" {...control("tickets")}>{lists.tickets.count} open {lists.tickets.count === 1 ? "ticket" : "tickets"}</button>
         </div>
-      ) : <p>{filtered ? "No matching initiatives" : partial ? "No progress available" : "No initiatives"}</p>}
+        <button type="button" onClick={() => onDetails("initiatives")}>Initiative details <Icon name="chevron" small /></button>
+        <button type="button" onClick={() => onDetails("needs")}>Needs you <Icon name="chevron" small /></button>
+      </div>
     </section>
   );
 }

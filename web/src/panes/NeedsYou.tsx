@@ -610,33 +610,30 @@ function JumpLabel({ card, now }: { card: PlacedCard; now: number }) {
   );
 }
 
-function phoneQuestion(card: PlacedCard, decision: ReturnType<typeof useDecision>) {
+function glanceQuestion(card: PlacedCard, decision: ReturnType<typeof useDecision>) {
   if (decision.request) return plain(decision.request);
   const text = tileText(card, parseAsk(card, true), "");
   return plain(text.said || (isMergeGate(card) ? decision.text : text.lead));
 }
 
-function NextQuestion({ card }: { card: PlacedCard }) {
-  const decision = useDecision(card, true);
-  return <span className="pg-next">Next · {phoneQuestion(card, decision)}{decision.request ? ` · ${decision.target ?? decision.text}` : null}</span>;
-}
-
-function PhoneQuestion({ card, now }: { card: PlacedCard; now: number }) {
+export function RequestPreview({ card, now, initiative }: { card: PlacedCard; now: number; initiative?: string }) {
   const decision = useDecision(card, true);
   const target = decision.target?.replace(/^issue /, "") ?? (decision.request ? decision.text : `Check target · ${card.label || card.id}`);
-  const elapsed = age(card.at, now);
   return (
     <>
-      <span className="pg-target" data-long={target.length + elapsed.length > 20 ? "" : undefined}>
-        <span>{target}</span> · {elapsed}
+      <span className="pg-meta">
+        <Icon name={isFail(card) ? "blocker" : "ask"} small />
+        <b>{target}</b>
+        {initiative ? <span title={initiative}>{initiative}</span> : null}
+        <time dateTime={card.at}>{age(card.at, now)}</time>
       </span>
-      <span className="pg-arrow" aria-hidden="true">→</span>
-      <strong>{phoneQuestion(card, decision)}</strong>
+      <strong>{glanceQuestion(card, decision)}</strong>
+      <Icon name="chevron" small />
     </>
   );
 }
 
-function DecisionJump({ slot, now, jump, phone }: { phone?: boolean; slot: Slot; now: number; jump: (key: string) => void }) {
+function DecisionJump({ slot, now, jump }: { slot: Slot; now: number; jump: (key: string) => void }) {
   const button = useRef<HTMLButtonElement>(null);
   const height = useRef(0);
   const card = "card" in slot && !slot.stale ? slot.card : null;
@@ -655,7 +652,7 @@ function DecisionJump({ slot, now, jump, phone }: { phone?: boolean; slot: Slot;
       aria-disabled={card ? undefined : true}
       style={!card && height.current ? { minHeight: height.current } : undefined}
     >
-      {card ? phone ? <PhoneQuestion card={card} now={now} /> : <JumpLabel card={card} now={now} /> : "gone" in slot ? slot.gone : "Decision changed"}
+      {card ? <JumpLabel card={card} now={now} /> : "gone" in slot ? slot.gone : "Decision changed"}
     </button>
   );
 }
@@ -1826,13 +1823,21 @@ export function glanceSay(t: Tally | null, o: { offline: boolean; stale: boolean
 
 function GlanceLine({ tally, offline, stale, shown, hiddenAll, refused, free, snoozed, lead, fold }: { tally: Tally | null; offline: boolean; stale: boolean; shown: number; hiddenAll: number; refused: number; free: Record<string, string>; snoozed: ReactNode; lead: ReactNode; fold: ReactNode }) {
   const say = glanceSay(tally, { offline, stale, shown, hiddenAll, refused });
+  const home = useContext(GlanceOverviewSlot)?.target;
+  const phone = useContext(GlanceContext) === "phone";
   return (
     <div className="nc-glance" data-simple={say.icon === "gate" && !tally?.pending ? "" : undefined} data-clear={say.clear ? "" : undefined}>
       <p className={shown ? "nc-glance-say" : say.clear ? "nc-glance-say all-clear" : "nc-glance-say nc-none"} role="status" tabIndex={shown ? undefined : -1} {...free}>
         <Icon name={say.icon} small />
-        <span className="all-clear-text">{say.text}</span>
+        <span className="all-clear-text">{phone && shown ? "All requests · " : ""}{say.text}</span>
       </p>
       {fold}
+      {!phone && home ? (
+        <button type="button" className="nc-btn nc-all" onClick={() => {
+          home.focus({ preventScroll: true });
+          home.scrollIntoView?.({ block: "start" });
+        }}><Icon name="collapse" small /> Overview</button>
+      ) : null}
       {lead}
       {snoozed}
     </div>
@@ -1868,23 +1873,6 @@ function useCutOff(pane: { current: HTMLElement | null }, key: string | null): b
   return cut;
 }
 
-function OverviewSlot({ eligible }: { eligible: boolean }) {
-  const place = useContext(GlanceOverviewSlot)?.place;
-  const ref = useCallback((el: HTMLDivElement | null) => {
-    const body = el?.closest<HTMLElement>(".pane-body");
-    if (!eligible || !place || !body || !el) return;
-    const observer = new ResizeObserver(([size]) => {
-      if (size) place(size.contentRect.width >= 720 && size.contentRect.height >= 150 ? el : null);
-    });
-    observer.observe(body);
-    return () => {
-      observer.disconnect();
-      place(null);
-    };
-  }, [eligible, place]);
-  return <div className="nc-overview" ref={ref} />;
-}
-
 export function NeedsYou() {
   const board = useBoard((s) => s.board);
   const flow = useBoard((s) => s.flow.data);
@@ -1899,7 +1887,7 @@ export function NeedsYou() {
   const overview = useContext(GlanceOverviewSlot)?.target;
   const revealPane = useRevealPane();
   const tally = useNeedsTally();
-  const limit = glance ? 1 : TILE_LIMIT;
+  const limit = glance === "phone" ? 0 : glance ? 1 : TILE_LIMIT;
 
   const announce = useCallback<Announce>((text) => setSaid(text), []);
   const open = useOpenFull();
@@ -2098,7 +2086,11 @@ export function NeedsYou() {
   const top = glance ? ((held ? askable.find((x) => x.key === lead.current) : undefined) ?? askable.reduce<Slot | undefined>((a, x) => (a && rankOf(a) <= rankOf(x) ? a : x), undefined) ?? slots[0]) : undefined;
   lead.current = top?.key ?? null;
   if (top && !held && slots[0] !== top) slots.unshift(...slots.splice(slots.indexOf(top), 1));
-  const short = slots.length > limit ? slots.filter((x, i) => (top ? x === top || x.key === focused.current?.key : i < limit) || pinned(x) || ("gone" in x && wasListed.has(x.key))) : slots;
+  const short = slots.length > limit ? slots.filter((x, i) => {
+    if (pinned(x) || ("gone" in x && wasListed.has(x.key))) return true;
+    if (glance === "phone") return false;
+    return top ? x === top || x.key === focused.current?.key : i < limit;
+  }) : slots;
   const listed = whole ? slots : short;
   const hidden = slots.filter((x) => !listed.includes(x)).flatMap((x) => ("card" in x ? [x.key] : x.changed ? shown.filter((y) => y.card.id === x.id && !keyed.has(cardKey(y.card))).map((y) => cardKey(y.card)) : []));
   const canFold = short.length < slots.length || (glance && whole && slots.some((x) => "card" in x && (glance === "phone" || x !== top) && !pinned(x)));
@@ -2345,6 +2337,12 @@ export function NeedsYou() {
     }
     if (!lost) return;
     focused.current = null;
+    if (glance === "phone" && !whole && keyed.has(f.key)) {
+      const preview = [...(overview?.querySelectorAll<HTMLElement>("[data-request-key]") ?? [])].find(el => el.dataset.requestKey === f.key);
+      const target = preview ?? allBtn.current;
+      if (target) focusStop(target);
+      return;
+    }
     const next = items[Math.min(Math.max(f.at, 0), items.length - 1)];
     const to = next?.querySelector<HTMLElement>("article.nc, .nc-gone, :scope > .nc-jump") ?? root.querySelector<HTMLElement>(".all-clear, .nc-none");
     hold.place(to, settle(to));
@@ -2379,12 +2377,16 @@ export function NeedsYou() {
   useEffect(() => {
     const box = hold.list.el()?.closest<HTMLElement>(".pane-body");
     if (!box || typeof ResizeObserver === "undefined") return;
-    const scroll = box.closest<HTMLElement>(".phone-page[role=tabpanel]");
-    const place = () => (box.getClientRects().length ? box.getBoundingClientRect().top + (scroll?.scrollTop ?? 0) : null);
+    const scroll = box.closest<HTMLElement>(".phone-page, [data-navigate-scroll]");
+    const place = () => {
+      if (!box.getClientRects().length) return null;
+      const y = box.getBoundingClientRect().top;
+      return { y, offset: y + (scroll?.scrollTop ?? 0) };
+    };
     let top = place();
     const check = () => {
       const now = place();
-      if (top !== null && now !== null && Math.abs(now - top) >= 1) shifted.current = Date.now() + GUARD_MS;
+      if (top && now && Math.abs(now.y - top.y) >= 1 && Math.abs(now.offset - top.offset) >= 1) shifted.current = Date.now() + GUARD_MS;
       top = now;
     };
     const watch = new ResizeObserver(check);
@@ -2443,7 +2445,6 @@ export function NeedsYou() {
   bareLast.current = !slots.length && !kept.length && !snoozed.length && !full.length;
   const goneOnly = !kept.length && slots.every((x) => "gone" in x && !x.changed && !store.draft(x.key));
   const freeMark = { [HOLD_FREE]: "" };
-  const nextAsk = glance === "phone" && !whole ? askable.find((x) => unlistedKey(x.key)) : null;
   const fold = allOn.current && slots.length ? (
     <button
       ref={allBtn}
@@ -2456,12 +2457,11 @@ export function NeedsYou() {
       data-hidden={JSON.stringify(hidden)}
       onClick={canFold ? toggleAll : undefined}
     >
-      {nextAsk && "card" in nextAsk ? <NextQuestion card={nextAsk.card} /> : null}
       {whole ? "Show fewer" : "Show all"}
     </button>
   ) : null;
   const rows: (Slot | "fold")[] = [...listed];
-  if (allOn.current && glance !== true) rows.splice(whole || glance ? rows.length : columns, 0, "fold");
+  if (allOn.current && !glance) rows.splice(whole ? rows.length : columns, 0, "fold");
   const jump = (key: string) => {
     if (!backTo(key)) return;
     if (unlistedKey(key)) setWhole(true);
@@ -2507,7 +2507,7 @@ export function NeedsYou() {
             </p>
           );
         })}
-        {glance ? <GlanceLine fold={glance === true ? fold : null} tally={tally} offline={offline} stale={stale} shown={slots.length} hiddenAll={all.length - sorted.length} refused={fails.length} free={slots.length ? {} : freeMark} snoozed={<SnoozedGroup cards={snoozed} now={now} announce={announce} onBack={backTo} held={held} inline />} lead={showLead && leadSlot ? (
+        {glance ? <GlanceLine fold={fold} tally={tally} offline={offline} stale={stale} shown={slots.length} hiddenAll={all.length - sorted.length} refused={fails.length} free={slots.length ? {} : freeMark} snoozed={<SnoozedGroup cards={snoozed} now={now} announce={announce} onBack={backTo} held={held} inline />} lead={showLead && leadSlot ? (
               <button
                 type="button"
                 className="nc-jump nc-glance-jump"
@@ -2569,13 +2569,6 @@ export function NeedsYou() {
                   );
                 }
                 const { card, stale, key } = x;
-                if (glance === "phone" && !whole && !pinned(x)) {
-                  return (
-                    <li key={key} className="nc-item" data-key={key}>
-                      <DecisionJump slot={x} now={now} jump={jump} phone />
-                    </li>
-                  );
-                }
                 const inst = cardInstance(card);
                 const send = sends.find((s) => s.id === card.id && s.inst === inst) ?? null;
                 return (
@@ -2624,7 +2617,6 @@ export function NeedsYou() {
         ) : null}
         {menu}
       </div>
-      {glance === true ? <OverviewSlot eligible={listed.length > 0} /> : null}
     </div>
   );
 }

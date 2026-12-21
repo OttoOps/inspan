@@ -58,6 +58,7 @@ async function open(page: Page, { size = LAPTOP, zoom = 100, due = 0, theme = "d
   await page.goto("./");
   await expect(pane(page, "needs")).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
+  if (page.viewportSize()!.width > 720 && (!saved || saved === "glance")) await page.getByRole("button", { name: /Board details/ }).click();
   await away(page);
   return { layouts, emit: (next: object) => emit({ ...next, rev: (rev += 1) }) };
 }

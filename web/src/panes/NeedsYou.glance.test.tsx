@@ -1,14 +1,15 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BoardApi } from "../api/board";
 import { ApiError } from "../api/errors";
 import type { BoardState } from "../api/generated/BoardState";
 import { FilterBar } from "../filter/FilterBar";
 import { FilterProvider } from "../filter/FilterProvider";
-import { GlanceContext } from "../layout/context";
+import { GlanceContext, GlanceOverviewSlot } from "../layout/context";
 import { boardState, card } from "../test/fixtures";
 import { mountPane, NOW } from "../test/tickets";
+import { Initiatives } from "./Initiatives";
 import { glanceSay, NeedsYou, useNeedsYouSummary } from "./NeedsYou";
 
 const HOUR = 3600_000;
@@ -24,11 +25,18 @@ function Summary() {
 }
 
 function Glance({ on = true, children }: { on?: boolean | "phone"; children?: ReactNode }) {
+  const [target, setTarget] = useState<HTMLDivElement | null>(null);
   return (
     <FilterProvider storage={null}>
       <FilterBar />
       <GlanceContext.Provider value={on}>
         <Summary />
+        {on === "phone" ? (
+          <GlanceOverviewSlot.Provider value={{ target }}>
+            <div ref={setTarget} />
+            <Initiatives />
+          </GlanceOverviewSlot.Provider>
+        ) : null}
         <NeedsYou />
         {children}
       </GlanceContext.Provider>
@@ -138,7 +146,7 @@ describe("Needs you in Glance", () => {
     const jump = screen.getByRole("button", { name: /Ship the pilot/ });
     expect(jump).toHaveTextContent("acme/widgets#12");
     expect(jump).not.toHaveTextContent("checks passed");
-    expect(screen.getByRole("button", { name: "Show all 2" })).toHaveTextContent('Next · Reply "merge" to merge PR #81 at d4db97c.');
+    expect(screen.getByRole("button", { name: /Reply "merge" to merge PR/ })).toHaveTextContent('Reply "merge" to merge PR #81 at d4db97c.');
     await wait(6000);
     expect(answerCard).not.toHaveBeenCalled();
   });

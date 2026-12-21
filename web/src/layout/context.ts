@@ -1,4 +1,5 @@
-import { createContext, useContext, useSyncExternalStore } from "react";
+import { createContext, useContext, useSyncExternalStore, type RefObject } from "react";
+import type { GlanceScope, GlanceState } from "../panes/glance";
 import type { WorkbenchController } from "./controller";
 
 export const WorkbenchContext = createContext<WorkbenchController | null>(null);
@@ -21,9 +22,18 @@ export function useGlance(): boolean {
   return !!useContext(GlanceContext);
 }
 
+export interface GlanceSelection {
+  filter: string;
+  scope: GlanceScope | null;
+  status: GlanceState | null;
+  more: boolean;
+}
+
 interface OverviewSlot {
   target: HTMLDivElement | null;
-  place?: (slot: HTMLDivElement | null) => void;
+  details?: () => void;
+  revealInitiatives?: () => void;
+  selection?: RefObject<GlanceSelection | null>;
 }
 
 export const GlanceOverviewSlot = createContext<OverviewSlot | null>(null);

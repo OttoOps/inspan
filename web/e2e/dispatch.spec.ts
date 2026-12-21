@@ -77,7 +77,8 @@ function dispatch() {
       token: "tok-1",
     },
   ];
-  return { ...boardState(cards), tree, counts: { cards: 1, tickets: tree.length, running: 1, settled: 0, newIssues: 0 } };
+  const base = boardState(cards);
+  return { ...base, capacity: { ...base.capacity, activeRunningWorkers: 1 }, tree, counts: { cards: 1, tickets: tree.length, running: 1, settled: 0, newIssues: 0 } };
 }
 
 async function open(page: Page, state: object = dispatch(), layouts = new FakeLayouts()): Promise<Request[]> {
@@ -94,12 +95,12 @@ async function open(page: Page, state: object = dispatch(), layouts = new FakeLa
 
 const longReply = "make the task files an input instead, rerun every suite against them, post each suite's coverage and timing diff on the pull request, then ask for the merge again";
 
-function phoneBoard(extra: object[] = []) {
+function phoneBoard(extra: object[] = [], kind = "blocker") {
   const state = dispatch();
   const blocker = {
     ...state.cards[0]!,
     id: "c2",
-    kind: "blocker",
+    kind,
     label: "gizmo#30",
     ticket: "th-gizmo-30",
     text: `Reply "approve" or "${longReply}".`,
@@ -515,14 +516,23 @@ test.describe("desktop", () => {
 test.describe("phone", () => {
   test.skip(({ isMobile }) => !isMobile, "the phone tab bar runs at 390 px");
 
-  test("Glance keeps keyboard focus on the decision after Undo", async ({ page }) => {
-    const posts = await open(page, phoneBoard());
+  for (const [count, filtered] of [[2, false], [5, false], [2, true]] as const) test(`Glance keeps keyboard focus on the decision after Undo with ${count} requests${filtered ? " and Blocked selected" : ""}`, async ({ page }) => {
+    if (filtered) await page.setViewportSize({ width: 390, height: 550 });
+    const extra = Array.from({ length: count - 2 }, (_, i) => ({ ...dispatch().cards[0]!, id: "extra" + i, token: "xt-" + i, handle: "mex-" + i, label: "other#" + i }));
+    const base = phoneBoard(extra);
+    const posts = await open(page, { ...base, service: { ...base.service, undoSecs: 30 } });
     await firstTile(page).getByRole("button", { name: "approve, reply to c2 gizmo#30" }).tap();
     await page.getByRole("tab", { name: "Glance" }).tap();
     const panel = page.getByRole("tabpanel", { name: "Glance" });
-    await panel.getByRole("button", { name: /^Undo reply/ }).press("Enter");
-    await expect(panel.locator('[data-jump-card="c2"]')).toBeFocused();
-    await expect(panel.locator(".nc-glance")).toContainText("2 due");
+    const blocked = panel.locator('.pg-summary button[data-state="blocked"]');
+    if (filtered) await blocked.press("Enter");
+    const undo = panel.getByRole("button", { name: /^Undo reply/ });
+    await undo.scrollIntoViewIfNeeded();
+    await expect.poll(() => panel.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+    await undo.press("Enter");
+    if (filtered) await expect(blocked).toHaveAttribute("aria-pressed", "true");
+    await expect(panel.locator('.pg-question[data-ask="c2"]')).toBeFocused();
+    await expect(panel.locator(".nc-glance")).toContainText(`${count} due`);
     expect(posts).toEqual([]);
   });
 
@@ -532,10 +542,11 @@ test.describe("phone", () => {
     const panel = page.getByRole("tabpanel", { name: "Glance" });
     const show = panel.getByRole("button", { name: "Show all 2" });
     await show.press("Enter");
-    await expect(panel.locator('article[data-card="c1"]')).toBeFocused();
+    await expect(panel.locator('article[data-card="c2"]')).toBeFocused();
     await panel.getByRole("button", { name: "Show fewer" }).press("Enter");
     await expect(show).toBeFocused();
-    await expect(panel.locator("[data-jump-card]")).toHaveCount(1);
+    await expect(panel.locator(".pg-question")).toHaveCount(2);
+    await expect(panel.locator("[data-jump-card]")).toHaveCount(0);
     await expect(panel.locator("article.nc")).toHaveCount(0);
   });
 
@@ -558,7 +569,7 @@ test.describe("phone", () => {
     await serveBoard(page, state);
     await page.goto("./");
     await page.getByRole("tab", { name: "Glance" }).tap();
-    await page.locator('[data-jump-card="c2"]').tap();
+    await page.locator('.pg-question[data-ask="c2"]').tap();
     await expect(page.locator('article[data-card="c2"]')).toBeFocused();
     const next = phoneBoard([{ ...state.cards[0]!, id: "c9", label: "ledger#41", ticket: "th-ledger-41", handle: "m9", token: "tok-9" }]);
     await emit({ ...next, rev: 2 });
@@ -618,13 +629,14 @@ test.describe("phone", () => {
       await glance.tap();
       const panel = page.getByRole("tabpanel", { name: "Glance" });
       await expect(panel.locator(".nc-glance")).toContainText("2 due");
-      const lead = panel.locator("[data-jump-card]");
-      await expect(lead).toHaveAttribute("data-jump-card", "c2");
+      const lead = panel.locator(".pg-question").first();
+      await expect(lead).toHaveAttribute("data-ask", "c2");
       const request = lead.locator("strong");
       await expect(request).toHaveText(`Reply "approve" or "${longReply}".`);
       await expect(request).toBeInViewport({ ratio: 1 });
       expect(await request.evaluate((el) => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
-      await expect(panel.locator(".mv-head").getByText("Last hour", { exact: true })).toBeInViewport({ ratio: 1 });
+      await expect(panel.locator(".pg-hour").getByText("Last hour", { exact: true })).toBeInViewport({ ratio: 1 });
+      await expect(panel.locator(".nc-hold")).not.toContainText(await lead.locator("strong").innerText());
       const decision = await panel.locator(".nc-hold").boundingBox();
       const hour = await panel.locator(".mv-head").boundingBox();
       expect(hour!.y).toBeGreaterThanOrEqual(decision!.y + decision!.height);
@@ -1144,4 +1156,41 @@ test.describe("phone", () => {
     await expect.poll(() => pr.locator(".pr-1").evaluate((el) => getComputedStyle(el).display)).toBe("grid");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   });
+});
+
+test("Needs you focuses the single request instead of the Overview link", async ({ page, isMobile }) => {
+  test.skip(isMobile);
+  await open(page, dispatch(), new FakeLayouts("glance"));
+  const hero = page.locator(".pg-hero");
+  await expect(hero.locator(".pg-question")).toHaveCount(1);
+  await hero.getByRole("button", { name: "Needs you", exact: true }).press("Enter");
+  await expect(page.locator('[data-pane="needs"] .nc :focus')).toHaveCount(1);
+});
+
+for (const target of ["request", "initiative"] as const) test(`keeps focus on a held ${target} when someone else resolves the request`, async ({ page, isMobile }) => {
+  const gate = target === "initiative";
+  const state = phoneBoard([], gate ? "gate" : "blocker");
+  await serveBoard(page, state, new FakeLayouts("glance"));
+  const emit = await liveStream(page, state);
+  await page.goto("./");
+  if (isMobile) await page.getByRole("tab", { name: "Glance" }).tap();
+  const hero = page.locator(".pg-hero");
+  const status = hero.locator(`.pg-summary button[data-state="${gate ? "needs" : "blocked"}"]`);
+  const request = page.locator('.pg-question[data-ask="c2"]');
+  const focus = gate ? hero.locator(".pg-request").filter({ has: request }).locator(".pg-parent") : request;
+  await status.press("Enter");
+  await focus.focus();
+  await expect(focus).toBeFocused();
+  await emit(dispatch());
+  const update = hero.getByRole("button", { name: "Show updates" });
+  await expect(update).toBeVisible();
+  await expect(status).toHaveAttribute("aria-pressed", "true");
+  await expect(request).toHaveText("Request changed");
+  await expect(request).toHaveAttribute("aria-disabled", "true");
+  await expect(focus).toHaveAttribute("aria-disabled", "true");
+  await expect(focus).toBeFocused();
+  await focus.press("Enter");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await update.press("Enter");
+  await expect(request).toHaveCount(0);
 });

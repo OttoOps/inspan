@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { GLANCE_PRESET } from "../api/layouts";
 import type { PrefStorage } from "../theme/prefs";
-import { GlanceContext, GlanceOverviewSlot } from "./context";
+import { GlanceContext, GlanceOverviewSlot, type GlanceSelection } from "./context";
 import { readChoice, writeChoice } from "./document";
 import { Icon } from "./icons";
 import { PaneNavContext, useRegisterReveal } from "./nav";
@@ -80,6 +80,7 @@ export function PhoneTabs({ panes, storage }: { panes: readonly PaneSpec[]; stor
   const sections = [GLANCE, ...panes];
   const [active, setActive] = useState(() => readChoice(storage, "phone") === GLANCE.id ? GLANCE.id : panes[0]?.id);
   const bar = useRef<HTMLDivElement>(null);
+  const selection = useRef<GlanceSelection | null>(null);
   const [overview, setOverview] = useState<HTMLDivElement | null>(null);
   const glance = active === GLANCE.id;
   const visible = (id: string) => glance ? id === "needs" || id === "initiatives" : id === active;
@@ -131,7 +132,7 @@ export function PhoneTabs({ panes, storage }: { panes: readonly PaneSpec[]; stor
         <GlanceContext.Provider value={glance ? "phone" : false}>
           <div className="phone-page" role={glance ? "tabpanel" : undefined} id="phone-panel-glance" aria-labelledby={glance ? "phone-tab-glance" : undefined}>
             {glance ? <div className="phone-overview" ref={setOverview} /> : null}
-            <GlanceOverviewSlot.Provider value={glance && overview ? { target: overview } : null}>
+            <GlanceOverviewSlot.Provider value={glance ? { target: overview, selection } : null}>
               {mounted.map((spec) => (
                 <section
                   key={spec.id}

@@ -1,5 +1,7 @@
 import { cardKey } from "../api/board";
-import type { GlanceRow, Kept } from "./initiatives";
+import { invWord, type GlanceRow, type Kept } from "./initiatives";
+import { plain } from "./needs";
+import { minsText } from "./tickets";
 
 export const STATES = ["moving", "blocked", "stalled", "needs", "waiting", "done"] as const;
 export type GlanceState = typeof STATES[number];
@@ -54,8 +56,39 @@ export function glancePortfolio(body: Kept<GlanceRow>[], foot: Kept<GlanceRow>[]
     slots.length !== changed.size || slots.some(({ x }) => {
       const row = changed.get(x.id);
       return !row || row.current !== x.current || row.stale !== x.stale || glanceState(row) !== glanceState(x) ||
-        row.tickets.length !== x.tickets.length || row.workers.length !== x.workers.length || row.motion !== x.motion ||
+        row.tickets.length !== x.tickets.length || row.workers.length !== x.workers.length ||
+        row.name !== x.name || row.done !== x.done || row.total !== x.total || row.more !== x.more || row.open !== x.open ||
+        workReason(row) !== workReason(x) ||
         row.asks.length !== x.asks.length || row.offers.length !== x.offers.length;
     }));
-  return { scope, current, all, included, statuses, workers, tickets, held: !!live, updates, removed, stale: slots.some(({ x }) => x.stale) };
+  return { scope, current, all, included, statuses, workers, tickets, held: !!live, latest: changed, updates, removed };
+}
+
+export function workReason(row: GlanceRow): string {
+  const state = glanceState(row);
+  const { blocker, word } = row;
+  const concurrent = row.motion && `Running · ${row.motion}`;
+  const stall = row.stall;
+  if (state === "stalled" && stall) return [stall, concurrent, row.delay].filter(Boolean).join(" · ");
+  if (state === "blocked") {
+    const why = blocker === "Blocked in queue" && row.launch ? row.launch : blocker || word;
+    return [plain(why), stall, concurrent, row.delay].filter(Boolean).join(" · ");
+  }
+  if (state === "moving" || (state === "needs" && row.motion)) {
+    const activity = row.phase?.label || (row.workers.length ? `${row.workers.length} ${row.workers.length === 1 ? "worker" : "workers"}` : "");
+    return [state === "needs" && "Needs you", stall, activity, row.motion || row.launch, row.delay].filter(Boolean).join(" · ");
+  }
+  if (state === "done") return "Completed";
+  if (state === "needs") return ["Needs you", stall, !row.asks.length && !row.offers.length && "No matching request shown"].filter(Boolean).join(" · ");
+  if (state === "stalled") {
+    const silent = row.sig?.kind === "silent" ? row.sig : null;
+    const elapsed = silent?.mins != null ? minsText(silent.mins) : word.replace(/^Stalled /, "");
+    const why = `No progress in ${elapsed}. Cause unknown.`;
+    return [silent?.work, why, row.delay].filter(Boolean).join(" · ");
+  }
+  if (row.delay) return row.delay;
+  if (row.sig && row.sig.kind !== "silent") return `${invWord(row.sig)} · ${row.sig.work}`;
+  if (row.launch) return row.launch;
+  if (row.queued !== null) return row.queued ? "Waiting to start" : "No active ticket";
+  return row.aside.text || word;
 }
