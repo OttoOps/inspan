@@ -88,7 +88,8 @@ closes or you explicitly hand it off. Linking it, reading its checks
 and reporting it on the board start no watch, even with `status: "loose"`.
 
 1. Link the exact PR URL. On open and resume, check this thread's
-   `list_thread_pull_requests` for that URL. Read the live PR and handle
+   `list_thread_pull_requests` for that URL. Verify the live PR's URL
+   before using its head or conversation. Handle
    failed checks, comments, reviews and conflicts, including missed events.
 2. Without an inspan link, report the PR for the issue you filed with
    `wf.pr({ event: "opened", repo: "OWNER/REPO", pr: N, head: "<sha>" })`.
@@ -99,9 +100,10 @@ and reporting it on the board start no watch, even with `status: "loose"`.
    `--force-with-lease=refs/heads/<branch>:<old sha>`. Stop on a mismatch
    or rejected lease. Keep review, approval and merge gates for the new head.
 3. Follow **Confirm the PR watch** in `inspan-workflow`. Keep a live watch.
-   If the open PR is unwatched, call `watch_pull_request` last with its URL
-   and `until: "merged"`. Require `watching: true` for that PR before
-   claiming monitoring, then end the turn. Treat checks that need action
-   at registration as an immediate wake. If the watch is unavailable,
-   refused or unconfirmed, tell the user or orchestrator the URL, head
-   and reason now. Arrange manual checks and resume to restore the watch.
+   If the open PR is unwatched, queue one turn in this thread to reread
+   the PR for events missed during registration. Never requeue from that
+   turn. Call `watch_pull_request` last with the URL and `until: "merged"`.
+   Require `watching: true` for that PR, then end the turn. If either
+   step is unavailable, refused or unconfirmed, tell the user or
+   orchestrator the URL, head and reason now. Arrange manual checks and
+   resume to restore a missing watch.

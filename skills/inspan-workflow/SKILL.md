@@ -266,8 +266,9 @@ A request to file only ends with the issue report. To report someone
 else's PR, give the requester its URL directly. Don't link or watch it
 or call `wf.pr`. A loose report reserves the board entry for your thread.
 For file and fix, or as a worker, you own the PR you open or take over
-until it closes, merges or you explicitly hand it off. A link, a check read and a `wf.pr`
-report, including `status: "loose"`, can all succeed with `watching: false`.
+until it closes, merges or you explicitly hand it off. A link, a check read
+and a `wf.pr` report, including `status: "loose"`, can all succeed with
+`watching: false`.
 
 On open and resume, find the exact PR URL in this thread's
 `list_thread_pull_requests`, following `nextCursor`. Use the list for the
@@ -275,9 +276,11 @@ watch flag. Its cached state can still say closed after a reopen. Read
 the live PR even with a watch. On GitHub, call T3's `pull_request_read`
 directly in this thread with these arguments, substituting the repository
 and number. Inspan's service connection lacks the thread context this
-read requires. Follow `conversation.nextCursor` or use equivalent forge
-reads. Handle missed failures, comments, reviews and conflicts before
-waiting. A new watch only wakes you for new comments.
+read requires. T3 can resolve that pair on the project's own forge.
+Before using any head or conversation, match the returned `url` to the
+owned PR's canonical URL (`pr.url === url`) on every page. On mismatch, discard the result
+and read the forge by exact URL. Follow `conversation.nextCursor`. Handle
+missed failures, comments, reviews and conflicts before waiting.
 
 ```json
 {"repository": "acme/widgets", "number": 7, "include": ["checks", "comments", "threads"]}
@@ -296,18 +299,20 @@ An old approval never covers a new head. Keep every review and merge gate.
 Report the current head with `wf.pr` opened on the first report, including
 when you have no link and filed the issue with `wf.issue`. If Inspan
 can't accept the report, tell the requester the URL and head directly.
-Send any gate or blocker before you wait.
-Keep a live watch across wakes and pushes. Only for an unwatched open PR,
-call `watch_pull_request` last. Check for `watching: true` on that exact
-PR before claiming monitoring. Use the direct tools or this final `execute` call
-with T3's canonical URL and this thread's `T3CODE_THREAD_ID`. Set the
-assignment from the request, never from the board or the PR link.
+Send any gate or blocker before you wait. Keep a live watch across wakes
+and pushes. Only for an unwatched open PR, queue one follow-up turn in
+this same thread with `t3_thread_send` in `queue` mode. Then call
+`watch_pull_request` last. Require `watching: true` on that exact PR.
+Use the direct tools or this final `execute` call with T3's canonical URL
+and this thread's `T3CODE_THREAD_ID`. Set the assignment from the request,
+never from the board or the PR link. Use `watch check` for the queued
+turn so it can verify the watch without scheduling another turn.
 
 ```js
 async () => {
   const assignment = "<assignment>";
   if (["file only", "reporting only"].includes(assignment)) return { owner: false };
-  if (!["file and fix", "worker", "owner"].includes(assignment)) throw Error("Check PR ownership");
+  if (!["file and fix", "worker", "owner", "watch check"].includes(assignment)) throw Error("Check PR ownership");
   const threadId = "<thread id>", url = "<PR URL>";
   const recovery = "Check manually and resume to restore the watch.";
   try {
@@ -319,10 +324,21 @@ async () => {
       if (pr) break;
       cursor = page.nextCursor;
     } while (cursor);
+    if (assignment === "watch check") return { url, error: "Watch missing", recovery };
+    const message = "One-time watch check for " + url + ". If still owned, verify the watch and reread " +
+      "the exact PR for missed events, even with pending checks. Respect all gates. " +
+      "Never queue another check from this turn. If unwatched, report the gap and arrange manual checks.";
+    let recheckError;
+    try {
+      const sent = await t3.t3_thread_send({ threadId, mode: "queue", message });
+      if (sent.threadId !== threadId || sent.delivery !== "queued") recheckError = "Queue unconfirmed";
+    } catch (e) {
+      recheckError = String(e);
+    }
     const result = await t3.watch_pull_request({ threadId, url, until: "merged" });
     if (result.url === url) {
       if (["merged", "closed"].includes(result.state)) return { url, state: result.state };
-      if (result.watching === true) return result;
+      if (result.watching === true) return { ...result, recheckError };
     }
     return { url, error: "Watch unconfirmed", recovery };
   } catch (e) {
@@ -331,11 +347,15 @@ async () => {
 }
 ```
 
-End the turn on confirmation. If registration itself reports passing or
-failing checks that still need action, treat that result as an immediate
-wake. Follow `next` and recheck the head and gates now. T3 won't wake you
-for checks that already passed. Keep the watch. If the PR ended during
-registration, report its state and follow the delivery instructions.
+End the turn on confirmation. In the queued turn, verify ownership and
+the watch, then repeat the live read and handle missed events, even if
+checks were pending. A conflict or review arriving between the first
+read and registration can become part of T3's initial state without a
+wake. Follow `next` for checks already passed. Keep all gates. Never queue
+another turn from this check or retry a failed registration from it.
+If the PR ended, follow the delivery instructions. If the watch started
+but the follow-up didn't queue (`recheckError`), report that gap and arrange an immediate
+manual read with the user or orchestrator.
 
 If T3 is unavailable, refuses or fails to confirm, tell the user or
 orchestrator immediately that monitoring is unconfirmed. Give the PR
