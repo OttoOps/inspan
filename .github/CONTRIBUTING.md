@@ -334,8 +334,10 @@ actions through GitHub Apps, bots and people without write access.
   which commit it reviewed. A completed summary for the head
   commit passes. A failed review blocks merge. Comment `@codex review` to ask again.
 - `copilot`: [GitHub Copilot code review](https://docs.github.com/en/copilot/using-github-copilot/code-review/using-copilot-code-review)
-  posts its review as `copilot-pull-request-reviewer[bot]`. A submitted comment review
-  counts as a pass unless it reports throttling.
+  posts its review as `copilot-pull-request-reviewer[bot]`. A completed comment
+  review counts even when it discusses rate limits. A notice that Copilot
+  could not review supplies no verdict and leaves an earlier pass or rejection
+  on that head in place. Dismissal clears the earlier verdict.
 
 Configure automatic reviews separately in `.coderabbit.yaml` or the review
 provider's settings. Resolve every inline review conversation before merge.
