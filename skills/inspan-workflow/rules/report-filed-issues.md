@@ -76,7 +76,30 @@ is installed, still write the `## Flow` block and skip the inspan call.
   idempotently.
 - An error asking for the caller's thread id: pass `thread` to `execute`, set
   to `$T3CODE_THREAD_ID`.
-- Reporting is separate from offering work; you can still offer to start the
-  issue afterwards.
-- A thread with no inspan link that opens a PR for an issue it reported
-  reports the PR too, with `wf.pr({ event: "opened", repo: "OWNER/REPO", pr: N, head: "<sha>" })`, so the board shows it in PRs in progress.
+
+## PR ownership
+
+**File only.** Report the issue and stop. If you're only reporting someone
+else's PR, leave ownership, the branch and its watch alone.
+
+**File and fix.** You own the PR you open or take over until it merges,
+closes or you explicitly hand it off. Linking it, reading its checks
+and reporting it on the board start no watch, even with `status: "loose"`.
+
+1. Link the exact PR URL. On open and resume, check this thread's
+   `list_thread_pull_requests` for that URL. Read the live PR and handle
+   failed checks, comments, reviews and conflicts, including missed events.
+2. Without an inspan link, report the PR for the issue you filed with
+   `wf.pr({ event: "opened", repo: "OWNER/REPO", pr: N, head: "<sha>" })`.
+   Workers follow their procedure. Report the current head after each push
+   with `event: "updated"`. For a conflict, verify a clean checkout of the
+   owned branch at the old PR head, fetch and rebase onto the current base,
+   resolve, rerun the repo checks, then push with
+   `--force-with-lease=refs/heads/<branch>:<old sha>`. Stop on a mismatch
+   or rejected lease. Keep review, approval and merge gates for the new head.
+3. Follow **Confirm the PR watch** in `inspan-workflow`. Keep a live watch.
+   If the open PR is unwatched, call `watch_pull_request` last with its URL
+   and `until: "merged"`. Require `watching: true` for that PR before
+   claiming monitoring, then end the turn. If the watch is
+   unavailable, refused or unconfirmed, tell the user or orchestrator the
+   URL, head and reason. Arrange manual checks and resume to restore the watch.
