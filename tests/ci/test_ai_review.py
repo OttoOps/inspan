@@ -220,3 +220,11 @@ class GateTest(unittest.TestCase):
         ):
             gate.main()
         self.assertIn("state=error", gh.call_args.args)
+
+
+class WorkflowTest(unittest.TestCase):
+    def test_privileged_job_pins_the_tested_blob(self) -> None:
+        workflow = (SCRIPTS.parent / "workflows" / "ai-review-gate.yml").read_text()
+        blob = subprocess.check_output(["git", "hash-object", SCRIPTS / "ai_review.py"], text=True).strip()
+        self.assertIn(f"SCRIPT_BLOB: {blob}", workflow)
+        self.assertNotIn("actions/checkout", workflow)

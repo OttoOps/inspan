@@ -741,7 +741,9 @@ gh auth refresh --hostname github.com --scopes workflow
 
 The App can still push changes to `.github/scripts/`, but no job that runs
 code from a pull request or a dispatched branch holds Statuses write (ADR
-0061). The `ai-review` gate runs no repository code at all, and
+0061). The `ai-review` gate fetches only the evaluator blob pinned in
+the workflow and verifies its Git object ID before execution (ADR 0097).
+Changing the evaluator in a branch cannot change that pin.
 `mutants-nightly-v2.yml` posts `mutants/full` from a job of its own that
 checks out nothing and runs only its workflow's inline steps. That job takes
 the report job's counts as data and posts nothing unless they match the
