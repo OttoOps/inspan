@@ -1961,6 +1961,20 @@ async fn a_gpu_returning_during_status_cannot_make_a_refused_device_runnable() {
     assert!(status.refused.unwrap().contains("lists no such GPU"));
     let small = status.models.iter().find(|m| m.id == "small").unwrap();
     assert!(small.installed && !small.quants[0].runs);
+
+    f.host.set(|p| {
+        p.driver = None;
+        p.compute = None;
+    });
+    let status = f.manager.status().await;
+    assert!(!status.supported);
+    let small = status.models.iter().find(|m| m.id == "small").unwrap();
+    assert!(small.installed && !small.quants[0].runs);
+    assert!(status.refused.unwrap().contains("compatible NVIDIA driver"));
+    f.host.set(blackwell);
+    let status = f.manager.status().await;
+    assert!(status.supported);
+    assert!(status.models.iter().find(|m| m.id == "small").unwrap().quants[0].runs);
 }
 
 #[cfg(unix)]

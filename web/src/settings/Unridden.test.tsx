@@ -309,6 +309,9 @@ describe("Unridden settings", () => {
     expect(screen.getByText(/Set decisions\.unridden\.device to .*auto.*cpu/)).toBeVisible();
     expect(screen.queryByText(/Repair runtime|Pick Hosted or Off/i)).toBeNull();
     expect(screen.getByRole("button", { name: "Make Gemma 4 26B-A4B active" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "Start" })).toBeDisabled();
+    expect(workerState()).toBe("Installed, not running.");
+    expect(screen.queryByText(/Start the worker and wait/)).toBeNull();
   });
 
   it("refuses an unsupported platform before anything downloads, and never offers a hosted fallback", async () => {
