@@ -26,7 +26,8 @@ export interface HttpClient {
 }
 
 function isAbort(e: unknown): boolean {
-  return e !== null && typeof e === "object" && (e as { name?: unknown }).name === "AbortError";
+  const name = (e as { name?: unknown } | null)?.name;
+  return name === "AbortError" || name === "TimeoutError";
 }
 
 export function createHttpClient(options: HttpClientOptions): HttpClient {

@@ -294,13 +294,35 @@ describe("Plan work", () => {
     expect(dlg.querySelector(".rd-msg")).toHaveTextContent("Read the flow again.");
   });
 
+  it("reports the replacement read when Read the flow again interrupts a background read", async () => {
+    const { user, dlg, api, store } = await mount();
+    await user.type(within(dlg).getByRole("searchbox", { name: "Issue, URL or search" }), "acme/widgets#77{Enter}");
+    vi.mocked(api.flow).mockImplementationOnce(() => new Promise(() => {})).mockRejectedValueOnce(new ApiError("network", "Timed out"));
+    act(() => void store.refreshFlow());
+    await user.click(within(dlg).getByRole("button", { name: "Read the flow again" }));
+    await settle();
+    expect(dlg.querySelector(".rd-msg")).toHaveTextContent("Could not read the flow: Timed out");
+  });
+
+  it("reports a failed retry even if another background read starts as it finishes", async () => {
+    const { user, dlg, api, store } = await mount();
+    await user.type(within(dlg).getByRole("searchbox", { name: "Issue, URL or search" }), "acme/widgets#77{Enter}");
+    let fail!: (e: Error) => void;
+    vi.mocked(api.flow).mockImplementationOnce(() => new Promise((_, reject) => (fail = reject))).mockImplementation(() => new Promise(() => {}));
+    await user.click(within(dlg).getByRole("button", { name: "Read the flow again" }));
+    void store.refreshFlow();
+    await act(async () => fail(new ApiError("network", "Timed out")));
+    expect(store.getState().flow.loading).toBe(true);
+    expect(dlg.querySelector(".rd-msg")).toHaveTextContent("Could not read the flow: Timed out");
+  });
+
   it("says when a fresh read only brought back the last read", async () => {
     const { user, dlg, api } = await mount();
     vi.mocked(api.flow).mockResolvedValue({ ...view(), stale: true });
     await user.type(within(dlg).getByRole("searchbox", { name: "Issue, URL or search" }), "acme/widgets#77{Enter}");
     await user.click(within(dlg).getByRole("button", { name: "Read the flow again" }));
     await act(() => vi.advanceTimersByTimeAsync(50));
-    expect(api.flow).toHaveBeenLastCalledWith(undefined, true);
+    expect(api.flow).toHaveBeenLastCalledWith({ signal: expect.any(AbortSignal) }, true);
     expect(dlg.querySelector(".rd-msg")).toHaveTextContent("Could not read the flow from GitHub, so the planner still shows the last read.");
   });
 
@@ -443,24 +465,25 @@ describe("Plan work", () => {
       await settle();
       expect(within(rd).getByRole("status")).toHaveTextContent("Started flow run run-9 for lane core with 2 issues. Opening it in Flow runs...");
       await act(() => vi.advanceTimersByTimeAsync(10_100));
-      expect(within(rd).getByRole("status")).toHaveTextContent("Flow runs does not show it yet. This preview moves to it as soon as a read of the flow shows it, and Show run run-9 asks for a new read once any read under way finishes.");
+      expect(within(rd).getByRole("status")).toHaveTextContent("Flow runs does not show it yet. This preview moves to the run as soon as it appears. Show run run-9 replaces any pending flow read with a new one.");
       expect(within(rd).getByRole("button", { name: "Show run run-9" })).toBeInTheDocument();
       expect(screen.getByRole("dialog", { name: "Plan work" })).toBeInTheDocument();
     });
 
     it("reads the flow again when Show run retries a run Flow runs does not show", async () => {
       const { user, dlg, api } = await mountRuns(async () => ({ run: { id: "run-9", members: [1, 2] }, optIn: [], preview: preview() }));
-      vi.mocked(api.flow).mockResolvedValue(runView());
+      vi.mocked(api.flow).mockImplementation(() => new Promise(() => {}));
       await user.type(within(dlg).getByRole("searchbox", { name: "Issue, URL or search" }), "core{Enter}");
       await settle();
       const rd = screen.getByRole("dialog", { name: "Launch lane core" });
       await user.click(within(rd).getByRole("button", { name: "Start run" }));
       await act(() => vi.advanceTimersByTimeAsync(10_100));
       vi.mocked(api.flow).mockResolvedValue(runView({ runs: [run("run-9", "active", { target: { kind: "lane", lane: "core" } })] }));
-      const reads = vi.mocked(api.flow).mock.calls.length;
+      const pending = vi.mocked(api.flow).mock.lastCall?.[0]?.signal;
+      expect(pending?.aborted).toBe(false);
       await user.click(within(rd).getByRole("button", { name: "Show run run-9" }));
       for (let i = 0; i < 10; i++) await act(() => vi.advanceTimersByTimeAsync(20));
-      expect(vi.mocked(api.flow).mock.calls.length).toBeGreaterThan(reads);
+      expect(pending?.aborted).toBe(true);
       expect(screen.queryByRole("dialog")).toBeNull();
       expect(document.querySelector('[data-run="run-9"] [data-act="members"]')).toHaveFocus();
     });
