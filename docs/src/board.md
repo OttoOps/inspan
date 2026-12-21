@@ -4554,10 +4554,15 @@ preview, which shows the child count, free slots, what starts now, each
 waiting or skipped child's reason, and Jira links, with no **Opted in** list.
 When Jira only answers in part, the preview explains what is missing and
 offers **Retry**, keeping **Start run** off until the map's membership is read
-in full; **Start run** passes that preview's `membership` fingerprint. A plain
-Jira ticket with no runnable children launches on its usual path, and an
-unreadable Jira ticket still launches as a plain ticket with the reason shown
-in the launch result.
+in full. **Start run** passes that preview's `membership` fingerprint.
+
+A standalone Jira ticket keeps its usual brief. If Launch cannot read the
+ticket, it still opens the ticket thread and puts the reason in both the
+brief and `epicRun.unread`. Launch cannot tell whether the ticket has
+children, so it offers no run card. For a known map, correct the read
+problem and retry `wf.flow.preview` with the original browse URL, including
+the site's context path. Preview writes nothing to Jira, starts no children
+and gives no approval to start a run.
 
 The card's counts date from when it was raised. Once every open sub-issue
 has its own ticket or has closed, a run has nothing left to start: the next
@@ -4679,7 +4684,15 @@ Launch resolves the T3 project before it reads Jira and prompts you when routing
 is unmapped or matches several T3 projects with the same title. A bare key in
 any case (`PROJ-1` or `proj-1`) and its browse URL
 (`https://jira.acme.example/jira/browse/PROJ-1`) resolve to the same canonical
-map target and reuse the same run.
+map target and reuse the same run when `trackers.jira` names the site.
+Without that mapping, use the browse URL. Choosing a T3 project supplies
+neither the missing site nor permission to read it.
+
+When preview lists children as `unrouted`, check the destination of each
+child in `skipped`. Passing `project` to preview and approved start routes
+every child on the map's site with the map's key prefix to that T3 project.
+Use it only when those children belong in one repository. If they span
+repositories, leave them on hold until you confirm their destinations.
 
 **Required tracker permissions.** Inspan stores no Jira token and writes nothing
 to Jira on its own.
@@ -4692,17 +4705,15 @@ to Jira on its own.
   plus JQL search permission on the map's project
   (`<cli> issue list --project <PROJECT> ... --raw`) to find backlinks. Give
   each configured Jira site its own `login`.
-- **Agent connector access (no `trackers.sites` entry):** Launch,
-  `wf.flow.preview` and `wf.flow.start` ask no agent to read for them, so a
-  cold paste on a connector-only site launches the map as a plain ticket with
-  an unread reason unless fresh connector answers from the last 5 minutes are
-  already stored. Opening that plain ticket does not start connector refreshes
-  either, because background refreshes schedule only for already-active map
-  runs. Once an active map run exists (started from stored answers within 5
-  minutes), background refreshes ask its open watcher thread through
-  `Jira read request` and `Jira search request` wakes answered with
-  [`wf.jira.answer`](globals.md#wfjiraanswer), which needs the same view and
-  JQL search permissions on that site.
+- **Agent connector access.** Launch, `wf.flow.preview` and `wf.flow.start`
+  can reuse answers less than five minutes old to Inspan's own Jira requests.
+  They open no requests. Reading Jira directly through a connector leaves
+  Inspan's cache unchanged. With a cold cache, configure the CLI above and
+  retry preview. If the configured reader fails, check its sign-in and
+  permissions for the site. Opening a ticket alone starts no refreshes.
+  An active map run can ask its watcher for the map, the backlink search
+  and each child. Use [`wf.jira.answer`](globals.md#wfjiraanswer) only for
+  the requests the watcher receives, with the same view and JQL permissions.
 - **Forge delivery access:** for a GitLab-backed repository, sign `glab` in on
   the host listed under `forges` with permission to read merge requests, diffs,
   pipelines and merge them.

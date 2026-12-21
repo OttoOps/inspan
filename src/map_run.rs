@@ -10,7 +10,6 @@ use serde_json::{Value, json};
 use crate::board::{
     BOARD, CONFIG_MOVED, EPIC_PREVIEW, LaunchArgs, LaunchSteps, Own, Prelaunch, ProjectMatch, ProjectPick, RunCap,
     ambiguous_project_error, chip, parse_issue, pick_project_id, pick_project_strict, random_id,
-    unmapped_project_error,
 };
 use crate::clock::{parse_ts, plus_minutes};
 use crate::config::{FlowConfig, Launch, Outcome, TrackersConfig};
@@ -957,6 +956,31 @@ fn same_jira_project(map: &JiraRef, site: &str, key: &str) -> bool {
         && jira_project_key(&map.key).zip(jira_project_key(key)).is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
 }
 
+fn missing_map_reader(site: &str, key: &str) -> String {
+    format!(
+        "Inspan has no access to {site} for {key}. Configure a signed-in Jira CLI for that site under trackers.sites. \
+         Launch and preview ask no agent to read Jira. Direct connector reads do not populate Inspan's cache. \
+         Preview can reuse answers to Inspan's own reads and searches for five minutes."
+    )
+}
+
+fn map_launch_failure(map: &JiraRef, read: &Reading, trackers: &TrackersConfig) -> String {
+    let (site, key) = (&map.site, &map.key);
+    match read.reason {
+        Some(Reason::NoAccess) if trackers.site_access(site).is_none() => missing_map_reader(site, key),
+        Some(Reason::NoAccess | Reason::WrongSite) => {
+            format!("Inspan could not use the Jira CLI for {key} on {site}. Check trackers.sites and the CLI sign-in.")
+        }
+        Some(Reason::Denied) => format!("Jira denied access to {key} on {site}. Check the reader's permissions."),
+        Some(Reason::Missing) => format!("Jira could not find {key} on {site}. Check the key and browse permissions."),
+        Some(Reason::Moved) => format!("Jira returned a different key for {key} on {site}. Verify its browse URL."),
+        _ if read.verdict == Verdict::Partial => {
+            format!("Jira cut the answer for {key} on {site} short. Retry the read.")
+        }
+        _ => format!("The Jira read for {key} on {site} failed. Check the reader and retry."),
+    }
+}
+
 fn map_nothing_left_why(skipped: &[MapEntry]) -> String {
     let open: Vec<String> = skipped.iter().filter(|e| !finished(e)).map(|e| format!("{}: {}", e.key, e.why)).collect();
     if open.is_empty() { "every child is delivered or dropped in Jira".to_string() } else { open.join("; ") }
@@ -1365,29 +1389,19 @@ impl Wf {
     }
 
     pub(crate) async fn read_map(&self, raw: &str) -> Result<(JiraMapGraph, JiraRef)> {
-        self.read_map_until(raw, None).await
-    }
-
-    pub(crate) async fn read_map_until(
-        &self,
-        raw: &str,
-        deadline: Option<tokio::time::Instant>,
-    ) -> Result<(JiraMapGraph, JiraRef)> {
-        self.read_map_for_until(raw, None, deadline).await
+        self.read_map_for(raw, None).await
     }
 
     pub(crate) async fn read_map_for(&self, raw: &str, asker: Option<Asker<'_>>) -> Result<(JiraMapGraph, JiraRef)> {
-        self.read_map_for_until(raw, asker, None).await
-    }
-
-    async fn read_map_for_until(
-        &self,
-        raw: &str,
-        asker: Option<Asker<'_>>,
-        deadline: Option<tokio::time::Instant>,
-    ) -> Result<(JiraMapGraph, JiraRef)> {
-        let graph = self.jira_map_graph_until(raw, asker, deadline).await?;
+        let graph = self.jira_map_graph(raw, asker).await?;
         let Some(site) = graph.site.clone().filter(|_| graph.verdict != Verdict::Inaccessible) else {
+            if asker.is_none()
+                && graph.read.reason == Some(Reason::NoAccess)
+                && let Some(site) = &graph.site
+                && self.config().trackers.site_access(site).is_none()
+            {
+                bail!("the Jira map {raw:?} could not be read: {}", missing_map_reader(site, &graph.key));
+            }
             let why = graph.read.detail.as_deref().unwrap_or("Jira gave no answer");
             bail!("the Jira map {raw:?} could not be read: {why}");
         };
@@ -1479,7 +1493,11 @@ impl Wf {
                 Ok(ProjectMatch::MappedMissing { source, wanted }) => {
                     format!("{source} maps to T3 project {wanted:?}, which was not found")
                 }
-                Ok(ProjectMatch::Missing) => unmapped_project_error(&c.key, &issue),
+                Ok(ProjectMatch::Missing) => format!(
+                    "Cannot launch {} because no T3 project is mapped for it on {}. Confirm its destination. \
+                     Use one explicit project only if all children on the map's site with its key prefix belong there.",
+                    c.key, c.site
+                ),
                 Err(e) => format!("{e:#}"),
             };
             out.insert(MapMember::of(c).id(), why);
@@ -1499,7 +1517,11 @@ impl Wf {
         let target = match crate::jira::resolve(raw, &self.config().trackers) {
             Ok(Resolved::Found(t)) => t,
             Ok(Resolved::Unmapped { detail, .. }) => return Some(EpicLaunch::MapUnread(detail)),
-            Err(e) => return Some(EpicLaunch::MapUnread(format!("{e:#}"))),
+            Err(_) => {
+                return Some(EpicLaunch::MapUnread(
+                    "Verify the Jira key and site using the ticket's browse URL.".into(),
+                ));
+            }
         };
         let map = ticket_ref(&target.id);
         match self.open_map_run(&map) {
@@ -1510,9 +1532,17 @@ impl Wf {
                 return None;
             }
         }
-        let (graph, map) = match self.read_map_until(&target.url, deadline).await {
-            Ok(read) => read,
-            Err(e) => return Some(EpicLaunch::MapUnread(format!("{e:#}"))),
+        let graph = match self.jira_map_graph_until(&target.url, None, deadline).await {
+            Ok(graph) if graph.verdict == Verdict::Inaccessible || graph.site.is_none() => {
+                return Some(EpicLaunch::MapUnread(map_launch_failure(&map, &graph.read, &self.config().trackers)));
+            }
+            Ok(graph) => graph,
+            Err(_) => {
+                return Some(EpicLaunch::MapUnread(format!(
+                    "The Jira read for {} on {} failed. Check the reader and retry.",
+                    map.key, map.site
+                )));
+            }
         };
         let unrouted = self.map_unrouted_in(&graph, &map, project, projects);
         let plan_work = async {
