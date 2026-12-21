@@ -176,6 +176,7 @@ pub struct UnriddenTest {
 }
 
 /// What a launch needs from the install record: the active model's files and the runtime that runs them.
+#[derive(PartialEq)]
 pub(crate) struct LaunchSpec {
     pub installed: Installed,
     pub quant: String,
@@ -899,6 +900,9 @@ impl Manager {
             }
             Err(e) => return Spawned::Refused(format!("could not lock the Unridden worker: {e:#}")),
         };
+        if self.launch_spec().as_ref() != Some(&spec) {
+            return Spawned::Changed;
+        }
         let launch_id = self.runtime().launches.fetch_add(1, Ordering::Relaxed) + 1;
         self.runtime().forget_last_dir();
         let dir = match launch_dir(self.root(), launch_id) {

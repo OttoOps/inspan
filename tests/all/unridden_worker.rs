@@ -372,6 +372,32 @@ async fn model_switch_recovers_when_the_device_changes_during_discovery() {
 }
 
 #[tokio::test]
+async fn a_launch_rechecks_the_weights_after_a_quant_swap_during_discovery() {
+    let f = Fixture::quanted(Config::default()).await;
+    crate::unridden::on_blackwell(&f);
+    assert_eq!(f.install("duo").await.stage, JobStage::Done);
+    link_fake(&f);
+    control(&f, json!({ "apiModel": crate::unridden::DUO_API }));
+    let old = f.manager.installed().unwrap().weights;
+    let other = f.twin(f.manifest.clone());
+    let (started, finish) = f.host.hold_gpus();
+    let swap = async {
+        started.await.unwrap();
+        other.install("duo", Some(inspan::unridden_pins::UD_Q4_K_XL)).await.unwrap();
+        assert_eq!(other.wait().await.unwrap().stage, JobStage::Done);
+        finish.send(()).unwrap();
+    };
+    let cfg = f.h.app.wf.unridden_run_config();
+    tokio::join!(f.manager.start_worker(&cfg), swap);
+    let ready = until(&f, WorkerState::Ready).await;
+    f.manager.shutdown_worker().await;
+    let new = other.installed().unwrap().weights;
+    assert_ne!(new, old);
+    assert_eq!(ready.weights.as_deref(), Some(new.as_str()));
+    assert_eq!(lines(&f, "launches.jsonl").len(), 1);
+}
+
+#[tokio::test]
 async fn a_stale_device_refusal_cannot_latch_a_failure_before_discovery() {
     let f = crate::unridden::mixed_gpus("GPU-1").await;
     assert_eq!(f.install("small").await.stage, JobStage::Done);

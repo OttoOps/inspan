@@ -460,7 +460,15 @@ struct Record {
     runtime: Option<RuntimeRecord>,
     #[serde(deserialize_with = "unique_models")]
     models: BTreeMap<String, ModelRecord>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    retired: Vec<FileRecord>,
     active: Option<String>,
+}
+
+impl Record {
+    fn prune_retired(&mut self) {
+        self.retired.retain(|f| plain(&f.file) && !self.models.values().any(|m| m.names(&f.file)));
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1881,7 +1889,6 @@ impl Manager {
         let mut rec = self.load_record()?;
         let old_active = rec.active.clone();
         let old_runtime = rec.runtime.clone();
-        let mut old_model = None;
         let mut moved = Vec::new();
         if plan.fetch_model {
             match self.place(job, &rec, plan, files, &mut moved).await {
@@ -1889,7 +1896,10 @@ impl Manager {
                     for placed in record.files() {
                         rec.models.values_mut().for_each(|m| m.restamp(&placed));
                     }
-                    old_model = rec.models.insert(plan.model.id.clone(), record);
+                    if let Some(old) = rec.models.insert(plan.model.id.clone(), record) {
+                        rec.retired.extend(old.files());
+                    }
+                    rec.prune_retired();
                 }
                 Err(e) => {
                     undo(&moved);
@@ -1954,14 +1964,15 @@ impl Manager {
         {
             self.runtime.reconcile_install(&spec).await;
         }
-        if let Some(model) = old_model
+        if !rec.retired.is_empty()
             && let Ok(Some(_lease)) = self.take_worker_lease().await
         {
-            for old in model.files() {
-                if !Self::named(&rec, &old.file) {
-                    let _ = self.remove_written(&old).await;
+            for old in std::mem::take(&mut rec.retired) {
+                if self.remove_written(&old).await.is_err() {
+                    rec.retired.push(old);
                 }
             }
+            let _ = self.write_record(&rec);
         }
         Ok(built.zip(old_runtime).filter(|((name, _), old)| *name != old.dir).map(|(_, old)| old.dir))
     }
@@ -2001,6 +2012,9 @@ impl Manager {
                         _ => anyhow::Error::from(e).context(format!("moving {} to {}", a.id, to.display())).into(),
                     })?;
                 } else {
+                    let _lease = self.worker_lease()?.ok_or_else(|| {
+                        anyhow!("The Unridden worker is busy. Stop it and retry the repair to reuse the download.")
+                    })?;
                     std::fs::rename(from, &to).with_context(|| format!("moving {} to {}", a.id, to.display()))?;
                 }
                 let now = stamp(&to);
@@ -2160,7 +2174,8 @@ impl Manager {
             };
             self.runtime.forget_last_dir();
             clear_far_launch_dirs(&self.root);
-            for f in self.read_record().models.values().flat_map(ModelRecord::files) {
+            let rec = self.read_record();
+            for f in rec.models.values().flat_map(ModelRecord::files).chain(rec.retired) {
                 self.remove_written(&f).await?;
             }
             if !linked(&self.root.join(MODELS)) {
@@ -2379,6 +2394,7 @@ fn stamp_of(md: &std::fs::Metadata) -> Option<String> {
 
 fn sanitized(mut rec: Record) -> Record {
     rec.models.retain(|_, m| m.files().iter().all(|f| plain(&f.file)));
+    rec.prune_retired();
     rec
 }
 
@@ -2626,11 +2642,15 @@ mod tests {
                 },
             )]),
             active: Some("e4b".into()),
+            retired: Vec::new(),
         };
         assert!(sanitized(rec.clone()).models.is_empty());
         let mut shard = rec;
         shard.models.get_mut("e4b").unwrap().file = "e4b.gguf".into();
         let engram = FileRecord { file: "../engram".into(), sha256: String::new(), size: 1, stamp: None };
+        shard.retired.push(engram.clone());
+        shard.retired.extend(shard.models["e4b"].files());
+        assert!(sanitized(shard.clone()).retired.is_empty(), "never retire an outside path or a live file");
         shard.models.get_mut("e4b").unwrap().shards.push(engram);
         assert!(sanitized(shard).models.is_empty(), "a shard cannot name a path outside the folder either");
     }

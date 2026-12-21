@@ -1598,7 +1598,7 @@ fn blackwell(p: &mut Probe) {
     p.compute = Some((12, 0));
 }
 
-fn on_blackwell(f: &Fixture) {
+pub(crate) fn on_blackwell(f: &Fixture) {
     f.host.set(blackwell);
     *f.host.gpus.lock().unwrap() = Some(vec![gpu(0, (12, 0))]);
 }
@@ -2135,6 +2135,10 @@ async fn a_blackwell_gpu_installs_nvfp4_and_an_override_swaps_in_ud_q4_k_xl() {
 async fn a_quant_swap_keeps_the_old_weights_while_a_launch_holds_the_worker_lease() {
     let f = Fixture::quanted(Config::default()).await;
     on_blackwell(&f);
+    let shared = f.h.dir.path().join("shared-models");
+    std::fs::create_dir_all(&shared).unwrap();
+    std::fs::create_dir_all(f.root()).unwrap();
+    std::os::unix::fs::symlink(&shared, f.root().join("models")).unwrap();
     assert_eq!(f.install("duo").await.stage, JobStage::Done);
     let old = f.model(&f.nvfp4, "duo-nvfp4");
     let lease = std::fs::File::open(f.root().join(".worker.inspan-lock")).unwrap();
@@ -2145,8 +2149,27 @@ async fn a_quant_swap_keeps_the_old_weights_while_a_launch_holds_the_worker_leas
     assert_eq!(std::fs::read(&old).unwrap(), f.nvfp4);
 
     drop(lease);
-    f.manager.remove_all().await.unwrap();
+    f.twin(f.manifest.clone()).remove_all().await.unwrap();
     assert!(!old.exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_repair_keeps_damaged_weights_while_a_worker_holds_the_lease() {
+    let f = Fixture::new().await;
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    std::fs::write(f.small_file(), b"damaged").unwrap();
+    let lease = std::fs::File::open(f.root().join(".worker.inspan-lock")).unwrap();
+    lease.lock().unwrap();
+
+    let job = f.install("small").await;
+    assert_eq!(job.stage, JobStage::Failed, "{job:?}");
+    assert_eq!(std::fs::read(f.small_file()).unwrap(), b"damaged");
+    assert!(f.cached(&f.small).exists());
+
+    drop(lease);
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    assert_eq!(std::fs::read(f.small_file()).unwrap(), f.small);
 }
 
 #[cfg(unix)]
