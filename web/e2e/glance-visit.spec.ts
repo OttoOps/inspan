@@ -164,3 +164,22 @@ test("the request count expands to the remaining decisions without losing focus"
   await expect(more).toBeFocused();
   await expect(requests.locator(".pg-request")).toHaveCount(3);
 });
+
+test("a bend in the chart opens the status of the line it belongs to", async ({ page, isMobile }) => {
+  const { state, graph } = scene();
+  const extra = loadTree().find(t => t.thread === "th-ledger-102")!;
+  const board = loadBoard([], [...state.tree, extra], state.history);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await open(page, { graph, state: { ...board, service: state.service, history: state.history } });
+  const chart = page.locator(".pg-summary");
+  await expect(chart.getByRole("button", { name: "1 moving" })).toBeVisible();
+  const path = chart.locator('g[data-state="moving"] .pg-route');
+  const point = await path.evaluate((line: SVGPathElement) => {
+    const p = line.getPointAtLength(line.getTotalLength() * .16).matrixTransform(line.getScreenCTM()!);
+    return { x: p.x, y: p.y };
+  });
+  if (isMobile) await page.touchscreen.tap(point.x, point.y);
+  else await page.mouse.click(point.x, point.y);
+  await expect(chart.getByRole("button", { name: "1 moving" })).toHaveAttribute("aria-pressed", "true");
+  await expect(chart.getByRole("button", { name: "1 blocked" })).toHaveAttribute("aria-pressed", "false");
+});

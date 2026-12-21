@@ -141,11 +141,12 @@
   & button > .ico { color: currentColor; order: 1; transform: rotate(-90deg); }
   & [aria-pressed="true"] { text-decoration: underline; text-underline-offset: 5px; }
 }
-.pg-hit { position: absolute; right: 100%; top: 0; }
 .pg-flow {
   position: absolute; inset: 0 auto 0 0; width: calc(var(--stream) - 10px); height: 100%;
   fill: none; pointer-events: none; stroke-width: 3.6px; stroke-linecap: round; stroke-linejoin: round;
+  & .pg-zone, & g { cursor: pointer; pointer-events: stroke; }
   & g { stroke: var(--tone); }
+  & circle { pointer-events: all; }
   & .pg-pulse { display: none; }
   & .pg-current { stroke: var(--pg-active); stroke-dasharray: 20 100; }
   [data-uncertain] & .pg-current { display: none; }
@@ -407,7 +408,7 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   .pg-hero:not([data-uncertain]) .pg-flow {
-    & .pg-route, & .pg-pulse, & .pg-current { transition: d .55s cubic-bezier(.2,.7,.18,1); }
+    & .pg-zone, & .pg-route, & .pg-pulse, & .pg-current { transition: d .55s cubic-bezier(.2,.7,.18,1); }
     & .pg-pulse {
       display: block; stroke-width: 4px; stroke-dasharray: 13 100;
       animation: pg-travel 2.3s ease-in-out 2 both;

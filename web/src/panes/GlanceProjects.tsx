@@ -19,7 +19,7 @@ interface ProjectsProps {
   phone: boolean;
   hasRequests: boolean;
   selected: GlanceState | null;
-  onSelect: (state: GlanceState, event: MouseEvent<HTMLButtonElement>) => void;
+  onSelect: (state: GlanceState, event: MouseEvent) => void;
   onInspect: (id: string, from: HTMLElement) => void;
 }
 

@@ -12,7 +12,7 @@ interface Layout {
 interface StreamProps {
   bands: Bands;
   selected: GlanceState | null;
-  onSelect: (state: GlanceState, event: MouseEvent<HTMLButtonElement>) => void;
+  onSelect: (state: GlanceState, event: MouseEvent) => void;
 }
 
 function endpoint(state: GlanceState, x: number, y: number, r: number) {
@@ -26,7 +26,7 @@ function endpoint(state: GlanceState, x: number, y: number, r: number) {
   }
 }
 
-function Drawing({ bands, selected, layout, prefix }: StreamProps & { layout: Layout; prefix: string }) {
+function Drawing({ bands, selected, onSelect, layout, prefix }: StreamProps & { layout: Layout; prefix: string }) {
   const { width, height } = layout;
   const total = bands.reduce((n, b) => n + b.count, 0);
   const individual = total <= 16 && bands.every((band, i) => {
@@ -56,6 +56,11 @@ function Drawing({ bands, selected, layout, prefix }: StreamProps & { layout: La
   });
   const gap = Math.min(10, height * .54 / Math.max(1, paths.length - 1));
   const x = width - 10;
+  const routes = paths.map((line, i) => {
+    const y = height / 2 + (i - (paths.length - 1) / 2) * gap;
+    const tip = x - (line.state === "moving" ? 0 : line.state === "blocked" ? 5 : 8);
+    return { ...line, d: `M3 ${y} C${width*.43} ${y} ${width*.47} ${line.end} ${tip} ${line.end}` };
+  });
   return (
     <svg className="pg-flow" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" aria-hidden="true">
       <defs>
@@ -66,19 +71,17 @@ function Drawing({ bands, selected, layout, prefix }: StreamProps & { layout: La
           </linearGradient>
         ))}
       </defs>
-      {paths.map(({ state, key, end, center, radius, marker, weight, active }, i) => {
-        const y = height / 2 + (i - (paths.length - 1) / 2) * gap;
-        const tip = x - (state === "moving" ? 0 : state === "blocked" ? 5 : 8);
-        const d = `M3 ${y} C${width*.43} ${y} ${width*.47} ${end} ${tip} ${end}`;
-        return (
-          <g key={key} data-state={state} data-dim={selected && selected !== state ? "" : undefined}>
-            <path className="pg-route" d={d} strokeWidth={weight} stroke={`url(#${prefix}-${state})`} />
-            {active && state !== "moving" ? <path d={d} pathLength="100" className="pg-current" /> : null}
-            {active ? <path d={d} pathLength="100" className="pg-pulse" /> : null}
-            {marker ? endpoint(state, x, center, radius) : null}
-          </g>
-        );
-      })}
+      {routes.map(({ state, key, d }) => (
+        <path key={key} className="pg-zone" d={d} data-state={state} stroke="transparent" strokeOpacity="0" strokeWidth="18" onClick={e => onSelect(state, e)} />
+      ))}
+      {routes.map(({ state, key, d, center, radius, marker, weight, active }) => (
+        <g key={key} data-state={state} data-dim={selected && selected !== state ? "" : undefined} onClick={e => onSelect(state, e)}>
+          <path className="pg-route" d={d} strokeWidth={weight} stroke={`url(#${prefix}-${state})`} />
+          {active && state !== "moving" ? <path d={d} pathLength="100" className="pg-current" /> : null}
+          {active ? <path d={d} pathLength="100" className="pg-pulse" /> : null}
+          {marker ? endpoint(state, x, center, radius) : null}
+        </g>
+      ))}
     </svg>
   );
 }
@@ -127,7 +130,6 @@ export function GlanceStream(props: StreamProps) {
       {bands.map(({ state, count }, i) => (
         <button key={state} type="button" data-state={state} aria-pressed={state === selected} aria-disabled={!count || undefined}
           style={{ gridRow: i * 2 + 1 }} onClick={e => { if (count) onSelect(state, e); }}>
-          <span className="pg-hit" aria-hidden="true" style={{ height: layout?.bands[i]?.height, width: layout ? layout.width + 10 : 0 }} />
           <Icon name="chevron" small />
           <span>{count} {state === "needs" && count === 1 ? "needs you" : STATUS_LABEL[state]}</span>
         </button>
