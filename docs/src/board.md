@@ -5408,8 +5408,11 @@ token and sends a separate query for the rest with your login.
 
 Access checks get half the time left in the batch. If they run out of time,
 the board keeps the completed checks and uses your login for the remaining
-repositories. If a query fails or times out, the board keeps the results
-of completed queries and pages.
+repositories. If GitHub returns `NOT_FOUND` under your login after an
+access check failed or timed out, the board treats the result as a failed
+read. Your login might lack access to a pull request the App can still see.
+The board keeps results from completed queries and pages when a later one
+fails or times out.
 
 For closing pull requests, the board takes up to 100 GitHub issues from open
 tickets and New issues for one owner. It takes the remaining issues and other

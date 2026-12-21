@@ -2376,19 +2376,41 @@ esac
             let ready = inspan::fake::github_pr(&repo.repeat(40), "CLEAN", false);
             write("ready", json!({"p0":{"id":repo, "pullRequest": ready}}));
         }
-        let mut cmd = command(&std::env::current_exe().unwrap(), &cli.config, dir);
-        cmd.args(["--exact", "github_app::owner_reads_split_by_app_reachability", "--nocapture"])
-            .env("INSPAN_TEST_OWNER_READS", "1")
-            .env("EXPECTED_APP", Fake::token(1))
-            .env("PATH", format!("{}:/usr/bin:/bin", dir.display()));
-        let (ok, out, err) = finish(cmd, "").await;
+        let run = |mode: &str| {
+            let mut cmd = command(&std::env::current_exe().unwrap(), &cli.config, dir);
+            cmd.args(["--exact", "github_app::owner_reads_split_by_app_reachability", "--nocapture"])
+                .env("INSPAN_TEST_OWNER_READS", mode)
+                .env("EXPECTED_APP", Fake::token(1))
+                .env("PATH", format!("{}:/usr/bin:/bin", dir.display()));
+            finish(cmd, "")
+        };
+        let (ok, out, err) = run("mixed").await;
         assert!(ok, "{out}\n{err}");
         assert_eq!(cli.s.fake.repo_lookups.load(Ordering::SeqCst), 2);
         assert_eq!(cli.s.fake.mints.load(Ordering::SeqCst), 1);
+
+        *cli.s.fake.repo_answer.lock().unwrap() = Some((502, json!({"message":"Bad Gateway"})));
+        let (ok, out, err) = run("unresolved").await;
+        assert!(ok, "{out}\n{err}");
+        assert_eq!(cli.s.fake.repo_lookups.load(Ordering::SeqCst), 3);
         return;
     }
 
     let host = inspan::github_host::GithubHost::new(Arc::new(inspan::github::GhCli::default()));
+    if std::env::var("INSPAN_TEST_OWNER_READS").unwrap() == "unresolved" {
+        use inspan::codehost::Read;
+        std::fs::remove_file("b.fail").unwrap();
+        let ready = inspan::fake::github_pr(&"c".repeat(40), "CLEAN", false);
+        let response = json!({
+            "data":{"p0":{"id":"c","pullRequest":ready},"p1":null,"p2":null},
+            "errors":[{"path":["p1"],"type":"NOT_FOUND"},{"path":["p2"],"type":"NOT_FOUND"}]
+        });
+        std::fs::write("b.ready", response.to_string()).unwrap();
+        let refs = [ChangeRef::github("acme/c", 1), ChangeRef::github("acme/c", 2), ChangeRef::github("acme/b", 3)];
+        let reads = host.read(&refs).await.unwrap();
+        assert!(matches!(&reads[..], [Read::Found(_), Read::Failed(_), Read::NotFound(_)]), "{reads:?}");
+        return;
+    }
     let repos = ["acme/b".to_owned(), "acme/a".to_owned()];
     let asks = [
         IssueAsk { repo: repos[0].clone(), number: 2, node: None },

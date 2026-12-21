@@ -579,9 +579,20 @@ fn open_found(resp: &Value, repos: &[(&str, &str)]) -> Vec<(usize, OpenChange)> 
 impl GithubHost {
     async fn read_github(&self, refs: &[&ChangeRef]) -> Result<Vec<Read>> {
         let mut out = Vec::with_capacity(refs.len());
-        for chunk in refs.chunks(BATCH) {
-            out.extend(owner_read(self.read_chunk(chunk)).await?);
+        let chunks = refs.chunks(BATCH);
+        let count = chunks.len();
+        let mut failed = Vec::new();
+        for chunk in chunks {
+            match owner_read(self.read_chunk(chunk)).await {
+                Ok(reads) => out.extend(reads),
+                Err(e) => {
+                    let why = format!("{e:#}");
+                    out.extend(chunk.iter().map(|_| Read::Failed(why.clone())));
+                    failed.push(why);
+                }
+            }
         }
+        check_batches("reconcile", count, failed)?;
         Ok(out)
     }
 
@@ -596,7 +607,10 @@ impl GithubHost {
             match batch.run(self.read_batch(&query, vars, "reconcile")).await {
                 Ok(resp) => {
                     for (k, &i) in batch.indices.iter().enumerate() {
-                        out[i] = batch_read(&resp, k);
+                        out[i] = match batch_read(&resp, k) {
+                            Read::NotFound(why) if batch.unresolved(&chunk[i].repo) => Read::Failed(why),
+                            read => read,
+                        };
                     }
                 }
                 Err(why) => {
@@ -791,7 +805,10 @@ impl CodeHost for GithubHost {
                     match batch.run(self.issue_batch(&asks)).await {
                         Ok(read) => {
                             for (&i, outcome) in batch.indices.iter().zip(read) {
-                                answers[sent[i].0] = outcome;
+                                answers[sent[i].0] = match outcome {
+                                    ReadOutcome::NotFound if batch.unresolved(&sent[i].1.repo) => ReadOutcome::Failed,
+                                    read => read,
+                                };
                             }
                         }
                         Err(e) => failed.push(e),
@@ -916,7 +933,11 @@ impl GithubHost {
             match batch.run(self.read_batch(&query, vars, "open pull requests")).await {
                 Ok(resp) => {
                     changes.extend(open_found(&resp, named).into_iter().map(|(i, c)| (batch.indices[i], c)));
-                    names.extend(open_names(&resp, asked));
+                    names.extend(
+                        open_names(&resp, asked)
+                            .into_iter()
+                            .filter(|(repo, named)| !matches!(named, Named::Gone) || !batch.unresolved(repo)),
+                    );
                 }
                 Err(e) => failed.push(e),
             }
@@ -1365,6 +1386,14 @@ mod tests {
         let reads = owner_read(host.issue_states(&asks)).await.unwrap();
         assert!(reads[..BATCH].iter().all(|r| matches!(r, ReadOutcome::Found(_))));
         assert_eq!(reads[BATCH], ReadOutcome::Failed);
+
+        gh.set_pr("acme/widgets", 1, github_pr(&"a".repeat(40), "CLEAN", false));
+        gh.fault(Rule::on("reconcile").call(2).gate(&Gate::new()));
+        let refs = vec![ChangeRef::github("acme/widgets", 1); 2 * BATCH + 1];
+        let reads = owner_read(host.read(&refs)).await.unwrap();
+        assert_eq!(reads.len(), refs.len());
+        assert!(reads[..BATCH].iter().all(|r| matches!(r, Read::Found(_))));
+        assert!(reads[BATCH..].iter().all(|r| matches!(r, Read::Failed(_))));
     }
 
     #[tokio::test]
