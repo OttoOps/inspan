@@ -109,6 +109,22 @@ pub(crate) fn issue_tickets<'a>(tickets: &'a [Link], slug: &str, node: Option<&s
 }
 
 impl LoosePr {
+    pub(crate) fn follow_report(&mut self, report: &NewIssue) {
+        let Some(node) = &report.github.node_id else { return };
+        if report.thread != self.thread || self.issue_node.as_ref().is_some_and(|id| id != node) {
+            return;
+        }
+        self.issue_node = Some(node.clone());
+        let (repo, number) = report.github.ask(report);
+        let slug = format!("{repo}#{number}");
+        if !self.issue_ref.eq_ignore_ascii_case(&slug)
+            && let Some(issue) = parse_github_issue_only(&slug)
+        {
+            self.issue = issue.reference().to_owned();
+            self.issue_ref = slug;
+        }
+    }
+
     pub(crate) fn ticket<'a>(&self, tickets: &'a [Link]) -> Option<&'a str> {
         if self.source == LooseSource::Standalone {
             return None;
@@ -145,6 +161,17 @@ impl LoosePr {
 }
 
 impl Wf {
+    pub(crate) fn loose_pr_for_routing(&self, repo: &str, number: u64) -> Result<Option<LoosePr>> {
+        let mut row = self.store.loose_pr_get(repo, number)?.filter(|r| r.ended_at.is_none());
+        if let Some(row) = &mut row
+            && let Some(seq) = row.issue_seq
+            && let Some(report) = self.store.report_by_seq(seq)?
+        {
+            row.follow_report(&report);
+        }
+        Ok(row)
+    }
+
     fn open_reports(&self) -> Result<Vec<(Option<i64>, NewIssue)>> {
         let mut all = self.store.reports_with_seq()?;
         all.retain(|(_, i)| i.dismissed_at.is_none());
@@ -910,13 +937,16 @@ impl Wf {
 
     pub(crate) fn loose_prs_view(&self) -> Result<Vec<Value>> {
         let forges = self.config().forges.clone();
-        let (fresh, launched) = self.store.reports()?;
-        let mut issues: Vec<NewIssue> = fresh.into_iter().map(|(_, i)| i).collect();
-        issues.extend(launched);
+        let reports = self.store.reports_with_seq()?;
         let checking = self.checking();
         let tickets = self.store.children(BOARD, true)?;
         let mut out = Vec::new();
-        for row in self.store.loose_prs()?.into_iter().filter(|r| r.ended_at.is_none()) {
+        for mut row in self.store.loose_prs()?.into_iter().filter(|r| r.ended_at.is_none()) {
+            if row.issue_seq.is_some()
+                && let Some(report) = row.report(&reports)?
+            {
+                row.follow_report(report);
+            }
             let Some(r) = change_refs(&row.url, &forges).into_iter().next() else { continue };
             let seen = match checking.then(|| self.store.pr_seen_get(&row.repo, row.number)).transpose()?.flatten() {
                 Some(s) if s.state == "OPEN" => Some(s),
@@ -934,7 +964,7 @@ impl Wf {
                     with_verdict(p)
                 }
             };
-            let reported = issues.iter().find(|i| i.thread == row.thread);
+            let reported = reports.iter().map(|(_, i)| i).find(|i| i.thread == row.thread);
             let live = self.live_of(&row.thread).unwrap_or(Value::Null);
             let link = live["link"].as_str().map(String::from).or_else(|| reported.and_then(|i| i.thread_link.clone()));
             let title =

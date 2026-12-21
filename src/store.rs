@@ -9139,7 +9139,17 @@ impl Store {
                     continue;
                 }
                 let report: NewIssue = serde_json::from_str(&raw)?;
-                let Some(github) = crate::report_state::apply(&report, read) else { continue };
+                let contested = if report.github.node_id.is_none()
+                    && let crate::report_state::ReadOutcome::Found(facts) = &read.outcome
+                    && !crate::report_state::filed_just_before(&facts.created_at, &report.at)
+                {
+                    let node = Some(facts.node_id.as_str());
+                    matching_report(&tx, "new_issues", &key, node, ReportMatch::Rereport)?.is_some()
+                        || matching_report(&tx, "launched_reports", &key, node, ReportMatch::Rereport)?.is_some()
+                } else {
+                    false
+                };
+                let Some(github) = crate::report_state::apply_with_conflict(&report, read, contested) else { continue };
                 tx.execute(
                     &format!("UPDATE {table} SET data = json_set(data, '$.github', json(?2)) WHERE key = ?1"),
                     params![key, serde_json::to_string(&github)?],
@@ -9178,6 +9188,19 @@ impl Store {
         };
         self.commit(tx)?;
         Ok((changed, back))
+    }
+
+    pub(crate) fn report_by_seq(&self, seq: i64) -> Result<Option<NewIssue>> {
+        let raw: Option<String> = self.with(|c| {
+            c.query_row(
+                "SELECT data FROM new_issues WHERE seq = ?1
+                 UNION ALL SELECT data FROM launched_reports WHERE seq = ?1 LIMIT 1",
+                [seq],
+                |row| row.get(0),
+            )
+            .optional()
+        })?;
+        Ok(raw.map(|s| serde_json::from_str(&s)).transpose()?)
     }
 
     pub(crate) fn reports_with_seq(&self) -> Result<Vec<(Option<i64>, NewIssue)>> {

@@ -298,21 +298,32 @@ async fn a_retry_verifies_an_offline_filing_without_replacing_its_reporter() {
 async fn an_unverified_filing_cannot_absorb_a_later_issue_at_the_same_address() {
     let h = H::new();
     result(&h.exec_as(WORKER, REPORT).await);
-    h.clock.advance_minutes(10);
-    h.github.set_issue("Acme/widgets", github_issue(41, "Replacement", &[], &at(10)));
+    h.clock.advance_minutes(1);
+    h.github.set_issue("Acme/widgets", github_issue(41, "Replacement", &[], "2026-11-17T12:00:30Z"));
     let retry = result(&h.exec_as(TICKET, REPORT).await);
     assert_eq!(retry["issue"]["id"], "n2", "{retry}");
-    assert!(h.app.store.new_issue_get(1).unwrap().unwrap().github.node_id.is_none());
+    assert_eq!(retry["issue"]["thread"], TICKET);
+    assert!(retry["issue"]["github"]["nodeId"].is_string());
+    h.clock.advance_minutes(1);
+    h.app.wf.reconcile().await.unwrap();
+    let original = h.app.store.new_issue_get(1).unwrap().unwrap();
+    assert!(original.github.node_id.is_none());
+    assert_eq!(original.thread, WORKER);
 }
 
 #[tokio::test]
 async fn a_stalled_node_lookup_leaves_time_to_record_the_issue() {
     let h = H::new();
     h.github.fault(Rule::on("issueNode").gate(&Gate::new()));
+    h.fake.fault(Rule::on("t3_thread_read").gate(&Gate::new()));
     let r = result(&h.run(Some(WORKER), REPORT, Some(1000)).await);
     assert_eq!(r["added"], true, "{r}");
     assert!(r["issue"]["github"]["nodeId"].is_null());
     assert_eq!(h.github.operations(), ["issueNode"]);
+    assert!(r["issue"]["threadLink"].is_null());
+    h.fake.clear_faults_on("t3_thread_read");
+    let backfilled = result(&h.exec_as(WORKER, "async () => wf.issue({url:'Acme/widgets#41', sync:false})").await);
+    assert_eq!(backfilled["issue"]["threadLink"], format!("https://t3/{WORKER}"));
 }
 
 #[tokio::test]

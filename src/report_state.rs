@@ -289,8 +289,12 @@ fn named(report: &NewIssue, asked: &str) -> bool {
 }
 
 pub(crate) fn filed_just_before(created_at: &str, reported_at: &str) -> bool {
+    filed_with_skew(created_at, reported_at, SignedDuration::ZERO)
+}
+
+fn filed_with_skew(created_at: &str, reported_at: &str, skew: SignedDuration) -> bool {
     let (Some(created), Some(reported)) = (parse_ts(created_at), parse_ts(reported_at)) else { return false };
-    match (reported.checked_sub(FILED_BEFORE), reported.checked_add(CLOCK_SKEW)) {
+    match (reported.checked_sub(FILED_BEFORE), reported.checked_add(skew)) {
         (Ok(earliest), Ok(latest)) => earliest <= created && created <= latest,
         _ => false,
     }
@@ -304,7 +308,9 @@ pub fn same_issue(report: &NewIssue, asked: &str, facts: &IssueFacts) -> bool {
     match &report.github.node_id {
         Some(id) => *id == facts.node_id,
         None => {
-            named(report, asked) && facts.number == report.number && filed_just_before(&facts.created_at, &report.at)
+            named(report, asked)
+                && facts.number == report.number
+                && filed_with_skew(&facts.created_at, &report.at, CLOCK_SKEW)
         }
     }
 }
@@ -356,6 +362,10 @@ fn after_verified(stale: ReportStale, at: &str) -> Option<ReportStale> {
 /// the last known state and mark it stale; only a verified read moves the state, so nothing but
 /// GitHub's own answer about this issue proves it closed.
 pub fn apply(report: &NewIssue, read: &ReportRead) -> Option<ReportGithub> {
+    apply_with_conflict(report, read, false)
+}
+
+pub(crate) fn apply_with_conflict(report: &NewIssue, read: &ReportRead, contested: bool) -> Option<ReportGithub> {
     let (repo, number) = report.github.ask(report);
     let asked_here = read.asked.eq_ignore_ascii_case(repo) && read.number == number;
     let its_node = matches!(&read.outcome, ReadOutcome::Found(f) if report.github.node_id.as_ref() == Some(&f.node_id));
@@ -367,7 +377,7 @@ pub fn apply(report: &NewIssue, read: &ReportRead) -> Option<ReportGithub> {
         return None;
     }
     match &read.outcome {
-        ReadOutcome::Found(f) if same_issue(report, &read.asked, f) => {
+        ReadOutcome::Found(f) if same_issue(report, &read.asked, f) && !contested => {
             let state = if f.closed { ReportState::Closed } else { ReportState::Open };
             g.node_id = Some(f.node_id.clone());
             g.repo_id = Some(f.repo_id.clone());

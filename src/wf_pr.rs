@@ -16,7 +16,7 @@ use crate::merge::{CheckState, check_state};
 use crate::reach::ReachPoint;
 use crate::reconcile::{CardPr, CardStage, change_refs, gl_name};
 use crate::slots::{Caps, glob_matches};
-use crate::store::{Link, LinkPr, LoosePr, LooseSource, PrBrief};
+use crate::store::{Link, LinkPr, LooseSource, PrBrief};
 use crate::wf::{ExpectedBinding, HANDLED, NO_CALLER, RememberOpened, SendArgs, WATCHER, Wf, header};
 use crate::wf_slots::Reported;
 
@@ -1298,19 +1298,25 @@ impl Wf {
         if stored.as_ref().is_some_and(|k| k.thread != me && k.ended_at.is_none() && !k.source.yields()) {
             bail!("wf.pr: {} is on the board for another thread's report; tell the user about the PR directly", e.url);
         }
-        let kept = stored.filter(|k| k.thread == me);
+        let mut kept = stored.filter(|k| k.thread == me);
         let none = || {
             anyhow!(
                 "wf.pr: this thread has no open parent link and reported no open board issue with wf.issue; \
                  tell the user about the PR directly"
             )
         };
-        let dismissed = |k: &LoosePr| -> Result<bool> {
-            Ok(k.report(&self.store.reports_with_seq()?)?.is_some_and(|i| i.dismissed_at.is_some()))
-        };
+        let mut dismissed = false;
+        if e.issue.is_none()
+            && let Some(k) = &mut kept
+            && let Some(report) = k.report(&self.store.reports_with_seq()?)?
+        {
+            dismissed = report.dismissed_at.is_some();
+            if k.issue_seq.is_some() {
+                k.follow_report(report);
+            }
+        }
         let mut row = match (e.issue.as_deref(), kept) {
-            (None, Some(k)) if !dismissed(&k)? => {
-                let mut r = k;
+            (None, Some(mut r)) if !dismissed => {
                 r.url = e.url.clone();
                 r.ended_at = None;
                 r
