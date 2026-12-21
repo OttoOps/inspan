@@ -8,15 +8,17 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 SCOPE = ROOT / ".github" / "scripts" / "ci_scope.py"
+RELEASE_SCOPE = ROOT / ".github" / "scripts" / "release_scope.py"
 CI = ROOT / ".github" / "workflows" / "ci.yml"
 LINUX = ["ubuntu-latest", "ubuntu-24.04-arm"]
 EVERY = [*LINUX, "macos-15"]
 
 
-class TestScope(unittest.TestCase):
+class RepoCase(unittest.TestCase):
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -46,7 +48,7 @@ class TestScope(unittest.TestCase):
     def commit(self) -> None:
         self.git("commit", "--no-gpg-sign", "-qm", "fixture")
 
-    def scope(self, event: str = "pull_request", *, base: str | None = None) -> tuple[bool, bool, list[str]]:
+    def scope(self, event: str = "pull_request", *, base: str | None = None) -> Any:
         head = self.git("rev-parse", "HEAD")
         if event == "pull_request" and head != self.base:
             self.git("checkout", "--detach", "-q", self.base)
@@ -56,6 +58,11 @@ class TestScope(unittest.TestCase):
         finally:
             self.git("checkout", "--detach", "-q", head)
 
+    def run_scope(self, event: str, base: str, head: str) -> Any:
+        raise NotImplementedError
+
+
+class TestScope(RepoCase):
     def run_scope(self, event: str, base: str, head: str) -> tuple[bool, bool, list[str]]:
         text = subprocess.check_output(
             [sys.executable, SCOPE, base],
@@ -202,6 +209,75 @@ class TestScope(unittest.TestCase):
         self.base = "missing"
         with self.assertRaises(subprocess.CalledProcessError):
             self.scope("merge_group")
+
+
+class TestReleaseScope(RepoCase):
+    MUSL = "x86_64-unknown-linux-musl"
+    MAC = "aarch64-apple-darwin"
+    EVERY_LINUX = [
+        MUSL,
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu",
+        "aarch64-unknown-linux-musl",
+    ]
+
+    def run_scope(self, event: str, base: str, head: str) -> tuple[bool, list[str], list[str]]:
+        text = subprocess.check_output(
+            [sys.executable, RELEASE_SCOPE],
+            cwd=self.repo,
+            env={**os.environ, "GITHUB_EVENT_NAME": event, "PR_HEAD": head},
+            text=True,
+            stderr=subprocess.PIPE,
+        )
+        out = {key: json.loads(value) for key, value in (line.split("=", 1) for line in text.splitlines())}
+        return out["build"], [t["target"] for t in out["targets"]], [t["target"] for t in out["installs"]]
+
+    def test_a_tag_builds_every_target_and_installs_on_both_systems(self) -> None:
+        self.version("1.1.0")
+        self.commit()
+        self.assertEqual(self.scope("push"), (True, [*self.EVERY_LINUX, self.MAC], [self.MUSL, self.MAC]))
+
+    def test_an_ordinary_pull_request_builds_what_the_install_test_needs(self) -> None:
+        self.write("src/store.rs")
+        self.write("web/board.ts", "wider\n")
+        self.commit()
+        self.assertEqual(self.scope(), (True, [self.MUSL], [self.MUSL]))
+
+    def test_a_change_that_can_break_one_target_builds_them_all(self) -> None:
+        for path, content, mac in [
+            ("Cargo.toml", '[package]\nname = "inspan"\nversion = "1.0.0"\nedition = "2024"\n', False),
+            ("Cargo.lock", '[[package]]\nname = "inspan"\nversion = "1.0.0"\n\n[[package]]\nname = "a"\n', False),
+            ("build.rs", "fn main() {}\n", True),
+            (".github/workflows/release.yml", "name: release\n", True),
+            (".github/scripts/release_scope.py", "changed\n", False),
+            ("src/arch.rs", '#[cfg(target_arch = "aarch64")]\n', False),
+            ("src/env.rs", '#[cfg(target_env = "musl")]\n', False),
+        ]:
+            with self.subTest(path=path):
+                self.write(path, content)
+                self.commit()
+                targets = [*self.EVERY_LINUX, *([self.MAC] if mac else [])]
+                installs = [self.MUSL, *([self.MAC] if mac else [])]
+                self.assertEqual(self.scope(), (True, targets, installs))
+                self.base = self.git("rev-parse", "HEAD")
+
+    def test_removing_target_code_builds_them_all(self) -> None:
+        self.write("src/arch.rs", '#[cfg(target_arch = "aarch64")]\n')
+        self.commit()
+        self.base = self.git("rev-parse", "HEAD")
+        self.write("src/arch.rs", "gone\n")
+        self.commit()
+        self.assertEqual(self.scope(), (True, self.EVERY_LINUX, [self.MUSL]))
+
+    def test_macos_code_adds_only_the_mac(self) -> None:
+        self.write("src/port.rs", '#[cfg(target_os = "macos")]\n')
+        self.commit()
+        self.assertEqual(self.scope(), (True, [self.MUSL, self.MAC], [self.MUSL, self.MAC]))
+
+    def test_a_release_pull_request_builds_nothing(self) -> None:
+        self.version("1.1.0")
+        self.commit()
+        self.assertFalse(self.scope()[0])
 
 
 class TestRequiredCheck(unittest.TestCase):

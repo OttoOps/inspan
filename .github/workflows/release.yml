@@ -20,6 +20,7 @@ on:
       - .github/scripts/is_release_bump.py
       - .github/scripts/changelog_notes.py
       - .github/scripts/macos_scope.py
+      - .github/scripts/release_scope.py
 
 permissions: {}
 
@@ -61,33 +62,13 @@ jobs:
             echo "::error::tag $TAG does not match the Cargo.toml version $VERSION (expected v$VERSION)"
             exit 1
           fi
-      - name: Skip the build matrix on pure release version bumps
+      - name: Pick what this run builds and installs
         id: scope
         env:
-          EVENT: ${{ github.event_name }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
-          linux_targets='[{"target":"x86_64-unknown-linux-gnu","os":"ubuntu-latest"},{"target":"aarch64-unknown-linux-gnu","os":"ubuntu-24.04-arm"},{"target":"x86_64-unknown-linux-musl","os":"ubuntu-latest"},{"target":"aarch64-unknown-linux-musl","os":"ubuntu-24.04-arm"}]'
-          mac_targets='[{"target":"aarch64-apple-darwin","os":"macos-15"}]'
-          linux_installs='[{"os":"ubuntu-latest","target":"x86_64-unknown-linux-musl","ext":"tar.gz"}]'
-          mac_installs='[{"os":"macos-15","target":"aarch64-apple-darwin","ext":"tar.gz"}]'
-          macos=true
-          build=true
-          if [ "$EVENT" = "pull_request" ]; then
-            BASE=$(python3 .github/scripts/ci_scope.py --pr-base)
-            if python3 .github/scripts/is_release_bump.py "$BASE"; then
-              build=false
-            fi
-            macos=$(python3 .github/scripts/macos_scope.py "$BASE")
-          fi
-          echo "build=$build" >> "$GITHUB_OUTPUT"
-          if [ "$macos" = true ]; then
-            echo "targets=$(jq -c -n --argjson a "$linux_targets" --argjson b "$mac_targets" '$a + $b')" >> "$GITHUB_OUTPUT"
-            echo "installs=$(jq -c -n --argjson a "$linux_installs" --argjson b "$mac_installs" '$a + $b')" >> "$GITHUB_OUTPUT"
-          else
-            echo "targets=$linux_targets" >> "$GITHUB_OUTPUT"
-            echo "installs=$linux_installs" >> "$GITHUB_OUTPUT"
-          fi
+          python3 .github/scripts/release_scope.py >> "$GITHUB_OUTPUT"
+          cat "$GITHUB_OUTPUT"
 
   web:
     name: web
@@ -159,6 +140,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
+          save-if: false
       - run: cargo build --profile dist --locked --target "$TARGET" --bin inspan
       - name: Locate the binary
         run: |
