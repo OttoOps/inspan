@@ -624,7 +624,7 @@ pub(crate) async fn owner_batches(gh: &dyn GitHub, repos: &[&str]) -> Vec<OwnerB
     }
     if !user.is_empty() {
         user.sort_unstable();
-        batches.push(batch(user, Some(None), unresolved));
+        batches.insert(0, batch(user, Some(None), unresolved));
     }
     batches
 }
