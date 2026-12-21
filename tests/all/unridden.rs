@@ -1916,6 +1916,55 @@ async fn selected_blackwell_drives_both_the_worker_and_the_quant() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn an_unlisted_gpu_refuses_even_an_any_quant_before_activation() {
+    let f = mixed_gpus("1").await;
+    assert_eq!(f.install("duo").await.stage, JobStage::Done);
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    let before = f.record();
+    assert_eq!(before["active"], "duo");
+    let check = async |device: &str, listed: &str| {
+        set_device(&f, device).await;
+        let why =
+            format!("decisions.unridden.device is {device:?}, and nvidia-smi lists no such GPU (it lists {listed})");
+        let status = f.manager.status().await;
+        assert!(!status.supported);
+        assert_eq!(status.refused.as_deref(), Some(why.as_str()));
+        let small = status.models.iter().find(|m| m.id == "small").unwrap();
+        assert!(small.installed && !small.quants[0].runs);
+        assert!(matches!(f.manager.activate("small").await, Err(Refused::Unsupported(reason)) if reason == why));
+        assert_eq!(f.record(), before);
+    };
+    for device in ["2", "GPU-2"] {
+        check(device, "0 (GPU-0), 1 (GPU-1)").await;
+    }
+    f.host.set(|p| {
+        p.driver = None;
+        p.compute = None;
+    });
+    *f.host.gpus.lock().unwrap() = None;
+    check("1", "none").await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_gpu_returning_during_status_cannot_make_a_refused_device_runnable() {
+    let f = mixed_gpus("1").await;
+    assert_eq!(f.install("small").await.stage, JobStage::Done);
+    *f.host.gpus.lock().unwrap() = Some(vec![gpu(0, (7, 5))]);
+    let (started, finish) = f.host.hold_gpus();
+    let restore = async {
+        started.await.unwrap();
+        f.host.gpus.lock().unwrap().as_mut().unwrap().push(gpu(1, (12, 0)));
+        finish.send(()).unwrap();
+    };
+    let (status, ()) = tokio::join!(f.manager.status(), restore);
+    assert!(status.refused.unwrap().contains("lists no such GPU"));
+    let small = status.models.iter().find(|m| m.id == "small").unwrap();
+    assert!(small.installed && !small.quants[0].runs);
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn repair_preserves_cuda_when_a_named_gpu_cannot_be_resolved() {
     let f = Fixture::quanted(on_device("GPU-0")).await;
     on_blackwell(&f);

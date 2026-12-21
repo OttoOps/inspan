@@ -1190,12 +1190,21 @@ impl Manager {
         let selected = self.install_capabilities(&mut probe, &device).await;
         let flavor = self.flavor(&probe);
         let runtime = self.runtime_ready(&rec);
-        let live = match &runtime {
-            Some(rt) if rt.flavor != flavor => self.capabilities(rt.flavor, &device).await.ok(),
-            _ => selected.as_ref().ok().copied(),
+        let caps = selected.as_ref().ok().copied();
+        let mut device_error = selected.err();
+        let live = match (caps, runtime.as_ref().map(|rt| rt.flavor)) {
+            (Some(c), Some(Flavor::Cuda12 | Flavor::Cuda13)) if c.cuda_compute.is_some() => Some(c),
+            (Some(_), Some(installed)) if installed != flavor => self.capabilities(installed, &device).await.ok(),
+            (None, Some(cuda @ (Flavor::Cuda12 | Flavor::Cuda13)))
+                if Flavor::for_driver(probe.driver) == Flavor::Cpu =>
+            {
+                let current = self.capabilities(cuda, &device).await;
+                device_error = current.as_ref().err().cloned().or(device_error);
+                current.ok()
+            }
+            _ => caps,
         };
-        let refused = self.refusal(&probe).or_else(|| selected.as_ref().err().cloned());
-        let caps = selected.ok();
+        let refused = self.refusal(&probe).or(device_error);
         let quant_view = |m: &Model, q: &Quant, ready: Option<&Quant>| {
             let installed = ready.is_some_and(|r| r.id == q.id);
             let runs = if installed { live } else { caps }.is_some_and(|c| c.meets(q.requires));
