@@ -51,7 +51,10 @@ and `handoff` (step 6).
   On GitHub call T3's `pull_request_read` directly in this thread with
   checks, comments and threads. Follow the cursors or use equivalent
   forge reads. Before using any result, match its URL to the exact PR.
-  On mismatch discard it and read by full forge URL. On GitLab use
+  On mismatch discard it. Use the uncached, paginated forge read in
+  [Confirm the PR watch](../inspan-workflow/SKILL.md#confirm-the-pr-watch)
+  by exact URL on any mismatch, truncation, remaining thread comments
+  or incomplete checks, and always on resume or after a push. On GitLab use
   `glab mr view <iid> --output json`: its `state`, `sha`,
   `detailed_merge_status` (`conflict` is a conflict) and the MR's pipeline,
   which is its `head_pipeline` unless that pipeline's `ref` is a merge
@@ -404,8 +407,9 @@ the App's PR authorship and review requirements in place.
    gate, first. Keep a live watch. If missing, queue the one-time check
    in this thread, then call `watch_pull_request` last with the exact URL
    and `until: "merged"`. Require `watching: true` for that PR and end the turn.
-   - In the queued turn, verify ownership and the watch. Run the resume
-     reads and step 4 even if registration returned pending checks.
+   - In the queued turn, verify ownership and the watch. Read the forge
+     directly by exact URL without caching, paginate the full conversation
+     and run step 4 even if registration returned pending checks.
      Follow `next` for passing checks. Handle a conflict or review that
      arrived during registration. Keep the watch and all gates. Never
      requeue from this turn. If the check didn't queue, send a wake-enabled
@@ -413,7 +417,8 @@ the App's PR authorship and review requirements in place.
    - When the watch is unavailable, refused or unconfirmed on an open PR,
      send the orchestrator
      `await wf.send({ kind: "event", wake: true, body: "Watch unconfirmed for <URL> at <sha> (<reason>). Check manually and wake me to restore the watch." })`
-     before yielding. Keep any open gate. State the gap in the final reply
+     before yielding. Include both reasons if the queue and the watch
+     failed. Keep any open gate. State the gap in the final reply
      too. When T3 refuses the watch for a GitLab MR, check the pipeline,
      conflicts and new comments on each link nudge.
 

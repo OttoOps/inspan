@@ -983,7 +983,9 @@ without waking the thread that needs to fix it.
 1. On open and resume, check this thread's `list_thread_pull_requests` for
    the exact URL, following `nextCursor`. Use the list for the watch flag.
    Even with a live watch, read the current PR. Verify its URL before
-   using its head or conversation. On mismatch, read by exact forge URL.
+   using its head or conversation. On resume, after a push, or for
+   mismatched or incomplete results, use an uncached forge read by exact
+   URL. Paginate checks, comments, reviews, threads and replies.
    Handle failed checks, comments, reviews and conflicts you missed.
 2. For a conflict, verify the remote, branch and clean worktree at the
    full PR head. Save that SHA, fetch and rebase onto the current base,
@@ -997,8 +999,8 @@ without waking the thread that needs to fix it.
    queue one turn in this thread with `t3_thread_send` in `queue` mode.
    Call `watch_pull_request` last with its URL and `until: "merged"`.
    Confirm `watching: true` for that PR and end the turn. In the queued
-   turn repeat step 1 once. T3 may miss a review or conflict that arrived
-   during registration. Never requeue from this check.
+   turn repeat step 1 once with fresh forge data. T3 may miss a review or
+   conflict that arrived during registration. Never requeue from this check.
 5. If either call is unavailable, refused or unconfirmed, report which
    step failed, the URL, head and reason to the user or orchestrator now.
    Arrange a manual check and resume at step 1 to restore a missing watch.

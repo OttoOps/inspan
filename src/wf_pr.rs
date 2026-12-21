@@ -25,7 +25,8 @@ pub(crate) const WATCH_GUIDANCE: &str = "If asked to file only, stop after wf.is
     For file and fix, own the PR you open or take over until closure or explicit handoff. \
     Linking, reading checks and wf.pr (including loose) start no watch. Owners and workers check list_thread_pull_requests \
     for the exact URL on open and resume. Match the live PR URL before using its head or feedback. \
-    Handle missed failures, comments, reviews and conflicts. For conflicts, \
+    On resume or incomplete data, read the forge uncached by exact URL across all pages. Handle missed failures, \
+    comments, reviews and conflicts. For conflicts, \
     rebase onto the current base, verify and push with --force-with-lease. Keep approval and merge gates. Report the \
     current head with wf.pr (updated after a push). Only if open and unwatched, queue one same-thread reread for \
     missed events, then call watch_pull_request last with that URL. Require watching: true for that PR. Never \
