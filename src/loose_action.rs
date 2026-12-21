@@ -20,6 +20,7 @@ use crate::store::{Identity, LaunchModel, Link, LinkPr, LooseSource};
 use crate::wf::{Wf, capped, header};
 
 const PENDING_LOOSE_PREFIX: &str = "loose_fix:";
+const LOOSE_ERROR_PREFIX: &str = "loose_fix_error:";
 const FAILED_LOOSE_BRANCHES_PREFIX: &str = "loose_fix_failed:";
 const READY_WAITS_MS: [u64; 6] = [250, 500, 750, 1000, 1250, 1500];
 const READY_BUDGET: Duration = Duration::from_secs(6);
@@ -242,8 +243,6 @@ struct PendingLooseFix {
     slot_held: bool,
     #[serde(default)]
     background_paused: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pending_error: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pending_extra_sends: Vec<PendingExtraSend>,
 }
@@ -664,7 +663,6 @@ impl Wf {
             rec.slot_held = true;
             if clear_pause {
                 rec.background_paused = false;
-                rec.pending_error = None;
             }
             Ok(Some(serde_json::to_string(&rec)?))
         })?;
@@ -694,8 +692,12 @@ impl Wf {
                     ThreadState::Ready { status, link } => return Ok(DrainedFix { raw, status: Some(status), link }),
                     ThreadState::Preparing => bail!("fix thread is still preparing; retry"),
                     ThreadState::Failed(why) => {
-                        self.fail_pending_loose(key, req_id, &rec.repo, rec.number, &rec.head, Some(&rec.branch), true);
-                        self.loose_fix_stopped(&rec, &format!("its thread stopped during delivery ({why})"));
+                        self.stop_loose_delivery(
+                            key,
+                            &rec,
+                            None,
+                            &format!("its thread stopped during delivery ({why})"),
+                        )?;
                         bail!("fix thread stopped during delivery ({why})");
                     }
                 }
@@ -730,6 +732,7 @@ impl Wf {
         };
         let refusal = match self.harness().send(&send).await {
             Ok(_) => None,
+            Err(e) if e.is_uncertain_send() => return Err(e.into()),
             Err(e @ (HarnessError::Tool(_) | HarnessError::Unsupported(_))) => {
                 Some(self.redact(format!("sending it the next instruction failed ({e})")))
             }
@@ -772,42 +775,72 @@ impl Wf {
     }
 
     fn record_loose_receipt(&self, key: &str, req_id: &str, send_id: &str, refusal: Option<&str>) -> Result<()> {
-        self.mutate_pending_loose(key, req_id, |rec| {
-            let Some(extra) =
-                rec.pending_extra_sends.iter_mut().find(|e| e.client_request_id == send_id && !e.delivered)
-            else {
-                return;
-            };
-            if let Some(reason) = refusal {
-                rec.slot_held = false;
-                rec.background_paused = true;
-                rec.pending_error = Some(reason.to_owned());
-            } else {
-                extra.delivered = true;
+        if let Some(reason) = refusal {
+            let Some(raw) = self.store.meta_get(key)? else { return Ok(()) };
+            let rec: PendingLooseFix = serde_json::from_str(&raw)?;
+            if rec.client_request_id == req_id {
+                self.stop_loose_delivery(key, &rec, Some(send_id), reason)?;
             }
-        })?;
-        if refusal.is_some() {
-            self.post_pending_loose_error(key, req_id);
+        } else {
+            self.mutate_pending_loose(key, req_id, |rec| {
+                if let Some(extra) = rec.pending_extra_sends.iter_mut().find(|e| e.client_request_id == send_id) {
+                    extra.delivered = true;
+                }
+            })?;
         }
         Ok(())
     }
 
-    fn post_pending_loose_error(&self, key: &str, req_id: &str) {
+    fn stop_loose_delivery(
+        &self,
+        key: &str,
+        rec: &PendingLooseFix,
+        refused_send: Option<&str>,
+        reason: &str,
+    ) -> Result<()> {
+        let failed_key = self.failed_loose_branches_key(&rec.repo, rec.number);
+        let notice_key = format!("{LOOSE_ERROR_PREFIX}{}", random_id());
+        let notice = serde_json::to_string(&self.loose_stop_message(rec, reason))?;
+        let (changed, _) = self.store.meta_update_pair_notifying(
+            key,
+            &failed_key,
+            Some((&notice_key, &notice)),
+            |pending, failed| {
+                let Some(mut current) = pending
+                    .and_then(|raw| serde_json::from_str::<PendingLooseFix>(raw).ok())
+                    .filter(|r| r.client_request_id == rec.client_request_id)
+                else {
+                    return (None, None);
+                };
+                if let Some(id) = refused_send {
+                    if !current.pending_extra_sends.iter().any(|e| e.client_request_id == id && !e.delivered) {
+                        return (None, None);
+                    }
+                    current.slot_held = false;
+                    current.background_paused = true;
+                    (serde_json::to_string(&current).ok().map(Some), None)
+                } else {
+                    let causes = CarriedCause::of(&current, true);
+                    (Some(None), merge_failed_loose(failed, &current.head, Some(&current.branch), &causes))
+                }
+            },
+        )?;
+        if changed {
+            self.post_pending_loose_error(&notice_key, &notice);
+        }
+        Ok(())
+    }
+
+    fn post_pending_loose_error(&self, key: &str, notice: &str) {
         let post = || -> Result<()> {
-            let Some(raw) = self.store.meta_get(key)? else { return Ok(()) };
-            let mut rec: PendingLooseFix = serde_json::from_str(&raw)?;
-            if rec.client_request_id != req_id || !rec.background_paused {
-                return Ok(());
-            }
-            let Some(reason) = rec.pending_error.take() else { return Ok(()) };
-            let (label, text) = self.loose_stop_message(&rec, &reason);
-            if self.store.post_loose_error(key, &raw, &serde_json::to_string(&rec)?, &label, &text, &self.now())? {
+            let (label, text): (String, String) = serde_json::from_str(notice)?;
+            if self.store.post_loose_error(key, notice, &label, &text, &self.now())? {
                 self.changed();
             }
             Ok(())
         };
         if let Err(e) = post() {
-            tracing::warn!("posting a refused loose PR instruction failed: {e:#}");
+            tracing::warn!("posting a stopped loose PR fix failed: {e:#}");
         }
     }
 
@@ -1410,12 +1443,8 @@ impl Wf {
         let tid = rec.thread_id.clone().unwrap_or_default();
         let state = self.await_thread_ready(&tid).await;
         if !matches!(state, Ok(ThreadState::Ready { .. } | ThreadState::Failed(_))) && rec.background_paused {
-            let _ = self.mutate_pending_loose(pending_key, &rec.client_request_id, |r| {
-                r.background_paused = false;
-                r.pending_error = None;
-            });
+            let _ = self.mutate_pending_loose(pending_key, &rec.client_request_id, |r| r.background_paused = false);
             rec.background_paused = false;
-            rec.pending_error = None;
         }
         let state = match state {
             Ok(state) => state,
@@ -1645,6 +1674,9 @@ impl Wf {
     /// Rereads each record after acquiring its per-PR claim and uses atomic store updates keyed by
     /// `client_request_id` so concurrent dismissal or newer clicks can never be clobbered.
     pub(crate) async fn reconcile_pending_loose_fixes(&self) -> Result<()> {
+        for (key, notice) in self.store.meta_prefixed(LOOSE_ERROR_PREFIX)? {
+            self.post_pending_loose_error(&key, &notice);
+        }
         let keys: Vec<String> = self.store.meta_prefixed(PENDING_LOOSE_PREFIX)?.into_iter().map(|(k, _)| k).collect();
         for key in keys {
             self.reconcile_pending_loose_fix(&key).await?;
@@ -1670,9 +1702,6 @@ impl Wf {
         };
         let req_id = saved.client_request_id.clone();
         if saved.background_paused {
-            if saved.pending_error.is_some() {
-                self.post_pending_loose_error(key, &req_id);
-            }
             return Ok(());
         }
         let launch_accepted = saved.thread_id.is_some();
@@ -1793,20 +1822,30 @@ impl Wf {
                     )
                     .is_err()
                 {
-                    let _ = self.mutate_pending_loose(key, &req_id, |rec| rec.slot_held = false);
+                    let _ = self.store.meta_update(key, |raw| {
+                        let raw = raw.filter(|raw| *raw == drained.raw)?;
+                        let mut rec = serde_json::from_str::<PendingLooseFix>(raw).ok()?;
+                        rec.slot_held = false;
+                        serde_json::to_string(&rec).ok().map(Some)
+                    });
                 }
             }
             Ok(ThreadState::Failed(why)) => {
-                self.fail_pending_loose(
-                    key,
-                    &req_id,
-                    &saved.repo,
-                    saved.number,
-                    &saved.head,
-                    Some(&saved.branch),
-                    launch_accepted,
-                );
-                self.loose_fix_stopped(&saved, &format!("its thread stopped before it was linked ({why})"));
+                let reason = format!("its thread stopped before it was linked ({why})");
+                if launch_accepted {
+                    self.stop_loose_delivery(key, &saved, None, &reason)?;
+                } else {
+                    self.fail_pending_loose(
+                        key,
+                        &req_id,
+                        &saved.repo,
+                        saved.number,
+                        &saved.head,
+                        Some(&saved.branch),
+                        false,
+                    );
+                    self.loose_fix_stopped(&saved, &reason);
+                }
             }
             Ok(ThreadState::Preparing) | Err(_) => {}
         }
@@ -2419,7 +2458,6 @@ impl Wf {
                                 status: None,
                                 slot_held: true,
                                 background_paused: false,
-                                pending_error: None,
                                 pending_extra_sends: self.carried_sends(
                                     loose,
                                     &cur_live,
@@ -2468,7 +2506,6 @@ impl Wf {
                                 }
                                 rec.slot_held = true;
                                 rec.background_paused = false;
-                                rec.pending_error = None;
                                 Ok(Some(serde_json::to_string(&rec)?))
                             },
                         )?;
