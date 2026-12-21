@@ -43,6 +43,14 @@ describe("project summaries", () => {
     expect(workBrief(group(["Test bank unavailable"]))).toBe("Test bank unavailable");
   });
 
+  it("keeps reversals, breaking changes and secondary stalls visible", () => {
+    expect(taskTitle("revert: enable early access")).toBe("revert: enable early access");
+    expect(taskTitle("feat!: disable old client")).toBe("feat!: disable old client");
+    const blocked = { ...group(["Release review"]), stall: "No progress in 3h" };
+    expect(workBrief(blocked)).toContain("No progress in 3h");
+    expect(workBrief({ ...group(), motion: "Search: indexing PDFs" }, "Search")).toBe("indexing PDFs");
+  });
+
   it("shows updates when the second dependency changes under a hold", () => {
     const row = group(["first", "second"]);
     const later = group(["first", "changed"]);

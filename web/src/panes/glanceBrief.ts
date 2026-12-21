@@ -6,7 +6,7 @@ const compact = (text: string) => plain(text).replace(/\s+/g, " ").trim();
 
 export function taskTitle(text: string): string {
   const title = compact(text);
-  return title.replace(/^(?:build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)(?:\([^()\n]+\))?!?:\s+/i, "") || title;
+  return title.replace(/^(?:build|chore|ci|docs|feat|fix|perf|refactor|style|test)(?:\([^()\n]+\))?:\s+/i, "") || title;
 }
 
 function projectTopic(name: string): string {
@@ -46,14 +46,16 @@ function dependencyReason({ issue, requirements }: DependencyBlock) {
   return `Waiting on ${labels.join(" and ")}${suffix}`;
 }
 
-export function workBrief(row: GlanceRow) {
+export function workBrief(row: GlanceRow, name?: string) {
   const state = glanceState(row);
-  const motion = taskTitle(row.motion);
-  if (state === "blocked" && row.dependency) return dependencyReason(row.dependency);
+  const title = taskTitle(row.motion);
+  const motion = name && title.startsWith(name + ": ") ? title.slice(name.length + 2) : title;
+  if (state === "blocked" && row.dependency) return [dependencyReason(row.dependency), row.stall].filter(Boolean).join(" · ");
   if (state === "blocked" && row.blocker && !row.stall && !row.delay) {
     const ask = row.asks.find(a => a.card.cause && row.blocker === `${a.card.label} · ${a.card.cause}`);
     if (ask?.card.cause) return compact(ask.card.cause);
   }
+  if (state === "blocked") return workReason({ ...row, motion: "" });
   if (state === "moving" || (state === "needs" && motion && !row.stall)) {
     return [row.phase?.label, motion || row.launch, row.delay].filter(Boolean).join(" · ");
   }

@@ -30,8 +30,9 @@ export function Progress({ row }: { row: GlanceRow }) {
 
 function WorkRow({ slot: { x, gone }, names, onInspect }: Pick<ProjectsProps, "names" | "onInspect"> & { slot: Kept<GlanceRow> }) {
   const state = glanceState(x);
-  const why = workBrief(x);
-  const concurrent = state === "blocked" && x.motion && !why.includes("Running · ");
+  const name = names.get(x.id) ?? x.name;
+  const why = workBrief(x, name);
+  const concurrent = state === "blocked" && x.motion;
   return (
     <button
       type="button"
@@ -42,7 +43,7 @@ function WorkRow({ slot: { x, gone }, names, onInspect }: Pick<ProjectsProps, "n
       title={gone ? undefined : `${x.name} · ${workEvidence(x)}`}
       onClick={gone ? undefined : e => onInspect(x.id, e.currentTarget)}
     >
-      <span className="pg-name">{names.get(x.id) ?? x.name}</span>
+      <span className="pg-name">{name}</span>
       {state === "needs" && x.motion && !gone ? <span className="pg-running">Running</span> : null}
       {gone ? null : <Progress row={x} />}
       <span className="pg-why">
