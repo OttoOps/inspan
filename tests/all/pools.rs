@@ -1244,6 +1244,7 @@ async fn a_limited_pool_ticket_moves_to_another_ready_member_on_one_card() {
     assert_eq!(moved["from"], old.as_str());
     let f = h.fake.thread(&fork).unwrap();
     assert_eq!(f["forkedFrom"], old.as_str());
+    assert_eq!(f["forkedFromRun"], format!("run:{old}:1"));
     assert_eq!(f["providerInstanceId"], other);
     assert_eq!(f["model"], OPUS);
     assert_eq!(
@@ -1607,6 +1608,30 @@ async fn move_on_limit_auto_moves_a_limited_pool_ticket_without_a_card() {
     mark(&h).await;
     assert_eq!(transfers(&h), 1);
     assert!(move_cards(&h).is_empty());
+}
+
+#[tokio::test]
+async fn a_move_forks_from_the_run_that_hit_the_limit_not_the_last_completed_one() {
+    for policy in ["auto", "ask"] {
+        let h = moving(policy);
+        let old = launch(&h, 54).await["thread"].as_str().unwrap().to_string();
+        let (done, stopped) = (format!("run:{old}:1"), format!("run:{old}:2"));
+        h.fake.update(&old, json!({"status": "failed", "itemCount": 10, "updatedAt": T0, "latestRunId": stopped}));
+        h.fake.set_items(&old, vec![usage_limit_item(&stopped, "You've hit your usage limit. Try again later.")]);
+        h.fake.set_runs(
+            &old,
+            vec![json!({"runId": stopped, "status": "failed"}), json!({"runId": done, "status": "completed"})],
+        );
+
+        let actions = mark(&h).await;
+        if policy == "ask" {
+            h.app.wf.answer(&move_cards(&h)[0].id, "move").await.unwrap();
+        }
+
+        assert!(move_cards(&h).is_empty(), "{policy}: {actions:?}");
+        let fork = h.fake.thread("fork:1").unwrap_or_else(|| panic!("{policy}: {actions:?}"));
+        assert_eq!(fork["forkedFromRun"], stopped, "{policy}");
+    }
 }
 
 #[tokio::test]

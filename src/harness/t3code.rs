@@ -395,10 +395,12 @@ impl Harness for T3CodeHarness {
         })
     }
 
-    fn transfer<'a>(&'a self, thread_id: &'a str, title: &'a str) -> BoxFut<'a, Result<String>> {
+    fn transfer<'a>(&'a self, thread_id: &'a str, run_id: &'a str, title: &'a str) -> BoxFut<'a, Result<String>> {
         Box::pin(async move {
             const TOOL: &str = "t3_thread_transfer";
-            let r = self.call(TOOL, json!({"action": "fork", "threadId": thread_id, "title": title})).await?;
+            let source = json!({"type": "run", "runId": run_id});
+            let args = json!({"action": "fork", "threadId": thread_id, "sourcePoint": source, "title": title});
+            let r = self.call(TOOL, args).await?;
             r["targetThreadId"]
                 .as_str()
                 .map(String::from)
@@ -745,7 +747,7 @@ mod tests {
         fake.put(th);
 
         assert_eq!(h.features(), Features { interrupt: true, pool_moves: true });
-        let new = h.transfer("old", "#7: fix").await.unwrap();
+        let new = h.transfer("old", "run:old:1", "#7: fix").await.unwrap();
         h.configure(&new, &selection()).await.unwrap();
         let stop = Interrupt { thread_id: "old".into(), reason: Some("superseded".into()), client_request_id: None };
         h.interrupt(&stop).await.unwrap();
@@ -753,9 +755,10 @@ mod tests {
         assert_eq!(new, "fork:1");
         let forked = fake.thread("fork:1").unwrap();
         assert_eq!((forked["title"].as_str(), forked["forkedFrom"].as_str()), (Some("#7: fix"), Some("old")));
+        assert_eq!(forked["forkedFromRun"], "run:old:1");
         assert_eq!(forked["providerInstanceId"], "claude-a");
         assert_eq!(fake.interrupted(), [json!({"threadId": "old", "stop": true, "reason": "superseded"})]);
-        assert!(h.transfer("nope", "x").await.unwrap_err().is_not_found());
+        assert!(h.transfer("nope", "run:nope:1", "x").await.unwrap_err().is_not_found());
     }
 
     #[tokio::test]
@@ -799,7 +802,7 @@ mod tests {
         };
         let err = h.launch_thread(&launch).await.unwrap_err();
         assert!(matches!(&err, HarnessError::Malformed(m) if m.contains("t3_thread_launch")), "{err:?}");
-        assert!(matches!(h.transfer("w", "t").await, Err(HarnessError::Malformed(_))));
+        assert!(matches!(h.transfer("w", "run:w:1", "t").await, Err(HarnessError::Malformed(_))));
         assert!(matches!(h.list_threads(&ListThreads::default()).await, Err(HarnessError::Malformed(_))));
         let missing_pagination = T3CodeHarness::new(Arc::new(Canned(json!({"threads": []}))));
         assert!(matches!(
