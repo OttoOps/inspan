@@ -7,6 +7,50 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.129.0](https://github.com/OttoOps/inspan/compare/v0.128.0...v0.129.0) - 2026-12-21
+
+### Added
+
+- set Glance causes apart from running work
+- simplify small and quiet Glance boards
+- lead busy boards with one decision
+- align live routes with work and quiet states
+- show work affected by a recent merge
+- surface changed work and new requests
+- name recent changes and preserve context
+- retain the title of an observed merge
+- draw Glance from live project states
+- compare Glance visits locally (ADR-0094)
+- distill Glance dependencies with evidence
+- *(issues)* route loose PRs by issue node
+
+### Fixed
+
+- call the local runtime Sidepull
+- fetch the runtime source from its release
+- fit requests on crowded Glance screens
+- keep the first Glance request in view
+- count stacked Glance prerequisites
+- keep Glance stalls and workers in view
+- distinguish workers on return to Glance
+- distinguish ticket and worker activity
+- match Glance taps to the painted route
+- surface standalone work and snoozed asks
+- preserve stall navigation and task context
+- *(skills)* offer Jira map preview recovery
+- *(board)* preserve Jira map unread reasons
+- *(issues)* verify filings on retries and closes
+
+### Other
+
+- wire the pinned AI review gate (ADR 0097)
+- evaluate all head reviews before fallback
+- record the release asset source (ADR 0096)
+- point worker check to Sidepull
+- move Glance visit record to ADR-0095
+- cover Glance causes and recall checks
+- explain Glance and remembered visits
+
 ## [0.128.0](https://github.com/OttoOps/inspan/compare/v0.127.1...v0.128.0) - 2026-12-21
 
 ### Added
