@@ -66,6 +66,14 @@ def pr_call(path, name, args):
         pr["watching"] = pr["state"] == "open"
     with open(path, "w") as f:
         json.dump(prs, f)
+    if name == "watch_pull_request" and pr["watching"]:
+        checks = pr["checks"]
+        result = {"url": pr["url"], "watching": True, "checksState": "pending"}
+        if checks["failed"]:
+            result["checksState"] = "failing"
+        elif not checks["pending"] and checks["passed"]:
+            result.update(checksState="passing", next="Checks already pass on this head. Act on that now.")
+        return result
     return pr
 
 
@@ -85,6 +93,8 @@ def handle(msg):
         if path and name not in replies and name in {
             "pull_request_read", "link_pull_request", "list_thread_pull_requests", "watch_pull_request"
         }:
+            if not os.environ.get("T3CODE_THREAD_ID") and (name == "pull_request_read" or not args.get("threadId")):
+                return {"isError": True, "content": [{"type": "text", "text": "Thread context required"}]}
             reply = pr_call(path, name, args)
         else:
             reply = replies.get(name, {"ok": True})

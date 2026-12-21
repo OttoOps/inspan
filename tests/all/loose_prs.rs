@@ -38,6 +38,7 @@ fn assert_watch_guidance(text: &Value) {
         "file only",
         "file and fix",
         "reporting only",
+        "Do not link it, watch it or call wf.pr",
         "list_thread_pull_requests",
         "watch_pull_request",
         "watching: true",
@@ -58,6 +59,25 @@ async fn watch_guidance_reaches_signature_only_callers() {
         if entry["name"] == "wf.pr" {
             assert!(entry["signature"].as_str().unwrap().contains("watchGuidance"));
         }
+    }
+}
+
+#[tokio::test]
+async fn mentioning_another_owners_pr_in_an_issue_report_leaves_the_row_free() {
+    let h = H::new();
+    h.fake.put(thread_json(SOLO, "idle", T0));
+    let r = h.wf(SOLO, "issue", json!({"url": ISSUE, "note": URL})).await;
+    assert_eq!(r["added"], true);
+    assert!(h.app.store.loose_pr_get(REPO, 7).unwrap().is_none());
+
+    let owner = "mcp:owner";
+    report(&h, owner, "https://github.com/acme/widgets/issues/42").await;
+    for (event, head) in [("opened", HEAD), ("updated", MERGED)] {
+        let r = h.wf(owner, "pr", json!({"event": event, "repo": REPO, "pr": 7, "head": head})).await;
+        assert_eq!(r["status"], "loose");
+        let row = h.app.store.loose_pr_get(REPO, 7).unwrap().unwrap();
+        assert_eq!(row.thread, owner);
+        assert_eq!(row.head.as_deref(), Some(head));
     }
 }
 

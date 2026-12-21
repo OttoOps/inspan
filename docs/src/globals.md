@@ -968,8 +968,10 @@ the user about the pull request directly.
 #### Confirm the PR watch
 
 `wf.pr` returns instructions in `watchGuidance` unless it refuses the
-report or a newer report or assignment supersedes it. Reporting alone
-never transfers ownership. Leave someone else's PR and watch alone.
+report or a newer report or assignment supersedes it. To report someone
+else's PR, give the requester its URL directly. Don't link or watch it
+or call `wf.pr`. A loose report reserves the board entry for your thread
+and can block the owner's updates.
 If you open a PR to fix an issue or take it over, you own it until it
 merges, closes or you explicitly hand it off. This applies to workers and
 to threads reporting a loose PR.
@@ -979,7 +981,8 @@ the head to Inspan won't start a watch. The board can show a conflict
 without waking the thread that needs to fix it.
 
 1. On open and resume, check this thread's `list_thread_pull_requests` for
-   the exact URL, following `nextCursor`. Even with a live watch, read the
+   the exact URL, following `nextCursor`. Use the list for the watch flag.
+   Its cached state can be stale. Even with a live watch, read the
    current PR and handle failed checks, comments, reviews and conflicts
    you missed. T3 wakes you only for new comments.
 2. For a conflict, verify the remote, branch and clean worktree at the
@@ -993,8 +996,10 @@ without waking the thread that needs to fix it.
 4. A live watch persists across pushes. If the PR is open and unwatched,
    call `watch_pull_request` last with its URL and `until: "merged"`.
    Confirm `watching: true` for that PR before saying you're monitoring
-   it, then end the turn. If the tool is unavailable, refuses or fails to
-   confirm, report the URL, head and reason to the user or orchestrator.
+   it, then end the turn. Treat checks that need action at registration
+   as an immediate wake. T3 won't wake you for checks that already passed.
+   If the tool is unavailable, refuses or fails to confirm, report the
+   URL, head and reason to the user or orchestrator immediately.
    Arrange a manual check and resume at step 1 to restore the watch.
 
 ### wf.reviewDuplicates
