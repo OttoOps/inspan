@@ -51,8 +51,8 @@ Unridden 0.6.1, the latest release, builds its CUDA workers with
 `CUDA_ARCHITECTURES` set to `80;86;89;90;120`, and both CUDA bundles record
 that set in `build.json`. Inspan's `cuda_archs` matches it and leaves out
 10.0. In `auto` mode, a compute 10.0 GPU such as a B200 therefore gets the
-CPU worker, and Glimmer runs UD-Q4_K_XL on the CPU. Unridden issue
-[OttoOps/unridden#68](https://github.com/OttoOps/unridden/issues/68) asks for
+CPU worker, and Glimmer runs UD-Q4_K_XL on the CPU.
+[OttoOps/sidepull#68](https://github.com/OttoOps/sidepull/issues/68) covers
 10.0 builds, and [#1407](https://github.com/OttoOps/inspan/issues/1407)
 tracks adding 10.0 to `cuda_archs` once a release ships them.
 
