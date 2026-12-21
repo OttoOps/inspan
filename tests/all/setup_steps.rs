@@ -1540,7 +1540,7 @@ fn install_sh_picks_apple_silicon_and_refuses_an_intel_mac() {
         std::fs::create_dir(&fakes).unwrap();
         for (name, body) in [
             ("uname", format!("case \"$1\" in -s) echo Darwin ;; -m) echo {arch} ;; esac")),
-            ("sysctl", format!("echo {translated}")),
+            ("sysctl", translated.to_string()),
             ("curl", "exit 22".to_string()),
         ] {
             let path = fakes.join(name);
@@ -1560,14 +1560,17 @@ fn install_sh_picks_apple_silicon_and_refuses_an_intel_mac() {
         text(&out)
     };
 
+    let (native, rosetta) = ("exit 1", "echo 1");
     let version = ["--version", "v1.2.3"];
     for args in [&version[..], &[]] {
-        let intel = install("x86_64", "0", args);
+        let intel = install("x86_64", native, args);
         assert!(intel.contains("no release build for Intel Macs; use --from-source"), "{intel}");
         assert!(!intel.contains("download failed") && !intel.contains("could not reach"), "{intel}");
     }
-    for (arch, translated) in [("arm64", "0"), ("x86_64", "1")] {
+    for (arch, translated) in [("arm64", native), ("x86_64", rosetta)] {
         let said = install(arch, translated, &version);
         assert!(said.contains("inspan-1.2.3-aarch64-apple-darwin.tar.gz"), "{said}");
     }
+    let older = install("x86_64", native, &["--version", "v1.2.3", "--target", "x86_64-apple-darwin"]);
+    assert!(older.contains("inspan-1.2.3-x86_64-apple-darwin.tar.gz"), "{older}");
 }

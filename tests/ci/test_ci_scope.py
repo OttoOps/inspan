@@ -252,6 +252,9 @@ class TestReleaseScope(RepoCase):
             (".github/scripts/release_scope.py", "changed\n", False),
             ("src/arch.rs", '#[cfg(target_arch = "aarch64")]\n', False),
             ("src/env.rs", '#[cfg(target_env = "musl")]\n', False),
+            ("src/feature.rs", '#[cfg(target_feature = "crt-static")]\n', False),
+            ("src/width.rs", '#[cfg(target_pointer_width = "64")]\n', False),
+            ("src/consts.rs", "std::env::consts::ARCH\n", False),
         ]:
             with self.subTest(path=path):
                 self.write(path, content)
@@ -266,6 +269,12 @@ class TestReleaseScope(RepoCase):
         self.commit()
         self.base = self.git("rev-parse", "HEAD")
         self.write("src/arch.rs", "gone\n")
+        self.commit()
+        self.assertEqual(self.scope(), (True, self.EVERY_LINUX, [self.MUSL]))
+
+    def test_a_broken_manifest_still_reaches_cargo(self) -> None:
+        self.write("Cargo.toml", "[package\n")
+        self.write("Cargo.lock", "changed\n")
         self.commit()
         self.assertEqual(self.scope(), (True, self.EVERY_LINUX, [self.MUSL]))
 

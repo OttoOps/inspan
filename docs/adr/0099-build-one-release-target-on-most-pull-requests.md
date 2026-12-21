@@ -26,8 +26,8 @@ past GitHub's 10 GB limit and evicted the caches on `main`.
   `x86_64-unknown-linux-musl`, the build the install test installs.
 - The other Linux targets build when the diff touches `Cargo.toml`,
   `Cargo.lock`, `build.rs`, `release.yml` or the script, or a file that
-  mentions `target_arch`, `target_env`, `target_pointer_width` or
-  `consts::ARCH` before or after the change.
+  mentions `target_arch`, `target_env`, `target_feature`,
+  `target_pointer_width` or `consts::ARCH` before or after the change.
 - macOS builds when ADR 0026 says so.
 - A tag builds everything.
 
