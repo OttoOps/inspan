@@ -282,13 +282,14 @@ read requires. T3 can resolve that pair on the project's own forge.
 {"repository": "acme/widgets", "number": 7, "include": ["checks", "comments", "threads"]}
 ```
 
-Follow `conversation.nextCursor`. A final page can still be incomplete.
-Check every page against the owned PR's canonical URL before using its
-head or conversation. Discard mismatches. If this test fails on any
-page, read the forge directly by exact URL.
+Save the first page's `headSha` as `head`. Check each page against that
+same SHA and the owned PR's canonical URL, following
+`conversation.nextCursor`. If any page fails this test, discard the
+entire read and start again on the forge by exact URL. Use the checks
+and conversation only once all pages pass.
 
 ```js
-(pr, url) => pr.url === url && !!pr.headSha && !!pr.checks && !pr.checks.incomplete &&
+(pr, url, head) => pr.url === url && !!head && pr.headSha === head && !!pr.checks && !pr.checks.incomplete &&
   !!pr.conversation && !pr.conversation.truncated && !pr.unresolvedThreadsTruncated &&
   !pr.conversation.reviewThreads?.some(thread => thread.moreComments)
 ```
@@ -339,14 +340,19 @@ async () => {
     do {
       const page = await t3.list_thread_pull_requests({ threadId, cursor });
       const pr = page.pullRequests.find(p => p.url === url);
-      if (pr?.watching === true) return { url, watching: true };
+      if (pr?.watching === true) {
+        if (assignment !== "watch check") return { url, watching: true };
+        return { url, watching: true, next: "T3's first read may still be pending. " +
+          "Check for conflicts on the forge and arrange independent checks until this watch wakes." };
+      }
       if (pr) break;
       cursor = page.nextCursor;
     } while (cursor);
     if (assignment === "watch check") return { url, error: "Watch missing", recovery };
     const message = "One-time watch check for " + url + ". If still owned, verify the watch and use an " +
-      "uncached, paginated forge read by this exact URL for missed events, even with pending checks. Respect all gates. " +
-      "Never queue another check from this turn. If unwatched, report the gap and arrange manual checks.";
+      "uncached, paginated forge read by this exact URL, even with pending checks. Respect all gates. " +
+      "For an open PR with a live watch, arrange independent conflict checks until the first watch wake or closure. " +
+      "Never requeue. If unwatched, report the gap and arrange manual checks.";
     try {
       const sent = await t3.t3_thread_send({ threadId, mode: "queue", message });
       if (sent.threadId !== threadId || sent.delivery !== "queued") recheckError = "Queue unconfirmed";
@@ -366,11 +372,18 @@ async () => {
 ```
 
 End the turn on confirmation. In the queued turn, verify ownership and
-the watch, then use the uncached forge read above and act even if
-checks were pending. A conflict or review arriving between the first
-read and registration can become part of T3's initial state without a
-wake. Follow `next` for checks already passed. Keep all gates. Never queue
-another turn from this check or retry a failed registration from it.
+the watch, then use the uncached forge read above even with pending
+checks. Follow `next` for checks already passed. Keep all gates. Never
+queue another turn from this check or retry a failed registration from it.
+
+`watching: true` confirms registration. T3 takes its first snapshot
+asynchronously and exposes no completion flag. Even after a clean
+queued read, a conflict in that first snapshot can go without a wake.
+Until a wake from this registration or closure, flag that gap with the
+URL and head and arrange independent conflict checks with the requester
+or orchestrator. You still own the fix. Recheck the forge on every wake
+and immediately before reporting ready or acting on merge approval.
+
 If the PR ended, follow the delivery instructions. Report every failure
 to the user or orchestrator immediately, including both `recheckError`
 and `error` when both calls fail. Give the URL, current head and reasons.
