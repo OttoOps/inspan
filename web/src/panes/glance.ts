@@ -61,7 +61,7 @@ export function glancePortfolio(body: Kept<GlanceRow>[], foot: Kept<GlanceRow>[]
         row.motionSource !== x.motionSource || workReason(row) !== workReason(x) || row.idleTask?.title !== x.idleTask?.title || row.ready !== x.ready ||
         JSON.stringify(row.dependency?.requirements) !== JSON.stringify(x.dependency?.requirements) ||
         row.dependency?.confirmed !== x.dependency?.confirmed ||
-        row.dependency?.issue.moreBlockers !== x.dependency?.issue.moreBlockers ||
+        row.dependency?.unlisted !== x.dependency?.unlisted ||
         row.asks.length !== x.asks.length || row.offers.length !== x.offers.length;
     }));
   return { scope, current, all, included, statuses, workers, tickets, held: !!live, latest: changed, updates, removed };

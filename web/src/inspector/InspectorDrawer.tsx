@@ -19,7 +19,7 @@ import { SplitSummary } from "../panes/SplitSummary";
 import { mdBlocks } from "../panes/markdown";
 import { actKey, coverOf, coverPr, coversOf, DONE_WORD, newLabels, statusOf } from "../panes/newIssues";
 import { CoverBadge, RouteAct } from "../panes/NewIssues";
-import { INV_SHAPE, invTarget, invWord, type Investigation, type Kept } from "../panes/initiatives";
+import { INV_SHAPE, invTarget, invWord, requirementLabel, type Investigation, type Kept } from "../panes/initiatives";
 import { age, FlowIndex, safeUrl, shortRef } from "../panes/needs";
 import { wakeText } from "../panes/snooze";
 import { livePr, prTitle, shortLabel } from "../panes/prs";
@@ -1126,9 +1126,10 @@ function InitBody({ hit, env }: { hit: Hit & { kind: "init" }; env: Env }) {
         <Sec uid={env.uid} name="zdeps" title={graphStale ? "Last known dependencies" : "What’s blocking this"}>
           <p className="insp-meta">{x.dependency.issue.id} · {x.dependency.issue.title || x.name}</p>
           <ul className="insp-list">
-            {x.dependency.requirements.map(({ id, title }) => {
+            {x.dependency.requirements.map(requirement => {
+              const { id } = requirement;
               const node = graphNode(ctx, id);
-              const label = [id, title].filter(Boolean).join(" · ");
+              const label = requirementLabel(requirement);
               return (
                 <li key={id}>
                   {node ? <Btn className="insp-link" label={`Inspect dependency ${label}`} onClick={() => env.go(graphTarget(node, ctx))}>{label}</Btn> : label}
@@ -1136,7 +1137,7 @@ function InitBody({ hit, env }: { hit: Hit & { kind: "init" }; env: Env }) {
               );
             })}
           </ul>
-          {x.dependency.issue.moreBlockers ? <p className="insp-meta">More dependencies are not listed.</p> : null}
+          {x.dependency.unlisted ? <p className="insp-meta">More dependencies are not listed.</p> : null}
         </Sec>
       ) : null}
       <Sec uid={env.uid} name="zprog" title={g.init?.runId ? "Run progress" : "Progress"}>

@@ -1,5 +1,6 @@
 import { cardThread } from "../api/board";
 import type { FlowView } from "../api/generated/FlowView";
+import type { GraphEdge } from "../api/generated/GraphEdge";
 import type { GraphNode } from "../api/generated/GraphNode";
 import type { InitiativeRollup } from "../api/generated/InitiativeRollup";
 import type { CardEscalation } from "../api/generated/CardEscalation";
@@ -405,6 +406,7 @@ interface Reach {
 
 export class FlowIndex {
   readonly nodes = new Map<string, GraphNode>();
+  readonly stackBases = new Map<string, GraphEdge[]>();
   readonly byThread = new Map<string, GraphNode>();
   readonly inits = new Map<string, string>();
   readonly rollups = new Map<string, InitiativeRollup>();
@@ -416,6 +418,14 @@ export class FlowIndex {
     for (const n of view?.graph?.nodes ?? []) {
       this.nodes.set(refKey(n.id), n);
       if (n.ticket?.thread) this.byThread.set(n.ticket.thread, n);
+    }
+    for (const edge of view?.graph?.edges ?? []) {
+      if (edge.kind !== "prStack" || !edge.from || !edge.to) continue;
+      if (!edge.basePr && this.nodes.get(refKey(edge.to))?.state === "closed") continue;
+      const key = refKey(edge.from);
+      const bases = this.stackBases.get(key) ?? [];
+      bases.push(edge);
+      this.stackBases.set(key, bases);
     }
     for (const i of view?.initiatives ?? []) {
       this.inits.set(i.id, i.name);

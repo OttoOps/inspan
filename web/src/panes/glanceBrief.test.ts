@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { GraphEdge } from "../api/generated/GraphEdge";
 import type { NodeWarning } from "../api/generated/NodeWarning";
 import { flowWith, node, NOW, rollup, ticket, worker } from "../test/tickets";
 import { glancePortfolio, glanceState } from "./glance";
@@ -7,13 +8,14 @@ import { glanceRows, initRows, type GlanceRow } from "./initiatives";
 import { FlowIndex } from "./needs";
 import { dispatchOf, healthCtx } from "./tickets";
 
-function group(titles: (string | null)[] = [], moreBlockers = false, warnings: NodeWarning[] = []) {
+function group(titles: (string | null)[] = [], moreBlockers = false, warnings: NodeWarning[] = [], edges: GraphEdge[] = []) {
   const base = rollup("dispatch", { ticketThreads: ["th-10"] });
   const deps = titles.map((title, i) => node(80 + i, null, { title }));
   const work = node(12, base.id, { title: "Validate releases", ticket: null, blockedBy: ["acme/widgets#79", ...deps.map(dep => dep.id)], moreBlockers, warnings });
   const flow = flowWith([{ ...base, progress: { ...base.progress, graphWaiting: [work.id] } }], [
     node(10, base.id), work, node(79, null, { state: "closed", title: "Retired dependency" }), ...deps,
   ]);
+  flow.graph!.edges = edges;
   const fx = new FlowIndex(flow);
   const d = dispatchOf([ticket(10, { workers: [worker("w", { status: "running", title: "fix(docs): update release notes" })] })], [], fx, { now: NOW, stallThresholdMins: 120 });
   return glanceRows(initRows(d, healthCtx(d, fx, 120, NOW), true), [], flow)[0]!;
@@ -45,6 +47,19 @@ describe("project summaries", () => {
     expect(confirmed("parent")).toBe(true);
     expect(confirmed("sub-issue")).toBe(true);
     expect(group(["Upload"], true).dependency?.confirmed).toBe(false);
+  });
+
+  it("counts each active stack base once, even when its issue is also a blocker", () => {
+    const stack = { from: "ACME/widgets#12", to: "acme/widgets#79", kind: "prStack", source: "git", basePr: 42 };
+    const duplicate = { ...stack, to: "ACME/widgets#80", basePr: 43 };
+    const row = group(["Signing keys"], false, [], [stack, duplicate, stack]);
+    expect(row.dependency?.confirmed).toBe(true);
+    expect(row.dependency?.requirements.map(r => r.id)).toEqual(["acme/widgets#80", "acme/widgets#79"]);
+    expect(workEvidence(row)).toContain("PR #42");
+    expect(group([], false, [], [stack]).dependency?.requirements).toHaveLength(1);
+    expect(group([], false, [], [{ ...stack, basePr: null }]).dependency).toBeUndefined();
+    expect(group([], false, [], [{ ...stack, kind: "codeDep" }]).dependency).toBeUndefined();
+    expect(group(["Signing keys"], false, [], [{ ...stack, to: "acme/tools#5" }]).dependency?.confirmed).toBe(false);
   });
 
   it("uses the actual open requirements and retains exact drill-down evidence", () => {
@@ -93,6 +108,10 @@ describe("project summaries", () => {
     expect(workBrief(group([negative]))).toContain(negative);
     const more = group(["Key rotation", "Runner approval", "Test data"]);
     expect(workBrief(more)).toBe("Waiting on Key rotation and Runner approval +1 more");
+    const partial = group(["Key rotation", "Runner approval", "Test data"], true);
+    expect(workBrief(partial)).toBe("Waiting on Key rotation and Runner approval + more");
+    expect(partial.blocker).toContain("widgets#80 + more");
+    expect(workEvidence(partial)).toContain("Test data and more");
     expect(workEvidence(more)).toContain("Test data");
     expect(workBrief(group(["Test bank unavailable"]))).toBe("Test bank unavailable");
   });
