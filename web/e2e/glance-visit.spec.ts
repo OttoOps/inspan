@@ -172,6 +172,44 @@ test("the request count expands to the remaining decisions without losing focus"
   await expect(requests.locator(".pg-request")).toHaveCount(3);
 });
 
+test("the cause stands apart from the projects running workers and both lead to evidence", async ({ page, isMobile }) => {
+  const { state, graph } = scene({ running: true });
+  const [work, first] = graph.graph.nodes;
+  const second = issue("acme/tools", 80, "Add export support", {});
+  const signer = { thread: "diagram-signer", label: "Check diagram signatures", status: "running", done: false, upAt: ago(1) };
+  const ledger = loadTree().find(t => t.thread === "th-ledger-102")!;
+  const extra = { ...subject, id: "run-ledger", repo: ledger.repo, name: "Ledger", threads: [ledger.thread] };
+  const flow = loadFlow([subject, extra]);
+  const tree = [{ ...state.tree[0]!, workers: [signer] }, ledger];
+  const board = loadBoard(gateCards(3), tree, state.history);
+  const live = { ...board, service: state.service, history: state.history };
+  const updated = {
+    ...graph, initiatives: [...graph.initiatives, flow.initiatives[1]!],
+    graph: { ...graph.graph, nodes: [{ ...work!, blockedBy: [first!.id, second.id] }, first!, second] },
+  };
+  await open(page, { state: live, graph: updated });
+  const front = page.locator(".pg-front");
+  const project = front.getByRole("button", { name: /Diagram editor.*Waiting on image uploads and export support/ });
+  await expect(project.locator("strong")).toHaveText(["image uploads", "export support"]);
+  const activity = front.getByRole("button", { name: /^Running.*2 workers/ });
+  await expect(activity).toContainText("Diagram editor");
+  await expect(activity).toContainText("Ledger");
+  await expect(project).not.toContainText("Ledger");
+  await expect(activity).toBeInViewport({ ratio: 1 });
+  await project.click();
+  const details = page.getByRole("dialog");
+  await expect(details).toContainText(first!.id);
+  await expect(details).toContainText(second.id);
+  if (isMobile) await page.goBack();
+  else await page.keyboard.press("Escape");
+  await expect(project).toBeFocused();
+  await activity.click();
+  const list = page.getByRole("list", { name: "Running workers" });
+  await expect(list.getByRole("button")).toHaveCount(2);
+  await expect(list).toContainText(signer.label);
+  await expect(list).toContainText(ledger.label);
+});
+
 test("a bend in the chart opens the status of the line it belongs to", async ({ page, isMobile }) => {
   const { state, graph } = scene();
   const extra = loadTree().find(t => t.thread === "th-ledger-102")!;

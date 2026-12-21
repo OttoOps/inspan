@@ -24,6 +24,8 @@ export function transitionText({ before, now }: Transition) {
     if (now.state === "moving" && now.activity === "ticket") return "unblocked, ticket active";
     if (now.state === "waiting" && !now.activity) return "unblocked, still waiting";
   }
+  if (now.state === "moving" && now.activity === "worker") return "worker now running";
+  if (now.state === "moving" && now.activity === "ticket") return "ticket now active";
   if (now.state === "done") return "completed";
   if (now.state === "needs") return "now needs you";
   return `now ${status(now)}`;

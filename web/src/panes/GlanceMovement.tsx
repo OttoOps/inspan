@@ -109,7 +109,7 @@ export function LastHour({ movement: m, view, onOpen, brief }: { movement: Movem
       {last ? (
         <span className="pg-event" title={whenTitle(last)}>
           <Icon name={last.kind === "merge" ? "prs" : "resume"} />
-          <b>{MOVE_WORD[last.kind]} · {changeName(last, view, historyTicket, brief)}</b>
+          <b><strong>{MOVE_WORD[last.kind]}</strong> · {changeName(last, view, historyTicket, brief)}</b>
           <time dateTime={last.observedAt}>{elapsed && elapsed !== "now" ? `${elapsed} ago` : elapsed}</time>
         </span>
       ) : null}
