@@ -237,6 +237,7 @@ function RunDialog({ ask, stuck, onClose, onSaid, onLand }: { ask: Ask; stuck: s
   const head = useId();
   const sub = useId();
   const note = useId();
+  const routing = useId();
   const lim = limitOf(board?.maxTicketsTotal, board?.maxActiveWork, v?.maxTicketsTotal);
   const cap = lim?.n ?? null;
   const [raw, setRaw] = useState(() => String(Math.max(1, Math.min(v?.maxTickets || 1, cap || Infinity))));
@@ -354,6 +355,9 @@ function RunDialog({ ask, stuck, onClose, onSaid, onLand }: { ask: Ask; stuck: s
   const repos = lane ? laneRepos(v, t.lane) : [];
   const mapHref = t.kind === "map" ? safeUrl(mapPreview?.target.url ?? mapBrowseUrl(t.site, t.key)) : null;
   const childCount = mapPreview ? mapPreview.children : null;
+  const destination = mapPreview && ask.project && !done
+    ? `Start only if every ${mapPreview.target.key.split("-")[0]} child on ${mapPreview.target.site} belongs in T3 project ${ask.project}.`
+    : null;
 
   const start = () => {
     if (!ready || !preview) return;
@@ -509,6 +513,7 @@ function RunDialog({ ask, stuck, onClose, onSaid, onLand }: { ask: Ask; stuck: s
       <div className="rd-foot">
         <p className="rd-msg" role="status" aria-live="polite" data-bad={bad ? "" : undefined}>
           {msg}
+          {destination ? <span className="rd-why" id={routing}> {destination}</span> : null}
         </p>
         {isMap && err && slots !== null && !done ? (
           <button type="button" className="ni-btn" data-act="retry" disabled={loading || busy} onClick={() => run(raw)}>
@@ -525,7 +530,7 @@ function RunDialog({ ask, stuck, onClose, onSaid, onLand }: { ask: Ask; stuck: s
             </button>
           ) : null
         ) : (
-          <button type="button" className="ni-btn" data-go="" aria-disabled={!ready || undefined} onClick={start}>
+          <button type="button" className="ni-btn" data-go="" aria-disabled={!ready || undefined} aria-describedby={destination ? routing : undefined} onClick={start}>
             Start run
           </button>
         )}
